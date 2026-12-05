@@ -168,7 +168,7 @@ Quyết định (người dùng, 2026-12-05): chọn trong hộp thoại mỗi l
 - Hộp thoại từ chối mẫu không có dạng `Bash(...)`, `Bash(*)`, `Bash(:*)` và ký tự điều khiển; nút Chạy tắt khi còn lỗi. Host vẫn kiểm lại và từ chối `bypassPermissions` và tên công cụ không hợp lệ.
 - Phần thuần ở `src/lib/workflows.ts` (`settingsArgs`, `settingsErrors`, `parseRunSettings`), lựa chọn nhớ trong `localStorage` (`iketerm.runSettings`).
 - Kiểm: `workflows.check.ts`; e2e (mock) kiểm cả JSON gửi đi, lỗi nhập và lựa chọn được nhớ; test engine `the_permissions_and_limits_of_a_run_reach_every_step_and_the_fixer`; test thật `real_claude_edit_level_haiku` (`#[ignore]`, haiku): một bước ở mức Cho sửa tệp sửa được tệp trong thư mục thử (11 giây).
-- **Chưa làm, chưa kiểm:** chi tiết lần chạy chưa hiện quyền (host không lưu quyền của lần chạy trong `WorkflowRun`); mức Cho chạy lệnh chưa chạy bằng Claude thật (chỉ kiểm cờ `--allowedTools` bằng test đơn vị đã có); fixer ở mức Cho sửa tệp chưa chạy bằng Claude thật (cùng cờ với bước thường, kiểm bằng test engine); `effort` của role vẫn không có đường gửi.
+- **Chưa làm, chưa kiểm:** chi tiết lần chạy chưa hiện quyền (đã xử lý ở IKE-153, xem mục dưới); mức Cho chạy lệnh chưa chạy bằng Claude thật (chỉ kiểm cờ `--allowedTools` bằng test đơn vị đã có); fixer ở mức Cho sửa tệp chưa chạy bằng Claude thật (cùng cờ với bước thường, kiểm bằng test engine); `effort` của role vẫn không có đường gửi.
 
 ### IKE-152: effort của role và của lần chạy
 
@@ -177,7 +177,17 @@ Quyết định (người dùng, 2026-12-05): ô chọn ở hộp thoại thắn
 - `claude --effort <level>` (low, medium, high, xhigh, max). Host: `effort` trong `wfrun.start`, `ExecutionStart` và `RunRequest`; adapter Claude thêm `--effort` khi có (một từ chữ và số, tối đa 20, không bao giờ là cờ); `wfrun_start` từ chối giá trị sai ngay, không để từng bước hỏng.
 - Thứ tự cho một bước: effort của lần chạy; rồi effort của role, chỉ khi role không gắn agent (cùng luật với model); không thì không gửi cờ. Giá trị chọn ở lần chạy vẫn được gửi cho bước có agent gắn.
 - Kiểm: test đơn vị adapter (cờ, giá trị bị từ chối), test engine `the_effort_of_a_step_is_the_runs_then_the_roles_and_a_bound_agent_keeps_its_own`, từ chối ở `wfrun_start`, `workflows.check.ts`, e2e (mock); test thật `real_claude_role_effort_haiku` (`#[ignore]`, haiku, role effort low): Claude nhận `--effort low` dưới `-p`, lần chạy `done` (10 giây).
-- **Chưa kiểm:** test thật chỉ chứng minh Claude nhận cờ và lần chạy xong, không đo effort có đổi hành vi hay không; các mức khác ngoài low; Windows và Linux chỉ qua CI; chi tiết lần chạy chưa hiện effort.
+- **Chưa kiểm:** test thật chỉ chứng minh Claude nhận cờ và lần chạy xong, không đo effort có đổi hành vi hay không; các mức khác ngoài low; Windows và Linux chỉ qua CI. Chi tiết lần chạy nay hiện effort (IKE-153).
+
+### IKE-153: chi tiết lần chạy hiện cách chạy
+
+Quyết định (người dùng, 2026-12-05): một dòng ở đầu chi tiết lần chạy: mức quyền, giới hạn, model, effort; mức Cho chạy lệnh mở ra xem danh sách lệnh; lần chạy cũ ghi "Chưa ghi lại"; quyền không khớp ba mức là "Tùy chỉnh" và mở ra xem mode, allow, deny. Bản nháp: `docs/ui-sandbox/2026-12-05-run-how.html`.
+
+- Host: migration 12 thêm cột `settings` (JSON, có thể null) vào `wf_runs`, ghi một lần ở `wfrun_create` từ `wfrun.start`: `permissions`, `limits`, `model`, `effort`. Không lưu env, tài khoản, Grant. `WorkflowRun.settings` (camelCase, vắng ở lần chạy cũ) có trong `wfrun.get`, `wfrun.list` và push. Giá trị không đọc được coi như không có.
+- Desktop: `levelOf` (ngược của `settingsArgs`) cho ra read, edit, run, custom, hoặc default khi không gửi quyền nào ("Mặc định của Claude"); thành phần `HowRan` trong `WorkflowRunsView.tsx`.
+- Giao diện dùng thành phần của design system (`Card`, `Collapsible`, `CodeBlock`, `RadioGroup` và `RadioCard`, `Label`); phần hộp thoại của IKE-151 và IKE-152 làm bằng nút radio và `<details>` tự viết nay đã đổi sang các thành phần đó.
+- Kiểm: test store (giữ, đọc lại, danh sách, `{}` là bản ghi mặc định, JSON hỏng và null là không có), test engine (báo đúng cách chạy, không lộ env hay tài khoản), test proto (dạng dây), `workflows.check.ts` (`levelOf`), e2e (mock): dòng, lần chạy cũ, danh sách lệnh mở ra. Chưa chạy bằng Claude thật: thay đổi chỉ là lưu và hiện, không đổi lệnh `claude`.
+- **Chưa làm:** hiện cách chạy trong danh sách bên trái; đổi cách chạy của lần chạy đang diễn ra; hiện Grant.
 
 ## 5. Rủi ro và điều chưa biết
 

@@ -163,7 +163,9 @@ ALTER TABLE gates ADD COLUMN run_stage TEXT;
 ALTER TABLE gates ADD COLUMN label TEXT;
 CREATE UNIQUE INDEX gates_stage ON gates(run_id, run_stage) WHERE kind = 'stage';",
 // Phase 4, W4: whether a stage waits for the user (a manual stage), so a client need not guess it.
-"ALTER TABLE wf_run_stages ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;"];
+"ALTER TABLE wf_run_stages ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;",
+// 12: how a run was started (permissions, limits, model, effort as JSON; null for a run from before this), so a run read later can say how it ran
+"ALTER TABLE wf_runs ADD COLUMN settings TEXT;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -236,13 +238,16 @@ pub struct NewRun<'a> {
     pub task_id: &'a str,
     pub ticket: &'a str,
     pub decided_by: &'a str,
+    /// How the steps run, as JSON (`RunSettings`); never env, account or the Grant.
+    pub settings: &'a str,
     pub stages: &'a [RunStageSeed],
 }
 
-const RUN_SELECT: &str = "SELECT id, workflow_id, name, task_id, state, ticket, created_at, ended_at, decided_by, trace FROM wf_runs";
+const RUN_SELECT: &str = "SELECT id, workflow_id, name, task_id, state, ticket, created_at, ended_at, decided_by, trace, settings FROM wf_runs";
 
 fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     let trace: String = r.get(9)?;
+    let settings: Option<String> = r.get(10)?;
     Ok(WorkflowRun {
         id: r.get(0)?,
         workflow_id: r.get(1)?,
@@ -254,6 +259,8 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
         ended_at: r.get(7)?,
         decided_by: r.get(8)?,
         trace: serde_json::from_str(&trace).map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into()))?,
+        // a value that does not read is as good as none: the run shows "not recorded"
+        settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
         stages: vec![],
     })
 }
@@ -719,8 +726,8 @@ impl Store {
         let now = now_iso();
         let trace = serde_json::to_string(&RunTrace::default()).map_err(|e| e.to_string())?;
         tx.execute(
-            "INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9)",
-            params![id, n.workflow_id, n.name, n.snapshot, n.task_id, n.ticket, trace, n.decided_by, now],
+            "INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at, settings) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9, ?10)",
+            params![id, n.workflow_id, n.name, n.snapshot, n.task_id, n.ticket, trace, n.decided_by, now, n.settings],
         )
         .map_err(db_err)?;
         for (i, st) in n.stages.iter().enumerate() {
@@ -1518,7 +1525,7 @@ mod tests {
         let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
         let seed = |id: &str, name: &str, manual: bool, steps: &[(&str, &str)]| RunStageSeed { id: id.into(), name: name.into(), manual, steps: steps.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
         let stages = vec![seed("s1", "Build", false, &[("a", "dev"), ("b", "qa")]), seed("s2", "Ship", true, &[("c", "dev")])];
-        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", stages: &stages }).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", settings: "", stages: &stages }).unwrap();
         assert_eq!((run.state, run.ticket.as_str(), run.stages.len(), run.stages[0].steps.len()), (RunState::Running, "IKE-9", 2, 2));
         assert!(run.stages.iter().all(|st| st.state == StepState::Pending && st.steps.iter().all(|p| p.state == StepState::Pending && p.task.is_none())));
         assert_eq!(run.stages.iter().map(|st| st.manual).collect::<Vec<_>>(), [false, true]);
@@ -1544,7 +1551,7 @@ mod tests {
         assert!(!s.wfrun_move(&run.id, &[RunState::Running], RunState::Done).unwrap(), "an ended run does not move again");
         let ended = s.wfrun_get(&run.id).unwrap().unwrap();
         assert!(ended.state == RunState::Failed && ended.ended_at.is_some());
-        let second = s.wfrun_create(&NewRun { workflow_id: "wf-2", name: "Other", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", stages: &[] }).unwrap();
+        let second = s.wfrun_create(&NewRun { workflow_id: "wf-2", name: "Other", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", settings: "", stages: &[] }).unwrap();
         let all = s.wfruns_list(None, None, 10).unwrap();
         assert_eq!((all.iter().map(|r| r.id.clone()).collect::<Vec<_>>(), all[0].stages.len()), (vec![second.id.clone(), run.id.clone()], 0));
         assert_eq!(s.wfruns_list(Some("wf-1"), None, 10).unwrap().len(), 1);
@@ -1582,7 +1589,7 @@ mod tests {
         let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
         let seed = |id: &str, name: &str, steps: &[(&str, &str)]| RunStageSeed { id: id.into(), name: name.into(), manual: false, steps: steps.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
         let stages = vec![seed("s1", "Build", &[("a", "dev")]), seed("s2", "Ship", &[("c", "dev")])];
-        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", stages: &stages }).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", settings: "", stages: &stages }).unwrap();
         let new = NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None };
         let link = |step: &str, round: u32| RunLink { run: run.id.clone(), stage: "s1".into(), step: step.into(), round };
         let first = s.task_create_for(&new, None, Some(&link("a", 0))).unwrap();
@@ -1600,6 +1607,27 @@ mod tests {
         assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().stages[0].steps[0].task, Some(second.id.clone()));
         assert_eq!(s.task_of_run_step(&run.id, "s1", "a", 0).unwrap().unwrap().id, first.id);
         assert_eq!(s.task_of_run_step(&run.id, "s1", ".fix", 0).unwrap().unwrap().run.unwrap().round, 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_run_keeps_how_it_was_started_and_one_from_before_or_unreadable_has_none() {
+        let d = dir("wf-settings");
+        let s = Store::open(&d).unwrap();
+        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
+        let made = |settings: &str| s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", settings, stages: &stages }).unwrap();
+        let kept = RunSettings { permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] }), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), model: Some("haiku".into()), effort: Some("low".into()) };
+        let run = made(&serde_json::to_string(&kept).unwrap());
+        assert_eq!(run.settings, Some(kept.clone()));
+        assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().settings, Some(kept.clone()), "read again, it is the same");
+        assert_eq!(s.wfruns_list(None, None, 10).unwrap()[0].settings, Some(kept), "a list has it too");
+        // all of it empty is still a record (the host's defaults), not "not recorded"
+        assert_eq!(made("{}").settings, Some(RunSettings::default()));
+        assert_eq!(made("not json").settings, None, "what does not read is as good as none");
+        // a run from before the column has null there
+        s.conn.lock().unwrap().execute("UPDATE wf_runs SET settings = NULL WHERE id = ?1", [&run.id]).unwrap();
+        assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().settings, None);
         let _ = std::fs::remove_dir_all(&d);
     }
 

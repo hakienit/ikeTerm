@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run detail: how the run ran (IKE-153)</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --error: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  .dialog { max-width: 620px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .f { margin-top: 14px; }
+  .f > label, .f > .l { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 5px; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .map { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--bg); font-size: 12px; }
+  .perm { display: grid; gap: 6px; margin-top: 4px; }
+  .perm .opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; background: var(--bg); }
+  .perm .opt[aria-checked="true"] { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, var(--bg)); }
+  .perm .radio { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #55557a; margin-top: 3px; flex: none; }
+  .perm .opt[aria-checked="true"] .radio { border-color: var(--acc); box-shadow: inset 0 0 0 3px var(--acc); }
+  .perm .t { font-weight: 600; }
+  .perm .d { color: var(--mut); font-size: 12px; }
+  .perm .tag { margin-left: auto; font-size: 11px; color: var(--mut); white-space: nowrap; }
+  details { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  details summary { cursor: pointer; font-size: 12.5px; font-weight: 600; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+  .grid3 label { display: block; font-size: 12px; margin-bottom: 3px; color: var(--mut); }
+  .grid3 input, .grid3 select { width: 100%; }
+  .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; align-items: center; }
+  .foot .sum { margin-right: auto; font-size: 11.5px; color: var(--mut); }
+  .err { color: var(--error); font-size: 12px; margin-top: 4px; }
+  .state-note { max-width: 620px; margin: 14px auto 0; }
+  .sent { max-width: 620px; margin: 14px auto 0; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 11.5px; white-space: pre-wrap; }
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 10px; }
+  .grid4 label { display: block; font-size: 12px; margin-bottom: 3px; color: var(--mut); }
+  .grid4 input, .grid4 select { width: 100%; }
+  .map3 { display: grid; grid-template-columns: auto auto 1fr; gap: 3px 14px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--bg); font-size: 12px; }
+  .runhead { max-width: 640px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+  .runhead h2 { margin: 0; font-size: 15px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--mut); }
+  .chip { border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; }
+  .chip b { color: var(--text); font-weight: 500; }
+  .how { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; font-size: 12px; }
+  .how summary { cursor: pointer; color: var(--text); }
+  .how .dim { color: var(--mut); }
+  .how pre { margin: 8px 0 0; font: 11.5px ui-monospace, monospace; color: var(--mut); white-space: pre-wrap; }
+  .stage { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12px; color: var(--mut); }
+</style>
+</head>
+<body>
+<div id="note"><b>Draft, not built.</b> IKE-153: one line in the run detail, under the title and the ticket, that says how the run ran. Decisions (user, 2026-12-05): permission level + limits + model + effort; an old run says "Chưa ghi lại"; permissions that fit no level are "Tùy chỉnh" and can be opened to read.</div>
+<div class="tabs" id="tabs">
+  <button data-s="s1" aria-pressed="true">1 · Cho sửa tệp</button>
+  <button data-s="s2" aria-pressed="false">2 · Cho chạy lệnh (mở ra)</button>
+  <button data-s="s3" aria-pressed="false">3 · Tùy chỉnh (mở ra)</button>
+  <button data-s="s4" aria-pressed="false">4 · Lần chạy cũ</button>
+  <button data-s="s5" aria-pressed="false">5 · Lưu gì</button>
+</div>
+
+<section class="screen on" id="s1">
+  <div class="runhead">
+    <h2>Feature to MR</h2><div class="hint">IKE-152 · 5 phút trước</div>
+    <div class="chips"><span class="chip">nhánh <b class="mono">ike-152</b></span><span class="chip">commit <b class="mono">a7e4281</b></span></div>
+    <div class="how"><span>Cho sửa tệp</span> <span class="dim">· 25 lượt · 600 giây · haiku · effort low</span></div>
+    <div class="stage">… các giai đoạn và bước như cũ …</div>
+  </div>
+  <div class="state-note warn"><b>Vì sao:</b> một bước bị từ chối sửa tệp thì người dùng thấy ngay lần chạy này cho phép gì. Dòng nằm dưới tiêu đề, trên các chip nhánh và commit. Mức Chỉ đọc và Cho sửa tệp không có gì để mở ra nên không có mũi tên.</div>
+</section>
+
+<section class="screen" id="s2">
+  <div class="runhead">
+    <h2>Feature to MR</h2><div class="hint">IKE-152 · 5 phút trước</div>
+    <details class="how" open><summary>Cho chạy lệnh <span class="dim">· 3 lệnh · 40 lượt · 900 giây · model mặc định · effort theo role</span></summary>
+<pre>Bash(git status)
+Bash(git diff:*)
+Bash(npm test)</pre></details>
+    <div class="stage">… các giai đoạn và bước như cũ …</div>
+  </div>
+</section>
+
+<section class="screen" id="s3">
+  <div class="runhead">
+    <h2>Feature to MR</h2><div class="hint">gọi thẳng API host</div>
+    <details class="how" open><summary>Tùy chỉnh <span class="dim">· 10 lượt · 600 giây · model mặc định · effort theo role</span></summary>
+<pre>mode: plan
+allow: Read, Grep
+deny: (không có)</pre></details>
+    <div class="stage">… các giai đoạn và bước như cũ …</div>
+  </div>
+  <div class="state-note warn"><b>Ghi chú:</b> "Tùy chỉnh" là bất cứ quyền nào không khớp đúng ba mức của hộp thoại; danh sách hiện đúng như host nhận. Lần chạy không gửi quyền nào thì mode là <span class="mono">default</span> của Claude.</div>
+</section>
+
+<section class="screen" id="s4">
+  <div class="runhead">
+    <h2>Feature to MR</h2><div class="hint">IKE-120 · hôm qua</div>
+    <div class="how"><span class="dim">Chưa ghi lại cách chạy: lần chạy này bắt đầu trước khi ikeTerm lưu nó.</span></div>
+    <div class="stage">… các giai đoạn và bước như cũ …</div>
+  </div>
+</section>
+
+<section class="screen" id="s5">
+  <div class="state-note"><b>Host lưu một cột JSON</b> trong <span class="mono">wf_runs</span> (migration 12), ghi một lần lúc bắt đầu:</div>
+  <div class="sent">{ "permissions": { "mode": "acceptEdits", "deny": ["Bash"] },
+  "limits": { "maxTurns": 25, "maxSeconds": 600 },
+  "model": "haiku", "effort": "low" }
+
+Không lưu: env, tài khoản, Grant.
+Lần chạy cũ: cột trống, giao diện hiện "Chưa ghi lại".</div>
+  <div class="state-note warn"><b>Chưa làm:</b> đổi cách chạy của lần chạy đang diễn ra; hiện Grant; hiện cách chạy trong danh sách bên trái (chỉ ở chi tiết).</div>
+</section>
+
+<script>
+  const tabs = document.querySelectorAll('#tabs button');
+  tabs.forEach(t => t.addEventListener('click', () => {
+    tabs.forEach(x => x.setAttribute('aria-pressed', String(x === t)));
+    document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === t.dataset.s));
+  }));
+</script>
+</body>
+</html>

@@ -185,7 +185,8 @@ impl Tasks {
             .iter()
             .map(|s| crate::host::store::RunStageSeed { id: s.id.clone(), name: s.name.clone(), manual: s.mode == StageMode::Manual, steps: s.steps.iter().map(|p| (p.id.clone(), p.role.clone())).collect() })
             .collect();
-        let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: client, stages: &stages }) {
+        let settings = serde_json::to_string(&RunSettings { permissions: a.permissions.clone(), limits: a.limits.clone(), model: a.model.clone(), effort: a.effort.clone() }).unwrap_or_default();
+        let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: client, settings: &settings, stages: &stages }) {
             Ok(r) => r,
             Err(e) => {
                 let _ = self.cancel_task(&root.id);

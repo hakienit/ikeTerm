@@ -801,6 +801,35 @@ fn a_manual_stage_may_end_in_a_gate_and_the_stage_after_it_does_not_wait_for_a_r
 }
 
 #[test]
+fn a_run_reports_how_it_was_started_and_nothing_secret() {
+    let (t, _, d) = rig("run-settings");
+    save(&t, "wf-st", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &ok("fine", json!({})))])]);
+    let start = |extra: &dyn Fn(&mut WfRunStart)| {
+        let mut a = WfRunStart { workflow: "wf-st".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+        extra(&mut a);
+        t.wfrun_start(&a, "desktop").unwrap()
+    };
+    let r = start(&|a| {
+        a.model = Some("haiku".into());
+        a.effort = Some("low".into());
+        a.account = Some("/home/me/.claude-work".into());
+        a.env.insert("SECRET_TOKEN".into(), "hunter2".into());
+        a.permissions = Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] });
+        a.limits = Some(LimitsArg { max_turns: Some(7), max_budget_usd: None, max_seconds: Some(90) });
+    });
+    let got = t.wfrun_get(&r.id).unwrap();
+    let said = got.settings.clone().expect("a run says how it ran");
+    assert_eq!((said.model.as_deref(), said.effort.as_deref(), said.limits.map(|l| (l.max_turns, l.max_seconds))), (Some("haiku"), Some("low"), Some((Some(7), Some(90)))));
+    assert_eq!(said.permissions.map(|p| (p.mode, p.deny)), Some((Some("acceptEdits".to_string()), vec!["Bash".to_string()])));
+    let wire = serde_json::to_string(&got).unwrap();
+    assert!(!wire.contains("hunter2") && !wire.contains("SECRET_TOKEN") && !wire.contains(".claude-work"), "{wire}");
+    // nothing given is still a record: the host's defaults
+    assert_eq!(start(&|_| {}).settings, Some(Default::default()));
+    wait_for("the runs to end", || t.wfrun_list(&WfRunList::default()).unwrap().iter().all(|x| x.state != WfState::Running));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn the_effort_of_a_step_is_the_runs_then_the_roles_and_a_bound_agent_keeps_its_own() {
     let d = std::env::temp_dir().join(format!("iketerm-engine-effort-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);

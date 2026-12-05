@@ -229,6 +229,21 @@ pub struct RunStage {
     pub steps: Vec<RunStep>,
 }
 
+/// How the steps of a run were started: what `wfrun.start` gave for them. Kept with the run so it can say how it ran. Never the env, the
+/// account or the Grant.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<PermissionsArg>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<LimitsArg>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 /// One run of a workflow. A list and a push leave out the stages; `wfrun.get` has them.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -247,6 +262,9 @@ pub struct WorkflowRun {
     pub decided_by: String,
     #[serde(default)]
     pub trace: RunTrace,
+    /// How the steps were started; none for a run from before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<RunSettings>,
     pub stages: Vec<RunStage>,
 }
 

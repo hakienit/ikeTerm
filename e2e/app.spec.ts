@@ -8158,6 +8158,7 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
     createdAt: "2026-12-05T10:00:00Z",
     decidedBy: "desktop",
     trace: { branch: "ike-1-filter" },
+    settings: { permissions: { mode: "acceptEdits", deny: ["Bash"] }, limits: { maxTurns: 25, maxSeconds: 600 }, model: "haiku", effort: "low" },
     stages: [
       { id: "build", name: "Build", state: "succeeded", round: 0, manual: false, steps: [step("a", "succeeded")] },
       { id: "video", name: "Quay video", state: "running", round: 0, manual: true, steps: [step("b", "pending")] },
@@ -8167,7 +8168,7 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await boot(page, {
     hostWorkflows: true,
     wfWorkflows: [],
-    wfRuns: [run],
+    wfRuns: [run, { ...run, id: "wr-0", name: "Older run", settings: undefined, stages: [] }],
     wfGates: [
       {
         id: "gt-1",
@@ -8188,10 +8189,15 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   // no tab is open, so the board is empty and offers the other views as buttons
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
   const view = page.getByTestId("workflow-runs");
-  await expect(view.getByText("1 lần chạy")).toBeVisible();
+  await expect(view.getByText("2 lần chạy")).toBeVisible();
   // the Framework is handed over once, and the host now has the workflows
   await expect.poll(async () => (await callsTo(page, "framework_import")).length).toBe(1);
   await expect(view.getByRole("button", { name: "Chạy quy trình" })).toBeEnabled();
+  await view.getByTestId("run-wr-1").click();
+  // the run says how it was started; a run from before the host kept it says so
+  await expect(view.getByTestId("run-how")).toHaveText("Cho sửa tệp · 25 lượt · 600 giây · haiku · effort low");
+  await view.getByTestId("run-wr-0").click();
+  await expect(view.getByText("Chưa ghi lại cách chạy")).toBeVisible();
   await view.getByTestId("run-wr-1").click();
   await expect(view.getByTestId("run-stage-build")).toContainText("Xong");
   await expect(view.getByTestId("run-stage-check")).toContainText("Vòng sửa 1");
@@ -8232,6 +8238,10 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   expect(second.permissions).toEqual({ mode: "acceptEdits", allow: ["Bash(git status)", "Bash(npm test)"] });
   expect(second.limits).toEqual({ maxTurns: 40, maxSeconds: 900 });
   expect(second.effort).toBe("low");
+  // the new run is picked: its commands level shows the commands once opened
+  await expect(view.getByTestId("run-how")).toContainText("Cho chạy lệnh · 2 lệnh · 40 lượt · 900 giây · model mặc định · effort low");
+  await view.getByTestId("run-how").getByText("Cho chạy lệnh").click();
+  await expect(view.getByTestId("run-how")).toContainText("Bash(npm test)");
   await view.getByRole("button", { name: "Chạy quy trình" }).click();
   await expect(page.getByRole("radio", { name: /Cho chạy lệnh/ })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("textbox", { name: "Lệnh được chạy" })).toHaveValue("Bash(git status)\nBash(npm test)");

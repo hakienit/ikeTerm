@@ -37,8 +37,13 @@ export type WorkflowRun = {
   endedAt?: string;
   decidedBy: string;
   trace: RunTrace;
+  /** How the steps were started; none for a run from before the host kept it. */
+  settings?: StartedWith;
   stages: RunStage[];
 };
+
+/** What the host keeps of `wfrun_start` for a run: never the env, the account or a Grant. */
+export type StartedWith = { permissions?: Permissions; limits?: Limits; model?: string; effort?: string };
 
 export type WorkflowSummary = { id: string; name: string; description: string; stages: number; steps: number; builtin: boolean };
 
@@ -203,6 +208,20 @@ export function parseRunSettings(raw: string | null): RunSettings {
   } catch {
     return DEFAULT_RUN_SETTINGS;
   }
+}
+
+const sameSet = (a: string[] = [], b: string[]) => a.length === b.length && b.every((x) => a.includes(x));
+
+/** The level the permissions a run started with are, the reverse of `settingsArgs`; what is none of the three is "custom", and none given is Claude's own default. */
+export function levelOf(p: Permissions = {}): PermLevel | "default" | "custom" {
+  const mode = p.mode && p.mode !== "default" ? p.mode : undefined;
+  const allow = p.allow ?? [];
+  const deny = p.deny ?? [];
+  if (!mode && !allow.length && !deny.length) return "default";
+  if (!mode && sameSet(allow, ["Read", "Grep", "Glob"]) && sameSet(deny, ["Bash", "Edit", "Write", "NotebookEdit"])) return "read";
+  if (mode === "acceptEdits" && !allow.length && sameSet(deny, ["Bash"])) return "edit";
+  if (mode === "acceptEdits" && allow.length && allow.every((c) => /^Bash\(.+\)$/.test(c)) && !deny.length) return "run";
+  return "custom";
 }
 
 /** The runs list after an event: a run already listed is replaced where it is, a new one goes first (newest first). Only the `wfrun.*` kinds carry a run. */

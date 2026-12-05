@@ -5,6 +5,7 @@ import {
   DEFAULT_RUN_SETTINGS,
   currentStage,
   hostImport,
+  levelOf,
   parseRunSettings,
   progress,
   rolesOf,
@@ -241,5 +242,18 @@ eq(parseRunSettings('{"level":"bypass","turns":5,"model":"haiku"}'), st({ model:
 eq(settingsArgs(st({})).effort, undefined, "no effort chosen: none sent, so each role's own holds");
 eq(parseRunSettings('{"effort":"high","model":3}').effort, "high", "a stored effort is kept");
 eq(parseRunSettings(JSON.stringify(st({ level: "run", commands: "Bash(ls)" }))).level, "run", "a stored choice is kept");
+
+// the level a run says it had: the reverse of settingsArgs
+for (const level of ["read", "edit", "run"] as const) {
+  const a = settingsArgs(st({ level, commands: "Bash(git status)" }));
+  eq(levelOf(a.permissions), level, `${level} comes back as ${level}`);
+}
+eq(levelOf(undefined), "default", "no permissions given");
+eq(levelOf({ mode: "default" }), "default", "the default mode named");
+eq(levelOf({ deny: ["Bash", "Edit", "Write", "NotebookEdit"], allow: ["Glob", "Read", "Grep"] }), "read", "order does not matter");
+eq(levelOf({ mode: "plan", allow: ["Read"] }), "custom", "another mode");
+eq(levelOf({ mode: "acceptEdits", allow: ["Bash"] }), "custom", "a bare Bash is not a list of commands");
+eq(levelOf({ mode: "acceptEdits", allow: ["Bash(ls)"], deny: ["WebFetch"] }), "custom", "a deny beside the commands");
+eq(levelOf({ allow: ["Read"] }), "custom", "some allow only");
 
 console.log("workflows.check: ok");

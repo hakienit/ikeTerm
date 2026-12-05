@@ -1,11 +1,16 @@
 import { useState } from "react";
-import { Plus } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { CodeBlock } from "@/components/ui/code-block";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioCard, RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { PickSelect } from "@/components/PickSelect";
 import type { Framework } from "@/lib/framework";
@@ -18,6 +23,7 @@ import {
   commandLines,
   currentStage,
   parseRunSettings,
+  levelOf,
   progress,
   settingsArgs,
   settingsErrors,
@@ -26,6 +32,7 @@ import {
   type RunSettings,
   type RunStage,
   type RunStartOptions,
+  type StartedWith,
   type RunState,
   type WorkflowRun,
 } from "@/lib/workflows";
@@ -240,6 +247,7 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                     </Button>
                   )}
                 </div>
+                <HowRan s={run.settings} />
                 <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
                   {run.trace.branch && (
                     <span className="rounded-lg border px-2">
@@ -282,6 +290,55 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
         />
       )}
     </div>
+  );
+}
+
+/** One line saying how a run was started: the level of its permissions, its limits, model and effort. What can be read (the commands, a custom set) opens under it. */
+function HowRan({ s }: { s?: StartedWith }) {
+  if (!s)
+    return (
+      <Card size="sm" className="mt-2 py-1.5 text-xs text-muted-foreground">
+        {tr("Chưa ghi lại cách chạy: lần chạy này bắt đầu trước khi ikeTerm lưu nó.")}
+      </Card>
+    );
+  const level = levelOf(s.permissions);
+  const p = s.permissions ?? {};
+  const name = level === "custom" ? tr("Tùy chỉnh") : level === "default" ? tr("Mặc định của Claude") : tr(LEVELS.find((l) => l[0] === level)![1]);
+  const list = level === "run" ? (p.allow ?? []) : null;
+  const line = [
+    ...(list ? [tr("{n} lệnh", { n: list.length })] : []),
+    ...(s.limits?.maxTurns ? [tr("{n} lượt", { n: s.limits.maxTurns })] : []),
+    ...(s.limits?.maxSeconds ? [tr("{n} giây", { n: s.limits.maxSeconds })] : []),
+    s.model || tr("model mặc định"),
+    s.effort ? tr("effort {n}", { n: s.effort }) : tr("effort theo role"),
+  ].join(" · ");
+  const head = (
+    <>
+      <span className="font-semibold text-foreground">{name}</span> <span className="text-muted-foreground">· {line}</span>
+    </>
+  );
+  if (level === "custom" || list)
+    return (
+      <Collapsible asChild>
+        <Card size="sm" className="group mt-2 py-1.5 text-xs" data-testid="run-how">
+          <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+            <span>{head}</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <CodeBlock className="mt-2">
+              {list
+                ? list.join("\n")
+                : `mode: ${p.mode ?? "default"}\nallow: ${(p.allow ?? []).join(", ") || tr("(không có)")}\ndeny: ${(p.deny ?? []).join(", ") || tr("(không có)")}`}
+            </CodeBlock>
+          </CollapsibleContent>
+        </Card>
+      </Collapsible>
+    );
+  return (
+    <Card size="sm" className="mt-2 py-1.5 text-xs" data-testid="run-how">
+      {head}
+    </Card>
   );
 }
 
@@ -373,28 +430,25 @@ function StartDialog({
               </div>
             </div>
           )}
-          <div className="grid gap-1.5" role="radiogroup" aria-label={tr("Các bước được làm gì trong thư mục")}>
+          <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Các bước được làm gì trong thư mục")}</span>
-            {LEVELS.map(([id, name, hint]) => (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={set.level === id}
-                onClick={() => change({ level: id })}
-                className={cn(
-                  "flex items-start gap-2.5 rounded-lg border bg-background px-2.5 py-2 text-left",
-                  set.level === id && "border-primary bg-primary/10",
-                )}
-              >
-                <span className={cn("mt-1 size-3.5 shrink-0 rounded-full border", set.level === id && "border-primary bg-primary")} />
-                <span>
-                  <span className="font-semibold">{tr(name)}</span>
-                  <br />
-                  <span className="text-xs text-muted-foreground">{tr(hint)}</span>
-                </span>
-              </button>
-            ))}
+            <RadioGroup
+              value={set.level}
+              onValueChange={(level) => change({ level: level as PermLevel })}
+              aria-label={tr("Các bước được làm gì trong thư mục")}
+              className="gap-1.5"
+            >
+              {LEVELS.map(([id, name, hint]) => (
+                <RadioCard key={id}>
+                  <RadioGroupItem value={id} className="mt-1" />
+                  <span>
+                    <span className="font-semibold">{tr(name)}</span>
+                    <br />
+                    <span className="text-xs text-muted-foreground">{tr(hint)}</span>
+                  </span>
+                </RadioCard>
+              ))}
+            </RadioGroup>
             {set.level === "read" && (
               <span className="text-xs text-muted-foreground">{tr("Chỉ đọc nên vòng sửa không sửa được gì: chọn Cho sửa tệp nếu quy trình có vòng sửa.")}</span>
             )}
@@ -426,56 +480,63 @@ function StartDialog({
               </div>
             )}
           </div>
-          <details className="rounded-lg border px-2.5 py-2">
-            <summary className="cursor-pointer font-semibold">{tr("Nâng cao")}</summary>
-            <div className="mt-2.5 grid grid-cols-4 gap-2.5">
-              <label className="grid gap-1 text-xs text-muted-foreground">
-                {tr("Số lượt mỗi bước")}
-                <Input
-                  inputMode="numeric"
-                  value={set.turns}
-                  placeholder={String(DEFAULT_TURNS)}
-                  aria-invalid={!!errors.turns}
-                  onChange={(e) => change({ turns: e.target.value })}
-                />
-                {errors.turns && <span className="text-destructive">{tr("Từ 1 đến 200.")}</span>}
-              </label>
-              <label className="grid gap-1 text-xs text-muted-foreground">
-                {tr("Thời gian mỗi bước (giây)")}
-                <Input
-                  inputMode="numeric"
-                  value={set.seconds}
-                  placeholder={String(DEFAULT_SECONDS)}
-                  aria-invalid={!!errors.seconds}
-                  onChange={(e) => change({ seconds: e.target.value })}
-                />
-                {errors.seconds && <span className="text-destructive">{tr("Từ 10 đến 7200.")}</span>}
-              </label>
-              <label className="grid gap-1 text-xs text-muted-foreground">
-                {tr("Model")}
-                <PickSelect
-                  label={tr("Model")}
-                  value={set.model}
-                  onChange={(model) => change({ model })}
-                  options={[["", tr("Mặc định của Claude")], ...MODELS.map((m) => [m, m] as const)]}
-                />
-              </label>
-              <label className="grid gap-1 text-xs text-muted-foreground">
-                {tr("Effort")}
-                <PickSelect
-                  label={tr("Effort")}
-                  value={set.effort}
-                  onChange={(effort) => change({ effort })}
-                  options={[["", tr("Theo role")], ...EFFORTS.map((m) => [m, m] as const)]}
-                />
-              </label>
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              {tr(
-                "Để trống ô nào thì dùng mặc định. Mỗi bước nhận đúng giới hạn này, không phải cả lần chạy. Effort: mức suy nghĩ của Claude cho mỗi bước; Theo role dùng effort ghi ở từng role trong Framework.",
-              )}
-            </p>
-          </details>
+          <Collapsible asChild>
+            <Card size="sm" className="group py-2">
+              <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 rounded-md text-left font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+                {tr("Nâng cao")}
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="mt-2.5 grid grid-cols-4 gap-2.5">
+                  <Label className="grid gap-1 text-xs font-normal leading-normal text-muted-foreground">
+                    {tr("Số lượt mỗi bước")}
+                    <Input
+                      inputMode="numeric"
+                      value={set.turns}
+                      placeholder={String(DEFAULT_TURNS)}
+                      aria-invalid={!!errors.turns}
+                      onChange={(e) => change({ turns: e.target.value })}
+                    />
+                    {errors.turns && <span className="text-destructive">{tr("Từ 1 đến 200.")}</span>}
+                  </Label>
+                  <Label className="grid gap-1 text-xs font-normal leading-normal text-muted-foreground">
+                    {tr("Thời gian mỗi bước (giây)")}
+                    <Input
+                      inputMode="numeric"
+                      value={set.seconds}
+                      placeholder={String(DEFAULT_SECONDS)}
+                      aria-invalid={!!errors.seconds}
+                      onChange={(e) => change({ seconds: e.target.value })}
+                    />
+                    {errors.seconds && <span className="text-destructive">{tr("Từ 10 đến 7200.")}</span>}
+                  </Label>
+                  <Label className="grid gap-1 text-xs font-normal leading-normal text-muted-foreground">
+                    {tr("Model")}
+                    <PickSelect
+                      label={tr("Model")}
+                      value={set.model}
+                      onChange={(model) => change({ model })}
+                      options={[["", tr("Mặc định của Claude")], ...MODELS.map((m) => [m, m] as const)]}
+                    />
+                  </Label>
+                  <Label className="grid gap-1 text-xs font-normal leading-normal text-muted-foreground">
+                    {tr("Effort")}
+                    <PickSelect
+                      label={tr("Effort")}
+                      value={set.effort}
+                      onChange={(effort) => change({ effort })}
+                      options={[["", tr("Theo role")], ...EFFORTS.map((m) => [m, m] as const)]}
+                    />
+                  </Label>
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {tr(
+                    "Để trống ô nào thì dùng mặc định. Mỗi bước nhận đúng giới hạn này, không phải cả lần chạy. Effort: mức suy nghĩ của Claude cho mỗi bước; Theo role dùng effort ghi ở từng role trong Framework.",
+                  )}
+                </p>
+              </CollapsibleContent>
+            </Card>
+          </Collapsible>
         </div>
         <DialogFooter>
           <span className="mr-auto self-center text-xs text-muted-foreground">{summary(set)}</span>

@@ -2198,4 +2198,6 @@ export const en: Record<string, string> = {
   "Theo role": "From role",
   "effort {n}": "effort {n}",
   "effort theo role": "effort from role",
+  "Chưa ghi lại cách chạy: lần chạy này bắt đầu trước khi ikeTerm lưu nó.": "Not recorded how it ran: this run started before ikeTerm kept it.",
+  "Tùy chỉnh": "Custom",
 };

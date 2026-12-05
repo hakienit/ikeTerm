@@ -640,6 +640,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           createdAt: "2026-12-05T10:00:00Z",
           decidedBy: "desktop",
           trace: {},
+          // what the host keeps of how the run was started
+          settings: { permissions: a.start.permissions, limits: a.start.limits, model: a.start.model, effort: a.start.effort },
           stages: [],
         };
         (state.wfRuns ??= []).unshift(run);
