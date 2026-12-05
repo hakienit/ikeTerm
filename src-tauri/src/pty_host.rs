@@ -83,7 +83,7 @@ impl LinkCore {
                 Ok(Event::Exit { session, .. }) => self.emit.emit(&format!("pty-exit:{session}"), Value::Null),
                 Ok(Event::State { session, desired, observed }) => self.emit.emit(&format!("pty-state:{session}"), json!({ "desired": desired, "observed": observed })),
                 Ok(Event::Host { .. }) => self.emit.emit("host-stopping", Value::Null),
-                Ok(Event::TaskEvent { kind, task, execution, gate, plan }) => self.emit.emit("task-event", json!({ "kind": kind, "task": task, "execution": execution, "gate": gate, "plan": plan })),
+                Ok(Event::TaskEvent { kind, task, execution, gate, plan, run }) => self.emit.emit("task-event", json!({ "kind": kind, "task": task, "execution": execution, "gate": gate, "plan": plan, "run": run })),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     self.lost.store(true, Ordering::Relaxed);

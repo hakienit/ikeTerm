@@ -79,6 +79,9 @@ pub struct RunRequest {
     pub interactive: Option<Spawn>,
     /// A JSON Schema the final answer must fit (Claude: `--json-schema`). The answer still comes as text; whoever asked checks it.
     pub json_schema: Option<String>,
+    /// The run may use exactly the tools of its allow list and no MCP server (Claude: `--tools`, `--strict-mcp-config`). A proposal runs so:
+    /// `--allowedTools` only pre-approves, so without this the tools the user's settings or hooks approve would be there too.
+    pub tools_only: bool,
 }
 
 impl RunRequest {
@@ -98,6 +101,7 @@ impl RunRequest {
             env_remove: vec![],
             interactive: None,
             json_schema: None,
+            tools_only: false,
         }
     }
 }

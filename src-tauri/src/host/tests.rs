@@ -985,6 +985,56 @@ mod service {
     }
 
     #[test]
+    fn a_workflow_is_started_by_the_desktop_only_and_runs_to_the_end_through_the_socket() {
+        use crate::host::workflow::tests::role;
+        let d = dir("wfrun");
+        let rt = running(&d, 60_000);
+        let desktop = HostClient::connect(&d).unwrap();
+        let hook = HostClient::connect_as(&d, Duration::from_secs(5), "hook").unwrap();
+        let _: Empty = desktop.call(Command::TaskWatch(Empty {})).unwrap();
+        let _: RoleOk = desktop.call(Command::RoleSave(role("dev"))).unwrap();
+        let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": { "branch": "b1" } }).to_string();
+        let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
+        let step = |id: &str| WorkflowStep { id: id.into(), role: "dev".into(), task: script.clone() };
+        let stage = |id: &str, steps: Vec<WorkflowStep>| Stage { id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps, fix_loop: None, gate: String::new() };
+        let _: WorkflowOk = desktop.call(Command::WorkflowSave(Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage("s1", vec![step("a")]), stage("s2", vec![step("b")])], builtin: None })).unwrap();
+        let start = WfRunStart { workflow: "wf-1".into(), task: "fix it".into(), ticket: "IKE-9".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+        // a client that is not the Desktop cannot start a run, and nothing is made
+        assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunStart(start.clone()))), ErrorCode::Forbidden);
+        assert!(desktop.call::<WfRunListOk>(Command::WfRunList(WfRunList::default())).unwrap().runs.is_empty());
+        let started: WfRunOk = desktop.call(Command::WfRunStart(start)).unwrap();
+        assert_eq!((started.run.state, started.run.decided_by.as_str()), (RunState::Running, "desktop"));
+        let run = wait_value("the run to end", || {
+            let r = hook.call::<WfRunOk>(Command::WfRunGet(IdRef { id: started.run.id.clone() })).unwrap().run;
+            (r.state != RunState::Running).then_some(r)
+        });
+        assert_eq!(run.state, RunState::Done, "{run:?}");
+        assert_eq!(run.trace.branch.as_deref(), Some("b1"));
+        assert!(run.stages.iter().all(|st| st.state == StepState::Succeeded && st.steps.iter().all(|p| p.task.is_some())));
+        // the Task of a step says which step it is for, and a client cannot start a run on it
+        let step_task = run.stages[0].steps[0].task.clone().unwrap();
+        let got: TaskWithExecutions = desktop.call(Command::TaskGet(IdRef { id: step_task.clone() })).unwrap();
+        assert_eq!(got.task.run, Some(RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into() }));
+        assert_eq!(code_of(desktop.call::<ExecutionOk>(Command::ExecutionStart(ExecutionStart { task: step_task, runtime: Some("fake".into()), ..Default::default() }))), ErrorCode::Forbidden);
+        // a list has the runs without their stages; any client may cancel, and an ended run stays as it ended
+        let list: WfRunListOk = hook.call(Command::WfRunList(WfRunList { workflow: Some("wf-1".into()), ..Default::default() })).unwrap();
+        assert_eq!((list.runs.len(), list.runs[0].stages.len()), (1, 0));
+        assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: run.id.clone() }))), ErrorCode::Exists);
+        assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunGet(IdRef { id: "wr-none".into() }))), ErrorCode::NotFound);
+        // the Desktop heard the run: started, its steps, and done, each with the run and no stages
+        let mut heard: Vec<String> = vec![];
+        while let Ok(Event::TaskEvent { kind, run, .. }) = desktop.recv_event(Duration::from_millis(300)) {
+            if kind.starts_with("wfrun.") {
+                assert!(run.as_ref().is_some_and(|r| r.stages.is_empty()), "{kind}");
+                heard.push(kind);
+            }
+        }
+        assert!(heard.first().is_some_and(|k| k == "wfrun.started") && heard.last().is_some_and(|k| k == "wfrun.done") && heard.iter().any(|k| k == "wfrun.step"), "{heard:?}");
+        let _: Empty = desktop.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+    }
+
+    #[test]
     fn a_gate_is_decided_only_by_a_connection_that_said_desktop_and_the_push_carries_the_gate() {
         let d = dir("gate");
         let rt = running(&d, 60_000);

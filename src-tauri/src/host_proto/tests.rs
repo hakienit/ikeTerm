@@ -298,6 +298,7 @@ fn sample_task() -> Task {
         legacy: Some(Legacy { kind: "card".into(), id: "c1".into() }),
         grant: None,
         plan: None,
+        run: None,
     }
 }
 
@@ -425,7 +426,7 @@ fn a_grant_and_the_gate_commands_have_their_wire_shape_and_an_older_task_reads_w
 
 #[test]
 fn a_task_event_is_pushed_with_its_kind_and_the_execution_it_is_about() {
-    let evt = Frame::Evt(Event::TaskEvent { kind: "task.created".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: None });
+    let evt = Frame::Evt(Event::TaskEvent { kind: "task.created".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: None, run: None });
     let w = wire(&evt);
     assert_eq!((w["t"].as_str(), w["type"].as_str(), w["kind"].as_str()), (Some("evt"), Some("task_event"), Some("task.created")));
     assert_eq!(w["task"]["id"], "tk-0123456789ab");
@@ -539,7 +540,7 @@ fn a_plan_decision_a_cancel_and_a_task_of_a_step_have_their_wire_shape() {
     assert_eq!(serde_json::to_value(&t).unwrap()["plan"], json!({ "plan": "pl-1", "step": "a" }));
     // a push of a plan carries it without steps
     let plan = Plan { id: "pl-1".into(), task_id: "tk-1".into(), state: PlanState::Running, execution: None, created_at: "t".into(), decided_at: Some("d".into()), decided_by: Some("desktop".into()), steps: vec![] };
-    let evt = Frame::Evt(Event::TaskEvent { kind: "plan.step".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: Some(Box::new(plan)) });
+    let evt = Frame::Evt(Event::TaskEvent { kind: "plan.step".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: Some(Box::new(plan)), run: None });
     let w = wire(&evt);
     assert_eq!((w["plan"]["state"].as_str(), w["plan"]["decidedBy"].as_str(), w["plan"].get("steps").is_none()), (Some("running"), Some("desktop"), true));
     roundtrip(evt);
@@ -573,3 +574,44 @@ fn the_workflow_commands_have_their_wire_shape_and_read_the_desktops_framework_j
     roundtrip(req(Command::WorkflowImport(bundle)));
 }
 
+
+#[test]
+fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
+    let req = |cmd: Command| Frame::Req(Request { id: 1, cmd });
+    let c: Command = serde_json::from_value(json!({ "cmd": "wfrun.start", "args": { "workflow": "wf-1", "task": "fix it", "cwd": "/r/app", "maxParallel": 3, "envRemove": ["X"], "grant": { "deny": ["Bash"] } } })).unwrap();
+    let Command::WfRunStart(a) = &c else { panic!() };
+    assert_eq!((a.workflow.as_str(), a.ticket.as_str(), a.max_parallel, a.env_remove.clone(), a.grant.as_ref().unwrap().deny.clone()), ("wf-1", "", Some(3), vec!["X".to_string()], vec!["Bash".to_string()]));
+    assert_eq!(wire(&req(c.clone()))["cmd"], "wfrun.start");
+    roundtrip(req(c));
+    // a field it does not know is refused, not dropped: a start cannot carry what the shape does not have
+    assert!(serde_json::from_value::<Command>(json!({ "cmd": "wfrun.start", "args": { "workflow": "w", "task": "t", "cwd": "/r", "steps": [] } })).is_err());
+    for (cmd, args) in [("wfrun.get", json!({ "id": "wr-1" })), ("wfrun.cancel", json!({ "id": "wr-1" })), ("wfrun.list", json!({ "workflow": "wf-1", "state": "failed", "limit": 5 }))] {
+        let c: Command = serde_json::from_value(json!({ "cmd": cmd, "args": args })).unwrap();
+        assert_eq!(wire(&req(c.clone()))["cmd"], cmd);
+        roundtrip(req(c));
+    }
+    let run = WorkflowRun {
+        id: "wr-1".into(),
+        workflow_id: "wf-1".into(),
+        name: "Ship".into(),
+        task_id: "tk-1".into(),
+        state: RunState::Running,
+        ticket: "IKE-9".into(),
+        created_at: "t".into(),
+        ended_at: None,
+        decided_by: "desktop".into(),
+        trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
+        stages: vec![RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }] }],
+    };
+    let w = serde_json::to_value(&run).unwrap();
+    assert_eq!((w["workflowId"].as_str(), w["state"].as_str(), w["trace"]["liveTest"].as_str(), w["trace"].get("commit").is_none(), w.get("endedAt").is_none()), (Some("wf-1"), Some("running"), Some("pass"), true, true));
+    assert_eq!(w["stages"][0]["steps"][0]["task"], "tk-2");
+    // a push carries the run without stages, and a Task made for a step says which one
+    let evt = Frame::Evt(Event::TaskEvent { kind: "wfrun.step".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: None, run: Some(Box::new(WorkflowRun { stages: vec![], ..run })) });
+    assert_eq!(wire(&evt)["run"]["stages"], json!([]));
+    roundtrip(evt);
+    let mut t = sample_task();
+    t.run = Some(RunLink { run: "wr-1".into(), stage: "s1".into(), step: "a".into() });
+    assert_eq!(serde_json::to_value(&t).unwrap()["run"], json!({ "run": "wr-1", "stage": "s1", "step": "a" }));
+    assert!(serde_json::to_value(sample_task()).unwrap().get("run").is_none());
+}

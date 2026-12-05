@@ -1,7 +1,10 @@
 //! The workflow schema, version 2 (Phase 4, W1; docs/p4-workflow-spec.md): the roles of a team and the workflows made of them. Plain data, no
 //! code. It grows out of the Desktop's Framework (`src/lib/framework.ts`): the same stages, steps by role, fix loop and gate. The host owns
 //! it (`host/store.rs`, `host/workflow.rs`) so that a workflow can run when the app is closed.
+use super::msg::{LimitsArg, PermissionsArg};
+use super::task::{Grant, RunState, StepState};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The schema version a bundle (an exported workflow) carries.
 pub const SCHEMA_VERSION: u32 = 2;
@@ -175,4 +178,125 @@ pub struct BundleOk {
 pub struct ImportedOk {
     pub roles: u32,
     pub workflows: u32,
+}
+
+/// What the steps of a run found, merged: the branch, the commit and the merge request they made, whether the live test passed, and the
+/// report. A later step's value replaces an earlier one's.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTrace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mr: Option<String>,
+    /// `pass` or `fail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_test: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
+}
+
+/// A step of a run and where it stands. What it answered is in the Execution of its Task (`task.get`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStep {
+    pub id: String,
+    pub role: String,
+    /// The Task made for it; none until it starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    pub state: StepState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStage {
+    pub id: String,
+    pub name: String,
+    pub state: StepState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub steps: Vec<RunStep>,
+}
+
+/// One run of a workflow. A list and a push leave out the stages; `wfrun.get` has them.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowRun {
+    pub id: String,
+    pub workflow_id: String,
+    /// The workflow's name when the run began.
+    pub name: String,
+    /// The Task made for the run: it holds the user's words and the Grant.
+    pub task_id: String,
+    pub state: RunState,
+    pub ticket: String,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    pub decided_by: String,
+    #[serde(default)]
+    pub trace: RunTrace,
+    pub stages: Vec<RunStage>,
+}
+
+/// `wfrun.start`: the workflow, the user's words, and how the steps run (the choices `plan.decide` has). Each step runs under the Grant given
+/// here, and starting is the user's decision.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WfRunStart {
+    /// The `id` of a workflow.
+    pub workflow: String,
+    /// What the user wants done: `{{task}}` in the steps.
+    pub task: String,
+    /// `{{ticket}}` in the steps.
+    #[serde(default)]
+    pub ticket: String,
+    /// The folder every step runs in.
+    pub cwd: String,
+    /// `claude` by default.
+    #[serde(default)]
+    pub runtime: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_remove: Vec<String>,
+    #[serde(default)]
+    pub permissions: Option<PermissionsArg>,
+    #[serde(default)]
+    pub limits: Option<LimitsArg>,
+    /// Steps that may run at once in a stage that runs in parallel: 2 by default, held to 1..4.
+    #[serde(default)]
+    pub max_parallel: Option<u32>,
+    #[serde(default)]
+    pub grant: Option<Grant>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WfRunList {
+    #[serde(default)]
+    pub workflow: Option<String>,
+    #[serde(default)]
+    pub state: Option<RunState>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct WfRunOk {
+    pub run: WorkflowRun,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct WfRunListOk {
+    pub runs: Vec<WorkflowRun>,
 }

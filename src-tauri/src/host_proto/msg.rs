@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
-use super::workflow::{FrameworkImport, Role, Workflow, WorkflowBundle};
+use super::workflow::{FrameworkImport, Role, WfRunList, WfRunStart, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -117,6 +117,16 @@ pub enum Command {
     /// The Desktop's Framework, once: refused when the host has a workflow already.
     #[serde(rename = "framework.import")]
     FrameworkImport(FrameworkImport),
+    /// Runs of a workflow (Phase 4, W2), under the cap "workflows". Only a client that said `desktop` in its `hello` may start one.
+    #[serde(rename = "wfrun.start")]
+    WfRunStart(WfRunStart),
+    #[serde(rename = "wfrun.get")]
+    WfRunGet(IdRef),
+    #[serde(rename = "wfrun.list")]
+    WfRunList(WfRunList),
+    /// Stops a run: the steps that have not started will not, and the runs that are going are cancelled.
+    #[serde(rename = "wfrun.cancel")]
+    WfRunCancel(IdRef),
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.
@@ -508,6 +518,9 @@ pub enum Event {
         /// For the `plan.*` kinds: the Plan, without its steps (`plan.get` has them).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plan: Option<Box<Plan>>,
+        /// For the `wfrun.*` kinds: the run of a workflow, without its stages (`wfrun.get` has them).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<Box<WorkflowRun>>,
     },
 }
 

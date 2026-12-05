@@ -64,6 +64,11 @@ text_enum!(
 );
 
 text_enum!(
+    /// Where a run of a workflow stands (Phase 4). The state of a stage and of a step is a `StepState`.
+    RunState { Running = "running", Done = "done", Failed = "failed", Cancelled = "cancelled" }
+);
+
+text_enum!(
     /// How a run of a runtime ended (Phase 2). A terminal run has none: its exit code says.
     RunOutcome { Succeeded = "succeeded", Failed = "failed", Cancelled = "cancelled", LimitReached = "limit_reached" }
 );
@@ -120,6 +125,9 @@ pub struct Task {
     /// The step of a Plan this Task was made for (Phase 3): lets a list tell the Tasks of a Plan from the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<PlanLink>,
+    /// The step of a workflow run this Task was made for (Phase 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunLink>,
 }
 
 /// The delegation contract (Phase 3, docs/p3-orchestrator-spec.md section 4): what every run of a Task may do at most. Set when the Task is
@@ -219,6 +227,15 @@ pub struct Placement {
 #[serde(rename_all = "camelCase")]
 pub struct PlanLink {
     pub plan: String,
+    pub step: String,
+}
+
+/// Which step of which stage of which run of a workflow a Task was made for (Phase 4).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunLink {
+    pub run: String,
+    pub stage: String,
     pub step: String,
 }
 

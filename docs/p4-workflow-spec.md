@@ -2,7 +2,7 @@
 
 Linear: IKE-143 (epic) và các gói W0 đến W5 cùng gói QA (con của IKE-143). Nguồn: `docs/product-goal-v2-discovery.md` mục 5 ("Workflow Platform: schema chuẩn, engine riêng; hợp nhất với mô hình framework hiện có"); nền: `docs/p3-orchestrator-spec.md` (Task, Grant, Gate, Plan, Orchestrator trên host).
 
-Trạng thái: **W0 xong (spec duyệt 2026-12-05).** W1 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
+Trạng thái: **W0 và W1 xong (CI xanh).** W2 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
 
 ## 1. Quyết định đã chốt (hỏi người dùng 2026-12-05)
 
@@ -34,7 +34,7 @@ Trạng thái: **W0 xong (spec duyệt 2026-12-05).** W1 viết xong ở máy n�
 | --- | --- | --- |
 | W0 | Spec này; ticket cho các gói | spec được duyệt, ticket đã tạo |
 | W1 | Schema v2 và nơi lưu trên host: bảng workflow và role (migration 8), kiểm tra hợp lệ, lệnh `workflow.*` và `role.*`, nhập từ Framework, xuất và nhập JSON | test đơn vị, một host thật trong `host_process` |
-| W2 | Engine lõi: WorkflowRun, chặng tuần tự và song song, bước thành Task + Execution headless với `--json-schema`, `{{task}}`, `{{ticket}}`, `{{prev}}`, prompt role (hướng dẫn, đầu vào, đầu ra, khi nào xong, gợi ý MCP, kỹ năng) | test đơn vị với adapter giả, một test haiku thật có tên |
+| W2 | Engine lõi: WorkflowRun, chặng tuần tự và song song, bước thành Task + Execution headless với `--json-schema`, `{{task}}`, `{{ticket}}`, `{{prev}}`, prompt role (hướng dẫn, đầu vào, đầu ra, khi nào xong, gợi ý MCP, kỹ năng) | test đơn vị với adapter giả, một test haiku thật có tên (viết sẵn, chạy tay ở QA) |
 | W3 | Vòng sửa, cổng chặng, chặng thủ công, tổng hợp trace, kết quả chặng | test đơn vị, host thật |
 | W4 | Ràng buộc role với agent của repo (`--agent`), cầu Desktop: lệnh Tauri và kiểu TS, nhập Framework hiện có | test link, kiểu TS |
 | W5 | Kiểm thật: kịch bản `e2e-real` với adapter giả, tài liệu (HANDOFF, README, spec) | CI ba hệ xanh, `real-app-e2e` xanh |
@@ -61,6 +61,22 @@ Mỗi gói: tạo ticket trước khi làm, commit có mã ticket, đóng khi CI
 - Cả `deny_unknown_fields`: một trường lạ bị từ chối, không bị bỏ qua (một bước không thể mang `grant`).
 - Nhật ký chỉ có id và số đếm (`role.saved`, `workflow.saved`, `workflow.imported`, `framework.imported`), không có tên hay chỉ dẫn của người dùng.
 - Chưa có: đẩy sự kiện cho Desktop khi workflow đổi (chỉ Desktop sửa, nên chưa cần), và chưa có chỗ nào dùng workflow để chạy (W2).
+
+### W2: engine lõi (hỏi 2026-12-05, IKE-146)
+
+- **`wfrun.start` chỉ Desktop gọi** (client nói `desktop` trong `hello`; client khác nhận `forbidden`). Lệnh tự tạo một Task gốc giữ lời của người dùng, thư mục và Grant (nếu có); mỗi bước là Task con, như bước của Plan. `wfrun.get`, `wfrun.list`, `wfrun.cancel` (client nào cũng huỷ được, như huỷ Task).
+- **Lưu và bộ nhớ.** `host.db` (migration 9) lưu lần chạy, chặng, bước và liên kết `tasks.run_id/run_stage/run_step` (mỗi bước đúng một Task). Tuỳ chọn chạy (runtime, model, môi trường, quyền, giới hạn) và bản workflow và role lúc bắt đầu chỉ ở bộ nhớ: host khởi động lại thì lần chạy đang diễn ra thất bại với ghi chú "the host restarted", các bước chưa chạy là `skipped`, không tự chạy tiếp.
+- **Một lượt (`engine_pass`) là idempotent**, chạy trên một luồng riêng và được gọi lại mỗi khi có gì đổi (Task của một bước đổi, gate được quyết, huỷ). Nó đọc trạng thái từng bước từ Task của bước đó, bắt đầu các bước được phép (chặng `sequence`: từng bước một, theo thứ tự; chặng `parallel`: tối đa `maxParallel`, mặc định 2, kẹp trong 1 đến 4) và sang chặng sau khi mọi bước của chặng thành công với kết quả đúng schema. Chung khoá `sched` với engine Plan (thứ tự khoá: `sched` rồi `starting`).
+- **Prompt của bước** do host dựng và lưu thành prompt của Task: chỉ dẫn role; đầu vào, đầu ra, khi nào xong; kỹ năng (đọc từ tệp lúc tạo Task: `<thư mục host.db>/skills/<tên>/SKILL.md` hoặc `~/.claude/skills/<tên>/SKILL.md`, mỗi kỹ năng cắt 6000 ký tự, cả bước 12000; thiếu tệp thì bỏ qua và ghi `wfrun.skills_missing` vào nhật ký); gợi ý MCP; việc của bước (đã điền `{{task}}`, `{{ticket}}`, `{{prev}}`) nằm giữa hai dấu `TASK_MARK` và `TASK_END`; cuối cùng là yêu cầu trả `summary`, `findings`, `trace`.
+- **Điền mẫu trong một lượt:** chữ chèn vào (lời người dùng, kết quả của agent) không bao giờ bị điền lại, nên `{{task}}` nằm trong lời người dùng giữ nguyên chữ. `{{prev}}` ở chặng đầu là "(nothing: this is the first stage)".
+- **`{{prev}}` do host dựng**, mỗi bước của chặng trước một đoạn: tên role, summary, findings (mức và chữ); cắt 4 KiB mỗi bước, 16 KiB tổng; mở đầu nói rõ đây là dữ liệu, không phải chỉ thị; bước không có kết quả ghi "(no result)".
+- **Kết quả của bước** theo `RESULT_SCHEMA` (`--json-schema`): `summary`, `findings[{severity: blocker|high|medium|low, text}]`, `trace{branch, commit, mr, liveTest: pass|fail, report}`. Đọc có kiểm: thiếu `summary` hay `findings`, mức lạ, quá cỡ, hoặc không phải JSON thì bước thất bại, ghi chú nêu chỗ sai và không trích chữ của agent. Trace của các bước gộp theo thứ tự, giá trị sau thay giá trị trước, lưu vào lần chạy sau mỗi chặng.
+- **Bước hỏng** (thất bại, bị huỷ, hay kết quả sai) làm hỏng chặng và lần chạy: bước chưa bắt đầu là `skipped`, các chặng sau là `skipped`, bước đang chạy song song được để chạy hết rồi mới kết thúc lần chạy là `failed`. Không thử lại.
+- **Grant:** bước chạy dưới Grant của Task gốc trừ cổng `before_run` (bắt đầu lần chạy thay cổng đó). Cổng `after_result` của các bước chặng trước giữ chặng sau lại tới khi người dùng duyệt; bị từ chối thì chặng sau `skipped` và lần chạy `failed`. Cổng của bước cuối không giữ gì.
+- **Adapter:** `RunRequest.tools_only` (mới) thay cho việc `--tools` đi kèm `--json-schema`: chỉ đề xuất Plan đặt nó, nên bước workflow có schema mà vẫn sửa được. `start_run` nhận `Purpose` (`Plain`, `Proposal`, `Step`).
+- **Chưa làm (W3):** vòng sửa, cổng chặng, chặng thủ công. Workflow có một trong ba thứ đó bị `wfrun.start` từ chối (`invalid_args`, nêu chặng), không bị bỏ qua lặng lẽ.
+- **Nhật ký và push:** chỉ id, trạng thái, id chặng và bước (`wfrun.started`, `wfrun.step`, `wfrun.done`, `wfrun.failed`, `wfrun.cancelled`); không có prompt, kết quả hay ghi chú. Push `task_event` mang trường `run` (lần chạy không có chặng).
+- **Test:** đơn vị với adapter giả (thứ tự, giới hạn song song, `{{prev}}` và điền mẫu, hỏng, huỷ, khởi động lại, cổng, từ chối), migration 8 sang 9, kiểu dây, một host thật qua socket, và `real_claude_whole_workflow_haiku` (đánh dấu `ignored`, chạy tay ở gói QA).
 
 ## 5. Rủi ro và điều chưa biết
 

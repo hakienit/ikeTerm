@@ -120,7 +120,13 @@ impl RuntimeAdapter for FakeAdapter {
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
         // A run that proposes a Plan has the host's instructions after the Task's prompt; the script is the prompt before them.
         // A step that depends on others has their results after its prompt, the same way.
-        let own = req.prompt.split(crate::host::plan::PROPOSAL_MARK).next().unwrap_or("").split(crate::host::plan::RESULTS_MARK).next().unwrap_or("");
+        // A step of a workflow has the script between two marks, with the role's words before it and the host's request after it.
+        use crate::host::steprun::{TASK_END, TASK_MARK};
+        // (a role with no words has nothing before the mark, so the prompt starts with it, without its first newlines)
+        let own = match req.prompt.split_once(TASK_MARK.trim_start()) {
+            Some((_, rest)) => rest.split(TASK_END).next().unwrap_or(""),
+            None => req.prompt.split(crate::host::plan::PROPOSAL_MARK).next().unwrap_or("").split(crate::host::plan::RESULTS_MARK).next().unwrap_or(""),
+        };
         let steps = parse(own, &req.resume)?;
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();

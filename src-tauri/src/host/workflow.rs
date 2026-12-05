@@ -34,7 +34,7 @@ pub fn plain_id(s: &str) -> bool {
 }
 
 /// A word that is safe to put in a command line or a path: one line, no leading `-` or `.`, no separator.
-fn plain_word(s: &str) -> bool {
+pub fn plain_word(s: &str) -> bool {
     !s.is_empty() && s.len() <= LIST_ITEM_MAX && !s.starts_with(['-', '.']) && one_line(s) && !s.contains(['/', '\\', ':'])
 }
 

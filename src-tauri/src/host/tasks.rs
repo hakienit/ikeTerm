@@ -8,8 +8,13 @@ use super::eventlog::EventLog;
 use super::runtime::{HookEvent, Limits, Outcome, Permissions, Registry, RegistryOptions, RunEvent, RunHandle, RunRequest, RunSink, RunState, RuntimeError};
 use super::grant::{self, Effective};
 use super::plan;
+use super::steprun;
+mod engine;
+#[cfg(test)]
+mod engine_tests;
 mod orchestrator;
 mod workflows;
+use engine::RunCtx;
 use orchestrator::PlanRun;
 use super::store::{ExecutionPatch, Store};
 use super::time::now_iso;
@@ -21,6 +26,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
+
+/// What a run of a runtime is for (see `start_run`).
+#[derive(Clone, Copy, PartialEq)]
+enum Purpose {
+    Plain,
+    /// An agent proposing a Plan: it reads, and its answer must fit the Plan schema.
+    Proposal,
+    /// A step of a workflow run: its answer must fit the step result schema.
+    Step,
+}
 
 /// The results `task.get` carries, together (see `get`).
 const RESULTS_BUDGET: usize = 512 * 1024;
@@ -42,6 +57,8 @@ pub struct Tasks {
     sched: Mutex<()>,
     /// How the steps of each Plan that was approved run. Only memory.
     plan_runs: Mutex<HashMap<String, PlanRun>>,
+    /// How the steps of each workflow run go, and the workflow as it was when the run began. Only memory (see `engine.rs`).
+    wf_runs: Mutex<HashMap<String, RunCtx>>,
     /// One change of the roles and workflows at a time (see `workflows.rs`), so a role cannot be deleted while a workflow that uses it is saved.
     library: Mutex<()>,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
@@ -150,7 +167,7 @@ impl Tasks {
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -191,7 +208,7 @@ impl Tasks {
         }
         let _ = self.log.append(execution.map(|e| e.session.as_str()), kind, data);
         // Without the prompt: it can be large, and a push goes to every watcher; `task.get` has it.
-        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))), gate: None, plan: None };
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))), gate: None, plan: None, run: None };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
     }
 
@@ -310,14 +327,18 @@ impl Tasks {
         }
         match a.runtime.as_deref() {
             None | Some("terminal") => self.start_terminal(a),
-            Some(runtime) => self.start_run(a, runtime, false),
+            Some(runtime) => self.start_run(a, runtime, Purpose::Plain),
         }
     }
 
     /// The runs of a step's Task are the orchestrator's: a client may cancel such a Task, not start a run or a proposal on it.
     pub fn refuse_step(&self, id: &str) -> Result<(), ErrorBody> {
-        match self.task(id)?.plan {
-            Some(l) => Err(err(ErrorCode::Forbidden, format!("task {id} is the step {} of plan {}: its runs are the plan's", l.step, l.plan))),
+        let t = self.task(id)?;
+        if let Some(l) = t.plan {
+            return Err(err(ErrorCode::Forbidden, format!("task {id} is the step {} of plan {}: its runs are the plan's", l.step, l.plan)));
+        }
+        match t.run {
+            Some(l) => Err(err(ErrorCode::Forbidden, format!("task {id} is the step {} of run {}: its runs are the run's", l.step, l.run))),
             None => Ok(()),
         }
     }
@@ -426,7 +447,7 @@ impl Tasks {
             "gate": { "id": gate.id, "kind": gate.kind, "state": gate.state, "execution": gate.execution, "decidedBy": gate.decided_by },
         });
         let _ = self.log.append(None, kind, data);
-        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: Some(Box::new(gate.clone())), plan: None };
+        let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: Some(Box::new(gate.clone())), plan: None, run: None };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
     }
 
@@ -463,9 +484,9 @@ impl Tasks {
     /// this run). The adapter says what happens as events, which `run_event` brings to the Execution; the Execution ends when it says
     /// `Finished`. Nothing here is a host session.
     ///
-    /// `proposing`: the run is an agent proposing a Plan. Its answer must fit the Plan schema, and when it ends the answer is checked and
+    /// `purpose` `Proposal`: the run is an agent proposing a Plan. Its answer must fit the Plan schema, and when it ends the answer is checked and
     /// the Plan made (`run_ended`).
-    fn start_run(&self, a: &ExecutionStart, runtime: &str, proposing: bool) -> Result<Execution, ErrorBody> {
+    fn start_run(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose) -> Result<Execution, ErrorBody> {
         let mode = a.mode.unwrap_or(RunMode::Headless);
         if mode == RunMode::Terminal {
             return Err(err(ErrorCode::InvalidArgs, "a run of a runtime is headless or interactive"));
@@ -546,8 +567,15 @@ impl Tasks {
         req.account = a.account.clone();
         req.env = a.env.clone();
         req.env_remove = a.env_remove.clone();
-        if proposing {
-            req.json_schema = Some(plan::SCHEMA.into());
+        let proposing = purpose == Purpose::Proposal;
+        match purpose {
+            Purpose::Plain => {}
+            Purpose::Proposal => {
+                req.json_schema = Some(plan::SCHEMA.into());
+                req.tools_only = true;
+            }
+            // a step of a workflow answers in a shape, and works with the tools its grant allows
+            Purpose::Step => req.json_schema = Some(steprun::RESULT_SCHEMA.into()),
         }
         req.interactive = terminal.map(|(session, cols, rows)| Spawn { session, cols, rows, argv: a.argv.clone(), cwd: Some(req.cwd.clone()), env: a.env.clone(), env_remove: a.env_remove.clone() });
         self.host.run_started();
@@ -609,7 +637,7 @@ impl Tasks {
             return Err(err(ErrorCode::InvalidArgs, "a plan is proposed by a runtime, not a terminal"));
         }
         let runtime = run.runtime.clone().unwrap_or_default();
-        self.start_run(&run, &runtime, true)
+        self.start_run(&run, &runtime, Purpose::Proposal)
     }
 
     pub fn plan_get(&self, id: &str) -> Result<Plan, ErrorBody> {
@@ -783,6 +811,7 @@ impl Tasks {
             }
         }
         self.reconcile_plans();
+        self.reconcile_runs();
         open.len()
     }
 

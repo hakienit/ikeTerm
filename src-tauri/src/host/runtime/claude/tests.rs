@@ -61,6 +61,12 @@ fn a_schema_goes_to_claude_as_json_schema_and_one_that_is_not_json_is_refused() 
     req.json_schema = Some(crate::host::plan::SCHEMA.into());
     let a = build(&launcher(), &req).unwrap().args;
     assert_eq!(a[a.iter().position(|x| x == "--json-schema").unwrap() + 1], crate::host::plan::SCHEMA);
+    assert!(!a.iter().any(|x| x == "--tools"), "a schema alone does not narrow the tools: a step with a schema must be able to edit");
+    req.tools_only = true;
+    req.permissions.allow = vec!["Read".into()];
+    let a = build(&launcher(), &req).unwrap().args;
+    assert_eq!(a[a.iter().position(|x| x == "--tools").unwrap() + 1], "Read");
+    assert!(a.iter().any(|x| x == "--strict-mcp-config"));
     for bad in ["not json".to_string(), "{".repeat(10), format!("\"{}\"", "x".repeat(16 * 1024))] {
         req.json_schema = Some(bad);
         assert!(matches!(build(&launcher(), &req), Err(RuntimeError::Invalid(_))));
@@ -581,6 +587,7 @@ fn real_claude_plan_haiku() {
     req.permissions = Permissions { mode: None, allow: ["Read", "Grep", "Glob"].map(String::from).to_vec(), deny: ["Bash", "Edit", "Write", "NotebookEdit"].map(String::from).to_vec() };
     req.limits = Limits { max_turns: Some(10), max_budget_usd: None, max_seconds: Some(240) };
     req.json_schema = Some(crate::host::plan::SCHEMA.into());
+    req.tools_only = true;
     let sink = Arc::new(Collect::default());
     let mut registry = Registry::new();
     registry.register(Arc::new(ClaudeAdapter::with_launcher(launcher, None)));

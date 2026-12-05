@@ -12,6 +12,7 @@ pub mod eventlog;
 pub mod grant;
 pub mod plan;
 pub mod workflow;
+pub mod steprun;
 pub mod replay;
 pub mod runtime;
 pub use lifecycle::run_cli;

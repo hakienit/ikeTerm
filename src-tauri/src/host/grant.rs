@@ -171,6 +171,7 @@ mod tests {
             legacy: None,
             grant: None,
             plan: None,
+            run: None,
         }
     }
 

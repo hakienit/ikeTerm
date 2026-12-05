@@ -176,6 +176,10 @@ impl Server {
             Command::WorkflowExport(a) => answer(id, self.tasks().and_then(|t| t.workflow_export(&a.id)).map(|bundle| BundleOk { bundle })),
             Command::WorkflowImport(a) => answer(id, self.tasks().and_then(|t| t.workflow_import(&a)).map(|workflow| WorkflowOk { workflow })),
             Command::FrameworkImport(a) => answer(id, self.tasks().and_then(|t| t.framework_import(&a))),
+            Command::WfRunStart(a) => answer(id, self.tasks().and_then(|t| t.wfrun_start(&a, name)).map(|run| WfRunOk { run })),
+            Command::WfRunGet(a) => answer(id, self.tasks().and_then(|t| t.wfrun_get(&a.id)).map(|run| WfRunOk { run })),
+            Command::WfRunList(a) => answer(id, self.tasks().and_then(|t| t.wfrun_list(&a)).map(|runs| WfRunListOk { runs })),
+            Command::WfRunCancel(a) => answer(id, self.tasks().and_then(|t| t.wfrun_cancel(&a.id)).map(|run| WfRunOk { run })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {
                 Ok(tasks) => {
