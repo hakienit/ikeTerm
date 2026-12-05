@@ -99,6 +99,14 @@ export type Fake = {
   hostSessions?: { session: string; pid: number | null; desired: string; observed: string; argv: string[]; cwd: string | null }[];
   /** What `pty_attach` says of the replay. */
   hostTruncated?: boolean;
+  /** The host holds workflows (Phase 4): `host_status` says so, and the `workflow_list` / `wfrun_*` / `gate_list` commands answer from the three below. */
+  hostWorkflows?: boolean;
+  /** What `workflow_list` returns; `framework_import` fills it from what it is given. */
+  wfWorkflows?: { id: string; name: string; description: string; stages: number; steps: number; builtin: boolean }[];
+  /** The runs the host holds, with their stages (`wfrun_list` leaves the stages out, like the host). */
+  wfRuns?: any[];
+  /** What `gate_list` returns. */
+  wfGates?: any[];
   /** Why `host_status` says there is no host (it could not start). */
   hostDown?: string | null;
   /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
@@ -604,8 +612,43 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         pid: state.hostDown ? null : 4242,
         lost: false,
         reason: state.hostDown ?? null,
+        workflows: state.hostWorkflows ?? false,
         sessions: state.hostSessions ?? [],
       }),
+      workflow_list: () => state.wfWorkflows ?? [],
+      framework_import: (a) => {
+        state.wfWorkflows = a.import.workflows.map((x: any) => ({
+          id: x.id,
+          name: x.name,
+          description: x.description ?? "",
+          stages: x.stages.length,
+          steps: x.stages.reduce((n: number, g: any) => n + g.steps.length, 0),
+          builtin: !!x.builtin,
+        }));
+        return { roles: a.import.roles.length, workflows: a.import.workflows.length };
+      },
+      wfrun_list: () => (state.wfRuns ?? []).map((r: any) => ({ ...r, stages: [] })),
+      wfrun_get: (a) => (state.wfRuns ?? []).find((r: any) => r.id === a.id),
+      wfrun_start: (a) => {
+        const run = {
+          id: "wr-new",
+          workflowId: a.start.workflow,
+          name: "New run",
+          taskId: "tk-1",
+          state: "running",
+          ticket: "",
+          createdAt: "2026-12-05T10:00:00Z",
+          decidedBy: "desktop",
+          trace: {},
+          stages: [],
+        };
+        (state.wfRuns ??= []).unshift(run);
+        return run;
+      },
+      wfrun_cancel: (a) => (state.wfRuns ?? []).find((r: any) => r.id === a.id),
+      wfrun_stage_done: (a) => (state.wfRuns ?? []).find((r: any) => r.id === a.id),
+      gate_list: () => state.wfGates ?? [],
+      gate_decide: (a) => ({ id: a.id }),
       pty_attach: () => ({ fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 }),
       pty_detach: () => null,
       quit_app: () => null,

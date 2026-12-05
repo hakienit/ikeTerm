@@ -507,6 +507,9 @@ impl Tasks {
         if a.resume.as_deref().is_some_and(|r| r != "last") {
             return Err(err(ErrorCode::InvalidArgs, "resume is \"last\""));
         }
+        if a.agent.as_ref().is_some_and(|n| !super::workflow::plain_word(n)) || (a.agent.is_some() && mode != RunMode::Headless) {
+            return Err(err(ErrorCode::InvalidArgs, "an agent is one plain word, for a headless run"));
+        }
         if a.prompt.as_ref().is_some_and(|p| p.len() > super::store::PROMPT_MAX) {
             return Err(err(ErrorCode::InvalidArgs, "the prompt is too long"));
         }
@@ -570,6 +573,7 @@ impl Tasks {
         req.account = a.account.clone();
         req.env = a.env.clone();
         req.env_remove = a.env_remove.clone();
+        req.agent = a.agent.clone();
         let proposing = purpose == Purpose::Proposal;
         match purpose {
             Purpose::Plain => {}

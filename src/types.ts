@@ -118,6 +118,7 @@ export type HostStatus = {
   reason: string | null;
   /** The host understands Tasks. */ tasks: boolean;
   /** The host holds Grants, Gates and Plans: a Task is made with a grant only when this is true (`taskArgs`). */ delegation: boolean;
+  /** The host holds roles, workflows and their runs (Phase 4). */ workflows: boolean;
   sessions: HostSession[];
 };
 

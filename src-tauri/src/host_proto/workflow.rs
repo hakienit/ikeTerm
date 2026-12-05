@@ -221,6 +221,9 @@ pub struct RunStage {
     /// The round of the fix loop the stage is in: 0 for the first run of its steps.
     #[serde(default)]
     pub round: u32,
+    /// The stage waits for the user to say it is done (`wfrun.stage_done`): the engine runs nothing in it.
+    #[serde(default)]
+    pub manual: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     pub steps: Vec<RunStep>,
@@ -276,6 +279,10 @@ pub struct WfRunStart {
     pub permissions: Option<PermissionsArg>,
     #[serde(default)]
     pub limits: Option<LimitsArg>,
+    /// A repo agent for a role: `roleId` to the name of an agent in the repo (`.claude/agents`), which that role's steps work as. Roles not
+    /// named here work as the run does. For `claude` only: the host never reads the agent's file, and the name is one plain word.
+    #[serde(default)]
+    pub agents: BTreeMap<String, String>,
     /// Steps that may run at once in a stage that runs in parallel: 2 by default, held to 1..4.
     #[serde(default)]
     pub max_parallel: Option<u32>,

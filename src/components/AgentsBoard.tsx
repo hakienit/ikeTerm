@@ -100,6 +100,8 @@ type Props = {
   onJob?: (job: Job, d: JobDo) => void;
   /** The Tasks pane (tickets to give to agents), shown as one of the board's ways of looking. */
   tasks?: ReactNode;
+  /** The workflow runs pane (runs the host holds), shown as one of the board's ways of looking. */
+  runs?: ReactNode;
   /** Tickets the Tasks pane has read, for the count on its button; null until the user has opened it once. */
   ticketCount?: number | null;
   /** Repos that have a running Monitor of kind issue, review or ci: the others get the button that makes one. */
@@ -298,15 +300,15 @@ export function AgentsBoard(props: Props) {
       // not kept
     }
   };
-  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks">(() => {
+  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs">(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
-      return saved === "list" || saved === "quality" || saved === "tasks" ? saved : "board";
+      return saved === "list" || saved === "quality" || saved === "tasks" || saved === "runs" ? saved : "board";
     } catch {
       return "board";
     }
   });
-  const pickLayout = (next: "list" | "board" | "quality" | "tasks") => {
+  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs") => {
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -493,6 +495,11 @@ export function AgentsBoard(props: Props) {
           {props.tasks && (
             <Button size="sm" variant="outline" onClick={() => pickLayout("tasks")}>
               {tr("Việc")}
+            </Button>
+          )}
+          {props.runs && (
+            <Button size="sm" variant="outline" onClick={() => pickLayout("runs")}>
+              {tr("Quy trình")}
             </Button>
           )}
           <Button size="sm" variant="outline" onClick={() => pickLayout("quality")}>
@@ -850,6 +857,7 @@ export function AgentsBoard(props: Props) {
                     {badge("tasks", props.ticketCount)}
                   </>,
                 ],
+                ...(props.runs ? [["runs", tr("Quy trình")] as const] : []),
                 [
                   "quality",
                   <>
@@ -866,7 +874,7 @@ export function AgentsBoard(props: Props) {
                 ],
               ]}
             />
-            {layout !== "tasks" && (
+            {layout !== "tasks" && layout !== "runs" && (
               <>
                 <Segmented
                   label={tr("Phạm vi")}
@@ -896,6 +904,7 @@ export function AgentsBoard(props: Props) {
           {layout === "list" && groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
           {layout === "board" && board()}
           {layout === "tasks" && props.tasks}
+          {layout === "runs" && props.runs}
           {layout === "quality" && (
             <QualityPanel
               repo={scope === "repo" ? repo : null}

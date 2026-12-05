@@ -264,6 +264,9 @@ pub struct LimitsArg {
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionStart {
     pub task: String,
+    /// A repo agent the run works as (Claude: `--agent`), by name: one plain word, never a flag. A headless run only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     #[serde(default)]
     pub session: Option<String>,
     #[serde(default)]

@@ -161,7 +161,9 @@ ALTER TABLE wf_run_stages ADD COLUMN round INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE gates ADD COLUMN run_id TEXT;
 ALTER TABLE gates ADD COLUMN run_stage TEXT;
 ALTER TABLE gates ADD COLUMN label TEXT;
-CREATE UNIQUE INDEX gates_stage ON gates(run_id, run_stage) WHERE kind = 'stage';"];
+CREATE UNIQUE INDEX gates_stage ON gates(run_id, run_stage) WHERE kind = 'stage';",
+// Phase 4, W4: whether a stage waits for the user (a manual stage), so a client need not guess it.
+"ALTER TABLE wf_run_stages ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -217,8 +219,13 @@ pub(super) fn new_id(prefix: &str) -> Result<String, String> {
     Ok(format!("{prefix}-{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))
 }
 
-/// A stage of a new run: its id, its name, and `(step id, role id)` for each step.
-pub type RunStageSeed = (String, String, Vec<(String, String)>);
+/// A stage of a new run: its id and name, whether it is manual, and `(step id, role id)` for each step.
+pub struct RunStageSeed {
+    pub id: String,
+    pub name: String,
+    pub manual: bool,
+    pub steps: Vec<(String, String)>,
+}
 
 /// What `wfrun_create` keeps: `stages` is `(stage id, name, [(step id, role id)])` in order.
 pub struct NewRun<'a> {
@@ -253,7 +260,7 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
 
 fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
     let Some(mut run) = c.query_row(&format!("{RUN_SELECT} WHERE id = ?1"), [id], run_row).optional().map_err(db_err)? else { return Ok(None) };
-    let mut stages = c.prepare("SELECT stage, name, state, note, round FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
+    let mut stages = c.prepare("SELECT stage, name, state, note, round, manual FROM wf_run_stages WHERE run_id = ?1 ORDER BY ord").map_err(db_err)?;
     let mut steps = c
         .prepare(
             "SELECT step, role, state, note, (SELECT id FROM tasks WHERE run_id = wf_run_steps.run_id AND run_stage = wf_run_steps.stage AND run_step = wf_run_steps.step
@@ -262,17 +269,17 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
         )
         .map_err(db_err)?;
     let heads = stages
-        .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?, r.get::<_, u32>(4)?)))
+        .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?, r.get::<_, u32>(4)?, r.get::<_, bool>(5)?)))
         .map_err(db_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_err)?;
-    for (stage, name, state, note, round) in heads {
+    for (stage, name, state, note, round, manual) in heads {
         let list = steps
             .query_map(params![id, stage], |r| Ok(RunStep { id: r.get(0)?, role: r.get(1)?, state: word(r, 2, StepState::parse)?, note: r.get(3)?, task: r.get(4)? }))
             .map_err(db_err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_err)?;
-        run.stages.push(RunStage { id: stage, name, state, round, note, steps: list });
+        run.stages.push(RunStage { id: stage, name, state, round, manual, note, steps: list });
     }
     Ok(Some(run))
 }
@@ -716,10 +723,10 @@ impl Store {
             params![id, n.workflow_id, n.name, n.snapshot, n.task_id, n.ticket, trace, n.decided_by, now],
         )
         .map_err(db_err)?;
-        for (i, (stage, name, steps)) in n.stages.iter().enumerate() {
-            tx.execute("INSERT INTO wf_run_stages (run_id, stage, ord, name, state) VALUES (?1, ?2, ?3, ?4, 'pending')", params![id, stage, i as i64, name]).map_err(db_err)?;
-            for (j, (step, role)) in steps.iter().enumerate() {
-                tx.execute("INSERT INTO wf_run_steps (run_id, stage, step, ord, role, state) VALUES (?1, ?2, ?3, ?4, ?5, 'pending')", params![id, stage, step, j as i64, role]).map_err(db_err)?;
+        for (i, st) in n.stages.iter().enumerate() {
+            tx.execute("INSERT INTO wf_run_stages (run_id, stage, ord, name, state, manual) VALUES (?1, ?2, ?3, ?4, 'pending', ?5)", params![id, st.id, i as i64, st.name, st.manual]).map_err(db_err)?;
+            for (j, (step, role)) in st.steps.iter().enumerate() {
+                tx.execute("INSERT INTO wf_run_steps (run_id, stage, step, ord, role, state) VALUES (?1, ?2, ?3, ?4, ?5, 'pending')", params![id, st.id, step, j as i64, role]).map_err(db_err)?;
             }
         }
         tx.commit().map_err(db_err)?;
@@ -1503,10 +1510,12 @@ mod tests {
         let d = dir("wf-run");
         let s = Store::open(&d).unwrap();
         let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
-        let stages = vec![("s1".to_string(), "Build".to_string(), vec![("a".to_string(), "dev".to_string()), ("b".to_string(), "qa".to_string())]), ("s2".to_string(), "Ship".to_string(), vec![("c".to_string(), "dev".to_string())])];
+        let seed = |id: &str, name: &str, manual: bool, steps: &[(&str, &str)]| RunStageSeed { id: id.into(), name: name.into(), manual, steps: steps.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
+        let stages = vec![seed("s1", "Build", false, &[("a", "dev"), ("b", "qa")]), seed("s2", "Ship", true, &[("c", "dev")])];
         let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", stages: &stages }).unwrap();
         assert_eq!((run.state, run.ticket.as_str(), run.stages.len(), run.stages[0].steps.len()), (RunState::Running, "IKE-9", 2, 2));
         assert!(run.stages.iter().all(|st| st.state == StepState::Pending && st.steps.iter().all(|p| p.state == StepState::Pending && p.task.is_none())));
+        assert_eq!(run.stages.iter().map(|st| st.manual).collect::<Vec<_>>(), [false, true]);
         assert_eq!(s.wfruns_open().unwrap(), std::slice::from_ref(&run.id));
         // a state, a note and the trace are kept; a note that is not given leaves the one there
         s.wfstep_set(&run.id, "s1", "a", StepState::Failed, Some("boom")).unwrap();
@@ -1565,7 +1574,8 @@ mod tests {
         let d = dir("wf-round");
         let s = Store::open(&d).unwrap();
         let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
-        let stages = vec![("s1".to_string(), "Build".to_string(), vec![("a".to_string(), "dev".to_string())]), ("s2".to_string(), "Ship".to_string(), vec![("c".to_string(), "dev".to_string())])];
+        let seed = |id: &str, name: &str, steps: &[(&str, &str)]| RunStageSeed { id: id.into(), name: name.into(), manual: false, steps: steps.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
+        let stages = vec![seed("s1", "Build", &[("a", "dev")]), seed("s2", "Ship", &[("c", "dev")])];
         let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", stages: &stages }).unwrap();
         let new = NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None };
         let link = |step: &str, round: u32| RunLink { run: run.id.clone(), stage: "s1".into(), step: step.into(), round };

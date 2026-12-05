@@ -42,6 +42,8 @@ pub struct LinkCore {
     /// The host holds Grants, Gates and Plans (its `hello` lists the cap `delegation`). A host without it ignores a `grant` it is sent, and
     /// would run the Task with no ceiling, so a Grant is never sent to one.
     delegation: bool,
+    /// The host holds roles, workflows and their runs (its `hello` lists the cap `workflows`).
+    workflows: bool,
 }
 
 fn failed(e: crate::host::client::ClientError) -> String {
@@ -67,7 +69,8 @@ impl LinkCore {
         }
         let runtimes = if client.hello.caps.iter().any(|c| c == CAP_RUNTIME) { client.hello.runtimes.clone() } else { vec![] };
         let delegation = tasks && client.hello.caps.iter().any(|c| c == CAP_DELEGATION);
-        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation });
+        let workflows = tasks && client.hello.caps.iter().any(|c| c == CAP_WORKFLOWS);
+        let core = Arc::new(LinkCore { client, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows });
         let c = core.clone();
         std::thread::spawn(move || c.pump());
         core
@@ -101,6 +104,10 @@ impl LinkCore {
 
     pub fn has_delegation(&self) -> bool {
         self.delegation
+    }
+
+    pub fn has_workflows(&self) -> bool {
+        self.workflows
     }
 
     fn check(&self) -> Result<(), String> {
@@ -169,6 +176,84 @@ impl LinkCore {
                 "this host does not support delegation (grants, gates, plans) yet; stop its terminals and open ikeTerm again to use the new host",
             ))
         }
+    }
+
+    /// The workflow commands (roles, workflows, runs), or why this host has none.
+    fn workflowed(&self) -> Result<&HostClient, String> {
+        let client = self.tasks()?;
+        if self.workflows {
+            Ok(client)
+        } else {
+            Err(crate::lang::tr(
+                "host này chưa hỗ trợ workflow (vai trò, quy trình, lần chạy); dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host does not support workflows (roles, workflows, runs) yet; stop its terminals and open ikeTerm again to use the new host",
+            ))
+        }
+    }
+
+    pub fn role_save(&self, r: Role) -> Result<Role, String> {
+        self.workflowed()?.call::<RoleOk>(Command::RoleSave(r)).map(|o| o.role).map_err(failed)
+    }
+
+    pub fn role_list(&self) -> Result<Vec<Role>, String> {
+        self.workflowed()?.call::<RoleListOk>(Command::RoleList(Empty {})).map(|o| o.roles).map_err(failed)
+    }
+
+    pub fn role_delete(&self, id: &str) -> Result<(), String> {
+        self.workflowed()?.call::<Empty>(Command::RoleDelete(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
+    }
+
+    pub fn workflow_save(&self, w: Workflow) -> Result<Workflow, String> {
+        self.workflowed()?.call::<WorkflowOk>(Command::WorkflowSave(w)).map(|o| o.workflow).map_err(failed)
+    }
+
+    pub fn workflow_get(&self, id: &str) -> Result<Workflow, String> {
+        self.workflowed()?.call::<WorkflowOk>(Command::WorkflowGet(IdRef { id: id.to_string() })).map(|o| o.workflow).map_err(failed)
+    }
+
+    pub fn workflow_list(&self) -> Result<Vec<WorkflowSummary>, String> {
+        self.workflowed()?.call::<WorkflowListOk>(Command::WorkflowList(Empty {})).map(|o| o.workflows).map_err(failed)
+    }
+
+    pub fn workflow_delete(&self, id: &str) -> Result<(), String> {
+        self.workflowed()?.call::<Empty>(Command::WorkflowDelete(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
+    }
+
+    pub fn workflow_export(&self, id: &str) -> Result<WorkflowBundle, String> {
+        self.workflowed()?.call::<BundleOk>(Command::WorkflowExport(IdRef { id: id.to_string() })).map(|o| o.bundle).map_err(failed)
+    }
+
+    pub fn workflow_import(&self, b: WorkflowBundle) -> Result<Workflow, String> {
+        self.workflowed()?.call::<WorkflowOk>(Command::WorkflowImport(b)).map(|o| o.workflow).map_err(failed)
+    }
+
+    /// The Desktop's Framework, once: a host that has a workflow refuses it (`exists`).
+    pub fn framework_import(&self, fi: FrameworkImport) -> Result<ImportedOk, String> {
+        self.workflowed()?.call::<ImportedOk>(Command::FrameworkImport(fi)).map_err(failed)
+    }
+
+    /// Starts a workflow; the host takes the start from this link only (it said `desktop`). The runtime the steps run on must be one the host has.
+    pub fn wfrun_start(&self, a: WfRunStart) -> Result<WorkflowRun, String> {
+        let client = self.workflowed()?;
+        self.runtime_known(a.runtime.as_deref().unwrap_or("claude"))?;
+        client.call::<WfRunOk>(Command::WfRunStart(a)).map(|o| o.run).map_err(failed)
+    }
+
+    pub fn wfrun_get(&self, id: &str) -> Result<WorkflowRun, String> {
+        self.workflowed()?.call::<WfRunOk>(Command::WfRunGet(IdRef { id: id.to_string() })).map(|o| o.run).map_err(failed)
+    }
+
+    pub fn wfrun_list(&self, q: WfRunList) -> Result<Vec<WorkflowRun>, String> {
+        self.workflowed()?.call::<WfRunListOk>(Command::WfRunList(q)).map(|o| o.runs).map_err(failed)
+    }
+
+    pub fn wfrun_cancel(&self, id: &str) -> Result<WorkflowRun, String> {
+        self.workflowed()?.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: id.to_string() })).map(|o| o.run).map_err(failed)
+    }
+
+    /// The user says a manual stage is done or failed.
+    pub fn wfrun_stage_done(&self, a: WfStageDone) -> Result<WorkflowRun, String> {
+        self.workflowed()?.call::<WfRunOk>(Command::WfRunStageDone(a)).map(|o| o.run).map_err(failed)
     }
 
     /// A Task made with a grant needs a host that holds it: an older host would drop the grant and run the Task with no ceiling.
@@ -421,14 +506,16 @@ pub struct HostStatus {
     tasks: bool,
     /// The host holds Grants, Gates and Plans: a Task is made with a grant only when this is true.
     delegation: bool,
+    /// The host holds roles, workflows and their runs.
+    workflows: bool,
     sessions: Vec<SessionInfo>,
 }
 
 #[tauri::command]
 pub fn host_status(link: State<HostLink>) -> HostStatus {
     match link.core() {
-        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), sessions: core.sessions() },
-        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, delegation: false, sessions: vec![] },
+        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), sessions: core.sessions() },
+        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, delegation: false, workflows: false, sessions: vec![] },
     }
 }
 
@@ -489,6 +576,85 @@ pub fn plan_decide(
 #[tauri::command]
 pub fn plan_cancel(link: State<HostLink>, id: String) -> Result<Plan, String> {
     link.connected()?.plan_cancel(&id)
+}
+
+/// The roles and workflows the host owns (Phase 4). Each answers with the host's reason when there is no host, or when it has no workflows.
+#[tauri::command]
+pub fn role_save(link: State<HostLink>, role: Role) -> Result<Role, String> {
+    link.connected()?.role_save(role)
+}
+
+#[tauri::command]
+pub fn role_list(link: State<HostLink>) -> Result<Vec<Role>, String> {
+    link.connected()?.role_list()
+}
+
+#[tauri::command]
+pub fn role_delete(link: State<HostLink>, id: String) -> Result<(), String> {
+    link.connected()?.role_delete(&id)
+}
+
+#[tauri::command]
+pub fn workflow_save(link: State<HostLink>, workflow: Workflow) -> Result<Workflow, String> {
+    link.connected()?.workflow_save(workflow)
+}
+
+#[tauri::command]
+pub fn workflow_get(link: State<HostLink>, id: String) -> Result<Workflow, String> {
+    link.connected()?.workflow_get(&id)
+}
+
+#[tauri::command]
+pub fn workflow_list(link: State<HostLink>) -> Result<Vec<WorkflowSummary>, String> {
+    link.connected()?.workflow_list()
+}
+
+#[tauri::command]
+pub fn workflow_delete(link: State<HostLink>, id: String) -> Result<(), String> {
+    link.connected()?.workflow_delete(&id)
+}
+
+#[tauri::command]
+pub fn workflow_export(link: State<HostLink>, id: String) -> Result<WorkflowBundle, String> {
+    link.connected()?.workflow_export(&id)
+}
+
+#[tauri::command]
+pub fn workflow_import(link: State<HostLink>, bundle: WorkflowBundle) -> Result<Workflow, String> {
+    link.connected()?.workflow_import(bundle)
+}
+
+/// The Desktop's Framework, once, into a host that has no workflow yet.
+#[tauri::command]
+pub fn framework_import(link: State<HostLink>, import: FrameworkImport) -> Result<ImportedOk, String> {
+    link.connected()?.framework_import(import)
+}
+
+/// The user starts a workflow: `start` says what to do and how the steps run, and (in `agents`) which repo agent each role works as.
+#[tauri::command]
+pub fn wfrun_start(link: State<HostLink>, start: WfRunStart) -> Result<WorkflowRun, String> {
+    link.connected()?.wfrun_start(start)
+}
+
+#[tauri::command]
+pub fn wfrun_get(link: State<HostLink>, id: String) -> Result<WorkflowRun, String> {
+    link.connected()?.wfrun_get(&id)
+}
+
+#[tauri::command]
+pub fn wfrun_list(link: State<HostLink>, workflow: Option<String>, state: Option<RunState>, limit: Option<u32>) -> Result<Vec<WorkflowRun>, String> {
+    link.connected()?.wfrun_list(WfRunList { workflow, state, limit })
+}
+
+#[tauri::command]
+pub fn wfrun_cancel(link: State<HostLink>, id: String) -> Result<WorkflowRun, String> {
+    link.connected()?.wfrun_cancel(&id)
+}
+
+/// The user's word that a manual stage is done (`ok`) or failed. The page calls this only from what the user clicked.
+#[tauri::command]
+pub fn wfrun_stage_done(link: State<HostLink>, id: String, stage: String, ok: bool, note: Option<String>) -> Result<WorkflowRun, String> {
+    link.connected()?.wfrun_stage_done(WfStageDone { id, stage, ok, note })
 }
 
 #[tauri::command]
@@ -912,6 +1078,74 @@ mod tests {
         assert!(core.plan_cancel(&plan.id).is_err(), "a plan that ended stays as it ended");
         let err = core.plan_decide(PlanDecide { id: plan.id.clone(), approve: true, runtime: Some("codex".into()), ..Default::default() }).unwrap_err();
         assert!(err.contains("codex"), "{err}");
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn roles_workflows_and_runs_go_through_the_link_of_a_host_that_has_the_workflows_cap() {
+        let (d, rt, core, page) = linked("wfcap");
+        assert!(core.has_workflows());
+        let role = |id: &str| Role { id: id.into(), name: id.into(), instruction: "You work.".into(), ..Default::default() };
+        // the Framework comes in once; the host answers `exists` after that, and what is there stays
+        let step = |id: &str, task: &str| WorkflowStep { id: id.into(), role: "dev".into(), task: task.into() };
+        let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": {} }).to_string();
+        let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
+        let stage = |id: &str, mode: StageMode, task: &str| Stage { id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode, steps: vec![step("a", task)], fix_loop: None, gate: String::new() };
+        let wf = Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage("s1", StageMode::Auto, &script), stage("s2", StageMode::Manual, "by hand")], builtin: None };
+        let counts = core.framework_import(FrameworkImport { roles: vec![role("dev")], workflows: vec![wf.clone()] }).unwrap();
+        assert_eq!((counts.roles, counts.workflows), (1, 1));
+        let again = core.framework_import(FrameworkImport { roles: vec![role("dev")], workflows: vec![wf.clone()] }).unwrap_err();
+        assert!(again.contains("imported once"), "{again}");
+        assert_eq!(core.workflow_list().unwrap()[0].stages, 2);
+        assert_eq!(core.workflow_get("wf-1").unwrap(), wf);
+        core.role_save(role("qa")).unwrap();
+        assert_eq!(core.role_list().unwrap().len(), 2);
+        core.role_delete("qa").unwrap();
+        assert!(core.role_delete("dev").unwrap_err().contains("wf-1"), "a workflow uses it");
+        let bundle = core.workflow_export("wf-1").unwrap();
+        assert_eq!(core.workflow_import(bundle).unwrap().name, "Ship (2)");
+        core.workflow_delete(&core.workflow_list().unwrap()[1].id).unwrap();
+        // a run: the link is the Desktop, so it starts; a runtime the host does not have is refused before anything is sent
+        let start = WfRunStart { workflow: "wf-1".into(), task: "fix it".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+        let err = core.wfrun_start(WfRunStart { runtime: Some("codex".into()), ..start.clone() }).unwrap_err();
+        assert!(err.contains("codex"), "{err}");
+        let run = core.wfrun_start(start).unwrap();
+        assert_eq!((run.state, run.decided_by.as_str()), (RunState::Running, "desktop"));
+        wait(20, "the manual stage to wait", || core.wfrun_get(&run.id).map(|r| r.stages[1].state == StepState::Running).unwrap_or(false));
+        // the page is told of each change, with the run and no stages
+        wait(20, "the run to be pushed", || task_events(&page).iter().any(|(k, _)| k == "wfrun.step"));
+        let done = core.wfrun_stage_done(WfStageDone { id: run.id.clone(), stage: "s2".into(), ok: true, note: None }).unwrap();
+        assert_eq!(done.id, run.id);
+        wait(20, "the run to be done", || core.wfrun_get(&run.id).map(|r| r.state == RunState::Done).unwrap_or(false));
+        assert_eq!(core.wfrun_list(WfRunList { state: Some(RunState::Done), ..Default::default() }).unwrap().len(), 1);
+        assert!(core.wfrun_cancel(&run.id).unwrap_err().contains("ended already"));
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_host_without_the_workflows_cap_is_never_sent_a_workflow_command() {
+        let d = dir("nowf");
+        let rt = start(HostOptions::new(&d)).unwrap();
+        let page = Arc::new(Page::default());
+        let mut client = HostClient::connect(&d).unwrap();
+        // the host of the release before: Tasks, runtimes and delegation, and no workflows
+        client.hello.caps = vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string()];
+        let core = LinkCore::start(client, page, false);
+        assert!(!core.has_workflows() && core.has_delegation());
+        let refused = |r: Result<(), String>| assert!(r.unwrap_err().contains("workflow"));
+        refused(core.role_list().map(|_| ()));
+        refused(core.workflow_list().map(|_| ()));
+        refused(core.framework_import(FrameworkImport::default()).map(|_| ()));
+        refused(core.wfrun_list(WfRunList::default()).map(|_| ()));
+        refused(core.wfrun_start(WfRunStart::default()).map(|_| ()));
+        // a host with no Tasks has no workflows either, whatever it lists
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.caps = vec![CAP_WORKFLOWS.to_string()];
+        assert!(!LinkCore::start(client, Arc::new(Page::default()), false).has_workflows());
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);

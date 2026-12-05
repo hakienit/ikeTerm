@@ -50,6 +50,7 @@ import { addIncident, numberOf, observe, ticketRef, validBranch } from "@/lib/tr
 import { closeViaFor } from "@/lib/framework";
 import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { TasksView } from "@/components/TasksView";
+import { WorkflowRunsView } from "@/components/WorkflowRunsView";
 import { readTicket } from "@/lib/useTickets";
 import { taskText, type Ticket, type TicketDetail, type TicketSource } from "@/lib/tickets";
 import { SkillDialog } from "@/components/SkillDialog";
@@ -179,7 +180,7 @@ export default function App() {
   const [newTaskRepo, setNewTaskRepo] = useState<string | null>(null);
   const [runTarget, setRunTarget] = useState<RunTarget | null>(null);
   const { rules: gateRules, save: saveGateRules } = useGateRules();
-  const { fw: framework, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
+  const { fw: framework, ready: frameworkReady, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
   const { jobs, add: addJob, patch: patchJob } = useJobs();
   const { store: assigns, update: updateAssigns, peek: peekAssigns } = useAssignments();
   /** The active tab's repo workflows for the quick actions panel, left out where the repo's lead picks them. */
@@ -1418,6 +1419,7 @@ export default function App() {
                       onMove={moveCard}
                     />
                   }
+                  runs={<WorkflowRunsView fw={framework} ready={frameworkReady && !frameworkBroken} repos={recent} />}
                   tabs={agentTabs}
                   repo={repo}
                   activity={activity}

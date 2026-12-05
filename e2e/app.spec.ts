@@ -8143,3 +8143,68 @@ test("Settings: when the system refuses the host at login, the reason shows and 
   await page.getByRole("button", { name: "Bỏ thay đổi" }).click();
   await expect(sw).not.toBeChecked();
 });
+
+test("Agents, Quy trình: the Framework goes to a host that has no workflow once, runs show their stages, and the user answers a gate and a manual stage", async ({
+  page,
+}) => {
+  const step = (id: string, state: string) => ({ id, role: "dev", state });
+  const run = {
+    id: "wr-1",
+    workflowId: "wf",
+    name: "Feature to MR",
+    taskId: "tk-9",
+    state: "running",
+    ticket: "IKE-1",
+    createdAt: "2026-12-05T10:00:00Z",
+    decidedBy: "desktop",
+    trace: { branch: "ike-1-filter" },
+    stages: [
+      { id: "build", name: "Build", state: "succeeded", round: 0, manual: false, steps: [step("a", "succeeded")] },
+      { id: "video", name: "Quay video", state: "running", round: 0, manual: true, steps: [step("b", "pending")] },
+      { id: "check", name: "Kiểm thử", state: "pending", round: 1, manual: false, steps: [step("c", "pending")] },
+    ],
+  };
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [],
+    wfRuns: [run],
+    wfGates: [
+      {
+        id: "gt-1",
+        taskId: "tk-9",
+        kind: "stage",
+        state: "pending",
+        execution: null,
+        createdAt: "2026-12-05T10:00:00Z",
+        decidedAt: null,
+        decidedBy: null,
+        run: "wr-1",
+        stage: "check",
+        label: "Sang merge request?",
+      },
+    ],
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  // no tab is open, so the board is empty and offers the other views as buttons
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  const view = page.getByTestId("workflow-runs");
+  await expect(view.getByText("1 lần chạy")).toBeVisible();
+  // the Framework is handed over once, and the host now has the workflows
+  await expect.poll(async () => (await callsTo(page, "framework_import")).length).toBe(1);
+  await expect(view.getByRole("button", { name: "Chạy quy trình" })).toBeEnabled();
+  await view.getByTestId("run-wr-1").click();
+  await expect(view.getByTestId("run-stage-build")).toContainText("Xong");
+  await expect(view.getByTestId("run-stage-check")).toContainText("Vòng sửa 1");
+  await view.getByTestId("run-stage-check").getByRole("button", { name: "Duyệt" }).click();
+  expect((await callsTo(page, "gate_decide")).at(-1)?.args).toEqual({ id: "gt-1", approve: true });
+  await view.getByTestId("run-stage-video").getByRole("button", { name: "Đã xong" }).click();
+  expect((await callsTo(page, "wfrun_stage_done")).at(-1)?.args).toEqual({ id: "wr-1", stage: "video", ok: true });
+  // starting a run sends the workflow, the words and the folder
+  await view.getByRole("button", { name: "Chạy quy trình" }).click();
+  await page.getByRole("textbox", { name: "Việc cần làm" }).fill("Thêm bộ lọc");
+  await page.getByRole("button", { name: "Chạy", exact: true }).click();
+  const sent = (await callsTo(page, "wfrun_start")).at(-1)?.args.start;
+  expect(sent.task).toBe("Thêm bộ lọc");
+  expect(typeof sent.workflow).toBe("string");
+  expect(typeof sent.cwd).toBe("string");
+});

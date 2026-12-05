@@ -22,11 +22,13 @@ export type Task = {
   grant?: Grant;
   /** The step of a Plan this Task was made for (Phase 3). */
   plan?: PlanLink;
+  /** The step of a workflow run this Task was made for (Phase 4). */
+  run?: RunLink;
 };
 
 // ---- Phase 3: delegation (docs/p3-orchestrator-spec.md) ----
 
-export type GateKind = "before_run" | "after_result";
+export type GateKind = "before_run" | "after_result" | "stage";
 export type GateState = "pending" | "approved" | "rejected";
 export type Limits = { maxTurns?: number; maxBudgetUsd?: number; maxSeconds?: number };
 export type Permissions = { mode?: string; allow?: string[]; deny?: string[] };
@@ -55,10 +57,16 @@ export type Gate = {
   createdAt: string;
   decidedAt: string | null;
   decidedBy: string | null;
+  /** For a `stage` gate: the run it belongs to, the stage it ends and the label the workflow gave it. */
+  run?: string;
+  stage?: string;
+  label?: string;
 };
 
 export type PlanState = "proposed" | "approved" | "running" | "done" | "failed" | "cancelled";
 export type StepState = "pending" | "running" | "succeeded" | "failed" | "skipped" | "cancelled";
+/** A stage of a workflow run can also end `defects_left`: its fix loop ran out with blocker or high findings still there. */
+export type StageState = StepState | "defects_left";
 export type Step = {
   key: string;
   title: string;
@@ -85,6 +93,8 @@ export type Plan = {
   steps?: Step[];
 };
 export type PlanLink = { plan: string; step: string };
+/** `step` is `.fix` for the fixer of a stage's fix loop; `round` counts the fix rounds of the stage (0 for the first). */
+export type RunLink = { run: string; stage: string; step: string; round: number };
 /** Where a Plan's steps run. Only `local` is there; `cwd` is the folder of every step (the Task's own by default). */
 export type Placement = { host?: "local"; cwd?: string };
 
@@ -128,6 +138,8 @@ export type TaskEvent = {
   gate?: Gate | null;
   /** For the `plan.*` kinds: the Plan, without its steps. */
   plan?: Plan | null;
+  /** For the `wfrun.*` kinds: the run, without its stages. */
+  run?: import("./workflows.ts").WorkflowRun | null;
 };
 
 /** The columns of the Agents board. */
@@ -142,10 +154,10 @@ export const taskColumn = (t: Pick<Task, "observed">): AgentColumn => COLUMN[t.o
 
 /**
  * The tasks list after an event: the Task replaced (or added first), newest first. Another Task's event leaves the rest as they were. A gate
- * or a Plan changing is not a change to the Task its event names (the Task of the gate, or the one the Plan is for): the list stays.
+ * a Plan or a run changing is not a change to the Task its event names (the Task of the gate, or the one the Plan or run is for): the list stays.
  */
 export const applyTaskEvent = (tasks: Task[], e: TaskEvent): Task[] =>
-  e.kind.startsWith("plan.") || e.kind.startsWith("gate.") ? tasks : [e.task, ...tasks.filter((t) => t.id !== e.task.id)];
+  e.kind.startsWith("plan.") || e.kind.startsWith("gate.") || e.kind.startsWith("wfrun.") ? tasks : [e.task, ...tasks.filter((t) => t.id !== e.task.id)];
 
 /** What `task_create` takes for a ticket given to an agent: the Task stands for the assignment (`card`) or its job (`job`). */
 export function taskForGiven(p: { repo: string; ticket: string; key: string; prompt: string; cwd: string | null; jobId?: string }) {

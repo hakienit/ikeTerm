@@ -1,0 +1,191 @@
+// Run: node --experimental-strip-types src/lib/workflows.check.ts
+import {
+  agentsFor,
+  applyRunEvent,
+  currentStage,
+  hostImport,
+  progress,
+  rolesOf,
+  runArgs,
+  shouldImport,
+  waitingFor,
+  type RunStage,
+  type WorkflowRun,
+} from "./workflows.ts";
+import { SEED_ROLES, SEED_WORKFLOWS } from "./frameworkSeed.ts";
+import type { Gate } from "./tasks.ts";
+
+const eq = (a: unknown, b: unknown, what: string) => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
+};
+
+const wf = {
+  id: "wf-1",
+  name: "Ship",
+  description: "",
+  stages: [
+    {
+      id: "s1",
+      name: "Build",
+      arrangement: "sequence" as const,
+      mode: "auto" as const,
+      steps: [{ id: "a", role: "dev", task: "t" }],
+      fixLoop: { fixer: "fix", max: 2 },
+      gate: "Review",
+    },
+    {
+      id: "s2",
+      name: "Ship",
+      arrangement: "parallel" as const,
+      mode: "manual" as const,
+      steps: [
+        { id: "b", role: "qa", task: "t" },
+        { id: "c", role: "dev", task: "t" },
+      ],
+      fixLoop: null,
+      gate: "",
+    },
+  ],
+};
+eq(rolesOf(wf), ["dev", "fix", "qa"], "the roles a workflow calls, once each, in order");
+
+// the Framework goes to the host field by field: what the host does not know is left out, and what is not there is not sent as null
+const role = {
+  id: "dev",
+  name: "Dev",
+  summary: "s",
+  instruction: "i",
+  mcp: [],
+  avoidMcp: ["x"],
+  inputs: "",
+  outputs: "",
+  done: "",
+  keys: ["dev"],
+  skills: [{ scope: "global" as const, name: "tdd" }],
+  extra: "no",
+};
+const sent = hostImport({ roles: [role as never], workflows: [{ ...wf, extra: 1 } as never] });
+eq(
+  Object.keys(sent.roles[0]).sort(),
+  ["avoidMcp", "done", "id", "inputs", "instruction", "keys", "mcp", "name", "outputs", "skills", "summary"],
+  "role fields",
+);
+const flows = sent.workflows as unknown as { stages: { fixLoop: unknown }[] }[];
+eq(flows[0].stages[0].fixLoop, { fixer: "fix", max: 2 }, "a fix loop");
+eq(flows[0].stages[1].fixLoop, null, "no fix loop");
+eq("extra" in (sent.workflows[0] as object), false, "an unknown workflow field is not sent");
+const seeds = hostImport({ roles: SEED_ROLES, workflows: SEED_WORKFLOWS });
+eq([seeds.roles.length, seeds.workflows.length], [SEED_ROLES.length, SEED_WORKFLOWS.length], "the shipped Framework goes whole");
+for (const r of seeds.roles)
+  eq(
+    Object.keys(r).every((k) =>
+      ["id", "name", "summary", "instruction", "model", "effort", "mcp", "avoidMcp", "inputs", "outputs", "done", "keys", "skills", "builtin"].includes(k),
+    ),
+    true,
+    "only fields the host knows",
+  );
+
+eq(shouldImport({ workflows: true }, { roles: [], workflows: [wf] }, 0), true, "an empty host takes it");
+eq(shouldImport({ workflows: true }, { roles: [], workflows: [wf] }, 3), false, "a host with workflows is left alone");
+eq(shouldImport({ workflows: false }, { roles: [], workflows: [wf] }, 0), false, "an old host is not sent it");
+eq(shouldImport({ workflows: true }, { roles: [], workflows: [] }, 0), false, "nothing to send");
+
+// the repo agent of each role
+const fw = {
+  bindings: [
+    { repo: "/r", role: "dev", agent: "builder" },
+    { repo: "/r", role: "fix", agent: "fixer" },
+    { repo: "/other", role: "qa", agent: "x" },
+    { repo: "/r", role: "ghost", agent: "y" },
+  ],
+};
+eq(agentsFor(fw, "/r", wf), { dev: "builder", fix: "fixer" }, "only the roles the workflow calls, in this repo");
+eq(
+  runArgs(wf, "fix it", "/r", fw, "/r", { ticket: "IKE-9", maxParallel: 3 }),
+  { start: { workflow: "wf-1", task: "fix it", cwd: "/r", ticket: "IKE-9", maxParallel: 3, agents: { dev: "builder", fix: "fixer" } } },
+  "a run with agents",
+);
+eq(
+  runArgs(wf, "t", "/r", fw, "/r", { runtime: "codex" }).start,
+  { workflow: "wf-1", task: "t", cwd: "/r", runtime: "codex" },
+  "another runtime works as no repo agent",
+);
+eq(runArgs(wf, "t", "/r", fw, null).start, { workflow: "wf-1", task: "t", cwd: "/r" }, "no repo, no agents");
+eq(runArgs(wf, "t", "/r", { bindings: [] }, "/r", { model: undefined }).start, { workflow: "wf-1", task: "t", cwd: "/r" }, "nothing bound, nothing sent");
+
+// runs
+const stage = (id: string, state: RunStage["state"], extra: Partial<RunStage> = {}): RunStage => ({
+  id,
+  name: id,
+  state,
+  round: 0,
+  manual: false,
+  steps: [{ id: "a", role: "dev", state: "pending" }],
+  ...extra,
+});
+const run = (id: string, state: WorkflowRun["state"], stages: RunStage[] = []): WorkflowRun => ({
+  id,
+  workflowId: "wf-1",
+  name: "Ship",
+  taskId: "tk",
+  state,
+  ticket: "",
+  createdAt: "t",
+  decidedBy: "desktop",
+  trace: {},
+  stages,
+});
+const [r1, r2] = [run("wr-1", "running"), run("wr-2", "done")];
+eq(
+  applyRunEvent([r1], { kind: "wfrun.started", run: r2 }).map((r) => r.id),
+  ["wr-2", "wr-1"],
+  "a new run goes first",
+);
+eq(
+  applyRunEvent([r2, r1], { kind: "wfrun.step", run: { ...r1, state: "failed" } }).map((r) => `${r.id}:${r.state}`),
+  ["wr-1:failed", "wr-2:done"],
+  "a run is replaced and moves first",
+);
+eq(applyRunEvent([r1], { kind: "plan.done", run: r2 }), [r1], "only a wfrun event changes the list");
+eq(applyRunEvent([r1], { kind: "wfrun.step" }), [r1], "an event with no run changes nothing");
+
+const going = run("wr-3", "running", [stage("s1", "succeeded"), stage("s2", "running", { manual: true }), stage("s3", "pending")]);
+eq(currentStage(going)?.id, "s2", "the first stage that has not ended");
+eq(currentStage(run("wr-4", "done", [stage("s1", "succeeded")])), null, "none when all ended");
+eq(progress(going), { done: 1, total: 3 }, "progress");
+const gate = (state: Gate["state"], over: Partial<Gate> = {}): Gate => ({
+  id: "gt-1",
+  taskId: "tk",
+  kind: "stage",
+  state,
+  execution: null,
+  createdAt: "t",
+  decidedAt: null,
+  decidedBy: null,
+  run: "wr-3",
+  stage: "s1",
+  label: "Review",
+  ...over,
+});
+eq(
+  waitingFor(going, [gate("pending")]),
+  [
+    { kind: "gate", stage: "s1", gate: "gt-1", label: "Review" },
+    { kind: "stage_done", stage: "s2" },
+  ],
+  "a gate and a manual stage",
+);
+eq(
+  waitingFor(going, [gate("approved"), gate("pending", { run: "wr-9" }), gate("pending", { kind: "after_result" })]),
+  [{ kind: "stage_done", stage: "s2" }],
+  "only a pending stage gate of this run",
+);
+eq(waitingFor({ ...going, state: "cancelled" }, [gate("pending")]), [], "an ended run waits for nothing");
+eq(
+  waitingFor(run("wr-5", "running", [stage("s1", "running", { manual: true, steps: [{ id: "a", role: "dev", state: "succeeded" }] })]), []),
+  [],
+  "a manual stage already marked done is not waited for",
+);
+eq(waitingFor(run("wr-6", "running", [stage("s1", "running")]), []), [], "an auto stage is the host's");
+
+console.log("workflows.check: ok");

@@ -601,11 +601,12 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         ended_at: None,
         decided_by: "desktop".into(),
         trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
-        stages: vec![RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }] }],
+        stages: vec![RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: true, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }] }],
     };
     let w = serde_json::to_value(&run).unwrap();
     assert_eq!((w["workflowId"].as_str(), w["state"].as_str(), w["trace"]["liveTest"].as_str(), w["trace"].get("commit").is_none(), w.get("endedAt").is_none()), (Some("wf-1"), Some("running"), Some("pass"), true, true));
     assert_eq!(w["stages"][0]["steps"][0]["task"], "tk-2");
+    assert_eq!((w["stages"][0]["round"].as_u64(), w["stages"][0]["manual"].as_bool()), (Some(1), Some(true)));
     // a push carries the run without stages, and a Task made for a step says which one
     let evt = Frame::Evt(Event::TaskEvent { kind: "wfrun.step".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: None, run: Some(Box::new(WorkflowRun { stages: vec![], ..run })) });
     assert_eq!(wire(&evt)["run"]["stages"], json!([]));

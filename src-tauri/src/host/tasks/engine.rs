@@ -44,6 +44,8 @@ pub(super) struct RunCtx {
     permissions: Option<PermissionsArg>,
     limits: Option<LimitsArg>,
     max_parallel: usize,
+    /// Role id to the repo agent its steps work as.
+    agents: BTreeMap<String, String>,
     workflow: Workflow,
     roles: Vec<Role>,
     task: String,
@@ -142,6 +144,7 @@ impl Tasks {
             permissions: a.permissions.clone(),
             limits: a.limits.clone(),
             max_parallel: a.max_parallel.unwrap_or(PARALLEL_DEFAULT).clamp(1, PARALLEL_MAX) as usize,
+            agents: a.agents.clone(),
             workflow: workflow.clone(),
             roles,
             task: job.to_string(),
@@ -149,6 +152,12 @@ impl Tasks {
         };
         if ctx.runtime == "terminal" || self.registry.caps(&ctx.runtime).is_none() {
             return Err(bad(format!("no runtime {} to run the steps on", ctx.runtime)));
+        }
+        if a.agents.len() > wf::ROLES_MAX || a.agents.iter().any(|(r, n)| !wf::plain_id(r) || !wf::plain_word(n)) {
+            return Err(bad("an agent is one plain word, for a role id"));
+        }
+        if !a.agents.is_empty() && !matches!(ctx.runtime.as_str(), "claude" | "fake") {
+            return Err(bad(format!("the {} runtime does not work as a repo agent", ctx.runtime)));
         }
         if let Some(g) = &a.grant {
             grant::validate(g).map_err(|m| bad(format!("the grant is not sound: {m}")))?;
@@ -165,7 +174,11 @@ impl Tasks {
             }
         }
         let snapshot = serde_json::to_string(&json!({ "workflow": ctx.workflow, "roles": ctx.roles })).map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
-        let stages: Vec<crate::host::store::RunStageSeed> = workflow.stages.iter().map(|s| (s.id.clone(), s.name.clone(), s.steps.iter().map(|p| (p.id.clone(), p.role.clone())).collect())).collect();
+        let stages: Vec<crate::host::store::RunStageSeed> = workflow
+            .stages
+            .iter()
+            .map(|s| crate::host::store::RunStageSeed { id: s.id.clone(), name: s.name.clone(), manual: s.mode == StageMode::Manual, steps: s.steps.iter().map(|p| (p.id.clone(), p.role.clone())).collect() })
+            .collect();
         let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: client, stages: &stages }) {
             Ok(r) => r,
             Err(e) => {
@@ -693,7 +706,9 @@ impl Tasks {
         if child.desired == TaskDesired::Cancelled {
             return Launch::Failed("the task of the step was cancelled".into());
         }
-        match self.start_run(&ctx.start_for(&child.id), &ctx.runtime, Purpose::Step) {
+        let mut start = ctx.start_for(&child.id);
+        start.agent = ctx.agents.get(role_id).cloned();
+        match self.start_run(&start, &ctx.runtime, Purpose::Step) {
             Ok(_) => Launch::Started,
             Err(e) => Launch::Failed(cut_text(&e.message, NOTE_MAX)),
         }

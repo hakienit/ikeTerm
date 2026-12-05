@@ -271,6 +271,10 @@ fn only_the_desktop_starts_a_run_and_what_could_never_run_is_refused_with_nothin
     save(&t, "wf-ok", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &fine)])]);
     for (bad, code) in [
         (WfRunStart { workflow: "wf-none".into(), ..base() }, ErrorCode::NotFound),
+        (WfRunStart { agents: [("qa".to_string(), "--flag".to_string())].into(), ..base() }, ErrorCode::InvalidArgs),
+        (WfRunStart { agents: [("qa".to_string(), "a/b".to_string())].into(), ..base() }, ErrorCode::InvalidArgs),
+        (WfRunStart { agents: [("../qa".to_string(), "ok".to_string())].into(), ..base() }, ErrorCode::InvalidArgs),
+        (WfRunStart { runtime: Some("codex".into()), agents: [("qa".to_string(), "ok".to_string())].into(), ..base() }, ErrorCode::InvalidArgs),
         (WfRunStart { task: "  ".into(), ..base() }, ErrorCode::InvalidArgs),
         (WfRunStart { task: "x".repeat(16 * 1024 + 1), ..base() }, ErrorCode::InvalidArgs),
         (WfRunStart { ticket: "a\nb".into(), ..base() }, ErrorCode::InvalidArgs),
@@ -596,6 +600,7 @@ fn a_manual_stage_runs_nothing_and_waits_for_the_desktop_to_say_it_is_done() {
     std::thread::sleep(Duration::from_millis(150));
     let waiting = t.wfrun_get(&r.id).unwrap();
     assert_eq!((waiting.state, waiting.stages[2].state, waiting.stages[1].steps[0].task.is_none()), (WfState::Running, StepState::Pending, true), "no Task for what a person does");
+    assert_eq!(waiting.stages.iter().map(|s| s.manual).collect::<Vec<_>>(), [false, true, false], "a client is told which stage waits for a person");
     // only the Desktop, only a manual stage, only one that waits
     assert_eq!(t.wfrun_stage_done(&done(&r.id, "s2", true, None), "hook").unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(t.wfrun_stage_done(&done(&r.id, "s1", true, None), "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
@@ -632,5 +637,33 @@ fn a_manual_stage_may_end_in_a_gate_and_the_stage_after_it_does_not_wait_for_a_r
     assert_eq!(gate.kind, GateKind::Stage);
     t.gate_decide(&GateDecide { id: gate.id, approve: true }, "desktop").unwrap();
     wait_for("the run to end", || run_state(&t, &r.id) == WfState::Done);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_steps_of_a_role_work_as_the_repo_agent_the_run_names_for_it() {
+    let d = std::env::temp_dir().join(format!("iketerm-engine-agents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(Canned(seen.clone())));
+    let t = Tasks::with_registry(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You are DEV.".into(), ..Default::default() }).unwrap();
+    t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+    save(&t, "wf-ag", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "build"), ("b", "qa", "check")])]);
+    // an agent for a role the workflow does not use is ignored; a role with none works as the run does
+    let agents = [("dev".to_string(), "builder".to_string()), ("ghost".to_string(), "nobody".to_string())].into();
+    let r = t.wfrun_start(&WfRunStart { workflow: "wf-ag".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), agents, ..Default::default() }, "desktop").unwrap();
+    wait_for("the run to end", || run_state(&t, &r.id) != WfState::Running);
+    assert_eq!(run_state(&t, &r.id), WfState::Done);
+    let sent = seen.lock().unwrap().clone();
+    assert_eq!(sent.iter().map(|s| s.agent.as_deref()).collect::<Vec<_>>(), [Some("builder"), None]);
+    // a run of the host's own cannot be given a name that is a flag, nor an agent when it is not headless
+    let task = t.create(&NewTask { title: "x".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    for agent in ["--flag", "a/b"] {
+        let e = t.start(&ExecutionStart { task: task.id.clone(), runtime: Some("fake".into()), agent: Some(agent.into()), ..Default::default() }).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgs, "{agent}");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }

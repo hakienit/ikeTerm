@@ -211,6 +211,10 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         }
         args.extend(["--json-schema".into(), schema.clone()]);
     }
+    if let Some(agent) = &req.agent {
+        plain(agent, "an agent name", 100)?;
+        args.extend(["--agent".into(), agent.clone()]);
+    }
     if req.tools_only {
         args.push("--tools".into());
         args.extend(req.permissions.allow.iter().cloned());

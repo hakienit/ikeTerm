@@ -74,6 +74,19 @@ fn a_schema_goes_to_claude_as_json_schema_and_one_that_is_not_json_is_refused() 
 }
 
 #[test]
+fn a_repo_agent_goes_to_claude_by_name_and_a_name_that_could_be_a_flag_is_refused() {
+    let mut req = request("p");
+    assert!(!build(&launcher(), &req).unwrap().args.iter().any(|a| a == "--agent"), "no agent, no flag");
+    req.agent = Some("reviewer".into());
+    let a = build(&launcher(), &req).unwrap().args;
+    assert_eq!(a[a.iter().position(|x| x == "--agent").unwrap() + 1], "reviewer");
+    for bad in ["", "--dangerously-skip-permissions", "-x", "a\nb"] {
+        req.agent = Some(bad.into());
+        assert!(matches!(build(&launcher(), &req), Err(RuntimeError::Invalid(_))), "{bad:?}");
+    }
+}
+
+#[test]
 fn a_request_that_cannot_be_served_safely_is_refused_before_anything_starts() {
     let bad = |edit: &dyn Fn(&mut RunRequest)| {
         let mut r = request("p");

@@ -2,7 +2,7 @@
 
 Linear: IKE-143 (epic) và các gói W0 đến W5 cùng gói QA (con của IKE-143). Nguồn: `docs/product-goal-v2-discovery.md` mục 5 ("Workflow Platform: schema chuẩn, engine riêng; hợp nhất với mô hình framework hiện có"); nền: `docs/p3-orchestrator-spec.md` (Task, Grant, Gate, Plan, Orchestrator trên host).
 
-Trạng thái: **W0, W1, W2 xong (CI xanh).** W3 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
+Trạng thái: **W0 đến W3 xong (CI xanh).** W4 viết xong ở máy này (chờ CI). Mỗi gói hỏi spec riêng trước khi làm.
 
 ## 1. Quyết định đã chốt (hỏi người dùng 2026-12-05)
 
@@ -93,6 +93,16 @@ Mỗi gói: tạo ticket trước khi làm, commit có mã ticket, đóng khi CI
 - **Chưa làm:** Desktop gọi các lệnh này (W4); vòng sửa chỉ gửi finding blocker và high cho fixer, không cho người dùng chọn mức; không thử lại bước thất bại ở giữa vòng.
 - **Test:** vòng sửa thành công, hết vòng còn lỗi, fixer hỏng; cổng chặng duyệt và từ chối; chặng thủ công xong, hỏng, sai người gọi, sai chặng; chặng thủ công kèm cổng; migration 9 sang 10; vòng và cổng ở store; kiểu dây (`stage_done`, `Gate`, `defects_left`).
 
+### W4: Desktop dùng engine (hỏi 2026-12-05, IKE-148)
+
+- **Role thành agent của repo.** Mỗi `wfrun.start` có thêm `agents: {roleId: tên}` do Desktop gửi (từ bindings của Framework cho repo đã chọn: `agentsFor`); host không lưu gì. Chỉ runtime `claude` (và `fake` cho test): `wfrun.start` với `agents` mà runtime khác thì bị từ chối. Khóa là id phẳng, giá trị là một từ phẳng (không thể thành cờ), tối đa `ROLES_MAX` mục. Mỗi bước của role đó chạy với `claude --agent <tên>`: `ExecutionStart.agent` và `RunRequest.agent` (chỉ chế độ headless).
+- **Cầu Tauri.** 15 lệnh: `role_save/list/delete`, `workflow_save/get/list/delete/export/import`, `framework_import`, `wfrun_start/get/list/cancel/stage_done`. `HostStatus.workflows` cho biết host có hiểu workflow; host cũ thì mọi lệnh trả lỗi rõ chứ không bỏ qua. `task-event` mang thêm `run` cho các loại `wfrun.*`.
+- **Cờ chặng thủ công.** Migration 11: `wf_run_stages.manual`; `RunStage.manual` để màn hình biết chặng nào chờ người.
+- **Nhập Framework một lần.** Khi Desktop mở phần Quy trình và host có hỗ trợ nhưng chưa có workflow nào, Desktop gọi `framework_import` một lần với roles và workflows của Framework (`hostImport` gửi từng trường, bỏ trường `undefined`). Câu trả lời `exists` về sau không phải lỗi để hiện. Sau đó Framework và host là hai bản: sửa Framework không tự đẩy sang host (xem rủi ro).
+- **Màn hình** (đã duyệt bản nháp `docs/ui-sandbox/2026-12-05-workflow-runs.html`): lựa chọn "Quy trình" trong Agents view. Danh sách lần chạy (trạng thái, thanh chặng, chờ bạn), chi tiết lần chạy (chặng, bước, vòng sửa, trace), nút Hủy, Duyệt/Từ chối (`gate_decide`), Đã xong/Không xong (`wfrun_stage_done`), hộp thoại Chạy quy trình (quy trình, việc cần làm, thư mục, bảng vai và agent chỉ để xem). Cập nhật theo `task-event` (`wfrun.*`, `gate.*`). Mọi quyết định chỉ chạy từ cú bấm của người dùng.
+- **Chưa làm:** chọn Grant, giới hạn, env, mô hình hay runtime cho lần chạy (host dùng mặc định, runtime `claude`); sửa workflow trên host từ UI; tự động đẩy Framework đã sửa sang host; nhập Framework chỉ chạy khi người dùng mở phần Quy trình lần đầu (không chạy lúc khởi động).
+- **Test:** `agents` ở engine (bước chạy như agent repo, tên giống cờ bị từ chối), kiểu dây, hai test của cầu, migration 11; `workflows.check.ts` (hostImport, runArgs, agentsFor, waitingFor, applyRunEvent, progress); một test e2e (nhập một lần, danh sách, chi tiết, duyệt cổng, báo chặng thủ công xong, chạy mới).
+
 ## 5. Rủi ro và điều chưa biết
 
 - `--json-schema` qua `claude.cmd` trên Windows chưa kiểm (từ Phase 3); engine phụ thuộc vào nó nhiều hơn Plan. Có thể cần cách truyền schema khác trên Windows.
@@ -103,4 +113,4 @@ Mỗi gói: tạo ticket trước khi làm, commit có mã ticket, đóng khi CI
 
 ## 6. Không làm trong Phase 4
 
-Remote host (Phase 5), SDK mở rộng (Phase 6), bot, API và webhook (Phase 7), dịch workflow của repo sang schema, tự duyệt cổng thay người dùng, ghi file vào repo, giao diện đầy đủ cho workflow (ngoài lệnh Tauri và kiểu; hỏi lại ở W4), thử lại tự động.
+Remote host (Phase 5), SDK mở rộng (Phase 6), bot, API và webhook (Phase 7), dịch workflow của repo sang schema, tự duyệt cổng thay người dùng, ghi file vào repo, trình dựng workflow trên host (màn hình W4 chỉ chạy và theo dõi), thử lại tự động.

@@ -82,6 +82,8 @@ pub struct RunRequest {
     /// The run may use exactly the tools of its allow list and no MCP server (Claude: `--tools`, `--strict-mcp-config`). A proposal runs so:
     /// `--allowedTools` only pre-approves, so without this the tools the user's settings or hooks approve would be there too.
     pub tools_only: bool,
+    /// A repo agent to work as (Claude: `--agent <name>`).
+    pub agent: Option<String>,
 }
 
 impl RunRequest {
@@ -102,6 +104,7 @@ impl RunRequest {
             interactive: None,
             json_schema: None,
             tools_only: false,
+            agent: None,
         }
     }
 }

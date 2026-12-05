@@ -1,0 +1,350 @@
+import { useState } from "react";
+import { Plus } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Textarea } from "@/components/ui/textarea";
+import { PickSelect } from "@/components/PickSelect";
+import type { Framework } from "@/lib/framework";
+import { tr } from "@/lib/i18n";
+import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
+import { agentsFor, currentStage, progress, waitingFor, type RunStage, type RunState, type WorkflowRun } from "@/lib/workflows";
+import { basename } from "@/lib/worktrees";
+import { cn } from "@/lib/utils";
+
+type Tone = "waiting" | "busy" | "error" | "outline";
+
+const STATE_LABEL = {
+  pending: "Chưa tới",
+  running: "Đang chạy",
+  succeeded: "Xong",
+  failed: "Hỏng",
+  skipped: "Bỏ qua",
+  cancelled: "Đã hủy",
+  defects_left: "Còn lỗi chặn",
+} as const;
+const STATE_TONE: Record<keyof typeof STATE_LABEL, Tone> = {
+  pending: "outline",
+  running: "busy",
+  succeeded: "busy",
+  failed: "error",
+  skipped: "outline",
+  cancelled: "outline",
+  defects_left: "error",
+};
+const RUN_LABEL: Record<RunState, string> = { running: "Đang chạy", done: "Xong", failed: "Hỏng", cancelled: "Đã hủy" };
+const RUN_TONE: Record<RunState, Tone> = { running: "busy", done: "busy", failed: "error", cancelled: "outline" };
+const DOT: Record<Tone, string> = { waiting: "bg-state-waiting", busy: "bg-state-busy", error: "bg-state-error", outline: "bg-muted-foreground/50" };
+
+const when = (iso: string) => new Date(iso).toLocaleString();
+
+/** The bar of a run: one cell per stage, coloured by how that stage ended. */
+function Bar({ run, waiting }: { run: WorkflowRun; waiting: boolean }) {
+  const cur = currentStage(run);
+  return (
+    <div className="mt-2 flex gap-0.5" aria-hidden>
+      {run.stages.map((s) => (
+        <span
+          key={s.id}
+          className={cn(
+            "h-1.5 flex-1 rounded-full",
+            s.state === "succeeded"
+              ? "bg-state-busy"
+              : s.state === "failed" || s.state === "defects_left"
+                ? "bg-state-error"
+                : cur?.id === s.id
+                  ? waiting
+                    ? "bg-state-waiting"
+                    : "bg-state-busy/55"
+                  : "bg-border",
+          )}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function WorkflowRunsView({ fw, ready, repos }: { fw: Framework; ready: boolean; repos: string[] }) {
+  const w = useWorkflowRuns(fw, ready);
+  const [starting, setStarting] = useState(false);
+  if (w.supported === null) return null;
+  if (!w.supported)
+    return (
+      <Empty>
+        <EmptyHeader>
+          <EmptyTitle>{tr("Host này chưa hỗ trợ quy trình")}</EmptyTitle>
+          <EmptyDescription>{tr("Cập nhật host của ikeTerm (khởi động lại ứng dụng) để chạy quy trình.")}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  const waitingRuns = new Set(w.gates.filter((g) => g.kind === "stage" && g.run).map((g) => g.run));
+  const roleName = (id: string) => fw.roles.find((r) => r.id === id)?.name ?? id;
+  const run = w.detail;
+  const waits = run ? waitingFor(run, w.gates) : [];
+
+  const stage = (s: RunStage, n: number) => {
+    const gate = waits.find((x) => x.kind === "gate" && x.stage === s.id);
+    const manual = waits.some((x) => x.kind === "stage_done" && x.stage === s.id);
+    return (
+      <div key={s.id} data-testid={`run-stage-${s.id}`} className={cn("mt-2.5 rounded-lg border bg-card", (gate || manual) && "border-state-waiting/55")}>
+        <div className="flex items-center gap-2 px-2.5 py-2 text-sm">
+          <span className="grid size-[18px] place-items-center rounded-full border text-(length:--text-2xs) text-muted-foreground">{n}</span>
+          <span className="font-semibold">{s.name}</span>
+          <span className="ml-auto flex items-center gap-1.5">
+            {s.manual && <Badge variant="outline">{tr("Bước tay")}</Badge>}
+            {s.round > 0 && <Badge variant="outline">{tr("Vòng sửa {count}", { count: s.round })}</Badge>}
+            <Badge variant={gate || manual ? "waiting" : STATE_TONE[s.state]}>{gate || manual ? tr("Chờ bạn") : tr(STATE_LABEL[s.state])}</Badge>
+          </span>
+        </div>
+        {(s.steps.length > 0 || s.note) && (
+          <div className="border-t px-2.5 py-1.5">
+            {s.steps.map((p) => (
+              <div key={p.id} className="flex items-baseline gap-2 py-1 text-xs">
+                <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT[STATE_TONE[p.state]])} />
+                <span className="min-w-28 font-medium">{roleName(p.role)}</span>
+                <span className="flex-1 text-muted-foreground">{p.note ?? tr(STATE_LABEL[p.state])}</span>
+              </div>
+            ))}
+            {s.note && <p className="py-1 text-xs text-muted-foreground">{s.note}</p>}
+          </div>
+        )}
+        {gate?.kind === "gate" && (
+          <div className="flex items-center gap-2 rounded-b-lg border-t border-state-waiting/35 bg-state-waiting/8 px-2.5 py-2 text-xs">
+            <span>
+              {tr("Giai đoạn này cần bạn duyệt trước khi đi tiếp:")} {gate.label && <b>{gate.label}</b>}
+            </span>
+            <span className="ml-auto flex gap-1.5">
+              <Button size="xs" variant="outline" onClick={() => void w.decide(gate.gate, false)}>
+                {tr("Từ chối")}
+              </Button>
+              <Button size="xs" onClick={() => void w.decide(gate.gate, true)}>
+                {tr("Duyệt")}
+              </Button>
+            </span>
+          </div>
+        )}
+        {manual && run && (
+          <div className="flex items-center gap-2 rounded-b-lg border-t border-state-waiting/35 bg-state-waiting/8 px-2.5 py-2 text-xs">
+            <span>{tr("Giai đoạn này do bạn làm tay. Làm xong rồi thì báo ở đây.")}</span>
+            <span className="ml-auto flex gap-1.5">
+              <Button size="xs" variant="outline" onClick={() => void w.stageDone(run.id, s.id, false)}>
+                {tr("Không xong")}
+              </Button>
+              <Button size="xs" onClick={() => void w.stageDone(run.id, s.id, true)}>
+                {tr("Đã xong")}
+              </Button>
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-3" data-testid="workflow-runs">
+      <div className="flex items-center gap-3">
+        <span className="text-xs text-muted-foreground">
+          {tr("{count} lần chạy", { count: w.runs.length })}
+          {waitingRuns.size > 0 && ` · ${tr("{count} đang chờ bạn", { count: waitingRuns.size })}`}
+        </span>
+        <Button size="sm" className="ml-auto" disabled={w.workflows.length === 0} onClick={() => setStarting(true)}>
+          <Plus />
+          {tr("Chạy quy trình")}
+        </Button>
+      </div>
+      {w.error && <Alert variant="destructive">{w.error}</Alert>}
+      {w.runs.length === 0 ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>{tr("Chưa có lần chạy nào")}</EmptyTitle>
+            <EmptyDescription>{tr("Chạy một quy trình để thấy các giai đoạn và bước ở đây.")}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <div className="grid grid-cols-[minmax(230px,330px)_1fr] items-start gap-4">
+          <div className="grid gap-1.5">
+            {w.runs.map((r) => {
+              const waiting = waitingRuns.has(r.id);
+              const full = r.id === run?.id ? run : r;
+              const p = progress(full);
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  data-testid={`run-${r.id}`}
+                  onClick={() => w.select(r.id)}
+                  className={cn(
+                    "rounded-lg border bg-card p-2.5 text-left",
+                    r.id === w.selected && "border-primary",
+                    waiting && "border-state-waiting/55 bg-state-waiting/5",
+                  )}
+                >
+                  <span className="flex items-center gap-2 text-sm">
+                    <span className={cn("size-2 shrink-0 rounded-full", DOT[waiting ? "waiting" : RUN_TONE[r.state]])} />
+                    <span className="truncate font-semibold">{r.name}</span>
+                    <Badge variant={waiting ? "waiting" : RUN_TONE[r.state]} className="ml-auto shrink-0">
+                      {waiting ? tr("Chờ bạn") : tr(RUN_LABEL[r.state])}
+                    </Badge>
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{when(r.createdAt)}</span>
+                  {full.stages.length > 0 && (
+                    <>
+                      <Bar run={full} waiting={waiting} />
+                      <span className="mt-0.5 block text-(length:--text-2xs) text-muted-foreground">
+                        {tr("Giai đoạn {done}/{total}", { done: p.done, total: p.total })}
+                      </span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div className="min-w-0">
+            {!run ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">{tr("Chọn một lần chạy để xem các giai đoạn.")}</p>
+            ) : (
+              <>
+                <div className="flex items-start gap-3">
+                  <div className="min-w-0">
+                    <h2 className="text-base font-semibold">{run.name}</h2>
+                    <p className="text-xs text-muted-foreground">
+                      {run.ticket && `${run.ticket} · `}
+                      {when(run.createdAt)}
+                    </p>
+                  </div>
+                  {run.state === "running" && (
+                    <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => void w.cancel(run.id)}>
+                      {tr("Hủy lần chạy")}
+                    </Button>
+                  )}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+                  {run.trace.branch && (
+                    <span className="rounded-lg border px-2">
+                      {tr("nhánh")} <b className="font-mono font-medium text-foreground">{run.trace.branch}</b>
+                    </span>
+                  )}
+                  {run.trace.commit && (
+                    <span className="rounded-lg border px-2">
+                      commit <b className="font-mono font-medium text-foreground">{run.trace.commit}</b>
+                    </span>
+                  )}
+                  {run.trace.mr && (
+                    <span className="rounded-lg border px-2">
+                      MR <b className="font-mono font-medium text-foreground">{run.trace.mr}</b>
+                    </span>
+                  )}
+                  {run.trace.liveTest && (
+                    <span className="rounded-lg border px-2">
+                      live test <b className="font-medium text-foreground">{run.trace.liveTest}</b>
+                    </span>
+                  )}
+                </div>
+                {run.trace.report && <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{run.trace.report}</p>}
+                {run.stages.map((s, i) => stage(s, i + 1))}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {starting && (
+        <StartDialog
+          fw={fw}
+          repos={repos}
+          workflows={w.workflows}
+          onClose={() => setStarting(false)}
+          onStart={async (id, task, cwd) => {
+            const r = await w.start(id, task, cwd);
+            if (r) setStarting(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function StartDialog({
+  fw,
+  repos,
+  workflows,
+  onClose,
+  onStart,
+}: {
+  fw: Framework;
+  repos: string[];
+  workflows: { id: string; name: string; stages: number; steps: number }[];
+  onClose: () => void;
+  onStart: (workflow: string, task: string, cwd: string) => Promise<void>;
+}) {
+  const [workflow, setWorkflow] = useState(workflows[0]?.id ?? "");
+  const [task, setTask] = useState("");
+  const [cwd, setCwd] = useState(repos[0] ?? "");
+  const [busy, setBusy] = useState(false);
+  const def = fw.workflows.find((x) => x.id === workflow);
+  const agents = def && cwd ? agentsFor(fw, cwd, def) : {};
+  const roles = def ? [...new Set(def.stages.flatMap((s) => [...s.steps.map((p) => p.role), ...(s.fixLoop ? [s.fixLoop.fixer] : [])]))] : [];
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{tr("Chạy quy trình")}</DialogTitle>
+          <DialogDescription>{tr("Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.")}</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3.5 text-sm">
+          <div className="grid gap-1.5">
+            <span className="font-semibold">{tr("Quy trình")}</span>
+            <PickSelect
+              value={workflow}
+              onChange={setWorkflow}
+              label={tr("Quy trình")}
+              options={workflows.map((x) => [x.id, tr("{name} · {stages} giai đoạn, {steps} bước", { name: x.name, stages: x.stages, steps: x.steps })])}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <span className="font-semibold">{tr("Việc cần làm")}</span>
+            <Textarea rows={3} value={task} onChange={(e) => setTask(e.target.value)} aria-label={tr("Việc cần làm")} />
+          </div>
+          <div className="grid gap-1.5">
+            <span className="font-semibold">{tr("Thư mục")}</span>
+            <PickSelect value={cwd} onChange={setCwd} label={tr("Thư mục")} options={repos.map((r) => [r, `${basename(r)} · ${r}`])} />
+          </div>
+          {roles.length > 0 && (
+            <div className="grid gap-1.5">
+              <span className="font-semibold">
+                {tr("Mỗi vai làm việc như agent nào")} <span className="font-normal text-muted-foreground">· {tr("theo gán của repo")}</span>
+              </span>
+              <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded-lg border bg-background px-2.5 py-2 text-xs">
+                {roles.map((id) => (
+                  <span key={id} className="contents">
+                    <span>{fw.roles.find((r) => r.id === id)?.name ?? id}</span>
+                    {agents[id] ? (
+                      <span className="font-mono">{agents[id]}</span>
+                    ) : (
+                      <span className="text-muted-foreground">{tr("không gán · dùng lời dặn của vai")}</span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
+            {tr("Hủy")}
+          </Button>
+          <Button
+            disabled={busy || !workflow || !cwd || !task.trim()}
+            onClick={() => {
+              setBusy(true);
+              void onStart(workflow, task.trim(), cwd).finally(() => setBusy(false));
+            }}
+          >
+            {tr("Chạy")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

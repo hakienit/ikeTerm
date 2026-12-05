@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow runs screen draft (P4 W4)</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --review: #60a5fa; --error: #f87171; --idle: #6b6b80;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.danger { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, var(--line)); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; display: inline-block; border: 1px solid var(--line); color: var(--mut); }
+  .pill.gate { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 40%, transparent); background: color-mix(in srgb, var(--waiting) 14%, transparent); }
+  .pill.ok { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 35%, transparent); }
+  .pill.run { color: var(--busy); border-color: transparent; background: color-mix(in srgb, var(--busy) 15%, transparent); }
+  .pill.bad { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, transparent); }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 9px 12px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  /* page: the Agents view with its segment */
+  .page { border: 1px solid var(--line); border-radius: 14px; background: var(--side); overflow: hidden; max-width: 1100px; margin: 0 auto; }
+  .page > header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .page > header .sp { margin-left: auto; }
+  .split { display: grid; grid-template-columns: 330px 1fr; min-height: 470px; }
+  .list { border-right: 1px solid var(--line); padding: 8px; display: grid; gap: 6px; align-content: start; }
+  .run { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; cursor: pointer; }
+  .run.sel { border-color: var(--acc); }
+  .run.gate { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); background: color-mix(in srgb, var(--waiting) 6%, var(--card)); }
+  .run .top { display: flex; align-items: center; gap: 7px; }
+  .run .title { font-weight: 600; }
+  .run .time { margin-left: auto; font-size: 11px; color: var(--mut); }
+  .run .what { color: var(--mut); font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prog { display: flex; gap: 3px; margin-top: 7px; }
+  .prog span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+  .prog .done { background: var(--busy); } .prog .now { background: var(--waiting); } .prog .run { background: var(--busy); opacity: .55; } .prog .bad { background: var(--error); }
+  .prog-l { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); margin-top: 2px; }
+  .detail { padding: 14px 16px; }
+  .detail h2 { margin: 0; font-size: 15px; }
+  .detail .sub { color: var(--mut); font-size: 12px; margin-top: 2px; }
+  .head { display: flex; align-items: flex-start; gap: 10px; }
+  .head .sp { margin-left: auto; display: flex; gap: 6px; }
+  .trace { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .trace span { border: 1px solid var(--line); border-radius: 8px; padding: 1px 8px; font-size: 11.5px; color: var(--mut); }
+  .trace b { color: var(--text); font-weight: 500; }
+  .stage { border: 1px solid var(--line); border-radius: 10px; margin-top: 10px; background: var(--card); }
+  .stage > .sh { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+  .stage > .sh .n { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: 10.5px; color: var(--mut); }
+  .stage > .sh .name { font-weight: 600; }
+  .stage > .sh .r { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .stage.cur { border-color: color-mix(in srgb, var(--busy) 50%, var(--line)); }
+  .stage.wait { border-color: color-mix(in srgb, var(--waiting) 55%, var(--line)); }
+  .stage.fail { border-color: color-mix(in srgb, var(--error) 45%, var(--line)); }
+  .steps { border-top: 1px solid var(--line); padding: 4px 10px 6px; }
+  .st { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; font-size: 12.5px; }
+  .st .role { font-weight: 500; min-width: 110px; }
+  .st .note { color: var(--mut); font-size: 12px; flex: 1; }
+  .ask { display: flex; align-items: center; gap: 8px; border-top: 1px solid color-mix(in srgb, var(--waiting) 35%, var(--line)); background: color-mix(in srgb, var(--waiting) 8%, transparent); padding: 8px 10px; border-radius: 0 0 10px 10px; font-size: 12px; }
+  .ask .sp { margin-left: auto; display: flex; gap: 6px; }
+  .empty { padding: 36px 16px; text-align: center; color: var(--mut); }
+  .empty b { display: block; color: var(--text); margin-bottom: 4px; }
+  /* dialog */
+  .dialog { max-width: 600px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .dialog .f { margin-top: 14px; }
+  .dialog .f > label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 5px; }
+  .map { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--bg); font-size: 12px; }
+  .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .state-note { max-width: 600px; margin: 14px auto 0; }
+</style>
+</head>
+<body>
+<div id="note"><b>Draft, not built.</b> The workflow-runs screen of Phase 4 W4 (IKE-148). It lives in the Agents view as a second segment next to the board. Every control shown calls a host command that already exists (<span class="mono">wfrun_start / wfrun_get / wfrun_list / wfrun_cancel / wfrun_stage_done / gate_decide</span>). Text is Vietnamese, like the rest of the app.</div>
+<div class="tabs" id="tabs">
+  <button data-s="s1" aria-pressed="true">1 · Danh sách + chi tiết</button>
+  <button data-s="s2" aria-pressed="false">2 · Chờ người: cổng + bước tay</button>
+  <button data-s="s3" aria-pressed="false">3 · Chạy mới</button>
+  <button data-s="s4" aria-pressed="false">4 · Trống / host cũ</button>
+</div>
+
+<!-- 1: list + running detail -->
+<section class="screen on" id="s1">
+  <div class="page">
+    <header>
+      <div class="seg"><button aria-pressed="false">Bảng</button><button aria-pressed="true">Quy trình</button></div>
+      <span class="hint">3 lần chạy · 1 đang chờ bạn</span>
+      <span class="sp"><button class="b primary">+ Chạy quy trình</button></span>
+    </header>
+    <div class="split">
+      <div class="list">
+        <div class="run sel">
+          <div class="top"><span class="dot" style="background:var(--busy)"></span><span class="title">Feature to MR</span><span class="pill run">đang chạy</span><span class="time">2 phút</span></div>
+          <div class="what">IKE-152: thêm bộ lọc theo trạng thái</div>
+          <div class="prog"><span class="done"></span><span class="run"></span><span></span><span></span></div>
+          <div class="prog-l"><span>Giai đoạn 2/4 · Build</span><span>vòng sửa 0</span></div>
+        </div>
+        <div class="run gate">
+          <div class="top"><span class="dot" style="background:var(--waiting)"></span><span class="title">Bug fix</span><span class="pill gate">chờ bạn</span><span class="time">18 phút</span></div>
+          <div class="what">Lỗi đăng nhập khi token hết hạn</div>
+          <div class="prog"><span class="done"></span><span class="done"></span><span class="now"></span></div>
+          <div class="prog-l"><span>Giai đoạn 3/3 · Kiểm thử</span><span>chờ duyệt</span></div>
+        </div>
+        <div class="run">
+          <div class="top"><span class="dot" style="background:var(--error)"></span><span class="title">Feature to MR</span><span class="pill bad">hỏng</span><span class="time">hôm qua</span></div>
+          <div class="what">IKE-149: xuất báo cáo CSV</div>
+          <div class="prog"><span class="done"></span><span class="done"></span><span class="bad"></span><span></span></div>
+          <div class="prog-l"><span>Dừng ở giai đoạn 3 · còn lỗi chặn</span><span>2 vòng sửa</span></div>
+        </div>
+      </div>
+      <div class="detail">
+        <div class="head">
+          <div><h2>Feature to MR</h2><div class="sub">IKE-152: thêm bộ lọc theo trạng thái · <span class="mono">~/repos/app</span> · bắt đầu 14:02</div></div>
+          <div class="sp"><button class="b danger">Hủy lần chạy</button></div>
+        </div>
+        <div class="trace"><span>nhánh <b class="mono">ike-152-filter</b></span></div>
+        <div class="stage">
+          <div class="sh"><span class="n">1</span><span class="name">Phân tích</span><span class="r"><span class="pill ok">xong</span></span></div>
+          <div class="steps"><div class="st"><span class="dot" style="background:var(--busy)"></span><span class="role">Business Analyst</span><span class="note">Đã viết 5 tiêu chí chấp nhận.</span></div></div>
+        </div>
+        <div class="stage cur">
+          <div class="sh"><span class="n">2</span><span class="name">Build</span><span class="r"><span class="pill">song song 2</span><span class="pill run">đang chạy</span></span></div>
+          <div class="steps">
+            <div class="st"><span class="dot" style="background:var(--busy)"></span><span class="role">Frontend Dev</span><span class="note">Đang chạy…</span></div>
+            <div class="st"><span class="dot" style="background:var(--busy)"></span><span class="role">Backend Dev</span><span class="note">Đang chạy…</span></div>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="sh"><span class="n">3</span><span class="name">Kiểm thử</span><span class="r"><span class="pill">vòng sửa tối đa 2</span><span class="pill">chưa tới</span></span></div>
+        </div>
+        <div class="stage">
+          <div class="sh"><span class="n">4</span><span class="name">Merge request</span><span class="r"><span class="pill">cần duyệt</span><span class="pill">chưa tới</span></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2: waiting for the person -->
+<section class="screen" id="s2">
+  <div class="page">
+    <header>
+      <div class="seg"><button aria-pressed="false">Bảng</button><button aria-pressed="true">Quy trình</button></div>
+      <span class="hint">Lần chạy đang chọn: Bug fix</span>
+    </header>
+    <div class="detail">
+      <div class="head">
+        <div><h2>Bug fix</h2><div class="sub">Lỗi đăng nhập khi token hết hạn · <span class="mono">~/repos/app</span></div></div>
+        <div class="sp"><button class="b danger">Hủy lần chạy</button></div>
+      </div>
+      <div class="trace"><span>nhánh <b class="mono">fix-token-expiry</b></span><span>commit <b class="mono">a41c9e2</b></span></div>
+
+      <div class="stage">
+        <div class="sh"><span class="n">1</span><span class="name">Sửa</span><span class="r"><span class="pill ok">xong</span></span></div>
+        <div class="steps"><div class="st"><span class="dot" style="background:var(--busy)"></span><span class="role">Developer</span><span class="note">Đổi so sánh hết hạn từ <span class="mono">&lt;</span> sang <span class="mono">&lt;=</span>.</span></div></div>
+      </div>
+
+      <div class="stage wait">
+        <div class="sh"><span class="n">2</span><span class="name">Quay video kiểm tay</span><span class="r"><span class="pill gate">bước tay</span><span class="pill gate">chờ bạn</span></span></div>
+        <div class="steps"><div class="st"><span class="dot" style="background:var(--idle)"></span><span class="role">Tester</span><span class="note">Giai đoạn này do bạn làm tay.</span></div></div>
+        <div class="ask"><span>Làm xong rồi thì báo ở đây.</span><span class="sp"><button class="b">Không xong</button><button class="b primary">Đã xong</button></span></div>
+      </div>
+
+      <div class="stage wait">
+        <div class="sh"><span class="n">3</span><span class="name">Kiểm thử</span><span class="r"><span class="pill">vòng sửa 1/2</span><span class="pill gate">chờ duyệt</span></span></div>
+        <div class="steps">
+          <div class="st"><span class="dot" style="background:var(--busy)"></span><span class="role">QA</span><span class="note">Qua. Còn 1 mức thấp: nhãn nút thiếu dấu.</span></div>
+        </div>
+        <div class="ask"><span>Giai đoạn này cần bạn duyệt trước khi đi tiếp: <b>“Kiểm thử xong, sang merge request?”</b></span><span class="sp"><button class="b">Từ chối</button><button class="b primary">Duyệt</button></span></div>
+      </div>
+
+      <div class="stage fail" style="margin-top:14px">
+        <div class="sh"><span class="n">!</span><span class="name">Ví dụ giai đoạn hỏng (lần chạy khác)</span><span class="r"><span class="pill bad">còn lỗi chặn</span></span></div>
+        <div class="steps">
+          <div class="st"><span class="dot" style="background:var(--error)"></span><span class="role">QA</span><span class="note">2 lỗi chặn còn lại sau 2 vòng sửa: “thiếu kiểm tra null ở bộ lọc”.</span></div>
+        </div>
+      </div>
+      <p class="hint">Duyệt và Từ chối gọi <span class="mono">gate_decide</span>. Đã xong và Không xong gọi <span class="mono">wfrun_stage_done</span>. Cả hai chỉ chạy từ cú bấm của người dùng.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 3: start dialog -->
+<section class="screen" id="s3">
+  <div class="dialog">
+    <h3>Chạy quy trình</h3>
+    <div class="hint">Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.</div>
+    <div class="f"><label>Quy trình</label>
+      <select style="width:100%"><option>Feature to MR · 4 giai đoạn, 7 bước</option><option>Bug fix · 3 giai đoạn, 4 bước</option></select>
+    </div>
+    <div class="f"><label>Việc cần làm</label>
+      <textarea rows="3">IKE-152: thêm bộ lọc theo trạng thái cho danh sách đơn hàng</textarea>
+    </div>
+    <div class="f"><label>Thư mục</label>
+      <select style="width:100%"><option>~/repos/app</option><option>~/repos/api</option></select>
+    </div>
+    <div class="f"><label>Mỗi vai làm việc như agent nào <span class="mut" style="font-weight:400">· theo gán của repo</span></label>
+      <div class="map">
+        <span>Business Analyst</span><span class="mono">ba-agent</span>
+        <span>Frontend Dev</span><span class="mono">frontend</span>
+        <span>Backend Dev</span><span class="mut">không gán · dùng lời dặn của vai</span>
+        <span>QA</span><span class="mono">qa</span>
+      </div>
+    </div>
+    <div class="f"><label>Chạy bằng</label>
+      <span class="seg"><button aria-pressed="true">Claude</button><button aria-pressed="false">Khác</button></span>
+      <span class="hint" style="margin-left:8px">Chỉ Claude dùng được agent của repo.</span>
+    </div>
+    <div class="foot"><button class="b ghost">Hủy</button><button class="b primary">Chạy</button></div>
+  </div>
+  <div class="state-note warn"><b>Chưa có trong bản này:</b> chọn quyền (Grant), giới hạn và biến môi trường cho lần chạy. Host dùng mặc định. Thêm khi bạn cần.</div>
+</section>
+
+<!-- 4: empty and old host -->
+<section class="screen" id="s4">
+  <div class="page" style="max-width:700px">
+    <header><div class="seg"><button aria-pressed="false">Bảng</button><button aria-pressed="true">Quy trình</button></div></header>
+    <div class="empty"><b>Chưa có lần chạy nào</b>Chạy một quy trình để thấy các giai đoạn và bước ở đây.<div style="margin-top:12px"><button class="b primary">+ Chạy quy trình</button></div></div>
+  </div>
+  <div class="page" style="max-width:700px; margin-top:14px">
+    <header><div class="seg"><button aria-pressed="false">Bảng</button><button aria-pressed="true">Quy trình</button></div></header>
+    <div class="empty"><b>Host này chưa hỗ trợ quy trình</b>Cập nhật host của ikeTerm (khởi động lại ứng dụng) để chạy quy trình.</div>
+  </div>
+</section>
+
+<script>
+  const tabs = document.querySelectorAll('#tabs button');
+  tabs.forEach(t => t.addEventListener('click', () => {
+    tabs.forEach(x => x.setAttribute('aria-pressed', String(x === t)));
+    document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === t.dataset.s));
+  }));
+</script>
+</body>
+</html>
