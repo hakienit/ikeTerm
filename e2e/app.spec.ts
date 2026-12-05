@@ -402,6 +402,80 @@ test("Settings > Accounts adds an account: a new empty profile and a tab that si
   await expect(settings.getByRole("listitem").filter({ hasText: "abc" })).toContainText("ikeTerm");
 });
 
+test("Settings > Remote hosts: add with checks, test the connection, the first-connection key line, edit and delete", async ({ page }) => {
+  await boot(page, {
+    probes: {
+      "me@new.example": { ok: false, kind: "hostkey", message: "Host key verification failed.", runtimes: [], caps: [] },
+      "me@nokey.example": { ok: false, kind: "auth", message: "me@nokey.example: Permission denied (publickey).", runtimes: [], caps: [] },
+    },
+  });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Host từ xa" }).click();
+  await expect(settings.getByTestId("no-hosts")).toBeVisible();
+
+  // The form refuses what ssh would take for an option, and a port out of range, and keeps nothing until it is right.
+  await settings.getByRole("button", { name: "Thêm host" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Tên", { exact: true }).fill("Build box");
+  await dialog.getByLabel("Máy (user@máy)").fill("-oProxyCommand=evil");
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await expect(dialog.getByText("Dạng user@máy hoặc tên trong ~/.ssh/config, không có khoảng trắng.")).toBeVisible();
+  expect(await callsTo(page, "remote_host_save")).toHaveLength(0);
+  await dialog.getByLabel("Máy (user@máy)").fill("me@new.example");
+  await dialog.getByRole("button", { name: "Nâng cao" }).click();
+  await dialog.getByLabel("Cổng SSH").fill("70000");
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await expect(dialog.getByText("Từ 1 đến 65535.")).toBeVisible();
+  await dialog.getByLabel("Cổng SSH").fill("2222");
+  await dialog.getByLabel("Tệp khóa").fill("/home/me/.ssh/id_ed25519");
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  await expect(dialog).toHaveCount(0);
+  // What is sent is the host with the path of the key file: no password or key field exists
+  const sent = (await callsTo(page, "remote_host_save")).at(-1)!.args.host;
+  expect(sent).toEqual({ id: "", name: "Build box", destination: "me@new.example", port: 2222, identity: "/home/me/.ssh/id_ed25519" });
+
+  // A machine whose SSH key ssh does not know yet: the line to run once, with the port and the key file, and never a way to turn the check off
+  const row = settings.getByTestId("host-row").filter({ hasText: "Build box" });
+  await expect(row).toContainText("me@new.example:2222");
+  await row.getByRole("button", { name: "Thử kết nối Build box" }).click();
+  await expect(row.getByTestId("host-test")).toContainText("Chưa nối được");
+  await expect(row.getByTestId("host-ssh-line")).toHaveText("ssh -p 2222 -i /home/me/.ssh/id_ed25519 me@new.example true");
+  expect(await row.getByTestId("host-test").innerText()).not.toContain("StrictHostKeyChecking");
+
+  // A refused key: told as such, with what ssh said; a machine that answers: its version and protocol
+  await settings.getByRole("button", { name: "Thêm host" }).first().click();
+  await dialog.getByLabel("Tên", { exact: true }).fill("No key");
+  await dialog.getByLabel("Máy (user@máy)").fill("me@nokey.example");
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  const nokey = settings.getByTestId("host-row").filter({ hasText: "No key" });
+  await nokey.getByRole("button", { name: "Thử kết nối No key" }).click();
+  await expect(nokey.getByTestId("host-test")).toContainText("Máy này từ chối khóa SSH");
+  await expect(nokey.getByTestId("host-test")).toContainText("Permission denied (publickey)");
+  await settings.getByRole("button", { name: "Thêm host" }).first().click();
+  await dialog.getByLabel("Tên", { exact: true }).fill("Ok box");
+  await dialog.getByLabel("Máy (user@máy)").fill("me@ok.example");
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  const okbox = settings.getByTestId("host-row").filter({ hasText: "Ok box" });
+  await okbox.getByRole("button", { name: "Thử kết nối Ok box" }).click();
+  await expect(okbox.getByTestId("host-test")).toContainText("iketerm-host 0.0.12, giao thức 1");
+  await expect(okbox.getByTestId("host-test")).toContainText("claude");
+
+  // Edit keeps the id; delete asks first and leaves the others
+  await okbox.getByRole("button", { name: "Sửa Ok box" }).click();
+  await dialog.getByLabel("Tên", { exact: true }).fill("Ok box 2");
+  await dialog.getByRole("button", { name: "Lưu" }).click();
+  expect((await callsTo(page, "remote_host_save")).at(-1)!.args.host.id).toBe("h3");
+  await expect(settings.getByTestId("host-row")).toHaveCount(3);
+  await settings.getByRole("button", { name: "Xóa Ok box 2" }).click();
+  await page.getByRole("button", { name: "Hủy" }).click();
+  await expect(settings.getByTestId("host-row")).toHaveCount(3);
+  await settings.getByRole("button", { name: "Xóa Ok box 2" }).click();
+  await page.getByRole("button", { name: "Xóa", exact: true }).click();
+  await expect(settings.getByTestId("host-row")).toHaveCount(2);
+  expect((await callsTo(page, "remote_host_delete")).at(-1)!.args.id).toBe("h3");
+});
+
 test("the Usage dialog lists each session's tokens, not only worktrees and models", async ({ page }) => {
   const row = (sessionId: string, cwd: string, input: number) => ({
     sessionId,

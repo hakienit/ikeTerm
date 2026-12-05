@@ -11,6 +11,7 @@ import {
   MessageSquareText,
   Palette,
   Plug,
+  Server,
   SquareTerminal,
   TerminalSquare,
   Users,
@@ -25,6 +26,7 @@ export type Section =
   | "shortcuts"
   | "agent"
   | "accounts"
+  | "hosts"
   | "framework"
   | "library"
   | "usage"
@@ -50,6 +52,12 @@ export const GROUPS: { label: string; sections: { id: Section; label: string; ic
     sections: [
       { id: "agent", label: "Agent", icon: Bot, description: "Cách ikeTerm chạy và theo dõi tab Claude Code." },
       { id: "accounts", label: "Tài khoản", icon: Users, description: "Tài khoản Claude mà tab claude dùng." },
+      {
+        id: "hosts",
+        label: "Host từ xa",
+        icon: Server,
+        description: "Các máy khác chạy agent và workflow cho ikeTerm, nối qua SSH. Không lưu mật khẩu hay khóa riêng.",
+      },
       {
         id: "usage",
         label: "Usage",

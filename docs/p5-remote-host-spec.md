@@ -103,6 +103,18 @@ Quyết định của người dùng: W2 chỉ làm lõi Rust (chưa nối Tauri
 - Kiểm: 7 test đơn vị (`host::remote`), 3 test tiến trình (`a_client_reaches_a_host_through_the_ssh_transport...`, `a_remote_connects_loses_the_host_and_connects_again`, `a_key_that_ssh_refuses_ends_the_tries...`).
 - Chưa làm (W4): đồng bộ lại thật từ `task.list` ở phía dùng; mất kết nối không có ở `LinkCore` cục bộ hôm nay (host cục bộ mất thì không nối lại).
 
+## 5d. W3 đã làm (IKE-158, 2026-12-05)
+
+Quyết định của người dùng: lần đầu nối mà khóa máy chủ SSH chưa biết thì hiện lệnh để chạy tay (có nút Sao chép), không bao giờ tắt kiểm tra khóa; form có Tên và `user@máy`, mục Nâng cao có cổng, tệp khóa, đường dẫn `iketerm-host`.
+
+- Mục Settings "Host từ xa" (`components/settings/RemoteHosts.tsx`, nhóm Agent và worktree): thêm, sửa, xóa (hỏi trước), "Thử kết nối". Dùng component của design system (Card/SettingRow, Dialog, Field, Collapsible, Alert, CodeBlock, Badge, Button).
+- Lưu ở `<dữ liệu>/remote-hosts.json` (`src/remote_hosts.rs`), tệp riêng, ghi nguyên tử; tệp hỏng thì danh sách rỗng, không sập. Mỗi host: `id`, `name`, `destination`, `port`, `identity` (đường dẫn tệp khóa), `hostPath`. Không có trường mật khẩu, khóa hay lệnh.
+- `sshCommand` (thay cả lệnh) **không** nằm trong `RemoteHost`: trang không thể đặt chương trình để chạy; test đã kiểm một trường `sshCommand` gửi lên bị bỏ.
+- Lệnh Tauri: `remote_hosts`, `remote_host_save` (kiểm lại bằng chính `remote::command`), `remote_host_delete`, `remote_host_probe` (chờ tối đa 15 giây, ngoài luồng trang).
+- Kết quả thử: `kind` = `ok`, `hostkey`, `auth`, `missing`, `proto`, `network`, `invalid` (`remote::kind`). `hostkey` hiện dòng `ssh [-p] [-i] user@máy true` để chạy một lần; `auth` bảo dùng ssh-agent hoặc tệp khóa; `missing` bảo cài `iketerm-host`; `proto` hiện câu "cài iketerm-host bản X". Thử kết nối khởi động `iketerm-host` trên máy đó nếu chưa chạy (việc của `proxy`).
+- Kiểm: 4 test Rust (`remote_hosts`) và 1 test `remote::kind`; `remoteHosts.check.ts`; e2e "Settings > Remote hosts" (thêm có kiểm lỗi, thử kết nối ba kiểu, dòng khóa lần đầu, sửa giữ id, xóa có hỏi).
+- Chưa kiểm: thử kết nối với `ssh` thật (QA); chưa có chỗ chọn host khi chạy (W4).
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.

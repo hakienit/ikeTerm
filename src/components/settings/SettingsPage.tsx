@@ -10,6 +10,7 @@ import { initial, parseEnv, problem } from "@/components/settings/form";
 import type { Framework } from "@/lib/framework";
 import type { GateRule } from "@/lib/gates";
 import { DesignSystemPage } from "@/components/design-system/DesignSystemPage";
+import { RemoteHostsSection } from "@/components/settings/RemoteHosts";
 import { Integrations } from "@/components/settings/Integrations";
 import { LibrarySection } from "@/components/settings/Library";
 import { FrameworkSection, type FrameworkPart } from "@/components/settings/FrameworkSection";
@@ -182,6 +183,7 @@ export function SettingsPage({
     shortcuts: <ShortcutsSection />,
     agent: <AgentSection form={form} set={set} />,
     accounts: <AccountsSection config={config} onSignIn={onSignIn} onSwitchAccount={onSwitchAccount} onError={setError} />,
+    hosts: <RemoteHostsSection onError={setError} />,
     library: (
       <LibrarySection
         repos={repos}

@@ -44,6 +44,8 @@ pub mod pty;
 #[cfg(feature = "gui")]
 mod quota;
 #[cfg(feature = "gui")]
+mod remote_hosts;
+#[cfg(feature = "gui")]
 mod shell;
 #[cfg(feature = "gui")]
 mod state;
@@ -322,6 +324,10 @@ pub fn run() {
             jobs::jobs_load,
             jobs::jobs_save,
             accounts::account_add,
+            remote_hosts::remote_hosts,
+            remote_hosts::remote_host_save,
+            remote_hosts::remote_host_delete,
+            remote_hosts::remote_host_probe,
             quota::account_quotas,
             agents::agent_status,
             lang::set_lang,

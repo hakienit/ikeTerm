@@ -20,6 +20,10 @@ export type Fake = {
   assign?: string | null;
   /** The saved jobs of ikeTerm's own workflows, as the JSON text `jobs_load` answers. */
   jobs?: string | null;
+  /** The remote hosts `remote_hosts` lists; `remote_host_save` and `remote_host_delete` change them. */
+  hosts?: { id: string; name: string; destination: string; port?: number; identity?: string; hostPath?: string }[];
+  /** What `remote_host_probe` answers, by destination; a host not named here connects. */
+  probes?: Record<string, Record<string, unknown>>;
   /** What `claude_accounts` lists. */
   accounts?: { id: string; source: string; configDir: string; email: string | null; active: boolean }[];
   /** What `repo_scripts` guesses for any repo. */
@@ -481,6 +485,18 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           ageSecs: 0,
         };
       },
+      remote_hosts: () => (state.hosts ??= []),
+      remote_host_save: (a) => {
+        const hosts = (state.hosts ??= []);
+        const h = a.host.id ? a.host : { ...a.host, id: `h${hosts.length + 1}` };
+        const at = hosts.findIndex((x: { id: string }) => x.id === h.id);
+        if (at >= 0) hosts[at] = h;
+        else hosts.push(h);
+        return hosts;
+      },
+      remote_host_delete: (a) => (state.hosts = (state.hosts ??= []).filter((h: { id: string }) => h.id !== a.id)),
+      remote_host_probe: (a) =>
+        state.probes?.[a.host.destination] ?? { ok: true, kind: "ok", message: "", hostVersion: "0.0.12", proto: 1, runtimes: ["claude"], caps: ["tasks"] },
       claude_accounts: () => state.accounts ?? [{ id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true }],
       file_diff: (a) => state.diffs[a.file] ?? "",
       worktree_files: () => state.files ?? [...new Set([...state.changes.map((c: any) => c.path), ...Object.keys(state.sources ?? {})])],

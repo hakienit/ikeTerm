@@ -2204,4 +2204,49 @@ export const en: Record<string, string> = {
   "Xóa lần chạy?": "Delete run?",
   "Lần chạy này, các Task và kết quả của các bước sẽ bị xóa khỏi host. Không hoàn tác được.":
     "This run, its Tasks and the results of its steps are deleted from the host. This cannot be undone.",
+  "ikeTerm chưa biết khóa SSH của máy này, hoặc khóa đã đổi. Chạy lệnh dưới đây trong một terminal, xác nhận khóa, rồi bấm Thử kết nối lại. ikeTerm không bao giờ tắt việc kiểm tra khóa.":
+    "ikeTerm does not know this machine's SSH key yet, or the key has changed. Run the line below in a terminal, confirm the key, then press Test connection again. ikeTerm never turns the key check off.",
+  "Máy này từ chối khóa SSH. ikeTerm không hỏi mật khẩu: dùng ssh-agent, hoặc điền tệp khóa trong mục Nâng cao.":
+    "This machine refused the SSH key. ikeTerm never asks for a password: use ssh-agent, or fill in a key file under Advanced.",
+  "Máy này chưa có iketerm-host, hoặc đường dẫn sai. Cài iketerm-host lên máy đó, hoặc điền đường dẫn trong mục Nâng cao.":
+    "This machine has no iketerm-host, or the path is wrong. Install iketerm-host there, or fill in the path under Advanced.",
+  "Xóa host {name} khỏi danh sách? Máy đó và những gì đang chạy trên nó không bị đụng tới.":
+    "Remove host {name} from the list? That machine and what runs on it are left alone.",
+  "Xóa host": "Remove host",
+  "Thêm host từ xa": "Add a remote host",
+  "Một máy khác chạy iketerm-host (server, máy build). ikeTerm nối qua SSH: không mở cổng mạng, không lưu mật khẩu hay khóa riêng. Bạn tự cài iketerm-host trên máy đó.":
+    "Another machine that runs iketerm-host (a server, a build machine). ikeTerm connects over SSH: no network port is opened, no password or private key is kept. You install iketerm-host on that machine yourself.",
+  "Thêm host": "Add host",
+  "Host đã thêm": "Hosts added",
+  "Danh sách host": "Host list",
+  "Chạy agent và workflow trên các máy này. Không có terminal tương tác từ xa.":
+    "Run agents and workflows on these machines. There is no interactive remote terminal.",
+  "Chưa có host nào. Mọi thứ chạy trên máy này.": "No hosts yet. Everything runs on this machine.",
+  "Thử kết nối": "Test connection",
+  "Nối được": "Connected",
+  "Chưa nối được": "Could not connect",
+  "iketerm-host {version}, giao thức {proto}": "iketerm-host {version}, protocol {proto}",
+  runtime: "runtime",
+  "Sao chép lệnh": "Copy command",
+  "Đã sao chép lệnh.": "Command copied.",
+  "Sao chép": "Copy",
+  "Sửa host": "Edit host",
+  "Máy từ xa chạy iketerm-host. ikeTerm nối bằng lệnh ssh của máy này, với khóa bạn đã có.":
+    "A remote machine that runs iketerm-host. ikeTerm connects with this machine's ssh command and the keys you already have.",
+  "Máy build": "Build machine",
+  "Tên có từ 1 đến 60 ký tự.": "The name has 1 to 60 characters.",
+  "Máy (user@máy)": "Machine (user@machine)",
+  "Dạng user@máy hoặc tên trong ~/.ssh/config, không có khoảng trắng.": "Use user@machine or a name from ~/.ssh/config, with no spaces.",
+  "Tên trong ~/.ssh/config cũng dùng được.": "A name from ~/.ssh/config works too.",
+  "Cổng SSH": "SSH port",
+  "Từ 1 đến 65535.": "1 to 65535.",
+  "Tệp khóa": "Key file",
+  "Đường dẫn tệp khóa, không phải nội dung khóa. Để trống: dùng ssh-agent và cấu hình của ssh.":
+    "The path of a key file, not the key itself. Empty: ssh-agent and ssh's own configuration are used.",
+  "Đường dẫn iketerm-host trên máy đó": "Path of iketerm-host on that machine",
+  "Chỉ chữ, số và _ . / ~ -, không có khoảng trắng.": "Letters, digits and _ . / ~ - only, no spaces.",
+  "Để trống: tìm iketerm-host trong PATH của máy đó.": "Empty: iketerm-host is looked up in that machine's PATH.",
+  "Host từ xa": "Remote hosts",
+  "Các máy khác chạy agent và workflow cho ikeTerm, nối qua SSH. Không lưu mật khẩu hay khóa riêng.":
+    "Other machines that run agents and workflows for ikeTerm, connected over SSH. No password or private key is kept.",
 };

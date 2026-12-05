@@ -138,6 +138,22 @@ pub fn connect(spec: &HostSpec, answer_within: Duration) -> Result<HostClient, R
     }
 }
 
+/// What a failure means for the user, from what ssh said (or what `connect` said): `hostkey`, `auth`, `missing`, `proto`, or `network`.
+pub fn kind(message: &str) -> &'static str {
+    let has = |ms: &[&str]| ms.iter().any(|m| message.contains(m));
+    if has(&["Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED"]) {
+        "hostkey"
+    } else if has(&["Permission denied", "Too many authentication failures"]) {
+        "auth"
+    } else if has(&["not found"]) {
+        "missing"
+    } else if has(&["speaks protocol"]) {
+        "proto"
+    } else {
+        "network"
+    }
+}
+
 /// How long to wait before attempt `n` (0 is the first retry): 1, 2, 4, 8, 16, then 30 seconds.
 pub fn backoff(n: u32) -> u64 {
     (1u64 << n.min(5)).min(30)
@@ -281,6 +297,20 @@ mod tests {
         assert!(says_never("bash: iketerm-host: command not found"));
         assert!(!says_never("ssh: connect to host m port 22: Connection timed out"));
         assert!(!says_never("Connection closed by 10.0.0.1 port 22"));
+    }
+
+    #[test]
+    fn a_failure_is_told_to_the_user_by_what_it_means() {
+        for (m, k) in [
+            ("Host key verification failed.", "hostkey"),
+            ("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@", "hostkey"),
+            ("me@m: Permission denied (publickey).", "auth"),
+            ("bash: iketerm-host: command not found", "missing"),
+            ("the iketerm-host on that machine speaks protocol 3, this ikeTerm speaks 1: install iketerm-host 0.0.12 there", "proto"),
+            ("ssh: connect to host m port 22: Connection timed out", "network"),
+        ] {
+            assert_eq!(kind(m), k, "{m}");
+        }
     }
 
     #[test]
