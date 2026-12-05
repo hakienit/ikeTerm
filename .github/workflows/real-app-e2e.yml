@@ -131,13 +131,22 @@ jobs:
             exit $TEST_RESULT
           '
 
+      # The driver that starts the app began before mocha, so the app gets `IKETERM_TEST_SSH` from the environment of the step; e2e-real/remote.spec.ts
+      # reads the folder from it. Forward slashes: it is JSON, and Windows takes them.
+      - name: Loop-back host for the remote host test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $hostBin = "$env:GITHUB_WORKSPACE\src-tauri\target\debug\iketerm-host.exe" -replace '\\', '/'
+          $dir = "$env:RUNNER_TEMP\ikt-remote-e2e" -replace '\\', '/'
+          $json = ConvertTo-Json -Compress -InputObject @($hostBin, "proxy", "--data-dir", $dir)
+          "IKETERM_TEST_SSH=$json" >> $env:GITHUB_ENV
+
       - name: Run E2E tests (Windows)
         if: runner.os == 'Windows'
         env:
           APP_BINARY_PATH: ${{ github.workspace }}\src-tauri\target\debug\iketerm.exe
           HOST_BINARY_PATH: ${{ github.workspace }}\src-tauri\target\debug\iketerm-host.exe
-          # Forward slashes: this is JSON, and Windows takes them. The driver started before mocha, so the app gets this from the step.
-          IKETERM_TEST_SSH: '["${{ replace(github.workspace, ''\'', ''/'') }}/src-tauri/target/debug/iketerm-host.exe","proxy","--data-dir","${{ replace(runner.temp, ''\'', ''/'') }}/ikt-remote-e2e"]'
         shell: pwsh
         run: |
           $driverProc = Start-Process "$PWD\msedgedriver.exe" -ArgumentList "--port=4444", "--verbose", "--log-path=$PWD\edgedriver.log" -PassThru
