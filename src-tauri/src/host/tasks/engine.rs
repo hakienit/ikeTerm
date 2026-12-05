@@ -38,6 +38,7 @@ pub const PARALLEL_MAX: u32 = 4;
 pub(super) struct RunCtx {
     runtime: String,
     model: Option<String>,
+    effort: Option<String>,
     account: Option<String>,
     env: BTreeMap<String, String>,
     env_remove: Vec<String>,
@@ -59,6 +60,7 @@ impl RunCtx {
             runtime: Some(self.runtime.clone()),
             mode: Some(RunMode::Headless),
             model: self.model.clone(),
+            effort: self.effort.clone(),
             account: self.account.clone(),
             env: self.env.clone(),
             env_remove: self.env_remove.clone(),
@@ -138,6 +140,7 @@ impl Tasks {
         let ctx = RunCtx {
             runtime: a.runtime.clone().unwrap_or_else(|| "claude".into()),
             model: a.model.clone(),
+            effort: a.effort.clone(),
             account: a.account.clone(),
             env: a.env.clone(),
             env_remove: a.env_remove.clone(),
@@ -152,6 +155,9 @@ impl Tasks {
         };
         if ctx.runtime == "terminal" || self.registry.caps(&ctx.runtime).is_none() {
             return Err(bad(format!("no runtime {} to run the steps on", ctx.runtime)));
+        }
+        if a.effort.as_deref().is_some_and(|e| e.is_empty() || e.len() > 20 || !e.chars().all(|c| c.is_ascii_alphanumeric())) {
+            return Err(bad("the effort is one plain word"));
         }
         if a.agents.len() > wf::ROLES_MAX || a.agents.iter().any(|(r, n)| !wf::plain_id(r) || !wf::plain_word(n)) {
             return Err(bad("an agent is one plain word, for a role id"));
@@ -713,6 +719,10 @@ impl Tasks {
         // a role's own model holds when the run names none and no repo agent stands for the role
         if start.model.is_none() && start.agent.is_none() {
             start.model = ctx.roles.iter().find(|r| r.id == role_id).and_then(|r| r.model.clone());
+        }
+        // the same for effort: the run's choice holds over a role's, and a bound repo agent keeps its own
+        if start.effort.is_none() && start.agent.is_none() {
+            start.effort = ctx.roles.iter().find(|r| r.id == role_id).and_then(|r| r.effort.clone());
         }
         match self.start_run(&start, &ctx.runtime, Purpose::Step) {
             Ok(_) => Launch::Started,

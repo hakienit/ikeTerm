@@ -282,6 +282,8 @@ fn only_the_desktop_starts_a_run_and_what_could_never_run_is_refused_with_nothin
         (WfRunStart { cwd: format!("{}/../x", d.to_string_lossy()), ..base() }, ErrorCode::InvalidArgs),
         (WfRunStart { runtime: Some("nope".into()), ..base() }, ErrorCode::InvalidArgs),
         (WfRunStart { runtime: Some("terminal".into()), ..base() }, ErrorCode::InvalidArgs),
+        (WfRunStart { effort: Some("--bare".into()), ..base() }, ErrorCode::InvalidArgs),
+        (WfRunStart { effort: Some("".into()), ..base() }, ErrorCode::InvalidArgs),
         (WfRunStart { grant: Some(Grant { permission_modes: vec!["bypassPermissions".into()], ..Default::default() }), ..base() }, ErrorCode::InvalidArgs),
         // a stage gate is the workflow's to ask for, not a grant's
         (WfRunStart { grant: Some(Grant { gates: vec![GateKind::Stage], ..Default::default() }), ..base() }, ErrorCode::InvalidArgs),
@@ -456,6 +458,53 @@ fn real_claude_whole_workflow_haiku() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+
+/// A role's effort reaches the real `claude` (`--effort low`, haiku, the user's login): a one-step workflow ends `done`, so `claude` takes the
+/// flag under `-p` with haiku. That the flag is in the command line is for the adapter and engine tests. `cargo test real_claude_role_effort_haiku -- --ignored --nocapture`. By hand, one run, never in CI.
+#[test]
+#[ignore = "runs the real claude with the user's login (haiku, one short step)"]
+fn real_claude_role_effort_haiku() {
+    use crate::host::runtime::claude::ClaudeAdapter;
+    use crate::host::runtime::RegistryOptions;
+    let d = std::env::temp_dir().join(format!("iketerm-real-effort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let work = d.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("notes.txt"), "alpha: 3\n").unwrap();
+    let mut registry = Registry::new();
+    registry.register(Arc::new(ClaudeAdapter::system(RegistryOptions::default())));
+    let t = Tasks::with_registry(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    t.role_save(&Role { id: "reader".into(), name: "Reader".into(), instruction: "You read files and report what is in them. You change nothing.".into(), outputs: "the number in the file".into(), effort: Some("low".into()), ..Default::default() }).unwrap();
+    save(&t, "wf-effort", vec![stage("s1", Arrangement::Sequence, &[("read", "reader", "Read notes.txt in the current folder and say the number in it. Task: {{task}}")])]);
+    let run = t
+        .wfrun_start(
+            &WfRunStart {
+                workflow: "wf-effort".into(),
+                task: "Say the number of notes.txt".into(),
+                ticket: "REAL-3".into(),
+                cwd: work.to_string_lossy().into(),
+                runtime: Some("claude".into()),
+                model: Some("claude-haiku-5-5".into()),
+                permissions: Some(PermissionsArg { mode: None, allow: ["Read", "Grep", "Glob"].map(String::from).to_vec(), deny: ["Bash", "Edit", "Write", "NotebookEdit"].map(String::from).to_vec() }),
+                limits: Some(LimitsArg { max_turns: Some(6), max_budget_usd: None, max_seconds: Some(240) }),
+                ..Default::default()
+            },
+            "desktop",
+        )
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(600);
+    while run_state(&t, &run.id) == WfState::Running {
+        assert!(Instant::now() < end, "gave up waiting for the run");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let got = t.wfrun_get(&run.id).unwrap();
+    for p in &got.stages[0].steps {
+        let said = p.task.as_ref().map(|id| t.get(id).unwrap().executions.last().and_then(|e| e.result.clone()));
+        eprintln!("{}: {:?} note {:?} answered {:?}", p.id, p.state, p.note, said);
+    }
+    assert_eq!(got.state, WfState::Done, "{got:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
 
 /// What the Desktop sends for the "allow file edits" level (`acceptEdits`, Bash denied): a step really edits a file in a scratch folder with
 /// the real `claude` (haiku, the user's login), and the file holds the new text after the run.
@@ -748,6 +797,37 @@ fn a_manual_stage_may_end_in_a_gate_and_the_stage_after_it_does_not_wait_for_a_r
     assert_eq!(gate.kind, GateKind::Stage);
     t.gate_decide(&GateDecide { id: gate.id, approve: true }, "desktop").unwrap();
     wait_for("the run to end", || run_state(&t, &r.id) == WfState::Done);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_effort_of_a_step_is_the_runs_then_the_roles_and_a_bound_agent_keeps_its_own() {
+    let d = std::env::temp_dir().join(format!("iketerm-engine-effort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(Canned(seen.clone())));
+    let t = Tasks::with_registry(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You are DEV.".into(), effort: Some("high".into()), ..Default::default() }).unwrap();
+    t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), effort: Some("low".into()), ..Default::default() }).unwrap();
+    t.role_save(&Role { id: "plain".into(), name: "Plain".into(), instruction: "You do.".into(), ..Default::default() }).unwrap();
+    save(&t, "wf-ef", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "build"), ("b", "qa", "check"), ("c", "plain", "do")])]);
+    let go = |effort: Option<&str>, agents: std::collections::BTreeMap<String, String>| {
+        seen.lock().unwrap().clear();
+        let r = t.wfrun_start(&WfRunStart { workflow: "wf-ef".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), effort: effort.map(Into::into), agents, ..Default::default() }, "desktop").unwrap();
+        wait_for("the run to end", || run_state(&t, &r.id) != WfState::Running);
+        seen.lock().unwrap().iter().map(|s| s.effort.clone()).collect::<Vec<_>>()
+    };
+    let some = |v: &str| Some(v.to_string());
+    // nothing chosen for the run: each role's own, none for a role with none
+    assert_eq!(go(None, Default::default()), [some("high"), some("low"), None]);
+    // chosen for the run: it holds for every step
+    assert_eq!(go(Some("max"), Default::default()), [some("max"), some("max"), some("max")]);
+    // a bound repo agent keeps its own effort, so the role's is not sent; what the run chose still is
+    let bound: std::collections::BTreeMap<String, String> = [("dev".to_string(), "builder".to_string())].into();
+    assert_eq!(go(None, bound.clone()), [None, some("low"), None]);
+    assert_eq!(go(Some("max"), bound), [some("max"), some("max"), some("max")]);
     let _ = std::fs::remove_dir_all(&d);
 }
 

@@ -41,6 +41,7 @@ fn a_run_goes_on_with_resume_and_carries_its_model_tools_and_limits() {
     let mut req = request("p");
     req.resume = Some("11111111-2222-3333-4444-555555555555".into());
     req.model = Some("claude-haiku-5-5".into());
+    req.effort = Some("low".into());
     req.permissions = Permissions { mode: Some("acceptEdits".into()), allow: vec!["Read".into(), "Bash(git log:*)".into()], deny: vec!["WebFetch".into()] };
     req.limits = Limits { max_turns: Some(7), max_budget_usd: Some(0.5), max_seconds: Some(60) };
     let a = build(&launcher(), &req).unwrap().args;
@@ -48,6 +49,8 @@ fn a_run_goes_on_with_resume_and_carries_its_model_tools_and_limits() {
     assert_eq!(after("--resume")[0], "11111111-2222-3333-4444-555555555555");
     assert!(!a.iter().any(|x| x == "--session-id"), "a resumed run keeps its session");
     assert_eq!(after("--model")[0], "claude-haiku-5-5");
+    assert_eq!(after("--effort")[0], "low");
+    assert!(!build(&launcher(), &request("p")).unwrap().args.iter().any(|x| x == "--effort"), "no effort asked, no flag");
     assert_eq!(after("--permission-mode")[0], "acceptEdits");
     assert_eq!(&after("--allowedTools")[..2], ["Read", "Bash(git log:*)"]);
     assert_eq!(after("--disallowedTools")[0], "WebFetch");
@@ -118,6 +121,9 @@ fn a_request_that_cannot_be_served_safely_is_refused_before_anything_starts() {
     bad(&|r| r.permissions.deny = vec!["".into()]);
     bad(&|r| r.model = Some("--bare".into()));
     bad(&|r| r.model = Some("a model".into()));
+    bad(&|r| r.effort = Some("--bare".into()));
+    bad(&|r| r.effort = Some("high; rm".into()));
+    bad(&|r| r.effort = Some("".into()));
     bad(&|r| r.resume = Some("short".into()));
     bad(&|r| r.resume = Some("a;rm -rf /".into()));
     bad(&|r| r.cwd = "/no/such/folder/iketerm".into());

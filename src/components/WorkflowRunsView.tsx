@@ -287,6 +287,7 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
 
 const SETTINGS_KEY = "iketerm.runSettings";
 const MODELS = ["opus", "sonnet", "haiku", "fable"];
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const LEVELS: [PermLevel, string, string][] = [
   ["read", "Chỉ đọc", "Đọc và tìm trong tệp. Không sửa tệp, không chạy lệnh."],
   ["edit", "Cho sửa tệp", "Thêm: sửa và tạo tệp trong thư mục. Vẫn không chạy lệnh."],
@@ -301,6 +302,7 @@ const summary = (s: RunSettings) =>
     tr("{n} lượt", { n: s.turns.trim() || DEFAULT_TURNS }),
     tr("{n} giây", { n: s.seconds.trim() || DEFAULT_SECONDS }),
     s.model || tr("model mặc định"),
+    s.effort ? tr("effort {n}", { n: s.effort }) : tr("effort theo role"),
   ].join(" · ");
 
 function StartDialog({
@@ -426,7 +428,7 @@ function StartDialog({
           </div>
           <details className="rounded-lg border px-2.5 py-2">
             <summary className="cursor-pointer font-semibold">{tr("Nâng cao")}</summary>
-            <div className="mt-2.5 grid grid-cols-3 gap-2.5">
+            <div className="mt-2.5 grid grid-cols-4 gap-2.5">
               <label className="grid gap-1 text-xs text-muted-foreground">
                 {tr("Số lượt mỗi bước")}
                 <Input
@@ -458,9 +460,20 @@ function StartDialog({
                   options={[["", tr("Mặc định của Claude")], ...MODELS.map((m) => [m, m] as const)]}
                 />
               </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">
+                {tr("Effort")}
+                <PickSelect
+                  label={tr("Effort")}
+                  value={set.effort}
+                  onChange={(effort) => change({ effort })}
+                  options={[["", tr("Theo role")], ...EFFORTS.map((m) => [m, m] as const)]}
+                />
+              </label>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              {tr("Để trống ô nào thì dùng mặc định. Mỗi bước nhận đúng giới hạn này, không phải cả lần chạy.")}
+              {tr(
+                "Để trống ô nào thì dùng mặc định. Mỗi bước nhận đúng giới hạn này, không phải cả lần chạy. Effort: mức suy nghĩ của Claude cho mỗi bước; Theo role dùng effort ghi ở từng role trong Framework.",
+              )}
             </p>
           </details>
         </div>

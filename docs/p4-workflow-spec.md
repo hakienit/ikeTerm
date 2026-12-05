@@ -144,7 +144,7 @@ Người dùng chọn: review và security do hai agent độc lập chạy song
 
 **Chưa sửa, ghi để quyết định sau:**
 - **Quyền của bước chạy từ Desktop.** Đã xử lý ở IKE-151 (xem mục dưới).
-- `effort` của role chưa tới bước (`RunRequest` chưa có trường này).
+- `effort` của role chưa tới bước (`RunRequest` chưa có trường này). Đã xử lý ở IKE-152 (xem mục dưới).
 - `after_result` của Grant không giữ fixer và các bước sau trong cùng chặng, và quyết định ở vòng trước không còn tác dụng ở vòng sau. Chỉ đạt được khi gọi thẳng API host kèm Grant; Desktop không gửi Grant.
 - Cổng `after_result` bị từ chối thì chặng sau thành `failed`, không phải `skipped` như spec (chỉ khi có Grant); test cũ ghi nhận hành vi này.
 - Lần chạy và bản sao workflow của nó không có trần số lượng hay dọn (khoảng 1 MiB mỗi lần chạy trong `host.db`).
@@ -169,6 +169,15 @@ Quyết định (người dùng, 2026-12-05): chọn trong hộp thoại mỗi l
 - Phần thuần ở `src/lib/workflows.ts` (`settingsArgs`, `settingsErrors`, `parseRunSettings`), lựa chọn nhớ trong `localStorage` (`iketerm.runSettings`).
 - Kiểm: `workflows.check.ts`; e2e (mock) kiểm cả JSON gửi đi, lỗi nhập và lựa chọn được nhớ; test engine `the_permissions_and_limits_of_a_run_reach_every_step_and_the_fixer`; test thật `real_claude_edit_level_haiku` (`#[ignore]`, haiku): một bước ở mức Cho sửa tệp sửa được tệp trong thư mục thử (11 giây).
 - **Chưa làm, chưa kiểm:** chi tiết lần chạy chưa hiện quyền (host không lưu quyền của lần chạy trong `WorkflowRun`); mức Cho chạy lệnh chưa chạy bằng Claude thật (chỉ kiểm cờ `--allowedTools` bằng test đơn vị đã có); fixer ở mức Cho sửa tệp chưa chạy bằng Claude thật (cùng cờ với bước thường, kiểm bằng test engine); `effort` của role vẫn không có đường gửi.
+
+### IKE-152: effort của role và của lần chạy
+
+Quyết định (người dùng, 2026-12-05): ô chọn ở hộp thoại thắng, rồi effort của role; hộp thoại có ô Effort trong Nâng cao ("Theo role", low, medium, high, xhigh, max), nhớ như các ô khác; role gắn agent của repo thì agent giữ effort của nó; kiểm thật bằng một test haiku có tên. Bản nháp: `docs/ui-sandbox/2026-12-05-run-effort.html` (cột Effort trong bảng vai bị bỏ, chỉ giữ ô ở Nâng cao).
+
+- `claude --effort <level>` (low, medium, high, xhigh, max). Host: `effort` trong `wfrun.start`, `ExecutionStart` và `RunRequest`; adapter Claude thêm `--effort` khi có (một từ chữ và số, tối đa 20, không bao giờ là cờ); `wfrun_start` từ chối giá trị sai ngay, không để từng bước hỏng.
+- Thứ tự cho một bước: effort của lần chạy; rồi effort của role, chỉ khi role không gắn agent (cùng luật với model); không thì không gửi cờ. Giá trị chọn ở lần chạy vẫn được gửi cho bước có agent gắn.
+- Kiểm: test đơn vị adapter (cờ, giá trị bị từ chối), test engine `the_effort_of_a_step_is_the_runs_then_the_roles_and_a_bound_agent_keeps_its_own`, từ chối ở `wfrun_start`, `workflows.check.ts`, e2e (mock); test thật `real_claude_role_effort_haiku` (`#[ignore]`, haiku, role effort low): Claude nhận `--effort low` dưới `-p`, lần chạy `done` (10 giây).
+- **Chưa kiểm:** test thật chỉ chứng minh Claude nhận cờ và lần chạy xong, không đo effort có đổi hành vi hay không; các mức khác ngoài low; Windows và Linux chỉ qua CI; chi tiết lần chạy chưa hiện effort.
 
 ## 5. Rủi ro và điều chưa biết
 

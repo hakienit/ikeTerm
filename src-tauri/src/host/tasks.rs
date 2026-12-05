@@ -505,7 +505,7 @@ impl Tasks {
         if self.host.is_stopping() {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
-        if mode == RunMode::Interactive && (a.model.is_some() || a.permissions.is_some() || a.limits.is_some() || a.resume.is_some() || a.prompt.is_some()) {
+        if mode == RunMode::Interactive && (a.model.is_some() || a.effort.is_some() || a.permissions.is_some() || a.limits.is_some() || a.resume.is_some() || a.prompt.is_some()) {
             return Err(err(ErrorCode::InvalidArgs, "an interactive run takes its model, permissions and prompt from the command it starts, not from these options"));
         }
         let caps = self.registry.caps(runtime).ok_or_else(|| err(ErrorCode::InvalidArgs, format!("no runtime {runtime}")))?;
@@ -575,6 +575,7 @@ impl Tasks {
         });
         let mut req = RunRequest::new(&e.id, &cwd, a.prompt.as_deref().unwrap_or(&task.prompt), mode);
         req.model = model;
+        req.effort = a.effort.clone();
         req.permissions = Permissions { mode: perms.mode, allow: perms.allow, deny: perms.deny };
         req.limits = Limits { max_turns: limits.max_turns, max_budget_usd: limits.max_budget_usd, max_seconds: limits.max_seconds };
         req.resume = resume;

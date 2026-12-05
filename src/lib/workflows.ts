@@ -48,6 +48,8 @@ export type RunStartOptions = {
   /** `claude` when absent. */
   runtime?: string;
   model?: string;
+  /** `--effort` for every step; none: each role's own, for a role with no repo agent. */
+  effort?: string;
   account?: string;
   env?: Record<string, string>;
   envRemove?: string[];
@@ -139,8 +141,8 @@ export function runArgs(
 export type PermLevel = "read" | "edit" | "run";
 
 /** What the Run dialog holds. Numbers stay text so an empty field means "the default". */
-export type RunSettings = { level: PermLevel; commands: string; turns: string; seconds: string; model: string };
-export const DEFAULT_RUN_SETTINGS: RunSettings = { level: "read", commands: "", turns: "", seconds: "", model: "" };
+export type RunSettings = { level: PermLevel; commands: string; turns: string; seconds: string; model: string; effort: string };
+export const DEFAULT_RUN_SETTINGS: RunSettings = { level: "read", commands: "", turns: "", seconds: "", model: "", effort: "" };
 export const DEFAULT_TURNS = 25;
 export const DEFAULT_SECONDS = 600;
 
@@ -181,6 +183,7 @@ export function settingsArgs(s: RunSettings): RunStartOptions {
     permissions,
     limits: { maxTurns: Number(s.turns) || DEFAULT_TURNS, maxSeconds: Number(s.seconds) || DEFAULT_SECONDS },
     model: s.model || undefined,
+    effort: s.effort || undefined,
   };
 }
 
@@ -195,6 +198,7 @@ export function parseRunSettings(raw: string | null): RunSettings {
       turns: str(v?.turns),
       seconds: str(v?.seconds),
       model: str(v?.model),
+      effort: str(v?.effort),
     };
   } catch {
     return DEFAULT_RUN_SETTINGS;

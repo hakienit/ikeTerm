@@ -8211,6 +8211,7 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   expect(sent.permissions).toEqual({ allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] });
   expect(sent.limits).toEqual({ maxTurns: 25, maxSeconds: 600 });
   expect(sent.model).toBeUndefined();
+  expect(sent.effort).toBeUndefined();
   // the commands level: a bad line stops the run, a good list goes as patterns; the choice is the default the next time
   await view.getByRole("button", { name: "Chạy quy trình" }).click();
   await page.getByRole("textbox", { name: "Việc cần làm" }).fill("Sửa lỗi");
@@ -8225,10 +8226,12 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await expect(go).toBeDisabled();
   await page.getByLabel("Số lượt mỗi bước").fill("40");
   await page.getByLabel("Thời gian mỗi bước (giây)").fill("900");
+  await pick(page.getByRole("combobox", { name: "Effort" }), "low");
   await go.click();
   const second = (await callsTo(page, "wfrun_start")).at(-1)?.args.start;
   expect(second.permissions).toEqual({ mode: "acceptEdits", allow: ["Bash(git status)", "Bash(npm test)"] });
   expect(second.limits).toEqual({ maxTurns: 40, maxSeconds: 900 });
+  expect(second.effort).toBe("low");
   await view.getByRole("button", { name: "Chạy quy trình" }).click();
   await expect(page.getByRole("radio", { name: /Cho chạy lệnh/ })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("textbox", { name: "Lệnh được chạy" })).toHaveValue("Bash(git status)\nBash(npm test)");

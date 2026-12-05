@@ -214,8 +214,13 @@ eq(
 );
 eq(settingsArgs(st({ level: "edit" })).permissions, { mode: "acceptEdits", deny: ["Bash"] }, "edit level: no commands");
 eq(
-  settingsArgs(st({ level: "run", commands: " Bash(git status)\n\nBash(git diff:*) \n", turns: "40", seconds: "900", model: "haiku" })),
-  { permissions: { mode: "acceptEdits", allow: ["Bash(git status)", "Bash(git diff:*)"] }, limits: { maxTurns: 40, maxSeconds: 900 }, model: "haiku" },
+  settingsArgs(st({ level: "run", commands: " Bash(git status)\n\nBash(git diff:*) \n", turns: "40", seconds: "900", model: "haiku", effort: "low" })),
+  {
+    permissions: { mode: "acceptEdits", allow: ["Bash(git status)", "Bash(git diff:*)"] },
+    limits: { maxTurns: 40, maxSeconds: 900 },
+    model: "haiku",
+    effort: "low",
+  },
   "run level: the listed commands only",
 );
 eq(settingsArgs(st({ level: "run", commands: "  \n" })).permissions, { mode: "acceptEdits", deny: ["Bash"] }, "run level with no commands is the edit level");
@@ -233,6 +238,8 @@ eq(settingsErrors(st({ turns: "200", seconds: "10" })), {}, "the ends are in");
 eq(parseRunSettings(null), DEFAULT_RUN_SETTINGS, "nothing stored");
 eq(parseRunSettings("{oops"), DEFAULT_RUN_SETTINGS, "unreadable");
 eq(parseRunSettings('{"level":"bypass","turns":5,"model":"haiku"}'), st({ model: "haiku" }), "an unknown level is read only; a wrong type is empty");
+eq(settingsArgs(st({})).effort, undefined, "no effort chosen: none sent, so each role's own holds");
+eq(parseRunSettings('{"effort":"high","model":3}').effort, "high", "a stored effort is kept");
 eq(parseRunSettings(JSON.stringify(st({ level: "run", commands: "Bash(ls)" }))).level, "run", "a stored choice is kept");
 
 console.log("workflows.check: ok");

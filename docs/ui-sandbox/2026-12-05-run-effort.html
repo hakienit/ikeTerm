@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run workflow dialog with effort draft (IKE-152)</title>
+<style>
+  :root {
+    --bg: #0e0e13; --side: #121219; --card: #17171e; --line: #26263a; --text: #ececf1; --mut: #8a8aa3;
+    --acc: #7c7cf5; --waiting: #f5a524; --busy: #3ecf8e; --error: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  #note { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #note b { color: var(--text); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--mut); padding: 4px 11px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--card); color: var(--text); border-color: #3a3a55; }
+  .screen { display: none; padding: 16px; }
+  .screen.on { display: block; }
+  .mut { color: var(--mut); }
+  .mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  button.b { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.b.primary { background: var(--acc); border-color: var(--acc); }
+  button.b.ghost { border-color: transparent; background: none; color: var(--mut); }
+  select, input, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12.5px; }
+  textarea { width: 100%; resize: vertical; }
+  .hint { font-size: 11.5px; color: var(--mut); }
+  .warn { border: 1px solid color-mix(in srgb, var(--waiting) 45%, var(--line)); background: color-mix(in srgb, var(--waiting) 7%, transparent); border-radius: 10px; padding: 8px 11px; font-size: 12px; }
+  .warn b { color: var(--waiting); }
+  .dialog { max-width: 620px; margin: 0 auto; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .dialog h3 { margin: 0 0 4px; font-size: 15px; }
+  .f { margin-top: 14px; }
+  .f > label, .f > .l { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 5px; }
+  .seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--mut); padding: 4px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .map { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--bg); font-size: 12px; }
+  .perm { display: grid; gap: 6px; margin-top: 4px; }
+  .perm .opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; background: var(--bg); }
+  .perm .opt[aria-checked="true"] { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 8%, var(--bg)); }
+  .perm .radio { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #55557a; margin-top: 3px; flex: none; }
+  .perm .opt[aria-checked="true"] .radio { border-color: var(--acc); box-shadow: inset 0 0 0 3px var(--acc); }
+  .perm .t { font-weight: 600; }
+  .perm .d { color: var(--mut); font-size: 12px; }
+  .perm .tag { margin-left: auto; font-size: 11px; color: var(--mut); white-space: nowrap; }
+  details { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  details summary { cursor: pointer; font-size: 12.5px; font-weight: 600; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+  .grid3 label { display: block; font-size: 12px; margin-bottom: 3px; color: var(--mut); }
+  .grid3 input, .grid3 select { width: 100%; }
+  .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; align-items: center; }
+  .foot .sum { margin-right: auto; font-size: 11.5px; color: var(--mut); }
+  .err { color: var(--error); font-size: 12px; margin-top: 4px; }
+  .state-note { max-width: 620px; margin: 14px auto 0; }
+  .sent { max-width: 620px; margin: 14px auto 0; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 11.5px; white-space: pre-wrap; }
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 10px; }
+  .grid4 label { display: block; font-size: 12px; margin-bottom: 3px; color: var(--mut); }
+  .grid4 input, .grid4 select { width: 100%; }
+  .map3 { display: grid; grid-template-columns: auto auto 1fr; gap: 3px 14px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--bg); font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="note"><b>Draft, not built.</b> IKE-152: an Effort field in the Advanced part of the Run workflow dialog. Decisions (user, 2026-12-05): the dialog wins over the role; empty means the role's own effort; a role bound to a repo agent keeps the agent's effort; remembered like the other fields. Only the Advanced part is drawn; the rest of the dialog is as in IKE-151.</div>
+<div class="tabs" id="tabs">
+  <button data-s="s1" aria-pressed="true">1 · Mặc định: Theo role</button>
+  <button data-s="s2" aria-pressed="false">2 · Đã chọn effort</button>
+  <button data-s="s3" aria-pressed="false">3 · Role nào dùng effort nào</button>
+  <button data-s="s4" aria-pressed="false">4 · Gì gửi cho host</button>
+</div>
+
+<section class="screen on" id="s1">
+  <div class="dialog">
+    <h3>Chạy quy trình</h3>
+    <div class="hint">… phần trên như cũ (quy trình, việc cần làm, thư mục, quyền) …</div>
+    <details open><summary>Nâng cao</summary>
+      <div class="grid4">
+        <div><label>Số lượt mỗi bước</label><input value="" placeholder="25" inputmode="numeric"></div>
+        <div><label>Thời gian mỗi bước (giây)</label><input value="" placeholder="600" inputmode="numeric"></div>
+        <div><label>Model</label><select><option>Mặc định của Claude</option><option>opus</option><option>sonnet</option><option>haiku</option><option>fable</option></select></div>
+        <div><label>Effort</label><select><option>Theo role</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select></div>
+      </div>
+      <div class="hint" style="margin-top:8px">Effort: mức suy nghĩ của Claude cho mỗi bước. "Theo role" dùng effort ghi ở từng role trong Framework; role không ghi thì Claude tự chọn.</div>
+    </details>
+    <div class="foot"><span class="sum">Chỉ đọc · 25 lượt · 600 giây · model mặc định · effort theo role</span><button class="b ghost">Hủy</button><button class="b primary">Chạy</button></div>
+  </div>
+  <div class="state-note warn"><b>Vì sao:</b> trước đây effort của role ghi trong Framework không đến Claude khi chạy quy trình. Ô này cho đặt lại cho cả lần chạy.</div>
+</section>
+
+<section class="screen" id="s2">
+  <div class="dialog">
+    <details open><summary>Nâng cao</summary>
+      <div class="grid4">
+        <div><label>Số lượt mỗi bước</label><input value="40" inputmode="numeric"></div>
+        <div><label>Thời gian mỗi bước (giây)</label><input value="900" inputmode="numeric"></div>
+        <div><label>Model</label><select><option>haiku</option></select></div>
+        <div><label>Effort</label><select><option>low</option></select></div>
+      </div>
+      <div class="hint" style="margin-top:8px">Mọi bước của lần chạy này dùng effort <span class="mono">low</span>, kể cả role ghi effort khác. Lựa chọn được nhớ cho lần sau.</div>
+    </details>
+    <div class="foot"><span class="sum">Chỉ đọc · 40 lượt · 900 giây · haiku · effort low</span><button class="b ghost">Hủy</button><button class="b primary">Chạy</button></div>
+  </div>
+</section>
+
+<section class="screen" id="s3">
+  <div class="dialog">
+    <h3>Chạy quy trình</h3>
+    <div class="f"><label>Mỗi vai làm việc như agent nào <span class="mut" style="font-weight:400">· theo gán của repo</span></label>
+      <div class="map3">
+        <span class="mut">Vai</span><span class="mut">Agent</span><span class="mut">Effort khi để "Theo role"</span>
+        <span>Business Analyst</span><span class="mono">ba-agent</span><span class="mut">của agent (role không áp dụng)</span>
+        <span>Frontend Dev</span><span class="mut">không gán</span><span class="mono">high</span>
+        <span>Backend Dev</span><span class="mut">không gán</span><span class="mut">Claude tự chọn (role không ghi)</span>
+      </div>
+      <div class="hint" style="margin-top:6px">Đổi Effort ở Nâng cao thì cột cuối thành giá trị đã chọn cho vai không gán agent; vai có agent vẫn nhận giá trị chọn ở hộp thoại (như model).</div>
+    </div>
+  </div>
+  <div class="state-note warn"><b>Tùy chọn:</b> cột Effort trong bảng vai là phần thêm nhỏ để người dùng thấy trước. Nếu không cần, bỏ cột này, chỉ giữ ô Effort ở Nâng cao.</div>
+</section>
+
+<section class="screen" id="s4">
+  <div class="state-note"><b>Gửi cho <span class="mono">wfrun_start</span></b> và host đưa cho <span class="mono">claude --effort</span>:</div>
+  <div class="sent">Theo role (để trống)
+{ "permissions": {...}, "limits": {...} }            // không có effort; mỗi bước lấy effort của role nếu role không gắn agent
+
+Đã chọn
+{ "effort": "low", ... }                              // mọi bước nhận --effort low, kể cả bước có agent gắn
+
+Thứ tự cho một bước
+1. effort chọn ở hộp thoại
+2. effort của role, chỉ khi không gắn agent
+3. không cờ --effort</div>
+  <div class="state-note warn"><b>Host:</b> thêm <span class="mono">effort</span> vào <span class="mono">wfrun_start</span> và vào yêu cầu chạy, kiểm là một từ (như model), chỉ adapter Claude dùng. Chưa làm: hiện effort của lần chạy trong chi tiết lần chạy.</div>
+</section>
+
+<script>
+  const tabs = document.querySelectorAll('#tabs button');
+  tabs.forEach(t => t.addEventListener('click', () => {
+    tabs.forEach(x => x.setAttribute('aria-pressed', String(x === t)));
+    document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === t.dataset.s));
+  }));
+</script>
+</body>
+</html>

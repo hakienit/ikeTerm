@@ -292,6 +292,9 @@ pub struct ExecutionStart {
     pub mode: Option<RunMode>,
     #[serde(default)]
     pub model: Option<String>,
+    /// Claude: `--effort <word>`. A headless run only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     #[serde(default)]
     pub permissions: Option<PermissionsArg>,
     #[serde(default)]

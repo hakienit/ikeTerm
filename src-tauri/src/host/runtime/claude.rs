@@ -186,6 +186,12 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         }
         args.extend(["--model".into(), m.clone()]);
     }
+    if let Some(e) = &req.effort {
+        if e.is_empty() || e.len() > 20 || !e.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(RuntimeError::Invalid("the effort is not valid".into()));
+        }
+        args.extend(["--effort".into(), e.clone()]);
+    }
     // Permissions are set before the run. Nothing said is `default`: what needs approval is refused, and told.
     let mode = req.permissions.mode.as_deref().unwrap_or("default");
     if mode == "bypassPermissions" {

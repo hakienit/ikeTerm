@@ -66,6 +66,8 @@ pub struct RunRequest {
     pub prompt: String,
     pub mode: RunMode,
     pub model: Option<String>,
+    /// How hard the runtime thinks (Claude: `--effort`).
+    pub effort: Option<String>,
     pub permissions: Permissions,
     /// The runtime's session id of an earlier run to go on from.
     pub resume: Option<String>,
@@ -95,6 +97,7 @@ impl RunRequest {
             prompt: prompt.into(),
             mode,
             model: None,
+            effort: None,
             permissions: Permissions::default(),
             resume: None,
             account: None,

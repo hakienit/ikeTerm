@@ -2190,9 +2190,12 @@ export const en: Record<string, string> = {
   "Mặc định của Claude": "Claude's default",
   "Từ 1 đến 200.": "From 1 to 200.",
   "Từ 10 đến 7200.": "From 10 to 7200.",
-  "Để trống ô nào thì dùng mặc định. Mỗi bước nhận đúng giới hạn này, không phải cả lần chạy.":
-    "An empty field uses the default. Each step gets this limit, not the whole run.",
+  "Để trống ô nào thì dùng mặc định. Mỗi bước nhận đúng giới hạn này, không phải cả lần chạy. Effort: mức suy nghĩ của Claude cho mỗi bước; Theo role dùng effort ghi ở từng role trong Framework.":
+    "An empty field uses the default. Each step gets this limit, not the whole run. Effort: how hard Claude thinks in each step; From role uses the effort written on each role in the Framework.",
   "{n} lệnh": "{n} commands",
   "{n} lượt": "{n} turns",
   "model mặc định": "default model",
+  "Theo role": "From role",
+  "effort {n}": "effort {n}",
+  "effort theo role": "effort from role",
 };

@@ -269,6 +269,10 @@ pub struct WfRunStart {
     pub runtime: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// How hard Claude thinks (`--effort`): one plain word, for every step, over the effort of a role. Absent: a role's own effort holds for
+    /// the steps of a role with no repo agent, and none is sent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     #[serde(default)]
     pub account: Option<String>,
     #[serde(default)]
