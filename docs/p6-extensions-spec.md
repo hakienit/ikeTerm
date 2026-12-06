@@ -266,7 +266,7 @@ Rust: manifest, `render` với nội dung đúng/sai (loại lạ, quá sâu, qu
 - Desktop: `ExtensionPanel` vẽ nội dung bằng `Card`, `Table`, `Button` của design system, chỉ chữ thuần; nút gửi lại `action`. Panel `run` hiện dưới "Cách chạy" ở chi tiết lần chạy; view "Phần mở rộng" trong Agents hiện các panel `tab` của host trên máy này.
 - Kiểm: test Rust cho nội dung (loại lạ, sai dạng, quá sâu, quá nhiều, không phải JSON, thiếu `render`) và cho `extension.panel` (tab, run của chính nó, run của quy trình khác bị từ chối, panel chỉ-thẻ không ở trong run, `action` sai, các `op` của `render`); e2e cho panel trong lần chạy, bấm nút và view Phần mở rộng.
 
-Chưa làm: view Phần mở rộng chưa hiện panel của host ở xa (chỉ máy này); panel không tự vẽ lại khi lần chạy đổi trạng thái (mở lại lần chạy hoặc bấm nút thì vẽ lại).
+Đã làm sau (IKE-181): view Phần mở rộng hiện cả panel của từng host ở xa trả lời được, có tên host khi có nhiều host; panel trong lần chạy được vẽ lại khi lần chạy hay một bước của nó đổi trạng thái; một phần mở rộng tạo tối đa 20 task mỗi giờ (như 10 lần chạy mỗi giờ). Mẫu `examples/extension-release-notes` có mô-đun Rust biên dịch ra wasm32, được test của host cài và chạy (IKE-180).
 
 Sau review:
 

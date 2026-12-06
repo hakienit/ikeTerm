@@ -68,8 +68,23 @@ function Node({ node, onAction, busy }: { node: PanelNode; onAction: (action: st
   }
 }
 
-/** One panel of an extension: what its module shows now, drawn again after a button of it is pressed. */
-export function ExtensionPanel({ hostId, ext, panel, run }: { hostId: string; ext: Extension; panel: ExtPanel; run?: string }) {
+/** One panel of an extension: what its module shows now, drawn again after a button of it is pressed, and when `stamp` (how its run
+ * stands) changes. */
+export function ExtensionPanel({
+  hostId,
+  host,
+  ext,
+  panel,
+  run,
+  stamp,
+}: {
+  hostId: string;
+  host?: string;
+  ext: Extension;
+  panel: ExtPanel;
+  run?: string;
+  stamp?: string;
+}) {
   const [content, setContent] = useState<PanelNode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -86,12 +101,15 @@ export function ExtensionPanel({ hostId, ext, panel, run }: { hostId: string; ex
       )
       .finally(() => setBusy(false));
   };
-  useEffect(() => draw(), [hostId, ext.id, panel.id, run]);
+  useEffect(() => draw(), [hostId, ext.id, panel.id, run, stamp]);
   return (
     <Card size="default" className="flex flex-col gap-2" data-testid={`ext-panel-${ext.id}-${panel.id}`}>
       <CardTitle className="flex items-center gap-2">
         {panel.title}
-        <span className="text-xs font-normal text-muted-foreground">{ext.name}</span>
+        <span className="text-xs font-normal text-muted-foreground">
+          {ext.name}
+          {host && ` · ${host}`}
+        </span>
         {busy && <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" />}
       </CardTitle>
       {error && <p className="text-xs text-state-error">{error}</p>}
@@ -101,7 +119,7 @@ export function ExtensionPanel({ hostId, ext, panel, run }: { hostId: string; ex
 }
 
 /** The panels an extension shows in a run of its workflows. */
-export function RunExtensionPanels({ hostId, extension, run }: { hostId: string; extension: string; run: string }) {
+export function RunExtensionPanels({ hostId, extension, run, stamp }: { hostId: string; extension: string; run: string; stamp: string }) {
   const [ext, setExt] = useState<Extension | null>(null);
   useEffect(() => {
     invoke<Extension[]>("extension_list", hostId === LOCAL_HOST ? {} : { hostId }).then(
@@ -114,20 +132,38 @@ export function RunExtensionPanels({ hostId, extension, run }: { hostId: string;
   return (
     <div className="mt-3 grid gap-2">
       {panels.map((p) => (
-        <ExtensionPanel key={p.id} hostId={hostId} ext={ext} panel={p} run={run} />
+        <ExtensionPanel key={p.id} hostId={hostId} ext={ext} panel={p} run={run} stamp={stamp} />
       ))}
     </div>
   );
 }
 
-/** Agents › Extensions: the panels of this machine's extensions that are cards of their own. */
+type RemoteHost = { id: string; name: string };
+
+/** Agents › Extensions: the panels of the extensions of this machine's host and of each remote host that answers, that are cards of their
+ * own. */
 export function ExtensionsView() {
-  const [list, setList] = useState<Extension[] | null>(null);
+  const [list, setList] = useState<{ hostId: string; host: string; ext: Extension }[] | null>(null);
   useEffect(() => {
-    invoke<Extension[]>("extension_list").then(setList, () => setList([]));
+    const of = async (hostId: string, host: string) => {
+      try {
+        if (hostId !== LOCAL_HOST) await invoke("host_connect", { hostId });
+        const l = await invoke<Extension[]>("extension_list", hostId === LOCAL_HOST ? {} : { hostId });
+        return l.map((ext) => ({ hostId, host, ext }));
+      } catch {
+        // a host that does not answer, or has no extensions, shows nothing here; Settings says why
+        return [];
+      }
+    };
+    void (async () => {
+      const remote = await invoke<RemoteHost[]>("remote_hosts").catch(() => [] as RemoteHost[]);
+      const all = await Promise.all([of(LOCAL_HOST, tr("Máy này")), ...remote.map((h) => of(h.id, h.name))]);
+      setList(all.flat());
+    })();
   }, []);
   if (list === null) return null;
-  const cards = list.flatMap((e) => (e.panels ?? []).filter((p) => p.places.includes("tab")).map((p) => [e, p] as const));
+  const several = new Set(list.map((x) => x.hostId)).size > 1;
+  const cards = list.flatMap((x) => (x.ext.panels ?? []).filter((p) => p.places.includes("tab")).map((p) => ({ ...x, panel: p })));
   if (cards.length === 0)
     return (
       <Empty>
@@ -139,8 +175,8 @@ export function ExtensionsView() {
     );
   return (
     <div className="grid gap-3 p-3 md:grid-cols-2">
-      {cards.map(([e, p]) => (
-        <ExtensionPanel key={`${e.id}/${p.id}`} hostId={LOCAL_HOST} ext={e} panel={p} />
+      {cards.map((c) => (
+        <ExtensionPanel key={`${c.hostId}/${c.ext.id}/${c.panel.id}`} hostId={c.hostId} host={several ? c.host : undefined} ext={c.ext} panel={c.panel} />
       ))}
     </div>
   );

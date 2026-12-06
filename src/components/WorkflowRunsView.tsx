@@ -288,7 +288,14 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                 <HowRan s={run.settings} />
                 {(() => {
                   const ext = w.workflowsOf(run.hostId).find((x) => x.id === run.workflowId)?.extension;
-                  return ext ? <RunExtensionPanels hostId={run.hostId} extension={ext} run={run.id} /> : null;
+                  return ext ? (
+                    <RunExtensionPanels
+                      hostId={run.hostId}
+                      extension={ext}
+                      run={run.id}
+                      stamp={`${run.state}/${JSON.stringify(run.stages.map((x) => x.steps.map((p) => p.state)))}`}
+                    />
+                  ) : null;
                 })()}
                 <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
                   {run.trace.branch && (

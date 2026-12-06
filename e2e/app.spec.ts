@@ -520,7 +520,9 @@ test("Settings, Integrations, Extensions: an installed Claude plugin with a mani
   await expect(review.getByRole("button", { name: "Cập nhật", exact: true })).toBeVisible();
 });
 
-test("Agents: an extension's panels show in a run of its workflow and as cards of their own, and a button draws them again", async ({ page }) => {
+test("Agents: an extension's panels show in a run of its workflow and as cards of their own, on every host, drawn again on a button and when the run changes", async ({
+  page,
+}) => {
   const ext = {
     id: "acme.release",
     name: "Release flow",
@@ -546,7 +548,7 @@ test("Agents: an extension's panels show in a run of its workflow and as cards o
         workflowId: "wf-ext",
         name: "Release",
         taskId: "tk-1",
-        state: "done",
+        state: "running",
         ticket: "",
         createdAt: "2026-12-06T10:00:00Z",
         decidedBy: "desktop",
@@ -554,8 +556,11 @@ test("Agents: an extension's panels show in a run of its workflow and as cards o
         stages: [],
       },
     ],
-    extensions: { local: [ext] },
+    extensions: { local: [ext], h1: [{ ...ext, id: "far.notes", name: "Far notes", workflows: [], panels: [{ id: "far", title: "Ở xa", places: ["tab"] }] }] },
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+    remote: { h1: { workflows: [], runs: [], gates: [] } },
     extPanels: {
+      "far.notes/far": { type: "text", text: "Từ host ở xa" },
       "acme.release/status": {
         type: "stack",
         children: [
@@ -581,9 +586,35 @@ test("Agents: an extension's panels show in a run of its workflow and as cards o
   await status.getByRole("button", { name: "Phát hành" }).click();
   await expect(status).toContainText("Đã gửi");
   expect((await callsTo(page, "extension_panel")).at(-1)!.args.ask).toEqual({ extension: "acme.release", panel: "status", run: "wr-1", action: "ship" });
+  // the run ends: its panel is drawn again
+  const drawn = (await callsTo(page, "extension_panel")).length;
+  const ended = {
+    id: "wr-1",
+    workflowId: "wf-ext",
+    name: "Release",
+    taskId: "tk-1",
+    state: "done",
+    ticket: "",
+    createdAt: "2026-12-06T10:00:00Z",
+    decidedBy: "desktop",
+    trace: {},
+    stages: [],
+  };
+  await setFake(page, { wfRuns: [ended] } as any);
+  await emit(page, "task-event", { kind: "wfrun.done", task: {}, execution: null, run: ended });
+  await expect.poll(async () => (await callsTo(page, "extension_panel")).length).toBeGreaterThan(drawn);
+  await expect(status).toContainText("Sẵn sàng");
   // Agents › Extensions: the panels that are cards
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Phần mở rộng", exact: true }).click();
   await expect(page.getByTestId("ext-panel-acme.release-card")).toContainText("một");
+  // a remote host's cards too, named by their host
+  const far = page.getByTestId("ext-panel-far.notes-far");
+  await expect(far).toContainText("Từ host ở xa");
+  await expect(far).toContainText("Far notes · Build box");
+  expect((await callsTo(page, "extension_panel")).find((c) => c.args.hostId === "h1")!.args).toEqual({
+    hostId: "h1",
+    ask: { extension: "far.notes", panel: "far" },
+  });
   await expect(page.getByTestId("ext-panel-acme.release-status")).toContainText("Sẵn sàng");
 });
 

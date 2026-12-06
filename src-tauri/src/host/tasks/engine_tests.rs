@@ -1245,3 +1245,22 @@ fn the_sample_extension_built_for_wasm32_installs_reacts_and_draws_its_panel() {
     assert!(std::fs::read_to_string(d.join("RELEASE-NOTES.md")).unwrap().starts_with("# Release notes"));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn an_extension_makes_at_most_twenty_tasks_an_hour() {
+    use base64::Engine as _;
+    let (t, log, d) = rig("ext-taskcap");
+    let module = super::reactions::wat_tests::panel_module(r#"{"type":"text","text":"ok"}"#, &[r#"{"op":"task","title":"Follow up","prompt":"Look."}"#]);
+    let mut m = manifest("acme.cap", "1.0.0", "edit", &[], 1);
+    m.contributes.reactions = Some(ExtReactions { module: "r.wasm".into(), on: vec!["wfrun.done".into()] });
+    m.contributes.panels = vec![ExtPanel { id: "p".into(), title: "P".into(), places: vec!["run".into()] }];
+    m.permissions.actions = vec!["task".into()];
+    let e = t.extension_install(&ExtInstall { manifest: m, bundles: vec![bundle("Capped", "cap-role")], source: "/src/c".into(), module: Some(base64::engine::general_purpose::STANDARD.encode(&module)) }).unwrap();
+    let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
+    let r = t.wfrun_start(&WfRunStart { workflow: e.workflows[0].clone(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit), ..Default::default() }, "desktop").unwrap();
+    for _ in 0..21 {
+        t.extension_panel(&ExtPanelAsk { extension: e.id.clone(), panel: "p".into(), run: Some(r.id.clone()), action: Some("go".into()) }).unwrap();
+    }
+    assert_eq!(log.tail(0, 4000).iter().filter(|x| x["type"] == "ext.task").count(), 20);
+    let _ = std::fs::remove_dir_all(&d);
+}

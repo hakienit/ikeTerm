@@ -31,6 +31,8 @@ const REACT_SECONDS: u64 = 60;
 const PANEL_SECONDS: u64 = 15;
 /// How many runs an extension's reactions may start in an hour.
 const RUNS_PER_HOUR: usize = 10;
+/// How many Tasks an extension's reactions and panels may make in an hour.
+const TASKS_PER_HOUR: usize = 20;
 const TERMINAL: &[&str] = &["wfrun.done", "wfrun.failed", "wfrun.cancelled"];
 
 type Env = BTreeMap<String, String>;
@@ -197,7 +199,7 @@ pub(super) struct Reactor {
     /// The runs a reaction started, by run id, to the extension that started it: their events are not that extension's to react to, so
     /// a reaction cannot start itself again and again.
     started_by: Mutex<HashMap<String, String>>,
-    /// When each extension's reactions started runs, within the last hour.
+    /// When each extension's reactions started runs (`<id>`) or made Tasks (`<id>:task`), within the last hour.
     starts: Mutex<HashMap<String, Vec<std::time::Instant>>>,
     /// The last thing that could not be queued, so a full queue is logged once until it drains.
     dropped: Mutex<bool>,
@@ -432,8 +434,21 @@ impl Tasks {
         Ok(content)
     }
 
+    /// Counts one more for `key` in the last hour, or refuses when `max` are there.
+    fn within_hour(&self, key: &str, max: usize, what: &str) -> Result<(), String> {
+        let mut starts = self.reactor.starts.lock().unwrap();
+        let mine = starts.entry(key.to_string()).or_default();
+        mine.retain(|at| at.elapsed() < Duration::from_secs(3600));
+        if mine.len() >= max {
+            return Err(format!("an extension makes at most {max} {what} an hour"));
+        }
+        mine.push(Instant::now());
+        Ok(())
+    }
+
     /// `{op: "task", title, prompt}`: a Task in the run's folder, not started.
     fn reaction_task(&self, ext: &Extension, req: &Value, dir: &std::path::Path) -> Result<Value, String> {
+        self.within_hour(&format!("{}:task", ext.id), TASKS_PER_HOUR, "Tasks")?;
         let text = |k: &str| req[k].as_str().map(str::to_string).ok_or(format!("{k} is text"));
         let new = NewTask { title: text("title")?, prompt: text("prompt")?, cwd: dir.to_string_lossy().into_owned(), repo: None, legacy: None, grant: None };
         let task = self.create(&new).map_err(|e| e.message)?;
@@ -454,15 +469,7 @@ impl Tasks {
             .find(|id| *id == named || self.store.wf_workflows().ok().into_iter().flatten().any(|w| &w.id == *id && w.name == named))
             .ok_or("workflow is the name of one of the extension's own")?
             .clone();
-        {
-            let mut starts = self.reactor.starts.lock().unwrap();
-            let mine = starts.entry(ext.id.clone()).or_default();
-            mine.retain(|at| at.elapsed() < std::time::Duration::from_secs(3600));
-            if mine.len() >= RUNS_PER_HOUR {
-                return Err(format!("an extension's reactions start at most {RUNS_PER_HOUR} runs an hour"));
-            }
-            mine.push(std::time::Instant::now());
-        }
+        self.within_hour(&ext.id, RUNS_PER_HOUR, "runs")?;
         let a = WfRunStart { workflow, task: req["task"].as_str().unwrap_or_default().into(), cwd: dir.to_string_lossy().into_owned(), ..start };
         // held while it starts: its first event is queued before `wfrun_start` returns, and a panel's button runs this off the thread
         // that hears events, which waits here for the mark (nothing `wfrun_start` does takes this lock)
