@@ -24,12 +24,16 @@ export function RunSettingsFields({
   change,
   errors,
   task = false,
+  limit = null,
 }: {
   set: RunSettings;
   change: (p: Partial<RunSettings>) => void;
   errors: ReturnType<typeof settingsErrors>;
   task?: boolean;
+  /** The permissions approved for the extension the workflow came with: no level above them. */
+  limit?: { id: string; level: PermLevel; commands?: string[] } | null;
 }) {
+  const over = (l: PermLevel) => !!limit && LEVELS.findIndex(([x]) => x === l) > LEVELS.findIndex(([x]) => x === limit.level);
   return (
     <>
       <div className="grid gap-1.5">
@@ -42,7 +46,7 @@ export function RunSettingsFields({
         >
           {LEVELS.map(([id, name, hint]) => (
             <RadioCard key={id}>
-              <RadioGroupItem value={id} className="mt-1" />
+              <RadioGroupItem value={id} className="mt-1" disabled={over(id)} />
               <span>
                 <span className="font-semibold">{tr(name)}</span>
                 <br />
@@ -51,6 +55,12 @@ export function RunSettingsFields({
             </RadioCard>
           ))}
         </RadioGroup>
+        {limit && (
+          <span className="text-xs text-muted-foreground" data-testid="run-ext-limit">
+            {tr("Quy trình của phần mở rộng {id}: chỉ trong quyền đã duyệt cho nó.", { id: limit.id })}
+            {limit.commands?.length ? ` ${tr("Lệnh: {list}.", { list: limit.commands.join(", ") })}` : ""}
+          </span>
+        )}
         {set.level === "read" && (
           <span className="text-xs text-muted-foreground">{tr("Chỉ đọc nên vòng sửa không sửa được gì: chọn Cho sửa tệp nếu quy trình có vòng sửa.")}</span>
         )}

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
-use super::workflow::{FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
+use super::workflow::{ExtInstall, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -114,6 +114,14 @@ pub enum Command {
     /// Makes a new workflow (and the roles it needs that the host lacks) from a bundle; nothing is overwritten.
     #[serde(rename = "workflow.import")]
     WorkflowImport(WorkflowBundle),
+    /// Extensions (Phase 6, G1), under cap "workflows", Desktop only for install and remove.
+    #[serde(rename = "extension.install")]
+    ExtensionInstall(ExtInstall),
+    #[serde(rename = "extension.list")]
+    ExtensionList(Empty),
+    /// Takes away the extension's workflows and the roles it added; runs already made stay.
+    #[serde(rename = "extension.remove")]
+    ExtensionRemove(IdRef),
     /// The Desktop's Framework, once: refused when the host has a workflow already.
     #[serde(rename = "framework.import")]
     FrameworkImport(FrameworkImport),

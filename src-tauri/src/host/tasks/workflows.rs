@@ -24,6 +24,7 @@ impl Tasks {
     pub fn role_save(&self, r: &Role) -> Result<Role, ErrorBody> {
         wf::validate_role(r).map_err(bad)?;
         let _one = self.lib();
+        self.not_owned(None, Some(&r.id))?;
         let roles = self.store.wf_roles().map_err(from_store)?;
         if roles.len() >= ROLES_MAX && !roles.iter().any(|x| x.id == r.id) {
             return Err(bad(format!("there are at most {ROLES_MAX} roles")));
@@ -39,6 +40,7 @@ impl Tasks {
 
     pub fn role_delete(&self, id: &str) -> Result<(), ErrorBody> {
         let _one = self.lib();
+        self.not_owned(None, Some(id))?;
         if self.store.wf_role_get(id).map_err(from_store)?.is_none() {
             return Err(err(ErrorCode::NotFound, format!("no role {id}")));
         }
@@ -52,6 +54,7 @@ impl Tasks {
 
     pub fn workflow_save(&self, w: &Workflow) -> Result<Workflow, ErrorBody> {
         let _one = self.lib();
+        self.not_owned(Some(&w.id), None)?;
         let roles = self.store.wf_roles().map_err(from_store)?;
         wf::validate_workflow(w, &|id| roles.iter().any(|r| r.id == id)).map_err(bad)?;
         let all = self.store.wf_workflows().map_err(from_store)?;
@@ -73,11 +76,14 @@ impl Tasks {
     }
 
     pub fn workflow_list(&self) -> Result<Vec<WorkflowSummary>, ErrorBody> {
-        Ok(self.store.wf_workflows().map_err(from_store)?.iter().map(wf::summary).collect())
+        let exts = self.store.extensions().map_err(from_store)?;
+        let of = |id: &str| exts.iter().find(|e| e.workflows.iter().any(|w| w == id)).map(|e| e.id.clone());
+        Ok(self.store.wf_workflows().map_err(from_store)?.iter().map(|w| WorkflowSummary { extension: of(&w.id), ..wf::summary(w) }).collect())
     }
 
     pub fn workflow_delete(&self, id: &str) -> Result<(), ErrorBody> {
         let _one = self.lib();
+        self.not_owned(Some(id), None)?;
         if !self.store.wf_workflow_delete(id).map_err(from_store)? {
             return Err(err(ErrorCode::NotFound, format!("no workflow {id}")));
         }
@@ -101,66 +107,90 @@ impl Tasks {
     /// A new workflow from a bundle. Nothing the host has is overwritten: a role of the same id that differs comes in under a new id, and a
     /// name that is taken gets a number.
     pub fn workflow_import(&self, b: &WorkflowBundle) -> Result<Workflow, ErrorBody> {
-        if b.version != SCHEMA_VERSION {
-            return Err(bad(format!("a workflow of schema version {} is not one this host reads (it reads {SCHEMA_VERSION})", b.version)));
-        }
-        for r in &b.roles {
-            wf::validate_role(r).map_err(bad)?;
-        }
         let _one = self.lib();
         let have = self.store.wf_roles().map_err(from_store)?;
-        let mut new_roles: Vec<Role> = vec![];
-        let mut renamed: Vec<(String, String)> = vec![];
-        let plain = |r: &Role| Role { builtin: None, ..r.clone() };
-        for r in &b.roles {
-            match have.iter().find(|h| h.id == r.id) {
-                Some(h) if plain(h) == plain(r) => {}
-                Some(_) => {
-                    let id = new_id("rl").map_err(from_store)?;
-                    renamed.push((r.id.clone(), id.clone()));
-                    new_roles.push(Role { id, builtin: None, ..r.clone() });
-                }
-                None => new_roles.push(plain(r)),
-            }
-        }
-        if have.len() + new_roles.len() > ROLES_MAX {
-            return Err(bad(format!("there are at most {ROLES_MAX} roles")));
-        }
-        let mut w = b.workflow.clone();
-        for s in &mut w.stages {
-            for p in &mut s.steps {
-                if let Some((_, to)) = renamed.iter().find(|(from, _)| *from == p.role) {
-                    p.role = to.clone();
-                }
-            }
-            if let Some(f) = &mut s.fix_loop
-                && let Some((_, to)) = renamed.iter().find(|(from, _)| *from == f.fixer)
-            {
-                f.fixer = to.clone();
-            }
-        }
-        w.builtin = None;
-        w.id = new_id("wf").map_err(from_store)?;
         let all = self.store.wf_workflows().map_err(from_store)?;
-        if all.len() >= WORKFLOWS_MAX {
-            return Err(bad(format!("there are at most {WORKFLOWS_MAX} workflows")));
-        }
-        let taken = |n: &str| all.iter().any(|x| x.name.trim().to_lowercase() == n.to_lowercase());
-        let base: String = w.name.trim().chars().take(100).collect();
-        let mut name = base.clone();
-        let mut n = 1;
-        while taken(&name) {
-            n += 1;
-            if n > 99 {
-                return Err(err(ErrorCode::Exists, "too many workflows with that name"));
-            }
-            name = format!("{base} ({n})");
-        }
-        w.name = name;
-        wf::validate_workflow(&w, &|id| have.iter().chain(new_roles.iter()).any(|r| r.id == id)).map_err(bad)?;
+        let (w, new_roles) = prepare_import(b, &have, &all)?;
         self.store.wf_apply(&new_roles, std::slice::from_ref(&w)).map_err(from_store)?;
         self.logged("workflow.imported", json!({ "workflow": w.id, "roles": new_roles.len() }));
         Ok(w)
+    }
+
+    /// Workflow and role ids that came with an extension: changed only by updating or removing it.
+    fn owner(&self, workflow: Option<&str>, role: Option<&str>) -> Result<Option<String>, ErrorBody> {
+        Ok(self
+            .store
+            .extensions()
+            .map_err(from_store)?
+            .into_iter()
+            .find(|e| workflow.is_some_and(|w| e.workflows.iter().any(|x| x == w)) || role.is_some_and(|r| e.roles.iter().any(|x| x == r)))
+            .map(|e| e.id))
+    }
+
+    fn not_owned(&self, workflow: Option<&str>, role: Option<&str>) -> Result<(), ErrorBody> {
+        match self.owner(workflow, role)? {
+            Some(e) => Err(bad(format!("it came with the extension {e}: update or remove the extension instead"))),
+            None => Ok(()),
+        }
+    }
+
+    /// Installs an extension, or updates the one with the same id: its old workflows and the roles it added go, the new ones come, and
+    /// the permissions given are the ones the user approved. All of it or nothing.
+    pub fn extension_install(&self, x: &ExtInstall) -> Result<Extension, ErrorBody> {
+        let m = &x.manifest;
+        wf::validate_manifest(m).map_err(bad)?;
+        if x.bundles.len() != m.contributes.workflows.len() {
+            return Err(bad(format!("the manifest names {} workflows and {} came", m.contributes.workflows.len(), x.bundles.len())));
+        }
+        if x.source.trim().is_empty() || x.source.len() > 500 {
+            return Err(bad("the source is 1 to 500 characters"));
+        }
+        let _one = self.lib();
+        let old = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.id == m.id);
+        let (drop_w, drop_r) = old.as_ref().map(|e| (e.workflows.clone(), e.roles.clone())).unwrap_or_default();
+        let mut all: Vec<Workflow> = self.store.wf_workflows().map_err(from_store)?.into_iter().filter(|w| !drop_w.contains(&w.id)).collect();
+        // a role the old version added stays when a workflow of the user's uses it
+        let used_elsewhere = |r: &str| all.iter().any(|w| wf::roles_used(w).iter().any(|x| x == r));
+        let drop_r: Vec<String> = drop_r.into_iter().filter(|r| !used_elsewhere(r)).collect();
+        let mut have: Vec<Role> = self.store.wf_roles().map_err(from_store)?.into_iter().filter(|r| !drop_r.contains(&r.id)).collect();
+        let (mut flows, mut roles) = (vec![], vec![]);
+        for b in &x.bundles {
+            let (w, new_roles) = prepare_import(b, &have, &all)?;
+            have.extend(new_roles.iter().cloned());
+            roles.extend(new_roles);
+            all.push(w.clone());
+            flows.push(w);
+        }
+        let ext = Extension {
+            id: m.id.clone(),
+            name: m.name.trim().to_string(),
+            version: m.version.clone(),
+            description: m.description.clone(),
+            source: x.source.trim().to_string(),
+            permissions: m.permissions.clone(),
+            workflows: flows.iter().map(|w| w.id.clone()).collect(),
+            roles: roles.iter().map(|r| r.id.clone()).collect(),
+            installed_at: crate::host::time::now_iso(),
+        };
+        self.store.ext_apply(&m.id, Some(&ext), &drop_w, &drop_r, &roles, &flows).map_err(from_store)?;
+        self.logged("extension.installed", json!({ "extension": ext.id, "workflows": flows.len(), "roles": roles.len(), "update": old.is_some() }));
+        Ok(ext)
+    }
+
+    pub fn extension_list(&self) -> Result<Vec<Extension>, ErrorBody> {
+        self.store.extensions().map_err(from_store)
+    }
+
+    pub fn extension_remove(&self, id: &str) -> Result<(), ErrorBody> {
+        let _one = self.lib();
+        let Some(e) = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.id == id) else {
+            return Err(err(ErrorCode::NotFound, format!("no extension {id}")));
+        };
+        let rest: Vec<Workflow> = self.store.wf_workflows().map_err(from_store)?.into_iter().filter(|w| !e.workflows.contains(&w.id)).collect();
+        let roles: Vec<String> = e.roles.iter().filter(|r| !rest.iter().any(|w| wf::roles_used(w).iter().any(|x| x == *r))).cloned().collect();
+        self.store.ext_apply(id, None, &e.workflows, &roles, &[], &[]).map_err(from_store)?;
+        self.logged("extension.removed", json!({ "extension": id }));
+        Ok(())
     }
 
     /// The Desktop's Framework, once. The host's own roles stay as they are; a host that has a workflow refuses it.
@@ -199,4 +229,64 @@ impl Tasks {
         self.logged("framework.imported", json!({ "roles": new_roles.len(), "workflows": flows.len() }));
         Ok(ImportedOk { roles: new_roles.len() as u32, workflows: flows.len() as u32 })
     }
+}
+
+/// A new workflow from a bundle, made against the roles and workflows given (nothing is kept here). Nothing there is overwritten: a role of
+/// the same id that differs comes in under a new id, and a name that is taken gets a number. Gives the workflow and the roles it adds.
+fn prepare_import(b: &WorkflowBundle, have: &[Role], all: &[Workflow]) -> Result<(Workflow, Vec<Role>), ErrorBody> {
+    if b.version != SCHEMA_VERSION {
+        return Err(bad(format!("a workflow of schema version {} is not one this host reads (it reads {SCHEMA_VERSION})", b.version)));
+    }
+    for r in &b.roles {
+        wf::validate_role(r).map_err(bad)?;
+    }
+    let mut new_roles: Vec<Role> = vec![];
+    let mut renamed: Vec<(String, String)> = vec![];
+    let plain = |r: &Role| Role { builtin: None, ..r.clone() };
+    for r in &b.roles {
+        match have.iter().chain(new_roles.iter()).find(|h| h.id == r.id) {
+            Some(h) if plain(h) == plain(r) => {}
+            Some(_) => {
+                let id = new_id("rl").map_err(from_store)?;
+                renamed.push((r.id.clone(), id.clone()));
+                new_roles.push(Role { id, builtin: None, ..r.clone() });
+            }
+            None => new_roles.push(plain(r)),
+        }
+    }
+    if have.len() + new_roles.len() > ROLES_MAX {
+        return Err(bad(format!("there are at most {ROLES_MAX} roles")));
+    }
+    let mut w = b.workflow.clone();
+    for s in &mut w.stages {
+        for p in &mut s.steps {
+            if let Some((_, to)) = renamed.iter().find(|(from, _)| *from == p.role) {
+                p.role = to.clone();
+            }
+        }
+        if let Some(f) = &mut s.fix_loop
+            && let Some((_, to)) = renamed.iter().find(|(from, _)| *from == f.fixer)
+        {
+            f.fixer = to.clone();
+        }
+    }
+    w.builtin = None;
+    w.id = new_id("wf").map_err(from_store)?;
+    if all.len() >= WORKFLOWS_MAX {
+        return Err(bad(format!("there are at most {WORKFLOWS_MAX} workflows")));
+    }
+    let taken = |n: &str| all.iter().any(|x| x.name.trim().to_lowercase() == n.to_lowercase());
+    let base: String = w.name.trim().chars().take(100).collect();
+    let mut name = base.clone();
+    let mut n = 1;
+    while taken(&name) {
+        n += 1;
+        if n > 99 {
+            return Err(err(ErrorCode::Exists, "too many workflows with that name"));
+        }
+        name = format!("{base} ({n})");
+    }
+    w.name = name;
+    wf::validate_workflow(&w, &|id| have.iter().chain(new_roles.iter()).any(|r| r.id == id)).map_err(bad)?;
+    Ok((w, new_roles))
 }

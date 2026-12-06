@@ -168,6 +168,82 @@ pub fn roles_used(w: &Workflow) -> Vec<String> {
     out
 }
 
+/// A command pattern an extension may ask for: `Bash(...)` with something in it that is not every command, one line, at most 200 bytes.
+fn command_pattern(c: &str) -> bool {
+    let inner = c.strip_prefix("Bash(").and_then(|x| x.strip_suffix(')')).map(str::trim);
+    c.len() <= 200 && one_line(c) && inner.is_some_and(|i| !i.is_empty() && i != "*" && i != ":*")
+}
+
+/// What makes `iketerm-extension.json` sound: schema 1, a plain dotted id, short one-line words, permissions the host knows.
+pub fn validate_manifest(m: &ExtManifest) -> Result<(), String> {
+    if m.schema != 1 {
+        return Err(format!("an extension manifest of schema {} is not one this host reads (it reads 1)", m.schema));
+    }
+    let id_ok = !m.id.is_empty() && m.id.len() <= ID_MAX && m.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-') && !m.id.starts_with(['.', '-']);
+    if !id_ok {
+        return Err(format!("an extension id is lowercase letters, digits, . and - (1 to {ID_MAX})"));
+    }
+    if m.name.trim().is_empty() || m.name.len() > NAME_MAX || !one_line(&m.name) {
+        return Err(format!("an extension name is one line of 1 to {NAME_MAX} bytes"));
+    }
+    if m.version.is_empty() || m.version.len() > 40 || !m.version.chars().all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c)) {
+        return Err("an extension version is letters, digits, . - and + (1 to 40)".into());
+    }
+    if m.description.len() > DESCRIPTION_MAX {
+        return Err(format!("an extension description is at most {DESCRIPTION_MAX} bytes"));
+    }
+    if m.contributes.workflows.len() > 20 {
+        return Err("an extension adds at most 20 workflows".into());
+    }
+    let p = &m.permissions;
+    if !["read", "edit", "run"].contains(&p.level.as_str()) {
+        return Err("the level of an extension is read, edit or run".into());
+    }
+    if p.level != "run" && !p.commands.is_empty() {
+        return Err("commands are asked for at the level run only".into());
+    }
+    if p.commands.len() > LIST_MAX || p.network.len() > LIST_MAX || p.env.len() > LIST_MAX {
+        return Err(format!("an extension asks for at most {LIST_MAX} commands, domains and variables each"));
+    }
+    if let Some(c) = p.commands.iter().find(|c| !command_pattern(c)) {
+        return Err(format!("{} is not a command pattern like Bash(npm test)", c.chars().take(60).collect::<String>()));
+    }
+    let domain = |d: &str| !d.is_empty() && d.len() <= 253 && d.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) && d.contains('.');
+    if let Some(d) = p.network.iter().find(|d| !domain(d)) {
+        return Err(format!("{} is not a domain like api.example.com", d.chars().take(60).collect::<String>()));
+    }
+    let var = |v: &str| !v.is_empty() && v.len() <= 100 && !v.starts_with(|c: char| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if let Some(v) = p.env.iter().find(|v| !var(v)) {
+        return Err(format!("{} is not an environment variable name like API_TOKEN", v.chars().take(60).collect::<String>()));
+    }
+    Ok(())
+}
+
+/// Whether a run of an extension's workflow, started with `p`, stays within what the user approved for the extension. The three levels are
+/// the shapes the Run dialog sends; none given is Claude's default, which asks and so does nothing in a headless step. Anything else is
+/// refused.
+pub fn within_extension(p: Option<&PermissionsArg>, ok: &ExtPermissions) -> Result<(), String> {
+    let Some(p) = p else { return Ok(()) };
+    let mode = p.mode.as_deref().filter(|m| *m != "default");
+    let all = |list: &[String], of: &[&str]| list.iter().all(|x| of.contains(&x.as_str()));
+    let has = |list: &[String], of: &[&str]| of.iter().all(|x| list.iter().any(|y| y == x));
+    let level = match mode {
+        None if all(&p.allow, &["Read", "Grep", "Glob"]) && has(&p.deny, &["Bash", "Edit", "Write", "NotebookEdit"]) => "read",
+        None if p.allow.is_empty() && p.deny.is_empty() => "read",
+        Some("acceptEdits") if p.allow.is_empty() && has(&p.deny, &["Bash"]) => "edit",
+        Some("acceptEdits") if !p.allow.is_empty() && p.allow.iter().all(|c| command_pattern(c)) => "run",
+        _ => return Err("an extension's workflow runs at read, edit or run, with commands it asked for".into()),
+    };
+    let rank = |l: &str| ["read", "edit", "run"].iter().position(|x| *x == l).unwrap_or(0);
+    if rank(level) > rank(&ok.level) {
+        return Err(format!("the extension may run at {} at most, not {level}", ok.level));
+    }
+    if let Some(c) = p.allow.iter().find(|c| level == "run" && !ok.commands.contains(c)) {
+        return Err(format!("the extension did not ask for {c}"));
+    }
+    Ok(())
+}
+
 pub fn summary(w: &Workflow) -> WorkflowSummary {
     WorkflowSummary {
         id: w.id.clone(),
@@ -176,6 +252,7 @@ pub fn summary(w: &Workflow) -> WorkflowSummary {
         stages: w.stages.len() as u32,
         steps: w.stages.iter().map(|s| s.steps.len() as u32).sum(),
         builtin: w.builtin.unwrap_or(false),
+        extension: None,
     }
 }
 
@@ -277,5 +354,62 @@ pub(crate) mod tests {
         ok.model = Some("claude-haiku-5-5".into());
         ok.skills = Some(vec![SkillRef { scope: "iketerm".into(), name: "code-review".into() }]);
         assert!(validate_role(&ok).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod extension_tests {
+    use super::*;
+
+    fn m(f: impl FnOnce(&mut ExtManifest)) -> Result<(), String> {
+        let mut x = ExtManifest {
+            schema: 1,
+            id: "acme.flow-1".into(),
+            name: "Flow".into(),
+            version: "1.2.0-beta+3".into(),
+            description: String::new(),
+            contributes: ExtContributes::default(),
+            permissions: ExtPermissions { level: "run".into(), commands: vec!["Bash(npm test)".into()], network: vec!["api.example.com".into()], env: vec!["API_TOKEN".into()] },
+        };
+        f(&mut x);
+        validate_manifest(&x)
+    }
+
+    #[test]
+    fn a_manifest_is_checked_at_the_door() {
+        assert_eq!(m(|_| {}), Ok(()));
+        for (what, bad) in [
+            ("schema", m(|x| x.schema = 2)),
+            ("uppercase id", m(|x| x.id = "Acme".into())),
+            ("id with a slash", m(|x| x.id = "a/b".into())),
+            ("two-line name", m(|x| x.name = "a\nb".into())),
+            ("level", m(|x| x.permissions.level = "root".into())),
+            ("commands below run", m(|x| x.permissions.level = "edit".into())),
+            ("every command", m(|x| x.permissions.commands = vec!["Bash(*)".into()])),
+            ("not Bash", m(|x| x.permissions.commands = vec!["Edit".into()])),
+            ("domain", m(|x| x.permissions.network = vec!["localhost".into()])),
+            ("domain with a path", m(|x| x.permissions.network = vec!["a.com/x".into()])),
+            ("env name", m(|x| x.permissions.env = vec!["api-token".into()])),
+        ] {
+            assert!(bad.is_err(), "{what} should be refused");
+        }
+    }
+
+    #[test]
+    fn a_run_stays_within_the_approved_level_and_commands() {
+        let ok = |level: &str, commands: &[&str]| ExtPermissions { level: level.into(), commands: commands.iter().map(|c| c.to_string()).collect(), network: vec![], env: vec![] };
+        let p = |mode: Option<&str>, allow: &[&str], deny: &[&str]| PermissionsArg { mode: mode.map(Into::into), allow: allow.iter().map(|c| c.to_string()).collect(), deny: deny.iter().map(|c| c.to_string()).collect() };
+        let read = p(None, &["Read", "Grep", "Glob"], &["Bash", "Edit", "Write", "NotebookEdit"]);
+        let edit = p(Some("acceptEdits"), &[], &["Bash"]);
+        let run = p(Some("acceptEdits"), &["Bash(npm test)"], &[]);
+        assert!(within_extension(None, &ok("read", &[])).is_ok());
+        assert!(within_extension(Some(&read), &ok("read", &[])).is_ok());
+        assert!(within_extension(Some(&edit), &ok("read", &[])).is_err());
+        assert!(within_extension(Some(&edit), &ok("edit", &[])).is_ok());
+        assert!(within_extension(Some(&run), &ok("edit", &[])).is_err());
+        assert!(within_extension(Some(&run), &ok("run", &["Bash(npm test)"])).is_ok());
+        assert!(within_extension(Some(&run), &ok("run", &["Bash(git status)"])).is_err());
+        assert!(within_extension(Some(&p(Some("bypassPermissions"), &[], &[])), &ok("run", &[])).is_err());
+        assert!(within_extension(Some(&p(None, &["Edit"], &[])), &ok("run", &[])).is_err());
     }
 }

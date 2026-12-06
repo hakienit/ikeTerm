@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { Extension, ExtPermissions } from "@/lib/extensions";
 import { ChevronRight, Plus } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -513,6 +515,29 @@ function StartDialog({
   // the last choice is the default, so a run is never started on a level the user did not see
   const [set, setSet] = useState<RunSettings>(() => parseRunSettings(localStorage.getItem(SETTINGS_KEY)));
   const change = (p: Partial<RunSettings>) => setSet((x) => ({ ...x, ...p }));
+  // a workflow of an extension runs within what was approved for it: the levels above it are off, and its commands are the ones asked for
+  const extension = workflows.find((x) => x.id === workflow)?.extension;
+  const [limit, setLimit] = useState<(ExtPermissions & { id: string }) | null>(null);
+  useEffect(() => {
+    setLimit(null);
+    if (!extension) return;
+    let live = true;
+    invoke<Extension[]>("extension_list", hostId === LOCAL_HOST ? {} : { hostId }).then(
+      (list) => {
+        const e = list.find((x) => x.id === extension);
+        if (!live || !e) return;
+        setLimit({ ...e.permissions, id: e.id });
+        const rank = { read: 0, edit: 1, run: 2 };
+        setSet((x) => ({
+          ...x,
+          level: rank[x.level] > rank[e.permissions.level] ? e.permissions.level : x.level,
+          commands: (e.permissions.commands ?? []).join("\n"),
+        }));
+      },
+      () => {},
+    );
+    return () => void (live = false);
+  }, [extension, hostId]);
   const errors = settingsErrors(set);
   const def = fw.workflows.find((x) => x.id === workflow);
   const agents = def && cwd && !remote ? agentsFor(fw, cwd, def) : {};
@@ -597,7 +622,7 @@ function StartDialog({
               </div>
             </div>
           )}
-          <RunSettingsFields set={set} change={change} errors={errors} />
+          <RunSettingsFields set={set} change={change} errors={errors} limit={limit} />
         </div>
         <DialogFooter>
           <span className="mr-auto self-center text-xs text-muted-foreground">{summary(set)}</span>

@@ -476,6 +476,39 @@ test("Settings > Remote hosts: add with checks, test the connection, the first-c
   expect((await callsTo(page, "remote_host_delete")).at(-1)!.args.id).toBe("h3");
 });
 
+test("Agents, Quy trình: a workflow of an extension runs within the permissions approved for it", async ({ page }) => {
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-ext", name: "Release", description: "", stages: 1, steps: 1, builtin: false, extension: "acme.release" }],
+    wfRuns: [],
+    extensions: {
+      local: [
+        {
+          id: "acme.release",
+          name: "Release flow",
+          version: "1.0.0",
+          description: "",
+          source: "/ext/acme",
+          permissions: { level: "edit", commands: [], network: [], env: [] },
+          workflows: ["wf-ext"],
+          roles: [],
+          installedAt: "2026-12-06T10:00:00Z",
+        },
+      ],
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("run-ext-limit")).toContainText("acme.release");
+  await expect(dialog.getByRole("radio", { name: /Cho chạy lệnh/ })).toBeDisabled();
+  await dialog.getByRole("radio", { name: /Cho sửa tệp/ }).click();
+  await dialog.getByRole("textbox", { name: "Việc cần làm" }).fill("Phát hành");
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  expect((await callsTo(page, "wfrun_start")).at(-1)!.args.start.permissions).toEqual({ mode: "acceptEdits", deny: ["Bash"] });
+});
+
 test("Agents, Quy trình: two hosts, runs keyed by host, a remote run started in a typed folder, the Framework offered once, and a connection that drops and returns", async ({
   page,
 }) => {
@@ -834,6 +867,65 @@ test("Agents, Task: a gate and a Plan of a remote host are decided on that host"
   // asking an agent for a Plan names the Task and the host
   await view.getByRole("button", { name: "Đề xuất Plan" }).click();
   expect((await callsTo(page, "plan_propose")).at(-1)!.args).toEqual({ task: "tk-1", hostId: "h1" });
+});
+
+test("Settings, Integrations, Extensions: reading one shows its permissions; installing, an update that asks for more, and removing", async ({ page }) => {
+  const manifest = (version: string, permissions: Record<string, unknown>) => ({
+    schema: 1,
+    id: "acme.release",
+    name: "Release flow",
+    version,
+    description: "Ship with QA.",
+    contributes: { workflows: ["workflows/a.json"] },
+    permissions,
+  });
+  const bundle = { version: 2, workflow: { id: "wf-a", name: "Release", stages: [] }, roles: [{ id: "r1" }] };
+  await boot(page, {
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+    extPackages: {
+      "/ext/acme": { manifest: manifest("1.0.0", { level: "edit", commands: [], network: [], env: [] }), bundles: [bundle] },
+      "/clones/acme.git": { manifest: manifest("1.1.0", { level: "run", commands: ["Bash(npm test)"], network: [], env: [] }), bundles: [bundle] },
+    },
+  } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Phần mở rộng", exact: true }).click();
+  await expect(page.getByText("Chưa có phần mở rộng nào.")).toBeVisible();
+  // a folder that is no extension says why
+  await page.getByLabel("Nguồn phần mở rộng").fill("/nothing");
+  await page.getByRole("button", { name: "Đọc", exact: true }).click();
+  await expect(page.getByText("/nothing: no iketerm-extension.json")).toBeVisible();
+  // a folder: its permissions and workflows before anything is installed
+  await page.getByLabel("Nguồn phần mở rộng").fill("/ext/acme");
+  await page.getByRole("button", { name: "Đọc", exact: true }).click();
+  const review = page.getByRole("dialog");
+  await expect(review).toContainText("Cài Release flow 1.0.0?");
+  await expect(review.getByTestId("ext-permissions")).toHaveText(["Đọc và sửa tệpKhông dùng mạng"]);
+  await expect(review).toContainText("Release · 1 role");
+  expect(await callsTo(page, "extension_install")).toHaveLength(0);
+  await review.getByRole("button", { name: "Duyệt quyền và cài" }).click();
+  expect((await callsTo(page, "extension_install")).at(-1)!.args).toEqual({
+    install: { manifest: manifest("1.0.0", { level: "edit", commands: [], network: [], env: [] }), bundles: [bundle], source: "/ext/acme" },
+  });
+  await expect(page.getByTestId("ext-acme.release")).toContainText("acme.release · /ext/acme · 1 quy trình");
+  // an update from git that asks for more: the new permissions are marked and approved again
+  await page.getByLabel("Nguồn phần mở rộng").fill("https://example.com/acme.git");
+  await page.getByRole("button", { name: "Đọc", exact: true }).click();
+  expect((await callsTo(page, "extension_clone")).at(-1)!.args).toEqual({ url: "https://example.com/acme.git" });
+  await expect(review).toContainText("Cập nhật Release flow lên 1.1.0?");
+  await expect(review.locator("[data-wider]")).toHaveText(["Đọc, sửa tệp và chạy lệnh · mới", "Chạy lệnh Bash(npm test) · mới"]);
+  await review.getByRole("button", { name: "Duyệt quyền và cập nhật" }).click();
+  await expect(page.getByTestId("ext-acme.release")).toContainText("Chạy lệnh Bash(npm test)");
+  // remove, after saying what goes
+  await page.getByRole("button", { name: "Gỡ", exact: true }).click();
+  await expect(page.locator("[data-confirm]")).toContainText("Những lần chạy đã có vẫn giữ.");
+  await page.locator("[data-confirm]").getByRole("button", { name: "Gỡ" }).click();
+  await expect(page.getByText("Chưa có phần mở rộng nào.")).toBeVisible();
+  expect((await callsTo(page, "extension_remove")).at(-1)!.args).toEqual({ id: "acme.release" });
+  // another host has its own
+  await page.getByRole("combobox", { name: "Host" }).click();
+  await page.getByRole("option", { name: "Build box" }).click();
+  await expect.poll(async () => (await callsTo(page, "extension_list")).at(-1)?.args).toEqual({ hostId: "h1" });
 });
 
 test("the Usage dialog lists each session's tokens, not only worktrees and models", async ({ page }) => {

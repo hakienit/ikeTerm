@@ -165,7 +165,13 @@ CREATE UNIQUE INDEX gates_stage ON gates(run_id, run_stage) WHERE kind = 'stage'
 // Phase 4, W4: whether a stage waits for the user (a manual stage), so a client need not guess it.
 "ALTER TABLE wf_run_stages ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;",
 // 12: how a run was started (permissions, limits, model, effort as JSON; null for a run from before this), so a run read later can say how it ran
-"ALTER TABLE wf_runs ADD COLUMN settings TEXT;"];
+"ALTER TABLE wf_runs ADD COLUMN settings TEXT;",
+// 13: extensions (Phase 6, G1): each its JSON, with the permissions the user approved and the workflows and roles it added
+"CREATE TABLE extensions (
+    id TEXT PRIMARY KEY,
+    json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -929,6 +935,48 @@ impl Store {
     pub fn wf_workflow_delete(&self, id: &str) -> Result<bool, String> {
         let c = self.conn.lock().unwrap();
         Ok(c.execute("DELETE FROM wf_workflows WHERE id = ?1", [id]).map_err(db_err)? > 0)
+    }
+
+    pub fn extensions(&self) -> Result<Vec<Extension>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT json FROM extensions ORDER BY rowid").map_err(db_err)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(db_err)?.collect::<Result<Vec<_>, _>>().map_err(db_err)?;
+        rows.iter().map(|j| parse_json(j)).collect()
+    }
+
+    /// One change to an extension, all of it or none: drops the workflows and roles named, keeps the roles and workflows given, and keeps
+    /// `ext` (or, when none, forgets the extension `id`).
+    pub fn ext_apply(&self, id: &str, ext: Option<&Extension>, drop_workflows: &[String], drop_roles: &[String], roles: &[Role], workflows: &[Workflow]) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let now = now_iso();
+        for w in drop_workflows {
+            tx.execute("DELETE FROM wf_workflows WHERE id = ?1", [w]).map_err(db_err)?;
+        }
+        for r in drop_roles {
+            tx.execute("DELETE FROM wf_roles WHERE id = ?1", [r]).map_err(db_err)?;
+        }
+        for r in roles {
+            let json = serde_json::to_string(r).map_err(|e| e.to_string())?;
+            tx.execute("INSERT INTO wf_roles (id, json, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at", params![r.id, json, now]).map_err(db_err)?;
+        }
+        for w in workflows {
+            let json = serde_json::to_string(w).map_err(|e| e.to_string())?;
+            tx.execute("INSERT INTO wf_workflows (id, name, json, updated_at) VALUES (?1, ?2, ?3, ?4)", params![w.id, w.name.trim(), json, now]).map_err(|e| match e {
+                rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => format!("the name {} is used by another workflow", w.name.trim()),
+                e => db_err(e),
+            })?;
+        }
+        match ext {
+            Some(e) => {
+                let json = serde_json::to_string(e).map_err(|e| e.to_string())?;
+                tx.execute("INSERT INTO extensions (id, json, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at", params![id, json, now]).map_err(db_err)?;
+            }
+            None => {
+                tx.execute("DELETE FROM extensions WHERE id = ?1", [id]).map_err(db_err)?;
+            }
+        }
+        tx.commit().map_err(db_err)
     }
 
     /// Keeps roles and workflows together, or none of them: replacing what has the same `id`. Two workflows cannot have the same name.

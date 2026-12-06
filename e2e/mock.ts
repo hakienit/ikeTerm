@@ -124,6 +124,9 @@ export type Fake = {
   wfGates?: any[];
   /** Why `host_status` says there is no host (it could not start). */
   hostDown?: string | null;
+  /** Extensions each host has, by host id (`local` for this machine); `extension_read` answers from `extPackages` by path. */
+  extensions?: Record<string, any[]>;
+  extPackages?: Record<string, any>;
   /** Why `host_recover` fails. */
   recoverError?: string;
   /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
@@ -502,6 +505,36 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       // a copy, as the real IPC makes one: the same array would let React skip the page's update
       remote_hosts: () => [...(state.hosts ??= [])],
+      extension_list: (a) => [...((state.extensions ??= {})[a.hostId ?? "local"] ?? [])],
+      extension_read: (a) => {
+        const p = state.extPackages?.[a.path];
+        if (!p) throw `${a.path}: no iketerm-extension.json`;
+        return p;
+      },
+      extension_clone: (a) => `/clones/${String(a.url).split("/").pop()}`,
+      extension_install: (a) => {
+        const on = ((state.extensions ??= {})[a.hostId ?? "local"] ??= []);
+        const m = a.install.manifest;
+        const e = {
+          id: m.id,
+          name: m.name,
+          version: m.version,
+          description: m.description ?? "",
+          source: a.install.source,
+          permissions: m.permissions,
+          workflows: a.install.bundles.map((_: any, i: number) => `wf-${m.id}-${m.version}-${i}`),
+          roles: [],
+          installedAt: "2026-12-06T10:00:00Z",
+        };
+        state.extensions![a.hostId ?? "local"] = [...on.filter((x: any) => x.id !== m.id), e];
+        return e;
+      },
+      extension_remove: (a) => {
+        const on = (state.extensions ??= {})[a.hostId ?? "local"] ?? [];
+        if (!on.some((x: any) => x.id === a.id)) throw `no extension ${a.id}`;
+        state.extensions![a.hostId ?? "local"] = on.filter((x: any) => x.id !== a.id);
+        return null;
+      },
       remote_host_save: (a) => {
         const hosts = (state.hosts ??= []);
         const h = a.host.id ? a.host : { ...a.host, id: `h${hosts.length + 1}` };

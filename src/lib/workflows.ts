@@ -47,7 +47,8 @@ export type WorkflowRun = {
 /** What the host keeps of `wfrun_start` for a run: never the env, the account or a Grant. */
 export type StartedWith = { permissions?: Permissions; limits?: Limits; model?: string; effort?: string };
 
-export type WorkflowSummary = { id: string; name: string; description: string; stages: number; steps: number; builtin: boolean };
+/** `extension`: the extension it came with, whose approved permissions a run stays within. */
+export type WorkflowSummary = { id: string; name: string; description: string; stages: number; steps: number; builtin: boolean; extension?: string };
 
 /** What `wfrun_start` takes. Only what is given is sent, so the host's defaults hold for the rest. */
 export type RunStartOptions = {

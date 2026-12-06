@@ -127,6 +127,16 @@ impl Tasks {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
         let workflow = self.workflow_get(&a.workflow)?;
+        // a workflow that came with an extension runs within what the user approved for it (Phase 6, G1)
+        if let Some(ext) = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.workflows.contains(&workflow.id)) {
+            wf::within_extension(a.permissions.as_ref(), &ext.permissions).map_err(|e| err(ErrorCode::Forbidden, e))?;
+            if a.grant.is_some() {
+                return Err(err(ErrorCode::Forbidden, "an extension's workflow runs under the permissions approved for it, not a Grant"));
+            }
+            if let Some(k) = a.env.keys().find(|k| !ext.permissions.env.contains(k)) {
+                return Err(err(ErrorCode::Forbidden, format!("the extension did not ask for the variable {k}")));
+            }
+        }
         let job = a.task.trim();
         if job.is_empty() || job.len() > TASK_MAX {
             return Err(bad(format!("the task is 1 to {TASK_MAX} bytes")));

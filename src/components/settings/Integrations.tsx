@@ -16,6 +16,7 @@ import { SettingRow, Card, Query } from "./ui";
 import { Marketplaces } from "./integrations/Marketplaces";
 import { Plugins } from "./integrations/Plugins";
 import { Mcp } from "./integrations/Mcp";
+import { Extensions } from "./integrations/Extensions";
 
 type AuthHost = { host: string; user: string | null; error: string | null };
 type ToolStatus = { installed: boolean; signedIn: boolean; detail: string; hosts?: AuthHost[] };
@@ -164,7 +165,7 @@ export function Integrations({
   onStatusWrites: (on: boolean) => void;
 }) {
   const query = useContext(Query);
-  const [tab, setTab] = useState<"tracker" | "plugin" | "marketplace" | "mcp">("tracker");
+  const [tab, setTab] = useState<"tracker" | "plugin" | "marketplace" | "mcp" | "extension">("tracker");
   const [jira, setJira] = useState<JiraConfig>(config.jira ?? { host: "", flavor: "cloud", email: "" });
   const [token, setToken] = useState("");
   const [saved, setSaved] = useState<boolean | null>(null);
@@ -227,6 +228,7 @@ export function Integrations({
             ["plugin", "Plugin"],
             ["marketplace", "Marketplace"],
             ["mcp", "MCP"],
+            ["extension", tr("Phần mở rộng")],
           ]}
         />
       )}
@@ -234,6 +236,7 @@ export function Integrations({
       {(query || tab === "plugin") && <Plugins />}
       {(query || tab === "marketplace") && <Marketplaces />}
       {(query || tab === "mcp") && <Mcp />}
+      {(query || tab === "extension") && <Extensions />}
       {(query || tab === "tracker") && (
         <>
           <Card title="Jira" status={<TrackerState on={!config.jira?.host ? false : saved} />}>

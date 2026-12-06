@@ -44,6 +44,8 @@ pub mod pty;
 #[cfg(feature = "gui")]
 mod quota;
 #[cfg(feature = "gui")]
+mod extensions;
+#[cfg(feature = "gui")]
 mod remote_hosts;
 #[cfg(feature = "gui")]
 mod shell;
@@ -274,6 +276,11 @@ pub fn run() {
             pty_host::workflow_delete,
             pty_host::workflow_export,
             pty_host::workflow_import,
+            pty_host::extension_install,
+            pty_host::extension_list,
+            pty_host::extension_remove,
+            extensions::extension_read,
+            extensions::extension_clone,
             pty_host::framework_import,
             pty_host::wfrun_start,
             pty_host::wfrun_get,

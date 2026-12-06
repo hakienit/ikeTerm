@@ -278,6 +278,15 @@ impl LinkCore {
         self.workflowed()?.call::<WorkflowOk>(Command::WorkflowImport(b)).map(|o| o.workflow).map_err(failed)
     }
 
+    pub fn extension_install(&self, x: ExtInstall) -> Result<Extension, String> {
+        self.workflowed()?.call::<ExtensionOk>(Command::ExtensionInstall(x)).map(|o| o.extension).map_err(failed)
+    }
+    pub fn extension_list(&self) -> Result<Vec<Extension>, String> {
+        self.workflowed()?.call::<ExtensionListOk>(Command::ExtensionList(Empty {})).map(|o| o.extensions).map_err(failed)
+    }
+    pub fn extension_remove(&self, id: &str) -> Result<(), String> {
+        self.workflowed()?.call::<Empty>(Command::ExtensionRemove(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
+    }
     /// The Desktop's Framework, once: a host that has a workflow refuses it (`exists`).
     pub fn framework_import(&self, fi: FrameworkImport) -> Result<ImportedOk, String> {
         self.workflowed()?.call::<ImportedOk>(Command::FrameworkImport(fi)).map_err(failed)
@@ -876,6 +885,21 @@ pub fn workflow_delete(link: State<HostLink>, host_id: Option<String>, id: Strin
 #[tauri::command(async)]
 pub fn workflow_export(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowBundle, String> {
     link.core_for(host_id.as_deref())?.workflow_export(&id)
+}
+
+#[tauri::command(async)]
+pub fn extension_install(link: State<HostLink>, host_id: Option<String>, install: ExtInstall) -> Result<Extension, String> {
+    link.core_for(host_id.as_deref())?.extension_install(install)
+}
+
+#[tauri::command(async)]
+pub fn extension_list(link: State<HostLink>, host_id: Option<String>) -> Result<Vec<Extension>, String> {
+    link.core_for(host_id.as_deref())?.extension_list()
+}
+
+#[tauri::command(async)]
+pub fn extension_remove(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
+    link.core_for(host_id.as_deref())?.extension_remove(&id)
 }
 
 #[tauri::command(async)]

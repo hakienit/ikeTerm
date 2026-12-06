@@ -938,3 +938,71 @@ fn the_steps_of_a_role_work_as_the_repo_agent_the_run_names_for_it() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+fn manifest(id: &str, version: &str, level: &str, commands: &[&str], flows: usize) -> ExtManifest {
+    ExtManifest {
+        schema: 1,
+        id: id.into(),
+        name: "Release flow".into(),
+        version: version.into(),
+        description: String::new(),
+        contributes: ExtContributes { workflows: (0..flows).map(|i| format!("workflows/{i}.json")).collect() },
+        permissions: ExtPermissions { level: level.into(), commands: commands.iter().map(|c| c.to_string()).collect(), network: vec![], env: vec![] },
+    }
+}
+
+fn bundle(name: &str, role: &str) -> WorkflowBundle {
+    let r = Role { id: role.into(), name: role.into(), instruction: "Ext role.".into(), ..Default::default() };
+    let w = Workflow { id: "wf-x".into(), name: name.into(), description: String::new(), stages: vec![stage("s1", Arrangement::Sequence, &[("a", role, "do it")])], builtin: None };
+    WorkflowBundle { version: SCHEMA_VERSION, workflow: w, roles: vec![r] }
+}
+
+#[test]
+fn an_extension_adds_workflows_and_roles_that_run_within_its_permissions_and_go_with_it() {
+    let (t, _log, d) = rig("ext");
+    let install = |version: &str, level: &str, commands: &[&str], name: &str| {
+        t.extension_install(&ExtInstall { manifest: manifest("acme.release", version, level, commands, 1), bundles: vec![bundle(name, "ext-role")], source: "/src/acme".into() })
+    };
+    let e = install("1.0.0", "edit", &[], "Release").unwrap();
+    assert_eq!((e.workflows.len(), e.roles.as_slice(), e.source.as_str()), (1, &["ext-role".to_string()][..], "/src/acme"));
+    let listed = t.workflow_list().unwrap();
+    let mine = listed.iter().find(|w| w.id == e.workflows[0]).unwrap();
+    assert_eq!((mine.name.as_str(), mine.extension.as_deref()), ("Release", Some("acme.release")));
+    // the user cannot change what came with it
+    let flow = t.workflow_get(&e.workflows[0]).unwrap();
+    assert!(t.workflow_save(&flow).unwrap_err().message.contains("acme.release"));
+    assert!(t.workflow_delete(&flow.id).unwrap_err().message.contains("acme.release"));
+    assert!(t.role_delete("ext-role").unwrap_err().message.contains("acme.release"));
+    // runs within what was approved: edit is fine, commands are not, nor a Grant
+    let start = |p: Option<PermissionsArg>, grant: Option<Grant>| {
+        t.wfrun_start(&WfRunStart { workflow: flow.id.clone(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: p, grant, ..Default::default() }, "desktop")
+    };
+    let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
+    let run = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec!["Bash(npm test)".into()], deny: vec![] };
+    let bypass = PermissionsArg { mode: Some("bypassPermissions".into()), ..Default::default() };
+    assert!(start(Some(edit.clone()), None).is_ok());
+    assert_eq!(start(Some(run.clone()), None).unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(start(Some(bypass), None).unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(start(Some(edit), Some(Grant::default())).unwrap_err().code, ErrorCode::Forbidden);
+    // an update replaces its workflows and asks again with the new permissions; the old workflow is gone
+    let e2 = install("1.1.0", "run", &["Bash(npm test)"], "Release").unwrap();
+    assert_ne!(e2.workflows, e.workflows);
+    assert!(t.workflow_get(&e.workflows[0]).is_err());
+    assert_eq!(t.workflow_get(&e2.workflows[0]).unwrap().name, "Release", "the old one went first, so the name is free");
+    let flow2 = e2.workflows[0].clone();
+    assert!(t.wfrun_start(&WfRunStart { workflow: flow2, task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(run), ..Default::default() }, "desktop").is_ok());
+    assert_eq!(t.extension_list().unwrap().len(), 1);
+    // removed: its workflow and role go, and only the Desktop may remove it
+    assert_eq!(t.desktop_only("cli").unwrap_err().code, ErrorCode::Forbidden);
+    t.extension_remove("acme.release").unwrap();
+    assert!(t.extension_list().unwrap().is_empty());
+    assert!(t.workflow_get(&e2.workflows[0]).is_err());
+    assert!(!t.role_list().unwrap().iter().any(|r| r.id == "ext-role"));
+    assert_eq!(t.extension_remove("acme.release").unwrap_err().code, ErrorCode::NotFound);
+    // a bad manifest, or bundles that do not match it, change nothing
+    let bad = ExtInstall { manifest: manifest("Acme", "1", "edit", &[], 1), bundles: vec![bundle("X", "r2")], source: "s".into() };
+    assert!(t.extension_install(&bad).is_err());
+    let short = ExtInstall { manifest: manifest("acme.x", "1", "edit", &[], 2), bundles: vec![bundle("X", "r2")], source: "s".into() };
+    assert!(t.extension_install(&short).is_err());
+    assert!(t.extension_list().unwrap().is_empty());
+}

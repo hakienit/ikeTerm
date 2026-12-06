@@ -126,6 +126,9 @@ pub struct WorkflowSummary {
     pub stages: u32,
     pub steps: u32,
     pub builtin: bool,
+    /// The extension the workflow came with: it is changed only by updating or removing that extension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
 }
 
 /// An exported workflow and the roles it uses: what `workflow.export` gives and `workflow.import` takes.
@@ -178,6 +181,80 @@ pub struct BundleOk {
 pub struct ImportedOk {
     pub roles: u32,
     pub workflows: u32,
+}
+
+/// What an extension may do, as its manifest says and the user approved (Phase 6, `docs/p6-extensions-spec.md`). `level` is `read`, `edit`
+/// or `run`, as in the Run dialog; `commands` (`Bash(...)` patterns) only count at `run`. `network` and `env` are approved now and held
+/// once an extension runs code of its own.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtPermissions {
+    pub level: String,
+    #[serde(default)]
+    pub commands: Vec<String>,
+    #[serde(default)]
+    pub network: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtContributes {
+    /// Paths, in the extension's folder, of `WorkflowBundle` files.
+    #[serde(default)]
+    pub workflows: Vec<String>,
+}
+
+/// `iketerm-extension.json`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtManifest {
+    pub schema: u32,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub contributes: ExtContributes,
+    pub permissions: ExtPermissions,
+}
+
+/// `extension.install`: the manifest, the bundles its `contributes.workflows` names (read by the Desktop, in that order), and where it came
+/// from. The permissions in the manifest are the ones the user approved. An extension with the same id is replaced: an update.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtInstall {
+    pub manifest: ExtManifest,
+    #[serde(default)]
+    pub bundles: Vec<WorkflowBundle>,
+    pub source: String,
+}
+
+/// An installed extension, and the workflows and roles it added.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Extension {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub source: String,
+    pub permissions: ExtPermissions,
+    pub workflows: Vec<String>,
+    pub roles: Vec<String>,
+    pub installed_at: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExtensionOk {
+    pub extension: Extension,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExtensionListOk {
+    pub extensions: Vec<Extension>,
 }
 
 /// What the steps of a run found, merged: the branch, the commit and the merge request they made, whether the live test passed, and the
