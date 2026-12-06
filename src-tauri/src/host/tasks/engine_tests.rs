@@ -1051,7 +1051,7 @@ fn an_extension_reacts_to_the_events_it_asked_for_off_the_engine_and_a_module_it
     use base64::Engine as _;
     let (t, log, d) = rig("ext-react");
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-    let module = super::reactions::wat_tests::module(r#"{"op":"log","text":"heard it"}"#);
+    let module = super::reactions::wat_tests::module(&[r#"{"op":"log","text":"heard it"}"#]);
     let mut m = manifest("acme.react", "1.0.0", "edit", &[], 1);
     m.contributes.reactions = Some(ExtReactions { module: "reactions.wasm".into(), on: vec!["wfrun.started".into(), "wfrun.failed".into()] });
     let install = |m: &ExtManifest, module: Option<String>| t.extension_install(&ExtInstall { manifest: m.clone(), bundles: vec![bundle("Reacting", "react-role")], source: "/src/react".into(), module });
@@ -1081,5 +1081,31 @@ fn an_extension_reacts_to_the_events_it_asked_for_off_the_engine_and_a_module_it
     // removed: nothing reacts any more
     t.extension_remove("acme.react").unwrap();
     assert_eq!(t.store.ext_module("acme.react").unwrap(), None);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_reaction_writes_in_the_folder_of_its_own_runs_and_never_in_another_workflows() {
+    use base64::Engine as _;
+    let (t, log, d) = rig("ext-files");
+    let module = super::reactions::wat_tests::module(&[r#"{"op":"write","path":"reacted.txt","text":"yes"}"#, r#"{"op":"log","text":"tried"}"#]);
+    let mut m = manifest("acme.files", "1.0.0", "edit", &[], 1);
+    m.contributes.reactions = Some(ExtReactions { module: "r.wasm".into(), on: vec!["wfrun.started".into()] });
+    let e = t
+        .extension_install(&ExtInstall { manifest: m, bundles: vec![bundle("Files", "files-role")], source: "/src/f".into(), module: Some(base64::engine::general_purpose::STANDARD.encode(&module)) })
+        .unwrap();
+    let (own_dir, other_dir) = (d.join("own"), d.join("other"));
+    std::fs::create_dir_all(&own_dir).unwrap();
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
+    let start = |w: &str, dir: &std::path::Path| {
+        t.wfrun_start(&WfRunStart { workflow: w.into(), task: "t".into(), cwd: dir.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit.clone()), ..Default::default() }, "desktop").unwrap()
+    };
+    let users = save(&t, "wf-users", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "x")])]);
+    start(&users.id, &other_dir);
+    start(&e.workflows[0], &own_dir);
+    wait_for("the reaction to its own run", || own_dir.join("reacted.txt").exists());
+    wait_for("both reactions", || log.tail(0, 800).iter().filter(|x| x["type"] == "ext.log").count() == 2);
+    assert!(!other_dir.join("reacted.txt").exists(), "another workflow's folder is not its to write");
     let _ = std::fs::remove_dir_all(&d);
 }

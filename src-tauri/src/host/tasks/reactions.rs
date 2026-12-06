@@ -21,6 +21,7 @@ const MESSAGE_MAX: usize = 512 * 1024;
 const QUEUE: usize = 64;
 const LOG_TEXT_MAX: usize = 1000;
 const HTTP_BODY_MAX: u64 = 256 * 1024;
+const FILE_MAX: u64 = 256 * 1024;
 const HTTP_SECONDS: u64 = 10;
 const TERMINAL: &[&str] = &["wfrun.done", "wfrun.failed", "wfrun.cancelled"];
 
@@ -199,7 +200,15 @@ impl Tasks {
     /// What a reaction of `ext` to `event` may ask for.
     fn ops_for(&self, ext: &Extension, event: &Value, env: Env) -> Ops {
         let (log, id, run, network) = (self.log.clone(), ext.id.clone(), event["run"].clone(), ext.permissions.network.clone());
+        // the folder of the run, for its own runs only: a module with network that could read any run's folder could read any repo
+        let own = event["own"] == true;
+        let folder = own.then(|| self.store.task_get(event["task"].as_str().unwrap_or_default()).ok().flatten().map(|t| std::path::PathBuf::from(t.cwd))).flatten();
+        let writes = ext.permissions.level != "read";
         Box::new(move |req| match req["op"].as_str() {
+            Some(op @ ("read" | "write")) => match &folder {
+                None => json!({ "error": "files are read and written for the extension's own runs only" }),
+                Some(dir) => file(op, req, dir, writes).unwrap_or_else(|e| json!({ "error": e })),
+            },
             Some("http") => http(req, &network, &env).unwrap_or_else(|e| json!({ "error": e })),
             Some("log") => {
                 let text = cut(req["text"].as_str().unwrap_or_default(), LOG_TEXT_MAX);
@@ -279,6 +288,38 @@ fn http(req: &Value, network: &[String], env: &Env) -> Result<Value, String> {
     Ok(json!({ "status": status, "body": text }))
 }
 
+/// `{op: "read", path}` or `{op: "write", path, text}`: a file in the run's folder, by a relative path that stays inside it once links are
+/// followed. Writing needs the level edit or run.
+fn file(op: &str, req: &Value, dir: &std::path::Path, writes: bool) -> Result<Value, String> {
+    use std::path::{Component, Path};
+    let rel = req["path"].as_str().filter(|p| !p.is_empty() && p.len() <= 1000).ok_or("path is a path in the run's folder")?;
+    if !Path::new(rel).components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err("path is relative, with no .. in it".into());
+    }
+    let root = dir.canonicalize().map_err(|e| format!("the run's folder: {e}"))?;
+    let full = root.join(rel);
+    // the folder it is in, once links are followed, is inside; and the file itself is no link
+    let parent = full.parent().ok_or("path names a file")?.canonicalize().map_err(|e| format!("{rel}: {e}"))?;
+    if !parent.starts_with(&root) || full.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{rel} leads outside the run's folder"));
+    }
+    if op == "read" {
+        if std::fs::metadata(&full).map_err(|e| format!("{rel}: {e}"))?.len() > FILE_MAX {
+            return Err(format!("{rel} is bigger than 256 KiB"));
+        }
+        return Ok(json!({ "text": std::fs::read_to_string(&full).map_err(|e| format!("{rel}: {e}"))? }));
+    }
+    if !writes {
+        return Err("the extension may only read files".into());
+    }
+    let text = req["text"].as_str().ok_or("text is the file's new text")?;
+    if text.len() as u64 > FILE_MAX {
+        return Err("a file written is at most 256 KiB".into());
+    }
+    std::fs::write(&full, text).map_err(|e| format!("{rel}: {e}"))?;
+    Ok(json!({ "ok": true }))
+}
+
 /// Fills in the `${VAR}`s of a header value from `env`; one it has no value for is refused.
 fn fill(v: &str, env: &Env) -> Result<String, String> {
     let (mut out, mut rest) = (String::new(), v);
@@ -312,6 +353,37 @@ fn cut(s: &str, max: usize) -> String {
 }
 
 #[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_read_and_written_inside_the_runs_folder_and_written_only_at_edit() {
+        let d = std::env::temp_dir().join(format!("iketerm-react-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("run/sub")).unwrap();
+        std::fs::write(d.join("secret.txt"), "no").unwrap();
+        let dir = d.join("run");
+        let go = |req: Value, writes: bool| file(req["op"].as_str().unwrap(), &req, &dir, writes);
+        assert_eq!(go(json!({ "op": "write", "path": "sub/a.txt", "text": "hi" }), true).unwrap(), json!({ "ok": true }));
+        assert_eq!(go(json!({ "op": "read", "path": "sub/a.txt" }), false).unwrap(), json!({ "text": "hi" }));
+        assert!(go(json!({ "op": "write", "path": "b.txt", "text": "x" }), false).unwrap_err().contains("only read"));
+        for bad in ["../secret.txt", "/etc/hosts", "sub/../../secret.txt", ""] {
+            assert!(go(json!({ "op": "read", "path": bad }), true).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(d.join("secret.txt"), dir.join("link.txt")).unwrap();
+            std::os::unix::fs::symlink(&d, dir.join("up")).unwrap();
+            assert!(go(json!({ "op": "read", "path": "link.txt" }), true).unwrap_err().contains("outside"));
+            assert!(go(json!({ "op": "write", "path": "link.txt", "text": "x" }), true).unwrap_err().contains("outside"));
+            assert!(go(json!({ "op": "read", "path": "up/secret.txt" }), true).unwrap_err().contains("outside"));
+            assert_eq!(std::fs::read_to_string(d.join("secret.txt")).unwrap(), "no");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
 mod http_tests {
     use super::*;
 
@@ -341,22 +413,25 @@ pub(super) mod wat_tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    /// A module that sends `req` to the host once per event and keeps the answer at 1024.
-    pub fn module(req: &str) -> Vec<u8> {
-        let len = req.len();
+    /// A module that sends each of `reqs` to the host, in turn, once per event.
+    pub fn module(reqs: &[&str]) -> Vec<u8> {
+        let (mut data, mut calls, mut at) = (String::new(), String::new(), 16);
+        for r in reqs {
+            data.push_str(&format!("(data (i32.const {at}) \"{}\")\n", r.replace('\\', "\\\\").replace('"', "\\\"")));
+            calls.push_str(&format!("(drop (call $call (i32.const {at}) (i32.const {})))\n", r.len()));
+            at += r.len() + 16;
+        }
         wat::parse_str(format!(
             r#"(module
               (import "iketerm" "call" (func $call (param i32 i32) (result i64)))
               (memory (export "memory") 1)
-              (global $top (mut i32) (i32.const 4096))
-              (data (i32.const 16) "{}")
+              (global $top (mut i32) (i32.const 8192))
+              {data}
               (func (export "alloc") (param $n i32) (result i32) (local $p i32)
                 global.get $top local.set $p
                 global.get $top local.get $n i32.add global.set $top
                 local.get $p)
-              (func (export "react") (param i32 i32)
-                (drop (call $call (i32.const 16) (i32.const {len})))))"#,
-            req.replace('\\', "\\\\").replace('"', "\\\"")
+              (func (export "react") (param i32 i32) {calls}))"#
         ))
         .unwrap()
     }
@@ -372,7 +447,7 @@ pub(super) mod wat_tests {
 
     #[test]
     fn a_module_is_checked_at_install_and_reacts_with_only_the_calls_it_is_allowed() {
-        let m = check_module(&module(r#"{"op":"log","text":"hi"}"#)).unwrap();
+        let m = check_module(&module(&[r#"{"op":"log","text":"hi"}"#])).unwrap();
         let (seen, ops) = heard();
         react(&m, &json!({ "kind": "wfrun.done" }), ops).unwrap();
         assert_eq!(seen.lock().unwrap().as_slice(), &[json!({ "op": "log", "text": "hi" })]);
