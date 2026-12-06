@@ -152,7 +152,8 @@ describe("ikeTerm remote host in the real app", function () {
     };
     const text = (vi: string, en: string) => `normalize-space(.)="${vi}" or normalize-space(.)="${en}"`;
     await click('//*[@role="group" and (@aria-label="Chế độ xem" or @aria-label="View")]//button[contains(., "Agents")]');
-    await click(`//button[${text("Task", "Agent tasks")}]`);
+    // by its test id: in English the Việc view is named Task too
+    await click('//button[.//*[@data-testid="view-hosttasks"]]');
     const view = '//*[@data-testid="host-tasks"]';
     // this machine's host holds none of them; when it is not so, say what the view showed
     const shown = async () =>

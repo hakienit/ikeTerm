@@ -506,7 +506,7 @@ export function AgentsBoard(props: Props) {
           )}
           {props.hostTasks && (
             <Button size="sm" variant="outline" onClick={() => pickLayout("hosttasks")}>
-              {tr("Task")}
+              <span data-testid="view-hosttasks">{tr("Task")}</span>
             </Button>
           )}
           <Button size="sm" variant="outline" onClick={() => pickLayout("quality")}>
@@ -865,7 +865,7 @@ export function AgentsBoard(props: Props) {
                   </>,
                 ],
                 ...(props.runs ? [["runs", tr("Quy trình")] as const] : []),
-                ...(props.hostTasks ? [["hosttasks", tr("Task")] as const] : []),
+                ...(props.hostTasks ? [["hosttasks", <span data-testid="view-hosttasks">{tr("Task")}</span>] as const] : []),
                 [
                   "quality",
                   <>
