@@ -122,6 +122,8 @@ export type Fake = {
   wfRuns?: any[];
   /** What `gate_list` returns. */
   wfGates?: any[];
+  /** The host opens the local HTTP API (Phase 7): its tokens and the requests made through it. Absent: the host has no cap `api`. */
+  api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
   /** Why `host_status` says there is no host (it could not start). */
   hostDown?: string | null;
   /** Extensions each host has, by host id (`local` for this machine); `extension_read` answers from `extPackages` by path. */
@@ -696,8 +698,42 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         lost: false,
         reason: state.hostDown ?? null,
         workflows: state.hostWorkflows ?? false,
+        api: !!state.api,
         sessions: state.hostSessions ?? [],
       }),
+      api_token_list: () => {
+        if (!state.api) throw "this host does not open the local API";
+        return { tokens: [...state.api.tokens], port: state.api.port ?? null };
+      },
+      api_token_create: (a) => {
+        const t = { id: `tok-${state.api!.tokens.length + 1}`, name: a.name, scopes: a.scopes, createdAt: "2026-12-06T10:00:00Z", lastUsedAt: null };
+        state.api!.tokens = [...state.api!.tokens, t];
+        state.api!.port ??= 47821;
+        return { token: t, secret: "ikt_e2e-secret" };
+      },
+      api_token_revoke: (a) => {
+        state.api!.tokens = state.api!.tokens.filter((t) => t.id !== a.id);
+        for (const r of state.api!.requests) if (r.tokenId === a.id && r.state === "pending") r.state = "rejected";
+        return null;
+      },
+      api_request_list: (a) => state.api!.requests.filter((r) => !a.state || r.state === a.state).map((r) => ({ ...r })),
+      api_request_get: (a) => ({ ...state.api!.requests.find((r) => r.id === a.id) }),
+      api_request_approve: (a) => {
+        const r = state.api!.requests.find((x) => x.id === a.id);
+        if (r.state !== "pending") throw `request ${r.id} is decided already`;
+        if (state.api!.approveError) {
+          r.state = "failed";
+          throw state.api!.approveError;
+        }
+        Object.assign(r, { state: "approved", result: r.kind === "run" ? "run-api" : "tk-api" });
+        return { ...r };
+      },
+      api_request_reject: (a) => {
+        const r = state.api!.requests.find((x) => x.id === a.id);
+        if (r.state !== "pending") throw `request ${r.id} is decided already`;
+        r.state = "rejected";
+        return { ...r };
+      },
       host_connect: (a) => state.hostConn?.[a.hostId] ?? { state: "connected" },
       host_disconnect: () => null,
       workflow_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.workflows ?? []) : (state.wfWorkflows ?? [])),

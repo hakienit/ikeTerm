@@ -52,6 +52,8 @@ import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { TasksView } from "@/components/TasksView";
 import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
+import { ApiQueue } from "@/components/ApiQueue";
+import { useApiRequests } from "@/lib/useApiRequests";
 import { WorkflowRunsView } from "@/components/WorkflowRunsView";
 import { readTicket } from "@/lib/useTickets";
 import { taskText, type Ticket, type TicketDetail, type TicketSource } from "@/lib/tickets";
@@ -184,6 +186,7 @@ export default function App() {
   const { rules: gateRules, save: saveGateRules } = useGateRules();
   /** Counts the times the host was recovered: screens that read the host read it again. */
   const [hostEpoch, setHostEpoch] = useState(0);
+  const apiRequests = useApiRequests(hostEpoch);
   const { fw: framework, ready: frameworkReady, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
   const { jobs, add: addJob, patch: patchJob } = useJobs();
   const { store: assigns, update: updateAssigns, peek: peekAssigns } = useAssignments();
@@ -1429,7 +1432,12 @@ export default function App() {
                     />
                   }
                   runs={<WorkflowRunsView fw={framework} ready={frameworkReady && !frameworkBroken} repos={recent} epoch={hostEpoch} />}
-                  hostTasks={<HostTasksView epoch={hostEpoch} repos={recent} />}
+                  hostTasks={
+                    <>
+                      <ApiQueue api={apiRequests} fw={framework} repos={recent} />
+                      <HostTasksView epoch={hostEpoch} repos={recent} />
+                    </>
+                  }
                   extensions={<ExtensionsView />}
                   tabs={agentTabs}
                   repo={repo}

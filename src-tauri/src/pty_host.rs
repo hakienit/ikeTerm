@@ -48,6 +48,8 @@ pub struct LinkCore {
     workflows: bool,
     /// The host knows `extension.*` (cap `extensions`): an older one would end the link on a command it cannot read.
     extensions: bool,
+    /// The host opens the local HTTP API and knows `api.*` (cap `api`, the host of this machine only).
+    api: bool,
 }
 
 /// What of this machine's environment is not sent to a remote host: the variables set and removed, and the Claude account (a path here).
@@ -99,7 +101,8 @@ impl LinkCore {
         let delegation = tasks && client.hello.caps.iter().any(|c| c == CAP_DELEGATION);
         let workflows = tasks && client.hello.caps.iter().any(|c| c == CAP_WORKFLOWS);
         let extensions = workflows && client.hello.caps.iter().any(|c| c == CAP_EXTENSIONS);
-        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, extensions })
+        let api = tasks && client.hello.caps.iter().any(|c| c == CAP_API);
+        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, extensions, api })
     }
 
     fn remote(&self) -> bool {
@@ -161,6 +164,48 @@ impl LinkCore {
 
     pub fn has_workflows(&self) -> bool {
         self.workflows
+    }
+
+    pub fn has_api(&self) -> bool {
+        self.api
+    }
+
+    fn apied(&self) -> Result<&HostClient, String> {
+        if self.api && !self.remote() {
+            Ok(&self.client)
+        } else {
+            Err(crate::lang::tr(
+                "host này chưa mở API cục bộ; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                "this host does not open the local API; stop the terminals and open ikeTerm again to run a new host",
+            ))
+        }
+    }
+
+    pub fn api_token_create(&self, a: ApiTokenCreate) -> Result<ApiTokenOk, String> {
+        self.apied()?.call::<ApiTokenOk>(Command::ApiTokenCreate(a)).map_err(failed)
+    }
+    pub fn api_token_list(&self) -> Result<ApiTokenListOk, String> {
+        self.apied()?.call::<ApiTokenListOk>(Command::ApiTokenList(Empty {})).map_err(failed)
+    }
+    pub fn api_token_revoke(&self, id: &str) -> Result<(), String> {
+        self.apied()?.call::<Empty>(Command::ApiTokenRevoke(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
+    }
+    pub fn api_request_list(&self, state: Option<String>) -> Result<Vec<ApiRequest>, String> {
+        self.apied()?.call::<ApiRequestListOk>(Command::ApiRequestList(ApiRequestList { state })).map(|o| o.requests).map_err(failed)
+    }
+    pub fn api_request_get(&self, id: &str) -> Result<ApiRequest, String> {
+        self.apied()?.call::<ApiRequestOk>(Command::ApiRequestGet(IdRef { id: id.to_string() })).map(|o| o.request).map_err(failed)
+    }
+    /// A run is approved through the checks a run started here passes (`wfrun_start`).
+    pub fn api_request_approve(&self, a: ApiRequestApprove) -> Result<ApiRequest, String> {
+        let client = self.apied()?;
+        if let Some(run) = &a.run {
+            self.runtime_known(run.runtime.as_deref().unwrap_or("claude"))?;
+        }
+        client.call::<ApiRequestOk>(Command::ApiRequestApprove(a)).map(|o| o.request).map_err(failed)
+    }
+    pub fn api_request_reject(&self, id: &str) -> Result<ApiRequest, String> {
+        self.apied()?.call::<ApiRequestOk>(Command::ApiRequestReject(IdRef { id: id.to_string() })).map(|o| o.request).map_err(failed)
     }
 
     fn check(&self) -> Result<(), String> {
@@ -779,14 +824,16 @@ pub struct HostStatus {
     delegation: bool,
     /// The host holds roles, workflows and their runs.
     workflows: bool,
+    /// The host opens the local HTTP API (Phase 7).
+    api: bool,
     sessions: Vec<SessionInfo>,
 }
 
 #[tauri::command]
 pub fn host_status(link: State<HostLink>) -> HostStatus {
     match link.core() {
-        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), sessions: core.sessions() },
-        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, delegation: false, workflows: false, sessions: vec![] },
+        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), api: core.has_api(), sessions: core.sessions() },
+        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, delegation: false, workflows: false, api: false, sessions: vec![] },
     }
 }
 
@@ -922,6 +969,42 @@ pub fn extension_list(link: State<HostLink>, host_id: Option<String>) -> Result<
 #[tauri::command(async)]
 pub fn extension_panel(link: State<HostLink>, host_id: Option<String>, ask: ExtPanelAsk) -> Result<serde_json::Value, String> {
     link.core_for(host_id.as_deref())?.extension_panel(ask)
+}
+
+/// The local HTTP API (Phase 7): this machine's host only, so none of these takes a host.
+#[tauri::command(async)]
+pub fn api_token_create(link: State<HostLink>, name: String, scopes: Vec<String>) -> Result<ApiTokenOk, String> {
+    link.core_for(None)?.api_token_create(ApiTokenCreate { name, scopes })
+}
+
+#[tauri::command(async)]
+pub fn api_token_list(link: State<HostLink>) -> Result<ApiTokenListOk, String> {
+    link.core_for(None)?.api_token_list()
+}
+
+#[tauri::command(async)]
+pub fn api_token_revoke(link: State<HostLink>, id: String) -> Result<(), String> {
+    link.core_for(None)?.api_token_revoke(&id)
+}
+
+#[tauri::command(async)]
+pub fn api_request_list(link: State<HostLink>, state: Option<String>) -> Result<Vec<ApiRequest>, String> {
+    link.core_for(None)?.api_request_list(state)
+}
+
+#[tauri::command(async)]
+pub fn api_request_get(link: State<HostLink>, id: String) -> Result<ApiRequest, String> {
+    link.core_for(None)?.api_request_get(&id)
+}
+
+#[tauri::command(async)]
+pub fn api_request_approve(link: State<HostLink>, id: String, run: Option<WfRunStart>) -> Result<ApiRequest, String> {
+    link.core_for(None)?.api_request_approve(ApiRequestApprove { id, run })
+}
+
+#[tauri::command(async)]
+pub fn api_request_reject(link: State<HostLink>, id: String) -> Result<ApiRequest, String> {
+    link.core_for(None)?.api_request_reject(&id)
 }
 
 #[tauri::command(async)]
@@ -1467,6 +1550,10 @@ mod tests {
         assert!(why.contains("extension") || why.contains("mở rộng"), "{why}");
         assert!(!old.is_lost(), "the link stays");
         assert!(old.workflow_list().is_ok());
+        // a host that does not open the API: nothing of it is sent
+        let why = old.api_token_list().unwrap_err();
+        assert!(why.contains("API"), "{why}");
+        assert!(!old.is_lost());
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);

@@ -8960,3 +8960,99 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await expect(page.getByRole("radio", { name: /Cho chạy lệnh/ })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("textbox", { name: "Lệnh được chạy" })).toHaveValue("Bash(git status)\nBash(npm test)");
 });
+
+test("Cài đặt, API: a token is made with its scopes, its secret shown once, and revoked", async ({ page }) => {
+  await boot(page, { api: { tokens: [], requests: [] } } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "API", exact: true }).click();
+  await expect(page.locator("[data-setting-row]").filter({ hasText: "Địa chỉ" })).toContainText("Chưa mở");
+  await page.getByLabel("Tên token").fill("CI bot");
+  await page.getByLabel("Xin chạy quy trình").click();
+  await page.getByRole("button", { name: "Tạo token" }).click();
+  expect((await callsTo(page, "api_token_create"))[0].args).toEqual({ name: "CI bot", scopes: ["read", "run"] });
+  const shown = page.getByRole("dialog");
+  await expect(shown.getByTestId("api-secret")).toHaveText("ikt_e2e-secret");
+  await expect(shown).toContainText("http://127.0.0.1:47821/v1/workflows");
+  await shown.getByRole("button", { name: "Xong" }).click();
+  await expect(page.getByText("ikt_e2e-secret")).toHaveCount(0);
+  await expect(page.locator("[data-setting-row]").filter({ hasText: "CI bot" })).toContainText("read, run");
+  await page.getByTestId("api-revoke-tok-1").click();
+  await page.locator("[data-confirm]").getByRole("button", { name: "Thu hồi" }).click();
+  expect((await callsTo(page, "api_token_revoke"))[0].args).toEqual({ id: "tok-1" });
+  await expect(page.locator("[data-setting-row]").filter({ hasText: "CI bot" })).toHaveCount(0);
+});
+
+test("Agents, Task: requests from the API wait in a queue, a Task is approved at once and a run in the Run workflow dialog", async ({ page }) => {
+  const req = (id: string, kind: string, body: object) => ({
+    id,
+    tokenId: "tok-1",
+    tokenName: "CI bot",
+    kind,
+    body,
+    state: "pending",
+    createdAt: "2026-12-06T10:00:00Z",
+  });
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-ship", name: "Ship", description: "", stages: 1, steps: 1, builtin: false }],
+    wfRuns: [],
+    api: {
+      tokens: [],
+      requests: [
+        req("req-1", "task", { title: "Fix the flaky test", prompt: "Look at the stages test", cwd: "/r/app" }),
+        req("req-2", "run", { workflow: "wf-ship", task: "Ship the login fix", ticket: "IKE-9", cwd: "/elsewhere" }),
+        req("req-3", "task", { title: "Something odd", prompt: "rm -rf", cwd: "/r/app" }),
+      ],
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const queue = page.getByTestId("api-queue");
+  await expect(queue.locator("[data-testid^=api-request-]")).toHaveCount(3);
+  // the notification names the requests, never what they ask
+  await expect.poll(async () => (await callsTo(page, "notification")).map((c) => c.args.body)).toContain("3 yêu cầu từ API đang chờ bạn duyệt");
+  await expect(queue.getByTestId("api-request-req-2")).toContainText("không phải repo bạn đã mở");
+  await queue.getByTestId("api-request-req-3").getByRole("button", { name: "Từ chối" }).click();
+  expect((await callsTo(page, "api_request_reject"))[0].args).toEqual({ id: "req-3" });
+  await queue.getByTestId("api-request-req-1").getByRole("button", { name: "Duyệt" }).click();
+  expect((await callsTo(page, "api_request_approve"))[0].args).toEqual({ id: "req-1" });
+  await expect(queue.locator("[data-testid^=api-request-]")).toHaveCount(1);
+  // a run: the dialog shows what the request asked and runs that, with the settings the user picks
+  await queue.getByTestId("api-request-req-2").getByRole("button", { name: "Duyệt" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Duyệt yêu cầu chạy quy trình");
+  await expect(dialog.getByTestId("fixed-workflow")).toHaveText("Ship");
+  await expect(dialog.getByTestId("fixed-cwd")).toContainText("/elsewhere");
+  await expect(dialog.getByLabel("Việc cần làm")).toHaveValue("Ship the login fix");
+  await dialog.getByRole("button", { name: "Duyệt và chạy" }).click();
+  const run = (await callsTo(page, "api_request_approve"))[1].args;
+  expect(run.id).toBe("req-2");
+  expect(run.run).toMatchObject({ workflow: "wf-ship", task: "Ship the login fix", cwd: "/elsewhere" });
+  await expect(queue).toHaveCount(0);
+});
+
+test("Agents, Task: an approval of the last API request that fails is still told", async ({ page }) => {
+  await boot(page, {
+    api: {
+      tokens: [],
+      approveError: "no workflow wf-gone",
+      requests: [
+        {
+          id: "req-1",
+          tokenId: "tok-1",
+          tokenName: "CI bot",
+          kind: "task",
+          body: { title: "T", prompt: "p", cwd: "/r/app" },
+          state: "pending",
+          createdAt: "2026-12-06T10:00:00Z",
+        },
+      ],
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  await page.getByTestId("api-request-req-1").getByRole("button", { name: "Duyệt" }).click();
+  await expect(page.getByTestId("api-queue")).toContainText("no workflow wf-gone");
+  await expect(page.getByTestId("api-request-req-1")).toHaveCount(0);
+});

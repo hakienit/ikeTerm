@@ -485,7 +485,11 @@ function ManualFooter({ onDone }: { onDone: (ok: boolean, note: string) => void 
   );
 }
 
-function StartDialog({
+/** What a request from the API asked to run (Phase 7): shown as it is, and run as it is, whatever the dialog would pick. */
+export type FixedRun = { workflow: string; task: string; ticket: string; cwd: string; from: string };
+
+export function StartDialog({
+  fixed,
   fw,
   repos,
   hosts,
@@ -496,6 +500,7 @@ function StartDialog({
   onClose,
   onStart,
 }: {
+  fixed?: FixedRun;
   fw: Framework;
   repos: string[];
   hosts: { id: string; name: string; state: ConnState }[];
@@ -512,9 +517,9 @@ function StartDialog({
   const workflows = workflowsOf(hostId);
   const [picked, setWorkflow] = useState("");
   // a host has its own workflows: the one picked for another host does not carry over
-  const workflow = workflows.some((x) => x.id === picked) ? picked : (workflows[0]?.id ?? "");
-  const [task, setTask] = useState("");
-  const [localCwd, setLocalCwd] = useState(repos[0] ?? "");
+  const workflow = fixed ? fixed.workflow : workflows.some((x) => x.id === picked) ? picked : (workflows[0]?.id ?? "");
+  const [task, setTask] = useState(fixed?.task ?? "");
+  const [localCwd, setLocalCwd] = useState(fixed?.cwd ?? repos[0] ?? "");
   // a folder is typed per host: the one typed for another host is not carried over
   const [remoteCwds, setRemoteCwds] = useState<Record<string, string>>({});
   const remoteCwd = remoteCwds[hostId] ?? "";
@@ -563,11 +568,15 @@ function StartDialog({
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{tr("Chạy quy trình")}</DialogTitle>
-          <DialogDescription>{tr("Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.")}</DialogDescription>
+          <DialogTitle>{fixed ? tr("Duyệt yêu cầu chạy quy trình") : tr("Chạy quy trình")}</DialogTitle>
+          <DialogDescription>
+            {fixed
+              ? tr("{name} xin chạy quy trình này qua API. Quy trình, việc và thư mục là của yêu cầu; bạn chọn cách các bước chạy.", { name: fixed.from })
+              : tr("Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.")}
+          </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3.5 text-sm">
-          {hosts.length > 1 && (
+          {hosts.length > 1 && !fixed && (
             <div className="grid gap-1.5">
               <span className="font-semibold">{tr("Chạy ở")}</span>
               <PickSelect
@@ -596,20 +605,30 @@ function StartDialog({
           )}
           <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Quy trình")}</span>
-            <PickSelect
-              value={workflow}
-              onChange={setWorkflow}
-              label={tr("Quy trình")}
-              options={workflows.map((x) => [x.id, tr("{name} · {stages} giai đoạn, {steps} bước", { name: x.name, stages: x.stages, steps: x.steps })])}
-            />
+            {fixed ? (
+              <span data-testid="fixed-workflow">{workflows.find((x) => x.id === workflow)?.name ?? workflow}</span>
+            ) : (
+              <PickSelect
+                value={workflow}
+                onChange={setWorkflow}
+                label={tr("Quy trình")}
+                options={workflows.map((x) => [x.id, tr("{name} · {stages} giai đoạn, {steps} bước", { name: x.name, stages: x.stages, steps: x.steps })])}
+              />
+            )}
           </div>
           <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Việc cần làm")}</span>
-            <Textarea rows={3} value={task} onChange={(e) => setTask(e.target.value)} aria-label={tr("Việc cần làm")} />
+            <Textarea rows={3} value={task} readOnly={!!fixed} onChange={(e) => setTask(e.target.value)} aria-label={tr("Việc cần làm")} />
+            {fixed?.ticket && <span className="text-xs text-muted-foreground">{tr("Ticket: {key}", { key: fixed.ticket })}</span>}
           </div>
           <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Thư mục")}</span>
-            {remote ? (
+            {fixed ? (
+              <span className="font-mono text-xs" data-testid="fixed-cwd">
+                {fixed.cwd}
+                {!repos.includes(fixed.cwd) && <span className="ml-2 font-sans text-state-waiting">{tr("không phải repo bạn đã mở")}</span>}
+              </span>
+            ) : remote ? (
               <>
                 <Input value={remoteCwd} onChange={(e) => setRemoteCwd(e.target.value)} placeholder="/home/me/project" aria-label={tr("Thư mục")} />
                 <span className="text-xs text-muted-foreground">
@@ -654,7 +673,7 @@ function StartDialog({
               void onStart(hostId, workflow, task.trim(), cwd, settingsArgs(shown)).finally(() => setBusy(false));
             }}
           >
-            {tr("Chạy")}
+            {fixed ? tr("Duyệt và chạy") : tr("Chạy")}
           </Button>
         </DialogFooter>
       </DialogContent>
