@@ -491,7 +491,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           ageSecs: 0,
         };
       },
-      remote_hosts: () => (state.hosts ??= []),
+      // a copy, as the real IPC makes one: the same array would let React skip the page's update
+      remote_hosts: () => [...(state.hosts ??= [])],
       remote_host_save: (a) => {
         const hosts = (state.hosts ??= []);
         const h = a.host.id ? a.host : { ...a.host, id: `h${hosts.length + 1}` };
@@ -681,7 +682,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       wfrun_cancel: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
       wfrun_stage_done: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
       gate_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.gates ?? []) : (state.wfGates ?? [])),
-      gate_decide: (a) => ({ id: a.id }),
+      gate_decide: (a) => {
+        // a gate belongs to one host: the one the page names must be the one that holds it
+        const held = a.hostId ? state.remote?.[a.hostId]?.gates : state.wfGates;
+        if (!(held ?? []).some((g: any) => g.id === a.id)) throw `no gate ${a.id} on ${a.hostId ?? "this machine"}`;
+        return { id: a.id };
+      },
       pty_attach: () => ({ fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 }),
       pty_detach: () => null,
       quit_app: () => null,

@@ -24,6 +24,8 @@ eq(draftErrors({ ...ok, hostPath: "~/bin/iketerm host" }), { hostPath: true });
 eq(draftErrors({ ...ok, hostPath: "~/bin/iketerm-host" }), {});
 eq(draftErrors({ ...ok, identity: "-oX" }), { identity: true });
 eq(draftErrors({ ...ok, identity: "/home/me/my keys/id" }), {});
+eq(draftErrors({ ...ok, identity: "C:\\Users\\me\\keys\\id" }), {});
+for (const k of ["/k;rm x", "/k'$(x)", "/k`x`", "/k|x", "/k&x"]) eq(draftErrors({ ...ok, identity: k }), { identity: true });
 
 // what is sent is trimmed and leaves out an empty optional field; a draft made from a host goes back to the same host
 eq(hostOf({ ...ok, name: " Build box ", port: " 2222 " }), { id: "", name: "Build box", destination: "me@build.example", port: 2222 });

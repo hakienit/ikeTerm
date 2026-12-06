@@ -68,7 +68,8 @@ pub fn command(spec: &HostSpec) -> Result<Vec<String>, RemoteError> {
         a.extend(["-p".into(), p.to_string()]);
     }
     if let Some(i) = &spec.identity {
-        if i.is_empty() || i.starts_with('-') || i.chars().any(char::is_control) {
+        // no character a shell reads as more than a name: the line shown to the user for a first check runs in one
+        if i.is_empty() || i.starts_with('-') || i.chars().any(|c| c.is_control() || "'\"`$;&|<>()*?!#{}^".contains(c)) {
             return Err(fatal("not a key file path"));
         }
         a.extend(["-i".into(), i.clone(), "-o".into(), "IdentitiesOnly=yes".into()]);
@@ -324,6 +325,10 @@ mod tests {
             assert!(command(&HostSpec { host_path: Some(p.into()), ..spec("me@m") }).is_err(), "{p:?}");
         }
         assert!(command(&HostSpec { identity: Some("-oX".into()), ..spec("me@m") }).is_err());
+        for k in ["/k;rm x", "/k'$(x)", "/k`x`", "/k|x", "C:\\keys\\a&b"] {
+            assert!(command(&HostSpec { identity: Some(k.into()), ..spec("me@m") }).is_err(), "{k:?}");
+        }
+        assert!(command(&HostSpec { identity: Some("C:\\Users\\me\\my keys\\id".into()), ..spec("me@m") }).is_ok());
         assert!(command(&HostSpec { ssh_command: Some(vec![]), ..spec("me@m") }).is_err());
     }
 

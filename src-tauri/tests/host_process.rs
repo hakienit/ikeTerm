@@ -252,6 +252,7 @@ fn the_link_keeps_a_remote_host_next_to_this_one_and_tells_each_apart() {
     assert_ne!(link.core_for(Some("r1")).unwrap().host_pid(), first);
     assert!(local.sessions().is_empty() && !local.is_lost());
     link.stop_remotes();
+    assert!(link.core_for(Some("r1")).is_err(), "a host whose connection was stopped is no host until it is connected again");
     // the Desktop's log says which host and what happened, and holds nothing of how it was reached
     let log = std::fs::read_to_string(dl.as_path().join("desktop.log")).unwrap();
     for what in ["host=r1 connected", "host=r1 lost"] {
@@ -264,6 +265,60 @@ fn the_link_keeps_a_remote_host_next_to_this_one_and_tells_each_apart() {
     let c = HostClient::connect(dl.as_path()).unwrap();
     let pid = c.hello.pid;
     stop(&dl, &c, pid);
+}
+
+/// A transport that goes through `sh` so a test can see the pid of the process standing for ssh: it writes its pid to `pidfile`, then becomes the
+/// proxy (same pid), after `delay` seconds.
+#[cfg(unix)]
+fn slow_loopback(d: &Path, pidfile: &Path, delay: u32) -> iketerm_lib::host::remote::HostSpec {
+    let script = format!("echo $$ > '{}'; sleep {delay}; exec \"$@\"", pidfile.display());
+    iketerm_lib::host::remote::HostSpec {
+        ssh_command: Some(["sh", "-c", &script, "sh", env!("CARGO_BIN_EXE_iketerm-host"), "proxy", "--data-dir", &d.to_string_lossy()].map(String::from).to_vec()),
+        ..Default::default()
+    }
+}
+
+/// The ssh child ends when the client is dropped, and the host it reached stays: the host would also end the proxy, so only a host that is
+/// still alive shows that it was the guard.
+#[cfg(unix)]
+#[test]
+fn dropping_a_remote_client_ends_the_ssh_child_and_the_host_stays() {
+    let d = dir("sshdrop");
+    std::fs::create_dir_all(&d).unwrap();
+    let pidfile = d.join("ssh.pid");
+    let c = iketerm_lib::host::remote::connect(&slow_loopback(&d, &pidfile, 0), Duration::from_secs(20)).unwrap();
+    let ssh: u32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+    assert!(alive(ssh), "the child is there while the client is");
+    let host = c.hello.pid;
+    drop(c);
+    wait_for(10, "the ssh child to end", || !alive(ssh));
+    assert!(alive(host), "the host went on");
+    let local = HostClient::connect(d.as_path()).unwrap();
+    stop(&d, &local, host);
+}
+
+/// A Remote stopped while it connects (the first ssh can take seconds) says nothing about that attempt and leaves no ssh behind.
+#[cfg(unix)]
+#[test]
+fn a_remote_stopped_while_it_connects_says_nothing_and_leaves_no_ssh() {
+    use iketerm_lib::host::remote::Remote;
+    let d = dir("sshstopping");
+    std::fs::create_dir_all(&d).unwrap();
+    let pidfile = d.join("ssh.pid");
+    let seen = Arc::new(Mutex::new(0usize));
+    let s = seen.clone();
+    let remote = Remote::start(slow_loopback(&d, &pidfile, 2), Arc::new(move |_| *s.lock().unwrap() += 1));
+    wait_for(10, "the child to start", || pidfile.exists());
+    let ssh: u32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+    remote.stop();
+    // the attempt ends when the host answers (the child sleeps two seconds first), and its result is dropped
+    wait_for(30, "the ssh child to end", || !alive(ssh));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(*seen.lock().unwrap(), 0, "no event after stop");
+    // the host the proxy started is still there: end it
+    let local = HostClient::connect(d.as_path()).unwrap();
+    let pid = local.hello.pid;
+    stop(&d, &local, pid);
 }
 
 #[cfg(unix)]

@@ -559,6 +559,67 @@ test("Agents, Quy trình: two hosts, runs keyed by host, a remote run started in
   await expect(view.getByRole("button", { name: "Nối lại Build box" })).toBeVisible();
 });
 
+test("Agents, Quy trình: a gate of a remote host is decided on that host, and editing a host in Settings connects it again", async ({ page }) => {
+  const stage = (id: string, state: string) => ({ id, name: id, state, round: 0, manual: false, steps: [] });
+  const run = (name: string) => ({
+    id: "wr-1",
+    workflowId: "wf",
+    name,
+    taskId: "tk-1",
+    state: "running",
+    ticket: "",
+    createdAt: "2026-12-05T10:00:00Z",
+    decidedBy: "desktop",
+    trace: {},
+    stages: [stage("check", "pending")],
+  });
+  const gate = (label: string) => ({
+    id: "gt-1",
+    taskId: "tk-1",
+    kind: "stage",
+    state: "pending",
+    execution: null,
+    createdAt: "2026-12-05T10:00:00Z",
+    decidedAt: null,
+    decidedBy: null,
+    run: "wr-1",
+    stage: "check",
+    label,
+  });
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "feature", name: "Feature", description: "", stages: 1, steps: 1, builtin: true }],
+    // the same run id and gate id on both hosts: only the host named in the call has the gate
+    wfRuns: [run("Local run")],
+    wfGates: [gate("Local gate?")],
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+    remote: { h1: { workflows: [], runs: [run("Remote run")], gates: [gate("Remote gate?")] } },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  const view = page.getByTestId("workflow-runs");
+  await view.getByTestId("run-h1/wr-1").click();
+  await expect(view.getByText("Remote gate?")).toBeVisible();
+  await view.getByTestId("run-stage-check").getByRole("button", { name: "Từ chối" }).click();
+  expect((await callsTo(page, "gate_decide")).at(-1)?.args).toEqual({ id: "gt-1", approve: false, hostId: "h1" });
+  await view.getByTestId("run-wr-1").click();
+  await expect(view.getByText("Local gate?")).toBeVisible();
+  await view.getByTestId("run-stage-check").getByRole("button", { name: "Duyệt" }).click();
+  expect((await callsTo(page, "gate_decide")).at(-1)?.args).toEqual({ id: "gt-1", approve: true });
+
+  // Settings changes the host (it may be another machine now): the screen connects it again
+  const connects = async () => (await callsTo(page, "host_connect")).filter((c) => c.args.hostId === "h1").length;
+  const before = await connects();
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Host từ xa" }).click();
+  await settings.getByRole("button", { name: "Sửa Build box" }).click();
+  await page.getByRole("dialog").getByLabel("Máy (user@máy)").fill("me@other.example");
+  await page.getByRole("dialog").getByRole("button", { name: "Lưu" }).click();
+  expect((await callsTo(page, "remote_host_save")).at(-1)!.args.host.destination).toBe("me@other.example");
+  await expect.poll(connects).toBeGreaterThan(before);
+});
+
 test("the Usage dialog lists each session's tokens, not only worktrees and models", async ({ page }) => {
   const row = (sessionId: string, cwd: string, input: number) => ({
     sessionId,

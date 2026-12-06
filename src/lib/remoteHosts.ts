@@ -41,7 +41,7 @@ export function draftErrors(d: HostDraft): { name?: true; destination?: true; po
   const port = d.port.trim();
   if (port && !(/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) e.port = true;
   const id = d.identity.trim();
-  if (id && (id.startsWith("-") || [...id].some((c) => c < " " || c === "\x7f"))) e.identity = true;
+  if (id && (id.startsWith("-") || [...id].some((c) => c < " " || c === "\x7f") || /['"`$;&|<>()*?!#{}^]/.test(id))) e.identity = true;
   const path = d.hostPath.trim();
   if (path && !HOST_PATH.test(path)) e.hostPath = true;
   return e;

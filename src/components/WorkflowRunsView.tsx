@@ -485,7 +485,10 @@ function StartDialog({
   const workflow = workflows.some((x) => x.id === picked) ? picked : (workflows[0]?.id ?? "");
   const [task, setTask] = useState("");
   const [localCwd, setLocalCwd] = useState(repos[0] ?? "");
-  const [remoteCwd, setRemoteCwd] = useState("");
+  // a folder is typed per host: the one typed for another host is not carried over
+  const [remoteCwds, setRemoteCwds] = useState<Record<string, string>>({});
+  const remoteCwd = remoteCwds[hostId] ?? "";
+  const setRemoteCwd = (v: string) => setRemoteCwds((m) => ({ ...m, [hostId]: v }));
   // on another machine the folder is typed: this machine's repos mean nothing there
   const cwd = remote ? remoteCwd.trim() : localCwd;
   const offerImport = needsFramework.includes(hostId);
