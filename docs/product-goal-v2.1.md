@@ -11,25 +11,54 @@ Ngày 2026-12-06. Người dùng đã trả lời bốn câu hỏi ở mục 5, 
 
 Cách làm: hai agent phụ chạy riêng, một kiểm repo, một tìm hiểu đối thủ. Kết quả của chúng chỉ là đầu mối. Hai báo cáo đó không có trong repo. Dòng nào có ghi bằng chứng (file, dòng, commit, run CI) là dòng đã được kiểm lại. Dòng có nhãn "(theo spec, chưa mở lại)" chỉ dựa vào spec hoặc ticket, code chưa được đọc lại. Đây không phải một lần kiểm độc lập.
 
-Giới hạn: Goal v2.0 được đo theo bảng 12 hạng mục và 8 phase trong `docs/product-goal-v2-discovery.md`. Nguồn có mốc M1 đến M9, nhưng repo chỉ ghi M1. Vì vậy tài liệu này không đo theo M2 đến M9.
+Nguồn của Goal v2.0: văn bản "Agentic Development Desktop – Product Goal v2.0", người dùng dán vào phiên ngày 2026-12-02. Văn bản này không lưu trong repo. Các trích dẫn ở mục 0 lấy nguyên văn từ transcript của phiên đó.
 
 ## 0. Goal cốt lõi không đổi
 
-v2.1 không thay goal của v2.0. Các điều dưới đây lấy từ quyết định trong `docs/product-goal-v2-discovery.md`:
+v2.1 không thay goal của v2.0.
 
-1. ikeTerm có orchestrator riêng, không phải một tab Claude.
-2. Agent sống sau khi đóng app. Host giữ một nhật ký sự kiện bền, chỉ ghi thêm (P0, mốc M1).
-3. macOS, Windows và Linux đều có test trên CI.
-4. Lời duyệt là lời của người dùng. Gate và việc xin từ bên ngoài chờ người dùng duyệt (discovery dòng 141, spec P7 API dòng 11).
+Mission của nguồn (mục 2.1) là: "Cho phép một Developer vận hành một đội ngũ AI Engineering Agents như đang quản lý một Engineering Team thực thụ."
+
+Bốn điều dưới đây được rút ra từ nguyên tắc của nguồn (mục 2.2) và từ quyết định trong `docs/product-goal-v2-discovery.md`. Bốn điều này là cách đọc của tài liệu này, không phải câu chữ của nguồn.
+
+1. **Điều phối tập trung, thực thi phân tán.** Nguồn viết: "Central Governance, Distributed Execution". ikeTerm có orchestrator riêng, không phải một tab Claude (discovery).
+2. **Thực thi không phụ thuộc UI.** Nguồn viết: "UI không sở hữu vòng đời execution" và "Recoverable Execution". Mọi trạng thái quan trọng là một event ("Event-driven Everything").
+3. **Chạy được trên macOS, Windows và Linux, có test trên CI.** Đây là quyết định của người dùng (discovery). Nguồn còn viết: "Local và Remote là hai execution targets bình đẳng".
+4. **Người dùng kiểm soát.** Nguồn liệt kê: "Kiểm soát quyền hạn, approval và execution", và "Agent Autonomy with Boundaries". Mỗi lần bắt đầu việc phải truy về một lần duyệt của người dùng, hoặc từng lần, hoặc qua một quy tắc hay một quyền đã duyệt. `decided_by` phải ghi đúng lần duyệt đó.
 
 Luật cho v2.1: một việc mới vào kế hoạch chỉ khi nó giữ được bốn điều trên. Lỗ hổng của chính bốn điều này được làm trước mọi tính năng mới. Mỗi việc ở mục 6 ghi nó phục vụ điều nào.
 
-Các lỗ hổng của goal cốt lõi mà bản kiểm này tìm thấy:
+### Mốc M1 đến M9 của nguồn (mục 7.1)
 
-- Điều 4: lần chạy do extension bắt đầu ghi `decided_by: desktop`, dù không người nào bấm. Danh tính `desktop` lại là tự khai.
-- Điều 3: đường `--json-schema` qua `claude.cmd` trên Windows chưa có test. Đường này là đường của Plan, tức của orchestrator (điều 1).
-- Điều 2: Monitor, gồm lịch và tự giao issue, chạy trong Desktop. Đóng app thì Monitor dừng.
-- Điều 2: nhật ký sự kiện có, nhưng người dùng không xem được (`events.tail` chưa có màn hình).
+| Mốc | Nguồn yêu cầu | Hiện trạng |
+| --- | --- | --- |
+| M1 Persistent Execution | Agent chạy sau khi đóng Desktop | Đạt (P0). |
+| M2 Agent Operations | Tạo task, assign và theo dõi Agent | Đạt (P1, Board). |
+| M3 Multi-Agent | Main Agent spawn và quản lý Subagents | Đạt (P3, Plan và delegation, theo ticket, chưa mở lại). |
+| M4 Parallel Engineering | Nhiều Agent làm việc trên nhiều Worktrees | Đạt (`max_parallel`, worktree). |
+| M5 Workflow Observability | Quan sát runtime thực tế | Một phần. Có trace của lần chạy, nhưng không có dòng thời gian của host (IKE-197). |
+| M6 Remote Execution | Chạy Agent trên Host khác | Một phần. Chưa chạy SSH thật tới một máy khác. |
+| M7 Extensibility | Cài đặt và chạy Extension | Đạt (P6). |
+| M8 Anywhere Operations | Giao việc từ Telegram/Discord | Một phần. Discord C1 và C2 xong. Trang điện thoại D đang làm. Chưa có Telegram. |
+| M9 Autonomous Engineering | Tự điều phối, thực thi, xác minh và báo cáo | Chưa. Phase 8 của nguồn: "Advanced Agent Scheduling", "Performance Analytics", "Cost Optimization", "Advanced Autonomy Policies" và các mục khác. |
+
+Bốn việc P8 đã chọn gắn với nguồn như sau:
+
+- Dòng thời gian kèm chi phí: "Performance Analytics" và "Cost Optimization".
+- Monitor trên host: "Advanced Agent Scheduling" và "Advanced Autonomy Policies".
+- Xem diff rồi tạo PR: mission 9, "Review kết quả và xác minh đầu ra".
+- Webhook vào: mission 10 và M8.
+
+Phase 8 của nguồn còn các mục chưa chọn: Agent Evaluations, Memory Management, Advanced Recovery, Multi-Host Load Balancing, Plugin Ecosystem Expansion.
+
+### Lỗ hổng của goal cốt lõi
+
+Bản kiểm này tìm thấy bốn lỗ hổng:
+
+- **Điều 4.** Lần chạy do extension bắt đầu ghi `decided_by: desktop`. Bản thân lần chạy đó có quyền: người dùng đã duyệt `actions: run` lúc cài (spec P6 dòng 196). Chỗ sai là nhãn: `decided_by` phải ghi tên extension. Ngoài ra, danh tính `desktop` là tự khai.
+- **Điều 3.** Đường `--json-schema` qua `claude.cmd` trên Windows chưa có test. Plan, tức orchestrator (điều 1), đi qua đường này.
+- **Điều 2.** Monitor, gồm lịch và tự giao issue, chạy trong Desktop. Đóng app thì Monitor dừng.
+- **Điều 2.** Nhật ký sự kiện có, nhưng người dùng không xem được: `events.tail` chưa có màn hình nào dùng.
 
 ## 1. Hiện trạng theo 12 hạng mục
 
@@ -43,7 +72,7 @@ Các lỗ hổng của goal cốt lõi mà bản kiểm này tìm thấy:
 | Workflow engine | Đạt | Chặng song song (`max_parallel`), vòng sửa, gate (P4). | |
 | Event store | Đạt | `host.db` SQLite (migration 1 đến 17). Nhật ký sự kiện ở `host/eventlog.rs`. Lệnh `events.tail` có trong `host_proto/msg.rs`. | Không file nào trong `src/` gọi `events.tail`. Không có màn hình xem nhật ký của host. |
 | Agent Board | Đạt | Board hiện Task, Execution và Plan (`PlanCard` trong `HostTasksView.tsx`). Báo cáo agent ghi "không có Plan" là sai. | `HostTasksView.tsx` không có diff hay merge. Diff và so nhánh nằm ở module Source Control (`changes/CompareDialog.tsx`), không nối từ Board. |
-| Extensible platform | Đạt | Manifest, cài đặt, reaction, panel (P6). Test chạy wasmtime thật với module WAT viết trong test (`reactions.rs`, `wat_tests`). | Chưa thử module do người dùng build từ một ngôn ngữ khác. |
+| Extensible platform | Đạt | Manifest, cài đặt, reaction, panel (P6). Test chạy wasmtime thật với module WAT viết trong test (`reactions.rs`, `wat_tests`). Mẫu `examples/extension-release-notes` có module Rust build ra wasm32, được test của host cài và chạy (spec P6 dòng 269, IKE-180). | |
 | Internal agent, bot | Một phần | Bot trong app (B1, B2). Bot Discord C1, C2 xong (IKE-186, IKE-187). D1 bước 1 đã push (211d292), CI đang chạy. | C3, C4, phần còn lại của D1, D2, D3. Webhook vào chưa có ticket. |
 | Observability | Một phần | Usage theo tab (`TasksPanel.tsx`). Cột `cost_usd` có trong bảng `executions`. Monitor có dòng thời gian của sự kiện từ tracker (`MonitorPanel.tsx`). | `costUsd` được lấy về `src/lib/tasks.ts` nhưng không màn hình nào hiện. Không có dòng thời gian của host. |
 | Security, policy | Đạt, có một rủi ro | Grant, gate, duyệt quyền khi cài extension (P6 spec dòng 75 đến 89), token API băm SHA-256, mã duyệt của bot. | Danh tính `desktop` tự khai qua socket cục bộ (P3 spec dòng 77). Mọi tiến trình của người dùng đều có thể khai là `desktop`. Lần chạy do extension bắt đầu đi qua `wfrun_start(&a, CLIENT_DESKTOP)`, nên `decided_by` ghi `desktop` dù không người nào bấm. |
@@ -55,7 +84,7 @@ Báo cáo agent có các lỗi sau. Bảng trên đã sửa:
 - Board có Plan.
 - Hai trong mười rủi ro của báo cáo đã được sửa từ trước.
 - Remote host vừa ghi "Đạt" trong bảng, vừa ghi "một phần" trong phần chữ. Đúng là "một phần".
-- Báo cáo nói WASM chỉ chạy "adapter giả". Thực ra runtime là thật; chỉ module là module viết cho test.
+- Báo cáo nói WASM chỉ chạy "adapter giả". Thực ra runtime là thật, và có cả một module Rust build ra wasm32 (IKE-180).
 
 ## 2. Phần còn lại của v2.0
 
@@ -81,7 +110,6 @@ Báo cáo agent có các lỗi sau. Bảng trên đã sửa:
   - Rust có thể bọc hoặc từ chối một số tham số khi chạy file `.cmd`. Schema của Plan và của bot là JSON có dấu ngoặc kép (chưa kiểm).
   - Chưa có test nào thử đường này.
   - Đề xuất: thêm một test trên CI Windows. Test dùng một `claude.cmd` giả, in lại các tham số nó nhận. Test không cần đăng nhập và không cần một máy Windows riêng.
-- Module WASM do người dùng build.
 - SSH tới một máy khác thật.
 - Đăng ký lúc đăng nhập trên Windows, thử bằng tay.
 
@@ -147,7 +175,7 @@ Tài liệu này không giữ nhận định nào của báo cáo nói một s�
 ## 6. Thứ tự đề xuất
 
 1. **Vá goal cốt lõi trước.** Việc này chạy song song với D1. Ticket: IKE-194, IKE-195, IKE-196.
-   - Lần chạy do extension bắt đầu ghi đúng người quyết định, ví dụ `extension:<id>`, không ghi `desktop`. Mở ticket cho danh tính `desktop` tự khai. (Điều 4)
+   - Lần chạy do extension bắt đầu ghi `decided_by` là `extension:<id>`, không ghi `desktop`. Bản thân hành vi đã được duyệt lúc cài, nên chỉ cần sửa nhãn. Mở ticket cho danh tính `desktop` tự khai. (Điều 4)
    - Thêm test `claude.cmd` giả trên CI Windows. (Điều 1 và 3)
    - Sửa IKE-190, để CI trên 3 OS đáng tin. (Điều 3)
    - Đóng IKE-104.
