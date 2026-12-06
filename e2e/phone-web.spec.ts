@@ -165,6 +165,9 @@ test("Phone page: a phone that cannot decide is never asked for its PIN; one tha
           : [200, { message: "Đã tạo task tk-9. Chưa chạy.", state: "approved" }],
   };
   await host(page, h);
+  const errors: string[] = [];
+  page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`${ORIGIN}/`);
   await page.evaluate(() => localStorage.setItem("ikt-phone-token", "iktp_test"));
   await page.reload();
@@ -218,4 +221,5 @@ test("Phone page: a phone that cannot decide is never asked for its PIN; one tha
   await page.getByRole("button", { name: "Tình hình" }).click();
   await expect(page.locator("#decide-form")).toBeHidden();
   await expect(page.getByText("Duyệt đã bị khóa sau 5 lần sai PIN.", { exact: false })).toBeVisible();
+  expect(errors).toEqual([]);
 });

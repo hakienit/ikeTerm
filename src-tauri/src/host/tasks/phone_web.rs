@@ -607,7 +607,7 @@ impl Tasks {
                     .map(|g| {
                         let title = self.task(&g.task_id).map(|t| t.title).unwrap_or_default();
                         let run = g.run.as_deref().and_then(|r| self.wfrun_get(r).ok()).map(|r| r.name);
-                        json!({ "id": g.id, "kind": g.kind, "task": g.task_id, "title": title, "run": run, "stage": g.stage, "createdAt": g.created_at })
+                        json!({ "id": g.id, "kind": g.kind, "task": g.task_id, "title": title, "run": run, "stage": g.label.as_ref().or(g.stage.as_ref()), "createdAt": g.created_at })
                     })
                     .collect();
                 Ok((

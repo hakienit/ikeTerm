@@ -258,7 +258,7 @@ impl Tasks {
                     let _ = self.log.append(None, "phone.proposed", json!({ "request": r.id, "kind": r.kind }));
                     out.push(match &code {
                         Some(c) => card(&action, c, &profile.start),
-                        None if !discord => tr("Có một đề xuất chờ duyệt trong ikeTerm (Agents › Task).", "A proposal waits for you in ikeTerm (Agents › Task)."),
+                        None if !discord => tr("Có một đề xuất chờ duyệt ở tab Tình hình, hoặc trong ikeTerm (Agents › Task).", "A proposal waits for you in the Overview tab, or in ikeTerm (Agents › Task)."),
                         None => tr(
                             "Có một đề xuất cần duyệt trong ikeTerm (Agents › Task): nó quá dài, hoặc có ký tự mà điện thoại không hiện an toàn.",
                             "A proposal waits in ikeTerm (Agents › Task): it is too long, or has characters a phone cannot show safely.",

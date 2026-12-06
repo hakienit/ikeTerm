@@ -9101,10 +9101,16 @@ test("Cài đặt, Trang điện thoại: on, the tailscale command and name, a 
   await page.locator("#set-phone-web-ts").fill("mac.tail1234.ts.net");
   await page.locator("[data-setting-row]").filter({ hasText: "Tên máy trong Tailscale" }).getByRole("button", { name: "Lưu", exact: true }).click();
   expect((await callsTo(page, "phone_web_set")).map((c: any) => c.args)).toEqual([{ tsName: "mac.tail1234.ts.net" }]);
+  // clearing the name: the reads every few seconds do not fill the box again before it is saved
+  await page.locator("#set-phone-web-ts").fill("");
+  await page.waitForTimeout(4500);
+  await expect(page.locator("#set-phone-web-ts")).toHaveValue("");
+  await page.locator("[data-setting-row]").filter({ hasText: "Tên máy trong Tailscale" }).getByRole("button", { name: "Lưu", exact: true }).click();
+  expect((await callsTo(page, "phone_web_set")).map((c: any) => c.args)[1]).toEqual({ tsName: "" });
   // the home network asks first, and a no changes nothing
   await page.getByRole("checkbox", { name: "Mở trên mạng nội bộ" }).click();
   await page.locator("[data-confirm]").getByRole("button", { name: "Hủy" }).click();
-  expect(await callsTo(page, "phone_web_set")).toHaveLength(1);
+  expect(await callsTo(page, "phone_web_set")).toHaveLength(2);
   await page.getByRole("checkbox", { name: "Mở trên mạng nội bộ" }).click();
   await page.locator("[data-confirm]").getByRole("button", { name: "Mở" }).click();
   await expect(page.getByText("Mở http://192.168.1.5:47823 trên điện thoại cùng WiFi.", { exact: false })).toBeVisible();

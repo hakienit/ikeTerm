@@ -43,6 +43,7 @@ async function api(method, path, body) {
 }
 
 function forget() {
+  endAsk();
   localStorage.removeItem(KEY);
   token = null;
   after = 0;

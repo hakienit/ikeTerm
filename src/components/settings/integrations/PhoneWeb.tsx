@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -38,13 +38,18 @@ export function PhoneWeb() {
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const [tsName, setTsName] = useState("");
   const [pin, setPin] = useState("");
+  // the name box takes the saved name once: the reads every few seconds must not fill a box the user is clearing
+  const seeded = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function load() {
     try {
       const s = await invoke<PhoneWebState>("phone_web_status");
       setState(s);
-      setTsName((t) => t || (s.tsName ?? ""));
+      if (!seeded.current) {
+        seeded.current = true;
+        setTsName(s.tsName ?? "");
+      }
       setUnavailable(null);
     } catch (e) {
       setUnavailable(String(e));
