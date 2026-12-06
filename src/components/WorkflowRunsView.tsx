@@ -571,7 +571,7 @@ export function StartDialog({
           <DialogTitle>{fixed ? tr("Duyệt yêu cầu chạy quy trình") : tr("Chạy quy trình")}</DialogTitle>
           <DialogDescription>
             {fixed
-              ? tr("{name} xin chạy quy trình này qua API. Quy trình, việc và thư mục là của yêu cầu; bạn chọn cách các bước chạy.", { name: fixed.from })
+              ? tr("{name} xin chạy quy trình này. Quy trình, việc và thư mục là của yêu cầu; bạn chọn cách các bước chạy.", { name: fixed.from })
               : tr("Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.")}
           </DialogDescription>
         </DialogHeader>

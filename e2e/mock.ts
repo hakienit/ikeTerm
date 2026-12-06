@@ -124,6 +124,8 @@ export type Fake = {
   wfGates?: any[];
   /** The host opens the local HTTP API (Phase 7): its tokens and the requests made through it. Absent: the host has no cap `api`. */
   api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
+  /** What `bot_ask` answers (Phase 7, B1): the object of the schema, or a string it throws. */
+  botAnswer?: any;
   /** Why `host_status` says there is no host (it could not start). */
   hostDown?: string | null;
   /** Extensions each host has, by host id (`local` for this machine); `extension_read` answers from `extPackages` by path. */
@@ -701,6 +703,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         api: !!state.api,
         sessions: state.hostSessions ?? [],
       }),
+      bot_ask: () => {
+        if (typeof state.botAnswer === "string") throw state.botAnswer;
+        return state.botAnswer ?? { reply: "", actions: [] };
+      },
       api_token_list: () => {
         if (!state.api) throw "this host does not open the local API";
         return { tokens: [...state.api.tokens], port: state.api.port ?? null };

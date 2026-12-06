@@ -420,6 +420,7 @@ pub fn run() {
             activity::task_stop,
             activity::background_session_stop,
             claude::ask_claude,
+            claude::bot_ask,
             claude::cancel_claude,
             claude::claude_version,
             claude_admin::claude_admin,

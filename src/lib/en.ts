@@ -2375,8 +2375,8 @@ export const en: Record<string, string> = {
   "Từ token {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.": "From the token {name}. Read it before you approve: the agent does what it says.",
   "Quy trình: {id}": "Workflow: {id}",
   "Duyệt yêu cầu chạy quy trình": "Approve a request to run a workflow",
-  "{name} xin chạy quy trình này qua API. Quy trình, việc và thư mục là của yêu cầu; bạn chọn cách các bước chạy.":
-    "{name} asks through the API to run this workflow. The workflow, the task and the folder are the request's; you choose how the steps run.",
+  "{name} xin chạy quy trình này. Quy trình, việc và thư mục là của yêu cầu; bạn chọn cách các bước chạy.":
+    "{name} asks to run this workflow. The workflow, the task and the folder are the request's; you choose how the steps run.",
   "Ticket: {key}": "Ticket: {key}",
   "Đọc quy trình, lần chạy và task": "Read workflows, runs and tasks",
   "Xin tạo task": "Ask for tasks",
@@ -2397,4 +2397,12 @@ export const en: Record<string, string> = {
   "Tạo token": "Create token",
   "Token {name}": "Token {name}",
   "Chép token ngay: ikeTerm không giữ nó và không hiện lại.": "Copy the token now: ikeTerm does not keep it and will not show it again.",
+  Bot: "Bot",
+  "Đã tạo task {id}": "Made task {id}",
+  "Đã chạy {id}": "Started {id}",
+  "Hỏi về quy trình, lần chạy và task của máy này, hoặc nhờ tạo task, chạy quy trình. Bot đề xuất; bạn duyệt.":
+    "Ask about this machine's workflows, runs and tasks, or ask for a task or a run. The bot proposes; you approve.",
+  "Bỏ một đề xuất: {why}": "A proposal was dropped: {why}",
+  "Hỏi bot…": "Ask the bot…",
+  "Tin nhắn cho bot": "Message to the bot",
 };

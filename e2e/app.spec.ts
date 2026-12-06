@@ -9056,3 +9056,43 @@ test("Agents, Task: an approval of the last API request that fails is still told
   await expect(page.getByTestId("api-queue")).toContainText("no workflow wf-gone");
   await expect(page.getByTestId("api-request-req-1")).toHaveCount(0);
 });
+
+test("Agents, Bot: the bot answers from a snapshot of the host, and what it proposes is made only when approved", async ({ page }) => {
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-ship", name: "Ship", description: "", stages: 1, steps: 1, builtin: false }],
+    wfRuns: [],
+    botAnswer: {
+      reply: "Mình đề xuất hai việc.",
+      actions: [
+        { type: "task", title: "Fix the flaky test", prompt: "Look at the stages test", cwd: "/r/app" },
+        { type: "run", workflow: "wf-ship", task: "Ship the login fix", ticket: "IKE-9", cwd: "/r/app" },
+        { type: "task", title: "Elsewhere", prompt: "x", cwd: "/etc" },
+      ],
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Bot", exact: true }).click();
+  const chat = page.getByTestId("bot-chat");
+  await chat.getByLabel("Tin nhắn cho bot").fill("có gì cần làm?");
+  await chat.getByLabel("Tin nhắn cho bot").press("Enter");
+  await expect(chat.getByTestId("bot-turn-bot")).toContainText("Mình đề xuất hai việc.");
+  const input = (await callsTo(page, "bot_ask"))[0].args.input as string;
+  expect(input).toContain('"workflows":[{"id":"wf-ship","name":"Ship"');
+  expect(input.endsWith("New message: có gì cần làm?")).toBe(true);
+  // the proposal for a folder that is not an opened repo is no card
+  await expect(chat.getByTestId("bot-action")).toHaveCount(2);
+  await expect(chat).toContainText("is not an opened repo");
+  expect(await callsTo(page, "task_create")).toHaveLength(0);
+  await chat.getByTestId("bot-action").first().getByRole("button", { name: "Duyệt" }).click();
+  expect((await callsTo(page, "task_create"))[0].args).toEqual({ title: "Fix the flaky test", prompt: "Look at the stages test", cwd: "/r/app" });
+  await expect(chat.getByTestId("bot-action").first()).toContainText("Đã tạo task");
+  await expect(chat.getByTestId("bot-action").first().getByRole("button", { name: "Duyệt" })).toHaveCount(0);
+  // a run: the Run workflow dialog with what the bot proposed fixed
+  await chat.getByTestId("bot-action").nth(1).getByRole("button", { name: "Duyệt" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("fixed-workflow")).toHaveText("Ship");
+  await dialog.getByRole("button", { name: "Duyệt và chạy" }).click();
+  expect((await callsTo(page, "wfrun_start"))[0].args.start).toMatchObject({ workflow: "wf-ship", task: "Ship the login fix", ticket: "IKE-9", cwd: "/r/app" });
+  await expect(chat.getByTestId("bot-action").nth(1)).toContainText("Đã chạy wr-new");
+});

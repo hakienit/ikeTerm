@@ -54,6 +54,8 @@ import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
 import { ApiQueue } from "@/components/ApiQueue";
 import { useApiRequests } from "@/lib/useApiRequests";
+import { BotChat } from "@/components/BotChat";
+import { useBot } from "@/lib/useBot";
 import { WorkflowRunsView } from "@/components/WorkflowRunsView";
 import { readTicket } from "@/lib/useTickets";
 import { taskText, type Ticket, type TicketDetail, type TicketSource } from "@/lib/tickets";
@@ -187,6 +189,7 @@ export default function App() {
   /** Counts the times the host was recovered: screens that read the host read it again. */
   const [hostEpoch, setHostEpoch] = useState(0);
   const apiRequests = useApiRequests(hostEpoch);
+  const bot = useBot();
   const { fw: framework, ready: frameworkReady, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
   const { jobs, add: addJob, patch: patchJob } = useJobs();
   const { store: assigns, update: updateAssigns, peek: peekAssigns } = useAssignments();
@@ -1439,6 +1442,7 @@ export default function App() {
                     </>
                   }
                   extensions={<ExtensionsView />}
+                  bot={<BotChat bot={bot} fw={framework} repos={recent} />}
                   tabs={agentTabs}
                   repo={repo}
                   activity={activity}
