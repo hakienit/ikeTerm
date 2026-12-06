@@ -1,0 +1,72 @@
+# Phase 7, gói D: trang web (PWA) cho điện thoại (D1 đến D3)
+
+Spec chốt 2026-12-06 (xem mục 8 cho điều cần người dùng xác nhận). Người dùng chọn:
+
+- đường mạng: cả Tailscale (khuyên dùng khi ra ngoài) và WiFi cùng mạng;
+- bản đầu: hỏi bot, xem task, lần chạy, gate đang chờ, và duyệt bằng nút ngay trên trang, cho cả đề xuất của bot và gate;
+- thứ tự: C2 (đề xuất lưu ở host, hồ sơ chạy, danh sách thư mục) làm trước, rồi D1 và D2;
+- trang viết tay bằng HTML/JS/CSS, dùng token màu, cỡ chữ, bo góc của app;
+- gắn máy: một mã gắn dùng một lần, mỗi điện thoại một token, thu hồi từng máy.
+
+## 1. Giới hạn nói thẳng
+
+- Chỉ dùng được khi Mac bật, không ngủ, có mạng, và host đang chạy (host không ngừng vì idle khi trang đang bật, như bot Discord).
+- WiFi nhà: địa chỉ `http://` thường. Trình duyệt điện thoại không cho cài PWA hay chạy service worker trên http thường (không phải secure context). Trang vẫn dùng được và thêm được lối tắt ra màn hình chính; mọi thứ đi trên mạng nội bộ không mã hóa. Chỉ nên dùng ở mạng nhà tin cậy.
+- Ngoài nhà: Tailscale. Tailscale cấp HTTPS thật (`tailscale serve`), mọi thứ đi trong đường hầm của họ. ikeTerm không mở cổng ra Internet và không có máy chủ trung gian.
+- Không có push notification trong bản này (cần HTTPS + service worker + Web Push, iOS chỉ chạy khi đã cài PWA). Trang hỏi host định kỳ khi đang mở.
+
+## 2. Cấu trúc
+
+- Host có một máy chủ HTTP thứ hai ("cổng điện thoại"), tách khỏi API cục bộ. API cục bộ giữ nguyên: chỉ 127.0.0.1, từ chối `Origin`, dành cho script. Trang web cần `Origin` cùng nguồn và cần nghe ngoài loopback, nên dùng một cổng riêng với luật riêng. Không nới lỏng API cũ.
+- Máy chủ viết bằng std như API, cùng giới hạn (16 kết nối, 8 KiB header, 64 KiB thân, thời hạn đọc), không panic.
+- Tài nguyên của trang (HTML, JS, CSS, manifest, icon) là file viết tay, có sẵn trong repo (`src-tauri/phone-web/`), nhúng vào binary của host bằng `include_bytes!`. Không có bước build, không thêm thư viện: CI chạy `cargo clippy` và `cargo test` không build frontend. Trang không dùng được `src/components/ui` (là React); nó dùng chung màu, cỡ chữ, bo góc của app qua một file CSS biến, và một test kiểm file CSS đó khớp `tokens` của app.
+- Bật/tắt trong Cài đặt › Tích hợp › Trang điện thoại. Mặc định tắt. Khi tắt, cổng đóng.
+- Địa chỉ nghe: người dùng chọn trong Cài đặt: "chỉ máy này" (dành cho `tailscale serve` chuyển tiếp vào, mặc định, an toàn nhất), hoặc "mạng nội bộ" (nghe trên địa chỉ LAN, với cảnh báo http thường). Không bao giờ `0.0.0.0` mặc định.
+- Lõi trả lời là phần không phụ thuộc kênh của bot Discord (hàng chờ, lịch sử, lần gọi Claude, snapshot), tách ra thành một module riêng trong một commit riêng trước khi thêm cổng (13 test của C1 vẫn xanh). Discord và trang dùng chung một lần gọi Claude tại một lúc, để chặn chi phí. Hội thoại tách theo kênh và theo điện thoại.
+- Gửi tin không giữ kết nối mở: `POST /v1/messages` trả `202` ngay; trang hỏi `GET /v1/messages?after=<n>` (long-poll ngắn nhất 1 giây, không giữ khe kết nối quá 5 giây). Hội thoại giữ ở host, mỗi điện thoại một cuộc, mất khi host dừng.
+
+## 3. Gắn máy
+
+- Cài đặt hiện một mã 6 số (hết hạn sau 10 phút, một lần dùng, tối đa 5 lần nhập sai rồi mã hủy) và địa chỉ của trang. Người dùng mở địa chỉ trên điện thoại, nhập mã.
+- Host cấp một token ngẫu nhiên 256 bit cho máy đó, chỉ giữ SHA-256 (như token API). Trang lưu token trong `localStorage` (không cookie, nên không có CSRF qua cookie; mọi lệnh gửi `Authorization: Bearer`).
+- Mỗi máy có tên (người dùng đặt khi gắn, hoặc lấy từ User-Agent). Cài đặt liệt kê máy, lần dùng cuối, và thu hồi từng máy. Thu hồi thì token chết ngay và các đề xuất đang chờ của máy đó bị từ chối.
+- Nhập mã sai bị giới hạn theo tổng (không theo IP: sau Tailscale serve mọi yêu cầu cùng IP loopback).
+
+## 4. Luật của cổng
+
+- Mọi đường dẫn dữ liệu cần token máy. Chỉ trang tĩnh và `POST /pair` không cần.
+- `Host` phải nằm trong danh sách host cho phép (các địa chỉ của máy này lúc đó, `localhost`, và tên `*.ts.net` người dùng điền trong Cài đặt): chặn DNS rebinding. `Origin`, nếu có, cũng phải nằm trong danh sách đó, kiểm riêng từng cái, không đối chiếu với nhau (chưa kiểm `tailscale serve` giữ nguyên `Host` hay không: kiểm bằng tay trước khi chốt luật). Địa chỉ LAN đổi thì origin của trang đổi: điện thoại phải gắn lại.
+- Host biết cổng nào nhận kết nối: cổng loopback (sau `tailscale serve`, HTTPS) hay cổng mạng nội bộ (http thường). Cổng mạng nội bộ chỉ cho đọc và chat. Lệnh duyệt chỉ qua cổng loopback: ai bắt được token trên WiFi chỉ đọc được, không duyệt được việc.
+- Chỉ JSON, thân tối đa 64 KiB. Header an ninh: `Content-Security-Policy: default-src 'self'`, `X-Content-Type-Options`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` cho dữ liệu.
+- Mỗi lần gọi ghi `phone.call` vào nhật ký (máy nào, đường dẫn, mã trả về), không ghi thân. Lần gọi không xác thực không ghi từng lần, chỉ đếm.
+- Nhật ký sự kiện và API không bao giờ chứa token máy hay mã gắn.
+
+## 5. Trang làm gì
+
+- Chat với bot (cùng lõi, trả lời bằng chữ).
+- Xem: task, lần chạy (id, trạng thái, tiến độ), gate đang chờ. Như `GET /v1/*` của API: không có prompt, không có lời của agent.
+- Duyệt bằng nút (D2, sau C2): nút Duyệt/Từ chối cho đề xuất của bot (task, chạy quy trình) và cho gate đang chờ. Duyệt là một lệnh của host, không phải của model; đề xuất đã lưu ở host (C2), dùng một lần, hết hạn.
+- Mỗi lần duyệt từ điện thoại cần thêm mã PIN do người dùng đặt trong Cài đặt (từ 6 số, host chỉ giữ băm; nhập sai 5 lần thì khóa duyệt từ điện thoại cho tới khi mở khóa trong app). Token của máy chỉ đọc và chat; PIN mới cho phép quyết định. Đây là lớp bảo vệ thêm cho cả đề xuất và gate: gate vốn chỉ Desktop quyết, nay thêm điện thoại có PIN, với `decided_by` ghi tên máy.
+
+## 6. Gói việc
+
+1. **D1**: cổng điện thoại, gắn máy bằng mã, token máy, trang tĩnh với chat và danh sách xem, Cài đặt (bật, địa chỉ nghe, mã, máy đã gắn, thu hồi).
+2. **D2**: duyệt bằng nút và PIN, cho đề xuất và gate, chỉ qua cổng loopback. Cần C2 trước.
+3. **D3**: cài như app (manifest, icon, service worker khi có HTTPS), hướng dẫn Tailscale ngay trong Cài đặt.
+
+## 7. Kiểm
+
+- Test Rust với máy khách HTTP thô: mã sai (giới hạn, hết hạn, dùng hai lần), `Host` lạ, `Origin` lạ, token sai, token đã thu hồi, thân quá lớn, thân dở dang, nhiều kết nối, cổng đóng khi tắt, host dừng thì cổng dừng.
+- e2e cho phần Cài đặt; trang điện thoại có test riêng bằng Playwright với viewport điện thoại.
+- Người dùng thử bằng tay trên điện thoại thật qua WiFi và Tailscale.
+
+## 8. Cần người dùng xác nhận
+
+- Câu trả lời "cả 2, security hơn" cho WiFi http được hiểu là: trang dùng được trên cả WiFi và Tailscale, thêm hai lớp bảo vệ: duyệt chỉ qua cổng loopback (Tailscale), và mỗi lần duyệt cần PIN. Nếu ý khác (ví dụ duyệt được cả trên WiFi nếu có PIN) thì đổi mục 4 và 5.
+- Gate trên điện thoại mở rộng quyền so với spec Discord (gate chỉ Desktop quyết). PIN và `decided_by` ghi tên máy là điều kiện kèm theo.
+
+## 9. Chưa kiểm
+
+- `tailscale serve` giữ nguyên `Host` hay đổi, và `Origin` của trang qua nó.
+- macOS có hỏi tường lửa khi host nghe địa chỉ mạng nội bộ khi app đóng không.
+- Trình duyệt iOS và Android với trang http thường, và PWA sau Tailscale HTTPS.
