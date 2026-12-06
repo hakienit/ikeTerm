@@ -28,6 +28,8 @@ export type Fake = {
   remote?: Record<string, { workflows: any[]; runs: any[]; gates: any[]; tasks?: any[] }>;
   /** The Tasks of this machine's host (`task_list`); a remote host's are in `remote[id].tasks`. `task_get` answers with `executions[taskId]`. */
   hostTasks?: any[];
+  /** The Plans each host holds, by host id (`local` for this machine); `plan_decide` and `plan_cancel` change their state. */
+  plans?: Record<string, any[]>;
   /** Why `execution_run` refuses. */
   runError?: string;
   executions?: Record<string, any[]>;
@@ -733,6 +735,19 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return { id: "ex-1" };
       },
       task_cancel: () => null,
+      plan_list: (a) => (state.plans?.[a.hostId ?? "local"] ?? []).filter((p: any) => p.taskId === a.task).map((p: any) => ({ ...p, steps: undefined })),
+      plan_get: (a) => (state.plans?.[a.hostId ?? "local"] ?? []).find((p: any) => p.id === a.id),
+      plan_propose: () => ({ id: "ex-plan" }),
+      plan_decide: (a) => {
+        const p = (state.plans?.[a.hostId ?? "local"] ?? []).find((x: any) => x.id === a.id);
+        p.state = a.approve ? "approved" : "cancelled";
+        return p;
+      },
+      plan_cancel: (a) => {
+        const p = (state.plans?.[a.hostId ?? "local"] ?? []).find((x: any) => x.id === a.id);
+        p.state = "cancelled";
+        return p;
+      },
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:app|version": () => "0.0.1",

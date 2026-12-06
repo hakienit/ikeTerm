@@ -734,6 +734,101 @@ test("Agents, Task: the Tasks of this machine and of a remote host, apart, with 
   await expect(view.getByTestId("host-chip")).toContainText("Build box: mất kết nối");
 });
 
+test("Agents, Task: a gate and a Plan of a remote host are decided on that host", async ({ page }) => {
+  const task = (id: string, title: string, more: Record<string, unknown> = {}) => ({
+    id,
+    title,
+    prompt: `Prompt of ${title}`,
+    cwd: "/srv/app",
+    repo: null,
+    desired: "active",
+    observed: "new",
+    createdAt: "2026-12-06T10:00:00Z",
+    updatedAt: "2026-12-06T10:00:00Z",
+    legacy: null,
+    ...more,
+  });
+  const gate = (id: string, taskId: string, kind = "before_run") => ({
+    id,
+    taskId,
+    kind,
+    state: "pending",
+    execution: null,
+    createdAt: "2026-12-06T10:00:00Z",
+    decidedAt: null,
+    decidedBy: null,
+  });
+  const plan = (id: string, taskId: string, state: string) => ({
+    id,
+    taskId,
+    state,
+    execution: null,
+    createdAt: "2026-12-06T10:00:00Z",
+    steps: [
+      { key: "a", title: "Read the code", prompt: "p", dependsOn: [], gate: false, state: "pending" },
+      { key: "b", title: "Change it", prompt: "p", dependsOn: ["a"], gate: true, state: "pending" },
+    ],
+  });
+  await boot(page, {
+    hostWorkflows: true,
+    hostTasks: [task("tk-1", "Local task")],
+    plans: { local: [plan("pl-1", "tk-1", "proposed")], h1: [plan("pl-1", "tk-1", "proposed")] },
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+    // the same ids on both hosts; a stage gate is a run's, so it is not shown here
+    wfGates: [gate("gt-1", "tk-1")],
+    remote: {
+      h1: { workflows: [], runs: [], gates: [gate("gt-1", "tk-1", "after_result"), gate("gt-stage", "tk-1", "stage")], tasks: [task("tk-1", "Remote task")] },
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const view = page.getByTestId("host-tasks");
+  // this machine: its gate, decided without a host id
+  await expect(view.getByTestId("host-gate-gt-1")).toContainText("trước khi chạy: Local task");
+  await view.getByTestId("host-gate-gt-1").getByRole("button", { name: "Duyệt" }).click();
+  expect((await callsTo(page, "gate_decide")).at(-1)!.args).toEqual({ id: "gt-1", approve: true });
+  await expect(view.getByTestId("host-gate-gt-1")).toHaveCount(0);
+
+  // the remote host: its gate (the stage gate stays out), decided with its id; a push of a new gate adds one, a decided one takes it away
+  await page.getByRole("combobox", { name: "Host" }).click();
+  await page.getByRole("option", { name: "Build box" }).click();
+  await expect(view.getByTestId("host-gate-gt-1")).toContainText("xem kết quả: Remote task");
+  await expect(view.getByTestId("host-gate-gt-stage")).toHaveCount(0);
+  await view.getByTestId("host-gate-gt-1").getByRole("button", { name: "Từ chối" }).click();
+  expect((await callsTo(page, "gate_decide")).at(-1)!.args).toEqual({ id: "gt-1", approve: false, hostId: "h1" });
+  await emit(page, "task-event", { hostId: "h1", kind: "gate.created", task: task("tk-1", "Remote task"), execution: null, gate: gate("gt-9", "tk-1") });
+  await expect(view.getByTestId("host-gate-gt-9")).toBeVisible();
+  await emit(page, "task-event", {
+    hostId: "h1",
+    kind: "gate.decided",
+    task: task("tk-1", "Remote task"),
+    execution: null,
+    gate: { ...gate("gt-9", "tk-1"), state: "approved" },
+  });
+  await expect(view.getByTestId("host-gate-gt-9")).toHaveCount(0);
+
+  // a Plan: its steps, then the user's decision with the level for the steps, sent to that host with no env or account
+  await view.getByTestId("task-tk-1").click();
+  await expect(view.getByTestId("plan-pl-1")).toContainText("Đề xuất");
+  await expect(view.getByTestId("plan-step-b")).toContainText("Change it · cần bạn duyệt · sau a");
+  await view.getByTestId("plan-pl-1").getByRole("button", { name: "Duyệt", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Duyệt và chạy" }).click();
+  const decided = (await callsTo(page, "plan_decide")).at(-1)!.args;
+  expect(decided).toMatchObject({
+    id: "pl-1",
+    approve: true,
+    hostId: "h1",
+    permissions: { allow: ["Read", "Grep", "Glob"] },
+    limits: { maxTurns: 25, maxSeconds: 600 },
+  });
+  expect(decided.env).toBeUndefined();
+  expect(decided.account).toBeUndefined();
+  await expect(view.getByTestId("plan-pl-1")).toContainText("Đã duyệt");
+  // asking an agent for a Plan names the Task and the host
+  await view.getByRole("button", { name: "Đề xuất Plan" }).click();
+  expect((await callsTo(page, "plan_propose")).at(-1)!.args).toEqual({ task: "tk-1", hostId: "h1" });
+});
+
 test("the Usage dialog lists each session's tokens, not only worktrees and models", async ({ page }) => {
   const row = (sessionId: string, cwd: string, input: number) => ({
     sessionId,

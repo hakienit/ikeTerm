@@ -1,7 +1,7 @@
 // The Task view (IKE-168, docs/p5-remote-host-spec.md 5i): the Tasks of one host, this machine's or a remote one, read-only. Pure code:
 // hostTasks.check.ts runs it under node.
 
-import { applyTaskEvent, runArgs, taskArgs, type Execution, type Task, type TaskEvent } from "./tasks.ts";
+import { applyTaskEvent, planDecideArgs, runArgs, taskArgs, type Execution, type Gate, type Task, type TaskEvent } from "./tasks.ts";
 import { settingsArgs, type RunSettings } from "./workflows.ts";
 
 /** A Task as the page keeps it: ids belong to one host, so it is told which. */
@@ -60,3 +60,20 @@ export function newTaskArgs(title: string, prompt: string, cwd: string, set: Run
 
 /** Running again takes the same level and limits, with the Task's own prompt. */
 export const rerunArgs = (task: string, set: RunSettings) => newTaskArgs("", "", "", set).run(task);
+
+/**
+ * The gates waiting for the user after a push: one made is added, one decided is gone. A stage gate belongs to a workflow run and its own
+ * screen (Quy trình), so it stays out of the Task view.
+ */
+export function applyGateEvent(gates: Gate[], e: Pick<TaskEvent, "kind" | "gate">): Gate[] {
+  const g = e.gate;
+  if (!g || g.kind === "stage" || !e.kind.startsWith("gate.")) return gates;
+  const rest = gates.filter((x) => x.id !== g.id);
+  return g.state === "pending" ? [g, ...rest] : rest;
+}
+
+/** `plan_decide` when the user approves a Plan: the level and limits they chose, for every step. No env, no account. */
+export function planApproveArgs(plan: string, set: RunSettings) {
+  const { permissions, limits, model } = settingsArgs(set);
+  return planDecideArgs(plan, true, { permissions, limits, model });
+}

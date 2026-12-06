@@ -176,6 +176,13 @@ Trước gói này Agents không có màn Task của host (chỉ `task_create` n
 - Trên trang một Task: "Chạy" (hoặc "Chạy lại" khi đã có lần chạy; cùng hộp thoại mức quyền, dùng lời của Task) khi Task không chạy; "Hủy" (`task_cancel`) khi đang chạy.
 - Kiểm: `e2e/app.spec.ts` "Agents, Task:" (tạo Task trên host từ xa: đúng `hostId`, không env hay account; chạy lại từ trang Task). Chưa kiểm: nút Hủy bằng e2e (mock `task_get` không đổi theo push), lần chạy thật trên host thật.
 
+### 5k. Task board, gói C: gate và Plan (IKE-170, 2026-12-06)
+
+- Cổng đang chờ của host đang xem (`gate_list {state: "pending"}`) hiện thành thẻ ở đầu màn Task, mỗi thẻ có tên Task và nút Từ chối/Duyệt (`gate_decide`, có `hostId` khi host từ xa). Cổng `stage` là của lần chạy quy trình, ở màn Quy trình, nên không hiện ở đây. Push `gate.created` thêm một thẻ, `gate.decided` bỏ nó (`applyGateEvent`, có kiểm). Tên Task của cổng tìm trong mọi Task host gửi, kể cả bước của Plan đang bị ẩn khỏi danh sách.
+- Trang một Task có mục Plan: "Đề xuất Plan" (`plan_propose {task}`, chỉ `task` và `hostId`: không env, không account; Plan về bằng push `plan.*`), các Plan của Task (`plan_list` rồi `plan_get` để có bước) với trạng thái và bước (khoá, tên, "cần bạn duyệt", "sau a"), Từ chối/Duyệt khi Plan mới đề xuất, Hủy Plan khi đã duyệt hoặc đang chạy. Duyệt mở hộp thoại mức quyền, giới hạn, model (`RunSettingsFields`) rồi `plan_decide` với `permissions`, `limits`, `model` cho mọi bước (`planApproveArgs`, có kiểm); không `placement` (chỉ máy này, mặc định), không env, không account.
+- Host cũ không có cap `delegation` từ chối các lệnh này ở lớp link; lỗi hiện trên màn.
+- Kiểm: `e2e/app.spec.ts` "Agents, Task:" (hai host cùng id cổng và id Plan, gate và Plan quyết đúng host, cổng `stage` không hiện, gate push thêm và bỏ). Chưa kiểm: Plan thật của một agent trên host thật; hủy Plan bằng e2e.
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.

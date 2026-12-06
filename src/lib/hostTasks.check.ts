@@ -1,5 +1,6 @@
 // Run: node --experimental-strip-types src/lib/hostTasks.check.ts
-import { applyHostTaskEvent, executionsOf, newTaskArgs, rerunArgs, rootsOf, shownTasks } from "./hostTasks.ts";
+import { applyGateEvent, applyHostTaskEvent, executionsOf, newTaskArgs, planApproveArgs, rerunArgs, rootsOf, shownTasks } from "./hostTasks.ts";
+import type { Gate } from "./tasks.ts";
 import { DEFAULT_RUN_SETTINGS } from "./workflows.ts";
 import type { Execution, Task } from "./tasks.ts";
 
@@ -97,5 +98,38 @@ eq(
     model: "haiku",
   },
   "rerun",
+);
+// gates waiting: made is added (once), decided is gone, a stage gate is the run's
+const gate = (id: string, state: Gate["state"], kind: Gate["kind"] = "before_run"): Gate => ({
+  id,
+  taskId: "t",
+  kind,
+  state,
+  execution: null,
+  createdAt: "x",
+  decidedAt: null,
+  decidedBy: null,
+});
+let gates = applyGateEvent([], { kind: "gate.created", gate: gate("g1", "pending") });
+gates = applyGateEvent(gates, { kind: "gate.created", gate: gate("g1", "pending") });
+eq(
+  gates.map((g) => g.id),
+  ["g1"],
+  "a gate once",
+);
+eq(applyGateEvent(gates, { kind: "gate.created", gate: gate("g2", "pending", "stage") }).length, 1, "a stage gate stays out");
+eq(applyGateEvent(gates, { kind: "gate.decided", gate: gate("g1", "approved") }), [], "decided is gone");
+eq(applyGateEvent(gates, { kind: "task.updated", gate: null }).length, 1, "another push leaves it");
+
+// approving a Plan sends the level, the limits and the model, and nothing of this machine
+eq(
+  planApproveArgs("pl-1", DEFAULT_RUN_SETTINGS),
+  {
+    id: "pl-1",
+    approve: true,
+    permissions: { allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] },
+    limits: { maxTurns: 25, maxSeconds: 600 },
+  },
+  "plan approve args",
 );
 console.log("hostTasks.check: ok");

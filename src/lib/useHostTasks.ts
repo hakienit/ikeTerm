@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
-import { applyHostTaskEvent, newTaskArgs, rerunArgs, rootsOf, shownTasks } from "@/lib/hostTasks";
-import type { Execution, Task, TaskEvent } from "@/lib/tasks";
+import { applyGateEvent, applyHostTaskEvent, newTaskArgs, planApproveArgs, rerunArgs, rootsOf, shownTasks } from "@/lib/hostTasks";
+import type { Execution, Gate, Plan, Task, TaskEvent } from "@/lib/tasks";
 import { LOCAL_HOST, type ConnState, type RunSettings, type WorkflowRun } from "@/lib/workflows";
 
 /** A command for the host `hostId`: this machine's names none. */
@@ -24,6 +24,8 @@ export function useHostTasks(epoch: number) {
   const [roots, setRoots] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
+  const [gates, setGates] = useState<Gate[]>([]);
+  const [plans, setPlans] = useState<Plan[]>([]);
   const [error, setError] = useState<string | null>(null);
   const host = useRef(hostId);
   host.current = hostId;
@@ -38,16 +40,31 @@ export function useHostTasks(epoch: number) {
   }, []);
 
   const loadDetail = useCallback((on: string, id: string | null) => {
-    if (!id) return setDetail(null);
+    if (!id) {
+      setPlans([]);
+      return setDetail(null);
+    }
+    const here = () => host.current === on && picked.current === id;
     call<TaskDetail>(on, "task_get", { id }).then(
-      (d) => host.current === on && picked.current === id && setDetail(d),
+      (d) => here() && setDetail(d),
       (e) => setError(String(e)),
     );
+    // the Plans of the Task, with their steps (a list leaves the steps out); a host with no Plans has none to show
+    call<Plan[]>(on, "plan_list", { task: id, limit: 5 })
+      .then((list) => Promise.all(list.map((p) => call<Plan>(on, "plan_get", { id: p.id }).catch(() => p))))
+      .then(
+        (full) => here() && setPlans(full),
+        () => here() && setPlans([]),
+      );
   }, []);
 
   /** The Tasks of `on` and the roots of its runs, read: a Task of a person is the rest. */
   const load = useCallback((on: string) => {
     setError(null);
+    void call<Gate[]>(on, "gate_list", { state: "pending" }).then(
+      (g) => host.current === on && setGates(g.filter((x) => x.kind !== "stage")),
+      () => host.current === on && setGates([]),
+    );
     void Promise.all([call<Task[]>(on, "task_list", { limit: 200 }), call<WorkflowRun[]>(on, "wfrun_list", {}).catch(() => [] as WorkflowRun[])]).then(
       ([list, runs]) => {
         if (host.current !== on) return;
@@ -81,6 +98,8 @@ export function useHostTasks(epoch: number) {
     picked.current = null;
     setDetail(null);
     setTasks(null);
+    setGates([]);
+    setPlans([]);
     if (connected) load(hostId);
   }, [hostId, connected, epoch, load]);
 
@@ -93,6 +112,12 @@ export function useHostTasks(epoch: number) {
         if (ev.run) setRoots((r) => new Set(r).add(ev.run!.taskId));
         return;
       }
+      if (ev.kind.startsWith("gate.")) setGates((g) => applyGateEvent(g, ev));
+      if (ev.kind.startsWith("plan.")) {
+        if (picked.current && ev.task.id === picked.current) loadDetail(host.current, picked.current);
+        return;
+      }
+      if (ev.kind.startsWith("gate.")) return;
       setTasks((t) => (t ? applyHostTaskEvent(t, ev) : t));
       if (picked.current && (ev.task.id === picked.current || ev.execution?.taskId === picked.current)) loadDetail(host.current, picked.current);
     });
@@ -127,6 +152,10 @@ export function useHostTasks(epoch: number) {
     hostId,
     setHostId,
     tasks: shown,
+    /** Every Task the host sent, steps of Plans and runs too: a gate may be for one of them. */
+    allTasks: tasks,
+    gates,
+    plans,
     selected,
     detail,
     error,
@@ -157,6 +186,49 @@ export function useHostTasks(epoch: number) {
         return null;
       } catch (e) {
         return String(e);
+      }
+    },
+    /** The user's decision on a gate: only from what they clicked. */
+    decide: async (gate: string, approve: boolean) => {
+      try {
+        await call(host.current, "gate_decide", { id: gate, approve });
+        setGates((g) => g.filter((x) => x.id !== gate));
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    /** Asks an agent for a Plan for the Task; the Plan comes back as a push. */
+    propose: async (task: string): Promise<string | null> => {
+      try {
+        await call(host.current, "plan_propose", { task });
+        return null;
+      } catch (e) {
+        return String(e);
+      }
+    },
+    approvePlan: async (plan: string, set: RunSettings): Promise<string | null> => {
+      try {
+        await call(host.current, "plan_decide", planApproveArgs(plan, set));
+        loadDetail(host.current, picked.current);
+        return null;
+      } catch (e) {
+        return String(e);
+      }
+    },
+    rejectPlan: async (plan: string) => {
+      try {
+        await call(host.current, "plan_decide", { id: plan, approve: false });
+        loadDetail(host.current, picked.current);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    cancelPlan: async (plan: string) => {
+      try {
+        await call(host.current, "plan_cancel", { id: plan });
+        loadDetail(host.current, picked.current);
+      } catch (e) {
+        setError(String(e));
       }
     },
     cancel: async (id: string) => {

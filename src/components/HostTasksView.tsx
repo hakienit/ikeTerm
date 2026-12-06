@@ -10,10 +10,10 @@ import { RunSettingsFields } from "@/components/RunSettingsFields";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { HostChip } from "@/components/WorkflowRunsView";
 import { PickSelect } from "@/components/PickSelect";
-import { Alert } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { executionsOf } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
-import type { TaskObserved } from "@/lib/tasks";
+import type { Gate, Plan, PlanState, StepState, TaskObserved } from "@/lib/tasks";
 import { useHostTasks } from "@/lib/useHostTasks";
 import { basename } from "@/lib/worktrees";
 import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, parseRunSettings, settingsErrors, type RunSettings } from "@/lib/workflows";
@@ -21,6 +21,27 @@ import { cn } from "@/lib/utils";
 
 const LABEL: Record<TaskObserved, string> = { new: "Chưa chạy", running: "Đang chạy", succeeded: "Xong", failed: "Hỏng", cancelled: "Đã hủy" };
 const TONE: Record<TaskObserved, "busy" | "error" | "outline"> = { new: "outline", running: "busy", succeeded: "busy", failed: "error", cancelled: "outline" };
+const PLAN_LABEL: Record<PlanState, string> = {
+  proposed: "Đề xuất",
+  approved: "Đã duyệt",
+  running: "Đang chạy",
+  done: "Xong",
+  failed: "Hỏng",
+  cancelled: "Đã hủy",
+};
+const STEP_LABEL: Record<StepState, string> = {
+  pending: "Chờ",
+  running: "Đang chạy",
+  succeeded: "Xong",
+  failed: "Hỏng",
+  skipped: "Bỏ qua",
+  cancelled: "Đã hủy",
+};
+const GATE_LABEL: Record<Gate["kind"], string> = {
+  before_run: "Cần bạn duyệt trước khi chạy",
+  after_result: "Cần bạn xem kết quả",
+  stage: "Cần bạn duyệt giai đoạn",
+};
 const when = (iso: string) => new Date(iso).toLocaleString();
 
 /** The Tasks of one host (this machine's or a remote one in Settings), read-only: the Task, and what ran for it (IKE-168). */
@@ -28,6 +49,8 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
   const w = useHostTasks(epoch);
   const [making, setMaking] = useState(false);
   const [rerunning, setRerunning] = useState<string | null>(null);
+  const [approving, setApproving] = useState<string | null>(null);
+  const [asked, setAsked] = useState<string | null>(null);
   const hostName = (id: string) => (id === LOCAL_HOST ? tr("Máy này") : (w.hosts.find((h) => h.id === id)?.name ?? id));
   const remote = w.hosts.filter((h) => h.id !== LOCAL_HOST);
   const current = w.hosts.find((h) => h.id === w.hostId);
@@ -45,6 +68,23 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
         </Button>
       </div>
       {w.error && <Alert variant="destructive">{w.error}</Alert>}
+      {w.gates.map((g) => (
+        <Alert key={g.id} variant="warning" data-testid={`host-gate-${g.id}`}>
+          <AlertDescription className="flex items-center gap-3 text-xs">
+            <span>
+              {tr(GATE_LABEL[g.kind])}: <b>{w.allTasks?.find((t) => t.id === g.taskId)?.title ?? g.taskId}</b>
+            </span>
+            <span className="ml-auto flex shrink-0 gap-1.5">
+              <Button size="xs" variant="outline" onClick={() => void w.decide(g.id, false)}>
+                {tr("Từ chối")}
+              </Button>
+              <Button size="xs" onClick={() => void w.decide(g.id, true)}>
+                {tr("Duyệt")}
+              </Button>
+            </span>
+          </AlertDescription>
+        </Alert>
+      ))}
       {!w.connected ? (
         <Empty>
           <EmptyHeader>
@@ -122,10 +162,49 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
                     </Card>
                   ))}
                 </div>
+                <div className="grid gap-2" data-testid="task-plans">
+                  <span className="flex items-center gap-2 text-sm font-semibold">
+                    {tr("Plan")}
+                    {w.detail.task.observed !== "running" && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="ml-auto"
+                        onClick={() =>
+                          void w.propose(w.detail!.task.id).then((why) => setAsked(why ?? tr("Đã nhờ agent đề xuất Plan. Plan hiện ra ở đây khi xong.")))
+                        }
+                      >
+                        {tr("Đề xuất Plan")}
+                      </Button>
+                    )}
+                  </span>
+                  {asked && <p className="text-xs text-muted-foreground">{asked}</p>}
+                  {w.plans.map((p) => (
+                    <PlanCard
+                      key={p.id}
+                      plan={p}
+                      onApprove={() => setApproving(p.id)}
+                      onReject={() => void w.rejectPlan(p.id)}
+                      onCancel={() => void w.cancelPlan(p.id)}
+                    />
+                  ))}
+                </div>
               </div>
             )}
           </div>
         </div>
+      )}
+      {approving && (
+        <TaskDialog
+          host={hostName(w.hostId)}
+          remote={w.hostId !== LOCAL_HOST}
+          repos={repos}
+          existing={approving}
+          approvePlan
+          onClose={() => setApproving(null)}
+          onMake={w.create}
+          onRerun={w.approvePlan}
+        />
       )}
       {(making || rerunning) && (
         <TaskDialog
@@ -153,6 +232,7 @@ function TaskDialog({
   remote,
   repos,
   existing,
+  approvePlan = false,
   onClose,
   onMake,
   onRerun,
@@ -161,6 +241,8 @@ function TaskDialog({
   remote: boolean;
   repos: string[];
   existing: string | null;
+  /** `existing` is a Plan to approve, not a Task to run: the steps run under the level chosen here. */
+  approvePlan?: boolean;
   onClose: () => void;
   onMake: (title: string, prompt: string, cwd: string, set: RunSettings) => Promise<string | null>;
   onRerun: (id: string, set: RunSettings) => Promise<string | null>;
@@ -179,7 +261,7 @@ function TaskDialog({
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{existing ? tr("Chạy Task") : tr("Task mới")}</DialogTitle>
+          <DialogTitle>{approvePlan ? tr("Duyệt Plan") : existing ? tr("Chạy Task") : tr("Task mới")}</DialogTitle>
           <DialogDescription>{tr("Host {name} chạy Task, không cần terminal. Bạn có thể đóng ứng dụng, Task vẫn tiếp tục.", { name: host })}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3.5 text-sm">
@@ -224,10 +306,52 @@ function TaskDialog({
                 .finally(() => setBusy(false));
             }}
           >
-            {tr("Chạy")}
+            {approvePlan ? tr("Duyệt và chạy") : tr("Chạy")}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** A Plan an agent proposed for a Task: its steps, and the user's decision while it is only proposed. */
+function PlanCard({ plan, onApprove, onReject, onCancel }: { plan: Plan; onApprove: () => void; onReject: () => void; onCancel: () => void }) {
+  return (
+    <Card size="sm" className="gap-1.5 py-2 text-xs" data-testid={`plan-${plan.id}`}>
+      <span className="flex items-center gap-2">
+        <Badge variant={plan.state === "failed" ? "error" : plan.state === "proposed" ? "waiting" : plan.state === "cancelled" ? "outline" : "busy"}>
+          {tr(PLAN_LABEL[plan.state])}
+        </Badge>
+        <span className="text-muted-foreground">{when(plan.createdAt)}</span>
+        <span className="ml-auto flex gap-1.5">
+          {plan.state === "proposed" && (
+            <>
+              <Button size="xs" variant="outline" onClick={onReject}>
+                {tr("Từ chối")}
+              </Button>
+              <Button size="xs" onClick={onApprove}>
+                {tr("Duyệt")}
+              </Button>
+            </>
+          )}
+          {(plan.state === "approved" || plan.state === "running") && (
+            <Button size="xs" variant="outline" onClick={onCancel}>
+              {tr("Hủy Plan")}
+            </Button>
+          )}
+        </span>
+      </span>
+      {(plan.steps ?? []).map((st) => (
+        <span key={st.key} className="flex items-baseline gap-2" data-testid={`plan-step-${st.key}`}>
+          <span className="min-w-6 font-mono text-muted-foreground">{st.key}</span>
+          <span className="flex-1">
+            {st.title}
+            {st.gate && <span className="text-muted-foreground"> · {tr("cần bạn duyệt")}</span>}
+            {st.dependsOn.length > 0 && <span className="text-muted-foreground"> · {tr("sau {steps}", { steps: st.dependsOn.join(", ") })}</span>}
+          </span>
+          <span className="text-muted-foreground">{st.note ?? tr(STEP_LABEL[st.state])}</span>
+        </span>
+      ))}
+    </Card>
   );
 }
