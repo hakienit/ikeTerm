@@ -56,7 +56,14 @@ pub fn command(spec: &HostSpec) -> Result<Vec<String>, RemoteError> {
     if path.is_empty() || path.len() > 200 || !path.chars().all(|c| c.is_ascii_alphanumeric() || "_./~-".contains(c)) {
         return Err(fatal(format!("not a path for iketerm-host on the remote machine: {path:?}")));
     }
-    let mut a: Vec<String> = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"].map(String::from).into();
+    // One connection stays up for as long as the app runs, to a host that may be hostile (spec 4.5): what the user's ssh_config forwards (agent,
+    // X11, ports) or runs (LocalCommand) is turned off here, because options given on the command line win over the config file.
+    let mut a: Vec<String> = [
+        "ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no",
+        "-o", "ForwardX11=no", "-o", "PermitLocalCommand=no",
+    ]
+    .map(String::from)
+    .into();
     if let Some(p) = spec.port {
         a.extend(["-p".into(), p.to_string()]);
     }
@@ -82,7 +89,7 @@ impl Drop for Ssh {
 
 /// Whether what ssh said means trying again will not help: a key refused, a host key that is wrong or unknown, no `iketerm-host` there.
 fn says_never(stderr: &str) -> bool {
-    ["Permission denied", "Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED", "Too many authentication failures", "not found"].iter().any(|m| stderr.contains(m))
+    ["Permission denied", "Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED", "Too many authentication failures", "not found", "is not recognized"].iter().any(|m| stderr.contains(m))
 }
 
 /// The last lines ssh wrote, one line of at most 300 characters each and nothing but text. Never the command line or the environment.
@@ -113,7 +120,8 @@ pub fn connect(spec: &HostSpec, answer_within: Duration) -> Result<HostClient, R
     let said = Arc::new(Mutex::new(VecDeque::<String>::new()));
     let said2 = said.clone();
     let reader = std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        // lossy: a line that is not UTF-8 (a banner in Latin-1) must not hide the lines after it
+        for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok).map(|b| String::from_utf8_lossy(&b).into_owned()) {
             let mut l = said2.lock().unwrap();
             if l.len() == 5 {
                 l.pop_front();
@@ -126,8 +134,19 @@ pub fn connect(spec: &HostSpec, answer_within: Duration) -> Result<HostClient, R
         Ok(c) => Ok(c),
         Err(e) => {
             // the guard is gone with the error: the child is ended, so stderr is at its end
-            let _ = reader.join();
-            let said = tidy(&said.lock().unwrap());
+            // bounded: something that outlives ssh and holds its stderr must not hold this up
+            for _ in 0..40 {
+                if reader.is_finished() {
+                    let _ = reader.join();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let mut said = tidy(&said.lock().unwrap());
+            // ssh names a key file it cannot read: the path stays out of what is shown and logged
+            if let Some(key) = spec.identity.as_deref().filter(|k| !k.is_empty()) {
+                said = said.replace(key, "<key file>");
+            }
             Err(match e {
                 ClientError::Rejected(ErrorBody { code: ErrorCode::ProtoMismatch, host_proto, .. }) => fatal(proto_message(host_proto)),
                 ClientError::Rejected(b) | ClientError::Failed(b) => fatal(b.message),
@@ -215,7 +234,12 @@ impl Remote {
                 }
             };
             while !stopped.load(Ordering::Relaxed) {
-                match connect(&spec, Duration::from_secs(30)) {
+                let tried = connect(&spec, Duration::from_secs(30));
+                // stopped while connecting (up to 30 s): the result is dropped, which ends its ssh, and nothing is said about it
+                if stopped.load(Ordering::Relaxed) {
+                    return;
+                }
+                match tried {
                     Ok(c) => {
                         attempt = 0;
                         let c = Arc::new(c);
@@ -281,6 +305,10 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["-p", "2222"]));
         assert!(a.windows(2).any(|w| w == ["-i", "/home/me/.ssh/id_ed25519"]));
         assert!(!a.iter().any(|x| x.contains("StrictHostKeyChecking")), "{a:?}");
+        // what the user's ssh_config forwards or runs is off for this long-lived connection
+        for o in ["ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no"] {
+            assert!(a.windows(2).any(|w| w[0] == "-o" && w[1] == o), "{o} in {a:?}");
+        }
         // the destination follows `--`, and the remote command ends the line
         assert_eq!(&a[a.len() - 4..], ["--", "me@build.example", "~/bin/iketerm-host", "proxy"]);
         assert_eq!(command(&spec("me@m")).unwrap().last().map(String::as_str), Some("proxy"));
@@ -313,6 +341,7 @@ mod tests {
     #[test]
     fn a_refused_key_or_host_key_is_for_good_a_dropped_network_is_not() {
         assert!(says_never("me@m: Permission denied (publickey)."));
+        assert!(says_never("'iketerm-host' is not recognized as an internal or external command"));
         assert!(says_never("Host key verification failed."));
         assert!(says_never("bash: iketerm-host: command not found"));
         assert!(!says_never("ssh: connect to host m port 22: Connection timed out"));

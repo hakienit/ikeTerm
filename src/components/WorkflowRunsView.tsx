@@ -347,6 +347,7 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
           workflowsOf={w.workflowsOf}
           needsFramework={w.needsFramework}
           onImport={w.importFramework}
+          error={w.error}
           onClose={() => setStarting(false)}
           onStart={async (hostId, id, task, cwd, o) => {
             const r = await w.start(hostId, id, task, cwd, o);
@@ -461,6 +462,7 @@ function StartDialog({
   workflowsOf,
   needsFramework,
   onImport,
+  error,
   onClose,
   onStart,
 }: {
@@ -470,6 +472,7 @@ function StartDialog({
   workflowsOf: (hostId: string) => WorkflowSummary[];
   needsFramework: string[];
   onImport: (hostId: string) => Promise<void>;
+  error: string | null;
   onClose: () => void;
   onStart: (hostId: string, workflow: string, task: string, cwd: string, o: RunStartOptions) => Promise<void>;
 }) {
@@ -518,6 +521,7 @@ function StartDialog({
               {!connected && <span className="text-xs text-muted-foreground">{tr("Host này chưa nối được. Xem trạng thái ở thanh trên.")}</span>}
             </div>
           )}
+          {error && <Alert variant="destructive">{error}</Alert>}
           {offerImport && (
             <Alert variant="warning" data-testid="host-needs-framework">
               <AlertTitle>{tr("Host này chưa có quy trình")}</AlertTitle>

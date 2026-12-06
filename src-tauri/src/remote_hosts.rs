@@ -147,13 +147,21 @@ pub fn remote_hosts(app: AppHandle) -> Result<Vec<RemoteHost>, String> {
 }
 
 #[tauri::command]
-pub fn remote_host_save(app: AppHandle, host: RemoteHost) -> Result<Vec<RemoteHost>, String> {
-    save(&crate::state::data_dir(&app)?, host)
+pub fn remote_host_save(app: AppHandle, link: tauri::State<crate::pty_host::HostLink>, host: RemoteHost) -> Result<Vec<RemoteHost>, String> {
+    let id = host.id.clone();
+    let hosts = save(&crate::state::data_dir(&app)?, host)?;
+    // an edited host may be another machine now: the connection to the old one is let go, and the page connects again
+    if !id.is_empty() {
+        link.stop_remote(&id);
+    }
+    Ok(hosts)
 }
 
 #[tauri::command]
-pub fn remote_host_delete(app: AppHandle, id: String) -> Result<Vec<RemoteHost>, String> {
-    delete(&crate::state::data_dir(&app)?, &id)
+pub fn remote_host_delete(app: AppHandle, link: tauri::State<crate::pty_host::HostLink>, id: String) -> Result<Vec<RemoteHost>, String> {
+    let hosts = delete(&crate::state::data_dir(&app)?, &id)?;
+    link.stop_remote(&id);
+    Ok(hosts)
 }
 
 /// Tests a connection: up to 15 seconds, so off the thread of the page. Starts `iketerm-host` on that machine when none runs there.

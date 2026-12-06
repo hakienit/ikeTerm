@@ -110,7 +110,7 @@ You also need the [`claude` CLI](https://claude.com/claude-code) in your `PATH`.
 ```sh
 cd src-tauri
 cargo build --release --no-default-features --bin iketerm-host   # target/release/iketerm-host
-iketerm-host version
+target/release/iketerm-host version
 ```
 
 Log in once with `claude` on that machine (it runs the agents). The first time you connect, `ssh` must already know the machine's key: run `ssh user@machine true` once in a terminal (the Test connection button shows the exact line). Then add the host in Settings.

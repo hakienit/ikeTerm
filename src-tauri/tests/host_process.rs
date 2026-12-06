@@ -666,3 +666,79 @@ fn real_claude_interactive_haiku() {
     assert!(!log.contains("single word pong"), "the prompt stays out of the log");
     stop(&d, &client, pid);
 }
+
+/// By hand, with a real `ssh` and a real `sshd`:
+/// `QA_SSH=<json array: the whole ssh command, the remote command last> cargo test --test host_process a_real_ssh -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a real sshd; run by hand (IKE-162)"]
+fn a_real_ssh_reaches_the_host_and_the_host_stays() {
+    use iketerm_lib::host::remote;
+    let cmd: Vec<String> = serde_json::from_str(&std::env::var("QA_SSH").expect("QA_SSH")).unwrap();
+    let d = dir("realssh");
+    // the remote command is one string for the remote shell; the host binary is the one cargo built
+    let mut cmd = cmd;
+    cmd.push(format!("{} proxy --data-dir {}", env!("CARGO_BIN_EXE_iketerm-host"), d.display()));
+    let spec = remote::HostSpec { ssh_command: Some(cmd), ..Default::default() };
+    let c = remote::connect(&spec, Duration::from_secs(30)).expect("the host answers through the real ssh");
+    assert!(c.hello.caps.iter().any(|x| x == CAP_TASKS));
+    let list: ListOk = c.call(Command::List(Empty {})).unwrap();
+    assert!(list.sessions.is_empty());
+    let pid = c.hello.pid;
+    println!("host pid {pid}, proto {:?}", c.hello.proto);
+    drop(c);
+    let local = HostClient::connect(d.as_path()).expect("the host stays after ssh ends");
+    assert_eq!(local.hello.pid, pid);
+    stop(&d, &local, pid);
+}
+
+/// By hand, never in CI (IKE-162): the same real `ssh` and `sshd` as above, and through them one real `claude` (haiku, one read-only step) in a
+/// workflow of a remote host. The Desktop sends no env and no account. Same `QA_SSH` as the test above.
+/// `QA_SSH=<json> cargo test --test host_process a_real_claude_runs -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a real sshd and runs the real claude with the user's login (haiku, one short step)"]
+fn a_real_claude_runs_a_workflow_on_the_host_behind_a_real_ssh() {
+    use iketerm_lib::host::remote;
+    let mut cmd: Vec<String> = serde_json::from_str(&std::env::var("QA_SSH").expect("QA_SSH")).unwrap();
+    let d = dir("realclaude");
+    cmd.push(format!("{} proxy --data-dir {}", env!("CARGO_BIN_EXE_iketerm-host"), d.display()));
+    let c = remote::connect(&remote::HostSpec { ssh_command: Some(cmd), ..Default::default() }, Duration::from_secs(30)).expect("host through ssh");
+    assert!(c.hello.runtimes.iter().any(|r| r == "claude"), "the host found no claude: {:?}", c.hello.runtimes);
+    let work = d.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("notes.txt"), "alpha: 3\n").unwrap();
+    let _ = c.request(Command::RoleSave(Role { id: "reader".into(), name: "Reader".into(), instruction: "You read files and report what is in them. You change nothing.".into(), outputs: "the number in the file".into(), ..Default::default() })).unwrap();
+    let step = WorkflowStep { id: "read".into(), role: "reader".into(), task: "Read notes.txt in the current folder and say the number in it. Task: {{task}}".into() };
+    let stage = Stage { id: "s1".into(), name: "Read".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
+    let _ = c.request(Command::WorkflowSave(Workflow { id: "wf-remote".into(), name: "Remote".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
+    let run: WorkflowRun = c
+        .call::<WfRunOk>(Command::WfRunStart(WfRunStart {
+            workflow: "wf-remote".into(),
+            task: "Say the number of notes.txt".into(),
+            ticket: "REAL-5".into(),
+            cwd: work.to_string_lossy().into(),
+            runtime: Some("claude".into()),
+            model: Some("claude-haiku-5-5".into()),
+            permissions: Some(PermissionsArg { mode: None, allow: ["Read", "Grep", "Glob"].map(String::from).to_vec(), deny: ["Bash", "Edit", "Write", "NotebookEdit"].map(String::from).to_vec() }),
+            limits: Some(LimitsArg { max_turns: Some(6), max_budget_usd: None, max_seconds: Some(240) }),
+            ..Default::default()
+        }))
+        .unwrap()
+        .run;
+    let end = Instant::now() + Duration::from_secs(300);
+    let got = loop {
+        let got = c.call::<WfRunOk>(Command::WfRunGet(IdRef { id: run.id.clone() })).unwrap().run;
+        if got.state != RunState::Running {
+            break got;
+        }
+        assert!(Instant::now() < end, "gave up waiting for the run");
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    for p in &got.stages[0].steps {
+        println!("{}: {:?} note {:?}", p.id, p.state, p.note);
+    }
+    assert_eq!(got.state, RunState::Done, "{got:?}");
+    let pid = c.hello.pid;
+    drop(c);
+    let local = HostClient::connect(d.as_path()).unwrap();
+    stop(&d, &local, pid);
+}

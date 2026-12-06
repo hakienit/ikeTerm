@@ -103,7 +103,11 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
       setRunsBy(({ [gone]: _, ...rest }) => rest);
       setGatesBy(({ [gone]: _, ...rest }) => rest);
       setWorkflowsBy(({ [gone]: _, ...rest }) => rest);
-      if (picked.current?.hostId === gone) setSelected(null);
+      if (picked.current?.hostId === gone) {
+        picked.current = null;
+        setSelected(null);
+        setDetail(null);
+      }
     }
     known.current = hostList.map((h) => h.id);
     for (const h of hostList) {
@@ -151,7 +155,7 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     if (!supported) return;
     loadRuns(LOCAL_HOST);
     loadGates(LOCAL_HOST);
-    loadDetail(picked.current?.hostId === LOCAL_HOST ? picked.current : null);
+    if (picked.current?.hostId === LOCAL_HOST) loadDetail(picked.current);
   }, [supported, epoch, loadRuns, loadGates, loadDetail]);
 
   // What any host pushes: a run changing, a gate, a connection.

@@ -105,6 +105,10 @@ impl LinkCore {
 
     /// What this host pushes, to the page: output and exits and state of a terminal, and every change to a Task.
     pub fn handle(&self, event: Event) {
+        // A remote host runs no terminals: what it pushes about one is dropped, so a hostile host cannot make this side keep a record per name.
+        if self.remote() && matches!(event, Event::Output { .. } | Event::Exit { .. } | Event::State { .. }) {
+            return;
+        }
         match event {
             Event::Output { session, end, text, .. } => {
                 self.seq.lock().unwrap().insert(session.clone(), end);
@@ -770,34 +774,34 @@ pub fn host_disconnect(link: State<HostLink>, host_id: String) {
 
 /// The Task commands of the page. Each answers with the host's reason when there is no host, or when it has no Tasks.
 #[allow(clippy::too_many_arguments)]
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_create(link: State<HostLink>, host_id: Option<String>, title: String, prompt: String, cwd: String, repo: Option<String>, legacy: Option<Legacy>, grant: Option<Grant>) -> Result<Task, String> {
     link.core_for(host_id.as_deref())?.task_create(NewTask { title, prompt, cwd, repo, legacy, grant })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn gate_list(link: State<HostLink>, host_id: Option<String>, task: Option<String>, state: Option<GateState>, limit: Option<u32>) -> Result<Vec<Gate>, String> {
     link.core_for(host_id.as_deref())?.gate_list(GateList { task, state, limit })
 }
 
 /// The user's decision on a gate. The page calls this only from what the user clicked.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn gate_decide(link: State<HostLink>, host_id: Option<String>, id: String, approve: bool) -> Result<Gate, String> {
     link.core_for(host_id.as_deref())?.gate_decide(&id, approve)
 }
 
 #[allow(clippy::too_many_arguments)]
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plan_propose(link: State<HostLink>, host_id: Option<String>, task: String, runtime: Option<String>, model: Option<String>, account: Option<String>, env: Option<std::collections::BTreeMap<String, String>>, env_remove: Option<Vec<String>>) -> Result<Execution, String> {
     link.core_for(host_id.as_deref())?.plan_propose(PlanPropose { task, runtime, model, account, env: env.unwrap_or_default(), env_remove: env_remove.unwrap_or_default() })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plan_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<Plan, String> {
     link.core_for(host_id.as_deref())?.plan_get(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plan_list(link: State<HostLink>, host_id: Option<String>, task: Option<String>, state: Option<PlanState>, limit: Option<u32>) -> Result<Vec<Plan>, String> {
     link.core_for(host_id.as_deref())?.plan_list(PlanList { task, state, limit })
 }
@@ -805,7 +809,7 @@ pub fn plan_list(link: State<HostLink>, host_id: Option<String>, task: Option<St
 /// The user's decision on a proposed Plan. Approving runs it: `runtime`, `model`, `account`, `env`, `permissions` and `limits` are how every
 /// step runs, kept by the host in memory only.
 #[allow(clippy::too_many_arguments)]
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plan_decide(
     link: State<HostLink>, host_id: Option<String>,
     id: String,
@@ -823,106 +827,106 @@ pub fn plan_decide(
     link.core_for(host_id.as_deref())?.plan_decide(PlanDecide { id, approve, runtime, model, account, env: env.unwrap_or_default(), env_remove: env_remove.unwrap_or_default(), permissions, limits, max_parallel, placement })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plan_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<Plan, String> {
     link.core_for(host_id.as_deref())?.plan_cancel(&id)
 }
 
 /// The roles and workflows the host owns (Phase 4). Each answers with the host's reason when there is no host, or when it has no workflows.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn role_save(link: State<HostLink>, host_id: Option<String>, role: Role) -> Result<Role, String> {
     link.core_for(host_id.as_deref())?.role_save(role)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn role_list(link: State<HostLink>, host_id: Option<String>) -> Result<Vec<Role>, String> {
     link.core_for(host_id.as_deref())?.role_list()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn role_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
     link.core_for(host_id.as_deref())?.role_delete(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workflow_save(link: State<HostLink>, host_id: Option<String>, workflow: Workflow) -> Result<Workflow, String> {
     link.core_for(host_id.as_deref())?.workflow_save(workflow)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workflow_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<Workflow, String> {
     link.core_for(host_id.as_deref())?.workflow_get(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workflow_list(link: State<HostLink>, host_id: Option<String>) -> Result<Vec<WorkflowSummary>, String> {
     link.core_for(host_id.as_deref())?.workflow_list()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn wfrun_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
     link.core_for(host_id.as_deref())?.wfrun_delete(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workflow_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
     link.core_for(host_id.as_deref())?.workflow_delete(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workflow_export(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowBundle, String> {
     link.core_for(host_id.as_deref())?.workflow_export(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workflow_import(link: State<HostLink>, host_id: Option<String>, bundle: WorkflowBundle) -> Result<Workflow, String> {
     link.core_for(host_id.as_deref())?.workflow_import(bundle)
 }
 
 /// The Desktop's Framework, once, into a host that has no workflow yet.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn framework_import(link: State<HostLink>, host_id: Option<String>, import: FrameworkImport) -> Result<ImportedOk, String> {
     link.core_for(host_id.as_deref())?.framework_import(import)
 }
 
 /// The user starts a workflow: `start` says what to do and how the steps run, and (in `agents`) which repo agent each role works as.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn wfrun_start(link: State<HostLink>, host_id: Option<String>, start: WfRunStart) -> Result<WorkflowRun, String> {
     link.core_for(host_id.as_deref())?.wfrun_start(start)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn wfrun_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowRun, String> {
     link.core_for(host_id.as_deref())?.wfrun_get(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn wfrun_list(link: State<HostLink>, host_id: Option<String>, workflow: Option<String>, state: Option<RunState>, limit: Option<u32>) -> Result<Vec<WorkflowRun>, String> {
     link.core_for(host_id.as_deref())?.wfrun_list(WfRunList { workflow, state, limit })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn wfrun_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowRun, String> {
     link.core_for(host_id.as_deref())?.wfrun_cancel(&id)
 }
 
 /// The user's word that a manual stage is done (`ok`) or failed. The page calls this only from what the user clicked.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn wfrun_stage_done(link: State<HostLink>, host_id: Option<String>, id: String, stage: String, ok: bool, note: Option<String>) -> Result<WorkflowRun, String> {
     link.core_for(host_id.as_deref())?.wfrun_stage_done(WfStageDone { id, stage, ok, note })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<TaskWithExecutions, String> {
     link.core_for(host_id.as_deref())?.task_get(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_list(link: State<HostLink>, host_id: Option<String>, observed: Option<TaskObserved>, limit: Option<u32>, before: Option<String>) -> Result<Vec<Task>, String> {
     link.core_for(host_id.as_deref())?.task_list(TaskList { observed, limit, before })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
     link.core_for(host_id.as_deref())?.task_cancel(&id)
 }
@@ -949,7 +953,7 @@ pub fn execution_start(
 }
 
 /// The runtimes the host can run Executions through (empty for a host that has none).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn runtime_list(link: State<HostLink>, host_id: Option<String>) -> Result<Vec<String>, String> {
     Ok(link.core_for(host_id.as_deref())?.runtime_list())
 }
@@ -959,7 +963,7 @@ pub fn runtime_list(link: State<HostLink>, host_id: Option<String>) -> Result<Ve
 /// folder to use. `interactive` also takes what `execution_start` takes (`id`, `cols`, `rows`, `command`, `cwd`, `primary`): the page builds
 /// the Claude command as for a tab, and the host adds the hooks.
 #[allow(clippy::too_many_arguments)]
-#[tauri::command]
+#[tauri::command(async)]
 pub fn execution_run(
     app: AppHandle,
     link: State<HostLink>, host_id: Option<String>,
@@ -994,7 +998,7 @@ pub fn execution_run(
     core.execution_run(start)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn execution_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
     link.core_for(host_id.as_deref())?.execution_cancel(&id)
 }

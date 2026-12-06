@@ -96,9 +96,9 @@ impl HostClient {
         std::thread::spawn(move || {
             let first = read_frame(&mut reader);
             let accepted = matches!(&first, Ok(Some(Frame::Res(r))) if r.ok);
-            let _ = tx.send(first);
-            // a refused hello is the end of this connection
-            if !accepted {
+            let heard = tx.send(first).is_ok();
+            // a refused hello is the end of this connection, and so is one that came after the caller gave up (nobody holds this client then)
+            if !accepted || !heard {
                 return;
             }
             while let Ok(Some(frame)) = read_frame(&mut reader) {
