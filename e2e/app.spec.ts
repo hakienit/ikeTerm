@@ -9082,9 +9082,11 @@ test("Agents, Bot: the bot answers from a snapshot of the host, and what it prop
   expect(input.endsWith("New message: có gì cần làm?")).toBe(true);
   // the proposal for a folder that is not an opened repo is no card
   await expect(chat.getByTestId("bot-action")).toHaveCount(2);
-  await expect(chat).toContainText("is not an opened repo");
+  await expect(chat).toContainText("thư mục /etc không phải repo bạn đã mở");
   expect(await callsTo(page, "task_create")).toHaveLength(0);
-  await chat.getByTestId("bot-action").first().getByRole("button", { name: "Duyệt" }).click();
+  await chat.getByTestId("bot-action").first().getByRole("button", { name: "Duyệt" }).dblclick();
+  await expect(chat.getByTestId("bot-action").first()).toContainText("Đã tạo task");
+  expect(await callsTo(page, "task_create")).toHaveLength(1);
   expect((await callsTo(page, "task_create"))[0].args).toEqual({ title: "Fix the flaky test", prompt: "Look at the stages test", cwd: "/r/app" });
   await expect(chat.getByTestId("bot-action").first()).toContainText("Đã tạo task");
   await expect(chat.getByTestId("bot-action").first().getByRole("button", { name: "Duyệt" })).toHaveCount(0);

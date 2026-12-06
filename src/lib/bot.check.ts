@@ -26,6 +26,7 @@ const cut = botInput(snap, long, "x");
 eq(cut.includes("User: 9") && !cut.includes("User: 0"), true, "the newest turns are kept");
 
 // proposals
+const isRefused = (p: Parameters<typeof checkProposal>[0]) => "text" in checkProposal(p, ctx);
 eq(
   checkProposal({ type: "task", title: " Fix ", prompt: "do it", cwd: "/r/app" }, ctx),
   { type: "task", title: "Fix", prompt: "do it", cwd: "/r/app" },
@@ -36,12 +37,12 @@ eq(
   { type: "run", workflow: "wf-ship", task: "ship", ticket: "", cwd: "/r/app" },
   "run",
 );
-eq(typeof checkProposal({ type: "task", title: "a", prompt: "b", cwd: "/etc" }, ctx), "string", "a folder that is no opened repo");
-eq(typeof checkProposal({ type: "run", workflow: "wf-none", task: "t", cwd: "/r/app" }, ctx), "string", "a workflow that is not there");
-eq(typeof checkProposal({ type: "task", title: "x".repeat(201), prompt: "b", cwd: "/r/app" }, ctx), "string", "a long title");
-eq(typeof checkProposal({ type: "run", workflow: "wf-ship", task: "x".repeat(16 * 1024 + 1), cwd: "/r/app" }, ctx), "string", "a long run task");
-eq(typeof checkProposal({ type: "shell", cwd: "/r/app" }, ctx), "string", "another kind");
-eq(typeof checkProposal({ type: "task", title: 5, prompt: {}, cwd: "/r/app" }, ctx), "string", "not text");
+eq(isRefused({ type: "task", title: "a", prompt: "b", cwd: "/etc" }), true, "a folder that is no opened repo");
+eq(isRefused({ type: "run", workflow: "wf-none", task: "t", cwd: "/r/app" }), true, "a workflow that is not there");
+eq(isRefused({ type: "task", title: "x".repeat(201), prompt: "b", cwd: "/r/app" }), true, "a long title");
+eq(isRefused({ type: "run", workflow: "wf-ship", task: "x".repeat(16 * 1024 + 1), cwd: "/r/app" }), true, "a long run task");
+eq(isRefused({ type: "shell", cwd: "/r/app" }), true, "another kind");
+eq(isRefused({ type: "task", title: 5, prompt: {}, cwd: "/r/app" }), true, "not text");
 
 // the answer
 const t = botTurn(

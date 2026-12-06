@@ -5,12 +5,14 @@ export type BotProposal = { type?: unknown; title?: unknown; prompt?: unknown; w
 /** A proposal the page checked: a card. */
 export type BotAction =
   { type: "task"; title: string; prompt: string; cwd: string } | { type: "run"; workflow: string; task: string; ticket: string; cwd: string };
-export type BotTurn = { from: "user" | "bot"; text: string; actions?: BotAction[]; refused?: string[] };
+/** Why a proposal is no card: a Vietnamese text of `en.ts`, and what fills it. */
+export type Refusal = { text: string; params?: Record<string, string> };
+export type BotTurn = { from: "user" | "bot"; text: string; actions?: BotAction[]; refused?: Refusal[] };
 /** What the bot is shown of the host. Ids, names, states: never a prompt, a trace or what an agent said. */
 export type BotSnapshot = {
   repos: string[];
   workflows: { id: string; name: string; description?: string }[];
-  runs: { id: string; workflow: string; name: string; state: string; ticket?: string; progress?: string; stages?: string }[];
+  runs: { id: string; workflow: string; name: string; state: string; ticket?: string; progress?: string }[];
   tasks: { id: string; title: string; state: string }[];
   gates: { id: string; kind: string; task: string }[];
 };
@@ -40,23 +42,23 @@ export function botInput(snapshot: BotSnapshot, history: BotTurn[], message: str
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
 /** One proposal checked against what the page knows: a card, or why it is not one. */
-export function checkProposal(p: BotProposal, ctx: { repos: string[]; workflows: string[] }): BotAction | string {
+export function checkProposal(p: BotProposal, ctx: { repos: string[]; workflows: string[] }): BotAction | Refusal {
   const cwd = text(p.cwd);
-  if (!ctx.repos.includes(cwd)) return `the folder ${cwd || "(none)"} is not an opened repo`;
+  if (!ctx.repos.includes(cwd)) return { text: "thư mục {path} không phải repo bạn đã mở", params: { path: cwd || "?" } };
   if (p.type === "task") {
     const [title, prompt] = [text(p.title), text(p.prompt)];
-    if (!title || bytes(title) > TITLE_MAX) return "a task needs a title of at most 200 bytes";
-    if (!prompt || bytes(prompt) > PROMPT_MAX) return "a task needs a prompt of at most 128 KiB";
+    if (!title || bytes(title) > TITLE_MAX) return { text: "task cần tiêu đề tối đa 200 byte" };
+    if (!prompt || bytes(prompt) > PROMPT_MAX) return { text: "task cần prompt tối đa 128 KiB" };
     return { type: "task", title, prompt, cwd };
   }
   if (p.type === "run") {
     const [workflow, task, ticket] = [text(p.workflow), text(p.task), text(p.ticket)];
-    if (!ctx.workflows.includes(workflow)) return `there is no workflow ${workflow || "(none)"}`;
-    if (!task || bytes(task) > RUN_TASK_MAX) return "a run needs a task of at most 16 KiB";
-    if (bytes(ticket) > TITLE_MAX) return "a ticket is at most 200 bytes";
+    if (!ctx.workflows.includes(workflow)) return { text: "không có quy trình {id}", params: { id: workflow || "?" } };
+    if (!task || bytes(task) > RUN_TASK_MAX) return { text: "lần chạy cần việc tối đa 16 KiB" };
+    if (bytes(ticket) > TITLE_MAX) return { text: "ticket tối đa 200 byte" };
     return { type: "run", workflow, task, ticket, cwd };
   }
-  return "a proposal is a task or a run";
+  return { text: "đề xuất chỉ là task hoặc lần chạy" };
 }
 
 /** The bot's answer as a turn: its words, the proposals that passed (at most 3), and why the others did not. Anything that is not the
@@ -65,10 +67,10 @@ export function botTurn(answer: unknown, ctx: { repos: string[]; workflows: stri
   const a = answer as { reply?: unknown; actions?: unknown } | null;
   if (!a || typeof a !== "object" || typeof a.reply !== "string") return { from: "bot", text: typeof answer === "string" ? answer : JSON.stringify(answer) };
   const actions: BotAction[] = [];
-  const refused: string[] = [];
+  const refused: Refusal[] = [];
   for (const p of Array.isArray(a.actions) ? (a.actions as BotProposal[]).slice(0, MAX_ACTIONS) : []) {
     const c = checkProposal(p ?? {}, ctx);
-    if (typeof c === "string") refused.push(c);
+    if ("text" in c) refused.push(c);
     else actions.push(c);
   }
   return { from: "bot", text: a.reply, actions, refused };

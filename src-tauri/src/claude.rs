@@ -161,11 +161,12 @@ for work, propose it in `actions`: a `task` (title, prompt, cwd) or a `run` of a
 ticket if one is given, cwd). The cwd is one of the snapshot's repos. Nothing starts until the user approves a proposal in the app: \
 never say that you made, started or ran anything.";
 
-/// `claude -p` for the bot: no tools, no MCP, no settings (so no hooks), no session file, the answer to the schema.
+/// `claude -p` for the bot: no tools, no MCP, no session file, the answer to the schema. The user's own settings are read, as for every run
+/// of the host (`--setting-sources user`): their login and route are there. Its folder is its own, so no project's settings are.
 fn bot_command(model: &str, drop_api_key: bool, dir: &std::path::Path) -> Command {
     let mut cmd = claude_base();
     cmd.args(["--model", model, "-p", "--output-format", "json", "--json-schema", BOT_SCHEMA, "--tools", "", "--strict-mcp-config"]);
-    cmd.args(["--setting-sources", "", "--no-session-persistence", "--system-prompt", BOT_SYSTEM]);
+    cmd.args(["--setting-sources", "user", "--no-session-persistence", "--system-prompt", BOT_SYSTEM]);
     if drop_api_key {
         cmd.env_remove("ANTHROPIC_API_KEY");
     }
@@ -326,7 +327,7 @@ mod tests {
         let cmd = bot_command("claude-haiku-5-5", true, std::path::Path::new("/tmp/bot"));
         let a: Vec<String> = cmd.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
         let after = |f: &str| a[a.iter().position(|x| x == f).unwrap_or_else(|| panic!("{f}")) + 1].clone();
-        assert_eq!((after("--tools"), after("--setting-sources"), after("--model")), (String::new(), String::new(), "claude-haiku-5-5".into()));
+        assert_eq!((after("--tools"), after("--setting-sources"), after("--model")), (String::new(), "user".into(), "claude-haiku-5-5".into()));
         for f in ["-p", "--strict-mcp-config", "--no-session-persistence"] {
             assert!(a.iter().any(|x| x == f), "{f}");
         }

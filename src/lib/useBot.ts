@@ -55,7 +55,8 @@ export function useBot() {
       const answer = await invoke<unknown>("bot_ask", { id, input: botInput(snap, history, m) });
       setTurns((t) => [...t, botTurn(answer, { repos, workflows: snap.workflows.map((w) => w.id) })]);
     } catch (e) {
-      setError(String(e));
+      // stopped by the user: nothing to tell
+      if (job.current !== null) setError(String(e));
     } finally {
       job.current = null;
       setBusy(false);
@@ -67,7 +68,12 @@ export function useBot() {
     error,
     done,
     ask,
-    cancel: () => job.current && void invoke("cancel_claude", { id: job.current }),
+    cancel: () => {
+      const id = job.current;
+      if (!id) return;
+      job.current = null;
+      void invoke("cancel_claude", { id });
+    },
     markDone: (key: string, what: string) => setDone((d) => ({ ...d, [key]: what })),
     clear: () => {
       setTurns([]);

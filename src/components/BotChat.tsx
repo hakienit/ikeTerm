@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { LOCAL_HOST, runArgs, type WorkflowSummary } from "@/lib/workflows";
 
 /** One proposal of the bot: all it would do, and its button. A Task is made, not started; a run opens the Run workflow dialog. */
-function ActionCard({ a, done, onApprove }: { a: BotAction; done?: string; onApprove: () => void }) {
+function ActionCard({ a, done, busy, onApprove }: { a: BotAction; done?: string; busy: boolean; onApprove: () => void }) {
   return (
     <div className="grid gap-1.5 rounded-lg border bg-card p-2.5 text-sm" data-testid="bot-action">
       <span className="flex items-center gap-2">
@@ -24,7 +24,7 @@ function ActionCard({ a, done, onApprove }: { a: BotAction; done?: string; onApp
         {done ? (
           <span className="ml-auto text-xs text-muted-foreground">{done}</span>
         ) : (
-          <Button size="xs" className="ml-auto" onClick={onApprove}>
+          <Button size="xs" className="ml-auto" disabled={busy} onClick={onApprove}>
             {tr("Duyệt")}
           </Button>
         )}
@@ -42,6 +42,8 @@ function ActionCard({ a, done, onApprove }: { a: BotAction; done?: string; onApp
 export function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repos: string[] }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** The card whose approval is being made: it is not approved twice. */
+  const [approving, setApproving] = useState<string | null>(null);
   const [running, setRunning] = useState<{ key: string; fixed: FixedRun; workflows: WorkflowSummary[] } | null>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -53,6 +55,8 @@ export function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repo
     setMessage("");
   };
   async function approve(key: string, a: BotAction) {
+    if (approving) return;
+    setApproving(key);
     setError(null);
     try {
       if (a.type === "task") {
@@ -64,6 +68,8 @@ export function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repo
       }
     } catch (e) {
       setError(String(e));
+    } finally {
+      setApproving(null);
     }
   }
   return (
@@ -80,11 +86,11 @@ export function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repo
               {t.text}
             </p>
             {t.actions?.map((a, j) => (
-              <ActionCard key={j} a={a} done={bot.done[`${i}:${j}`]} onApprove={() => void approve(`${i}:${j}`, a)} />
+              <ActionCard key={j} a={a} done={bot.done[`${i}:${j}`]} busy={approving !== null} onApprove={() => void approve(`${i}:${j}`, a)} />
             ))}
             {t.refused?.map((r, j) => (
               <span key={j} className="text-xs text-state-waiting">
-                {tr("Bỏ một đề xuất: {why}", { why: r })}
+                {tr("Bỏ một đề xuất: {why}", { why: tr(r.text, r.params) })}
               </span>
             ))}
           </div>
@@ -107,6 +113,11 @@ export function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repo
           placeholder={tr("Hỏi bot…")}
           aria-label={tr("Tin nhắn cho bot")}
         />
+        {bot.turns.length > 0 && !bot.busy && (
+          <Button variant="ghost" onClick={bot.clear}>
+            {tr("Cuộc trò chuyện mới")}
+          </Button>
+        )}
         {bot.busy ? (
           <Button variant="outline" onClick={bot.cancel}>
             {tr("Dừng")}

@@ -2405,4 +2405,12 @@ export const en: Record<string, string> = {
   "Bỏ một đề xuất: {why}": "A proposal was dropped: {why}",
   "Hỏi bot…": "Ask the bot…",
   "Tin nhắn cho bot": "Message to the bot",
+  "thư mục {path} không phải repo bạn đã mở": "the folder {path} is not a repo you have opened",
+  "task cần tiêu đề tối đa 200 byte": "a task needs a title of at most 200 bytes",
+  "task cần prompt tối đa 128 KiB": "a task needs a prompt of at most 128 KiB",
+  "không có quy trình {id}": "there is no workflow {id}",
+  "lần chạy cần việc tối đa 16 KiB": "a run needs a task of at most 16 KiB",
+  "ticket tối đa 200 byte": "a ticket is at most 200 bytes",
+  "đề xuất chỉ là task hoặc lần chạy": "a proposal is a task or a run",
+  "Cuộc trò chuyện mới": "New conversation",
 };
