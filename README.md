@@ -105,12 +105,17 @@ You also need the [`claude` CLI](https://claude.com/claude-code) in your `PATH`.
 
 ### Remote machine
 
-`iketerm-host` is the host alone, with no window and no GUI libraries (it runs on a server with no screen). Build it on the machine, or build it elsewhere for the same OS and copy it into the `PATH` there (CI also keeps one per OS as a build artifact for 14 days):
+`iketerm-host` is the host alone, with no window and no GUI libraries (it runs on a server with no screen). Each release in [ikeTerm-releases](https://github.com/hakienit/ikeTerm-releases/releases/latest) has it for macOS (Apple silicon, `iketerm-host-macos-aarch64`), Linux (x86_64, `iketerm-host-linux-x86_64`) and Windows (x64, `iketerm-host-windows-x86_64.exe`). Put it in the `PATH` of that machine as `iketerm-host` (or give its path in Settings), make it executable, and check it:
+
+```sh
+chmod +x iketerm-host && ./iketerm-host version   # macOS: xattr -d com.apple.quarantine iketerm-host first
+```
+
+Use the same version as the ikeTerm that connects to it. To build it yourself on that machine:
 
 ```sh
 cd src-tauri
 cargo build --release --no-default-features --bin iketerm-host   # target/release/iketerm-host
-target/release/iketerm-host version
 ```
 
 Log in once with `claude` on that machine (it runs the agents). The first time you connect, `ssh` must already know the machine's key: run `ssh user@machine true` once in a terminal (the Test connection button shows the exact line). Then add the host in Settings.

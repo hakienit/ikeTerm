@@ -6,6 +6,8 @@
 # Versions stay 0.0.N (N 1-99) until the official release.
 # The in-app updater reads latest.json from the latest release (endpoint in tauri.conf.json).
 # `--add-windows` adds the Windows build to a release that has only macOS (same version, same commit).
+# iketerm-host (the host alone, for a remote machine) is taken from the ci run of the same commit (job host-binary) for macOS, Linux and
+# Windows, so that run must have passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,6 +29,20 @@ if [ "$add_windows" = "--add-windows" ]; then
 elif gh release view "v$version" --repo "$repo" >/dev/null 2>&1; then
   echo "v$version is already released in $repo"; exit 1
 fi
+
+# iketerm-host: the builds of the ci run of this commit, checked before anything is built here.
+ci=$(gh run list --repo "$code" --workflow ci.yml --commit "$commit" --json databaseId,conclusion -q '[.[] | select(.conclusion == "success")][0].databaseId')
+[ -n "$ci" ] || { echo "no passing ci run for $commit: iketerm-host is taken from it"; exit 1; }
+hosts=()
+for pair in macOS:macos-aarch64 Linux:linux-x86_64 Windows:windows-x86_64; do
+  os=${pair%%:*} name=iketerm-host-${pair#*:}
+  gh run download "$ci" --repo "$code" --name "iketerm-host-$os" --dir "$out/host-$os"
+  src=$(ls "$out/host-$os"/iketerm-host*)
+  [ "$os" = Windows ] && name="$name.exe"
+  cp "$src" "$out/$name"
+  chmod +x "$out/$name"
+  hosts+=("$out/$name")
+done
 
 # Windows: start the build now, it runs while macOS builds here.
 gh workflow run windows-build.yml --repo "$code" --ref main -f ref="$commit"
@@ -65,13 +81,13 @@ m["platforms"]["windows-x86_64-nsis"] = entry
 json.dump(m, open(path, "w"), indent=2)
 PY
 
-notes="ikeTerm $version for macOS (Apple silicon) and Windows (x64), built from $(git rev-parse --short HEAD)."
+notes="ikeTerm $version for macOS (Apple silicon) and Windows (x64), built from $(git rev-parse --short HEAD). iketerm-host (the host alone, for a remote machine reached over SSH): macOS (Apple silicon), Linux (x86_64), Windows (x64)."
 if [ "$add_windows" = "--add-windows" ]; then
-  gh release upload "v$version" "$exe" "$out/latest.json" --repo "$repo" --clobber
+  gh release upload "v$version" "$exe" "$out/latest.json" "${hosts[@]}" --repo "$repo" --clobber
   gh release edit "v$version" --repo "$repo" --notes "$notes"
 else
   dmg=$(ls src-tauri/target/release/bundle/dmg/ikeTerm_"$version"_*.dmg)
-  gh release create "v$version" "$dmg" "$bundle/ikeTerm.app.tar.gz" "$bundle/ikeTerm.app.tar.gz.sig" "$exe" "$out/latest.json" \
+  gh release create "v$version" "$dmg" "$bundle/ikeTerm.app.tar.gz" "$bundle/ikeTerm.app.tar.gz.sig" "$exe" "$out/latest.json" "${hosts[@]}" \
     --repo "$repo" --title "v$version" --notes "$notes"
 fi
 echo "published v$version: https://github.com/$repo/releases/tag/v$version"
