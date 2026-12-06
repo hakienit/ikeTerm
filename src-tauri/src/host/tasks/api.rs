@@ -443,6 +443,15 @@ impl Tasks {
                 let _ = self.log.append(None, "api.approved", json!({ "request": r.id, "made": id }));
                 self.api_request(&r.id)
             }
+            // refused as asked (the settings the user chose, a folder that is not there): it waits again, to approve otherwise or reject
+            Err(e) if e.code == ErrorCode::InvalidArgs => {
+                let _ = self.store.api_request_move(&r.id, "approved", "pending", None, Some(&e.message));
+                // its token was revoked meanwhile: the revoke rejected what waited then, and this must not wait after it
+                if self.store.api_tokens().is_ok_and(|l| !l.iter().any(|t| t.id == r.token_id)) {
+                    let _ = self.store.api_request_move(&r.id, "pending", "rejected", None, Some("the token was revoked"));
+                }
+                Err(e)
+            }
             Err(e) => {
                 let _ = self.store.api_request_move(&r.id, "approved", "failed", None, Some(&e.message));
                 let _ = self.log.append(None, "api.failed", json!({ "request": r.id }));
@@ -675,6 +684,12 @@ mod tests {
         let (st, body) = call(p, "GET", &format!("/v1/requests/{}", r.id), Some(&run), None);
         assert_eq!((st, body["request"]["result"].as_str()), (200, Some(made.id.as_str())));
         t.wfrun_cancel(&made.id).unwrap();
+        // refused for how it was asked to run: it waits again
+        let id = ask().1["request"]["id"].as_str().unwrap().to_string();
+        let bad = WfRunStart { runtime: Some("nope".into()), ..how.clone() };
+        assert_eq!(t.api_request_approve(&ApiRequestApprove { id: id.clone(), run: Some(bad) }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert_eq!(t.store.api_request(&id).unwrap().unwrap().state, "pending");
+        t.api_request_reject(&id, CLIENT_DESKTOP).unwrap();
         // one that cannot start is failed, with why
         let id = ask().1["request"]["id"].as_str().unwrap().to_string();
         t.workflow_delete(&wf.id).unwrap();

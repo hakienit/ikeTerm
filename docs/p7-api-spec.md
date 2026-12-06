@@ -37,6 +37,8 @@ Một script hay một bot trên chính máy này đọc được trạng thái 
 - Desktop hỏi hàng chờ 10 giây một lần (mục 6) và hiện thông báo hệ thống khi có yêu cầu mới. Hàng chờ nằm trong view Task của Agents, ở mục "Yêu cầu từ API".
 - Duyệt yêu cầu tạo task: host tạo task (chưa chạy). Duyệt yêu cầu chạy quy trình: mở hộp Chạy quy trình đã điền sẵn; bấm Chạy mới là duyệt, với quyền và giới hạn người dùng chọn ở đó. Từ chối: yêu cầu ghi `rejected`.
 - Một token có tối đa 20 yêu cầu đang chờ. Yêu cầu thứ 21 bị trả `429`.
+- Host từ chối cách chạy người dùng chọn (`invalid_args`, ví dụ thư mục không còn): yêu cầu quay lại `pending`, có lý do, để duyệt lại hay từ chối. Lỗi khác làm yêu cầu thành `failed`.
+- `api.request_list` cắt mỗi chữ của yêu cầu còn 300 ký tự, để danh sách luôn vừa một frame. `api.request_get` trả một yêu cầu đầy đủ.
 
 ## 5. Token
 
