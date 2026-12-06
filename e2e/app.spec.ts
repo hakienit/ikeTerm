@@ -476,6 +476,41 @@ test("Settings > Remote hosts: add with checks, test the connection, the first-c
   expect((await callsTo(page, "remote_host_delete")).at(-1)!.args.id).toBe("h3");
 });
 
+test("Settings, Integrations, Extensions: an installed Claude plugin with a manifest is a source, and its MCP servers are shown before install", async ({
+  page,
+}) => {
+  const manifest = {
+    schema: 1,
+    id: "acme.tracker",
+    name: "Tracker flow",
+    version: "2.0.0",
+    contributes: {
+      workflows: ["w.json"],
+      mcp: [{ name: "tracker", type: "http", url: "https://mcp.example.com/v1", headers: { Authorization: "Bearer ${TRACKER_TOKEN}" } }],
+    },
+    permissions: { level: "read", commands: [], network: ["mcp.example.com"], env: ["TRACKER_TOKEN"] },
+  };
+  await boot(page, {
+    extPlugins: [{ id: "tracker@acme", version: "2.0.0", path: "/plugins/tracker" }],
+    extPackages: { "/plugins/tracker": { manifest, bundles: [{ version: 2, workflow: { id: "w", name: "Track", stages: [] }, roles: [] }] } },
+  } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Phần mở rộng", exact: true }).click();
+  await page.locator("[data-setting-row]").filter({ hasText: "tracker@acme 2.0.0" }).getByRole("button", { name: "Xem và cài" }).click();
+  const review = page.getByRole("dialog");
+  await expect(review.getByTestId("ext-mcp")).toHaveText("tracker · https://mcp.example.com/v1");
+  await expect(review.getByTestId("ext-permissions")).toContainText("Gọi mạng tới mcp.example.com");
+  await expect(review.getByTestId("ext-permissions")).toContainText("Đọc biến môi trường TRACKER_TOKEN");
+  await review.getByRole("button", { name: "Duyệt quyền và cài" }).click();
+  expect((await callsTo(page, "extension_install")).at(-1)!.args.install.source).toBe("plugin:tracker@acme");
+  await expect(page.getByTestId("ext-acme.tracker")).toContainText("plugin:tracker@acme");
+  // an update reads the plugin again from where it is installed
+  await page.locator("[data-setting-row]").filter({ hasText: "Tracker flow" }).getByRole("button", { name: "Cập nhật" }).click();
+  await expect(review).toContainText("Cập nhật Tracker flow lên 2.0.0?");
+  await expect(review.getByRole("button", { name: "Cập nhật", exact: true })).toBeVisible();
+});
+
 test("Agents, Quy trình: a workflow of an extension runs within the permissions approved for it", async ({ page }) => {
   await boot(page, {
     hostWorkflows: true,

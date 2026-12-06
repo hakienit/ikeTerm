@@ -276,6 +276,9 @@ pub struct LimitsArg {
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionStart {
     pub task: String,
+    /// The `--mcp-config` of a step of an extension's workflow. Set by the host only: never read from a client.
+    #[serde(skip)]
+    pub mcp_config: Option<String>,
     /// A repo agent the run works as (Claude: `--agent`), by name: one plain word, never a flag. A headless run only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,

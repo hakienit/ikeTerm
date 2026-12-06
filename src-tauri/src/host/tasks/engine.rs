@@ -51,6 +51,8 @@ pub(super) struct RunCtx {
     max_parallel: usize,
     /// Role id to the repo agent its steps work as.
     agents: BTreeMap<String, String>,
+    /// Role id to the `--mcp-config` of its steps: the MCP servers of the extension the workflow came with that the role names.
+    mcp: BTreeMap<String, (String, Vec<String>)>,
     workflow: Workflow,
     roles: Vec<Role>,
     task: String,
@@ -128,7 +130,8 @@ impl Tasks {
         }
         let workflow = self.workflow_get(&a.workflow)?;
         // a workflow that came with an extension runs within what the user approved for it (Phase 6, G1)
-        if let Some(ext) = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.workflows.contains(&workflow.id)) {
+        let ext = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.workflows.contains(&workflow.id));
+        if let Some(ext) = &ext {
             wf::within_extension(a.permissions.as_ref(), &ext.permissions).map_err(|e| err(ErrorCode::Forbidden, e))?;
             if a.grant.is_some() {
                 return Err(err(ErrorCode::Forbidden, "an extension's workflow runs under the permissions approved for it, not a Grant"));
@@ -151,7 +154,16 @@ impl Tasks {
         }
         let used = wf::roles_used(&workflow);
         let roles: Vec<Role> = self.store.wf_roles().map_err(from_store)?.into_iter().filter(|r| used.contains(&r.id)).collect();
+        // the MCP servers of the extension, for the steps of a role that names them (G2)
+        let mcp: BTreeMap<String, (String, Vec<String>)> = ext
+            .as_ref()
+            .map(|e| {
+                let names = |r: &Role| e.mcp.iter().filter(|s| r.mcp.contains(&s.name)).map(|s| s.name.clone()).collect();
+                roles.iter().filter_map(|r| wf::step_mcp_config(&e.mcp, r).map(|c| (r.id.clone(), (c, names(r))))).collect()
+            })
+            .unwrap_or_default();
         let ctx = RunCtx {
+            mcp,
             runtime: a.runtime.clone().unwrap_or_else(|| "claude".into()),
             model: a.model.clone(),
             effort: a.effort.clone(),
@@ -769,6 +781,12 @@ impl Tasks {
         }
         let mut start = ctx.start_for(&child.id);
         start.agent = ctx.agents.get(role_id).cloned();
+        // the extension's MCP servers of the role: approved with the extension, so their tools need no asking in a headless step
+        if let Some((cfg, names)) = ctx.mcp.get(role_id) {
+            start.mcp_config = Some(cfg.clone());
+            let p = start.permissions.get_or_insert_with(Default::default);
+            p.allow.extend(names.iter().map(|n| format!("mcp__{n}")));
+        }
         // a role's own model holds when the run names none and no repo agent stands for the role
         if start.model.is_none() && start.agent.is_none() {
             start.model = ctx.roles.iter().find(|r| r.id == role_id).and_then(|r| r.model.clone());

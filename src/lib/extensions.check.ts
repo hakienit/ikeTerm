@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/extensions.check.ts
-import { installArgs, isGitUrl, isWider, permissionLines, type ExtPermissions } from "./extensions.ts";
+import { installArgs, isGitUrl, isWider, mcpLines, permissionLines, type ExtPermissions } from "./extensions.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -44,4 +44,18 @@ eq(
 );
 const pkg = { manifest: { schema: 1, id: "a.b", name: "A", version: "1", permissions: p("read") }, bundles: [] };
 eq(installArgs(pkg, " /src/a ").install.source, "/src/a", "the source is trimmed");
+// an MCP server is new when its name or its URL is
+const t = { name: "t", type: "http" as const, url: "https://a.example.com" };
+eq(
+  mcpLines([t], [t]).map((l) => l.wider),
+  [false],
+  "same server",
+);
+eq(
+  mcpLines([{ ...t, url: "https://b.example.com" }], [t]).map((l) => l.wider),
+  [true],
+  "another URL",
+);
+eq(isWider(p("read"), p("read"), [t], []), true, "a new server asks again");
+eq(isWider(p("read"), p("read"), [], [t]), false, "a server gone does not");
 console.log("extensions.check: ok");

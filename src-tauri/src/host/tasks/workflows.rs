@@ -173,6 +173,7 @@ impl Tasks {
             permissions: m.permissions.clone(),
             workflows: flows.iter().map(|w| w.id.clone()).collect(),
             roles: roles.iter().map(|r| r.id.clone()).collect(),
+            mcp: m.contributes.mcp.clone(),
             installed_at: crate::host::time::now_iso(),
         };
         self.store.ext_apply(&m.id, Some(&ext), &drop_w, &drop_r, &roles, &flows).map_err(from_store)?;

@@ -583,6 +583,7 @@ impl Tasks {
         req.env = a.env.clone();
         req.env_remove = a.env_remove.clone();
         req.agent = a.agent.clone();
+        req.mcp_config = a.mcp_config.clone();
         let proposing = purpose == Purpose::Proposal;
         match purpose {
             Purpose::Plain => {}

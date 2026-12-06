@@ -7,7 +7,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { PickSelect } from "@/components/PickSelect";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { tr } from "@/lib/i18n";
-import { installArgs, isGitUrl, isWider, permissionLines, type ExtPackage, type ExtPermissions, type Extension } from "@/lib/extensions";
+import { installArgs, isGitUrl, isWider, mcpLines, permissionLines, type ExtPackage, type ExtPermissions, type Extension } from "@/lib/extensions";
+
+type ExtPlugin = { id: string; version: string; path: string };
 import { LOCAL_HOST } from "@/lib/workflows";
 import { cn } from "@/lib/utils";
 import { Card, SettingRow } from "../ui";
@@ -45,8 +47,12 @@ export function Extensions() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<Review | null>(null);
+  const [plugins, setPlugins] = useState<ExtPlugin[]>([]);
 
-  useEffect(() => void invoke<RemoteHost[]>("remote_hosts").then(setHosts, () => setHosts([])), []);
+  useEffect(() => {
+    void invoke<RemoteHost[]>("remote_hosts").then(setHosts, () => setHosts([]));
+    void invoke<ExtPlugin[]>("extension_plugins").then(setPlugins, () => setPlugins([]));
+  }, []);
   async function load(on = hostId) {
     setList(null);
     setError(null);
@@ -60,14 +66,22 @@ export function Extensions() {
   }
   useEffect(() => void load(hostId), [hostId]);
 
-  /** Reads an extension from a folder of this machine, or clones a git URL first, and opens the review. */
+  /** Reads an extension from a folder of this machine, a git URL (cloned first) or an installed Claude plugin (`plugin:<id>`), and opens
+   * the review. */
   async function read(from: string, key: string) {
     const s = from.trim();
     if (!s || busy) return;
     setBusy(key);
     setError(null);
     try {
-      const pkg = await invoke<ExtPackage>(isGitUrl(s) ? "extension_clone" : "extension_read", isGitUrl(s) ? { url: s } : { path: s });
+      let pkg: ExtPackage;
+      if (isGitUrl(s)) pkg = await invoke<ExtPackage>("extension_clone", { url: s });
+      else if (s.startsWith("plugin:")) {
+        const id = s.slice("plugin:".length);
+        const found = (await invoke<ExtPlugin[]>("extension_plugins")).find((p) => p.id === id);
+        if (!found) throw new Error(tr("Plugin {id} không còn được cài cho tài khoản này.", { id }));
+        pkg = await invoke<ExtPackage>("extension_read", { path: found.path });
+      } else pkg = await invoke<ExtPackage>("extension_read", { path: s });
       setReview({ pkg, source: s, old: list?.find((e) => e.id === pkg.manifest.id) ?? null });
     } catch (e) {
       setError(String(e));
@@ -110,7 +124,7 @@ export function Extensions() {
   }
 
   const spin = (key: string) => busy === key && <LoaderCircle className="animate-spin" />;
-  const wider = review?.old ? isWider(review.pkg.manifest.permissions, review.old.permissions) : true;
+  const wider = review?.old ? isWider(review.pkg.manifest.permissions, review.old.permissions, review.pkg.manifest.contributes?.mcp, review.old.mcp) : true;
   return (
     <>
       <Card title={tr("Phần mở rộng")}>
@@ -166,6 +180,18 @@ export function Extensions() {
           </SettingRow>
         )}
       </Card>
+      {plugins.length > 0 && (
+        <Card title={tr("Plugin Claude có phần mở rộng")}>
+          {plugins.map((p) => (
+            <SettingRow key={p.id} title={`${p.id} ${p.version}`} description={p.path} keywords="extension plugin">
+              <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void read(`plugin:${p.id}`, `plugin:${p.id}`)}>
+                {spin(`plugin:${p.id}`)}
+                {tr("Xem và cài")}
+              </Button>
+            </SettingRow>
+          ))}
+        </Card>
+      )}
       <Card title={tr("Cài phần mở rộng")}>
         <SettingRow
           htmlFor="set-ext-source"
@@ -213,6 +239,19 @@ export function Extensions() {
                 <span className="font-semibold">{review.old && !wider ? tr("Quyền không đổi hoặc ít hơn bản đã duyệt") : tr("Phần mở rộng này được làm")}</span>
                 <Permissions p={review.pkg.manifest.permissions} old={review.old?.permissions ?? null} />
               </div>
+              {!!review.pkg.manifest.contributes?.mcp?.length && (
+                <div className="grid gap-1">
+                  <span className="font-semibold">{tr("Máy chủ MCP cho các bước")}</span>
+                  <ul className="text-xs" data-testid="ext-mcp">
+                    {mcpLines(review.pkg.manifest.contributes.mcp, review.old?.mcp ?? null).map((l) => (
+                      <li key={l.name} className={cn(review.old && l.wider && "font-semibold text-state-waiting")}>
+                        {l.name} · {l.url}
+                        {review.old && l.wider && ` · ${tr("mới")}`}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="grid gap-1">
                 <span className="font-semibold">{tr("Quy trình sẽ thêm")}</span>
                 <ul className="text-xs">

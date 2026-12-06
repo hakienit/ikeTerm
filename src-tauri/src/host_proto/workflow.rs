@@ -204,6 +204,22 @@ pub struct ExtContributes {
     /// Paths, in the extension's folder, of `WorkflowBundle` files.
     #[serde(default)]
     pub workflows: Vec<String>,
+    /// MCP servers (G2): HTTP or SSE only, given to the steps of a role that names them in `mcp`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<ExtMcp>,
+}
+
+/// An MCP server of an extension. `headers` only reference `${VAR}`s the manifest asked for in `env`: no secret is in the manifest, and
+/// Claude Code fills them in from the host's environment when a step runs.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtMcp {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
 }
 
 /// `iketerm-extension.json`.
@@ -244,6 +260,9 @@ pub struct Extension {
     pub permissions: ExtPermissions,
     pub workflows: Vec<String>,
     pub roles: Vec<String>,
+    /// Its MCP servers, as approved.
+    #[serde(default)]
+    pub mcp: Vec<ExtMcp>,
     pub installed_at: String,
 }
 

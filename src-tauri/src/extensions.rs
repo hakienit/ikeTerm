@@ -93,6 +93,36 @@ pub fn extension_clone(app: AppHandle, url: String) -> Result<ExtPackage, String
     read
 }
 
+/// A Claude Code plugin of the active account that is an extension too (it has `iketerm-extension.json`).
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtPlugin {
+    pub id: String,
+    pub version: String,
+    pub path: String,
+}
+
+/// The installed plugins (`plugins/installed_plugins.json` of a Claude config folder) that carry an extension manifest.
+pub fn plugins_in(claude_dir: &Path) -> Vec<ExtPlugin> {
+    let Ok(text) = read_small(&claude_dir.join("plugins").join("installed_plugins.json")) else { return vec![] };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return vec![] };
+    let mut out = vec![];
+    for (id, installs) in v["plugins"].as_object().into_iter().flatten() {
+        for i in installs.as_array().into_iter().flatten() {
+            let Some(path) = i["installPath"].as_str() else { continue };
+            if Path::new(path).join(MANIFEST).is_file() {
+                out.push(ExtPlugin { id: id.clone(), version: i["version"].as_str().unwrap_or("").to_string(), path: path.to_string() });
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command(async)]
+pub fn extension_plugins(app: AppHandle) -> Result<Vec<ExtPlugin>, String> {
+    Ok(plugins_in(&crate::activity::active_claude_dir(&app)?.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +153,18 @@ mod tests {
         }
         assert!(!git_url("-uhttps://x") && !git_url("file:///etc") && !git_url("https://a b") && git_url("https://github.com/acme/x.git"));
         assert!(!git_url("https://u:token@github.com/acme/x.git"), "a token is never kept as the source");
+        // the installed plugins that are extensions too
+        let claude = d.join("claude");
+        std::fs::create_dir_all(claude.join("plugins")).unwrap();
+        let other = d.join("plain-plugin");
+        std::fs::create_dir_all(&other).unwrap();
+        let installed = serde_json::json!({ "version": 2, "plugins": {
+            "acme@market": [{ "scope": "user", "installPath": d.join("ext").to_string_lossy(), "version": "1.0.0" }],
+            "plain@market": [{ "scope": "user", "installPath": other.to_string_lossy(), "version": "2.0.0" }],
+        }});
+        std::fs::write(claude.join("plugins/installed_plugins.json"), installed.to_string()).unwrap();
+        assert_eq!(plugins_in(&claude), vec![ExtPlugin { id: "acme@market".into(), version: "1.0.0".into(), path: d.join("ext").to_string_lossy().into() }]);
+        assert!(plugins_in(&d.join("nowhere")).is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -117,3 +117,48 @@ Hộp Chạy quy trình giới hạn lựa chọn theo quyền đó. Host vẫn 
   - Cap `extensions` trong `hello`: host cũ (v0.0.13) đóng kết nối khi gặp lệnh lạ, nên Desktop không gửi `extension.*` tới host không có cap này và nói lý do.
 - Chưa làm (so với 6.2): role không mang trường `extension`, và màn Framework chưa hiện nguồn của quy trình. Quy trình của phần mở rộng hiện chỉ mang nguồn trong `workflow.list`.
 - Chưa kiểm: clone git thật (e2e dùng mock), cài lên host từ xa thật. `git clone` không có giới hạn thời gian.
+
+## 7. G2: MCP server và nguồn plugin (spec chốt 2026-12-06)
+
+| Câu hỏi | Quyết định |
+| --- | --- |
+| MCP chạy thế nào | **`--mcp-config` riêng mỗi bước**, kèm `--strict-mcp-config`: bước chỉ thấy server đã khai báo. Không sửa cấu hình MCP của người dùng. |
+| Loại server | **Chỉ HTTP và SSE**, tới tên miền có trong `permissions.network`. Không chạy tiến trình nào trên máy. |
+| Nguồn marketplace | **Plugin Claude đã cài có `iketerm-extension.json`**: tab Phần mở rộng liệt kê chúng; Cài thì mở hộp duyệt quyền như nguồn thư mục. |
+
+### 7.1. Manifest
+
+```json
+"contributes": {
+  "workflows": ["workflows/release.json"],
+  "mcp": [
+    { "name": "tracker", "type": "http", "url": "https://mcp.example.com/v1", "headers": { "Authorization": "Bearer ${TRACKER_TOKEN}" } }
+  ]
+}
+```
+
+- `name`: chữ thường, số, `-` và `_`, duy nhất trong phần mở rộng. Tối đa 8 server.
+- `type`: `http` hoặc `sse`. `url` là `https://`, và tên máy của nó phải nằm trong `permissions.network`.
+- `headers`: giá trị chỉ được tham chiếu biến bằng `${TÊN}`, và mỗi tên phải nằm trong `permissions.env`. Không có bí mật nào nằm trong manifest hay trong cơ sở dữ liệu. Claude Code tự mở rộng biến lúc chạy, từ môi trường của host.
+
+### 7.2. Bước nào dùng server nào
+
+Một bước của quy trình do phần mở rộng thêm dùng server có tên nằm trong `role.mcp` của role chạy bước đó. Host ghi cấu hình MCP của bước vào lệnh (`--mcp-config <json>`, `--strict-mcp-config`). Bước của role không xin server nào thì không có `--mcp-config`, như hiện nay. Quy trình không phải của phần mở rộng không đổi gì.
+
+### 7.3. Nguồn plugin
+
+Desktop đọc `installed_plugins.json` của tài khoản đang dùng, lọc plugin có `iketerm-extension.json` trong `installPath`. Nguồn được ghi là `plugin:<id>`. Cập nhật thì đọc lại `installPath` của plugin; cập nhật plugin vẫn qua tab Plugin.
+
+### 7.4. Kiểm
+
+- Rust: manifest có `mcp` (URL ngoài `network`, header có chữ thường không phải `${…}`, biến không xin, `type` lạ); bước của role xin server thì có `--mcp-config` đúng và `--strict-mcp-config`; bước khác thì không.
+- e2e: màn duyệt hiện server MCP; danh sách plugin có manifest, cài từ đó.
+
+### 7.5. Đã làm (IKE-177)
+
+- Host: `contributes.mcp` được kiểm khi cài (chỉ `http`/`sse`, URL `https` tới tên miền trong `network`, header chỉ là `${BIẾN}` đã xin trong `env`, tên không trùng). Bước của role có `mcp` nhận `--mcp-config` riêng với đúng các server đó, `--strict-mcp-config`, và `mcp__<tên>` trong danh sách công cụ được phép. Bước khác không có.
+- Desktop: `extension_plugins` đọc `plugins/installed_plugins.json` của tài khoản đang dùng; thẻ "Plugin Claude có phần mở rộng" mở màn duyệt; nguồn ghi `plugin:<id>`, cập nhật đọc lại thư mục cài của plugin.
+- Màn duyệt có mục "Máy chủ MCP cho các bước"; một bản cập nhật thêm server hay đổi URL thì phải duyệt lại.
+- Kiểm: test Rust cho manifest, cấu hình MCP của bước, lệnh của adapter Claude; e2e cho màn duyệt MCP và cài từ plugin.
+
+Chưa kiểm: một bước thật gọi một server MCP thật qua Claude (cần một server HTTP và tài khoản; chạy tay sau).

@@ -946,7 +946,7 @@ fn manifest(id: &str, version: &str, level: &str, commands: &[&str], flows: usiz
         name: "Release flow".into(),
         version: version.into(),
         description: String::new(),
-        contributes: ExtContributes { workflows: (0..flows).map(|i| format!("workflows/{i}.json")).collect() },
+        contributes: ExtContributes { workflows: (0..flows).map(|i| format!("workflows/{i}.json")).collect(), ..Default::default() },
         permissions: ExtPermissions { level: level.into(), commands: commands.iter().map(|c| c.to_string()).collect(), network: vec![], env: vec![] },
     }
 }
@@ -1013,4 +1013,35 @@ fn an_extension_adds_workflows_and_roles_that_run_within_its_permissions_and_go_
     let short = ExtInstall { manifest: manifest("acme.x", "1", "edit", &[], 2), bundles: vec![bundle("X", "r2")], source: "s".into() };
     assert!(t.extension_install(&short).is_err());
     assert!(t.extension_list().unwrap().is_empty());
+}
+
+#[test]
+fn a_step_of_an_extension_gets_the_mcp_servers_its_role_names_and_no_other() {
+    let d = std::env::temp_dir().join(format!("iketerm-engine-extmcp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(Canned(seen.clone())));
+    let t = Tasks::with_registry(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    let mut m = manifest("acme.mcp", "1.0.0", "edit", &[], 1);
+    m.permissions.network = vec!["mcp.example.com".into()];
+    m.permissions.env = vec!["TRACKER_TOKEN".into()];
+    let server = ExtMcp { name: "tracker".into(), kind: "http".into(), url: "https://mcp.example.com/v1".into(), headers: [("Authorization".to_string(), "Bearer ${TRACKER_TOKEN}".to_string())].into() };
+    m.contributes.mcp = vec![server];
+    let user = Role { id: "ext-user".into(), name: "User".into(), instruction: "Use the tracker.".into(), mcp: vec!["tracker".into()], ..Default::default() };
+    let plain = Role { id: "ext-plain".into(), name: "Plain".into(), instruction: "Write.".into(), ..Default::default() };
+    let w = Workflow { id: "wf-x".into(), name: "Tracked".into(), description: String::new(), stages: vec![stage("s1", Arrangement::Sequence, &[("a", "ext-user", "look"), ("b", "ext-plain", "write")])], builtin: None };
+    let e = t.extension_install(&ExtInstall { manifest: m, bundles: vec![WorkflowBundle { version: SCHEMA_VERSION, workflow: w, roles: vec![user, plain] }], source: "/src/mcp".into() }).unwrap();
+    assert_eq!(e.mcp.len(), 1);
+    let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
+    let r = t.wfrun_start(&WfRunStart { workflow: e.workflows[0].clone(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit), ..Default::default() }, "desktop").unwrap();
+    wait_for("the run to end", || run_state(&t, &r.id) != WfState::Running);
+    let sent = seen.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    let cfg: Value = serde_json::from_str(sent[0].mcp_config.as_deref().expect("the tracker's step has it")).unwrap();
+    assert_eq!(cfg["mcpServers"]["tracker"]["url"], "https://mcp.example.com/v1");
+    assert_eq!(cfg["mcpServers"]["tracker"]["headers"]["Authorization"], "Bearer ${TRACKER_TOKEN}", "a variable, never its value");
+    assert_eq!(sent[0].permissions.allow, ["mcp__tracker"]);
+    assert_eq!((sent[1].mcp_config.as_ref(), sent[1].permissions.allow.len()), (None, 0), "a role that names no server gets none");
 }

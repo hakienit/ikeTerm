@@ -3,6 +3,8 @@
 export type WorkflowBundle = { version: number; workflow: { name: string } & Record<string, unknown>; roles: unknown[] };
 
 export type ExtLevel = "read" | "edit" | "run";
+/** An MCP server of an extension: HTTP or SSE, headers only naming variables. */
+export type ExtMcp = { name: string; type: "http" | "sse"; url: string; headers?: Record<string, string> };
 export type ExtPermissions = { level: ExtLevel; commands?: string[]; network?: string[]; env?: string[] };
 export type ExtManifest = {
   schema: number;
@@ -10,7 +12,7 @@ export type ExtManifest = {
   name: string;
   version: string;
   description?: string;
-  contributes?: { workflows?: string[] };
+  contributes?: { workflows?: string[]; mcp?: ExtMcp[] };
   permissions: ExtPermissions;
 };
 /** What `extension_read` gives: the manifest and the bundles it names. */
@@ -24,6 +26,7 @@ export type Extension = {
   permissions: ExtPermissions;
   workflows: string[];
   roles: string[];
+  mcp?: ExtMcp[];
   installedAt: string;
 };
 
@@ -43,8 +46,13 @@ export function permissionLines(p: ExtPermissions, old: ExtPermissions | null = 
   return lines;
 }
 
-/** Whether an update asks for more than was approved: then the user approves again. */
-export const isWider = (next: ExtPermissions, old: ExtPermissions) => permissionLines(next, old).some((l) => l.wider);
+/** The MCP servers, each with whether it is new against the ones approved before (none: a first install). */
+export const mcpLines = (next: ExtMcp[] = [], old: ExtMcp[] | null = null) =>
+  next.map((s) => ({ name: s.name, url: s.url, wider: !old || !old.some((o) => o.name === s.name && o.url === s.url) }));
+
+/** Whether an update asks for more than was approved (a permission or an MCP server): then the user approves again. */
+export const isWider = (next: ExtPermissions, old: ExtPermissions, nextMcp: ExtMcp[] = [], oldMcp: ExtMcp[] = []) =>
+  permissionLines(next, old).some((l) => l.wider) || mcpLines(nextMcp, oldMcp).some((l) => l.wider);
 
 /** A git URL clones; anything else is a folder on this machine. */
 export const isGitUrl = (s: string) => /^(https:\/\/|ssh:\/\/|git@)/.test(s.trim());

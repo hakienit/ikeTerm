@@ -86,6 +86,8 @@ pub struct RunRequest {
     pub tools_only: bool,
     /// A repo agent to work as (Claude: `--agent <name>`).
     pub agent: Option<String>,
+    /// MCP servers the run has, and none else (Claude: `--mcp-config <json>` and `--strict-mcp-config`).
+    pub mcp_config: Option<String>,
 }
 
 impl RunRequest {
@@ -108,6 +110,7 @@ impl RunRequest {
             json_schema: None,
             tools_only: false,
             agent: None,
+            mcp_config: None,
         }
     }
 }

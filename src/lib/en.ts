@@ -2345,4 +2345,8 @@ export const en: Record<string, string> = {
     "The workflows and roles of {name} are removed from the host. Runs already made stay.",
   "Quy trình của phần mở rộng {id}: chỉ trong quyền đã duyệt cho nó.": "A workflow of the extension {id}: only within the permissions approved for it.",
   "Lệnh: {list}.": "Commands: {list}.",
+  "Plugin {id} không còn được cài cho tài khoản này.": "The plugin {id} is no longer installed for this account.",
+  "Máy chủ MCP cho các bước": "MCP servers for the steps",
+  "Plugin Claude có phần mở rộng": "Claude plugins that are extensions",
+  "Xem và cài": "Review and install",
 };

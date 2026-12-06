@@ -281,6 +281,7 @@ pub fn run() {
             pty_host::extension_remove,
             extensions::extension_read,
             extensions::extension_clone,
+            extensions::extension_plugins,
             pty_host::framework_import,
             pty_host::wfrun_start,
             pty_host::wfrun_get,

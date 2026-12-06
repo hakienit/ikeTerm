@@ -229,6 +229,11 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         args.push("--tools".into());
         args.extend(req.permissions.allow.iter().cloned());
         args.push("--strict-mcp-config".into());
+    } else if let Some(cfg) = &req.mcp_config {
+        if cfg.len() > 64 * 1024 || serde_json::from_str::<Value>(cfg).is_err() {
+            return Err(RuntimeError::Invalid("the MCP configuration is not JSON, or over 64 KiB".into()));
+        }
+        args.extend(["--mcp-config".into(), cfg.clone(), "--strict-mcp-config".into()]);
     }
     if let Some(n) = req.limits.max_turns {
         args.extend(["--max-turns".into(), n.to_string()]);

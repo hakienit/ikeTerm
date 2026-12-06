@@ -682,3 +682,14 @@ fn real_claude_repo_agent_haiku() {
     assert!(result.as_deref().unwrap_or("").contains("PROBE-LOADED"), "the agent did not speak with the words of its file: {result:?}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_run_with_mcp_servers_has_them_and_no_other() {
+    let mut r = request("p");
+    r.mcp_config = Some(r#"{"mcpServers":{"t":{"type":"http","url":"https://x.example.com"}}}"#.into());
+    let a = build(&launcher(), &r).unwrap().args;
+    let i = a.iter().position(|x| x == "--mcp-config").expect("--mcp-config");
+    assert!(a[i + 1].contains("x.example.com") && a.iter().any(|x| x == "--strict-mcp-config"));
+    r.mcp_config = Some("not json".into());
+    assert!(matches!(build(&launcher(), &r), Err(RuntimeError::Invalid(_))));
+}

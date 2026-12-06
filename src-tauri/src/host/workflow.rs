@@ -229,7 +229,81 @@ pub fn validate_manifest(m: &ExtManifest) -> Result<(), String> {
     if let Some(v) = p.env.iter().find(|v| !var(v)) {
         return Err(format!("{} is not an environment variable name like API_TOKEN", v.chars().take(60).collect::<String>()));
     }
+    check_mcp(m)
+}
+
+/// The host of an `https://` URL, with no user, password or port.
+fn https_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.contains('@') {
+        return None;
+    }
+    let host = authority.split(':').next()?;
+    (!host.is_empty()).then_some(host)
+}
+
+/// The `${VAR}` names in a header value, or none when the value holds anything but those and a short plain word (`Bearer `): a literal
+/// token is never kept.
+fn header_vars(v: &str) -> Option<Vec<String>> {
+    let (mut vars, mut rest, mut s) = (vec![], String::new(), v);
+    while let Some(i) = s.find("${") {
+        rest.push_str(&s[..i]);
+        let end = s[i..].find('}')? + i;
+        vars.push(s[i + 2..end].to_string());
+        s = &s[end + 1..];
+    }
+    rest.push_str(s);
+    (!vars.is_empty() && rest.len() <= 20 && rest.chars().all(|c| c.is_ascii_alphabetic() || c == ' ')).then_some(vars)
+}
+
+fn check_mcp(m: &ExtManifest) -> Result<(), String> {
+    let p = &m.permissions;
+    if m.contributes.mcp.len() > 8 {
+        return Err("an extension adds at most 8 MCP servers".into());
+    }
+    let mut names = HashSet::new();
+    for s in &m.contributes.mcp {
+        if !plain_id(&s.name) || !names.insert(s.name.as_str()) {
+            return Err("an MCP server name is letters, digits, - and _, once in an extension".into());
+        }
+        if s.kind != "http" && s.kind != "sse" {
+            return Err(format!("the MCP server {} is http or sse: an extension runs no program", s.name));
+        }
+        let host = (s.url.len() <= 500 && one_line(&s.url)).then(|| https_host(&s.url)).flatten();
+        let Some(host) = host else { return Err(format!("the MCP server {} has an https:// URL with no user or password in it", s.name)) };
+        if !p.network.iter().any(|d| d.eq_ignore_ascii_case(host)) {
+            return Err(format!("the MCP server {} reaches {host}, which the extension did not ask for in network", s.name));
+        }
+        if s.headers.len() > 8 {
+            return Err(format!("the MCP server {} has at most 8 headers", s.name));
+        }
+        for (k, v) in &s.headers {
+            if k.is_empty() || k.len() > 100 || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return Err(format!("{} is not a header name", k.chars().take(40).collect::<String>()));
+            }
+            let Some(vars) = header_vars(v) else {
+                return Err(format!("the header {k} of {} holds a value: it may only name variables, as Bearer ${{TOKEN}}", s.name));
+            };
+            if let Some(x) = vars.iter().find(|x| !p.env.contains(x)) {
+                return Err(format!("the header {k} of {} names {x}, which the extension did not ask for in env", s.name));
+            }
+        }
+    }
     Ok(())
+}
+
+/// The `--mcp-config` of a step of an extension's workflow: the servers of the extension its role names in `mcp`, or none.
+pub fn step_mcp_config(servers: &[ExtMcp], role: &Role) -> Option<String> {
+    let mut out = serde_json::Map::new();
+    for s in servers.iter().filter(|s| role.mcp.contains(&s.name)) {
+        let mut v = serde_json::json!({ "type": s.kind, "url": s.url });
+        if !s.headers.is_empty() {
+            v["headers"] = serde_json::json!(s.headers);
+        }
+        out.insert(s.name.clone(), v);
+    }
+    (!out.is_empty()).then(|| serde_json::json!({ "mcpServers": out }).to_string())
 }
 
 /// Whether a run of an extension's workflow, started with `p`, stays within what the user approved for the extension. The three levels are
@@ -424,6 +498,28 @@ mod extension_tests {
         assert!(within_extension(Some(&run), &ok("run", &["Bash(git status)"])).is_err());
         assert!(within_extension(Some(&p(Some("bypassPermissions"), &[], &[])), &ok("run", &[])).is_err());
         assert!(within_extension(Some(&p(None, &["Edit"], &[])), &ok("run", &[])).is_err());
+    }
+
+    #[test]
+    fn an_mcp_server_is_https_to_a_domain_asked_for_with_headers_that_only_name_variables() {
+        let server = |url: &str, headers: &[(&str, &str)]| ExtMcp { name: "tracker".into(), kind: "http".into(), url: url.into(), headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let with = |s: ExtMcp| m(|x| x.contributes.mcp = vec![s]);
+        assert_eq!(with(server("https://api.example.com/mcp", &[("Authorization", "Bearer ${API_TOKEN}")])), Ok(()));
+        for (what, bad) in [
+            ("http", with(server("http://api.example.com/mcp", &[]))),
+            ("another domain", with(server("https://evil.example.org/mcp", &[]))),
+            ("a user in the URL", with(server("https://u:p@api.example.com/mcp", &[]))),
+            ("a literal token", with(server("https://api.example.com/mcp", &[("Authorization", "Bearer abc123")]))),
+            ("a variable not asked for", with(server("https://api.example.com/mcp", &[("Authorization", "Bearer ${OTHER}")]))),
+            ("stdio", with(ExtMcp { kind: "stdio".into(), ..server("https://api.example.com/mcp", &[]) })),
+        ] {
+            assert!(bad.is_err(), "{what} should be refused");
+        }
+        let role = |mcp: &[&str]| Role { id: "r".into(), name: "R".into(), mcp: mcp.iter().map(|x| x.to_string()).collect(), ..Default::default() };
+        let servers = [server("https://api.example.com/mcp", &[("Authorization", "Bearer ${API_TOKEN}")])];
+        let cfg: serde_json::Value = serde_json::from_str(&step_mcp_config(&servers, &role(&["tracker"])).unwrap()).unwrap();
+        assert_eq!(cfg, serde_json::json!({ "mcpServers": { "tracker": { "type": "http", "url": "https://api.example.com/mcp", "headers": { "Authorization": "Bearer ${API_TOKEN}" } } } }));
+        assert_eq!(step_mcp_config(&servers, &role(&["github"])), None);
     }
 
     #[test]
