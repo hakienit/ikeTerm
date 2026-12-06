@@ -964,6 +964,13 @@ fn an_extension_adds_workflows_and_roles_that_run_within_its_permissions_and_go_
         t.extension_install(&ExtInstall { manifest: manifest("acme.release", version, level, commands, 1), bundles: vec![bundle(name, "ext-role")], source: "/src/acme".into() })
     };
     let e = install("1.0.0", "edit", &[], "Release").unwrap();
+    // a host with only an extension's workflows still takes the Framework, once
+    let feature = Workflow { id: "fw-feature".into(), name: "Feature".into(), description: String::new(), stages: vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "x")])], builtin: None };
+    t.framework_import(&FrameworkImport { roles: vec![], workflows: vec![feature.clone()] }).unwrap();
+    assert_eq!(t.framework_import(&FrameworkImport { roles: vec![], workflows: vec![feature] }).unwrap_err().code, ErrorCode::Exists);
+    // a source with a token in it is never kept
+    let tokened = ExtInstall { manifest: manifest("acme.tok", "1", "edit", &[], 1), bundles: vec![bundle("T", "r3")], source: "https://u:tok@example.com/x.git".into() };
+    assert!(t.extension_install(&tokened).unwrap_err().message.contains("token"));
     assert_eq!((e.workflows.len(), e.roles.as_slice(), e.source.as_str()), (1, &["ext-role".to_string()][..], "/src/acme"));
     let listed = t.workflow_list().unwrap();
     let mine = listed.iter().find(|w| w.id == e.workflows[0]).unwrap();
@@ -981,6 +988,7 @@ fn an_extension_adds_workflows_and_roles_that_run_within_its_permissions_and_go_
     let run = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec!["Bash(npm test)".into()], deny: vec![] };
     let bypass = PermissionsArg { mode: Some("bypassPermissions".into()), ..Default::default() };
     assert!(start(Some(edit.clone()), None).is_ok());
+    assert_eq!(start(None, None).unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(start(Some(run.clone()), None).unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(start(Some(bypass), None).unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(start(Some(edit), Some(Grant::default())).unwrap_err().code, ErrorCode::Forbidden);

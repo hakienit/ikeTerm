@@ -67,8 +67,7 @@ export function Extensions() {
     setBusy(key);
     setError(null);
     try {
-      const dir = isGitUrl(s) ? await invoke<string>("extension_clone", { url: s }) : s;
-      const pkg = await invoke<ExtPackage>("extension_read", { path: dir });
+      const pkg = await invoke<ExtPackage>(isGitUrl(s) ? "extension_clone" : "extension_read", isGitUrl(s) ? { url: s } : { path: s });
       setReview({ pkg, source: s, old: list?.find((e) => e.id === pkg.manifest.id) ?? null });
     } catch (e) {
       setError(String(e));

@@ -46,6 +46,8 @@ pub struct LinkCore {
     delegation: bool,
     /// The host holds roles, workflows and their runs (its `hello` lists the cap `workflows`).
     workflows: bool,
+    /// The host knows `extension.*` (cap `extensions`): an older one would end the link on a command it cannot read.
+    extensions: bool,
 }
 
 /// What of this machine's environment is not sent to a remote host: the variables set and removed, and the Claude account (a path here).
@@ -96,7 +98,8 @@ impl LinkCore {
         let runtimes = if client.hello.caps.iter().any(|c| c == CAP_RUNTIME) { client.hello.runtimes.clone() } else { vec![] };
         let delegation = tasks && client.hello.caps.iter().any(|c| c == CAP_DELEGATION);
         let workflows = tasks && client.hello.caps.iter().any(|c| c == CAP_WORKFLOWS);
-        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows })
+        let extensions = workflows && client.hello.caps.iter().any(|c| c == CAP_EXTENSIONS);
+        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, extensions })
     }
 
     fn remote(&self) -> bool {
@@ -137,8 +140,11 @@ impl LinkCore {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     self.mark_lost();
-                    let sessions: Vec<String> = self.seq.lock().unwrap().keys().cloned().collect();
-                    self.emit.emit("host-lost", json!({ "hostId": self.host_id, "sessions": sessions }));
+                    // a remote host's link says so through `host-state`; `host-lost` is this machine's host, whose loss the banner recovers
+                    if !self.remote() {
+                        let sessions: Vec<String> = self.seq.lock().unwrap().keys().cloned().collect();
+                        self.emit.emit("host-lost", json!({ "hostId": self.host_id, "sessions": sessions }));
+                    }
                     return;
                 }
             }
@@ -226,6 +232,18 @@ impl LinkCore {
     }
 
     /// The workflow commands (roles, workflows, runs), or why this host has none.
+    fn extensioned(&self) -> Result<&HostClient, String> {
+        let client = self.workflowed()?;
+        if self.extensions {
+            Ok(client)
+        } else {
+            Err(crate::lang::tr(
+                "host này chưa hỗ trợ phần mở rộng; cập nhật iketerm-host trên máy đó (hoặc dừng các terminal rồi mở lại ikeTerm với host của máy này)",
+                "this host does not support extensions yet; update iketerm-host on that machine (or, for this machine's host, stop its terminals and open ikeTerm again)",
+            ))
+        }
+    }
+
     fn workflowed(&self) -> Result<&HostClient, String> {
         let client = self.tasks()?;
         if self.workflows {
@@ -279,13 +297,13 @@ impl LinkCore {
     }
 
     pub fn extension_install(&self, x: ExtInstall) -> Result<Extension, String> {
-        self.workflowed()?.call::<ExtensionOk>(Command::ExtensionInstall(x)).map(|o| o.extension).map_err(failed)
+        self.extensioned()?.call::<ExtensionOk>(Command::ExtensionInstall(x)).map(|o| o.extension).map_err(failed)
     }
     pub fn extension_list(&self) -> Result<Vec<Extension>, String> {
-        self.workflowed()?.call::<ExtensionListOk>(Command::ExtensionList(Empty {})).map(|o| o.extensions).map_err(failed)
+        self.extensioned()?.call::<ExtensionListOk>(Command::ExtensionList(Empty {})).map(|o| o.extensions).map_err(failed)
     }
     pub fn extension_remove(&self, id: &str) -> Result<(), String> {
-        self.workflowed()?.call::<Empty>(Command::ExtensionRemove(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
+        self.extensioned()?.call::<Empty>(Command::ExtensionRemove(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
     }
     /// The Desktop's Framework, once: a host that has a workflow refuses it (`exists`).
     pub fn framework_import(&self, fi: FrameworkImport) -> Result<ImportedOk, String> {
@@ -1431,6 +1449,15 @@ mod tests {
         let mut client = HostClient::connect(&d).unwrap();
         client.hello.caps = vec![CAP_WORKFLOWS.to_string()];
         assert!(!LinkCore::start(client, Arc::new(Page::default()), false).has_workflows());
+        // the host of v0.0.13: workflows and no extensions; an extension command would end its link, so none is sent
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.caps.retain(|c| c != CAP_EXTENSIONS);
+        let old = LinkCore::start(client, Arc::new(Page::default()), false);
+        assert!(old.has_workflows());
+        let why = old.extension_list().unwrap_err();
+        assert!(why.contains("extension") || why.contains("mở rộng"), "{why}");
+        assert!(!old.is_lost(), "the link stays");
+        assert!(old.workflow_list().is_ok());
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);

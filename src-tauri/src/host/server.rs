@@ -106,7 +106,7 @@ impl Server {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
                     name = h.client.clone();
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string(), CAP_WORKFLOWS.to_string()], runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string(), CAP_WORKFLOWS.to_string(), CAP_EXTENSIONS.to_string()], runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }

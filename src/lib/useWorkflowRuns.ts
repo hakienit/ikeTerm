@@ -33,6 +33,9 @@ const call = <T>(hostId: string, command: string, args: Record<string, unknown> 
  * `ready` is false until the Framework has been read. `epoch` counts the times the local host was recovered: its runs, gates and the picked run
  * are read again, for a lost host failed its runs before the page listened.
  */
+/** The workflows of a host that are the user's: an extension's come and go with it, so they do not count as a Framework handed over. */
+const ownCount = (list: WorkflowSummary[]) => list.filter((w) => !w.extension).length;
+
 export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
   /** null until this machine's host has said whether it holds workflows. */
   const [supported, setSupported] = useState<boolean | null>(null);
@@ -139,7 +142,7 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     void (async () => {
       let held = await invoke<WorkflowSummary[]>("workflow_list").catch(() => null);
       if (held === null) return;
-      if (!imported.current && shouldImport({ workflows: true }, fw, held.length)) {
+      if (!imported.current && shouldImport({ workflows: true }, fw, ownCount(held))) {
         imported.current = true;
         // "has workflows already" is no error to show (another window got there first); anything else is, or the screen stays empty with no reason
         await invoke("framework_import", { import: hostImport(fw) }).catch((e) => {
@@ -267,7 +270,7 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     },
     /** Remote hosts that hold no workflow while the Framework has some: the screen offers to hand it over. */
     needsFramework: hostList
-      .filter((h) => conn[h.id]?.state === "connected" && workflowsBy[h.id] && shouldImport({ workflows: true }, fw, workflowsBy[h.id].length))
+      .filter((h) => conn[h.id]?.state === "connected" && workflowsBy[h.id] && shouldImport({ workflows: true }, fw, ownCount(workflowsBy[h.id])))
       .map((h) => h.id),
     /** Hands the Framework to one remote host, once: a host that has a workflow already refuses it, which is no error to show. */
     importFramework: async (hostId: string) => {

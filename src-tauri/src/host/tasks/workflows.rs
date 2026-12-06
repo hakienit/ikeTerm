@@ -145,6 +145,9 @@ impl Tasks {
         if x.source.trim().is_empty() || x.source.len() > 500 {
             return Err(bad("the source is 1 to 500 characters"));
         }
+        if !wf::source_without_secret(x.source.trim()) {
+            return Err(bad("the source holds a password or token: give a URL without one"));
+        }
         let _one = self.lib();
         let old = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.id == m.id);
         let (drop_w, drop_r) = old.as_ref().map(|e| (e.workflows.clone(), e.roles.clone())).unwrap_or_default();
@@ -199,7 +202,9 @@ impl Tasks {
             wf::validate_role(r).map_err(bad)?;
         }
         let _one = self.lib();
-        if !self.store.wf_workflows().map_err(from_store)?.is_empty() {
+        // the workflows an extension added are not the user's own: a host with only those still takes the Framework
+        let owned: Vec<String> = self.store.extensions().map_err(from_store)?.into_iter().flat_map(|e| e.workflows).collect();
+        if self.store.wf_workflows().map_err(from_store)?.iter().any(|w| !owned.contains(&w.id)) {
             return Err(err(ErrorCode::Exists, "this host has workflows already: the Framework is imported once"));
         }
         let have = self.store.wf_roles().map_err(from_store)?;

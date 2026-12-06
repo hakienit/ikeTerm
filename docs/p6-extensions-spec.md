@@ -109,4 +109,11 @@ Hộp Chạy quy trình giới hạn lựa chọn theo quyền đó. Host vẫn 
 - Host: `extension.install`, `extension.list`, `extension.remove` (`host/tasks/workflows.rs`), bảng `extensions` (migration 13). `workflow.list` ghi `extension` cho quy trình của phần mở rộng. Lưu, xoá quy trình hay role của phần mở rộng bị từ chối. `wfrun.start` kiểm quyền (`within_extension`), từ chối Grant và biến môi trường không xin.
 - Desktop: `extension_read` (thư mục; đường dẫn và symlink ra ngoài bị từ chối), `extension_clone` (`git clone --depth 1`, không hỏi mật khẩu, chỉ `https://`, `ssh://`, `git@`) trong `src-tauri/src/extensions.rs`. Cài đặt › Tích hợp › Phần mở rộng: chọn host, danh sách, đọc nguồn, hộp duyệt quyền (bản cập nhật đánh dấu quyền mới), cập nhật, gỡ. Hộp Chạy quy trình tắt mức cao hơn quyền đã duyệt.
 - Kiểm: `engine_tests.rs` (cài, chạy trong quyền, cập nhật, gỡ), `workflow.rs` (manifest, `within_extension`), `extensions.rs` (đọc thư mục), `extensions.check.ts`, e2e "Settings, Integrations, Extensions…" và "Agents, Quy trình: a workflow of an extension…".
-- Chưa kiểm: clone git thật (e2e dùng mock), cài lên host từ xa thật.
+- Sửa sau review:
+  - Quy trình của phần mở rộng không tính là quy trình của người dùng: host chỉ có chúng vẫn nhận Framework (host và trang).
+  - Hộp Chạy không ghi đè cài đặt người dùng đã lưu; mức và lệnh theo quyền đã duyệt chỉ áp cho lần chạy đó.
+  - URL có mật khẩu hay token bị từ chối, cả trên Desktop và host; bản clone bị xoá ngay sau khi đọc.
+  - `wfrun.start` không có `permissions` bị từ chối với quy trình của phần mở rộng.
+  - Cap `extensions` trong `hello`: host cũ (v0.0.13) đóng kết nối khi gặp lệnh lạ, nên Desktop không gửi `extension.*` tới host không có cap này và nói lý do.
+- Chưa làm (so với 6.2): role không mang trường `extension`, và màn Framework chưa hiện nguồn của quy trình. Quy trình của phần mở rộng hiện chỉ mang nguồn trong `workflow.list`.
+- Chưa kiểm: clone git thật (e2e dùng mock), cài lên host từ xa thật. `git clone` không có giới hạn thời gian.

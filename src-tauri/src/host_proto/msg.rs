@@ -150,6 +150,8 @@ pub const CAP_RUNTIME: &str = "runtime";
 pub const CAP_DELEGATION: &str = "delegation";
 /// The cap of a host that holds roles and workflows (Phase 4).
 pub const CAP_WORKFLOWS: &str = "workflows";
+/// The host knows `extension.install`, `extension.list` and `extension.remove` (Phase 6).
+pub const CAP_EXTENSIONS: &str = "extensions";
 /// The `client` of a `hello` that may decide a Gate.
 pub const CLIENT_DESKTOP: &str = "desktop";
 

@@ -500,7 +500,10 @@ test("Agents, Quy trình: a workflow of an extension runs within the permissions
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
   await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  // only an extension's workflow on the host: the Framework is still handed over, next to it
+  await expect.poll(async () => (await callsTo(page, "framework_import")).length).toBe(1);
   const dialog = page.getByRole("dialog");
+  await pick(dialog.getByRole("combobox", { name: "Quy trình" }), /^Release ·/);
   await expect(dialog.getByTestId("run-ext-limit")).toContainText("acme.release");
   await expect(dialog.getByRole("radio", { name: /Cho chạy lệnh/ })).toBeDisabled();
   await dialog.getByRole("radio", { name: /Cho sửa tệp/ }).click();
@@ -8268,6 +8271,14 @@ test.describe("terminals that live in the ikeTerm host", () => {
     await banner.getByRole("button", { name: "Khôi phục" }).click();
     await expect(banner).toBeHidden();
     expect(await callsTo(page, "host_recover")).toHaveLength(3);
+    // a host that said it was stopping is not started again by itself
+    await page.clock.runFor(120_000);
+    await emit(page, "host-stopping", null);
+    await emit(page, "host-lost", { sessions: ["tab-live"] });
+    await expect(banner).toBeVisible();
+    await page.clock.runFor(60_000);
+    expect(await callsTo(page, "host_recover")).toHaveLength(3);
+    await expect(banner).not.toContainText("Tự khôi phục");
   });
 
   test("a terminal the host is stopping says so, and says when it will not stop", async ({ page }) => {

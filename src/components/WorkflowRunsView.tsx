@@ -515,9 +515,11 @@ function StartDialog({
   // the last choice is the default, so a run is never started on a level the user did not see
   const [set, setSet] = useState<RunSettings>(() => parseRunSettings(localStorage.getItem(SETTINGS_KEY)));
   const change = (p: Partial<RunSettings>) => setSet((x) => ({ ...x, ...p }));
-  // a workflow of an extension runs within what was approved for it: the levels above it are off, and its commands are the ones asked for
+  // a workflow of an extension runs within what was approved for it: the levels above it are off, and its commands are the ones it asked
+  // for. The user's own settings stay as they are, and are not kept from such a run.
   const extension = workflows.find((x) => x.id === workflow)?.extension;
   const [limit, setLimit] = useState<(ExtPermissions & { id: string }) | null>(null);
+  const [extCommands, setExtCommands] = useState("");
   useEffect(() => {
     setLimit(null);
     if (!extension) return;
@@ -527,18 +529,21 @@ function StartDialog({
         const e = list.find((x) => x.id === extension);
         if (!live || !e) return;
         setLimit({ ...e.permissions, id: e.id });
-        const rank = { read: 0, edit: 1, run: 2 };
-        setSet((x) => ({
-          ...x,
-          level: rank[x.level] > rank[e.permissions.level] ? e.permissions.level : x.level,
-          commands: (e.permissions.commands ?? []).join("\n"),
-        }));
+        setExtCommands((e.permissions.commands ?? []).join("\n"));
       },
       () => {},
     );
     return () => void (live = false);
   }, [extension, hostId]);
-  const errors = settingsErrors(set);
+  const rank = { read: 0, edit: 1, run: 2 };
+  const shown: RunSettings = limit ? { ...set, level: rank[set.level] > rank[limit.level] ? limit.level : set.level, commands: extCommands } : set;
+  const changeShown = (p: Partial<RunSettings>) => {
+    if (!limit || p.commands === undefined) return change(p);
+    setExtCommands(p.commands);
+    const { commands: _, ...rest } = p;
+    change(rest);
+  };
+  const errors = settingsErrors(shown);
   const def = fw.workflows.find((x) => x.id === workflow);
   const agents = def && cwd && !remote ? agentsFor(fw, cwd, def) : {};
   const roles = def ? [...new Set(def.stages.flatMap((s) => [...s.steps.map((p) => p.role), ...(s.fixLoop ? [s.fixLoop.fixer] : [])]))] : [];
@@ -622,10 +627,10 @@ function StartDialog({
               </div>
             </div>
           )}
-          <RunSettingsFields set={set} change={change} errors={errors} limit={limit} />
+          <RunSettingsFields set={shown} change={changeShown} errors={errors} limit={limit} />
         </div>
         <DialogFooter>
-          <span className="mr-auto self-center text-xs text-muted-foreground">{summary(set)}</span>
+          <span className="mr-auto self-center text-xs text-muted-foreground">{summary(shown)}</span>
           <Button variant="ghost" disabled={busy} onClick={onClose}>
             {tr("Hủy")}
           </Button>
@@ -633,8 +638,8 @@ function StartDialog({
             disabled={busy || !workflow || !cwd || !task.trim() || Object.keys(errors).length > 0 || !connected || offerImport}
             onClick={() => {
               setBusy(true);
-              localStorage.setItem(SETTINGS_KEY, JSON.stringify(set));
-              void onStart(hostId, workflow, task.trim(), cwd, settingsArgs(set)).finally(() => setBusy(false));
+              if (!limit) localStorage.setItem(SETTINGS_KEY, JSON.stringify(set));
+              void onStart(hostId, workflow, task.trim(), cwd, settingsArgs(shown)).finally(() => setBusy(false));
             }}
           >
             {tr("Chạy")}

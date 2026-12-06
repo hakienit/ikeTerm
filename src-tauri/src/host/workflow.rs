@@ -174,6 +174,19 @@ fn command_pattern(c: &str) -> bool {
     c.len() <= 200 && one_line(c) && inner.is_some_and(|i| !i.is_empty() && i != "*" && i != ":*")
 }
 
+/// Where an extension came from, as kept on the host and shown: a path or a git URL with no password or token in it. `https://` and
+/// `ssh://` URLs with credentials before the host are refused rather than kept (`ssh://git@host` and `git@host:repo` name a user only).
+pub fn source_without_secret(s: &str) -> bool {
+    let authority = |rest: &str| rest.split('/').next().unwrap_or("").to_string();
+    if let Some(rest) = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")) {
+        return !authority(rest).contains('@');
+    }
+    if let Some(rest) = s.strip_prefix("ssh://") {
+        return !authority(rest).split('@').next().is_some_and(|user| authority(rest).contains('@') && user.contains(':'));
+    }
+    true
+}
+
 /// What makes `iketerm-extension.json` sound: schema 1, a plain dotted id, short one-line words, permissions the host knows.
 pub fn validate_manifest(m: &ExtManifest) -> Result<(), String> {
     if m.schema != 1 {
@@ -220,10 +233,10 @@ pub fn validate_manifest(m: &ExtManifest) -> Result<(), String> {
 }
 
 /// Whether a run of an extension's workflow, started with `p`, stays within what the user approved for the extension. The three levels are
-/// the shapes the Run dialog sends; none given is Claude's default, which asks and so does nothing in a headless step. Anything else is
-/// refused.
+/// the shapes the Run dialog sends. None given, or anything else, is refused.
 pub fn within_extension(p: Option<&PermissionsArg>, ok: &ExtPermissions) -> Result<(), String> {
-    let Some(p) = p else { return Ok(()) };
+    // the Desktop always sends permissions; none would leave the steps to the user's own Claude settings
+    let Some(p) = p else { return Err("an extension's workflow runs with permissions given".into()) };
     let mode = p.mode.as_deref().filter(|m| *m != "default");
     let all = |list: &[String], of: &[&str]| list.iter().all(|x| of.contains(&x.as_str()));
     let has = |list: &[String], of: &[&str]| of.iter().all(|x| list.iter().any(|y| y == x));
@@ -402,7 +415,7 @@ mod extension_tests {
         let read = p(None, &["Read", "Grep", "Glob"], &["Bash", "Edit", "Write", "NotebookEdit"]);
         let edit = p(Some("acceptEdits"), &[], &["Bash"]);
         let run = p(Some("acceptEdits"), &["Bash(npm test)"], &[]);
-        assert!(within_extension(None, &ok("read", &[])).is_ok());
+        assert!(within_extension(None, &ok("run", &[])).is_err());
         assert!(within_extension(Some(&read), &ok("read", &[])).is_ok());
         assert!(within_extension(Some(&edit), &ok("read", &[])).is_err());
         assert!(within_extension(Some(&edit), &ok("edit", &[])).is_ok());
@@ -411,5 +424,15 @@ mod extension_tests {
         assert!(within_extension(Some(&run), &ok("run", &["Bash(git status)"])).is_err());
         assert!(within_extension(Some(&p(Some("bypassPermissions"), &[], &[])), &ok("run", &[])).is_err());
         assert!(within_extension(Some(&p(None, &["Edit"], &[])), &ok("run", &[])).is_err());
+    }
+
+    #[test]
+    fn a_source_with_a_password_or_token_is_refused() {
+        for ok in ["/Users/me/ext", "https://github.com/acme/x.git", "git@github.com:acme/x.git", "ssh://git@host/acme/x.git"] {
+            assert!(source_without_secret(ok), "{ok}");
+        }
+        for bad in ["https://user:token@github.com/acme/x.git", "https://token@github.com/x", "ssh://me:pw@host/x.git"] {
+            assert!(!source_without_secret(bad), "{bad}");
+        }
     }
 }

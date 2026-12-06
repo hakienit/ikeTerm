@@ -11,7 +11,7 @@ import type { HostStatus } from "@/types";
  * terminal runs in the host, so none can open meanwhile. A lost host is recovered by itself, after 1 s, then 2, 4… up to 30 s while
  * recovering fails: a host is connected (a new one when none runs) and `onRecover` starts the tabs again (Claude tabs resume their session).
  * A host lost again within a minute of such a recovery is left to the user, so a host that keeps dying does not start forever. A host
- * that could not start at all also waits for the button.
+ * that could not start at all, or that said it was stopping (`host-stopping`) before it went, also waits for the button.
  */
 const AGAIN_WITHIN = 60_000;
 const retryDelay = (attempt: number) => Math.min(2 ** attempt, 30);
@@ -25,6 +25,8 @@ export function HostLostBanner({ onRecover }: { onRecover: () => void }) {
   const [auto, setAuto] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const lastAuto = useRef(0);
+  /** The host said it is stopping (asked to, or updated): its loss is no crash, and is not recovered by itself. */
+  const stopping = useRef(false);
   const onRecoverRef = useRef(onRecover);
   onRecoverRef.current = onRecover;
 
@@ -36,6 +38,7 @@ export function HostLostBanner({ onRecover }: { onRecover: () => void }) {
     invoke("host_recover").then(
       () => {
         if (attempt !== null) lastAuto.current = Date.now();
+        stopping.current = false;
         setMessage(null);
         setLost(false);
         setBusy(false);
@@ -62,7 +65,10 @@ export function HostLostBanner({ onRecover }: { onRecover: () => void }) {
     const gone = listen("host-lost", () => {
       setLost(true);
       clearTimeout(timer.current);
-      if (lastAuto.current && Date.now() - lastAuto.current < AGAIN_WITHIN) {
+      if (stopping.current) {
+        setAuto(null);
+        setMessage(tr("Host mất kết nối, các terminal đã dừng."));
+      } else if (lastAuto.current && Date.now() - lastAuto.current < AGAIN_WITHIN) {
         setAuto(null);
         setMessage(tr("Host lại mất kết nối ngay sau khi tự khôi phục, các terminal đã dừng. ikeTerm không tự khôi phục nữa."));
       } else {
@@ -71,12 +77,13 @@ export function HostLostBanner({ onRecover }: { onRecover: () => void }) {
       }
     });
     const failed = listen<string>("host-down", (e) => down(e.payload));
+    const stops = listen("host-stopping", () => void (stopping.current = true));
     // The host may have failed to start before the page listened.
     invoke<HostStatus>("host_status").then(
       (s) => s.reason && down(s.reason),
       () => {},
     );
-    return () => void Promise.all([gone, failed]).then((offs) => offs.forEach((off) => off()));
+    return () => void Promise.all([gone, failed, stops]).then((offs) => offs.forEach((off) => off()));
   }, []);
   if (!message) return null;
   return (

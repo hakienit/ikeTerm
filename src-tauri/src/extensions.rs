@@ -53,7 +53,10 @@ pub fn read(dir: &Path) -> Result<ExtPackage, String> {
 
 /// A git URL that is a remote and never an option to git.
 fn git_url(url: &str) -> bool {
-    (url.starts_with("https://") || url.starts_with("ssh://") || url.starts_with("git@")) && url.len() <= 500 && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+    (url.starts_with("https://") || url.starts_with("ssh://") || url.starts_with("git@"))
+        && url.len() <= 500
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+        && crate::host::workflow::source_without_secret(url)
 }
 
 #[tauri::command(async)]
@@ -61,9 +64,13 @@ pub fn extension_read(path: String) -> Result<ExtPackage, String> {
     read(Path::new(&path))
 }
 
-/// Clones `url` (depth 1, no prompt for a password) into a new folder under the data folder, and says where.
+/// Clones `url` (depth 1, no prompt for a password) into a new folder under the data folder, reads the extension there, and deletes the
+/// clone: what is installed is what the page showed, sent to the host.
 #[tauri::command(async)]
-pub fn extension_clone(app: AppHandle, url: String) -> Result<String, String> {
+pub fn extension_clone(app: AppHandle, url: String) -> Result<ExtPackage, String> {
+    if !crate::host::workflow::source_without_secret(&url) {
+        return Err("the URL holds a password or token: use one without it (git asks your credential helper)".into());
+    }
     if !git_url(&url) {
         return Err("a git URL starts with https://, ssh:// or git@".into());
     }
@@ -73,12 +80,17 @@ pub fn extension_clone(app: AppHandle, url: String) -> Result<String, String> {
     let mut cmd = std::process::Command::new(crate::platform::program("git"));
     cmd.args(["clone", "--depth", "1", "--", &url]).arg(&to).env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null());
     crate::platform::hide_window(&mut cmd);
-    let out = cmd.output().map_err(|e| format!("git: {e}"))?;
-    if !out.status.success() {
-        let _ = std::fs::remove_dir_all(&to);
-        return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("git clone failed").to_string());
-    }
-    Ok(to.to_string_lossy().into_owned())
+    // ponytail: no timeout on the clone; a hung remote holds this command until git gives up
+    let out = cmd.output().map_err(|e| format!("git: {e}"));
+    let read = out.and_then(|o| {
+        if o.status.success() {
+            read(&to)
+        } else {
+            Err(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("git clone failed").to_string())
+        }
+    });
+    let _ = std::fs::remove_dir_all(&to);
+    read
 }
 
 #[cfg(test)]
@@ -110,6 +122,7 @@ mod tests {
             assert!(read(&d.join("ext")).unwrap_err().contains("outside"), "a link out of the folder is refused");
         }
         assert!(!git_url("-uhttps://x") && !git_url("file:///etc") && !git_url("https://a b") && git_url("https://github.com/acme/x.git"));
+        assert!(!git_url("https://u:token@github.com/acme/x.git"), "a token is never kept as the source");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

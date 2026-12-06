@@ -511,7 +511,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (!p) throw `${a.path}: no iketerm-extension.json`;
         return p;
       },
-      extension_clone: (a) => `/clones/${String(a.url).split("/").pop()}`,
+      extension_clone: (a) => {
+        const p = state.extPackages?.[`/clones/${String(a.url).split("/").pop()}`];
+        if (!p) throw `${a.url}: not found`;
+        return p;
+      },
       extension_install: (a) => {
         const on = ((state.extensions ??= {})[a.hostId ?? "local"] ??= []);
         const m = a.install.manifest;
@@ -685,14 +689,21 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       workflow_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.workflows ?? []) : (state.wfWorkflows ?? [])),
       framework_import: (a) => {
         const into = a.hostId ? ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }) : state;
-        into[a.hostId ? "workflows" : "wfWorkflows"] = a.import.workflows.map((x: any) => ({
-          id: x.id,
-          name: x.name,
-          description: x.description ?? "",
-          stages: x.stages.length,
-          steps: x.stages.reduce((n: number, g: any) => n + g.steps.length, 0),
-          builtin: !!x.builtin,
-        }));
+        // like the host: an extension's workflows stay, and do not count as the user's own
+        const key = a.hostId ? "workflows" : "wfWorkflows";
+        const kept = (into[key] ?? []).filter((w: any) => w.extension);
+        if ((into[key] ?? []).length > kept.length) throw "this host has workflows already";
+        into[key] = [
+          ...kept,
+          ...a.import.workflows.map((x: any) => ({
+            id: x.id,
+            name: x.name,
+            description: x.description ?? "",
+            stages: x.stages.length,
+            steps: x.stages.reduce((n: number, g: any) => n + g.steps.length, 0),
+            builtin: !!x.builtin,
+          })),
+        ];
         return { roles: a.import.roles.length, workflows: a.import.workflows.length };
       },
       // like the host: a list has no stages, but says how far each run got
