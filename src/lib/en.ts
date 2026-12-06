@@ -2446,8 +2446,8 @@ export const en: Record<string, string> = {
   "Điện thoại {name} sẽ không mở được trang nữa; những việc nó xin còn chờ bị từ chối.":
     "The phone {name} can no longer open the page; what it asked that still waits is rejected.",
   "Thu hồi điện thoại?": "Revoke the phone?",
-  "Trên mạng nội bộ, trang đi bằng http thường, không mã hóa: ai cùng mạng nghe được tin nhắn và token của điện thoại. Từ mạng nội bộ chỉ xem và chat được, không duyệt được việc. Chỉ bật ở mạng nhà bạn tin.":
-    "On the home network the page goes over plain http, not encrypted: anyone on the network can read the messages and the phone's token. From the home network you can only read and chat, not approve work. Turn it on only on a home network you trust.",
+  "Trang đi bằng http thường, không mã hóa: ai cùng mạng nghe được tin nhắn và token của điện thoại. Trang đi theo máy sang mọi mạng private máy vào (WiFi quán, điểm phát từ điện thoại, VPN có địa chỉ private), không chỉ mạng nhà. Từ đó chỉ xem và chat được, không duyệt được việc. Mỗi lần đổi mạng, địa chỉ trang đổi theo, nên điện thoại phải gắn lại.":
+    "The page goes over plain http, not encrypted: anyone on the network can read the messages and the phone's token. The page follows this machine onto every private network it joins (a café WiFi, a phone hotspot, a VPN with a private address), not only the home network. From there you can only read and chat, not approve work. Each time the network changes, the page's address changes with it, so the phone pairs again.",
   "Mở trang trên mạng nội bộ?": "Open the page on the home network?",
   "Trang điện thoại": "Phone page",
   "Trang trên điện thoại": "Page on the phone",
@@ -2461,10 +2461,10 @@ export const en: Record<string, string> = {
   "Tên máy trong Tailscale": "Machine name in Tailscale",
   "Dạng may-cua-ban.tail1234.ts.net. Để trống nếu không dùng Tailscale.": "Like your-mac.tail1234.ts.net. Leave it empty if you do not use Tailscale.",
   "Trong nhà: mạng nội bộ": "At home: home network",
-  "Mở http://{address} trên điện thoại cùng WiFi. Chỉ xem và chat, không duyệt được việc.":
-    "Open http://{address} on a phone on the same WiFi. Read and chat only; no approving.",
-  "Tắt. Bật thì trang nghe thêm trên địa chỉ WiFi của máy này, bằng http thường.":
-    "Off. On, the page also listens on this machine's WiFi address, over plain http.",
+  "Mở http://{address} trên điện thoại cùng WiFi. Chỉ xem và chat, không duyệt được việc. Máy đổi mạng thì địa chỉ đổi theo và điện thoại phải gắn lại.":
+    "Open http://{address} on a phone on the same WiFi. Read and chat only; no approving. When this machine changes network, the address changes with it and the phone pairs again.",
+  "Tắt. Bật thì trang nghe thêm trên địa chỉ của máy này ở mạng nó đang vào, bằng http thường.":
+    "Off. On, the page also listens on this machine's address on the network it is on, over plain http.",
   "Mở trên mạng nội bộ": "Open on the home network",
   "Gắn điện thoại": "Pair a phone",
   "Nhập mã này trên trang của điện thoại. Hết hạn sau 10 phút, dùng một lần.": "Type this code on the phone's page. It expires in 10 minutes and works once.",

@@ -68,16 +68,19 @@ Spec chốt 2026-12-06 (xem mục 8 cho điều cần người dùng xác nhận
 - Lúc bật, app cảnh báo: trên http thường, PIN và token đi không mã hóa. Ai nghe được mạng có thể dùng lại chúng.
 - Tắt công tắc thì luật cũ có hiệu lực ngay.
 - Gate trên điện thoại mở rộng quyền so với spec Discord (ở đó gate chỉ Desktop quyết). Điều kiện đi kèm: phải có PIN, và `decided_by` ghi tên máy.
+- 2026-12-06, port mạng nội bộ đi theo địa chỉ của máy (IKE-201). Người dùng chọn phương án này sau khi được nói rõ rằng trang sẽ mở bằng http thường ở bất kỳ WiFi nào máy vào. Host kiểm địa chỉ mỗi 5 giây:
+  - địa chỉ đổi: đóng listener cũ, mở listener mới trên địa chỉ mới;
+  - không còn địa chỉ: đóng listener, và Cài đặt nói lý do.
+  - Port chính và hội thoại giữ nguyên.
+  - Địa chỉ mới là một origin mới, nên điện thoại phải gắn lại. Máy cũ vẫn nằm trong danh sách và vẫn tính vào giới hạn 10 máy, cho tới khi bị thu hồi.
+  - Câu hỏi đó chỉ nói về xem và chat. Chưa hỏi người dùng có cho "Cho duyệt qua mạng nội bộ" đi theo máy sang mạng lạ không: hỏi trước D2.
 
 ## 9. Chưa kiểm
 
 - `tailscale serve` giữ nguyên `Host` hay đổi, và `Origin` của trang qua nó.
 - macOS có hỏi tường lửa khi host nghe địa chỉ mạng nội bộ khi app đóng không. Cách tìm địa chỉ mạng nhà chỉ mới thử trên một máy Mac (cho ra 192.168.x); listener mạng nội bộ chưa được chạy thật.
 - Trình duyệt iOS và Android với trang http thường, và PWA sau Tailscale HTTPS.
-- Địa chỉ mạng nhà chỉ được tìm một lần, lúc trang bắt đầu nghe hoặc lúc bật công tắc. Điều này có ba hệ quả, chưa xử lý:
-  - Host chạy lúc đăng nhập, khi WiFi có thể chưa lên. Khi đó cổng mạng nội bộ không mở cho tới khi người dùng tắt rồi bật lại công tắc.
-  - Mạng đổi thì listener và địa chỉ hiện trong Cài đặt vẫn là cái cũ.
-  - Công tắc được lưu lại. Lần sau host chạy ở một mạng private khác (quán cà phê, VPN có địa chỉ private) thì trang nghe ở mạng đó. Cần hỏi người dùng trước D2, vì D2 có thể cho duyệt qua WiFi.
+- Port mạng nội bộ đi theo địa chỉ của máy (IKE-201). Chưa thử đổi mạng thật: test chỉ giả địa chỉ biến mất rồi có lại trên 127.0.0.1.
 
 ## 10. Đã làm
 

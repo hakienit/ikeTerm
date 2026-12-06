@@ -29,6 +29,12 @@ const PORT: u16 = 0;
 const LAN_PORT: u16 = 47823;
 #[cfg(test)]
 const LAN_PORT: u16 = 0;
+/// How often the home network's address is looked at again, so its port follows the machine from one network to another. Tests drive
+/// `phone_web_lan_follow` by hand.
+#[cfg(not(test))]
+const LAN_CHECK: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const LAN_CHECK: Duration = Duration::from_secs(3600);
 const CODE_TTL: Duration = Duration::from_secs(10 * 60);
 /// Wrong codes before the code is dropped: counted over all callers, as behind `tailscale serve` every call comes from 127.0.0.1.
 const WRONG_MAX: u32 = 5;
@@ -57,6 +63,8 @@ pub(super) struct PhoneWeb {
     pairing: Mutex<Option<Code>>,
     chats: Arc<Mutex<HashMap<String, Chat>>>,
     error: Mutex<Option<String>>,
+    /// Why the home network's port is not open: apart from `error`, as it is tried again and cleared once it opens.
+    lan_error: Mutex<Option<String>>,
     /// Calls with no valid token: counted, not logged one by one.
     unauthorized: AtomicU64,
     #[cfg(test)]
@@ -185,6 +193,7 @@ impl Tasks {
                 lan.store(true, Ordering::Relaxed);
             }
         }
+        *self.phone_web.lan_error.lock().unwrap() = None;
         self.phone_web.chats.lock().unwrap().clear();
     }
 
@@ -206,7 +215,10 @@ impl Tasks {
             pairing_code: self.phone_web.pairing.lock().unwrap().as_ref().filter(|c| c.expires > Instant::now()).map(|c| c.code.clone()),
             ts_name: row.ts_name,
             devices: devices.into_iter().map(|d| PhoneDeviceInfo { id: d.id, name: d.name, created_at: d.created_at, last_seen: d.last_seen }).collect(),
-            error: self.phone_web.error.lock().unwrap().clone(),
+            error: {
+                let why: Vec<String> = [self.phone_web.error.lock().unwrap().clone(), self.phone_web.lan_error.lock().unwrap().clone()].into_iter().flatten().collect();
+                (!why.is_empty()).then(|| why.join("\n"))
+            },
         })
     }
 
@@ -254,11 +266,14 @@ impl Tasks {
         let mut run = self.phone_web.run.lock().unwrap();
         if let Some(r) = run.as_mut() {
             match (lan, r.lan.take()) {
-                (true, None) => r.lan = self.phone_web_lan_open(),
+                (true, None) => r.lan = self.phone_web_lan_open(lan_ip()),
                 (true, open) => r.lan = open,
                 (false, Some((_, stop))) => stop.store(true, Ordering::Relaxed),
                 (false, None) => {}
             }
+        }
+        if !lan {
+            *self.phone_web.lan_error.lock().unwrap() = None;
         }
         drop(run);
         self.phone_web_state()
@@ -317,22 +332,39 @@ impl Tasks {
         if self.store.phone_web_get().is_ok_and(|r| r.lan)
             && let Some(r) = run.as_mut()
         {
-            r.lan = self.phone_web_lan_open();
+            r.lan = self.phone_web_lan_open(lan_ip());
         }
         Ok(())
     }
 
+    /// The home network's port follows the machine's address, looked at every `LAN_CHECK`: another address closes the listener and opens one
+    /// on it; no address closes it (and says so). The same address changes nothing. The main port, the queue and the conversations stay.
+    /// A new address is a new origin for the phone's browser, so a phone pairs again there.
+    fn phone_web_lan_follow(&self, ip: Option<IpAddr>) {
+        // `run` first, then the switch: a `phone_web_set` that turns it off in between cannot be undone by this
+        let mut run = self.phone_web.run.lock().unwrap();
+        let Some(r) = run.as_mut() else { return };
+        if !self.store.phone_web_get().is_ok_and(|row| row.lan) || r.lan.as_ref().map(|(a, _)| a.ip()) == ip {
+            return;
+        }
+        if let Some((_, stop)) = r.lan.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        r.lan = self.phone_web_lan_open(ip);
+    }
+
     /// Opens the home network's listener: plain http, read and chat only (`lan` on each request says which port took it). The address is the
     /// one the machine has now; `None`, with the reason in the state, when there is none.
-    fn phone_web_lan_open(&self) -> Option<(SocketAddr, Arc<AtomicBool>)> {
-        let opened = lan_ip().ok_or_else(|| "no address on a home network".to_string()).and_then(|ip| TcpListener::bind((ip, LAN_PORT)).or_else(|_| TcpListener::bind((ip, 0))).map_err(|e| e.to_string()));
+    fn phone_web_lan_open(&self, ip: Option<IpAddr>) -> Option<(SocketAddr, Arc<AtomicBool>)> {
+        let opened = ip.ok_or_else(|| "no address on a home network".to_string()).and_then(|ip| TcpListener::bind((ip, LAN_PORT)).or_else(|_| TcpListener::bind((ip, 0))).map_err(|e| e.to_string()));
         let l = match opened.and_then(|l| l.set_nonblocking(true).map(|_| l).map_err(|e| e.to_string())) {
             Ok(l) => l,
             Err(e) => {
-                *self.phone_web.error.lock().unwrap() = Some(tr(format!("Không nghe được trên mạng nội bộ: {e}"), format!("The page cannot listen on the home network: {e}")).to_string());
+                *self.phone_web.lan_error.lock().unwrap() = Some(tr(format!("Không nghe được trên mạng nội bộ: {e}"), format!("The page cannot listen on the home network: {e}")).to_string());
                 return None;
             }
         };
+        *self.phone_web.lan_error.lock().unwrap() = None;
         let addr = l.local_addr().ok()?;
         let stop = Arc::new(AtomicBool::new(false));
         let _ = self.log.append(None, "phone.web_listening", json!({ "lan": addr.to_string() }));
@@ -476,7 +508,16 @@ fn accept_loop(listener: TcpListener, stop: Arc<AtomicBool>, me: Weak<Tasks>, la
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let conns = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
+        let mut looked = Instant::now();
         while !stop.load(Ordering::Relaxed) {
+            // the main port's loop keeps the home network's port on the machine's address
+            if lan.is_none() && looked.elapsed() >= LAN_CHECK {
+                looked = Instant::now();
+                match me.upgrade() {
+                    Some(t) => t.phone_web_lan_follow(lan_ip()),
+                    None => break,
+                }
+            }
             match listener.accept() {
                 Ok((s, _)) => {
                     let Some(t) = me.upgrade() else { break };
@@ -635,6 +676,37 @@ mod tests {
         // the main port, which tailscale serve points at, and the conversation stay through both switches
         assert_eq!((st.port, port), (Some(loopback), loopback));
         assert!(get(loopback, "/v1/messages", &token).1.contains("\"hi\""));
+    }
+
+    #[test]
+    fn the_home_network_port_follows_the_machines_address_and_nothing_else_moves() {
+        let (t, _d, port) = on("lanfollow", json!({ "reply": "", "actions": [] }));
+        let here = Some(IpAddr::from([127, 0, 0, 1]));
+        // switched off: an address opens nothing
+        t.phone_web_lan_follow(here);
+        assert_eq!(t.phone_web_status(CLIENT_DESKTOP).unwrap().lan_address, None);
+        let first = t.phone_web_set(&PhoneWebSet { ts_name: None, lan: Some(true) }, CLIENT_DESKTOP).unwrap().lan_address.unwrap();
+        let token = pair(&t, port, "Pixel");
+        assert_eq!(post(port, "/v1/messages", &token, r#"{"text":"hi"}"#).0, 202);
+        // the same address again: the same listener
+        t.phone_web_lan_follow(here);
+        assert_eq!(t.phone_web_status(CLIENT_DESKTOP).unwrap().lan_address.as_deref(), Some(first.as_str()));
+        // off the network: closed, and the state says why
+        t.phone_web_lan_follow(None);
+        let st = t.phone_web_status(CLIENT_DESKTOP).unwrap();
+        assert_eq!(st.lan_address, None);
+        assert!(st.error.is_some_and(|e| e.contains("home network") || e.contains("mạng nội bộ")));
+        let gone: SocketAddr = first.parse().unwrap();
+        wait_for("the old home network port to close", || TcpStream::connect(gone).is_err());
+        // back on a network: open again, the reason gone
+        t.phone_web_lan_follow(here);
+        let st = t.phone_web_status(CLIENT_DESKTOP).unwrap();
+        let back: SocketAddr = st.lan_address.expect("it listens again").parse().unwrap();
+        assert_eq!(st.error, None);
+        assert_eq!(call(back.port(), &format!("GET / HTTP/1.1\r\nHost: {back}"), "").0, 200);
+        // the main port and the conversation never moved
+        assert_eq!(st.port, Some(port));
+        assert!(get(port, "/v1/messages", &token).1.contains("\"hi\""));
     }
 
     #[test]

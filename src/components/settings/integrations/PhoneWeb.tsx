@@ -75,7 +75,7 @@ export function PhoneWeb() {
     if (on) {
       const ok = await confirmDialog(
         tr(
-          "Trên mạng nội bộ, trang đi bằng http thường, không mã hóa: ai cùng mạng nghe được tin nhắn và token của điện thoại. Từ mạng nội bộ chỉ xem và chat được, không duyệt được việc. Chỉ bật ở mạng nhà bạn tin.",
+          "Trang đi bằng http thường, không mã hóa: ai cùng mạng nghe được tin nhắn và token của điện thoại. Trang đi theo máy sang mọi mạng private máy vào (WiFi quán, điểm phát từ điện thoại, VPN có địa chỉ private), không chỉ mạng nhà. Từ đó chỉ xem và chat được, không duyệt được việc. Mỗi lần đổi mạng, địa chỉ trang đổi theo, nên điện thoại phải gắn lại.",
         ),
         { title: tr("Mở trang trên mạng nội bộ?"), okLabel: tr("Mở"), kind: "warning" },
       );
@@ -152,8 +152,11 @@ export function PhoneWeb() {
             title={tr("Trong nhà: mạng nội bộ")}
             description={
               state.lanAddress
-                ? tr("Mở http://{address} trên điện thoại cùng WiFi. Chỉ xem và chat, không duyệt được việc.", { address: state.lanAddress })
-                : tr("Tắt. Bật thì trang nghe thêm trên địa chỉ WiFi của máy này, bằng http thường.")
+                ? tr(
+                    "Mở http://{address} trên điện thoại cùng WiFi. Chỉ xem và chat, không duyệt được việc. Máy đổi mạng thì địa chỉ đổi theo và điện thoại phải gắn lại.",
+                    { address: state.lanAddress },
+                  )
+                : tr("Tắt. Bật thì trang nghe thêm trên địa chỉ của máy này ở mạng nó đang vào, bằng http thường.")
             }
             keywords="phone web lan wifi home network http"
           >
