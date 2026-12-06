@@ -226,3 +226,44 @@ Sau review:
 Giới hạn biết trước: `task` không có trần mỗi giờ; một phản ứng có thể giữ luồng phản ứng tới 32 × 10 s, các sự kiện sau chờ hoặc bị bỏ khi hàng đợi đầy.
 
 Chưa kiểm: một mô-đun viết bằng Rust biên dịch ra `wasm32-unknown-unknown` (máy này chưa có target đó; test dùng WAT); host trên Windows và Linux chỉ được kiểm qua CI.
+
+## 9. G4: panel khai báo (spec chốt 2026-12-06, IKE-179)
+
+Người dùng chọn: panel hiện cả ở màn chi tiết lần chạy và ở một tab riêng trong Agents; nội dung do mã WASM trả về.
+
+### 9.1. Manifest
+
+```json
+"contributes": { "panels": [{ "id": "status", "title": "Trạng thái phát hành", "places": ["run", "tab"] }] }
+```
+
+- Tối đa 4 panel; `id` là chữ, số, `-`, `_`; `title` một dòng, tối đa 80 ký tự; `places` là `run` và/hoặc `tab`.
+- Panel cần mô-đun (`contributes.reactions.module`), và mô-đun xuất thêm `render(ptr, len) -> i64`. Phần mở rộng chỉ có panel mà không cần phản ứng thì để `on` rỗng không được: `on` vẫn cần ít nhất một sự kiện. (Đơn giản: một mô-đun cho cả hai.)
+
+### 9.2. Vẽ
+
+- Desktop gửi `extension.panel {extension, panel, run?, action?}` (chỉ Desktop). Host gọi `render` với `{panel, run?, task?, workflow?, own, action?}` trên một instance mới, cùng giới hạn và cùng các `op` như phản ứng (`own` chỉ đúng với lần chạy quy trình của chính nó). `render` trả `(ptr << 32) | len` của JSON nội dung.
+- Nội dung là một nút hoặc một mảng nút, tối đa 64 KiB, 500 nút, sâu 6 tầng:
+  - `{type: "text", text, tone?: "muted" | "warning"}`
+  - `{type: "list", items: [text]}`
+  - `{type: "table", columns: [text], rows: [[text]]}`
+  - `{type: "button", label, action}`: bấm thì Desktop gọi lại `extension.panel` với `action`, và vẽ nội dung mới.
+  - `{type: "stack", children: [nút]}`
+- Host kiểm nội dung; Desktop vẽ bằng component của design system, chỉ chữ thuần. Không có HTML, không có URL, không có mã nào chạy ở Desktop.
+
+### 9.3. Nơi hiện
+
+- `run`: trong màn chi tiết lần chạy của một quy trình của phần mở rộng đó.
+- `tab`: Agents có view "Phần mở rộng", mỗi panel `tab` là một thẻ.
+
+### 9.4. Kiểm
+
+Rust: manifest, `render` với nội dung đúng/sai (loại lạ, quá sâu, quá lớn), `action`, `own`. e2e: panel ở chi tiết lần chạy và ở view Phần mở rộng, bấm nút.
+
+### 9.5. Đã làm (IKE-179)
+
+- Host: `contributes.panels` được kiểm lúc cài (tối đa 4, id, tiêu đề, nơi hiện; mô-đun phải xuất `render`). Lệnh `extension.panel` (chỉ Desktop) gọi `render` trên một instance mới với cùng giới hạn và cùng các `op` như phản ứng; panel trong lần chạy chỉ cho lần chạy quy trình của chính phần mở rộng (`own`), và lấy biến của lần chạy khi nó còn chạy. Nội dung được kiểm trước khi gửi: chỉ `text`, `list`, `table`, `button`, `stack`, tối đa 64 KiB, 500 nút, sâu 6.
+- Desktop: `ExtensionPanel` vẽ nội dung bằng `Card`, `Table`, `Button` của design system, chỉ chữ thuần; nút gửi lại `action`. Panel `run` hiện dưới "Cách chạy" ở chi tiết lần chạy; view "Phần mở rộng" trong Agents hiện các panel `tab` của host trên máy này.
+- Kiểm: test Rust cho nội dung (loại lạ, sai dạng, quá sâu, quá nhiều, không phải JSON, thiếu `render`) và cho `extension.panel` (tab, run của chính nó, run của quy trình khác bị từ chối, panel chỉ-thẻ không ở trong run, `action` sai, các `op` của `render`); e2e cho panel trong lần chạy, bấm nút và view Phần mở rộng.
+
+Chưa làm: view Phần mở rộng chưa hiện panel của host ở xa (chỉ máy này); panel không tự vẽ lại khi lần chạy đổi trạng thái (mở lại lần chạy hoặc bấm nút thì vẽ lại).

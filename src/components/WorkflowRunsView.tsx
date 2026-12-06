@@ -13,6 +13,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { PickSelect } from "@/components/PickSelect";
+import { RunExtensionPanels } from "@/components/ExtensionPanel";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
@@ -285,6 +286,10 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                   )}
                 </div>
                 <HowRan s={run.settings} />
+                {(() => {
+                  const ext = w.workflowsOf(run.hostId).find((x) => x.id === run.workflowId)?.extension;
+                  return ext ? <RunExtensionPanels hostId={run.hostId} extension={ext} run={run.id} /> : null;
+                })()}
                 <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
                   {run.trace.branch && (
                     <span className="rounded-lg border px-2">

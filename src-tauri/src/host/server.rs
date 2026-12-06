@@ -177,6 +177,7 @@ impl Server {
             Command::WorkflowImport(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.workflow_import(&a))).map(|workflow| WorkflowOk { workflow })),
             Command::ExtensionInstall(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.extension_install(&a))).map(|extension| ExtensionOk { extension })),
             Command::ExtensionList(_) => answer(id, self.tasks().and_then(|t| t.extension_list()).map(|extensions| ExtensionListOk { extensions })),
+            Command::ExtensionPanel(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.extension_panel(&a))).map(|content| ExtPanelOk { content })),
             Command::ExtensionRemove(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.extension_remove(&a.id))).map(|_| Empty {})),
             Command::FrameworkImport(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.framework_import(&a)))),
             Command::WfRunStart(a) => answer(id, self.tasks().and_then(|t| t.wfrun_start(&a, name)).map(|run| WfRunOk { run })),

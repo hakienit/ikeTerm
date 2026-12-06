@@ -104,6 +104,8 @@ type Props = {
   runs?: ReactNode;
   /** The Tasks pane of a host (this machine's or a remote one), shown as one of the board's ways of looking. */
   hostTasks?: ReactNode;
+  /** Agents › Extensions: the panels extensions show as cards of their own (G4). */
+  extensions?: ReactNode;
   /** Tickets the Tasks pane has read, for the count on its button; null until the user has opened it once. */
   ticketCount?: number | null;
   /** Repos that have a running Monitor of kind issue, review or ci: the others get the button that makes one. */
@@ -302,15 +304,17 @@ export function AgentsBoard(props: Props) {
       // not kept
     }
   };
-  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks">(() => {
+  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "extensions">(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
-      return saved === "list" || saved === "quality" || saved === "tasks" || saved === "runs" || saved === "hosttasks" ? saved : "board";
+      return saved === "list" || saved === "quality" || saved === "tasks" || saved === "runs" || saved === "hosttasks" || saved === "extensions"
+        ? saved
+        : "board";
     } catch {
       return "board";
     }
   });
-  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks") => {
+  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "extensions") => {
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -507,6 +511,11 @@ export function AgentsBoard(props: Props) {
           {props.hostTasks && (
             <Button size="sm" variant="outline" onClick={() => pickLayout("hosttasks")}>
               <span data-testid="view-hosttasks">{tr("Task")}</span>
+            </Button>
+          )}
+          {props.extensions && (
+            <Button size="sm" variant="outline" onClick={() => pickLayout("extensions")}>
+              {tr("Phần mở rộng")}
             </Button>
           )}
           <Button size="sm" variant="outline" onClick={() => pickLayout("quality")}>
@@ -866,6 +875,7 @@ export function AgentsBoard(props: Props) {
                 ],
                 ...(props.runs ? [["runs", tr("Quy trình")] as const] : []),
                 ...(props.hostTasks ? [["hosttasks", <span data-testid="view-hosttasks">{tr("Task")}</span>] as const] : []),
+                ...(props.extensions ? [["extensions", tr("Phần mở rộng")] as const] : []),
                 [
                   "quality",
                   <>
@@ -882,7 +892,7 @@ export function AgentsBoard(props: Props) {
                 ],
               ]}
             />
-            {layout !== "tasks" && layout !== "runs" && layout !== "hosttasks" && (
+            {layout !== "tasks" && layout !== "runs" && layout !== "hosttasks" && layout !== "extensions" && (
               <>
                 <Segmented
                   label={tr("Phạm vi")}
@@ -914,6 +924,7 @@ export function AgentsBoard(props: Props) {
           {layout === "tasks" && props.tasks}
           {layout === "runs" && props.runs}
           {layout === "hosttasks" && props.hostTasks}
+          {layout === "extensions" && props.extensions}
           {layout === "quality" && (
             <QualityPanel
               repo={scope === "repo" ? repo : null}

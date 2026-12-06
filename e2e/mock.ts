@@ -129,6 +129,7 @@ export type Fake = {
   extPackages?: Record<string, any>;
   /** Installed Claude plugins that are extensions too. */
   extPlugins?: { id: string; version: string; path: string }[];
+  extPanels?: Record<string, any>;
   /** Why `host_recover` fails. */
   recoverError?: string;
   /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
@@ -508,6 +509,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       // a copy, as the real IPC makes one: the same array would let React skip the page's update
       remote_hosts: () => [...(state.hosts ??= [])],
       extension_plugins: () => state.extPlugins ?? [],
+      // what a panel shows: by "extension/panel", or "extension/panel:action" after a button
+      extension_panel: (a) => {
+        const k = `${a.ask.extension}/${a.ask.panel}`;
+        const shown = (state.extPanels ?? {})[a.ask.action ? `${k}:${a.ask.action}` : k];
+        if (!shown) throw `the panel ${k}: the module gave nothing to show`;
+        return shown;
+      },
       extension_list: (a) => [...((state.extensions ??= {})[a.hostId ?? "local"] ?? [])],
       extension_read: (a) => {
         const p = state.extPackages?.[a.path];
@@ -533,6 +541,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           roles: [],
           mcp: m.contributes?.mcp ?? [],
           on: m.contributes?.reactions?.on ?? [],
+          panels: m.contributes?.panels ?? [],
           installedAt: "2026-12-06T10:00:00Z",
         };
         state.extensions![a.hostId ?? "local"] = [...on.filter((x: any) => x.id !== m.id), e];

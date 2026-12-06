@@ -242,8 +242,23 @@ pub fn validate_manifest(m: &ExtManifest) -> Result<(), String> {
         if let Some(e) = r.on.iter().find(|e| !EVENTS.contains(&e.as_str())) {
             return Err(format!("{} is not an event reactions run on ({})", e.chars().take(40).collect::<String>(), EVENTS.join(", ")));
         }
-    } else if !p.actions.is_empty() {
-        return Err("actions are asked for by an extension with reactions only".into());
+    } else if !p.actions.is_empty() || !m.contributes.panels.is_empty() {
+        return Err("actions and panels come with a module (contributes.reactions)".into());
+    }
+    if m.contributes.panels.len() > 4 {
+        return Err("an extension has at most 4 panels".into());
+    }
+    let mut ids = HashSet::new();
+    for p in &m.contributes.panels {
+        if !plain_id(&p.id) || !ids.insert(p.id.as_str()) {
+            return Err("a panel id is letters, digits, - and _, once in an extension".into());
+        }
+        if p.title.trim().is_empty() || p.title.chars().count() > 80 || !one_line(&p.title) {
+            return Err("a panel title is one line of 1 to 80 characters".into());
+        }
+        if p.places.is_empty() || p.places.iter().any(|x| x != "run" && x != "tab") {
+            return Err(format!("the panel {} is shown in run, tab or both", p.id));
+        }
     }
     check_mcp(m)
 }

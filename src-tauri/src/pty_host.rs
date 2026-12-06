@@ -305,6 +305,10 @@ impl LinkCore {
     pub fn extension_remove(&self, id: &str) -> Result<(), String> {
         self.extensioned()?.call::<Empty>(Command::ExtensionRemove(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
     }
+    // ponytail: no cap of its own; no released host has extensions, and one built with them has panels too
+    pub fn extension_panel(&self, a: ExtPanelAsk) -> Result<serde_json::Value, String> {
+        self.extensioned()?.call::<ExtPanelOk>(Command::ExtensionPanel(a)).map(|o| o.content).map_err(failed)
+    }
     /// The Desktop's Framework, once: a host that has a workflow refuses it (`exists`).
     pub fn framework_import(&self, fi: FrameworkImport) -> Result<ImportedOk, String> {
         self.workflowed()?.call::<ImportedOk>(Command::FrameworkImport(fi)).map_err(failed)
@@ -913,6 +917,11 @@ pub fn extension_install(link: State<HostLink>, host_id: Option<String>, install
 #[tauri::command(async)]
 pub fn extension_list(link: State<HostLink>, host_id: Option<String>) -> Result<Vec<Extension>, String> {
     link.core_for(host_id.as_deref())?.extension_list()
+}
+
+#[tauri::command(async)]
+pub fn extension_panel(link: State<HostLink>, host_id: Option<String>, ask: ExtPanelAsk) -> Result<serde_json::Value, String> {
+    link.core_for(host_id.as_deref())?.extension_panel(ask)
 }
 
 #[tauri::command(async)]

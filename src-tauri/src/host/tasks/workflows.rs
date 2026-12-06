@@ -151,7 +151,10 @@ impl Tasks {
         let module = match (&m.contributes.reactions, &x.module) {
             (Some(_), Some(b64)) => {
                 let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.trim()).map_err(|_| bad("the reactions module is not base64"))?;
-                super::reactions::check_module(&bytes).map_err(bad)?;
+                let module = super::reactions::check_module(&bytes).map_err(bad)?;
+                if !m.contributes.panels.is_empty() && module.get_export("render").is_none() {
+                    return Err(bad("the extension has panels and its module exports no render"));
+                }
                 Some(bytes)
             }
             (Some(_), None) => return Err(bad("the manifest names a reactions module and none came")),
@@ -185,6 +188,7 @@ impl Tasks {
             roles: roles.iter().map(|r| r.id.clone()).collect(),
             mcp: m.contributes.mcp.clone(),
             on: m.contributes.reactions.as_ref().map(|r| r.on.clone()).unwrap_or_default(),
+            panels: m.contributes.panels.clone(),
             installed_at: crate::host::time::now_iso(),
         };
         self.store.ext_apply(&m.id, Some((&ext, module.as_deref())), &drop_w, &drop_r, &roles, &flows).map_err(from_store)?;

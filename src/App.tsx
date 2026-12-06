@@ -50,6 +50,7 @@ import { addIncident, numberOf, observe, ticketRef, validBranch } from "@/lib/tr
 import { closeViaFor } from "@/lib/framework";
 import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { TasksView } from "@/components/TasksView";
+import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
 import { WorkflowRunsView } from "@/components/WorkflowRunsView";
 import { readTicket } from "@/lib/useTickets";
@@ -1429,6 +1430,7 @@ export default function App() {
                   }
                   runs={<WorkflowRunsView fw={framework} ready={frameworkReady && !frameworkBroken} repos={recent} epoch={hostEpoch} />}
                   hostTasks={<HostTasksView epoch={hostEpoch} repos={recent} />}
+                  extensions={<ExtensionsView />}
                   tabs={agentTabs}
                   repo={repo}
                   activity={activity}

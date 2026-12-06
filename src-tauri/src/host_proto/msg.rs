@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
-use super::workflow::{ExtInstall, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
+use super::workflow::{ExtInstall, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -122,6 +122,9 @@ pub enum Command {
     /// Takes away the extension's workflows and the roles it added; runs already made stay.
     #[serde(rename = "extension.remove")]
     ExtensionRemove(IdRef),
+    /// What one of an extension's panels shows now, from its module (G4); with `action`, after a button of it was pressed. Desktop only.
+    #[serde(rename = "extension.panel")]
+    ExtensionPanel(ExtPanelAsk),
     /// The Desktop's Framework, once: refused when the host has a workflow already.
     #[serde(rename = "framework.import")]
     FrameworkImport(FrameworkImport),

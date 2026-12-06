@@ -2331,6 +2331,9 @@ export const en: Record<string, string> = {
   "Đọc biến môi trường {x}": "Read the environment variable {x}",
   mới: "new",
   "Phần mở rộng": "Extensions",
+  "Chưa có panel nào": "No panels yet",
+  "Phần mở rộng có panel sẽ hiện ở đây. Cài phần mở rộng ở Cài đặt › Tích hợp › Phần mở rộng.":
+    "Extensions with panels show here. Install extensions in Settings › Integrations › Extensions.",
   "Phần mở rộng được cài cho một host, như quy trình.": "An extension is installed on one host, like a workflow.",
   "Chưa có phần mở rộng nào.": "No extension yet.",
   "{count} quy trình": "{count} workflows",

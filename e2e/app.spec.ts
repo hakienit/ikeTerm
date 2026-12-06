@@ -518,6 +518,73 @@ test("Settings, Integrations, Extensions: an installed Claude plugin with a mani
   await expect(review.getByRole("button", { name: "Cập nhật", exact: true })).toBeVisible();
 });
 
+test("Agents: an extension's panels show in a run of its workflow and as cards of their own, and a button draws them again", async ({ page }) => {
+  const ext = {
+    id: "acme.release",
+    name: "Release flow",
+    version: "1.0.0",
+    description: "",
+    source: "/ext/acme",
+    permissions: { level: "read", commands: [], network: [], env: [] },
+    workflows: ["wf-ext"],
+    roles: [],
+    on: ["wfrun.done"],
+    panels: [
+      { id: "status", title: "Phát hành", places: ["run", "tab"] },
+      { id: "card", title: "Chỉ thẻ", places: ["tab"] },
+    ],
+    installedAt: "2026-12-06T10:00:00Z",
+  };
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-ext", name: "Release", description: "", stages: 1, steps: 1, builtin: false, extension: "acme.release" }],
+    wfRuns: [
+      {
+        id: "wr-1",
+        workflowId: "wf-ext",
+        name: "Release",
+        taskId: "tk-1",
+        state: "done",
+        ticket: "",
+        createdAt: "2026-12-06T10:00:00Z",
+        decidedBy: "desktop",
+        trace: {},
+        stages: [],
+      },
+    ],
+    extensions: { local: [ext] },
+    extPanels: {
+      "acme.release/status": {
+        type: "stack",
+        children: [
+          { type: "text", text: "Sẵn sàng" },
+          { type: "table", columns: ["Bước", "Kết quả"], rows: [["build", "ok"]] },
+          { type: "button", label: "Phát hành", action: "ship" },
+        ],
+      },
+      "acme.release/status:ship": { type: "text", text: "Đã gửi", tone: "muted" },
+      "acme.release/card": { type: "list", items: ["một", "hai"] },
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  const view = page.getByTestId("workflow-runs");
+  await view.getByTestId("run-wr-1").click();
+  // in the run: only the panel that is shown in a run, asked for this run
+  const status = view.getByTestId("ext-panel-acme.release-status");
+  await expect(status).toContainText("Sẵn sàng");
+  await expect(status.getByRole("cell", { name: "build" })).toBeVisible();
+  await expect(view.getByTestId("ext-panel-acme.release-card")).toHaveCount(0);
+  expect((await callsTo(page, "extension_panel")).at(-1)!.args.ask).toEqual({ extension: "acme.release", panel: "status", run: "wr-1" });
+  await status.getByRole("button", { name: "Phát hành" }).click();
+  await expect(status).toContainText("Đã gửi");
+  expect((await callsTo(page, "extension_panel")).at(-1)!.args.ask).toEqual({ extension: "acme.release", panel: "status", run: "wr-1", action: "ship" });
+  // Agents › Extensions: the panels that are cards
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Phần mở rộng", exact: true }).click();
+  await expect(page.getByTestId("ext-panel-acme.release-card")).toContainText("một");
+  await expect(page.getByTestId("ext-panel-acme.release-status")).toContainText("Sẵn sàng");
+});
+
 test("Agents, Quy trình: a workflow of an extension runs within the permissions approved for it", async ({ page }) => {
   await boot(page, {
     hostWorkflows: true,

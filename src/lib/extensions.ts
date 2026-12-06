@@ -12,10 +12,12 @@ export type ExtManifest = {
   name: string;
   version: string;
   description?: string;
-  contributes?: { workflows?: string[]; mcp?: ExtMcp[]; reactions?: { module: string; on: string[] } };
+  contributes?: { workflows?: string[]; mcp?: ExtMcp[]; reactions?: { module: string; on: string[] }; panels?: ExtPanel[] };
   permissions: ExtPermissions;
 };
 /** What `extension_read` gives: the manifest and the bundles it names. */
+/** A panel of an extension (G4): `run` shows it in a run of its workflows, `tab` as a card in Agents › Extensions. */
+export type ExtPanel = { id: string; title: string; places: ("run" | "tab")[] };
 export type ExtPackage = { manifest: ExtManifest; bundles: WorkflowBundle[]; module?: string };
 export type Extension = {
   id: string;
@@ -28,6 +30,7 @@ export type Extension = {
   roles: string[];
   mcp?: ExtMcp[];
   on?: string[];
+  panels?: ExtPanel[];
   installedAt: string;
 };
 

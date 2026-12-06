@@ -4,7 +4,7 @@
 //! The module is a core module with no WASI. It imports only `iketerm.call(ptr, len) -> i64` and exports `memory`, `alloc(len) -> ptr` and
 //! `react(ptr, len)`. Each event gets a fresh instance with a memory cap, a fixed amount of fuel and a cap on calls. A guest pointer is only
 //! read through checked calls: release builds abort on a panic, and a panic here would end the host.
-use super::Tasks;
+use super::{err, from_store, Tasks};
 use crate::host_proto::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -20,6 +20,7 @@ const CALLS_MAX: u32 = 32;
 const MESSAGE_MAX: usize = 512 * 1024;
 const QUEUE: usize = 64;
 const LOG_TEXT_MAX: usize = 1000;
+const PANEL_MAX: usize = 64 * 1024;
 const HTTP_BODY_MAX: u64 = 256 * 1024;
 const FILE_MAX: u64 = 256 * 1024;
 const HTTP_SECONDS: u64 = 10;
@@ -103,6 +104,17 @@ fn call(mut caller: Caller<'_, Cx>, ptr: i32, len: i32) -> wasmtime::Result<i64>
 
 /// Runs one event through a module: a fresh instance, capped, with `ops` answering its calls.
 pub(super) fn react(module: &Module, event: &Value, ops: Ops) -> Result<(), String> {
+    invoke(module, "react", event, ops).map(|_| ())
+}
+
+/// What a panel shows now: `render` of the module, given `ask`, gives JSON (G4).
+pub(super) fn render(module: &Module, ask: &Value, ops: Ops) -> Result<Value, String> {
+    let bytes = invoke(module, "render", ask, ops)?.ok_or("the module gave nothing to show")?;
+    serde_json::from_slice(&bytes).map_err(|_| "the module gave a panel that is not JSON".to_string())
+}
+
+/// Calls `export` with `input` on a fresh, capped instance. `react` gives nothing; `render` gives `(ptr << 32) | len` of its answer.
+fn invoke(module: &Module, export: &str, input: &Value, ops: Ops) -> Result<Option<Vec<u8>>, String> {
     let cx = Cx { limits: StoreLimitsBuilder::new().memory_size(MEMORY_MAX).memories(1).tables(1).table_elements(10_000).instances(1).build(), calls: 0, ops };
     let mut store = Store::new(engine(), cx);
     store.limiter(|c| &mut c.limits);
@@ -110,19 +122,67 @@ pub(super) fn react(module: &Module, event: &Value, ops: Ops) -> Result<(), Stri
     let mut linker = Linker::new(engine());
     linker.func_wrap("iketerm", "call", call).map_err(|e| e.to_string())?;
     let inst = linker.instantiate(&mut store, module).map_err(|e| format!("the module did not start: {e}"))?;
-    let bytes = serde_json::to_vec(event).unwrap_or_default();
+    let bytes = serde_json::to_vec(input).unwrap_or_default();
     let alloc = inst.get_typed_func::<i32, i32>(&mut store, "alloc").map_err(|e| e.to_string())?;
-    let react = inst.get_typed_func::<(i32, i32), ()>(&mut store, "react").map_err(|e| e.to_string())?;
     let mem = inst.get_memory(&mut store, "memory").ok_or("no memory")?;
     let at = alloc.call(&mut store, bytes.len() as i32).map_err(|e| e.to_string())?;
     mem.write(&mut store, usize::try_from(at).map_err(|_| "alloc gave a bad pointer")?, &bytes).map_err(|_| "alloc gave memory outside the module's")?;
     // a trap says what stopped the module (out of fuel, out of bounds); a host call's error is its own message
-    react.call(&mut store, (at, bytes.len() as i32)).map_err(|e| e.downcast_ref::<wasmtime::Trap>().map_or_else(|| e.root_cause().to_string(), |t| t.to_string()))
+    let why = |e: wasmtime::Error| e.downcast_ref::<wasmtime::Trap>().map_or_else(|| e.root_cause().to_string(), |t| t.to_string());
+    let args = (at, bytes.len() as i32);
+    if export == "react" {
+        let f = inst.get_typed_func::<(i32, i32), ()>(&mut store, export).map_err(|e| e.to_string())?;
+        return f.call(&mut store, args).map(|_| None).map_err(why);
+    }
+    let f = inst.get_typed_func::<(i32, i32), i64>(&mut store, export).map_err(|_| format!("the module exports no {export}(ptr, len) -> i64"))?;
+    let packed = f.call(&mut store, args).map_err(why)?;
+    let (ptr, len) = (usize::try_from(packed >> 32).map_err(|_| "a bad answer")?, usize::try_from(packed & 0xffff_ffff).map_err(|_| "a bad answer")?);
+    if len > PANEL_MAX {
+        return Err("a panel is at most 64 KiB".into());
+    }
+    let mut out = vec![0; len];
+    mem.read(&store, ptr, &mut out).map_err(|_| "the answer is outside the module's memory")?;
+    Ok(Some(out))
+}
+
+/// What a panel may hold, checked before it goes to the Desktop: a node or a list of them, of the kinds the Desktop draws as text.
+pub(super) fn check_content(v: &Value) -> Result<Value, String> {
+    fn node(v: &Value, depth: usize, count: &mut usize) -> Result<(), String> {
+        *count += 1;
+        if depth > 6 || *count > 500 {
+            return Err("a panel is at most 500 nodes, 6 deep".into());
+        }
+        let text = |k: &str| v[k].as_str().is_some_and(|t| t.chars().count() <= 2000);
+        let texts = |a: &Value, max: usize| a.as_array().is_some_and(|a| a.len() <= max && a.iter().all(|t| t.as_str().is_some_and(|t| t.chars().count() <= 500)));
+        let ok = match v["type"].as_str().unwrap_or_default() {
+            "text" => text("text") && (v["tone"].is_null() || ["muted", "warning"].contains(&v["tone"].as_str().unwrap_or_default())),
+            "list" => texts(&v["items"], 200),
+            "table" => {
+                let cols = v["columns"].as_array().map_or(0, Vec::len);
+                texts(&v["columns"], 12) && v["rows"].as_array().is_some_and(|r| r.len() <= 200 && r.iter().all(|row| texts(row, 12) && row.as_array().map_or(0, Vec::len) == cols))
+            }
+            "button" => text("label") && v["action"].as_str().is_some_and(crate::host::workflow::plain_id),
+            "stack" => {
+                let Some(children) = v["children"].as_array() else { return Err("a stack has children".into()) };
+                for c in children {
+                    node(c, depth + 1, count)?;
+                }
+                true
+            }
+            t => return Err(format!("{} is not a kind of panel node (text, list, table, button, stack)", cut(t, 40))),
+        };
+        if ok { Ok(()) } else { Err(format!("a {} node is not as the panel kinds say", v["type"].as_str().unwrap_or_default())) }
+    }
+    let root = if v.is_array() { json!({ "type": "stack", "children": v }) } else { v.clone() };
+    node(&root, 0, &mut 0)?;
+    Ok(root)
 }
 
 /// The queue to the thread that runs reactions.
 pub(super) struct Reactor {
     tx: SyncSender<(Value, Of)>,
+    /// Compiled modules by extension id, with the hash of the module's bytes: an update with another module is compiled again.
+    modules: Mutex<HashMap<String, (Vec<u8>, Module)>>,
     /// Of each run that is going, by run id.
     runs: Mutex<HashMap<String, Of>>,
     /// The runs a reaction started, by run id, to the extension that started it: their events are not that extension's to react to, so
@@ -138,16 +198,14 @@ impl Reactor {
     pub(super) fn start(tasks: Weak<Tasks>) -> Reactor {
         let (tx, rx) = sync_channel(QUEUE);
         let _ = std::thread::Builder::new().name("reactions".into()).spawn(move || work(tasks, rx));
-        Reactor { tx, runs: Mutex::new(HashMap::new()), started_by: Mutex::new(HashMap::new()), starts: Mutex::new(HashMap::new()), dropped: Mutex::new(false) }
+        Reactor { tx, modules: Mutex::new(HashMap::new()), runs: Mutex::new(HashMap::new()), started_by: Mutex::new(HashMap::new()), starts: Mutex::new(HashMap::new()), dropped: Mutex::new(false) }
     }
 }
 
 fn work(tasks: Weak<Tasks>, rx: Receiver<(Value, Of)>) {
-    // compiled modules by extension id, with the hash of the module's bytes: an update with another module is compiled again
-    let mut cache: HashMap<String, (Vec<u8>, Module)> = HashMap::new();
     while let Ok((event, of)) = rx.recv() {
         let Some(t) = tasks.upgrade() else { return };
-        t.react_to(&event, &of, &mut cache);
+        t.react_to(&event, &of);
     }
 }
 
@@ -181,7 +239,22 @@ impl Tasks {
         }
     }
 
-    fn react_to(&self, event: &Value, of: &Of, cache: &mut HashMap<String, (Vec<u8>, Module)>) {
+    /// The compiled module of an extension, if it has one.
+    fn module_of(&self, id: &str) -> Result<Option<Module>, String> {
+        let Some(bytes) = self.store.ext_module(id)? else { return Ok(None) };
+        let hash = <sha2::Sha256 as sha2::Digest>::digest(&bytes).to_vec();
+        let mut cache = self.reactor.modules.lock().unwrap();
+        if let Some((h, m)) = cache.get(id)
+            && *h == hash
+        {
+            return Ok(Some(m.clone()));
+        }
+        let m = check_module(&bytes)?;
+        cache.insert(id.to_string(), (hash, m.clone()));
+        Ok(Some(m))
+    }
+
+    fn react_to(&self, event: &Value, of: &Of) {
         let kind = event["kind"].as_str().unwrap_or_default();
         let Ok(exts) = self.store.extensions() else { return };
         let run = event["run"].as_str().unwrap_or_default();
@@ -190,27 +263,21 @@ impl Tasks {
             if TERMINAL.contains(&kind) { by.remove(run) } else { by.get(run).cloned() }
         };
         for ext in exts.into_iter().filter(|e| e.on.iter().any(|k| k == kind) && starter.as_ref() != Some(&e.id)) {
-            let Ok(Some(bytes)) = self.store.ext_module(&ext.id) else { continue };
-            let hash = <sha2::Sha256 as sha2::Digest>::digest(&bytes).to_vec();
-            if cache.get(&ext.id).is_none_or(|(h, _)| *h != hash) {
-                match check_module(&bytes) {
-                    Ok(m) => {
-                        cache.insert(ext.id.clone(), (hash, m));
-                    }
-                    Err(e) => {
-                        let _ = self.log.append(None, "ext.failed", json!({ "extension": ext.id, "kind": kind, "error": e }));
-                        continue;
-                    }
+            let module = match self.module_of(&ext.id) {
+                Ok(Some(m)) => m,
+                Ok(None) => continue,
+                Err(e) => {
+                    let _ = self.log.append(None, "ext.failed", json!({ "extension": ext.id, "kind": kind, "error": e }));
+                    continue;
                 }
-            }
-            let Some((_, module)) = cache.get(&ext.id) else { continue };
+            };
             let own = event["workflow"].as_str().is_some_and(|w| ext.workflows.iter().any(|x| x == w));
             let mut ev = event.clone();
             ev["own"] = json!(own);
             // the run's variables are its own runs' only, and only those it asked for
             let env: Env = if own { of.start.iter().flat_map(|s| &s.env).filter(|(k, _)| ext.permissions.env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect() } else { Env::new() };
             let ops = self.ops_for(&ext, &ev, env, of.start.clone());
-            if let Err(e) = react(module, &ev, ops) {
+            if let Err(e) = react(&module, &ev, ops) {
                 let _ = self.log.append(None, "ext.failed", json!({ "extension": ext.id, "kind": kind, "run": ev["run"], "error": cut(&e, 300) }));
             }
         }
@@ -321,6 +388,34 @@ fn http(req: &Value, network: &[String], env: &Env) -> Result<Value, String> {
 }
 
 impl Tasks {
+    /// `extension.panel`: what one of an extension's panels shows now. In a run, the run is one of the extension's own; the module's
+    /// calls are held as a reaction's are.
+    pub fn extension_panel(&self, a: &ExtPanelAsk) -> Result<Value, ErrorBody> {
+        let bad = |m: &str| err(ErrorCode::InvalidArgs, m);
+        let ext = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.id == a.extension).ok_or_else(|| err(ErrorCode::NotFound, format!("no extension {}", a.extension)))?;
+        let panel = ext.panels.iter().find(|p| p.id == a.panel).ok_or_else(|| err(ErrorCode::NotFound, format!("{} has no panel {}", ext.id, a.panel)))?;
+        if a.action.as_deref().is_some_and(|x| !crate::host::workflow::plain_id(x)) {
+            return Err(bad("an action is letters, digits, - and _"));
+        }
+        let mut ask = json!({ "panel": panel.id, "own": false, "action": a.action });
+        let mut start = None;
+        if let Some(id) = &a.run {
+            let run = self.wfrun_get(id)?;
+            if !panel.places.iter().any(|p| p == "run") || !ext.workflows.contains(&run.workflow_id) {
+                return Err(bad("a panel is shown in a run of its extension's own workflows"));
+            }
+            ask = json!({ "panel": panel.id, "own": true, "action": a.action, "run": run.id, "task": run.task_id, "workflow": run.workflow_id });
+            start = self.reactor.runs.lock().unwrap().get(id).and_then(|o| o.start.clone());
+        } else if !panel.places.iter().any(|p| p == "tab") {
+            return Err(bad("this panel is shown in a run"));
+        }
+        let env: Env = start.iter().flat_map(|s| &s.env).filter(|(k, _)| ext.permissions.env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let module = self.module_of(&ext.id).map_err(|e| bad(&e))?.ok_or_else(|| bad("the extension has no module"))?;
+        let ops = self.ops_for(&ext, &ask, env, start);
+        let content = render(&module, &ask, ops).and_then(|v| check_content(&v)).map_err(|e| err(ErrorCode::Internal, format!("the panel {}: {}", panel.id, cut(&e, 300))))?;
+        Ok(content)
+    }
+
     /// `{op: "task", title, prompt}`: a Task in the run's folder, not started.
     fn reaction_task(&self, ext: &Extension, req: &Value, dir: &std::path::Path) -> Result<Value, String> {
         let text = |k: &str| req[k].as_str().map(str::to_string).ok_or(format!("{k} is text"));
@@ -524,6 +619,61 @@ pub(super) mod wat_tests {
               (func (export "react") (param i32 i32) {calls}))"#
         ))
         .unwrap()
+    }
+
+    /// A module that reacts to nothing and draws `content` (JSON), after sending each of `reqs` to the host.
+    pub fn panel_module(content: &str, reqs: &[&str]) -> Vec<u8> {
+        let esc = |t: &str| t.replace('\\', "\\\\").replace('"', "\\\"");
+        let (mut data, mut calls, mut at) = (format!("(data (i32.const 16) \"{}\")\n", esc(content)), String::new(), 16 + content.len() + 16);
+        for r in reqs {
+            data.push_str(&format!("(data (i32.const {at}) \"{}\")\n", esc(r)));
+            calls.push_str(&format!("(drop (call $call (i32.const {at}) (i32.const {})))\n", r.len()));
+            at += r.len() + 16;
+        }
+        wat::parse_str(format!(
+            r#"(module
+              (import "iketerm" "call" (func $call (param i32 i32) (result i64)))
+              (memory (export "memory") 2)
+              (global $top (mut i32) (i32.const 65536))
+              {data}
+              (func (export "alloc") (param $n i32) (result i32) (local $p i32)
+                global.get $top local.set $p
+                global.get $top local.get $n i32.add global.set $top
+                local.get $p)
+              (func (export "react") (param i32 i32))
+              (func (export "render") (param i32 i32) (result i64) {calls}
+                (i64.or (i64.shl (i64.const 16) (i64.const 32)) (i64.const {}))))"#,
+            content.len()
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_panel_holds_only_the_kinds_the_desktop_draws_as_text() {
+        let ok = json!([{ "type": "text", "text": "Ready", "tone": "muted" }, { "type": "table", "columns": ["a", "b"], "rows": [["1", "2"]] }, { "type": "button", "label": "Go", "action": "go" }]);
+        assert_eq!(check_content(&ok).unwrap()["type"], "stack", "a list is a stack");
+        for bad in [
+            json!({ "type": "html", "html": "<b>x</b>" }),
+            json!({ "type": "text", "text": 1 }),
+            json!({ "type": "text", "text": "x", "tone": "red" }),
+            json!({ "type": "button", "label": "x", "action": "a b" }),
+            json!({ "type": "table", "columns": ["a"], "rows": [["1", "2"]] }),
+            json!({ "type": "stack" }),
+        ] {
+            assert!(check_content(&bad).is_err(), "{bad}");
+        }
+        let mut deep = json!({ "type": "text", "text": "x" });
+        for _ in 0..8 {
+            deep = json!({ "type": "stack", "children": [deep] });
+        }
+        assert!(check_content(&deep).unwrap_err().contains("6 deep"));
+        let many = json!({ "type": "stack", "children": vec![json!({ "type": "text", "text": "x" }); 600] });
+        assert!(check_content(&many).is_err());
+        let m = check_module(&panel_module(r#"{"type":"text","text":"hi"}"#, &[])).unwrap();
+        assert_eq!(render(&m, &json!({}), heard().1).unwrap(), json!({ "type": "text", "text": "hi" }));
+        let not_json = check_module(&panel_module("nope", &[])).unwrap();
+        assert!(render(&not_json, &json!({}), heard().1).unwrap_err().contains("not JSON"));
+        assert!(render(&check_module(&module(&[])).unwrap(), &json!({}), heard().1).unwrap_err().contains("no render"));
     }
 
     fn heard() -> (Arc<Mutex<Vec<Value>>>, Ops) {

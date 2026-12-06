@@ -1062,7 +1062,7 @@ fn an_extension_reacts_to_the_events_it_asked_for_off_the_engine_and_a_module_it
     let mut plain = manifest("acme.plain", "1", "edit", &[], 1);
     assert!(install(&plain, Some(b64(&module))).unwrap_err().message.contains("names none"));
     plain.permissions.actions = vec!["run".into()];
-    assert!(install(&plain, None).unwrap_err().message.contains("reactions only"));
+    assert!(install(&plain, None).unwrap_err().message.contains("come with a module"));
     let mut odd = m.clone();
     odd.contributes.reactions = Some(ExtReactions { module: "../x.wasm".into(), on: vec!["wfrun.done".into()] });
     assert!(install(&odd, Some(b64(&module))).unwrap_err().message.contains("folder"));
@@ -1181,5 +1181,40 @@ fn a_gate_is_reacted_to_an_update_brings_its_new_module_and_an_action_not_asked_
     start(&e2.workflows[0]);
     wait_for("the new module's reaction", || said("second") == 1);
     assert_eq!((said("first"), log.tail(0, 2000).iter().filter(|x| x["type"] == "ext.task").count()), (1, 0));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_panel_is_drawn_by_its_module_in_a_run_of_its_own_workflows_and_as_a_card_and_a_button_comes_back_as_an_action() {
+    use base64::Engine as _;
+    let (t, log, d) = rig("ext-panel");
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let content = r#"[{"type":"text","text":"Release ready"},{"type":"button","label":"Ship","action":"ship"}]"#;
+    let module = super::reactions::wat_tests::panel_module(content, &[r#"{"op":"log","text":"drawn"}"#]);
+    let mut m = manifest("acme.panel", "1.0.0", "read", &[], 1);
+    m.contributes.reactions = Some(ExtReactions { module: "r.wasm".into(), on: vec!["wfrun.done".into()] });
+    m.contributes.panels = vec![ExtPanel { id: "status".into(), title: "Release".into(), places: vec!["run".into(), "tab".into()] }, ExtPanel { id: "card".into(), title: "Card".into(), places: vec!["tab".into()] }];
+    let install = |m: &ExtManifest, module: &[u8]| t.extension_install(&ExtInstall { manifest: m.clone(), bundles: vec![bundle("Paneled", "panel-role")], source: "/src/p".into(), module: Some(b64(module)) });
+    // panels need a module that draws them
+    assert!(install(&m, &super::reactions::wat_tests::module(&[])).unwrap_err().message.contains("no render"));
+    let e = install(&m, &module).unwrap();
+    assert_eq!(e.panels.len(), 2);
+    let ask = |panel: &str, run: Option<&str>, action: Option<&str>| t.extension_panel(&ExtPanelAsk { extension: "acme.panel".into(), panel: panel.into(), run: run.map(Into::into), action: action.map(Into::into) });
+    let card = ask("status", None, None).unwrap();
+    assert_eq!((card["type"].as_str(), card["children"][0]["text"].as_str()), (Some("stack"), Some("Release ready")));
+    assert!(ask("status", None, Some("ship")).is_ok());
+    assert_eq!(ask("status", None, Some("a b")).unwrap_err().code, ErrorCode::InvalidArgs);
+    assert_eq!(ask("nope", None, None).unwrap_err().code, ErrorCode::NotFound);
+    let read = PermissionsArg { mode: None, allow: vec!["Read".into(), "Grep".into(), "Glob".into()], deny: vec!["Bash".into(), "Edit".into(), "Write".into(), "NotebookEdit".into()] };
+    let start = |w: &str| t.wfrun_start(&WfRunStart { workflow: w.into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(read.clone()), ..Default::default() }, "desktop").unwrap();
+    let own = start(&e.workflows[0]);
+    assert!(ask("status", Some(&own.id), None).is_ok());
+    assert_eq!(ask("card", Some(&own.id), None).unwrap_err().code, ErrorCode::InvalidArgs, "a card only panel is not in a run");
+    let users = save(&t, "wf-users", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "x")])]);
+    let other = start(&users.id);
+    assert_eq!(ask("status", Some(&other.id), None).unwrap_err().code, ErrorCode::InvalidArgs, "not in another workflow's run");
+    let drawn: Vec<Value> = log.tail(0, 2000).into_iter().filter(|x| x["type"] == "ext.log").collect();
+    assert_eq!(drawn.len(), 3, "its calls go as a reaction's do");
+    assert_eq!(drawn[2]["data"]["run"], own.id.as_str());
     let _ = std::fs::remove_dir_all(&d);
 }

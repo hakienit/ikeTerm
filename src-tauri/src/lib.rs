@@ -279,6 +279,7 @@ pub fn run() {
             pty_host::extension_install,
             pty_host::extension_list,
             pty_host::extension_remove,
+            pty_host::extension_panel,
             extensions::extension_read,
             extensions::extension_clone,
             extensions::extension_plugins,

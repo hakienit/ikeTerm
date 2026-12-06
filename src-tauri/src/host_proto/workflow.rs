@@ -213,6 +213,36 @@ pub struct ExtContributes {
     /// A WASM module run on the events of workflow runs (G3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reactions: Option<ExtReactions>,
+    /// Panels its module draws (G4), in a run's detail or as a card of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panels: Vec<ExtPanel>,
+}
+
+/// A panel of an extension: `places` are `run` (the detail of a run of its workflows) and `tab` (the Extensions view of Agents).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtPanel {
+    pub id: String,
+    pub title: String,
+    pub places: Vec<String>,
+}
+
+/// `extension.panel`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtPanelAsk {
+    pub extension: String,
+    pub panel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+}
+
+/// What a panel shows: nodes the host checked (`text`, `list`, `table`, `button`, `stack`), drawn by the Desktop as plain text.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExtPanelOk {
+    pub content: serde_json::Value,
 }
 
 /// `contributes.reactions`: the module, a path in the extension's folder, and the events it is run on.
@@ -283,6 +313,8 @@ pub struct Extension {
     /// The events its module is run on, as approved; the module itself is kept apart (`Store::ext_module`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panels: Vec<ExtPanel>,
     pub installed_at: String,
 }
 
