@@ -55,8 +55,8 @@ Phase 8 của nguồn còn các mục chưa chọn: Agent Evaluations, Memory Ma
 
 Bản kiểm này tìm thấy bốn lỗ hổng:
 
-- **Điều 4.** Lần chạy do extension bắt đầu ghi `decided_by: desktop`. Bản thân lần chạy đó có quyền: người dùng đã duyệt `actions: run` lúc cài (spec P6 dòng 196). Chỗ sai là nhãn: `decided_by` phải ghi tên extension. Ngoài ra, danh tính `desktop` là tự khai.
-- **Điều 3.** Đường `--json-schema` qua `claude.cmd` trên Windows chưa có test. Plan, tức orchestrator (điều 1), đi qua đường này.
+- **Điều 4 (đã sửa, IKE-194, e71f9bf).** Lần chạy do extension bắt đầu ghi `decided_by: desktop`. Bản thân lần chạy đó có quyền: người dùng đã duyệt `actions: run` lúc cài (spec P6 dòng 196). Chỗ sai là nhãn: `decided_by` phải ghi tên extension. Ngoài ra, danh tính `desktop` là tự khai.
+- **Điều 3 (đã có test, IKE-196, 3f0e420: đạt trên CI Windows).** Đường `--json-schema` qua `claude.cmd` trên Windows chưa có test. Plan, tức orchestrator (điều 1), đi qua đường này.
 - **Điều 2.** Monitor, gồm lịch và tự giao issue, chạy trong Desktop. Đóng app thì Monitor dừng.
 - **Điều 2.** Nhật ký sự kiện có, nhưng người dùng không xem được: `events.tail` chưa có màn hình nào dùng.
 
@@ -107,9 +107,7 @@ Báo cáo agent có các lỗi sau. Bảng trên đã sửa:
 - Adapter interactive với một phiên Claude thật.
 - `--json-schema` qua `claude.cmd` trên Windows.
   - `find_claude` thử `.exe` trước, nên chỉ máy không có `claude.exe` mới đi qua `.cmd`.
-  - Rust có thể bọc hoặc từ chối một số tham số khi chạy file `.cmd`. Schema của Plan và của bot là JSON có dấu ngoặc kép (chưa kiểm).
-  - Chưa có test nào thử đường này.
-  - Đề xuất: thêm một test trên CI Windows. Test dùng một `claude.cmd` giả, in lại các tham số nó nhận. Test không cần đăng nhập và không cần một máy Windows riêng.
+  - IKE-196 đã thêm test: một `claude.cmd` kiểu npm nhận đủ tham số, nguyên vẹn, trên CI Windows (3f0e420). Còn lại: chạy `claude.cmd` thật trên một máy Windows có đăng nhập.
 - SSH tới một máy khác thật.
 - Đăng ký lúc đăng nhập trên Windows, thử bằng tay.
 
