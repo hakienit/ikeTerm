@@ -36,7 +36,7 @@ Spec chốt 2026-12-06 (xem mục 8 cho điều cần người dùng xác nhận
 
 - Mọi đường dẫn dữ liệu cần token máy. Chỉ trang tĩnh và `POST /pair` không cần.
 - `Host` phải nằm trong danh sách host cho phép (các địa chỉ của máy này lúc đó, `localhost`, và tên `*.ts.net` người dùng điền trong Cài đặt): chặn DNS rebinding. `Origin`, nếu có, cũng phải nằm trong danh sách đó, kiểm riêng từng cái, không đối chiếu với nhau (chưa kiểm `tailscale serve` giữ nguyên `Host` hay không: kiểm bằng tay trước khi chốt luật). Địa chỉ LAN đổi thì origin của trang đổi: điện thoại phải gắn lại.
-- Host biết cổng nào nhận kết nối: cổng loopback (sau `tailscale serve`, HTTPS) hay cổng mạng nội bộ (http thường). Cổng mạng nội bộ chỉ cho đọc và chat. Lệnh duyệt chỉ qua cổng loopback: ai bắt được token trên WiFi chỉ đọc được, không duyệt được việc.
+- Host biết cổng nào nhận kết nối: cổng loopback (sau `tailscale serve`, HTTPS) hay cổng mạng nội bộ (http thường). Cổng mạng nội bộ chỉ cho đọc và chat. Lệnh duyệt chỉ qua cổng loopback: ai bắt được token trên WiFi chỉ đọc được, không duyệt được việc. Ngoại lệ: người dùng bật công tắc "Cho duyệt qua mạng nội bộ" (mục 8), mặc định tắt.
 - Chỉ JSON, thân tối đa 64 KiB. Header an ninh: `Content-Security-Policy: default-src 'self'`, `X-Content-Type-Options`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` cho dữ liệu.
 - Mỗi lần gọi ghi `phone.call` vào nhật ký (máy nào, đường dẫn, mã trả về), không ghi thân. Lần gọi không xác thực không ghi từng lần, chỉ đếm.
 - Nhật ký sự kiện và API không bao giờ chứa token máy hay mã gắn.
@@ -60,10 +60,14 @@ Spec chốt 2026-12-06 (xem mục 8 cho điều cần người dùng xác nhận
 - e2e cho phần Cài đặt; trang điện thoại có test riêng bằng Playwright với viewport điện thoại.
 - Người dùng thử bằng tay trên điện thoại thật qua WiFi và Tailscale.
 
-## 8. Cần người dùng xác nhận
+## 8. Người dùng đã xác nhận (2026-12-06)
 
-- Câu trả lời "cả 2, security hơn" cho WiFi http được hiểu là: trang dùng được trên cả WiFi và Tailscale, thêm hai lớp bảo vệ: duyệt chỉ qua cổng loopback (Tailscale), và mỗi lần duyệt cần PIN. Nếu ý khác (ví dụ duyệt được cả trên WiFi nếu có PIN) thì đổi mục 4 và 5.
-- Gate trên điện thoại mở rộng quyền so với spec Discord (gate chỉ Desktop quyết). PIN và `decided_by` ghi tên máy là điều kiện kèm theo.
+- Trang dùng được qua cả WiFi lẫn Tailscale.
+- Mặc định chỉ duyệt được qua cổng loopback (Tailscale). Mỗi lần duyệt cần PIN.
+- Cài đặt có công tắc "Cho duyệt qua mạng nội bộ", mặc định tắt. Khi bật, cổng mạng nội bộ cũng nhận lệnh duyệt, vẫn cần PIN.
+- Lúc bật, app cảnh báo: trên http thường, PIN và token đi không mã hóa. Ai nghe được mạng có thể dùng lại chúng.
+- Tắt công tắc thì luật cũ có hiệu lực ngay.
+- Gate trên điện thoại mở rộng quyền so với spec Discord (ở đó gate chỉ Desktop quyết). Điều kiện đi kèm: phải có PIN, và `decided_by` ghi tên máy.
 
 ## 9. Chưa kiểm
 
