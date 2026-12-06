@@ -154,10 +154,14 @@ describe("ikeTerm remote host in the real app", function () {
     await click('//*[@role="group" and (@aria-label="Chế độ xem" or @aria-label="View")]//button[contains(., "Agents")]');
     await click(`//button[${text("Task", "Task")}]`);
     const view = '//*[@data-testid="host-tasks"]';
-    // this machine's host holds none of them
-    await until("this machine's empty list", 20000, async () =>
-      (await browser.$(`${view}//*[${text("Host này chưa có Task nào", "This host has no Task yet")}]`)).isExisting(),
-    );
+    // this machine's host holds none of them; when it is not so, say what the view showed
+    const shown = async () =>
+      String(
+        await browser.execute(() => document.querySelector('[data-testid="host-tasks"]')?.textContent ?? "no view: " + document.body.innerText.slice(0, 600)),
+      );
+    await until("this machine's empty list", 20000, async () => /Host này chưa có Task nào|This host has no Task yet/.test(await shown())).catch(async (e) => {
+      throw new Error(`${e}: ${await shown()}`);
+    });
     // the host picker is a Radix select: opened and chosen with the keys a person would press
     await browser.execute((sel: string) => {
       const t = document.evaluate(sel, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue as HTMLElement;
