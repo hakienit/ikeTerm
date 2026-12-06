@@ -2166,6 +2166,16 @@ export const en: Record<string, string> = {
   "đã kết thúc": "ended",
   Host: "Host",
   Task: "Task",
+  "Task mới": "New Task",
+  "Chạy Task": "Run Task",
+  "Chạy lại": "Run again",
+  "Host {name} chạy Task, không cần terminal. Bạn có thể đóng ứng dụng, Task vẫn tiếp tục.":
+    "The host {name} runs the Task, no terminal needed. You can close the app, the Task goes on.",
+  "Đường dẫn trên máy đó. Host kiểm tra thư mục có tồn tại.": "The path on that machine. The host checks that the folder exists.",
+  "Số lượt": "Turns",
+  "Thời gian (giây)": "Time (seconds)",
+  "Để trống ô nào thì dùng mặc định.": "An empty field uses its default.",
+  "Yêu cầu": "Request",
   "Ghi chú cho giai đoạn sau": "Note for the next stage",
   "Ghi chú (tùy chọn): giai đoạn sau đọc nó như dữ liệu, ví dụ đường dẫn video hoặc kết quả. Nếu không xong, ghi một dòng lý do.":
     "Note (optional): the next stage reads it as data, for example a video link or a result. If it is not done, write one line saying why.",

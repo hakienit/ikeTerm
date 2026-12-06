@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
-import { applyHostTaskEvent, rootsOf, shownTasks } from "@/lib/hostTasks";
+import { applyHostTaskEvent, newTaskArgs, rerunArgs, rootsOf, shownTasks } from "@/lib/hostTasks";
 import type { Execution, Task, TaskEvent } from "@/lib/tasks";
-import { LOCAL_HOST, type ConnState, type WorkflowRun } from "@/lib/workflows";
+import { LOCAL_HOST, type ConnState, type RunSettings, type WorkflowRun } from "@/lib/workflows";
 
 /** A command for the host `hostId`: this machine's names none. */
 const call = <T>(hostId: string, command: string, args: Record<string, unknown> = {}) => invoke<T>(command, hostId === LOCAL_HOST ? args : { ...args, hostId });
@@ -115,6 +115,13 @@ export function useHostTasks(epoch: number) {
     [hostList, conn],
   );
 
+  const select = (id: string | null) => {
+    setSelected(id);
+    picked.current = id;
+    setDetail(null);
+    loadDetail(host.current, id);
+  };
+
   return {
     hosts,
     hostId,
@@ -124,11 +131,40 @@ export function useHostTasks(epoch: number) {
     detail,
     error,
     connected,
-    select: (id: string | null) => {
-      setSelected(id);
-      picked.current = id;
-      setDetail(null);
-      loadDetail(host.current, id);
+    select,
+    /** Makes a Task on the host in view and runs it headless. A reason comes back when the Task was not made; a run that did not start leaves the Task and says so on the page. */
+    create: async (title: string, prompt: string, cwd: string, set: RunSettings): Promise<string | null> => {
+      const on = host.current;
+      const a = newTaskArgs(title, prompt, cwd, set);
+      let made: Task;
+      try {
+        made = await call<Task>(on, "task_create", a.create);
+      } catch (e) {
+        return String(e);
+      }
+      if (host.current === on) select(made.id);
+      try {
+        await call(on, "execution_run", a.run(made.id));
+      } catch (e) {
+        setError(String(e));
+      }
+      return null;
+    },
+    /** Runs a Task again with the level and limits chosen; the Task's own prompt is used. */
+    rerun: async (id: string, set: RunSettings): Promise<string | null> => {
+      try {
+        await call(host.current, "execution_run", rerunArgs(id, set));
+        return null;
+      } catch (e) {
+        return String(e);
+      }
+    },
+    cancel: async (id: string) => {
+      try {
+        await call(host.current, "task_cancel", { id });
+      } catch (e) {
+        setError(String(e));
+      }
     },
     reconnect: (id: string) => {
       setConn((c) => ({ ...c, [id]: { state: "connecting" } }));

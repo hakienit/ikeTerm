@@ -1,5 +1,12 @@
+import { useState } from "react";
+import { Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { RunSettingsFields } from "@/components/RunSettingsFields";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { HostChip } from "@/components/WorkflowRunsView";
 import { PickSelect } from "@/components/PickSelect";
@@ -8,7 +15,8 @@ import { executionsOf } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
 import type { TaskObserved } from "@/lib/tasks";
 import { useHostTasks } from "@/lib/useHostTasks";
-import { LOCAL_HOST } from "@/lib/workflows";
+import { basename } from "@/lib/worktrees";
+import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, parseRunSettings, settingsErrors, type RunSettings } from "@/lib/workflows";
 import { cn } from "@/lib/utils";
 
 const LABEL: Record<TaskObserved, string> = { new: "Chưa chạy", running: "Đang chạy", succeeded: "Xong", failed: "Hỏng", cancelled: "Đã hủy" };
@@ -16,8 +24,10 @@ const TONE: Record<TaskObserved, "busy" | "error" | "outline"> = { new: "outline
 const when = (iso: string) => new Date(iso).toLocaleString();
 
 /** The Tasks of one host (this machine's or a remote one in Settings), read-only: the Task, and what ran for it (IKE-168). */
-export function HostTasksView({ epoch }: { epoch: number }) {
+export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[] }) {
   const w = useHostTasks(epoch);
+  const [making, setMaking] = useState(false);
+  const [rerunning, setRerunning] = useState<string | null>(null);
   const hostName = (id: string) => (id === LOCAL_HOST ? tr("Máy này") : (w.hosts.find((h) => h.id === id)?.name ?? id));
   const remote = w.hosts.filter((h) => h.id !== LOCAL_HOST);
   const current = w.hosts.find((h) => h.id === w.hostId);
@@ -29,6 +39,10 @@ export function HostTasksView({ epoch }: { epoch: number }) {
         {remote.map((h) => (
           <HostChip key={h.id} name={h.name} state={h.state} onRetry={() => w.reconnect(h.id)} />
         ))}
+        <Button size="sm" className="ml-auto" disabled={!w.connected} onClick={() => setMaking(true)}>
+          <Plus />
+          {tr("Task mới")}
+        </Button>
       </div>
       {w.error && <Alert variant="destructive">{w.error}</Alert>}
       {!w.connected ? (
@@ -71,11 +85,26 @@ export function HostTasksView({ epoch }: { epoch: number }) {
               <p className="py-8 text-center text-sm text-muted-foreground">{tr("Chọn một Task để xem nó và các lần chạy.")}</p>
             ) : (
               <div className="grid gap-3" data-testid="task-detail">
-                <div>
-                  <h3 className="text-base font-semibold">{w.detail.task.title}</h3>
-                  <p className="text-xs text-muted-foreground">
-                    {hostName(w.hostId)} · {w.detail.task.cwd} · {when(w.detail.task.createdAt)}
-                  </p>
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-base font-semibold">{w.detail.task.title}</h3>
+                    <p className="text-xs text-muted-foreground">
+                      {hostName(w.hostId)} · {w.detail.task.cwd} · {when(w.detail.task.createdAt)}
+                    </p>
+                  </div>
+                  <span className="ml-auto flex shrink-0 gap-1.5">
+                    {w.detail.task.observed === "running" ? (
+                      <Button size="xs" variant="outline" onClick={() => void w.cancel(w.detail!.task.id)}>
+                        {tr("Hủy")}
+                      </Button>
+                    ) : (
+                      w.detail.task.desired === "active" && (
+                        <Button size="xs" onClick={() => setRerunning(w.detail!.task.id)}>
+                          {w.detail.executions.length ? tr("Chạy lại") : tr("Chạy")}
+                        </Button>
+                      )
+                    )}
+                  </span>
                 </div>
                 <Card size="sm" className="py-1.5 text-xs">
                   <span className="whitespace-pre-wrap">{w.detail.task.prompt}</span>
@@ -98,6 +127,107 @@ export function HostTasksView({ epoch }: { epoch: number }) {
           </div>
         </div>
       )}
+      {(making || rerunning) && (
+        <TaskDialog
+          host={hostName(w.hostId)}
+          remote={w.hostId !== LOCAL_HOST}
+          repos={repos}
+          existing={making ? null : rerunning}
+          onClose={() => {
+            setMaking(false);
+            setRerunning(null);
+          }}
+          onMake={w.create}
+          onRerun={w.rerun}
+        />
+      )}
     </div>
+  );
+}
+
+const KEY = "iketerm.taskRunSettings";
+
+/** A new Task (title, words, folder) or a run of one that is there, and the level and limits it runs under. Runs headless at once. */
+function TaskDialog({
+  host,
+  remote,
+  repos,
+  existing,
+  onClose,
+  onMake,
+  onRerun,
+}: {
+  host: string;
+  remote: boolean;
+  repos: string[];
+  existing: string | null;
+  onClose: () => void;
+  onMake: (title: string, prompt: string, cwd: string, set: RunSettings) => Promise<string | null>;
+  onRerun: (id: string, set: RunSettings) => Promise<string | null>;
+}) {
+  const [title, setTitle] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [localCwd, setLocalCwd] = useState(repos[0] ?? "");
+  const [remoteCwd, setRemoteCwd] = useState("");
+  const [set, setSet] = useState<RunSettings>(() => ({ ...DEFAULT_RUN_SETTINGS, ...parseRunSettings(localStorage.getItem(KEY)) }));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const errors = settingsErrors(set);
+  const cwd = remote ? remoteCwd.trim() : localCwd;
+  const ready = existing !== null || (title.trim() && prompt.trim() && cwd);
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{existing ? tr("Chạy Task") : tr("Task mới")}</DialogTitle>
+          <DialogDescription>{tr("Host {name} chạy Task, không cần terminal. Bạn có thể đóng ứng dụng, Task vẫn tiếp tục.", { name: host })}</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3.5 text-sm">
+          {error && <Alert variant="destructive">{error}</Alert>}
+          {existing === null && (
+            <>
+              <div className="grid gap-1.5">
+                <span className="font-semibold">{tr("Tiêu đề")}</span>
+                <Input value={title} onChange={(e) => setTitle(e.target.value)} aria-label={tr("Tiêu đề")} />
+              </div>
+              <div className="grid gap-1.5">
+                <span className="font-semibold">{tr("Yêu cầu")}</span>
+                <Textarea rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-label={tr("Yêu cầu")} />
+              </div>
+              <div className="grid gap-1.5">
+                <span className="font-semibold">{tr("Thư mục")}</span>
+                {remote ? (
+                  <>
+                    <Input value={remoteCwd} onChange={(e) => setRemoteCwd(e.target.value)} placeholder="/home/me/project" aria-label={tr("Thư mục")} />
+                    <span className="text-xs text-muted-foreground">{tr("Đường dẫn trên máy đó. Host kiểm tra thư mục có tồn tại.")}</span>
+                  </>
+                ) : (
+                  <PickSelect value={localCwd} onChange={setLocalCwd} label={tr("Thư mục")} options={repos.map((r) => [r, `${basename(r)} · ${r}`])} />
+                )}
+              </div>
+            </>
+          )}
+          <RunSettingsFields set={set} change={(p) => setSet((x) => ({ ...x, ...p }))} errors={errors} task />
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
+            {tr("Hủy")}
+          </Button>
+          <Button
+            disabled={busy || !ready || Object.keys(errors).length > 0}
+            onClick={() => {
+              setBusy(true);
+              setError(null);
+              localStorage.setItem(KEY, JSON.stringify(set));
+              void (existing ? onRerun(existing, set) : onMake(title, prompt, cwd, set))
+                .then((why) => (why ? setError(why) : onClose()))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {tr("Chạy")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

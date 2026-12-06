@@ -707,6 +707,28 @@ test("Agents, Task: the Tasks of this machine and of a remote host, apart, with 
   await ev("h1", task("tk-7", "Remote pushed", "2026-12-06T13:30:00Z"));
   await expect(view.locator("[data-testid^=task-tk]")).toHaveText([/Remote pushed/, /Remote same id/]);
 
+  // a new Task on the remote host: the words and the folder go with its id, nothing of this machine's environment, and it runs headless at once
+  await view.getByRole("button", { name: "Task mới" }).click();
+  const dlg = page.getByRole("dialog");
+  await dlg.getByRole("textbox", { name: "Tiêu đề" }).fill("Check the build");
+  await dlg.getByRole("textbox", { name: "Yêu cầu" }).fill("Run the checks and say what fails");
+  await dlg.getByRole("textbox", { name: "Thư mục" }).fill("/srv/app");
+  await dlg.getByRole("button", { name: "Chạy", exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+  const made = (await callsTo(page, "task_create")).at(-1)!.args;
+  expect(made).toEqual({ title: "Check the build", prompt: "Run the checks and say what fails", cwd: "/srv/app", hostId: "h1" });
+  const ran = (await callsTo(page, "execution_run")).at(-1)!.args;
+  expect(ran).toMatchObject({ task: "tk-000000000001", runtime: "claude", mode: "headless", hostId: "h1", permissions: { allow: ["Read", "Grep", "Glob"] } });
+  expect(ran.env).toBeUndefined();
+  expect(ran.account).toBeUndefined();
+  await expect(view.getByTestId("task-detail")).toContainText("Check the build");
+
+  // a Task that has not run is run from its page, with the same level and limits dialog
+  await view.getByRole("button", { name: "Chạy", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Chạy", exact: true }).click();
+  expect((await callsTo(page, "execution_run")).at(-1)!.args).toMatchObject({ task: "tk-000000000001", hostId: "h1" });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
   // a connection that is not there says so instead of an empty list
   await emit(page, "host-state", { hostId: "h1", state: "lost" });
   await expect(view.getByTestId("host-chip")).toContainText("Build box: mất kết nối");

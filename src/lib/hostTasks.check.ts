@@ -1,5 +1,6 @@
 // Run: node --experimental-strip-types src/lib/hostTasks.check.ts
-import { applyHostTaskEvent, executionsOf, rootsOf, shownTasks } from "./hostTasks.ts";
+import { applyHostTaskEvent, executionsOf, newTaskArgs, rerunArgs, rootsOf, shownTasks } from "./hostTasks.ts";
+import { DEFAULT_RUN_SETTINGS } from "./workflows.ts";
 import type { Execution, Task } from "./tasks.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
@@ -70,5 +71,31 @@ eq(
     [1, "hỏng", null, "boom"],
   ],
   "executions newest first, in a word",
+);
+// a new Task: the words and the folder, trimmed, and nothing of this machine; a run headless, read-only by default, with a limit
+const n = newTaskArgs("  Fix it ", " do it\n", " /srv/app ", DEFAULT_RUN_SETTINGS);
+eq(n.create, { title: "Fix it", prompt: "do it", cwd: "/srv/app" }, "task_create args");
+eq(
+  n.run("tk-1"),
+  {
+    task: "tk-1",
+    runtime: "claude",
+    mode: "headless",
+    permissions: { allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] },
+    limits: { maxTurns: 25, maxSeconds: 600 },
+  },
+  "execution_run args",
+);
+eq(
+  rerunArgs("tk-2", { ...DEFAULT_RUN_SETTINGS, level: "edit", model: "haiku", turns: "5" }),
+  {
+    task: "tk-2",
+    runtime: "claude",
+    mode: "headless",
+    permissions: { mode: "acceptEdits", deny: ["Bash"] },
+    limits: { maxTurns: 5, maxSeconds: 600 },
+    model: "haiku",
+  },
+  "rerun",
 );
 console.log("hostTasks.check: ok");

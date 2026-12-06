@@ -1,7 +1,8 @@
 // The Task view (IKE-168, docs/p5-remote-host-spec.md 5i): the Tasks of one host, this machine's or a remote one, read-only. Pure code:
 // hostTasks.check.ts runs it under node.
 
-import { applyTaskEvent, type Execution, type Task, type TaskEvent } from "./tasks.ts";
+import { applyTaskEvent, runArgs, taskArgs, type Execution, type Task, type TaskEvent } from "./tasks.ts";
+import { settingsArgs, type RunSettings } from "./workflows.ts";
 
 /** A Task as the page keeps it: ids belong to one host, so it is told which. */
 export type HostTask = Task & { hostId: string };
@@ -44,3 +45,18 @@ export function executionsOf(executions: Execution[]): ExecutionLine[] {
       failure: e.failure ?? null,
     }));
 }
+
+/**
+ * What a new Task sends: `task_create` (the words and the folder: no Grant, no env, no account) and the `execution_run` that follows it, headless,
+ * under the level and limits the user chose. `claude` is the runtime: a host that has none says so when the run starts.
+ */
+export function newTaskArgs(title: string, prompt: string, cwd: string, set: RunSettings) {
+  const { permissions, limits, model } = settingsArgs(set);
+  return {
+    create: taskArgs({ title: title.trim(), prompt: prompt.trim(), cwd: cwd.trim() }, { delegation: false }),
+    run: (task: string) => runArgs(task, { runtime: "claude", mode: "headless", permissions, limits, model }),
+  };
+}
+
+/** Running again takes the same level and limits, with the Task's own prompt. */
+export const rerunArgs = (task: string, set: RunSettings) => newTaskArgs("", "", "", set).run(task);

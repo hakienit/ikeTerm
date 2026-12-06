@@ -1428,7 +1428,7 @@ export default function App() {
                     />
                   }
                   runs={<WorkflowRunsView fw={framework} ready={frameworkReady && !frameworkBroken} repos={recent} epoch={hostEpoch} />}
-                  hostTasks={<HostTasksView epoch={hostEpoch} />}
+                  hostTasks={<HostTasksView epoch={hostEpoch} repos={recent} />}
                   tabs={agentTabs}
                   repo={repo}
                   activity={activity}

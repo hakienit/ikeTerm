@@ -28,6 +28,8 @@ export type Fake = {
   remote?: Record<string, { workflows: any[]; runs: any[]; gates: any[]; tasks?: any[] }>;
   /** The Tasks of this machine's host (`task_list`); a remote host's are in `remote[id].tasks`. `task_get` answers with `executions[taskId]`. */
   hostTasks?: any[];
+  /** Why `execution_run` refuses. */
+  runError?: string;
   executions?: Record<string, any[]>;
   /** What `host_connect` answers by host id; a host not named here connects. */
   hostConn?: Record<string, Record<string, unknown>>;
@@ -707,10 +709,30 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_detach: () => null,
       quit_app: () => null,
       host_recover: () => null,
-      task_create: () => {
+      task_create: (a) => {
         if (state.taskCreateError) throw state.taskCreateError;
-        return { id: "tk-000000000001" };
+        // a Task made for a host is in that host's list afterwards
+        const task = {
+          id: "tk-000000000001",
+          title: a.title,
+          prompt: a.prompt,
+          cwd: a.cwd,
+          repo: null,
+          desired: "active",
+          observed: "new",
+          createdAt: "2026-12-06T14:00:00Z",
+          updatedAt: "2026-12-06T14:00:00Z",
+          legacy: null,
+        };
+        if (a.hostId) ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }).tasks = [task, ...(state.remote[a.hostId].tasks ?? [])];
+        else if (a.legacy === undefined) state.hostTasks = [task, ...(state.hostTasks ?? [])];
+        return task;
       },
+      execution_run: () => {
+        if (state.runError) throw state.runError;
+        return { id: "ex-1" };
+      },
+      task_cancel: () => null,
       "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
       "plugin:opener|open_url": () => null,
       "plugin:app|version": () => "0.0.1",

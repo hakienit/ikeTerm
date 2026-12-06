@@ -169,6 +169,13 @@ Trước gói này Agents không có màn Task của host (chỉ `task_create` n
 - Mỗi host được nối nền như ở màn Quy trình (`host_connect`, `host-state`); chưa nối được thì màn nói lý do và có nút "Nối lại" (chip chung `HostChip`). Chỉ đọc: không nút nào ghi vào host.
 - Kiểm: `e2e/app.spec.ts` "Agents, Task:" (hai host cùng id Task, danh sách và lệnh tách theo `hostId`, push của host này không đụng danh sách host kia, Task bước và Task gốc ẩn, mất kết nối). Chưa kiểm với host thật (e2e-real chưa có ca này).
 
+### 5j. Task board, gói B: tạo, chạy, hủy (IKE-169, 2026-12-06)
+
+- "Task mới" ở đầu màn Task (tắt khi host chưa nối): hộp thoại Tiêu đề + Yêu cầu + Thư mục (máy này: chọn trong repo gần đây; host từ xa: gõ đường dẫn, host kiểm tra) và mức quyền/giới hạn/model. Mức quyền, lệnh, lượt, giây, model dùng chung `RunSettingsFields` với hộp thoại Chạy quy trình (rút ra từ đó; Task không có effort và không có "mỗi bước"). Lựa chọn lần trước nhớ riêng (`iketerm.taskRunSettings`), mặc định chỉ đọc.
+- Gửi: `task_create` (tiêu đề, yêu cầu, thư mục: không Grant, không env, không account) rồi `execution_run` headless, `runtime: claude`, `permissions`, `limits`, `model` (`newTaskArgs`, có kiểm trong `hostTasks.check.ts`). Có `hostId` khi host từ xa. Task tạo xong mà lần chạy không bắt đầu thì Task còn đó và lỗi hiện trên trang.
+- Trên trang một Task: "Chạy" (hoặc "Chạy lại" khi đã có lần chạy; cùng hộp thoại mức quyền, dùng lời của Task) khi Task không chạy; "Hủy" (`task_cancel`) khi đang chạy.
+- Kiểm: `e2e/app.spec.ts` "Agents, Task:" (tạo Task trên host từ xa: đúng `hostId`, không env hay account; chạy lại từ trang Task). Chưa kiểm: nút Hủy bằng e2e (mock `task_get` không đổi theo push), lần chạy thật trên host thật.
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.
