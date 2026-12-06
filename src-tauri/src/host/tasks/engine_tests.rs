@@ -128,7 +128,16 @@ fn stages_run_in_order_steps_in_a_sequence_one_by_one_and_the_trace_is_merged() 
     assert_eq!((list.len(), list[0].stages.len()), (1, 0));
     assert_eq!(t.wfrun_list(&WfRunList { state: Some(WfState::Failed), ..Default::default() }).unwrap().len(), 0);
     // watchers heard it, with the run and no stages; the log has ids and states, and nothing the role or the agent wrote
-    let heard: Vec<(String, Option<WorkflowRun>)> = rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, run, .. } = ev { Some((kind, run.map(|r| *r))) } else { None }).filter(|(k, _)| k.starts_with("wfrun.")).collect();
+    // the run is kept as done before its last event is pushed: wait for that event
+    let mut events = vec![];
+    while let Ok(ev) = rx.recv_timeout(std::time::Duration::from_secs(5)) {
+        let last = matches!(&ev, Event::TaskEvent { kind, .. } if kind == "wfrun.done");
+        events.push(ev);
+        if last {
+            break;
+        }
+    }
+    let heard: Vec<(String, Option<WorkflowRun>)> = events.into_iter().filter_map(|ev| if let Event::TaskEvent { kind, run, .. } = ev { Some((kind, run.map(|r| *r))) } else { None }).filter(|(k, _)| k.starts_with("wfrun.")).collect();
     let kinds: Vec<&str> = heard.iter().map(|(k, _)| k.as_str()).collect();
     assert!(kinds.first() == Some(&"wfrun.started") && kinds.last() == Some(&"wfrun.done") && kinds.contains(&"wfrun.step"), "{kinds:?}");
     assert!(heard.iter().all(|(_, r)| r.as_ref().is_some_and(|r| r.stages.is_empty() && r.trace == Default::default())), "a push has no stages and no trace");
