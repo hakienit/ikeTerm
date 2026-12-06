@@ -12,7 +12,18 @@ const FILES: Record<string, [string, string]> = {
   "/app.css": ["app.css", "text/css; charset=utf-8"],
 };
 
-type Host = { code: string; token: string; messages: { id: number; mine: boolean; text: string }[]; waiting: boolean; revoked: boolean; calls: string[] };
+type Host = {
+  code: string;
+  token: string;
+  messages: { id: number; mine: boolean; text: string }[];
+  waiting: boolean;
+  revoked: boolean;
+  calls: string[];
+  /** What /v1/overview adds (D2), and how /v1/decide answers a body. */
+  overview?: Record<string, unknown>;
+  decide?: (b: any) => [number, unknown];
+  decided?: any[];
+};
 
 async function host(page: Page, h: Host) {
   await page.route(`${ORIGIN}/**`, async (route: Route) => {
@@ -47,6 +58,12 @@ async function host(page: Page, h: Host) {
       const after = Number(url.searchParams.get("after") ?? 0);
       return json(200, { messages: h.messages.filter((m) => m.id > after), waiting: h.waiting });
     }
+    if (url.pathname === "/v1/decide" && h.decide) {
+      const b = req.postDataJSON();
+      h.decided?.push(b);
+      return json(...h.decide(b));
+    }
+    if (url.pathname === "/v1/overview" && h.overview) return json(200, h.overview);
     if (url.pathname === "/v1/overview") {
       return json(200, {
         device: { id: "dev-1", name: "Pixel" },
@@ -121,4 +138,84 @@ test("Phone page: a code pairs the phone, a message is answered, the overview re
   await expect(page.getByLabel("Mã gắn")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("ikt-phone-token"))).toBeNull();
   expect(errors).toEqual([]);
+});
+
+test("Phone page: a phone that cannot decide is never asked for its PIN; one that can sees all it approves, and the PIN is sent once and kept nowhere", async ({
+  page,
+}) => {
+  const long = Array.from({ length: 80 }, (_, i) => `line ${i} of the prompt`).join("\n");
+  const proposal = { id: "rq-1", kind: "task", title: "Fix login", prompt: long, cwd: "/Users/me/app" };
+  const run = { id: "rq-2", kind: "run", workflow: "ship", ticket: "IKE-9", task: "Ship it", cwd: "/Users/me/app", how: "chỉ đọc, tối đa 25 lượt, 600 giây" };
+  const gate = { id: "gt-1", kind: "before_run", task: "tk-1", title: "Deploy", run: null, stage: null };
+  const base = { device: { id: "dev-1", name: "Pixel" }, runs: [], tasks: [], proposals: [proposal, run], gates: [gate] };
+  const h: Host = {
+    code: "604217",
+    token: "iktp_test",
+    messages: [],
+    waiting: false,
+    revoked: false,
+    calls: [],
+    overview: { ...base, canDecide: false, why: "no_pin" },
+    decided: [],
+    decide: (b) =>
+      b.pin !== "482913"
+        ? [403, { error: "the PIN is wrong", code: "wrong_pin", left: 4 }]
+        : b.kind === "gate"
+          ? [409, { error: "decided", code: "decided" }]
+          : [200, { message: "Đã tạo task tk-9. Chưa chạy.", state: "approved" }],
+  };
+  await host(page, h);
+  await page.goto(`${ORIGIN}/`);
+  await page.evaluate(() => localStorage.setItem("ikt-phone-token", "iktp_test"));
+  await page.reload();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+
+  // no PIN set in the app: everything is shown, nothing can be pressed, no PIN is asked for
+  await expect(page.locator("#proposals")).toContainText("Tạo task: Fix login");
+  await expect(page.locator("#proposals")).toContainText("Chạy quy trình ship (IKE-9)");
+  await expect(page.locator("#proposals")).toContainText("chỉ đọc, tối đa 25 lượt");
+  await expect(page.locator("#gates")).toContainText("Duyệt trước khi chạy: Deploy");
+  await expect(page.getByText("Chưa có PIN.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Duyệt", exact: true })).toHaveCount(0);
+  await expect(page.locator("#pin")).toBeHidden();
+  // a long prompt scrolls inside its own box, and the page stays as wide as the phone
+  const pre = page.locator("#proposals pre.detail").first();
+  expect(await pre.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // a PIN set: the buttons, then the form
+  h.overview = { ...base, canDecide: true, why: null };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await page.locator("#proposals li").first().getByRole("button", { name: "Duyệt", exact: true }).click();
+  await expect(page.locator("#decide-what")).toHaveText("Duyệt: Tạo task: Fix login");
+  await page.getByLabel("PIN").fill("111111");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-error")).toHaveText("PIN sai. Còn 4 lần thử.");
+  await expect(page.getByLabel("PIN")).toHaveValue("");
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đã tạo task tk-9. Chưa chạy.");
+  await expect(page.locator("#decide-form")).toBeHidden();
+  expect(h.decided).toEqual([
+    { kind: "proposal", id: "rq-1", approve: true, pin: "111111" },
+    { kind: "proposal", id: "rq-1", approve: true, pin: "482913" },
+  ]);
+  // a gate decided meanwhile in the app
+  await page.locator("#gates li").first().getByRole("button", { name: "Từ chối" }).click();
+  await expect(page.locator("#decide-ok")).toHaveText("Từ chối");
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Việc này đã được quyết định.");
+  // the PIN is kept nowhere on the phone
+  const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+  expect(kept).not.toContain("482913");
+
+  // locked after wrong PINs: the open form goes, and the page says where to unlock
+  await page.locator("#proposals li").nth(1).getByRole("button", { name: "Duyệt", exact: true }).click();
+  h.overview = { ...base, canDecide: false, why: "locked" };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#decide-form")).toBeHidden();
+  await expect(page.getByText("Duyệt đã bị khóa sau 5 lần sai PIN.", { exact: false })).toBeVisible();
 });

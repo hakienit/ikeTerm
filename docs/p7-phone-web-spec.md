@@ -205,5 +205,11 @@ Các bước:
    - Khi đề xuất được duyệt trên trang mà không làm được, lý do được trả về ngay cho trang, không nằm trong card bot Discord.
    - `/v1/decide` trả thêm `state`: `approved`, `rejected`, hoặc `failed` khi đã duyệt mà không làm được.
    - Khi trang đang bật, card trong Cài đặt đọc lại state mỗi 4 giây. Vì vậy những gì host tự đổi (khóa duyệt, công tắc duyệt tự tắt, địa chỉ mới) hiện ra mà không cần mở lại tab.
-3. Trang: nút duyệt, form PIN, Playwright.
+3. Trang: nút duyệt, form PIN, Playwright. Đã xong:
+   - Tab Tình hình có "Đề xuất của bot" với đủ nội dung. Prompt dài cuộn trong khung riêng.
+   - Gate kèm tiêu đề task và lần chạy.
+   - Mỗi mục có nút Duyệt và Từ chối khi `canDecide` đúng. Khi không, trang ghi lý do và không hiện form PIN.
+   - Có một form PIN duy nhất, nằm ngoài các danh sách. Lần làm mới 10 giây dừng trong lúc form mở. PIN được xóa khỏi ô ngay khi gửi và không lưu ở đâu.
+   - Các lỗi `wrong_pin` (còn mấy lần), `locked`, `decided`, `not_found`, `lan` và `no_pin` đều có câu riêng.
+   - Khi đã duyệt mà không làm được (`failed`), câu trả lời hiện màu lỗi.
 

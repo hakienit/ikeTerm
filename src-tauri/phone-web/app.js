@@ -38,7 +38,7 @@ async function api(method, path, body) {
     $("pair-error").textContent = why;
     throw new Error(why);
   }
-  if (!r.ok) throw new Error(said(r.status, path, data.error));
+  if (!r.ok) throw Object.assign(new Error(said(r.status, path, data.error)), { code: data.code, left: data.left });
   return data;
 }
 
@@ -158,6 +158,117 @@ function fill(list, items, line) {
   );
 }
 
+/** One thing to decide: its words, what it holds (scrolls when long), and the two buttons when this phone may decide. */
+function decidable(title, sub, detail, kind, id, may) {
+  const li = document.createElement("li");
+  li.textContent = title;
+  const small = document.createElement("small");
+  small.textContent = sub;
+  li.append(small);
+  if (detail) {
+    const pre = document.createElement("pre");
+    pre.className = "detail";
+    pre.textContent = detail;
+    li.append(pre);
+  }
+  if (may) {
+    const row = document.createElement("div");
+    row.className = "row";
+    for (const [approve, word] of [
+      [true, "Duyệt"],
+      [false, "Từ chối"],
+    ]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = word;
+      if (!approve) b.className = "reject";
+      b.addEventListener("click", () => ask({ kind, id, approve, title }));
+      row.append(b);
+    }
+    li.append(row);
+  }
+  return li;
+}
+
+function decidables(list, items, line) {
+  if (!items.length) return fill(list, [], line);
+  list.replaceChildren(...items.map((x) => decidable(...line(x))));
+}
+
+/** What a proposal holds, all of it: what the user approves. */
+function proposalLine(p, may) {
+  if (p.kind === "run") {
+    const ticket = p.ticket ? " (" + p.ticket + ")" : "";
+    return ["Chạy quy trình " + p.workflow + ticket, p.cwd + " · " + (p.how ?? ""), p.task, "proposal", p.id, may];
+  }
+  return ["Tạo task: " + p.title, p.cwd + " · chưa chạy", p.prompt, "proposal", p.id, may];
+}
+
+const GATE = { before_run: "Duyệt trước khi chạy", after_result: "Xem kết quả", stage: "Duyệt chặng" };
+function gateLine(g, may) {
+  const where = g.run ? "Lần chạy " + g.run + (g.stage ? " · " + g.stage : "") : "Task " + g.task;
+  return [(GATE[g.kind] ?? String(g.kind)) + ": " + (g.title || g.task), where, "", "gate", g.id, may];
+}
+
+const CANNOT = {
+  lan: "Đang ở mạng nội bộ nên không duyệt được ở đây. Duyệt qua Tailscale, hoặc bật “Cho duyệt qua mạng nội bộ” trong ikeTerm.",
+  no_pin: "Chưa có PIN. Đặt PIN trong ikeTerm › Cài đặt › Tích hợp › Điện thoại để duyệt ở đây.",
+  locked: "Duyệt đã bị khóa sau 5 lần sai PIN. Mở khóa trong ikeTerm › Cài đặt.",
+};
+
+let deciding = null;
+
+function ask(d) {
+  deciding = d;
+  clearTimeout(refreshing);
+  $("decide-what").textContent = (d.approve ? "Duyệt: " : "Từ chối: ") + d.title;
+  $("decide-ok").textContent = d.approve ? "Duyệt" : "Từ chối";
+  $("decide-error").textContent = "";
+  $("decide-done").textContent = "";
+  $("pin").value = "";
+  $("decide-form").hidden = false;
+  $("decide-form").scrollIntoView({ block: "nearest" });
+  $("pin").focus();
+}
+
+function endAsk() {
+  deciding = null;
+  $("pin").value = "";
+  $("decide-form").hidden = true;
+}
+
+$("decide-cancel").addEventListener("click", () => {
+  endAsk();
+  overview();
+});
+
+$("decide-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!deciding) return;
+  // the PIN leaves the field at once: it is sent, never kept
+  const pin = $("pin").value;
+  $("pin").value = "";
+  const d = deciding;
+  try {
+    const r = await api("POST", "/v1/decide", { kind: d.kind, id: d.id, approve: d.approve, pin });
+    endAsk();
+    $("decide-done").textContent = r.message;
+    $("decide-done").className = r.state === "failed" ? "failed" : "";
+    overview();
+  } catch (err) {
+    if (err.code === "wrong_pin") {
+      $("decide-error").textContent = "PIN sai. Còn " + err.left + " lần thử.";
+      $("pin").focus();
+      return;
+    }
+    endAsk();
+    $("decide-done").className = "failed";
+    $("decide-done").textContent =
+      err.code === "decided" ? "Việc này đã được quyết định." : err.code === "not_found" ? "Việc này không còn chờ." : (CANNOT[err.code] ?? err.message);
+    overview();
+  }
+});
+
 const STATE = { new: "mới", running: "đang chạy", done: "xong", succeeded: "xong", failed: "lỗi", cancelled: "đã hủy" };
 const stateText = (s) => STATE[s] ?? String(s ?? "");
 
@@ -167,13 +278,20 @@ async function overview() {
   $("overview-error").textContent = "";
   try {
     const r = await api("GET", "/v1/overview");
-    fill($("gates"), r.gates, (g) => [({ before_run: "Duyệt trước khi chạy", after_result: "Xem kết quả", stage: "Duyệt chặng" })[g.kind] ?? String(g.kind), "Task " + g.task]);
+    const may = !!r.canDecide;
+    decidables($("proposals"), r.proposals ?? [], (p) => proposalLine(p, may));
+    decidables($("gates"), r.gates, (g) => gateLine(g, may));
+    const waiting = (r.proposals ?? []).length + r.gates.length > 0;
+    $("decide-note").hidden = may || !waiting;
+    $("decide-note").textContent = CANNOT[r.why] ?? "";
+    // the host may have said no since the form opened (locked, the network): the PIN is not asked for then
+    if (!may) endAsk();
     fill($("runs"), r.runs, (x) => [x.name, stateText(x.state) + (x.progress ? " · " + x.progress.done + "/" + x.progress.total : "")]);
     fill($("tasks"), r.tasks, (t) => [t.title, stateText(t.state)]);
   } catch (err) {
     $("overview-error").textContent = err.message;
   }
-  if (token && !document.hidden && !$("overview").hidden) refreshing = setTimeout(overview, 10000);
+  if (token && !document.hidden && !$("overview").hidden && !deciding) refreshing = setTimeout(overview, 10000);
 }
 
 for (const b of document.querySelectorAll("nav button")) {

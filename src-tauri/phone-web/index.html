@@ -38,9 +38,24 @@
           <button type="submit">Gửi</button>
         </form>
         <p id="send-error" class="error" role="alert"></p>
-        <p class="muted small">Việc bot đề xuất chờ bạn duyệt trong ikeTerm (Agents › Task).</p>
+        <p class="muted small">Việc bot đề xuất chờ bạn duyệt ở tab Tình hình, hoặc trong ikeTerm (Agents › Task).</p>
       </section>
       <section id="overview" aria-label="Tình hình" hidden>
+        <!-- one form for the PIN, outside the lists the refresh rebuilds; never shown when the host says this phone cannot decide -->
+        <form id="decide-form" hidden>
+          <p id="decide-what"></p>
+          <label for="pin">PIN</label>
+          <input id="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6,12}" minlength="6" maxlength="12" required />
+          <div class="row">
+            <button type="submit" id="decide-ok">Duyệt</button>
+            <button type="button" id="decide-cancel" class="ghost">Hủy</button>
+          </div>
+          <p id="decide-error" class="error" role="alert"></p>
+        </form>
+        <p id="decide-done" role="status"></p>
+        <p id="decide-note" class="muted small" hidden></p>
+        <h2>Đề xuất của bot</h2>
+        <ul id="proposals"></ul>
         <h2>Gate đang chờ</h2>
         <ul id="gates"></ul>
         <h2>Lần chạy</h2>
