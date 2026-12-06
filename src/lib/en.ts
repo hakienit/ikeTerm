@@ -2173,6 +2173,7 @@ export const en: Record<string, string> = {
   "Host {name} chạy Task, không cần terminal. Bạn có thể đóng ứng dụng, Task vẫn tiếp tục.":
     "The host {name} runs the Task, no terminal needed. You can close the app, the Task goes on.",
   "Đường dẫn trên máy đó. Host kiểm tra thư mục có tồn tại.": "The path on that machine. The host checks that the folder exists.",
+  "Các bước chạy trong thư mục này. Mặc định là thư mục của Task.": "The steps run in this folder. By default the Task's folder.",
   "Số lượt": "Turns",
   "Thời gian (giây)": "Time (seconds)",
   "Để trống ô nào thì dùng mặc định.": "An empty field uses its default.",

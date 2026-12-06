@@ -183,6 +183,11 @@ Trước gói này Agents không có màn Task của host (chỉ `task_create` n
 - Host cũ không có cap `delegation` từ chối các lệnh này ở lớp link; lỗi hiện trên màn.
 - Kiểm: `e2e/app.spec.ts` "Agents, Task:" (hai host cùng id cổng và id Plan, gate và Plan quyết đúng host, cổng `stage` không hiện, gate push thêm và bỏ). Chưa kiểm: Plan thật của một agent trên host thật; hủy Plan bằng e2e.
 
+### 5l. Dọn backlog sau Phase 5 (IKE-174, IKE-175, 2026-12-06)
+
+- IKE-174: push `wfrun.*` không còn mang `trace` (báo cáo, tên nhánh do agent viết), giống như đã bỏ `stages`. Trang đọc `trace` qua `wfrun_get` khi mở chi tiết lần chạy; mỗi push của lần chạy đang mở tải lại chi tiết. Tên Task vẫn đi theo push. Kiểm trong `engine_tests.rs`.
+- IKE-175: hộp Duyệt Plan có ô Thư mục, mặc định là thư mục của Task. Máy này chọn trong thư mục của Task và các repo gần đây; host từ xa gõ đường dẫn. Đổi thư mục thì `plan_decide` gửi `placement: {cwd}`; giữ nguyên thì không gửi `placement`, host dùng thư mục của Task. Grant vẫn giới hạn thư mục. Kiểm trong `hostTasks.check.ts` và e2e "Agents, Task: a gate and a Plan of a remote host…".
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.

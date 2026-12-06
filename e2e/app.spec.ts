@@ -772,7 +772,7 @@ test("Agents, Task: a gate and a Plan of a remote host are decided on that host"
   await boot(page, {
     hostWorkflows: true,
     hostTasks: [task("tk-1", "Local task")],
-    plans: { local: [plan("pl-1", "tk-1", "proposed")], h1: [plan("pl-1", "tk-1", "proposed")] },
+    plans: { local: [plan("pl-1", "tk-1", "proposed")], h1: [plan("pl-1", "tk-1", "proposed"), plan("pl-2", "tk-1", "proposed")] },
     hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
     // the same ids on both hosts; a stage gate is a run's, so it is not shown here
     wfGates: [gate("gt-1", "tk-1")],
@@ -810,10 +810,13 @@ test("Agents, Task: a gate and a Plan of a remote host are decided on that host"
   // a Plan: its steps, then the user's decision with the level for the steps, sent to that host with no env or account
   await view.getByTestId("task-tk-1").click();
   await expect(view.getByTestId("plan-pl-1")).toContainText("Đề xuất");
-  await expect(view.getByTestId("plan-step-b")).toContainText("Change it · cần bạn duyệt · sau a");
+  await expect(view.getByTestId("plan-pl-1").getByTestId("plan-step-b")).toContainText("Change it · cần bạn duyệt · sau a");
   await view.getByTestId("plan-pl-1").getByRole("button", { name: "Duyệt", exact: true }).click();
+  // the steps run in the Task's folder unless another is typed: unchanged sends no placement
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Thư mục" })).toHaveValue("/srv/app");
   await page.getByRole("dialog").getByRole("button", { name: "Duyệt và chạy" }).click();
   const decided = (await callsTo(page, "plan_decide")).at(-1)!.args;
+  expect(decided.placement).toBeUndefined();
   expect(decided).toMatchObject({
     id: "pl-1",
     approve: true,
@@ -824,6 +827,10 @@ test("Agents, Task: a gate and a Plan of a remote host are decided on that host"
   expect(decided.env).toBeUndefined();
   expect(decided.account).toBeUndefined();
   await expect(view.getByTestId("plan-pl-1")).toContainText("Đã duyệt");
+  await view.getByTestId("plan-pl-2").getByRole("button", { name: "Duyệt", exact: true }).click();
+  await page.getByRole("dialog").getByRole("textbox", { name: "Thư mục" }).fill(" /srv/other ");
+  await page.getByRole("dialog").getByRole("button", { name: "Duyệt và chạy" }).click();
+  expect((await callsTo(page, "plan_decide")).at(-1)!.args).toMatchObject({ id: "pl-2", hostId: "h1", placement: { cwd: "/srv/other" } });
   // asking an agent for a Plan names the Task and the host
   await view.getByRole("button", { name: "Đề xuất Plan" }).click();
   expect((await callsTo(page, "plan_propose")).at(-1)!.args).toEqual({ task: "tk-1", hostId: "h1" });

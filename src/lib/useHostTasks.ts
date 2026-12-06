@@ -206,9 +206,10 @@ export function useHostTasks(epoch: number) {
         return String(e);
       }
     },
-    approvePlan: async (plan: string, set: RunSettings): Promise<string | null> => {
+    /** `cwd`: another folder than the Task's for the steps; none keeps the Task's. */
+    approvePlan: async (plan: string, set: RunSettings, cwd?: string): Promise<string | null> => {
       try {
-        await call(host.current, "plan_decide", planApproveArgs(plan, set));
+        await call(host.current, "plan_decide", planApproveArgs(plan, set, cwd));
         loadDetail(host.current, picked.current);
         return null;
       } catch (e) {

@@ -73,7 +73,7 @@ export function applyGateEvent(gates: Gate[], e: Pick<TaskEvent, "kind" | "gate"
 }
 
 /** `plan_decide` when the user approves a Plan: the level and limits they chose, for every step. No env, no account. */
-export function planApproveArgs(plan: string, set: RunSettings) {
+export function planApproveArgs(plan: string, set: RunSettings, cwd?: string) {
   const { permissions, limits, model } = settingsArgs(set);
-  return planDecideArgs(plan, true, { permissions, limits, model });
+  return planDecideArgs(plan, true, { permissions, limits, model, placement: cwd ? { cwd } : undefined });
 }

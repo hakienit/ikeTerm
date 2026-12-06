@@ -201,6 +201,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
           repos={repos}
           existing={approving}
           approvePlan
+          taskCwd={w.detail?.task.cwd ?? ""}
           onClose={() => setApproving(null)}
           onMake={w.create}
           onRerun={w.approvePlan}
@@ -233,6 +234,7 @@ function TaskDialog({
   repos,
   existing,
   approvePlan = false,
+  taskCwd = "",
   onClose,
   onMake,
   onRerun,
@@ -243,20 +245,23 @@ function TaskDialog({
   existing: string | null;
   /** `existing` is a Plan to approve, not a Task to run: the steps run under the level chosen here. */
   approvePlan?: boolean;
+  /** The folder of the Task a Plan is for: where its steps run unless another is picked. */
+  taskCwd?: string;
   onClose: () => void;
   onMake: (title: string, prompt: string, cwd: string, set: RunSettings) => Promise<string | null>;
-  onRerun: (id: string, set: RunSettings) => Promise<string | null>;
+  onRerun: (id: string, set: RunSettings, cwd?: string) => Promise<string | null>;
 }) {
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [localCwd, setLocalCwd] = useState(repos[0] ?? "");
-  const [remoteCwd, setRemoteCwd] = useState("");
+  const [localCwd, setLocalCwd] = useState(approvePlan ? taskCwd : (repos[0] ?? ""));
+  const [remoteCwd, setRemoteCwd] = useState(approvePlan ? taskCwd : "");
   const [set, setSet] = useState<RunSettings>(() => ({ ...DEFAULT_RUN_SETTINGS, ...parseRunSettings(localStorage.getItem(KEY)) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errors = settingsErrors(set);
   const cwd = remote ? remoteCwd.trim() : localCwd;
-  const ready = existing !== null || (title.trim() && prompt.trim() && cwd);
+  const ready = existing !== null ? !approvePlan || cwd : title.trim() && prompt.trim() && cwd;
+  const folders = approvePlan && taskCwd && !repos.includes(taskCwd) ? [taskCwd, ...repos] : repos;
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="max-w-xl">
@@ -266,6 +271,17 @@ function TaskDialog({
         </DialogHeader>
         <div className="grid gap-3.5 text-sm">
           {error && <Alert variant="destructive">{error}</Alert>}
+          {approvePlan && (
+            <div className="grid gap-1.5">
+              <span className="font-semibold">{tr("Thư mục")}</span>
+              {remote ? (
+                <Input value={remoteCwd} onChange={(e) => setRemoteCwd(e.target.value)} aria-label={tr("Thư mục")} />
+              ) : (
+                <PickSelect value={localCwd} onChange={setLocalCwd} label={tr("Thư mục")} options={folders.map((r) => [r, `${basename(r)} · ${r}`])} />
+              )}
+              <span className="text-xs text-muted-foreground">{tr("Các bước chạy trong thư mục này. Mặc định là thư mục của Task.")}</span>
+            </div>
+          )}
           {existing === null && (
             <>
               <div className="grid gap-1.5">
@@ -301,7 +317,7 @@ function TaskDialog({
               setBusy(true);
               setError(null);
               localStorage.setItem(KEY, JSON.stringify(set));
-              void (existing ? onRerun(existing, set) : onMake(title, prompt, cwd, set))
+              void (existing ? onRerun(existing, set, approvePlan && cwd !== taskCwd ? cwd : undefined) : onMake(title, prompt, cwd, set))
                 .then((why) => (why ? setError(why) : onClose()))
                 .finally(() => setBusy(false));
             }}

@@ -132,4 +132,7 @@ eq(
   },
   "plan approve args",
 );
+// another folder than the Task's goes as the placement; none keeps the Task's folder
+eq((planApproveArgs("pl-1", DEFAULT_RUN_SETTINGS, "/srv/other") as { placement?: unknown }).placement, { cwd: "/srv/other" }, "placement");
+eq("placement" in planApproveArgs("pl-1", DEFAULT_RUN_SETTINGS), false, "no placement");
 console.log("hostTasks.check: ok");
