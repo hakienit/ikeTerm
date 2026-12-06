@@ -154,6 +154,9 @@ pub enum Command {
     ApiTokenRevoke(IdRef),
     #[serde(rename = "api.request_list")]
     ApiRequestList(ApiRequestList),
+    /// One request whole: a list cuts its texts.
+    #[serde(rename = "api.request_get")]
+    ApiRequestGet(IdRef),
     #[serde(rename = "api.request_approve")]
     ApiRequestApprove(ApiRequestApprove),
     #[serde(rename = "api.request_reject")]

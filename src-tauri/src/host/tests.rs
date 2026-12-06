@@ -1260,6 +1260,22 @@ mod service {
         assert_eq!((list.tokens.len(), list.tokens[0].id.as_str()), (1, ok.token.id.as_str()));
         let port = list.port.unwrap();
         assert!(std::fs::read_to_string(d.join("api.json")).unwrap().contains(&port.to_string()));
+        // 20 requests as large as a body may be, of texts JSON writes six bytes for one: the list still fits one frame
+        let task: ApiTokenOk = c.call(Command::ApiTokenCreate(ApiTokenCreate { name: "big".into(), scopes: vec!["task".into()] })).unwrap();
+        let prompt = "\u{1}".repeat(60 * 1024 / 6);
+        for _ in 0..20 {
+            let body = serde_json::json!({ "title": "\u{1}".repeat(30), "prompt": prompt, "cwd": d.to_string_lossy() }).to_string();
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            std::io::Write::write_all(&mut s, format!("POST /v1/tasks HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}", task.secret, body.len()).as_bytes()).unwrap();
+            let mut out = String::new();
+            let _ = std::io::Read::read_to_string(&mut s, &mut out);
+            assert!(out.starts_with("HTTP/1.1 202"), "{out}");
+        }
+        let list: ApiRequestListOk = c.call(Command::ApiRequestList(ApiRequestList::default())).unwrap();
+        assert_eq!(list.requests.len(), 20);
+        assert_eq!(list.requests[0].body["prompt"].as_str().unwrap().chars().count(), 301, "cut, with a mark");
+        let whole: ApiRequestOk = c.call(Command::ApiRequestGet(IdRef { id: list.requests[0].id.clone() })).unwrap();
+        assert_eq!(whole.request.body["prompt"].as_str().unwrap(), prompt);
         drop(c);
         rt.stop();
         rt.wait();

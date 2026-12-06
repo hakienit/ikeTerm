@@ -1056,10 +1056,10 @@ impl Store {
         c.query_row(&format!("{API_REQUEST_SELECT} WHERE id = ?1"), [id], api_request_row).optional().map_err(db_err)
     }
 
-    /// The newest 200, of one state when `state` is given.
+    /// The newest 100, of one state when `state` is given.
     pub fn api_requests(&self, state: Option<&str>) -> Result<Vec<ApiRequest>, String> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare(&format!("{API_REQUEST_SELECT} WHERE ?1 IS NULL OR state = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 200")).map_err(db_err)?;
+        let mut st = c.prepare(&format!("{API_REQUEST_SELECT} WHERE ?1 IS NULL OR state = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 100")).map_err(db_err)?;
         let rows = st.query_map([state], api_request_row).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)
     }

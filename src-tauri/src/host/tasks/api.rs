@@ -34,6 +34,8 @@ const REQUEST_TIME: Duration = Duration::from_secs(1);
 const PENDING_MAX: usize = 20;
 const TITLE_MAX: usize = 200;
 const NAME_MAX: usize = 100;
+/// The characters of each text of a request in a list.
+const LIST_TEXT: usize = 300;
 
 #[derive(Default)]
 pub(super) struct Api {
@@ -388,9 +390,26 @@ impl Tasks {
         Ok(())
     }
 
+    /// The newest 100 requests, each text of them cut to `LIST_TEXT` characters: a list is one frame (1 MiB), and JSON may write a byte
+    /// as six. `api.request_get` has the whole of one.
     pub fn api_request_list(&self, a: &ApiRequestList, client: &str) -> Result<Vec<ApiRequest>, ErrorBody> {
         self.api_must_be_on(client)?;
-        self.store.api_requests(a.state.as_deref()).map_err(from_store)
+        let mut list = self.store.api_requests(a.state.as_deref()).map_err(from_store)?;
+        for r in &mut list {
+            if let Some(body) = r.body.as_object_mut() {
+                for v in body.values_mut() {
+                    if let Some(s) = v.as_str().filter(|s| s.chars().count() > LIST_TEXT) {
+                        *v = Value::String(format!("{}…", s.chars().take(LIST_TEXT).collect::<String>()));
+                    }
+                }
+            }
+        }
+        Ok(list)
+    }
+
+    pub fn api_request_get(&self, id: &str, client: &str) -> Result<ApiRequest, ErrorBody> {
+        self.api_must_be_on(client)?;
+        self.api_request(id)
     }
 
     fn api_request(&self, id: &str) -> Result<ApiRequest, ErrorBody> {
