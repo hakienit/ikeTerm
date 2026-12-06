@@ -20,6 +20,11 @@ type PhoneWebState = {
   tsName?: string | null;
   devices: Device[];
   error?: string | null;
+  /** The host lets a phone approve with a PIN (D2); an older host leaves it out. */
+  approvals?: boolean;
+  pinSet?: boolean;
+  pinLocked?: boolean;
+  lanApprove?: boolean;
 };
 
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : tr("chưa dùng"));
@@ -32,6 +37,7 @@ export function PhoneWeb() {
   const [state, setState] = useState<PhoneWebState | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const [tsName, setTsName] = useState("");
+  const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function load() {
@@ -45,13 +51,15 @@ export function PhoneWeb() {
     }
   }
   useEffect(() => void load(), []);
-  // while a code waits, the list of phones is read again so the new one shows when it pairs
+  // read again while the page is on: a phone pairs, five wrong PINs lock approving, the home network's address changes and turns approving
+  // from it off; faster while a code waits
   const waiting = !!state?.pairingCode;
+  const enabled = !!state?.enabled;
   useEffect(() => {
-    if (!waiting) return;
-    const t = setInterval(() => void load(), 2000);
+    if (!enabled) return;
+    const t = setInterval(() => void load(), waiting ? 2000 : 4000);
     return () => clearInterval(t);
-  }, [waiting]);
+  }, [enabled, waiting]);
   async function run(work: () => Promise<PhoneWebState>) {
     setBusy(true);
     setError(null);
@@ -83,6 +91,35 @@ export function PhoneWeb() {
     }
     await run(() => invoke<PhoneWebState>("phone_web_set", { lan: on }));
   };
+  const setLanApprove = async (on: boolean) => {
+    if (on) {
+      const ok = await confirmDialog(
+        tr(
+          "Trên http thường, PIN và token đi không mã hóa: ai cùng mạng bắt được thì dùng lại được. Công tắc tự tắt khi địa chỉ của máy đổi hoặc mất. Nó không biết được một mạng khác cho máy đúng địa chỉ cũ (như 192.168.1.5 ở nhà và ở quán).",
+        ),
+        {
+          title: tr("Cho duyệt qua mạng nội bộ?"),
+          okLabel: tr("Cho duyệt"),
+          kind: "warning",
+        },
+      );
+      if (!ok) return;
+    }
+    await run(() => invoke<PhoneWebState>("phone_web_set", { lanApprove: on }));
+  };
+  const savePin = async (value: string) => {
+    await run(() => invoke<PhoneWebState>("phone_web_set", { pin: value }));
+    setPin("");
+  };
+  const removePin = async () => {
+    const ok = await confirmDialog(tr("Không điện thoại nào duyệt hay từ chối được nữa cho tới khi đặt PIN mới."), {
+      title: tr("Xóa PIN?"),
+      okLabel: tr("Xóa"),
+      kind: "warning",
+    });
+    if (ok) await savePin("");
+  };
+  const pinOk = /^[0-9]{6,12}$/.test(pin);
   const off = unavailable !== null;
   const port = state?.port;
   return (
@@ -162,6 +199,73 @@ export function PhoneWeb() {
           >
             <Checkbox checked={state.lan} disabled={busy} aria-label={tr("Mở trên mạng nội bộ")} onCheckedChange={(v) => void setLan(v === true)} />
           </SettingRow>
+          {state.approvals && (
+            <>
+              <SettingRow
+                htmlFor="set-phone-web-pin"
+                title={tr("PIN để duyệt")}
+                description={
+                  state.pinSet
+                    ? tr("Đã đặt. Mỗi lần duyệt hoặc từ chối trên điện thoại cần PIN này. Sai 5 lần thì khóa. Nhập PIN mới để đổi.")
+                    : tr("Chưa đặt, nên điện thoại chỉ xem và chat. Đặt từ 6 tới 12 chữ số để duyệt đề xuất của bot và gate trên điện thoại.")
+                }
+                keywords="phone web pin approve duyet"
+              >
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="set-phone-web-pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    maxLength={12}
+                    className="w-36 font-mono"
+                    value={pin}
+                    placeholder="••••••"
+                    onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ""))}
+                  />
+                  <Button type="button" size="sm" disabled={busy || !pinOk} onClick={() => void savePin(pin)}>
+                    {tr("Lưu")}
+                  </Button>
+                  {state.pinSet && (
+                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void removePin()}>
+                      {tr("Xóa PIN")}
+                    </Button>
+                  )}
+                </div>
+              </SettingRow>
+              {state.pinLocked && (
+                <SettingRow
+                  title={tr("Đã khóa duyệt")}
+                  description={tr(
+                    "Điện thoại nhập sai PIN 5 lần, nên không điện thoại nào duyệt được. Nếu không phải bạn nhập, hãy đổi PIN và xem lại các máy đã gắn.",
+                  )}
+                  keywords="phone web pin locked unlock"
+                >
+                  <Button type="button" size="sm" disabled={busy} onClick={() => void run(() => invoke<PhoneWebState>("phone_web_unlock"))}>
+                    {tr("Mở khóa")}
+                  </Button>
+                </SettingRow>
+              )}
+              {state.lanAddress && (
+                <SettingRow
+                  title={tr("Cho duyệt qua mạng nội bộ")}
+                  description={
+                    state.lanApprove
+                      ? tr("Bật ở địa chỉ {address}. Tự tắt khi địa chỉ đổi hoặc mất.", { address: state.lanAddress })
+                      : tr("Tắt: trên mạng nội bộ chỉ xem và chat, duyệt thì qua Tailscale.")
+                  }
+                  keywords="phone web lan approve wifi"
+                >
+                  <Checkbox
+                    checked={!!state.lanApprove}
+                    disabled={busy}
+                    aria-label={tr("Cho duyệt qua mạng nội bộ")}
+                    onCheckedChange={(v) => void setLanApprove(v === true)}
+                  />
+                </SettingRow>
+              )}
+            </>
+          )}
           <SettingRow
             title={tr("Gắn điện thoại")}
             description={

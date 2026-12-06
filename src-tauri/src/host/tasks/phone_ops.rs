@@ -4,7 +4,7 @@
 //! (D2) both call them. Approval is a code the host checks, never the model: a proposal is a row of `api_requests` (so the app shows it too), the
 //! host writes the message the user reads, and a code names one proposal, once, for 30 minutes. Nothing here may panic: a release build aborts.
 use super::{err, from_store, Tasks};
-use crate::host::store::{Owner, PHONE_TOKEN};
+use crate::host::store::{Owner, PHONE_TOKEN, PHONE_WEB_PREFIX};
 use crate::host::time::iso;
 use crate::host_proto::*;
 use crate::lang::tr;
@@ -340,11 +340,16 @@ impl Tasks {
                     tr(format!("Đã chạy {id}."), format!("Run {id} started.")).to_string()
                 }
             }
-            // the profile is fixed, so asking again would end the same way: it is over, with why (kept here, not sent to the phone)
+            // the profile is fixed, so asking again would end the same way: it is over, with why. Discord is another company's server, so
+            // the reason stays here; the phone page is this machine's own, and says it where the user pressed the button.
             Err(e) => {
-                let _ = self.store.api_request_move(&r.id, "approved", "failed", None, Some(&e.message.chars().take(200).collect::<String>()));
+                let why: String = e.message.chars().take(200).collect();
+                let _ = self.store.api_request_move(&r.id, "approved", "failed", None, Some(&why));
                 let _ = self.log.append(None, "phone.decided", json!({ "request": r.id, "by": by, "state": "failed" }));
-                *self.phone.answer_error.lock().unwrap() = Some(format!("a proposal could not be made: {}", e.message.chars().take(200).collect::<String>()));
+                if r.token_id.starts_with(PHONE_WEB_PREFIX) {
+                    return Ok(tr(format!("Không làm được: {why}"), format!("It could not be done: {why}")).to_string());
+                }
+                *self.phone.answer_error.lock().unwrap() = Some(format!("a proposal could not be made: {why}"));
                 tr("Không làm được; lý do hiện ở ikeTerm › Cài đặt › Bot điện thoại.", "It could not be done; the reason is in ikeTerm › Settings › Phone bot.").to_string()
             }
         })

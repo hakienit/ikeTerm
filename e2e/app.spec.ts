@@ -9034,6 +9034,57 @@ test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairin
   await expect(page.getByTestId("phone-user")).toHaveCount(0);
 });
 
+test("Cài đặt, Trang điện thoại: a PIN, unlocking after five wrong ones, approving over the home network after a warning", async ({ page }) => {
+  await boot(page, { phone: {}, phoneWeb: { enabled: true, lan: true, approvals: true, pinLocked: true } } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Điện thoại", exact: true }).click();
+  // locked after five wrong PINs: the app unlocks it
+  await page.getByRole("button", { name: "Mở khóa" }).click();
+  expect(await callsTo(page, "phone_web_unlock")).toHaveLength(1);
+  await expect(page.getByRole("button", { name: "Mở khóa" })).toHaveCount(0);
+  const pin = page.locator("#set-phone-web-pin");
+  const save = page.locator("[data-setting-row]").filter({ hasText: "PIN để duyệt" }).getByRole("button", { name: "Lưu", exact: true });
+  await expect(page.getByText("Chưa đặt, nên điện thoại chỉ xem và chat.", { exact: false })).toBeVisible();
+  // only digits go in, and fewer than six cannot be saved
+  await pin.fill("12a34");
+  await expect(pin).toHaveValue("1234");
+  await expect(save).toBeDisabled();
+  await pin.fill("482913");
+  await save.click();
+  expect((await callsTo(page, "phone_web_set")).map((c: any) => c.args)).toEqual([{ pin: "482913" }]);
+  await expect(pin).toHaveValue("");
+  await expect(page.getByText("Đã đặt. Mỗi lần duyệt", { exact: false })).toBeVisible();
+  // approving over the home network asks first; a no changes nothing
+  await page.getByRole("checkbox", { name: "Cho duyệt qua mạng nội bộ" }).click();
+  await expect(page.locator("[data-confirm]")).toContainText("không biết được một mạng khác cho máy đúng địa chỉ cũ");
+  await page.locator("[data-confirm]").getByRole("button", { name: "Hủy" }).click();
+  expect(await callsTo(page, "phone_web_set")).toHaveLength(1);
+  await page.getByRole("checkbox", { name: "Cho duyệt qua mạng nội bộ" }).click();
+  await page.locator("[data-confirm]").getByRole("button", { name: "Cho duyệt" }).click();
+  expect((await callsTo(page, "phone_web_set")).map((c: any) => c.args)[1]).toEqual({ lanApprove: true });
+  await expect(page.getByText("Bật ở địa chỉ 192.168.1.5:47823.", { exact: false })).toBeVisible();
+  // removing the PIN asks first
+  await page.getByRole("button", { name: "Xóa PIN" }).click();
+  await page.locator("[data-confirm]").getByRole("button", { name: "Xóa", exact: true }).click();
+  expect((await callsTo(page, "phone_web_set")).map((c: any) => c.args)[2]).toEqual({ pin: "" });
+  await expect(page.getByRole("button", { name: "Xóa PIN" })).toHaveCount(0);
+  // with the tab open, what the host changes on its own shows: a phone locked approving, the address moved and turned approving off
+  await setFake(page, { phoneWeb: { enabled: true, lan: true, approvals: true, pinSet: true, pinLocked: true, lanApprove: false } } as any);
+  await expect(page.getByRole("button", { name: "Mở khóa" })).toBeVisible();
+  await expect(page.getByText("Tắt: trên mạng nội bộ chỉ xem và chat", { exact: false })).toBeVisible();
+});
+
+test("Cài đặt, Trang điện thoại: an older host without approving shows no PIN", async ({ page }) => {
+  await boot(page, { phone: {}, phoneWeb: { enabled: true, lan: true } } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Điện thoại", exact: true }).click();
+  await expect(page.getByText("Trong nhà: mạng nội bộ")).toBeVisible();
+  await expect(page.locator("#set-phone-web-pin")).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "Cho duyệt qua mạng nội bộ" })).toHaveCount(0);
+});
+
 test("Cài đặt, Trang điện thoại: on, the tailscale command and name, a code until a phone pairs, the home network after a warning, a phone revoked", async ({
   page,
 }) => {

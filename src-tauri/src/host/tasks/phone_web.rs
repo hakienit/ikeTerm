@@ -392,23 +392,25 @@ impl Tasks {
         let by = format!("phone:{name}");
         let missing = || refuse(404, "not_found", "nothing waits by that id");
         let decided = |m: String| refuse(409, "decided", m);
-        let text = if kind == "proposal" {
+        let (text, state) = if kind == "proposal" {
             self.phone_expire();
             let r = self.store.api_request(id).map_err(|e| fail(500, e))?.filter(|r| r.token_id == format!("{PHONE_WEB_PREFIX}{device}")).ok_or_else(missing)?;
             if r.state != "pending" {
                 return Err(decided("the proposal is decided already".into()));
             }
-            self.phone_decide_request(&r, approve, &by).map_err(decided)?
+            let text = self.phone_decide_request(&r, approve, &by).map_err(decided)?;
+            // what it ended as: made ("approved"), "rejected", or approved but not made ("failed", the text says why)
+            (text, self.store.api_request(id).ok().flatten().map(|r| r.state).unwrap_or_default())
         } else {
             match self.gate_decide_by(&GateDecide { id: id.into(), approve }, &by) {
-                Ok(_) => tr(if approve { "Đã duyệt gate." } else { "Đã từ chối gate." }, if approve { "Gate approved." } else { "Gate rejected." }).to_string(),
+                Ok(g) => (tr(if approve { "Đã duyệt gate." } else { "Đã từ chối gate." }, if approve { "Gate approved." } else { "Gate rejected." }).to_string(), g.state.as_str().to_string()),
                 Err(e) if e.code == ErrorCode::NotFound => return Err(missing()),
                 Err(e) if e.code == ErrorCode::Exists => return Err(decided(e.message)),
                 Err(e) => return Err(fail(status_of(&e), e.message)),
             }
         };
         let _ = self.log.append(None, "phone.web_decided", json!({ "device": device, "kind": kind, "id": id, "approve": approve }));
-        Ok((200, json!({ "message": text })))
+        Ok((200, json!({ "message": text, "state": state })))
     }
 
     fn phone_web_ask(&self) -> Ask {
@@ -928,7 +930,7 @@ mod tests {
         assert_eq!(t.store.gate_get(&g).unwrap().unwrap().state, GateState::Pending);
         t.phone_web_unlock(CLIENT_DESKTOP).unwrap();
         let (status, v) = ask("482913");
-        assert_eq!(status, 200, "{v}");
+        assert_eq!((status, v["state"].as_str()), (200, Some("approved")), "{v}");
         let done = t.store.gate_get(&g).unwrap().unwrap();
         assert_eq!((done.state, done.decided_by.as_deref()), (GateState::Approved, Some("phone:Pixel")));
         let (status, v) = ask("482913");
@@ -968,7 +970,7 @@ mod tests {
         let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": iphone, "approve": true, "pin": "482913" }));
         assert_eq!((status, v["code"].as_str()), (404, Some("not_found")), "another phone's proposal is not this one's");
         let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": id, "approve": true, "pin": "482913" }));
-        assert_eq!(status, 200, "{v}");
+        assert_eq!((status, v["state"].as_str()), (200, Some("approved")), "{v}");
         let made = t.store.api_request(&id).unwrap().unwrap();
         assert_eq!(made.state, "approved");
         assert_eq!(t.task(made.result.as_deref().unwrap()).unwrap().title, "Fix it", "a Task is made, not run");
@@ -977,6 +979,15 @@ mod tests {
         let (status, _) = decide(port, &host, &other, json!({ "kind": "proposal", "id": iphone, "approve": false, "pin": "482913" }));
         assert_eq!(status, 200);
         assert_eq!(t.store.api_request(&iphone).unwrap().unwrap().state, "rejected");
+        // approved, but the folder was taken off the list meanwhile: the reason is said on the page, not left in the Discord bot's card
+        t.phone_propose(&json!([{ "type": "task", "title": "Late", "prompt": "p", "cwd": cwd }]), &Owner { id: &pixel, name: "Pixel" });
+        let late = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.body["title"] == "Late").unwrap().id;
+        t.phone_profile_set(&PhoneProfile { dirs: vec![], start: Default::default() }, CLIENT_DESKTOP).unwrap();
+        let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": late, "approve": true, "pin": "482913" }));
+        assert_eq!((status, v["state"].as_str()), (200, Some("failed")), "approved but not made: the page tells it apart");
+        assert!(v["message"].as_str().is_some_and(|m| m.contains("no longer one the phone may use")), "{v}");
+        assert_eq!(t.store.api_request(&late).unwrap().unwrap().state, "failed");
+        assert!(t.phone.answer_error.lock().unwrap().is_none());
     }
 
     #[test]

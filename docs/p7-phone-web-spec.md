@@ -82,6 +82,7 @@ Spec chốt 2026-12-06 (xem mục 8 cho điều cần người dùng xác nhận
 - macOS có hỏi tường lửa khi host nghe địa chỉ mạng nội bộ khi app đóng không. Cách tìm địa chỉ mạng nhà chỉ mới thử trên một máy Mac (cho ra 192.168.x); listener mạng nội bộ chưa được chạy thật.
 - Trình duyệt iOS và Android với trang http thường, và PWA sau Tailscale HTTPS.
 - Port mạng nội bộ đi theo địa chỉ của máy (IKE-201). Chưa thử đổi mạng thật: test chỉ giả địa chỉ biến mất rồi có lại trên 127.0.0.1.
+- Công tắc duyệt qua mạng nội bộ tắt cả khi địa chỉ mất. Có thể mỗi lần máy ngủ hoặc rớt WiFi, nó sẽ tắt. Chưa thử ngủ rồi thức thật.
 
 ## 10. Đã làm
 
@@ -196,6 +197,13 @@ Trang:
 Các bước:
 
 1. Host: PIN, khóa, công tắc duyệt mạng nội bộ, `/v1/decide`, tách hàm dùng chung cho đề xuất và gate, test Rust. Đã xong: 3 test mới. Test thứ nhất: PIN và khóa, gồm 12 lần đoán song song mà chỉ 4 lần được tính là sai trước khi khóa. Test thứ hai: đề xuất của chính máy, có đủ nội dung, và không quyết được đề xuất của máy khác. Test thứ ba: mạng nội bộ duyệt được chỉ ở địa chỉ được cho phép, và đổi địa chỉ thì tắt.
-2. Cài đặt: PIN, mở khóa, công tắc duyệt mạng nội bộ, e2e.
+2. Cài đặt: PIN, mở khóa, công tắc duyệt mạng nội bộ, e2e. Đã xong:
+   - Ô PIN chỉ nhận chữ số, cần từ 6 chữ số mới lưu được, và được xóa trắng sau khi lưu.
+   - Xóa PIN và bật duyệt qua mạng nội bộ đều hỏi lại trước. Hộp cảnh báo nói rõ giới hạn trùng địa chỉ.
+   - Dòng "Đã khóa duyệt" có nút mở khóa.
+   - Với host cũ (không có cờ `approvals`), Cài đặt không hiện phần nào của D2.
+   - Khi đề xuất được duyệt trên trang mà không làm được, lý do được trả về ngay cho trang, không nằm trong card bot Discord.
+   - `/v1/decide` trả thêm `state`: `approved`, `rejected`, hoặc `failed` khi đã duyệt mà không làm được.
+   - Khi trang đang bật, card trong Cài đặt đọc lại state mỗi 4 giây. Vì vậy những gì host tự đổi (khóa duyệt, công tắc duyệt tự tắt, địa chỉ mới) hiện ra mà không cần mở lại tab.
 3. Trang: nút duyệt, form PIN, Playwright.
 

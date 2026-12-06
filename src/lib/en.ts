@@ -2466,6 +2466,25 @@ export const en: Record<string, string> = {
   "Tắt. Bật thì trang nghe thêm trên địa chỉ của máy này ở mạng nó đang vào, bằng http thường.":
     "Off. On, the page also listens on this machine's address on the network it is on, over plain http.",
   "Mở trên mạng nội bộ": "Open on the home network",
+  "Trên http thường, PIN và token đi không mã hóa: ai cùng mạng bắt được thì dùng lại được. Công tắc tự tắt khi địa chỉ của máy đổi hoặc mất. Nó không biết được một mạng khác cho máy đúng địa chỉ cũ (như 192.168.1.5 ở nhà và ở quán).":
+    "Over plain http the PIN and the token are not encrypted: anyone on the network who catches them can use them again. The switch turns off when this machine's address changes or goes. It cannot tell when another network gives the machine the same address (like 192.168.1.5 at home and at a café).",
+  "Cho duyệt qua mạng nội bộ?": "Approve over the home network?",
+  "Cho duyệt qua mạng nội bộ": "Approve over the home network",
+  "Cho duyệt": "Allow approving",
+  "Không điện thoại nào duyệt hay từ chối được nữa cho tới khi đặt PIN mới.": "No phone can approve or reject until a new PIN is set.",
+  "Xóa PIN?": "Remove the PIN?",
+  "PIN để duyệt": "PIN for approving",
+  "Đã đặt. Mỗi lần duyệt hoặc từ chối trên điện thoại cần PIN này. Sai 5 lần thì khóa. Nhập PIN mới để đổi.":
+    "Set. Each approval or rejection on a phone needs this PIN. Five wrong tries lock it. Type a new PIN to change it.",
+  "Chưa đặt, nên điện thoại chỉ xem và chat. Đặt từ 6 tới 12 chữ số để duyệt đề xuất của bot và gate trên điện thoại.":
+    "Not set, so phones only read and chat. Set 6 to 12 digits to approve the bot's proposals and gates on a phone.",
+  "Xóa PIN": "Remove PIN",
+  "Đã khóa duyệt": "Approving locked",
+  "Điện thoại nhập sai PIN 5 lần, nên không điện thoại nào duyệt được. Nếu không phải bạn nhập, hãy đổi PIN và xem lại các máy đã gắn.":
+    "A phone typed a wrong PIN five times, so no phone can approve. If it was not you, change the PIN and check the paired phones.",
+  "Mở khóa": "Unlock",
+  "Bật ở địa chỉ {address}. Tự tắt khi địa chỉ đổi hoặc mất.": "On at {address}. It turns off when the address changes or goes.",
+  "Tắt: trên mạng nội bộ chỉ xem và chat, duyệt thì qua Tailscale.": "Off: on the home network you read and chat; approve through Tailscale.",
   "Gắn điện thoại": "Pair a phone",
   "Nhập mã này trên trang của điện thoại. Hết hạn sau 10 phút, dùng một lần.": "Type this code on the phone's page. It expires in 10 minutes and works once.",
   "Tạo một mã, mở trang trên điện thoại, nhập mã và đặt tên cho máy.": "Make a code, open the page on the phone, type the code and name the phone.",
