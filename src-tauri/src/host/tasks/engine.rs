@@ -60,14 +60,20 @@ pub(super) struct RunCtx {
 }
 
 impl RunCtx {
-    /// The variables the run was started with: an extension's reactions fill in the `${VAR}`s of their requests from them (G3).
-    pub(super) fn env(&self) -> &BTreeMap<String, String> {
-        &self.env
-    }
-
-    /// The runtime its steps run on: a run a reaction starts from it runs on the same one.
-    pub(super) fn runtime(&self) -> &str {
-        &self.runtime
+    /// How the run was started, for a run an extension's reaction to it starts (G3): the same settings, which passed the extension's
+    /// permissions already. The variables fill in the `${VAR}`s of its requests too.
+    pub(super) fn template(&self) -> WfRunStart {
+        WfRunStart {
+            runtime: Some(self.runtime.clone()),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            account: self.account.clone(),
+            env: self.env.clone(),
+            env_remove: self.env_remove.clone(),
+            permissions: self.permissions.clone(),
+            limits: self.limits.clone(),
+            ..Default::default()
+        }
     }
 
     fn start_for(&self, task: &str) -> ExecutionStart {

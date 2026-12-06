@@ -1124,7 +1124,11 @@ fn a_reaction_makes_a_task_and_runs_its_own_workflow_once_and_never_reacts_to_th
     m.permissions.actions = vec!["task".into(), "run".into()];
     let e = t.extension_install(&ExtInstall { manifest: m, bundles: vec![bundle("Acts", "acts-role")], source: "/src/a".into(), module: Some(base64::engine::general_purpose::STANDARD.encode(&module)) }).unwrap();
     let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
-    let start = |w: &str| t.wfrun_start(&WfRunStart { workflow: w.into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit.clone()), ..Default::default() }, "desktop").unwrap();
+    let limits = LimitsArg { max_turns: Some(7), max_budget_usd: Some(0.25), max_seconds: Some(90) };
+    let start = |w: &str| {
+        let a = WfRunStart { workflow: w.into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit.clone()), limits: Some(limits.clone()), ..Default::default() };
+        t.wfrun_start(&a, "desktop").unwrap()
+    };
     let users = save(&t, "wf-users", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "x")])]);
     start(&users.id);
     start(&e.workflows[0]);
@@ -1137,12 +1141,45 @@ fn a_reaction_makes_a_task_and_runs_its_own_workflow_once_and_never_reacts_to_th
     let run = t.wfrun_get(started["data"]["run"].as_str().unwrap()).unwrap();
     assert_eq!(run.workflow_id, e.workflows[0]);
     let settings = run.settings.unwrap();
-    assert_eq!(settings.permissions, Some(edit.clone()), "at the level approved, on the runtime of the run it reacted to");
+    assert_eq!((settings.permissions, settings.limits), (Some(edit.clone()), Some(limits.clone())), "started as the run it reacted to was");
     wait_for("its run to end", || run_state(&t, &run.id) != WfState::Running);
     let logged = serde_json::to_string(&log.tail(0, 2000)).unwrap();
     assert!(logged.contains(r#""runtime":"fake""#) && !logged.contains(r#""runtime":"claude""#), "the runtime of the run it reacted to");
     let made = log.tail(0, 2000).into_iter().find(|x| x["type"] == "ext.task").unwrap();
     let task = t.task(made["data"]["task"].as_str().unwrap()).unwrap();
     assert_eq!((task.title.as_str(), task.cwd.as_str()), ("Follow up", d.to_string_lossy().as_ref()));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_gate_is_reacted_to_an_update_brings_its_new_module_and_an_action_not_asked_for_is_refused() {
+    use base64::Engine as _;
+    let d = std::env::temp_dir().join(format!("iketerm-engine-extgate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let log = EventLog::open(&d.join("events"), 1).unwrap();
+    let mut registry = Registry::new();
+    registry.register(Arc::new(Canned(Arc::new(Mutex::new(Vec::new())))));
+    let t = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    let install = |version: &str, reqs: &[&str]| {
+        let mut m = manifest("acme.gate", version, "edit", &[], 1);
+        m.contributes.reactions = Some(ExtReactions { module: "r.wasm".into(), on: vec!["wfrun.gate".into()] });
+        let mut b = bundle("Gated", "gate-role");
+        b.workflow.stages[0].gate = "Ship it?".into();
+        let module = base64::engine::general_purpose::STANDARD.encode(super::reactions::wat_tests::module(reqs));
+        t.extension_install(&ExtInstall { manifest: m, bundles: vec![b], source: "/src/g".into(), module: Some(module) }).unwrap()
+    };
+    let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
+    let start = |w: &str| t.wfrun_start(&WfRunStart { workflow: w.into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit.clone()), ..Default::default() }, "desktop").unwrap();
+    let said = |text: &str| log.tail(0, 2000).iter().filter(|x| x["type"] == "ext.log" && x["data"]["text"] == text).count();
+    let e = install("1.0.0", &[r#"{"op":"log","text":"first"}"#]);
+    let r1 = start(&e.workflows[0]);
+    wait_for("the gate's reaction", || said("first") == 1);
+    assert_eq!(log.tail(0, 2000).iter().find(|x| x["type"] == "ext.log").unwrap()["data"]["run"], r1.id.as_str());
+    // an update with another module: the new one runs; it may not make a Task, which it did not ask for
+    let e2 = install("1.0.1", &[r#"{"op":"task","title":"x","prompt":"y"}"#, r#"{"op":"log","text":"second"}"#]);
+    start(&e2.workflows[0]);
+    wait_for("the new module's reaction", || said("second") == 1);
+    assert_eq!((said("first"), log.tail(0, 2000).iter().filter(|x| x["type"] == "ext.task").count()), (1, 0));
     let _ = std::fs::remove_dir_all(&d);
 }

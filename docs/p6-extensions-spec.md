@@ -213,4 +213,16 @@ Kiểm: test Rust với mô-đun viết bằng WAT (vòng lặp vô hạn, con t
 - Desktop: đọc mô-đun cùng manifest (tối đa 512 KiB, base64); màn duyệt hiện các sự kiện và quyền `actions`.
 - Kiểm: test Rust với mô-đun WAT (cài, sự kiện, vòng lặp vô hạn, con trỏ sai, quá số lần gọi, bộ nhớ), `http` (https, tên miền, địa chỉ riêng, biến), tệp (trong thư mục, symlink, mức `read`), task/run (một lần, không phản ứng lại lần chạy nó tạo, runtime của lần chạy gây ra); e2e cho màn duyệt.
 
-Chưa kiểm: một yêu cầu `http` thật tới một máy chủ thật (test không gọi mạng); một mô-đun viết bằng Rust biên dịch ra wasm32 (test dùng WAT); host trên Windows và Linux chỉ được kiểm qua CI.
+Sau review:
+
+- Lần chạy do `run` tạo được bắt đầu như lần chạy đã gây ra sự kiện (quyền, giới hạn lượt/tiền/thời gian, tài khoản, model, effort, runtime, biến), không phải một bộ quyền tự dựng; những thứ này đã qua kiểm quyền của phần mở rộng khi lần chạy đó bắt đầu.
+- Một bản cập nhật thêm sự kiện (hoặc thêm mô-đun cho phần mở rộng chưa có) thì phải duyệt lại; sự kiện mới được đánh dấu "mới".
+- Bộ nhớ: một memory, một table tối đa 10 000 phần tử.
+- `read`/`write` không chạm tệp trong `.git` (ghi config hay hook là chạy được lệnh, hơn mức `edit`).
+- Mô-đun được biên dịch lại khi bytes của nó đổi (băm SHA-256), không theo thời điểm cài.
+- `http` kiểm phương thức, header, thân trước khi tra DNS.
+- Đã kiểm thêm: một mô-đun 490 KB đi qua socket thật; gói lớn hơn một khung thì lỗi rõ và kết nối vẫn còn; một yêu cầu HTTPS thật (test `#[ignore]`, chạy tay `cargo test --lib real_https -- --ignored`, đã chạy 2026-12-06).
+
+Giới hạn biết trước: `task` không có trần mỗi giờ; một phản ứng có thể giữ luồng phản ứng tới 32 × 10 s, các sự kiện sau chờ hoặc bị bỏ khi hàng đợi đầy.
+
+Chưa kiểm: một mô-đun viết bằng Rust biên dịch ra `wasm32-unknown-unknown` (máy này chưa có target đó; test dùng WAT); host trên Windows và Linux chỉ được kiểm qua CI.

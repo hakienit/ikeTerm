@@ -985,6 +985,41 @@ mod service {
     }
 
     #[test]
+    fn an_extension_with_a_module_near_the_limit_goes_through_the_socket_and_one_over_a_frame_is_refused_with_the_link_kept() {
+        use base64::Engine as _;
+        let d = dir("extbig");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let wat = format!(
+            r#"(module (import "iketerm" "call" (func (param i32 i32) (result i64))) (memory (export "memory") 16) (data (i32.const 0) "{}") (func (export "alloc") (param i32) (result i32) i32.const 0) (func (export "react") (param i32 i32)))"#,
+            "a".repeat(500_000)
+        );
+        let module = wat::parse_str(wat).unwrap();
+        assert!(module.len() > 490_000 && module.len() <= crate::host::workflow::MODULE_MAX);
+        let manifest = |id: &str| ExtManifest {
+            schema: 1,
+            id: id.into(),
+            name: id.into(),
+            version: "1".into(),
+            description: String::new(),
+            contributes: ExtContributes { reactions: Some(ExtReactions { module: "r.wasm".into(), on: vec!["wfrun.done".into()] }), ..Default::default() },
+            permissions: ExtPermissions { level: "read".into(), commands: vec![], network: vec![], env: vec![], actions: vec![] },
+        };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&module);
+        let ok: ExtensionOk = c.call(Command::ExtensionInstall(ExtInstall { manifest: manifest("acme.big"), bundles: vec![], source: "/src/big".into(), module: Some(b64.clone()) })).unwrap();
+        assert_eq!(ok.extension.on, ["wfrun.done"]);
+        // with more than a frame holds, the call fails and the link stays
+        let mut over = manifest("acme.over");
+        over.description = "d".repeat(400_000);
+        let e = c.call::<ExtensionOk>(Command::ExtensionInstall(ExtInstall { manifest: over, bundles: vec![], source: "/src/o".into(), module: Some(b64) })).unwrap_err();
+        assert!(format!("{e:?}").contains("limit"), "{e:?}");
+        let list: ExtensionListOk = c.call(Command::ExtensionList(Empty {})).unwrap();
+        assert_eq!(list.extensions.len(), 1);
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+    }
+
+    #[test]
     fn a_workflow_is_started_by_the_desktop_only_and_runs_to_the_end_through_the_socket() {
         use crate::host::workflow::tests::role;
         let d = dir("wfrun");

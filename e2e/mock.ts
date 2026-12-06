@@ -532,6 +532,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           workflows: a.install.bundles.map((_: any, i: number) => `wf-${m.id}-${m.version}-${i}`),
           roles: [],
           mcp: m.contributes?.mcp ?? [],
+          on: m.contributes?.reactions?.on ?? [],
           installedAt: "2026-12-06T10:00:00Z",
         };
         state.extensions![a.hostId ?? "local"] = [...on.filter((x: any) => x.id !== m.id), e];

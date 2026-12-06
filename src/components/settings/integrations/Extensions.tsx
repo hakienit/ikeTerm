@@ -7,7 +7,18 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { PickSelect } from "@/components/PickSelect";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { tr } from "@/lib/i18n";
-import { EVENT_TEXT, installArgs, isGitUrl, isWider, mcpLines, permissionLines, type ExtPackage, type ExtPermissions, type Extension } from "@/lib/extensions";
+import {
+  EVENT_TEXT,
+  eventLines,
+  installArgs,
+  isGitUrl,
+  isWider,
+  mcpLines,
+  permissionLines,
+  type ExtPackage,
+  type ExtPermissions,
+  type Extension,
+} from "@/lib/extensions";
 
 type ExtPlugin = { id: string; version: string; path: string };
 import { LOCAL_HOST } from "@/lib/workflows";
@@ -124,7 +135,16 @@ export function Extensions() {
   }
 
   const spin = (key: string) => busy === key && <LoaderCircle className="animate-spin" />;
-  const wider = review?.old ? isWider(review.pkg.manifest.permissions, review.old.permissions, review.pkg.manifest.contributes?.mcp, review.old.mcp) : true;
+  const wider = review?.old
+    ? isWider(
+        review.pkg.manifest.permissions,
+        review.old.permissions,
+        review.pkg.manifest.contributes?.mcp,
+        review.old.mcp,
+        review.pkg.manifest.contributes?.reactions?.on,
+        review.old.on,
+      )
+    : true;
   return (
     <>
       <Card title={tr("Phần mở rộng")}>
@@ -257,8 +277,11 @@ export function Extensions() {
                 <div className="grid gap-1">
                   <span className="font-semibold">{tr("Chạy mã WASM của nó khi")}</span>
                   <ul className="text-xs" data-testid="ext-reactions">
-                    {review.pkg.manifest.contributes.reactions.on.map((k) => (
-                      <li key={k}>{tr(EVENT_TEXT[k] ?? k)}</li>
+                    {eventLines(review.pkg.manifest.contributes.reactions.on, review.old?.on ?? null).map((l) => (
+                      <li key={l.kind} className={cn(review.old && l.wider && "font-semibold text-state-waiting")}>
+                        {tr(EVENT_TEXT[l.kind] ?? l.kind)}
+                        {review.old && l.wider && ` · ${tr("mới")}`}
+                      </li>
                     ))}
                   </ul>
                 </div>

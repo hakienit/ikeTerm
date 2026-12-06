@@ -65,4 +65,6 @@ eq(isWider(p("read"), p("read"), [t], []), true, "a new server asks again");
 eq(isWider(p("read"), p("read"), [], [t]), false, "a server gone does not");
 eq(isWider({ ...p("read"), actions: ["task", "run"] }, { ...p("read"), actions: ["task"] }), true, "running workflows asks again");
 eq(installArgs({ ...pkg, module: "AGFzbQ==" }, "/a").install, { ...installArgs(pkg, "/a").install, module: "AGFzbQ==" }, "the module goes with it");
+eq(isWider(p("read"), p("read"), [], [], ["wfrun.done"], []), true, "code that now runs on an event asks again");
+eq(isWider(p("read"), p("read"), [], [], ["wfrun.done"], ["wfrun.done", "wfrun.step"]), false, "fewer events do not");
 console.log("extensions.check: ok");

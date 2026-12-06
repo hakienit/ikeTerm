@@ -65,9 +65,19 @@ export const mcpLines = (next: ExtMcp[] = [], old: ExtMcp[] | null = null) =>
     wider: !old || !old.some((o) => o.name === s.name && o.url === s.url && headerText(o) === headerText(s)),
   }));
 
-/** Whether an update asks for more than was approved (a permission or an MCP server): then the user approves again. */
-export const isWider = (next: ExtPermissions, old: ExtPermissions, nextMcp: ExtMcp[] = [], oldMcp: ExtMcp[] = []) =>
-  permissionLines(next, old).some((l) => l.wider) || mcpLines(nextMcp, oldMcp).some((l) => l.wider);
+/** The events its WASM runs on, each with whether it is new against the ones approved before (none: a first install). */
+export const eventLines = (next: string[] = [], old: string[] | null = null) => next.map((k) => ({ kind: k, wider: !old || !old.includes(k) }));
+
+/** Whether an update asks for more than was approved (a permission, an MCP server or an event its code runs on): then the user approves
+ * again. */
+export const isWider = (
+  next: ExtPermissions,
+  old: ExtPermissions,
+  nextMcp: ExtMcp[] = [],
+  oldMcp: ExtMcp[] = [],
+  nextOn: string[] = [],
+  oldOn: string[] = [],
+) => permissionLines(next, old).some((l) => l.wider) || mcpLines(nextMcp, oldMcp).some((l) => l.wider) || eventLines(nextOn, oldOn).some((l) => l.wider);
 
 /** A git URL clones; anything else is a folder on this machine. */
 export const isGitUrl = (s: string) => /^(https:\/\/|ssh:\/\/|git@)/.test(s.trim());

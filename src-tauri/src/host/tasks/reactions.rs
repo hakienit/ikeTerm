@@ -32,8 +32,8 @@ type Env = BTreeMap<String, String>;
 /// What a reaction needs of the run it reacts to, kept from its start: the run's context is gone by its last event.
 #[derive(Clone, Default)]
 struct Of {
-    env: Env,
-    runtime: Option<String>,
+    /// How the run was started (`RunCtx::template`), none for a run that started before this host did.
+    start: Option<WfRunStart>,
 }
 
 pub(super) fn engine() -> &'static Engine {
@@ -103,7 +103,7 @@ fn call(mut caller: Caller<'_, Cx>, ptr: i32, len: i32) -> wasmtime::Result<i64>
 
 /// Runs one event through a module: a fresh instance, capped, with `ops` answering its calls.
 pub(super) fn react(module: &Module, event: &Value, ops: Ops) -> Result<(), String> {
-    let cx = Cx { limits: StoreLimitsBuilder::new().memory_size(MEMORY_MAX).instances(1).build(), calls: 0, ops };
+    let cx = Cx { limits: StoreLimitsBuilder::new().memory_size(MEMORY_MAX).memories(1).tables(1).table_elements(10_000).instances(1).build(), calls: 0, ops };
     let mut store = Store::new(engine(), cx);
     store.limiter(|c| &mut c.limits);
     store.set_fuel(FUEL).map_err(|e| e.to_string())?;
@@ -143,8 +143,8 @@ impl Reactor {
 }
 
 fn work(tasks: Weak<Tasks>, rx: Receiver<(Value, Of)>) {
-    // compiled modules by extension id, with the time they were installed at
-    let mut cache: HashMap<String, (String, Module)> = HashMap::new();
+    // compiled modules by extension id, with the hash of the module's bytes: an update with another module is compiled again
+    let mut cache: HashMap<String, (Vec<u8>, Module)> = HashMap::new();
     while let Ok((event, of)) = rx.recv() {
         let Some(t) = tasks.upgrade() else { return };
         t.react_to(&event, &of, &mut cache);
@@ -160,7 +160,7 @@ impl Tasks {
             if kind == "wfrun.started"
                 && let Some(c) = self.wf_runs.lock().unwrap().get(&run)
             {
-                runs.insert(run.clone(), Of { env: c.env().clone(), runtime: Some(c.runtime().to_string()) });
+                runs.insert(run.clone(), Of { start: Some(c.template()) });
             }
             let of = runs.get(&run).cloned().unwrap_or_default();
             if TERMINAL.contains(&kind) {
@@ -181,7 +181,7 @@ impl Tasks {
         }
     }
 
-    fn react_to(&self, event: &Value, of: &Of, cache: &mut HashMap<String, (String, Module)>) {
+    fn react_to(&self, event: &Value, of: &Of, cache: &mut HashMap<String, (Vec<u8>, Module)>) {
         let kind = event["kind"].as_str().unwrap_or_default();
         let Ok(exts) = self.store.extensions() else { return };
         let run = event["run"].as_str().unwrap_or_default();
@@ -190,12 +190,12 @@ impl Tasks {
             if TERMINAL.contains(&kind) { by.remove(run) } else { by.get(run).cloned() }
         };
         for ext in exts.into_iter().filter(|e| e.on.iter().any(|k| k == kind) && starter.as_ref() != Some(&e.id)) {
-            let fresh = cache.get(&ext.id).is_some_and(|(at, _)| *at == ext.installed_at);
-            if !fresh {
-                let Ok(Some(bytes)) = self.store.ext_module(&ext.id) else { continue };
+            let Ok(Some(bytes)) = self.store.ext_module(&ext.id) else { continue };
+            let hash = <sha2::Sha256 as sha2::Digest>::digest(&bytes).to_vec();
+            if cache.get(&ext.id).is_none_or(|(h, _)| *h != hash) {
                 match check_module(&bytes) {
                     Ok(m) => {
-                        cache.insert(ext.id.clone(), (ext.installed_at.clone(), m));
+                        cache.insert(ext.id.clone(), (hash, m));
                     }
                     Err(e) => {
                         let _ = self.log.append(None, "ext.failed", json!({ "extension": ext.id, "kind": kind, "error": e }));
@@ -208,8 +208,8 @@ impl Tasks {
             let mut ev = event.clone();
             ev["own"] = json!(own);
             // the run's variables are its own runs' only, and only those it asked for
-            let env: Env = if own { of.env.iter().filter(|(k, _)| ext.permissions.env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect() } else { Env::new() };
-            let ops = self.ops_for(&ext, &ev, env, of.runtime.clone());
+            let env: Env = if own { of.start.iter().flat_map(|s| &s.env).filter(|(k, _)| ext.permissions.env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect() } else { Env::new() };
+            let ops = self.ops_for(&ext, &ev, env, of.start.clone());
             if let Err(e) = react(module, &ev, ops) {
                 let _ = self.log.append(None, "ext.failed", json!({ "extension": ext.id, "kind": kind, "run": ev["run"], "error": cut(&e, 300) }));
             }
@@ -217,7 +217,7 @@ impl Tasks {
     }
 
     /// What a reaction of `ext` to `event` may ask for.
-    fn ops_for(&self, ext: &Extension, event: &Value, env: Env, runtime: Option<String>) -> Ops {
+    fn ops_for(&self, ext: &Extension, event: &Value, env: Env, start: Option<WfRunStart>) -> Ops {
         let (log, id, run, network) = (self.log.clone(), ext.id.clone(), event["run"].clone(), ext.permissions.network.clone());
         // the folder of the run, for its own runs only: a module with network that could read any run's folder could read any repo
         let own = event["own"] == true;
@@ -227,7 +227,7 @@ impl Tasks {
         Box::new(move |req| match req["op"].as_str() {
             Some(op @ ("task" | "run")) => match (&folder, me.upgrade()) {
                 (Some(dir), Some(t)) if ext2.permissions.actions.iter().any(|a| a == op) => {
-                    let done = if op == "task" { t.reaction_task(&ext2, req, dir) } else { t.reaction_run(&ext2, req, dir, runtime.clone()) };
+                    let done = if op == "task" { t.reaction_task(&ext2, req, dir) } else { t.reaction_run(&ext2, req, dir, start.clone()) };
                     done.unwrap_or_else(|e| json!({ "error": e }))
                 }
                 (None, _) => json!({ "error": "tasks and runs are started for the extension's own runs only" }),
@@ -257,13 +257,6 @@ fn http(req: &Value, network: &[String], env: &Env) -> Result<Value, String> {
     if !network.iter().any(|d| d.eq_ignore_ascii_case(host)) {
         return Err(format!("the extension did not ask for {host} in network"));
     }
-    let port = url["https://".len()..].split(['/', '?', '#']).next().and_then(|a| a.rsplit_once(':')).and_then(|(_, p)| p.parse().ok()).unwrap_or(443u16);
-    // ponytail: checked before the request, so a name that resolves elsewhere the moment after is not caught; a resolver of our own if
-    // that matters (the domain is one the user approved)
-    let addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| format!("{host}: {e}"))?.collect::<Vec<_>>();
-    if addrs.is_empty() || addrs.iter().any(|a| !public(a.ip())) {
-        return Err(format!("{host} is this machine or a private network"));
-    }
     let mut headers = vec![];
     for (k, v) in req["headers"].as_object().into_iter().flatten().take(16) {
         let v = v.as_str().ok_or("a header is text")?;
@@ -276,6 +269,21 @@ fn http(req: &Value, network: &[String], env: &Env) -> Result<Value, String> {
     // webhook does without. aws-lc-rs if that changes
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
+    let method = req["method"].as_str().unwrap_or("GET");
+    if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method) {
+        return Err("method is GET, POST, PUT, PATCH or DELETE".into());
+    }
+    let body = req["body"].as_str().unwrap_or_default();
+    if body.len() > MESSAGE_MAX {
+        return Err("a body is at most 512 KiB".into());
+    }
+    let port = url["https://".len()..].split(['/', '?', '#']).next().and_then(|a| a.rsplit_once(':')).and_then(|(_, p)| p.parse().ok()).unwrap_or(443u16);
+    // ponytail: checked before the request, so a name that resolves elsewhere the moment after is not caught; a resolver of our own if
+    // that matters (the domain is one the user approved)
+    let addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| format!("{host}: {e}"))?.collect::<Vec<_>>();
+    if addrs.is_empty() || addrs.iter().any(|a| !public(a.ip())) {
+        return Err(format!("{host} is this machine or a private network"));
+    }
     let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(std::sync::Arc::new(provider)).build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
@@ -285,13 +293,9 @@ fn http(req: &Value, network: &[String], env: &Env) -> Result<Value, String> {
         .tls_config(tls)
         .build()
         .into();
-    let body = req["body"].as_str().unwrap_or_default();
-    if body.len() > MESSAGE_MAX {
-        return Err("a body is at most 512 KiB".into());
-    }
-    let mut out = match req["method"].as_str().unwrap_or("GET") {
+    let mut out = match method {
         "GET" | "DELETE" => {
-            let mut r = if req["method"] == "DELETE" { agent.delete(url) } else { agent.get(url) };
+            let mut r = if method == "DELETE" { agent.delete(url) } else { agent.get(url) };
             for (k, v) in &headers {
                 r = r.header(k, v);
             }
@@ -327,7 +331,10 @@ impl Tasks {
     }
 
     /// `{op: "run", workflow, task}`: one of the extension's own workflows, by name, in the run's folder, at the level approved for it.
-    fn reaction_run(&self, ext: &Extension, req: &Value, dir: &std::path::Path, runtime: Option<String>) -> Result<Value, String> {
+    /// `{op: "run", workflow, task}`: one of the extension's own workflows, by name, in the run's folder, started as the run it reacted
+    /// to was (permissions, limits, account, model, runtime, variables): those passed the extension's permissions when that run began.
+    fn reaction_run(&self, ext: &Extension, req: &Value, dir: &std::path::Path, start: Option<WfRunStart>) -> Result<Value, String> {
+        let start = start.ok_or("the run reacted to began before this host did: its settings are not known")?;
         // by its name, as the module knows it: ids are made at install
         let named = req["workflow"].as_str().unwrap_or_default();
         let workflow = ext
@@ -345,14 +352,7 @@ impl Tasks {
             }
             mine.push(std::time::Instant::now());
         }
-        let p = &ext.permissions;
-        let deny = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let permissions = match p.level.as_str() {
-            "run" if !p.commands.is_empty() => PermissionsArg { mode: Some("acceptEdits".into()), allow: p.commands.clone(), deny: vec![] },
-            "run" | "edit" => PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: deny(&["Bash"]) },
-            _ => PermissionsArg { mode: None, allow: deny(&["Read", "Grep", "Glob"]), deny: deny(&["Bash", "Edit", "Write", "NotebookEdit"]) },
-        };
-        let a = WfRunStart { workflow, task: req["task"].as_str().unwrap_or_default().into(), cwd: dir.to_string_lossy().into_owned(), runtime, permissions: Some(permissions), ..Default::default() };
+        let a = WfRunStart { workflow, task: req["task"].as_str().unwrap_or_default().into(), cwd: dir.to_string_lossy().into_owned(), ..start };
         // its first event is queued before this returns, and heard after: this thread hears them, one at a time
         let run = self.wfrun_start(&a, CLIENT_DESKTOP).map_err(|e| e.message)?;
         self.reactor.started_by.lock().unwrap().insert(run.id.clone(), ext.id.clone());
@@ -368,6 +368,10 @@ fn file(op: &str, req: &Value, dir: &std::path::Path, writes: bool) -> Result<Va
     let rel = req["path"].as_str().filter(|p| !p.is_empty() && p.len() <= 1000).ok_or("path is a path in the run's folder")?;
     if !Path::new(rel).components().all(|c| matches!(c, Component::Normal(_))) {
         return Err("path is relative, with no .. in it".into());
+    }
+    // git's own files: a written config or hook runs commands on the next git command, which is more than the level edit
+    if Path::new(rel).components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git")) {
+        return Err("files in .git are not an extension's".into());
     }
     let root = dir.canonicalize().map_err(|e| format!("the run's folder: {e}"))?;
     let full = root.join(rel);
@@ -440,6 +444,9 @@ mod file_tests {
         assert_eq!(go(json!({ "op": "write", "path": "sub/a.txt", "text": "hi" }), true).unwrap(), json!({ "ok": true }));
         assert_eq!(go(json!({ "op": "read", "path": "sub/a.txt" }), false).unwrap(), json!({ "text": "hi" }));
         assert!(go(json!({ "op": "write", "path": "b.txt", "text": "x" }), false).unwrap_err().contains("only read"));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        assert!(go(json!({ "op": "write", "path": ".git/config", "text": "x" }), true).unwrap_err().contains(".git"));
+        assert!(go(json!({ "op": "read", "path": "sub/.GIT/config" }), true).unwrap_err().contains(".git"));
         for bad in ["../secret.txt", "/etc/hosts", "sub/../../secret.txt", ""] {
             assert!(go(json!({ "op": "read", "path": bad }), true).is_err(), "{bad}");
         }
@@ -470,14 +477,24 @@ mod http_tests {
         assert!(ask("https://u:p@example.com/").contains("no user"));
         assert!(ask("https://example.com@other.org/").contains("no user"));
         assert!(ask("https://localhost:8443/").contains("private network"), "a domain asked for that is this machine");
-        let m = http(&json!({ "url": "https://example.com/", "method": "TRACE" }), &net, &env).unwrap_err();
-        assert!(m.contains("private") || m.contains("method"), "{m}");
+        assert!(http(&json!({ "url": "https://example.com/", "method": "TRACE" }), &net, &env).unwrap_err().contains("method"), "checked before any lookup");
+        assert!(http(&json!({ "url": "https://example.com/", "headers": { "A": "${OTHER}" } }), &net, &env).unwrap_err().contains("no value"));
         assert_eq!(fill("Bearer ${TOKEN}", &env).unwrap(), "Bearer t0k");
         assert!(fill("Bearer ${OTHER}", &env).unwrap_err().contains("no value for OTHER"));
         assert!(fill("${TOKEN", &env).is_err());
         for (ip, ok) in [("10.1.2.3", false), ("192.168.0.1", false), ("169.254.169.254", false), ("100.64.0.1", false), ("::1", false), ("fd00::1", false), ("::ffff:127.0.0.1", false), ("93.184.215.14", true), ("2606:2800::1", true)] {
             assert_eq!(public(ip.parse().unwrap()), ok, "{ip}");
         }
+    }
+
+    /// Over the internet, so run by hand: `cargo test --lib real_https -- --ignored`. A TLS handshake with the ring provider, a status and a
+    /// body, and no panic on the way.
+    #[test]
+    #[ignore]
+    fn real_https_request_is_answered() {
+        let got = http(&json!({ "url": "https://example.com/" }), &["example.com".to_string()], &Env::new()).unwrap();
+        assert_eq!(got["status"], 200);
+        assert!(got["body"].as_str().unwrap().contains("Example Domain"));
     }
 }
 
@@ -544,6 +561,13 @@ pub(super) mod wat_tests {
         assert!(run("(drop (call $call (i32.const 65000) (i32.const 4096)))").unwrap_err().contains("outside"), "a request past the memory");
         assert!(run("(drop (call $call (i32.const -1) (i32.const 4)))").is_err(), "a negative pointer");
         assert!(run("(loop $l (drop (call $call (i32.const 0) (i32.const 2))) (br $l))").unwrap_err().contains("at most 32"));
+        let table = format!("(module {base} (table 1 funcref) (func (export \"react\") (param i32 i32) (if (i32.eq (table.grow (ref.null func) (i32.const 100000)) (i32.const -1)) (then unreachable))))");
+        let m = check_module(&wat::parse_str(table).unwrap()).unwrap();
+        assert!(react(&m, &json!({}), heard().1).is_err(), "a table grows to 10 000 elements at most");
+        let two = r#"(module (import "iketerm" "call" (func (param i32 i32) (result i64))) (memory (export "memory") 1) (memory 1) (func (export "alloc") (param i32) (result i32) i32.const 64) (func (export "react") (param i32 i32)))"#;
+        if let Ok(b) = wat::parse_str(two) && let Ok(m) = check_module(&b) {
+            assert!(react(&m, &json!({}), heard().1).is_err(), "one memory");
+        }
         let grows = "(drop (memory.grow (i32.const 1000)))";
         assert!(run(&format!("{grows} (if (i32.eq (memory.size) (i32.const 1)) (then unreachable))")).is_err(), "32 MiB at most: the grow fails");
     }
