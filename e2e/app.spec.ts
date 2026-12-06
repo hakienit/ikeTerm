@@ -488,6 +488,7 @@ test("Settings, Integrations, Extensions: an installed Claude plugin with a mani
       workflows: ["w.json"],
       mcp: [{ name: "tracker", type: "http", url: "https://mcp.example.com/v1", headers: { Authorization: "Bearer ${TRACKER_TOKEN}" } }],
       reactions: { module: "r.wasm", on: ["wfrun.done", "wfrun.gate"] },
+      panels: [{ id: "status", title: "Tracker", places: ["run", "tab"] }],
     },
     permissions: { level: "read", commands: [], network: ["mcp.example.com"], env: ["TRACKER_TOKEN"], actions: ["run"] },
   };
@@ -508,6 +509,7 @@ test("Settings, Integrations, Extensions: an installed Claude plugin with a mani
   // its reactions (G3): the events its WASM runs on, and what it may start
   await expect(review.getByTestId("ext-reactions")).toHaveText("Lần chạy xongMột giai đoạn chờ duyệt");
   await expect(review.getByTestId("ext-permissions")).toContainText("Chạy quy trình của nó khi phản ứng");
+  await expect(review.getByTestId("ext-panels")).toHaveText("Tracker · trong lần chạy, thẻ ở Agents");
   await review.getByRole("button", { name: "Duyệt quyền và cài" }).click();
   const sent = (await callsTo(page, "extension_install")).at(-1)!.args.install;
   expect([sent.source, sent.module]).toEqual(["plugin:tracker@acme", "AGFzbQ=="]);

@@ -2332,6 +2332,9 @@ export const en: Record<string, string> = {
   mới: "new",
   "Phần mở rộng": "Extensions",
   "Chưa có panel nào": "No panels yet",
+  "Panel nó vẽ": "Panels it draws",
+  "trong lần chạy": "in a run",
+  "thẻ ở Agents": "card in Agents",
   "Phần mở rộng có panel sẽ hiện ở đây. Cài phần mở rộng ở Cài đặt › Tích hợp › Phần mở rộng.":
     "Extensions with panels show here. Install extensions in Settings › Integrations › Extensions.",
   "Phần mở rộng được cài cho một host, như quy trình.": "An extension is installed on one host, like a workflow.",

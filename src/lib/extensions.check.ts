@@ -67,4 +67,8 @@ eq(isWider({ ...p("read"), actions: ["task", "run"] }, { ...p("read"), actions: 
 eq(installArgs({ ...pkg, module: "AGFzbQ==" }, "/a").install, { ...installArgs(pkg, "/a").install, module: "AGFzbQ==" }, "the module goes with it");
 eq(isWider(p("read"), p("read"), [], [], ["wfrun.done"], []), true, "code that now runs on an event asks again");
 eq(isWider(p("read"), p("read"), [], [], ["wfrun.done"], ["wfrun.done", "wfrun.step"]), false, "fewer events do not");
+const panel = { id: "s", title: "S", places: ["tab" as const] };
+eq(isWider(p("read"), p("read"), [], [], [], [], [panel], []), true, "a new panel asks again");
+eq(isWider(p("read"), p("read"), [], [], [], [], [{ ...panel, places: ["tab", "run"] }], [panel]), true, "shown somewhere new");
+eq(isWider(p("read"), p("read"), [], [], [], [], [panel], [{ ...panel, places: ["tab", "run"] }]), false, "shown in fewer places");
 console.log("extensions.check: ok");

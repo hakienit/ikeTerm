@@ -1190,8 +1190,8 @@ fn a_panel_is_drawn_by_its_module_in_a_run_of_its_own_workflows_and_as_a_card_an
     let (t, log, d) = rig("ext-panel");
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     let content = r#"[{"type":"text","text":"Release ready"},{"type":"button","label":"Ship","action":"ship"}]"#;
-    let module = super::reactions::wat_tests::panel_module(content, &[r#"{"op":"log","text":"drawn"}"#]);
-    let mut m = manifest("acme.panel", "1.0.0", "read", &[], 1);
+    let module = super::reactions::wat_tests::panel_module(content, &[r#"{"op":"log","text":"drawn"}"#, r#"{"op":"write","path":"pressed.txt","text":"yes"}"#]);
+    let mut m = manifest("acme.panel", "1.0.0", "edit", &[], 1);
     m.contributes.reactions = Some(ExtReactions { module: "r.wasm".into(), on: vec!["wfrun.done".into()] });
     m.contributes.panels = vec![ExtPanel { id: "status".into(), title: "Release".into(), places: vec!["run".into(), "tab".into()] }, ExtPanel { id: "card".into(), title: "Card".into(), places: vec!["tab".into()] }];
     let install = |m: &ExtManifest, module: &[u8]| t.extension_install(&ExtInstall { manifest: m.clone(), bundles: vec![bundle("Paneled", "panel-role")], source: "/src/p".into(), module: Some(b64(module)) });
@@ -1209,12 +1209,15 @@ fn a_panel_is_drawn_by_its_module_in_a_run_of_its_own_workflows_and_as_a_card_an
     let start = |w: &str| t.wfrun_start(&WfRunStart { workflow: w.into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(read.clone()), ..Default::default() }, "desktop").unwrap();
     let own = start(&e.workflows[0]);
     assert!(ask("status", Some(&own.id), None).is_ok());
+    assert!(!d.join("pressed.txt").exists(), "opening a panel only looks");
+    assert!(ask("status", Some(&own.id), Some("ship")).is_ok());
+    assert!(d.join("pressed.txt").exists(), "a button may write");
     assert_eq!(ask("card", Some(&own.id), None).unwrap_err().code, ErrorCode::InvalidArgs, "a card only panel is not in a run");
     let users = save(&t, "wf-users", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "x")])]);
     let other = start(&users.id);
     assert_eq!(ask("status", Some(&other.id), None).unwrap_err().code, ErrorCode::InvalidArgs, "not in another workflow's run");
     let drawn: Vec<Value> = log.tail(0, 2000).into_iter().filter(|x| x["type"] == "ext.log").collect();
-    assert_eq!(drawn.len(), 3, "its calls go as a reaction's do");
-    assert_eq!(drawn[2]["data"]["run"], own.id.as_str());
+    assert_eq!(drawn.len(), 4, "its calls go as a reaction's do");
+    assert_eq!(drawn[3]["data"]["run"], own.id.as_str());
     let _ = std::fs::remove_dir_all(&d);
 }

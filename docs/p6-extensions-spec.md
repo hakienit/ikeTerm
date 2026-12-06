@@ -267,3 +267,14 @@ Rust: manifest, `render` với nội dung đúng/sai (loại lạ, quá sâu, qu
 - Kiểm: test Rust cho nội dung (loại lạ, sai dạng, quá sâu, quá nhiều, không phải JSON, thiếu `render`) và cho `extension.panel` (tab, run của chính nó, run của quy trình khác bị từ chối, panel chỉ-thẻ không ở trong run, `action` sai, các `op` của `render`); e2e cho panel trong lần chạy, bấm nút và view Phần mở rộng.
 
 Chưa làm: view Phần mở rộng chưa hiện panel của host ở xa (chỉ máy này); panel không tự vẽ lại khi lần chạy đổi trạng thái (mở lại lần chạy hoặc bấm nút thì vẽ lại).
+
+Sau review:
+
+- `extension.panel` được vẽ trên một luồng riêng, không giữ các lệnh khác của Desktop; một lần vẽ có tối đa 15 s (Desktop chờ 20 s), một phản ứng tối đa 60 s, tính cả các lần gọi host; mỗi `http` lấy phần thời gian còn lại, tối đa 10 s.
+- Mở panel chỉ để xem: không `write`, không `task`, không `run`. Ba việc đó chỉ khi bấm nút (`action`).
+- `run` từ nút của panel được đánh dấu trước khi sự kiện đầu của nó tới luồng phản ứng, nên phần mở rộng không phản ứng với lần chạy chính nó tạo.
+- Giá trị `render` trả về (âm, quá 64 KiB, ngoài bộ nhớ) bị từ chối, không làm host dừng.
+- `.git` bị từ chối cả khi viết khác đi: chữ hoa, dấu chấm hay khoảng trắng ở cuối, tên ngắn kiểu `GIT~1`, và đường dẫn có `:`.
+- Màn duyệt hiện các panel và nơi hiện; bản cập nhật thêm panel hay thêm nơi hiện thì phải duyệt lại.
+
+Mặc định đã chọn (người dùng có thể đổi): tệp, `task`, `run` chỉ cho lần chạy của chính phần mở rộng; `run` gọi quy trình theo tên; phần mở rộng chỉ có panel vẫn cần một sự kiện trong `on`; view Phần mở rộng chỉ hiện host trên máy này.

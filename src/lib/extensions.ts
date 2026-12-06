@@ -71,6 +71,10 @@ export const mcpLines = (next: ExtMcp[] = [], old: ExtMcp[] | null = null) =>
 /** The events its WASM runs on, each with whether it is new against the ones approved before (none: a first install). */
 export const eventLines = (next: string[] = [], old: string[] | null = null) => next.map((k) => ({ kind: k, wider: !old || !old.includes(k) }));
 
+/** The panels, each with whether it is new, or shown somewhere new, against the ones approved before (none: a first install). */
+export const panelLines = (next: ExtPanel[] = [], old: ExtPanel[] | null = null) =>
+  next.map((p) => ({ ...p, wider: !old || !old.some((o) => o.id === p.id && p.places.every((x) => o.places.includes(x))) }));
+
 /** Whether an update asks for more than was approved (a permission, an MCP server or an event its code runs on): then the user approves
  * again. */
 export const isWider = (
@@ -80,7 +84,13 @@ export const isWider = (
   oldMcp: ExtMcp[] = [],
   nextOn: string[] = [],
   oldOn: string[] = [],
-) => permissionLines(next, old).some((l) => l.wider) || mcpLines(nextMcp, oldMcp).some((l) => l.wider) || eventLines(nextOn, oldOn).some((l) => l.wider);
+  nextPanels: ExtPanel[] = [],
+  oldPanels: ExtPanel[] = [],
+) =>
+  permissionLines(next, old).some((l) => l.wider) ||
+  mcpLines(nextMcp, oldMcp).some((l) => l.wider) ||
+  eventLines(nextOn, oldOn).some((l) => l.wider) ||
+  panelLines(nextPanels, oldPanels).some((l) => l.wider);
 
 /** A git URL clones; anything else is a folder on this machine. */
 export const isGitUrl = (s: string) => /^(https:\/\/|ssh:\/\/|git@)/.test(s.trim());

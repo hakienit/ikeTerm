@@ -1015,6 +1015,11 @@ mod service {
         assert!(format!("{e:?}").contains("limit"), "{e:?}");
         let list: ExtensionListOk = c.call(Command::ExtensionList(Empty {})).unwrap();
         assert_eq!(list.extensions.len(), 1);
+        // a panel's draw may write and start runs: the Desktop's only
+        let hook = HostClient::connect_as(&d, Duration::from_secs(5), "hook").unwrap();
+        let ask = ExtPanelAsk { extension: "acme.big".into(), panel: "p".into(), ..Default::default() };
+        assert_eq!(code_of(hook.call::<ExtPanelOk>(Command::ExtensionPanel(ask.clone()))), ErrorCode::Forbidden);
+        assert_eq!(code_of(c.call::<ExtPanelOk>(Command::ExtensionPanel(ask))), ErrorCode::NotFound, "the Desktop is answered, off its thread");
         let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
         rt.wait();
     }

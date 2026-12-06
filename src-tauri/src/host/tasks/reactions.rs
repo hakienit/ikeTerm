@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 use wasmtime::{Caller, Engine, Extern, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 use crate::host::workflow::MODULE_MAX;
@@ -24,6 +25,10 @@ const PANEL_MAX: usize = 64 * 1024;
 const HTTP_BODY_MAX: u64 = 256 * 1024;
 const FILE_MAX: u64 = 256 * 1024;
 const HTTP_SECONDS: u64 = 10;
+/// How long a reaction may take in all, its calls to the host included (fuel counts only the module's own work).
+const REACT_SECONDS: u64 = 60;
+/// How long drawing a panel may take: the Desktop waits 20 s for an answer.
+const PANEL_SECONDS: u64 = 15;
 /// How many runs an extension's reactions may start in an hour.
 const RUNS_PER_HOUR: usize = 10;
 const TERMINAL: &[&str] = &["wfrun.done", "wfrun.failed", "wfrun.cancelled"];
@@ -71,6 +76,7 @@ struct Cx {
     limits: StoreLimits,
     calls: u32,
     ops: Ops,
+    deadline: Instant,
 }
 
 fn fail(why: impl Into<String>) -> wasmtime::Error {
@@ -82,6 +88,9 @@ fn call(mut caller: Caller<'_, Cx>, ptr: i32, len: i32) -> wasmtime::Result<i64>
     caller.data_mut().calls += 1;
     if caller.data().calls > CALLS_MAX {
         return Err(fail(format!("a reaction calls the host at most {CALLS_MAX} times")));
+    }
+    if Instant::now() >= caller.data().deadline {
+        return Err(fail("out of time"));
     }
     let Some(Extern::Memory(mem)) = caller.get_export("memory") else { return Err(fail("no memory")) };
     let (ptr, len) = (usize::try_from(ptr).map_err(|_| fail("bad pointer"))?, usize::try_from(len).map_err(|_| fail("bad length"))?);
@@ -104,18 +113,18 @@ fn call(mut caller: Caller<'_, Cx>, ptr: i32, len: i32) -> wasmtime::Result<i64>
 
 /// Runs one event through a module: a fresh instance, capped, with `ops` answering its calls.
 pub(super) fn react(module: &Module, event: &Value, ops: Ops) -> Result<(), String> {
-    invoke(module, "react", event, ops).map(|_| ())
+    invoke(module, "react", event, ops, Instant::now() + Duration::from_secs(REACT_SECONDS)).map(|_| ())
 }
 
 /// What a panel shows now: `render` of the module, given `ask`, gives JSON (G4).
 pub(super) fn render(module: &Module, ask: &Value, ops: Ops) -> Result<Value, String> {
-    let bytes = invoke(module, "render", ask, ops)?.ok_or("the module gave nothing to show")?;
+    let bytes = invoke(module, "render", ask, ops, Instant::now() + Duration::from_secs(PANEL_SECONDS))?.ok_or("the module gave nothing to show")?;
     serde_json::from_slice(&bytes).map_err(|_| "the module gave a panel that is not JSON".to_string())
 }
 
 /// Calls `export` with `input` on a fresh, capped instance. `react` gives nothing; `render` gives `(ptr << 32) | len` of its answer.
-fn invoke(module: &Module, export: &str, input: &Value, ops: Ops) -> Result<Option<Vec<u8>>, String> {
-    let cx = Cx { limits: StoreLimitsBuilder::new().memory_size(MEMORY_MAX).memories(1).tables(1).table_elements(10_000).instances(1).build(), calls: 0, ops };
+fn invoke(module: &Module, export: &str, input: &Value, ops: Ops, deadline: Instant) -> Result<Option<Vec<u8>>, String> {
+    let cx = Cx { limits: StoreLimitsBuilder::new().memory_size(MEMORY_MAX).memories(1).tables(1).table_elements(10_000).instances(1).build(), calls: 0, ops, deadline };
     let mut store = Store::new(engine(), cx);
     store.limiter(|c| &mut c.limits);
     store.set_fuel(FUEL).map_err(|e| e.to_string())?;
@@ -276,7 +285,7 @@ impl Tasks {
             ev["own"] = json!(own);
             // the run's variables are its own runs' only, and only those it asked for
             let env: Env = if own { of.start.iter().flat_map(|s| &s.env).filter(|(k, _)| ext.permissions.env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect() } else { Env::new() };
-            let ops = self.ops_for(&ext, &ev, env, of.start.clone());
+            let ops = self.ops_for(&ext, &ev, env, of.start.clone(), Instant::now() + Duration::from_secs(REACT_SECONDS));
             if let Err(e) = react(&module, &ev, ops) {
                 let _ = self.log.append(None, "ext.failed", json!({ "extension": ext.id, "kind": kind, "run": ev["run"], "error": cut(&e, 300) }));
             }
@@ -284,14 +293,18 @@ impl Tasks {
     }
 
     /// What a reaction of `ext` to `event` may ask for.
-    fn ops_for(&self, ext: &Extension, event: &Value, env: Env, start: Option<WfRunStart>) -> Ops {
+    /// What a reaction of `ext` to `event` (or a panel's draw) may ask for, until `deadline`. A draw with no `action` only looks: it may
+    /// not write, make a Task or start a run, as opening a view would otherwise do those.
+    fn ops_for(&self, ext: &Extension, event: &Value, env: Env, start: Option<WfRunStart>, deadline: Instant) -> Ops {
         let (log, id, run, network) = (self.log.clone(), ext.id.clone(), event["run"].clone(), ext.permissions.network.clone());
         // the folder of the run, for its own runs only: a module with network that could read any run's folder could read any repo
         let own = event["own"] == true;
         let folder = own.then(|| self.store.task_get(event["task"].as_str().unwrap_or_default()).ok().flatten().map(|t| std::path::PathBuf::from(t.cwd))).flatten();
-        let writes = ext.permissions.level != "read";
+        let looking = event["panel"].is_string() && event["action"].is_null();
+        let writes = ext.permissions.level != "read" && !looking;
         let (me, ext2) = (self.me.clone(), ext.clone());
         Box::new(move |req| match req["op"].as_str() {
+            Some("task" | "run") if looking => json!({ "error": "a panel starts things on a button only" }),
             Some(op @ ("task" | "run")) => match (&folder, me.upgrade()) {
                 (Some(dir), Some(t)) if ext2.permissions.actions.iter().any(|a| a == op) => {
                     let done = if op == "task" { t.reaction_task(&ext2, req, dir) } else { t.reaction_run(&ext2, req, dir, start.clone()) };
@@ -304,7 +317,10 @@ impl Tasks {
                 None => json!({ "error": "files are read and written for the extension's own runs only" }),
                 Some(dir) => file(op, req, dir, writes).unwrap_or_else(|e| json!({ "error": e })),
             },
-            Some("http") => http(req, &network, &env).unwrap_or_else(|e| json!({ "error": e })),
+            Some("http") => {
+                let left = deadline.saturating_duration_since(Instant::now()).min(Duration::from_secs(HTTP_SECONDS));
+                if left.is_zero() { json!({ "error": "out of time" }) } else { http(req, &network, &env, left).unwrap_or_else(|e| json!({ "error": e })) }
+            }
             Some("log") => {
                 let text = cut(req["text"].as_str().unwrap_or_default(), LOG_TEXT_MAX);
                 let _ = log.append(None, "ext.log", json!({ "extension": id, "run": run, "text": text }));
@@ -318,7 +334,7 @@ impl Tasks {
 
 /// `{op: "http", method, url, headers?, body?}`: HTTPS to a domain the extension asked for, no redirect, not to this machine or its
 /// network, capped in time and size. `${VAR}` in a header is a variable of the run (the caller gives only those the extension may read).
-fn http(req: &Value, network: &[String], env: &Env) -> Result<Value, String> {
+fn http(req: &Value, network: &[String], env: &Env, timeout: Duration) -> Result<Value, String> {
     let url = req["url"].as_str().filter(|u| u.len() <= 2000 && !u.chars().any(char::is_control)).ok_or("url is an https:// URL of up to 2000 characters")?;
     let host = crate::host::workflow::https_host(url).ok_or("url is https://, with no user or password")?;
     if !network.iter().any(|d| d.eq_ignore_ascii_case(host)) {
@@ -356,7 +372,7 @@ fn http(req: &Value, network: &[String], env: &Env) -> Result<Value, String> {
         .https_only(true)
         .max_redirects(0)
         .http_status_as_error(false)
-        .timeout_global(Some(std::time::Duration::from_secs(HTTP_SECONDS)))
+        .timeout_global(Some(timeout))
         .tls_config(tls)
         .build()
         .into();
@@ -411,7 +427,7 @@ impl Tasks {
         }
         let env: Env = start.iter().flat_map(|s| &s.env).filter(|(k, _)| ext.permissions.env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
         let module = self.module_of(&ext.id).map_err(|e| bad(&e))?.ok_or_else(|| bad("the extension has no module"))?;
-        let ops = self.ops_for(&ext, &ask, env, start);
+        let ops = self.ops_for(&ext, &ask, env, start, Instant::now() + Duration::from_secs(PANEL_SECONDS));
         let content = render(&module, &ask, ops).and_then(|v| check_content(&v)).map_err(|e| err(ErrorCode::Internal, format!("the panel {}: {}", panel.id, cut(&e, 300))))?;
         Ok(content)
     }
@@ -448,9 +464,12 @@ impl Tasks {
             mine.push(std::time::Instant::now());
         }
         let a = WfRunStart { workflow, task: req["task"].as_str().unwrap_or_default().into(), cwd: dir.to_string_lossy().into_owned(), ..start };
-        // its first event is queued before this returns, and heard after: this thread hears them, one at a time
+        // held while it starts: its first event is queued before `wfrun_start` returns, and a panel's button runs this off the thread
+        // that hears events, which waits here for the mark (nothing `wfrun_start` does takes this lock)
+        let mut by = self.reactor.started_by.lock().unwrap();
         let run = self.wfrun_start(&a, CLIENT_DESKTOP).map_err(|e| e.message)?;
-        self.reactor.started_by.lock().unwrap().insert(run.id.clone(), ext.id.clone());
+        by.insert(run.id.clone(), ext.id.clone());
+        drop(by);
         let _ = self.log.append(None, "ext.run", json!({ "extension": ext.id, "run": run.id }));
         Ok(json!({ "run": run.id }))
     }
@@ -465,7 +484,11 @@ fn file(op: &str, req: &Value, dir: &std::path::Path, writes: bool) -> Result<Va
         return Err("path is relative, with no .. in it".into());
     }
     // git's own files: a written config or hook runs commands on the next git command, which is more than the level edit
-    if Path::new(rel).components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git")) {
+    let gitty = |c: &str| {
+        let c = c.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+        c == ".git" || c.starts_with("git~")
+    };
+    if rel.contains(':') || Path::new(rel).components().any(|c| gitty(&c.as_os_str().to_string_lossy())) {
         return Err("files in .git are not an extension's".into());
     }
     let root = dir.canonicalize().map_err(|e| format!("the run's folder: {e}"))?;
@@ -541,7 +564,9 @@ mod file_tests {
         assert!(go(json!({ "op": "write", "path": "b.txt", "text": "x" }), false).unwrap_err().contains("only read"));
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         assert!(go(json!({ "op": "write", "path": ".git/config", "text": "x" }), true).unwrap_err().contains(".git"));
-        assert!(go(json!({ "op": "read", "path": "sub/.GIT/config" }), true).unwrap_err().contains(".git"));
+        for git in ["sub/.GIT/config", ".git./config", "GIT~1/config", "a.txt:stream"] {
+            assert!(go(json!({ "op": "read", "path": git }), true).unwrap_err().contains(".git"), "{git}");
+        }
         for bad in ["../secret.txt", "/etc/hosts", "sub/../../secret.txt", ""] {
             assert!(go(json!({ "op": "read", "path": bad }), true).is_err(), "{bad}");
         }
@@ -566,14 +591,14 @@ mod http_tests {
     fn a_request_goes_only_over_https_to_a_domain_asked_for_on_the_internet_with_the_variables_of_its_run() {
         let net = ["example.com".to_string(), "localhost".to_string()];
         let env: Env = [("TOKEN".to_string(), "t0k".to_string())].into();
-        let ask = |url: &str| http(&json!({ "op": "http", "url": url }), &net, &env).unwrap_err();
+        let ask = |url: &str| http(&json!({ "op": "http", "url": url }), &net, &env, Duration::from_secs(5)).unwrap_err();
         assert!(ask("http://example.com/").contains("https://"));
         assert!(ask("https://other.org/").contains("did not ask for other.org"));
         assert!(ask("https://u:p@example.com/").contains("no user"));
         assert!(ask("https://example.com@other.org/").contains("no user"));
         assert!(ask("https://localhost:8443/").contains("private network"), "a domain asked for that is this machine");
-        assert!(http(&json!({ "url": "https://example.com/", "method": "TRACE" }), &net, &env).unwrap_err().contains("method"), "checked before any lookup");
-        assert!(http(&json!({ "url": "https://example.com/", "headers": { "A": "${OTHER}" } }), &net, &env).unwrap_err().contains("no value"));
+        assert!(http(&json!({ "url": "https://example.com/", "method": "TRACE" }), &net, &env, Duration::from_secs(5)).unwrap_err().contains("method"), "checked before any lookup");
+        assert!(http(&json!({ "url": "https://example.com/", "headers": { "A": "${OTHER}" } }), &net, &env, Duration::from_secs(5)).unwrap_err().contains("no value"));
         assert_eq!(fill("Bearer ${TOKEN}", &env).unwrap(), "Bearer t0k");
         assert!(fill("Bearer ${OTHER}", &env).unwrap_err().contains("no value for OTHER"));
         assert!(fill("${TOKEN", &env).is_err());
@@ -587,7 +612,7 @@ mod http_tests {
     #[test]
     #[ignore]
     fn real_https_request_is_answered() {
-        let got = http(&json!({ "url": "https://example.com/" }), &["example.com".to_string()], &Env::new()).unwrap();
+        let got = http(&json!({ "url": "https://example.com/" }), &["example.com".to_string()], &Env::new(), Duration::from_secs(10)).unwrap();
         assert_eq!(got["status"], 200);
         assert!(got["body"].as_str().unwrap().contains("Example Domain"));
     }
@@ -674,6 +699,13 @@ pub(super) mod wat_tests {
         let not_json = check_module(&panel_module("nope", &[])).unwrap();
         assert!(render(&not_json, &json!({}), heard().1).unwrap_err().contains("not JSON"));
         assert!(render(&check_module(&module(&[])).unwrap(), &json!({}), heard().1).unwrap_err().contains("no render"));
+        let gives = |packed: &str| {
+            let w = format!(r#"(module (import "iketerm" "call" (func (param i32 i32) (result i64))) (memory (export "memory") 1) (func (export "alloc") (param i32) (result i32) i32.const 0) (func (export "react") (param i32 i32)) (func (export "render") (param i32 i32) (result i64) i64.const {packed}))"#);
+            render(&check_module(&wat::parse_str(w).unwrap()).unwrap(), &json!({}), heard().1)
+        };
+        assert!(gives("-1").is_err(), "a negative answer");
+        assert!(gives(&format!("{}", 70_000i64)).unwrap_err().contains("64 KiB"), "too long");
+        assert!(gives(&format!("{}", (65_000i64 << 32) | 1000)).unwrap_err().contains("outside"), "past the memory");
     }
 
     fn heard() -> (Arc<Mutex<Vec<Value>>>, Ops) {

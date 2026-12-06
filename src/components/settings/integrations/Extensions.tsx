@@ -13,6 +13,7 @@ import {
   installArgs,
   isGitUrl,
   isWider,
+  panelLines,
   mcpLines,
   permissionLines,
   type ExtPackage,
@@ -143,6 +144,8 @@ export function Extensions() {
         review.old.mcp,
         review.pkg.manifest.contributes?.reactions?.on,
         review.old.on,
+        review.pkg.manifest.contributes?.panels,
+        review.old.panels,
       )
     : true;
   return (
@@ -280,6 +283,19 @@ export function Extensions() {
                     {eventLines(review.pkg.manifest.contributes.reactions.on, review.old?.on ?? null).map((l) => (
                       <li key={l.kind} className={cn(review.old && l.wider && "font-semibold text-state-waiting")}>
                         {tr(EVENT_TEXT[l.kind] ?? l.kind)}
+                        {review.old && l.wider && ` · ${tr("mới")}`}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {!!review.pkg.manifest.contributes?.panels?.length && (
+                <div className="grid gap-1">
+                  <span className="font-semibold">{tr("Panel nó vẽ")}</span>
+                  <ul className="text-xs" data-testid="ext-panels">
+                    {panelLines(review.pkg.manifest.contributes.panels, review.old?.panels ?? null).map((l) => (
+                      <li key={l.id} className={cn(review.old && l.wider && "font-semibold text-state-waiting")}>
+                        {l.title} · {l.places.map((x) => (x === "run" ? tr("trong lần chạy") : tr("thẻ ở Agents"))).join(", ")}
                         {review.old && l.wider && ` · ${tr("mới")}`}
                       </li>
                     ))}
