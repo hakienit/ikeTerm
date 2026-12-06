@@ -77,6 +77,23 @@ fn a_schema_goes_to_claude_as_json_schema_and_one_that_is_not_json_is_refused() 
 }
 
 #[test]
+fn a_plan_schema_reaches_an_npm_installed_claude_as_written() {
+    let d = std::env::temp_dir().join(format!("ikc-argv-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let (program, out) = npm_style_claude(&d);
+    let mut req = RunRequest::new("ex-argv", &d.to_string_lossy(), "p", RunMode::Headless);
+    req.json_schema = Some(crate::host::plan::SCHEMA.into());
+    let spec = build(&Launcher { program, lead: vec![] }, &req).unwrap();
+    let mut child = start_process(&spec).unwrap();
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(got, spec.args, "every argument, the schema with its quotes among them, arrives unchanged");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn a_repo_agent_goes_to_claude_by_name_and_a_name_that_could_be_a_flag_is_refused() {
     let mut req = request("p");
     assert!(!build(&launcher(), &req).unwrap().args.iter().any(|a| a == "--agent"), "no agent, no flag");

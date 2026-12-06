@@ -762,3 +762,27 @@ pub mod interactive;
 mod agentfile;
 #[cfg(test)]
 mod tests;
+
+/// A `claude` installed as npm installs it: on Windows a `claude.cmd` that hands `%*` to node, elsewhere a script that hands `"$@"`. Node
+/// writes the arguments it got, as a JSON list, to the second path. A Windows batch file takes its arguments through cmd's own parsing, so
+/// this is where a JSON schema or an empty argument could be changed on the way (IKE-196).
+#[cfg(test)]
+pub(crate) fn npm_style_claude(dir: &Path) -> (PathBuf, PathBuf) {
+    let (js, out) = (dir.join("argv.js"), dir.join("argv.json"));
+    std::fs::write(&js, "require('fs').writeFileSync(process.argv[2], JSON.stringify(process.argv.slice(3)))").unwrap();
+    #[cfg(windows)]
+    let program = {
+        let p = dir.join("claude.cmd");
+        std::fs::write(&p, format!("@node \"{}\" \"{}\" %*\r\n", js.display(), out.display())).unwrap();
+        p
+    };
+    #[cfg(not(windows))]
+    let program = {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("claude");
+        std::fs::write(&p, format!("#!/bin/sh\nexec node '{}' '{}' \"$@\"\n", js.display(), out.display())).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    (program, out)
+}

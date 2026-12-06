@@ -243,14 +243,19 @@ fn claude_reply(dir: &std::path::Path, input: &str) -> Result<Value, String> {
     }
 }
 
+/// What `claude` is given, beside the input on stdin.
+const ARGS: &[&str] = &[
+    "--model", "claude-haiku-5-5", "-p", "--output-format", "json", "--json-schema", SCHEMA, "--tools", "", "--strict-mcp-config",
+    "--setting-sources", "user", "--no-session-persistence", "--system-prompt", SYSTEM,
+];
+
 fn claude_once(dir: &std::path::Path, input: &str) -> Result<Value, String> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     let program = crate::host::runtime::claude::find_claude().ok_or_else(|| tr("Không tìm thấy `claude`.", "`claude` not found."))?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut cmd = Command::new(program);
-    cmd.args(["--model", "claude-haiku-5-5", "-p", "--output-format", "json", "--json-schema", SCHEMA, "--tools", "", "--strict-mcp-config"]);
-    cmd.args(["--setting-sources", "user", "--no-session-persistence", "--system-prompt", SYSTEM]);
+    cmd.args(ARGS);
     cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     for (k, _) in std::env::vars() {
         // a session inside a session fails; the system account's ~/.claude is read; a key in the environment would bypass the login
@@ -671,6 +676,19 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn the_arguments_reach_an_npm_installed_claude_as_written() {
+        let d = std::env::temp_dir().join(format!("ikp-argv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (program, out) = crate::host::runtime::claude::npm_style_claude(&d);
+        let st = std::process::Command::new(&program).args(ARGS).stdin(std::process::Stdio::null()).status().unwrap();
+        assert!(st.success());
+        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        assert_eq!(got, ARGS, "the schema, the empty --tools and the system prompt arrive unchanged");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     const USER: &str = "111111111111111111";
     const STRANGER: &str = "222222222222222222";
