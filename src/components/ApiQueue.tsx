@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,12 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<ApiRequest | null>(null);
   const [running, setRunning] = useState<{ r: ApiRequest; fixed: FixedRun; workflows: WorkflowSummary[] } | null>(null);
+  // an error is about the request it was for: a request that comes later starts clean
+  const ids = useRef(new Set<string>());
+  useEffect(() => {
+    if (api.pending.some((r) => !ids.current.has(r.id))) setError(null);
+    ids.current = new Set(api.pending.map((r) => r.id));
+  }, [api.pending]);
   // a failed approval of the last request is still told: the queue stays for its error
   if (!api.on || (api.pending.length === 0 && !error)) return null;
 
@@ -42,7 +48,11 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
     try {
       const [whole, workflows] = await Promise.all([invoke<ApiRequest>("api_request_get", { id: r.id }), invoke<WorkflowSummary[]>("workflow_list")]);
       const b = whole.body;
-      setRunning({ r, workflows, fixed: { workflow: b.workflow ?? "", task: b.task ?? "", ticket: b.ticket ?? "", cwd: b.cwd ?? "", from: r.tokenName } });
+      setRunning({
+        r,
+        workflows,
+        fixed: { workflow: b.workflow ?? "", task: b.task ?? "", ticket: b.ticket ?? "", cwd: b.cwd ?? "", from: `${r.tokenName} (API)` },
+      });
     } catch (e) {
       setError(String(e));
     }
