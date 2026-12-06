@@ -123,6 +123,7 @@ impl Server {
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
                         caps.push(CAP_PHONE.to_string());
+                        caps.push(CAP_PHONE_APPROVE.to_string());
                     }
                     let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps, runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
@@ -223,6 +224,8 @@ impl Server {
             Command::PhoneStatus(_) => answer(id, self.tasks().and_then(|t| t.phone_status(name))),
             Command::PhonePair(a) => answer(id, self.tasks().and_then(|t| t.phone_pair(&a.user_id, name))),
             Command::PhoneEnable(a) => answer(id, self.tasks().and_then(|t| t.phone_enable(a.enabled, name))),
+            Command::PhoneProfileGet(_) => answer(id, self.tasks().and_then(|t| t.phone_profile_get(name))),
+            Command::PhoneProfileSet(a) => answer(id, self.tasks().and_then(|t| t.phone_profile_set(&a, name))),
             Command::PhoneRevoke(_) => answer(id, self.tasks().and_then(|t| t.phone_revoke(name))),
             Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),

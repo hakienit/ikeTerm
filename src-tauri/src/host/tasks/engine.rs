@@ -141,6 +141,12 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "a workflow is started by the Desktop"));
         }
+        self.wfrun_start_by(a, client)
+    }
+
+    /// Everything of `wfrun.start` but the check of the client: the extension, Grant, env and path checks are here, so every way to start a run
+    /// has them. `by` is who decided: `desktop`, or the channel (`discord`) the user approved on, with a code the host checked.
+    pub(super) fn wfrun_start_by(&self, a: &WfRunStart, by: &str) -> Result<WorkflowRun, ErrorBody> {
         if self.host.is_stopping() {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
@@ -228,7 +234,7 @@ impl Tasks {
             .map(|s| crate::host::store::RunStageSeed { id: s.id.clone(), name: s.name.clone(), manual: s.mode == StageMode::Manual, steps: s.steps.iter().map(|p| (p.id.clone(), p.role.clone())).collect() })
             .collect();
         let settings = serde_json::to_string(&RunSettings { permissions: a.permissions.clone(), limits: a.limits.clone(), model: a.model.clone(), effort: a.effort.clone() }).unwrap_or_default();
-        let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: client, settings: &settings, stages: &stages }) {
+        let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: by, settings: &settings, stages: &stages }) {
             Ok(r) => r,
             Err(e) => {
                 let _ = self.cancel_task(&root.id);

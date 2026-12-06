@@ -1258,6 +1258,12 @@ mod service {
         assert!(c.hello.caps.iter().any(|x| x == CAP_PHONE));
         let st: PhoneState = c.call(Command::PhoneStatus(Empty {})).unwrap();
         assert!(!st.paired && !st.running && !st.enabled, "{st:?}");
+        assert!(c.hello.caps.iter().any(|x| x == CAP_PHONE_APPROVE));
+        let p: PhoneProfile = c.call(Command::PhoneProfileGet(Empty {})).unwrap();
+        assert!(p.dirs.is_empty() && p.start.permissions.is_some(), "read only until the app says otherwise: {p:?}");
+        let set: PhoneProfile = c.call(Command::PhoneProfileSet(PhoneProfile { dirs: vec![d.to_string_lossy().into()], ..Default::default() })).unwrap();
+        assert_eq!(set.dirs.len(), 1);
+        assert!(c.call::<PhoneProfile>(Command::PhoneProfileSet(PhoneProfile { dirs: vec!["relative".into()], ..Default::default() })).is_err());
         let ok: ApiTokenOk = c.call(Command::ApiTokenCreate(ApiTokenCreate { name: "bot".into(), scopes: vec!["read".into()] })).unwrap();
         let list: ApiTokenListOk = c.call(Command::ApiTokenList(Empty {})).unwrap();
         assert_eq!((list.tokens.len(), list.tokens[0].id.as_str()), (1, ok.token.id.as_str()));

@@ -16,6 +16,9 @@ const decided = (e: unknown) => String(e).includes("decided already");
 
 /** Agents › Task: what scripts asked through the local API, waiting for the user (Phase 7, A2). A Task is made on approval; a run is
  * approved in the Run workflow dialog, where the user picks how its steps run. */
+/** A proposal of the phone bot is filed under a pseudo token: it is no API token, and reads as the bot. */
+const byPhone = (r: ApiRequest) => r.tokenId === "phone-bot";
+
 export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework; repos: string[] }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +54,13 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
       setRunning({
         r,
         workflows,
-        fixed: { workflow: b.workflow ?? "", task: b.task ?? "", ticket: b.ticket ?? "", cwd: b.cwd ?? "", from: `${r.tokenName} (API)` },
+        fixed: {
+          workflow: b.workflow ?? "",
+          task: b.task ?? "",
+          ticket: b.ticket ?? "",
+          cwd: b.cwd ?? "",
+          from: byPhone(r) ? tr("Bot điện thoại") : `${r.tokenName} (API)`,
+        },
       });
     } catch (e) {
       setError(String(e));
@@ -67,7 +76,7 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
 
   return (
     <div className="grid gap-2" data-testid="api-queue">
-      <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{tr("Yêu cầu từ API")}</span>
+      <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{tr("Yêu cầu từ API và bot điện thoại")}</span>
       {error && <Alert variant="destructive">{error}</Alert>}
       {api.pending.map((r) => (
         <Alert key={r.id} variant="warning" data-testid={`api-request-${r.id}`}>
@@ -77,7 +86,7 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
           </AlertTitle>
           <AlertDescription className="flex items-center gap-3 text-xs">
             <span className="min-w-0 truncate">
-              {tr("từ {name}", { name: r.tokenName })} · <span className="font-mono">{r.body.cwd}</span>
+              {tr("từ {name}", { name: byPhone(r) ? tr("Bot điện thoại") : r.tokenName })} · <span className="font-mono">{r.body.cwd}</span>
               {r.body.cwd && !repos.includes(r.body.cwd) && <span className="ml-1 text-state-waiting">· {tr("không phải repo bạn đã mở")}</span>}
             </span>
             <span className="ml-auto flex shrink-0 gap-1.5">
@@ -99,7 +108,11 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
           <DialogContent className="max-w-xl">
             <DialogHeader>
               <DialogTitle>{open.kind === "run" ? tr("Yêu cầu chạy quy trình") : (open.body.title ?? tr("Task"))}</DialogTitle>
-              <DialogDescription>{tr("Từ token {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: open.tokenName })}</DialogDescription>
+              <DialogDescription>
+                {byPhone(open)
+                  ? tr("Từ bot điện thoại. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.")
+                  : tr("Từ token {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: open.tokenName })}
+              </DialogDescription>
             </DialogHeader>
             <div className="grid gap-2 text-sm">
               {open.kind === "run" && <span>{tr("Quy trình: {id}", { id: open.body.workflow ?? "" })}</span>}

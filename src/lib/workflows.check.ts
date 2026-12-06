@@ -15,6 +15,7 @@ import {
   rolesOf,
   runArgs,
   settingsArgs,
+  settingsOf,
   settingsErrors,
   shouldImport,
   waitingFor,
@@ -246,6 +247,18 @@ eq(parseRunSettings('{"level":"bypass","turns":5,"model":"haiku"}'), st({ model:
 eq(settingsArgs(st({})).effort, undefined, "no effort chosen: none sent, so each role's own holds");
 eq(parseRunSettings('{"effort":"high","model":3}').effort, "high", "a stored effort is kept");
 eq(parseRunSettings(JSON.stringify(st({ level: "run", commands: "Bash(ls)" }))).level, "run", "a stored choice is kept");
+
+// what a stored start shows as is what made it (the phone's profile is stored as a start)
+for (const x of [
+  st({}),
+  st({ level: "edit", turns: "40", seconds: "900", model: "haiku", effort: "low" }),
+  st({ level: "run", commands: "Bash(git status)\nBash(npm test)", turns: "10", seconds: "60" }),
+]) {
+  const back = settingsOf(JSON.parse(JSON.stringify(settingsArgs(x))));
+  eq(back, { ...x, turns: x.turns || "25", seconds: x.seconds || "600" }, "settingsOf reverses settingsArgs");
+}
+eq(settingsOf({ permissions: { mode: "bypassPermissions" } }).level, "read", "a custom start reads as the strictest");
+eq(settingsOf({}).level, "read", "none stored");
 
 // the level a run says it had: the reverse of settingsArgs
 for (const level of ["read", "edit", "run"] as const) {

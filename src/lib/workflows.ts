@@ -227,6 +227,20 @@ export function levelOf(p: Permissions = {}): PermLevel | "default" | "custom" {
   return "custom";
 }
 
+/** The settings a stored start shows as: the reverse of `settingsArgs`. What is no level of the dialog (custom permissions) reads as the strictest, read only. */
+export function settingsOf(o: { permissions?: Permissions | null; limits?: Limits | null; model?: string | null; effort?: string | null }): RunSettings {
+  const level = levelOf(o.permissions ?? {});
+  const text = (n?: number) => (n === undefined ? "" : String(n));
+  return {
+    level: level === "edit" || level === "run" ? level : "read",
+    commands: level === "run" ? (o.permissions?.allow ?? []).join("\n") : "",
+    turns: text(o.limits?.maxTurns),
+    seconds: text(o.limits?.maxSeconds),
+    model: o.model ?? "",
+    effort: o.effort ?? "",
+  };
+}
+
 /** The runs list after an event: a run already listed is replaced where it is, a new one goes first (newest first). Only the `wfrun.*` kinds carry a run. */
 export const applyRunEvent = (runs: WorkflowRun[], e: { kind: string; run?: WorkflowRun | null }): WorkflowRun[] => {
   const run = e.run;

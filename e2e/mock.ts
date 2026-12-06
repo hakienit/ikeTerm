@@ -731,6 +731,22 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           error: p.error ?? null,
         };
       },
+      phone_profile_get: () => {
+        if (!state.phone) throw "this host does not let the phone approve work";
+        return (
+          state.phone.profile ?? {
+            dirs: [],
+            start: {
+              permissions: { allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] },
+              limits: { maxTurns: 25, maxSeconds: 600 },
+            },
+          }
+        );
+      },
+      phone_profile_set: (a) => {
+        state.phone!.profile = { dirs: a.profile.dirs, start: a.profile.start };
+        return state.phone!.profile;
+      },
       phone_pair: (a) => {
         Object.assign(state.phone!, { pairingCode: "482913", userId: a.userId, polls: 0 });
         return handlers.phone_status({});

@@ -2367,7 +2367,9 @@ export const en: Record<string, string> = {
   "{count} yêu cầu từ API đang chờ bạn duyệt": "{count} API requests are waiting for you",
   "{name} xin chạy một quy trình qua API": "{name} asks to run a workflow through the API",
   "{name} xin tạo một task qua API": "{name} asks for a task through the API",
-  "Yêu cầu từ API": "Requests from the API",
+  "Yêu cầu từ API và bot điện thoại": "Requests from the API and the phone bot",
+  "Từ bot điện thoại. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.":
+    "From the phone bot. Read it carefully before approving: an agent does exactly what it says.",
   "từ {name}": "from {name}",
   "không phải repo bạn đã mở": "not a repo you have opened",
   Xem: "View",
@@ -2436,4 +2438,9 @@ export const en: Record<string, string> = {
   "Xóa token": "Delete the token",
   "Đang nghe.": "Listening.",
   "Đã lưu trong Keychain. Nhập token mới để thay.": "Saved in the Keychain. Enter a new token to replace it.",
+  "Bot chỉ đề xuất việc trong những thư mục này, một đường dẫn mỗi dòng; để trống thì không duyệt được gì từ điện thoại. Điện thoại không có hộp chọn quyền: mọi lần chạy quy trình duyệt trên điện thoại chạy theo mức dưới đây.":
+    "The bot proposes work only in these folders, one path per line; empty, nothing can be approved from the phone. The phone has no permission dialog: every workflow run approved on the phone runs at the level below.",
+  "Thư mục điện thoại được dùng": "Folders the phone may use",
+  "Việc điện thoại được xin": "What the phone may ask for",
+  "Đã lưu.": "Saved.",
 };

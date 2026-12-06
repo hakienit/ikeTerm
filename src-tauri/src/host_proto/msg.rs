@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
-use super::phone::{PhoneEnable, PhonePair};
+use super::phone::{PhoneEnable, PhonePair, PhoneProfile};
 use super::workflow::{ExtInstall, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
@@ -160,6 +160,11 @@ pub enum Command {
     PhonePair(PhonePair),
     #[serde(rename = "phone.enable")]
     PhoneEnable(PhoneEnable),
+    /// What the phone may ask for and how a run it approves starts (cap "phone.approve").
+    #[serde(rename = "phone.profile_get")]
+    PhoneProfileGet(Empty),
+    #[serde(rename = "phone.profile_set")]
+    PhoneProfileSet(PhoneProfile),
     /// The paired account is forgotten and the bot stops.
     #[serde(rename = "phone.revoke")]
     PhoneRevoke(Empty),
@@ -188,6 +193,8 @@ pub const CAP_EXTENSIONS: &str = "extensions";
 pub const CAP_API: &str = "api";
 /// The phone bot (Phase 7, C1): advertised by the host of this machine, with the API.
 pub const CAP_PHONE: &str = "phone";
+/// The phone bot's profile (`phone.profile_*`, C2): a host that has `phone` and not this would end the link on those commands.
+pub const CAP_PHONE_APPROVE: &str = "phone.approve";
 /// The `client` of a `hello` that may decide a Gate.
 pub const CLIENT_DESKTOP: &str = "desktop";
 

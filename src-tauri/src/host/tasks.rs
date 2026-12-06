@@ -15,6 +15,7 @@ mod engine;
 mod engine_tests;
 mod orchestrator;
 mod phone;
+mod phone_ops;
 mod reactions;
 mod workflows;
 use engine::RunCtx;

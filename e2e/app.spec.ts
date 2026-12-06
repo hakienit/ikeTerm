@@ -8993,9 +8993,19 @@ test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairin
   // no token yet: pairing is not offered
   await expect(page.getByRole("button", { name: "Gắn tài khoản", exact: true })).toBeDisabled();
   await page.getByLabel("Token bot").fill("not-a-real-token");
-  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  await page.locator("[data-setting-row]").filter({ hasText: "Token bot" }).getByRole("button", { name: "Lưu", exact: true }).click();
   expect((await callsTo(page, "secret_set"))[0].args).toEqual({ name: "discord:bot", value: "not-a-real-token" });
   await expect(page.getByLabel("Token bot")).toHaveValue("");
+  // what the phone may ask for: folders, and the level a run approved there starts at
+  expect((await callsTo(page, "phone_profile_get")).length).toBeGreaterThan(0);
+  await page.getByLabel("Thư mục điện thoại được dùng").fill("/r/app\n/r/lib");
+  await page.getByRole("radio", { name: /Cho sửa tệp/ }).click();
+  await page.locator("[data-setting-row]").filter({ hasText: "Việc điện thoại được xin" }).getByRole("button", { name: "Lưu", exact: true }).click();
+  expect((await callsTo(page, "phone_profile_set"))[0].args.profile).toMatchObject({
+    dirs: ["/r/app", "/r/lib"],
+    start: { permissions: { mode: "acceptEdits", deny: ["Bash"] } },
+  });
+  await expect(page.getByText("Đã lưu.", { exact: true })).toBeVisible();
   await page.getByLabel("Gắn tài khoản", { exact: true }).fill("12345");
   await expect(page.getByRole("button", { name: "Gắn tài khoản", exact: true })).toBeDisabled();
   await page.getByLabel("Gắn tài khoản", { exact: true }).fill("111111111111111111");
@@ -9014,7 +9024,7 @@ test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairin
   await page.getByRole("checkbox", { name: "Bật bot" }).click();
   await expect(page.getByText("Đang nghe.")).toBeVisible();
   await page.getByLabel("Token bot").fill("another-token");
-  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  await page.locator("[data-setting-row]").filter({ hasText: "Token bot" }).getByRole("button", { name: "Lưu", exact: true }).click();
   await expect.poll(async () => (await callsTo(page, "phone_enable")).map((c: any) => c.args.enabled)).toEqual([false, true, false, true]);
   await page.getByRole("checkbox", { name: "Bật bot" }).click();
   await expect(page.getByText("Không nghe.")).toBeVisible();
@@ -9022,6 +9032,32 @@ test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairin
   await page.locator("[data-confirm]").getByRole("button", { name: "Thu hồi" }).click();
   expect(await callsTo(page, "phone_revoke")).toHaveLength(1);
   await expect(page.getByTestId("phone-user")).toHaveCount(0);
+});
+
+test("Agents, Task: a proposal of the phone bot is in the queue as the bot's, not as an API token's", async ({ page }) => {
+  await boot(page, {
+    api: {
+      tokens: [],
+      requests: [
+        {
+          id: "req-p",
+          tokenId: "phone-bot",
+          tokenName: "Phone bot",
+          kind: "task",
+          body: { title: "Fix login", prompt: "Look at it", cwd: "/r/app" },
+          state: "pending",
+          createdAt: "2026-12-06T10:00:00Z",
+        },
+      ],
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const row = page.getByTestId("api-request-req-p");
+  await expect(row).toContainText("từ Bot điện thoại");
+  await expect(row).not.toContainText("Phone bot");
+  await row.getByRole("button", { name: "Xem" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Từ bot điện thoại");
 });
 
 test("Agents, Task: requests from the API wait in a queue, a Task is approved at once and a run in the Run workflow dialog", async ({ page }) => {

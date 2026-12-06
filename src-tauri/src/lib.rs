@@ -287,6 +287,8 @@ pub fn run() {
             pty_host::phone_status,
             pty_host::phone_pair,
             pty_host::phone_enable,
+            pty_host::phone_profile_get,
+            pty_host::phone_profile_set,
             pty_host::phone_revoke,
             pty_host::api_token_revoke,
             pty_host::api_request_list,

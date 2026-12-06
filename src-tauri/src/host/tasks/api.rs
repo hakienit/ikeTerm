@@ -447,7 +447,7 @@ impl Tasks {
             Err(e) if e.code == ErrorCode::InvalidArgs => {
                 let _ = self.store.api_request_move(&r.id, "approved", "pending", None, Some(&e.message));
                 // its token was revoked meanwhile: the revoke rejected what waited then, and this must not wait after it
-                if self.store.api_tokens().is_ok_and(|l| !l.iter().any(|t| t.id == r.token_id)) {
+                if r.token_id != crate::host::store::PHONE_TOKEN && self.store.api_tokens().is_ok_and(|l| !l.iter().any(|t| t.id == r.token_id)) {
                     let _ = self.store.api_request_move(&r.id, "pending", "rejected", None, Some("the token was revoked"));
                 }
                 Err(e)

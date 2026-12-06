@@ -203,6 +203,12 @@ CREATE INDEX api_requests_token ON api_requests(token_id, state);",
     channel_id TEXT NOT NULL,
     last_id TEXT,
     enabled INTEGER NOT NULL
+);",
+// 17: the phone bot's proposals (Phase 7, C2): the code that approves one, and what the phone may ask for and how a run starts
+"ALTER TABLE api_requests ADD COLUMN code TEXT;
+CREATE TABLE phone_profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body TEXT NOT NULL
 );"];
 
 const TITLE_MAX: usize = 200;
@@ -395,6 +401,9 @@ fn parse_json<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, String> {
 fn db_err(e: rusqlite::Error) -> String {
     format!("database: {e}")
 }
+
+/// The pseudo token the phone bot's proposals are filed under (it is no row of `api_tokens`).
+pub const PHONE_TOKEN: &str = "phone-bot";
 
 /// The phone bot's one paired account.
 #[derive(Debug, Clone, PartialEq)]
@@ -1085,6 +1094,62 @@ impl Store {
     pub fn phone_enabled(&self, on: bool) -> Result<(), String> {
         let c = self.conn.lock().unwrap();
         c.execute("UPDATE phone_bot SET enabled = ?1 WHERE id = 1", [on]).map(|_| ()).map_err(db_err)
+    }
+
+    /// The profile as JSON, if the app ever set one.
+    pub fn phone_profile_get(&self) -> Result<Option<String>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT body FROM phone_profile WHERE id = 1", [], |r| r.get(0)).optional().map_err(db_err)
+    }
+
+    pub fn phone_profile_put(&self, body: &str) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("INSERT OR REPLACE INTO phone_profile (id, body) VALUES (1, ?1)", [body]).map(|_| ()).map_err(db_err)
+    }
+
+    /// A proposal of the phone bot, waiting for the user: a request of the pseudo token `phone-bot`, with the `code` that approves it on the
+    /// phone (none: only the app approves it). `None` when `max` of them wait already.
+    pub fn phone_proposal_add(&self, kind: &str, body: &serde_json::Value, code: Option<&str>, max: usize) -> Result<Option<ApiRequest>, String> {
+        let c = self.conn.lock().unwrap();
+        let pending: usize = c.query_row("SELECT COUNT(*) FROM api_requests WHERE token_id = ?1 AND state = 'pending'", [PHONE_TOKEN], |r| r.get(0)).map_err(db_err)?;
+        if pending >= max {
+            return Ok(None);
+        }
+        let r = ApiRequest { id: new_id("req")?, token_id: PHONE_TOKEN.into(), token_name: "Phone bot".into(), kind: kind.into(), body: body.clone(), state: "pending".into(), result: None, reason: None, created_at: now_iso(), decided_at: None };
+        c.execute(
+            "INSERT INTO api_requests (id, token_id, token_name, kind, body, state, created_at, code) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)",
+            params![r.id, r.token_id, r.token_name, r.kind, body.to_string(), r.created_at, code],
+        )
+        .map_err(db_err)?;
+        Ok(Some(r))
+    }
+
+    /// The proposal a code names (a code is never given to two that wait, so the newest holds it).
+    pub fn phone_proposal_by_code(&self, code: &str) -> Result<Option<ApiRequest>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(&format!("{API_REQUEST_SELECT} WHERE token_id = ?1 AND code = ?2 ORDER BY created_at DESC, rowid DESC LIMIT 1"), params![PHONE_TOKEN, code], api_request_row).optional().map_err(db_err)
+    }
+
+    /// Whether a waiting proposal has this code already.
+    pub fn phone_code_waits(&self, code: &str) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT 1 FROM api_requests WHERE token_id = ?1 AND code = ?2 AND state = 'pending'", params![PHONE_TOKEN, code], |_| Ok(())).optional().map(|r| r.is_some()).map_err(db_err)
+    }
+
+    /// Proposals with a code that waited since before `before` are rejected: a code does not stay good for ever.
+    pub fn phone_proposals_expire(&self, before: &str) -> Result<usize, String> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "UPDATE api_requests SET state = 'rejected', reason = 'expired', decided_at = ?3 WHERE token_id = ?1 AND state = 'pending' AND code IS NOT NULL AND created_at < ?2",
+            params![PHONE_TOKEN, before, now_iso()],
+        )
+        .map_err(db_err)
+    }
+
+    /// The paired account is forgotten: what it was asked is not decided later.
+    pub fn phone_proposals_reject(&self, why: &str) -> Result<usize, String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE api_requests SET state = 'rejected', reason = ?2, decided_at = ?3 WHERE token_id = ?1 AND state = 'pending'", params![PHONE_TOKEN, why, now_iso()]).map_err(db_err)
     }
 
     pub fn phone_delete(&self) -> Result<(), String> {

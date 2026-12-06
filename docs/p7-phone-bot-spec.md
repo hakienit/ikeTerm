@@ -48,12 +48,18 @@ Spec chốt 2026-12-06. Người dùng chọn:
 ## 6. Duyệt (C2 và C4)
 
 - **Duyệt là mã, không phải model.** Host bắt các câu `duyệt <mã>` và `từ chối <mã>` trước khi Claude thấy tin. Một mã gọi đúng một đề xuất đã lưu, dùng một lần, hết hạn sau 30 phút.
-- Đề xuất lưu ở bảng `api_requests` (nguồn `bot`), để dùng lại bước chuyển `pending` sang `approved` nguyên tử, giữ qua lần host khởi động lại, và giới hạn số đề xuất chờ.
-- Đề xuất phải hiện đủ trong một tin nhắn (prompt, thư mục). Đề xuất dài hơn thì chỉ gửi tên và nói "duyệt trong app".
+- Đề xuất lưu ở bảng `api_requests` (nguồn: token giả `phone-bot`, tên "Phone bot"), để dùng lại bước chuyển `pending` sang `approved` nguyên tử, giữ qua lần host khởi động lại, hiện trong hàng chờ của app, và giới hạn số đề xuất chờ (20). Mã nằm ở cột `code` của bảng đó.
+- **Host viết tin đề xuất, không phải model.** Mỗi đề xuất là một tin riêng, tách khỏi lời của model: loại, tiêu đề, thư mục, nội dung trong khối mã, rồi `duyệt <mã>` / `từ chối <mã>`. Mã chỉ cấp khi cả tin vừa trong 2000 ký tự không bị cắt (test ở đúng biên). Đề xuất có dấu backtick hay ký tự điều khiển (trừ xuống dòng trong prompt hay việc), một dòng chữ (tiêu đề, quy trình, ticket, thư mục) có xuống dòng, hoặc quá dài, thì không có mã: chỉ gửi tên và nói "duyệt trong app".
+- **Mã không bao giờ tới Claude:** không vào lịch sử, không vào snapshot. Host nuốt mọi tin bắt đầu bằng từ duyệt hay từ chối (kể cả mã lạ hay hết hạn) và trả lời bằng chữ cố định. Tin có từ duyệt rồi đến một mã toàn chữ số bị nuốt dù theo sau còn chữ nào ("duyệt 482913 nhé"), để mã không bao giờ tới Claude. Từ được so sau khi hạ chữ thường và bỏ dấu (U+0300 đến U+036F), nên "Duyệt", "duyet", "DUYỆT" (dạng tổ hợp hay dựng sẵn) và `approve`, `reject` đều được.
+- Đề xuất qua bộ kiểm của `bot.ts` (tiêu đề, prompt, thư mục nằm trong danh sách cho phép, quy trình có thật), viết lại ở lõi Rust. Một bộ ví dụ JSON (`src/lib/bot.cases.json`) chạy trên cả hai, để hai bản không lệch nhau.
+- Mã hết hạn bị quét thành `rejected` mỗi lần có đề xuất mới và mỗi lần có lệnh, để không chất đống trong hàng chờ.
 - **Task:** duyệt tạo Task, chưa chạy.
-- **Chạy quy trình:** điện thoại không có hộp chọn quyền. Quyền và giới hạn lấy từ một hồ sơ đặt trong app (Cài đặt › Bot điện thoại), lưu ở host, mặc định chỉ đọc. Danh sách thư mục cho phép cũng đặt trong app và gửi lên host (host không biết repo nào đã mở). Đề xuất ngoài danh sách thì chỉ duyệt trong app.
-- Host đã tự chặn một quy trình của phần mở rộng chạy quá quyền đã duyệt cho nó (`within_extension`), nên đường điện thoại không vượt được.
-- `wfrun.start` là lệnh của Desktop; thêm một cửa vào riêng cho kênh, ghi `decided_by` là tên kênh. Gate vẫn chỉ Desktop quyết.
+- **Chạy quy trình:** điện thoại không có hộp chọn quyền. Quyền và giới hạn lấy từ một hồ sơ đặt trong app (Cài đặt › Bot điện thoại), lưu ở host, mặc định chỉ đọc, giới hạn như mức "chỉ đọc" của hộp Chạy quy trình (có test cùng giá trị). Danh sách thư mục cho phép đặt trong app và gửi lên host (host không biết repo nào đã mở); danh sách rỗng thì không duyệt được gì từ điện thoại, và `repos` của snapshot là danh sách đó. Đề xuất ngoài danh sách thì chỉ duyệt trong app.
+- Duyệt từ điện thoại mà lỗi thì đề xuất thành `failed` có lý do (hồ sơ cố định, thử lại không khác). Không trả về `pending`. Điện thoại chỉ được báo là không làm được; lý do hiện ở Cài đặt › Bot điện thoại (hàng chờ của app chỉ liệt kê đề xuất đang chờ).
+- Host đã tự chặn một quy trình của phần mở rộng chạy quá quyền đã duyệt cho nó (`within_extension`), nên đường điện thoại không vượt được (có test).
+- `wfrun.start` là lệnh của Desktop: thân của nó tách thành một hàm dùng chung, chỉ phép kiểm client ở lại ngoài; kênh gọi hàm đó và ghi `decided_by` là tên kênh. Mọi kiểm khác (phần mở rộng, Grant, env, đường dẫn) nằm trong hàm dùng chung. Gate vẫn chỉ Desktop quyết (đến D2).
+- Hàm đề xuất và hàm quyết định không biết Discord: nhận chữ, trả chữ, nhận tên kênh cho `decided_by`, để D2 gọi lại.
+- Lệnh mới `phone.profile_get` và `phone.profile_set` (Desktop) nằm sau cap riêng `phone.approve`, vì host của bản trước có cap `phone` và sẽ cắt kết nối khi gặp lệnh nó không đọc được.
 - C4: nút Duyệt và Từ chối trên tin đề xuất, nhận qua Gateway (một thư viện websocket mới, cần duyệt riêng khi tới lúc, kiểm cả hai cấu hình CI, không panic). Nút cũng chỉ làm điều mã làm.
 
 ## 7. Tin nhắn thoại (C3)

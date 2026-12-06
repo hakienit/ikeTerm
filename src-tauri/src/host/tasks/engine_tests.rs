@@ -999,6 +999,13 @@ fn an_extension_adds_workflows_and_roles_that_run_within_its_permissions_and_go_
     assert!(start(Some(edit.clone()), None).is_ok());
     assert_eq!(start(None, None).unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(start(Some(run.clone()), None).unwrap_err().code, ErrorCode::Forbidden);
+    // the entry of a channel (the phone) has the same checks: a run approved there is held within what was approved for the extension
+    let by_phone = |p: Option<PermissionsArg>| {
+        t.wfrun_start_by(&WfRunStart { workflow: flow.id.clone(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: p, ..Default::default() }, "discord")
+    };
+    assert_eq!(by_phone(Some(run.clone())).unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(by_phone(None).unwrap_err().code, ErrorCode::Forbidden);
+    assert!(by_phone(Some(edit.clone())).is_ok());
     assert_eq!(start(Some(bypass), None).unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(start(Some(edit), Some(Grant::default())).unwrap_err().code, ErrorCode::Forbidden);
     // an update replaces its workflows and asks again with the new permissions; the old workflow is gone

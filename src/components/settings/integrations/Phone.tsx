@@ -4,8 +4,11 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CodeBlock } from "@/components/ui/code-block";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { RunSettingsFields } from "@/components/RunSettingsFields";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { tr } from "@/lib/i18n";
+import { DEFAULT_RUN_SETTINGS, settingsArgs, settingsErrors, settingsOf, type RunSettings } from "@/lib/workflows";
 import { Card, SettingRow } from "../ui";
 
 /** The Keychain entry of the bot token: the host reads it by this name. */
@@ -21,6 +24,8 @@ type PhoneState = {
   error?: string | null;
 };
 
+type Profile = { dirs: string[]; start: Parameters<typeof settingsOf>[0] };
+
 /**
  * Settings › Integrations › Phone bot (Phase 7, C1): ask the bot from a Discord DM on a phone. The bot runs in this machine's host, so it
  * answers with the window closed. The token goes to the Keychain and is never shown again.
@@ -33,6 +38,10 @@ export function Phone() {
   const [userId, setUserId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** What the phone may ask for (C2): the folders, one per line, and how a run it approves starts. Absent: a host that does not know it. */
+  const [dirs, setDirs] = useState<string | null>(null);
+  const [set, setSet] = useState<RunSettings>(DEFAULT_RUN_SETTINGS);
+  const [savedProfile, setSavedProfile] = useState(false);
   async function load() {
     try {
       setState(await invoke<PhoneState>("phone_status"));
@@ -42,6 +51,30 @@ export function Phone() {
     }
   }
   useEffect(() => void load(), []);
+  useEffect(() => {
+    invoke<Profile>("phone_profile_get")
+      .then((p) => {
+        setDirs(p.dirs.join("\n"));
+        setSet(settingsOf(p.start));
+      })
+      .catch(() => setDirs(null));
+  }, []);
+  const errors = settingsErrors(set);
+  const saveProfile = () =>
+    run(async () => {
+      const p = await invoke<Profile>("phone_profile_set", {
+        profile: {
+          dirs: dirs!
+            .split("\n")
+            .map((d) => d.trim())
+            .filter(Boolean),
+          start: settingsArgs(set),
+        },
+      });
+      setDirs(p.dirs.join("\n"));
+      setSet(settingsOf(p.start));
+      setSavedProfile(true);
+    });
   // while a code waits, the host is asked until it is typed to the bot
   const waiting = !!state?.pairingCode;
   useEffect(() => {
@@ -177,6 +210,49 @@ export function Phone() {
               </Button>
             </div>
           </SettingRow>
+          {dirs !== null && (
+            <SettingRow
+              title={tr("Việc điện thoại được xin")}
+              description={tr(
+                "Bot chỉ đề xuất việc trong những thư mục này, một đường dẫn mỗi dòng; để trống thì không duyệt được gì từ điện thoại. Điện thoại không có hộp chọn quyền: mọi lần chạy quy trình duyệt trên điện thoại chạy theo mức dưới đây.",
+              )}
+              keywords="phone bot discord approve folders permissions"
+              stacked
+            >
+              <div className="grid gap-3">
+                <Textarea
+                  rows={3}
+                  className="font-mono text-xs"
+                  value={dirs}
+                  aria-label={tr("Thư mục điện thoại được dùng")}
+                  placeholder="/Users/you/work/app"
+                  onChange={(e) => {
+                    setDirs(e.target.value);
+                    setSavedProfile(false);
+                  }}
+                />
+                <RunSettingsFields
+                  set={set}
+                  change={(p) => {
+                    setSet((x) => ({ ...x, ...p }));
+                    setSavedProfile(false);
+                  }}
+                  errors={errors}
+                />
+                <span className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy || errors.commandLine !== undefined || !!errors.turns || !!errors.seconds}
+                    onClick={() => void saveProfile()}
+                  >
+                    {tr("Lưu")}
+                  </Button>
+                  {savedProfile && <span className="text-xs text-muted-foreground">{tr("Đã lưu.")}</span>}
+                </span>
+              </div>
+            </SettingRow>
+          )}
           {state.pairingCode && (
             <SettingRow
               title={tr("Mã gắn")}

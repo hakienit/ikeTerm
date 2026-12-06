@@ -1,5 +1,8 @@
 // Run: node --experimental-strip-types src/lib/bot.check.ts
+// @ts-expect-error The project has no @types/node. Node runs this file.
+import { readFileSync } from "node:fs";
 import { botInput, botTurn, checkProposal, HISTORY_BYTES, type BotSnapshot } from "./bot.ts";
+import { DEFAULT_RUN_SETTINGS, settingsArgs } from "./workflows.ts";
 
 function eq(a: unknown, b: unknown, what: string) {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -61,5 +64,23 @@ eq([t.text, t.actions?.map((a) => (a.type === "task" ? a.title : "")), t.refused
 eq(botTurn("plain words", ctx), { from: "bot", text: "plain words" }, "not the object: text, no card");
 eq(botTurn({ reply: "x", actions: "no" }, ctx).actions, [], "actions not a list");
 eq(botTurn(null, ctx).text, "null", "nothing");
+
+// the set the host runs too (`phone_ops.rs`): the page and the host judge a proposal the same way
+const sorted = (v: unknown): unknown =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(
+        Object.entries(v)
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([k, x]) => [k, sorted(x)]),
+      )
+    : v;
+const shared = JSON.parse(readFileSync(new URL("./bot.cases.json", import.meta.url), "utf8"));
+for (const c of shared.proposals) {
+  const got = checkProposal(c.proposal, c.ctx);
+  if (c.want === null) eq("text" in got, true, `shared: ${c.name}`);
+  else eq(sorted(got), sorted(c.want), `shared: ${c.name}`);
+}
+// a run the phone approves starts as the Run workflow dialog does by default (`default_start` in the host)
+eq(sorted(JSON.parse(JSON.stringify(settingsArgs(DEFAULT_RUN_SETTINGS)))), sorted(shared.defaultStart), "the default start");
 
 console.log("bot.check: ok");
