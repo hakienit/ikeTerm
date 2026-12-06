@@ -62,6 +62,9 @@ export const en: Record<string, string> = {
     "If kept, the host keeps running them after the app quits; opening the app again attaches to them.",
   "Nhớ lựa chọn này": "Remember this choice",
   "Host mất kết nối, các terminal đã dừng.": "The host lost its connection; the terminals stopped.",
+  "Host lại mất kết nối ngay sau khi tự khôi phục, các terminal đã dừng. ikeTerm không tự khôi phục nữa.":
+    "The host lost its connection again right after recovering by itself; the terminals stopped. ikeTerm does not recover by itself again.",
+  "Tự khôi phục sau {n} giây.": "Recovering by itself in {n} s.",
   "Khôi phục": "Recover",
   "Đang dừng…": "Stopping…",
   "Terminal chưa thoát sau vài giây. Gửi lại lệnh dừng.": "The terminal has not exited after a few seconds. Send the stop again.",

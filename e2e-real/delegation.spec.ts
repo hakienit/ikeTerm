@@ -175,7 +175,7 @@ describe("ikeTerm delegation in the real app", function () {
     process.kill(old, "SIGKILL");
     const banner = await browser.$('[data-testid="host-lost-banner"]');
     await banner.waitForDisplayed({ timeout: 20000 });
-    await (await banner.$("button")).click();
+    // the banner recovers the host by itself (IKE-173)
     await banner.waitForExist({ timeout: 30000, reverse: true });
     expect(hostInfo()?.pid).to.not.equal(old);
     await until("the plan to fail", 30000, async () => (await planOf(plan.id)).state === "failed");

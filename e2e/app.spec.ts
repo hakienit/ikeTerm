@@ -8149,16 +8149,33 @@ test.describe("terminals that live in the ikeTerm host", () => {
     await inside("quit");
   });
 
-  test("when the host is lost a banner offers Recover, which starts the tabs again and resumes Claude", async ({ page }) => {
-    await open(page, { session: saved([tab({ id: "tab-live" })]), hostSessions: [host("tab-live", "running")] });
+  test("when the host is lost it is recovered by itself, 1 s then 2 s while that fails, and a host lost again within a minute waits for Recover", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await open(page, { session: saved([tab({ id: "tab-live" })]), hostSessions: [host("tab-live", "running")], recoverError: "no host yet" } as any);
     await emit(page, "host-lost", { sessions: ["tab-live"] });
     const banner = page.getByTestId("host-lost-banner");
-    await expect(banner).toBeVisible();
+    await expect(banner).toContainText("Tự khôi phục sau 1 giây.");
     expect(await callsTo(page, "pty_spawn")).toHaveLength(0);
+    await page.clock.runFor(1100);
+    await expect(banner).toContainText("no host yet");
+    await expect(banner).toContainText("Tự khôi phục sau 2 giây.");
+    expect(await callsTo(page, "host_recover")).toHaveLength(1);
+    await setFake(page, { recoverError: undefined } as any);
+    await page.clock.runFor(2100);
+    await expect(banner).toBeHidden();
+    expect(await callsTo(page, "host_recover")).toHaveLength(2);
+    await expect.poll(async () => (await callsTo(page, "pty_spawn")).map((c) => c.args.command)).toEqual([["claude", "--resume", "claude-s1"]]);
+    // lost again within a minute: the user decides
+    await page.clock.runFor(30_000);
+    await emit(page, "host-lost", { sessions: ["tab-live"] });
+    await expect(banner).toContainText("không tự khôi phục nữa");
+    await page.clock.runFor(60_000);
+    expect(await callsTo(page, "host_recover")).toHaveLength(2);
     await banner.getByRole("button", { name: "Khôi phục" }).click();
     await expect(banner).toBeHidden();
-    expect(await callsTo(page, "host_recover")).toHaveLength(1);
-    await expect.poll(async () => (await callsTo(page, "pty_spawn")).map((c) => c.args.command)).toEqual([["claude", "--resume", "claude-s1"]]);
+    expect(await callsTo(page, "host_recover")).toHaveLength(3);
   });
 
   test("a terminal the host is stopping says so, and says when it will not stop", async ({ page }) => {

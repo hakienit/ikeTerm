@@ -351,6 +351,7 @@ Quyết định của người dùng trước khi làm:
 - Công tắc "Chạy terminal qua host (thử nghiệm)" có hiệu lực **sau khi khởi động lại app**.
 - Công tắc bật mà host không khởi động được: **rơi về PTY trong app** và báo một dòng (kèm lý do).
 - Host chết giữa chừng: **hiện biểu ngữ, người dùng bấm Khôi phục** (`--resume`). Biểu ngữ và nút làm ở W8; W5 chỉ phát sự kiện `host-lost`.
+  - Từ IKE-173 (2026-12-06): biểu ngữ tự khôi phục sau 1 giây; khôi phục hỏng thì thử lại sau 2, 4… tối đa 30 giây. Host lại chết trong vòng 60 giây sau một lần tự khôi phục thì không tự làm nữa, chờ người dùng bấm Khôi phục. Host không khởi động được (`host-down`) vẫn chờ nút Thử lại.
 - Bản Dev mặc định bật, release mặc định tắt (`terminalsViaHost` trong `config.json`; không đặt thì theo loại app).
 
 Mã: `src-tauri/src/pty_host.rs` (`LinkCore` nối với host và đẩy sự kiện về trang, `HostLink` trạng thái liên kết, lệnh `host_status`, `pty_attach`, `pty_detach`); `pty.rs` tách `build_launch` và `launch_env` (chung cho PTY trong app và host, có test cho phần môi trường); `pty_spawn`, `pty_write`, `pty_resize`, `pty_kill`, `pty_kill_all` đi qua host khi có; trang vẫn nghe `pty-data:<id>` và `pty-exit:<id>` như cũ, thêm `pty-state:<id>`, `host-lost`, `host-stopping`, `host-fallback`. Cài đặt có công tắc; thông báo một dòng khi rơi về cách cũ. Đã chạy thật trong bản Dev: app nối host, các phiên Claude và zsh chạy qua host, gõ lệnh qua `pty_write` làm bộ đếm đầu ra của host tăng.

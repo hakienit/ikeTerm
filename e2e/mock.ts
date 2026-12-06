@@ -124,6 +124,8 @@ export type Fake = {
   wfGates?: any[];
   /** Why `host_status` says there is no host (it could not start). */
   hostDown?: string | null;
+  /** Why `host_recover` fails. */
+  recoverError?: string;
   /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
   exec?: Record<string, unknown>;
   /** Commands (a regex over the joined command line) that fail, with what they print on stderr. */
@@ -710,7 +712,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_attach: () => ({ fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 }),
       pty_detach: () => null,
       quit_app: () => null,
-      host_recover: () => null,
+      host_recover: () => {
+        if (state.recoverError) throw state.recoverError;
+        return null;
+      },
       task_create: (a) => {
         if (state.taskCreateError) throw state.taskCreateError;
         // a Task made for a host is in that host's list afterwards

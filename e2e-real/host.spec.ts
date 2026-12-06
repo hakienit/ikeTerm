@@ -61,13 +61,13 @@ describe("ikeTerm host in the real app", function () {
     await until("the exit in the log", 10000, () => events().some((e) => e.session === term.session && e.type === "session.exited"));
   });
 
-  it("a host that died shows the banner, and Recover starts a new host and the tab again", async () => {
+  it("a host that died shows the banner, and a new host and the tab start again by themselves", async () => {
     await open();
     const term = await running(browser);
     process.kill(term.host, "SIGKILL");
     const banner = await browser.$('[data-testid="host-lost-banner"]');
     await banner.waitForDisplayed({ timeout: 20000 });
-    await (await banner.$("button")).click();
+    // the banner recovers the host by itself (IKE-173)
     await banner.waitForExist({ timeout: 30000, reverse: true });
     const now = await running(browser);
     expect(now.host).to.not.equal(term.host);
