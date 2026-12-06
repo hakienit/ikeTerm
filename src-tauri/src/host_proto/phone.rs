@@ -74,6 +74,17 @@ pub struct PhoneWebState {
     pub ts_name: Option<String>,
     pub devices: Vec<PhoneDeviceInfo>,
     pub error: Option<String>,
+    /// This host lets a phone approve with a PIN (D2); an older one leaves it out, and the Desktop then shows none of it.
+    #[serde(default)]
+    pub approvals: bool,
+    #[serde(default)]
+    pub pin_set: bool,
+    /// Five wrong PINs: no phone approves until the Desktop unlocks it.
+    #[serde(default)]
+    pub pin_locked: bool,
+    /// Approving is allowed from the home network too, at the address it listens on now. It turns off when that address changes.
+    #[serde(default)]
+    pub lan_approve: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -93,6 +104,13 @@ pub struct PhoneWebSet {
     /// Listen on the home network too; absent: as it was.
     #[serde(default)]
     pub lan: Option<bool>,
+    /// 6 to 12 digits; empty: no PIN, so no phone approves. Absent: as it was. Never sent when absent: a host before D2 refuses a field it
+    /// does not know (`deny_unknown_fields`), and saving the tailnet name there must still work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
+    /// Approve from the home network too, at the address it listens on now (plain http); absent: as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_approve: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

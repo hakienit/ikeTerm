@@ -447,9 +447,14 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "a gate is decided from the Desktop"));
         }
+        self.gate_decide_by(a, client)
+    }
+
+    /// The decision itself, written as `by`: the Desktop, or a phone that gave the PIN (`phone_web.rs`). Never reached by any other client.
+    pub(super) fn gate_decide_by(&self, a: &GateDecide, by: &str) -> Result<Gate, ErrorBody> {
         let gate = self.store.gate_get(&a.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no gate {}", a.id)))?;
         let state = if a.approve { GateState::Approved } else { GateState::Rejected };
-        if !self.store.gate_decide(&gate.id, state, client).map_err(from_store)? {
+        if !self.store.gate_decide(&gate.id, state, by).map_err(from_store)? {
             return Err(err(ErrorCode::Exists, format!("gate {} is decided already", gate.id)));
         }
         let gate = self.store.gate_get(&gate.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::Internal, "host.db: the gate is gone"))?;

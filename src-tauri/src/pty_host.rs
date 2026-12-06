@@ -250,8 +250,11 @@ impl LinkCore {
     pub fn phone_web_pair(&self) -> Result<PhoneWebState, String> {
         self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebPair(Empty {})).map_err(failed)
     }
-    pub fn phone_web_set(&self, ts_name: Option<String>, lan: Option<bool>) -> Result<PhoneWebState, String> {
-        self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebSet(PhoneWebSet { ts_name, lan })).map_err(failed)
+    pub fn phone_web_set(&self, a: PhoneWebSet) -> Result<PhoneWebState, String> {
+        self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebSet(a)).map_err(failed)
+    }
+    pub fn phone_web_unlock(&self) -> Result<PhoneWebState, String> {
+        self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebUnlock(Empty {})).map_err(failed)
     }
     pub fn phone_web_revoke(&self, device: String) -> Result<PhoneWebState, String> {
         self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebRevoke(PhoneWebRevoke { device })).map_err(failed)
@@ -1085,8 +1088,12 @@ pub fn phone_web_pair(link: State<HostLink>) -> Result<PhoneWebState, String> {
     link.core_for(None)?.phone_web_pair()
 }
 #[tauri::command(async)]
-pub fn phone_web_set(link: State<HostLink>, ts_name: Option<String>, lan: Option<bool>) -> Result<PhoneWebState, String> {
-    link.core_for(None)?.phone_web_set(ts_name, lan)
+pub fn phone_web_set(link: State<HostLink>, ts_name: Option<String>, lan: Option<bool>, pin: Option<String>, lan_approve: Option<bool>) -> Result<PhoneWebState, String> {
+    link.core_for(None)?.phone_web_set(PhoneWebSet { ts_name, lan, pin, lan_approve })
+}
+#[tauri::command(async)]
+pub fn phone_web_unlock(link: State<HostLink>) -> Result<PhoneWebState, String> {
+    link.core_for(None)?.phone_web_unlock()
 }
 #[tauri::command(async)]
 pub fn phone_web_revoke(link: State<HostLink>, device: String) -> Result<PhoneWebState, String> {

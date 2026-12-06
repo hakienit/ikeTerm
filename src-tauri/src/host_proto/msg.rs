@@ -181,6 +181,9 @@ pub enum Command {
     /// One phone's token stops working, and what it asked that still waits is rejected.
     #[serde(rename = "phone_web.revoke")]
     PhoneWebRevoke(PhoneWebRevoke),
+    /// Phones may approve again after five wrong PINs.
+    #[serde(rename = "phone_web.unlock")]
+    PhoneWebUnlock(Empty),
     #[serde(rename = "api.request_list")]
     ApiRequestList(ApiRequestList),
     /// One request whole: a list cuts its texts.

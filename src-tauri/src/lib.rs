@@ -294,6 +294,7 @@ pub fn run() {
             pty_host::phone_web_enable,
             pty_host::phone_web_pair,
             pty_host::phone_web_set,
+            pty_host::phone_web_unlock,
             pty_host::phone_web_revoke,
             pty_host::api_token_revoke,
             pty_host::api_request_list,

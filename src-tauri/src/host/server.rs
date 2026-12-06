@@ -233,6 +233,7 @@ impl Server {
             Command::PhoneWebEnable(a) => answer(id, self.tasks().and_then(|t| t.phone_web_enable(a.enabled, name))),
             Command::PhoneWebPair(_) => answer(id, self.tasks().and_then(|t| t.phone_web_pair(name))),
             Command::PhoneWebSet(a) => answer(id, self.tasks().and_then(|t| t.phone_web_set(&a, name))),
+            Command::PhoneWebUnlock(_) => answer(id, self.tasks().and_then(|t| t.phone_web_unlock(name))),
             Command::PhoneWebRevoke(a) => answer(id, self.tasks().and_then(|t| t.phone_web_revoke(&a.device, name))),
             Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),

@@ -123,7 +123,7 @@ pub fn default_start() -> PhoneStart {
 }
 
 /// What a person reads of how a run would go.
-fn how(s: &PhoneStart) -> String {
+pub(super) fn how(s: &PhoneStart) -> String {
     let p = s.permissions.clone().unwrap_or_default();
     let level = if p.mode.as_deref() == Some("acceptEdits") && p.allow.iter().any(|a| a.starts_with("Bash(")) {
         tr("sửa tệp và chạy lệnh đã liệt kê", "edit files and run the commands listed")
@@ -190,7 +190,7 @@ impl Tasks {
         p
     }
 
-    fn phone_expire(&self) {
+    pub(super) fn phone_expire(&self) {
         let _ = self.store.phone_proposals_expire(&iso(SystemTime::now() - CODE_TTL));
     }
 
@@ -299,18 +299,25 @@ impl Tasks {
         if r.state != "pending" {
             return Some(if r.reason.as_deref() == Some("expired") { tr("Mã này đã hết hạn.", "That code has expired.") } else { tr("Đề xuất này đã được quyết định.", "That proposal is decided already.") });
         }
+        Some(self.phone_decide_request(&r, approve, by).unwrap_or_else(|already| already))
+    }
+
+    /// Decides one proposal the phone made, found and waiting: the code typed on Discord, or a button with the PIN on the phone page. `Err`
+    /// with the words to show when it was decided meanwhile. `by` is written as `decided_by` of a run.
+    pub(super) fn phone_decide_request(&self, r: &ApiRequest, approve: bool, by: &str) -> Result<String, String> {
+        let already = || tr("Đề xuất này đã được quyết định.", "That proposal is decided already.").to_string();
         if !approve {
-            return Some(match self.store.api_request_move(&r.id, "pending", "rejected", None, Some("rejected on the phone")) {
+            return match self.store.api_request_move(&r.id, "pending", "rejected", None, Some("rejected on the phone")) {
                 Ok(true) => {
                     let _ = self.log.append(None, "phone.decided", json!({ "request": r.id, "by": by, "state": "rejected" }));
-                    tr("Đã từ chối.", "Rejected.")
+                    Ok(tr("Đã từ chối.", "Rejected.").to_string())
                 }
-                _ => tr("Đề xuất này đã được quyết định.", "That proposal is decided already."),
-            });
+                _ => Err(already()),
+            };
         }
         // one approval: the second finds it decided
         if !matches!(self.store.api_request_move(&r.id, "pending", "approved", None, None), Ok(true)) {
-            return Some(tr("Đề xuất này đã được quyết định.", "That proposal is decided already."));
+            return Err(already());
         }
         let profile = self.phone_profile();
         let field = |k: &str| r.body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -323,14 +330,14 @@ impl Tasks {
             let start = WfRunStart { workflow: field("workflow"), task: field("task"), ticket: field("ticket"), cwd: field("cwd"), permissions: s.permissions, limits: s.limits, model: s.model, effort: s.effort, ..Default::default() };
             self.wfrun_start_by(&start, by).map(|run| run.id)
         };
-        Some(match made {
+        Ok(match made {
             Ok(id) => {
                 let _ = self.store.api_request_move(&r.id, "approved", "approved", Some(&id), None);
                 let _ = self.log.append(None, "phone.decided", json!({ "request": r.id, "by": by, "state": "approved", "made": id }));
                 if r.kind == "task" {
-                    tr(format!("Đã tạo task {id}. Chưa chạy."), format!("Task {id} made. It has not run."))
+                    tr(format!("Đã tạo task {id}. Chưa chạy."), format!("Task {id} made. It has not run.")).to_string()
                 } else {
-                    tr(format!("Đã chạy {id}."), format!("Run {id} started."))
+                    tr(format!("Đã chạy {id}."), format!("Run {id} started.")).to_string()
                 }
             }
             // the profile is fixed, so asking again would end the same way: it is over, with why (kept here, not sent to the phone)
@@ -338,7 +345,7 @@ impl Tasks {
                 let _ = self.store.api_request_move(&r.id, "approved", "failed", None, Some(&e.message.chars().take(200).collect::<String>()));
                 let _ = self.log.append(None, "phone.decided", json!({ "request": r.id, "by": by, "state": "failed" }));
                 *self.phone.answer_error.lock().unwrap() = Some(format!("a proposal could not be made: {}", e.message.chars().take(200).collect::<String>()));
-                tr("Không làm được; lý do hiện ở ikeTerm › Cài đặt › Bot điện thoại.", "It could not be done; the reason is in ikeTerm › Settings › Phone bot.")
+                tr("Không làm được; lý do hiện ở ikeTerm › Cài đặt › Bot điện thoại.", "It could not be done; the reason is in ikeTerm › Settings › Phone bot.").to_string()
             }
         })
     }

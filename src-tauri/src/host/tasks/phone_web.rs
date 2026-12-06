@@ -1,14 +1,16 @@
 //! The phone page (Phase 7, D1; docs/p7-phone-web-spec.md; Linear IKE-191): a page the user opens on their phone, served by the host of this
 //! machine on a port of its own, apart from the API. It answers in words with the phone bot's core (`phone_answer`) and shows runs, Tasks and
-//! the gates that wait, as the API's `GET /v1/*` does. Nothing on it approves anything yet (D2): a proposal it makes waits in the app.
+//! the gates that wait, as the API's `GET /v1/*` does. A phone approves or rejects (its own proposals, and gates) with a PIN the user set in
+//! the app (D2, IKE-192): through the loopback port only, unless the user allowed the home network at the address it listens on now.
 //!
 //! The port listens on 127.0.0.1 only; `tailscale serve` forwards to it from the user's tailnet. A phone pairs by a code the app shows and gets a
 //! token of its own, kept on the host as a SHA-256 hash only. Every request must name this machine in `Host` (DNS rebinding) and, if a browser
 //! sends `Origin`, name it there too. The server is the API's (`api.rs`): std only, bounded, `Connection: close`. Nothing here may panic.
 use super::api::{drain, fail, read_request, run_summary, sha256_hex, status_of, write_bytes, Head, HttpRequest, Reply, CONNS_MAX, READ_WAIT, REQUEST_TIME};
 use super::phone::{Ask, Conversation};
+use super::phone_ops::how;
 use super::{err, from_store, Tasks};
-use crate::host::store::{Owner, PhoneWebRow, PHONE_WEB_PREFIX};
+use crate::host::store::{Owner, PhoneWebPin, PhoneWebRow, PHONE_WEB_PREFIX};
 use crate::host_proto::*;
 use crate::lang::tr;
 use serde_json::{json, Value};
@@ -47,6 +49,8 @@ const QUEUE_MAX: usize = 8;
 /// The messages a phone can read back, newest kept.
 const LOG_MAX: usize = 60;
 const TOKEN_PREFIX: &str = "iktp_";
+/// Wrong PINs, over all phones, before approving from a phone is locked until the Desktop unlocks it.
+const PIN_WRONG_MAX: u32 = 5;
 const SECURITY: &str = "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n";
 
 const PAGE: &[(&str, &str, &[u8])] = &[
@@ -67,6 +71,8 @@ pub(super) struct PhoneWeb {
     lan_error: Mutex<Option<String>>,
     /// Calls with no valid token: counted, not logged one by one.
     unauthorized: AtomicU64,
+    /// Held from reading the wrong tries to writing them: guesses sent at once count one by one.
+    pin: Mutex<()>,
     #[cfg(test)]
     ask: Mutex<Option<Ask>>,
 }
@@ -105,6 +111,11 @@ impl Chat {
         }
         self.next
     }
+}
+
+/// A refusal the page tells apart by `code`, not by its words.
+fn refuse(status: u16, code: &str, message: impl Into<String>) -> Reply {
+    (status, json!({ "error": message.into(), "code": code }))
 }
 
 fn random_hex(bytes: usize) -> Result<String, ErrorBody> {
@@ -205,7 +216,9 @@ impl Tasks {
     fn phone_web_state(&self) -> Result<PhoneWebState, ErrorBody> {
         let row = self.store.phone_web_get().map_err(from_store)?;
         let devices = self.store.phone_devices().map_err(from_store)?;
-        let (port, lan_address) = self.phone_web.run.lock().unwrap().as_ref().map_or((None, None), |r| (Some(r.port), r.lan.as_ref().map(|(a, _)| a.to_string())));
+        let pin = self.store.phone_web_pin().map_err(from_store)?;
+        let (port, lan) = self.phone_web.run.lock().unwrap().as_ref().map_or((None, None), |r| (Some(r.port), r.lan.as_ref().map(|(a, _)| *a)));
+        let (lan_address, lan_ip_now) = (lan.map(|a| a.to_string()), lan.map(|a| a.ip().to_string()));
         Ok(PhoneWebState {
             enabled: row.enabled,
             running: self.phone_web_running(),
@@ -215,6 +228,10 @@ impl Tasks {
             pairing_code: self.phone_web.pairing.lock().unwrap().as_ref().filter(|c| c.expires > Instant::now()).map(|c| c.code.clone()),
             ts_name: row.ts_name,
             devices: devices.into_iter().map(|d| PhoneDeviceInfo { id: d.id, name: d.name, created_at: d.created_at, last_seen: d.last_seen }).collect(),
+            approvals: true,
+            pin_set: pin.hash.is_some(),
+            pin_locked: pin.wrong >= PIN_WRONG_MAX,
+            lan_approve: lan_ip_now.is_some() && pin.lan_approve_ip == lan_ip_now,
             error: {
                 let why: Vec<String> = [self.phone_web.error.lock().unwrap().clone(), self.phone_web.lan_error.lock().unwrap().clone()].into_iter().flatten().collect();
                 (!why.is_empty()).then(|| why.join("\n"))
@@ -261,7 +278,21 @@ impl Tasks {
             Some(n) => Some(check_ts_name(n)?),
         };
         let lan = a.lan.unwrap_or(row.lan);
+        let pin = match a.pin.as_deref() {
+            None => None,
+            Some("") => Some(None),
+            Some(p) if (6..=12).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()) => Some(Some(p)),
+            Some(_) => return Err(err(ErrorCode::InvalidArgs, "the PIN is 6 to 12 digits")),
+        };
         self.store.phone_web_put(&PhoneWebRow { ts_name, lan, ..row }).map_err(from_store)?;
+        if let Some(pin) = pin {
+            // a decision weighing the old PIN finishes first, so its count is not written over the new PIN's
+            let _g = self.phone_web.pin.lock().unwrap();
+            let salt = random_hex(16)?;
+            let hash = pin.map(|p| sha256_hex(&format!("{salt}{p}")));
+            self.store.phone_web_pin_set(hash.as_deref(), hash.as_ref().map(|_| salt.as_str())).map_err(from_store)?;
+            let _ = self.log.append(None, "phone.pin_set", json!({ "set": hash.is_some() }));
+        }
         // only the home network's listener opens or closes: the main port and the conversations stay
         let mut run = self.phone_web.run.lock().unwrap();
         if let Some(r) = run.as_mut() {
@@ -271,6 +302,17 @@ impl Tasks {
                 (false, Some((_, stop))) => stop.store(true, Ordering::Relaxed),
                 (false, None) => {}
             }
+            // approving from the home network: at the address it listens on now, and only while it does
+            match (a.lan_approve, r.lan.as_ref()) {
+                (Some(true), Some((addr, _))) => self.store.phone_web_lan_approve(Some(&addr.ip().to_string())).map_err(from_store)?,
+                (Some(true), None) => return Err(err(ErrorCode::InvalidArgs, "open the page on the home network first")),
+                _ => {}
+            }
+        } else if a.lan_approve == Some(true) {
+            return Err(err(ErrorCode::InvalidArgs, "open the page on the home network first"));
+        }
+        if a.lan_approve == Some(false) || !lan {
+            self.store.phone_web_lan_approve(None).map_err(from_store)?;
         }
         if !lan {
             *self.phone_web.lan_error.lock().unwrap() = None;
@@ -289,6 +331,84 @@ impl Tasks {
         let _ = self.store.phone_proposals_reject(&format!("{PHONE_WEB_PREFIX}{device}"), "the phone was revoked");
         let _ = self.log.append(None, "phone.device_revoked", json!({ "device": device }));
         self.phone_web_state()
+    }
+
+    /// Phones may approve again after five wrong PINs.
+    pub fn phone_web_unlock(&self, client: &str) -> Result<PhoneWebState, ErrorBody> {
+        self.phone_web_must_be_on(client)?;
+        let _g = self.phone_web.pin.lock().unwrap();
+        self.store.phone_web_pin_wrong(0).map_err(from_store)?;
+        drop(_g);
+        let _ = self.log.append(None, "phone.pin_unlocked", json!({}));
+        self.phone_web_state()
+    }
+
+    /// Why a phone may not decide now, as the code the page reads; `None` when it may (then the PIN is what is left to check). `lan`: the
+    /// home network's port took the request, at this address.
+    fn phone_web_cannot_decide(pin: &PhoneWebPin, lan: Option<SocketAddr>) -> Option<&'static str> {
+        if lan.is_some_and(|a| pin.lan_approve_ip.as_deref() != Some(a.ip().to_string().as_str())) {
+            Some("lan")
+        } else if pin.hash.is_none() {
+            Some("no_pin")
+        } else if pin.wrong >= PIN_WRONG_MAX {
+            Some("locked")
+        } else {
+            None
+        }
+    }
+
+    /// `{kind: "proposal"|"gate", id, approve, pin}`: the checks in the order the spec gives (section 11), then the decision, written as made
+    /// by this phone. A proposal must be this phone's own.
+    fn phone_web_decide(&self, device: &str, name: &str, req: &HttpRequest, lan: Option<SocketAddr>) -> Result<Reply, Reply> {
+        let body: Value = serde_json::from_slice(&req.body).map_err(|_| fail(400, "the body is JSON: {kind, id, approve, pin}"))?;
+        let (kind, id, pin) = (body["kind"].as_str().unwrap_or_default(), body["id"].as_str().unwrap_or_default(), body["pin"].as_str().unwrap_or_default());
+        let Some(approve) = body["approve"].as_bool().filter(|_| matches!(kind, "proposal" | "gate") && !id.is_empty()) else {
+            return Err(fail(400, "the body is JSON: {kind, id, approve, pin}"));
+        };
+        {
+            let _g = self.phone_web.pin.lock().unwrap();
+            let p = self.store.phone_web_pin().map_err(|e| fail(500, e))?;
+            match Self::phone_web_cannot_decide(&p, lan) {
+                Some("lan") => return Err(refuse(403, "lan", "approving from the home network is off: approve through Tailscale")),
+                Some("no_pin") => return Err(refuse(403, "no_pin", "set a PIN in ikeTerm › Settings first")),
+                Some(_) => return Err(refuse(423, "locked", "approving from a phone is locked: unlock it in ikeTerm › Settings")),
+                None => {}
+            }
+            let salt = p.salt.unwrap_or_default();
+            if p.hash.as_deref() != Some(sha256_hex(&format!("{salt}{pin}")).as_str()) {
+                let wrong = p.wrong + 1;
+                self.store.phone_web_pin_wrong(wrong).map_err(|e| fail(500, e))?;
+                let _ = self.log.append(None, "phone.pin_wrong", json!({ "device": device, "wrong": wrong }));
+                if wrong >= PIN_WRONG_MAX {
+                    let _ = self.log.append(None, "phone.pin_locked", json!({ "device": device }));
+                    return Err(refuse(423, "locked", "approving from a phone is locked: unlock it in ikeTerm › Settings"));
+                }
+                return Err((403, json!({ "error": "the PIN is wrong", "code": "wrong_pin", "left": PIN_WRONG_MAX - wrong })));
+            }
+            if p.wrong > 0 {
+                self.store.phone_web_pin_wrong(0).map_err(|e| fail(500, e))?;
+            }
+        }
+        let by = format!("phone:{name}");
+        let missing = || refuse(404, "not_found", "nothing waits by that id");
+        let decided = |m: String| refuse(409, "decided", m);
+        let text = if kind == "proposal" {
+            self.phone_expire();
+            let r = self.store.api_request(id).map_err(|e| fail(500, e))?.filter(|r| r.token_id == format!("{PHONE_WEB_PREFIX}{device}")).ok_or_else(missing)?;
+            if r.state != "pending" {
+                return Err(decided("the proposal is decided already".into()));
+            }
+            self.phone_decide_request(&r, approve, &by).map_err(decided)?
+        } else {
+            match self.gate_decide_by(&GateDecide { id: id.into(), approve }, &by) {
+                Ok(_) => tr(if approve { "Đã duyệt gate." } else { "Đã từ chối gate." }, if approve { "Gate approved." } else { "Gate rejected." }).to_string(),
+                Err(e) if e.code == ErrorCode::NotFound => return Err(missing()),
+                Err(e) if e.code == ErrorCode::Exists => return Err(decided(e.message)),
+                Err(e) => return Err(fail(status_of(&e), e.message)),
+            }
+        };
+        let _ = self.log.append(None, "phone.web_decided", json!({ "device": device, "kind": kind, "id": id, "approve": approve }));
+        Ok((200, json!({ "message": text })))
     }
 
     fn phone_web_ask(&self) -> Ask {
@@ -361,10 +481,16 @@ impl Tasks {
             Ok(l) => l,
             Err(e) => {
                 *self.phone_web.lan_error.lock().unwrap() = Some(tr(format!("Không nghe được trên mạng nội bộ: {e}"), format!("The page cannot listen on the home network: {e}")).to_string());
+                let _ = self.store.phone_web_lan_approve(None);
                 return None;
             }
         };
         *self.phone_web.lan_error.lock().unwrap() = None;
+        // approving from the home network was allowed at one address only: on any other (a new network, or the host started again
+        // elsewhere) it turns off, and the user turns it on again there
+        if self.store.phone_web_pin().ok().and_then(|p| p.lan_approve_ip).is_some_and(|ip| l.local_addr().is_ok_and(|a| a.ip().to_string() != ip)) {
+            let _ = self.store.phone_web_lan_approve(None);
+        }
         let addr = l.local_addr().ok()?;
         let stop = Arc::new(AtomicBool::new(false));
         let _ = self.log.append(None, "phone.web_listening", json!({ "lan": addr.to_string() }));
@@ -387,7 +513,7 @@ impl Tasks {
                 write_bytes(&mut s, 200, kind, SECURITY, bytes);
             }
             Ok(req) => {
-                let (status, body) = self.phone_web_call(&req, lan.is_some());
+                let (status, body) = self.phone_web_call(&req, lan);
                 write_bytes(&mut s, status, "application/json", SECURITY, body.to_string().as_bytes());
             }
             Err((status, body)) => write_bytes(&mut s, status, "application/json", SECURITY, body.to_string().as_bytes()),
@@ -395,7 +521,7 @@ impl Tasks {
         drain(&mut s);
     }
 
-    fn phone_web_call(&self, req: &HttpRequest, lan: bool) -> Reply {
+    fn phone_web_call(&self, req: &HttpRequest, lan: Option<SocketAddr>) -> Reply {
         if (req.method.as_str(), req.path.as_str()) == ("POST", "/pair") {
             return self.phone_web_pair_call(req).unwrap_or_else(|r| r);
         }
@@ -406,9 +532,9 @@ impl Tasks {
             self.phone_web.unauthorized.fetch_add(1, Ordering::Relaxed);
             return fail(401, "pair this phone first");
         };
-        let reply = self.phone_web_route(&device.id, &device.name, req).unwrap_or_else(|r| r);
+        let reply = self.phone_web_route(&device.id, &device.name, req, lan).unwrap_or_else(|r| r);
         if !poll || reply.0 != 200 {
-            let _ = self.log.append(None, "phone.call", json!({ "device": device.id, "method": req.method, "path": req.path, "status": reply.0, "lan": lan }));
+            let _ = self.log.append(None, "phone.call", json!({ "device": device.id, "method": req.method, "path": req.path, "status": reply.0, "lan": lan.is_some() }));
         }
         reply
     }
@@ -444,20 +570,54 @@ impl Tasks {
         Ok((200, json!({ "token": token, "device": { "id": d.id, "name": d.name } })))
     }
 
-    fn phone_web_route(&self, device: &str, name: &str, req: &HttpRequest) -> Result<Reply, Reply> {
+    fn phone_web_route(&self, device: &str, name: &str, req: &HttpRequest, lan: Option<SocketAddr>) -> Result<Reply, Reply> {
         let e = |e: ErrorBody| fail(status_of(&e), e.message);
         match (req.method.as_str(), req.path.as_str()) {
             ("GET", "/v1/overview") => {
                 let runs = self.wfrun_list(&WfRunList { workflow: None, state: None, limit: Some(20) }).map_err(e)?;
                 let tasks = self.list(&TaskList { observed: None, limit: Some(30), before: None }).map_err(e)?;
                 let gates = self.gate_list(&GateList { task: None, state: Some(GateState::Pending), limit: Some(20) }).map_err(e)?;
+                self.phone_expire();
+                let owner = format!("{PHONE_WEB_PREFIX}{device}");
+                let start = self.phone_profile().start;
+                let proposals: Vec<Value> = self
+                    .store
+                    .api_requests(Some("pending"))
+                    .map_err(|e| fail(500, e))?
+                    .into_iter()
+                    .filter(|r| r.token_id == owner)
+                    .map(|r| {
+                        // all the user approves, as the Discord card shows it: the page writes it as text
+                        let mut p = json!({ "id": r.id, "kind": r.kind, "createdAt": r.created_at });
+                        if let (Some(m), Some(b)) = (p.as_object_mut(), r.body.as_object()) {
+                            m.extend(b.iter().map(|(k, v)| (k.clone(), v.clone())));
+                            if r.kind == "run" {
+                                m.insert("how".into(), json!(how(&start)));
+                            }
+                        }
+                        p
+                    })
+                    .collect();
+                let pin = self.store.phone_web_pin().map_err(|e| fail(500, e))?;
+                let why = Self::phone_web_cannot_decide(&pin, lan);
+                let gates: Vec<Value> = gates
+                    .iter()
+                    .map(|g| {
+                        let title = self.task(&g.task_id).map(|t| t.title).unwrap_or_default();
+                        let run = g.run.as_deref().and_then(|r| self.wfrun_get(r).ok()).map(|r| r.name);
+                        json!({ "id": g.id, "kind": g.kind, "task": g.task_id, "title": title, "run": run, "stage": g.stage, "createdAt": g.created_at })
+                    })
+                    .collect();
                 Ok((
                     200,
                     json!({
                         "device": { "id": device, "name": name },
                         "runs": runs.iter().map(run_summary).collect::<Vec<_>>(),
                         "tasks": tasks.iter().map(|t| json!({ "id": t.id, "title": t.title, "state": t.observed, "createdAt": t.created_at })).collect::<Vec<_>>(),
-                        "gates": gates.iter().map(|g| json!({ "id": g.id, "kind": g.kind, "task": g.task_id, "createdAt": g.created_at })).collect::<Vec<_>>(),
+                        "gates": gates,
+                        "proposals": proposals,
+                        "canDecide": why.is_none(),
+                        "why": why,
                     }),
                 ))
             }
@@ -492,6 +652,7 @@ impl Tasks {
                     Err(TrySendError::Disconnected(_)) => Err(fail(503, "the phone page is off")),
                 }
             }
+            ("POST", "/v1/decide") => self.phone_web_decide(device, name, req, lan),
             _ => Err(fail(404, "no such path")),
         }
     }
@@ -646,8 +807,8 @@ mod tests {
         let (t, _d, port) = on("tsname", json!({ "reply": "", "actions": [] }));
         let ts = "GET / HTTP/1.1\r\nHost: mac.tail1234.ts.net\r\nOrigin: https://mac.tail1234.ts.net";
         assert_eq!(call(port, ts, "").0, 403);
-        assert!(t.phone_web_set(&PhoneWebSet { ts_name: Some("evil.example".into()), lan: None }, CLIENT_DESKTOP).is_err());
-        t.phone_web_set(&PhoneWebSet { ts_name: Some("Mac.tail1234.ts.net.".into()), lan: None }, CLIENT_DESKTOP).unwrap();
+        assert!(t.phone_web_set(&PhoneWebSet { ts_name: Some("evil.example".into()), lan: None, ..Default::default() }, CLIENT_DESKTOP).is_err());
+        t.phone_web_set(&PhoneWebSet { ts_name: Some("Mac.tail1234.ts.net.".into()), lan: None, ..Default::default() }, CLIENT_DESKTOP).unwrap();
         assert_eq!(call(port, ts, "").0, 200);
     }
 
@@ -656,8 +817,8 @@ mod tests {
         let (t, _d, port) = on("lan", json!({ "reply": "", "actions": [] }));
         let st = t.phone_web_status(CLIENT_DESKTOP).unwrap();
         assert_eq!((st.lan, st.lan_address), (false, None), "off unless turned on");
-        t.phone_web_set(&PhoneWebSet { ts_name: Some("mac.tail1.ts.net".into()), lan: None }, CLIENT_DESKTOP).unwrap();
-        let st = t.phone_web_set(&PhoneWebSet { ts_name: None, lan: Some(true) }, CLIENT_DESKTOP).unwrap();
+        t.phone_web_set(&PhoneWebSet { ts_name: Some("mac.tail1.ts.net".into()), lan: None, ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        let st = t.phone_web_set(&PhoneWebSet { ts_name: None, lan: Some(true), ..Default::default() }, CLIENT_DESKTOP).unwrap();
         assert_eq!(st.ts_name.as_deref(), Some("mac.tail1.ts.net"), "a field not given is kept");
         let addr: SocketAddr = st.lan_address.expect("it listens on the home network").parse().unwrap();
         let loopback = st.port.unwrap();
@@ -670,7 +831,7 @@ mod tests {
         let (status, _) = call(addr.port(), &format!("GET /v1/overview HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}"), "");
         assert_eq!(status, 200, "a paired phone reads on the home network too");
         assert_eq!(post(loopback, "/v1/messages", &token, r#"{"text":"hi"}"#).0, 202);
-        let st = t.phone_web_set(&PhoneWebSet { ts_name: None, lan: Some(false) }, CLIENT_DESKTOP).unwrap();
+        let st = t.phone_web_set(&PhoneWebSet { ts_name: None, lan: Some(false), ..Default::default() }, CLIENT_DESKTOP).unwrap();
         assert_eq!(st.lan_address, None);
         wait_for("the home network port to close", || TcpStream::connect(addr).is_err());
         // the main port, which tailscale serve points at, and the conversation stay through both switches
@@ -685,7 +846,7 @@ mod tests {
         // switched off: an address opens nothing
         t.phone_web_lan_follow(here);
         assert_eq!(t.phone_web_status(CLIENT_DESKTOP).unwrap().lan_address, None);
-        let first = t.phone_web_set(&PhoneWebSet { ts_name: None, lan: Some(true) }, CLIENT_DESKTOP).unwrap().lan_address.unwrap();
+        let first = t.phone_web_set(&PhoneWebSet { ts_name: None, lan: Some(true), ..Default::default() }, CLIENT_DESKTOP).unwrap().lan_address.unwrap();
         let token = pair(&t, port, "Pixel");
         assert_eq!(post(port, "/v1/messages", &token, r#"{"text":"hi"}"#).0, 202);
         // the same address again: the same listener
@@ -707,6 +868,155 @@ mod tests {
         // the main port and the conversation never moved
         assert_eq!(st.port, Some(port));
         assert!(get(port, "/v1/messages", &token).1.contains("\"hi\""));
+    }
+
+    fn decide(port: u16, host: &str, token: &str, body: Value) -> (u16, Value) {
+        let (status, b) = call(port, &format!("POST /v1/decide HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}"), &body.to_string());
+        (status, serde_json::from_str(&b).unwrap_or(Value::Null))
+    }
+
+    fn set(t: &Tasks, a: PhoneWebSet) -> Result<PhoneWebState, ErrorBody> {
+        t.phone_web_set(&a, CLIENT_DESKTOP)
+    }
+
+    /// A Task with a `before_run` gate that waits: what a phone may decide.
+    fn gate(t: &Tasks) -> String {
+        let cwd = std::env::temp_dir().to_string_lossy().to_string();
+        let task = t.create(&NewTask { title: "Ship it".into(), prompt: "p".into(), cwd, repo: None, legacy: None, grant: None }).unwrap();
+        t.store.gate_ensure(&task.id, GateKind::BeforeRun, None).unwrap().0.id
+    }
+
+    #[test]
+    fn a_phone_decides_only_with_the_pin_and_five_wrong_pins_lock_it_until_the_app_unlocks() {
+        let (t, _d, port) = on("pin", json!({ "reply": "", "actions": [] }));
+        let host = format!("127.0.0.1:{port}");
+        let token = pair(&t, port, "Pixel");
+        let g = gate(&t);
+        let ask = |pin: &str| decide(port, &host, &token, json!({ "kind": "gate", "id": g, "approve": true, "pin": pin }));
+        let (status, v) = ask("123456");
+        assert_eq!((status, v["code"].as_str()), (403, Some("no_pin")), "no PIN: no phone decides");
+        for bad in ["12345", "1234567890123", "12345a", " 123456"] {
+            assert!(set(&t, PhoneWebSet { pin: Some(bad.into()), ..Default::default() }).is_err(), "{bad}");
+        }
+        let st = set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        assert!(st.approvals && st.pin_set && !st.pin_locked);
+        // what a Desktop sends a host before D2 when it saves the tailnet name: no field that host would refuse
+        assert_eq!(serde_json::to_value(PhoneWebSet { ts_name: Some("a.ts.net".into()), ..Default::default() }).unwrap(), json!({ "tsName": "a.ts.net", "lan": null }));
+        // the PIN is only a salted hash on the host, and turning the page off and on keeps it
+        let db = std::fs::read(_d.join("host.db")).unwrap();
+        assert!(!db.windows(6).any(|w| w == b"482913"));
+        t.phone_web_enable(false, CLIENT_DESKTOP).unwrap();
+        let port = t.phone_web_enable(true, CLIENT_DESKTOP).unwrap().port.unwrap();
+        let host = format!("127.0.0.1:{port}");
+        let ask = |pin: &str| decide(port, &host, &token, json!({ "kind": "gate", "id": g, "approve": true, "pin": pin }));
+        assert!(t.phone_web_status(CLIENT_DESKTOP).unwrap().pin_set);
+        // a wrong PIN counts; a right one starts the count again
+        for left in [4, 3] {
+            let (status, v) = ask("000000");
+            assert_eq!((status, v["code"].as_str(), v["left"].as_u64()), (403, Some("wrong_pin"), Some(left)));
+        }
+        let (status, v) = decide(port, &host, &token, json!({ "kind": "gate", "id": "gt-nope", "approve": true, "pin": "482913" }));
+        assert_eq!((status, v["code"].as_str()), (404, Some("not_found")));
+        // guesses sent at once count one by one: never more than five, then locked
+        let guesses: Vec<_> = (0..12).map(|_| { let (h, tk, g) = (host.clone(), token.clone(), g.clone()); std::thread::spawn(move || decide(port, &h, &tk, json!({ "kind": "gate", "id": g, "approve": true, "pin": "000000" })).0) }).collect();
+        let statuses: Vec<u16> = guesses.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(statuses.iter().filter(|s| **s == 403).count(), 4, "{statuses:?}");
+        assert!(statuses.iter().all(|s| matches!(s, 403 | 423)), "{statuses:?}");
+        let (status, v) = ask("482913");
+        assert_eq!((status, v["code"].as_str()), (423, Some("locked")), "locked: the right PIN does not open it");
+        assert!(t.phone_web_status(CLIENT_DESKTOP).unwrap().pin_locked);
+        assert_eq!(t.store.gate_get(&g).unwrap().unwrap().state, GateState::Pending);
+        t.phone_web_unlock(CLIENT_DESKTOP).unwrap();
+        let (status, v) = ask("482913");
+        assert_eq!(status, 200, "{v}");
+        let done = t.store.gate_get(&g).unwrap().unwrap();
+        assert_eq!((done.state, done.decided_by.as_deref()), (GateState::Approved, Some("phone:Pixel")));
+        let (status, v) = ask("482913");
+        assert_eq!((status, v["code"].as_str()), (409, Some("decided")));
+        // an empty PIN takes it away
+        assert!(!set(&t, PhoneWebSet { pin: Some(String::new()), ..Default::default() }).unwrap().pin_set);
+    }
+
+    #[test]
+    fn a_phone_decides_its_own_proposals_with_all_of_them_shown_and_no_other_phones() {
+        let dir = std::env::temp_dir().join(format!("ikw-decide-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = dir.to_string_lossy().to_string();
+        let (t, _d, port) = on("decideprop", json!({ "reply": "", "actions": [] }));
+        let host = format!("127.0.0.1:{port}");
+        t.phone_enable_host();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], start: Default::default() }, CLIENT_DESKTOP).unwrap();
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        let (mine, other) = (pair(&t, port, "Pixel"), pair(&t, port, "iPhone"));
+        let devices = t.phone_web_status(CLIENT_DESKTOP).unwrap().devices;
+        let owner_id = |n: &str| format!("{PHONE_WEB_PREFIX}{}", devices.iter().find(|d| d.name == n).unwrap().id);
+        let (pixel, iphone_owner) = (owner_id("Pixel"), owner_id("iPhone"));
+        t.phone_propose(&json!([{ "type": "task", "title": "Fix it", "prompt": "fix the login", "cwd": cwd }, { "type": "task", "title": "Theirs", "prompt": "p", "cwd": cwd }]), &Owner { id: &pixel, name: "Pixel" });
+        let ids: Vec<String> = t.store.api_requests(Some("pending")).unwrap().into_iter().map(|r| r.id).collect();
+        let theirs = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.body["title"] == "Theirs").unwrap().id;
+        t.store.api_request_move(&theirs, "pending", "rejected", None, None).unwrap();
+        t.phone_propose(&json!([{ "type": "task", "title": "Theirs", "prompt": "p", "cwd": cwd }]), &Owner { id: &iphone_owner, name: "iPhone" });
+        let (_, body) = get(port, "/v1/overview", &mine);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let shown = v["proposals"].as_array().unwrap();
+        assert_eq!(shown.len(), 1, "only this phone's, only waiting: {body}");
+        assert_eq!((shown[0]["title"].as_str(), shown[0]["prompt"].as_str(), shown[0]["cwd"].as_str()), (Some("Fix it"), Some("fix the login"), Some(cwd.as_str())));
+        assert_eq!((v["canDecide"].as_bool(), v["why"].as_str()), (Some(true), None));
+        let id = shown[0]["id"].as_str().unwrap().to_string();
+        assert!(ids.contains(&id));
+        let iphone = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.id != id).unwrap().id;
+        let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": iphone, "approve": true, "pin": "482913" }));
+        assert_eq!((status, v["code"].as_str()), (404, Some("not_found")), "another phone's proposal is not this one's");
+        let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": id, "approve": true, "pin": "482913" }));
+        assert_eq!(status, 200, "{v}");
+        let made = t.store.api_request(&id).unwrap().unwrap();
+        assert_eq!(made.state, "approved");
+        assert_eq!(t.task(made.result.as_deref().unwrap()).unwrap().title, "Fix it", "a Task is made, not run");
+        let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": id, "approve": false, "pin": "482913" }));
+        assert_eq!((status, v["code"].as_str()), (409, Some("decided")));
+        let (status, _) = decide(port, &host, &other, json!({ "kind": "proposal", "id": iphone, "approve": false, "pin": "482913" }));
+        assert_eq!(status, 200);
+        assert_eq!(t.store.api_request(&iphone).unwrap().unwrap().state, "rejected");
+    }
+
+    #[test]
+    fn the_home_network_decides_only_where_the_user_allowed_it_and_a_new_address_turns_that_off() {
+        let (t, _d, port) = on("landecide", json!({ "reply": "", "actions": [] }));
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        assert!(set(&t, PhoneWebSet { lan_approve: Some(true), ..Default::default() }).is_err(), "not without the home network's port");
+        let addr = set(&t, PhoneWebSet { lan: Some(true), ..Default::default() }).unwrap().lan_address.unwrap();
+        let token = pair(&t, port, "Pixel");
+        let g = gate(&t);
+        let lan_port: u16 = addr.rsplit(':').next().unwrap().parse().unwrap();
+        let ask = || decide(lan_port, &addr, &token, json!({ "kind": "gate", "id": g, "approve": false, "pin": "482913" }));
+        let (status, v) = ask();
+        assert_eq!((status, v["code"].as_str()), (403, Some("lan")));
+        let overview = |p: u16, h: &str| serde_json::from_str::<Value>(&call(p, &format!("GET /v1/overview HTTP/1.1\r\nHost: {h}\r\nAuthorization: Bearer {token}"), "").1).unwrap();
+        assert_eq!(overview(lan_port, &addr)["why"].as_str(), Some("lan"));
+        assert_eq!(overview(port, &format!("127.0.0.1:{port}"))["canDecide"].as_bool(), Some(true), "through the loopback port it may");
+        assert_eq!(t.store.phone_web_pin().unwrap().wrong, 0, "no PIN was weighed");
+        assert!(set(&t, PhoneWebSet { lan_approve: Some(true), ..Default::default() }).unwrap().lan_approve);
+        // the machine leaves the network: allowing it goes with the address, and coming back does not bring it back
+        t.phone_web_lan_follow(None);
+        t.phone_web_lan_follow(Some(IpAddr::from([127, 0, 0, 1])));
+        let st = t.phone_web_status(CLIENT_DESKTOP).unwrap();
+        assert!(!st.lan_approve && st.lan_address.is_some());
+        let addr = st.lan_address.unwrap();
+        let lan_port: u16 = addr.rsplit(':').next().unwrap().parse().unwrap();
+        let (status, v) = decide(lan_port, &addr, &token, json!({ "kind": "gate", "id": g, "approve": false, "pin": "482913" }));
+        assert_eq!((status, v["code"].as_str()), (403, Some("lan")));
+        set(&t, PhoneWebSet { lan_approve: Some(true), ..Default::default() }).unwrap();
+        let (status, v) = decide(lan_port, &addr, &token, json!({ "kind": "gate", "id": g, "approve": false, "pin": "482913" }));
+        assert_eq!(status, 200, "{v}");
+        // the host starts listening again with another address stored (as if it had been allowed on another network): it is off
+        t.store.phone_web_lan_approve(Some("192.168.77.7")).unwrap();
+        t.phone_web_enable(false, CLIENT_DESKTOP).unwrap();
+        assert!(!t.phone_web_enable(true, CLIENT_DESKTOP).unwrap().lan_approve);
+        assert_eq!(t.store.phone_web_pin().unwrap().lan_approve_ip, None);
+        set(&t, PhoneWebSet { lan_approve: Some(true), ..Default::default() }).unwrap();
+        // turning the home network off turns approving from it off too
+        assert!(!set(&t, PhoneWebSet { lan: Some(false), ..Default::default() }).unwrap().lan_approve);
+        assert_eq!(t.store.phone_web_pin().unwrap().lan_approve_ip, None);
     }
 
     #[test]

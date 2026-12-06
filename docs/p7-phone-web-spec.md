@@ -73,7 +73,8 @@ Spec chốt 2026-12-06 (xem mục 8 cho điều cần người dùng xác nhận
   - không còn địa chỉ: đóng listener, và Cài đặt nói lý do.
   - Port chính và hội thoại giữ nguyên.
   - Địa chỉ mới là một origin mới, nên điện thoại phải gắn lại. Máy cũ vẫn nằm trong danh sách và vẫn tính vào giới hạn 10 máy, cho tới khi bị thu hồi.
-  - Câu hỏi đó chỉ nói về xem và chat. Chưa hỏi người dùng có cho "Cho duyệt qua mạng nội bộ" đi theo máy sang mạng lạ không: hỏi trước D2.
+  - Câu hỏi đó chỉ nói về xem và chat. Quyền duyệt được hỏi riêng, ở mục dưới.
+- 2026-12-06, công tắc "Cho duyệt qua mạng nội bộ" tự tắt khi địa chỉ mạng nội bộ đổi. Xem và chat vẫn đi theo máy. Muốn duyệt qua WiFi ở mạng mới, người dùng phải bật lại công tắc trong Cài đặt và xác nhận cảnh báo. Luật thật: công tắc tắt khi địa chỉ của máy đổi hoặc mất. Nếu một mạng khác cho máy đúng địa chỉ cũ (ví dụ 192.168.1.5 ở nhà và ở quán), host không phân biệt được, và công tắc vẫn bật (mục 11).
 
 ## 9. Chưa kiểm
 
@@ -150,3 +151,51 @@ D1 xong. Chưa kiểm trên máy thật:
 - macOS có hỏi firewall khi port mạng nội bộ mở hay không;
 - trang chạy với host thật trong trình duyệt (test chỉ dùng API giả; các trường và trạng thái đã được so tay với `phone_web.rs`);
 - trang trên một điện thoại thật.
+
+## 11. Thiết kế D2 (IKE-192)
+
+Host:
+
+- Migration 20 thêm vào `phone_web` các cột:
+  - `pin_hash`, `pin_salt`: PIN được băm SHA-256 với một salt ngẫu nhiên. Host không giữ PIN.
+  - `pin_wrong`: số lần nhập sai, tính chung cho mọi máy (sau `tailscale serve`, mọi yêu cầu đến từ cùng một IP). Tới 5 lần thì khóa duyệt từ điện thoại. Chỉ app mở khóa được, và mở khóa thì đếm lại từ 0. Nhập đúng PIN cũng đếm lại từ 0.
+- Các cột PIN, `pin_wrong` và `lan_approve_ip` được ghi bằng `UPDATE` riêng từng cột, không ghi lại cả hàng. Việc kiểm khóa, so PIN và tăng đếm sai chạy dưới một mutex, nên nhiều yêu cầu song song không vượt được giới hạn 5 lần.
+  - `lan_approve_ip`: địa chỉ mạng nội bộ lúc người dùng bật "Cho duyệt qua mạng nội bộ". Không có giá trị nghĩa là công tắc tắt.
+- Một yêu cầu duyệt đến từ port mạng nội bộ chỉ được nhận khi `lan_approve_ip` bằng địa chỉ của listener đang nghe. Mỗi lần listener mạng nội bộ mở trên một địa chỉ khác `lan_approve_ip`, hoặc không mở được, host xóa `lan_approve_ip`, nên công tắc tự tắt. Điều này xảy ra khi máy đổi mạng, mất mạng, hoặc host khởi động lại ở một mạng khác. Cách này đúng cả khi host khởi động lại ở một mạng khác.
+- Giới hạn: hai mạng khác nhau có thể cho máy cùng một địa chỉ (ví dụ 192.168.1.5 ở nhà và ở quán). Trường hợp đó host không phân biệt được. Muốn phân biệt phải đọc thêm gateway hoặc tên WiFi; chưa làm.
+- `GET /v1/overview` thêm:
+  - `proposals`: các đề xuất đang chờ của chính máy này (owner `phone-web:<id>`). Mỗi đề xuất gửi đủ những gì người dùng duyệt: loại, tiêu đề, thư mục, prompt (task), hoặc quy trình, ticket, việc và cách chạy (run, cùng dòng mà thẻ Discord hiện);
+  - mỗi gate kèm tiêu đề task, và tên lần chạy với gate chặng;
+  - `canDecide`: có PIN, chưa khóa, và (port loopback, hoặc port mạng nội bộ với công tắc duyệt hợp lệ).
+- `POST /v1/decide` nhận `{kind: "proposal"|"gate", id, approve, pin}`. Cả duyệt lẫn từ chối đều cần PIN. Mỗi lỗi có một `code` để trang phân biệt (`lan`, `no_pin`, `locked`, `wrong_pin`, `not_found`, `decided`). Các bước kiểm theo thứ tự:
+  1. Yêu cầu từ mạng nội bộ mà công tắc duyệt không hợp lệ: 403.
+  2. Chưa đặt PIN: 403.
+  3. Đã khóa: 423.
+  4. PIN sai: 403, và tăng đếm sai.
+  5. Không có đề xuất hoặc gate đó, hoặc đề xuất không phải của máy này: 404.
+  6. Đã được quyết định rồi: 409.
+- Đề xuất: phần thân của `phone_decide` (bot Discord) được tách thành một hàm dùng chung, nhận request đã tìm được. Duyệt task thì tạo task, chưa chạy. Duyệt chạy quy trình thì chạy theo hồ sơ của bot. `decided_by` là `phone:<tên máy>`.
+- Đề xuất của trang hết hạn sau 30 phút, như đề xuất có mã của Discord. Sau đó chúng bị từ chối với lý do `expired`, cả trên trang lẫn trong app.
+- Gate: phần thân của `gate_decide` được tách thành một hàm riêng tư nhận `by`. Desktop vẫn gọi với `desktop`; điện thoại gọi với `phone:<tên máy>`. `gate_decide` vẫn từ chối mọi client không phải Desktop.
+- Nhật ký: `phone.decided` (máy, loại, id, quyết định), `phone.pin_wrong`, `phone.pin_locked`. Không bao giờ ghi PIN.
+- `phone_web.set` thêm hai trường:
+  - `pin`: chuỗi rỗng xóa PIN; nếu có, PIN phải từ 6 tới 12 chữ số. Đặt PIN mới thì đếm sai về 0 và mở khóa.
+  - `lanApprove`: chỉ bật được khi listener mạng nội bộ đang nghe; bật thì ghi lại địa chỉ hiện tại.
+- Lệnh mới `phone_web.unlock`. State thêm `pinSet`, `pinLocked`, `lanApprove`. State có thêm cờ `approvals`, chỉ host mới gửi. Với một host cũ, cờ này là false, nên Cài đặt không hiện ô PIN. Ngoài ra, `phone_web.set` của host cũ từ chối trường lạ (`deny_unknown_fields`), nên không có chuyện PIN bị bỏ qua mà không báo.
+
+Cài đặt:
+
+- Ô đặt PIN (`type=password`, `inputmode=numeric`), nút xóa PIN, dòng báo "Đã khóa" kèm nút mở khóa.
+- Công tắc "Cho duyệt qua mạng nội bộ", chỉ hiện khi mạng nội bộ đang bật. Trước khi bật có hộp cảnh báo: trên http thường, PIN và token đi không mã hóa; công tắc tự tắt khi địa chỉ của máy đổi hoặc mất, nhưng không biết được một mạng khác cho máy đúng địa chỉ cũ.
+
+Trang:
+
+- Tab Tình hình có thêm "Đề xuất của bot". Đề xuất và gate có nút Duyệt và Từ chối khi `canDecide` đúng. Khi không, trang ghi lý do: chưa có PIN, đã khóa, hoặc đang ở mạng nội bộ nên phải duyệt qua Tailscale.
+- Bấm nút thì một form hỏi PIN hiện ra. Form có `autocomplete=off` và xóa PIN ngay sau khi gửi. Trang không lưu PIN. Khi `canDecide` sai, form PIN không bao giờ hiện, để PIN không đi qua mạng rồi mới bị từ chối.
+
+Các bước:
+
+1. Host: PIN, khóa, công tắc duyệt mạng nội bộ, `/v1/decide`, tách hàm dùng chung cho đề xuất và gate, test Rust. Đã xong: 3 test mới. Test thứ nhất: PIN và khóa, gồm 12 lần đoán song song mà chỉ 4 lần được tính là sai trước khi khóa. Test thứ hai: đề xuất của chính máy, có đủ nội dung, và không quyết được đề xuất của máy khác. Test thứ ba: mạng nội bộ duyệt được chỉ ở địa chỉ được cho phép, và đổi địa chỉ thì tắt.
+2. Cài đặt: PIN, mở khóa, công tắc duyệt mạng nội bộ, e2e.
+3. Trang: nút duyệt, form PIN, Playwright.
+

@@ -224,7 +224,12 @@ CREATE TABLE phone_web (
     ts_name TEXT
 );",
 // 19: the phone page on the home network too (Phase 7, D1 step 3), off unless the user turns it on
-"ALTER TABLE phone_web ADD COLUMN lan INTEGER NOT NULL DEFAULT 0;"];
+"ALTER TABLE phone_web ADD COLUMN lan INTEGER NOT NULL DEFAULT 0;",
+// 20: approving from the phone page (Phase 7, D2): the PIN (salted hash), wrong tries, and the address the home network may approve from
+"ALTER TABLE phone_web ADD COLUMN pin_hash TEXT;
+ ALTER TABLE phone_web ADD COLUMN pin_salt TEXT;
+ ALTER TABLE phone_web ADD COLUMN pin_wrong INTEGER NOT NULL DEFAULT 0;
+ ALTER TABLE phone_web ADD COLUMN lan_approve_ip TEXT;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -446,6 +451,16 @@ pub struct PhoneWebRow {
     pub ts_name: Option<String>,
     /// It listens on the home network too (plain http), as well as on 127.0.0.1.
     pub lan: bool,
+}
+
+/// What approving from the phone page needs: the PIN as a salted SHA-256, the wrong tries, and the home network address approving is
+/// allowed from (none: only through the loopback port).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PhoneWebPin {
+    pub hash: Option<String>,
+    pub salt: Option<String>,
+    pub wrong: u32,
+    pub lan_approve_ip: Option<String>,
 }
 
 /// The phone bot's one paired account.
@@ -1179,11 +1194,12 @@ impl Store {
         c.query_row("SELECT 1 FROM api_requests WHERE token_id = ?1 AND code = ?2 AND state = 'pending'", params![PHONE_TOKEN, code], |_| Ok(())).optional().map(|r| r.is_some()).map_err(db_err)
     }
 
-    /// Proposals with a code that waited since before `before` are rejected: a code does not stay good for ever.
+    /// Proposals with a code, and the phone page's (decided by a button), that waited since before `before` are rejected: neither stays good
+    /// for ever. `phone-web:` is `PHONE_WEB_PREFIX`.
     pub fn phone_proposals_expire(&self, before: &str) -> Result<usize, String> {
         let c = self.conn.lock().unwrap();
         c.execute(
-            "UPDATE api_requests SET state = 'rejected', reason = 'expired', decided_at = ?3 WHERE token_id = ?1 AND state = 'pending' AND code IS NOT NULL AND created_at < ?2",
+            "UPDATE api_requests SET state = 'rejected', reason = 'expired', decided_at = ?3 WHERE state = 'pending' AND created_at < ?2 AND ((token_id = ?1 AND code IS NOT NULL) OR token_id LIKE 'phone-web:%')",
             params![PHONE_TOKEN, before, now_iso()],
         )
         .map_err(db_err)
@@ -1243,9 +1259,41 @@ impl Store {
         c.query_row("SELECT enabled, ts_name, lan FROM phone_web WHERE id = 1", [], |r| Ok(PhoneWebRow { enabled: r.get(0)?, ts_name: r.get(1)?, lan: r.get(2)? })).optional().map(Option::unwrap_or_default).map_err(db_err)
     }
 
+    /// The switches only: the PIN and the approval address are written by their own calls, so this never puts back an old count of them.
     pub fn phone_web_put(&self, row: &PhoneWebRow) -> Result<(), String> {
         let c = self.conn.lock().unwrap();
-        c.execute("INSERT OR REPLACE INTO phone_web (id, enabled, ts_name, lan) VALUES (1, ?1, ?2, ?3)", params![row.enabled, row.ts_name, row.lan]).map(|_| ()).map_err(db_err)
+        c.execute(
+            "INSERT INTO phone_web (id, enabled, ts_name, lan) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, ts_name = excluded.ts_name, lan = excluded.lan",
+            params![row.enabled, row.ts_name, row.lan],
+        )
+        .map(|_| ())
+        .map_err(db_err)
+    }
+
+    /// The PIN's hash and salt, and the wrong tries since it was set or last right.
+    pub fn phone_web_pin(&self) -> Result<PhoneWebPin, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT pin_hash, pin_salt, pin_wrong, lan_approve_ip FROM phone_web WHERE id = 1", [], |r| Ok(PhoneWebPin { hash: r.get(0)?, salt: r.get(1)?, wrong: r.get(2)?, lan_approve_ip: r.get(3)? }))
+            .optional()
+            .map(Option::unwrap_or_default)
+            .map_err(db_err)
+    }
+
+    /// A new PIN (or none): the wrong tries start again.
+    pub fn phone_web_pin_set(&self, hash: Option<&str>, salt: Option<&str>) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("INSERT OR IGNORE INTO phone_web (id, enabled) VALUES (1, 0)", []).map_err(db_err)?;
+        c.execute("UPDATE phone_web SET pin_hash = ?1, pin_salt = ?2, pin_wrong = 0 WHERE id = 1", params![hash, salt]).map(|_| ()).map_err(db_err)
+    }
+
+    pub fn phone_web_pin_wrong(&self, wrong: u32) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE phone_web SET pin_wrong = ?1 WHERE id = 1", [wrong]).map(|_| ()).map_err(db_err)
+    }
+
+    pub fn phone_web_lan_approve(&self, ip: Option<&str>) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE phone_web SET lan_approve_ip = ?1 WHERE id = 1", [ip]).map(|_| ()).map_err(db_err)
     }
 
     pub fn phone_delete(&self) -> Result<(), String> {
@@ -1491,6 +1539,22 @@ mod tests {
 
     fn new_task(title: &str) -> NewTask {
         NewTask { title: title.into(), prompt: "do it".into(), cwd: "/tmp/repo".into(), repo: None, legacy: None, grant: None }
+    }
+
+    #[test]
+    fn the_phone_pages_proposals_and_discords_coded_ones_expire_and_no_others() {
+        let d = dir("expire");
+        let s = Store::open(&d).unwrap();
+        let body = serde_json::json!({ "title": "t" });
+        let token = s.api_token_add("bot", "hash", &["tasks.write".to_string()]).unwrap();
+        let api = s.api_request_add(&token, "task", &body, 20).unwrap().unwrap();
+        let page = s.phone_proposal_add(&Owner { id: "phone-web:dev-1", name: "Pixel" }, "task", &body, None, 20).unwrap().unwrap();
+        let coded = s.phone_proposal_add(&DISCORD, "task", &body, Some("123456"), 20).unwrap().unwrap();
+        let uncoded = s.phone_proposal_add(&DISCORD, "task", &body, None, 20).unwrap().unwrap();
+        assert_eq!(s.phone_proposals_expire("9999-01-01T00:00:00Z").unwrap(), 2);
+        let state = |id: &str| s.api_request(id).unwrap().unwrap().state;
+        assert_eq!([state(&api.id), state(&page.id), state(&coded.id), state(&uncoded.id)], ["pending", "rejected", "rejected", "pending"]);
+        assert_eq!(PHONE_WEB_PREFIX, "phone-web:", "the query names the prefix as written");
     }
 
     #[test]
