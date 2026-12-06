@@ -91,6 +91,7 @@ pub fn host_cli(args: Vec<String>) -> i32 {
                 2
             }
         },
+        Some(host::tasks::voice::FLAG) => host::tasks::voice::decode_cli(args.get(1).map(String::as_str), args.get(2).map(String::as_str)),
         Some("version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             0
@@ -108,6 +109,9 @@ pub fn cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--host") {
         return Some(host::run_cli(&args[2..], true));
+    }
+    if args.get(1).map(String::as_str) == Some(host::tasks::voice::FLAG) {
+        return Some(host::tasks::voice::decode_cli(args.get(2).map(String::as_str), args.get(3).map(String::as_str)));
     }
     if args.get(1).map(String::as_str) == Some(adapter_hook::FLAG) {
         return Some(adapter_hook::run(args.get(2).map(String::as_str), args.get(3).map(String::as_str)));

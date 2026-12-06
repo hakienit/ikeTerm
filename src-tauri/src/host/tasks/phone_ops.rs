@@ -205,10 +205,20 @@ impl Tasks {
         if a.dirs.len() > DIRS_MAX {
             return Err(bad("at most 50 folders"));
         }
-        for d in &a.dirs {
+        let absolute = |d: &str| {
             let path = std::path::Path::new(d);
-            if d.is_empty() || d.len() > crate::host::store::PATH_MAX || !path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir)) || d.chars().any(char::is_control) {
-                return Err(bad("a folder is an absolute path without .. (at most 4096 bytes)"));
+            !d.is_empty() && d.len() <= crate::host::store::PATH_MAX && path.is_absolute() && !path.components().any(|c| matches!(c, std::path::Component::ParentDir)) && !d.chars().any(char::is_control)
+        };
+        if !a.dirs.iter().all(|d| absolute(d)) {
+            return Err(bad("a folder is an absolute path without .. (at most 4096 bytes)"));
+        }
+        if let Some(v) = &a.voice {
+            // the host runs these: they are files of this machine, named whole, never looked up on a PATH
+            if ![Some(&v.whisper), Some(&v.model), v.ffmpeg.as_ref()].into_iter().flatten().all(|p| absolute(p) && std::path::Path::new(p).is_file()) {
+                return Err(bad("whisper-cli, the model and ffmpeg are absolute paths of files on this machine"));
+            }
+            if v.language != "auto" && !((2..=8).contains(&v.language.len()) && v.language.bytes().all(|b| b.is_ascii_lowercase())) {
+                return Err(bad("the language is auto or a code like vi"));
             }
         }
         let s = &a.start;

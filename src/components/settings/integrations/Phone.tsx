@@ -22,9 +22,13 @@ type PhoneState = {
   running: boolean;
   pairingCode?: string | null;
   error?: string | null;
+  /** The host hears voice messages (C3). */
+  voice?: boolean;
 };
 
-type Profile = { dirs: string[]; start: Parameters<typeof settingsOf>[0] };
+type Voice = { whisper: string; model: string; language: string; ffmpeg?: string };
+type Profile = { dirs: string[]; start: Parameters<typeof settingsOf>[0]; voice?: Voice };
+const NO_VOICE: Voice = { whisper: "", model: "", language: "auto", ffmpeg: "" };
 
 /**
  * Settings › Integrations › Phone bot (Phase 7, C1): ask the bot from a Discord DM on a phone. The bot runs in this machine's host, so it
@@ -42,6 +46,16 @@ export function Phone() {
   const [dirs, setDirs] = useState<string | null>(null);
   const [set, setSet] = useState<RunSettings>(DEFAULT_RUN_SETTINGS);
   const [savedProfile, setSavedProfile] = useState(false);
+  /** Voice messages (C3): off, or the paths of the user's whisper.cpp. Saved with the rest of the profile. */
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [voice, setVoice] = useState<Voice>(NO_VOICE);
+  const [savedVoice, setSavedVoice] = useState(false);
+  const showProfile = (p: Profile) => {
+    setDirs(p.dirs.join("\n"));
+    setSet(settingsOf(p.start));
+    setVoiceOn(!!p.voice);
+    setVoice({ ...NO_VOICE, ...p.voice });
+  };
   async function load() {
     try {
       setState(await invoke<PhoneState>("phone_status"));
@@ -53,15 +67,19 @@ export function Phone() {
   useEffect(() => void load(), []);
   useEffect(() => {
     invoke<Profile>("phone_profile_get")
-      .then((p) => {
-        setDirs(p.dirs.join("\n"));
-        setSet(settingsOf(p.start));
-      })
+      .then(showProfile)
       .catch(() => setDirs(null));
   }, []);
   const errors = settingsErrors(set);
-  const saveProfile = () =>
+  // one profile: each Save sends all of it, so saving the folders never drops the voice settings, nor the reverse
+  const saveProfile = (saved: (ok: boolean) => void) =>
     run(async () => {
+      const v = {
+        whisper: voice.whisper.trim(),
+        model: voice.model.trim(),
+        language: voice.language.trim() || "auto",
+        ffmpeg: voice.ffmpeg?.trim() || undefined,
+      };
       const p = await invoke<Profile>("phone_profile_set", {
         profile: {
           dirs: dirs!
@@ -69,11 +87,11 @@ export function Phone() {
             .map((d) => d.trim())
             .filter(Boolean),
           start: settingsArgs(set),
+          ...(voiceOn ? { voice: v } : {}),
         },
       });
-      setDirs(p.dirs.join("\n"));
-      setSet(settingsOf(p.start));
-      setSavedProfile(true);
+      showProfile(p);
+      saved(true);
     });
   // while a code waits, the host is asked until it is typed to the bot
   const waiting = !!state?.pairingCode;
@@ -244,11 +262,68 @@ export function Phone() {
                     type="button"
                     size="sm"
                     disabled={busy || errors.commandLine !== undefined || !!errors.turns || !!errors.seconds}
-                    onClick={() => void saveProfile()}
+                    onClick={() => void saveProfile(setSavedProfile)}
                   >
                     {tr("Lưu")}
                   </Button>
                   {savedProfile && <span className="text-xs text-muted-foreground">{tr("Đã lưu.")}</span>}
+                </span>
+              </div>
+            </SettingRow>
+          )}
+          {dirs !== null && state.voice && (
+            <SettingRow
+              title={tr("Tin thoại")}
+              description={tr(
+                "Bot nghe tin thoại Discord (tối đa 2 phút): whisper.cpp trên máy này chuyển thành chữ, rồi bot trả lời như tin gõ. Cài bằng brew install whisper.cpp, tải một model ggml (ví dụ ggml-small.bin), rồi chỉ đường dẫn đầy đủ. Mã duyệt vẫn phải gõ, nói không duyệt được.",
+              )}
+              keywords="phone bot discord voice whisper ffmpeg tin thoai"
+              stacked
+            >
+              <div className="grid gap-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={voiceOn}
+                    disabled={busy}
+                    onCheckedChange={(v) => {
+                      setVoiceOn(v === true);
+                      setSavedVoice(false);
+                    }}
+                  />
+                  {tr("Nghe tin thoại")}
+                </label>
+                {voiceOn &&
+                  (
+                    [
+                      ["whisper", tr("Đường dẫn whisper-cli"), "/opt/homebrew/bin/whisper-cli"],
+                      ["model", tr("Đường dẫn model"), "/Users/you/models/ggml-small.bin"],
+                      ["language", tr("Ngôn ngữ (auto, vi, en…)"), "auto"],
+                      ["ffmpeg", tr("ffmpeg, khi ikeTerm không tự giải mã được (không bắt buộc)"), "/opt/homebrew/bin/ffmpeg"],
+                    ] as const
+                  ).map(([key, label, hint]) => (
+                    <label key={key} className="grid gap-1 text-xs text-muted-foreground">
+                      {label}
+                      <Input
+                        className="font-mono text-xs"
+                        value={voice[key] ?? ""}
+                        placeholder={hint}
+                        onChange={(e) => {
+                          setVoice((x) => ({ ...x, [key]: e.target.value }));
+                          setSavedVoice(false);
+                        }}
+                      />
+                    </label>
+                  ))}
+                <span className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy || (voiceOn && (!voice.whisper.trim() || !voice.model.trim()))}
+                    onClick={() => void saveProfile(setSavedVoice)}
+                  >
+                    {tr("Lưu")}
+                  </Button>
+                  {savedVoice && <span className="text-xs text-muted-foreground">{tr("Đã lưu.")}</span>}
                 </span>
               </div>
             </SettingRow>

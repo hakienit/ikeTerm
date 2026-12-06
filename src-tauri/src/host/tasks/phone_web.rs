@@ -968,7 +968,7 @@ mod tests {
         let (t, _d, port) = on("decideprop", json!({ "reply": "", "actions": [] }));
         let host = format!("127.0.0.1:{port}");
         t.phone_enable_host();
-        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], start: Default::default() }, CLIENT_DESKTOP).unwrap();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
         set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
         let (mine, other) = (pair(&t, port, "Pixel"), pair(&t, port, "iPhone"));
         let devices = t.phone_web_status(CLIENT_DESKTOP).unwrap().devices;
@@ -1003,7 +1003,7 @@ mod tests {
         // approved, but the folder was taken off the list meanwhile: the reason is said on the page, not left in the Discord bot's card
         t.phone_propose(&json!([{ "type": "task", "title": "Late", "prompt": "p", "cwd": cwd }]), &Owner { id: &pixel, name: "Pixel" });
         let late = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.body["title"] == "Late").unwrap().id;
-        t.phone_profile_set(&PhoneProfile { dirs: vec![], start: Default::default() }, CLIENT_DESKTOP).unwrap();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![], ..Default::default() }, CLIENT_DESKTOP).unwrap();
         let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": late, "approve": true, "pin": "482913" }));
         assert_eq!((status, v["state"].as_str()), (200, Some("failed")), "approved but not made: the page tells it apart");
         assert!(v["message"].as_str().is_some_and(|m| m.contains("no longer one the phone may use")), "{v}");
@@ -1093,7 +1093,7 @@ mod tests {
         let action = json!({ "type": "task", "title": "Fix it", "prompt": "fix", "cwd": cwd });
         let (t, _d, port) = on("chat", json!({ "reply": "Here is a proposal.", "actions": [action] }));
         t.phone_enable_host(); // the profile is the phone bot's: the folders a proposal may name
-        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], start: Default::default() }, CLIENT_DESKTOP).unwrap();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
         let token = pair(&t, port, "Pixel");
         let (status, body) = post(port, "/v1/messages", &token, r#"{"text":"make a task"}"#);
         assert_eq!(status, 202, "{body}");
@@ -1145,7 +1145,7 @@ mod tests {
         let cwd = dir.to_string_lossy().to_string();
         let (t, _d, _) = on("inflight", json!({ "reply": "", "actions": [] }));
         t.phone_enable_host();
-        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], start: Default::default() }, CLIENT_DESKTOP).unwrap();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
         let gate = Arc::new(Mutex::new(()));
         let held = gate.lock().unwrap();
         let (g, asked) = (gate.clone(), Arc::new(AtomicBool::new(false)));

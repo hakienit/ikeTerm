@@ -5,6 +5,7 @@
 //! The host asks Discord, never the other way: one REST poll of one DM, so no port is open. The token is the user's own bot's, read from the
 //! Keychain at each start, and never goes in the database, the event log or a command line. Nothing here may panic: a release build aborts.
 use super::reactions::https_agent;
+use super::voice::{self, Heard};
 use super::{err, from_store, Tasks};
 use crate::host::store::PhoneRow;
 use crate::host_proto::*;
@@ -84,6 +85,8 @@ struct Seam {
     base: String,
     token: String,
     ask: Ask,
+    /// How a clip is decoded: in the test's process (the test binary is not ikeTerm's, so it cannot be the child).
+    decode: voice::Decode,
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -112,9 +115,30 @@ struct Msg {
     author: String,
     bot: bool,
     content: String,
-    /// It carries a file (a voice message): read in C3, not here.
+    /// It carries a file.
     attached: bool,
+    /// It is a voice message (C3).
+    voice: Option<Clip>,
 }
+
+/// A voice message's file, as Discord lists it: where it is, its bytes, and the seconds Discord says it lasts.
+#[derive(Clone)]
+struct Clip {
+    url: String,
+    size: u64,
+    secs: f64,
+}
+
+/// What the worker is handed: words to answer, or a voice message to hear first.
+enum Job {
+    Text(String),
+    Voice(Clip),
+}
+
+/// Discord's message flag of a voice message.
+const IS_VOICE_MESSAGE: u64 = 1 << 13;
+/// Where Discord keeps attachments: a voice message's file is fetched from these only.
+const CDN: &[&str] = &["https://cdn.discordapp.com/", "https://media.discordapp.net/"];
 
 #[derive(Clone)]
 struct Discord {
@@ -185,6 +209,7 @@ impl Discord {
                     bot: m["author"]["bot"].as_bool().unwrap_or(false),
                     content: cut(m["content"].as_str().unwrap_or(""), TEXT_MAX),
                     attached: m["attachments"].as_array().is_some_and(|a| !a.is_empty()),
+                    voice: clip(m),
                 })
             })
             .collect();
@@ -203,6 +228,30 @@ impl Discord {
             }
             r => r.map(|_| ()),
         }
+    }
+}
+
+/// The file of a voice message: the flag, and a first attachment that is audio.
+fn clip(m: &Value) -> Option<Clip> {
+    let a = &m["attachments"][0];
+    if m["flags"].as_u64().unwrap_or(0) & IS_VOICE_MESSAGE == 0 || !a["content_type"].as_str().is_some_and(|t| t.starts_with("audio/")) {
+        return None;
+    }
+    Some(Clip { url: a["url"].as_str()?.to_string(), size: a["size"].as_u64()?, secs: a["duration_secs"].as_f64().unwrap_or(0.0) })
+}
+
+impl Discord {
+    /// A voice message's file: from Discord's file host only, with no token (the URL is signed), no redirect followed, at most 1 MiB.
+    fn fetch(&self, url: &str) -> Result<Vec<u8>, String> {
+        let ours = CDN.iter().any(|p| url.starts_with(p)) || (cfg!(test) && url.starts_with(&format!("{}/", self.base)));
+        if !ours {
+            return Err("the file is not on Discord's file host".into());
+        }
+        let mut r = self.agent.get(url).call().map_err(|e| cut(&e.to_string(), 200))?;
+        if r.status().as_u16() != 200 {
+            return Err(format!("the file host answered {}", r.status().as_u16()));
+        }
+        r.body_mut().with_config().limit(voice::BYTES_MAX).read_to_vec().map_err(|e| cut(&e.to_string(), 200))
     }
 }
 
@@ -357,9 +406,33 @@ impl Tasks {
         (API.to_string(), crate::keychain::get(TOKEN_NAME), Arc::new(move |input: &str| claude_reply(&dir, input)))
     }
 
+    fn phone_decoder(&self) -> voice::Decode {
+        #[cfg(test)]
+        if let Some(s) = self.phone.seam.lock().unwrap().as_ref() {
+            return s.decode.clone();
+        }
+        voice::child_decoder()
+    }
+
+    /// The words of a voice message, or what to tell the phone instead. Why it failed goes to Settings, not to the phone.
+    fn phone_hear(&self, d: &Discord, clip: &Clip) -> Result<String, String> {
+        let Some(v) = self.phone_profile().voice else { return Err(voice_off()) };
+        let heard = d.fetch(&clip.url).and_then(|b| voice::transcribe(&v, &self.phone_decoder(), &self.store.dir().join("voice"), &b));
+        match heard {
+            Ok(Heard::Words(w)) => Ok(cut(&w, TEXT_MAX)),
+            Ok(Heard::Nothing) => Err(tr("Tôi không nghe ra lời nào. Nói lại nhé.", "I heard no words. Say it again.")),
+            Err(e) => {
+                *self.phone.answer_error.lock().unwrap() = Some(cut(&format!("voice: {e}"), 300));
+                Err(tr("Chưa nghe được tin thoại. Lỗi hiện trong ikeTerm › Cài đặt › Bot điện thoại.", "I could not hear the voice message. The error is in ikeTerm › Settings › Phone bot."))
+            }
+        }
+    }
+
     /// The host of this machine opens the bot: it listens again if the user had left it on.
     pub fn phone_enable_host(&self) {
         self.phone.on.store(true, Ordering::Relaxed);
+        // what a host that was killed while it listened to a clip left behind
+        let _ = std::fs::remove_dir_all(self.store.dir().join("voice"));
         if self.store.phone_get().ok().flatten().is_some_and(|r| r.enabled) {
             self.phone_start();
         }
@@ -392,6 +465,7 @@ impl Tasks {
             running: self.phone_running(),
             pairing_code: code,
             error: self.phone.error.lock().unwrap().clone().or_else(|| self.phone.answer_error.lock().unwrap().clone()),
+            voice: true,
         })
     }
 
@@ -482,7 +556,7 @@ impl Tasks {
     }
 
     /// One look at the DM. `Ok(false)` when there is nothing to listen for any more.
-    fn phone_tick(&self, d: &Discord, queue: &std::sync::mpsc::SyncSender<(String, String)>) -> Result<bool, DErr> {
+    fn phone_tick(&self, d: &Discord, queue: &std::sync::mpsc::SyncSender<(String, Job)>) -> Result<bool, DErr> {
         let pairing = {
             let mut g = self.phone.pairing.lock().unwrap();
             if g.as_ref().is_some_and(|p| p.expires <= Instant::now()) {
@@ -536,14 +610,23 @@ impl Tasks {
                 d.send(&row.channel_id, &answer)?;
                 continue;
             }
-            let reply = if m.content.trim().is_empty() {
-                m.attached.then(|| tr("Tôi chỉ đọc chữ lúc này.", "I read text only for now."))
-            } else {
-                match queue.try_send((row.channel_id.clone(), m.content.clone())) {
-                    Ok(()) => None,
-                    Err(TrySendError::Full(_)) => Some(tr("Đang bận, gửi lại sau.", "Busy; send it again later.")),
-                    Err(TrySendError::Disconnected(_)) => return Ok(false),
+            let job = match m.voice {
+                Some(c) if c.secs > voice::SECS_MAX as f64 || c.size > voice::BYTES_MAX => {
+                    Err(tr("Tin thoại dài quá: tôi nghe tối đa 2 phút (1 MB).", "The voice message is too long: I hear at most 2 minutes (1 MB)."))
                 }
+                Some(_) if self.phone_profile().voice.is_none() => Err(voice_off()),
+                Some(c) => Ok(Job::Voice(c)),
+                None if m.content.trim().is_empty() => match m.attached {
+                    true => Err(tr("Tôi chỉ đọc chữ và tin thoại.", "I read text and voice messages only.")),
+                    false => continue,
+                },
+                None => Ok(Job::Text(m.content)),
+            };
+            let reply = match job.map(|j| queue.try_send((row.channel_id.clone(), j))) {
+                Err(r) => Some(r),
+                Ok(Ok(())) => None,
+                Ok(Err(TrySendError::Full(_))) => Some(tr("Đang bận, gửi lại sau.", "Busy; send it again later.")),
+                Ok(Err(TrySendError::Disconnected(_))) => return Ok(false),
             };
             if let Some(r) = reply {
                 d.send(&row.channel_id, &r)?;
@@ -551,6 +634,10 @@ impl Tasks {
         }
         Ok(true)
     }
+}
+
+fn voice_off() -> String {
+    tr("Chưa bật nghe tin thoại: chỉ đường dẫn whisper.cpp và model trong ikeTerm › Cài đặt › Bot điện thoại.", "Voice messages are off: set the paths of whisper.cpp and a model in ikeTerm › Settings › Phone bot.")
 }
 
 fn pause(stop: &AtomicBool, wait: Duration) {
@@ -574,7 +661,7 @@ fn phone_thread(me: Weak<Tasks>, stop: Arc<AtomicBool>) {
     };
     drop(t);
     let d = Discord::new(&base, &token, Duration::from_secs(15));
-    let (tx, rx) = sync_channel::<(String, String)>(QUEUE_MAX);
+    let (tx, rx) = sync_channel::<(String, Job)>(QUEUE_MAX);
     {
         let (d, me, stop, ask) = (d.clone(), me.clone(), stop.clone(), ask);
         std::thread::spawn(move || phone_worker(rx, d, me, stop, ask));
@@ -643,14 +730,33 @@ impl Tasks {
 }
 
 /// Discord's worker: the messages in the order they came, each answered by `phone_answer`, the answer sent to the DM.
-fn phone_worker(rx: Receiver<(String, String)>, d: Discord, me: Weak<Tasks>, stop: Arc<AtomicBool>, ask: Ask) {
+/// A voice message is heard first (outside the one Claude call at a time, so the phone page does not wait on whisper), the user is shown
+/// what was heard, and the words are answered as typed ones. They never go to `phone_decide`: a code is typed, never spoken.
+fn phone_worker(rx: Receiver<(String, Job)>, d: Discord, me: Weak<Tasks>, stop: Arc<AtomicBool>, ask: Ask) {
     let mut convo = Conversation::default();
-    for (channel, text) in rx {
+    for (channel, job) in rx {
         if stop.load(Ordering::Relaxed) {
             break;
         }
         let Some(t) = me.upgrade() else { break };
-        let out = t.phone_answer(&mut convo, &text, &ask, &crate::host::store::DISCORD);
+        let mut out = vec![];
+        let text = match job {
+            Job::Text(text) => Some(text),
+            Job::Voice(clip) => match t.phone_hear(&d, &clip) {
+                Ok(text) => {
+                    // at once: the answer takes a Claude call more
+                    let _ = d.send(&channel, &tr(format!("Tôi nghe: {text}"), format!("I heard: {text}")));
+                    Some(text)
+                }
+                Err(why) => {
+                    out.push(why);
+                    None
+                }
+            },
+        };
+        if let Some(text) = text {
+            out.extend(t.phone_answer(&mut convo, &text, &ask, &crate::host::store::DISCORD));
+        }
         drop(t);
         for message in out {
             if stop.load(Ordering::Relaxed) {
@@ -702,6 +808,8 @@ mod tests {
         /// The next calls answer with this status (and a `Retry-After: 0` for 429), this many times.
         fail: Option<(u16, usize)>,
         gets: usize,
+        /// Files of voice messages, served at `/files/<n>`.
+        files: Vec<Vec<u8>>,
     }
 
     struct Rig {
@@ -718,6 +826,18 @@ mod tests {
             f.next += 1;
             let id = (1000 + f.next).to_string();
             f.messages.push(json!({ "id": id, "author": { "id": author, "bot": author == BOT }, "content": content, "attachments": [] }));
+        }
+        /// A voice message of the user's: its file is served by the fake, at a URL of the fake's.
+        #[cfg(unix)]
+        fn say_voice(&self, author: &str, file: Vec<u8>, secs: f64, flags: u64, content_type: &str, url: Option<&str>) {
+            let mut f = self.fake.lock().unwrap();
+            f.next += 1;
+            let id = (1000 + f.next).to_string();
+            let url = url.map(String::from).unwrap_or_else(|| format!("{}/files/{}", self.base, f.files.len()));
+            let size = file.len();
+            f.files.push(file);
+            f.messages.push(json!({ "id": id, "author": { "id": author }, "content": "", "flags": flags,
+                "attachments": [{ "id": "1", "filename": "voice-message.ogg", "content_type": content_type, "size": size, "url": url, "duration_secs": secs }] }));
         }
         fn sent(&self) -> Vec<String> {
             self.fake.lock().unwrap().messages.iter().filter(|m| m["author"]["id"] == BOT).map(|m| m["content"].as_str().unwrap_or("").to_string()).collect()
@@ -773,6 +893,13 @@ mod tests {
                     let body: Value = serde_json::from_slice(&buf[head_end..head_end + len]).unwrap_or(Value::Null);
                     let mut first = head.lines().next().unwrap_or("").split(' ');
                     let (method, path) = (first.next().unwrap_or("").to_string(), first.next().unwrap_or("").to_string());
+                    if let Some(n) = path.strip_prefix("/files/") {
+                        assert!(!head.to_ascii_lowercase().contains("authorization"), "a file is fetched without the token");
+                        let file = n.parse::<usize>().ok().and_then(|n| fake.lock().unwrap().files.get(n).cloned()).unwrap_or_default();
+                        let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", file.len()).as_bytes());
+                        let _ = s.write_all(&file);
+                        return;
+                    }
                     assert!(head.to_ascii_lowercase().contains("authorization: bot t"), "the token is sent as a bot's");
                     assert!(head.contains("DiscordBot ("), "the User-Agent Discord asks for");
                     let mut f = fake.lock().unwrap();
@@ -832,7 +959,11 @@ mod tests {
             counter.fetch_add(1, Ordering::SeqCst);
             ask(i)
         });
-        *t.phone.seam.lock().unwrap() = Some(Seam { base: base.clone(), token: "t".into(), ask });
+        let decode: voice::Decode = Arc::new(|i: &std::path::Path, o: &std::path::Path| match voice::decode_cli(i.to_str(), o.to_str()) {
+            0 => Ok(()),
+            n => Err(format!("exit {n}")),
+        });
+        *t.phone.seam.lock().unwrap() = Some(Seam { base: base.clone(), token: "t".into(), ask, decode });
         t.phone.on.store(true, Ordering::Relaxed);
         Rig { dir: d, t, base, fake, asked }
     }
@@ -1041,7 +1172,7 @@ mod tests {
     use crate::host::tasks::phone_ops::{card, default_start, units, Action, CARD_MAX};
 
     fn allow(r: &Rig) {
-        r.t.phone_profile_set(&PhoneProfile { dirs: vec![r.dir.to_string_lossy().into()], start: Default::default() }, CLIENT_DESKTOP).unwrap();
+        r.t.phone_profile_set(&PhoneProfile { dirs: vec![r.dir.to_string_lossy().into()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
     }
 
     /// The model proposes `actions` for every message.
@@ -1291,7 +1422,7 @@ mod tests {
         let p = r.t.phone_profile_get(CLIENT_DESKTOP).unwrap();
         assert!(p.dirs.is_empty());
         assert_eq!(p.start, default_start());
-        let mut set = PhoneProfile { dirs: vec![r.dir.to_string_lossy().into()], start: PhoneStart { model: Some("haiku".into()), ..Default::default() } };
+        let mut set = PhoneProfile { dirs: vec![r.dir.to_string_lossy().into()], start: PhoneStart { model: Some("haiku".into()), ..Default::default() }, voice: None };
         let got = r.t.phone_profile_set(&set, CLIENT_DESKTOP).unwrap();
         assert_eq!((got.dirs, got.start.model.as_deref(), got.start.permissions), (vec![r.dir.to_string_lossy().to_string()], Some("haiku"), default_start().permissions), "a start without permissions is read only, never Claude's default");
         for bad in [
@@ -1331,5 +1462,155 @@ mod tests {
         assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
         assert_eq!(r.t.api_request_get(&row.id, CLIENT_DESKTOP).unwrap().state, "pending");
         assert_eq!(r.t.api_request_approve(&ApiRequestApprove { id: row.id.clone(), run: Some(start("high")) }, CLIENT_DESKTOP).unwrap().state, "approved");
+    }
+
+    // ----- C3: voice messages -----
+
+    #[cfg(unix)]
+    use crate::host::tasks::voice::tests::clip;
+
+    #[cfg(unix)]
+    fn script(dir: &std::path::Path, name: &str, body: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.to_string_lossy().into()
+    }
+
+    /// A whisper-cli that keeps its arguments and the head of the WAV it was given, and says what is in `said` (or fails when there is none).
+    #[cfg(unix)]
+    fn hear(r: &Rig, ffmpeg: Option<String>) -> std::path::PathBuf {
+        let w = r.dir.join("whisper");
+        std::fs::create_dir_all(&w).unwrap();
+        let whisper = script(&w, "whisper-cli", &format!("cd '{0}'; echo \"$@\" > args; head -c 4 \"$4\" > wav; cat said", w.display()));
+        let model = w.join("ggml-base.bin");
+        std::fs::write(&model, b"model").unwrap();
+        let voice = PhoneVoice { whisper, model: model.to_string_lossy().into(), language: "auto".into(), ffmpeg };
+        r.t.phone_profile_set(&PhoneProfile { dirs: vec![r.dir.to_string_lossy().into()], voice: Some(voice), ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        w
+    }
+
+    #[cfg(unix)]
+    fn voice_files_left(r: &Rig) -> usize {
+        std::fs::read_dir(r.dir.join("voice")).map(|d| d.count()).unwrap_or(0)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_voice_message_is_heard_shown_and_answered_as_words() {
+        let r = rig("voice", |i| Ok(format!("echo {}", last_line(i))));
+        let w = hear(&r, None);
+        std::fs::write(w.join("said"), " Có gì đang chạy?\n [BLANK_AUDIO]\n").unwrap();
+        r.paired();
+        r.say_voice(USER, clip(1.0), 1.0, 8192, "audio/ogg", None);
+        r.wait("answered", |r| r.sent().len() == 4);
+        let sent = r.sent();
+        assert!(sent[2].ends_with(": Có gì đang chạy?"), "what was heard is shown first: {sent:?}");
+        assert_eq!(sent[3], "echo Có gì đang chạy?", "then answered as if typed");
+        let args = std::fs::read_to_string(w.join("args")).unwrap();
+        assert!(args.starts_with(&format!("-m {}", w.join("ggml-base.bin").display())) && args.trim_end().ends_with("-l auto -nt -np"), "{args}");
+        assert_eq!(std::fs::read(w.join("wav")).unwrap(), b"RIFF", "whisper is given the decoded WAV");
+        assert_eq!(voice_files_left(&r), 0, "the clip's folder is gone");
+        r.t.phone_stop();
+    }
+
+    /// A code is typed: a spoken one reaches the model as words and approves nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_spoken_code_approves_nothing() {
+        let dir = std::env::temp_dir().join(format!("iketerm-phone-spoken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = rig_with("spoken", proposer("", json!([task_action(&dir, "Do it")])));
+        let w = hear(&r, None);
+        r.t.phone_profile_set(&PhoneProfile { dirs: vec![dir.to_string_lossy().into()], ..r.t.phone_profile() }, CLIENT_DESKTOP).unwrap();
+        r.paired();
+        r.say(USER, "go");
+        r.wait("the card", |r| r.sent().len() == 4);
+        let code = code_of(&r);
+        std::fs::write(w.join("said"), format!("duyệt {code}")).unwrap();
+        r.say_voice(USER, clip(0.5), 0.5, 8192, "audio/ogg", None);
+        r.wait("asked again", |r| r.asked.load(Ordering::SeqCst) == 2);
+        r.wait("answered", |r| r.sent().len() >= 7);
+        assert_eq!(r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state, "pending");
+        assert_eq!(tasks_made(&r), 0);
+        r.t.phone_stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_voice_message_that_is_off_too_long_or_not_audio_is_told_so_and_never_fetched() {
+        let r = rig("voiceoff", |_| Ok("x".into()));
+        r.paired();
+        r.say_voice(USER, clip(0.2), 0.2, 8192, "audio/ogg", None);
+        r.wait("off", |r| r.sent().len() == 3);
+        assert!(r.sent()[2].contains("whisper.cpp"), "{:?}", r.sent());
+        hear(&r, None);
+        r.say_voice(USER, vec![0; 10], 121.0, 8192, "audio/ogg", None);
+        r.wait("too long", |r| r.sent().len() == 4);
+        r.say_voice(USER, vec![0; voice::BYTES_MAX as usize + 1], 3.0, 8192, "audio/ogg", None);
+        r.wait("too big", |r| r.sent().len() == 5);
+        assert!(r.sent()[3].contains("2 ") && r.sent()[4].contains("2 "), "{:?}", r.sent());
+        // a file that is not a voice message: no flag, or not audio
+        r.say_voice(USER, clip(0.2), 0.2, 0, "audio/ogg", None);
+        r.say_voice(USER, clip(0.2), 0.2, 8192, "image/png", None);
+        r.wait("files", |r| r.sent().len() == 7);
+        assert_eq!(r.asked.load(Ordering::SeqCst), 0);
+        r.t.phone_stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clip_the_crate_cannot_decode_goes_to_ffmpeg_and_failures_are_told_in_settings() {
+        let r = rig("voicefail", |i| Ok(format!("echo {}", last_line(i))));
+        // an ffmpeg that writes a WAV to its last argument
+        let ff = r.dir.join("ff");
+        std::fs::create_dir_all(&ff).unwrap();
+        let ffmpeg = script(&ff, "ffmpeg", &format!("echo \"$@\" > '{}/args'; for a; do last=$a; done; printf RIFF > \"$last\"", ff.display()));
+        let w = hear(&r, Some(ffmpeg));
+        std::fs::write(w.join("said"), "hello").unwrap();
+        r.t.phone.seam.lock().unwrap().as_mut().unwrap().decode = Arc::new(|_: &std::path::Path, _: &std::path::Path| Err("not opus".into()));
+        r.paired();
+        r.say_voice(USER, b"not an ogg".to_vec(), 1.0, 8192, "audio/ogg", None);
+        r.wait("answered", |r| r.sent().iter().any(|m| m == "echo hello"));
+        let args = std::fs::read_to_string(ff.join("args")).unwrap();
+        assert!(args.starts_with("-nostdin -loglevel error -y -i ") && args.contains("-ar 16000 -ac 1 -t 120"), "{args}");
+        // whisper fails: the phone is told where to look, Settings is told why
+        std::fs::remove_file(w.join("said")).unwrap();
+        r.say_voice(USER, clip(0.2), 0.2, 8192, "audio/ogg", None);
+        r.wait("told", |r| r.sent().len() == 5);
+        assert!(!r.sent()[4].contains(&w.to_string_lossy().to_string()), "no path on the phone");
+        assert!(r.t.phone_state().unwrap().error.unwrap().contains("whisper"));
+        // silence
+        std::fs::write(w.join("said"), "[BLANK_AUDIO]").unwrap();
+        r.say_voice(USER, clip(0.2), 0.2, 8192, "audio/ogg", None);
+        r.wait("nothing heard", |r| r.sent().len() == 6);
+        // a file somewhere else than Discord's file host is not fetched
+        r.say_voice(USER, clip(0.2), 0.2, 8192, "audio/ogg", Some("https://example.com/voice.ogg"));
+        r.wait("refused", |r| r.sent().len() == 7);
+        assert!(r.t.phone_state().unwrap().error.unwrap().contains("file host"));
+        assert_eq!(r.asked.load(Ordering::SeqCst), 1, "only the words were answered");
+        assert_eq!(voice_files_left(&r), 0);
+        r.t.phone_stop();
+    }
+
+    #[test]
+    fn the_voice_settings_are_files_of_this_machine_and_a_plain_language() {
+        let r = rig("voiceset", |_| Ok("x".into()));
+        let f = r.dir.join("f.bin");
+        std::fs::write(&f, b"x").unwrap();
+        let f = f.to_string_lossy().to_string();
+        let v = |whisper: &str, language: &str, ffmpeg: Option<&str>| PhoneProfile {
+            voice: Some(PhoneVoice { whisper: whisper.into(), model: f.clone(), language: language.into(), ffmpeg: ffmpeg.map(String::from) }),
+            ..Default::default()
+        };
+        for bad in [v("whisper-cli", "auto", None), v("/no/such/whisper-cli", "auto", None), v(&f, "vi; rm", None), v(&f, "", None), v(&f, "auto", Some("ffmpeg"))] {
+            assert!(r.t.phone_profile_set(&bad, CLIENT_DESKTOP).is_err(), "{bad:?}");
+        }
+        let got = r.t.phone_profile_set(&v(&f, "vi", Some(&f)), CLIENT_DESKTOP).unwrap();
+        assert_eq!(got.voice.unwrap().language, "vi");
+        assert!(r.t.phone_state().unwrap().voice);
+        // a profile with no voice is written without the field, so a host older than C3 takes it
+        assert!(!serde_json::to_string(&PhoneProfile::default()).unwrap().contains("voice"));
     }
 }

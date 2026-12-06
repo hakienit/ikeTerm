@@ -64,10 +64,43 @@ Spec chốt 2026-12-06. Người dùng chọn:
 
 ## 7. Tin nhắn thoại (C3)
 
-- Host tải tệp OGG của tin có cờ thoại ngay khi thấy, chuyển thành chữ bằng `whisper.cpp` chạy trên máy. Người dùng tải model và chỉ đường dẫn trong Cài đặt; ikeTerm không nhúng model và không thêm thư viện.
+- Host tải tệp OGG của tin có cờ thoại ngay khi thấy, chuyển thành chữ bằng `whisper.cpp` chạy trên máy. Người dùng tải model và chỉ đường dẫn trong Cài đặt; ikeTerm không nhúng model. (2026-12-06: người dùng cho thêm một crate giải mã Opus, xem mục Thiết kế C3 bên dưới.)
 - Âm thanh không rời máy ngoài việc Discord đã giữ nó. Tệp tạm xóa sau khi chuyển xong.
 - Chữ chuyển được hiện lại cho người dùng ("Tôi nghe: …") trước khi bot trả lời, để thấy khi nó nghe sai. Lệnh duyệt không bao giờ nhận từ tin thoại.
 - Tệp quá 2 phút hoặc quá 1 MiB bị bỏ.
+
+### Thiết kế C3 (IKE-188, 2026-12-06)
+
+Người dùng chọn: giải mã bằng crate trước, ffmpeg của máy làm dự phòng.
+
+- Crate là `opus-pure` 0.2: thuần Rust, không có phụ thuộc con, không có `build.rs`, giấy phép BSD-3. Nó đọc được container Ogg và giải mã thẳng ra 16 kHz, đúng tần số whisper.cpp cần, nên không phải lấy mẫu lại.
+- Nhận tin: một tin là tin thoại khi có cờ `IS_VOICE_MESSAGE` (1 << 13) và tệp đính kèm đầu tiên có `content_type` bắt đầu bằng `audio/`. Tài liệu Discord (message.mdx, đọc ngày 2026-12-06) nói client gửi Opus một kênh, 48 kHz, 32 kbps, trong container OGG, và định dạng này có thể đổi mà không báo. Tin bị bỏ, kèm một câu nói lý do, khi `duration_secs` quá 120 hoặc `size` quá 1 MiB. Đường dẫn tải chỉ được nhận khi là `https://cdn.discordapp.com/` hoặc `https://media.discordapp.net/`; trong test thì là base của Discord giả.
+- Lệnh tải là một GET riêng, không mang header `Authorization`. Nó chỉ đi https, không theo chuyển hướng, và dừng ở 1 MiB dù `size` khai bao nhiêu.
+- Giải mã chạy trong một tiến trình con: host chạy lại chính nó với `--decode-opus <in> <out>`, tối đa 30 giây. Lý do: bản release dùng `panic=abort`, nên một panic trong codec chạy ngay trong host sẽ làm sập host và mọi phiên terminal. Tiến trình con trả mã khác 0 thì chuyển sang ffmpeg. Bộ giải mã dừng ở 120 giây âm thanh, vì `duration_secs` chỉ là con số Discord khai, còn 1 MiB Opus bitrate thấp có thể dài nhiều phút.
+- Đã kiểm crate `opus-pure` 0.2.6: không có phụ thuộc và không có `build.rs`; không dùng mạng, không chạy tiến trình, không đọc biến môi trường ngoài code test; `unsafe` chỉ nằm trong các hàm SIMD. Phiên bản được ghim `=0.2.6`.
+- Xử lý nằm trong worker trả lời, không nằm trong vòng đọc tin, vì whisper mất vài giây. Việc chuyển thành chữ không giữ khe gọi Claude dùng chung, nên chat trên trang điện thoại không phải chờ whisper:
+  1. Tải tệp, tối đa 1 MiB.
+  2. Giải mã bằng `opus-pure` ra 16 kHz mono (stereo thì lấy trung bình hai kênh). Nếu không giải được và có ffmpeg, chạy `ffmpeg -nostdin -loglevel error -y -i in.ogg -ar 16000 -ac 1 -t 120 out.wav`, tối đa 30 giây.
+  3. Ghi WAV 16 bit vào một thư mục tạm riêng, rồi chạy `whisper-cli -m <model> -f <wav> -l <ngôn ngữ> -nt -np`, tối đa 120 giây. Homebrew cài lệnh tên `whisper-cli` (đã kiểm trong formula `whisper.cpp`). Các cờ lấy từ README của whisper.cpp. Kết quả rỗng hoặc chỉ gồm các dấu trong ngoặc như `[BLANK_AUDIO]` được hiểu là "không nghe được", và không gửi cho model.
+  4. Xóa thư mục tạm trên mọi nhánh, kể cả khi hết giờ hoặc gặp lỗi.
+  5. Gửi "Tôi nghe: …". Sau đó chữ đó đi vào model như một tin chữ.
+- Chữ từ tin thoại không bao giờ qua `phone_decide`: nói "duyệt 123456" không duyệt gì cả.
+- Cài đặt › Điện thoại › bot Discord thêm phần "Tin nhắn thoại": đường dẫn `whisper-cli`, đường dẫn model, ngôn ngữ (mặc định `auto`), và đường dẫn ffmpeg (không bắt buộc).
+  - Người dùng gõ đường dẫn tuyệt đối; ô trống gợi ý đường dẫn Homebrew (`/opt/homebrew/bin/whisper-cli`). Host chỉ chạy đúng đường dẫn đã lưu, không tìm trong PATH, và từ chối khi đường dẫn không phải một tệp có trên máy. (Bản đầu không dò tự động: thêm khi người dùng thấy cần.)
+  - Mỗi nút Lưu gửi cả hồ sơ, nên lưu thư mục không làm mất phần tin thoại và ngược lại.
+  - Các trường này nằm trong `PhoneProfile.voice`, có `serde(default)`. Một host cũ từ chối trường lạ, nên Cài đặt chỉ hiện phần này khi host báo hỗ trợ.
+- Chưa có whisper thì tin thoại vẫn được trả lời: "Chưa bật nghe tin thoại: chỉ đường dẫn whisper.cpp và model trong Cài đặt."
+
+Chưa kiểm được trên máy này: whisper.cpp và ffmpeg đều chưa cài. Test dùng một `whisper-cli` giả và một tệp OGG/Opus do chính `opus-pure` mã hóa ra.
+
+Đã làm (2026-12-06):
+- Host: `src-tauri/src/host/tasks/voice.rs` (giải mã, WAV, chạy chương trình có giới hạn giờ, thư mục tạm), tin thoại trong `phone.rs`, kiểm hồ sơ trong `phone_ops.rs`. `PhoneState.voice` báo host hỗ trợ.
+- Cả hai binary nhận `--decode-opus`. Đã chạy cả `iketerm --decode-opus` (binary mà host của máy này chạy lại) lẫn `iketerm-host --decode-opus` trên một tệp 3 giây: ra WAV 1 kênh, 16 kHz, Int16, dài 2,99 giây (afinfo).
+- Host bị tắt ngang khi đang nghe thì để lại tệp: host xóa thư mục `voice/` mỗi lần khởi động.
+- Test Rust: nghe, hiện "Tôi nghe", trả lời như tin gõ; mã nói ra không duyệt gì; tắt, quá dài, quá lớn, không phải âm thanh; ffmpeg dự phòng; whisper lỗi; im lặng; URL ngoài CDN; thư mục tạm trống sau đó; tải tệp không mang token; chương trình treo bị dừng; kiểm hồ sơ.
+- e2e Cài đặt: lưu, host từ chối đường dẫn không đầy đủ, mỗi nút Lưu giữ phần kia, tắt thì không gửi, host cũ không thấy phần này.
+
+Chưa kiểm: tệp mẫu duy nhất do chính `opus-pure` mã hóa, nên chưa có tệp nào của libopus hay của Discord đi qua bộ giải mã; một tin thoại Discord thật (định dạng tệp, `duration_secs`, URL CDN), whisper.cpp thật với tiếng Việt, ffmpeg thật, và Windows/Linux (các test có script giả chỉ chạy trên Unix).
 
 ## 8. Microsoft Teams
 

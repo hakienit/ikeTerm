@@ -2442,6 +2442,14 @@ export const en: Record<string, string> = {
     "The bot proposes work only in these folders, one path per line; empty, nothing can be approved from the phone. The phone has no permission dialog: every workflow run approved on the phone runs at the level below.",
   "Thư mục điện thoại được dùng": "Folders the phone may use",
   "Việc điện thoại được xin": "What the phone may ask for",
+  "Tin thoại": "Voice messages",
+  "Bot nghe tin thoại Discord (tối đa 2 phút): whisper.cpp trên máy này chuyển thành chữ, rồi bot trả lời như tin gõ. Cài bằng brew install whisper.cpp, tải một model ggml (ví dụ ggml-small.bin), rồi chỉ đường dẫn đầy đủ. Mã duyệt vẫn phải gõ, nói không duyệt được.":
+    "The bot hears Discord voice messages (up to 2 minutes): whisper.cpp on this machine turns them into words, and the bot answers them as typed ones. Install it with brew install whisper.cpp, download a ggml model (for example ggml-small.bin), then give the full paths. An approval code is still typed: a spoken one approves nothing.",
+  "Nghe tin thoại": "Hear voice messages",
+  "Đường dẫn whisper-cli": "Path of whisper-cli",
+  "Đường dẫn model": "Path of the model",
+  "Ngôn ngữ (auto, vi, en…)": "Language (auto, vi, en…)",
+  "ffmpeg, khi ikeTerm không tự giải mã được (không bắt buộc)": "ffmpeg, for what ikeTerm cannot decode itself (optional)",
   "Đã lưu.": "Saved.",
   "Điện thoại {name} sẽ không mở được trang nữa; những việc nó xin còn chờ bị từ chối.":
     "The phone {name} can no longer open the page; what it asked that still waits is rejected.",

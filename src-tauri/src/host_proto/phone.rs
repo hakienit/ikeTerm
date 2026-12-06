@@ -28,6 +28,9 @@ pub struct PhoneState {
     pub pairing_code: Option<String>,
     /// What stopped it last (the token is refused, no DM could be opened); cleared by the next start.
     pub error: Option<String>,
+    /// This host hears voice messages (C3): an older one says nothing, and the app does not offer it.
+    #[serde(default)]
+    pub voice: bool,
 }
 
 /// How a run the user approves on the phone starts: the same as the Run workflow dialog's, chosen once in the app (the phone has no dialog).
@@ -52,6 +55,21 @@ pub struct PhoneProfile {
     pub dirs: Vec<String>,
     #[serde(default)]
     pub start: PhoneStart,
+    /// Voice messages (C3): none until the user names their whisper.cpp. Left out when none, so a host older than C3 still takes the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<PhoneVoice>,
+}
+
+/// The user's own whisper.cpp: absolute paths of `whisper-cli` and of a model, the language (`auto` or a code like `vi`), and an ffmpeg
+/// for the clips ikeTerm cannot decode itself.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PhoneVoice {
+    pub whisper: String,
+    pub model: String,
+    pub language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ffmpeg: Option<String>,
 }
 
 /// The phone page (Phase 7, docs/p7-phone-web-spec.md; Linear IKE-191): what the Desktop reads of it.

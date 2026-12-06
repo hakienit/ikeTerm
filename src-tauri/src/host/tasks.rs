@@ -18,6 +18,7 @@ mod phone;
 mod phone_ops;
 mod phone_web;
 mod reactions;
+pub mod voice;
 mod workflows;
 use engine::RunCtx;
 use orchestrator::PlanRun;

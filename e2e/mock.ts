@@ -150,6 +150,8 @@ export type Fake = {
     pairingCode?: string | null;
     error?: string | null;
     polls?: number;
+    /** The host hears voice messages (C3); absent: true. */
+    voice?: boolean;
   };
   /** What `bot_ask` answers (Phase 7, B1): the object of the schema, or a string it throws. */
   botAnswer?: any;
@@ -746,6 +748,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           running: !!p.running,
           pairingCode: p.pairingCode ?? null,
           error: p.error ?? null,
+          voice: p.voice ?? true,
         };
       },
       phone_profile_get: () => {
@@ -761,7 +764,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         );
       },
       phone_profile_set: (a) => {
-        state.phone!.profile = { dirs: a.profile.dirs, start: a.profile.start };
+        if (a.profile.voice && !a.profile.voice.whisper.startsWith("/")) throw "whisper-cli, the model and ffmpeg are absolute paths of files on this machine";
+        state.phone!.profile = { dirs: a.profile.dirs, start: a.profile.start, ...(a.profile.voice ? { voice: a.profile.voice } : {}) };
         return state.phone!.profile;
       },
       phone_pair: (a) => {

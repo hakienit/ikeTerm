@@ -9034,6 +9034,52 @@ test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairin
   await expect(page.getByTestId("phone-user")).toHaveCount(0);
 });
 
+test("Cài đặt, Bot điện thoại: voice messages are saved with the folders, and each Save keeps the other's part", async ({ page }) => {
+  await boot(page, { phone: {} } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Điện thoại", exact: true }).click();
+  const row = page.locator("[data-setting-row]").filter({ hasText: "Nghe tin thoại" });
+  const save = row.getByRole("button", { name: "Lưu", exact: true });
+  await expect(row.getByLabel("Đường dẫn whisper-cli")).toHaveCount(0);
+  await row.getByRole("checkbox", { name: "Nghe tin thoại" }).click();
+  // whisper and the model are both needed
+  await expect(save).toBeDisabled();
+  await row.getByLabel("Đường dẫn whisper-cli").fill("whisper-cli");
+  await row.getByLabel("Đường dẫn model").fill("/m/ggml-small.bin");
+  await save.click();
+  // the host refuses a path that is not whole, and says why
+  await expect(page.getByText("absolute paths of files", { exact: false })).toBeVisible();
+  await row.getByLabel("Đường dẫn whisper-cli").fill(" /opt/homebrew/bin/whisper-cli ");
+  await page.getByLabel("Thư mục điện thoại được dùng").fill("/r/app");
+  await save.click();
+  await expect(row.getByText("Đã lưu.", { exact: true })).toBeVisible();
+  const calls = await callsTo(page, "phone_profile_set");
+  expect(calls[calls.length - 1].args.profile).toMatchObject({
+    dirs: ["/r/app"],
+    voice: { whisper: "/opt/homebrew/bin/whisper-cli", model: "/m/ggml-small.bin", language: "auto" },
+  });
+  expect(calls[calls.length - 1].args.profile.voice.ffmpeg, "an empty ffmpeg is not sent").toBeUndefined();
+  // saving the folders sends the voice settings too, so they are not dropped
+  await page.locator("[data-setting-row]").filter({ hasText: "Việc điện thoại được xin" }).getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "phone_profile_set")).length).toBe(calls.length + 1);
+  expect((await callsTo(page, "phone_profile_set"))[calls.length].args.profile.voice).toMatchObject({ model: "/m/ggml-small.bin" });
+  // turned off: no voice is sent, and the host forgets it
+  await row.getByRole("checkbox", { name: "Nghe tin thoại" }).click();
+  await save.click();
+  await expect.poll(async () => (await callsTo(page, "phone_profile_set")).length).toBe(calls.length + 2);
+  expect((await callsTo(page, "phone_profile_set"))[calls.length + 1].args.profile).not.toHaveProperty("voice");
+});
+
+test("Cài đặt, Bot điện thoại: a host older than voice messages is not offered them", async ({ page }) => {
+  await boot(page, { phone: { voice: false } } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Điện thoại", exact: true }).click();
+  await expect(page.getByText("Việc điện thoại được xin")).toBeVisible();
+  await expect(page.getByText("Nghe tin thoại")).toHaveCount(0);
+});
+
 test("Cài đặt, Trang điện thoại: a PIN, unlocking after five wrong ones, approving over the home network after a warning", async ({ page }) => {
   await boot(page, { phone: {}, phoneWeb: { enabled: true, lan: true, approvals: true, pinLocked: true } } as any);
   await page.getByRole("button", { name: "Cài đặt" }).first().click();
