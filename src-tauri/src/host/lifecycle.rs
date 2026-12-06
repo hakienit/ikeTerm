@@ -24,11 +24,13 @@ pub struct HostOptions {
     pub project_dirs: Vec<PathBuf>,
     pub ring_cap: usize,
     pub version: String,
+    /// Open the local HTTP API (Phase 7): the host of this machine only.
+    pub api: bool,
 }
 
 impl HostOptions {
     pub fn new(dir: &Path) -> HostOptions {
-        HostOptions { dir: dir.to_path_buf(), idle: Duration::from_secs(10 * 60), claude_dirs: vec![], project_dirs: vec![], ring_cap: RING_BYTES, version: env!("CARGO_PKG_VERSION").into() }
+        HostOptions { dir: dir.to_path_buf(), idle: Duration::from_secs(10 * 60), claude_dirs: vec![], project_dirs: vec![], ring_cap: RING_BYTES, version: env!("CARGO_PKG_VERSION").into(), api: false }
     }
 }
 
@@ -94,6 +96,10 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
             hooks.attach(&tasks);
             // No session survived the last host: the Executions it left open are lost.
             tasks.reconcile();
+            tasks.api_reconcile();
+            if opts.api {
+                tasks.api_enable();
+            }
             Ok(tasks)
         }
         Err(e) => {
@@ -113,6 +119,7 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
         run(&opts, &s, &listener);
         // ending: tell, stop the watch, close the log, remove what a client would use to find this host
         let _ = s.log.append(None, "host.stopped", json!({}));
+        s.api_stop();
         s.log.close();
         stop_watch.store(true, Ordering::Relaxed);
         let _ = watch.join();
@@ -178,12 +185,13 @@ fn end(server: &Arc<Server>, reason: &str, kill: bool) {
 
 /// `iketerm --host --data-dir <dir> [--resident]`: runs the host in this process until it ends. The exit code is 0, or 3 when another host
 /// already runs in that folder (a second start is not an error for whoever started it), or 1.
-pub fn run_cli(args: &[String]) -> i32 {
+pub fn run_cli(args: &[String], api: bool) -> i32 {
     let Some(dir) = args.iter().position(|a| a == "--data-dir").and_then(|i| args.get(i + 1)).map(PathBuf::from) else {
         eprintln!("host: --data-dir <folder> is required");
         return 2;
     };
     let mut opts = HostOptions::new(&dir);
+    opts.api = api;
     // Started at login (see `autostart`): stays for good, not only while there is something to run.
     if args.iter().any(|a| a == "--resident") {
         opts.idle = Duration::MAX;

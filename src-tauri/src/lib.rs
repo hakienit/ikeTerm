@@ -78,7 +78,8 @@ pub fn host_cli(args: Vec<String>) -> i32 {
                 };
                 rest.extend(["--data-dir".into(), d.to_string_lossy().into_owned()]);
             }
-            host::run_cli(&rest)
+            // `iketerm-host` is a host for other machines too: it never opens the local API
+            host::run_cli(&rest, false)
         }
         Some("proxy") => match (dir(), std::env::current_exe()) {
             (Some(d), Ok(exe)) => host::proxy::run(&d, &exe),
@@ -103,7 +104,7 @@ pub fn host_cli(args: Vec<String>) -> i32 {
 pub fn cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--host") {
-        return Some(host::run_cli(&args[2..]));
+        return Some(host::run_cli(&args[2..], true));
     }
     if args.get(1).map(String::as_str) == Some(adapter_hook::FLAG) {
         return Some(adapter_hook::run(args.get(2).map(String::as_str), args.get(3).map(String::as_str)));

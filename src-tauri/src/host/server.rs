@@ -66,6 +66,13 @@ impl Server {
         }
     }
 
+    /// The API stops listening and `api.json` goes.
+    pub fn api_stop(&self) {
+        if let Ok(t) = &self.tasks {
+            t.api_stop();
+        }
+    }
+
     /// How many Task watchers are listed (tests: one that ended is dropped from the list at the next change).
     pub fn task_watchers(&self) -> usize {
         self.tasks.as_ref().map(|t| t.watching()).unwrap_or(0)
@@ -106,7 +113,11 @@ impl Server {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
                     name = h.client.clone();
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps: vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string(), CAP_WORKFLOWS.to_string(), CAP_EXTENSIONS.to_string()], runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
+                    let mut caps = vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string(), CAP_WORKFLOWS.to_string(), CAP_EXTENSIONS.to_string()];
+                    if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
+                        caps.push(CAP_API.to_string());
+                    }
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps, runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }
@@ -196,6 +207,12 @@ impl Server {
             Command::WfRunDelete(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.wfrun_delete(&a.id))).map(|_| Empty {})),
             Command::WfRunCancel(a) => answer(id, self.tasks().and_then(|t| t.wfrun_cancel(&a.id)).map(|run| WfRunOk { run })),
             Command::WfRunStageDone(a) => answer(id, self.tasks().and_then(|t| t.wfrun_stage_done(&a, name)).map(|run| WfRunOk { run })),
+            Command::ApiTokenCreate(a) => answer(id, self.tasks().and_then(|t| t.api_token_create(&a, name))),
+            Command::ApiTokenList(_) => answer(id, self.tasks().and_then(|t| t.api_token_list(name))),
+            Command::ApiTokenRevoke(a) => answer(id, self.tasks().and_then(|t| t.api_token_revoke(&a.id, name)).map(|_| Empty {})),
+            Command::ApiRequestList(a) => answer(id, self.tasks().and_then(|t| t.api_request_list(&a, name)).map(|requests| ApiRequestListOk { requests })),
+            Command::ApiRequestApprove(a) => answer(id, self.tasks().and_then(|t| t.api_request_approve(&a, name)).map(|request| ApiRequestOk { request })),
+            Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {
                 Ok(tasks) => {

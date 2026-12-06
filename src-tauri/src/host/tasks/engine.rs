@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 /// The step id of the fixer of a stage's fix loop in the Tasks of a run (never a step id of a workflow: those have no dot).
 pub const FIXER: &str = ".fix";
-const TASK_MAX: usize = 16 * 1024;
+pub(super) const TASK_MAX: usize = 16 * 1024;
 const TICKET_MAX: usize = 200;
 const NOTE_MAX: usize = 300;
 /// What the user may write when a manual stage is done: it goes to the next stage as `{{prev}}`, so it may be longer, and have lines.

@@ -9,6 +9,7 @@ use super::runtime::{HookEvent, Limits, Outcome, Permissions, Registry, Registry
 use super::grant::{self, Effective};
 use super::plan;
 use super::steprun;
+mod api;
 mod engine;
 #[cfg(test)]
 mod engine_tests;
@@ -64,6 +65,8 @@ pub struct Tasks {
     library: Mutex<()>,
     /// The queue to the thread that runs extensions' reactions (G3).
     reactor: reactions::Reactor,
+    /// The local HTTP API (Phase 7, `api.rs`).
+    api: api::Api,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
     me: Weak<Tasks>,
 }
@@ -170,7 +173,7 @@ impl Tasks {
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.

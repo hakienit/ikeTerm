@@ -33,8 +33,8 @@ Một script hay một bot trên chính máy này đọc được trạng thái 
 
 ## 4. Yêu cầu và duyệt
 
-- Yêu cầu nằm ở `api_requests` trong `host.db` với trạng thái `pending`, `approved` hay `rejected`. Chúng giữ qua lần host khởi động lại.
-- Desktop nghe kind `api.requested` và hiện thông báo hệ thống. Hàng chờ nằm trong view Task của Agents, ở mục "Yêu cầu từ API".
+- Yêu cầu nằm ở `api_requests` trong `host.db` với trạng thái `pending`, `approved`, `rejected` hay `failed`. Chúng giữ qua lần host khởi động lại.
+- Desktop hỏi hàng chờ 10 giây một lần (mục 6) và hiện thông báo hệ thống khi có yêu cầu mới. Hàng chờ nằm trong view Task của Agents, ở mục "Yêu cầu từ API".
 - Duyệt yêu cầu tạo task: host tạo task (chưa chạy). Duyệt yêu cầu chạy quy trình: mở hộp Chạy quy trình đã điền sẵn; bấm Chạy mới là duyệt, với quyền và giới hạn người dùng chọn ở đó. Từ chối: yêu cầu ghi `rejected`.
 - Một token có tối đa 20 yêu cầu đang chờ. Yêu cầu thứ 21 bị trả `429`.
 

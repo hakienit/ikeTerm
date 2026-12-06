@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
+use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::workflow::{ExtInstall, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
@@ -143,6 +144,20 @@ pub enum Command {
     /// The user says a manual stage is done or failed (a client that said `desktop` only).
     #[serde(rename = "wfrun.stage_done")]
     WfRunStageDone(WfStageDone),
+    /// The local HTTP API (Phase 7), under the cap "api", the Desktop only: its tokens, and the requests that wait for the user.
+    #[serde(rename = "api.token_create")]
+    ApiTokenCreate(ApiTokenCreate),
+    #[serde(rename = "api.token_list")]
+    ApiTokenList(Empty),
+    /// The token stops working, and its pending requests are rejected.
+    #[serde(rename = "api.token_revoke")]
+    ApiTokenRevoke(IdRef),
+    #[serde(rename = "api.request_list")]
+    ApiRequestList(ApiRequestList),
+    #[serde(rename = "api.request_approve")]
+    ApiRequestApprove(ApiRequestApprove),
+    #[serde(rename = "api.request_reject")]
+    ApiRequestReject(IdRef),
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.
@@ -155,6 +170,8 @@ pub const CAP_DELEGATION: &str = "delegation";
 pub const CAP_WORKFLOWS: &str = "workflows";
 /// The host knows `extension.install`, `extension.list` and `extension.remove` (Phase 6).
 pub const CAP_EXTENSIONS: &str = "extensions";
+/// The host of this machine, which opens the local HTTP API and knows the `api.*` commands (Phase 7).
+pub const CAP_API: &str = "api";
 /// The `client` of a `hello` that may decide a Gate.
 pub const CLIENT_DESKTOP: &str = "desktop";
 

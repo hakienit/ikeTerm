@@ -173,7 +173,29 @@ CREATE UNIQUE INDEX gates_stage ON gates(run_id, run_stage) WHERE kind = 'stage'
     updated_at TEXT NOT NULL
 );",
 // 14: an extension's reactions module (Phase 6, G3), kept apart from its JSON, which is listed and sent
-"ALTER TABLE extensions ADD COLUMN module BLOB;"];
+"ALTER TABLE extensions ADD COLUMN module BLOB;",
+// 15: the local HTTP API (Phase 7): its tokens, kept as the SHA-256 of their secret, and the requests that wait for the user
+"CREATE TABLE api_tokens (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    hash TEXT NOT NULL UNIQUE,
+    scopes TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+);
+CREATE TABLE api_requests (
+    id TEXT PRIMARY KEY,
+    token_id TEXT NOT NULL,
+    token_name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    body TEXT NOT NULL,
+    state TEXT NOT NULL,
+    result TEXT,
+    reason TEXT,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+CREATE INDEX api_requests_token ON api_requests(token_id, state);"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -333,6 +355,29 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
         run.stages.push(RunStage { id: stage, name, state, round, manual, note, steps: list });
     }
     Ok(Some(run))
+}
+
+fn api_token_row(r: &Row) -> rusqlite::Result<ApiToken> {
+    let scopes: String = r.get(2)?;
+    Ok(ApiToken { id: r.get(0)?, name: r.get(1)?, scopes: scopes.split_whitespace().map(String::from).collect(), created_at: r.get(3)?, last_used_at: r.get(4)? })
+}
+
+const API_REQUEST_SELECT: &str = "SELECT id, token_id, token_name, kind, body, state, result, reason, created_at, decided_at FROM api_requests";
+
+fn api_request_row(r: &Row) -> rusqlite::Result<ApiRequest> {
+    let body: String = r.get(4)?;
+    Ok(ApiRequest {
+        id: r.get(0)?,
+        token_id: r.get(1)?,
+        token_name: r.get(2)?,
+        kind: r.get(3)?,
+        body: serde_json::from_str(&body).unwrap_or_default(),
+        state: r.get(5)?,
+        result: r.get(6)?,
+        reason: r.get(7)?,
+        created_at: r.get(8)?,
+        decided_at: r.get(9)?,
+    })
 }
 
 fn parse_json<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, String> {
@@ -944,6 +989,91 @@ impl Store {
         let mut st = c.prepare("SELECT json FROM extensions ORDER BY rowid").map_err(db_err)?;
         let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(db_err)?.collect::<Result<Vec<_>, _>>().map_err(db_err)?;
         rows.iter().map(|j| parse_json(j)).collect()
+    }
+
+    pub fn api_token_add(&self, name: &str, hash: &str, scopes: &[String]) -> Result<ApiToken, String> {
+        let t = ApiToken { id: new_id("tok")?, name: name.into(), scopes: scopes.to_vec(), created_at: now_iso(), last_used_at: None };
+        let c = self.conn.lock().unwrap();
+        c.execute("INSERT INTO api_tokens (id, name, hash, scopes, created_at) VALUES (?1, ?2, ?3, ?4, ?5)", params![t.id, t.name, hash, scopes.join(" "), t.created_at]).map_err(db_err)?;
+        Ok(t)
+    }
+
+    pub fn api_tokens(&self) -> Result<Vec<ApiToken>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, name, scopes, created_at, last_used_at FROM api_tokens ORDER BY created_at").map_err(db_err)?;
+        let rows = st.query_map([], api_token_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// The token whose secret has this hash, marked as used now.
+    pub fn api_token_use(&self, hash: &str) -> Result<Option<ApiToken>, String> {
+        let c = self.conn.lock().unwrap();
+        let Some(t) = c.query_row("SELECT id, name, scopes, created_at, last_used_at FROM api_tokens WHERE hash = ?1", [hash], api_token_row).optional().map_err(db_err)? else { return Ok(None) };
+        c.execute("UPDATE api_tokens SET last_used_at = ?1 WHERE id = ?2", params![now_iso(), t.id]).map_err(db_err)?;
+        Ok(Some(t))
+    }
+
+    /// Forgets the token and rejects what it asked that still waits. False when there was no such token.
+    pub fn api_token_revoke(&self, id: &str) -> Result<bool, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let n = tx.execute("DELETE FROM api_tokens WHERE id = ?1", [id]).map_err(db_err)?;
+        tx.execute("UPDATE api_requests SET state = 'rejected', reason = 'the token was revoked', decided_at = ?1 WHERE token_id = ?2 AND state = 'pending'", params![now_iso(), id]).map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(n > 0)
+    }
+
+    /// A new pending request of a token, unless it has `max` pending already (then `None`).
+    pub fn api_request_add(&self, token: &ApiToken, kind: &str, body: &serde_json::Value, max: usize) -> Result<Option<ApiRequest>, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        // revoked between the check of the token and now: its requests were rejected, and this one must not wait after them
+        if tx.query_row("SELECT 1 FROM api_tokens WHERE id = ?1", [&token.id], |_| Ok(())).optional().map_err(db_err)?.is_none() {
+            return Err("the token was revoked".into());
+        }
+        let pending: usize = tx.query_row("SELECT COUNT(*) FROM api_requests WHERE token_id = ?1 AND state = 'pending'", [&token.id], |r| r.get(0)).map_err(db_err)?;
+        if pending >= max {
+            return Ok(None);
+        }
+        let r = ApiRequest { id: new_id("req")?, token_id: token.id.clone(), token_name: token.name.clone(), kind: kind.into(), body: body.clone(), state: "pending".into(), result: None, reason: None, created_at: now_iso(), decided_at: None };
+        tx.execute(
+            "INSERT INTO api_requests (id, token_id, token_name, kind, body, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)",
+            params![r.id, r.token_id, r.token_name, r.kind, body.to_string(), r.created_at],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(Some(r))
+    }
+
+    /// Requests approved by a host that stopped before it made what they asked: they are failed, as nothing was made.
+    pub fn api_reconcile(&self) -> Result<usize, String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE api_requests SET state = 'failed', reason = 'the host stopped while it was being made' WHERE state = 'approved' AND result IS NULL", []).map_err(db_err)
+    }
+
+    pub fn api_request(&self, id: &str) -> Result<Option<ApiRequest>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(&format!("{API_REQUEST_SELECT} WHERE id = ?1"), [id], api_request_row).optional().map_err(db_err)
+    }
+
+    /// The newest 200, of one state when `state` is given.
+    pub fn api_requests(&self, state: Option<&str>) -> Result<Vec<ApiRequest>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&format!("{API_REQUEST_SELECT} WHERE ?1 IS NULL OR state = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 200")).map_err(db_err)?;
+        let rows = st.query_map([state], api_request_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Moves a request from `from` to `to`, only if it is in `from` now: two who approve at once cannot both. False when it was not.
+    pub fn api_request_move(&self, id: &str, from: &str, to: &str, result: Option<&str>, reason: Option<&str>) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        let n = c
+            .execute(
+                "UPDATE api_requests SET state = ?3, result = COALESCE(?4, result), reason = COALESCE(?5, reason), decided_at = COALESCE(decided_at, ?6) WHERE id = ?1 AND state = ?2",
+                params![id, from, to, result, reason, now_iso()],
+            )
+            .map_err(db_err)?;
+        Ok(n > 0)
     }
 
     /// The reactions module of an extension, if it has one.

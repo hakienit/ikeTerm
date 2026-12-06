@@ -2,12 +2,14 @@
 //!
 //! No sockets or processes here: only what both sides must agree on, so the host, the Desktop and the tests share one definition.
 //! `msg` holds the messages, `frame` the length-prefixed JSON framing, `auth` the token, `host.json` and the `hello` check.
+pub mod api;
 pub mod auth;
 pub mod frame;
 pub mod msg;
 pub mod task;
 pub mod workflow;
 
+pub use api::*;
 pub use frame::{encode, read_frame, split_output, write_frame, FrameError, FrameReader, MAX_FRAME, OUTPUT_CHUNK};
 pub use msg::*;
 pub use task::*;

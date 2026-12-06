@@ -1248,6 +1248,26 @@ mod service {
     }
 
     #[test]
+    fn the_host_of_this_machine_lists_the_api_and_opens_it_and_closes_it_when_it_ends() {
+        let d = dir("api");
+        let mut o = HostOptions::new(&d);
+        o.api = true;
+        let rt = start(o).unwrap();
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_API));
+        let ok: ApiTokenOk = c.call(Command::ApiTokenCreate(ApiTokenCreate { name: "bot".into(), scopes: vec!["read".into()] })).unwrap();
+        let list: ApiTokenListOk = c.call(Command::ApiTokenList(Empty {})).unwrap();
+        assert_eq!((list.tokens.len(), list.tokens[0].id.as_str()), (1, ok.token.id.as_str()));
+        let port = list.port.unwrap();
+        assert!(std::fs::read_to_string(d.join("api.json")).unwrap().contains(&port.to_string()));
+        drop(c);
+        rt.stop();
+        rt.wait();
+        assert!(!d.join("api.json").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_task_runs_on_a_host_session_and_follows_its_exit_code_and_runs_again() {
         let d = dir("run");
         let rt = running(&d, 60_000);
