@@ -2165,7 +2165,8 @@ export const en: Record<string, string> = {
   mất: "lost",
   "đã kết thúc": "ended",
   Host: "Host",
-  Task: "Task",
+  // "Việc" is already "Task" in English: the view row would hold two buttons named Task
+  Task: "Agent tasks",
   "Task mới": "New Task",
   "Chạy Task": "Run Task",
   "Chạy lại": "Run again",
