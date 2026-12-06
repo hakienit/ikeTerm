@@ -44,7 +44,7 @@ eq(
 );
 const pkg = { manifest: { schema: 1, id: "a.b", name: "A", version: "1", permissions: p("read") }, bundles: [] };
 eq(installArgs(pkg, " /src/a ").install.source, "/src/a", "the source is trimmed");
-// an MCP server is new when its name or its URL is
+// an MCP server is new when its name, its URL or its headers are
 const t = { name: "t", type: "http" as const, url: "https://a.example.com" };
 eq(
   mcpLines([t], [t]).map((l) => l.wider),
@@ -55,6 +55,11 @@ eq(
   mcpLines([{ ...t, url: "https://b.example.com" }], [t]).map((l) => l.wider),
   [true],
   "another URL",
+);
+eq(
+  mcpLines([{ ...t, headers: { Authorization: "Bearer ${A}" } }], [t]).map((l) => l.wider),
+  [true],
+  "a variable sent to an approved server",
 );
 eq(isWider(p("read"), p("read"), [t], []), true, "a new server asks again");
 eq(isWider(p("read"), p("read"), [], [t]), false, "a server gone does not");

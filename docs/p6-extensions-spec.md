@@ -158,7 +158,7 @@ Desktop đọc `installed_plugins.json` của tài khoản đang dùng, lọc pl
 
 - Host: `contributes.mcp` được kiểm khi cài (chỉ `http`/`sse`, URL `https` tới tên miền trong `network`, header chỉ là `${BIẾN}` đã xin trong `env`, tên không trùng). Bước của role có `mcp` nhận `--mcp-config` riêng với đúng các server đó, `--strict-mcp-config`, và `mcp__<tên>` trong danh sách công cụ được phép. Bước khác không có.
 - Desktop: `extension_plugins` đọc `plugins/installed_plugins.json` của tài khoản đang dùng; thẻ "Plugin Claude có phần mở rộng" mở màn duyệt; nguồn ghi `plugin:<id>`, cập nhật đọc lại thư mục cài của plugin.
-- Màn duyệt có mục "Máy chủ MCP cho các bước"; một bản cập nhật thêm server hay đổi URL thì phải duyệt lại.
+- Màn duyệt có mục "Máy chủ MCP cho các bước", có cả header (biến nào gửi tới server nào); một bản cập nhật thêm server, đổi URL hay đổi header thì phải duyệt lại.
 - Kiểm: test Rust cho manifest, cấu hình MCP của bước, lệnh của adapter Claude; e2e cho màn duyệt MCP và cài từ plugin.
 
-Chưa kiểm: một bước thật gọi một server MCP thật qua Claude (cần một server HTTP và tài khoản; chạy tay sau).
+Chưa kiểm: một bước thật gọi một server MCP thật qua Claude (chạy tay với haiku sau): Claude có thay `${BIẾN}` trong `--mcp-config` viết thẳng trên lệnh không, và biến được cấp có nằm trong env của bước không. Một task con của bước mà người dùng chạy lại bằng tay từ màn Task thì không có `--mcp-config` của phần mở rộng.

@@ -499,7 +499,7 @@ test("Settings, Integrations, Extensions: an installed Claude plugin with a mani
   await page.getByRole("button", { name: "Phần mở rộng", exact: true }).click();
   await page.locator("[data-setting-row]").filter({ hasText: "tracker@acme 2.0.0" }).getByRole("button", { name: "Xem và cài" }).click();
   const review = page.getByRole("dialog");
-  await expect(review.getByTestId("ext-mcp")).toHaveText("tracker · https://mcp.example.com/v1");
+  await expect(review.getByTestId("ext-mcp")).toHaveText("tracker · https://mcp.example.com/v1 · Authorization: Bearer ${TRACKER_TOKEN}");
   await expect(review.getByTestId("ext-permissions")).toContainText("Gọi mạng tới mcp.example.com");
   await expect(review.getByTestId("ext-permissions")).toContainText("Đọc biến môi trường TRACKER_TOKEN");
   await review.getByRole("button", { name: "Duyệt quyền và cài" }).click();

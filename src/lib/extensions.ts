@@ -46,9 +46,21 @@ export function permissionLines(p: ExtPermissions, old: ExtPermissions | null = 
   return lines;
 }
 
+/** The headers of a server in one comparable line (`Authorization: Bearer ${TOKEN}`): which variable goes where is approved too. */
+const headerText = (s: ExtMcp) =>
+  Object.entries(s.headers ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(", ");
+
 /** The MCP servers, each with whether it is new against the ones approved before (none: a first install). */
 export const mcpLines = (next: ExtMcp[] = [], old: ExtMcp[] | null = null) =>
-  next.map((s) => ({ name: s.name, url: s.url, wider: !old || !old.some((o) => o.name === s.name && o.url === s.url) }));
+  next.map((s) => ({
+    name: s.name,
+    url: s.url,
+    headers: headerText(s),
+    wider: !old || !old.some((o) => o.name === s.name && o.url === s.url && headerText(o) === headerText(s)),
+  }));
 
 /** Whether an update asks for more than was approved (a permission or an MCP server): then the user approves again. */
 export const isWider = (next: ExtPermissions, old: ExtPermissions, nextMcp: ExtMcp[] = [], oldMcp: ExtMcp[] = []) =>

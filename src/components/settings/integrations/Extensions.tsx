@@ -246,6 +246,7 @@ export function Extensions() {
                     {mcpLines(review.pkg.manifest.contributes.mcp, review.old?.mcp ?? null).map((l) => (
                       <li key={l.name} className={cn(review.old && l.wider && "font-semibold text-state-waiting")}>
                         {l.name} · {l.url}
+                        {l.headers && ` · ${l.headers}`}
                         {review.old && l.wider && ` · ${tr("mới")}`}
                       </li>
                     ))}
