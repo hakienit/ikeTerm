@@ -57,6 +57,10 @@ const PAGE: &[(&str, &str, &[u8])] = &[
     ("/", "text/html; charset=utf-8", include_bytes!("../../../phone-web/index.html")),
     ("/app.js", "text/javascript; charset=utf-8", include_bytes!("../../../phone-web/app.js")),
     ("/app.css", "text/css; charset=utf-8", include_bytes!("../../../phone-web/app.css")),
+    ("/sw.js", "text/javascript; charset=utf-8", include_bytes!("../../../phone-web/sw.js")),
+    ("/manifest.webmanifest", "application/manifest+json", include_bytes!("../../../phone-web/manifest.webmanifest")),
+    ("/icon-192.png", "image/png", include_bytes!("../../../phone-web/icon-192.png")),
+    ("/icon-512.png", "image/png", include_bytes!("../../../icons/icon.png")),
 ];
 
 #[derive(Default)]
@@ -802,6 +806,23 @@ mod tests {
         assert_eq!(call(port, "GET / HTTP/1.1\r\nHost: evil.example", "").0, 403);
         assert_eq!(call(port, &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example"), "").0, 403);
         assert_eq!(call(port, &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}"), "").0, 200);
+    }
+
+    #[test]
+    fn what_installs_the_page_is_served_without_a_token_under_the_same_headers() {
+        let (_t, _d, port) = on("install", json!({ "reply": "", "actions": [] }));
+        for (path, kind) in [("/sw.js", "text/javascript"), ("/manifest.webmanifest", "application/manifest+json"), ("/icon-192.png", "image/png"), ("/icon-512.png", "image/png")] {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+            let mut out = Vec::new();
+            let _ = s.read_to_end(&mut out);
+            let head = String::from_utf8_lossy(&out[..out.windows(4).position(|w| w == b"\r\n\r\n").unwrap()]).to_string();
+            assert!(head.starts_with("HTTP/1.1 200") && head.contains(kind) && head.contains("Content-Security-Policy: default-src 'self'") && head.contains("nosniff"), "{path}: {head}");
+        }
+        let manifest: Value = serde_json::from_slice(PAGE.iter().find(|(p, ..)| *p == "/manifest.webmanifest").unwrap().2).unwrap();
+        for icon in manifest["icons"].as_array().unwrap() {
+            assert!(PAGE.iter().any(|(p, ..)| Some(*p) == icon["src"].as_str()), "{icon}");
+        }
     }
 
     #[test]

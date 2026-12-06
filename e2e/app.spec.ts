@@ -9075,6 +9075,36 @@ test("Cài đặt, Trang điện thoại: a PIN, unlocking after five wrong ones
   await expect(page.getByText("Tắt: trên mạng nội bộ chỉ xem và chat", { exact: false })).toBeVisible();
 });
 
+test("Cài đặt, Trang điện thoại: Tailscale is read, its name offered, serve and Funnel told, and looked at again on asking", async ({ page }) => {
+  await boot(page, {
+    phone: {},
+    phoneWeb: { enabled: true },
+    tailscale: { installed: true, running: true, name: "mac.tail1234.ts.net", serves: false, funnel: true },
+  } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Điện thoại", exact: true }).click();
+  const card = page.getByTestId("phone-web-tailscale");
+  await expect(card).toContainText("Máy này trong tailnet: mac.tail1234.ts.net.");
+  await expect(card).toContainText("Chưa thấy tailscale serve trỏ tới port 47822");
+  await expect(card).toContainText("Funnel đang bật");
+  await expect(card).toContainText("Mở https://mac.tail1234.ts.net trên điện thoại.");
+  expect((await callsTo(page, "tailscale_status")).map((c: any) => c.args)).toEqual([{ port: 47822 }]);
+  await card.getByRole("button", { name: "Dùng tên này" }).click();
+  expect((await callsTo(page, "phone_web_set")).map((c: any) => c.args)).toEqual([{ tsName: "mac.tail1234.ts.net" }]);
+  await expect(page.locator("#set-phone-web-ts")).toHaveValue("mac.tail1234.ts.net");
+  await expect(card.getByRole("button", { name: "Dùng tên này" })).toHaveCount(0);
+  // serve set up meanwhile: told after "Kiểm tra lại"
+  await setFake(page, { tailscale: { installed: true, running: true, name: "mac.tail1234.ts.net", serves: true, funnel: false } } as any);
+  await card.getByRole("button", { name: "Kiểm tra lại" }).click();
+  await expect(card).toContainText("tailscale serve đang trỏ tới port 47822.");
+  await expect(card).not.toContainText("Funnel");
+  // not installed
+  await setFake(page, { tailscale: { installed: false, running: null, name: null, serves: null, funnel: false } } as any);
+  await card.getByRole("button", { name: "Kiểm tra lại" }).click();
+  await expect(card).toContainText("Chưa thấy Tailscale trên máy này.");
+});
+
 test("Cài đặt, Trang điện thoại: an older host without approving shows no PIN", async ({ page }) => {
   await boot(page, { phone: {}, phoneWeb: { enabled: true, lan: true } } as any);
   await page.getByRole("button", { name: "Cài đặt" }).first().click();

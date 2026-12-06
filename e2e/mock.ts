@@ -125,6 +125,8 @@ export type Fake = {
   /** The host opens the local HTTP API (Phase 7): its tokens and the requests made through it. Absent: the host has no cap `api`. */
   api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
   /** The phone page (Phase 7, D1) as the host reports it. Absent: the host has no cap `phone.web`. A code is used by a phone at the second `phone_web_status` after `phone_web_pair`. */
+  /** What `tailscale_status` reads (D3); absent: not installed. */
+  tailscale?: { installed: boolean; running: boolean | null; name: string | null; serves: boolean | null; funnel: boolean };
   phoneWeb?: {
     enabled?: boolean;
     lan?: boolean;
@@ -808,6 +810,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (a.lanApprove !== undefined && a.lanApprove !== null) state.phoneWeb!.lanApprove = a.lanApprove;
         return handlers.phone_web_status({});
       },
+      tailscale_status: () => state.tailscale ?? { installed: false, running: null, name: null, serves: null, funnel: false },
       phone_web_unlock: () => {
         state.phoneWeb!.pinLocked = false;
         return handlers.phone_web_status({});

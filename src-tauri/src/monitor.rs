@@ -19,9 +19,9 @@ const MAX_OUTPUT: usize = 4 << 20;
 #[derive(Serialize)]
 pub struct ExecOutput {
     /// None when the command was killed for running too long.
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 /// `stdin` with `{{secret}}` replaced by the token. The token goes into a curl config line, so it must stay one quoted line.

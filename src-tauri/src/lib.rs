@@ -35,6 +35,8 @@ mod library;
 #[cfg(feature = "gui")]
 mod monitor;
 #[cfg(feature = "gui")]
+mod tailscale;
+#[cfg(feature = "gui")]
 mod open;
 #[cfg(feature = "gui")]
 mod device_import;
@@ -439,6 +441,7 @@ pub fn run() {
             claude_admin::claude_admin,
             claude_admin::claude_mcp_user_names,
             monitor::monitor_exec,
+            tailscale::tailscale_status,
             device_import::device_profiles,
             device_import::device_import,
             monitor::secret_set,

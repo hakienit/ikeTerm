@@ -1,5 +1,7 @@
 import { test, expect, devices, type Page, type Route } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 
 // The phone page (Phase 7, D1; src-tauri/phone-web) on a phone-sized screen. The host is played here: the page's files as the host serves them,
 // and its JSON paths answered from a little state of the test's own.
@@ -222,4 +224,89 @@ test("Phone page: a phone that cannot decide is never asked for its PIN; one tha
   await expect(page.locator("#decide-form")).toBeHidden();
   await expect(page.getByText("Duyệt đã bị khóa sau 5 lần sai PIN.", { exact: false })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("Phone page: installed, the service worker keeps only the page's own files, and the page still opens and says so when the machine is off", async ({
+  page,
+}) => {
+  // a real server on 127.0.0.1 (a secure context, as https behind tailscale serve is): a service worker does not run on a routed origin
+  const files: Record<string, [string, string]> = {
+    ...FILES,
+    "/sw.js": ["sw.js", "text/javascript; charset=utf-8"],
+    "/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json"],
+    "/icon-192.png": ["icon-192.png", "image/png"],
+    "/icon-512.png": ["../icons/icon.png", "image/png"],
+  };
+  // "502": what tailscale serve answers for a host that is not there
+  let mode: "ok" | "502" = "ok";
+  const server = createServer((req: any, res: any) => {
+    const path = new URL(req.url, "http://x").pathname;
+    if (mode === "502") {
+      res.writeHead(502, { "Content-Type": "text/plain" });
+      return res.end("Bad Gateway");
+    }
+    const f = files[path];
+    const headers = {
+      "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+    };
+    if (f) {
+      res.writeHead(200, { ...headers, "Content-Type": f[1] });
+      return res.end(readFileSync(`src-tauri/phone-web/${f[0]}`));
+    }
+    res.writeHead(200, { ...headers, "Content-Type": "application/json" });
+    res.end(
+      path === "/v1/messages"
+        ? JSON.stringify({ messages: [], waiting: false })
+        : JSON.stringify({ runs: [], tasks: [], gates: [], proposals: [], canDecide: false, why: "no_pin" }),
+    );
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  try {
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const errors: string[] = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`${origin}/`);
+    await page.evaluate(() => localStorage.setItem("ikt-phone-token", "iktp_test"));
+    await page.reload();
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await page.getByRole("button", { name: "Tình hình" }).click();
+    await expect(page.locator("#gates")).toContainText("Không có.");
+    const kept = await page.evaluate(async () => {
+      const all: string[] = [];
+      for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) all.push(new URL(r.url).pathname);
+      return all.sort();
+    });
+    expect(kept).toEqual(["/", "/app.css", "/app.js", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest"]);
+    expect(errors).toEqual([]);
+
+    // behind tailscale serve with the host stopped: errors for everything; the kept page opens and the chat says why it is quiet
+    mode = "502";
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Chat" })).toBeVisible();
+    await expect(page.locator("#chat-status")).toHaveText("Không kết nối được tới máy. Máy còn bật và có mạng không?");
+    const still = await page.evaluate(async () => {
+      const c = await caches.open((await caches.keys())[0]);
+      return (await (await c.match("/app.js"))?.text())?.includes("serviceWorker");
+    });
+    expect(still).toBe(true);
+    mode = "ok";
+
+    // the machine is off: the page opens from what was kept and says it cannot reach the machine
+    const closed = new Promise((ok) => server.close(ok));
+    (server as any).closeAllConnections?.();
+    await closed;
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Chat" })).toBeVisible();
+    await expect(page.locator("#chat-status")).toHaveText("Không kết nối được tới máy. Máy còn bật và có mạng không?");
+    await page.getByRole("button", { name: "Tình hình" }).click();
+    await expect(page.locator("#overview-error")).toHaveText("Không kết nối được tới máy. Máy còn bật và có mạng không?");
+  } finally {
+    (server as any).closeAllConnections?.();
+    server.close();
+  }
 });

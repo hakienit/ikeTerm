@@ -8,6 +8,9 @@ import { confirmDialog } from "@/components/ConfirmHost";
 import { tr } from "@/lib/i18n";
 import { Card, SettingRow } from "../ui";
 
+/** What `tailscale_status` reads, read only (D3). `null` in `running`/`serves`: its answer could not be read. */
+type Tailscale = { installed: boolean; running: boolean | null; name: string | null; serves: boolean | null; funnel: boolean };
+
 type Device = { id: string; name: string; createdAt: string; lastSeen?: string | null };
 
 type PhoneWebState = {
@@ -38,6 +41,7 @@ export function PhoneWeb() {
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const [tsName, setTsName] = useState("");
   const [pin, setPin] = useState("");
+  const [ts, setTs] = useState<Tailscale | null>(null);
   // the name box takes the saved name once: the reads every few seconds must not fill a box the user is clearing
   const seeded = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +100,18 @@ export function PhoneWeb() {
     }
     await run(() => invoke<PhoneWebState>("phone_web_set", { lan: on }));
   };
+  // Tailscale is looked at when the card opens and on "Kiểm tra lại", not on every read of the state
+  const port = state?.port;
+  async function lookTs() {
+    if (!port) return;
+    setTs(null);
+    setTs(await invoke<Tailscale>("tailscale_status", { port }).catch(() => ({ installed: true, running: null, name: null, serves: null, funnel: false })));
+  }
+  useEffect(() => void lookTs(), [port]);
+  const useTsName = async (name: string) => {
+    setTsName(name);
+    await run(() => invoke<PhoneWebState>("phone_web_set", { tsName: name }));
+  };
   const setLanApprove = async (on: boolean) => {
     if (on) {
       const ok = await confirmDialog(
@@ -126,7 +142,6 @@ export function PhoneWeb() {
   };
   const pinOk = /^[0-9]{6,12}$/.test(pin);
   const off = unavailable !== null;
-  const port = state?.port;
   return (
     <Card title={tr("Trang điện thoại")}>
       <SettingRow
@@ -156,7 +171,7 @@ export function PhoneWeb() {
             description={
               port
                 ? tr(
-                    "Trang nghe ở 127.0.0.1:{port}. Cài Tailscale trên máy này và điện thoại, chạy lệnh dưới đây trên máy này, rồi mở https://<tên máy>.ts.net trên điện thoại. Điền tên đó vào ô bên dưới để trang nhận nó.",
+                    "Trang nghe ở 127.0.0.1:{port}. Ở ngoài nhà, điện thoại tới trang qua Tailscale, bằng HTTPS. App chỉ đọc trạng thái Tailscale, không tự đổi cấu hình của nó.",
                     { port: String(port) },
                   )
                 : tr("Trang chưa nghe.")
@@ -164,7 +179,58 @@ export function PhoneWeb() {
             keywords="phone web tailscale serve https"
             stacked
           >
-            {port ? <CodeBlock data-testid="phone-web-serve">{`tailscale serve --bg ${port}`}</CodeBlock> : null}
+            {port ? (
+              <div className="grid gap-2 text-sm" data-testid="phone-web-tailscale">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {!ts
+                      ? tr("Đang dò Tailscale…")
+                      : !ts.installed
+                        ? tr("Chưa thấy Tailscale trên máy này.")
+                        : ts.running === false
+                          ? tr("Tailscale đã cài nhưng chưa chạy hoặc chưa đăng nhập.")
+                          : ts.running === null
+                            ? tr("Không đọc được trạng thái Tailscale.")
+                            : [
+                                ts.name ? tr("Máy này trong tailnet: {name}.", { name: ts.name }) : "",
+                                ts.serves === true
+                                  ? tr("tailscale serve đang trỏ tới port {port}.", { port: String(port) })
+                                  : ts.serves === false
+                                    ? tr("Chưa thấy tailscale serve trỏ tới port {port}: chạy lệnh bên dưới.", { port: String(port) })
+                                    : tr("Không đọc được cấu hình tailscale serve."),
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                  </span>
+                  {ts?.name && ts.name !== (state.tsName ?? "") && (
+                    <Button type="button" size="sm" disabled={busy} onClick={() => void useTsName(ts.name!)}>
+                      {tr("Dùng tên này")}
+                    </Button>
+                  )}
+                  <Button type="button" size="sm" variant="outline" disabled={!ts} onClick={() => void lookTs()}>
+                    {tr("Kiểm tra lại")}
+                  </Button>
+                </div>
+                {ts?.funnel && (
+                  <span className="text-state-error">
+                    {tr(
+                      "Funnel đang bật trên máy này: những gì tailscale serve phục vụ có thể mở ra Internet công cộng. Trang điện thoại chỉ nên đi trong tailnet.",
+                    )}
+                  </span>
+                )}
+                <ol className="grid list-decimal gap-1 pl-5 text-muted-foreground">
+                  <li>{tr("Cài Tailscale trên máy này và trên điện thoại, đăng nhập cùng một tài khoản.")}</li>
+                  <li>{tr("Chạy lệnh dưới đây trên máy này. Nếu Tailscale hỏi bật HTTPS cho tailnet, làm theo nó.")}</li>
+                  <li>{tr("Mở {url} trên điện thoại.", { url: `https://${state.tsName || ts?.name || "<tên máy>.ts.net"}` })}</li>
+                  <li>
+                    {tr(
+                      "Cài như app trước khi gắn: trên iPhone, Safari › Chia sẻ › Thêm vào MH chính; trên Android, Chrome › menu › Cài đặt ứng dụng. Mở app đó rồi nhập mã gắn.",
+                    )}
+                  </li>
+                </ol>
+                <CodeBlock data-testid="phone-web-serve">{`tailscale serve --bg ${port}`}</CodeBlock>
+              </div>
+            ) : null}
           </SettingRow>
           <SettingRow
             htmlFor="set-phone-web-ts"

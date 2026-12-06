@@ -7,6 +7,8 @@
     <meta name="theme-color" content="#0e0e13" />
     <title>ikeTerm</title>
     <link rel="stylesheet" href="/app.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
   </head>
   <body>
     <main id="pair" hidden>
@@ -38,6 +40,7 @@
           <button type="submit">Gửi</button>
         </form>
         <p id="send-error" class="error" role="alert"></p>
+        <p id="chat-status" class="error" role="status"></p>
         <p class="muted small">Việc bot đề xuất chờ bạn duyệt ở tab Tình hình, hoặc trong ikeTerm (Agents › Task).</p>
       </section>
       <section id="overview" aria-label="Tình hình" hidden>

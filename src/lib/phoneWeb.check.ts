@@ -20,4 +20,11 @@ for (const [k, v] of page) {
   if (want === undefined) throw new Error(`phone page token ${k} is not one of the app's`);
   if (want !== v) throw new Error(`phone page token ${k}: ${v}, the app has ${want}`);
 }
+// the installed app's colours (manifest) are the page's background
+const manifest = JSON.parse(readFileSync("src-tauri/phone-web/manifest.webmanifest", "utf8"));
+for (const k of ["background_color", "theme_color"]) {
+  if (manifest[k] !== page.get("--background")) throw new Error(`manifest ${k}: ${manifest[k]}, the page's background is ${page.get("--background")}`);
+}
+const meta = readFileSync("src-tauri/phone-web/index.html", "utf8").match(/name="theme-color" content="([^"]+)"/)?.[1];
+if (meta !== page.get("--background")) throw new Error(`index.html theme-color: ${meta}, the page's background is ${page.get("--background")}`);
 console.log("phoneWeb.check: ok");

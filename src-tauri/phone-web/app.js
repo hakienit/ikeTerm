@@ -9,7 +9,8 @@ let refreshing = null;
 
 /** What the host said, in the page's words: its own messages are English and written for scripts. */
 function said(status, path, error) {
-  if (status === 0) return "Không kết nối được tới máy. Máy còn bật và có mạng không?";
+  // 502/504: tailscale serve answers for a host that is not there
+  if (status === 0 || status === 502 || status === 504) return "Không kết nối được tới máy. Máy còn bật và có mạng không?";
   if (path === "/pair" && status === 403 && /^at most/.test(error ?? "")) return "Đã đủ số điện thoại được gắn. Thu hồi một máy trong ikeTerm trước.";
   if (path === "/pair") return status === 403 ? "Mã không đúng hoặc đã hết hạn. Tạo mã mới trong ikeTerm." : "Không gắn được (" + status + ").";
   if (status === 429) return "Bot còn đang trả lời. Gửi lại sau một chút.";
@@ -132,8 +133,10 @@ async function poll() {
       after = Math.max(after, m.id);
       li.scrollIntoView({ block: "end" });
     }
-  } catch {
-    // a failed look is tried again
+    $("chat-status").textContent = "";
+  } catch (err) {
+    // tried again on the next look; meanwhile the chat says why it is quiet
+    if (token) $("chat-status").textContent = err.message;
   }
   $("thinking").hidden = !waiting;
   // faster while an answer is coming; the page that is not shown does not ask
@@ -310,3 +313,7 @@ document.addEventListener("visibilitychange", () => {
   if (!$("overview").hidden) overview();
 });
 show();
+
+// installable (D3): browsers allow a service worker on HTTPS (Tailscale) and on this machine only; on the home network's plain http the
+// page runs without it
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});

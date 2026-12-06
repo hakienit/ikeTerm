@@ -2455,8 +2455,8 @@ export const en: Record<string, string> = {
     "Open a page on your phone to chat with the bot and see runs, tasks and gates that wait, even with the ikeTerm window closed. This machine serves the page, through no other server. It works only while this machine is on and online.",
   "Bật trang điện thoại": "Turn the phone page on",
   "Ngoài nhà: Tailscale": "Away from home: Tailscale",
-  "Trang nghe ở 127.0.0.1:{port}. Cài Tailscale trên máy này và điện thoại, chạy lệnh dưới đây trên máy này, rồi mở https://<tên máy>.ts.net trên điện thoại. Điền tên đó vào ô bên dưới để trang nhận nó.":
-    "The page listens on 127.0.0.1:{port}. Install Tailscale on this machine and the phone, run the command below on this machine, then open https://<machine name>.ts.net on the phone. Fill that name in below so the page accepts it.",
+  "Trang nghe ở 127.0.0.1:{port}. Ở ngoài nhà, điện thoại tới trang qua Tailscale, bằng HTTPS. App chỉ đọc trạng thái Tailscale, không tự đổi cấu hình của nó.":
+    "The page listens on 127.0.0.1:{port}. Away from home the phone reaches it through Tailscale, over HTTPS. The app only reads Tailscale's status and never changes its configuration.",
   "Trang chưa nghe.": "The page is not listening.",
   "Tên máy trong Tailscale": "Machine name in Tailscale",
   "Dạng may-cua-ban.tail1234.ts.net. Để trống nếu không dùng Tailscale.": "Like your-mac.tail1234.ts.net. Leave it empty if you do not use Tailscale.",
@@ -2466,6 +2466,24 @@ export const en: Record<string, string> = {
   "Tắt. Bật thì trang nghe thêm trên địa chỉ của máy này ở mạng nó đang vào, bằng http thường.":
     "Off. On, the page also listens on this machine's address on the network it is on, over plain http.",
   "Mở trên mạng nội bộ": "Open on the home network",
+  "Đang dò Tailscale…": "Looking for Tailscale…",
+  "Chưa thấy Tailscale trên máy này.": "Tailscale was not found on this machine.",
+  "Tailscale đã cài nhưng chưa chạy hoặc chưa đăng nhập.": "Tailscale is installed but not running or not signed in.",
+  "Không đọc được trạng thái Tailscale.": "The Tailscale status could not be read.",
+  "Máy này trong tailnet: {name}.": "This machine in the tailnet: {name}.",
+  "tailscale serve đang trỏ tới port {port}.": "tailscale serve points at port {port}.",
+  "Chưa thấy tailscale serve trỏ tới port {port}: chạy lệnh bên dưới.": "tailscale serve was not seen pointing at port {port}: run the command below.",
+  "Không đọc được cấu hình tailscale serve.": "The tailscale serve configuration could not be read.",
+  "Funnel đang bật trên máy này: những gì tailscale serve phục vụ có thể mở ra Internet công cộng. Trang điện thoại chỉ nên đi trong tailnet.":
+    "Funnel is on for this machine: what tailscale serve serves may be open to the public Internet. The phone page should stay inside the tailnet.",
+  "Dùng tên này": "Use this name",
+  "Cài Tailscale trên máy này và trên điện thoại, đăng nhập cùng một tài khoản.":
+    "Install Tailscale on this machine and on the phone, signed in to the same account.",
+  "Chạy lệnh dưới đây trên máy này. Nếu Tailscale hỏi bật HTTPS cho tailnet, làm theo nó.":
+    "Run the command below on this machine. If Tailscale asks to turn on HTTPS for the tailnet, follow it.",
+  "Mở {url} trên điện thoại.": "Open {url} on the phone.",
+  "Cài như app trước khi gắn: trên iPhone, Safari › Chia sẻ › Thêm vào MH chính; trên Android, Chrome › menu › Cài đặt ứng dụng. Mở app đó rồi nhập mã gắn.":
+    "Install it as an app before pairing: on iPhone, Safari › Share › Add to Home Screen; on Android, Chrome › menu › Install app. Open that app, then type the pairing code.",
   "Trên http thường, PIN và token đi không mã hóa: ai cùng mạng bắt được thì dùng lại được. Công tắc tự tắt khi địa chỉ của máy đổi hoặc mất. Nó không biết được một mạng khác cho máy đúng địa chỉ cũ (như 192.168.1.5 ở nhà và ở quán).":
     "Over plain http the PIN and the token are not encrypted: anyone on the network who catches them can use them again. The switch turns off when this machine's address changes or goes. It cannot tell when another network gives the machine the same address (like 192.168.1.5 at home and at a café).",
   "Cho duyệt qua mạng nội bộ?": "Approve over the home network?",

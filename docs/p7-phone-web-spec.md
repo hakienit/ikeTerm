@@ -213,3 +213,50 @@ Các bước:
    - Các lỗi `wrong_pin` (còn mấy lần), `locked`, `decided`, `not_found`, `lan` và `no_pin` đều có câu riêng.
    - Khi đã duyệt mà không làm được (`failed`), câu trả lời hiện màu lỗi.
 
+## 12. Thiết kế D3 (IKE-193)
+
+Người dùng chọn ngày 2026-12-06:
+
+- Service worker chỉ lưu khung trang. Dữ liệu (tin nhắn, task, đề xuất) không bao giờ được lưu trên điện thoại.
+- Cài đặt tự dò Tailscale, chỉ đọc. App không bao giờ tự chạy `tailscale serve`.
+- Icon khi cài là icon ikeTerm hiện có.
+
+Trang:
+
+- Thêm `/manifest.webmanifest`: tên ikeTerm, `display: standalone`, màu nền và màu theme theo token của app, icon 192 và 512. Icon 192 được thu nhỏ từ `icons/icon.png`, vì Chrome cần đúng cỡ 192 và 512 mới cho cài. Thêm `apple-touch-icon` cho iOS.
+- Thêm `/sw.js`. Khi cài, nó lưu khung trang (`/`, `/app.js`, `/app.css`, các icon).
+- Với khung trang, service worker hỏi mạng trước. Có bản mới thì lấy bản mới, nên host lên đời thì trang lên đời theo. Không có mạng thì dùng bản đã lưu, và trang hiện "Không kết nối được tới máy". Mọi đường dẫn khác (`/v1/*`, `/pair`) đi thẳng tới mạng và không bao giờ được lưu.
+- Trang chỉ đăng ký service worker khi có secure context. Trên http thường của mạng nội bộ, trình duyệt không cho đăng ký, và trang vẫn chạy như cũ.
+- CSP `default-src 'self'` đã cho phép cả manifest lẫn worker cùng nguồn.
+
+Cài đặt:
+
+- Lệnh Tauri `tailscale_status(port)` chạy ở phía Desktop, cùng máy với host. Nó chạy `tailscale status --json` và `tailscale serve status --json`, mỗi lệnh tối đa 5 giây, chỉ đọc.
+- Nó tìm lệnh `tailscale` theo thứ tự: PATH của shell đăng nhập; trên macOS, `/Applications/Tailscale.app/Contents/MacOS/Tailscale`; trên Windows, `C:\Program Files\Tailscale\tailscale.exe`.
+- Kết quả gồm: đã cài chưa, đang chạy và đăng nhập chưa (`BackendState` là `Running`), tên `*.ts.net` của máy (`Self.DNSName`), và có handler `Proxy` nào trỏ tới `127.0.0.1:<port>` hoặc `localhost:<port>` không.
+- Card hiện trạng thái đó. Nếu tên dò được khác tên đã lưu, card có nút "Dùng tên này". Card cũng có các bước hướng dẫn: cài Tailscale trên cả hai máy cùng tài khoản; bật HTTPS cho tailnet nếu Tailscale yêu cầu; chạy lệnh serve; mở trang trên điện thoại rồi gắn máy; cài như app (iOS: Safari › Chia sẻ › Thêm vào MH chính; Android: Chrome › menu › Cài đặt ứng dụng).
+- Card dò Tailscale một lần khi mở, và thêm một lần mỗi khi bấm "Kiểm tra lại". Việc đọc state mỗi 4 giây không chạy lệnh Tailscale.
+
+Chưa kiểm:
+
+- Trên iOS, app cài ra màn hình chính có thể không dùng chung bộ nhớ với Safari. Vì vậy hướng dẫn bảo cài app trước rồi mới gắn máy: gắn trong Safari rồi mới cài thì có thể phải gắn lại, và tốn thêm một chỗ trong giới hạn 10 máy.
+- Sau `tailscale serve`, khi host dừng, có lẽ Tailscale trả về lỗi HTTP (502) chứ không làm hỏng kết nối. Service worker xử lý được cả hai trường hợp, nhưng chưa thử với Tailscale thật.
+- Lệnh `tailscale status` chạy với `--peers=false` để không đọc cả tailnet. Chưa kiểm cờ này trên một máy thật.
+- Trường `AllowFunnel` (để báo Funnel đang bật) lấy theo mã nguồn của Tailscale, chưa kiểm trên máy thật.
+- Máy này không cài Tailscale. Dạng JSON của `tailscale status --json` và `serve status --json` lấy theo cấu trúc trong mã nguồn Tailscale (`ipnstate.Status`, `ipn.ServeConfig`), chưa đọc từ một máy thật. Test dùng JSON mẫu.
+
+Đã làm (IKE-193):
+
+- Host phục vụ thêm `/sw.js`, `/manifest.webmanifest`, `/icon-192.png` và `/icon-512.png`, cùng header an ninh, không cần token. Có test Rust cho việc này.
+- `phoneWeb.check.ts` kiểm màu trong manifest và `theme-color` khớp màu nền của trang.
+- `src-tauri/src/tailscale.rs` có lệnh Tauri `tailscale_status`. Lệnh chỉ trả 5 trường. Cái gì không đọc được thì là `null`, không bao giờ là "không". Port được so chính xác. Có 2 test với JSON mẫu.
+- Card Tailscale trong Cài đặt: trạng thái, nút "Dùng tên này", nút "Kiểm tra lại", cảnh báo Funnel, 4 bước hướng dẫn, và lệnh serve. Có e2e.
+- Playwright với một server thật trên 127.0.0.1:
+  - service worker chạy, không có lỗi script hay CSP;
+  - cache chỉ chứa 6 file khung trang;
+  - khi server trả 502 cho mọi thứ (như `tailscale serve` khi host dừng), trang vẫn mở từ cache, cache vẫn giữ bản tốt, và tab Chat báo "Không kết nối được tới máy";
+  - khi server tắt hẳn, trang vẫn mở từ cache và báo như trên ở cả Chat lẫn Tình hình.
+- Trang hiểu 502 và 504 là "không kết nối được". Tab Chat hiện câu đó khi không đọc được tin nhắn, và xóa nó ở lần đọc được kế tiếp.
+- `read_serve` tìm `Proxy` và `AllowFunnel` ở mọi độ sâu của JSON, nên một cấu hình lồng sâu hơn vẫn được thấy. Khi không thấy, câu chữ là "Chưa thấy", không phải "chưa trỏ".
+- Nếu `status --json --peers=false` lỗi, lệnh chạy lại một lần không có cờ đó.
+
