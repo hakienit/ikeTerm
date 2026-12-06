@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>ikeTerm</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <main id="pair" hidden>
+      <h1>ikeTerm</h1>
+      <p class="muted">Nhập mã đang hiện trong ikeTerm › Cài đặt › Tích hợp › Trang điện thoại.</p>
+      <form id="pair-form">
+        <label>Mã gắn <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></label>
+        <label>Tên máy này <input id="name" maxlength="60" required /></label>
+        <button type="submit">Gắn</button>
+        <p id="pair-error" class="error" role="alert"></p>
+      </form>
+    </main>
+    <main id="app" hidden>
+      <nav>
+        <button data-tab="chat" aria-pressed="true">Chat</button>
+        <button data-tab="overview" aria-pressed="false">Tình hình</button>
+      </nav>
+      <section id="chat">
+        <ol id="messages" aria-live="polite"></ol>
+        <form id="send-form">
+          <textarea id="text" rows="2" maxlength="4000" placeholder="Hỏi bot…" required></textarea>
+          <button type="submit">Gửi</button>
+        </form>
+        <p id="send-error" class="error" role="alert"></p>
+      </section>
+      <section id="overview" hidden>
+        <h2>Gate đang chờ</h2>
+        <ul id="gates"></ul>
+        <h2>Lần chạy</h2>
+        <ul id="runs"></ul>
+        <h2>Task</h2>
+        <ul id="tasks"></ul>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

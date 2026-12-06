@@ -71,12 +71,13 @@ impl Server {
         if let Ok(t) = &self.tasks {
             t.api_stop();
             t.phone_stop();
+            t.phone_web_stop();
         }
     }
 
-    /// The phone bot is listening: the host does not end for being idle.
+    /// The phone bot or the phone page is listening: the host does not end for being idle.
     pub fn phone_running(&self) -> bool {
-        self.tasks.as_ref().is_ok_and(|t| t.phone_running())
+        self.tasks.as_ref().is_ok_and(|t| t.phone_running() || t.phone_web_running())
     }
 
     /// How many Task watchers are listed (tests: one that ended is dropped from the list at the next change).
@@ -124,6 +125,7 @@ impl Server {
                         caps.push(CAP_API.to_string());
                         caps.push(CAP_PHONE.to_string());
                         caps.push(CAP_PHONE_APPROVE.to_string());
+                        caps.push(CAP_PHONE_WEB.to_string());
                     }
                     let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps, runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
@@ -227,6 +229,11 @@ impl Server {
             Command::PhoneProfileGet(_) => answer(id, self.tasks().and_then(|t| t.phone_profile_get(name))),
             Command::PhoneProfileSet(a) => answer(id, self.tasks().and_then(|t| t.phone_profile_set(&a, name))),
             Command::PhoneRevoke(_) => answer(id, self.tasks().and_then(|t| t.phone_revoke(name))),
+            Command::PhoneWebStatus(_) => answer(id, self.tasks().and_then(|t| t.phone_web_status(name))),
+            Command::PhoneWebEnable(a) => answer(id, self.tasks().and_then(|t| t.phone_web_enable(a.enabled, name))),
+            Command::PhoneWebPair(_) => answer(id, self.tasks().and_then(|t| t.phone_web_pair(name))),
+            Command::PhoneWebSet(a) => answer(id, self.tasks().and_then(|t| t.phone_web_set(&a, name))),
+            Command::PhoneWebRevoke(a) => answer(id, self.tasks().and_then(|t| t.phone_web_revoke(&a.device, name))),
             Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {

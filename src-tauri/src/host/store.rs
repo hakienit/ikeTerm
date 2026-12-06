@@ -209,6 +209,19 @@ CREATE INDEX api_requests_token ON api_requests(token_id, state);",
 CREATE TABLE phone_profile (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     body TEXT NOT NULL
+);",
+// 18: the phone page (Phase 7, D1): the phones paired with it (only a hash of each one's token) and whether it is on
+"CREATE TABLE phone_devices (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    last_seen TEXT
+);
+CREATE TABLE phone_web (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL,
+    ts_name TEXT
 );"];
 
 const TITLE_MAX: usize = 200;
@@ -404,6 +417,32 @@ fn db_err(e: rusqlite::Error) -> String {
 
 /// The pseudo token the phone bot's proposals are filed under (it is no row of `api_tokens`).
 pub const PHONE_TOKEN: &str = "phone-bot";
+/// A proposal made on the phone page is filed under `phone-web:<device id>`: revoking the phone rejects what it asked.
+pub const PHONE_WEB_PREFIX: &str = "phone-web:";
+
+/// Who a proposal of a phone is filed under: the Discord bot, or one phone of the page.
+pub struct Owner<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+}
+
+pub const DISCORD: Owner<'static> = Owner { id: PHONE_TOKEN, name: "Phone bot" };
+
+/// A phone paired with the phone page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhoneDevice {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub last_seen: Option<String>,
+}
+
+/// The phone page's switch, and the `*.ts.net` name `tailscale serve` gives it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PhoneWebRow {
+    pub enabled: bool,
+    pub ts_name: Option<String>,
+}
 
 /// The phone bot's one paired account.
 #[derive(Debug, Clone, PartialEq)]
@@ -1109,13 +1148,13 @@ impl Store {
 
     /// A proposal of the phone bot, waiting for the user: a request of the pseudo token `phone-bot`, with the `code` that approves it on the
     /// phone (none: only the app approves it). `None` when `max` of them wait already.
-    pub fn phone_proposal_add(&self, kind: &str, body: &serde_json::Value, code: Option<&str>, max: usize) -> Result<Option<ApiRequest>, String> {
+    pub fn phone_proposal_add(&self, owner: &Owner, kind: &str, body: &serde_json::Value, code: Option<&str>, max: usize) -> Result<Option<ApiRequest>, String> {
         let c = self.conn.lock().unwrap();
-        let pending: usize = c.query_row("SELECT COUNT(*) FROM api_requests WHERE token_id = ?1 AND state = 'pending'", [PHONE_TOKEN], |r| r.get(0)).map_err(db_err)?;
+        let pending: usize = c.query_row("SELECT COUNT(*) FROM api_requests WHERE token_id = ?1 AND state = 'pending'", [owner.id], |r| r.get(0)).map_err(db_err)?;
         if pending >= max {
             return Ok(None);
         }
-        let r = ApiRequest { id: new_id("req")?, token_id: PHONE_TOKEN.into(), token_name: "Phone bot".into(), kind: kind.into(), body: body.clone(), state: "pending".into(), result: None, reason: None, created_at: now_iso(), decided_at: None };
+        let r = ApiRequest { id: new_id("req")?, token_id: owner.id.into(), token_name: owner.name.into(), kind: kind.into(), body: body.clone(), state: "pending".into(), result: None, reason: None, created_at: now_iso(), decided_at: None };
         c.execute(
             "INSERT INTO api_requests (id, token_id, token_name, kind, body, state, created_at, code) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)",
             params![r.id, r.token_id, r.token_name, r.kind, body.to_string(), r.created_at, code],
@@ -1147,9 +1186,62 @@ impl Store {
     }
 
     /// The paired account is forgotten: what it was asked is not decided later.
-    pub fn phone_proposals_reject(&self, why: &str) -> Result<usize, String> {
+    pub fn phone_proposals_reject(&self, owner: &str, why: &str) -> Result<usize, String> {
         let c = self.conn.lock().unwrap();
-        c.execute("UPDATE api_requests SET state = 'rejected', reason = ?2, decided_at = ?3 WHERE token_id = ?1 AND state = 'pending'", params![PHONE_TOKEN, why, now_iso()]).map_err(db_err)
+        c.execute("UPDATE api_requests SET state = 'rejected', reason = ?2, decided_at = ?3 WHERE token_id = ?1 AND state = 'pending'", params![owner, why, now_iso()]).map_err(db_err)
+    }
+
+    /// Whether what a request was filed under is gone: a revoked API token, or a phone no longer paired (the Discord bot's own are
+    /// rejected when its account is revoked).
+    pub fn request_owner_gone(&self, token_id: &str) -> bool {
+        if token_id == PHONE_TOKEN {
+            return false;
+        }
+        if let Some(device) = token_id.strip_prefix(PHONE_WEB_PREFIX) {
+            return self.phone_devices().is_ok_and(|l| !l.iter().any(|d| d.id == device));
+        }
+        self.api_tokens().is_ok_and(|l| !l.iter().any(|t| t.id == token_id))
+    }
+
+    pub fn phone_device_add(&self, name: &str, token_hash: &str) -> Result<PhoneDevice, String> {
+        let c = self.conn.lock().unwrap();
+        let d = PhoneDevice { id: new_id("dev")?, name: name.into(), created_at: now_iso(), last_seen: None };
+        c.execute("INSERT INTO phone_devices (id, name, token_hash, created_at) VALUES (?1, ?2, ?3, ?4)", params![d.id, d.name, token_hash, d.created_at]).map_err(db_err)?;
+        Ok(d)
+    }
+
+    /// The phone a token hash belongs to. `touch`: its last use is now (not for the page's poll, which comes every second or two).
+    pub fn phone_device_use(&self, token_hash: &str, touch: bool) -> Result<Option<PhoneDevice>, String> {
+        let c = self.conn.lock().unwrap();
+        if touch {
+            c.execute("UPDATE phone_devices SET last_seen = ?2 WHERE token_hash = ?1", params![token_hash, now_iso()]).map_err(db_err)?;
+        }
+        c.query_row("SELECT id, name, created_at, last_seen FROM phone_devices WHERE token_hash = ?1", [token_hash], |r| Ok(PhoneDevice { id: r.get(0)?, name: r.get(1)?, created_at: r.get(2)?, last_seen: r.get(3)? }))
+            .optional()
+            .map_err(db_err)
+    }
+
+    pub fn phone_devices(&self) -> Result<Vec<PhoneDevice>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut q = c.prepare("SELECT id, name, created_at, last_seen FROM phone_devices ORDER BY created_at, rowid").map_err(db_err)?;
+        let rows = q.query_map([], |r| Ok(PhoneDevice { id: r.get(0)?, name: r.get(1)?, created_at: r.get(2)?, last_seen: r.get(3)? })).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// `false` when no phone has this id.
+    pub fn phone_device_delete(&self, id: &str) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM phone_devices WHERE id = ?1", [id]).map(|n| n > 0).map_err(db_err)
+    }
+
+    pub fn phone_web_get(&self) -> Result<PhoneWebRow, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT enabled, ts_name FROM phone_web WHERE id = 1", [], |r| Ok(PhoneWebRow { enabled: r.get(0)?, ts_name: r.get(1)? })).optional().map(Option::unwrap_or_default).map_err(db_err)
+    }
+
+    pub fn phone_web_put(&self, row: &PhoneWebRow) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("INSERT OR REPLACE INTO phone_web (id, enabled, ts_name) VALUES (1, ?1, ?2)", params![row.enabled, row.ts_name]).map(|_| ()).map_err(db_err)
     }
 
     pub fn phone_delete(&self) -> Result<(), String> {

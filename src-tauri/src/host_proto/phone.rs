@@ -53,3 +53,40 @@ pub struct PhoneProfile {
     #[serde(default)]
     pub start: PhoneStart,
 }
+
+/// The phone page (Phase 7, docs/p7-phone-web-spec.md; Linear IKE-191): what the Desktop reads of it.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneWebState {
+    pub enabled: bool,
+    /// The port listens now, on 127.0.0.1 (`tailscale serve` forwards to it).
+    pub running: bool,
+    pub port: Option<u16>,
+    /// Shown while a pairing waits (10 minutes); the user types it on the phone.
+    pub pairing_code: Option<String>,
+    /// The `*.ts.net` name the page is reached by through `tailscale serve`, if the user gave one.
+    pub ts_name: Option<String>,
+    pub devices: Vec<PhoneDeviceInfo>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub last_seen: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PhoneWebSet {
+    #[serde(default)]
+    pub ts_name: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PhoneWebRevoke {
+    pub device: String,
+}

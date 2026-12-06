@@ -18,18 +18,18 @@ use std::time::{Duration, Instant};
 const PORT: u16 = 47821;
 #[cfg(test)]
 const PORT: u16 = 0;
-const CONNS_MAX: usize = 16;
+pub(super) const CONNS_MAX: usize = 16;
 const HEAD_MAX: usize = 8 * 1024;
 const BODY_MAX: usize = 64 * 1024;
 /// How long one read may wait, and how long a whole request may take to come.
 #[cfg(not(test))]
-const READ_WAIT: Duration = Duration::from_secs(5);
+pub(super) const READ_WAIT: Duration = Duration::from_secs(5);
 #[cfg(not(test))]
-const REQUEST_TIME: Duration = Duration::from_secs(10);
+pub(super) const REQUEST_TIME: Duration = Duration::from_secs(10);
 #[cfg(test)]
-const READ_WAIT: Duration = Duration::from_millis(500);
+pub(super) const READ_WAIT: Duration = Duration::from_millis(500);
 #[cfg(test)]
-const REQUEST_TIME: Duration = Duration::from_secs(1);
+pub(super) const REQUEST_TIME: Duration = Duration::from_secs(1);
 /// Requests of one token that may wait for the user at once.
 const PENDING_MAX: usize = 20;
 const TITLE_MAX: usize = 200;
@@ -47,20 +47,28 @@ pub(super) struct Api {
     unauthorized: AtomicU64,
 }
 
-struct HttpRequest {
-    method: String,
-    path: String,
-    auth: Option<String>,
-    body: Vec<u8>,
+pub(super) struct HttpRequest {
+    pub(super) method: String,
+    pub(super) path: String,
+    /// What follows `?` in the request line, as it came.
+    pub(super) query: String,
+    pub(super) auth: Option<String>,
+    pub(super) body: Vec<u8>,
 }
 
-type Reply = (u16, Value);
+/// The headers a server checks before it reads a body.
+pub(super) struct Head<'a> {
+    pub(super) host: Option<&'a str>,
+    pub(super) origin: Option<&'a str>,
+}
 
-fn fail(status: u16, message: impl Into<String>) -> Reply {
+pub(super) type Reply = (u16, Value);
+
+pub(super) fn fail(status: u16, message: impl Into<String>) -> Reply {
     (status, json!({ "error": message.into() }))
 }
 
-fn status_of(e: &ErrorBody) -> u16 {
+pub(super) fn status_of(e: &ErrorBody) -> u16 {
     match e.code {
         ErrorCode::NotFound => 404,
         ErrorCode::InvalidArgs | ErrorCode::Exists => 400,
@@ -69,12 +77,13 @@ fn status_of(e: &ErrorBody) -> u16 {
     }
 }
 
-fn sha256_hex(s: &str) -> String {
+pub(super) fn sha256_hex(s: &str) -> String {
     <sha2::Sha256 as sha2::Digest>::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Reads one request: the head up to `HEAD_MAX`, then a body of `Content-Length` up to `BODY_MAX`, all before `deadline`.
-fn read_request(s: &mut impl Read, port: u16, deadline: Instant) -> Result<HttpRequest, Reply> {
+/// Reads one request: the head up to `HEAD_MAX`, then a body of `Content-Length` up to `BODY_MAX`, all before `deadline`. `check` sees the
+/// headers before any of the body is read.
+pub(super) fn read_request(s: &mut impl Read, deadline: Instant, check: impl Fn(&Head) -> Result<(), Reply>) -> Result<HttpRequest, Reply> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let mut more = |buf: &mut Vec<u8>| -> Result<(), Reply> {
@@ -109,14 +118,14 @@ fn read_request(s: &mut impl Read, port: u16, deadline: Instant) -> Result<HttpR
     if !version.starts_with("HTTP/1.") || !path.starts_with('/') {
         return Err(fail(400, "a bad request line"));
     }
-    let (method, path) = (method.to_string(), path.split('?').next().unwrap_or_default().to_string());
-    let (mut host, mut auth, mut length) = (None::<String>, None::<String>, 0usize);
+    let (method, (path, query)) = (method.to_string(), path.split_once('?').unwrap_or((path, "")));
+    let (path, query) = (path.to_string(), query.to_string());
+    let (mut host, mut origin, mut auth, mut length) = (None::<String>, None::<String>, None::<String>, 0usize);
     for l in lines {
         let Some((k, v)) = l.split_once(':') else { return Err(fail(400, "a bad header")) };
         let v = v.trim();
         match k.trim().to_ascii_lowercase().as_str() {
-            // a browser says where the page came from: no page may call this API
-            "origin" => return Err(fail(403, "requests from a browser are refused")),
+            "origin" => origin = Some(v.to_string()),
             "transfer-encoding" => return Err(fail(400, "send the body with Content-Length")),
             "host" => host = Some(v.to_string()),
             "authorization" => auth = Some(v.to_string()),
@@ -124,10 +133,7 @@ fn read_request(s: &mut impl Read, port: u16, deadline: Instant) -> Result<HttpR
             _ => {}
         }
     }
-    // another name than this machine's: a page of a site whose name was pointed at 127.0.0.1 (DNS rebinding)
-    if host.as_deref() != Some(&format!("127.0.0.1:{port}")) && host.as_deref() != Some(&format!("localhost:{port}")) {
-        return Err(fail(403, "the Host header must be 127.0.0.1 or localhost with the port"));
-    }
+    check(&Head { host: host.as_deref(), origin: origin.as_deref() })?;
     if length > BODY_MAX {
         return Err(fail(413, "the body is larger than 64 KiB"));
     }
@@ -136,10 +142,15 @@ fn read_request(s: &mut impl Read, port: u16, deadline: Instant) -> Result<HttpR
         more(&mut body)?;
     }
     body.truncate(length);
-    Ok(HttpRequest { method, path, auth, body })
+    Ok(HttpRequest { method, path, query, auth, body })
 }
 
-fn write_reply(s: &mut impl Write, (status, body): Reply) {
+pub(super) fn write_reply(s: &mut impl Write, (status, body): Reply) {
+    write_bytes(s, status, "application/json", "", body.to_string().as_bytes());
+}
+
+/// One response, `Connection: close`. `extra` is more header lines, each ending in CRLF.
+pub(super) fn write_bytes(s: &mut impl Write, status: u16, content_type: &str, extra: &str, body: &[u8]) {
     let reason = match status {
         200 => "OK",
         202 => "Accepted",
@@ -151,10 +162,11 @@ fn write_reply(s: &mut impl Write, (status, body): Reply) {
         413 => "Content Too Large",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
-    let body = body.to_string();
-    let _ = write!(s, "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    let _ = write!(s, "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n", body.len());
+    let _ = s.write_all(body);
     let _ = s.flush();
 }
 
@@ -192,8 +204,17 @@ fn check_cwd(cwd: &str) -> Result<(), Reply> {
 }
 
 /// A run as the API shows it: no trace, no settings, no stages (what agents said stays in the app).
-fn run_summary(r: &WorkflowRun) -> Value {
+pub(super) fn run_summary(r: &WorkflowRun) -> Value {
     json!({ "id": r.id, "workflowId": r.workflow_id, "name": r.name, "state": r.state, "createdAt": r.created_at, "endedAt": r.ended_at, "progress": r.progress })
+}
+
+/// What the caller still sends (a body refused unread) is read off before the close: a close with bytes unread resets the connection, and
+/// the caller could lose the reply.
+pub(super) fn drain(s: &mut TcpStream) {
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let _ = s.set_read_timeout(Some(Duration::from_millis(200)));
+    let (end, mut sink) = (Instant::now() + Duration::from_millis(500), [0u8; 4096]);
+    while Instant::now() < end && matches!(s.read(&mut sink), Ok(n) if n > 0) {}
 }
 
 impl Tasks {
@@ -262,18 +283,25 @@ impl Tasks {
         let _ = s.set_nonblocking(false);
         let _ = s.set_read_timeout(Some(READ_WAIT));
         let _ = s.set_write_timeout(Some(READ_WAIT));
-        let reply = match read_request(&mut s, port, Instant::now() + REQUEST_TIME) {
+        let check = |h: &Head| {
+            // a browser says where the page came from: no page may call this API
+            if h.origin.is_some() {
+                return Err(fail(403, "requests from a browser are refused"));
+            }
+            // another name than this machine's: a page of a site whose name was pointed at 127.0.0.1 (DNS rebinding)
+            if h.host != Some(&format!("127.0.0.1:{port}")) && h.host != Some(&format!("localhost:{port}")) {
+                return Err(fail(403, "the Host header must be 127.0.0.1 or localhost with the port"));
+            }
+            Ok(())
+        };
+        let reply = match read_request(&mut s, Instant::now() + REQUEST_TIME, check) {
             Ok(req) => self.api_call(&req),
             Err(r) => r,
         };
         write_reply(&mut s, reply);
-        // what the caller still sends (a body refused unread) is read off before the close: a close with bytes unread resets the connection,
-        // and the caller could lose the reply
-        let _ = s.shutdown(std::net::Shutdown::Write);
-        let _ = s.set_read_timeout(Some(Duration::from_millis(200)));
-        let (end, mut sink) = (Instant::now() + Duration::from_millis(500), [0u8; 4096]);
-        while Instant::now() < end && matches!(s.read(&mut sink), Ok(n) if n > 0) {}
+        drain(&mut s);
     }
+
 
     fn api_call(&self, req: &HttpRequest) -> Reply {
         let token = match req.auth.as_deref().and_then(|a| a.strip_prefix("Bearer ")).filter(|t| t.starts_with("ikt_")) {
@@ -447,7 +475,7 @@ impl Tasks {
             Err(e) if e.code == ErrorCode::InvalidArgs => {
                 let _ = self.store.api_request_move(&r.id, "approved", "pending", None, Some(&e.message));
                 // its token was revoked meanwhile: the revoke rejected what waited then, and this must not wait after it
-                if r.token_id != crate::host::store::PHONE_TOKEN && self.store.api_tokens().is_ok_and(|l| !l.iter().any(|t| t.id == r.token_id)) {
+                if self.store.request_owner_gone(&r.token_id) {
                     let _ = self.store.api_request_move(&r.id, "pending", "rejected", None, Some("the token was revoked"));
                 }
                 Err(e)

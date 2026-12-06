@@ -2368,8 +2368,8 @@ export const en: Record<string, string> = {
   "{name} xin chạy một quy trình qua API": "{name} asks to run a workflow through the API",
   "{name} xin tạo một task qua API": "{name} asks for a task through the API",
   "Yêu cầu từ API và bot điện thoại": "Requests from the API and the phone bot",
-  "Từ bot điện thoại. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.":
-    "From the phone bot. Read it carefully before approving: an agent does exactly what it says.",
+  "Từ {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.": "From {name}. Read it carefully before approving: an agent does exactly what it says.",
+  "điện thoại {name}": "the phone {name}",
   "từ {name}": "from {name}",
   "không phải repo bạn đã mở": "not a repo you have opened",
   Xem: "View",

@@ -74,3 +74,39 @@ Spec chốt 2026-12-06 (xem mục 8 cho điều cần người dùng xác nhận
 - `tailscale serve` giữ nguyên `Host` hay đổi, và `Origin` của trang qua nó.
 - macOS có hỏi tường lửa khi host nghe địa chỉ mạng nội bộ khi app đóng không.
 - Trình duyệt iOS và Android với trang http thường, và PWA sau Tailscale HTTPS.
+
+## 10. Đã làm
+
+D1 bước 1 (211d292): lõi trả lời không còn phụ thuộc kênh (`phone_answer`). Discord và trang dùng chung một lần gọi Claude tại một lúc.
+
+D1 bước 2 (IKE-191), phía host:
+
+- Cổng điện thoại nằm trong `host/tasks/phone_web.rs`. Nó chỉ nghe 127.0.0.1, thử port 47822 trước. Máy chủ HTTP là phần chung với API: `read_request` nhận một hàm kiểm `Host` và `Origin` trước khi đọc thân yêu cầu. API vẫn từ chối mọi `Origin` như trước.
+- `Host` hợp lệ gồm `127.0.0.1:<port>`, `localhost:<port>`, cùng tên `*.ts.net` người dùng điền (có hoặc không có `:443`). `Origin`, nếu có, phải là `http://` hoặc `https://` của một tên trong danh sách đó.
+- Gắn máy:
+  - `POST /pair {code, name}` dùng mã 6 số do app tạo (`phone_web.pair`). Mã sống 10 phút, dùng một lần. Sai 5 lần thì mã hủy.
+  - Token có dạng `iktp_` cộng 256 bit ngẫu nhiên. Host chỉ lưu SHA-256 của nó, trong bảng `phone_devices` (migration 18).
+  - Tối đa 10 máy.
+  - Token API (`ikt_`) không dùng được ở cổng này. Token máy không dùng được ở API.
+- Đường dẫn:
+  - `GET /v1/overview`: lần chạy, task và gate đang chờ, không kèm prompt.
+  - `POST /v1/messages`: trả `202`.
+  - `GET /v1/messages?after=<n>`: trang poll thường, khoảng 1,5 giây một lần, không long-poll. Lần gọi này không ghi `phone.call` vào nhật ký và không cập nhật lần dùng cuối của máy, để nhật ký không bị đầy.
+- Port 47822 đang bận thì cổng nghe ở port khác, và trạng thái báo lỗi: `tailscale serve` phải trỏ tới port mới.
+- Giới hạn:
+  - Một worker trả lời, hàng đợi 8.
+  - Mỗi máy tối đa 3 tin đang chờ trả lời. Quá thì trả `429`.
+  - Mỗi máy giữ 60 tin.
+  - Hội thoại mất khi trang tắt hoặc host dừng.
+- Đề xuất từ trang (bản D1):
+  - Đề xuất được ghi dưới `phone-web:<id máy>`, kèm tên máy. Nó chờ duyệt trong app, ở Agents › Task.
+  - Trang không có mã duyệt, và mã gõ trên trang không bao giờ được đọc như một lời duyệt. Nút duyệt kèm PIN thuộc D2.
+  - Thu hồi một máy thì token của máy đó chết ngay, và các đề xuất đang chờ của nó bị từ chối. Đề xuất mà máy đã gửi nhưng Claude chưa trả lời xong lúc thu hồi cũng bị từ chối.
+- Lệnh host `phone_web.status/enable/pair/set/revoke` dưới cap `phone.web`. Desktop không gửi các lệnh này tới host chưa có cap đó.
+- Host không tự dừng vì rảnh khi trang đang bật.
+- Trang tĩnh viết tay nằm ở `src-tauri/phone-web/`, gồm chat và danh sách xem. Mọi phản hồi đều có CSP `default-src 'self'`, `nosniff`, `no-referrer` và `no-store`.
+
+Còn lại:
+
+- Bước 3: phần Cài đặt trong app (bật, mã, tên `*.ts.net`, máy đã gắn, thu hồi), và listener mạng nội bộ.
+- Bước 4: hoàn thiện trang, test khớp token màu, Playwright với viewport điện thoại.

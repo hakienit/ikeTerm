@@ -100,6 +100,7 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
             if opts.api {
                 tasks.api_enable();
                 tasks.phone_enable_host();
+                tasks.phone_web_enable_host();
             }
             Ok(tasks)
         }

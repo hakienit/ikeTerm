@@ -54,6 +54,8 @@ pub struct LinkCore {
     phone: bool,
     /// The host knows `phone.profile_*` (cap `phone.approve`): the release before had the phone bot and no profile.
     phone_approve: bool,
+    /// The host serves the phone page and knows `phone_web.*` (cap `phone.web`).
+    phone_web: bool,
 }
 
 /// What of this machine's environment is not sent to a remote host: the variables set and removed, and the Claude account (a path here).
@@ -108,7 +110,8 @@ impl LinkCore {
         let api = tasks && client.hello.caps.iter().any(|c| c == CAP_API);
         let phone = tasks && client.hello.caps.iter().any(|c| c == CAP_PHONE);
         let phone_approve = phone && client.hello.caps.iter().any(|c| c == CAP_PHONE_APPROVE);
-        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, extensions, api, phone, phone_approve })
+        let phone_web = phone && client.hello.caps.iter().any(|c| c == CAP_PHONE_WEB);
+        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, extensions, api, phone, phone_approve, phone_web })
     }
 
     fn remote(&self) -> bool {
@@ -187,6 +190,17 @@ impl LinkCore {
         }
     }
 
+    fn phone_webbed(&self) -> Result<&HostClient, String> {
+        if self.phone_web && !self.remote() {
+            Ok(&self.client)
+        } else {
+            Err(crate::lang::tr(
+                "host này chưa có trang điện thoại; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                "this host has no phone page; stop the terminals and open ikeTerm again to run a new host",
+            ))
+        }
+    }
+
     fn phoned(&self) -> Result<&HostClient, String> {
         if self.phone && !self.remote() {
             Ok(&self.client)
@@ -226,6 +240,21 @@ impl LinkCore {
     }
     pub fn phone_revoke(&self) -> Result<PhoneState, String> {
         self.phoned()?.call::<PhoneState>(Command::PhoneRevoke(Empty {})).map_err(failed)
+    }
+    pub fn phone_web_status(&self) -> Result<PhoneWebState, String> {
+        self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebStatus(Empty {})).map_err(failed)
+    }
+    pub fn phone_web_enable(&self, enabled: bool) -> Result<PhoneWebState, String> {
+        self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebEnable(PhoneEnable { enabled })).map_err(failed)
+    }
+    pub fn phone_web_pair(&self) -> Result<PhoneWebState, String> {
+        self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebPair(Empty {})).map_err(failed)
+    }
+    pub fn phone_web_set(&self, ts_name: Option<String>) -> Result<PhoneWebState, String> {
+        self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebSet(PhoneWebSet { ts_name })).map_err(failed)
+    }
+    pub fn phone_web_revoke(&self, device: String) -> Result<PhoneWebState, String> {
+        self.phone_webbed()?.call::<PhoneWebState>(Command::PhoneWebRevoke(PhoneWebRevoke { device })).map_err(failed)
     }
 
     pub fn api_token_create(&self, a: ApiTokenCreate) -> Result<ApiTokenOk, String> {
@@ -1044,6 +1073,26 @@ pub fn phone_revoke(link: State<HostLink>) -> Result<PhoneState, String> {
     link.core_for(None)?.phone_revoke()
 }
 #[tauri::command(async)]
+pub fn phone_web_status(link: State<HostLink>) -> Result<PhoneWebState, String> {
+    link.core_for(None)?.phone_web_status()
+}
+#[tauri::command(async)]
+pub fn phone_web_enable(link: State<HostLink>, enabled: bool) -> Result<PhoneWebState, String> {
+    link.core_for(None)?.phone_web_enable(enabled)
+}
+#[tauri::command(async)]
+pub fn phone_web_pair(link: State<HostLink>) -> Result<PhoneWebState, String> {
+    link.core_for(None)?.phone_web_pair()
+}
+#[tauri::command(async)]
+pub fn phone_web_set(link: State<HostLink>, ts_name: Option<String>) -> Result<PhoneWebState, String> {
+    link.core_for(None)?.phone_web_set(ts_name)
+}
+#[tauri::command(async)]
+pub fn phone_web_revoke(link: State<HostLink>, device: String) -> Result<PhoneWebState, String> {
+    link.core_for(None)?.phone_web_revoke(device)
+}
+#[tauri::command(async)]
 pub fn api_token_create(link: State<HostLink>, name: String, scopes: Vec<String>) -> Result<ApiTokenOk, String> {
     link.core_for(None)?.api_token_create(ApiTokenCreate { name, scopes })
 }
@@ -1639,6 +1688,13 @@ mod tests {
         let why = before.phone_profile_get().unwrap_err();
         assert!(why.contains("phone") || why.contains("điện thoại"), "{why}");
         assert!(!before.is_lost());
+        // the release with the profile and no phone page: no `phone_web.*` is sent
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.caps = [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_API, CAP_PHONE, CAP_PHONE_APPROVE].map(String::from).to_vec();
+        let no_page = LinkCore::start(client, Arc::new(Page::default()), false);
+        let why = no_page.phone_web_status().unwrap_err();
+        assert!(why.contains("phone page") || why.contains("trang điện thoại"), "{why}");
+        assert!(!no_page.is_lost());
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);

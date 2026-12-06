@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
-use super::phone::{PhoneEnable, PhonePair, PhoneProfile};
+use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
 use super::workflow::{ExtInstall, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
@@ -168,6 +168,19 @@ pub enum Command {
     /// The paired account is forgotten and the bot stops.
     #[serde(rename = "phone.revoke")]
     PhoneRevoke(Empty),
+    /// The phone page, under the cap "phone.web", the Desktop only.
+    #[serde(rename = "phone_web.status")]
+    PhoneWebStatus(Empty),
+    #[serde(rename = "phone_web.enable")]
+    PhoneWebEnable(PhoneEnable),
+    /// A new pairing code; the one before it stops working.
+    #[serde(rename = "phone_web.pair")]
+    PhoneWebPair(Empty),
+    #[serde(rename = "phone_web.set")]
+    PhoneWebSet(PhoneWebSet),
+    /// One phone's token stops working, and what it asked that still waits is rejected.
+    #[serde(rename = "phone_web.revoke")]
+    PhoneWebRevoke(PhoneWebRevoke),
     #[serde(rename = "api.request_list")]
     ApiRequestList(ApiRequestList),
     /// One request whole: a list cuts its texts.
@@ -195,6 +208,8 @@ pub const CAP_API: &str = "api";
 pub const CAP_PHONE: &str = "phone";
 /// The phone bot's profile (`phone.profile_*`, C2): a host that has `phone` and not this would end the link on those commands.
 pub const CAP_PHONE_APPROVE: &str = "phone.approve";
+/// The phone page (Phase 7, D1): `phone_web.*`, from the host of this machine.
+pub const CAP_PHONE_WEB: &str = "phone.web";
 /// The `client` of a `hello` that may decide a Gate.
 pub const CLIENT_DESKTOP: &str = "desktop";
 

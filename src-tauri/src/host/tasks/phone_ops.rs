@@ -4,6 +4,7 @@
 //! (D2) both call them. Approval is a code the host checks, never the model: a proposal is a row of `api_requests` (so the app shows it too), the
 //! host writes the message the user reads, and a code names one proposal, once, for 30 minutes. Nothing here may panic: a release build aborts.
 use super::{err, from_store, Tasks};
+use crate::host::store::{Owner, PHONE_TOKEN};
 use crate::host::time::iso;
 use crate::host_proto::*;
 use crate::lang::tr;
@@ -234,7 +235,10 @@ impl Tasks {
 
     /// The messages to send the user for what the model proposed: a card with a code for each proposal that passes and fits, a note for each
     /// that is kept for the app only, and why for each that did not pass. The reasons and notes hold no word of the model's.
-    pub(super) fn phone_propose(&self, actions: &Value) -> Vec<String> {
+    /// What the model proposed, checked and filed under `owner`. Discord's get a code to type back; the phone page's are decided in the app
+    /// for now (its buttons come in D2), and a code typed on the page is never read as an approval.
+    pub(super) fn phone_propose(&self, actions: &Value, owner: &Owner) -> Vec<String> {
+        let discord = owner.id == PHONE_TOKEN;
         self.phone_expire();
         let profile = self.phone_profile();
         let workflows: Vec<String> = self.workflow_list().unwrap_or_default().into_iter().map(|w| w.id).collect();
@@ -248,12 +252,13 @@ impl Tasks {
                 }
             };
             let fits = action.texts().into_iter().all(shown_as_written) && action.one_line().into_iter().all(|t| !t.contains('\n')) && units(&card(&action, "000000", &profile.start)) <= CARD_MAX;
-            let code = if fits { self.phone_new_code() } else { None };
-            match self.store.phone_proposal_add(action.kind(), &action.body(), code.as_deref(), PENDING_MAX) {
+            let code = if fits && discord { self.phone_new_code() } else { None };
+            match self.store.phone_proposal_add(owner, action.kind(), &action.body(), code.as_deref(), PENDING_MAX) {
                 Ok(Some(r)) => {
                     let _ = self.log.append(None, "phone.proposed", json!({ "request": r.id, "kind": r.kind }));
                     out.push(match &code {
                         Some(c) => card(&action, c, &profile.start),
+                        None if !discord => tr("Có một đề xuất chờ duyệt trong ikeTerm (Agents › Task).", "A proposal waits for you in ikeTerm (Agents › Task)."),
                         None => tr(
                             "Có một đề xuất cần duyệt trong ikeTerm (Agents › Task): nó quá dài, hoặc có ký tự mà điện thoại không hiện an toàn.",
                             "A proposal waits in ikeTerm (Agents › Task): it is too long, or has characters a phone cannot show safely.",
@@ -340,7 +345,7 @@ impl Tasks {
 
     /// The paired account was revoked: what waits is not decided later.
     pub(super) fn phone_reject_waiting(&self) {
-        let _ = self.store.phone_proposals_reject("the account was revoked");
+        let _ = self.store.phone_proposals_reject(PHONE_TOKEN, "the account was revoked");
     }
 }
 

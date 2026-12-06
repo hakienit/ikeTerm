@@ -9034,7 +9034,7 @@ test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairin
   await expect(page.getByTestId("phone-user")).toHaveCount(0);
 });
 
-test("Agents, Task: a proposal of the phone bot is in the queue as the bot's, not as an API token's", async ({ page }) => {
+test("Agents, Task: a proposal of the phone bot or of a phone of the phone page is in the queue as theirs, not as an API token's", async ({ page }) => {
   await boot(page, {
     api: {
       tokens: [],
@@ -9048,6 +9048,15 @@ test("Agents, Task: a proposal of the phone bot is in the queue as the bot's, no
           state: "pending",
           createdAt: "2026-12-06T10:00:00Z",
         },
+        {
+          id: "req-w",
+          tokenId: "phone-web:dev-1",
+          tokenName: "Pixel",
+          kind: "task",
+          body: { title: "Bump deps", prompt: "Update them", cwd: "/r/app" },
+          state: "pending",
+          createdAt: "2026-12-06T10:01:00Z",
+        },
       ],
     },
   } as any);
@@ -9057,7 +9066,11 @@ test("Agents, Task: a proposal of the phone bot is in the queue as the bot's, no
   await expect(row).toContainText("từ Bot điện thoại");
   await expect(row).not.toContainText("Phone bot");
   await row.getByRole("button", { name: "Xem" }).click();
-  await expect(page.getByRole("dialog")).toContainText("Từ bot điện thoại");
+  await expect(page.getByRole("dialog")).toContainText("Từ Bot điện thoại");
+  await page.keyboard.press("Escape");
+  const phone = page.getByTestId("api-request-req-w");
+  await expect(phone).toContainText("từ điện thoại Pixel");
+  await expect(phone).not.toContainText("(API)");
 });
 
 test("Agents, Task: requests from the API wait in a queue, a Task is approved at once and a run in the Run workflow dialog", async ({ page }) => {

@@ -348,7 +348,7 @@ impl Tasks {
     }
 
     /// Where Discord is, the token and Claude: the real ones, or a test's.
-    fn phone_world(&self) -> (String, Option<String>, Ask) {
+    pub(super) fn phone_world(&self) -> (String, Option<String>, Ask) {
         #[cfg(test)]
         if let Some(s) = self.phone.seam.lock().unwrap().as_ref() {
             return (s.base.clone(), Some(s.token.clone()), s.ask.clone());
@@ -617,7 +617,7 @@ pub(super) struct Conversation(Vec<(bool, String)>);
 impl Tasks {
     /// The answer to one message of the paired user, as the messages to send back: the model's words, then a card for each proposal. No
     /// channel in here: Discord and the phone page (D1) both call it. One Claude call at a time over all channels, which bounds the spend.
-    pub(super) fn phone_answer(&self, convo: &mut Conversation, text: &str, ask: &Ask) -> Vec<String> {
+    pub(super) fn phone_answer(&self, convo: &mut Conversation, text: &str, ask: &Ask, owner: &crate::host::store::Owner) -> Vec<String> {
         let answer = {
             let _one = self.phone.asking.lock().unwrap_or_else(|e| e.into_inner());
             ask(&input_of(&self.phone_snapshot(), &convo.0, text))
@@ -630,7 +630,7 @@ impl Tasks {
         let said = a["reply"].as_str().unwrap_or("").trim().to_string();
         // what is proposed is the host's to write and to send: each in a message of its own, after the model's words
         let mut out: Vec<String> = if said.is_empty() { vec![] } else { vec![said.clone()] };
-        out.extend(self.phone_propose(&a["actions"]));
+        out.extend(self.phone_propose(&a["actions"], owner));
         let h = &mut convo.0;
         h.push((true, text.to_string()));
         h.push((false, said));
@@ -650,7 +650,7 @@ fn phone_worker(rx: Receiver<(String, String)>, d: Discord, me: Weak<Tasks>, sto
             break;
         }
         let Some(t) = me.upgrade() else { break };
-        let out = t.phone_answer(&mut convo, &text, &ask);
+        let out = t.phone_answer(&mut convo, &text, &ask, &crate::host::store::DISCORD);
         drop(t);
         for message in out {
             if stop.load(Ordering::Relaxed) {
@@ -1184,7 +1184,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let r = rig_with("fit", |_| Ok(json!({ "reply": "", "actions": [] })));
         allow(&r);
-        let one = |prompt: &str| r.t.phone_propose(&json!([task_action(&dir, prompt)])).remove(0);
+        let one = |prompt: &str| r.t.phone_propose(&json!([task_action(&dir, prompt)]), &crate::host::store::DISCORD).remove(0);
         let start = default_start();
         let a = |n: usize| Action::Task { title: "Fix login".into(), prompt: "x".repeat(n), cwd: dir.to_string_lossy().into() };
         let mut n = 1;
@@ -1199,7 +1199,7 @@ mod tests {
         assert!(one(&"😀".repeat(n / 2 + 1)).contains("ikeTerm"));
         // backticks, control characters, an override
         // a title with a new line could put a line of its own above the host's
-        let m = r.t.phone_propose(&json!([{ "type": "task", "title": "x\nREAD ONLY /fake", "prompt": "p", "cwd": dir.to_string_lossy() }])).remove(0);
+        let m = r.t.phone_propose(&json!([{ "type": "task", "title": "x\nREAD ONLY /fake", "prompt": "p", "cwd": dir.to_string_lossy() }]), &crate::host::store::DISCORD).remove(0);
         assert!(!m.contains("```") && m.contains("ikeTerm"), "{m}");
         for bad in ["a ``` b", "a\u{7}b", "a\r\nb", "a\u{202e}b"] {
             let m = one(bad);
@@ -1322,7 +1322,7 @@ mod tests {
         let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "cwd": dir.to_string_lossy() });
-        assert!(r.t.phone_propose(&json!([run])).remove(0).contains("```"));
+        assert!(r.t.phone_propose(&json!([run]), &crate::host::store::DISCORD).remove(0).contains("```"));
         let row = r.t.api_request_list(&ApiRequestList::default(), CLIENT_DESKTOP).unwrap().remove(0);
         assert_eq!((row.token_name.as_str(), row.state.as_str()), ("Phone bot", "pending"));
         // settings the host refuses: it waits again (it is not rejected for want of an API token, which a phone proposal never had)

@@ -16,8 +16,11 @@ const decided = (e: unknown) => String(e).includes("decided already");
 
 /** Agents › Task: what scripts asked through the local API, waiting for the user (Phase 7, A2). A Task is made on approval; a run is
  * approved in the Run workflow dialog, where the user picks how its steps run. */
-/** A proposal of the phone bot is filed under a pseudo token: it is no API token, and reads as the bot. */
-const byPhone = (r: ApiRequest) => r.tokenId === "phone-bot";
+/** A proposal of the phone bot, or of one phone of the phone page, is filed under a pseudo token: it is no API token. */
+const byPhone = (r: ApiRequest) => r.tokenId === "phone-bot" || r.tokenId.startsWith("phone-web:");
+/** Who asked, as the queue says it: the bot, a phone by the name it was paired with, or an API token. */
+const askedBy = (r: ApiRequest) =>
+  r.tokenId === "phone-bot" ? tr("Bot điện thoại") : byPhone(r) ? tr("điện thoại {name}", { name: r.tokenName }) : r.tokenName;
 
 export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework; repos: string[] }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -59,7 +62,7 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
           task: b.task ?? "",
           ticket: b.ticket ?? "",
           cwd: b.cwd ?? "",
-          from: byPhone(r) ? tr("Bot điện thoại") : `${r.tokenName} (API)`,
+          from: byPhone(r) ? askedBy(r) : `${r.tokenName} (API)`,
         },
       });
     } catch (e) {
@@ -86,7 +89,7 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
           </AlertTitle>
           <AlertDescription className="flex items-center gap-3 text-xs">
             <span className="min-w-0 truncate">
-              {tr("từ {name}", { name: byPhone(r) ? tr("Bot điện thoại") : r.tokenName })} · <span className="font-mono">{r.body.cwd}</span>
+              {tr("từ {name}", { name: askedBy(r) })} · <span className="font-mono">{r.body.cwd}</span>
               {r.body.cwd && !repos.includes(r.body.cwd) && <span className="ml-1 text-state-waiting">· {tr("không phải repo bạn đã mở")}</span>}
             </span>
             <span className="ml-auto flex shrink-0 gap-1.5">
@@ -110,7 +113,7 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
               <DialogTitle>{open.kind === "run" ? tr("Yêu cầu chạy quy trình") : (open.body.title ?? tr("Task"))}</DialogTitle>
               <DialogDescription>
                 {byPhone(open)
-                  ? tr("Từ bot điện thoại. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.")
+                  ? tr("Từ {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: askedBy(open) })
                   : tr("Từ token {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: open.tokenName })}
               </DialogDescription>
             </DialogHeader>
