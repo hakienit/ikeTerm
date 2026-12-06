@@ -5,6 +5,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { StartDialog, type FixedRun } from "@/components/WorkflowRunsView";
 import type { BotAction } from "@/lib/bot";
@@ -154,5 +155,22 @@ export function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repo
         />
       )}
     </div>
+  );
+}
+
+/** The bot over any screen (Phase 7, B2): ⌘⇧K. The same conversation as Agents › Bot. */
+export function BotPanel({ bot, fw, repos, onClose }: { bot: BotState; fw: Framework; repos: string[]; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="flex h-[70vh] max-w-2xl flex-col" data-testid="bot-panel">
+        <DialogHeader>
+          <DialogTitle>{tr("Bot")}</DialogTitle>
+          <DialogDescription>{tr("Cùng cuộc trò chuyện với Agents › Bot.")}</DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1">
+          <BotChat bot={bot} fw={fw} repos={repos} />
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

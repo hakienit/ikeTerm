@@ -54,7 +54,7 @@ import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
 import { ApiQueue } from "@/components/ApiQueue";
 import { useApiRequests } from "@/lib/useApiRequests";
-import { BotChat } from "@/components/BotChat";
+import { BotChat, BotPanel } from "@/components/BotChat";
 import { useBot } from "@/lib/useBot";
 import { WorkflowRunsView } from "@/components/WorkflowRunsView";
 import { readTicket } from "@/lib/useTickets";
@@ -190,6 +190,7 @@ export default function App() {
   const [hostEpoch, setHostEpoch] = useState(0);
   const apiRequests = useApiRequests(hostEpoch);
   const bot = useBot();
+  const [botOpen, setBotOpen] = useState(false);
   const { fw: framework, ready: frameworkReady, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
   const { jobs, add: addJob, patch: patchJob } = useJobs();
   const { store: assigns, update: updateAssigns, peek: peekAssigns } = useAssignments();
@@ -1227,6 +1228,7 @@ export default function App() {
     closeTab: (id) => void closeTab(id),
     splitPane,
     openAsk: () => openAsk(),
+    toggleBot: () => setBotOpen((o) => !o),
     openSettings,
     reloadApp: () => void reloadApp(),
     toggleCollapsed,
@@ -1485,6 +1487,7 @@ export default function App() {
                 <EmptyWorkspace ready={ready} repo={repo} presets={presets} onAdd={(p) => addTab(p)} onOpenRepo={() => void openRepo()} />
               )}
             </main>
+            {botOpen && <BotPanel bot={bot} fw={framework} repos={recent} onClose={() => setBotOpen(false)} />}
             {ask && <AskPanel key={ask.key} tabId={ask.tabId} selection={ask.selection} question={ask.question} cwd={ask.cwd} onClose={() => setAsk(null)} />}
           </div>
           {changesOpen && (

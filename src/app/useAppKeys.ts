@@ -29,6 +29,8 @@ export type AppKeys = {
   closeTab: (id: string) => void;
   splitPane: (preset: Preset | undefined, from: Tab, side?: "right" | "bottom") => void;
   openAsk: () => void;
+  /** Opens or closes the bot's floating panel (Phase 7, B2). */
+  toggleBot: () => void;
   openSettings: (section?: Section) => void;
   reloadApp: () => void;
   toggleCollapsed: () => void;
@@ -66,6 +68,8 @@ export function useAppKeys(k: AppKeys) {
       k.closeTab(k.activeId);
     } else if (e.code === "KeyA" && e.shiftKey) {
       k.openAsk();
+    } else if (e.code === "KeyK" && e.shiftKey) {
+      k.toggleBot();
     } else if (e.code === "KeyU" && e.shiftKey) {
       k.openSettings("usage");
     } else if (e.code === "KeyP" && e.shiftKey && k.activeId) {

@@ -2413,4 +2413,5 @@ export const en: Record<string, string> = {
   "ticket tối đa 200 byte": "a ticket is at most 200 bytes",
   "đề xuất chỉ là task hoặc lần chạy": "a proposal is a task or a run",
   "Cuộc trò chuyện mới": "New conversation",
+  "Cùng cuộc trò chuyện với Agents › Bot.": "The same conversation as Agents › Bot.",
 };

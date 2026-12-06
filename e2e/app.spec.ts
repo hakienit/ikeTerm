@@ -9098,3 +9098,29 @@ test("Agents, Bot: the bot answers from a snapshot of the host, and what it prop
   expect((await callsTo(page, "wfrun_start"))[0].args.start).toMatchObject({ workflow: "wf-ship", task: "Ship the login fix", ticket: "IKE-9", cwd: "/r/app" });
   await expect(chat.getByTestId("bot-action").nth(1)).toContainText("Đã chạy wr-new");
 });
+
+test("Bot panel: ⌘⇧K opens the bot over any screen, with the conversation of Agents › Bot", async ({ page }) => {
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-ship", name: "Ship", description: "", stages: 1, steps: 1, builtin: false }],
+    wfRuns: [],
+    botAnswer: { reply: "Một lần chạy đề xuất.", actions: [{ type: "run", workflow: "wf-ship", task: "Ship it", cwd: "/r/app" }] },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Bot", exact: true }).click();
+  await page.getByTestId("bot-chat").getByLabel("Tin nhắn cho bot").fill("chạy ship");
+  await page.getByTestId("bot-chat").getByLabel("Tin nhắn cho bot").press("Enter");
+  await expect(page.getByTestId("bot-chat")).toContainText("Một lần chạy đề xuất.");
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" }).click();
+  await page.keyboard.press("Meta+Shift+KeyK");
+  const panel = page.getByTestId("bot-panel");
+  await expect(panel).toContainText("chạy ship");
+  await expect(panel).toContainText("Một lần chạy đề xuất.");
+  // a run card opens the Run workflow dialog over the panel
+  await panel.getByTestId("bot-action").getByRole("button", { name: "Duyệt" }).click();
+  await expect(page.getByRole("dialog", { name: "Duyệt yêu cầu chạy quy trình" })).toBeVisible();
+  await page.getByRole("dialog", { name: "Duyệt yêu cầu chạy quy trình" }).getByRole("button", { name: "Duyệt và chạy" }).click();
+  await expect(panel.getByTestId("bot-action")).toContainText("Đã chạy wr-new");
+  await page.keyboard.press("Meta+Shift+KeyK");
+  await expect(panel).toHaveCount(0);
+});
