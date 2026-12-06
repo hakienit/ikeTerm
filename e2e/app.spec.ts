@@ -8432,8 +8432,12 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await expect(view.getByTestId("run-stage-check")).toContainText("Vòng sửa 1");
   await view.getByTestId("run-stage-check").getByRole("button", { name: "Duyệt" }).click();
   expect((await callsTo(page, "gate_decide")).at(-1)?.args).toEqual({ id: "gt-1", approve: true });
-  await view.getByTestId("run-stage-video").getByRole("button", { name: "Đã xong" }).click();
-  expect((await callsTo(page, "wfrun_stage_done")).at(-1)?.args).toEqual({ id: "wr-1", stage: "video", ok: true });
+  // a note is optional: with words, they go to the next stage; a reason for "not done" is one line
+  const video = view.getByTestId("run-stage-video");
+  await video.getByRole("textbox", { name: "Ghi chú cho giai đoạn sau" }).fill("dòng 1\ndòng 2");
+  await expect(video.getByRole("button", { name: "Không xong" })).toBeDisabled();
+  await video.getByRole("button", { name: "Đã xong" }).click();
+  expect((await callsTo(page, "wfrun_stage_done")).at(-1)?.args).toEqual({ id: "wr-1", stage: "video", ok: true, note: "dòng 1\ndòng 2" });
   // starting a run sends the workflow, the words and the folder
   await view.getByRole("button", { name: "Chạy quy trình" }).click();
   await page.getByRole("textbox", { name: "Việc cần làm" }).fill("Thêm bộ lọc");

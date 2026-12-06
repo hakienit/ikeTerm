@@ -167,19 +167,7 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
             </span>
           </div>
         )}
-        {manual && run && (
-          <div className="flex items-center gap-2 rounded-b-lg border-t border-state-waiting/35 bg-state-waiting/8 px-2.5 py-2 text-xs">
-            <span>{tr("Giai đoạn này do bạn làm tay. Làm xong rồi thì báo ở đây.")}</span>
-            <span className="ml-auto flex gap-1.5">
-              <Button size="xs" variant="outline" onClick={() => void w.stageDone(run, s.id, false)}>
-                {tr("Không xong")}
-              </Button>
-              <Button size="xs" onClick={() => void w.stageDone(run, s.id, true)}>
-                {tr("Đã xong")}
-              </Button>
-            </span>
-          </div>
-        )}
+        {manual && run && <ManualFooter onDone={(ok, note) => void w.stageDone(run, s.id, ok, note)} />}
       </div>
     );
   };
@@ -454,6 +442,32 @@ const summary = (s: RunSettings) =>
     s.model || tr("model mặc định"),
     s.effort ? tr("effort {n}", { n: s.effort }) : tr("effort theo role"),
   ].join(" · ");
+
+/** What a person does when they have done a manual stage by hand: an optional note for the next stage (a link, a result), then done or not done. */
+function ManualFooter({ onDone }: { onDone: (ok: boolean, note: string) => void }) {
+  const [note, setNote] = useState("");
+  const bytes = new TextEncoder().encode(note.trim()).length;
+  return (
+    <div className="grid gap-2 rounded-b-lg border-t border-state-waiting/35 bg-state-waiting/8 px-2.5 py-2 text-xs">
+      <span>{tr("Giai đoạn này do bạn làm tay. Làm xong rồi thì báo ở đây.")}</span>
+      <Textarea
+        rows={2}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        aria-label={tr("Ghi chú cho giai đoạn sau")}
+        placeholder={tr("Ghi chú (tùy chọn): giai đoạn sau đọc nó như dữ liệu, ví dụ đường dẫn video hoặc kết quả. Nếu không xong, ghi một dòng lý do.")}
+      />
+      <span className="flex gap-1.5">
+        <Button size="xs" variant="outline" disabled={note.includes("\n") || bytes > 300} onClick={() => onDone(false, note.trim())}>
+          {tr("Không xong")}
+        </Button>
+        <Button size="xs" className="ml-auto" disabled={bytes > 4096} onClick={() => onDone(true, note.trim())}>
+          {tr("Đã xong")}
+        </Button>
+      </span>
+    </div>
+  );
+}
 
 function StartDialog({
   fw,

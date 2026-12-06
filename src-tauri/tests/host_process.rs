@@ -531,10 +531,9 @@ fn a_session_that_ignores_hangup_is_stopped_all_the_same_and_the_log_says_so() {
     std::thread::sleep(Duration::from_millis(500)); // the shell has set its trap
     core.kill("s");
     wait_for(20, "the session to be confirmed gone", || core.sessions().iter().any(|s| s.session == "s" && s.observed == Observed::Exited));
-    let log: String = std::fs::read_dir(d.join("events")).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).collect();
-    for kind in ["session.stop_requested", "session.exited"] {
-        assert!(log.contains(&format!("\"{kind}\"")), "{kind} in the log:\n{log}");
-    }
+    // the log is written a moment after the state is seen: waited for, as a slow runner showed
+    let read = || -> String { std::fs::read_dir(d.join("events")).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).collect() };
+    wait_for(10, "the log to say the session was stopped and ended", || ["session.stop_requested", "session.exited"].iter().all(|k| read().contains(&format!("\"{k}\""))));
     let c = HostClient::connect(&d).unwrap();
     stop(&d, &c, pid);
 }

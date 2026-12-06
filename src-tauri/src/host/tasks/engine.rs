@@ -30,6 +30,10 @@ pub const FIXER: &str = ".fix";
 const TASK_MAX: usize = 16 * 1024;
 const TICKET_MAX: usize = 200;
 const NOTE_MAX: usize = 300;
+/// What the user may write when a manual stage is done: it goes to the next stage as `{{prev}}`, so it may be longer, and have lines.
+const HAND_NOTE_MAX: usize = 4096;
+/// The note of a manual step the user closed with no words of their own.
+const BY_HAND: &str = "done by hand";
 pub const PARALLEL_DEFAULT: u32 = 2;
 pub const PARALLEL_MAX: u32 = 4;
 
@@ -567,8 +571,10 @@ impl Tasks {
             return Err(err(ErrorCode::Forbidden, "a manual stage is closed by the Desktop"));
         }
         let note = a.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
-        if note.is_some_and(|n| n.len() > NOTE_MAX || n.chars().any(|c| c.is_control())) {
-            return Err(bad(format!("the note is one line of up to {NOTE_MAX} bytes")));
+        // a reason for a failure is one line (it is the note of the stage); the words of a stage done may have lines, up to a larger size
+        let (max, lines) = if a.ok { (HAND_NOTE_MAX, true) } else { (NOTE_MAX, false) };
+        if note.is_some_and(|n| n.len() > max || n.chars().any(|c| c.is_control() && !(lines && matches!(c, '\n' | '\t')))) {
+            return Err(bad(if a.ok { format!("the note is text of up to {HAND_NOTE_MAX} bytes") } else { format!("the note is one line of up to {NOTE_MAX} bytes") }));
         }
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         let run = self.wfrun_get(&a.id)?;
@@ -584,7 +590,7 @@ impl Tasks {
             return Err(bad(format!("stage {} is not waiting for you ({})", a.stage, run.stages[si].state.as_str())));
         }
         let root = self.task(&run.task_id)?;
-        let (state, why) = if a.ok { (StepState::Succeeded, "done by hand") } else { (StepState::Failed, "the user said the stage failed") };
+        let (state, why) = if a.ok { (StepState::Succeeded, note.unwrap_or(BY_HAND)) } else { (StepState::Failed, "the user said the stage failed") };
         for p in &run.stages[si].steps {
             self.set_at(&root, &run, &a.stage, Some(&p.id), state, Some(why));
         }
@@ -687,7 +693,13 @@ impl Tasks {
             .iter()
             .map(|p| {
                 let name = ctx.roles.iter().find(|r| r.id == p.role).map_or(p.role.clone(), |r| r.name.clone());
-                (name, self.step_answer(p).ok())
+                // a manual stage has no answer of a step: what the user wrote when they closed it is what it said
+                let by_hand = p.note.as_deref().filter(|n| before.manual && !n.is_empty() && *n != BY_HAND);
+                let answer = match by_hand {
+                    Some(n) => Some(StepResult { summary: format!("(written by the user, by hand) {n}"), ..Default::default() }),
+                    None => self.step_answer(p).ok(),
+                };
+                (name, answer)
             })
             .collect();
         steprun::prev_text(&said)

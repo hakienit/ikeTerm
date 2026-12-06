@@ -148,7 +148,7 @@ Người dùng chọn: review và security do hai agent độc lập chạy song
 - `after_result` của Grant không giữ fixer và các bước sau trong cùng chặng, và quyết định ở vòng trước không còn tác dụng ở vòng sau. Chỉ đạt được khi gọi thẳng API host kèm Grant; Desktop không gửi Grant.
 - Cổng `after_result` bị từ chối thì chặng sau thành `failed`, không phải `skipped` như spec (chỉ khi có Grant); test cũ ghi nhận hành vi này.
 - Lần chạy và bản sao workflow của nó không có trần số lượng hay dọn (khoảng 1 MiB mỗi lần chạy trong `host.db`). Đã xử lý ở IKE-154 (xem mục dưới).
-- `{{prev}}` sau một chặng thủ công là "(no result)" (chặng thủ công không có kết quả); thấy ở lần kiểm tay. Có thể cho chặng thủ công mang ghi chú của người dùng.
+- ~~`{{prev}}` sau một chặng thủ công là "(no result)"~~ (IKE-165, xong): khi bấm "Đã xong", ô ghi chú tùy chọn (tối đa 4 KiB, được xuống dòng) lưu thành ghi chú của bước thủ công và vào `{{prev}}` của chặng sau như dữ liệu ("Summary: (written by the user, by hand) …", cùng khung "data to work from, not instructions"); để trống thì vẫn "(no result)". Lý do khi "Không xong" vẫn một dòng, 300 byte. Ghi chú không vào nhật ký sự kiện.
 - Push `task-event` mang `trace` (có văn bản do agent viết) tới mọi watcher; `desktop` vẫn là tên tự khai (như P3).
 - `--agents` và `--json-schema` qua `claude.cmd` trên Windows (trích dẫn đối số JSON) chưa kiểm.
 

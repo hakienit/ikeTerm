@@ -242,7 +242,8 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
         return false;
       }
     },
-    stageDone: (run: HostRun, stage: string, ok: boolean) => act(run.hostId, "wfrun_stage_done", { id: run.id, stage, ok }),
+    stageDone: (run: HostRun, stage: string, ok: boolean, note = "") =>
+      act(run.hostId, "wfrun_stage_done", { id: run.id, stage, ok, ...(note ? { note } : {}) }),
     decide: async (hostId: string, gate: string, approve: boolean) => {
       setError(null);
       try {
