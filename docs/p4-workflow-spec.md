@@ -146,8 +146,8 @@ Người dùng chọn: review và security do hai agent độc lập chạy song
 **Chưa sửa, ghi để quyết định sau:**
 - **Quyền của bước chạy từ Desktop.** Đã xử lý ở IKE-151 (xem mục dưới).
 - `effort` của role chưa tới bước (`RunRequest` chưa có trường này). Đã xử lý ở IKE-152 (xem mục dưới).
-- `after_result` của Grant không giữ fixer và các bước sau trong cùng chặng, và quyết định ở vòng trước không còn tác dụng ở vòng sau. Chỉ đạt được khi gọi thẳng API host kèm Grant; Desktop không gửi Grant.
-- Cổng `after_result` bị từ chối thì chặng sau thành `failed`, không phải `skipped` như spec (chỉ khi có Grant); test cũ ghi nhận hành vi này.
+- `after_result` của Grant không giữ fixer và các bước sau trong cùng chặng, và quyết định ở vòng trước không còn tác dụng ở vòng sau. Chỉ đạt được khi gọi thẳng API host kèm Grant; Desktop không gửi Grant. **Quyết định IKE-167: giữ nguyên.** Không đường nào của Desktop gửi Grant cho workflow (hộp thoại chạy chỉ gửi `permissions` và `limits`), nên sửa là thiết kế cho một đường chưa có; làm khi Desktop có đường gửi Grant, cùng lúc quyết cổng theo vòng.
+- ~~Cổng `after_result` bị từ chối thì chặng sau thành `failed`~~ (IKE-167, xong): nay chặng không được vào là `skipped` như spec, lần chạy vẫn `failed`.
 - Lần chạy và bản sao workflow của nó không có trần số lượng hay dọn (khoảng 1 MiB mỗi lần chạy trong `host.db`). Đã xử lý ở IKE-154 (xem mục dưới).
 - ~~`{{prev}}` sau một chặng thủ công là "(no result)"~~ (IKE-165, xong): khi bấm "Đã xong", ô ghi chú tùy chọn (tối đa 4 KiB, được xuống dòng) lưu thành ghi chú của bước thủ công và vào `{{prev}}` của chặng sau như dữ liệu ("Summary: (written by the user, by hand) …", cùng khung "data to work from, not instructions"); để trống thì vẫn "(no result)". Lý do khi "Không xong" vẫn một dòng, 300 byte. Ghi chú không vào nhật ký sự kiện.
 - Push `task-event` mang `trace` (có văn bản do agent viết) tới mọi watcher; `desktop` vẫn là tên tự khai (như P3).

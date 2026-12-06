@@ -451,6 +451,9 @@ impl Tasks {
                     self.set_at(root, run, &sid, Some(&pid), StepState::Skipped, Some("the user rejected the gate of the stage before"));
                     stages[si].steps[pi].state = StepState::Skipped;
                 }
+                // the stage that was never let in is `skipped` (the run fails, because the user said no to what came before it)
+                self.set_at(root, run, &sid, None, StepState::Skipped, Some("the user rejected the gate of the stage before"));
+                stages[si].state = StepState::Skipped;
                 return Err(Flow::Broken { going: false });
             }
             Ready::Yes => {}
@@ -607,7 +610,7 @@ impl Tasks {
     /// The stage ends the run as failed: it is `failed`, the stages after it are `skipped`.
     fn fail_run(&self, root: &Task, run: &WorkflowRun, stages: &mut [RunStage], si: usize) {
         let sid = stages[si].id.clone();
-        if !matches!(stages[si].state, StepState::Failed | StepState::DefectsLeft) {
+        if !matches!(stages[si].state, StepState::Failed | StepState::DefectsLeft | StepState::Skipped) {
             self.set_at(root, run, &sid, None, StepState::Failed, Some("a step did not go through"));
         }
         for later in stages.iter().skip(si + 1) {

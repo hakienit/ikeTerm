@@ -382,7 +382,7 @@ fn the_grant_holds_for_every_step_and_its_after_result_gate_holds_the_stage_that
     t.gate_decide(&GateDecide { id: gate.id, approve: false }, "desktop").unwrap();
     wait_for("the run to fail", || run_state(&t, &r.id) == WfState::Failed);
     let got = t.wfrun_get(&r.id).unwrap();
-    assert_eq!((got.stages[0].state, got.stages[1].state, got.stages[1].steps[0].state), (StepState::Succeeded, StepState::Failed, StepState::Skipped));
+    assert_eq!((got.stages[0].state, got.stages[1].state, got.stages[1].steps[0].state), (StepState::Succeeded, StepState::Skipped, StepState::Skipped));
     let _ = std::fs::remove_dir_all(&d);
 }
 
