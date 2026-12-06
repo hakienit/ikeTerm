@@ -1109,3 +1109,40 @@ fn a_reaction_writes_in_the_folder_of_its_own_runs_and_never_in_another_workflow
     assert!(!other_dir.join("reacted.txt").exists(), "another workflow's folder is not its to write");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_reaction_makes_a_task_and_runs_its_own_workflow_once_and_never_reacts_to_the_run_it_started() {
+    use base64::Engine as _;
+    let (t, log, d) = rig("ext-actions");
+    let module = super::reactions::wat_tests::module(&[
+        r#"{"op":"task","title":"Follow up","prompt":"Check the release."}"#,
+        r#"{"op":"run","workflow":"Acts","task":"again"}"#,
+        r#"{"op":"log","text":"reacted"}"#,
+    ]);
+    let mut m = manifest("acme.acts", "1.0.0", "edit", &[], 1);
+    m.contributes.reactions = Some(ExtReactions { module: "r.wasm".into(), on: vec!["wfrun.started".into()] });
+    m.permissions.actions = vec!["task".into(), "run".into()];
+    let e = t.extension_install(&ExtInstall { manifest: m, bundles: vec![bundle("Acts", "acts-role")], source: "/src/a".into(), module: Some(base64::engine::general_purpose::STANDARD.encode(&module)) }).unwrap();
+    let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
+    let start = |w: &str| t.wfrun_start(&WfRunStart { workflow: w.into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit.clone()), ..Default::default() }, "desktop").unwrap();
+    let users = save(&t, "wf-users", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", "x")])]);
+    start(&users.id);
+    start(&e.workflows[0]);
+    let count = |k: &str| log.tail(0, 2000).iter().filter(|x| x["type"] == k).count();
+    // its own run and the user's are heard; the run it started is not
+    wait_for("the reactions", || count("ext.log") == 2 && count("ext.run") == 1);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!((count("ext.task"), count("ext.run"), count("ext.log")), (1, 1, 2), "once, for its own run only");
+    let started = log.tail(0, 2000).into_iter().find(|x| x["type"] == "ext.run").unwrap();
+    let run = t.wfrun_get(started["data"]["run"].as_str().unwrap()).unwrap();
+    assert_eq!(run.workflow_id, e.workflows[0]);
+    let settings = run.settings.unwrap();
+    assert_eq!(settings.permissions, Some(edit.clone()), "at the level approved, on the runtime of the run it reacted to");
+    wait_for("its run to end", || run_state(&t, &run.id) != WfState::Running);
+    let logged = serde_json::to_string(&log.tail(0, 2000)).unwrap();
+    assert!(logged.contains(r#""runtime":"fake""#) && !logged.contains(r#""runtime":"claude""#), "the runtime of the run it reacted to");
+    let made = log.tail(0, 2000).into_iter().find(|x| x["type"] == "ext.task").unwrap();
+    let task = t.task(made["data"]["task"].as_str().unwrap()).unwrap();
+    assert_eq!((task.title.as_str(), task.cwd.as_str()), ("Follow up", d.to_string_lossy().as_ref()));
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -23,9 +23,18 @@ const LOG_TEXT_MAX: usize = 1000;
 const HTTP_BODY_MAX: u64 = 256 * 1024;
 const FILE_MAX: u64 = 256 * 1024;
 const HTTP_SECONDS: u64 = 10;
+/// How many runs an extension's reactions may start in an hour.
+const RUNS_PER_HOUR: usize = 10;
 const TERMINAL: &[&str] = &["wfrun.done", "wfrun.failed", "wfrun.cancelled"];
 
 type Env = BTreeMap<String, String>;
+
+/// What a reaction needs of the run it reacts to, kept from its start: the run's context is gone by its last event.
+#[derive(Clone, Default)]
+struct Of {
+    env: Env,
+    runtime: Option<String>,
+}
 
 pub(super) fn engine() -> &'static Engine {
     static E: OnceLock<Engine> = OnceLock::new();
@@ -113,10 +122,14 @@ pub(super) fn react(module: &Module, event: &Value, ops: Ops) -> Result<(), Stri
 
 /// The queue to the thread that runs reactions.
 pub(super) struct Reactor {
-    tx: SyncSender<(Value, Env)>,
-    /// The variables of each run that is going and was started with some, by run id: a run's context is gone by the time its last
-    /// event is reacted to.
-    envs: Mutex<HashMap<String, Env>>,
+    tx: SyncSender<(Value, Of)>,
+    /// Of each run that is going, by run id.
+    runs: Mutex<HashMap<String, Of>>,
+    /// The runs a reaction started, by run id, to the extension that started it: their events are not that extension's to react to, so
+    /// a reaction cannot start itself again and again.
+    started_by: Mutex<HashMap<String, String>>,
+    /// When each extension's reactions started runs, within the last hour.
+    starts: Mutex<HashMap<String, Vec<std::time::Instant>>>,
     /// The last thing that could not be queued, so a full queue is logged once until it drains.
     dropped: Mutex<bool>,
 }
@@ -125,16 +138,16 @@ impl Reactor {
     pub(super) fn start(tasks: Weak<Tasks>) -> Reactor {
         let (tx, rx) = sync_channel(QUEUE);
         let _ = std::thread::Builder::new().name("reactions".into()).spawn(move || work(tasks, rx));
-        Reactor { tx, envs: Mutex::new(HashMap::new()), dropped: Mutex::new(false) }
+        Reactor { tx, runs: Mutex::new(HashMap::new()), started_by: Mutex::new(HashMap::new()), starts: Mutex::new(HashMap::new()), dropped: Mutex::new(false) }
     }
 }
 
-fn work(tasks: Weak<Tasks>, rx: Receiver<(Value, Env)>) {
+fn work(tasks: Weak<Tasks>, rx: Receiver<(Value, Of)>) {
     // compiled modules by extension id, with the time they were installed at
     let mut cache: HashMap<String, (String, Module)> = HashMap::new();
-    while let Ok((event, env)) = rx.recv() {
+    while let Ok((event, of)) = rx.recv() {
         let Some(t) = tasks.upgrade() else { return };
-        t.react_to(&event, &env, &mut cache);
+        t.react_to(&event, &of, &mut cache);
     }
 }
 
@@ -142,19 +155,20 @@ impl Tasks {
     /// Queues a workflow run's event for the extensions that react to it. Never waits: a full queue drops it.
     pub(super) fn reaction(&self, event: Value) {
         let (kind, run) = (event["kind"].as_str().unwrap_or_default(), event["run"].as_str().unwrap_or_default().to_string());
-        let env = {
-            let mut envs = self.reactor.envs.lock().unwrap();
-            let started = if kind == "wfrun.started" { self.wf_runs.lock().unwrap().get(&run).map(|c| c.env().clone()) } else { None };
-            if let Some(env) = started.filter(|e| !e.is_empty()) {
-                envs.insert(run.clone(), env);
+        let of = {
+            let mut runs = self.reactor.runs.lock().unwrap();
+            if kind == "wfrun.started"
+                && let Some(c) = self.wf_runs.lock().unwrap().get(&run)
+            {
+                runs.insert(run.clone(), Of { env: c.env().clone(), runtime: Some(c.runtime().to_string()) });
             }
-            let env = envs.get(&run).cloned().unwrap_or_default();
+            let of = runs.get(&run).cloned().unwrap_or_default();
             if TERMINAL.contains(&kind) {
-                envs.remove(&run);
+                runs.remove(&run);
             }
-            env
+            of
         };
-        match self.reactor.tx.try_send((event, env)) {
+        match self.reactor.tx.try_send((event, of)) {
             Ok(()) => *self.reactor.dropped.lock().unwrap() = false,
             Err(TrySendError::Full(e)) => {
                 let mut d = self.reactor.dropped.lock().unwrap();
@@ -167,10 +181,15 @@ impl Tasks {
         }
     }
 
-    fn react_to(&self, event: &Value, env: &Env, cache: &mut HashMap<String, (String, Module)>) {
+    fn react_to(&self, event: &Value, of: &Of, cache: &mut HashMap<String, (String, Module)>) {
         let kind = event["kind"].as_str().unwrap_or_default();
         let Ok(exts) = self.store.extensions() else { return };
-        for ext in exts.into_iter().filter(|e| e.on.iter().any(|k| k == kind)) {
+        let run = event["run"].as_str().unwrap_or_default();
+        let starter = {
+            let mut by = self.reactor.started_by.lock().unwrap();
+            if TERMINAL.contains(&kind) { by.remove(run) } else { by.get(run).cloned() }
+        };
+        for ext in exts.into_iter().filter(|e| e.on.iter().any(|k| k == kind) && starter.as_ref() != Some(&e.id)) {
             let fresh = cache.get(&ext.id).is_some_and(|(at, _)| *at == ext.installed_at);
             if !fresh {
                 let Ok(Some(bytes)) = self.store.ext_module(&ext.id) else { continue };
@@ -189,8 +208,8 @@ impl Tasks {
             let mut ev = event.clone();
             ev["own"] = json!(own);
             // the run's variables are its own runs' only, and only those it asked for
-            let env: Env = if own { env.iter().filter(|(k, _)| ext.permissions.env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect() } else { Env::new() };
-            let ops = self.ops_for(&ext, &ev, env);
+            let env: Env = if own { of.env.iter().filter(|(k, _)| ext.permissions.env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect() } else { Env::new() };
+            let ops = self.ops_for(&ext, &ev, env, of.runtime.clone());
             if let Err(e) = react(module, &ev, ops) {
                 let _ = self.log.append(None, "ext.failed", json!({ "extension": ext.id, "kind": kind, "run": ev["run"], "error": cut(&e, 300) }));
             }
@@ -198,13 +217,22 @@ impl Tasks {
     }
 
     /// What a reaction of `ext` to `event` may ask for.
-    fn ops_for(&self, ext: &Extension, event: &Value, env: Env) -> Ops {
+    fn ops_for(&self, ext: &Extension, event: &Value, env: Env, runtime: Option<String>) -> Ops {
         let (log, id, run, network) = (self.log.clone(), ext.id.clone(), event["run"].clone(), ext.permissions.network.clone());
         // the folder of the run, for its own runs only: a module with network that could read any run's folder could read any repo
         let own = event["own"] == true;
         let folder = own.then(|| self.store.task_get(event["task"].as_str().unwrap_or_default()).ok().flatten().map(|t| std::path::PathBuf::from(t.cwd))).flatten();
         let writes = ext.permissions.level != "read";
+        let (me, ext2) = (self.me.clone(), ext.clone());
         Box::new(move |req| match req["op"].as_str() {
+            Some(op @ ("task" | "run")) => match (&folder, me.upgrade()) {
+                (Some(dir), Some(t)) if ext2.permissions.actions.iter().any(|a| a == op) => {
+                    let done = if op == "task" { t.reaction_task(&ext2, req, dir) } else { t.reaction_run(&ext2, req, dir, runtime.clone()) };
+                    done.unwrap_or_else(|e| json!({ "error": e }))
+                }
+                (None, _) => json!({ "error": "tasks and runs are started for the extension's own runs only" }),
+                _ => json!({ "error": format!("the extension did not ask for the action {op}") }),
+            },
             Some(op @ ("read" | "write")) => match &folder {
                 None => json!({ "error": "files are read and written for the extension's own runs only" }),
                 Some(dir) => file(op, req, dir, writes).unwrap_or_else(|e| json!({ "error": e })),
@@ -286,6 +314,51 @@ fn http(req: &Value, network: &[String], env: &Env) -> Result<Value, String> {
     let status = out.status().as_u16();
     let text = out.body_mut().with_config().limit(HTTP_BODY_MAX).read_to_string().map_err(|e| cut(&e.to_string(), 200))?;
     Ok(json!({ "status": status, "body": text }))
+}
+
+impl Tasks {
+    /// `{op: "task", title, prompt}`: a Task in the run's folder, not started.
+    fn reaction_task(&self, ext: &Extension, req: &Value, dir: &std::path::Path) -> Result<Value, String> {
+        let text = |k: &str| req[k].as_str().map(str::to_string).ok_or(format!("{k} is text"));
+        let new = NewTask { title: text("title")?, prompt: text("prompt")?, cwd: dir.to_string_lossy().into_owned(), repo: None, legacy: None, grant: None };
+        let task = self.create(&new).map_err(|e| e.message)?;
+        let _ = self.log.append(None, "ext.task", json!({ "extension": ext.id, "task": task.id }));
+        Ok(json!({ "task": task.id }))
+    }
+
+    /// `{op: "run", workflow, task}`: one of the extension's own workflows, by name, in the run's folder, at the level approved for it.
+    fn reaction_run(&self, ext: &Extension, req: &Value, dir: &std::path::Path, runtime: Option<String>) -> Result<Value, String> {
+        // by its name, as the module knows it: ids are made at install
+        let named = req["workflow"].as_str().unwrap_or_default();
+        let workflow = ext
+            .workflows
+            .iter()
+            .find(|id| *id == named || self.store.wf_workflows().ok().into_iter().flatten().any(|w| &w.id == *id && w.name == named))
+            .ok_or("workflow is the name of one of the extension's own")?
+            .clone();
+        {
+            let mut starts = self.reactor.starts.lock().unwrap();
+            let mine = starts.entry(ext.id.clone()).or_default();
+            mine.retain(|at| at.elapsed() < std::time::Duration::from_secs(3600));
+            if mine.len() >= RUNS_PER_HOUR {
+                return Err(format!("an extension's reactions start at most {RUNS_PER_HOUR} runs an hour"));
+            }
+            mine.push(std::time::Instant::now());
+        }
+        let p = &ext.permissions;
+        let deny = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let permissions = match p.level.as_str() {
+            "run" if !p.commands.is_empty() => PermissionsArg { mode: Some("acceptEdits".into()), allow: p.commands.clone(), deny: vec![] },
+            "run" | "edit" => PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: deny(&["Bash"]) },
+            _ => PermissionsArg { mode: None, allow: deny(&["Read", "Grep", "Glob"]), deny: deny(&["Bash", "Edit", "Write", "NotebookEdit"]) },
+        };
+        let a = WfRunStart { workflow, task: req["task"].as_str().unwrap_or_default().into(), cwd: dir.to_string_lossy().into_owned(), runtime, permissions: Some(permissions), ..Default::default() };
+        // its first event is queued before this returns, and heard after: this thread hears them, one at a time
+        let run = self.wfrun_start(&a, CLIENT_DESKTOP).map_err(|e| e.message)?;
+        self.reactor.started_by.lock().unwrap().insert(run.id.clone(), ext.id.clone());
+        let _ = self.log.append(None, "ext.run", json!({ "extension": ext.id, "run": run.id }));
+        Ok(json!({ "run": run.id }))
+    }
 }
 
 /// `{op: "read", path}` or `{op: "write", path, text}`: a file in the run's folder, by a relative path that stays inside it once links are

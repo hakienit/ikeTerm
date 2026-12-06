@@ -65,6 +65,11 @@ impl RunCtx {
         &self.env
     }
 
+    /// The runtime its steps run on: a run a reaction starts from it runs on the same one.
+    pub(super) fn runtime(&self) -> &str {
+        &self.runtime
+    }
+
     fn start_for(&self, task: &str) -> ExecutionStart {
         ExecutionStart {
             task: task.into(),

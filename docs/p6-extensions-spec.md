@@ -193,7 +193,7 @@ Người dùng chọn: sự kiện của lần chạy quy trình; mã WASM đư�
 | `http` `{method, url, headers?, body?}` | `network` | chỉ `https://` tới tên miền đã xin; không theo chuyển hướng; từ chối địa chỉ loopback/riêng; 10 s; thân trả về tối đa 256 KiB. `${BIẾN}` trong header lấy từ env của lần chạy của chính nó, chỉ biến đã xin; không bao giờ lấy env của tiến trình host |
 | `read` / `write` `{path, text?}` | `own`; `write` cần mức `edit` trở lên | đường dẫn tương đối trong thư mục của lần chạy, không `..`, không symlink ra ngoài; tối đa 256 KiB |
 | `task` `{title, prompt}` | `own` + `actions: task` | tạo task (chưa chạy) trong thư mục của lần chạy |
-| `run` `{workflow, task}` | `own` + `actions: run` | chạy một quy trình của chính phần mở rộng, ở mức quyền đã duyệt, trong thư mục của lần chạy; tối đa 10 lần mỗi giờ; sự kiện của lần chạy này không đưa lại cho chính phần mở rộng đó |
+| `run` `{workflow, task}` | `own` + `actions: run` | chạy một quy trình của chính phần mở rộng (gọi theo tên: id được tạo lúc cài), ở mức quyền đã duyệt, trong thư mục và trên runtime của lần chạy đã gây ra sự kiện; tối đa 10 lần mỗi giờ; sự kiện của lần chạy này không đưa lại cho chính phần mở rộng đó |
 
 Đọc/ghi tệp, tạo task và chạy quy trình chỉ dùng được cho sự kiện của lần chạy quy trình của chính phần mở rộng (`own`). Một mô-đun có mạng mà đọc được thư mục của mọi lần chạy thì đọc được mọi repo.
 
@@ -205,3 +205,12 @@ Người dùng chọn: sự kiện của lần chạy quy trình; mã WASM đư�
 4. `task`/`run`, màn duyệt hiện `actions` và `on`.
 
 Kiểm: test Rust với mô-đun viết bằng WAT (vòng lặp vô hạn, con trỏ sai, gọi tên miền không xin, op không được phép); e2e cho màn duyệt.
+
+### 8.5. Đã làm (IKE-178)
+
+- Host: wasmtime 51 (cranelift, không WASI), mô-đun được biên dịch và kiểm lúc cài, lưu riêng (cột `module`, migration 14), không gửi trong `extension.list`. Một luồng `reactions` chạy lần lượt; hàng đợi 64, sự kiện thừa ghi `ext.dropped`; lỗi của mô-đun ghi `ext.failed`.
+- `log`, `http` (ureq + rustls với ring), `read`/`write`, `task`, `run` như bảng 8.3. Biến của lần chạy được giữ từ lúc nó bắt đầu tới sự kiện cuối, chỉ trong bộ nhớ.
+- Desktop: đọc mô-đun cùng manifest (tối đa 512 KiB, base64); màn duyệt hiện các sự kiện và quyền `actions`.
+- Kiểm: test Rust với mô-đun WAT (cài, sự kiện, vòng lặp vô hạn, con trỏ sai, quá số lần gọi, bộ nhớ), `http` (https, tên miền, địa chỉ riêng, biến), tệp (trong thư mục, symlink, mức `read`), task/run (một lần, không phản ứng lại lần chạy nó tạo, runtime của lần chạy gây ra); e2e cho màn duyệt.
+
+Chưa kiểm: một yêu cầu `http` thật tới một máy chủ thật (test không gọi mạng); một mô-đun viết bằng Rust biên dịch ra wasm32 (test dùng WAT); host trên Windows và Linux chỉ được kiểm qua CI.
