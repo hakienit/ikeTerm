@@ -222,7 +222,9 @@ CREATE TABLE phone_web (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER NOT NULL,
     ts_name TEXT
-);"];
+);",
+// 19: the phone page on the home network too (Phase 7, D1 step 3), off unless the user turns it on
+"ALTER TABLE phone_web ADD COLUMN lan INTEGER NOT NULL DEFAULT 0;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -442,6 +444,8 @@ pub struct PhoneDevice {
 pub struct PhoneWebRow {
     pub enabled: bool,
     pub ts_name: Option<String>,
+    /// It listens on the home network too (plain http), as well as on 127.0.0.1.
+    pub lan: bool,
 }
 
 /// The phone bot's one paired account.
@@ -1236,12 +1240,12 @@ impl Store {
 
     pub fn phone_web_get(&self) -> Result<PhoneWebRow, String> {
         let c = self.conn.lock().unwrap();
-        c.query_row("SELECT enabled, ts_name FROM phone_web WHERE id = 1", [], |r| Ok(PhoneWebRow { enabled: r.get(0)?, ts_name: r.get(1)? })).optional().map(Option::unwrap_or_default).map_err(db_err)
+        c.query_row("SELECT enabled, ts_name, lan FROM phone_web WHERE id = 1", [], |r| Ok(PhoneWebRow { enabled: r.get(0)?, ts_name: r.get(1)?, lan: r.get(2)? })).optional().map(Option::unwrap_or_default).map_err(db_err)
     }
 
     pub fn phone_web_put(&self, row: &PhoneWebRow) -> Result<(), String> {
         let c = self.conn.lock().unwrap();
-        c.execute("INSERT OR REPLACE INTO phone_web (id, enabled, ts_name) VALUES (1, ?1, ?2)", params![row.enabled, row.ts_name]).map(|_| ()).map_err(db_err)
+        c.execute("INSERT OR REPLACE INTO phone_web (id, enabled, ts_name, lan) VALUES (1, ?1, ?2, ?3)", params![row.enabled, row.ts_name, row.lan]).map(|_| ()).map_err(db_err)
     }
 
     pub fn phone_delete(&self) -> Result<(), String> {

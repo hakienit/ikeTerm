@@ -124,6 +124,8 @@ export type Fake = {
   wfGates?: any[];
   /** The host opens the local HTTP API (Phase 7): its tokens and the requests made through it. Absent: the host has no cap `api`. */
   api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
+  /** The phone page (Phase 7, D1) as the host reports it. Absent: the host has no cap `phone.web`. A code is used by a phone at the second `phone_web_status` after `phone_web_pair`. */
+  phoneWeb?: { enabled?: boolean; lan?: boolean; tsName?: string | null; pairingCode?: string | null; devices?: any[]; polls?: number; error?: string | null };
   /** The phone bot (Phase 7, C1) as the host reports it. Absent: the host has no cap `phone`. A pairing is typed to the bot at the second `phone_status` after `phone_pair`. */
   phone?: {
     paired?: boolean;
@@ -754,6 +756,42 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       phone_enable: (a) => {
         Object.assign(state.phone!, { enabled: a.enabled, running: a.enabled });
         return handlers.phone_status({});
+      },
+      phone_web_status: () => {
+        const w = state.phoneWeb;
+        if (!w) throw "this host has no phone page";
+        if (w.pairingCode && ++(w.polls as number) > 1) {
+          w.devices = [...(w.devices ?? []), { id: "dev-new", name: "Pixel", createdAt: "2026-12-06T12:00:00Z", lastSeen: null }];
+          w.pairingCode = null;
+        }
+        return {
+          enabled: !!w.enabled,
+          running: !!w.enabled,
+          port: w.enabled ? 47822 : null,
+          lan: !!w.lan,
+          lanAddress: w.enabled && w.lan ? "192.168.1.5:47823" : null,
+          pairingCode: w.pairingCode ?? null,
+          tsName: w.tsName ?? null,
+          devices: w.devices ?? [],
+          error: w.error ?? null,
+        };
+      },
+      phone_web_enable: (a) => {
+        Object.assign(state.phoneWeb!, { enabled: a.enabled });
+        return handlers.phone_web_status({});
+      },
+      phone_web_pair: () => {
+        Object.assign(state.phoneWeb!, { pairingCode: "604217", polls: 0 });
+        return handlers.phone_web_status({});
+      },
+      phone_web_set: (a) => {
+        if (a.tsName !== undefined && a.tsName !== null) state.phoneWeb!.tsName = a.tsName || null;
+        if (a.lan !== undefined && a.lan !== null) state.phoneWeb!.lan = a.lan;
+        return handlers.phone_web_status({});
+      },
+      phone_web_revoke: (a) => {
+        state.phoneWeb!.devices = (state.phoneWeb!.devices ?? []).filter((d: any) => d.id !== a.device);
+        return handlers.phone_web_status({});
       },
       phone_revoke: () => {
         Object.assign(state.phone!, { paired: false, userId: null, enabled: false, running: false });

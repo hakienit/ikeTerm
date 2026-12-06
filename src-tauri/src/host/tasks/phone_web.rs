@@ -13,7 +13,7 @@ use crate::host_proto::*;
 use crate::lang::tr;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, Weak};
@@ -24,6 +24,11 @@ use std::time::{Duration, Instant};
 const PORT: u16 = 47822;
 #[cfg(test)]
 const PORT: u16 = 0;
+/// The port on the home network, when the user turns that on.
+#[cfg(not(test))]
+const LAN_PORT: u16 = 47823;
+#[cfg(test)]
+const LAN_PORT: u16 = 0;
 const CODE_TTL: Duration = Duration::from_secs(10 * 60);
 /// Wrong codes before the code is dropped: counted over all callers, as behind `tailscale serve` every call comes from 127.0.0.1.
 const WRONG_MAX: u32 = 5;
@@ -62,6 +67,9 @@ pub(super) struct PhoneWeb {
 struct Running {
     stop: Arc<AtomicBool>,
     port: u16,
+    /// The address on the home network and its own stop flag, when the user turned it on (plain http): it opens and closes without
+    /// moving the main port, which `tailscale serve` points at.
+    lan: Option<(SocketAddr, Arc<AtomicBool>)>,
     queue: SyncSender<(String, String, String)>,
 }
 
@@ -104,6 +112,22 @@ fn allowed_hosts(port: u16, ts_name: Option<&str>) -> Vec<String> {
         l.extend([n.to_string(), format!("{n}:443")]);
     }
     l
+}
+
+/// This machine's address on the home network: the one its default route leaves by (no packet is sent), if it is a private one. A
+/// tailnet address (100.64.0.0/10) is not: Tailscale is reached through `tailscale serve`.
+fn lan_ip() -> Option<IpAddr> {
+    #[cfg(test)]
+    return Some(IpAddr::from([127, 0, 0, 1]));
+    #[cfg(not(test))]
+    {
+        let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        s.connect("192.0.2.1:9").ok()?;
+        match s.local_addr().ok()?.ip() {
+            IpAddr::V4(v4) if v4.is_private() => Some(IpAddr::V4(v4)),
+            _ => None,
+        }
+    }
 }
 
 /// `Host` names this machine; `Origin`, when a browser sends it, too. Each is checked on its own, never against the other.
@@ -157,6 +181,9 @@ impl Tasks {
     pub fn phone_web_stop(&self) {
         if let Some(r) = self.phone_web.run.lock().unwrap().take() {
             r.stop.store(true, Ordering::Relaxed);
+            if let Some((_, lan)) = r.lan {
+                lan.store(true, Ordering::Relaxed);
+            }
         }
         self.phone_web.chats.lock().unwrap().clear();
     }
@@ -169,10 +196,13 @@ impl Tasks {
     fn phone_web_state(&self) -> Result<PhoneWebState, ErrorBody> {
         let row = self.store.phone_web_get().map_err(from_store)?;
         let devices = self.store.phone_devices().map_err(from_store)?;
+        let (port, lan_address) = self.phone_web.run.lock().unwrap().as_ref().map_or((None, None), |r| (Some(r.port), r.lan.as_ref().map(|(a, _)| a.to_string())));
         Ok(PhoneWebState {
             enabled: row.enabled,
             running: self.phone_web_running(),
-            port: self.phone_web.run.lock().unwrap().as_ref().map(|r| r.port),
+            port,
+            lan: row.lan,
+            lan_address,
             pairing_code: self.phone_web.pairing.lock().unwrap().as_ref().filter(|c| c.expires > Instant::now()).map(|c| c.code.clone()),
             ts_name: row.ts_name,
             devices: devices.into_iter().map(|d| PhoneDeviceInfo { id: d.id, name: d.name, created_at: d.created_at, last_seen: d.last_seen }).collect(),
@@ -211,12 +241,26 @@ impl Tasks {
 
     pub fn phone_web_set(&self, a: &PhoneWebSet, client: &str) -> Result<PhoneWebState, ErrorBody> {
         self.phone_web_must_be_on(client)?;
+        let row = self.store.phone_web_get().map_err(from_store)?;
+        // absent: as it was; empty: none
         let ts_name = match a.ts_name.as_deref().map(str::trim) {
-            None | Some("") => None,
+            None => row.ts_name.clone(),
+            Some("") => None,
             Some(n) => Some(check_ts_name(n)?),
         };
-        let row = self.store.phone_web_get().map_err(from_store)?;
-        self.store.phone_web_put(&PhoneWebRow { ts_name, ..row }).map_err(from_store)?;
+        let lan = a.lan.unwrap_or(row.lan);
+        self.store.phone_web_put(&PhoneWebRow { ts_name, lan, ..row }).map_err(from_store)?;
+        // only the home network's listener opens or closes: the main port and the conversations stay
+        let mut run = self.phone_web.run.lock().unwrap();
+        if let Some(r) = run.as_mut() {
+            match (lan, r.lan.take()) {
+                (true, None) => r.lan = self.phone_web_lan_open(),
+                (true, open) => r.lan = open,
+                (false, Some((_, stop))) => stop.store(true, Ordering::Relaxed),
+                (false, None) => {}
+            }
+        }
+        drop(run);
         self.phone_web_state()
     }
 
@@ -264,49 +308,54 @@ impl Tasks {
         });
         let stop = Arc::new(AtomicBool::new(false));
         let (queue, rx) = sync_channel(QUEUE_MAX);
-        *run = Some(Running { stop: stop.clone(), port, queue });
-        drop(run);
+        *run = Some(Running { stop: stop.clone(), port, lan: None, queue });
         let _ = self.log.append(None, "phone.web_listening", json!({ "port": port }));
         let (me, ask, chats) = (self.me.clone(), self.phone_web_ask(), self.phone_web.chats.clone());
         let worker = me.clone();
         std::thread::spawn(move || answer_worker(rx, worker, ask, chats));
-        let conns = Arc::new(AtomicUsize::new(0));
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((s, _)) => {
-                        let Some(t) = me.upgrade() else { break };
-                        if conns.fetch_add(1, Ordering::Relaxed) >= CONNS_MAX {
-                            conns.fetch_sub(1, Ordering::Relaxed);
-                            continue;
-                        }
-                        let conns = conns.clone();
-                        std::thread::spawn(move || {
-                            t.phone_web_serve(s, port);
-                            conns.fetch_sub(1, Ordering::Relaxed);
-                        });
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
-                    Err(_) => std::thread::sleep(Duration::from_millis(200)),
-                }
-            }
-            // the listener is dropped here: the port closes
-        });
+        accept_loop(listener, stop, me, None);
+        if self.store.phone_web_get().is_ok_and(|r| r.lan)
+            && let Some(r) = run.as_mut()
+        {
+            r.lan = self.phone_web_lan_open();
+        }
         Ok(())
     }
 
-    fn phone_web_serve(&self, mut s: TcpStream, port: u16) {
+    /// Opens the home network's listener: plain http, read and chat only (`lan` on each request says which port took it). The address is the
+    /// one the machine has now; `None`, with the reason in the state, when there is none.
+    fn phone_web_lan_open(&self) -> Option<(SocketAddr, Arc<AtomicBool>)> {
+        let opened = lan_ip().ok_or_else(|| "no address on a home network".to_string()).and_then(|ip| TcpListener::bind((ip, LAN_PORT)).or_else(|_| TcpListener::bind((ip, 0))).map_err(|e| e.to_string()));
+        let l = match opened.and_then(|l| l.set_nonblocking(true).map(|_| l).map_err(|e| e.to_string())) {
+            Ok(l) => l,
+            Err(e) => {
+                *self.phone_web.error.lock().unwrap() = Some(tr(format!("Không nghe được trên mạng nội bộ: {e}"), format!("The page cannot listen on the home network: {e}")).to_string());
+                return None;
+            }
+        };
+        let addr = l.local_addr().ok()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let _ = self.log.append(None, "phone.web_listening", json!({ "lan": addr.to_string() }));
+        accept_loop(l, stop.clone(), self.me.clone(), Some(addr));
+        Some((addr, stop))
+    }
+
+    /// `lan`: the home network's port took it, at this address; only that address is its name.
+    fn phone_web_serve(&self, mut s: TcpStream, port: u16, lan: Option<SocketAddr>) {
         let _ = s.set_nonblocking(false);
         let _ = s.set_read_timeout(Some(READ_WAIT));
         let _ = s.set_write_timeout(Some(READ_WAIT));
-        let allowed = allowed_hosts(port, self.store.phone_web_get().ok().and_then(|r| r.ts_name).as_deref());
+        let allowed = match lan {
+            Some(a) => vec![a.to_string()],
+            None => allowed_hosts(port, self.store.phone_web_get().ok().and_then(|r| r.ts_name).as_deref()),
+        };
         match read_request(&mut s, Instant::now() + REQUEST_TIME, |h| check_head(h, &allowed)) {
             Ok(req) if req.method == "GET" && PAGE.iter().any(|(p, ..)| *p == req.path) => {
                 let (_, kind, bytes) = PAGE.iter().find(|(p, ..)| *p == req.path).copied().unwrap_or(PAGE[0]);
                 write_bytes(&mut s, 200, kind, SECURITY, bytes);
             }
             Ok(req) => {
-                let (status, body) = self.phone_web_call(&req);
+                let (status, body) = self.phone_web_call(&req, lan.is_some());
                 write_bytes(&mut s, status, "application/json", SECURITY, body.to_string().as_bytes());
             }
             Err((status, body)) => write_bytes(&mut s, status, "application/json", SECURITY, body.to_string().as_bytes()),
@@ -314,7 +363,7 @@ impl Tasks {
         drain(&mut s);
     }
 
-    fn phone_web_call(&self, req: &HttpRequest) -> Reply {
+    fn phone_web_call(&self, req: &HttpRequest, lan: bool) -> Reply {
         if (req.method.as_str(), req.path.as_str()) == ("POST", "/pair") {
             return self.phone_web_pair_call(req).unwrap_or_else(|r| r);
         }
@@ -327,7 +376,7 @@ impl Tasks {
         };
         let reply = self.phone_web_route(&device.id, &device.name, req).unwrap_or_else(|r| r);
         if !poll || reply.0 != 200 {
-            let _ = self.log.append(None, "phone.call", json!({ "device": device.id, "method": req.method, "path": req.path, "status": reply.0 }));
+            let _ = self.log.append(None, "phone.call", json!({ "device": device.id, "method": req.method, "path": req.path, "status": reply.0, "lan": lan }));
         }
         reply
     }
@@ -420,6 +469,32 @@ impl Tasks {
     fn phone_web_unauthorized(&self) -> u64 {
         self.phone_web.unauthorized.load(Ordering::Relaxed)
     }
+}
+
+/// Takes connections until `stop`, each served on a thread of its own, at most `CONNS_MAX` at once. The listener closes when it ends.
+fn accept_loop(listener: TcpListener, stop: Arc<AtomicBool>, me: Weak<Tasks>, lan: Option<SocketAddr>) {
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let conns = Arc::new(AtomicUsize::new(0));
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((s, _)) => {
+                    let Some(t) = me.upgrade() else { break };
+                    if conns.fetch_add(1, Ordering::Relaxed) >= CONNS_MAX {
+                        conns.fetch_sub(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    let conns = conns.clone();
+                    std::thread::spawn(move || {
+                        t.phone_web_serve(s, port, lan);
+                        conns.fetch_sub(1, Ordering::Relaxed);
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => std::thread::sleep(Duration::from_millis(200)),
+            }
+        }
+    });
 }
 
 /// The page's worker: one message at a time, answered by `phone_answer` (which also waits for Discord's call), the answer added to the
@@ -530,9 +605,36 @@ mod tests {
         let (t, _d, port) = on("tsname", json!({ "reply": "", "actions": [] }));
         let ts = "GET / HTTP/1.1\r\nHost: mac.tail1234.ts.net\r\nOrigin: https://mac.tail1234.ts.net";
         assert_eq!(call(port, ts, "").0, 403);
-        assert!(t.phone_web_set(&PhoneWebSet { ts_name: Some("evil.example".into()) }, CLIENT_DESKTOP).is_err());
-        t.phone_web_set(&PhoneWebSet { ts_name: Some("Mac.tail1234.ts.net.".into()) }, CLIENT_DESKTOP).unwrap();
+        assert!(t.phone_web_set(&PhoneWebSet { ts_name: Some("evil.example".into()), lan: None }, CLIENT_DESKTOP).is_err());
+        t.phone_web_set(&PhoneWebSet { ts_name: Some("Mac.tail1234.ts.net.".into()), lan: None }, CLIENT_DESKTOP).unwrap();
         assert_eq!(call(port, ts, "").0, 200);
+    }
+
+    #[test]
+    fn the_home_network_port_opens_only_when_turned_on_and_answers_only_to_its_own_address() {
+        let (t, _d, port) = on("lan", json!({ "reply": "", "actions": [] }));
+        let st = t.phone_web_status(CLIENT_DESKTOP).unwrap();
+        assert_eq!((st.lan, st.lan_address), (false, None), "off unless turned on");
+        t.phone_web_set(&PhoneWebSet { ts_name: Some("mac.tail1.ts.net".into()), lan: None }, CLIENT_DESKTOP).unwrap();
+        let st = t.phone_web_set(&PhoneWebSet { ts_name: None, lan: Some(true) }, CLIENT_DESKTOP).unwrap();
+        assert_eq!(st.ts_name.as_deref(), Some("mac.tail1.ts.net"), "a field not given is kept");
+        let addr: SocketAddr = st.lan_address.expect("it listens on the home network").parse().unwrap();
+        let loopback = st.port.unwrap();
+        assert_ne!(addr.port(), loopback, "a port of its own, so the host knows which one took a request");
+        assert_eq!(call(addr.port(), &format!("GET / HTTP/1.1\r\nHost: {addr}"), "").0, 200);
+        // the names of the loopback port are not names of this one
+        assert_eq!(call(addr.port(), &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{loopback}"), "").0, 403);
+        assert_eq!(call(addr.port(), "GET / HTTP/1.1\r\nHost: mac.tail1.ts.net", "").0, 403);
+        let token = pair(&t, loopback, "Pixel");
+        let (status, _) = call(addr.port(), &format!("GET /v1/overview HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}"), "");
+        assert_eq!(status, 200, "a paired phone reads on the home network too");
+        assert_eq!(post(loopback, "/v1/messages", &token, r#"{"text":"hi"}"#).0, 202);
+        let st = t.phone_web_set(&PhoneWebSet { ts_name: None, lan: Some(false) }, CLIENT_DESKTOP).unwrap();
+        assert_eq!(st.lan_address, None);
+        wait_for("the home network port to close", || TcpStream::connect(addr).is_err());
+        // the main port, which tailscale serve points at, and the conversation stay through both switches
+        assert_eq!((st.port, port), (Some(loopback), loopback));
+        assert!(get(loopback, "/v1/messages", &token).1.contains("\"hi\""));
     }
 
     #[test]

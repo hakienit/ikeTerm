@@ -72,8 +72,12 @@ Spec chốt 2026-12-06 (xem mục 8 cho điều cần người dùng xác nhận
 ## 9. Chưa kiểm
 
 - `tailscale serve` giữ nguyên `Host` hay đổi, và `Origin` của trang qua nó.
-- macOS có hỏi tường lửa khi host nghe địa chỉ mạng nội bộ khi app đóng không.
+- macOS có hỏi tường lửa khi host nghe địa chỉ mạng nội bộ khi app đóng không. Cách tìm địa chỉ mạng nhà chỉ mới thử trên một máy Mac (cho ra 192.168.x); listener mạng nội bộ chưa được chạy thật.
 - Trình duyệt iOS và Android với trang http thường, và PWA sau Tailscale HTTPS.
+- Địa chỉ mạng nhà chỉ được tìm một lần, lúc trang bắt đầu nghe hoặc lúc bật công tắc. Điều này có ba hệ quả, chưa xử lý:
+  - Host chạy lúc đăng nhập, khi WiFi có thể chưa lên. Khi đó cổng mạng nội bộ không mở cho tới khi người dùng tắt rồi bật lại công tắc.
+  - Mạng đổi thì listener và địa chỉ hiện trong Cài đặt vẫn là cái cũ.
+  - Công tắc được lưu lại. Lần sau host chạy ở một mạng private khác (quán cà phê, VPN có địa chỉ private) thì trang nghe ở mạng đó. Cần hỏi người dùng trước D2, vì D2 có thể cho duyệt qua WiFi.
 
 ## 10. Đã làm
 
@@ -106,7 +110,21 @@ D1 bước 2 (IKE-191), phía host:
 - Host không tự dừng vì rảnh khi trang đang bật.
 - Trang tĩnh viết tay nằm ở `src-tauri/phone-web/`, gồm chat và danh sách xem. Mọi phản hồi đều có CSP `default-src 'self'`, `nosniff`, `no-referrer` và `no-store`.
 
+D1 bước 3 (IKE-191):
+
+- Cài đặt › Tích hợp › Điện thoại: tab "Bot điện thoại" đổi tên thành "Điện thoại". Tab này có hai card: bot Discord và card "Trang điện thoại" mới. Card mới gồm:
+  - công tắc bật trang;
+  - lệnh `tailscale serve --bg <port>` (cú pháp lấy từ tài liệu của Tailscale) và ô tên `*.ts.net`;
+  - công tắc mạng nội bộ, có hộp cảnh báo trước khi bật;
+  - nút tạo mã gắn, mã hiện cho tới khi có máy gắn;
+  - danh sách máy đã gắn, kèm lần dùng cuối, thu hồi từng máy.
+- Mạng nội bộ (migration 19, mặc định tắt):
+  - Khi bật, trang nghe thêm ở port 47823, trên đúng địa chỉ của máy trong mạng nhà. Đó là địa chỉ mà route mặc định đi ra, và chỉ nhận địa chỉ private, nên không lấy địa chỉ tailnet.
+  - Port này chỉ nhận `Host` là chính địa chỉ đó.
+  - Mỗi request mang cờ `lan`, ghi vào `phone.call`. D2 dùng cờ này để chặn duyệt.
+  - Bật hoặc tắt mạng nội bộ chỉ mở hoặc đóng listener của mạng nội bộ. Port chính (nơi `tailscale serve` trỏ tới) và hội thoại giữ nguyên.
+- `phone_web.set` không đổi trường nào không được gửi. Chuỗi rỗng xóa tên `*.ts.net`.
+
 Còn lại:
 
-- Bước 3: phần Cài đặt trong app (bật, mã, tên `*.ts.net`, máy đã gắn, thu hồi), và listener mạng nội bộ.
 - Bước 4: hoàn thiện trang, test khớp token màu, Playwright với viewport điện thoại.

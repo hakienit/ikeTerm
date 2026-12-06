@@ -62,6 +62,12 @@ pub struct PhoneWebState {
     /// The port listens now, on 127.0.0.1 (`tailscale serve` forwards to it).
     pub running: bool,
     pub port: Option<u16>,
+    /// The user turned on the home network (plain http: read and chat only).
+    #[serde(default)]
+    pub lan: bool,
+    /// Where it listens on the home network now, `192.168.1.5:47823`.
+    #[serde(default)]
+    pub lan_address: Option<String>,
     /// Shown while a pairing waits (10 minutes); the user types it on the phone.
     pub pairing_code: Option<String>,
     /// The `*.ts.net` name the page is reached by through `tailscale serve`, if the user gave one.
@@ -84,6 +90,9 @@ pub struct PhoneDeviceInfo {
 pub struct PhoneWebSet {
     #[serde(default)]
     pub ts_name: Option<String>,
+    /// Listen on the home network too; absent: as it was.
+    #[serde(default)]
+    pub lan: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

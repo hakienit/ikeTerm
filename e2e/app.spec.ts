@@ -8989,7 +8989,7 @@ test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairin
   await boot(page, { phone: {} } as any);
   await page.getByRole("button", { name: "Cài đặt" }).first().click();
   await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
-  await page.getByRole("button", { name: "Bot điện thoại", exact: true }).click();
+  await page.getByRole("button", { name: "Điện thoại", exact: true }).click();
   // no token yet: pairing is not offered
   await expect(page.getByRole("button", { name: "Gắn tài khoản", exact: true })).toBeDisabled();
   await page.getByLabel("Token bot").fill("not-a-real-token");
@@ -9032,6 +9032,40 @@ test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairin
   await page.locator("[data-confirm]").getByRole("button", { name: "Thu hồi" }).click();
   expect(await callsTo(page, "phone_revoke")).toHaveLength(1);
   await expect(page.getByTestId("phone-user")).toHaveCount(0);
+});
+
+test("Cài đặt, Trang điện thoại: on, the tailscale command and name, a code until a phone pairs, the home network after a warning, a phone revoked", async ({
+  page,
+}) => {
+  await boot(page, {
+    phone: {},
+    phoneWeb: { devices: [{ id: "dev-old", name: "iPhone", createdAt: "2026-12-01T09:00:00Z", lastSeen: "2026-12-05T18:00:00Z" }] },
+  } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Điện thoại", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Bật trang điện thoại" }).click();
+  expect((await callsTo(page, "phone_web_enable")).map((c: any) => c.args)).toEqual([{ enabled: true }]);
+  await expect(page.getByTestId("phone-web-serve")).toContainText("tailscale serve --bg 47822");
+  await page.locator("#set-phone-web-ts").fill("mac.tail1234.ts.net");
+  await page.locator("[data-setting-row]").filter({ hasText: "Tên máy trong Tailscale" }).getByRole("button", { name: "Lưu", exact: true }).click();
+  expect((await callsTo(page, "phone_web_set")).map((c: any) => c.args)).toEqual([{ tsName: "mac.tail1234.ts.net" }]);
+  // the home network asks first, and a no changes nothing
+  await page.getByRole("checkbox", { name: "Mở trên mạng nội bộ" }).click();
+  await page.locator("[data-confirm]").getByRole("button", { name: "Hủy" }).click();
+  expect(await callsTo(page, "phone_web_set")).toHaveLength(1);
+  await page.getByRole("checkbox", { name: "Mở trên mạng nội bộ" }).click();
+  await page.locator("[data-confirm]").getByRole("button", { name: "Mở" }).click();
+  await expect(page.getByText("Mở http://192.168.1.5:47823 trên điện thoại cùng WiFi.", { exact: false })).toBeVisible();
+  // a code shows until a phone pairs, then the phone is in the list
+  await page.getByRole("button", { name: "Tạo mã" }).click();
+  await expect(page.getByTestId("phone-web-code")).toHaveText("604217");
+  await expect(page.getByTestId("phone-web-device-dev-new")).toContainText("Pixel");
+  await expect(page.getByTestId("phone-web-code")).toHaveCount(0);
+  await page.getByTestId("phone-web-device-dev-old").getByRole("button", { name: "Thu hồi" }).click();
+  await page.locator("[data-confirm]").getByRole("button", { name: "Thu hồi" }).click();
+  expect((await callsTo(page, "phone_web_revoke")).map((c: any) => c.args)).toEqual([{ device: "dev-old" }]);
+  await expect(page.getByTestId("phone-web-device-dev-old")).toHaveCount(0);
 });
 
 test("Agents, Task: a proposal of the phone bot or of a phone of the phone page is in the queue as theirs, not as an API token's", async ({ page }) => {

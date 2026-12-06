@@ -18,6 +18,7 @@ import { Plugins } from "./integrations/Plugins";
 import { Mcp } from "./integrations/Mcp";
 import { Api } from "./integrations/Api";
 import { Phone } from "./integrations/Phone";
+import { PhoneWeb } from "./integrations/PhoneWeb";
 import { Extensions } from "./integrations/Extensions";
 
 type AuthHost = { host: string; user: string | null; error: string | null };
@@ -232,7 +233,7 @@ export function Integrations({
             ["mcp", "MCP"],
             ["extension", tr("Phần mở rộng")],
             ["api", "API"],
-            ["phone", tr("Bot điện thoại")],
+            ["phone", tr("Điện thoại")],
           ]}
         />
       )}
@@ -242,7 +243,12 @@ export function Integrations({
       {(query || tab === "mcp") && <Mcp />}
       {(query || tab === "extension") && <Extensions />}
       {(query || tab === "api") && <Api />}
-      {(query || tab === "phone") && <Phone />}
+      {(query || tab === "phone") && (
+        <>
+          <Phone />
+          <PhoneWeb />
+        </>
+      )}
       {(query || tab === "tracker") && (
         <>
           <Card title="Jira" status={<TrackerState on={!config.jira?.host ? false : saved} />}>

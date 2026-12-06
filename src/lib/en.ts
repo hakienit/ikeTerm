@@ -2443,4 +2443,35 @@ export const en: Record<string, string> = {
   "Thư mục điện thoại được dùng": "Folders the phone may use",
   "Việc điện thoại được xin": "What the phone may ask for",
   "Đã lưu.": "Saved.",
+  "Điện thoại {name} sẽ không mở được trang nữa; những việc nó xin còn chờ bị từ chối.":
+    "The phone {name} can no longer open the page; what it asked that still waits is rejected.",
+  "Thu hồi điện thoại?": "Revoke the phone?",
+  "Trên mạng nội bộ, trang đi bằng http thường, không mã hóa: ai cùng mạng nghe được tin nhắn và token của điện thoại. Từ mạng nội bộ chỉ xem và chat được, không duyệt được việc. Chỉ bật ở mạng nhà bạn tin.":
+    "On the home network the page goes over plain http, not encrypted: anyone on the network can read the messages and the phone's token. From the home network you can only read and chat, not approve work. Turn it on only on a home network you trust.",
+  "Mở trang trên mạng nội bộ?": "Open the page on the home network?",
+  "Trang điện thoại": "Phone page",
+  "Trang trên điện thoại": "Page on the phone",
+  "Mở một trang trên điện thoại để chat với bot và xem lần chạy, task, gate đang chờ, kể cả khi cửa sổ ikeTerm đã đóng. Trang do máy này phục vụ, không qua máy chủ nào khác. Chỉ dùng được khi máy bật và có mạng.":
+    "Open a page on your phone to chat with the bot and see runs, tasks and gates that wait, even with the ikeTerm window closed. This machine serves the page, through no other server. It works only while this machine is on and online.",
+  "Bật trang điện thoại": "Turn the phone page on",
+  "Ngoài nhà: Tailscale": "Away from home: Tailscale",
+  "Trang nghe ở 127.0.0.1:{port}. Cài Tailscale trên máy này và điện thoại, chạy lệnh dưới đây trên máy này, rồi mở https://<tên máy>.ts.net trên điện thoại. Điền tên đó vào ô bên dưới để trang nhận nó.":
+    "The page listens on 127.0.0.1:{port}. Install Tailscale on this machine and the phone, run the command below on this machine, then open https://<machine name>.ts.net on the phone. Fill that name in below so the page accepts it.",
+  "Trang chưa nghe.": "The page is not listening.",
+  "Tên máy trong Tailscale": "Machine name in Tailscale",
+  "Dạng may-cua-ban.tail1234.ts.net. Để trống nếu không dùng Tailscale.": "Like your-mac.tail1234.ts.net. Leave it empty if you do not use Tailscale.",
+  "Trong nhà: mạng nội bộ": "At home: home network",
+  "Mở http://{address} trên điện thoại cùng WiFi. Chỉ xem và chat, không duyệt được việc.":
+    "Open http://{address} on a phone on the same WiFi. Read and chat only; no approving.",
+  "Tắt. Bật thì trang nghe thêm trên địa chỉ WiFi của máy này, bằng http thường.":
+    "Off. On, the page also listens on this machine's WiFi address, over plain http.",
+  "Mở trên mạng nội bộ": "Open on the home network",
+  "Gắn điện thoại": "Pair a phone",
+  "Nhập mã này trên trang của điện thoại. Hết hạn sau 10 phút, dùng một lần.": "Type this code on the phone's page. It expires in 10 minutes and works once.",
+  "Tạo một mã, mở trang trên điện thoại, nhập mã và đặt tên cho máy.": "Make a code, open the page on the phone, type the code and name the phone.",
+  "Tạo mã": "Make a code",
+  "Điện thoại đã gắn": "Paired phones",
+  "Mỗi máy một token; thu hồi thì máy đó không mở được trang nữa.": "Each phone has its own token; a revoked phone can no longer open the page.",
+  "dùng lần cuối: {when}": "last used: {when}",
+  "Điện thoại": "Phone",
 };
