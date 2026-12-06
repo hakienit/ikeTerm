@@ -51,7 +51,7 @@ is its id, task, ticket if one is given, cwd). The cwd is one of the snapshot's 
 host sends the proposal to the user and says how to approve it: never say that you made, started or ran anything, and never write a code.";
 
 /// The model's answer object (`reply`, `actions`), or why there is none.
-type Ask = Arc<dyn Fn(&str) -> Result<Value, String> + Send + Sync>;
+pub(super) type Ask = Arc<dyn Fn(&str) -> Result<Value, String> + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct Phone {
@@ -63,6 +63,8 @@ pub(super) struct Phone {
     error: Mutex<Option<String>>,
     /// Why the last answer failed (the Claude call), for Settings: the phone is told no more than that it failed.
     pub(super) answer_error: Mutex<Option<String>>,
+    /// Held during a Claude call: one at a time, whatever channel asked.
+    asking: Mutex<()>,
     #[cfg(test)]
     seam: Mutex<Option<Seam>>,
 }
@@ -603,34 +605,47 @@ fn phone_thread(me: Weak<Tasks>, stop: Arc<AtomicBool>) {
     stop.store(true, Ordering::Relaxed);
 }
 
-/// One Claude call at a time, in the order the messages came; the conversation lives here, in memory, and goes with the host.
+/// One conversation of a channel: the user's words and the model's, never a card or a code. Lives in memory and goes with the host.
+#[derive(Default)]
+pub(super) struct Conversation(Vec<(bool, String)>);
+
+impl Tasks {
+    /// The answer to one message of the paired user, as the messages to send back: the model's words, then a card for each proposal. No
+    /// channel in here: Discord and the phone page (D1) both call it. One Claude call at a time over all channels, which bounds the spend.
+    pub(super) fn phone_answer(&self, convo: &mut Conversation, text: &str, ask: &Ask) -> Vec<String> {
+        let answer = {
+            let _one = self.phone.asking.lock().unwrap_or_else(|e| e.into_inner());
+            ask(&input_of(&self.phone_snapshot(), &convo.0, text))
+        };
+        // a failure says little to the phone (its text can hold paths of this machine) and all of it in Settings
+        *self.phone.answer_error.lock().unwrap() = answer.as_ref().err().map(|e| cut(e, 300));
+        let Ok(a) = answer else {
+            return vec![tr("Chưa trả lời được. Lỗi hiện trong ikeTerm › Cài đặt › Bot điện thoại.", "I cannot answer now. The error is in ikeTerm › Settings › Phone bot.")];
+        };
+        let said = a["reply"].as_str().unwrap_or("").trim().to_string();
+        // what is proposed is the host's to write and to send: each in a message of its own, after the model's words
+        let mut out: Vec<String> = if said.is_empty() { vec![] } else { vec![said.clone()] };
+        out.extend(self.phone_propose(&a["actions"]));
+        let h = &mut convo.0;
+        h.push((true, text.to_string()));
+        h.push((false, said));
+        let mut used: usize = h.iter().map(|(_, t)| t.len() + 8).sum();
+        while used > HISTORY_MAX && h.len() > 2 {
+            used -= h.remove(0).1.len() + 8;
+        }
+        out
+    }
+}
+
+/// Discord's worker: the messages in the order they came, each answered by `phone_answer`, the answer sent to the DM.
 fn phone_worker(rx: Receiver<(String, String)>, d: Discord, me: Weak<Tasks>, stop: Arc<AtomicBool>, ask: Ask) {
-    let mut history: Vec<(bool, String)> = vec![];
+    let mut convo = Conversation::default();
     for (channel, text) in rx {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let snapshot = me.upgrade().map(|t| t.phone_snapshot()).unwrap_or(Value::Null);
-        let answer = ask(&input_of(&snapshot, &history, &text));
-        // a failure says little to the phone (its text can hold paths of this machine) and all of it in Settings
-        let said = match &answer {
-            Ok(a) => a["reply"].as_str().unwrap_or("").trim().to_string(),
-            Err(_) => tr("Chưa trả lời được. Lỗi hiện trong ikeTerm › Cài đặt › Bot điện thoại.", "I cannot answer now. The error is in ikeTerm › Settings › Phone bot."),
-        };
         let Some(t) = me.upgrade() else { break };
-        *t.phone.answer_error.lock().unwrap() = answer.as_ref().err().map(|e| cut(e, 300));
-        // what is proposed is the host's to write and to send: each in a message of its own, after the model's words
-        let mut out: Vec<String> = if said.is_empty() { vec![] } else { vec![said.clone()] };
-        if let Ok(a) = &answer {
-            out.extend(t.phone_propose(&a["actions"]));
-            // the conversation holds the user's words and the model's, never a card or a code
-            history.push((true, text));
-            history.push((false, said));
-            let mut used: usize = history.iter().map(|(_, t)| t.len() + 8).sum();
-            while used > HISTORY_MAX && history.len() > 2 {
-                used -= history.remove(0).1.len() + 8;
-            }
-        }
+        let out = t.phone_answer(&mut convo, &text, &ask);
         drop(t);
         for message in out {
             if stop.load(Ordering::Relaxed) {
