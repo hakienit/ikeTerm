@@ -472,7 +472,8 @@ impl Tasks {
         // held while it starts: its first event is queued before `wfrun_start` returns, and a panel's button runs this off the thread
         // that hears events, which waits here for the mark (nothing `wfrun_start` does takes this lock)
         let mut by = self.reactor.started_by.lock().unwrap();
-        let run = self.wfrun_start(&a, CLIENT_DESKTOP).map_err(|e| e.message)?;
+        // the user approved `actions: run` at install; who started this run is the extension, not the Desktop (IKE-194)
+        let run = self.wfrun_start_by(&a, &format!("extension:{}", ext.id)).map_err(|e| e.message)?;
         by.insert(run.id.clone(), ext.id.clone());
         drop(by);
         let _ = self.log.append(None, "ext.run", json!({ "extension": ext.id, "run": run.id }));

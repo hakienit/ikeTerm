@@ -1156,6 +1156,7 @@ fn a_reaction_makes_a_task_and_runs_its_own_workflow_once_and_never_reacts_to_th
     let started = log.tail(0, 2000).into_iter().find(|x| x["type"] == "ext.run").unwrap();
     let run = t.wfrun_get(started["data"]["run"].as_str().unwrap()).unwrap();
     assert_eq!(run.workflow_id, e.workflows[0]);
+    assert_eq!(run.decided_by, format!("extension:{}", e.id), "the extension started it, not the Desktop");
     let settings = run.settings.unwrap();
     assert_eq!((settings.permissions, settings.limits), (Some(edit.clone()), Some(limits.clone())), "started as the run it reacted to was");
     wait_for("its run to end", || run_state(&t, &run.id) != WfState::Running);
