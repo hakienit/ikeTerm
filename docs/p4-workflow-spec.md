@@ -141,6 +141,7 @@ Người dùng chọn: review và security do hai agent độc lập chạy song
 - Chữ do agent viết đi vào prompt bước sau: bỏ ký tự điều khiển và định dạng (bidi, zero-width), và dòng giống dấu của host (`--- host`, `## vai`) được trích dẫn (`> `) để không đóng khối hay giả vai khác. Tên chặng và nhãn cổng cũng không nhận ký tự định dạng.
 - Danh sách run nhảy chỗ khi có sự kiện: nay thay tại chỗ, chỉ run mới lên đầu.
 - Sau Khôi phục host, danh sách run và chi tiết đọc lại (`epoch` từ App).
+- Dòng run trong danh sách nói run chạy kiểu nào (IKE-166, xong): mức quyền, model nếu có đặt, và `Giai đoạn xong/tổng`. Danh sách và push không có stages, nên `WorkflowRun` có trường `progress {done,total}` (cộng thêm, host cũ không gửi thì bỏ trống); host đọc lại run mỗi lần báo để `progress` đúng sau thay đổi.
 
 **Chưa sửa, ghi để quyết định sau:**
 - **Quyền của bước chạy từ Desktop.** Đã xử lý ở IKE-151 (xem mục dưới).

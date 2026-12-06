@@ -773,6 +773,10 @@ fn a_manual_stage_runs_nothing_and_waits_for_the_desktop_to_say_it_is_done() {
     let got = t.wfrun_get(&r.id).unwrap();
     assert_eq!((got.stages[1].state, got.stages[1].steps[0].state, got.stages[1].steps[0].note.as_deref()), (StepState::Succeeded, StepState::Succeeded, Some("done by hand")));
     assert_eq!(t.wfrun_stage_done(&done(&r.id, "s2", true, None), "desktop").unwrap_err().code, ErrorCode::Exists, "an ended run stays as it ended");
+    // a list says how far a run got without its stages
+    let row = t.wfrun_list(&WfRunList::default()).unwrap().into_iter().find(|x| x.id == r.id).unwrap();
+    assert!(row.stages.is_empty());
+    assert_eq!(row.progress, Some(RunProgress { done: 3, total: 3 }));
     // with no words of the user's, the next stage is told there was no result; with words, it gets them as data to work from. (The prompt of
     // the step is read from its Task: the step's script is not JSON with the text after it, so the fake run itself fails, which is no matter here.)
     let mut s2 = stage("s2", Arrangement::Sequence, &[("m", "dev", "do it by hand")]);

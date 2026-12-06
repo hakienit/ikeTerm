@@ -794,7 +794,8 @@ impl Tasks {
             data["at"] = json!(state);
         }
         let _ = self.log.append(None, kind, data);
-        let summary = WorkflowRun { stages: vec![], ..run.clone() };
+        // read again: the progress of the run after this change, not before it
+        let summary = WorkflowRun { stages: vec![], ..self.store.wfrun_get(&run.id).ok().flatten().unwrap_or_else(|| run.clone()) };
         let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: None, plan: None, run: Some(Box::new(summary)) };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
     }

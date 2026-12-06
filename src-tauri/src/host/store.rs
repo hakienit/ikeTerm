@@ -243,7 +243,8 @@ pub struct NewRun<'a> {
     pub stages: &'a [RunStageSeed],
 }
 
-const RUN_SELECT: &str = "SELECT id, workflow_id, name, task_id, state, ticket, created_at, ended_at, decided_by, trace, settings FROM wf_runs";
+const RUN_SELECT: &str = "SELECT id, workflow_id, name, task_id, state, ticket, created_at, ended_at, decided_by, trace, settings,
+    (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id) FROM wf_runs";
 
 fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     let trace: String = r.get(9)?;
@@ -261,6 +262,7 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
         trace: serde_json::from_str(&trace).map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into()))?,
         // a value that does not read is as good as none: the run shows "not recorded"
         settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
+        progress: Some(RunProgress { done: r.get(11)?, total: r.get(12)? }).filter(|p| p.total > 0),
         stages: vec![],
     })
 }

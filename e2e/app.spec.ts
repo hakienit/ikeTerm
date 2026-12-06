@@ -8411,6 +8411,9 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   // the Framework is handed over once, and the host now has the workflows
   await expect.poll(async () => (await callsTo(page, "framework_import")).length).toBe(1);
   await expect(view.getByRole("button", { name: "Chạy quy trình" })).toBeEnabled();
+  // each row says how its run ran and how far it got, before any run is opened (a list has no stages)
+  await expect(view.getByTestId("run-wr-1").getByTestId("run-row-how")).toHaveText("Cho sửa tệp · haiku · Giai đoạn 1/3");
+  await expect(view.getByTestId("run-wr-0").getByTestId("run-row-how")).toHaveCount(0);
   await view.getByTestId("run-wr-1").click();
   // the run says how it was started; a run from before the host kept it says so
   await expect(view.getByTestId("run-how")).toHaveText("Cho sửa tệp · 25 lượt · 600 giây · haiku · effort low");

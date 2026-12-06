@@ -265,7 +265,16 @@ pub struct WorkflowRun {
     /// How the steps were started; none for a run from before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<RunSettings>,
+    /// Stages ended well of all the stages: read with the run, so a list and a push say it without the stages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<RunProgress>,
     pub stages: Vec<RunStage>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunProgress {
+    pub done: u32,
+    pub total: u32,
 }
 
 /// `wfrun.start`: the workflow, the user's words, and how the steps run (the choices `plan.decide` has). Each step runs under the Grant given

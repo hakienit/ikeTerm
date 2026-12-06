@@ -602,6 +602,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         decided_by: "desktop".into(),
         trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
         settings: Some(RunSettings { model: Some("haiku".into()), effort: Some("low".into()), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), ..Default::default() }),
+        progress: Some(RunProgress { done: 0, total: 1 }),
         stages: vec![RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: true, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }] }],
     };
     let w = serde_json::to_value(&run).unwrap();
@@ -611,6 +612,9 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
     assert_eq!(w["settings"], json!({ "limits": { "maxTurns": 25, "maxBudgetUsd": null, "maxSeconds": 600 }, "model": "haiku", "effort": "low" }));
     assert!(serde_json::to_value(WorkflowRun { settings: None, ..run.clone() }).unwrap().get("settings").is_none());
     assert_eq!((w["stages"][0]["round"].as_u64(), w["stages"][0]["manual"].as_bool()), (Some(1), Some(true)));
+    // how far the run got goes with a list and a push; a host that does not say it is read as none
+    assert_eq!(w["progress"], json!({ "done": 0, "total": 1 }));
+    assert!(serde_json::to_value(WorkflowRun { progress: None, ..run.clone() }).unwrap().get("progress").is_none());
     // a push carries the run without stages, and a Task made for a step says which one
     let evt = Frame::Evt(Event::TaskEvent { kind: "wfrun.step".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: None, run: Some(Box::new(WorkflowRun { stages: vec![], ..run })) });
     assert_eq!(wire(&evt)["run"]["stages"], json!([]));

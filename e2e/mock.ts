@@ -653,7 +653,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         }));
         return { roles: a.import.roles.length, workflows: a.import.workflows.length };
       },
-      wfrun_list: (a) => (runsOf(a) ?? []).map((r: any) => ({ ...r, stages: [] })),
+      // like the host: a list has no stages, but says how far each run got
+      wfrun_list: (a) =>
+        (runsOf(a) ?? []).map((r: any) => ({
+          ...r,
+          stages: [],
+          ...(r.stages?.length ? { progress: { done: r.stages.filter((s: any) => s.state === "succeeded").length, total: r.stages.length } } : {}),
+        })),
       wfrun_get: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
       wfrun_start: (a) => {
         const run = {

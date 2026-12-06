@@ -39,6 +39,8 @@ export type WorkflowRun = {
   trace: RunTrace;
   /** How the steps were started; none for a run from before the host kept it. */
   settings?: StartedWith;
+  /** Stages ended well of all of them, so a list says how far a run got without its stages (a host that does not say it: none). */
+  progress?: { done: number; total: number };
   stages: RunStage[];
 };
 
@@ -251,7 +253,13 @@ export function waitingFor(run: WorkflowRun, gates: Gate[]): Waiting[] {
 }
 
 /** How far a run is: stages that succeeded of all of them. */
-export const progress = (run: Pick<WorkflowRun, "stages">) => ({ done: run.stages.filter((s) => s.state === "succeeded").length, total: run.stages.length });
+export const progress = (run: Pick<WorkflowRun, "stages" | "progress">) =>
+  run.stages.length ? { done: run.stages.filter((s) => s.state === "succeeded").length, total: run.stages.length } : (run.progress ?? { done: 0, total: 0 });
+
+/** The short line a run's row says about how it ran: the level of its permissions, then the model when one was set. None for a run from before this was kept. */
+export function howShort(s?: StartedWith): { level: PermLevel | "default" | "custom"; model?: string } | null {
+  return s ? { level: levelOf(s.permissions), ...(s.model ? { model: s.model } : {}) } : null;
+}
 
 /** The host of this machine: the `hostId` of a command or push that names none. */
 export const LOCAL_HOST = "local";

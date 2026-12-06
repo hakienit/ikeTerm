@@ -23,6 +23,7 @@ import {
   commandLines,
   currentStage,
   parseRunSettings,
+  howShort,
   levelOf,
   progress,
   runKey,
@@ -208,6 +209,7 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
               const waiting = waitingRuns.has(key);
               const full = run && runKey(run.hostId, run.id) === key ? run : r;
               const p = progress(full);
+              const how = howShort(full.settings);
               return (
                 <button
                   key={key}
@@ -235,13 +237,23 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                       </Badge>
                     )}
                   </span>
-                  {full.stages.length > 0 && (
-                    <>
-                      <Bar run={full} waiting={waiting} />
-                      <span className="mt-0.5 block text-(length:--text-2xs) text-muted-foreground">
-                        {tr("Giai đoạn {done}/{total}", { done: p.done, total: p.total })}
-                      </span>
-                    </>
+                  {full.stages.length > 0 && <Bar run={full} waiting={waiting} />}
+                  {(p.total > 0 || how) && (
+                    <span className="mt-0.5 block text-(length:--text-2xs) text-muted-foreground" data-testid="run-row-how">
+                      {[
+                        ...(how
+                          ? [
+                              how.level === "custom"
+                                ? tr("Tùy chỉnh")
+                                : how.level === "default"
+                                  ? tr("Mặc định")
+                                  : tr(LEVELS.find((l) => l[0] === how.level)![1]),
+                            ]
+                          : []),
+                        ...(how?.model ? [how.model] : []),
+                        ...(p.total > 0 ? [tr("Giai đoạn {done}/{total}", { done: p.done, total: p.total })] : []),
+                      ].join(" · ")}
+                    </span>
                   )}
                 </button>
               );

@@ -6,6 +6,7 @@ import {
   DEFAULT_RUN_SETTINGS,
   currentStage,
   hostImport,
+  howShort,
   levelOf,
   mergeRuns,
   runKey,
@@ -298,5 +299,12 @@ eq(levelOf({ allow: ["Read"] }), "custom", "some allow only");
     "a first run of a host",
   );
 }
+
+// a list row: how far a run got without its stages, and how it ran in a few words
+eq(progress({ stages: [], progress: { done: 2, total: 3 } }), { done: 2, total: 3 }, "list progress");
+eq(progress({ stages: [] }), { done: 0, total: 0 }, "no progress");
+eq(howShort(undefined), null, "no settings");
+eq(howShort({ permissions: { mode: "acceptEdits", deny: ["Bash"] }, model: "haiku" }), { level: "edit", model: "haiku" }, "level and model");
+eq(howShort({}), { level: "default" }, "empty settings");
 
 console.log("workflows.check: ok");
