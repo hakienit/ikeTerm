@@ -229,7 +229,34 @@ pub fn validate_manifest(m: &ExtManifest) -> Result<(), String> {
     if let Some(v) = p.env.iter().find(|v| !var(v)) {
         return Err(format!("{} is not an environment variable name like API_TOKEN", v.chars().take(60).collect::<String>()));
     }
+    if let Some(a) = p.actions.iter().find(|a| !["task", "run"].contains(&a.as_str())) {
+        return Err(format!("{} is not an action: an extension asks for task or run", a.chars().take(40).collect::<String>()));
+    }
+    if let Some(r) = &m.contributes.reactions {
+        if !safe_path(&r.module) {
+            return Err("the reactions module is a path in the extension's folder".into());
+        }
+        if r.on.is_empty() || r.on.len() > EVENTS.len() {
+            return Err("reactions are run on one event or more".into());
+        }
+        if let Some(e) = r.on.iter().find(|e| !EVENTS.contains(&e.as_str())) {
+            return Err(format!("{} is not an event reactions run on ({})", e.chars().take(40).collect::<String>(), EVENTS.join(", ")));
+        }
+    } else if !p.actions.is_empty() {
+        return Err("actions are asked for by an extension with reactions only".into());
+    }
     check_mcp(m)
+}
+
+/// How big a reactions module may be: it goes to the host base64, in one frame of at most 1 MiB.
+pub const MODULE_MAX: usize = 512 * 1024;
+
+/// The events of a workflow run an extension's reactions may be run on (G3).
+pub const EVENTS: &[&str] = &["wfrun.started", "wfrun.step", "wfrun.done", "wfrun.failed", "wfrun.cancelled", "wfrun.gate"];
+
+/// A relative path with no `..`, no leading `/` or `\\`, and no drive: a file in the extension's folder.
+fn safe_path(p: &str) -> bool {
+    !p.is_empty() && p.len() <= 200 && one_line(p) && !p.starts_with(['/', '\\']) && !p.contains(':') && p.split(['/', '\\']).all(|c| !c.is_empty() && c != ".." && c != ".")
 }
 
 /// The host of an `https://` URL, with no user, password or port.
@@ -456,7 +483,7 @@ mod extension_tests {
             version: "1.2.0-beta+3".into(),
             description: String::new(),
             contributes: ExtContributes::default(),
-            permissions: ExtPermissions { level: "run".into(), commands: vec!["Bash(npm test)".into()], network: vec!["api.example.com".into()], env: vec!["API_TOKEN".into()] },
+            permissions: ExtPermissions { level: "run".into(), commands: vec!["Bash(npm test)".into()], network: vec!["api.example.com".into()], env: vec!["API_TOKEN".into()], actions: vec![] },
         };
         f(&mut x);
         validate_manifest(&x)
@@ -484,7 +511,7 @@ mod extension_tests {
 
     #[test]
     fn a_run_stays_within_the_approved_level_and_commands() {
-        let ok = |level: &str, commands: &[&str]| ExtPermissions { level: level.into(), commands: commands.iter().map(|c| c.to_string()).collect(), network: vec![], env: vec![] };
+        let ok = |level: &str, commands: &[&str]| ExtPermissions { level: level.into(), commands: commands.iter().map(|c| c.to_string()).collect(), network: vec![], env: vec![], actions: vec![] };
         let p = |mode: Option<&str>, allow: &[&str], deny: &[&str]| PermissionsArg { mode: mode.map(Into::into), allow: allow.iter().map(|c| c.to_string()).collect(), deny: deny.iter().map(|c| c.to_string()).collect() };
         let read = p(None, &["Read", "Grep", "Glob"], &["Bash", "Edit", "Write", "NotebookEdit"]);
         let edit = p(Some("acceptEdits"), &[], &["Bash"]);

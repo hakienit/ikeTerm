@@ -13,6 +13,7 @@ mod engine;
 #[cfg(test)]
 mod engine_tests;
 mod orchestrator;
+mod reactions;
 mod workflows;
 use engine::RunCtx;
 use orchestrator::PlanRun;
@@ -61,6 +62,8 @@ pub struct Tasks {
     wf_runs: Mutex<HashMap<String, RunCtx>>,
     /// One change of the roles and workflows at a time (see `workflows.rs`), so a role cannot be deleted while a workflow that uses it is saved.
     library: Mutex<()>,
+    /// The queue to the thread that runs extensions' reactions (G3).
+    reactor: reactions::Reactor,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
     me: Weak<Tasks>,
 }
@@ -167,7 +170,7 @@ impl Tasks {
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.

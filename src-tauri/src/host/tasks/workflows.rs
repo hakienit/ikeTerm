@@ -148,6 +148,16 @@ impl Tasks {
         if !wf::source_without_secret(x.source.trim()) {
             return Err(bad("the source holds a password or token: give a URL without one"));
         }
+        let module = match (&m.contributes.reactions, &x.module) {
+            (Some(_), Some(b64)) => {
+                let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.trim()).map_err(|_| bad("the reactions module is not base64"))?;
+                super::reactions::check_module(&bytes).map_err(bad)?;
+                Some(bytes)
+            }
+            (Some(_), None) => return Err(bad("the manifest names a reactions module and none came")),
+            (None, Some(_)) => return Err(bad("a module came and the manifest names none")),
+            (None, None) => None,
+        };
         let _one = self.lib();
         let old = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.id == m.id);
         let (drop_w, drop_r) = old.as_ref().map(|e| (e.workflows.clone(), e.roles.clone())).unwrap_or_default();
@@ -174,9 +184,10 @@ impl Tasks {
             workflows: flows.iter().map(|w| w.id.clone()).collect(),
             roles: roles.iter().map(|r| r.id.clone()).collect(),
             mcp: m.contributes.mcp.clone(),
+            on: m.contributes.reactions.as_ref().map(|r| r.on.clone()).unwrap_or_default(),
             installed_at: crate::host::time::now_iso(),
         };
-        self.store.ext_apply(&m.id, Some(&ext), &drop_w, &drop_r, &roles, &flows).map_err(from_store)?;
+        self.store.ext_apply(&m.id, Some((&ext, module.as_deref())), &drop_w, &drop_r, &roles, &flows).map_err(from_store)?;
         self.logged("extension.installed", json!({ "extension": ext.id, "workflows": flows.len(), "roles": roles.len(), "update": old.is_some() }));
         Ok(ext)
     }
@@ -296,3 +307,4 @@ fn prepare_import(b: &WorkflowBundle, have: &[Role], all: &[Workflow]) -> Result
     wf::validate_workflow(&w, &|id| have.iter().chain(new_roles.iter()).any(|r| r.id == id)).map_err(bad)?;
     Ok((w, new_roles))
 }
+

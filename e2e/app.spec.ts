@@ -476,7 +476,7 @@ test("Settings > Remote hosts: add with checks, test the connection, the first-c
   expect((await callsTo(page, "remote_host_delete")).at(-1)!.args.id).toBe("h3");
 });
 
-test("Settings, Integrations, Extensions: an installed Claude plugin with a manifest is a source, and its MCP servers are shown before install", async ({
+test("Settings, Integrations, Extensions: an installed Claude plugin with a manifest is a source, and its MCP servers and reactions are shown before install", async ({
   page,
 }) => {
   const manifest = {
@@ -487,12 +487,15 @@ test("Settings, Integrations, Extensions: an installed Claude plugin with a mani
     contributes: {
       workflows: ["w.json"],
       mcp: [{ name: "tracker", type: "http", url: "https://mcp.example.com/v1", headers: { Authorization: "Bearer ${TRACKER_TOKEN}" } }],
+      reactions: { module: "r.wasm", on: ["wfrun.done", "wfrun.gate"] },
     },
-    permissions: { level: "read", commands: [], network: ["mcp.example.com"], env: ["TRACKER_TOKEN"] },
+    permissions: { level: "read", commands: [], network: ["mcp.example.com"], env: ["TRACKER_TOKEN"], actions: ["run"] },
   };
   await boot(page, {
     extPlugins: [{ id: "tracker@acme", version: "2.0.0", path: "/plugins/tracker" }],
-    extPackages: { "/plugins/tracker": { manifest, bundles: [{ version: 2, workflow: { id: "w", name: "Track", stages: [] }, roles: [] }] } },
+    extPackages: {
+      "/plugins/tracker": { manifest, bundles: [{ version: 2, workflow: { id: "w", name: "Track", stages: [] }, roles: [] }], module: "AGFzbQ==" },
+    },
   } as any);
   await page.getByRole("button", { name: "Cài đặt" }).first().click();
   await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
@@ -502,8 +505,12 @@ test("Settings, Integrations, Extensions: an installed Claude plugin with a mani
   await expect(review.getByTestId("ext-mcp")).toHaveText("tracker · https://mcp.example.com/v1 · Authorization: Bearer ${TRACKER_TOKEN}");
   await expect(review.getByTestId("ext-permissions")).toContainText("Gọi mạng tới mcp.example.com");
   await expect(review.getByTestId("ext-permissions")).toContainText("Đọc biến môi trường TRACKER_TOKEN");
+  // its reactions (G3): the events its WASM runs on, and what it may start
+  await expect(review.getByTestId("ext-reactions")).toHaveText("Lần chạy xongMột giai đoạn chờ duyệt");
+  await expect(review.getByTestId("ext-permissions")).toContainText("Chạy quy trình của nó khi phản ứng");
   await review.getByRole("button", { name: "Duyệt quyền và cài" }).click();
-  expect((await callsTo(page, "extension_install")).at(-1)!.args.install.source).toBe("plugin:tracker@acme");
+  const sent = (await callsTo(page, "extension_install")).at(-1)!.args.install;
+  expect([sent.source, sent.module]).toEqual(["plugin:tracker@acme", "AGFzbQ=="]);
   await expect(page.getByTestId("ext-acme.tracker")).toContainText("plugin:tracker@acme");
   // an update reads the plugin again from where it is installed
   await page.locator("[data-setting-row]").filter({ hasText: "Tracker flow" }).getByRole("button", { name: "Cập nhật" }).click();

@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { PickSelect } from "@/components/PickSelect";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { tr } from "@/lib/i18n";
-import { installArgs, isGitUrl, isWider, mcpLines, permissionLines, type ExtPackage, type ExtPermissions, type Extension } from "@/lib/extensions";
+import { EVENT_TEXT, installArgs, isGitUrl, isWider, mcpLines, permissionLines, type ExtPackage, type ExtPermissions, type Extension } from "@/lib/extensions";
 
 type ExtPlugin = { id: string; version: string; path: string };
 import { LOCAL_HOST } from "@/lib/workflows";
@@ -249,6 +249,16 @@ export function Extensions() {
                         {l.headers && ` · ${l.headers}`}
                         {review.old && l.wider && ` · ${tr("mới")}`}
                       </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {!!review.pkg.manifest.contributes?.reactions && (
+                <div className="grid gap-1">
+                  <span className="font-semibold">{tr("Chạy mã WASM của nó khi")}</span>
+                  <ul className="text-xs" data-testid="ext-reactions">
+                    {review.pkg.manifest.contributes.reactions.on.map((k) => (
+                      <li key={k}>{tr(EVENT_TEXT[k] ?? k)}</li>
                     ))}
                   </ul>
                 </div>

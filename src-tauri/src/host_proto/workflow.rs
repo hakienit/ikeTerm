@@ -196,6 +196,9 @@ pub struct ExtPermissions {
     pub network: Vec<String>,
     #[serde(default)]
     pub env: Vec<String>,
+    /// What its reactions may start (G3): `task` makes a Task, `run` runs one of its own workflows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -207,6 +210,17 @@ pub struct ExtContributes {
     /// MCP servers (G2): HTTP or SSE only, given to the steps of a role that names them in `mcp`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<ExtMcp>,
+    /// A WASM module run on the events of workflow runs (G3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reactions: Option<ExtReactions>,
+}
+
+/// `contributes.reactions`: the module, a path in the extension's folder, and the events it is run on.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExtReactions {
+    pub module: String,
+    pub on: Vec<String>,
 }
 
 /// An MCP server of an extension. `headers` only reference `${VAR}`s the manifest asked for in `env`: no secret is in the manifest, and
@@ -246,6 +260,9 @@ pub struct ExtInstall {
     #[serde(default)]
     pub bundles: Vec<WorkflowBundle>,
     pub source: String,
+    /// The module `contributes.reactions` names, base64 (read by the Desktop).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
 }
 
 /// An installed extension, and the workflows and roles it added.
@@ -263,6 +280,9 @@ pub struct Extension {
     /// Its MCP servers, as approved.
     #[serde(default)]
     pub mcp: Vec<ExtMcp>,
+    /// The events its module is run on, as approved; the module itself is kept apart (`Store::ext_module`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<String>,
     pub installed_at: String,
 }
 

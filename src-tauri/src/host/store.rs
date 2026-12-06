@@ -171,7 +171,9 @@ CREATE UNIQUE INDEX gates_stage ON gates(run_id, run_stage) WHERE kind = 'stage'
     id TEXT PRIMARY KEY,
     json TEXT NOT NULL,
     updated_at TEXT NOT NULL
-);"];
+);",
+// 14: an extension's reactions module (Phase 6, G3), kept apart from its JSON, which is listed and sent
+"ALTER TABLE extensions ADD COLUMN module BLOB;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -944,9 +946,15 @@ impl Store {
         rows.iter().map(|j| parse_json(j)).collect()
     }
 
+    /// The reactions module of an extension, if it has one.
+    pub fn ext_module(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT module FROM extensions WHERE id = ?1", [id], |r| r.get::<_, Option<Vec<u8>>>(0)).optional().map(Option::flatten).map_err(db_err)
+    }
+
     /// One change to an extension, all of it or none: drops the workflows and roles named, keeps the roles and workflows given, and keeps
     /// `ext` (or, when none, forgets the extension `id`).
-    pub fn ext_apply(&self, id: &str, ext: Option<&Extension>, drop_workflows: &[String], drop_roles: &[String], roles: &[Role], workflows: &[Workflow]) -> Result<(), String> {
+    pub fn ext_apply(&self, id: &str, ext: Option<(&Extension, Option<&[u8]>)>, drop_workflows: &[String], drop_roles: &[String], roles: &[Role], workflows: &[Workflow]) -> Result<(), String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let now = now_iso();
@@ -968,9 +976,13 @@ impl Store {
             })?;
         }
         match ext {
-            Some(e) => {
+            Some((e, module)) => {
                 let json = serde_json::to_string(e).map_err(|e| e.to_string())?;
-                tx.execute("INSERT INTO extensions (id, json, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at", params![id, json, now]).map_err(db_err)?;
+                tx.execute(
+                    "INSERT INTO extensions (id, json, updated_at, module) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at, module = excluded.module",
+                    params![id, json, now, module],
+                )
+                .map_err(db_err)?;
             }
             None => {
                 tx.execute("DELETE FROM extensions WHERE id = ?1", [id]).map_err(db_err)?;

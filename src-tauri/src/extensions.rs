@@ -15,6 +15,9 @@ const FILE_MAX: u64 = 1024 * 1024;
 pub struct ExtPackage {
     pub manifest: ExtManifest,
     pub bundles: Vec<WorkflowBundle>,
+    /// The reactions module (G3), base64, as `extension.install` takes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
 }
 
 fn read_small(path: &Path) -> Result<String, String> {
@@ -48,7 +51,19 @@ pub fn read(dir: &Path) -> Result<ExtPackage, String> {
         .iter()
         .map(|rel| serde_json::from_str::<WorkflowBundle>(&read_small(&inside(&root, rel)?)?).map_err(|e| format!("{rel}: {e}")))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(ExtPackage { manifest, bundles })
+    let module = match &manifest.contributes.reactions {
+        None => None,
+        Some(r) => {
+            let path = inside(&root, &r.module)?;
+            let size = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", r.module))?.len();
+            if size > crate::host::workflow::MODULE_MAX as u64 {
+                return Err(format!("{} is bigger than {} KiB", r.module, crate::host::workflow::MODULE_MAX / 1024));
+            }
+            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", r.module))?;
+            Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes))
+        }
+    };
+    Ok(ExtPackage { manifest, bundles, module })
 }
 
 /// A git URL that is a remote and never an option to git.
@@ -151,6 +166,15 @@ mod tests {
             std::fs::write(d.join("ext").join(MANIFEST), manifest("workflows/link.json")).unwrap();
             assert!(read(&d.join("ext")).unwrap_err().contains("outside"), "a link out of the folder is refused");
         }
+        // the reactions module is read too, base64, and stays inside the folder as well
+        let reacting = |module: &str| {
+            format!(r#"{{"schema":1,"id":"acme.x","name":"X","version":"1.0.0","contributes":{{"reactions":{{"module":"{module}","on":["wfrun.done"]}}}},"permissions":{{"level":"read"}}}}"#)
+        };
+        std::fs::write(d.join("ext/r.wasm"), b"\0asm").unwrap();
+        std::fs::write(d.join("ext").join(MANIFEST), reacting("r.wasm")).unwrap();
+        assert_eq!(read(&d.join("ext")).unwrap().module.as_deref(), Some("AGFzbQ=="));
+        std::fs::write(d.join("ext").join(MANIFEST), reacting("../outside.json")).unwrap();
+        assert!(read(&d.join("ext")).is_err());
         assert!(!git_url("-uhttps://x") && !git_url("file:///etc") && !git_url("https://a b") && git_url("https://github.com/acme/x.git"));
         assert!(!git_url("https://u:token@github.com/acme/x.git"), "a token is never kept as the source");
         // the installed plugins that are extensions too

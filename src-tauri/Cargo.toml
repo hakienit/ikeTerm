@@ -30,6 +30,10 @@ tauri-plugin-process = { version = "2.4.0", optional = true }
 # An embedded WebDriver server for the real-app e2e on macOS (e2e-real, IKE-124), where tauri-driver has no driver for WKWebView. It opens a
 # control port in the app, so it is never a default and never in a release: only `--features webdriver` builds it.
 tauri-plugin-webdriver = { version = "0.2.4", optional = true }
+wasmtime = { version = "51.0.1", default-features = false, features = ["cranelift", "runtime", "std"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+base64 = "0.22"
 
 [features]
 # `gui` is the whole app (Tauri and its plugins). Without it the crate is the host and its protocol only: `iketerm-host` (Phase 5, IKE-156)
@@ -72,3 +76,6 @@ required-features = ["gui"]
 [[bin]]
 name = "iketerm-host"
 path = "src/bin/iketerm-host.rs"
+
+[dev-dependencies]
+wat = "1.264.0"

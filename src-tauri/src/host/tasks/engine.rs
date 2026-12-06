@@ -568,6 +568,7 @@ impl Tasks {
                 Ok((gate, made)) => {
                     if made {
                         self.announce_gate("gate.created", root, &gate);
+                        self.reaction(json!({ "kind": "wfrun.gate", "task": root.id, "run": run.id, "workflow": run.workflow_id, "state": run.state, "stage": sid }));
                     }
                     match gate.state {
                         GateState::Pending => return Flow::Wait,
@@ -824,7 +825,11 @@ impl Tasks {
             }
             data["at"] = json!(state);
         }
-        let _ = self.log.append(None, kind, data);
+        let _ = self.log.append(None, kind, data.clone());
+        // the same ids and states, to the extensions that react to it (G3)
+        data["kind"] = json!(kind);
+        data["workflow"] = json!(run.workflow_id);
+        self.reaction(data);
         // read again: the progress of the run after this change, not before it. No stages and no trace: the trace holds what the agents wrote
         // (a report, branch names), and `wfrun.get` has it
         let summary = WorkflowRun { stages: vec![], trace: Default::default(), ..self.store.wfrun_get(&run.id).ok().flatten().unwrap_or_else(|| run.clone()) };

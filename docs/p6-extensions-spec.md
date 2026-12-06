@@ -162,3 +162,46 @@ Desktop đọc `installed_plugins.json` của tài khoản đang dùng, lọc pl
 - Kiểm: test Rust cho manifest, cấu hình MCP của bước, lệnh của adapter Claude; e2e cho màn duyệt MCP và cài từ plugin.
 
 Chưa kiểm: một bước thật gọi một server MCP thật qua Claude (chạy tay với haiku sau): Claude có thay `${BIẾN}` trong `--mcp-config` viết thẳng trên lệnh không, và biến được cấp có nằm trong env của bước không. Một task con của bước mà người dùng chạy lại bằng tay từ màn Task thì không có `--mcp-config` của phần mở rộng.
+
+## 8. G3: phản ứng với sự kiện chạy quy trình (spec chốt 2026-12-06, IKE-178)
+
+Người dùng chọn: sự kiện của lần chạy quy trình; mã WASM được gọi mạng và ghi nhật ký, tạo task và chạy quy trình, đọc và ghi tệp.
+
+### 8.1. Manifest
+
+```json
+"contributes": { "reactions": { "module": "reactions.wasm", "on": ["wfrun.started", "wfrun.step", "wfrun.done", "wfrun.failed", "wfrun.cancelled", "wfrun.gate"] } },
+"permissions": { "level": "edit", "network": ["hooks.example.com"], "env": ["HOOK_TOKEN"], "actions": ["task", "run"] }
+```
+
+- `module`: một tệp WASM (lõi, không WASI) trong thư mục của phần mở rộng, tối đa 512 KiB (khung giao thức là 1 MiB, mô-đun đi dạng base64). Host biên dịch nó lúc cài; mô-đun không biên dịch được, nhập gì khác `iketerm.call`, hoặc thiếu `memory`, `alloc`, `react` thì bị từ chối.
+- `on`: các sự kiện ở trên. `wfrun.gate` là lúc một giai đoạn chờ người duyệt.
+- `permissions.actions` (mới): `task` cho phép tạo task, `run` cho phép chạy quy trình. Màn duyệt hiện hai quyền này; bản cập nhật thêm quyền thì phải duyệt lại.
+
+### 8.2. ABI
+
+- Mô-đun xuất `memory`, `alloc(len: i32) -> i32` và `react(ptr: i32, len: i32)`.
+- Host gọi `react` với JSON của sự kiện: `{kind, run, task, workflow, state, stage?, step?, at?, own}`. Chỉ id và trạng thái, như nhật ký sự kiện; không có lời người dùng, không có trace. `own` là đúng khi quy trình của lần chạy là của chính phần mở rộng.
+- Mô-đun gọi `iketerm.call(ptr, len) -> i64` với một JSON `{op, …}`. Host trả `(ptr << 32) | len` của JSON trả lời, viết vào bộ nhớ do `alloc` của mô-đun cấp; `{"error": "…"}` khi bị từ chối.
+- Mỗi sự kiện chạy trên một instance mới: tối đa 32 MiB bộ nhớ, một lượng fuel cố định, 32 lần gọi `iketerm.call`. Phản ứng chạy trên một luồng riêng của host, lần lượt, không bao giờ trên luồng của engine; hàng đợi có giới hạn, sự kiện thừa bị bỏ và ghi nhật ký.
+
+### 8.3. Các `op`
+
+| op | Cần | Làm |
+|---|---|---|
+| `log` `{text}` | — | ghi `ext.log` vào nhật ký sự kiện (tối đa 1000 ký tự) |
+| `http` `{method, url, headers?, body?}` | `network` | chỉ `https://` tới tên miền đã xin; không theo chuyển hướng; từ chối địa chỉ loopback/riêng; 10 s; thân trả về tối đa 256 KiB. `${BIẾN}` trong header lấy từ env của lần chạy của chính nó, chỉ biến đã xin; không bao giờ lấy env của tiến trình host |
+| `read` / `write` `{path, text?}` | `own`; `write` cần mức `edit` trở lên | đường dẫn tương đối trong thư mục của lần chạy, không `..`, không symlink ra ngoài; tối đa 256 KiB |
+| `task` `{title, prompt}` | `own` + `actions: task` | tạo task (chưa chạy) trong thư mục của lần chạy |
+| `run` `{workflow, task}` | `own` + `actions: run` | chạy một quy trình của chính phần mở rộng, ở mức quyền đã duyệt, trong thư mục của lần chạy; tối đa 10 lần mỗi giờ; sự kiện của lần chạy này không đưa lại cho chính phần mở rộng đó |
+
+Đọc/ghi tệp, tạo task và chạy quy trình chỉ dùng được cho sự kiện của lần chạy quy trình của chính phần mở rộng (`own`). Một mô-đun có mạng mà đọc được thư mục của mọi lần chạy thì đọc được mọi repo.
+
+### 8.4. Làm theo thứ tự
+
+1. Manifest, cài mô-đun, luồng phản ứng, sự kiện, `log`.
+2. `http`.
+3. `read`/`write`.
+4. `task`/`run`, màn duyệt hiện `actions` và `on`.
+
+Kiểm: test Rust với mô-đun viết bằng WAT (vòng lặp vô hạn, con trỏ sai, gọi tên miền không xin, op không được phép); e2e cho màn duyệt.

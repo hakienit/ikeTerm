@@ -947,7 +947,7 @@ fn manifest(id: &str, version: &str, level: &str, commands: &[&str], flows: usiz
         version: version.into(),
         description: String::new(),
         contributes: ExtContributes { workflows: (0..flows).map(|i| format!("workflows/{i}.json")).collect(), ..Default::default() },
-        permissions: ExtPermissions { level: level.into(), commands: commands.iter().map(|c| c.to_string()).collect(), network: vec![], env: vec![] },
+        permissions: ExtPermissions { level: level.into(), commands: commands.iter().map(|c| c.to_string()).collect(), network: vec![], env: vec![], actions: vec![] },
     }
 }
 
@@ -961,7 +961,7 @@ fn bundle(name: &str, role: &str) -> WorkflowBundle {
 fn an_extension_adds_workflows_and_roles_that_run_within_its_permissions_and_go_with_it() {
     let (t, _log, d) = rig("ext");
     let install = |version: &str, level: &str, commands: &[&str], name: &str| {
-        t.extension_install(&ExtInstall { manifest: manifest("acme.release", version, level, commands, 1), bundles: vec![bundle(name, "ext-role")], source: "/src/acme".into() })
+        t.extension_install(&ExtInstall { manifest: manifest("acme.release", version, level, commands, 1), bundles: vec![bundle(name, "ext-role")], source: "/src/acme".into(), module: None })
     };
     let e = install("1.0.0", "edit", &[], "Release").unwrap();
     // a host with only an extension's workflows still takes the Framework, once
@@ -969,7 +969,7 @@ fn an_extension_adds_workflows_and_roles_that_run_within_its_permissions_and_go_
     t.framework_import(&FrameworkImport { roles: vec![], workflows: vec![feature.clone()] }).unwrap();
     assert_eq!(t.framework_import(&FrameworkImport { roles: vec![], workflows: vec![feature] }).unwrap_err().code, ErrorCode::Exists);
     // a source with a token in it is never kept
-    let tokened = ExtInstall { manifest: manifest("acme.tok", "1", "edit", &[], 1), bundles: vec![bundle("T", "r3")], source: "https://u:tok@example.com/x.git".into() };
+    let tokened = ExtInstall { manifest: manifest("acme.tok", "1", "edit", &[], 1), bundles: vec![bundle("T", "r3")], source: "https://u:tok@example.com/x.git".into(), module: None };
     assert!(t.extension_install(&tokened).unwrap_err().message.contains("token"));
     assert_eq!((e.workflows.len(), e.roles.as_slice(), e.source.as_str()), (1, &["ext-role".to_string()][..], "/src/acme"));
     let listed = t.workflow_list().unwrap();
@@ -1008,9 +1008,9 @@ fn an_extension_adds_workflows_and_roles_that_run_within_its_permissions_and_go_
     assert!(!t.role_list().unwrap().iter().any(|r| r.id == "ext-role"));
     assert_eq!(t.extension_remove("acme.release").unwrap_err().code, ErrorCode::NotFound);
     // a bad manifest, or bundles that do not match it, change nothing
-    let bad = ExtInstall { manifest: manifest("Acme", "1", "edit", &[], 1), bundles: vec![bundle("X", "r2")], source: "s".into() };
+    let bad = ExtInstall { manifest: manifest("Acme", "1", "edit", &[], 1), bundles: vec![bundle("X", "r2")], source: "s".into(), module: None };
     assert!(t.extension_install(&bad).is_err());
-    let short = ExtInstall { manifest: manifest("acme.x", "1", "edit", &[], 2), bundles: vec![bundle("X", "r2")], source: "s".into() };
+    let short = ExtInstall { manifest: manifest("acme.x", "1", "edit", &[], 2), bundles: vec![bundle("X", "r2")], source: "s".into(), module: None };
     assert!(t.extension_install(&short).is_err());
     assert!(t.extension_list().unwrap().is_empty());
 }
@@ -1032,7 +1032,7 @@ fn a_step_of_an_extension_gets_the_mcp_servers_its_role_names_and_no_other() {
     let user = Role { id: "ext-user".into(), name: "User".into(), instruction: "Use the tracker.".into(), mcp: vec!["tracker".into()], ..Default::default() };
     let plain = Role { id: "ext-plain".into(), name: "Plain".into(), instruction: "Write.".into(), ..Default::default() };
     let w = Workflow { id: "wf-x".into(), name: "Tracked".into(), description: String::new(), stages: vec![stage("s1", Arrangement::Sequence, &[("a", "ext-user", "look"), ("b", "ext-plain", "write")])], builtin: None };
-    let e = t.extension_install(&ExtInstall { manifest: m, bundles: vec![WorkflowBundle { version: SCHEMA_VERSION, workflow: w, roles: vec![user, plain] }], source: "/src/mcp".into() }).unwrap();
+    let e = t.extension_install(&ExtInstall { manifest: m, bundles: vec![WorkflowBundle { version: SCHEMA_VERSION, workflow: w, roles: vec![user, plain] }], source: "/src/mcp".into(), module: None }).unwrap();
     assert_eq!(e.mcp.len(), 1);
     let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
     let r = t.wfrun_start(&WfRunStart { workflow: e.workflows[0].clone(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit), ..Default::default() }, "desktop").unwrap();
@@ -1044,4 +1044,42 @@ fn a_step_of_an_extension_gets_the_mcp_servers_its_role_names_and_no_other() {
     assert_eq!(cfg["mcpServers"]["tracker"]["headers"]["Authorization"], "Bearer ${TRACKER_TOKEN}", "a variable, never its value");
     assert_eq!(sent[0].permissions.allow, ["mcp__tracker"]);
     assert_eq!((sent[1].mcp_config.as_ref(), sent[1].permissions.allow.len()), (None, 0), "a role that names no server gets none");
+}
+
+#[test]
+fn an_extension_reacts_to_the_events_it_asked_for_off_the_engine_and_a_module_it_does_not_name_is_refused() {
+    use base64::Engine as _;
+    let (t, log, d) = rig("ext-react");
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let module = super::reactions::wat_tests::module(r#"{"op":"log","text":"heard it"}"#);
+    let mut m = manifest("acme.react", "1.0.0", "edit", &[], 1);
+    m.contributes.reactions = Some(ExtReactions { module: "reactions.wasm".into(), on: vec!["wfrun.started".into(), "wfrun.failed".into()] });
+    let install = |m: &ExtManifest, module: Option<String>| t.extension_install(&ExtInstall { manifest: m.clone(), bundles: vec![bundle("Reacting", "react-role")], source: "/src/react".into(), module });
+    // the module the manifest names must come, compile, and import nothing but iketerm.call
+    assert!(install(&m, None).unwrap_err().message.contains("none came"));
+    assert!(install(&m, Some("not base64!".into())).unwrap_err().message.contains("base64"));
+    assert!(install(&m, Some(b64(b"\0asm junk"))).unwrap_err().message.contains("not WASM"));
+    let mut plain = manifest("acme.plain", "1", "edit", &[], 1);
+    assert!(install(&plain, Some(b64(&module))).unwrap_err().message.contains("names none"));
+    plain.permissions.actions = vec!["run".into()];
+    assert!(install(&plain, None).unwrap_err().message.contains("reactions only"));
+    let mut odd = m.clone();
+    odd.contributes.reactions = Some(ExtReactions { module: "../x.wasm".into(), on: vec!["wfrun.done".into()] });
+    assert!(install(&odd, Some(b64(&module))).unwrap_err().message.contains("folder"));
+    odd.contributes.reactions = Some(ExtReactions { module: "x.wasm".into(), on: vec!["task.created".into()] });
+    assert!(install(&odd, Some(b64(&module))).unwrap_err().message.contains("not an event"));
+    let e = install(&m, Some(b64(&module))).unwrap();
+    assert_eq!(e.on, ["wfrun.started", "wfrun.failed"]);
+    assert!(!serde_json::to_string(&t.extension_list().unwrap()).unwrap().contains("asm"), "the module is not listed");
+    let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
+    let r = t.wfrun_start(&WfRunStart { workflow: e.workflows[0].clone(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit), ..Default::default() }, "desktop").unwrap();
+    // the fake runtime gives no step answer, so the run fails: two events heard, the steps' not
+    wait_for("the run to end", || run_state(&t, &r.id) != WfState::Running);
+    wait_for("both reactions", || log.tail(0, 800).iter().filter(|x| x["type"] == "ext.log").count() == 2);
+    let said: Vec<Value> = log.tail(0, 800).into_iter().filter(|x| x["type"] == "ext.log").collect();
+    assert!(said.iter().all(|x| x["data"]["extension"] == "acme.react" && x["data"]["run"] == r.id.as_str() && x["data"]["text"] == "heard it"), "{said:?}");
+    // removed: nothing reacts any more
+    t.extension_remove("acme.react").unwrap();
+    assert_eq!(t.store.ext_module("acme.react").unwrap(), None);
+    let _ = std::fs::remove_dir_all(&d);
 }
