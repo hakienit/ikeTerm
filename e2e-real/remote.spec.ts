@@ -126,6 +126,58 @@ describe("ikeTerm remote host in the real app", function () {
     expect(log).to.not.include(remoteDir);
   });
 
+  it("the Task view shows the Tasks of the remote host and their runs, and Hủy cancels one there", async () => {
+    await open();
+    const added = await invoke<{ id: string }[]>(browser, "remote_host_save", { host: { id: "", name: "Loop", destination: "me@loopback" } });
+    const id = added[0].id;
+    await until("the remote host to be connected", 60000, async () => (await state(id)).state === "connected");
+    // two Tasks on the remote host, run there by the fake runtime (its script is the prompt): one ends with a result, one hangs
+    const make = (title: string) => invoke<{ id: string }>(browser, "task_create", { hostId: id, title, prompt: "[]", cwd: homedir() });
+    const run = (task: string, script: unknown[]) => invoke(browser, "execution_run", { hostId: id, task, runtime: "fake", prompt: JSON.stringify(script) });
+    const get = (task: string) => invoke<any>(browser, "task_get", { hostId: id, id: task });
+    const ok = await make("Remote done");
+    await run(ok.id, [
+      { event: "started", runtime_session: "s-ok" },
+      { event: "finished", outcome: "succeeded", result: "REMOTE-RESULT-TEXT" },
+    ]);
+    await until("the first Task to succeed", 40000, async () => (await get(ok.id)).task.observed === "succeeded");
+    const hang = await make("Remote hang");
+    await run(hang.id, [{ event: "started", runtime_session: "s-hang" }, { event: "hang" }]);
+    await until("the second Task to run", 40000, async () => (await get(hang.id)).task.observed === "running");
+
+    const click = async (xpath: string) => {
+      const el = await browser.$(xpath);
+      await el.waitForExist({ timeout: 20000 });
+      await browser.execute((b: HTMLElement) => b.click(), el);
+    };
+    const text = (vi: string, en: string) => `normalize-space(.)="${vi}" or normalize-space(.)="${en}"`;
+    await click('//*[@role="group" and (@aria-label="Chế độ xem" or @aria-label="View")]//button[contains(., "Agents")]');
+    await click(`//button[${text("Task", "Task")}]`);
+    const view = '//*[@data-testid="host-tasks"]';
+    // this machine's host holds none of them
+    await until("this machine's empty list", 20000, async () =>
+      (await browser.$(`${view}//*[${text("Host này chưa có Task nào", "This host has no Task yet")}]`)).isExisting(),
+    );
+    // the host picker is a Radix select: opened and chosen with the keys a person would press
+    await browser.execute((sel: string) => {
+      const t = document.evaluate(sel, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue as HTMLElement;
+      t.focus();
+      t.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    }, `${view}//*[@role="combobox"]`);
+    const option = await browser.$('//*[@role="option" and contains(., "Loop")]');
+    await option.waitForExist({ timeout: 10000 });
+    await browser.execute((o: HTMLElement) => o.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })), option);
+    await click(`${view}//*[@data-testid="task-${ok.id}"]`);
+    const detail = await browser.$(`${view}//*[@data-testid="task-detail"]`);
+    await detail.waitForExist({ timeout: 20000 });
+    await until("the run's result on the screen", 20000, async () => (await detail.getText()).includes("REMOTE-RESULT-TEXT"));
+    // Hủy on the running Task cancels it on the remote host
+    await click(`${view}//*[@data-testid="task-${hang.id}"]`);
+    await click(`${view}//*[@data-testid="task-detail"]//button[${text("Hủy", "Cancel")}]`);
+    await until("the hanging Task to be cancelled on the remote host", 40000, async () => (await get(hang.id)).task.observed === "cancelled");
+    expect(await invoke(browser, "task_list", { limit: 50 })).to.deep.equal([]);
+  });
+
   it("an unknown host id and a host that is taken off the list answer with a reason, not a hang", async () => {
     await open();
     let said = "";
