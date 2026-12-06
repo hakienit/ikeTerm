@@ -1,4 +1,5 @@
-/* The app's dark tokens (src/index.css, .dark): the page cannot use the React components, so it shares their colours, radius and type. */
+/* The app's dark tokens (src/index.css, .dark): the page cannot use the React components, so it shares their colours and radius.
+   src/lib/phoneWeb.check.ts keeps these the same as the app's. */
 :root {
   --background: #0e0e13;
   --foreground: #ececf1;
@@ -13,41 +14,175 @@
   --ring: oklch(0.64 0.17 277);
   --radius: 0.625rem;
 }
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
 body {
-  margin: 0;
+  margin: 0 auto;
+  max-width: 640px;
+  min-height: 100dvh;
   background: var(--background);
   color: var(--foreground);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-  padding: env(safe-area-inset-top) 12px env(safe-area-inset-bottom);
+  font:
+    15px/1.45 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+  padding: calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 12px);
+  -webkit-text-size-adjust: 100%;
 }
-h1 { font-size: 20px; }
-h2 { font-size: 13px; color: var(--muted-foreground); margin: 16px 0 6px; font-weight: 500; }
-.muted { color: var(--muted-foreground); }
-.error { color: var(--destructive); min-height: 1em; }
-label { display: block; margin: 10px 0; color: var(--muted-foreground); font-size: 13px; }
-input, textarea {
-  display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
-  background: transparent; color: var(--foreground); font: inherit;
-  border: 1px solid var(--input); border-radius: calc(var(--radius) * 0.8);
+h1 {
+  font-size: 20px;
+  margin: 16px 0 8px;
 }
-input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+h2 {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  margin: 18px 0 6px;
+  font-weight: 500;
+}
+.muted {
+  color: var(--muted-foreground);
+}
+.small {
+  font-size: 12px;
+}
+.error {
+  color: var(--destructive);
+  min-height: 1em;
+  font-size: 13px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+label {
+  display: block;
+  margin: 12px 0 4px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+input,
+textarea {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  background: transparent;
+  color: var(--foreground);
+  /* 16px: iOS zooms into a field with smaller text */
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+  border: 1px solid var(--input);
+  border-radius: calc(var(--radius) * 0.8);
+}
+input:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
 button {
-  padding: 8px 14px; font: inherit; cursor: pointer;
-  background: var(--primary); color: var(--primary-foreground);
-  border: 0; border-radius: calc(var(--radius) * 0.8);
+  min-height: 44px;
+  padding: 8px 16px;
+  font: inherit;
+  cursor: pointer;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border: 0;
+  border-radius: calc(var(--radius) * 0.8);
 }
-nav { display: flex; gap: 6px; padding: 10px 0; position: sticky; top: 0; background: var(--background); }
-nav button { background: var(--muted); color: var(--foreground); }
-nav button[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
-#messages { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
+#pair-form button {
+  margin-top: 16px;
+  width: 100%;
+}
+button.ghost {
+  background: transparent;
+  color: var(--muted-foreground);
+  padding: 8px;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 0 10px;
+  background: var(--background);
+}
+nav {
+  display: flex;
+  gap: 6px;
+}
+nav button {
+  background: var(--muted);
+  color: var(--foreground);
+}
+nav button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+#forget {
+  margin-left: auto;
+  font-size: 13px;
+}
+#messages {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 #messages li {
-  max-width: 85%; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere;
-  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  max-width: 85%;
+  padding: 8px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
-#messages li.mine { align-self: flex-end; background: var(--muted); }
-#send-form { display: flex; gap: 6px; align-items: flex-end; }
-#send-form textarea { margin: 0; }
-ul { list-style: none; padding: 0; margin: 0; }
-ul li { padding: 8px 10px; margin-bottom: 4px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); overflow-wrap: anywhere; }
-ul li small { color: var(--muted-foreground); display: block; }
+#messages li.mine {
+  align-self: flex-end;
+  background: var(--muted);
+}
+#send-form {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0;
+  background: var(--background);
+}
+ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+ul li {
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+ul li.empty {
+  background: transparent;
+  border-style: dashed;
+  color: var(--muted-foreground);
+}
+ul li small {
+  color: var(--muted-foreground);
+  display: block;
+  margin-top: 2px;
+}

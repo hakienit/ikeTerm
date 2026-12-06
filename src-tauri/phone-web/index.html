@@ -4,40 +4,50 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0e0e13" />
     <title>ikeTerm</title>
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body>
     <main id="pair" hidden>
       <h1>ikeTerm</h1>
-      <p class="muted">Nhập mã đang hiện trong ikeTerm › Cài đặt › Tích hợp › Trang điện thoại.</p>
+      <p class="muted">Mở ikeTerm › Cài đặt › Tích hợp › Điện thoại, bấm "Tạo mã", rồi nhập mã ở đây.</p>
       <form id="pair-form">
-        <label>Mã gắn <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></label>
-        <label>Tên máy này <input id="name" maxlength="60" required /></label>
+        <label for="code">Mã gắn</label>
+        <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
+        <label for="name">Tên máy này</label>
+        <input id="name" maxlength="60" required />
         <button type="submit">Gắn</button>
         <p id="pair-error" class="error" role="alert"></p>
       </form>
     </main>
     <main id="app" hidden>
-      <nav>
-        <button data-tab="chat" aria-pressed="true">Chat</button>
-        <button data-tab="overview" aria-pressed="false">Tình hình</button>
-      </nav>
-      <section id="chat">
+      <header>
+        <nav aria-label="Trang">
+          <button type="button" data-tab="chat" aria-pressed="true">Chat</button>
+          <button type="button" data-tab="overview" aria-pressed="false">Tình hình</button>
+        </nav>
+        <button type="button" id="forget" class="ghost">Quên máy này</button>
+      </header>
+      <section id="chat" aria-label="Chat">
         <ol id="messages" aria-live="polite"></ol>
+        <p id="thinking" class="muted" hidden>Bot đang trả lời…</p>
         <form id="send-form">
-          <textarea id="text" rows="2" maxlength="4000" placeholder="Hỏi bot…" required></textarea>
+          <label for="text" class="sr-only">Tin nhắn</label>
+          <textarea id="text" rows="2" maxlength="4000" placeholder="Hỏi bot, hoặc xin một việc…" required></textarea>
           <button type="submit">Gửi</button>
         </form>
         <p id="send-error" class="error" role="alert"></p>
+        <p class="muted small">Việc bot đề xuất chờ bạn duyệt trong ikeTerm (Agents › Task).</p>
       </section>
-      <section id="overview" hidden>
+      <section id="overview" aria-label="Tình hình" hidden>
         <h2>Gate đang chờ</h2>
         <ul id="gates"></ul>
         <h2>Lần chạy</h2>
         <ul id="runs"></ul>
         <h2>Task</h2>
         <ul id="tasks"></ul>
+        <p id="overview-error" class="error" role="alert"></p>
       </section>
     </main>
     <script src="/app.js"></script>

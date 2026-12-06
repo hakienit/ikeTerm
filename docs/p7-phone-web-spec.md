@@ -125,6 +125,25 @@ D1 bước 3 (IKE-191):
   - Bật hoặc tắt mạng nội bộ chỉ mở hoặc đóng listener của mạng nội bộ. Port chính (nơi `tailscale serve` trỏ tới) và hội thoại giữ nguyên.
 - `phone_web.set` không đổi trường nào không được gửi. Chuỗi rỗng xóa tên `*.ts.net`.
 
-Còn lại:
+D1 bước 4 (IKE-191):
 
-- Bước 4: hoàn thiện trang, test khớp token màu, Playwright với viewport điện thoại.
+- `src/lib/phoneWeb.check.ts` (chạy trong `npm run check`): các biến màu trong `:root` của `src-tauri/phone-web/app.css` phải khớp giá trị trong `src/index.css`, nên trang điện thoại không lệch khỏi token của app.
+- Trang hoàn thiện:
+  - lỗi của host được viết lại bằng tiếng Việt;
+  - khi gặp 401 (máy đã bị thu hồi), trang quên token và quay về màn gắn;
+  - tên máy được đoán từ user agent;
+  - Enter gửi, Shift+Enter xuống dòng;
+  - có dòng "Bot đang trả lời…";
+  - poll 1 giây khi đang chờ câu trả lời, 3 giây khi không, và dừng khi trang bị ẩn;
+  - phần Tình hình tự làm mới mỗi 10 giây;
+  - nút và ô nhập cao 44px, chữ trong ô 16px để iOS không phóng to.
+- Nút "Quên máy này" hỏi lại trước khi quên. Nó chỉ làm trình duyệt quên token. Token vẫn dùng được trên host cho tới khi máy bị thu hồi trong app.
+- `e2e/phone-web.spec.ts`: Playwright với viewport iPhone 13 và API giả. Các file trang được phục vụ với CSP của host. Test kiểm mã sai, gắn máy, chat cùng dòng đang trả lời, không tràn ngang, Tình hình hiện chữ chứ không hiện markup, thu hồi thì trang quay về màn gắn và nói lý do, mỗi tin nhắn chỉ hiện một lần, "Quên máy này" hỏi trước khi quên, và trang không có lỗi script hay lỗi CSP.
+- Lỗi "đủ số điện thoại" khi gắn có câu riêng, không bị gộp vào "mã không đúng".
+
+D1 xong. Chưa kiểm trên máy thật:
+
+- `tailscale serve` có giữ nguyên `Host` hay không;
+- macOS có hỏi firewall khi port mạng nội bộ mở hay không;
+- trang chạy với host thật trong trình duyệt (test chỉ dùng API giả; các trường và trạng thái đã được so tay với `phone_web.rs`);
+- trang trên một điện thoại thật.
