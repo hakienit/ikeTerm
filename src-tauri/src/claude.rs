@@ -193,8 +193,16 @@ pub async fn bot_ask(app: AppHandle, state: State<'_, AskState>, id: String, inp
     let jobs = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let model = ask.model.clone().filter(|m| !m.is_empty()).unwrap_or_else(|| "claude-haiku-5-5".into());
-        let out = run_job(&jobs, &id, bot_command(&model, ask.drop_api_key, &dir), input, Duration::from_secs(ask.timeout_secs))?;
-        bot_answer(&out)
+        // the proxy's passing 400 is tried again, as for `ask_claude`
+        let mut attempt = 0;
+        loop {
+            let result = run_job(&jobs, &id, bot_command(&model, ask.drop_api_key, &dir), input.clone(), Duration::from_secs(ask.timeout_secs)).and_then(|out| bot_answer(&out));
+            let retry = matches!(&result, Err(e) if is_transient(e)) && attempt < RETRIES;
+            attempt += 1;
+            if !retry {
+                return result;
+            }
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -352,6 +360,7 @@ Conversation: (none)
 New message: tạo task sửa test chập chờn trong /r/app"#;
         let out = run_job(&jobs(), "real", bot_command("claude-haiku-5-5", true, &dir), input.into(), Duration::from_secs(120)).unwrap();
         let v = bot_answer(&out).unwrap();
+        eprintln!("the bot said: {}", v["reply"]);
         assert!(v["reply"].is_string());
         assert_eq!(v["actions"][0]["type"], "task");
         assert_eq!(v["actions"][0]["cwd"], "/r/app");

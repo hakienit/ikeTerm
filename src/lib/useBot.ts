@@ -50,15 +50,18 @@ export function useBot() {
     setError(null);
     const history = turns;
     setTurns((t) => [...t, { from: "user", text: m }]);
+    // stopped by the user: `job` no longer names this message, and what comes back of it is dropped
+    const stopped = () => job.current !== id;
     try {
       const snap = await snapshot(repos);
+      if (stopped()) return;
       const answer = await invoke<unknown>("bot_ask", { id, input: botInput(snap, history, m) });
+      if (stopped()) return;
       setTurns((t) => [...t, botTurn(answer, { repos, workflows: snap.workflows.map((w) => w.id) })]);
     } catch (e) {
-      // stopped by the user: nothing to tell
-      if (job.current !== null) setError(String(e));
+      if (!stopped()) setError(String(e));
     } finally {
-      job.current = null;
+      if (!stopped()) job.current = null;
       setBusy(false);
     }
   }
