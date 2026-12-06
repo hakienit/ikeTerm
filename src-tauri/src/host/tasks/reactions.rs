@@ -7,7 +7,7 @@
 use super::Tasks;
 use crate::host_proto::*;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, OnceLock, Weak};
 use wasmtime::{Caller, Engine, Extern, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
@@ -20,6 +20,11 @@ const CALLS_MAX: u32 = 32;
 const MESSAGE_MAX: usize = 512 * 1024;
 const QUEUE: usize = 64;
 const LOG_TEXT_MAX: usize = 1000;
+const HTTP_BODY_MAX: u64 = 256 * 1024;
+const HTTP_SECONDS: u64 = 10;
+const TERMINAL: &[&str] = &["wfrun.done", "wfrun.failed", "wfrun.cancelled"];
+
+type Env = BTreeMap<String, String>;
 
 pub(super) fn engine() -> &'static Engine {
     static E: OnceLock<Engine> = OnceLock::new();
@@ -107,7 +112,10 @@ pub(super) fn react(module: &Module, event: &Value, ops: Ops) -> Result<(), Stri
 
 /// The queue to the thread that runs reactions.
 pub(super) struct Reactor {
-    tx: SyncSender<Value>,
+    tx: SyncSender<(Value, Env)>,
+    /// The variables of each run that is going and was started with some, by run id: a run's context is gone by the time its last
+    /// event is reacted to.
+    envs: Mutex<HashMap<String, Env>>,
     /// The last thing that could not be queued, so a full queue is logged once until it drains.
     dropped: Mutex<bool>,
 }
@@ -116,36 +124,49 @@ impl Reactor {
     pub(super) fn start(tasks: Weak<Tasks>) -> Reactor {
         let (tx, rx) = sync_channel(QUEUE);
         let _ = std::thread::Builder::new().name("reactions".into()).spawn(move || work(tasks, rx));
-        Reactor { tx, dropped: Mutex::new(false) }
+        Reactor { tx, envs: Mutex::new(HashMap::new()), dropped: Mutex::new(false) }
     }
 }
 
-fn work(tasks: Weak<Tasks>, rx: Receiver<Value>) {
+fn work(tasks: Weak<Tasks>, rx: Receiver<(Value, Env)>) {
     // compiled modules by extension id, with the time they were installed at
     let mut cache: HashMap<String, (String, Module)> = HashMap::new();
-    while let Ok(event) = rx.recv() {
+    while let Ok((event, env)) = rx.recv() {
         let Some(t) = tasks.upgrade() else { return };
-        t.react_to(&event, &mut cache);
+        t.react_to(&event, &env, &mut cache);
     }
 }
 
 impl Tasks {
     /// Queues a workflow run's event for the extensions that react to it. Never waits: a full queue drops it.
     pub(super) fn reaction(&self, event: Value) {
-        match self.reactor.tx.try_send(event) {
+        let (kind, run) = (event["kind"].as_str().unwrap_or_default(), event["run"].as_str().unwrap_or_default().to_string());
+        let env = {
+            let mut envs = self.reactor.envs.lock().unwrap();
+            let started = if kind == "wfrun.started" { self.wf_runs.lock().unwrap().get(&run).map(|c| c.env().clone()) } else { None };
+            if let Some(env) = started.filter(|e| !e.is_empty()) {
+                envs.insert(run.clone(), env);
+            }
+            let env = envs.get(&run).cloned().unwrap_or_default();
+            if TERMINAL.contains(&kind) {
+                envs.remove(&run);
+            }
+            env
+        };
+        match self.reactor.tx.try_send((event, env)) {
             Ok(()) => *self.reactor.dropped.lock().unwrap() = false,
             Err(TrySendError::Full(e)) => {
                 let mut d = self.reactor.dropped.lock().unwrap();
                 if !*d {
                     *d = true;
-                    let _ = self.log.append(None, "ext.dropped", json!({ "kind": e["kind"], "run": e["run"] }));
+                    let _ = self.log.append(None, "ext.dropped", json!({ "kind": e.0["kind"], "run": e.0["run"] }));
                 }
             }
             Err(TrySendError::Disconnected(_)) => {}
         }
     }
 
-    fn react_to(&self, event: &Value, cache: &mut HashMap<String, (String, Module)>) {
+    fn react_to(&self, event: &Value, env: &Env, cache: &mut HashMap<String, (String, Module)>) {
         let kind = event["kind"].as_str().unwrap_or_default();
         let Ok(exts) = self.store.extensions() else { return };
         for ext in exts.into_iter().filter(|e| e.on.iter().any(|k| k == kind)) {
@@ -166,7 +187,9 @@ impl Tasks {
             let own = event["workflow"].as_str().is_some_and(|w| ext.workflows.iter().any(|x| x == w));
             let mut ev = event.clone();
             ev["own"] = json!(own);
-            let ops = self.ops_for(&ext, &ev);
+            // the run's variables are its own runs' only, and only those it asked for
+            let env: Env = if own { env.iter().filter(|(k, _)| ext.permissions.env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect() } else { Env::new() };
+            let ops = self.ops_for(&ext, &ev, env);
             if let Err(e) = react(module, &ev, ops) {
                 let _ = self.log.append(None, "ext.failed", json!({ "extension": ext.id, "kind": kind, "run": ev["run"], "error": cut(&e, 300) }));
             }
@@ -174,9 +197,10 @@ impl Tasks {
     }
 
     /// What a reaction of `ext` to `event` may ask for.
-    fn ops_for(&self, ext: &Extension, event: &Value) -> Ops {
-        let (log, id, run) = (self.log.clone(), ext.id.clone(), event["run"].clone());
+    fn ops_for(&self, ext: &Extension, event: &Value, env: Env) -> Ops {
+        let (log, id, run, network) = (self.log.clone(), ext.id.clone(), event["run"].clone(), ext.permissions.network.clone());
         Box::new(move |req| match req["op"].as_str() {
+            Some("http") => http(req, &network, &env).unwrap_or_else(|e| json!({ "error": e })),
             Some("log") => {
                 let text = cut(req["text"].as_str().unwrap_or_default(), LOG_TEXT_MAX);
                 let _ = log.append(None, "ext.log", json!({ "extension": id, "run": run, "text": text }));
@@ -188,8 +212,128 @@ impl Tasks {
     }
 }
 
+/// `{op: "http", method, url, headers?, body?}`: HTTPS to a domain the extension asked for, no redirect, not to this machine or its
+/// network, capped in time and size. `${VAR}` in a header is a variable of the run (the caller gives only those the extension may read).
+fn http(req: &Value, network: &[String], env: &Env) -> Result<Value, String> {
+    let url = req["url"].as_str().filter(|u| u.len() <= 2000 && !u.chars().any(char::is_control)).ok_or("url is an https:// URL of up to 2000 characters")?;
+    let host = crate::host::workflow::https_host(url).ok_or("url is https://, with no user or password")?;
+    if !network.iter().any(|d| d.eq_ignore_ascii_case(host)) {
+        return Err(format!("the extension did not ask for {host} in network"));
+    }
+    let port = url["https://".len()..].split(['/', '?', '#']).next().and_then(|a| a.rsplit_once(':')).and_then(|(_, p)| p.parse().ok()).unwrap_or(443u16);
+    // ponytail: checked before the request, so a name that resolves elsewhere the moment after is not caught; a resolver of our own if
+    // that matters (the domain is one the user approved)
+    let addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| format!("{host}: {e}"))?.collect::<Vec<_>>();
+    if addrs.is_empty() || addrs.iter().any(|a| !public(a.ip())) {
+        return Err(format!("{host} is this machine or a private network"));
+    }
+    let mut headers = vec![];
+    for (k, v) in req["headers"].as_object().into_iter().flatten().take(16) {
+        let v = v.as_str().ok_or("a header is text")?;
+        if k.is_empty() || k.len() > 100 || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || v.len() > 4000 || v.chars().any(char::is_control) {
+            return Err(format!("{} is not a header", cut(k, 40)));
+        }
+        headers.push((k.clone(), fill(v, env)?));
+    }
+    // ponytail: ring, which the app has already, over aws-lc (a C build on every OS); ring has no post-quantum key exchange, which a
+    // webhook does without. aws-lc-rs if that changes
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(std::sync::Arc::new(provider)).build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(HTTP_SECONDS)))
+        .tls_config(tls)
+        .build()
+        .into();
+    let body = req["body"].as_str().unwrap_or_default();
+    if body.len() > MESSAGE_MAX {
+        return Err("a body is at most 512 KiB".into());
+    }
+    let mut out = match req["method"].as_str().unwrap_or("GET") {
+        "GET" | "DELETE" => {
+            let mut r = if req["method"] == "DELETE" { agent.delete(url) } else { agent.get(url) };
+            for (k, v) in &headers {
+                r = r.header(k, v);
+            }
+            r.call()
+        }
+        m @ ("POST" | "PUT" | "PATCH") => {
+            let mut r = match m {
+                "POST" => agent.post(url),
+                "PUT" => agent.put(url),
+                _ => agent.patch(url),
+            };
+            for (k, v) in &headers {
+                r = r.header(k, v);
+            }
+            r.send(body)
+        }
+        _ => return Err("method is GET, POST, PUT, PATCH or DELETE".into()),
+    }
+    .map_err(|e| cut(&e.to_string(), 200))?;
+    let status = out.status().as_u16();
+    let text = out.body_mut().with_config().limit(HTTP_BODY_MAX).read_to_string().map_err(|e| cut(&e.to_string(), 200))?;
+    Ok(json!({ "status": status, "body": text }))
+}
+
+/// Fills in the `${VAR}`s of a header value from `env`; one it has no value for is refused.
+fn fill(v: &str, env: &Env) -> Result<String, String> {
+    let (mut out, mut rest) = (String::new(), v);
+    while let Some(i) = rest.find("${") {
+        let end = rest[i..].find('}').ok_or("a ${ with no }")? + i;
+        let name = &rest[i + 2..end];
+        out.push_str(&rest[..i]);
+        out.push_str(env.get(name).ok_or_else(|| format!("no value for {}: a variable the extension asked for, of its own run", cut(name, 40)))?);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// An address on the internet: not this machine, a private network, link-local, multicast or unspecified.
+fn public(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(a) => !(a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_multicast() || a.is_broadcast() || a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64),
+        std::net::IpAddr::V6(a) => {
+            if let Some(v4) = a.to_ipv4_mapped() {
+                return public(v4.into());
+            }
+            let s = a.segments()[0];
+            !(a.is_loopback() || a.is_unspecified() || a.is_multicast() || s & 0xfe00 == 0xfc00 || s & 0xffc0 == 0xfe80)
+        }
+    }
+}
+
 fn cut(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
+}
+
+#[cfg(test)]
+mod http_tests {
+    use super::*;
+
+    #[test]
+    fn a_request_goes_only_over_https_to_a_domain_asked_for_on_the_internet_with_the_variables_of_its_run() {
+        let net = ["example.com".to_string(), "localhost".to_string()];
+        let env: Env = [("TOKEN".to_string(), "t0k".to_string())].into();
+        let ask = |url: &str| http(&json!({ "op": "http", "url": url }), &net, &env).unwrap_err();
+        assert!(ask("http://example.com/").contains("https://"));
+        assert!(ask("https://other.org/").contains("did not ask for other.org"));
+        assert!(ask("https://u:p@example.com/").contains("no user"));
+        assert!(ask("https://example.com@other.org/").contains("no user"));
+        assert!(ask("https://localhost:8443/").contains("private network"), "a domain asked for that is this machine");
+        let m = http(&json!({ "url": "https://example.com/", "method": "TRACE" }), &net, &env).unwrap_err();
+        assert!(m.contains("private") || m.contains("method"), "{m}");
+        assert_eq!(fill("Bearer ${TOKEN}", &env).unwrap(), "Bearer t0k");
+        assert!(fill("Bearer ${OTHER}", &env).unwrap_err().contains("no value for OTHER"));
+        assert!(fill("${TOKEN", &env).is_err());
+        for (ip, ok) in [("10.1.2.3", false), ("192.168.0.1", false), ("169.254.169.254", false), ("100.64.0.1", false), ("::1", false), ("fd00::1", false), ("::ffff:127.0.0.1", false), ("93.184.215.14", true), ("2606:2800::1", true)] {
+            assert_eq!(public(ip.parse().unwrap()), ok, "{ip}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -60,6 +60,11 @@ pub(super) struct RunCtx {
 }
 
 impl RunCtx {
+    /// The variables the run was started with: an extension's reactions fill in the `${VAR}`s of their requests from them (G3).
+    pub(super) fn env(&self) -> &BTreeMap<String, String> {
+        &self.env
+    }
+
     fn start_for(&self, task: &str) -> ExecutionStart {
         ExecutionStart {
             task: task.into(),

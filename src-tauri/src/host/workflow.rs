@@ -260,7 +260,7 @@ fn safe_path(p: &str) -> bool {
 }
 
 /// The host of an `https://` URL, with no user, password or port.
-fn https_host(url: &str) -> Option<&str> {
+pub fn https_host(url: &str) -> Option<&str> {
     let rest = url.strip_prefix("https://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
     if authority.contains('@') {
