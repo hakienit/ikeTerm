@@ -102,6 +102,8 @@ type Props = {
   tasks?: ReactNode;
   /** The workflow runs pane (runs the host holds), shown as one of the board's ways of looking. */
   runs?: ReactNode;
+  /** The Tasks pane of a host (this machine's or a remote one), shown as one of the board's ways of looking. */
+  hostTasks?: ReactNode;
   /** Tickets the Tasks pane has read, for the count on its button; null until the user has opened it once. */
   ticketCount?: number | null;
   /** Repos that have a running Monitor of kind issue, review or ci: the others get the button that makes one. */
@@ -300,15 +302,15 @@ export function AgentsBoard(props: Props) {
       // not kept
     }
   };
-  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs">(() => {
+  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks">(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
-      return saved === "list" || saved === "quality" || saved === "tasks" || saved === "runs" ? saved : "board";
+      return saved === "list" || saved === "quality" || saved === "tasks" || saved === "runs" || saved === "hosttasks" ? saved : "board";
     } catch {
       return "board";
     }
   });
-  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs") => {
+  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks") => {
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -500,6 +502,11 @@ export function AgentsBoard(props: Props) {
           {props.runs && (
             <Button size="sm" variant="outline" onClick={() => pickLayout("runs")}>
               {tr("Quy trình")}
+            </Button>
+          )}
+          {props.hostTasks && (
+            <Button size="sm" variant="outline" onClick={() => pickLayout("hosttasks")}>
+              {tr("Task")}
             </Button>
           )}
           <Button size="sm" variant="outline" onClick={() => pickLayout("quality")}>
@@ -858,6 +865,7 @@ export function AgentsBoard(props: Props) {
                   </>,
                 ],
                 ...(props.runs ? [["runs", tr("Quy trình")] as const] : []),
+                ...(props.hostTasks ? [["hosttasks", tr("Task")] as const] : []),
                 [
                   "quality",
                   <>
@@ -874,7 +882,7 @@ export function AgentsBoard(props: Props) {
                 ],
               ]}
             />
-            {layout !== "tasks" && layout !== "runs" && (
+            {layout !== "tasks" && layout !== "runs" && layout !== "hosttasks" && (
               <>
                 <Segmented
                   label={tr("Phạm vi")}
@@ -905,6 +913,7 @@ export function AgentsBoard(props: Props) {
           {layout === "board" && board()}
           {layout === "tasks" && props.tasks}
           {layout === "runs" && props.runs}
+          {layout === "hosttasks" && props.hostTasks}
           {layout === "quality" && (
             <QualityPanel
               repo={scope === "repo" ? repo : null}

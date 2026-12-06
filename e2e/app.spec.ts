@@ -620,6 +620,98 @@ test("Agents, Quy trình: a gate of a remote host is decided on that host, and e
   await expect.poll(connects).toBeGreaterThan(before);
 });
 
+test("Agents, Task: the Tasks of this machine and of a remote host, apart, with what ran; steps of a run stay out", async ({ page }) => {
+  const task = (id: string, title: string, at: string, more: Record<string, unknown> = {}) => ({
+    id,
+    title,
+    prompt: `Prompt of ${title}`,
+    cwd: "/w/app",
+    repo: null,
+    desired: "active",
+    observed: "new",
+    createdAt: at,
+    updatedAt: at,
+    legacy: null,
+    ...more,
+  });
+  const exec = (taskId: string, attempt: number, more: Record<string, unknown> = {}) => ({
+    id: `ex-${taskId}-${attempt}`,
+    taskId,
+    attempt,
+    session: "s",
+    desired: "stopped",
+    observed: "exited",
+    claudeSession: null,
+    startedAt: "2026-12-06T10:00:00Z",
+    endedAt: "2026-12-06T10:01:00Z",
+    exitCode: 0,
+    ...more,
+  });
+  await boot(page, {
+    hostTasks: [
+      task("tk-1", "Local old", "2026-12-06T09:00:00Z", { observed: "succeeded" }),
+      task("tk-2", "Local newer", "2026-12-06T11:00:00Z"),
+      task("tk-step", "A step of a run", "2026-12-06T12:00:00Z", { run: { run: "wr-1", stage: "s", step: "a", round: 0 } }),
+      task("tk-root", "Root of a run", "2026-12-06T12:30:00Z"),
+    ],
+    wfRuns: [
+      {
+        id: "wr-1",
+        workflowId: "wf",
+        name: "A run",
+        taskId: "tk-root",
+        state: "done",
+        ticket: "",
+        createdAt: "2026-12-06T12:00:00Z",
+        decidedBy: "desktop",
+        trace: {},
+        stages: [],
+      },
+    ],
+    executions: { "local/tk-1": [exec("tk-1", 1, { outcome: "succeeded", result: "All good here" })] },
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+    remote: {
+      h1: {
+        workflows: [],
+        runs: [],
+        gates: [],
+        tasks: [task("tk-1", "Remote same id", "2026-12-06T10:00:00Z", { observed: "failed" })],
+      },
+    },
+    // the same id on both hosts
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const view = page.getByTestId("host-tasks");
+  // this machine: the Tasks of a person, newest first; the step and the root of a run are the run's
+  await expect(view.locator("[data-testid^=task-tk]")).toHaveText([/Local newer/, /Local old/]);
+  await view.getByTestId("task-tk-1").click();
+  await expect.poll(async () => (await callsTo(page, "task_get")).at(-1)?.args).toEqual({ id: "tk-1" });
+  await expect(view.getByTestId("task-detail")).toContainText("Prompt of Local old");
+  await expect(view.getByTestId("task-exec-1")).toContainText("Lần 1 · xong");
+  await expect(view.getByTestId("task-exec-1")).toContainText("All good here");
+
+  // a remote host: its own list, asked by its id; the same task id is another Task there
+  await page.getByRole("combobox", { name: "Host" }).click();
+  await page.getByRole("option", { name: "Build box" }).click();
+  await expect(view.locator("[data-testid^=task-tk]")).toHaveText([/Remote same id/]);
+  await expect.poll(async () => (await callsTo(page, "task_list")).at(-1)?.args).toEqual({ limit: 200, hostId: "h1" });
+  await view.getByTestId("task-tk-1").click();
+  await expect.poll(async () => (await callsTo(page, "task_get")).at(-1)?.args).toEqual({ id: "tk-1", hostId: "h1" });
+  await expect(view.getByTestId("task-detail")).toContainText("Prompt of Remote same id");
+
+  // a push from the remote host changes only the remote list; one from this machine does not touch it
+  const ev = (hostId: string | undefined, t: any) =>
+    emit(page, "task-event", { ...(hostId ? { hostId } : {}), kind: "task.updated", task: t, execution: null });
+  await ev(undefined, task("tk-9", "Local pushed", "2026-12-06T13:00:00Z"));
+  await ev("h1", task("tk-7", "Remote pushed", "2026-12-06T13:30:00Z"));
+  await expect(view.locator("[data-testid^=task-tk]")).toHaveText([/Remote pushed/, /Remote same id/]);
+
+  // a connection that is not there says so instead of an empty list
+  await emit(page, "host-state", { hostId: "h1", state: "lost" });
+  await expect(view.getByTestId("host-chip")).toContainText("Build box: mất kết nối");
+});
+
 test("the Usage dialog lists each session's tokens, not only worktrees and models", async ({ page }) => {
   const row = (sessionId: string, cwd: string, input: number) => ({
     sessionId,

@@ -160,6 +160,15 @@ Quyết định của người dùng: cửa cho test là biến môi trường c
 - Tài liệu: README (mục Remote hosts, mục Remote machine: cài `iketerm-host`, đăng nhập `claude` bên đó, chạy `ssh user@máy true` một lần), HANDOFF.
 - Chưa kiểm: một `ssh` thật (QA, một lần `ssh localhost` trên macOS hoặc Linux); Windows với OpenSSH Server thật (chưa có máy).
 
+### 5i. Task board, gói A: xem Task theo host (IKE-168, 2026-12-06)
+
+Trước gói này Agents không có màn Task của host (chỉ `task_create` ngầm cho thẻ và job, và màn Quy trình). Người dùng chọn dựng màn mới cho cả máy này lẫn host từ xa, chia ba gói: **A xem** (đây), **B tạo + chạy + hủy** (IKE-169), **C gate + Plan** (IKE-170). Quyết định: cách xem thứ sáu "Task" cạnh "Quy trình" ở Agents; một ô chọn host ở đầu màn (hiện khi có host từ xa); tạo Task chỉ có tiêu đề + yêu cầu + thư mục, chạy headless ngay, mặc định chỉ đọc (gói B).
+
+- `useHostTasks` (hook), `HostTasksView`, `lib/hostTasks.ts` (thuần, có `hostTasks.check.ts` trong `npm run check`). Mỗi lần xem một host: `task_list {limit: 200}` (kèm `hostId` nếu host từ xa) và `wfrun_list` để biết Task gốc của các run; `task_get` khi chọn một Task (kết quả cuối chỉ có ở đây, push không mang).
+- Danh sách chỉ giữ Task của người dùng, mới đổi trước. Bước của Plan (`plan`), bước của run (`run`) và Task gốc của run không hiện: chúng thuộc màn Quy trình. Push `task-event` có `hostId`; cái của host khác bị bỏ; `wfrun.*` chỉ thêm Task gốc vào tập ẩn.
+- Mỗi host được nối nền như ở màn Quy trình (`host_connect`, `host-state`); chưa nối được thì màn nói lý do và có nút "Nối lại" (chip chung `HostChip`). Chỉ đọc: không nút nào ghi vào host.
+- Kiểm: `e2e/app.spec.ts` "Agents, Task:" (hai host cùng id Task, danh sách và lệnh tách theo `hostId`, push của host này không đụng danh sách host kia, Task bước và Task gốc ẩn, mất kết nối). Chưa kiểm với host thật (e2e-real chưa có ca này).
+
 ## 6. Rủi ro và điều chưa biết
 
 - Tách host khỏi Tauri: đã đo (2026-12-05): `src/host` và `src/host_proto` không gọi `tauri` trực tiếp, chỉ dùng năm mô-đun còn lại của ứng dụng (`platform`, `pty`, `agents`, `accounts`, `adapter_hook`, tổng cộng khoảng 12 chỗ). Vì cùng một crate và `tauri` là phụ thuộc bắt buộc, một target `bin` link `iketerm_lib` vẫn kéo Tauri vào; cách rẻ nhất là một feature (`gui`, mặc định bật) đặt `tauri` và các mô-đun giao diện sau `cfg`, rồi build `iketerm-host` với `--no-default-features`. Chưa thử biên dịch: W1 bắt đầu bằng việc đó, và nếu một trong năm mô-đun kéo giao diện vào thì chia W1.

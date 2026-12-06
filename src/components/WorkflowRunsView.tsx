@@ -360,7 +360,7 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
 }
 
 /** Where the connection to a remote host is: one chip in the bar, with a button to try again when it will not on its own. */
-function HostChip({ name, state, onRetry }: { name: string; state: ConnState; onRetry: () => void }) {
+export function HostChip({ name, state, onRetry }: { name: string; state: ConnState; onRetry: () => void }) {
   const text =
     state.state === "connected"
       ? tr("nối được")

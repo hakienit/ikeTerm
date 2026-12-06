@@ -25,7 +25,10 @@ export type Fake = {
   /** What `remote_host_probe` answers, by destination; a host not named here connects. */
   probes?: Record<string, Record<string, unknown>>;
   /** What each remote host holds, by host id (the `hostId` the page sends): its workflows, runs and pending gates. */
-  remote?: Record<string, { workflows: any[]; runs: any[]; gates: any[] }>;
+  remote?: Record<string, { workflows: any[]; runs: any[]; gates: any[]; tasks?: any[] }>;
+  /** The Tasks of this machine's host (`task_list`); a remote host's are in `remote[id].tasks`. `task_get` answers with `executions[taskId]`. */
+  hostTasks?: any[];
+  executions?: Record<string, any[]>;
   /** What `host_connect` answers by host id; a host not named here connects. */
   hostConn?: Record<string, Record<string, unknown>>;
   /** What `claude_accounts` lists. */
@@ -660,6 +663,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           stages: [],
           ...(r.stages?.length ? { progress: { done: r.stages.filter((s: any) => s.state === "succeeded").length, total: r.stages.length } } : {}),
         })),
+      task_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.tasks ?? []) : (state.hostTasks ?? [])),
+      task_get: (a) => {
+        const task = (a.hostId ? state.remote?.[a.hostId]?.tasks : state.hostTasks)?.find((t: any) => t.id === a.id);
+        if (!task) throw `no task ${a.id}`;
+        return { task, executions: state.executions?.[`${a.hostId ?? "local"}/${a.id}`] ?? [] };
+      },
       wfrun_get: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
       wfrun_start: (a) => {
         const run = {
