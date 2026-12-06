@@ -82,6 +82,9 @@ test("Phone page: a code pairs the phone, a message is answered, the overview re
   const h: Host = { code: "604217", token: "iktp_test", messages: [], waiting: false, revoked: false, calls: [] };
   await host(page, h);
   const errors: string[] = [];
+  // no call the page did not mean: the browser's own ask for /favicon.ico would be a 401 on the host
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(new URL(r.url()).pathname));
   // the 403 and 401 the test asks for are logged by the browser; anything else (a CSP refusal, a script error) is not expected
   page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
   page.on("pageerror", (e) => errors.push(e.message));
@@ -139,6 +142,7 @@ test("Phone page: a code pairs the phone, a message is answered, the overview re
   await page.getByRole("button", { name: "Quên máy này" }).click();
   await expect(page.getByLabel("Mã gắn")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("ikt-phone-token"))).toBeNull();
+  expect(asked).not.toContain("/favicon.ico");
   expect(errors).toEqual([]);
 });
 

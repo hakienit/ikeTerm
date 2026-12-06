@@ -55,6 +55,11 @@ h2 {
   min-height: 1em;
   font-size: 13px;
 }
+/* an error line with nothing to say takes no room under the send box */
+#send-error:empty,
+#chat-status:empty {
+  display: none;
+}
 .sr-only {
   position: absolute;
   width: 1px;
