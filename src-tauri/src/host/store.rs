@@ -195,7 +195,15 @@ CREATE TABLE api_requests (
     created_at TEXT NOT NULL,
     decided_at TEXT
 );
-CREATE INDEX api_requests_token ON api_requests(token_id, state);"];
+CREATE INDEX api_requests_token ON api_requests(token_id, state);",
+// 16: the phone bot (Phase 7, C1): the one account it listens to, the DM it listens in, and how far it has read
+"CREATE TABLE phone_bot (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    user_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    last_id TEXT,
+    enabled INTEGER NOT NULL
+);"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -386,6 +394,15 @@ fn parse_json<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, String> {
 
 fn db_err(e: rusqlite::Error) -> String {
     format!("database: {e}")
+}
+
+/// The phone bot's one paired account.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhoneRow {
+    pub user_id: String,
+    pub channel_id: String,
+    pub last_id: Option<String>,
+    pub enabled: bool,
 }
 
 impl Store {
@@ -1043,6 +1060,36 @@ impl Store {
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
         Ok(Some(r))
+    }
+
+    /// The paired account of the phone bot, if there is one.
+    pub fn phone_get(&self) -> Result<Option<PhoneRow>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT user_id, channel_id, last_id, enabled FROM phone_bot WHERE id = 1", [], |r| Ok(PhoneRow { user_id: r.get(0)?, channel_id: r.get(1)?, last_id: r.get(2)?, enabled: r.get(3)? }))
+            .optional()
+            .map_err(db_err)
+    }
+
+    /// Pairs: the one row is replaced.
+    pub fn phone_put(&self, row: &PhoneRow) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("INSERT OR REPLACE INTO phone_bot (id, user_id, channel_id, last_id, enabled) VALUES (1, ?1, ?2, ?3, ?4)", rusqlite::params![row.user_id, row.channel_id, row.last_id, row.enabled]).map(|_| ()).map_err(db_err)
+    }
+
+    /// The newest message read: a restart does not read it again.
+    pub fn phone_seen(&self, last_id: &str) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE phone_bot SET last_id = ?1 WHERE id = 1", [last_id]).map(|_| ()).map_err(db_err)
+    }
+
+    pub fn phone_enabled(&self, on: bool) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE phone_bot SET enabled = ?1 WHERE id = 1", [on]).map(|_| ()).map_err(db_err)
+    }
+
+    pub fn phone_delete(&self) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("DELETE FROM phone_bot", []).map(|_| ()).map_err(db_err)
     }
 
     /// Requests approved by a host that stopped before it made what they asked: they are failed, as nothing was made.

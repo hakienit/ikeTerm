@@ -8983,6 +8983,47 @@ test("Cài đặt, API: a token is made with its scopes, its secret shown once, 
   await expect(page.locator("[data-setting-row]").filter({ hasText: "CI bot" })).toHaveCount(0);
 });
 
+test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairing shows its code until the bot hears it, and it can be turned off and revoked", async ({
+  page,
+}) => {
+  await boot(page, { phone: {} } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Bot điện thoại", exact: true }).click();
+  // no token yet: pairing is not offered
+  await expect(page.getByRole("button", { name: "Gắn tài khoản", exact: true })).toBeDisabled();
+  await page.getByLabel("Token bot").fill("not-a-real-token");
+  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  expect((await callsTo(page, "secret_set"))[0].args).toEqual({ name: "discord:bot", value: "not-a-real-token" });
+  await expect(page.getByLabel("Token bot")).toHaveValue("");
+  await page.getByLabel("Gắn tài khoản", { exact: true }).fill("12345");
+  await expect(page.getByRole("button", { name: "Gắn tài khoản", exact: true })).toBeDisabled();
+  await page.getByLabel("Gắn tài khoản", { exact: true }).fill("111111111111111111");
+  await page.getByRole("button", { name: "Gắn tài khoản", exact: true }).click();
+  expect((await callsTo(page, "phone_pair"))[0].args).toEqual({ userId: "111111111111111111" });
+  await expect(page.getByTestId("phone-code")).toHaveText("482913");
+  // the host hears the code: the account is paired, the code goes
+  await expect(page.getByTestId("phone-user")).toHaveText("111111111111111111", { timeout: 10_000 });
+  await expect(page.getByTestId("phone-code")).toHaveCount(0);
+  await expect(page.getByText("Đang nghe.")).toBeVisible();
+  // a deleted token stops the bot, which reads it only when it starts listening
+  await page.getByRole("button", { name: "Xóa token" }).click();
+  expect((await callsTo(page, "phone_enable"))[0].args).toEqual({ enabled: false });
+  await expect(page.getByText("Không nghe.")).toBeVisible();
+  // a new token restarts it
+  await page.getByRole("checkbox", { name: "Bật bot" }).click();
+  await expect(page.getByText("Đang nghe.")).toBeVisible();
+  await page.getByLabel("Token bot").fill("another-token");
+  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "phone_enable")).map((c: any) => c.args.enabled)).toEqual([false, true, false, true]);
+  await page.getByRole("checkbox", { name: "Bật bot" }).click();
+  await expect(page.getByText("Không nghe.")).toBeVisible();
+  await page.getByTestId("phone-revoke").click();
+  await page.locator("[data-confirm]").getByRole("button", { name: "Thu hồi" }).click();
+  expect(await callsTo(page, "phone_revoke")).toHaveLength(1);
+  await expect(page.getByTestId("phone-user")).toHaveCount(0);
+});
+
 test("Agents, Task: requests from the API wait in a queue, a Task is approved at once and a run in the Run workflow dialog", async ({ page }) => {
   const req = (id: string, kind: string, body: object) => ({
     id,

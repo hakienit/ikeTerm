@@ -2414,4 +2414,26 @@ export const en: Record<string, string> = {
   "đề xuất chỉ là task hoặc lần chạy": "a proposal is a task or a run",
   "Cuộc trò chuyện mới": "New conversation",
   "Cùng cuộc trò chuyện với Agents › Bot.": "The same conversation as Agents › Bot.",
+  "Bot sẽ không nghe tài khoản {id} nữa.": "The bot will no longer listen to the account {id}.",
+  "Bot điện thoại": "Phone bot",
+  "Bật bot": "Turn the bot on",
+  "Chỉ tài khoản Discord này được bot nghe, và chỉ trong tin nhắn riêng.": "Only this Discord account is heard by the bot, and only in a direct message.",
+  "Gắn tài khoản": "Pair an account",
+  "Gắn tài khoản khác": "Pair another account",
+  "Không nghe.": "Not listening.",
+  "Mã gắn": "Pairing code",
+  "Nhắn bot từ điện thoại trong tin nhắn riêng Discord; bot trả lời bằng chữ, kể cả khi cửa sổ ikeTerm đã đóng. Mọi tin nhắn và câu trả lời đi qua máy chủ của Discord. Chỉ chạy khi máy này bật và có mạng.":
+    "Message the bot from your phone in a Discord direct message; it answers in text, even when the ikeTerm window is closed. Every message and answer goes through Discord's servers. It runs only while this machine is on and online.",
+  "Nhắn mã này cho bot trong tin nhắn riêng Discord. Hết hạn sau 10 phút.":
+    "Send this code to the bot in the Discord direct message. It expires in 10 minutes.",
+  "Số id Discord của bạn (Discord › Cài đặt › Nâng cao › Chế độ nhà phát triển, rồi bấm phải tên bạn › Sao chép ID người dùng).":
+    "Your Discord id (Discord › Settings › Advanced › Developer Mode, then right-click your name › Copy User ID).",
+  "Thu hồi tài khoản?": "Revoke the account?",
+  "Token bot": "Bot token",
+  "Tài khoản đã gắn": "Paired account",
+  "Tạo bot ở Discord Developer Portal, chép token của bot. Lưu vào Keychain, ikeTerm không hiện lại.":
+    "Create a bot in the Discord Developer Portal and copy its token. It is saved to the Keychain; ikeTerm does not show it again.",
+  "Xóa token": "Delete the token",
+  "Đang nghe.": "Listening.",
+  "Đã lưu trong Keychain. Nhập token mới để thay.": "Saved in the Keychain. Enter a new token to replace it.",
 };

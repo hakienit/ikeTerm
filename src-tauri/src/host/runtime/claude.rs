@@ -108,7 +108,7 @@ fn find_in(path: &str, name: &str) -> Option<PathBuf> {
 
 /// `claude` on the user's PATH: the one their login shell has (a host started by the app has a bare PATH), then the host's own, then the
 /// places Claude Code installs itself.
-fn find_claude() -> Option<PathBuf> {
+pub(crate) fn find_claude() -> Option<PathBuf> {
     let mut candidates: Vec<String> = vec![];
     if let Some(p) = crate::pty::login_path() {
         candidates.push(p.to_string());

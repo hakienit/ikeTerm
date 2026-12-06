@@ -32,10 +32,12 @@ Spec chốt 2026-12-06. Người dùng chọn:
 
 ## 4. Gắn tài khoản
 
-- Cài đặt › Tích hợp › Bot điện thoại: dán token bot, bật kênh, bấm "Gắn tài khoản" để nhận một mã dùng một lần (hết hạn sau 10 phút).
-- Người dùng nhắn mã đó cho bot trong DM. Host ghi số id Discord của người gửi làm người duy nhất được nghe. Tin của người khác bị bỏ, không trả lời.
-- Chỉ DM. Tin trong server hay nhóm bị bỏ.
-- Cài đặt thu hồi được: xóa id, các đề xuất đang chờ bị từ chối.
+- Cài đặt › Tích hợp › Bot điện thoại: dán token bot (vào Keychain), điền số id Discord của chính mình, bấm "Gắn tài khoản".
+- Host mở DM với id đó (`POST /users/@me/channels`), gửi một lời chào, rồi chờ. App hiện một mã 6 số (hết hạn sau 10 phút) ngay trong Cài đặt; mã không bao giờ gửi qua Discord. Người dùng gõ mã đó cho bot trong DM.
+- Chỉ tin của đúng id đã điền mới được xét. Gõ sai 5 lần thì hủy việc gắn. Tin của người khác, tin trong server hay nhóm, và tin của chính bot bị bỏ, không trả lời.
+- Id là lời của người dùng: nếu gõ nhầm id người khác, người đó nhận lời chào nhưng không biết mã nên không gắn được.
+- Cài đặt thu hồi được: xóa id và bot dừng. Tắt/bật bot giữ nguyên tài khoản.
+- Host đọc tin theo mốc tin đã thấy (lưu ở host): đọc trước khi trả lời, nên host khởi động lại giữa chừng bỏ tin chưa trả lời chứ không trả lời hai lần.
 
 ## 5. Hội thoại
 
@@ -69,7 +71,7 @@ Spec chốt 2026-12-06. Người dùng chọn:
 
 ## 9. Gói việc
 
-1. **C1**: kênh Discord bằng REST (`ureq`), gắn tài khoản, hội thoại văn bản trong host, Cài đặt (token, bật, gắn, thu hồi), `bot.ts` và lõi Rust dùng chung bộ ví dụ.
+1. **C1**: kênh Discord bằng REST (`ureq`), gắn tài khoản, hội thoại chỉ trả lời bằng chữ trong host (chưa đề xuất việc), Cài đặt (token, bật, gắn, thu hồi). Bộ kiểm đề xuất dùng chung với `bot.ts` chuyển sang C2, khi bot trên điện thoại bắt đầu đề xuất.
 2. **C2**: đề xuất lưu ở host, duyệt bằng mã, hồ sơ chạy và danh sách thư mục.
 3. **C3**: tin nhắn thoại, `whisper.cpp`.
 4. **C4**: nút Duyệt và Từ chối qua Gateway.

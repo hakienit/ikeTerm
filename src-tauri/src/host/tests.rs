@@ -1255,6 +1255,9 @@ mod service {
         let rt = start(o).unwrap();
         let c = HostClient::connect(&d).unwrap();
         assert!(c.hello.caps.iter().any(|x| x == CAP_API));
+        assert!(c.hello.caps.iter().any(|x| x == CAP_PHONE));
+        let st: PhoneState = c.call(Command::PhoneStatus(Empty {})).unwrap();
+        assert!(!st.paired && !st.running && !st.enabled, "{st:?}");
         let ok: ApiTokenOk = c.call(Command::ApiTokenCreate(ApiTokenCreate { name: "bot".into(), scopes: vec!["read".into()] })).unwrap();
         let list: ApiTokenListOk = c.call(Command::ApiTokenList(Empty {})).unwrap();
         assert_eq!((list.tokens.len(), list.tokens[0].id.as_str()), (1, ok.token.id.as_str()));

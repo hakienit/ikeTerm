@@ -26,6 +26,7 @@ pub mod pty_host;
 mod dock;
 #[cfg(feature = "gui")]
 mod git;
+mod keychain;
 mod lang;
 #[cfg(feature = "gui")]
 mod jobs;
@@ -283,6 +284,10 @@ pub fn run() {
             pty_host::extension_panel,
             pty_host::api_token_create,
             pty_host::api_token_list,
+            pty_host::phone_status,
+            pty_host::phone_pair,
+            pty_host::phone_enable,
+            pty_host::phone_revoke,
             pty_host::api_token_revoke,
             pty_host::api_request_list,
             pty_host::api_request_get,

@@ -350,10 +350,6 @@ fn http(req: &Value, network: &[String], env: &Env, timeout: Duration) -> Result
         }
         headers.push((k.clone(), fill(v, env)?));
     }
-    // ponytail: ring, which the app has already, over aws-lc (a C build on every OS); ring has no post-quantum key exchange, which a
-    // webhook does without. aws-lc-rs if that changes
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
     let method = req["method"].as_str().unwrap_or("GET");
     if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method) {
         return Err("method is GET, POST, PUT, PATCH or DELETE".into());
@@ -369,15 +365,7 @@ fn http(req: &Value, network: &[String], env: &Env, timeout: Duration) -> Result
     if addrs.is_empty() || addrs.iter().any(|a| !public(a.ip())) {
         return Err(format!("{host} is this machine or a private network"));
     }
-    let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(std::sync::Arc::new(provider)).build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(timeout))
-        .tls_config(tls)
-        .build()
-        .into();
+    let agent = https_agent(true, timeout);
     let mut out = match method {
         "GET" | "DELETE" => {
             let mut r = if method == "DELETE" { agent.delete(url) } else { agent.get(url) };
@@ -403,6 +391,16 @@ fn http(req: &Value, network: &[String], env: &Env, timeout: Duration) -> Result
     let status = out.status().as_u16();
     let text = out.body_mut().with_config().limit(HTTP_BODY_MAX).read_to_string().map_err(|e| cut(&e.to_string(), 200))?;
     Ok(json!({ "status": status, "body": text }))
+}
+
+/// An agent that follows no redirect and returns a status as it is, not as an error. `https_only` is off for tests against a local server.
+// ponytail: ring, which the app has already, over aws-lc (a C build on every OS); ring has no post-quantum key exchange, which a
+// webhook does without. aws-lc-rs if that changes
+pub(super) fn https_agent(https_only: bool, timeout: Duration) -> ureq::Agent {
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(std::sync::Arc::new(provider)).build();
+    ureq::Agent::config_builder().https_only(https_only).max_redirects(0).http_status_as_error(false).timeout_global(Some(timeout)).tls_config(tls).build().into()
 }
 
 impl Tasks {

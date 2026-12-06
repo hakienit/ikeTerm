@@ -99,6 +99,7 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
             tasks.api_reconcile();
             if opts.api {
                 tasks.api_enable();
+                tasks.phone_enable_host();
             }
             Ok(tasks)
         }
@@ -161,7 +162,7 @@ fn run(opts: &HostOptions, server: &Arc<Server>, listener: &transport::Listener)
             }
             None => {}
         }
-        let busy = server.connected.load(Ordering::Relaxed) > 0 || server.host.any_running();
+        let busy = server.connected.load(Ordering::Relaxed) > 0 || server.host.any_running() || server.phone_running();
         if busy {
             idle_since = None;
         } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= opts.idle {

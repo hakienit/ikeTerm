@@ -50,6 +50,8 @@ pub struct LinkCore {
     extensions: bool,
     /// The host opens the local HTTP API and knows `api.*` (cap `api`, the host of this machine only).
     api: bool,
+    /// The host runs the phone bot and knows `phone.*` (cap `phone`): a host of the release before has the API and not this.
+    phone: bool,
 }
 
 /// What of this machine's environment is not sent to a remote host: the variables set and removed, and the Claude account (a path here).
@@ -102,7 +104,8 @@ impl LinkCore {
         let workflows = tasks && client.hello.caps.iter().any(|c| c == CAP_WORKFLOWS);
         let extensions = workflows && client.hello.caps.iter().any(|c| c == CAP_EXTENSIONS);
         let api = tasks && client.hello.caps.iter().any(|c| c == CAP_API);
-        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, extensions, api })
+        let phone = tasks && client.hello.caps.iter().any(|c| c == CAP_PHONE);
+        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, extensions, api, phone })
     }
 
     fn remote(&self) -> bool {
@@ -170,6 +173,17 @@ impl LinkCore {
         self.api
     }
 
+    fn phoned(&self) -> Result<&HostClient, String> {
+        if self.phone && !self.remote() {
+            Ok(&self.client)
+        } else {
+            Err(crate::lang::tr(
+                "host này chưa có bot điện thoại; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                "this host has no phone bot; stop the terminals and open ikeTerm again to run a new host",
+            ))
+        }
+    }
+
     fn apied(&self) -> Result<&HostClient, String> {
         if self.api && !self.remote() {
             Ok(&self.client)
@@ -179,6 +193,19 @@ impl LinkCore {
                 "this host does not open the local API; stop the terminals and open ikeTerm again to run a new host",
             ))
         }
+    }
+
+        pub fn phone_status(&self) -> Result<PhoneState, String> {
+        self.phoned()?.call::<PhoneState>(Command::PhoneStatus(Empty {})).map_err(failed)
+    }
+    pub fn phone_pair(&self, user_id: String) -> Result<PhoneState, String> {
+        self.phoned()?.call::<PhoneState>(Command::PhonePair(PhonePair { user_id })).map_err(failed)
+    }
+    pub fn phone_enable(&self, enabled: bool) -> Result<PhoneState, String> {
+        self.phoned()?.call::<PhoneState>(Command::PhoneEnable(PhoneEnable { enabled })).map_err(failed)
+    }
+    pub fn phone_revoke(&self) -> Result<PhoneState, String> {
+        self.phoned()?.call::<PhoneState>(Command::PhoneRevoke(Empty {})).map_err(failed)
     }
 
     pub fn api_token_create(&self, a: ApiTokenCreate) -> Result<ApiTokenOk, String> {
@@ -973,6 +1000,22 @@ pub fn extension_panel(link: State<HostLink>, host_id: Option<String>, ask: ExtP
 
 /// The local HTTP API (Phase 7): this machine's host only, so none of these takes a host.
 #[tauri::command(async)]
+pub fn phone_status(link: State<HostLink>) -> Result<PhoneState, String> {
+    link.core_for(None)?.phone_status()
+}
+#[tauri::command(async)]
+pub fn phone_pair(link: State<HostLink>, user_id: String) -> Result<PhoneState, String> {
+    link.core_for(None)?.phone_pair(user_id)
+}
+#[tauri::command(async)]
+pub fn phone_enable(link: State<HostLink>, enabled: bool) -> Result<PhoneState, String> {
+    link.core_for(None)?.phone_enable(enabled)
+}
+#[tauri::command(async)]
+pub fn phone_revoke(link: State<HostLink>) -> Result<PhoneState, String> {
+    link.core_for(None)?.phone_revoke()
+}
+#[tauri::command(async)]
 pub fn api_token_create(link: State<HostLink>, name: String, scopes: Vec<String>) -> Result<ApiTokenOk, String> {
     link.core_for(None)?.api_token_create(ApiTokenCreate { name, scopes })
 }
@@ -1554,6 +1597,13 @@ mod tests {
         let why = old.api_token_list().unwrap_err();
         assert!(why.contains("API"), "{why}");
         assert!(!old.is_lost());
+        // a host of the release before has the API and no phone bot: nothing of it is sent either
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.caps = [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_API].map(String::from).to_vec();
+        let older = LinkCore::start(client, Arc::new(Page::default()), false);
+        let why = older.phone_status().unwrap_err();
+        assert!(why.contains("phone") || why.contains("điện thoại"), "{why}");
+        assert!(!older.is_lost());
         rt.stop();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
+use super::phone::{PhoneEnable, PhonePair};
 use super::workflow::{ExtInstall, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
@@ -152,6 +153,16 @@ pub enum Command {
     /// The token stops working, and its pending requests are rejected.
     #[serde(rename = "api.token_revoke")]
     ApiTokenRevoke(IdRef),
+    /// The phone bot, under the cap "phone", the Desktop only.
+    #[serde(rename = "phone.status")]
+    PhoneStatus(Empty),
+    #[serde(rename = "phone.pair")]
+    PhonePair(PhonePair),
+    #[serde(rename = "phone.enable")]
+    PhoneEnable(PhoneEnable),
+    /// The paired account is forgotten and the bot stops.
+    #[serde(rename = "phone.revoke")]
+    PhoneRevoke(Empty),
     #[serde(rename = "api.request_list")]
     ApiRequestList(ApiRequestList),
     /// One request whole: a list cuts its texts.
@@ -175,6 +186,8 @@ pub const CAP_WORKFLOWS: &str = "workflows";
 pub const CAP_EXTENSIONS: &str = "extensions";
 /// The host of this machine, which opens the local HTTP API and knows the `api.*` commands (Phase 7).
 pub const CAP_API: &str = "api";
+/// The phone bot (Phase 7, C1): advertised by the host of this machine, with the API.
+pub const CAP_PHONE: &str = "phone";
 /// The `client` of a `hello` that may decide a Gate.
 pub const CLIENT_DESKTOP: &str = "desktop";
 

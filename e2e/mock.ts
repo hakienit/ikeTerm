@@ -124,6 +124,16 @@ export type Fake = {
   wfGates?: any[];
   /** The host opens the local HTTP API (Phase 7): its tokens and the requests made through it. Absent: the host has no cap `api`. */
   api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
+  /** The phone bot (Phase 7, C1) as the host reports it. Absent: the host has no cap `phone`. A pairing is typed to the bot at the second `phone_status` after `phone_pair`. */
+  phone?: {
+    paired?: boolean;
+    userId?: string | null;
+    enabled?: boolean;
+    running?: boolean;
+    pairingCode?: string | null;
+    error?: string | null;
+    polls?: number;
+  };
   /** What `bot_ask` answers (Phase 7, B1): the object of the schema, or a string it throws. */
   botAnswer?: any;
   /** Why `host_status` says there is no host (it could not start). */
@@ -706,6 +716,32 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       bot_ask: () => {
         if (typeof state.botAnswer === "string") throw state.botAnswer;
         return state.botAnswer ?? { reply: "", actions: [] };
+      },
+      phone_status: () => {
+        const p = state.phone;
+        if (!p) throw "this host does not open local API";
+        if (p.pairingCode && ++(p.polls as number) > 2) Object.assign(p, { paired: true, enabled: true, running: true, pairingCode: null });
+        return {
+          token: (state.secrets ?? []).includes("discord:bot"),
+          paired: !!p.paired,
+          userId: p.userId ?? null,
+          enabled: !!p.enabled,
+          running: !!p.running,
+          pairingCode: p.pairingCode ?? null,
+          error: p.error ?? null,
+        };
+      },
+      phone_pair: (a) => {
+        Object.assign(state.phone!, { pairingCode: "482913", userId: a.userId, polls: 0 });
+        return handlers.phone_status({});
+      },
+      phone_enable: (a) => {
+        Object.assign(state.phone!, { enabled: a.enabled, running: a.enabled });
+        return handlers.phone_status({});
+      },
+      phone_revoke: () => {
+        Object.assign(state.phone!, { paired: false, userId: null, enabled: false, running: false });
+        return handlers.phone_status({});
       },
       api_token_list: () => {
         if (!state.api) throw "this host does not open the local API";

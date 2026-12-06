@@ -66,11 +66,17 @@ impl Server {
         }
     }
 
-    /// The API stops listening and `api.json` goes.
+    /// The API stops listening and `api.json` goes; the phone bot stops.
     pub fn api_stop(&self) {
         if let Ok(t) = &self.tasks {
             t.api_stop();
+            t.phone_stop();
         }
+    }
+
+    /// The phone bot is listening: the host does not end for being idle.
+    pub fn phone_running(&self) -> bool {
+        self.tasks.as_ref().is_ok_and(|t| t.phone_running())
     }
 
     /// How many Task watchers are listed (tests: one that ended is dropped from the list at the next change).
@@ -116,6 +122,7 @@ impl Server {
                     let mut caps = vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string(), CAP_WORKFLOWS.to_string(), CAP_EXTENSIONS.to_string()];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
+                        caps.push(CAP_PHONE.to_string());
                     }
                     let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps, runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
@@ -213,6 +220,10 @@ impl Server {
             Command::ApiRequestList(a) => answer(id, self.tasks().and_then(|t| t.api_request_list(&a, name)).map(|requests| ApiRequestListOk { requests })),
             Command::ApiRequestGet(a) => answer(id, self.tasks().and_then(|t| t.api_request_get(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::ApiRequestApprove(a) => answer(id, self.tasks().and_then(|t| t.api_request_approve(&a, name)).map(|request| ApiRequestOk { request })),
+            Command::PhoneStatus(_) => answer(id, self.tasks().and_then(|t| t.phone_status(name))),
+            Command::PhonePair(a) => answer(id, self.tasks().and_then(|t| t.phone_pair(&a.user_id, name))),
+            Command::PhoneEnable(a) => answer(id, self.tasks().and_then(|t| t.phone_enable(a.enabled, name))),
+            Command::PhoneRevoke(_) => answer(id, self.tasks().and_then(|t| t.phone_revoke(name))),
             Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {
