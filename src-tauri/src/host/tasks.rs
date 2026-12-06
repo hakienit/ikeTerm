@@ -1769,7 +1769,16 @@ mod tests {
             assert_eq!((c.cwd.as_str(), c.prompt.as_str(), c.grant), (root.cwd.as_str(), OK, None));
             assert!(t.list(&TaskList::default()).unwrap().iter().any(|x| x.plan.as_ref().is_some_and(|l| l.plan == plan.id)));
             // watchers heard it, with the plan and no steps; the log has ids, states and keys, and nothing the agent wrote
-            let heard: Vec<(String, Option<Plan>)> = rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, plan, .. } = ev { Some((kind, plan.map(|p| *p))) } else { None }).filter(|(k, _)| k.starts_with("plan.")).collect();
+            // the store says done before the last event reaches the watcher: read events until `plan.done` comes (IKE-190, a Windows run)
+            let mut heard: Vec<(String, Option<Plan>)> = vec![];
+            while heard.last().is_none_or(|(k, _)| k != "plan.done") {
+                let Ok(ev) = rx.recv_timeout(std::time::Duration::from_secs(5)) else { break };
+                if let Event::TaskEvent { kind, plan, .. } = ev
+                    && kind.starts_with("plan.")
+                {
+                    heard.push((kind, plan.map(|p| *p)));
+                }
+            }
             let kinds: Vec<&str> = heard.iter().map(|(k, _)| k.as_str()).collect();
             assert!(kinds.first() == Some(&"plan.approved") && kinds.last() == Some(&"plan.done") && kinds.contains(&"plan.step"), "{kinds:?}");
             assert!(heard.iter().all(|(_, p)| p.as_ref().is_some_and(|p| p.steps.is_empty())));
