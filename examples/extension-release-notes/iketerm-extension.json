@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "sample.release-notes",
+  "name": "Release notes",
+  "version": "1.0.0",
+  "description": "A sample extension: a workflow that drafts release notes, a reaction that logs each run, and a panel that writes the notes file.",
+  "contributes": {
+    "workflows": ["workflows/notes.json"],
+    "reactions": { "module": "release_notes.wasm", "on": ["wfrun.started", "wfrun.done"] },
+    "panels": [{ "id": "notes", "title": "Release notes", "places": ["run", "tab"] }]
+  },
+  "permissions": { "level": "edit" }
+}

@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "workflow": {
+    "id": "wf-release-notes",
+    "name": "Release notes",
+    "description": "Read the changes since the last tag and draft release notes.",
+    "stages": [
+      {
+        "id": "draft",
+        "name": "Draft",
+        "arrangement": "sequence",
+        "mode": "auto",
+        "steps": [{ "id": "write", "role": "notes-writer", "task": "Read the commits since the last tag and draft release notes for: {{task}}" }],
+        "gate": ""
+      }
+    ]
+  },
+  "roles": [{ "id": "notes-writer", "name": "Notes writer", "instruction": "You write short, plain release notes for users." }]
+}

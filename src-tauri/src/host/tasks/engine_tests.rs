@@ -1221,3 +1221,27 @@ fn a_panel_is_drawn_by_its_module_in_a_run_of_its_own_workflows_and_as_a_card_an
     assert_eq!(drawn[3]["data"]["run"], own.id.as_str());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// The sample extension in `examples/`, with its module built by a real toolchain for wasm32: installed as the Desktop would send it, it
+/// reacts, and its panel writes in its own run's folder on a button.
+#[test]
+fn the_sample_extension_built_for_wasm32_installs_reacts_and_draws_its_panel() {
+    use base64::Engine as _;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/extension-release-notes");
+    let manifest: ExtManifest = serde_json::from_str(&std::fs::read_to_string(root.join("iketerm-extension.json")).unwrap()).unwrap();
+    let bundle: WorkflowBundle = serde_json::from_str(&std::fs::read_to_string(root.join("workflows/notes.json")).unwrap()).unwrap();
+    let module = base64::engine::general_purpose::STANDARD.encode(std::fs::read(root.join("release_notes.wasm")).unwrap());
+    let (t, log, d) = rig("ext-sample");
+    let e = t.extension_install(&ExtInstall { manifest, bundles: vec![bundle], source: root.to_string_lossy().into(), module: Some(module) }).unwrap();
+    let tab = t.extension_panel(&ExtPanelAsk { extension: e.id.clone(), panel: "notes".into(), ..Default::default() }).unwrap();
+    assert!(tab["text"].as_str().unwrap().contains("Open a run"), "{tab}");
+    let edit = PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] };
+    let r = t.wfrun_start(&WfRunStart { workflow: e.workflows[0].clone(), task: "v1".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), permissions: Some(edit), ..Default::default() }, "desktop").unwrap();
+    wait_for("its reaction", || log.tail(0, 2000).iter().any(|x| x["type"] == "ext.log" && x["data"]["text"] == format!("release notes saw wfrun.started of {}", r.id)));
+    let ask = |action: Option<&str>| t.extension_panel(&ExtPanelAsk { extension: e.id.clone(), panel: "notes".into(), run: Some(r.id.clone()), action: action.map(Into::into) }).unwrap();
+    assert_eq!(ask(None)["children"][1]["action"], "write");
+    assert!(!d.join("RELEASE-NOTES.md").exists());
+    assert_eq!(ask(Some("write"))["text"], "RELEASE-NOTES.md is written.");
+    assert!(std::fs::read_to_string(d.join("RELEASE-NOTES.md")).unwrap().starts_with("# Release notes"));
+    let _ = std::fs::remove_dir_all(&d);
+}
