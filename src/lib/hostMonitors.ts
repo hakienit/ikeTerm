@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { tr } from "@/lib/i18n";
+import { notifyDone, notifyOn } from "@/lib/notify";
 import { template, type Integrations, type Monitor } from "@/lib/monitor";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
 import type { Permissions } from "@/lib/tasks";
@@ -122,6 +123,36 @@ export function tokenChanged(name: string) {
 
 const POLL_MS = 15_000;
 
+/** The newest event of each host's log already told (its `seq`), so a restart of the app tells nothing twice. */
+const TOLD = "iketerm.monitorEventsTold";
+const PAGE = 50;
+type EventsPage = { events: { seq: number; data?: { monitor?: string } }[]; head: number };
+
+/**
+ * The monitors of a host that started a run by their rule since the last ask, by id. The first ask of a host only marks where its log is:
+ * what came before was not missed, it is in the timeline.
+ */
+async function ruleStarts(hostId: string): Promise<string[]> {
+  let told: Record<string, number> = {};
+  try {
+    told = JSON.parse(localStorage.getItem(TOLD) ?? "{}");
+  } catch {
+    /* read again from the head */
+  }
+  const after = told[hostId];
+  // the first ask keeps every kind, so the newest file ends it: one for "monitor.started" alone could read the whole log
+  const page = await invoke<EventsPage | null>("events_page", {
+    ...hostArgs(hostId),
+    page: { after: after ?? null, limit: after == null ? 1 : PAGE, kinds: after == null ? [] : ["monitor.started"], search: "" },
+  }).catch(() => null);
+  if (!page) return [];
+  // a log that starts again (a new data folder) is marked again
+  const fresh = after == null || page.head < after;
+  told[hostId] = !fresh && page.events.length === PAGE ? page.events[PAGE - 1].seq : page.head;
+  localStorage.setItem(TOLD, JSON.stringify(told));
+  return fresh ? [] : page.events.map((e) => e.data?.monitor ?? "");
+}
+
 /**
  * The monitors of every host that runs them: this machine's, and each remote host while it is connected (the poll connects none). A host
  * that does not answer keeps what it showed.
@@ -133,11 +164,25 @@ export function useHostMonitors(epoch: number) {
   const hosts = useRef<{ id: string; name: string }[]>([]);
   const show = () => setRows(hosts.current.flatMap((h) => byHost.current[h.id] ?? []));
 
+  const failing = useRef<Record<string, boolean>>({});
+
   const one = useCallback(async (h: { id: string; name: string }) => {
     const list = await invoke<HostMonitor[]>("host_monitor_list", hostArgs(h.id)).catch(() => null);
     if (!list) return;
     byHost.current[h.id] = list.map((monitor) => ({ hostId: h.id, hostName: h.name, monitor }));
     show();
+    const tell = (text: string) => notifyOn("waiting") && notifyDone(text).catch(console.error);
+    // a fetch that starts failing is told once; one that failed when first seen is on its card
+    for (const m of list) {
+      const key = `${h.id}|${m.id}`;
+      if (failing.current[key] === false && m.lastError) tell(tr("Monitor {name} trên {host} lấy dữ liệu lỗi", { name: m.name, host: h.name }));
+      failing.current[key] = !!m.lastError;
+    }
+    if (!list.some((m) => m.rule)) return;
+    for (const id of await ruleStarts(h.id)) {
+      const name = list.find((m) => m.id === id)?.name ?? id;
+      tell(tr("Monitor {name} trên {host} tự mở một lần chạy theo quy tắc", { name, host: h.name }));
+    }
   }, []);
 
   const load = useCallback(async () => {

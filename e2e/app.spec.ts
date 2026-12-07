@@ -4596,6 +4596,29 @@ test("a monitor run by this machine's host is saved there with its workflow and 
   expect(first.jiraHost).toBeNull();
 });
 
+test("a host monitor tells when its fetch starts failing, once, and when its rule starts a run, never what came before the app looked", async ({ page }) => {
+  await page.clock.install();
+  const mon = { id: "hm-1", name: "Bugs", repo: "/r/app", on: true, everySec: 300, kind: "custom", tool: "shell", params: {}, requests: [] };
+  await boot(page, {
+    hostMonitors: { local: [{ ...mon, workflow: "wf-fix", prompt: "", rule: { perHour: 2 }, ruleOn: true, lastError: null }] },
+    timeline: [{ seq: 1, day: "2026-12-07", type: "monitor.started", data: { monitor: "hm-1", run: "old" } }],
+  } as any);
+  await page.clock.runFor(16_000);
+  expect(await callsTo(page, "notification")).toHaveLength(0);
+  await page.evaluate(() => {
+    const f = (window as any).__fake.state;
+    f.hostMonitors.local[0].lastError = "token linear:api is not on this host";
+    f.timeline.push({ seq: 2, day: "2026-12-07", type: "monitor.started", data: { monitor: "hm-1", run: "r2" } });
+  });
+  await page.clock.runFor(16_000);
+  await expect
+    .poll(async () => (await callsTo(page, "notification")).map((c) => c.args.body).sort())
+    .toEqual(["Monitor Bugs trên Máy này lấy dữ liệu lỗi", "Monitor Bugs trên Máy này tự mở một lần chạy theo quy tắc"]);
+  // still failing, nothing new: nothing told again
+  await page.clock.runFor(16_000);
+  expect(await callsTo(page, "notification")).toHaveLength(2);
+});
+
 test("a monitor run by a remote host asks before this machine's token goes there, once, and is tested and saved on that host", async ({ page }) => {
   await boot(page, {
     jira: { host: "acme.atlassian.net", flavor: "cloud", email: "a@b.c" },

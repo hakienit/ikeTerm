@@ -2381,6 +2381,8 @@ export const en: Record<string, string> = {
   "Gửi token sang host": "Send token to host",
   "Chưa gửi token, nên host chưa chạy thử được.": "The token was not sent, so the host could not test the monitor.",
   "Đã lưu, nhưng chưa xoá được bản cũ trên {host}: {error}": "Saved, but the old copy on {host} could not be deleted: {error}",
+  "Monitor {name} trên {host} lấy dữ liệu lỗi": "Monitor {name} on {host} failed to fetch",
+  "Monitor {name} trên {host} tự mở một lần chạy theo quy tắc": "Monitor {name} on {host} started a run by its rule",
   "Trong app: gửi vào tab Claude": "In the app: send to a Claude tab",
   "Host của máy này: chạy cả khi app đóng": "This machine's host: runs with the app closed too",
   "Host {name}: chạy trên máy đó": "Host {name}: runs on that machine",
