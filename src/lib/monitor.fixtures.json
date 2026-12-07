@@ -1,0 +1,978 @@
+{
+  "//": "Generated from src/lib/monitor.ts; both monitor.check.ts and src-tauri/src/host/monitor_parse.rs check against it (IKE-208).",
+  "items": [
+    {
+      "name": "jira issues, with reporter and none",
+      "monitor": {
+        "kind": "issue",
+        "tool": "jira",
+        "params": {},
+        "jiraHost": "x.atlassian.net"
+      },
+      "outputs": [
+        "{\"issues\":[{\"key\":\"HBA-1\",\"fields\":{\"summary\":\"Login\",\"status\":{\"name\":\"To Do\"},\"reporter\":{\"emailAddress\":\"a@x.com\",\"displayName\":\"A\"}}},{\"key\":\"HBA-2\",\"fields\":{\"summary\":\"Crash\"}}]}"
+      ],
+      "items": [
+        {
+          "id": "HBA-1",
+          "state": "To Do",
+          "title": "HBA-1 Login",
+          "url": "https://x.atlassian.net/browse/HBA-1",
+          "author": "a@x.com"
+        },
+        {
+          "id": "HBA-2",
+          "state": "",
+          "title": "HBA-2 Crash",
+          "url": "https://x.atlassian.net/browse/HBA-2"
+        }
+      ]
+    },
+    {
+      "name": "linear assigned issues",
+      "monitor": {
+        "kind": "issue",
+        "tool": "linear",
+        "params": {}
+      },
+      "outputs": [
+        "{\"data\":{\"viewer\":{\"assignedIssues\":{\"nodes\":[{\"identifier\":\"IKE-5\",\"title\":\"Ship\",\"url\":\"https://linear.app/x/IKE-5\",\"state\":{\"name\":\"In Progress\",\"type\":\"started\"},\"assignee\":{\"displayName\":\"Kien\"}},{\"title\":\"no id\"},{\"identifier\":\"IKE-6\",\"title\":\"Docs\",\"url\":\"\",\"state\":{\"name\":\"Todo\"},\"assignee\":null}]}}}}"
+      ],
+      "items": [
+        {
+          "id": "IKE-5",
+          "state": "In Progress",
+          "title": "IKE-5 Ship",
+          "url": "https://linear.app/x/IKE-5",
+          "author": "Kien"
+        },
+        {
+          "id": "IKE-6",
+          "state": "Todo",
+          "title": "IKE-6 Docs"
+        }
+      ]
+    },
+    {
+      "name": "gitlab issues: labels sorted and notes",
+      "monitor": {
+        "kind": "issue",
+        "tool": "gitlab",
+        "params": {}
+      },
+      "outputs": [
+        "[{\"iid\":7,\"title\":\"Bug\",\"labels\":[\"b\",\"a\"],\"web_url\":\"https://gl/7\",\"user_notes_count\":3,\"author\":{\"username\":\"ann\"}},{\"iid\":8,\"title\":\"Plain\",\"web_url\":\"https://gl/8\"}]"
+      ],
+      "items": [
+        {
+          "id": "#7",
+          "state": "a, b|3",
+          "title": "#7 Bug",
+          "url": "https://gl/7",
+          "author": "ann"
+        },
+        {
+          "id": "#8",
+          "state": "|0",
+          "title": "#8 Plain",
+          "url": "https://gl/8"
+        }
+      ]
+    },
+    {
+      "name": "gitlab review",
+      "monitor": {
+        "kind": "review",
+        "tool": "gitlab",
+        "params": {}
+      },
+      "outputs": [
+        "[{\"iid\":12,\"title\":\"Feature\",\"web_url\":\"https://gl/mr/12\",\"detailed_merge_status\":\"mergeable\",\"user_notes_count\":1,\"author\":{\"username\":\"bo\"}}]"
+      ],
+      "items": [
+        {
+          "id": "!12",
+          "state": "mergeable|1",
+          "title": "!12 Feature",
+          "url": "https://gl/mr/12",
+          "author": "bo"
+        }
+      ]
+    },
+    {
+      "name": "gitlab ci: mine, merged, the target branch",
+      "monitor": {
+        "kind": "ci",
+        "tool": "gitlab",
+        "params": {
+          "branch": "develop"
+        }
+      },
+      "outputs": [
+        "[{\"id\":101,\"ref\":\"feat\",\"status\":\"failed\",\"web_url\":\"https://gl/p/101\",\"user\":{\"username\":\"me\"}},{\"id\":102,\"ref\":\"develop\",\"status\":\"success\",\"web_url\":\"https://gl/p/102\"}]",
+        "[{\"iid\":9,\"title\":\"Merged one\",\"web_url\":\"https://gl/mr/9\",\"author\":{\"username\":\"me\"}}]",
+        "[{\"id\":103,\"ref\":\"develop\",\"status\":\"success\",\"web_url\":\"https://gl/p/103\"}]"
+      ],
+      "items": [
+        {
+          "id": "p101",
+          "state": "failed",
+          "title": "Pipeline #101 (feat)",
+          "url": "https://gl/p/101",
+          "author": "me"
+        },
+        {
+          "id": "m9",
+          "state": "merged",
+          "title": "!9 Merged one",
+          "url": "https://gl/mr/9",
+          "author": "me"
+        },
+        {
+          "id": "t103",
+          "state": "success",
+          "title": "Pipeline #103 trên develop",
+          "url": "https://gl/p/103"
+        }
+      ]
+    },
+    {
+      "name": "github issues: labels and comments",
+      "monitor": {
+        "kind": "issue",
+        "tool": "github",
+        "params": {}
+      },
+      "outputs": [
+        "[{\"number\":4,\"title\":\"Bug\",\"url\":\"https://gh/4\",\"labels\":[{\"name\":\"z\"},{\"name\":\"bug\"}],\"comments\":[{},{}],\"author\":{\"login\":\"cat\"}},{\"number\":5,\"title\":\"Bare\",\"url\":\"https://gh/5\"}]"
+      ],
+      "items": [
+        {
+          "id": "#4",
+          "state": "bug, z|2",
+          "title": "#4 Bug",
+          "url": "https://gh/4",
+          "author": "cat"
+        },
+        {
+          "id": "#5",
+          "state": "|0",
+          "title": "#5 Bare",
+          "url": "https://gh/5"
+        }
+      ]
+    },
+    {
+      "name": "github review",
+      "monitor": {
+        "kind": "review",
+        "tool": "github",
+        "params": {}
+      },
+      "outputs": [
+        "[{\"number\":20,\"title\":\"Refactor\",\"url\":\"https://gh/pr/20\",\"reviewDecision\":\"REVIEW_REQUIRED\",\"author\":{\"login\":\"dan\"}},{\"number\":21,\"title\":\"None\",\"url\":\"https://gh/pr/21\"}]"
+      ],
+      "items": [
+        {
+          "id": "#20",
+          "state": "REVIEW_REQUIRED",
+          "title": "#20 Refactor",
+          "url": "https://gh/pr/20",
+          "author": "dan"
+        },
+        {
+          "id": "#21",
+          "state": "",
+          "title": "#21 None",
+          "url": "https://gh/pr/21"
+        }
+      ]
+    },
+    {
+      "name": "github ci: rollup, merged, runs",
+      "monitor": {
+        "kind": "ci",
+        "tool": "github",
+        "params": {}
+      },
+      "outputs": [
+        "[{\"number\":30,\"title\":\"Red\",\"url\":\"https://gh/pr/30\",\"statusCheckRollup\":[{\"conclusion\":\"SUCCESS\"},{\"conclusion\":\"FAILURE\"}]},{\"number\":31,\"title\":\"Wait\",\"url\":\"https://gh/pr/31\",\"statusCheckRollup\":[{\"status\":\"IN_PROGRESS\"}]},{\"number\":32,\"title\":\"Green\",\"url\":\"https://gh/pr/32\",\"statusCheckRollup\":[{\"state\":\"SUCCESS\"},{\"conclusion\":\"SKIPPED\"}]},{\"number\":33,\"title\":\"No checks\",\"url\":\"https://gh/pr/33\"}]",
+        "[{\"number\":29,\"title\":\"Done\",\"url\":\"https://gh/pr/29\"}]",
+        "[{\"databaseId\":900,\"status\":\"completed\",\"conclusion\":\"success\",\"displayTitle\":\"Deploy\",\"url\":\"https://gh/r/900\"},{\"databaseId\":901,\"status\":\"in_progress\",\"conclusion\":\"\",\"displayTitle\":\"Next\",\"url\":\"https://gh/r/901\"}]"
+      ],
+      "items": [
+        {
+          "id": "p30",
+          "state": "failure",
+          "title": "#30 Red",
+          "url": "https://gh/pr/30"
+        },
+        {
+          "id": "p31",
+          "state": "pending",
+          "title": "#31 Wait",
+          "url": "https://gh/pr/31"
+        },
+        {
+          "id": "p32",
+          "state": "success",
+          "title": "#32 Green",
+          "url": "https://gh/pr/32"
+        },
+        {
+          "id": "p33",
+          "state": "none",
+          "title": "#33 No checks",
+          "url": "https://gh/pr/33"
+        },
+        {
+          "id": "m29",
+          "state": "merged",
+          "title": "#29 Done",
+          "url": "https://gh/pr/29"
+        },
+        {
+          "id": "t900",
+          "state": "success",
+          "title": "Deploy trên main",
+          "url": "https://gh/r/900"
+        },
+        {
+          "id": "t901",
+          "state": "in_progress",
+          "title": "Next trên main",
+          "url": "https://gh/r/901"
+        }
+      ]
+    },
+    {
+      "name": "sentry issues",
+      "monitor": {
+        "kind": "error",
+        "tool": "sentry",
+        "params": {
+          "project": "web"
+        }
+      },
+      "outputs": [
+        "[{\"id\":\"1\",\"shortId\":\"WEB-1\",\"title\":\"TypeError\",\"permalink\":\"https://s/1\",\"status\":\"unresolved\",\"substatus\":\"regressed\"},{\"id\":\"2\",\"shortId\":\"\",\"title\":\"No short\",\"permalink\":\"https://s/2\",\"status\":\"unresolved\"}]"
+      ],
+      "items": [
+        {
+          "id": "WEB-1",
+          "state": "regressed",
+          "title": "WEB-1 TypeError",
+          "url": "https://s/1"
+        },
+        {
+          "id": "2",
+          "state": "unresolved",
+          "title": " No short",
+          "url": "https://s/2"
+        }
+      ]
+    },
+    {
+      "name": "log lines: blank and repeated lines once",
+      "monitor": {
+        "kind": "local",
+        "tool": "shell",
+        "params": {
+          "file": "/var/log/a",
+          "pattern": "ERROR"
+        }
+      },
+      "outputs": ["ERROR one\r\n\nERROR two\nERROR one\n   \n"],
+      "items": [
+        {
+          "id": "ERROR one",
+          "state": "seen",
+          "title": "ERROR one"
+        },
+        {
+          "id": "ERROR two",
+          "state": "seen",
+          "title": "ERROR two"
+        }
+      ]
+    },
+    {
+      "name": "health up",
+      "monitor": {
+        "kind": "local",
+        "tool": "shell",
+        "params": {
+          "mode": "health",
+          "url": "http://localhost:3000"
+        }
+      },
+      "outputs": ["204"],
+      "items": [
+        {
+          "id": "health",
+          "state": "up",
+          "title": "http://localhost:3000",
+          "url": "http://localhost:3000"
+        }
+      ]
+    },
+    {
+      "name": "health down with no answer",
+      "monitor": {
+        "kind": "local",
+        "tool": "shell",
+        "params": {
+          "mode": "health",
+          "url": "http://localhost:3000"
+        }
+      },
+      "outputs": [""],
+      "items": [
+        {
+          "id": "health",
+          "state": "down 000",
+          "title": "http://localhost:3000",
+          "url": "http://localhost:3000"
+        }
+      ]
+    },
+    {
+      "name": "custom items: no id is dropped, numbers become text",
+      "monitor": {
+        "kind": "custom",
+        "tool": "shell",
+        "params": {
+          "command": "x"
+        }
+      },
+      "outputs": [
+        "[{\"id\":5,\"state\":\"open\",\"title\":\"Five\",\"url\":\"https://c/5\",\"author\":\"eve\"},{\"id\":\"six\",\"state\":null},{\"state\":\"no id\"},{\"id\":\"seven\",\"title\":\"\"}]"
+      ],
+      "items": [
+        {
+          "id": "5",
+          "state": "open",
+          "title": "Five",
+          "url": "https://c/5",
+          "author": "eve"
+        },
+        {
+          "id": "six",
+          "state": "",
+          "title": "six"
+        },
+        {
+          "id": "seven",
+          "state": "",
+          "title": ""
+        }
+      ]
+    },
+    {
+      "name": "cron has no items",
+      "monitor": {
+        "kind": "cron",
+        "tool": "cron",
+        "params": {
+          "cron": "0 9 * * *"
+        }
+      },
+      "outputs": [],
+      "items": []
+    }
+  ],
+  "changes": [
+    {
+      "name": "jira new, not asked",
+      "monitor": {
+        "kind": "issue",
+        "tool": "jira",
+        "params": {
+          "events": "status"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "HBA-1",
+          "state": "To Do",
+          "title": "HBA-1 a"
+        },
+        "from": null
+      },
+      "wants": false,
+      "describe": "Mới: HBA-1 a [To Do]"
+    },
+    {
+      "name": "jira new, asked",
+      "monitor": {
+        "kind": "issue",
+        "tool": "jira",
+        "params": {
+          "events": "new,status"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "HBA-1",
+          "state": "To Do",
+          "title": "HBA-1 a"
+        },
+        "from": null
+      },
+      "wants": true,
+      "describe": "Mới: HBA-1 a [To Do]"
+    },
+    {
+      "name": "jira status",
+      "monitor": {
+        "kind": "issue",
+        "tool": "jira",
+        "params": {
+          "events": "status"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "HBA-2",
+          "state": "Reopened",
+          "title": "HBA-2 b"
+        },
+        "from": "In QA"
+      },
+      "wants": true,
+      "describe": "HBA-2 b: In QA → Reopened"
+    },
+    {
+      "name": "linear status not asked",
+      "monitor": {
+        "kind": "issue",
+        "tool": "linear",
+        "params": {
+          "events": "new"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "IKE-1",
+          "state": "Done",
+          "title": "IKE-1 x"
+        },
+        "from": "Todo"
+      },
+      "wants": false,
+      "describe": "IKE-1 x: Todo → Done"
+    },
+    {
+      "name": "gitlab issue labels",
+      "monitor": {
+        "kind": "issue",
+        "tool": "gitlab",
+        "params": {
+          "events": "status"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "#7",
+          "state": "a, b|3",
+          "title": "#7 Bug"
+        },
+        "from": "a|3"
+      },
+      "wants": true,
+      "describe": "#7 Bug: nhãn a → a, b"
+    },
+    {
+      "name": "gitlab issue labels emptied",
+      "monitor": {
+        "kind": "issue",
+        "tool": "gitlab",
+        "params": {
+          "events": "status"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "#7",
+          "state": "|3",
+          "title": "#7 Bug"
+        },
+        "from": "a|3"
+      },
+      "wants": true,
+      "describe": "#7 Bug: nhãn a → —"
+    },
+    {
+      "name": "gitlab issue comments",
+      "monitor": {
+        "kind": "issue",
+        "tool": "gitlab",
+        "params": {
+          "events": "comment"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "#7",
+          "state": "a|5",
+          "title": "#7 Bug"
+        },
+        "from": "a|3"
+      },
+      "wants": true,
+      "describe": "#7 Bug: 2 comment mới"
+    },
+    {
+      "name": "gitlab issue comments not asked",
+      "monitor": {
+        "kind": "issue",
+        "tool": "gitlab",
+        "params": {
+          "events": "status"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "#7",
+          "state": "a|5",
+          "title": "#7 Bug"
+        },
+        "from": "a|3"
+      },
+      "wants": false,
+      "describe": "#7 Bug: 2 comment mới"
+    },
+    {
+      "name": "github issue new",
+      "monitor": {
+        "kind": "issue",
+        "tool": "github",
+        "params": {
+          "events": "new"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "#4",
+          "state": "bug|0",
+          "title": "#4 Bug"
+        },
+        "from": null
+      },
+      "wants": true,
+      "describe": "Mới: #4 Bug"
+    },
+    {
+      "name": "github issue one comment",
+      "monitor": {
+        "kind": "issue",
+        "tool": "github",
+        "params": {
+          "events": "comment"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "#4",
+          "state": "bug|1",
+          "title": "#4 Bug"
+        },
+        "from": "bug|0"
+      },
+      "wants": true,
+      "describe": "#4 Bug: 1 comment mới"
+    },
+    {
+      "name": "gitlab review new",
+      "monitor": {
+        "kind": "review",
+        "tool": "gitlab",
+        "params": {
+          "events": "new"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "!12",
+          "state": "mergeable|1",
+          "title": "!12 F"
+        },
+        "from": null
+      },
+      "wants": true,
+      "describe": "!12 F: bạn được giao review"
+    },
+    {
+      "name": "gitlab review state",
+      "monitor": {
+        "kind": "review",
+        "tool": "gitlab",
+        "params": {
+          "events": "status"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "!12",
+          "state": "conflict|1",
+          "title": "!12 F"
+        },
+        "from": "mergeable|1"
+      },
+      "wants": true,
+      "describe": "!12 F: mergeable → conflict"
+    },
+    {
+      "name": "gitlab review comments",
+      "monitor": {
+        "kind": "review",
+        "tool": "gitlab",
+        "params": {
+          "events": "comment"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "!12",
+          "state": "mergeable|4",
+          "title": "!12 F"
+        },
+        "from": "mergeable|1"
+      },
+      "wants": true,
+      "describe": "!12 F: 3 comment mới"
+    },
+    {
+      "name": "github review decision",
+      "monitor": {
+        "kind": "review",
+        "tool": "github",
+        "params": {
+          "events": "status"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "#20",
+          "state": "APPROVED",
+          "title": "#20 R"
+        },
+        "from": ""
+      },
+      "wants": true,
+      "describe": "#20 R: — → APPROVED"
+    },
+    {
+      "name": "gitlab ci pipeline failed",
+      "monitor": {
+        "kind": "ci",
+        "tool": "gitlab",
+        "params": {
+          "events": "fail"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "p101",
+          "state": "failed",
+          "title": "Pipeline #101 (feat)"
+        },
+        "from": "running"
+      },
+      "wants": true,
+      "describe": "Pipeline #101 (feat): failed"
+    },
+    {
+      "name": "gitlab ci pipeline passed, not asked",
+      "monitor": {
+        "kind": "ci",
+        "tool": "gitlab",
+        "params": {
+          "events": "fail"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "p101",
+          "state": "success",
+          "title": "Pipeline #101 (feat)"
+        },
+        "from": "running"
+      },
+      "wants": false,
+      "describe": "Pipeline #101 (feat): success"
+    },
+    {
+      "name": "gitlab ci merged",
+      "monitor": {
+        "kind": "ci",
+        "tool": "gitlab",
+        "params": {
+          "events": "merged"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "m9",
+          "state": "merged",
+          "title": "!9 M"
+        },
+        "from": null
+      },
+      "wants": true,
+      "describe": "!9 M: đã merge"
+    },
+    {
+      "name": "gitlab ci deployed",
+      "monitor": {
+        "kind": "ci",
+        "tool": "gitlab",
+        "params": {
+          "events": "deployed"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "t103",
+          "state": "success",
+          "title": "Pipeline #103 trên develop"
+        },
+        "from": "running"
+      },
+      "wants": true,
+      "describe": "Pipeline #103 trên develop: success (đã deploy)"
+    },
+    {
+      "name": "github ci failure",
+      "monitor": {
+        "kind": "ci",
+        "tool": "github",
+        "params": {
+          "events": "fail,pass"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "p30",
+          "state": "failure",
+          "title": "#30 Red"
+        },
+        "from": "pending"
+      },
+      "wants": true,
+      "describe": "#30 Red: failure"
+    },
+    {
+      "name": "github ci run passed",
+      "monitor": {
+        "kind": "ci",
+        "tool": "github",
+        "params": {
+          "events": "deployed"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "t900",
+          "state": "success",
+          "title": "Deploy trên main"
+        },
+        "from": null
+      },
+      "wants": true,
+      "describe": "Deploy trên main: success (đã deploy)"
+    },
+    {
+      "name": "sentry new",
+      "monitor": {
+        "kind": "error",
+        "tool": "sentry",
+        "params": {
+          "events": "new"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "WEB-1",
+          "state": "new",
+          "title": "WEB-1 E"
+        },
+        "from": null
+      },
+      "wants": true,
+      "describe": "Lỗi mới: WEB-1 E"
+    },
+    {
+      "name": "sentry regressed",
+      "monitor": {
+        "kind": "error",
+        "tool": "sentry",
+        "params": {
+          "events": "regressed"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "WEB-1",
+          "state": "regressed",
+          "title": "WEB-1 E"
+        },
+        "from": "ongoing"
+      },
+      "wants": true,
+      "describe": "Lỗi quay lại: WEB-1 E"
+    },
+    {
+      "name": "sentry escalating",
+      "monitor": {
+        "kind": "error",
+        "tool": "sentry",
+        "params": {
+          "events": "escalating"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "WEB-1",
+          "state": "escalating",
+          "title": "WEB-1 E"
+        },
+        "from": "ongoing"
+      },
+      "wants": true,
+      "describe": "Lỗi tăng mạnh: WEB-1 E"
+    },
+    {
+      "name": "log new line",
+      "monitor": {
+        "kind": "local",
+        "tool": "shell",
+        "params": {}
+      },
+      "change": {
+        "item": {
+          "id": "ERROR x",
+          "state": "seen",
+          "title": "ERROR x"
+        },
+        "from": null
+      },
+      "wants": true,
+      "describe": "ERROR x"
+    },
+    {
+      "name": "health down",
+      "monitor": {
+        "kind": "local",
+        "tool": "shell",
+        "params": {
+          "mode": "health"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "health",
+          "state": "down 000",
+          "title": "http://h"
+        },
+        "from": "up"
+      },
+      "wants": true,
+      "describe": "http://h không trả lời (000)"
+    },
+    {
+      "name": "health up again",
+      "monitor": {
+        "kind": "local",
+        "tool": "shell",
+        "params": {
+          "mode": "health"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "health",
+          "state": "up",
+          "title": "http://h"
+        },
+        "from": "down 502"
+      },
+      "wants": true,
+      "describe": "http://h trả lời lại"
+    },
+    {
+      "name": "health still down",
+      "monitor": {
+        "kind": "local",
+        "tool": "shell",
+        "params": {
+          "mode": "health"
+        }
+      },
+      "change": {
+        "item": {
+          "id": "health",
+          "state": "down 503",
+          "title": "http://h"
+        },
+        "from": "down 502"
+      },
+      "wants": false,
+      "describe": "http://h không trả lời (503)"
+    },
+    {
+      "name": "custom changed",
+      "monitor": {
+        "kind": "custom",
+        "tool": "shell",
+        "params": {}
+      },
+      "change": {
+        "item": {
+          "id": "a",
+          "state": "done",
+          "title": "A"
+        },
+        "from": "open"
+      },
+      "wants": true,
+      "describe": "A (open → done)"
+    },
+    {
+      "name": "custom new with a state",
+      "monitor": {
+        "kind": "custom",
+        "tool": "shell",
+        "params": {}
+      },
+      "change": {
+        "item": {
+          "id": "a",
+          "state": "open",
+          "title": "A"
+        },
+        "from": null
+      },
+      "wants": true,
+      "describe": "A [open]"
+    },
+    {
+      "name": "custom new, no state",
+      "monitor": {
+        "kind": "custom",
+        "tool": "shell",
+        "params": {}
+      },
+      "change": {
+        "item": {
+          "id": "a",
+          "state": "",
+          "title": "A"
+        },
+        "from": null
+      },
+      "wants": true,
+      "describe": "A"
+    }
+  ]
+}

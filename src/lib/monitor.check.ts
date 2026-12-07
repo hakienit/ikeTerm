@@ -248,3 +248,21 @@ for (const bad of [
 ])
   eq(readSaved(JSON.stringify(bad)), null, `damaged inside: ${JSON.stringify(bad).slice(0, 60)}`);
 console.log("monitor ok");
+
+// The cases the host's Rust reading of the outputs is checked against too (src-tauri/src/host/monitor_parse.rs, IKE-208): a change to
+// a template here that the fixtures do not follow fails here, and the Rust side is then changed with them.
+{
+  const fx: any = (await import("./monitor.fixtures.json", { with: { type: "json" } })).default;
+  const asMonitor = (k: { kind: Monitor["kind"]; tool: Monitor["tool"]; params: Record<string, string> }) => m(k.kind, k.tool, k.params);
+  for (const c of fx.items) {
+    const mo = asMonitor(c.monitor);
+    const t = template(mo);
+    const outputs = c.outputs.map((o: string) => (t.raw ? o : JSON.parse(o)));
+    const cfg = { jira: c.monitor.jiraHost ? { host: c.monitor.jiraHost, flavor: "cloud" as const, email: "a@b" } : null, sentry: null };
+    eq(JSON.parse(JSON.stringify(t.items(outputs, mo, cfg))), c.items, `fixture items: ${c.name}`);
+  }
+  for (const c of fx.changes) {
+    const mo = asMonitor(c.monitor);
+    eq([template(mo).wants(c.change, mo), template(mo).describe(c.change)], [c.wants, c.describe], `fixture change: ${c.name}`);
+  }
+}
