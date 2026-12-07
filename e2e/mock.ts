@@ -552,6 +552,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       // a copy, as the real IPC makes one: the same array would let React skip the page's update
       remote_hosts: () => [...(state.hosts ??= [])],
+      hosts_connected: () => (state.hosts ?? []).map((h: any) => h.id).filter((id: string) => (state.hostConn?.[id]?.state ?? "connected") === "connected"),
       extension_plugins: () => state.extPlugins ?? [],
       // what a panel shows: by "extension/panel", or "extension/panel:action" after a button
       extension_panel: (a) => {

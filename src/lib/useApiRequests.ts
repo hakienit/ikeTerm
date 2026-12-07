@@ -45,45 +45,60 @@ function told(fresh: QueuedRequest[], first: boolean): string {
 }
 
 /**
- * The proposals waiting for the user on every host, asked every 10 seconds: an API token's, a phone's, a host monitor's. A host that does
- * not answer keeps what it had, so a lost connection neither empties the queue nor tells anything again. A request seen for the first time
- * is told by a notification (the "waiting" one); those already waiting when the app opens are told once, together.
+ * The proposals waiting for the user on every host, asked every 10 seconds: an API token's, a phone's, a host monitor's. This machine's host
+ * is always asked; a remote one only while it is connected, so the poll never connects one the user disconnected. Each host's answer is
+ * taken as it comes, so a slow one holds no other back, and a host that does not answer keeps what it had: a lost connection neither empties
+ * the queue nor tells anything again. A request seen for the first time is told by a notification (the "waiting" one); those a host has
+ * when it is first asked are told once, together.
  */
 export function useApiRequests(epoch: number) {
   const [pending, setPending] = useState<QueuedRequest[]>([]);
-  const seen = useRef<Set<string> | null>(null);
+  const seen = useRef(new Set<string>());
+  const hostsSeen = useRef(new Set<string>());
   const byHost = useRef<Record<string, QueuedRequest[]>>({});
-  const load = useCallback(async () => {
-    const hosts = await invoke<RemoteHost[]>("remote_hosts").catch(() => [] as RemoteHost[]);
-    const all = [{ id: LOCAL_HOST, name: tr("Máy này") }, ...hosts];
-    const lists = await Promise.all(
-      all.map((h) =>
-        invoke<ApiRequest[]>("api_request_list", { ...hostArgs({ hostId: h.id }), state: "pending" }).then(
-          (l) => l.map((r) => ({ ...r, hostId: h.id, hostName: h.name })),
-          () => null,
-        ),
-      ),
-    );
-    const next: Record<string, QueuedRequest[]> = {};
-    all.forEach((h, i) => (next[h.id] = lists[i] ?? byHost.current[h.id] ?? []));
-    byHost.current = next;
-    const list = Object.values(next).flat();
-    setPending(list);
-    const first = seen.current === null;
-    const known = seen.current ?? new Set<string>();
-    const fresh = list.filter((r) => !known.has(`${r.hostId}|${r.id}`));
-    for (const r of fresh) known.add(`${r.hostId}|${r.id}`);
-    seen.current = known;
-    if (fresh.length === 0 || !notifyOn("waiting")) return;
-    notifyDone(told(fresh, first)).catch(console.error);
+  const order = useRef<string[]>([LOCAL_HOST]);
+  const busy = useRef(false);
+
+  const one = useCallback(async (h: { id: string; name: string }) => {
+    const list = await invoke<ApiRequest[]>("api_request_list", { ...hostArgs({ hostId: h.id }), state: "pending" }).catch(() => null);
+    if (!list) return;
+    byHost.current[h.id] = list.map((r) => ({ ...r, hostId: h.id, hostName: h.name }));
+    setPending(order.current.flatMap((id) => byHost.current[id] ?? []));
+    const first = !hostsSeen.current.has(h.id);
+    hostsSeen.current.add(h.id);
+    const fresh = byHost.current[h.id].filter((r) => !seen.current.has(`${r.hostId}|${r.id}`));
+    for (const r of fresh) seen.current.add(`${r.hostId}|${r.id}`);
+    if (fresh.length && notifyOn("waiting")) notifyDone(told(fresh, first)).catch(console.error);
   }, []);
+
+  const load = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const [hosts, connected] = await Promise.all([
+        invoke<RemoteHost[]>("remote_hosts").catch(() => [] as RemoteHost[]),
+        invoke<string[]>("hosts_connected").catch(() => [] as string[]),
+      ]);
+      order.current = [LOCAL_HOST, ...hosts.map((h) => h.id)];
+      // a host taken off the list takes its requests with it
+      for (const id of Object.keys(byHost.current)) if (!order.current.includes(id)) delete byHost.current[id];
+      setPending(order.current.flatMap((id) => byHost.current[id] ?? []));
+      const asked = [{ id: LOCAL_HOST, name: tr("Máy này") }, ...hosts.filter((h) => connected.includes(h.id))];
+      await Promise.all(asked.map(one));
+    } finally {
+      busy.current = false;
+    }
+  }, [one]);
+
+  /** After a decision: that host again, now. */
+  const reload = useCallback((hostId: string = LOCAL_HOST) => one({ id: hostId, name: byHost.current[hostId]?.[0]?.hostName ?? tr("Máy này") }), [one]);
   useEffect(() => {
     void load();
     const t = setInterval(() => void load(), POLL_MS);
     window.addEventListener(HOSTS_CHANGED, load);
     return () => (clearInterval(t), window.removeEventListener(HOSTS_CHANGED, load));
   }, [load, epoch]);
-  return { pending, reload: load };
+  return { pending, reload };
 }
 
 export type ApiQueueState = ReturnType<typeof useApiRequests>;

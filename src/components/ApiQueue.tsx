@@ -55,7 +55,7 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
       if (!decided(e)) setError(String(e));
     } finally {
       setBusy(null);
-      await api.reload();
+      await api.reload(r.hostId);
     }
   }
   async function approve(r: QueuedRequest) {
@@ -166,7 +166,9 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
           onStart={async (_host, workflow, task, cwd, o) => {
             const w = fw.workflows.find((x) => x.id === workflow) ?? { id: workflow, stages: [] };
             const r = running.r;
-            await act(r, () => invoke("api_request_approve", { ...hostArgs(r), id: r.id, run: runArgs(w, task, cwd, fw, cwd, o).start }));
+            await act(r, () =>
+              invoke("api_request_approve", { ...hostArgs(r), id: r.id, run: runArgs(w, task, cwd, fw, r.hostId === LOCAL_HOST ? cwd : null, o).start }),
+            );
             setRunning(null);
           }}
         />

@@ -306,6 +306,10 @@ impl LinkCore {
     }
     /// A token of this machine, sent to a remote host as the user confirmed. This machine's host reads the same data folder: nothing to send.
     pub fn monitor_secret_push(&self, dir: &Path, name: &str) -> Result<(), String> {
+        // only a tracker's token leaves this machine, checked before it is read: the phone bot's is in the same store
+        if !crate::fetch::known_secret(name) {
+            return Err(crate::lang::tr(format!("{name} không phải token của tracker"), format!("{name} is not a tracker's token")));
+        }
         let client = self.monitored()?;
         if !self.remote() {
             return Ok(());
@@ -937,6 +941,12 @@ impl HostLink {
     }
 
     /// Ends the connection to a remote host (the host there goes on).
+    /// The remote hosts connected now, read without connecting any: a poll must not bring back a host the user disconnected.
+    pub fn connected_remotes(&self) -> Vec<String> {
+        let slots: Vec<(String, Arc<Slot>)> = self.remotes.lock().unwrap().iter().map(|(id, s)| (id.clone(), s.clone())).collect();
+        slots.into_iter().filter(|(_, s)| matches!(s.inner.lock().unwrap().state, RemoteState::Connected)).map(|(id, _)| id).collect()
+    }
+
     pub fn stop_remote(&self, id: &str) {
         let slot = self.remotes.lock().unwrap().remove(id);
         if let Some(r) = slot.and_then(|s| s.remote.lock().unwrap().take()) {
@@ -1136,6 +1146,11 @@ pub fn wfrun_delete(link: State<HostLink>, host_id: Option<String>, id: String) 
 #[tauri::command(async)]
 pub fn workflow_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
     link.core_for(host_id.as_deref())?.workflow_delete(&id)
+}
+
+#[tauri::command]
+pub fn hosts_connected(link: State<HostLink>) -> Vec<String> {
+    link.connected_remotes()
 }
 
 #[tauri::command(async)]

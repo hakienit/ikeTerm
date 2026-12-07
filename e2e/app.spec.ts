@@ -9437,8 +9437,20 @@ test("Agents, Task: a remote host's monitor proposal waits in the same queue, na
   await expect(dialog.getByTestId("fixed-cwd")).toContainText("/srv/app");
   await dialog.getByRole("button", { name: "Duyệt và chạy" }).click();
   const run = (await callsTo(page, "api_request_approve"))[0].args;
-  expect(run).toMatchObject({ hostId: "h1", id: "req-m", run: { workflow: "wf-fix", cwd: "/srv/app" } });
+  // the whole of it: nothing of this machine (a repo agent of its Framework) goes to the run on another
+  expect(run).toEqual({
+    hostId: "h1",
+    id: "req-m",
+    run: {
+      workflow: "wf-fix",
+      task: "Fix HBA-2",
+      cwd: "/srv/app",
+      permissions: { allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] },
+      limits: { maxTurns: 25, maxSeconds: 600 },
+    },
+  });
   await expect(row).toHaveCount(0);
+  expect((await callsTo(page, "api_request_list")).every((c) => c.args.hostId !== "h2")).toBe(true);
 });
 
 test("Agents, Task: an approval of the last API request that fails is still told", async ({ page }) => {

@@ -9,6 +9,23 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 - **Quy tắc duyệt sẵn:** mặc định 2 lần mỗi giờ, tối đa 20. Mức quyền mặc định như một lần chạy thường: sửa file trong thư mục, có sandbox. Quá giới hạn thì sự kiện vào hàng chờ.
 - **Hàng chờ:** dùng chung hàng chờ đề xuất của API (Agents › Task, điện thoại, Discord). Duyệt thì host chạy workflow đã chọn.
 
+### Quyết định cho giao diện (M5, 2026-12-07)
+
+- **Gửi token:** mỗi lần cần gửi token sang host từ xa, một hộp xác nhận nói rõ token nào sẽ đi tới host nào. Người dùng bấm Gửi thì mới gửi. Đổi token thì hỏi lại.
+- **Quy tắc:** đặt trong form monitor, phần "Tự chạy không cần duyệt", có nút Duyệt quy tắc riêng. Thẻ monitor có huy hiệu khi quy tắc đang bật hoặc đã mất hiệu lực.
+- **Thông báo:** báo khi có đề xuất mới vào hàng chờ, khi quy tắc vừa mở một lần chạy, và khi lần lấy dữ liệu bị lỗi.
+- **Hàng chờ:** hàng chờ hiện có gộp đề xuất của mọi host. Mỗi dòng ghi tên host và nguồn (token API hay monitor).
+- **Lệch so với câu trả lời:** host từ xa chưa có token thì bước Chạy thử (chạy trên host) cũng lỗi. Vì vậy hộp xác nhận gửi token mở ở bước Chạy thử, trước khi lưu, chứ không phải lúc lưu.
+
+### M5a (đã làm)
+
+- Host có lệnh `monitor.test`: chạy lệnh lấy dữ liệu và đọc kết quả một lần, không lưu gì. Bước Chạy thử của form dùng lệnh này, kể cả với host của máy này, để thử đúng PATH và đăng nhập của host.
+- Lệnh lấy dữ liệu chỉ được nêu token của tracker: `jira:<site>`, `sentry:<site>`, `linear:api`. Token bot điện thoại nằm cùng kho nhưng không bao giờ được gửi đi. Desktop kiểm tên trước khi đọc token; host kiểm lại khi nhận.
+- Host thiếu token thì lần lấy dữ liệu lỗi ngay, không chạy lệnh.
+- Hàng chờ hỏi host của máy này và các host từ xa đang nối. Không tự nối host người dùng đã ngắt. Mỗi host trả lời lúc nào thì hiện lúc đó. Host không trả lời thì giữ các dòng cũ.
+- Duyệt đề xuất của host từ xa dùng workflow của host đó và thư mục của đề xuất, không mang repo agent của máy này.
+- Dòng thời gian có nhóm lọc Monitor; sự kiện `framework.` nằm trong nhóm Host và tích hợp.
+
 ## 2. Điều đã kiểm trong code
 
 - **Đời của host:** host của máy này tự tắt sau 10 phút không có session, không có client và không có trang điện thoại (`lifecycle.rs`, `busy`). Khi bật "chạy cùng đăng nhập", host chạy với `--resident` và không tự tắt. Sau khi máy khởi động lại, chỉ `--resident` mới mở lại host.
@@ -70,4 +87,4 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 | M2 | Đọc kết quả bằng Rust, tệp mẫu chung với `monitor.check.ts` | IKE-208 |
 | M3 | Monitor của host: lưu, lịch, chạy lệnh, so sánh, đề xuất; host không tự tắt | IKE-209 |
 | M4 | Quy tắc duyệt sẵn (đã làm) | IKE-210 |
-| M5 | Giao diện: chạy trên host, quy tắc, gửi token, hàng chờ của host từ xa, bộ lọc dòng thời gian | IKE-211 |
+| M5 | Giao diện: chạy trên host, quy tắc, gửi token, hàng chờ của host từ xa (đã làm), bộ lọc dòng thời gian (đã làm) | IKE-211 |

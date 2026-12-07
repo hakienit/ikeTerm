@@ -31,6 +31,13 @@ pub fn fill_secret(stdin: &str, secret: Option<&str>) -> Result<String, String> 
     Ok(stdin.replace("{{secret}}", value))
 }
 
+/// The tokens a monitor's fetch may name: those the templates of `monitor.ts` and `linear.ts` make (`jira:<site>`, `sentry:<site>`, with
+/// the site as Settings keeps it, a path or a port included, and `linear:api`). The phone bot's, kept in the same store, is not one.
+pub fn known_secret(name: &str) -> bool {
+    let site = |h: &str| !h.is_empty() && h.len() <= 512 && h.chars().all(|c| c.is_ascii_graphic());
+    name == "linear:api" || name.strip_prefix("jira:").or_else(|| name.strip_prefix("sentry:")).is_some_and(site)
+}
+
 /// No quote, backslash or line break: the value goes between double quotes in a curl config and a `security -i` line.
 pub fn safe_secret(value: &str) -> bool {
     !value.is_empty() && !value.contains(['"', '\\', '\n', '\r'])
@@ -92,6 +99,16 @@ pub fn run_capped(mut cmd: Command, input: Option<String>, timeout: Duration) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_monitor_names_only_a_trackers_token() {
+        for ok in ["jira:a.atlassian.net", "jira:company.com/jira", "sentry:sentry.io:9000", "sentry:my_sentry.local", "linear:api"] {
+            assert!(known_secret(ok), "{ok}");
+        }
+        for no in ["jira:", "jira:a b", "discord:bot", "phone-bot", "linear:other", "sentry:a\nb"] {
+            assert!(!known_secret(no), "{no}");
+        }
+    }
 
     #[test]
     fn the_secret_fills_the_placeholder_and_must_stay_one_quoted_line() {

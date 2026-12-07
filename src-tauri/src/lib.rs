@@ -313,6 +313,7 @@ pub fn run() {
             pty_host::api_request_get,
             pty_host::api_request_approve,
             pty_host::api_request_reject,
+            pty_host::hosts_connected,
             pty_host::host_monitor_list,
             pty_host::host_monitor_save,
             pty_host::host_monitor_delete,

@@ -173,12 +173,6 @@ fn unsecret(dir: &Path, m: &HostMonitor, why: &str) -> String {
     cut(&why, 300).to_string()
 }
 
-/// The tokens a monitor may name: those the templates of `monitor.ts` and `linear.ts` use. The phone bot's, kept in the same file, is not.
-fn known_secret(name: &str) -> bool {
-    let site = |h: &str| !h.is_empty() && h.len() <= 253 && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c));
-    name == "linear:api" || name.strip_prefix("jira:").or_else(|| name.strip_prefix("sentry:")).is_some_and(site)
-}
-
 /// What a monitor runs and how it reads it can run on a host: its folder, its kind, its commands, the tokens they name.
 fn check_fetch(m: &HostMonitor) -> Result<(), ErrorBody> {
     if !Path::new(&m.repo).is_absolute() || m.repo.len() > crate::host::store::PATH_MAX {
@@ -188,7 +182,7 @@ fn check_fetch(m: &HostMonitor) -> Result<(), ErrorBody> {
     if m.requests.len() > REQUESTS_MAX || m.requests.iter().any(|r| r.argv.is_empty() || r.argv.iter().chain(r.stdin.iter()).any(|a| a.len() > ARG_MAX)) {
         return Err(bad(format!("at most {REQUESTS_MAX} fetches, each a command of arguments of at most {ARG_MAX} bytes")));
     }
-    if m.requests.iter().filter_map(|r| r.secret.as_deref()).any(|n| !known_secret(n)) {
+    if m.requests.iter().filter_map(|r| r.secret.as_deref()).any(|n| !crate::fetch::known_secret(n)) {
         return Err(bad("a fetch names a token that is not a tracker's"));
     }
     if m.kind == "cron" && m.params.get("cron").is_none_or(|c| c.split_whitespace().count() != 5) {
@@ -469,7 +463,7 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(forbidden());
         }
-        if !known_secret(&s.name) || !crate::fetch::safe_secret(&s.value) || s.value.len() > 8192 {
+        if !crate::fetch::known_secret(&s.name) || !crate::fetch::safe_secret(&s.value) || s.value.len() > 8192 {
             return Err(bad("the token or its name has characters that are not allowed"));
         }
         crate::keychain::set(self.store.dir(), &s.name, &s.value).map_err(|_| err(ErrorCode::Internal, "the token could not be kept"))?;
@@ -794,7 +788,6 @@ mod tests {
         };
         // only a tracker's token is kept for a monitor: not the phone bot's, which shares the file
         assert_eq!(t.monitor_secret_set(&MonitorSecret { name: "discord:bot".into(), value: "x".into() }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
-        assert!(known_secret("jira:a.atlassian.net") && known_secret("sentry:sentry.io:9000") && known_secret("linear:api") && !known_secret("jira:") && !known_secret("jira:a b"));
         let named = |n: &str| HostMonitor { requests: vec![MonitorRequest { argv: vec!["/bin/echo".into(), "[]".into()], stdin: None, secret: Some(n.into()) }], ..m.clone() };
         assert_eq!(t.monitor_test(&named("phone:bot"), CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
         let none = t.monitor_test(&named("sentry:none"), CLIENT_DESKTOP).unwrap_err();
