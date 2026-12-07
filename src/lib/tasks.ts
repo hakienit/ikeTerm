@@ -24,6 +24,10 @@ export type Task = {
   plan?: PlanLink;
   /** The step of a workflow run this Task was made for (Phase 4). */
   run?: RunLink;
+  /** Who decided it is made (IKE-223): `desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>` or `plan:<id>`. None before. */
+  decidedBy?: string;
+  /** The queue it waited in: `api:<token>`, `monitor:<id>`, `phone-bot` or `phone-web:<device>`. */
+  origin?: string;
 };
 
 // ---- Phase 3: delegation (docs/p3-orchestrator-spec.md) ----
@@ -124,6 +128,8 @@ export type Execution = {
   limitResetsAt?: string | null;
   /** What a run is doing while it runs. */
   runPhase?: "running" | "waiting" | "idle" | null;
+  /** Who decided this run starts (IKE-223); none for a run from before. */
+  decidedBy?: string;
   startedAt: string;
   endedAt: string | null;
   exitCode: number | null;

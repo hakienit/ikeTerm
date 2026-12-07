@@ -1055,6 +1055,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           createdAt: "2026-12-06T14:00:00Z",
           updatedAt: "2026-12-06T14:00:00Z",
           legacy: null,
+          decidedBy: "desktop",
         };
         if (a.hostId) ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }).tasks = [task, ...(state.remote[a.hostId].tasks ?? [])];
         else if (a.legacy === undefined) state.hostTasks = [task, ...(state.hostTasks ?? [])];

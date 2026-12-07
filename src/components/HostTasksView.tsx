@@ -21,6 +21,41 @@ import { basename } from "@/lib/worktrees";
 import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, parseRunSettings, settingsErrors, type RunSettings } from "@/lib/workflows";
 import { cn } from "@/lib/utils";
 
+/** Who decided a Task or a run, and the queue it waited in (IKE-223), in words. Nothing recorded: a Task from before. */
+export function decidedText(by?: string | null, origin?: string | null): string {
+  if (!by) return tr("Duyệt bởi: không rõ");
+  const [kind, ...rest] = by.split(":");
+  const id = rest.join(":");
+  const who =
+    by === "desktop"
+      ? tr("bạn, trên Desktop")
+      : by === "discord"
+        ? tr("bạn, qua Discord")
+        : kind === "phone"
+          ? tr("bạn, trên điện thoại {name}", { name: id })
+          : kind === "rule"
+            ? tr("quy tắc của monitor {id}", { id })
+            : kind === "extension"
+              ? tr("extension {id}", { id })
+              : kind === "plan"
+                ? tr("Plan {id}", { id })
+                : by;
+  if (!origin) return tr("Duyệt bởi {who}", { who });
+  const [okind, ...orest] = origin.split(":");
+  const oid = orest.join(":");
+  const from =
+    okind === "api"
+      ? tr("yêu cầu API của token {name}", { name: oid })
+      : okind === "monitor"
+        ? tr("đề xuất của monitor {id}", { id: oid })
+        : okind === "phone-bot"
+          ? tr("đề xuất của bot Discord")
+          : okind === "phone-web"
+            ? tr("đề xuất từ trang điện thoại")
+            : origin;
+  return tr("Duyệt bởi {who}, từ {from}", { who, from });
+}
+
 const LABEL: Record<TaskObserved, string> = { new: "Chưa chạy", running: "Đang chạy", succeeded: "Xong", failed: "Hỏng", cancelled: "Đã hủy" };
 const TONE: Record<TaskObserved, "busy" | "error" | "outline"> = { new: "outline", running: "busy", succeeded: "busy", failed: "error", cancelled: "outline" };
 const PLAN_LABEL: Record<PlanState, string> = {
@@ -134,6 +169,9 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
                     <p className="text-xs text-muted-foreground">
                       {hostName(w.hostId)} · {w.detail.task.cwd} · {when(w.detail.task.createdAt)}
                     </p>
+                    <p className="text-xs text-muted-foreground" data-testid="task-decided">
+                      {decidedText(w.detail.task.decidedBy, w.detail.task.origin)}
+                    </p>
                   </div>
                   <span className="ml-auto flex shrink-0 gap-1.5">
                     {w.detail.task.observed !== "running" && (
@@ -165,6 +203,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
                       <span className="font-semibold">
                         {tr("Lần {n}", { n: e.attempt })} · {tr(e.state)}
                       </span>
+                      {e.decidedBy && <span className="text-muted-foreground">{decidedText(e.decidedBy)}</span>}
                       {e.failure && <span className="text-state-error">{e.failure}</span>}
                       {e.result && <span className="whitespace-pre-wrap">{e.result}</span>}
                     </Card>

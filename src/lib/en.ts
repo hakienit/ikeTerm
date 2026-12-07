@@ -2710,4 +2710,18 @@ export const en: Record<string, string> = {
     "Make a new secret? The GitHub webhook is refused until you paste the new secret there.",
   "Linear tạo signing secret cho mỗi webhook. Tạo webhook ở bước 4, rồi dán secret đó vào đây: secret được gửi tới host {host} và chỉ giữ ở đó.":
     "Linear makes a signing secret for each webhook. Create the webhook in step 4, then paste that secret here: it is sent to host {host} and kept only there.",
+  // who decided a Task (IKE-223)
+  "Duyệt bởi: không rõ": "Decided by: not recorded",
+  "bạn, trên Desktop": "you, on the Desktop",
+  "bạn, qua Discord": "you, through Discord",
+  "bạn, trên điện thoại {name}": "you, on the phone {name}",
+  "quy tắc của monitor {id}": "the rule of monitor {id}",
+  "extension {id}": "extension {id}",
+  "Plan {id}": "Plan {id}",
+  "Duyệt bởi {who}": "Decided by {who}",
+  "yêu cầu API của token {name}": "an API request of the token {name}",
+  "đề xuất của monitor {id}": "a proposal of monitor {id}",
+  "đề xuất của bot Discord": "a proposal of the Discord bot",
+  "đề xuất từ trang điện thoại": "a proposal from the phone page",
+  "Duyệt bởi {who}, từ {from}": "Decided by {who}, from {from}",
 };

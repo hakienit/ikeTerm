@@ -36,6 +36,8 @@ export type WorkflowRun = {
   createdAt: string;
   endedAt?: string;
   decidedBy: string;
+  /** The queue the run waited in before approval (IKE-223). */
+  origin?: string;
   trace: RunTrace;
   /** How the steps were started; none for a run from before the host kept it. */
   settings?: StartedWith;

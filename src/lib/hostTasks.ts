@@ -21,7 +21,8 @@ export const applyHostTaskEvent = (tasks: Task[], e: TaskEvent): Task[] => apply
 export const rootsOf = (runs: { taskId: string }[]): Set<string> => new Set(runs.map((r) => r.taskId));
 
 /** What the executions of a Task say in one word, the newest first. */
-export type ExecutionLine = { id: string; attempt: number; state: string; result: string | null; failure: string | null };
+/** `decidedBy`: who decided the run starts (IKE-223), none for a run from before. */
+export type ExecutionLine = { id: string; attempt: number; state: string; result: string | null; failure: string | null; decidedBy?: string };
 
 const OUTCOME: Record<string, string> = { succeeded: "xong", failed: "hỏng", cancelled: "đã hủy", limit_reached: "chạm giới hạn" };
 
@@ -43,6 +44,7 @@ export function executionsOf(executions: Execution[]): ExecutionLine[] {
             : "đang chạy",
       result: e.result ?? null,
       failure: e.failure ?? null,
+      ...(e.decidedBy ? { decidedBy: e.decidedBy } : {}),
     }));
 }
 

@@ -699,7 +699,7 @@ test("Agents, Dòng thời gian: the host's events newest first under their day 
     ...Array.from({ length: 100 }, (_, i) => ({ ...ev(2 + i, "2026-12-06", "agent.status", { status: i % 2 ? "busy" : "idle" }), session: "27e15b81-36e8" })),
     exited(102, "2026-12-07", "Login fix", 0.25),
     exited(103, "2026-12-07", "Shell run", null),
-    ev(104, "2026-12-07", "task.created", { title: "Docs" }),
+    ev(104, "2026-12-07", "task.created", { title: "Docs", observed: "new", decidedBy: "rule:hm-1", origin: null }),
   ];
   await boot(page, { timeline } as any);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
@@ -707,6 +707,8 @@ test("Agents, Dòng thời gian: the host's events newest first under their day 
   const view = page.getByTestId("host-timeline");
   const rows = view.getByTestId("timeline-event");
   await expect(rows.first()).toContainText("task.created");
+  // who decided the work is said on the line (IKE-223)
+  await expect(rows.first()).toContainText("Docs · new · Duyệt bởi quy tắc của monitor hm-1");
   await expect(rows.nth(3)).toContainText("27e15b81 · busy");
   await expect(rows.nth(1)).toContainText("Shell run");
   await expect(rows.nth(1)).not.toContainText("$");
@@ -1039,7 +1041,7 @@ test("Agents, Task: the Tasks of this machine and of a remote host, apart, with 
         stages: [],
       },
     ],
-    executions: { "local/tk-1": [exec("tk-1", 1, { outcome: "succeeded", result: "All good here" })] },
+    executions: { "local/tk-1": [exec("tk-1", 1, { outcome: "succeeded", result: "All good here", decidedBy: "desktop" })] },
     hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
     remote: {
       h1: {
@@ -1059,8 +1061,11 @@ test("Agents, Task: the Tasks of this machine and of a remote host, apart, with 
   await view.getByTestId("task-tk-1").click();
   await expect.poll(async () => (await callsTo(page, "task_get")).at(-1)?.args).toEqual({ id: "tk-1" });
   await expect(view.getByTestId("task-detail")).toContainText("Prompt of Local old");
+  // a Task from before the host recorded who decided it says so (IKE-223)
+  await expect(view.getByTestId("task-decided")).toHaveText("Duyệt bởi: không rõ");
   await expect(view.getByTestId("task-exec-1")).toContainText("Lần 1 · xong");
   await expect(view.getByTestId("task-exec-1")).toContainText("All good here");
+  await expect(view.getByTestId("task-exec-1")).toContainText("Duyệt bởi bạn, trên Desktop");
 
   // a remote host: its own list, asked by its id; the same task id is another Task there
   await page.getByRole("combobox", { name: "Host" }).click();
@@ -1093,6 +1098,7 @@ test("Agents, Task: the Tasks of this machine and of a remote host, apart, with 
   expect(ran.env).toBeUndefined();
   expect(ran.account).toBeUndefined();
   await expect(view.getByTestId("task-detail")).toContainText("Check the build");
+  await expect(view.getByTestId("task-decided")).toHaveText("Duyệt bởi bạn, trên Desktop");
 
   // a Task that has not run is run from its page, with the same level and limits dialog
   await view.getByRole("button", { name: "Chạy", exact: true }).click();

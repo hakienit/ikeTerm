@@ -8,6 +8,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { PickSelect } from "@/components/PickSelect";
+import { decidedText } from "@/components/HostTasksView";
 import { tr } from "@/lib/i18n";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
 import { LOCAL_HOST } from "@/lib/workflows";
@@ -47,6 +48,8 @@ export function summary(e: LogEvent): string {
     (v) => typeof v === "string" && v,
   );
   const parts = [name, ...new Set(states)];
+  // who decided the work (IKE-223): on `task.created` and `execution.started`
+  if (typeof d.decidedBy === "string") parts.push(decidedText(d.decidedBy, typeof d.origin === "string" ? d.origin : null));
   if (e.type === "execution.exited" && typeof x.costUsd === "number") parts.push(tr("{cost} · {turns} lượt", { cost: usd(x.costUsd), turns: x.turns ?? 0 }));
   if (states.length === 0) {
     // a kind with no state: its plain fields, as the host wrote them (a pid, an exit code, a count)
