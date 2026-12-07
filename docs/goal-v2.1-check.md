@@ -5,7 +5,7 @@ Ngày 2026-12-07. Ticket IKE-221. So `docs/product-goal-v2.1.md` với code hi�
 ## Mốc kiểm
 
 - Code: `main` ở 469cfa1.
-- CI `ci.yml` xanh gần nhất lúc viết: run 47819531287 (d47cf1f). Run của 469cfa1 (chỉ thêm test QA và tài liệu) đang chạy. Job `test` chạy `cargo test` trên macOS, Windows và Ubuntu. Lint và e2e Playwright chỉ chạy trên macOS (`ci.yml` dòng 41 và 57).
+- CI `ci.yml` xanh trên 469cfa1: run 47828196571. Job `test` chạy `cargo test` trên macOS, Windows và Ubuntu. Lint và e2e Playwright chỉ chạy trên macOS (`ci.yml` dòng 41 và 57).
 - `real-app-e2e.yml` chỉ chạy khi gọi tay (`on: workflow_dispatch`). Lần xanh gần nhất là run 47624405904, ngày 2026-12-06, trên 598d8ba. Run này có sau D1 bước 1 (211d292) nhưng trước D2, D3, toàn bộ P8 và IKE-195, và chưa chạy lại từ đó.
 - QA P8 trên app thật: `docs/qa-p8.html`, IKE-218.
 
@@ -202,3 +202,9 @@ Theo luật của v2.1, lỗ hổng của bốn điều cốt lõi làm trước
 11. **C2. Advanced Recovery.** Lần chạy bị `lost` có thể chạy tiếp hoặc chạy lại từ bước hỏng, sau khi người dùng duyệt.
 12. **C3. Agent con qua host (M3).** Agent đề xuất task con và host xếp chúng vào hàng chờ duyệt, không cho agent nối thẳng vào host.
 13. **C4. Agent Evaluations, Memory Management, Multi-Host Load Balancing.** Để sau, chỉ khi người dùng chọn.
+
+## 8. Quyết định của người dùng (2026-12-07)
+
+Người dùng duyệt cả 13 việc vào P9: A1 đến A6, B1 đến B3, C1 đến C4. Em đã khuyên để C4 sau P9, nhưng người dùng vẫn chọn đưa vào.
+
+Ticket: IKE-222 (P9), con IKE-223 (A1) đến IKE-235 (C4), đúng thứ tự ở mục 7. Thứ tự làm: nhóm A, rồi nhóm B, rồi nhóm C. Trước khi làm mỗi việc, em hỏi spec của việc đó bằng tiếng Việt.
