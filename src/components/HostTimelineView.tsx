@@ -22,7 +22,7 @@ const PAGE = 100;
 /** The groups of the filter: the starts of the event types each keeps. */
 const KINDS = {
   all: [],
-  tasks: ["task.", "execution."],
+  tasks: ["task.", "execution.", "review."],
   flows: ["wfrun.", "plan."],
   gates: ["gate."],
   sessions: ["session.", "agent.", "client.", "state."],
@@ -33,7 +33,7 @@ type Kind = keyof typeof KINDS;
 
 const usd = (n: number) => `$${n < 0.01 && n > 0 ? n.toFixed(4) : n.toFixed(2)}`;
 
-const NAMES = ["title", "run", "plan", "task", "monitor"];
+const NAMES = ["title", "run", "plan", "task", "monitor", "branch"];
 const STATES = ["status", "state", "at", "stepState", "observed", "outcome", "reason"];
 
 /** What a line says in a few words: what it is about (a title, else an id), its state, what a run cost; else its plain fields. */

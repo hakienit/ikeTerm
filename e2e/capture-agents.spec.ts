@@ -992,3 +992,60 @@ test("q quality", async ({ page }) => {
   await mark(page, page.getByRole("dialog"));
   await page.screenshot({ path: `${OUT}/58-q7-close${SUF}.png` });
 });
+
+test("l3 task review and pull request", async ({ page }) => {
+  const file = (path: string, more: Record<string, unknown> = {}) => ({
+    path,
+    status: "M",
+    added: 12,
+    removed: 3,
+    committed: true,
+    uncommitted: false,
+    ...more,
+  });
+  await installTauri(page, {
+    hostTasks: [
+      {
+        id: "tk-1",
+        title: "Sửa lỗi đăng nhập",
+        prompt: "Form đăng nhập báo sai khi mật khẩu có dấu cách.",
+        cwd: "/w/app",
+        repo: null,
+        desired: "active",
+        observed: "succeeded",
+        createdAt: "2026-12-07T09:00:00Z",
+        updatedAt: "2026-12-07T09:20:00Z",
+        legacy: null,
+      },
+    ],
+    review: {
+      cwd: "/w/app",
+      branch: "main",
+      base: "origin/main",
+      bases: ["origin/develop", "origin/main"],
+      onBase: true,
+      blocked: null,
+      ahead: 0,
+      files: [
+        file("src/auth/login.ts", { committed: false, uncommitted: true }),
+        file("src/auth/login.test.ts", { status: "?", added: 24, removed: 0, committed: false, uncommitted: true }),
+      ],
+      forge: "github",
+      stamp: "s1",
+    },
+  } as Fake);
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const view = page.getByTestId("host-tasks");
+  await view.getByTestId("task-tk-1").click();
+  await view.getByRole("button", { name: "Xem thay đổi" }).click();
+  const dlg = page.getByTestId("task-review");
+  await dlg.getByRole("button", { name: "src/auth/login.ts" }).click();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${OUT}/67-l3-review${SUF}.png` });
+  await dlg.getByRole("button", { name: "Tạo PR…" }).click();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${OUT}/68-l3-create-pr${SUF}.png` });
+});

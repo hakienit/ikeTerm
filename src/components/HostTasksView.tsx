@@ -11,6 +11,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { HostChip } from "@/components/WorkflowRunsView";
 import { PickSelect } from "@/components/PickSelect";
 import { SandboxWarning } from "@/components/SandboxGuard";
+import { TaskReviewDialog } from "@/components/TaskReviewDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { executionsOf } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
@@ -52,6 +53,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
   const [rerunning, setRerunning] = useState<string | null>(null);
   const [approving, setApproving] = useState<string | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
   const hostName = (id: string) => (id === LOCAL_HOST ? tr("Máy này") : (w.hosts.find((h) => h.id === id)?.name ?? id));
   const remote = w.hosts.filter((h) => h.id !== LOCAL_HOST);
   const current = w.hosts.find((h) => h.id === w.hostId);
@@ -134,6 +136,11 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
                     </p>
                   </div>
                   <span className="ml-auto flex shrink-0 gap-1.5">
+                    {w.detail.task.observed !== "running" && (
+                      <Button size="xs" variant="outline" onClick={() => setReviewing(true)}>
+                        {tr("Xem thay đổi")}
+                      </Button>
+                    )}
                     {w.detail.task.observed === "running" ? (
                       <Button size="xs" variant="outline" onClick={() => void w.cancel(w.detail!.task.id)}>
                         {tr("Hủy")}
@@ -195,6 +202,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
           </div>
         </div>
       )}
+      {reviewing && w.detail && <TaskReviewDialog hostId={w.hostId} hostName={hostName(w.hostId)} task={w.detail.task} onClose={() => setReviewing(false)} />}
       {approving && (
         <TaskDialog
           host={hostName(w.hostId)}

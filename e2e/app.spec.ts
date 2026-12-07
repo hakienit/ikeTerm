@@ -916,6 +916,81 @@ test("Agents, Quy trình: a gate of a remote host is decided on that host, and e
   await expect.poll(connects).toBeGreaterThan(before);
 });
 
+test("Agents, Task: a Task's changes are reviewed as its pull request would hold them, and the PR is made only after the user confirms", async ({ page }) => {
+  const task = {
+    id: "tk-1",
+    title: "Fix login",
+    prompt: "Fix the login form",
+    cwd: "/w/app",
+    repo: null,
+    desired: "active",
+    observed: "succeeded",
+    createdAt: "2026-12-06T09:00:00Z",
+    updatedAt: "2026-12-06T09:00:00Z",
+    legacy: null,
+  };
+  const file = (path: string, more: Record<string, unknown> = {}) => ({
+    path,
+    status: "M",
+    added: 3,
+    removed: 1,
+    committed: false,
+    uncommitted: true,
+    ...more,
+  });
+  await boot(page, {
+    hostTasks: [task],
+    review: {
+      cwd: "/w/app",
+      branch: "main",
+      base: "origin/main",
+      bases: ["origin/main"],
+      onBase: true,
+      blocked: null,
+      ahead: 0,
+      files: [file("src/login.ts"), file("logo.png", { status: "?", added: null, removed: null })],
+      forge: "github",
+      stamp: "s1",
+    },
+    reviewMade: { url: "https://github.com/o/r/pull/7", branch: "ikt/fix-login" },
+    reviewFail: "create",
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const view = page.getByTestId("host-tasks");
+  await view.getByTestId("task-tk-1").click();
+  await view.getByRole("button", { name: "Xem thay đổi" }).click();
+  const dlg = page.getByTestId("task-review");
+  await expect(dlg).toContainText("main so với origin/main trong app, trên Máy này: 0 commit, 2 file.");
+  expect((await callsTo(page, "host_review_read"))[0].args).toEqual({ task: "tk-1", base: null });
+  await expect(dlg.getByRole("button", { name: "logo.png" })).toContainText("nhị phân");
+  await dlg.getByRole("button", { name: "src/login.ts" }).click();
+  await expect(dlg.getByLabel("Diff src/login.ts")).toContainText("+two");
+  // the confirm says what goes, where, and with whose login; nothing is made before it
+  await dlg.getByRole("button", { name: "Tạo PR…" }).click();
+  await expect(dlg.getByRole("textbox", { name: "Nhánh mới" })).toHaveValue("ikt/fix-login");
+  await expect(dlg.getByRole("textbox", { name: "Tiêu đề" })).toHaveValue("Fix login");
+  await expect(dlg).toContainText("PR gồm cả nhánh so với origin/main");
+  await expect(dlg).toContainText("Commit 2 file chưa commit: src/login.ts, logo.png");
+  await expect(dlg).toContainText("PR tạo bằng đăng nhập gh của host Máy này.");
+  expect(await callsTo(page, "host_review_pr_create")).toHaveLength(0);
+  const reads = (await callsTo(page, "host_review_read")).length;
+  await dlg.getByRole("button", { name: "Tạo PR", exact: true }).click();
+  // a failed push: the error shows, the folder is read again, and the next create carries what was read now
+  await expect(dlg).toContainText("push failed");
+  await expect.poll(async () => (await callsTo(page, "host_review_read")).length).toBe(reads + 1);
+  await expect(dlg).toContainText("ikt/fix-login so với origin/main");
+  await dlg.getByRole("button", { name: "Tạo PR…" }).click();
+  await expect(dlg).toContainText("Commit đẩy thẳng lên origin/ikt/fix-login.");
+  await dlg.getByRole("button", { name: "Tạo PR", exact: true }).click();
+  await expect(dlg).toContainText("Đã tạo PR từ nhánh ikt/fix-login.");
+  const made = (await callsTo(page, "host_review_pr_create")).map((c) => c.args);
+  expect(made[0]).toEqual({ task: "tk-1", stamp: "s1", base: "origin/main", branch: "ikt/fix-login", title: "Fix login", body: "Fix the login form" });
+  expect(made[1]).toMatchObject({ stamp: "s2", branch: null });
+  await dlg.getByRole("button", { name: "https://github.com/o/r/pull/7" }).click();
+  await expect.poll(async () => (await callsTo(page, "plugin:opener|open_url")).at(-1)?.args.url).toBe("https://github.com/o/r/pull/7");
+});
+
 test("Agents, Task: the Tasks of this machine and of a remote host, apart, with what ran; steps of a run stay out", async ({ page }) => {
   const task = (id: string, title: string, at: string, more: Record<string, unknown> = {}) => ({
     id,

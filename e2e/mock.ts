@@ -28,6 +28,9 @@ export type Fake = {
   remote?: Record<string, { workflows: any[]; runs: any[]; gates: any[]; tasks?: any[] }>;
   /** The Tasks of this machine's host (`task_list`); a remote host's are in `remote[id].tasks`. `task_get` answers with `executions[taskId]`. */
   hostTasks?: any[];
+  review?: any;
+  reviewMade?: { url: string; branch: string };
+  reviewFail?: "read" | "create" | null;
   /** The Plans each host holds, by host id (`local` for this machine); `plan_decide` and `plan_cancel` change their state. */
   plans?: Record<string, any[]>;
   /** Why `execution_run` refuses. */
@@ -967,6 +970,20 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           stages: [],
           ...(r.stages?.length ? { progress: { done: r.stages.filter((s: any) => s.state === "succeeded").length, total: r.stages.length } } : {}),
         })),
+      // a Task's pull request (IKE-199): `review` is what the host reads; a create answers with `reviewMade` or fails with `reviewFail`
+      host_review_read: (a) => {
+        if (state.reviewFail === "read") throw new Error("not a git repo");
+        return { ...state.review, base: a.base ?? state.review?.base ?? null };
+      },
+      host_review_diff: (a) => `diff --git a/${a.file} b/${a.file}\n@@ -1 +1,2 @@\n one\n+two\n`,
+      host_review_pr_create: () => {
+        if (state.reviewFail === "create") {
+          state.reviewFail = null;
+          state.review = { ...state.review, onBase: false, branch: "ikt/fix-login", stamp: "s2" };
+          throw new Error("push failed");
+        }
+        return state.reviewMade;
+      },
       task_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.tasks ?? []) : (state.hostTasks ?? [])),
       task_get: (a) => {
         const task = (a.hostId ? state.remote?.[a.hostId]?.tasks : state.hostTasks)?.find((t: any) => t.id === a.id);
