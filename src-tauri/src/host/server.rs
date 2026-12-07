@@ -165,6 +165,7 @@ impl Server {
                         CAP_QUEUE.to_string(),
             CAP_MONITORS.to_string(),
             CAP_REVIEW.to_string(),
+            CAP_WEBHOOK.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -307,6 +308,7 @@ impl Server {
                     return;
                 }
             },
+            Command::MonitorWebhookSecret(a) => answer(id, self.tasks().and_then(|t| t.monitor_webhook_secret(&a, name))),
             Command::MonitorRuleApprove(a) => answer(id, self.tasks().and_then(|t| t.monitor_rule_approve(&a.id, name)).map(|monitor| HostMonitorOk { monitor })),
             // git in a large folder takes seconds: off this connection's thread too
             Command::ReviewRead(a) => match self.tasks().cloned() {

@@ -53,6 +53,9 @@ pub(super) struct HttpRequest {
     /// What follows `?` in the request line, as it came.
     pub(super) query: String,
     pub(super) auth: Option<String>,
+    /// A webhook's signature: GitHub's `X-Hub-Signature-256`, Linear's `Linear-Signature` (IKE-200).
+    pub(super) hub_signature: Option<String>,
+    pub(super) linear_signature: Option<String>,
     pub(super) body: Vec<u8>,
 }
 
@@ -84,6 +87,11 @@ pub(super) fn sha256_hex(s: &str) -> String {
 /// Reads one request: the head up to `HEAD_MAX`, then a body of `Content-Length` up to `BODY_MAX`, all before `deadline`. `check` sees the
 /// headers before any of the body is read.
 pub(super) fn read_request(s: &mut impl Read, deadline: Instant, check: impl Fn(&Head) -> Result<(), Reply>) -> Result<HttpRequest, Reply> {
+    read_request_max(s, deadline, BODY_MAX, check)
+}
+
+/// `read_request` with a body of up to `body_max`: a webhook's payload is signed whole, so it is read whole or refused.
+pub(super) fn read_request_max(s: &mut impl Read, deadline: Instant, body_max: usize, check: impl Fn(&Head) -> Result<(), Reply>) -> Result<HttpRequest, Reply> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let mut more = |buf: &mut Vec<u8>| -> Result<(), Reply> {
@@ -121,6 +129,7 @@ pub(super) fn read_request(s: &mut impl Read, deadline: Instant, check: impl Fn(
     let (method, (path, query)) = (method.to_string(), path.split_once('?').unwrap_or((path, "")));
     let (path, query) = (path.to_string(), query.to_string());
     let (mut host, mut origin, mut auth, mut length) = (None::<String>, None::<String>, None::<String>, 0usize);
+    let (mut hub_signature, mut linear_signature) = (None::<String>, None::<String>);
     for l in lines {
         let Some((k, v)) = l.split_once(':') else { return Err(fail(400, "a bad header")) };
         let v = v.trim();
@@ -129,20 +138,22 @@ pub(super) fn read_request(s: &mut impl Read, deadline: Instant, check: impl Fn(
             "transfer-encoding" => return Err(fail(400, "send the body with Content-Length")),
             "host" => host = Some(v.to_string()),
             "authorization" => auth = Some(v.to_string()),
+            "x-hub-signature-256" => hub_signature = Some(v.to_string()),
+            "linear-signature" => linear_signature = Some(v.to_string()),
             "content-length" => length = v.parse().map_err(|_| fail(400, "a bad Content-Length"))?,
             _ => {}
         }
     }
     check(&Head { host: host.as_deref(), origin: origin.as_deref() })?;
-    if length > BODY_MAX {
-        return Err(fail(413, "the body is larger than 64 KiB"));
+    if length > body_max {
+        return Err(fail(413, format!("the body is larger than {} KiB", body_max / 1024)));
     }
     let mut body = buf.split_off(end + 4);
     while body.len() < length {
         more(&mut body)?;
     }
     body.truncate(length);
-    Ok(HttpRequest { method, path, query, auth, body })
+    Ok(HttpRequest { method, path, query, auth, hub_signature, linear_signature, body })
 }
 
 pub(super) fn write_reply(s: &mut impl Write, (status, body): Reply) {

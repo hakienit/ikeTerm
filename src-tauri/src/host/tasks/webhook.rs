@@ -1,0 +1,216 @@
+//! Webhooks in (IKE-200; docs/webhook-spec.md): GitHub or Linear tells the host something changed, and the monitor the URL names runs at
+//! its next tick instead of at its next turn. Nothing of the payload is read: the monitor fetches with the host's own token and compares as
+//! always, so its approval rules hold, and a webhook lost costs only time.
+//!
+//! The port listens on 127.0.0.1; `tailscale funnel` makes it public. It is the only port of the host the Internet may reach, so nothing is
+//! done before the signature holds, an unknown monitor and a bad signature get the same answer, and refusals are counted, never logged one
+//! by one. The server is the API's (`api.rs`): std only, bounded, `Connection: close`. Nothing here may panic.
+use super::api::{drain, fail, read_request_max, write_reply, Reply, CONNS_MAX, READ_WAIT, REQUEST_TIME};
+use super::Tasks;
+use crate::host::time::now_iso;
+use crate::host_proto::*;
+use serde_json::json;
+use std::collections::{HashMap, HashSet};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The port, fixed: the Funnel route points at it, so another one would break it without a word. Tests take a free one.
+#[cfg(not(test))]
+const PORT: u16 = 47824;
+#[cfg(test)]
+const PORT: u16 = 0;
+/// A webhook is signed whole, so it is read whole: GitHub's issue and pull request events are far below this.
+const BODY_MAX: usize = 1024 * 1024;
+/// Woken runs of one monitor are at least this far apart: a burst of events gives one run, and the next tick after it one more.
+#[cfg(not(test))]
+const WAKE_FLOOR: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const WAKE_FLOOR: Duration = Duration::from_millis(0);
+
+/// The keychain name of a monitor's webhook secret.
+pub(super) fn secret_name(id: &str) -> String {
+    format!("webhook:{id}")
+}
+
+#[derive(Default)]
+pub struct Hooks {
+    /// The port it listens on, or why it does not.
+    port: Mutex<Option<Result<u16, String>>>,
+    /// Monitors a webhook woke, not run yet.
+    woken: Mutex<HashSet<String>>,
+    /// When each monitor last ran because of one, for the floor.
+    ran: Mutex<HashMap<String, Instant>>,
+    /// When each monitor last took one, and how many were refused for it.
+    seen: Mutex<HashMap<String, (Option<String>, u64)>>,
+    /// Refusals of a monitor this host does not have, or of no monitor at all.
+    refused: AtomicU64,
+}
+
+/// `sha256=<hex>` (GitHub) or `<hex>` (Linear), checked in constant time against the HMAC-SHA256 of the body.
+fn signed(secret: &str, body: &[u8], signature: &str) -> bool {
+    let hex = signature.trim().strip_prefix("sha256=").unwrap_or(signature.trim());
+    let Some(tag) = (0..hex.len()).step_by(2).map(|i| hex.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok())).collect::<Option<Vec<u8>>>() else { return false };
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+    ring::hmac::verify(&key, body, &tag).is_ok()
+}
+
+impl Tasks {
+    /// Listens for webhooks once a monitor takes them. A port taken is said on every webhook monitor, not hidden behind another port.
+    pub(super) fn webhook_listen(&self) {
+        let hooks = &self.monitors.hooks;
+        let mut port = hooks.port.lock().unwrap();
+        if matches!(*port, Some(Ok(_))) {
+            return;
+        }
+        let listener = match TcpListener::bind(("127.0.0.1", PORT)).and_then(|l| l.set_nonblocking(true).map(|_| l)) {
+            Ok(l) => l,
+            Err(e) => {
+                *port = Some(Err(format!("port {PORT} is taken or refused: {e}")));
+                let _ = self.log.append(None, "webhook.failed", json!({ "port": PORT, "reason": e.to_string() }));
+                return;
+            }
+        };
+        let bound = listener.local_addr().map(|a| a.port()).unwrap_or(PORT);
+        *port = Some(Ok(bound));
+        let _ = self.log.append(None, "webhook.listening", json!({ "port": bound }));
+        let me = self.me.clone();
+        let conns = Arc::new(AtomicUsize::new(0));
+        std::thread::spawn(move || loop {
+            match listener.accept() {
+                Ok((s, _)) => {
+                    let Some(t) = me.upgrade() else { break };
+                    if conns.fetch_add(1, Ordering::Relaxed) >= CONNS_MAX {
+                        conns.fetch_sub(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    let conns = conns.clone();
+                    std::thread::spawn(move || {
+                        t.webhook_serve(s);
+                        conns.fetch_sub(1, Ordering::Relaxed);
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if me.strong_count() == 0 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(200)),
+            }
+        });
+    }
+
+    fn webhook_serve(&self, mut s: TcpStream) {
+        let _ = s.set_nonblocking(false);
+        let _ = s.set_read_timeout(Some(READ_WAIT));
+        let _ = s.set_write_timeout(Some(READ_WAIT));
+        // what comes through Funnel names the tailnet's host: no Host check, the signature is the whole gate
+        let reply = match read_request_max(&mut s, Instant::now() + REQUEST_TIME, BODY_MAX, |_| Ok(())) {
+            Ok(req) => self.webhook_take(&req.method, &req.path, req.hub_signature.as_deref(), req.linear_signature.as_deref(), &req.body),
+            Err(r) => r,
+        };
+        write_reply(&mut s, reply);
+        drain(&mut s);
+    }
+
+    /// One webhook: the monitor of `/webhook/<id>`, signed as its source signs, wakes if it is on.
+    pub(super) fn webhook_take(&self, method: &str, path: &str, hub: Option<&str>, linear: Option<&str>, body: &[u8]) -> Reply {
+        let hooks = &self.monitors.hooks;
+        let refused = || (401, json!({ "error": "refused" }));
+        let Some(id) = path.strip_prefix("/webhook/").filter(|id| method == "POST" && !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) else {
+            hooks.refused.fetch_add(1, Ordering::Relaxed);
+            return fail(404, "not found");
+        };
+        let m = self.store.monitors().ok().and_then(|l| l.into_iter().map(|(m, _)| m).find(|m| m.id == id));
+        let secret = m.as_ref().and_then(|_| crate::keychain::get(self.store.dir(), &secret_name(id)));
+        let ok = match (m.as_ref().and_then(|m| m.webhook.as_deref()), secret) {
+            (Some("github"), Some(k)) => hub.is_some_and(|sig| sig.starts_with("sha256=") && signed(&k, body, sig)),
+            (Some("linear"), Some(k)) => linear.is_some_and(|sig| signed(&k, body, sig)),
+            _ => false,
+        };
+        let Some(m) = m.filter(|_| ok) else {
+            match self.store.monitors().ok().filter(|l| l.iter().any(|(m, _)| m.id == id)) {
+                Some(_) => hooks.seen.lock().unwrap().entry(id.to_string()).or_default().1 += 1,
+                None => drop(hooks.refused.fetch_add(1, Ordering::Relaxed)),
+            }
+            return refused();
+        };
+        hooks.seen.lock().unwrap().entry(m.id.clone()).or_default().0 = Some(now_iso());
+        if m.on {
+            hooks.woken.lock().unwrap().insert(m.id.clone());
+        }
+        (202, json!({ "ok": true }))
+    }
+
+    /// Whether a webhook woke the monitor and its floor has passed: the mark goes now, before its fetch, so one that comes during the
+    /// fetch gives one more run.
+    pub(super) fn webhook_woke(&self, id: &str) -> bool {
+        let hooks = &self.monitors.hooks;
+        let mut woken = hooks.woken.lock().unwrap();
+        let mut ran = hooks.ran.lock().unwrap();
+        if !woken.contains(id) || ran.get(id).is_some_and(|at| at.elapsed() < WAKE_FLOOR) {
+            return false;
+        }
+        woken.remove(id);
+        ran.insert(id.to_string(), Instant::now());
+        true
+    }
+
+    /// What the host says of a monitor's webhook, filled in where it shows a monitor.
+    pub(super) fn webhook_shown(&self, m: HostMonitor) -> HostMonitor {
+        if m.webhook.is_none() {
+            return m;
+        }
+        let hooks = &self.monitors.hooks;
+        let (at, refused) = hooks.seen.lock().unwrap().get(&m.id).cloned().unwrap_or_default();
+        let (port, error) = match hooks.port.lock().unwrap().clone() {
+            Some(Ok(p)) => (Some(p), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+        let secret = crate::keychain::get(self.store.dir(), &secret_name(&m.id)).is_some();
+        HostMonitor { webhook_secret: secret, webhook_port: port, webhook_error: error, webhook_at: at, webhook_refused: refused, ..m }
+    }
+
+    /// Keeps a monitor's webhook secret: the one given, or one made here and given back once. Never logged or sent again.
+    pub fn monitor_webhook_secret(&self, a: &MonitorWebhookSecret, client: &str) -> Result<MonitorWebhookSecretOk, ErrorBody> {
+        if client != CLIENT_DESKTOP {
+            return Err(super::err(ErrorCode::Forbidden, "the host's monitors are managed from the Desktop"));
+        }
+        if !self.store.monitors().map_err(super::from_store)?.iter().any(|(m, _)| m.id == a.id) {
+            return Err(super::err(ErrorCode::NotFound, format!("no monitor {}", a.id)));
+        }
+        let (value, made) = match &a.value {
+            Some(v) if (8..=256).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_graphic()) => (v.clone(), None),
+            Some(_) => return Err(super::err(ErrorCode::InvalidArgs, "a webhook secret is 8 to 256 printable characters, no spaces")),
+            None => {
+                let mut b = [0u8; 24];
+                getrandom::fill(&mut b).map_err(|e| super::err(ErrorCode::Internal, format!("no random bytes: {e}")))?;
+                let v: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                (v.clone(), Some(v))
+            }
+        };
+        crate::keychain::set(self.store.dir(), &secret_name(&a.id), &value).map_err(|_| super::err(ErrorCode::Internal, "the secret could not be kept"))?;
+        let _ = self.log.append(None, "monitor.webhook_secret", json!({ "monitor": a.id, "made": made.is_some() }));
+        Ok(MonitorWebhookSecretOk { made })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn githubs_published_signature_holds_and_a_changed_byte_does_not() {
+        let sig = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
+        assert!(signed("It's a Secret to Everybody", b"Hello, World!", sig));
+        assert!(!signed("It's a Secret to Everybody", b"Hello, World?", sig));
+        assert!(!signed("another", b"Hello, World!", sig));
+        assert!(!signed("It's a Secret to Everybody", b"Hello, World!", "sha256=zz"));
+        assert!(!signed("It's a Secret to Everybody", b"Hello, World!", ""));
+        // Linear signs the same way, without the prefix
+        assert!(signed("It's a Secret to Everybody", b"Hello, World!", &sig["sha256=".len()..]));
+    }
+}

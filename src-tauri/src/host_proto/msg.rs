@@ -210,6 +210,8 @@ pub enum Command {
     MonitorRuleApprove(IdRef),
     #[serde(rename = "monitor.test")]
     MonitorTest(HostMonitor),
+    #[serde(rename = "monitor.webhook_secret")]
+    MonitorWebhookSecret(MonitorWebhookSecret),
     // A task folder's pull request (IKE-199), from a proven Desktop only: what it would hold, one file's diff.
     #[serde(rename = "review.read")]
     ReviewRead(ReviewRead),
@@ -306,6 +308,8 @@ pub const CAP_EXTENSIONS: &str = "extensions";
 pub const CAP_MONITORS: &str = "monitors";
 /// `review.*` (IKE-199): the host reads what a task's folder would put in a pull request.
 pub const CAP_REVIEW: &str = "review";
+/// `monitor.webhook_secret` and a monitor's `webhook` (IKE-200): signed webhooks wake the host's monitors.
+pub const CAP_WEBHOOK: &str = "webhook";
 /// `api.request_*` on any host (IKE-207): the queue of proposals is no longer only the local API's.
 pub const CAP_QUEUE: &str = "queue";
 /// The host of this machine, which opens the local HTTP API and knows the `api.*` commands (Phase 7).
@@ -433,6 +437,48 @@ pub struct HostMonitor {
     /// The rule starts runs: approved, and nothing it binds changed since. Said by the host, never taken from a save.
     #[serde(default)]
     pub rule_on: bool,
+    /// A webhook wakes it (IKE-200): `github` or `linear`, signed with the monitor's own secret. None: the schedule only.
+    #[serde(default)]
+    pub webhook: Option<String>,
+    /// Said by the host, never taken from a save: whether it keeps the monitor's webhook secret, the port it takes webhooks on (none:
+    /// not listening, and `webhook_error` says why), when it last took one, and how many it refused since it started.
+    #[serde(default)]
+    pub webhook_secret: bool,
+    #[serde(default)]
+    pub webhook_port: Option<u16>,
+    #[serde(default)]
+    pub webhook_error: Option<String>,
+    #[serde(default)]
+    pub webhook_at: Option<String>,
+    #[serde(default)]
+    pub webhook_refused: u64,
+}
+
+/// The secret a monitor's webhook is signed with: the one given (Linear makes its own), or a new one the host makes and gives back once.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct MonitorWebhookSecret {
+    pub id: String,
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+impl std::fmt::Debug for MonitorWebhookSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MonitorWebhookSecret {{ id: {:?}, value: <hidden> }}", self.id)
+    }
+}
+
+/// The secret the host made, shown to the user once to paste into GitHub; none when the user gave it.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct MonitorWebhookSecretOk {
+    #[serde(default)]
+    pub made: Option<String>,
+}
+
+impl std::fmt::Debug for MonitorWebhookSecretOk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MonitorWebhookSecretOk {{ made: <hidden> }}")
+    }
 }
 
 /// A rule that starts the run of a monitor's change without asking (IKE-210), at most `perHour` an hour, with these settings and the

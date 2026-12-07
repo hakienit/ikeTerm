@@ -319,6 +319,7 @@ pub fn run() {
             pty_host::host_monitor_run,
             pty_host::host_monitor_test,
             pty_host::host_monitor_rule_approve,
+            pty_host::host_monitor_webhook_secret,
             pty_host::host_review_read,
             pty_host::host_review_diff,
             pty_host::host_review_pr_create,

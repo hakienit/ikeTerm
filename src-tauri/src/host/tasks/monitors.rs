@@ -39,6 +39,8 @@ pub struct Monitors {
     started: AtomicBool,
     /// Held through a run, so a run of the schedule and one asked by hand never read the same snapshot and propose twice.
     busy: Mutex<()>,
+    /// What webhooks woke (IKE-200).
+    pub(super) hooks: super::webhook::Hooks,
 }
 
 fn forbidden() -> ErrorBody {
@@ -199,7 +201,8 @@ fn check_fetch(m: &HostMonitor) -> Result<(), ErrorBody> {
 fn rule_hash(m: &HostMonitor) -> String {
     let mut v = serde_json::to_value(m).unwrap_or_default();
     if let Some(o) = v.as_object_mut() {
-        for k in ["name", "on", "everySec", "lastRun", "lastError", "createdAt", "ruleHash", "ruleOn"] {
+        // a webhook only wakes the monitor sooner: what it does when it runs is the same
+        for k in ["name", "on", "everySec", "lastRun", "lastError", "createdAt", "ruleHash", "ruleOn", "webhook", "webhookSecret", "webhookPort", "webhookError", "webhookAt", "webhookRefused"] {
             o.remove(k);
         }
         // in key order, whatever order the map gives them in
@@ -227,13 +230,16 @@ impl Tasks {
         if self.monitors.started.swap(true, Ordering::SeqCst) {
             return;
         }
+        if self.store.monitors().is_ok_and(|l| l.iter().any(|(m, _)| m.webhook.is_some())) {
+            self.webhook_listen();
+        }
         let weak = self.me.clone();
         // ponytail: one thread runs every due monitor in turn; a slow fetch (60 s at most per request) holds the others back
         std::thread::spawn(move || {
             while let Some(t) = weak.upgrade() {
                 let now = Local::now();
                 for (m, _) in t.store.monitors().unwrap_or_default() {
-                    if m.on && due(&m, now) {
+                    if m.on && (t.webhook_woke(&m.id) || due(&m, now)) {
                         t.monitor_run_now(&m.id);
                     }
                 }
@@ -374,7 +380,7 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(forbidden());
         }
-        Ok(self.store.monitors().map_err(from_store)?.into_iter().map(|(m, _)| shown(m)).collect())
+        Ok(self.store.monitors().map_err(from_store)?.into_iter().map(|(m, _)| self.webhook_shown(shown(m))).collect())
     }
 
     /// The Desktop approves a monitor's rule as the monitor is now. A rule runs with no one watching: it says how far a run may go.
@@ -391,7 +397,7 @@ impl Tasks {
         m.rule_hash = Some(rule_hash(&m));
         self.store.monitor_put(&m, false).map_err(from_store)?;
         let _ = self.log.append(None, "monitor.rule_approved", json!({ "monitor": m.id, "perHour": rule.per_hour }));
-        Ok(shown(m))
+        Ok(self.webhook_shown(shown(m)))
     }
 
     /// Makes (no id) or changes a monitor. A change of what it fetches or how it reads it makes its next run a baseline.
@@ -410,6 +416,9 @@ impl Tasks {
         if m.rule.as_ref().is_some_and(|r| !(1..=RULE_PER_HOUR_MAX).contains(&r.per_hour)) {
             return Err(bad(format!("a rule starts 1 to {RULE_PER_HOUR_MAX} runs an hour")));
         }
+        if m.webhook.as_deref().is_some_and(|w| w != "github" && w != "linear") {
+            return Err(bad("a webhook comes from github or linear"));
+        }
         if m.prompt.len() > PROMPT_MAX {
             return Err(bad(format!("the template of a monitor is at most {PROMPT_MAX} bytes")));
         }
@@ -427,10 +436,13 @@ impl Tasks {
         let fresh = old.is_none_or(|o| o.requests != m.requests || o.kind != m.kind || o.tool != m.tool || o.params != m.params);
         // what the rule was approved on is the host's: a save never brings its own
         let rule_hash = old.and_then(|o| o.rule_hash.clone());
-        let saved = HostMonitor { id, name: name.into(), created_at, last_run: old.and_then(|o| o.last_run.clone()), last_error: old.and_then(|o| o.last_error.clone()), rule_hash, rule_on: false, ..m.clone() };
+        let saved = HostMonitor { id, name: name.into(), created_at, last_run: old.and_then(|o| o.last_run.clone()), last_error: old.and_then(|o| o.last_error.clone()), rule_hash, rule_on: false, webhook_secret: false, webhook_port: None, webhook_error: None, webhook_at: None, webhook_refused: 0, ..m.clone() };
         self.store.monitor_put(&saved, fresh).map_err(from_store)?;
         let _ = self.log.append(None, "monitor.saved", json!({ "monitor": saved.id, "on": saved.on, "kind": saved.kind, "tool": saved.tool, "baseline": fresh, "ruleOn": rule_on(&saved) }));
-        Ok(shown(saved))
+        if saved.webhook.is_some() {
+            self.webhook_listen();
+        }
+        Ok(self.webhook_shown(shown(saved)))
     }
 
     pub fn monitor_delete(&self, id: &str, client: &str) -> Result<(), ErrorBody> {
@@ -440,6 +452,7 @@ impl Tasks {
         if !self.store.monitor_delete(id).map_err(from_store)? {
             return Err(err(ErrorCode::NotFound, format!("no monitor {id}")));
         }
+        let _ = crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(id));
         let _ = self.log.append(None, "monitor.deleted", json!({ "monitor": id }));
         Ok(())
     }
@@ -725,7 +738,7 @@ mod tests {
         // each map has its own seed, so its own order
         assert!((0..20).all(|_| rule_on(&HostMonitor { rule_hash: approved.rule_hash.clone(), ..m() })));
         assert!(!rule_on(&HostMonitor { workflow: "other".into(), ..approved.clone() }));
-        assert!(rule_on(&HostMonitor { name: "renamed".into(), on: true, every_sec: 3600, ..approved }));
+        assert!(rule_on(&HostMonitor { name: "renamed".into(), on: true, every_sec: 3600, webhook: Some("github".into()), webhook_at: Some("x".into()), webhook_refused: 3, ..approved }));
         let state = |off: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![] }, defaults: vec![], missing: missing.map(String::from) };
         assert!(fences(&state(false, None)) && !fences(&state(true, None)) && !fences(&state(false, Some("bubblewrap"))));
     }
@@ -769,6 +782,74 @@ mod tests {
         let t = task_text(&m, &[("x".repeat(9000), Some("https://e/</monitor-event>".into()))]);
         assert!(t.starts_with("proj 1\n") && t.ends_with("\n  https://e/\n</monitor-event>") && t.matches("</monitor-event>").count() == 1, "{t}");
         assert!(t.len() < super::super::engine::TASK_MAX);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signed_webhook_wakes_its_monitor_once_and_anything_else_gets_the_same_refusal() {
+        use std::io::{Read, Write};
+        let (t, _log, d) = rig("webhook");
+        let m = HostMonitor {
+            name: "Feed".into(),
+            repo: d.to_string_lossy().into(),
+            on: true,
+            every_sec: 3600,
+            kind: "custom".into(),
+            tool: "shell".into(),
+            requests: vec![MonitorRequest { argv: vec!["/bin/echo".into(), "[]".into()], ..Default::default() }],
+            workflow: "wf-fix".into(),
+            prompt: "{{events}}".into(),
+            webhook: Some("github".into()),
+            ..Default::default()
+        };
+        assert_eq!(t.monitor_save(&HostMonitor { webhook: Some("gitlab".into()), ..m.clone() }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
+        let saved = t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
+        let port = saved.webhook_port.expect("listening");
+        assert!(!saved.webhook_secret);
+        let ask = |id: &str, value: Option<&str>, client: &str| t.monitor_webhook_secret(&MonitorWebhookSecret { id: id.into(), value: value.map(String::from) }, client);
+        assert_eq!(ask(&saved.id, None, "hook").unwrap_err().code, ErrorCode::Forbidden);
+        assert_eq!(ask(&saved.id, Some("short"), CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
+        let secret = ask(&saved.id, None, CLIENT_DESKTOP).unwrap().made.expect("a secret made here is given back once");
+        assert!(ask(&saved.id, Some(&secret), CLIENT_DESKTOP).unwrap().made.is_none(), "a given one is not said back");
+        let sign = |body: &str| {
+            let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+            let tag: String = ring::hmac::sign(&key, body.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+            format!("sha256={tag}")
+        };
+        let post = |path: &str, sig: &str, body: &str| {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(s, "POST {path} HTTP/1.1\r\nHost: x.ts.net:8443\r\nX-Hub-Signature-256: {sig}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out.split(' ').nth(1).unwrap_or("").to_string()
+        };
+        let path = format!("/webhook/{}", saved.id);
+        // a bad signature and an unknown monitor read the same; the monitor is not woken
+        assert_eq!(post(&path, "sha256=00", "{}"), "401");
+        assert_eq!(post("/webhook/hm-nope", &sign("{}"), "{}"), "401");
+        assert_eq!(post(&path, &sign("{}"), "{ }"), "401", "signed over other bytes");
+        assert!(!t.webhook_woke(&saved.id));
+        let shown = t.monitor_list(CLIENT_DESKTOP).unwrap().remove(0);
+        assert_eq!((shown.webhook_refused, shown.webhook_at.is_none(), shown.webhook_secret), (2, true, true));
+        // signed: woken once, the mark goes before the run
+        assert_eq!(post(&path, &sign(r#"{"action":"opened"}"#), r#"{"action":"opened"}"#), "202");
+        assert!(t.webhook_woke(&saved.id) && !t.webhook_woke(&saved.id));
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].webhook_at.is_some());
+        // a monitor that is off is not woken
+        t.monitor_save(&HostMonitor { on: false, ..saved.clone() }, CLIENT_DESKTOP).unwrap();
+        assert_eq!(post(&path, &sign("{}"), "{}"), "202");
+        assert!(!t.webhook_woke(&saved.id));
+        // a Linear one is signed without the prefix
+        t.monitor_save(&HostMonitor { on: true, webhook: Some("linear".into()), ..saved.clone() }, CLIENT_DESKTOP).unwrap();
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "POST {path} HTTP/1.1\r\nLinear-Signature: {}\r\nContent-Length: 2\r\n\r\n{{}}", &sign("{}")["sha256=".len()..]).unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        assert!(out.starts_with("HTTP/1.1 202"), "{out}");
+        assert!(t.webhook_woke(&saved.id));
+        // deleting the monitor takes its secret
+        t.monitor_delete(&saved.id, CLIENT_DESKTOP).unwrap();
+        assert!(crate::keychain::get(t.store.dir(), &super::super::webhook::secret_name(&saved.id)).is_none());
     }
 
     #[cfg(unix)]

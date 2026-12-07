@@ -323,6 +323,17 @@ impl LinkCore {
     pub fn monitor_test(&self, m: HostMonitor) -> Result<Vec<Value>, String> {
         self.monitored()?.call::<MonitorTestOk>(Command::MonitorTest(m)).map(|o| o.items).map_err(failed)
     }
+    /// A monitor's webhook secret (IKE-200): kept on a host that knows `webhook`; one it made comes back once.
+    pub fn monitor_webhook_secret(&self, id: String, value: Option<String>) -> Result<Option<String>, String> {
+        let c = self.monitored()?;
+        if !c.hello.caps.iter().any(|x| x == CAP_WEBHOOK) {
+            return Err(crate::lang::tr(
+                "host này chưa nhận được webhook; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host cannot take webhooks yet; stop its terminals and open ikeTerm again to use the new host",
+            ));
+        }
+        c.call::<MonitorWebhookSecretOk>(Command::MonitorWebhookSecret(MonitorWebhookSecret { id, value })).map(|o| o.made).map_err(failed)
+    }
     pub fn monitor_rule_approve(&self, id: &str) -> Result<HostMonitor, String> {
         self.monitored()?.call::<HostMonitorOk>(Command::MonitorRuleApprove(IdRef { id: id.to_string() })).map(|o| o.monitor).map_err(failed)
     }
@@ -1223,6 +1234,11 @@ pub fn host_review_pr_create(
 #[tauri::command(async)]
 pub fn host_review_diff(link: State<HostLink>, host_id: Option<String>, task: String, base: String, file: String) -> Result<String, String> {
     link.core_for(host_id.as_deref())?.review_diff(ReviewDiff { task, base, file })
+}
+
+#[tauri::command(async)]
+pub fn host_monitor_webhook_secret(link: State<HostLink>, host_id: Option<String>, id: String, value: Option<String>) -> Result<Option<String>, String> {
+    link.core_for(host_id.as_deref())?.monitor_webhook_secret(id, value)
 }
 
 #[tauri::command(async)]
