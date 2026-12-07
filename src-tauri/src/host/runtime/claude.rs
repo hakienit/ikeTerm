@@ -741,6 +741,9 @@ impl RuntimeAdapter for ClaudeAdapter {
         // fenced from the host's files (IKE-202): the last --settings, after anything of the request's
         if let Some(dir) = &self.data_dir {
             spec.args.extend(["--settings".into(), sandbox::settings(dir).to_string()]);
+            for (k, v) in sandbox::gh_env(dir) {
+                spec.env.entry(k).or_insert(v);
+            }
         }
         let max = Duration::from_secs(req.limits.max_seconds.filter(|s| *s > 0).unwrap_or(DEFAULT_MAX_SECONDS));
         let cancelled = Arc::new(AtomicBool::new(false));

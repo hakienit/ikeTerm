@@ -92,6 +92,30 @@ pub fn missing() -> Option<&'static str> {
     })
 }
 
+/// What a run is given for GitHub, read outside the sandbox: on macOS the sandbox denies the keychain where `gh` keeps its token and where
+/// git's `osxkeychain` helper looks. `GH_TOKEN`, and git asking `gh` for HTTPS logins to github.com (after the helpers of the user's own
+/// config). Nothing when the sandbox is off, off macOS, when the host already has `GH_TOKEN` (the run inherits it), or when `gh` has no login.
+pub fn gh_env(data: &Path) -> Vec<(String, String)> {
+    if !cfg!(target_os = "macos") || load(data).off || std::env::var_os("GH_TOKEN").is_some() {
+        return vec![];
+    }
+    let mut cmd = std::process::Command::new("gh");
+    cmd.args(["auth", "token"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if let Some(p) = crate::pty::login_path() {
+        cmd.env("PATH", p);
+    }
+    let token = cmd.output().ok().filter(|o| o.status.success()).and_then(|o| String::from_utf8(o.stdout).ok()).map(|t| t.trim().to_string());
+    let Some(token) = token.filter(|t| !t.is_empty() && t.len() <= 255 && t.bytes().all(|b| b.is_ascii_graphic())) else {
+        return vec![];
+    };
+    let mut env = vec![("GH_TOKEN".to_string(), token)];
+    // a user's own GIT_CONFIG_COUNT is left as it is
+    if std::env::var_os("GIT_CONFIG_COUNT").is_none() {
+        env.extend([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "credential.https://github.com.helper"), ("GIT_CONFIG_VALUE_0", "!gh auth git-credential")].map(|(k, v)| (k.to_string(), v.to_string())));
+    }
+    env
+}
+
 /// The settings for a run of the host whose data folder is `data`. With the sandbox off they hold only the tools' rules: the user's own
 /// sandbox settings, if any, then stand.
 pub fn settings(data: &Path) -> Value {
@@ -129,6 +153,11 @@ pub fn settings(data: &Path) -> Value {
     if cfg.off {
         return v;
     }
+    let mut deny_read = vec![s(&data)];
+    // macOS: the login keychain, which `security` reads for anyone (Claude Code's own login is there); `gh` gets its token from the host
+    if cfg!(target_os = "macos") {
+        deny_read.extend(home.iter().map(|h| s(&h.join("Library/Keychains"))));
+    }
     v["sandbox"] = json!({
         "enabled": true,
         // the user's choice: no sandbox (Windows, Linux without bubblewrap) runs anyway, and Settings says so
@@ -139,7 +168,7 @@ pub fn settings(data: &Path) -> Value {
         // macOS: lets Go programs (`gh`) reach the system's TLS trust service; without it their HTTPS fails certificate checks
         "enableWeakerNetworkIsolation": true,
         "filesystem": {
-            "denyRead": [s(&data)],
+            "denyRead": deny_read,
             "allowRead": [s(&data.join(PROFILES))],
             "denyWrite": [s(&data)],
             "allowWrite": caches,
@@ -199,7 +228,8 @@ mod tests {
         let real = s(&std::fs::canonicalize(&d).unwrap());
         let sb = &v["sandbox"];
         assert_eq!((sb["enabled"].as_bool(), sb["allowUnsandboxedCommands"].as_bool(), sb["autoAllowBashIfSandboxed"].as_bool()), (Some(true), Some(false), Some(false)));
-        assert_eq!(sb["filesystem"]["denyRead"], json!([real]));
+        let keychains: Vec<String> = std::env::var_os("HOME").filter(|_| cfg!(target_os = "macos")).map(|h| s(&PathBuf::from(h).join("Library/Keychains"))).into_iter().collect();
+        assert_eq!(sb["filesystem"]["denyRead"], json!([vec![real.clone()], keychains].concat()), "the data folder, and on macOS the login keychain");
         assert_eq!(sb["filesystem"]["denyWrite"], json!([real]));
         assert_eq!(sb["filesystem"]["allowRead"], json!([s(&std::fs::canonicalize(&d).unwrap().join(PROFILES))]));
         assert_eq!(sb["network"]["strictAllowlist"], true);

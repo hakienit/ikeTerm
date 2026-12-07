@@ -151,6 +151,9 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
         spawn.env.insert(HOST_DIR_ENV.into(), dir.to_string_lossy().into_owned());
         // fenced from the host's files (IKE-202); the hooks, which tell the host what the run does, run outside the sandbox
         super::sandbox::into_argv(&mut spawn.argv, &super::sandbox::settings(dir)).map_err(RuntimeError::Invalid)?;
+        for (k, v) in super::sandbox::gh_env(dir) {
+            spawn.env.entry(k).or_insert(v);
+        }
     }
     if let Some(account) = &req.account {
         plain(account, "the account folder", 4096)?;

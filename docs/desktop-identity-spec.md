@@ -148,6 +148,18 @@ Chưa làm: thẻ duyệt trên điện thoại (bot Discord, trang điện tho�
 - Còn lại: mục Keychain của app khác vẫn đọc được từ lần chạy, trong đó có `gh` và thông tin đăng nhập của Claude Code (`Claude Code-credentials`). Người dùng chọn chặn cả Keychain với lần chạy, và host đưa `GH_TOKEN` cho lần chạy để `gh` vẫn chạy (IKE-205).
 - App cũ đang chạy host cũ: host cũ vẫn đọc Keychain. Sau khi app mới chuyển token bot đi, host cũ không thấy token nữa cho tới khi nó được khởi động lại.
 
+## 8c. Chặn Keychain với lần chạy (IKE-205, 2026-12-07)
+
+- Trên macOS, sandbox của lần chạy thêm `~/Library/Keychains` vào `denyRead`. Bash không đọc được mục Keychain nào, kể cả thông tin đăng nhập của Claude Code.
+- Host đọc `gh auth token` ngoài sandbox và đưa vào môi trường của lần chạy:
+  - `GH_TOKEN`, để `gh` chạy;
+  - `GIT_CONFIG_COUNT`/`KEY_0`/`VALUE_0`, thêm helper `!gh auth git-credential` cho HTTPS tới github.com, vì helper `osxkeychain` không đọc được Keychain nữa.
+- Không làm gì khi sandbox tắt, khi không phải macOS, khi host đã có `GH_TOKEN` (lần chạy thừa hưởng nó), hoặc khi `gh` chưa đăng nhập. `GIT_CONFIG_COUNT` có sẵn của người dùng thì giữ nguyên.
+- Đã thử thật với haiku:
+  - qua adapter của host: Keychain bị chặn ("could not be found"), `gh api user` trả đúng tên đăng nhập;
+  - với cùng môi trường: `git push` qua HTTPS một nhánh tạm vào repo thử riêng tư chạy được (nhánh đã xóa).
+- Chưa kiểm: git của GitLab hay máy chủ khác qua HTTPS (không có helper thay thế), và công cụ khác đọc Keychain.
+
 ## 9. B: chữ ký ở `hello` (IKE-203)
 
 Người dùng chọn B đầy đủ, với chữ ký Ed25519 (2026-12-07).
