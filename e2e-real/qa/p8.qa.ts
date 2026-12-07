@@ -9,6 +9,7 @@ import { execFileSync, spawn } from "child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
+import { linearListRequest } from "../../src/lib/linear.ts";
 import { alive, button, clickAndQuit, closeApp, events, hostInfo, invoke, openApp, printed, reset, stopHost, until } from "../session.ts";
 
 const SANDBOX = "https://github.com/hakienit/iketerm-qa-sandbox.git";
@@ -23,7 +24,7 @@ const sh = (cmd: string, args: string[], cwd = work) => execFileSync(cmd, args, 
 describe("P8 QA on the real app", function () {
   this.timeout(900000);
   let browser: any;
-  const cleanup: (() => void)[] = [];
+  const cleanup: (() => unknown)[] = [];
 
   before(() => mkdirSync(SHOTS, { recursive: true }));
   beforeEach(async () => {
@@ -40,7 +41,7 @@ describe("P8 QA on the real app", function () {
         console.log("event", e.type, JSON.stringify(e.data).slice(0, 400));
     for (const f of cleanup.splice(0).reverse()) {
       try {
-        f();
+        await f();
       } catch (e) {
         console.error("cleanup:", e);
       }
@@ -366,5 +367,83 @@ describe("P8 QA on the real app", function () {
     expect(text).to.not.include("no such Claude account");
     expect(text).to.not.include("Không có tài khoản Claude này");
     expect(JSON.parse(readFileSync(join(homedir(), ".iketerm-dev", "config.json"), "utf8")).claudeAccount).to.equal(undefined);
+  });
+
+  /** One call to Linear with the user's key, which is never printed or written anywhere but the test host's secrets file. */
+  const linear = async (query: string, variables: object = {}) => {
+    const r = await fetch("https://api.linear.app/graphql", {
+      method: "POST",
+      headers: { Authorization: process.env.LINEAR_API_KEY!, "Content-Type": "application/json" },
+      body: JSON.stringify({ query, variables }),
+    });
+    const j = await r.json();
+    if (j.errors) throw new Error(`linear: ${JSON.stringify(j.errors).slice(0, 300)}`);
+    return j.data;
+  };
+
+  it("item 8: Linear's signed webhook, through an ngrok tunnel, wakes a Linear monitor", async () => {
+    expect(process.env.LINEAR_API_KEY, "LINEAR_API_KEY").to.be.a("string");
+    const me = (await linear('query { viewer { id } teams(filter: { key: { eq: "IKE" } }) { nodes { id } } }')) as any;
+    const team = me.teams.nodes[0].id;
+    await open();
+    await giveFlow();
+    await invoke(browser, "secret_set", { name: "linear:api", value: process.env.LINEAR_API_KEY });
+    const req = linearListRequest("assigned");
+    const m = await invoke(browser, "host_monitor_save", {
+      monitor: issueMonitor({
+        name: `QA Linear ${stamp}`,
+        tool: "linear",
+        params: { events: "new,status" },
+        requests: [{ argv: req.argv, stdin: req.stdin ?? null, secret: req.secret ?? null }],
+        everySec: 3600,
+        webhook: "linear",
+      }),
+    });
+    await until("the baseline run", 90000, () => count("monitor.ran", m.id) >= 1);
+    const first = events().find((e) => e.type === "monitor.ran" && e.data?.monitor === m.id)!.data;
+    console.log("baseline", JSON.stringify(first));
+    expect(first.items, "the host read the assigned issues with the key").to.be.greaterThan(0);
+
+    const tunnel = spawn("ngrok", ["http", "47824", "--log", "stdout"], { stdio: "ignore" });
+    cleanup.push(() => tunnel.kill());
+    const pub: string = await until("the tunnel", 30000, async () => {
+      const r = await fetch("http://127.0.0.1:4040/api/tunnels");
+      return (await r.json()).tunnels?.find((t: any) => t.public_url?.startsWith("https://"))?.public_url;
+    });
+    const hook = (
+      await linear("mutation($i: WebhookCreateInput!) { webhookCreate(input: $i) { webhook { id secret } } }", {
+        i: { url: `${pub}/webhook/${m.id}`, teamId: team, resourceTypes: ["Issue"], label: `ikeTerm QA ${stamp}`, enabled: true },
+      })
+    ).webhookCreate.webhook;
+    cleanup.push(() =>
+      linear("mutation($id: String!) { webhookDelete(id: $id) { success } }", { id: hook.id }).then((d: any) =>
+        console.log("webhook deleted", d.webhookDelete.success),
+      ),
+    );
+    expect(hook.secret, "Linear made the signing secret").to.be.a("string");
+    // what the user pastes into the setup
+    await invoke(browser, "host_monitor_webhook_secret", { id: m.id, value: hook.secret });
+    expect((await invoke(browser, "host_monitor_list"))[0].webhookSecret).to.equal(true);
+
+    const made = (
+      await linear("mutation($i: IssueCreateInput!) { issueCreate(input: $i) { issue { id identifier } } }", {
+        i: { teamId: team, assigneeId: me.viewer.id, title: `QA P8 ${stamp}: Linear webhook (deleted at the end)` },
+      })
+    ).issueCreate.issue;
+    cleanup.push(() =>
+      linear("mutation($id: String!) { issueDelete(id: $id) { success } }", { id: made.id }).then((d: any) =>
+        console.log("issue deleted", d.issueDelete.success),
+      ),
+    );
+    console.log("issue", made.identifier);
+    const at = Date.now();
+    await until("Linear's delivery to wake the monitor", 120000, () => count("monitor.woken", m.id) >= 1 && count("monitor.ran", m.id) >= 2);
+    console.log("woken and ran after", Math.round((Date.now() - at) / 1000), "s");
+    await until("the proposal", 30000, async () =>
+      (await invoke(browser, "api_request_list", { state: "pending" })).some((r: any) => JSON.stringify(r).includes(made.identifier)),
+    );
+    const card = (await invoke(browser, "host_monitor_list"))[0];
+    console.log("card", card.webhookAt, card.webhookRefused);
+    expect([!!card.webhookAt, card.webhookRefused]).to.deep.equal([true, 0]);
   });
 });

@@ -68,7 +68,7 @@
 <tr><td>8</td><td>Webhook Linear (IKE-200)</td>
 <td><ol><li>Tạo monitor Linear chạy trên host, chọn webhook Linear.</li><li>Linear › Settings › API › Webhooks › New webhook với URL trong hộp, chọn Issues.</li><li>Dán signing secret của Linear vào hộp, Lưu secret.</li><li>Tạo một issue trên Linear.</li></ol></td>
 <td>Hộp báo "Đã có secret". Issue mới làm monitor chạy ngay. Linear không báo giao lỗi.</td>
-<td>Anh</td><td class="st wait">Chờ anh quyết</td></tr>
+<td>Tôi</td><td class="st ok">Đạt (qua ngrok)</td></tr>
 <tr><td>9</td><td>Cảnh báo Funnel của trang điện thoại</td>
 <td>Khi Funnel chỉ mở cổng webhook (mục 6), mở Cài đặt › Tích hợp › Điện thoại.</td>
 <td>Không có cảnh báo Funnel cho trang điện thoại. Nếu chạy thêm Funnel cho cổng 443 của trang điện thoại thì có cảnh báo, kèm số cổng.</td>
@@ -90,6 +90,7 @@
 <li><b>Mục 3</b>: quy tắc tối đa 1 lần mỗi giờ, quyền chỉ đọc, model haiku gửi kèm quy tắc (form chưa có ô model). Duyệt xong, issue mới làm host tự mở một lần chạy trong sandbox (macOS, sandbox bật); bản ghi của Claude cho thấy mọi câu trả lời đều từ <code>claude-haiku-5-5</code>. Issue thứ ba trong cùng giờ vào hàng chờ với lý do “1 runs in the last hour”.</li>
 <li><b>Mục 6 (phần GitHub) và 7</b>: tunnel ngrok tạm tới cổng 47824, webhook trên repo thử chỉ nhận sự kiện Issues. Ping của GitHub nhận 200 và thẻ hiện “Webhook at …”. Issue mới đánh thức monitor (có <code>monitor.woken</code>) và có đề xuất sau 31 giây: vì ping vừa đánh thức một lần, lần sau phải chờ sàn 30 giây. GitHub ghi lần giao issues là 200. Đổi secret trên GitHub rồi giao lại: host trả 401, đếm 1 lần từ chối, không đánh thức thêm. Chưa thử Funnel: proxy của Funnel khác ngrok.</li>
 <li><b>Dọn</b>: webhook trên repo thử đã xoá (còn 0), ngrok đã tắt, các issue thử đã đóng, PR thử đã đóng, host thử đã dừng, <code>~/.iketerm-dev</code> đã trả lại.</li>
+<li><b>Mục 8</b> (anh đồng ý chạy qua ngrok): monitor Linear chạy trên host, khoá Linear chỉ để trong file secrets của host thử. Tunnel ngrok tạm tới cổng 47824, webhook Linear trên team IKE chỉ nhận Issue, signing secret do Linear tạo được gửi vào host bằng <code>host_monitor_webhook_secret</code>. Issue mới IKE-220 giao cho mình đánh thức monitor (có <code>monitor.woken</code>) và có đề xuất chứa IKE-220 sau 4 giây; thẻ có giờ nhận webhook, 0 lần từ chối. Bước dán secret trong hộp chỉ thử trên bản giả lập (e2e). Dọn: webhook Linear đã xoá (còn 0), IKE-220 vào thùng rác, ngrok đã tắt.</li>
 <li><b>Ghi nhận ngoài P8</b>: trên bản app thử, tab Claude mặc định báo “ikeTerm has no such Claude account.” Chưa rõ nguyên nhân (có thể do cách chạy thử); đã ghi thành ticket IKE-219 để xem sau.</li>
 </ul>
 <img src="assets/qa-p8/01-timeline.png" alt="Dòng thời gian trên app thật: task QA P8 và chi phí $0.0096" style="max-width:100%;margin-top:8px">
