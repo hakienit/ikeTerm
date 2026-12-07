@@ -274,6 +274,24 @@ impl LinkCore {
             ))
         }
     }
+    /// A task's pull request (IKE-199): a host that knows `review`.
+    fn reviewed(&self) -> Result<&HostClient, String> {
+        self.check()?;
+        if self.client.hello.caps.iter().any(|c| c == CAP_REVIEW) {
+            Ok(&self.client)
+        } else {
+            Err(crate::lang::tr(
+                "host này chưa đọc được thay đổi của task; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host cannot read a task's changes yet; stop its terminals and open ikeTerm again to use the new host",
+            ))
+        }
+    }
+    pub fn review_read(&self, task: String, base: Option<String>) -> Result<ReviewOk, String> {
+        self.reviewed()?.call::<ReviewOk>(Command::ReviewRead(ReviewRead { task, base })).map_err(failed)
+    }
+    pub fn review_diff(&self, a: ReviewDiff) -> Result<String, String> {
+        self.reviewed()?.call::<ReviewDiffOk>(Command::ReviewDiff(a)).map(|o| o.diff).map_err(failed)
+    }
     /// Monitors the host runs itself (IKE-209): a host that knows `monitors`.
     fn monitored(&self) -> Result<&HostClient, String> {
         self.check()?;
@@ -1176,6 +1194,16 @@ pub fn host_monitor_run(link: State<HostLink>, host_id: Option<String>, id: Stri
 #[tauri::command(async)]
 pub fn host_monitor_test(link: State<HostLink>, host_id: Option<String>, monitor: HostMonitor) -> Result<Vec<Value>, String> {
     link.core_for(host_id.as_deref())?.monitor_test(monitor)
+}
+
+#[tauri::command(async)]
+pub fn host_review_read(link: State<HostLink>, host_id: Option<String>, task: String, base: Option<String>) -> Result<ReviewOk, String> {
+    link.core_for(host_id.as_deref())?.review_read(task, base)
+}
+
+#[tauri::command(async)]
+pub fn host_review_diff(link: State<HostLink>, host_id: Option<String>, task: String, base: String, file: String) -> Result<String, String> {
+    link.core_for(host_id.as_deref())?.review_diff(ReviewDiff { task, base, file })
 }
 
 #[tauri::command(async)]

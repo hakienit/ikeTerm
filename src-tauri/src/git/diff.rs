@@ -188,7 +188,7 @@ pub(super) fn file_diff_side(path: &str, file: &str, untracked: bool, ignore_ws:
 
 /// Status of each path, one after another so many agents do not start many git processes at once.
 /// A path that fails (moved or deleted) is left out of the result.
-#[tauri::command(async)]
+#[cfg_attr(feature = "gui", tauri::command(async))]
 pub fn worktree_status(paths: Vec<String>) -> HashMap<String, WorktreeStatus> {
     // eight git processes at a time: 10 repos with a few worktrees each ran 20 to 30 of them one after another
     paths
@@ -205,30 +205,30 @@ pub fn worktree_status(paths: Vec<String>) -> HashMap<String, WorktreeStatus> {
         .collect()
 }
 
-#[tauri::command(async)]
+#[cfg_attr(feature = "gui", tauri::command(async))]
 pub fn worktree_changes(path: String) -> Result<Vec<Change>, String> {
     Ok(parse_changes(&git(&path, &["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z"])?))
 }
 
 /// Tracked and untracked files of the worktree, relative to it. Ignored files are left out.
-#[tauri::command(async)]
+#[cfg_attr(feature = "gui", tauri::command(async))]
 pub fn worktree_files(path: String) -> Result<Vec<String>, String> {
     let out = git(&path, &["--no-optional-locks", "ls-files", "--cached", "--others", "--exclude-standard", "-z"])?;
     Ok(out.split('\0').filter(|f| !f.is_empty()).map(str::to_owned).collect())
 }
 
-#[tauri::command(async)]
+#[cfg_attr(feature = "gui", tauri::command(async))]
 pub fn file_read(path: String, file: String) -> Result<String, String> {
     read_source(&path, &file)
 }
 
-#[tauri::command(async)]
+#[cfg_attr(feature = "gui", tauri::command(async))]
 pub fn file_diff(path: String, file: String, untracked: bool, ignore_ws: bool, staged: Option<bool>) -> Result<String, String> {
     file_diff_side(&path, &file, untracked, ignore_ws, staged)
 }
 
 /// Diff size of each worktree against `repo`'s HEAD, one after another. A path that fails is left out.
-#[tauri::command(async)]
+#[cfg_attr(feature = "gui", tauri::command(async))]
 pub fn worktree_diffstat(repo: String, paths: Vec<String>) -> HashMap<String, DiffStat> {
     paths
         .into_iter()

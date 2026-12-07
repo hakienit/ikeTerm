@@ -164,6 +164,7 @@ impl Server {
                         CAP_EVENTS_PAGE.to_string(),
                         CAP_QUEUE.to_string(),
             CAP_MONITORS.to_string(),
+            CAP_REVIEW.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -307,6 +308,23 @@ impl Server {
                 }
             },
             Command::MonitorRuleApprove(a) => answer(id, self.tasks().and_then(|t| t.monitor_rule_approve(&a.id, name)).map(|monitor| HostMonitorOk { monitor })),
+            // git in a large folder takes seconds: off this connection's thread too
+            Command::ReviewRead(a) => match self.tasks().cloned() {
+                Err(e) => Response::from_error(id, e),
+                Ok(t) => {
+                    let (out, name) = (out.clone(), name.to_string());
+                    std::thread::spawn(move || drop(out.send(Frame::Res(answer(id, t.review_read(&a, &name))))));
+                    return;
+                }
+            },
+            Command::ReviewDiff(a) => match self.tasks().cloned() {
+                Err(e) => Response::from_error(id, e),
+                Ok(t) => {
+                    let (out, name) = (out.clone(), name.to_string());
+                    std::thread::spawn(move || drop(out.send(Frame::Res(answer(id, t.review_diff(&a, &name))))));
+                    return;
+                }
+            },
             Command::PhoneStatus(_) => answer(id, self.tasks().and_then(|t| t.phone_status(name))),
             Command::PhonePair(a) => answer(id, self.tasks().and_then(|t| t.phone_pair(&a.user_id, name))),
             Command::PhoneEnable(a) => answer(id, self.tasks().and_then(|t| t.phone_enable(a.enabled, name))),

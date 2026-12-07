@@ -24,7 +24,6 @@ pub mod host_proto;
 pub mod pty_host;
 #[cfg(feature = "gui")]
 mod dock;
-#[cfg(feature = "gui")]
 mod git;
 mod keychain;
 mod lang;
@@ -320,6 +319,8 @@ pub fn run() {
             pty_host::host_monitor_run,
             pty_host::host_monitor_test,
             pty_host::host_monitor_rule_approve,
+            pty_host::host_review_read,
+            pty_host::host_review_diff,
             pty_host::host_monitor_secret_push,
             extensions::extension_read,
             extensions::extension_clone,

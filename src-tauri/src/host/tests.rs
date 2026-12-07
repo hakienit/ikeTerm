@@ -1091,6 +1091,9 @@ mod service {
         assert_eq!(code_of(hook.call::<Empty>(Command::RoleDelete(IdRef { id: "dev".into() }))), ErrorCode::Forbidden);
         assert_eq!(code_of(hook.call::<Empty>(Command::WorkflowDelete(IdRef { id: "wf-1".into() }))), ErrorCode::Forbidden);
         assert_eq!(code_of(hook.call::<ImportedOk>(Command::FrameworkImport(FrameworkImport::default()))), ErrorCode::Forbidden);
+        // what a task folder would push (IKE-199) is read from the Desktop only
+        assert_eq!(code_of(hook.call::<ReviewOk>(Command::ReviewRead(ReviewRead { task: "t".into(), base: None }))), ErrorCode::Forbidden);
+        assert_eq!(code_of(hook.call::<ReviewDiffOk>(Command::ReviewDiff(ReviewDiff { task: "t".into(), base: "origin/main".into(), file: "a".into() }))), ErrorCode::Forbidden);
         assert!(desktop.call::<WfRunListOk>(Command::WfRunList(WfRunList::default())).unwrap().runs.is_empty());
         let started: WfRunOk = desktop.call(Command::WfRunStart(start)).unwrap();
         assert_eq!((started.run.state, started.run.decided_by.as_str()), (RunState::Running, "desktop"));
@@ -1405,7 +1408,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");

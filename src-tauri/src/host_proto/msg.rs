@@ -210,6 +210,11 @@ pub enum Command {
     MonitorRuleApprove(IdRef),
     #[serde(rename = "monitor.test")]
     MonitorTest(HostMonitor),
+    // A task folder's pull request (IKE-199), from a proven Desktop only: what it would hold, one file's diff.
+    #[serde(rename = "review.read")]
+    ReviewRead(ReviewRead),
+    #[serde(rename = "review.diff")]
+    ReviewDiff(ReviewDiff),
     /// How the host fences the runs it starts (cap "sandbox"), the Desktop only.
     #[serde(rename = "sandbox.get")]
     SandboxGet(Empty),
@@ -297,6 +302,8 @@ pub const CAP_WORKFLOWS: &str = "workflows";
 pub const CAP_EXTENSIONS: &str = "extensions";
 /// `monitor.*` (IKE-209): the host runs monitors of its own, and proposes what they find into its queue.
 pub const CAP_MONITORS: &str = "monitors";
+/// `review.*` (IKE-199): the host reads what a task's folder would put in a pull request.
+pub const CAP_REVIEW: &str = "review";
 /// `api.request_*` on any host (IKE-207): the queue of proposals is no longer only the local API's.
 pub const CAP_QUEUE: &str = "queue";
 /// The host of this machine, which opens the local HTTP API and knows the `api.*` commands (Phase 7).
@@ -469,6 +476,64 @@ impl std::fmt::Debug for MonitorSecret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "MonitorSecret {{ name: {:?}, value: <hidden> }}", self.name)
     }
+}
+
+/// The pull request a task's folder would make: against `base`, one of origin's branches; none means origin's default branch.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewRead {
+    pub task: String,
+    #[serde(default)]
+    pub base: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewDiff {
+    pub task: String,
+    pub base: String,
+    pub file: String,
+}
+
+/// One file a pull request from the folder would hold: committed on the branch since its base, not committed yet, or both.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewFile {
+    pub path: String,
+    /// `M` modified, `A` added, `D` deleted, `?` untracked.
+    pub status: String,
+    /// Lines added and removed; none for a binary file.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    pub committed: bool,
+    pub uncommitted: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ReviewDiffOk {
+    pub diff: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewOk {
+    pub cwd: String,
+    /// None: HEAD is detached.
+    pub branch: Option<String>,
+    /// `origin/<name>`. None: origin names no default branch and none was asked for, so the user picks one of `bases`.
+    pub base: Option<String>,
+    pub bases: Vec<String>,
+    /// The folder is on the base's own branch: a pull request needs a new one.
+    pub on_base: bool,
+    /// Why no pull request can be made now (detached, a merge or rebase going on), or none.
+    pub blocked: Option<String>,
+    /// Commits on the branch since its base.
+    pub ahead: u32,
+    pub files: Vec<ReviewFile>,
+    /// `github` or `gitlab`, from origin's URL; none: the diff only.
+    pub forge: Option<String>,
+    /// HEAD, the base and the folder's status, hashed: a pull request is made only from what was reviewed.
+    pub stamp: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

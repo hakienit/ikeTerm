@@ -5,28 +5,44 @@ use std::process::Command;
 use crate::pty::login_path;
 use crate::lang::tr;
 
+// The host (no `gui`) uses the runner, `diff` and `review` only: what reads a task's folder for a pull request (IKE-199).
+#[cfg(feature = "gui")]
 mod branches;
+#[cfg(feature = "gui")]
 mod checks;
+#[cfg(feature = "gui")]
 mod commit;
 mod diff;
+#[cfg(feature = "gui")]
 mod history;
+#[cfg(feature = "gui")]
 mod rebase;
+pub mod review;
+#[cfg(feature = "gui")]
 mod stash;
+#[cfg(feature = "gui")]
 mod worktrees;
-#[cfg(test)]
+#[cfg(all(test, feature = "gui"))]
 mod repo_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "gui"))]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "gui"))]
 mod real_tests;
 
+#[cfg(feature = "gui")]
 pub use branches::*;
+#[cfg(feature = "gui")]
 pub use checks::*;
+#[cfg(feature = "gui")]
 pub use commit::*;
 pub use diff::*;
+#[cfg(feature = "gui")]
 pub use history::*;
+#[cfg(feature = "gui")]
 pub use rebase::*;
+#[cfg(feature = "gui")]
 pub use stash::*;
+#[cfg(feature = "gui")]
 pub use worktrees::*;
 
 /// Runs `git -C path args…` and returns stdout without trailing whitespace. A failure returns git's own message.
