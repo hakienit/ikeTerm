@@ -1,50 +1,13 @@
 //! Monitors: the app decides what to fetch and how to read it; Rust runs the fetch command, keeps tokens (`keychain.rs`) and stores the
 //! monitor list. A token never reaches the UI and never goes on a command line.
-use std::io::{Read, Write};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
-
 use serde::Serialize;
+
+pub(crate) use crate::fetch::{run_capped, ExecOutput};
+use crate::fetch::{exec, safe_secret};
 use tauri::AppHandle;
 
 use crate::lang::tr;
 use crate::state::{data_dir, write_atomic};
-
-/// A fetch that prints more than this is cut off; monitors read lists, not dumps.
-const MAX_OUTPUT: usize = 4 << 20;
-
-#[derive(Serialize)]
-pub struct ExecOutput {
-    /// None when the command was killed for running too long.
-    pub(crate) code: Option<i32>,
-    pub(crate) stdout: String,
-    pub(crate) stderr: String,
-}
-
-/// `stdin` with `{{secret}}` replaced by the token. The token goes into a curl config line, so it must stay one quoted line.
-fn fill_secret(stdin: &str, secret: Option<&str>) -> Result<String, String> {
-    if !stdin.contains("{{secret}}") {
-        return Ok(stdin.to_string());
-    }
-    let value = secret.ok_or_else(|| tr("Chưa lưu token. Mở Cài đặt › Tích hợp.", "No token saved. Open Settings › Integrations."))?;
-    if !safe_secret(value) {
-        return Err(tr("Token có ký tự không hợp lệ.", "The token has characters that are not allowed."));
-    }
-    Ok(stdin.replace("{{secret}}", value))
-}
-
-/// No quote, backslash or line break: the value goes between double quotes in a curl config and a `security -i` line.
-fn safe_secret(value: &str) -> bool {
-    !value.is_empty() && !value.contains(['"', '\\', '\n', '\r'])
-}
-
-fn read_capped(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = from.by_ref().take(MAX_OUTPUT as u64).read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    })
-}
 
 /// Runs one fetch: `argv` in `cwd` with the login shell's PATH (so `glab` and `gh` are found), `stdin` written to it with
 /// the token named `secret` filled in, killed after `timeout_secs`.
@@ -55,50 +18,6 @@ pub fn monitor_exec(app: AppHandle, cwd: Option<String>, argv: Vec<String>, stdi
         None => None,
     };
     exec(cwd, argv, stdin, token, timeout_secs)
-}
-
-/// `monitor_exec` with the token itself.
-fn exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, token: Option<String>, timeout_secs: Option<u64>) -> Result<ExecOutput, String> {
-    let (program, args) = argv.split_first().ok_or("empty command")?;
-    let input = match stdin {
-        Some(text) => Some(fill_secret(&text, token.as_deref())?),
-        None => None,
-    };
-    let mut cmd = Command::new(crate::platform::program(program));
-    cmd.args(args);
-    if let Some(dir) = cwd.filter(|d| !d.is_empty()) {
-        cmd.current_dir(dir);
-    }
-    if let Some(path) = crate::pty::login_path() {
-        cmd.env("PATH", path);
-    }
-    crate::platform::hide_window(&mut cmd);
-    run_capped(cmd, input, Duration::from_secs(timeout_secs.unwrap_or(30).clamp(1, 300)))
-}
-
-/// Spawns `cmd` with piped output, writes `input` to its stdin, and kills it after `timeout`.
-pub(crate) fn run_capped(mut cmd: Command, input: Option<String>, timeout: Duration) -> Result<ExecOutput, String> {
-    let program = cmd.get_program().to_string_lossy().into_owned();
-    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| tr(format!("Không chạy được {program}: {e}"), format!("Cannot run {program}: {e}")))?;
-    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
-        pipe.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    }
-    let out = read_capped(child.stdout.take().ok_or("no stdout")?);
-    let err = read_capped(child.stderr.take().ok_or("no stderr")?);
-    let deadline = Instant::now() + timeout;
-    let code = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status.code();
-        }
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    Ok(ExecOutput { code, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
 }
 
 /// Saves a token in the data folder (macOS, Linux) or the Credential Manager (Windows). It never goes on a command line.
@@ -211,15 +130,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_secret_fills_the_placeholder_and_must_stay_one_quoted_line() {
-        assert_eq!(fill_secret("url = \"x\"\n", None).unwrap(), "url = \"x\"\n");
-        assert_eq!(fill_secret("header = \"Authorization: {{secret}}\"", Some("Basic abc=")).unwrap(), "header = \"Authorization: Basic abc=\"");
-        assert!(fill_secret("{{secret}}", None).is_err());
-        assert!(fill_secret("{{secret}}", Some("a\"b")).is_err());
-        assert!(fill_secret("{{secret}}", Some("a\nurl = \"evil\"")).is_err());
-    }
-
-    #[test]
     fn auth_status_lists_each_host_with_its_user_or_error() {
         let glab = "gitlab.com\n  x gitlab.com: API call failed: GET https://gitlab.com/api/v4/user: 401\n  ✓ REST API Endpoint: x\n  ! No token found (checked config file).\ngitlab.vinova.sg\n  ✓ Logged in to gitlab.vinova.sg as ike.hakien (keyring)\n  ✓ Token found: ****\n          \n   ERROR  \n  X could not authenticate to one or more of the configured GitLab instances.\n";
         let host = |h: &str, u: Option<&str>, e: Option<&str>| AuthHost { host: h.into(), user: u.map(Into::into), error: e.map(Into::into) };
@@ -234,17 +144,5 @@ mod tests {
     fn auth_status_detail_drops_token_lines() {
         let text = "gitlab.vinova.sg\n  ✓ Logged in to gitlab.vinova.sg as ike\n  ✓ Token found: ****\n";
         assert_eq!(auth_detail(text), "gitlab.vinova.sg\n✓ Logged in to gitlab.vinova.sg as ike");
-    }
-
-    #[test]
-    fn a_slow_command_is_killed_and_output_is_kept() {
-        if cfg!(windows) {
-            return;
-        }
-        let out = exec(None, vec!["/bin/sh".into(), "-c".into(), "echo hi; exec sleep 5".into()], None, None, Some(1)).unwrap();
-        assert_eq!(out.code, None);
-        assert_eq!(out.stdout, "hi\n");
-        let out = exec(None, vec!["/bin/sh".into(), "-c".into(), "cat".into()], Some("x={{secret}}".into()), None, Some(5));
-        assert!(out.is_err(), "a missing token stops the run before it starts");
     }
 }

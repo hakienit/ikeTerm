@@ -13,6 +13,7 @@ mod api;
 mod engine;
 #[cfg(test)]
 mod engine_tests;
+mod monitors;
 mod orchestrator;
 mod phone;
 mod phone_gateway;
@@ -74,6 +75,7 @@ pub struct Tasks {
     api: api::Api,
     phone: phone::Phone,
     phone_web: phone_web::PhoneWeb,
+    monitors: monitors::Monitors,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
     me: Weak<Tasks>,
 }
@@ -180,7 +182,7 @@ impl Tasks {
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.

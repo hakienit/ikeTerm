@@ -40,6 +40,7 @@ mod tailscale;
 mod open;
 #[cfg(feature = "gui")]
 mod device_import;
+mod fetch;
 mod platform;
 #[cfg(feature = "gui")]
 mod primary;

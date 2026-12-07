@@ -229,7 +229,16 @@ CREATE TABLE phone_web (
 "ALTER TABLE phone_web ADD COLUMN pin_hash TEXT;
  ALTER TABLE phone_web ADD COLUMN pin_salt TEXT;
  ALTER TABLE phone_web ADD COLUMN pin_wrong INTEGER NOT NULL DEFAULT 0;
- ALTER TABLE phone_web ADD COLUMN lan_approve_ip TEXT;"];
+ ALTER TABLE phone_web ADD COLUMN lan_approve_ip TEXT;",
+// 21: the host's own monitors (IKE-209): what the Desktop saved, what the last run saw, and when and how it last ran
+"CREATE TABLE host_monitors (
+    id TEXT PRIMARY KEY,
+    body TEXT NOT NULL,
+    snapshot TEXT,
+    last_run TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL
+);"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -424,6 +433,8 @@ fn db_err(e: rusqlite::Error) -> String {
 
 /// The pseudo token the phone bot's proposals are filed under (it is no row of `api_tokens`).
 pub const PHONE_TOKEN: &str = "phone-bot";
+/// The source of a proposal a host monitor made: `monitor:<id>` (IKE-207).
+pub const MONITOR_PREFIX: &str = "monitor:";
 /// A proposal made on the phone page is filed under `phone-web:<device id>`: revoking the phone rejects what it asked.
 pub const PHONE_WEB_PREFIX: &str = "phone-web:";
 
@@ -1217,6 +1228,9 @@ impl Store {
         if token_id == PHONE_TOKEN {
             return false;
         }
+        if let Some(id) = token_id.strip_prefix(MONITOR_PREFIX) {
+            return self.monitors().is_ok_and(|l| !l.iter().any(|(m, _)| m.id == id));
+        }
         if let Some(device) = token_id.strip_prefix(PHONE_WEB_PREFIX) {
             return self.phone_devices().is_ok_and(|l| !l.iter().any(|d| d.id == device));
         }
@@ -1310,6 +1324,53 @@ impl Store {
     pub fn api_request(&self, id: &str) -> Result<Option<ApiRequest>, String> {
         let c = self.conn.lock().unwrap();
         c.query_row(&format!("{API_REQUEST_SELECT} WHERE id = ?1"), [id], api_request_row).optional().map_err(db_err)
+    }
+
+    /// The host's monitors with what their last run saw (`snapshot`, JSON), oldest first.
+    pub fn monitors(&self) -> Result<Vec<(HostMonitor, Option<String>)>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id, body, snapshot, last_run, last_error, created_at FROM host_monitors ORDER BY created_at, rowid").map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| {
+                let body: String = r.get(1)?;
+                Ok((r.get::<_, String>(0)?, body, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?))
+            })
+            .map_err(db_err)?;
+        let mut out = vec![];
+        for row in rows {
+            let (id, body, snapshot, last_run, last_error, created_at) = row.map_err(db_err)?;
+            let m: HostMonitor = serde_json::from_str(&body).map_err(|e| format!("monitor {id}: {e}"))?;
+            out.push((HostMonitor { id, last_run, last_error, created_at, ..m }, snapshot));
+        }
+        Ok(out)
+    }
+
+    /// Saves what the Desktop gave; `fresh` forgets what the last run saw, so the next run is a baseline again.
+    pub fn monitor_put(&self, m: &HostMonitor, fresh: bool) -> Result<(), String> {
+        let body = serde_json::to_string(&HostMonitor { last_run: None, last_error: None, created_at: String::new(), ..m.clone() }).map_err(|e| e.to_string())?;
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "INSERT INTO host_monitors (id, body, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = ?2, snapshot = CASE WHEN ?4 THEN NULL ELSE snapshot END",
+            params![m.id, body, m.created_at, fresh],
+        )
+        .map(|_| ())
+        .map_err(db_err)
+    }
+
+    /// What a run saw and how it ended. `snapshot` none leaves the last one (a run that failed saw nothing).
+    pub fn monitor_ran(&self, id: &str, snapshot: Option<&str>, at: &str, error: Option<&str>) -> Result<(), String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE host_monitors SET snapshot = COALESCE(?2, snapshot), last_run = ?3, last_error = ?4 WHERE id = ?1", params![id, snapshot, at, error]).map(|_| ()).map_err(db_err)
+    }
+
+    /// Deletes a monitor, and rejects what it proposed that still waits. False when there was none.
+    pub fn monitor_delete(&self, id: &str) -> Result<bool, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let n = tx.execute("DELETE FROM host_monitors WHERE id = ?1", [id]).map_err(db_err)?;
+        tx.execute("UPDATE api_requests SET state = 'rejected', reason = 'the monitor was deleted', decided_at = ?1 WHERE token_id = ?2 AND state = 'pending'", params![now_iso(), format!("{MONITOR_PREFIX}{id}")]).map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(n > 0)
     }
 
     /// The newest 100, of one state when `state` is given.

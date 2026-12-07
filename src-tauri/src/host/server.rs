@@ -91,9 +91,9 @@ impl Server {
         }
     }
 
-    /// The phone bot or the phone page is listening: the host does not end for being idle.
+    /// The phone bot or the phone page is listening, or a monitor is on: the host does not end for being idle.
     pub fn phone_running(&self) -> bool {
-        self.tasks.as_ref().is_ok_and(|t| t.phone_running() || t.phone_web_running())
+        self.tasks.as_ref().is_ok_and(|t| t.phone_running() || t.phone_web_running() || t.monitors_on())
     }
 
     /// How many Task watchers are listed (tests: one that ended is dropped from the list at the next change).
@@ -163,6 +163,7 @@ impl Server {
                         CAP_DESKTOP_PROOF.to_string(),
                         CAP_EVENTS_PAGE.to_string(),
                         CAP_QUEUE.to_string(),
+            CAP_MONITORS.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -288,6 +289,11 @@ impl Server {
             Command::ApiRequestList(a) => answer(id, self.tasks().and_then(|t| t.api_request_list(&a, name)).map(|requests| ApiRequestListOk { requests })),
             Command::ApiRequestGet(a) => answer(id, self.tasks().and_then(|t| t.api_request_get(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::ApiRequestApprove(a) => answer(id, self.tasks().and_then(|t| t.api_request_approve(&a, name)).map(|request| ApiRequestOk { request })),
+            Command::MonitorList(_) => answer(id, self.tasks().and_then(|t| t.monitor_list(name)).map(|monitors| HostMonitorsOk { monitors })),
+            Command::MonitorSave(a) => answer(id, self.tasks().and_then(|t| t.monitor_save(&a, name)).map(|monitor| HostMonitorOk { monitor })),
+            Command::MonitorDelete(a) => answer(id, self.tasks().and_then(|t| t.monitor_delete(&a.id, name)).map(|_| Empty {})),
+            Command::MonitorRun(a) => answer(id, self.tasks().and_then(|t| t.monitor_run(&a.id, name)).map(|_| Empty {})),
+            Command::MonitorSecretSet(a) => answer(id, self.tasks().and_then(|t| t.monitor_secret_set(&a, name)).map(|_| Empty {})),
             Command::PhoneStatus(_) => answer(id, self.tasks().and_then(|t| t.phone_status(name))),
             Command::PhonePair(a) => answer(id, self.tasks().and_then(|t| t.phone_pair(&a.user_id, name))),
             Command::PhoneEnable(a) => answer(id, self.tasks().and_then(|t| t.phone_enable(a.enabled, name))),

@@ -97,6 +97,7 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
             // No session survived the last host: the Executions it left open are lost.
             tasks.reconcile();
             tasks.api_reconcile();
+            tasks.monitors_start();
             if opts.api {
                 tasks.api_enable();
                 tasks.phone_enable_host();

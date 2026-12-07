@@ -195,6 +195,17 @@ pub enum Command {
     ApiRequestApprove(ApiRequestApprove),
     #[serde(rename = "api.request_reject")]
     ApiRequestReject(IdRef),
+    // Monitors of the host (IKE-209), from a proven Desktop only: each is a command the host runs on a schedule.
+    #[serde(rename = "monitor.list")]
+    MonitorList(Empty),
+    #[serde(rename = "monitor.save")]
+    MonitorSave(HostMonitor),
+    #[serde(rename = "monitor.delete")]
+    MonitorDelete(IdRef),
+    #[serde(rename = "monitor.run")]
+    MonitorRun(IdRef),
+    #[serde(rename = "monitor.secret_set")]
+    MonitorSecretSet(MonitorSecret),
     /// How the host fences the runs it starts (cap "sandbox"), the Desktop only.
     #[serde(rename = "sandbox.get")]
     SandboxGet(Empty),
@@ -280,6 +291,8 @@ pub const CAP_DELEGATION: &str = "delegation";
 pub const CAP_WORKFLOWS: &str = "workflows";
 /// The host knows `extension.install`, `extension.list` and `extension.remove` (Phase 6).
 pub const CAP_EXTENSIONS: &str = "extensions";
+/// `monitor.*` (IKE-209): the host runs monitors of its own, and proposes what they find into its queue.
+pub const CAP_MONITORS: &str = "monitors";
 /// `api.request_*` on any host (IKE-207): the queue of proposals is no longer only the local API's.
 pub const CAP_QUEUE: &str = "queue";
 /// The host of this machine, which opens the local HTTP API and knows the `api.*` commands (Phase 7).
@@ -357,6 +370,71 @@ pub struct Attach {
 
 fn yes() -> bool {
     true
+}
+
+/// One fetch of a host monitor, built by the Desktop from the monitor's template: a command line, its stdin, and the name of the token the
+/// host fills into that stdin (`{{secret}}`), from its own data folder.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorRequest {
+    pub argv: Vec<String>,
+    #[serde(default)]
+    pub stdin: Option<String>,
+    #[serde(default)]
+    pub secret: Option<String>,
+}
+
+/// A monitor the host runs (IKE-209). `kind`, `tool`, `params` and `jiraHost` are those of `src/lib/monitor.ts`; `prompt` is its template
+/// (`{{events}}`, `{{count}}`, `{{monitor}}`, `{{tool}}`, `{{project}}`). What it finds becomes a proposal to run `workflow` in `repo`.
+/// `lastRun`, `lastError` and `createdAt` are the host's, and a save leaves them as they were.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HostMonitor {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub repo: String,
+    pub on: bool,
+    pub every_sec: u64,
+    pub kind: String,
+    pub tool: String,
+    #[serde(default)]
+    pub params: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub jira_host: Option<String>,
+    #[serde(default)]
+    pub requests: Vec<MonitorRequest>,
+    pub workflow: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub last_run: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct HostMonitorOk {
+    pub monitor: HostMonitor,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct HostMonitorsOk {
+    pub monitors: Vec<HostMonitor>,
+}
+
+/// A tracker token the host's monitors fill into their fetch. It is never sent back, logged or put in an error.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct MonitorSecret {
+    pub name: String,
+    pub value: String,
+}
+
+impl std::fmt::Debug for MonitorSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MonitorSecret {{ name: {:?}, value: <hidden> }}", self.name)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
