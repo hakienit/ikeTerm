@@ -155,6 +155,11 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
             spawn.env.entry(k).or_insert(v);
         }
     }
+    // Windows: the settings go by file, as for a headless run
+    let spilled = adapter.state_dir.as_deref().filter(|_| cfg!(windows) && adapter.data_dir.is_some()).map(|runs| super::settings_path(runs, &req.execution));
+    if let Some(f) = &spilled {
+        super::sandbox::spill(&mut spawn.argv, f).map_err(RuntimeError::Spawn)?;
+    }
     if let Some(account) = &req.account {
         plain(account, "the account folder", 4096)?;
         spawn.env.entry("CLAUDE_CONFIG_DIR".into()).or_insert_with(|| account.clone());
@@ -164,6 +169,9 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
     adapter.runs.0.lock().unwrap().insert(req.execution.clone(), run);
     if let Err(e) = sessions.spawn(&spawn) {
         adapter.runs.0.lock().unwrap().remove(&req.execution);
+        if let Some(f) = &spilled {
+            let _ = std::fs::remove_file(f);
+        }
         return Err(RuntimeError::Spawn(format!("claude could not be started: {e}")));
     }
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -181,6 +189,9 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
                 }
             };
             runs.0.lock().unwrap().remove(&execution);
+            if let Some(f) = &spilled {
+                let _ = std::fs::remove_file(f);
+            }
             sink.event(RunEvent::Finished { outcome: end, result: None, exit_code: code });
         })
         .map_err(|e| RuntimeError::Spawn(e.to_string()))?;

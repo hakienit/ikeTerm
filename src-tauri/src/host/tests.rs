@@ -1371,7 +1371,7 @@ mod service {
         let st: SandboxState = c.call(Command::SandboxGet(Empty {})).unwrap();
         assert!(!st.set.off && st.set.domains == st.defaults, "{st:?}");
         let other = HostClient::connect_as(&d, Duration::from_secs(15), "helper").unwrap();
-        let off = SandboxSet { off: true, domains: vec![] };
+        let off = SandboxSet { off: true, domains: vec![], only_fenced: false };
         assert!(other.call::<SandboxState>(Command::SandboxSet(off.clone())).is_err());
         assert!(other.call::<SandboxState>(Command::SandboxGet(Empty {})).is_err());
         let st: SandboxState = c.call(Command::SandboxSet(off)).unwrap();
@@ -1380,7 +1380,7 @@ mod service {
         // turning it off is in the log; the refused tries are not (IKE-224)
         let log = logged(&d);
         assert_eq!(log.matches("\"sandbox.set\"").count(), 1, "{log}");
-        assert!(log.contains(r#""off":true"#));
+        assert!(log.contains(r#""off":true"#) && log.contains(r#""onlyFenced":false"#));
         drop((c, other));
         rt.stop();
     }

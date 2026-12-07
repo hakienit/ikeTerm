@@ -478,7 +478,7 @@ impl Tasks {
         self.desktop_only(client)?;
         let state = super::runtime::claude::sandbox::set(self.store.dir(), a).map_err(|e| err(ErrorCode::InvalidArgs, e))?;
         // turning the fence off lets a run reach the host's files: the change is in the log (IKE-224)
-        let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains }));
+        let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains, "onlyFenced": state.set.only_fenced }));
         Ok(state)
     }
 

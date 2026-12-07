@@ -216,11 +216,6 @@ fn rule_hash(m: &HostMonitor) -> String {
     super::api::sha256_hex(&v.to_string())
 }
 
-/// Whether the runs of this host are fenced: a rule starts none that is not.
-fn fences(s: &SandboxState) -> bool {
-    !s.set.off && s.missing.is_none()
-}
-
 impl Tasks {
     /// What a rule's runs do beyond the monitor (IKE-225): its workflow and the roles the workflow takes, hashed. Files a role only names
     /// (skills, a repo's agents) are read as a step runs and are not bound. A workflow the host cannot read hashes as none.
@@ -382,7 +377,7 @@ impl Tasks {
                 (true, Some("workflow")) => return Err("its workflow or a role changed since the rule was approved".to_string()),
                 _ => return Err("the rule is not approved for the monitor as it is".to_string()),
             }
-            if !fences(&sandbox::state(self.store.dir())) {
+            if !sandbox::fences(&sandbox::state(self.store.dir())) {
                 return Err("the sandbox is off or missing".into());
             }
             let by = format!("rule:{}", m.id);
@@ -752,7 +747,7 @@ mod tests {
         assert_eq!(voids(), 3, "the workflow twice, then the role");
         assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
 
-        if !fences(&sandbox::state(&d)) {
+        if !sandbox::fences(&sandbox::state(&d)) {
             // this machine cannot fence a run: a rule starts nothing here, which is what it must do
             assert_eq!(t.rule_start(&now(), "x", ""), Some(Err("the sandbox is off or missing".into())));
             let _ = std::fs::remove_dir_all(&d);
@@ -799,7 +794,7 @@ mod tests {
         assert_eq!(t2.rule_start(&now(), "x", ""), Some(Err("the rule is not approved for the monitor as it is".into())));
         t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap();
         // the sandbox turned off: nothing starts on its own
-        sandbox::set(&d, &SandboxSet { off: true, domains: vec![] }).unwrap();
+        sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false }).unwrap();
         assert_eq!(t2.rule_start(&now(), "x", ""), Some(Err("the sandbox is off or missing".into())));
         assert_eq!(t2.rule_start(&HostMonitor { rule: None, ..now() }, "x", ""), None, "no rule: the queue, as before");
         let _ = std::fs::remove_dir_all(&d);
@@ -814,8 +809,6 @@ mod tests {
         assert_ne!(rule_hash(&HostMonitor { workflow: "other".into(), ..m() }), approved);
         let kept = HostMonitor { name: "renamed".into(), on: true, every_sec: 3600, webhook: Some("github".into()), webhook_at: Some("x".into()), webhook_refused: 3, ..m() };
         assert_eq!(rule_hash(&HostMonitor { rule_content: Some("x".into()), rule_void: Some("workflow".into()), ..kept }), approved);
-        let state = |off: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![] }, defaults: vec![], missing: missing.map(String::from) };
-        assert!(fences(&state(false, None)) && !fences(&state(true, None)) && !fences(&state(false, Some("bubblewrap"))));
     }
 
     #[cfg(unix)]

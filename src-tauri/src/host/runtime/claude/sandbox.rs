@@ -4,7 +4,8 @@
 //! Bash reads nothing of the data folder but the accounts' folders, writes none of it, and reaches only the allowed domains; the Read and
 //! Edit tools, which the sandbox does not cover, are denied the host's files by permission rules.
 //!
-//! Hooks and MCP servers run outside the sandbox (Claude Code's rule). Windows has no sandbox: there only the permission rules hold.
+//! Hooks and MCP servers run outside the sandbox (Claude Code's rule). Windows has no sandbox: there only the Read and Edit rules hold
+//! (IKE-227), and Bash reads and writes the host's files. The user may have the host start no run it cannot fence (`only_fenced`).
 use crate::host_proto::msg::{SandboxSet, SandboxState};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -36,7 +37,7 @@ const PROFILE_CONFIG: &[&str] = &["settings.json", "settings.local.json", ".clau
 
 /// The user's choice. A file that is missing or cannot be read is the default, fenced: never off by mistake.
 pub fn load(data: &Path) -> SandboxSet {
-    std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| SandboxSet { off: false, domains: DOMAINS.iter().map(|d| d.to_string()).collect() })
+    std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| SandboxSet { off: false, domains: DOMAINS.iter().map(|d| d.to_string()).collect(), only_fenced: false })
 }
 
 pub fn state(data: &Path) -> SandboxState {
@@ -61,9 +62,23 @@ pub fn set(data: &Path, a: &SandboxSet) -> Result<SandboxState, String> {
         return Err("at most 200 domains".into());
     }
     let tmp = data.join(CONFIG_TMP);
-    let body = serde_json::to_vec(&SandboxSet { off: a.off, domains }).map_err(|e| e.to_string())?;
+    let body = serde_json::to_vec(&SandboxSet { off: a.off, domains, only_fenced: a.only_fenced }).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, data.join(CONFIG))).map_err(|e| format!("{CONFIG}: {e}"))?;
     Ok(state(data))
+}
+
+/// Whether the runs of the host are fenced: its sandbox is on and this machine has one.
+pub fn fences(s: &SandboxState) -> bool {
+    !s.set.off && s.missing.is_none()
+}
+
+/// Why a run may not start (IKE-227): the user wants fenced runs only, and this one would not be.
+pub fn refusal(s: &SandboxState) -> Option<String> {
+    if !s.set.only_fenced || fences(s) {
+        return None;
+    }
+    let why = if s.set.off { "the sandbox is off".to_string() } else { format!("this machine has no sandbox ({})", s.missing.as_deref().unwrap_or("os")) };
+    Some(format!("the host only starts fenced runs (Settings › Agent), and {why}"))
 }
 
 /// Why this machine cannot fence a run, found once: Claude Code then runs it unfenced (`failIfUnavailable: false`).
@@ -122,7 +137,7 @@ pub fn settings(data: &Path) -> Value {
     let cfg = load(data);
     // the sandbox and the rules compare real paths: /tmp is /private/tmp on macOS
     let data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
     let caches: Vec<String> = home.iter().flat_map(|h| CACHES.iter().map(move |c| h.join(c))).filter(|p| p.is_dir()).map(|p| s(&p)).collect();
     let mut deny = vec![];
     let mut names: Vec<String> = HOST_FILES.iter().map(|n| n.to_string()).collect();
@@ -132,22 +147,20 @@ pub fn settings(data: &Path) -> Value {
             names.push(n);
         }
     }
-    if !cfg!(windows) {
-        for n in &names {
-            let p = rule_path(&data.join(n));
-            for tool in ["Read", "Edit"] {
-                deny.push(format!("{tool}({p})"));
-                deny.push(format!("{tool}({p}/**)"));
-            }
+    for n in &names {
+        let p = rule_path(&data.join(n));
+        for tool in ["Read", "Edit"] {
+            deny.push(format!("{tool}({p})"));
+            deny.push(format!("{tool}({p}/**)"));
         }
-        let profiles = rule_path(&data.join(PROFILES));
-        deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({profiles}/*/home/{f})")));
-        // the system account's own: `~/.claude` and `~/.claude.json`
-        if let Some(h) = &home {
-            let claude = rule_path(&h.join(".claude"));
-            deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({claude}/{f})")));
-            deny.push(format!("Edit({})", rule_path(&h.join(".claude.json"))));
-        }
+    }
+    let profiles = rule_path(&data.join(PROFILES));
+    deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({profiles}/*/home/{f})")));
+    // the system account's own: `~/.claude` and `~/.claude.json`
+    if let Some(h) = &home {
+        let claude = rule_path(&h.join(".claude"));
+        deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({claude}/{f})")));
+        deny.push(format!("Edit({})", rule_path(&h.join(".claude.json"))));
     }
     let mut v = json!({ "permissions": { "deny": deny } });
     if cfg.off {
@@ -184,17 +197,52 @@ fn s(p: &Path) -> String {
 
 /// An absolute path as a permission rule writes it: `//` and the path without its leading `/`.
 fn rule_path(p: &Path) -> String {
-    format!("/{}", s(p))
+    rule_of(&s(p), cfg!(windows))
+}
+
+/// Windows: Claude Code matches a rule on the path in POSIX form, `C:\Users\a` as `/c/Users/a` (its permissions docs); a canonical path
+/// starts with `\\?\`. Not yet tried with a real Claude on Windows.
+fn rule_of(p: &str, windows: bool) -> String {
+    if !windows {
+        return format!("/{p}");
+    }
+    let p = p.strip_prefix(r"\\?\").unwrap_or(p).replace('\\', "/");
+    match p.as_bytes() {
+        [d, b':', ..] if d.is_ascii_alphabetic() => format!("//{}{}", (*d as char).to_ascii_lowercase(), &p[2..]),
+        // ponytail: a network folder (`UNC/server/share`) is written as it is, untried; a data folder there is not expected
+        _ => format!("/{p}"),
+    }
+}
+
+/// Where the `--settings` of `argv` is, and its JSON.
+fn settings_at(argv: &[String]) -> Result<(usize, bool, String), String> {
+    let i = argv.iter().position(|a| a == "--settings" || a.starts_with("--settings=")).ok_or("no --settings")?;
+    match argv[i].strip_prefix("--settings=") {
+        Some(v) => Ok((i, true, v.to_string())),
+        None => Ok((i, false, argv.get(i + 1).cloned().ok_or("--settings has no value")?)),
+    }
+}
+
+/// Windows: the `--settings` of `argv` written to `file`, and named by its path. With the tools' rules they pass 8191 characters, the most
+/// cmd.exe takes, and an npm `claude.cmd` is started through cmd.exe.
+pub fn spill(argv: &mut [String], file: &Path) -> Result<(), String> {
+    let (i, inline, raw) = settings_at(argv)?;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(file, raw).map_err(|e| format!("the run's settings: {e}"))?;
+    if inline {
+        argv[i] = format!("--settings={}", s(file));
+    } else {
+        argv[i + 1] = s(file);
+    }
+    Ok(())
 }
 
 /// `settings` put into the `--settings` of `argv` (which `with_hooks` made JSON): their sandbox, if any, replaces the argv's, the deny
 /// rules are added to its own.
 pub fn into_argv(argv: &mut [String], guard: &Value) -> Result<(), String> {
-    let i = argv.iter().position(|a| a == "--settings" || a.starts_with("--settings=")).ok_or("no --settings")?;
-    let (inline, raw) = match argv[i].strip_prefix("--settings=") {
-        Some(v) => (true, v.to_string()),
-        None => (false, argv.get(i + 1).cloned().ok_or("--settings has no value")?),
-    };
+    let (i, inline, raw) = settings_at(argv)?;
     let mut v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let obj = v.as_object_mut().ok_or("--settings is not an object")?;
     if let Some(sb) = guard.get("sandbox") {
@@ -234,15 +282,16 @@ mod tests {
         assert_eq!(sb["filesystem"]["allowRead"], json!([s(&std::fs::canonicalize(&d).unwrap().join(PROFILES))]));
         assert_eq!(sb["network"]["strictAllowlist"], true);
         let deny: Vec<String> = v["permissions"]["deny"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
-        if !cfg!(windows) {
-            for f in ["host.json", "host.db", "host.sock", "config.json", "events", "secrets.json", "secrets.json.tmp", "desktops.json", "desktop-keys"] {
-                assert!(deny.contains(&format!("Read(/{real}/{f})")) && deny.contains(&format!("Edit(/{real}/{f}/**)")), "{f}: {deny:?}");
-            }
-            assert!(deny.iter().filter(|r| r.contains(PROFILES)).all(|r| r.starts_with("Edit(") && r.contains("/*/home/")), "the accounts' folders stay readable to the tools");
-            assert!(deny.contains(&format!("Edit(/{real}/{PROFILES}/*/home/settings.json)")) && deny.contains(&format!("Edit(/{real}/{PROFILES}/*/home/hooks/**)")));
-            let home = std::env::var("HOME").unwrap();
-            assert!(deny.contains(&format!("Edit(/{home}/.claude/settings.json)")) && deny.contains(&format!("Edit(/{home}/.claude.json)")), "the system account's config");
+        // also on Windows (IKE-227), in the path form Claude Code matches there
+        let rule = rule_path(&std::fs::canonicalize(&d).unwrap());
+        assert!(rule.starts_with("//") && !rule.contains('\\'), "{rule}");
+        for f in ["host.json", "host.db", "host.sock", "config.json", "events", "secrets.json", "secrets.json.tmp", "desktops.json", "desktop-keys"] {
+            assert!(deny.contains(&format!("Read({rule}/{f})")) && deny.contains(&format!("Edit({rule}/{f}/**)")), "{f}: {deny:?}");
         }
+        assert!(deny.iter().filter(|r| r.contains(PROFILES)).all(|r| r.starts_with("Edit(") && r.contains("/*/home/")), "the accounts' folders stay readable to the tools");
+        assert!(deny.contains(&format!("Edit({rule}/{PROFILES}/*/home/settings.json)")) && deny.contains(&format!("Edit({rule}/{PROFILES}/*/home/hooks/**)")));
+        let home = rule_path(&PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap()));
+        assert!(deny.contains(&format!("Edit({home}/.claude/settings.json)")) && deny.contains(&format!("Edit({home}/.claude.json)")), "the system account's config");
         // no folder a run may write holds programs of the PATH
         if let Some(path) = std::env::var_os("PATH") {
             for w in sb["filesystem"]["allowWrite"].as_array().unwrap() {
@@ -330,25 +379,56 @@ mod tests {
         assert!(!load(&d).off && load(&d).domains.len() == DOMAINS.len(), "no file: fenced, the default list");
         std::fs::write(d.join(CONFIG), "{not json").unwrap();
         assert!(!load(&d).off, "a damaged file is not off");
-        assert!(set(&d, &SandboxSet { off: false, domains: vec!["evil.com/x".into()] }).is_err());
-        assert!(set(&d, &SandboxSet { off: false, domains: vec!["localhost".into()] }).is_err());
-        let st = set(&d, &SandboxSet { off: false, domains: vec![" Example.COM. ".into(), "*.example.com".into(), "example.com".into()] }).unwrap();
-        assert_eq!(st.set.domains, ["example.com", "*.example.com"]);
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["evil.com/x".into()], only_fenced: false }).is_err());
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["localhost".into()], only_fenced: false }).is_err());
+        let st = set(&d, &SandboxSet { off: false, domains: vec![" Example.COM. ".into(), "*.example.com".into(), "example.com".into()], only_fenced: true }).unwrap();
+        assert_eq!((st.set.domains.as_slice(), st.set.only_fenced, load(&d).only_fenced), (["example.com", "*.example.com"].map(String::from).as_slice(), true, true), "the switch is kept");
         assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!(["example.com", "*.example.com"]));
-        set(&d, &SandboxSet { off: false, domains: vec![] }).unwrap();
+        set(&d, &SandboxSet { off: false, domains: vec![], only_fenced: false }).unwrap();
         assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!([]), "empty is no network, not the defaults");
-        set(&d, &SandboxSet { off: true, domains: vec![] }).unwrap();
+        set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false }).unwrap();
         let v = settings(&d);
         assert!(v.get("sandbox").is_none() && v["permissions"]["deny"].is_array(), "off: no sandbox of the host, the tools' rules stay");
         // off leaves the argv's own sandbox as it was
         let mut argv: Vec<String> = ["claude", "--settings", r#"{"sandbox":{"enabled":true}}"#].map(String::from).to_vec();
         into_argv(&mut argv, &v).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&argv[2]).unwrap()["sandbox"]["enabled"], true);
-        if !cfg!(windows) {
-            let real = s(&std::fs::canonicalize(&d).unwrap());
-            let deny = v["permissions"]["deny"].as_array().unwrap();
-            assert!(deny.contains(&json!(format!("Edit(/{real}/{CONFIG})"))) && deny.contains(&json!(format!("Edit(/{real}/{CONFIG_TMP})"))), "no run writes the choice");
-        }
+        let rule = rule_path(&std::fs::canonicalize(&d).unwrap());
+        let deny = v["permissions"]["deny"].as_array().unwrap();
+        assert!(deny.contains(&json!(format!("Edit({rule}/{CONFIG})"))) && deny.contains(&json!(format!("Edit({rule}/{CONFIG_TMP})"))), "no run writes the choice");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_windows_path_is_written_as_claude_code_matches_it() {
+        assert_eq!(rule_of(r"\\?\C:\Users\a\.iketerm\host.json", true), "//c/Users/a/.iketerm/host.json");
+        assert_eq!(rule_of(r"D:\data", true), "//d/data");
+        assert_eq!(rule_of("/Users/a/x", false), "//Users/a/x");
+    }
+
+    #[test]
+    fn a_run_is_refused_only_when_the_user_wants_fenced_runs_and_it_would_not_be() {
+        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced }, defaults: vec![], missing: missing.map(String::from) };
+        assert_eq!(refusal(&state(false, true, None)), None, "fenced");
+        assert_eq!(refusal(&state(true, false, Some("windows"))), None, "the user did not ask");
+        assert!(refusal(&state(true, true, None)).is_some_and(|w| w.ends_with("the sandbox is off")));
+        assert!(refusal(&state(false, true, Some("windows"))).is_some_and(|w| w.ends_with("this machine has no sandbox (windows)")));
+        assert!(fences(&state(false, false, None)) && !fences(&state(true, false, None)) && !fences(&state(false, false, Some("bubblewrap"))));
+    }
+
+    #[test]
+    fn spilled_settings_are_the_same_json_named_by_a_path() {
+        let d = std::env::temp_dir().join(format!("iksbx-spill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let json = settings(&d).to_string();
+        let file = d.join("runs/ex-1.settings.json");
+        let mut argv: Vec<String> = vec!["claude".into(), "-p".into(), "--settings".into(), json.clone()];
+        spill(&mut argv, &file).unwrap();
+        assert_eq!((argv[3].as_str(), std::fs::read_to_string(&file).unwrap()), (s(&file).as_str(), json.clone()));
+        let mut inline: Vec<String> = vec!["claude".into(), format!("--settings={json}")];
+        spill(&mut inline, &file).unwrap();
+        assert_eq!(inline[1], format!("--settings={}", s(&file)));
+        assert!(spill(&mut ["claude".to_string()], &file).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -64,6 +64,7 @@ Một phần.
   - Luật chặn công cụ Read và Edit cũng bị bỏ trên Windows (`sandbox.rs` dòng 135: `if !cfg!(windows)`). Chú thích ở dòng 7 lại nói luật quyền vẫn giữ. Spec đã ghi điều này (`desktop-identity-spec.md` dòng 113).
   - Người dùng đã chọn điều này: trên Windows vẫn chạy, và Cài đặt cùng hộp Chạy quy trình nói rõ cổng duyệt không chặn được tác tử (`desktop-identity-spec.md` dòng 69). Đây là giới hạn đã chấp nhận, không phải lỗi mới.
   - Suy ra, chưa thử: trên Windows, một lần chạy đọc được `host.json` và khóa riêng của Desktop, nên có thể tự duyệt gate của nó.
+  - **Xử lý một phần ở IKE-227 (P9 A5).** Luật Read và Edit được viết cho Windows (chưa thử với Claude thật). Công tắc "Chỉ chạy khi có hàng rào" cho host từ chối mọi lần chạy không có hàng rào. Bash trên Windows vẫn không bị rào. Xem `p9-spec.md` mục A5.
 - **Lỗ hổng 3b. Linux chưa từng chạy hàng rào thật.**
   - Code dò `bwrap` và `socat` (`sandbox.rs` dòng 80 đến 88).
   - Unix socket chỉ bị chặn khi có seccomp (spec dòng 112).

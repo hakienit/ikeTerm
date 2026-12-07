@@ -66,7 +66,7 @@ Làm A trước, vì chỉ A đóng được đường `host.db`. B để sau, k
 
 - **Làm A + B.** A trước (IKE-202), B sau (IKE-203).
 - **A, mạng:** mặc định cho phép một danh sách domain phổ biến, người dùng thêm hay bớt trong Cài đặt: `github.com`, `*.githubusercontent.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `crates.io`, `static.crates.io`, `gitlab.com`.
-- **A, Windows native:** vẫn chạy, không có sandbox. Cài đặt và hộp Chạy quy trình nói rõ rằng trên máy này cổng duyệt không chặn được tác tử.
+- **A, Windows native:** vẫn chạy, không có sandbox. Cài đặt và hộp Chạy quy trình nói rõ rằng trên máy này cổng duyệt không chặn được tác tử. Từ IKE-227 (P9 A5), người dùng có thể bật "Chỉ chạy khi có hàng rào" để host từ chối các lần chạy này (`p9-spec.md` mục A5).
 - **A2, danh sách domain:** một danh sách chung cho cả host, sửa trong Cài đặt, chỉ Desktop sửa được. Máy từ xa có danh sách riêng của nó.
 - **A2, tắt sandbox:** cho tắt bằng một công tắc trong Cài đặt, mặc định bật. Khi tắt, Cài đặt và hộp Chạy quy trình nói rõ cổng duyệt không chặn được tác tử.
 - **A2, Linux thiếu bubblewrap:** như Windows: vẫn chạy, có cảnh báo, kèm cách cài.
@@ -110,7 +110,7 @@ Code:
 
 Chưa kiểm:
 - Linux (bubblewrap; unix socket chỉ bị chặn khi có seccomp).
-- Windows: không có sandbox, chỉ có luật quyền, mà luật quyền cũng bị bỏ vì chưa rõ cách Windows viết đường dẫn tuyệt đối.
+- Windows: không có sandbox, chỉ có luật chặn Read và Edit. Từ IKE-227, luật này được viết theo dạng đường dẫn mà Claude Code so trên Windows (`//c/Users/...`), nhưng chưa thử với Claude thật trên Windows. Bash vẫn đọc và ghi được tệp của host.
 - Grep thật trên tệp của host. Read, Write và Bash đã kiểm (xem test dưới).
 - Tệp mới mà host bắt đầu ghi vào thư mục dữ liệu sau này: luật của công cụ ghi tên từng tệp (`HOST_FILES` cộng với những gì có sẵn lúc bắt đầu chạy), nên tên mới phải được thêm vào danh sách. Bash thì đã bị chặn cả thư mục.
 - git qua ssh (cổng 22 không đi qua proxy).

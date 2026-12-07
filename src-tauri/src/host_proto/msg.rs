@@ -281,6 +281,9 @@ pub struct SandboxSet {
     pub off: bool,
     /// Where Bash may reach; empty: nowhere.
     pub domains: Vec<String>,
+    /// The host starts no run it cannot fence (IKE-227): with the sandbox off, on Windows, on Linux without bubblewrap or socat.
+    #[serde(default)]
+    pub only_fenced: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

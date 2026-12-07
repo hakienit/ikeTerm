@@ -93,6 +93,46 @@ fn a_plan_schema_reaches_an_npm_installed_claude_as_written() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The host's settings reach an npm `claude` whole (IKE-227): on Windows, where the tools' rules pass the 8191 characters cmd.exe takes,
+/// they go by a file that is gone when the run ends; elsewhere inline.
+#[test]
+fn a_host_runs_settings_reach_an_npm_installed_claude() {
+    let d = std::env::temp_dir().join(format!("ikc-spill-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let data = d.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let (program, out) = npm_style_claude(&d);
+    let runs = data.join("runs");
+    let adapter = ClaudeAdapter::with_launcher(Launcher { program, lead: vec![] }, Some(runs.clone())).with_data_dir(data.clone());
+    struct Ended(std::sync::atomic::AtomicBool);
+    impl RunSink for Ended {
+        fn event(&self, e: RunEvent) {
+            if matches!(e, RunEvent::Finished { .. }) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+    let sink = Arc::new(Ended(Default::default()));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(adapter));
+    registry.start("claude", RunRequest::new("ex-spill", &d.to_string_lossy(), "p", RunMode::Headless), sink.clone()).unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    while !sink.0.load(std::sync::atomic::Ordering::SeqCst) {
+        assert!(Instant::now() < end, "the run did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let value = &got[got.iter().rposition(|a| a == "--settings").expect("--settings") + 1];
+    if cfg!(windows) {
+        assert_eq!(Path::new(value), settings_path(&runs, "ex-spill"));
+        assert!(!Path::new(value).exists(), "gone when the run ended");
+    } else {
+        let v: Value = serde_json::from_str(value).unwrap();
+        assert!(v["sandbox"].is_object() && v["permissions"]["deny"].to_string().contains("Read(//"), "{v}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn a_repo_agent_goes_to_claude_by_name_and_a_name_that_could_be_a_flag_is_refused() {
     let mut req = request("p");
@@ -384,6 +424,28 @@ mod process {
         assert_eq!(flag, "--settings");
         let v: Value = serde_json::from_str(json).unwrap();
         assert_eq!((v["sandbox"]["enabled"].as_bool(), v["sandbox"]["allowUnsandboxedCommands"].as_bool()), (Some(true), Some(false)));
+    }
+
+    /// With "only fenced runs" on (IKE-227), a run the host cannot fence is refused before anything starts, headless or interactive.
+    #[test]
+    fn a_run_that_would_not_be_fenced_is_refused_when_the_user_wants_fenced_runs_only() {
+        let d = dir("only-fenced");
+        let data = d.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let script = format!(r#"touch "{d}/ran"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
+        let adapter = || ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(data.clone());
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: true }).unwrap();
+        for mode in [RunMode::Headless, RunMode::Interactive] {
+            let (_, started) = run(adapter(), RunRequest::new("ex-p", &d.to_string_lossy(), "p", mode));
+            assert!(matches!(&started, Err(RuntimeError::Unavailable(why)) if why.ends_with("the sandbox is off")), "{mode:?}: {:?}", started.err());
+        }
+        assert!(!d.join("ran").exists(), "claude was never started");
+        // off, but the user did not ask: the run starts unfenced, as before
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false }).unwrap();
+        let (sink, started) = run(adapter(), req_in(&d, "p"));
+        assert!(started.is_ok());
+        sink.wait(20);
+        assert!(d.join("ran").exists());
     }
 
     #[test]

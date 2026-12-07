@@ -476,6 +476,11 @@ fn note_path(dir: &Path, execution: &str) -> PathBuf {
     dir.join(format!("{execution}.json"))
 }
 
+/// Windows: where the `--settings` of a run are written (`sandbox::spill`); gone when the run ends.
+fn settings_path(dir: &Path, execution: &str) -> PathBuf {
+    dir.join(format!("{execution}.settings.json"))
+}
+
 #[cfg(unix)]
 fn started_at(pid: u32) -> Option<String> {
     let out = Command::new("ps").args(["-o", "lstart=", "-p", &pid.to_string()]).output().ok()?;
@@ -503,8 +508,13 @@ fn reap_orphans(dir: &Path) {
         }
         let _ = std::fs::remove_file(&path);
     }
+    // Windows: the job object ended a dead host's processes; the settings its runs left are cleared
     #[cfg(windows)]
-    let _ = dir;
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if f.file_name().to_string_lossy().ends_with(".settings.json") {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
 }
 
 fn start_process(spec: &CommandSpec) -> std::io::Result<std::process::Child> {
@@ -693,6 +703,7 @@ fn run_process(spec: CommandSpec, execution: String, max: Duration, timing: Timi
     }
     if let Some(dir) = &state_dir {
         let _ = std::fs::remove_file(note_path(dir, &execution));
+        let _ = std::fs::remove_file(settings_path(dir, &execution));
     }
     let code = exit.and_then(|s| s.code());
     // The end is what Claude said when it said it; otherwise why the process ended.
@@ -727,6 +738,10 @@ impl RuntimeAdapter for ClaudeAdapter {
     }
 
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        // the user's choice (IKE-227): no run, headless or interactive, that would not be fenced
+        if let Some(why) = self.data_dir.as_deref().and_then(|d| sandbox::refusal(&sandbox::state(d))) {
+            return Err(RuntimeError::Unavailable(why));
+        }
         if req.mode == RunMode::Interactive {
             return interactive::start(self, req, sink);
         }
@@ -743,6 +758,11 @@ impl RuntimeAdapter for ClaudeAdapter {
             spec.args.extend(["--settings".into(), sandbox::settings(dir).to_string()]);
             for (k, v) in sandbox::gh_env(dir) {
                 spec.env.entry(k).or_insert(v);
+            }
+            if cfg!(windows)
+                && let Some(runs) = &self.state_dir
+            {
+                sandbox::spill(&mut spec.args, &settings_path(runs, &req.execution)).map_err(RuntimeError::Spawn)?;
             }
         }
         let max = Duration::from_secs(req.limits.max_seconds.filter(|s| *s > 0).unwrap_or(DEFAULT_MAX_SECONDS));

@@ -114,3 +114,31 @@ Lỗ hổng 2a (điều 2 và 4): hộp tạo monitor chọn sẵn "Trong app", 
 - Monitor trong app vẫn chạy bằng timer của React và dừng khi đóng app. Ai chọn "Trong app" vẫn có hành vi cũ.
 - Gợi ý trên thẻ hiện mãi cho monitor "tự gửi", kể cả khi người dùng cố ý chọn như vậy.
 - Ảnh trong `docs/assets/monitor` (chụp bằng `e2e/capture-monitor.spec.ts`, không chạy trên CI) vẫn là mặc định cũ.
+
+## A5. Lần chạy không có hàng rào trên Windows (IKE-227)
+
+Lỗ hổng 3a (điều 3 và 4): Windows không có sandbox, và luật chặn công cụ Read và Edit cũng bị bỏ trên Windows. Chú thích ở `sandbox.rs` dòng 7 lại nói luật quyền vẫn giữ. Người dùng đã chấp nhận "vẫn chạy, có cảnh báo". Câu hỏi mở lại: viết luật cho Windows, hay thêm lựa chọn từ chối chạy khi không có hàng rào.
+
+### Quyết định của người dùng (2026-12-07)
+
+1. **Viết luật, ghi là chưa thử thật.** Luật Read và Edit được viết theo dạng đường dẫn mà Claude Code so trên Windows, và bỏ điều kiện `!cfg!(windows)`. Chưa ai thử với Claude thật trên Windows; việc này nằm trong danh sách QA tay.
+2. **Thêm công tắc, mặc định tắt.** Cài đặt › Agent có thêm "Chỉ chạy khi có hàng rào". Khi bật, host không khởi động lần chạy nào mà nó không rào được, và báo lý do.
+3. **Mọi lần chạy tác tử.** Việc từ chối áp cho mọi lần chạy host khởi động, cả headless lẫn tương tác. Terminal và tab Claude người dùng tự mở không bị ảnh hưởng.
+
+### Cách làm
+
+- `SandboxSet` có thêm `onlyFenced` (mặc định `false`), lưu trong `sandbox.json` cùng `off` và danh sách domain. Sự kiện `sandbox.set` ghi cả trường này.
+- `sandbox::refusal` trả lý do khi `onlyFenced` bật mà lần chạy không có hàng rào: sandbox tắt, Windows, Linux thiếu bubblewrap hay socat, hoặc hệ điều hành không có sandbox. `ClaudeAdapter::start` hỏi nó trước mọi thứ khác, nên lần chạy headless và tương tác đều bị từ chối ở cùng một chỗ, trước khi `claude` khởi động. Lỗi là "the host only starts fenced runs (Settings › Agent), and …".
+- `sandbox::fences` chuyển từ `monitors.rs` sang `sandbox.rs`. Quy tắc monitor vẫn không chạy khi không có hàng rào, như trước.
+- Trên Windows, đường dẫn trong luật đổi từ `\\?\C:\Users\a` sang `//c/Users/a`, theo tài liệu quyền của Claude Code. Thư mục home lấy `HOME`, nếu không có thì `USERPROFILE`.
+- Luật trên Windows làm `--settings` dài khoảng 8.400 ký tự. `claude.cmd` (bản cài bằng npm) chạy qua cmd.exe, mà cmd.exe chỉ nhận tối đa 8.191 ký tự. Vì vậy trên Windows, `--settings` được ghi ra tệp `runs/<execution>.settings.json` trong thư mục dữ liệu, và dòng lệnh chỉ mang đường dẫn. Tệp bị xóa khi lần chạy kết thúc. Host khởi động lại thì xóa các tệp còn sót.
+- Cài đặt › Agent: công tắc mới nằm dưới công tắc Sandbox. Khi host không có hàng rào và công tắc đang bật, cảnh báo trong Cài đặt và trong hộp Chạy quy trình nói host sẽ từ chối lần chạy, thay vì nói tác tử chạy không giới hạn. Host đời cũ không trả `onlyFenced`, nên công tắc bị khóa và có dòng giải thích.
+- Dòng 7 của `sandbox.rs` được sửa: trên Windows chỉ luật Read và Edit giữ được, còn Bash đọc và ghi được tệp của host.
+
+### Giới hạn đã biết
+
+- Chưa thử với Claude thật trên Windows: cả dạng đường dẫn của luật, lẫn việc `--settings` nhận đường dẫn tệp. Test trên CI Windows chỉ kiểm chuỗi được tạo ra.
+- Trên Windows, Bash vẫn đọc được `host.json` và khóa riêng của Desktop. Luật Read và Edit chỉ chặn công cụ của Claude, không chặn Bash. Muốn chặn hẳn thì bật "Chỉ chạy khi có hàng rào", và khi đó host không chạy tác tử nào trên Windows.
+- Đường dẫn mạng (UNC) được viết nguyên dạng, chưa thử.
+- Bot trong app (`bot_ask`) không phải lần chạy của host. Nó chạy không có công cụ, nên công tắc không áp cho nó.
+
