@@ -46,6 +46,7 @@ const KINDS = {
     "phone.pin_",
     "api.token_",
     "monitor.rule_approved",
+    "monitor.rule_void",
     "monitor.secret_set",
     "monitor.webhook_secret",
   ],

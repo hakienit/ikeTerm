@@ -99,7 +99,11 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
               </span>
               <span>{when(m.lastRun)}</span>
               {rule === "on" && <Badge variant="outline">{tr("Tự chạy, tối đa {n}/giờ", { n: m.rule!.perHour })}</Badge>}
-              {rule === "void" && <Badge variant="waiting">{tr("Quy tắc mất hiệu lực")}</Badge>}
+              {rule === "void" && (
+                <Badge variant="waiting">
+                  {m.ruleVoid === "workflow" ? tr("Quy tắc mất hiệu lực: quy trình hoặc vai trò đã đổi") : tr("Quy tắc mất hiệu lực")}
+                </Badge>
+              )}
               {rule === "waiting" && <Badge variant="waiting">{tr("Quy tắc chờ duyệt")}</Badge>}
               {m.webhook && (
                 <Badge variant={m.webhookSecret && !m.webhookError ? "outline" : "waiting"} title={m.webhookError ?? undefined}>

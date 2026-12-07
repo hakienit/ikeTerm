@@ -2372,6 +2372,7 @@ export const en: Record<string, string> = {
   "Xoá monitor {name}? Các đề xuất của nó đang chờ duyệt sẽ bị từ chối.": "Delete monitor {name}? Its proposals waiting for approval are rejected.",
   "Tự chạy, tối đa {n}/giờ": "Runs by itself, at most {n}/hour",
   "Quy tắc mất hiệu lực": "Rule void",
+  "Quy tắc mất hiệu lực: quy trình hoặc vai trò đã đổi": "Rule void: the workflow or a role changed",
   "Quy tắc chờ duyệt": "Rule waits for approval",
   "Duyệt thì host tự chạy {workflow} trong {folder}, không hỏi, tối đa {n} lần mỗi giờ, quyền {level}.":
     "Approve and the host runs {workflow} in {folder} on its own, without asking, at most {n} times an hour, with {level} permission.",

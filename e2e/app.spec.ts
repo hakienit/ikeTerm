@@ -4830,6 +4830,11 @@ test("a host monitor tells when its fetch starts failing, once, and when its rul
   await page.getByRole("button", { name: "Monitor", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "Monitor" });
   await expect(panel).toContainText("1 lỗi");
+  // the host says its rule is void since the workflow changed (IKE-225)
+  await expect(panel.getByTestId("host-monitor-hm-1")).toContainText("Tự chạy, tối đa 2/giờ");
+  await page.evaluate(() => Object.assign((window as any).__fake.state.hostMonitors.local[0], { ruleHash: "x", ruleOn: false, ruleVoid: "workflow" }));
+  await page.clock.runFor(16_000);
+  await expect(panel.getByTestId("host-monitor-hm-1")).toContainText("Quy tắc mất hiệu lực: quy trình hoặc vai trò đã đổi");
   await panel.getByRole("button", { name: "Tạm dừng mọi monitor" }).click();
   await expect.poll(async () => (await callsTo(page, "host_monitor_save")).map((c) => c.args.monitor.on)).toEqual([false]);
 });

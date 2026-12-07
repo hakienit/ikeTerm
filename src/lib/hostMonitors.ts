@@ -36,6 +36,8 @@ export type HostMonitor = {
   rule?: MonitorRule | null;
   ruleHash?: string | null;
   ruleOn?: boolean;
+  /** Why an approved rule is void, said by the host (IKE-225): the monitor changed, or its workflow or a role did. */
+  ruleVoid?: "monitor" | "workflow" | null;
   /** The source whose webhook wakes it (IKE-200); a host without the cap `webhook` drops it. */
   webhook?: Webhook | null;
   /** What the host says of its webhook: whether a secret is kept, the port it listens on or why not, the last one taken, refusals. */
