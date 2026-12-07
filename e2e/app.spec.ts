@@ -721,7 +721,7 @@ test("Agents, Dòng thời gian: the host's events newest first under their day 
   // the filter goes to the host, which fills the page with what it keeps
   await view.getByRole("group", { name: "Loại sự kiện" }).getByRole("button", { name: "Task và lần chạy" }).click();
   await expect(rows).toHaveCount(4);
-  expect((await callsTo(page, "events_page")).at(-1)!.args.page).toMatchObject({ kinds: ["task.", "execution."], search: "" });
+  expect((await callsTo(page, "events_page")).at(-1)!.args.page).toMatchObject({ kinds: ["task.", "execution.", "review."], search: "" });
   await view.getByRole("textbox", { name: "Tìm theo id hoặc tên" }).fill("login");
   await expect(rows).toHaveCount(1);
   await view.getByRole("textbox", { name: "Tìm theo id hoặc tên" }).fill("title");
