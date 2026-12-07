@@ -11,7 +11,7 @@ import { tr } from "@/lib/i18n";
 import { DEFAULT_RUN_SETTINGS, settingsArgs, settingsErrors, settingsOf, type RunSettings } from "@/lib/workflows";
 import { Card, SettingRow } from "../ui";
 
-/** The Keychain entry of the bot token: the host reads it by this name. */
+/** The name of the bot token among the saved secrets: the host reads it by this name. */
 const TOKEN = "discord:bot";
 
 type PhoneState = {
@@ -159,8 +159,10 @@ export function Phone() {
             title={tr("Token bot")}
             description={
               state.token
-                ? tr("Đã lưu trong Keychain. Nhập token mới để thay.")
-                : tr("Tạo bot ở Discord Developer Portal, chép token của bot. Lưu vào Keychain, ikeTerm không hiện lại.")
+                ? tr("Đã lưu. Nhập token mới để thay.")
+                : tr(
+                    "Tạo bot ở Discord Developer Portal, chép token của bot. ikeTerm lưu nó trong thư mục dữ liệu, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại.",
+                  )
             }
             keywords="phone bot discord token keychain"
           >

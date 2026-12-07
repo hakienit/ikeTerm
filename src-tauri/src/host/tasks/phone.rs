@@ -17,7 +17,7 @@ use std::sync::mpsc::{sync_channel, Receiver, TrySendError};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-/// The Keychain entry of the bot token (the app saves it with `secret_set`).
+/// The name of the bot token among the saved secrets (the app saves it with `secret_set`).
 pub const TOKEN_NAME: &str = "discord:bot";
 const API: &str = "https://discord.com/api/v10";
 /// Discord refuses a message over 2000 characters.
@@ -429,7 +429,7 @@ impl Tasks {
             return (s.base.clone(), Some(s.token.clone()), s.ask.clone());
         }
         let dir = self.store.dir().join("phonebot");
-        (API.to_string(), crate::keychain::get(TOKEN_NAME), Arc::new(move |input: &str| claude_reply(&dir, input)))
+        (API.to_string(), crate::keychain::get(self.store.dir(), TOKEN_NAME), Arc::new(move |input: &str| claude_reply(&dir, input)))
     }
 
     fn phone_decoder(&self) -> voice::Decode {

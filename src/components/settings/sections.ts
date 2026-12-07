@@ -91,7 +91,7 @@ export const GROUPS: { label: string; sections: { id: Section; label: string; ic
         label: "Tích hợp",
         icon: Plug,
         description:
-          "Tracker mà monitor đọc (Jira, Sentry, GitLab, GitHub), và plugin, marketplace, MCP server của Claude Code cho tài khoản đang dùng. Token nằm trong Keychain (macOS) hoặc Credential Manager (Windows), không nằm trong config.json.",
+          "Tracker mà monitor đọc (Jira, Sentry, GitLab, GitHub), và plugin, marketplace, MCP server của Claude Code cho tài khoản đang dùng. Token nằm trong một tệp riêng của thư mục dữ liệu (Windows: Credential Manager), không nằm trong config.json.",
       },
     ],
   },

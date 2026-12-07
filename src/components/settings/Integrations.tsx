@@ -120,7 +120,9 @@ function LinearSettings() {
         description={
           saved
             ? tr("Đã lưu. Nhập key mới để thay.")
-            : tr("Tạo ở Linear › Settings › Account › Security & access › Personal API keys. Lưu vào Keychain, ikeTerm không hiện lại key.")
+            : tr(
+                "Tạo ở Linear › Settings › Account › Security & access › Personal API keys. ikeTerm lưu nó trong thư mục dữ liệu, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại key.",
+              )
         }
         keywords="linear api key token keychain"
       >
@@ -291,7 +293,11 @@ export function Integrations({
               htmlFor="set-jira-token"
               title="Token"
               description={
-                saved ? tr("Đã lưu. Nhập token mới để thay.") : tr("Lưu vào Keychain (macOS) hoặc Credential Manager (Windows). ikeTerm không hiện lại token.")
+                saved
+                  ? tr("Đã lưu. Nhập token mới để thay.")
+                  : tr(
+                      "Lưu trong thư mục dữ liệu của ikeTerm, nơi tác tử chạy trong sandbox không đọc được (Windows: Credential Manager). ikeTerm không hiện lại token.",
+                    )
               }
               keywords="jira token api pat keychain"
             >

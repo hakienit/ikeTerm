@@ -43,8 +43,8 @@ export const en: Record<string, string> = {
   "Todo → In Progress, In Review → Done…": "Todo → In Progress, In Review → Done…",
   "Linear từ chối: {detail}": "Linear refused: {detail}",
   "Đã lưu. Nhập key mới để thay.": "Saved. Enter a new key to replace it.",
-  "Tạo ở Linear › Settings › Account › Security & access › Personal API keys. Lưu vào Keychain, ikeTerm không hiện lại key.":
-    "Create one in Linear › Settings › Account › Security & access › Personal API keys. Saved in the Keychain; ikeTerm never shows the key again.",
+  "Tạo ở Linear › Settings › Account › Security & access › Personal API keys. ikeTerm lưu nó trong thư mục dữ liệu, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại key.":
+    "Create one in Linear › Settings › Account › Security & access › Personal API keys. ikeTerm keeps it in its data folder, which sandboxed agents cannot read, and never shows the key again.",
   "Gọi viewer để kiểm tra key. Chỉ đọc issue giao cho bạn.": "Calls viewer to check the key. Only reads the issues assigned to you.",
   "Xóa key": "Remove key",
   "Tải lại cửa sổ": "Reload the window",
@@ -815,8 +815,8 @@ export const en: Record<string, string> = {
   "Username hoặc email, cách nhau bằng dấu phẩy.": "Usernames or emails, separated by commas.",
   "Monitor này nghe trạng thái tab trong app, không có lệnh để chạy thử.": "This monitor listens to tab states in the app; there is no command to try.",
   "Đã lưu. Nhập token mới để thay.": "Saved. Enter a new token to replace it.",
-  "Lưu vào Keychain (macOS) hoặc Credential Manager (Windows). ikeTerm không hiện lại token.":
-    "Saved in the keychain (macOS) or the Credential Manager (Windows). ikeTerm never shows the token again.",
+  "Lưu trong thư mục dữ liệu của ikeTerm, nơi tác tử chạy trong sandbox không đọc được (Windows: Credential Manager). ikeTerm không hiện lại token.":
+    "Kept in ikeTerm's data folder, which sandboxed agents cannot read (Windows: the Credential Manager). ikeTerm never shows the token again.",
   "Kết nối được tổ chức {name}.": "Connected to organization {name}.",
   "Sentry từ chối: {detail}": "Sentry refused: {detail}",
   "sentry.io hoặc server Sentry tự host.": "sentry.io or your own Sentry server.",
@@ -859,8 +859,8 @@ export const en: Record<string, string> = {
   '[ikeTerm Monitor] {{count}} sự kiện từ "{{monitor}}" ({{tool}}, {{project}})':
     '[ikeTerm Monitor] {{count}} events from "{{monitor}}" ({{tool}}, {{project}})',
   "Không gộp": "Don't batch",
-  "Tracker mà monitor đọc (Jira, Sentry, GitLab, GitHub), và plugin, marketplace, MCP server của Claude Code cho tài khoản đang dùng. Token nằm trong Keychain (macOS) hoặc Credential Manager (Windows), không nằm trong config.json.":
-    "Trackers that monitors read (Jira, Sentry, GitLab, GitHub), and Claude Code plugins, marketplaces and MCP servers for the active account. Tokens live in the keychain (macOS) or the Credential Manager (Windows), not in config.json.",
+  "Tracker mà monitor đọc (Jira, Sentry, GitLab, GitHub), và plugin, marketplace, MCP server của Claude Code cho tài khoản đang dùng. Token nằm trong một tệp riêng của thư mục dữ liệu (Windows: Credential Manager), không nằm trong config.json.":
+    "The trackers monitors read (Jira, Sentry, GitLab, GitHub), and Claude Code's plugins, marketplaces and MCP servers for the account in use. Tokens are in their own file in the data folder (Windows: the Credential Manager), not in config.json.",
   "Nhập vào ikeTerm": "Import into ikeTerm",
   Nhập: "Import",
   "Chép tài khoản {name} vào ikeTerm, kèm token trong Keychain?\nApp đang dùng tài khoản này phải đã thoát hẳn. Sau khi chép, đừng dùng tài khoản này ở app đó nữa: hai bên làm mới cùng một token sẽ làm một bên bị đăng xuất.":
@@ -2433,11 +2433,10 @@ export const en: Record<string, string> = {
   "Thu hồi tài khoản?": "Revoke the account?",
   "Token bot": "Bot token",
   "Tài khoản đã gắn": "Paired account",
-  "Tạo bot ở Discord Developer Portal, chép token của bot. Lưu vào Keychain, ikeTerm không hiện lại.":
-    "Create a bot in the Discord Developer Portal and copy its token. It is saved to the Keychain; ikeTerm does not show it again.",
+  "Tạo bot ở Discord Developer Portal, chép token của bot. ikeTerm lưu nó trong thư mục dữ liệu, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại.":
+    "Create a bot in the Discord Developer Portal and copy its token. ikeTerm keeps it in its data folder, which sandboxed agents cannot read, and never shows it again.",
   "Xóa token": "Delete the token",
   "Đang nghe.": "Listening.",
-  "Đã lưu trong Keychain. Nhập token mới để thay.": "Saved in the Keychain. Enter a new token to replace it.",
   "Bot chỉ đề xuất việc trong những thư mục này, một đường dẫn mỗi dòng; để trống thì không duyệt được gì từ điện thoại. Điện thoại không có hộp chọn quyền: mọi lần chạy quy trình duyệt trên điện thoại chạy theo mức dưới đây.":
     "The bot proposes work only in these folders, one path per line; empty, nothing can be approved from the phone. The phone has no permission dialog: every workflow run approved on the phone runs at the level below.",
   "Thư mục điện thoại được dùng": "Folders the phone may use",

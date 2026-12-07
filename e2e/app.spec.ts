@@ -9017,7 +9017,7 @@ test("Cài đặt, API: a token is made with its scopes, its secret shown once, 
   await expect(page.locator("[data-setting-row]").filter({ hasText: "CI bot" })).toHaveCount(0);
 });
 
-test("Cài đặt, Bot điện thoại: the token goes to the Keychain, a pairing shows its code until the bot hears it, and it can be turned off and revoked", async ({
+test("Cài đặt, Bot điện thoại: the token is saved, a pairing shows its code until the bot hears it, and it can be turned off and revoked", async ({
   page,
 }) => {
   await boot(page, { phone: {} } as any);

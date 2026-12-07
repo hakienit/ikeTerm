@@ -1,5 +1,5 @@
-//! Monitors: the app decides what to fetch and how to read it; Rust runs the fetch command, keeps tokens in the
-//! macOS keychain and stores the monitor list. A token never reaches the UI and never goes on a command line.
+//! Monitors: the app decides what to fetch and how to read it; Rust runs the fetch command, keeps tokens (`keychain.rs`) and stores the
+//! monitor list. A token never reaches the UI and never goes on a command line.
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -10,9 +10,6 @@ use tauri::AppHandle;
 use crate::lang::tr;
 use crate::state::{data_dir, write_atomic};
 
-use crate::keychain::{get as keychain_get, SERVICE};
-#[cfg(windows)]
-use crate::keychain::wincred;
 /// A fetch that prints more than this is cut off; monitors read lists, not dumps.
 const MAX_OUTPUT: usize = 4 << 20;
 
@@ -52,10 +49,19 @@ fn read_capped(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<
 /// Runs one fetch: `argv` in `cwd` with the login shell's PATH (so `glab` and `gh` are found), `stdin` written to it with
 /// the token named `secret` filled in, killed after `timeout_secs`.
 #[tauri::command(async)]
-pub fn monitor_exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, secret: Option<String>, timeout_secs: Option<u64>) -> Result<ExecOutput, String> {
+pub fn monitor_exec(app: AppHandle, cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, secret: Option<String>, timeout_secs: Option<u64>) -> Result<ExecOutput, String> {
+    let token = match secret {
+        Some(name) => crate::keychain::get(&data_dir(&app)?, &name),
+        None => None,
+    };
+    exec(cwd, argv, stdin, token, timeout_secs)
+}
+
+/// `monitor_exec` with the token itself.
+fn exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, token: Option<String>, timeout_secs: Option<u64>) -> Result<ExecOutput, String> {
     let (program, args) = argv.split_first().ok_or("empty command")?;
     let input = match stdin {
-        Some(text) => Some(fill_secret(&text, secret.as_deref().and_then(keychain_get).as_deref())?),
+        Some(text) => Some(fill_secret(&text, token.as_deref())?),
         None => None,
     };
     let mut cmd = Command::new(crate::platform::program(program));
@@ -95,54 +101,25 @@ pub(crate) fn run_capped(mut cmd: Command, input: Option<String>, timeout: Durat
     Ok(ExecOutput { code, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
 }
 
-fn not_supported() -> String {
-    tr("Lưu token cho monitor chỉ có trên macOS và Windows.", "Saving monitor tokens works on macOS and Windows only.")
-}
-
-/// Saves a token. macOS: `security -i` reads the command from stdin, so the token is not on a command line.
-/// Windows: the Credential Manager, through the Win32 API.
+/// Saves a token in the data folder (macOS, Linux) or the Credential Manager (Windows). It never goes on a command line.
 #[tauri::command(async)]
-pub fn secret_set(name: String, value: String) -> Result<(), String> {
+pub fn secret_set(app: AppHandle, name: String, value: String) -> Result<(), String> {
     if !safe_secret(&value) || !safe_secret(&name) {
         return Err(tr("Token có ký tự không hợp lệ.", "The token has characters that are not allowed."));
     }
-    let failed = || tr("Không lưu được token.", "Could not save the token.");
-    if cfg!(windows) {
-        #[cfg(windows)]
-        return if wincred::write(&name, &value) { Ok(()) } else { Err(failed()) };
-    }
-    if !cfg!(target_os = "macos") {
-        return Err(not_supported());
-    }
-    let mut child = Command::new("security").arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
-    let line = format!("add-generic-password -U -s \"{SERVICE}\" -a \"{name}\" -w \"{value}\"\n");
-    child.stdin.take().ok_or("no stdin")?.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    // `security -i` exits 0 even when a command fails, so check that the item is there now.
-    if !out.status.success() || keychain_get(&name).as_deref() != Some(value.as_str()) {
-        return Err(failed());
-    }
-    Ok(())
+    let dir = data_dir(&app)?;
+    crate::keychain::set(&dir, &name, &value).map_err(|_| tr("Không lưu được token.", "Could not save the token."))
 }
 
 /// Whether a token with this name is saved. The token itself never leaves Rust.
 #[tauri::command(async)]
-pub fn secret_exists(name: String) -> bool {
-    keychain_get(&name).is_some()
+pub fn secret_exists(app: AppHandle, name: String) -> bool {
+    data_dir(&app).is_ok_and(|d| crate::keychain::get(&d, &name).is_some())
 }
 
 #[tauri::command(async)]
-pub fn secret_delete(name: String) -> Result<(), String> {
-    if cfg!(windows) {
-        #[cfg(windows)]
-        wincred::delete(&name);
-        return Ok(());
-    }
-    if !cfg!(target_os = "macos") {
-        return Err(not_supported());
-    }
-    Command::new("security").args(["delete-generic-password", "-s", SERVICE, "-a", &name]).output().map_err(|e| e.to_string())?;
-    Ok(())
+pub fn secret_delete(app: AppHandle, name: String) -> Result<(), String> {
+    crate::keychain::delete(&data_dir(&app)?, &name)
 }
 
 #[derive(Serialize)]
@@ -202,7 +179,7 @@ pub fn tool_status(tool: String) -> Result<ToolStatus, String> {
     if tool != "glab" && tool != "gh" {
         return Err("unknown tool".into());
     }
-    match monitor_exec(None, vec![tool, "auth".into(), "status".into()], None, None, Some(15)) {
+    match exec(None, vec![tool, "auth".into(), "status".into()], None, None, Some(15)) {
         Err(_) => Ok(ToolStatus { installed: false, signed_in: false, detail: String::new(), hosts: Vec::new() }),
         Ok(out) => {
             let text = format!("{}\n{}", out.stdout, out.stderr);
@@ -264,10 +241,10 @@ mod tests {
         if cfg!(windows) {
             return;
         }
-        let out = monitor_exec(None, vec!["/bin/sh".into(), "-c".into(), "echo hi; exec sleep 5".into()], None, None, Some(1)).unwrap();
+        let out = exec(None, vec!["/bin/sh".into(), "-c".into(), "echo hi; exec sleep 5".into()], None, None, Some(1)).unwrap();
         assert_eq!(out.code, None);
         assert_eq!(out.stdout, "hi\n");
-        let out = monitor_exec(None, vec!["/bin/sh".into(), "-c".into(), "cat".into()], Some("x={{secret}}".into()), None, Some(5));
+        let out = exec(None, vec!["/bin/sh".into(), "-c".into(), "cat".into()], Some("x={{secret}}".into()), None, Some(5));
         assert!(out.is_err(), "a missing token stops the run before it starts");
     }
 }
