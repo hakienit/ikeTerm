@@ -52,6 +52,7 @@ import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { TasksView } from "@/components/TasksView";
 import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
+import { HostTimelineView } from "@/components/HostTimelineView";
 import { ApiQueue } from "@/components/ApiQueue";
 import { useApiRequests } from "@/lib/useApiRequests";
 import { BotChat, BotPanel } from "@/components/BotChat";
@@ -1443,6 +1444,7 @@ export default function App() {
                       <HostTasksView epoch={hostEpoch} repos={recent} />
                     </>
                   }
+                  timeline={<HostTimelineView epoch={hostEpoch} />}
                   extensions={<ExtensionsView />}
                   bot={<BotChat bot={bot} fw={framework} repos={recent} />}
                   tabs={agentTabs}

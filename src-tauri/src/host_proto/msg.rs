@@ -54,6 +54,8 @@ pub enum Command {
     List(Empty),
     #[serde(rename = "events.tail")]
     EventsTail(EventsTail),
+    #[serde(rename = "events.page")]
+    EventsPage(EventsPage),
     #[serde(rename = "shutdown")]
     Shutdown(Shutdown),
     // Tasks and Executions (docs/p1-agent-ops-spec.md section 6). A host offers them when `hello` lists the cap "tasks".
@@ -286,6 +288,8 @@ pub const CAP_PHONE: &str = "phone";
 pub const CAP_PHONE_APPROVE: &str = "phone.approve";
 /// The phone page (Phase 7, D1): `phone_web.*`, from the host of this machine.
 pub const CAP_PHONE_WEB: &str = "phone.web";
+/// `events.page` (IKE-197): the timeline, a page at a time, filtered on the host, with the cost of each day.
+pub const CAP_EVENTS_PAGE: &str = "events.page";
 /// `sandbox.*` (IKE-202). A host without it fences no run.
 pub const CAP_SANDBOX: &str = "sandbox";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
@@ -770,6 +774,35 @@ pub struct AttachOk {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ListOk {
     pub sessions: Vec<SessionInfo>,
+}
+
+/// With `after`: the oldest `limit` events above it (what came since). Without: the newest `limit` below `before`, or of all.
+/// `kinds`: the start of the types to keep (`task.`), none for all. `search`: words a value of the event holds (an id, a title), in any case.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EventsPage {
+    pub after: Option<u64>,
+    pub before: Option<u64>,
+    pub limit: u32,
+    pub kinds: Vec<String>,
+    pub search: String,
+}
+
+/// The cost of the runs that ended on a local day of the host, from the whole day.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DayCost {
+    pub day: String,
+    pub cost_usd: f64,
+    pub runs: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct EventsPageOk {
+    pub events: Vec<Value>,
+    pub days: Vec<DayCost>,
+    /// The `seq` of the newest event of the log when the page was read, kept by the filter or not: where the next `after` starts.
+    pub head: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

@@ -688,6 +688,56 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await expect(page.getByRole("dialog").getByTestId("sandbox-warning")).toContainText("cổng duyệt không chặn được tác tử");
 });
 
+test("Agents, Dòng thời gian: the host's events newest first under their day with its cost, filtered on the host, older ones loaded, and a new one shown live", async ({
+  page,
+}) => {
+  const ev = (seq: number, day: string, type: string, data: any = {}) => ({ seq, day, ts: `${day}T0${seq % 10}:00:00Z`, session: null, type, data });
+  const exited = (seq: number, day: string, title: string, costUsd: number | null) =>
+    ev(seq, day, "execution.exited", { title, execution: { outcome: "succeeded", costUsd, turns: 2 } });
+  const timeline = [
+    exited(1, "2026-12-05", "Old fix", 0.5),
+    ...Array.from({ length: 100 }, (_, i) => ({ ...ev(2 + i, "2026-12-06", "agent.status", { status: i % 2 ? "busy" : "idle" }), session: "27e15b81-36e8" })),
+    exited(102, "2026-12-07", "Login fix", 0.25),
+    exited(103, "2026-12-07", "Shell run", null),
+    ev(104, "2026-12-07", "task.created", { title: "Docs" }),
+  ];
+  await boot(page, { timeline } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Dòng thời gian", exact: true }).click();
+  const view = page.getByTestId("host-timeline");
+  const rows = view.getByTestId("timeline-event");
+  await expect(rows.first()).toContainText("task.created");
+  await expect(rows.nth(3)).toContainText("27e15b81 · busy");
+  await expect(rows.nth(1)).toContainText("Shell run");
+  await expect(rows.nth(1)).not.toContainText("$");
+  await expect(rows.nth(2)).toContainText("Login fix · succeeded · $0.25 · 2 lượt");
+  await expect(view.getByTestId("timeline-day").first()).toHaveText(/2026-12-07\s*\$0\.25 cho 1 lần chạy/);
+  // the first page is the newest 100: the run of the 5th waits for "load older"
+  await expect(rows).toHaveCount(100);
+  await view.getByRole("button", { name: "Tải cũ hơn" }).click();
+  await expect(rows).toHaveCount(104);
+  await expect(rows.last()).toContainText("Old fix");
+  await expect(view.getByTestId("timeline-day").last()).toContainText("$0.50 cho 1 lần chạy");
+  // the filter goes to the host, which fills the page with what it keeps
+  await view.getByRole("group", { name: "Loại sự kiện" }).getByRole("button", { name: "Task và lần chạy" }).click();
+  await expect(rows).toHaveCount(4);
+  expect((await callsTo(page, "events_page")).at(-1)!.args.page).toMatchObject({ kinds: ["task.", "execution."], search: "" });
+  await view.getByRole("textbox", { name: "Tìm theo id hoặc tên" }).fill("login");
+  await expect(rows).toHaveCount(1);
+  await view.getByRole("textbox", { name: "Tìm theo id hoặc tên" }).fill("title");
+  await expect(view.getByText("Không có sự kiện nào khớp")).toBeVisible();
+  await view.getByRole("textbox", { name: "Tìm theo id hoặc tên" }).fill("");
+  await expect(rows).toHaveCount(4);
+  // a run that ends now comes in with the host's push
+  await setFake(page, { timeline: [...timeline, exited(105, "2026-12-07", "Hot fix", 1), ev(106, "2026-12-07", "agent.status")] } as any);
+  await emit(page, "task-event", { kind: "execution.exited", task: { id: "tk-1" } });
+  await expect(rows.first()).toContainText("Hot fix");
+  await expect(rows).toHaveCount(5);
+  // the next read starts at the head the host gave (106), not at the last event the filter kept (105)
+  await emit(page, "task-event", { kind: "task.updated", task: { id: "tk-1" } });
+  await expect.poll(async () => (await callsTo(page, "events_page")).at(-1)!.args.page.after).toBe(106);
+});
+
 test("Settings > Agent: the host's Desktops are listed, a waiting one is accepted, another removed after a confirm, and an unaccepted Desktop is warned in the run dialog", async ({
   page,
 }) => {

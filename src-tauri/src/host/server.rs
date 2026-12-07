@@ -161,6 +161,7 @@ impl Server {
                         CAP_EXTENSIONS.to_string(),
                         CAP_SANDBOX.to_string(),
                         CAP_DESKTOP_PROOF.to_string(),
+                        CAP_EVENTS_PAGE.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -336,6 +337,36 @@ impl Server {
             Command::Kill(a) => answer(id, self.host.kill(&a.session).map(|_| Empty {})),
             Command::List(_) => answer(id, Ok::<_, ErrorBody>(ListOk { sessions: self.host.list() })),
             Command::EventsTail(a) => answer(id, Ok::<_, ErrorBody>(EventsTailOk { events: self.log.tail(a.since_seq, a.limit.min(1000)) })),
+            Command::EventsPage(a) => {
+                let search = a.search.trim().to_lowercase();
+                // the values only: every line has the same keys ("task", "title"), which would match every line
+                fn values(v: &serde_json::Value, out: &mut String) {
+                    match v {
+                        serde_json::Value::Object(m) => m.values().for_each(|x| values(x, out)),
+                        serde_json::Value::Array(a) => a.iter().for_each(|x| values(x, out)),
+                        serde_json::Value::String(s) => {
+                            out.push_str(&s.to_lowercase());
+                            out.push('\n');
+                        }
+                        serde_json::Value::Number(n) => {
+                            out.push_str(&n.to_string());
+                            out.push('\n');
+                        }
+                        _ => {}
+                    }
+                }
+                let keep = |v: &serde_json::Value| {
+                    let kind = v["type"].as_str().unwrap_or("");
+                    if !a.kinds.is_empty() && !a.kinds.iter().any(|k| kind.starts_with(k.as_str())) {
+                        return false;
+                    }
+                    let mut text = String::new();
+                    values(v, &mut text);
+                    search.is_empty() || text.contains(&search)
+                };
+                let (events, days, head) = self.log.page(a.after, a.before, a.limit.clamp(1, 1000), keep);
+                answer(id, Ok::<_, ErrorBody>(EventsPageOk { events, days: days.into_iter().map(|(day, cost_usd, runs)| DayCost { day, cost_usd, runs }).collect(), head }))
+            }
             Command::Detach(a) => {
                 attached.remove(&a.session);
                 answer(id, self.host.detach(&a.session, client).map(|_| Empty {}))

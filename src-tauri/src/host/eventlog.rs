@@ -201,6 +201,43 @@ impl EventLog {
         found
     }
 
+    /// A page of the timeline (IKE-197), oldest first: with `after`, the oldest `limit` events above it; without, the newest `limit`
+    /// below `before` (no `before`: the newest of all). Only events `keep` takes are counted. Each event gets the local `day` of its
+    /// file, and each day read is given with the cost of the runs that ended in it, counted from the whole day whatever `keep` says.
+    /// The last number is the head: the `seq` of the newest event of the log when the page was read, kept or not, so the next
+    /// `after` starts there and reads only what is new.
+    /// ponytail: a page that `keep` rarely fills reads every file (30 days, 200 MB at most); add an index if that is ever slow.
+    pub fn page(&self, after: Option<u64>, before: Option<u64>, limit: u32, keep: impl Fn(&Value) -> bool) -> (Vec<Value>, Vec<(String, f64, u32)>, u64) {
+        let head = self.state.lock().unwrap().next_seq - 1;
+        let (limit, before) = (limit as usize, before.unwrap_or(u64::MAX).min(head + 1));
+        let (mut found, mut days) = (Vec::new(), Vec::new());
+        for (day, path) in files(&self.dir).into_iter().rev() {
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let day = day.format("%Y-%m-%d").to_string();
+            let events: Vec<Value> = text.lines().filter_map(parse).collect();
+            // a run's cost is on the event of its end, once: the events before it carry the cost so far
+            let ended = events.iter().filter(|v| v["type"] == "execution.exited");
+            let (cost, runs) = ended.filter_map(|v| v["data"]["execution"]["costUsd"].as_f64()).fold((0.0, 0), |(c, n), x| (c + x, n + 1));
+            days.push((day.clone(), cost, runs));
+            let seq = |v: &Value| v["seq"].as_u64().unwrap_or(0);
+            let reaches_back = after.is_some_and(|a| events.iter().any(|v| seq(v) <= a));
+            for mut v in events.into_iter().filter(|v| after.map_or(seq(v) < before, |a| seq(v) > a && seq(v) <= head)).filter(|v| keep(v)) {
+                v["day"] = Value::String(day.clone());
+                found.push(v);
+            }
+            if reaches_back || (after.is_none() && found.len() >= limit) {
+                break;
+            }
+        }
+        found.sort_by_key(|v| v["seq"].as_u64());
+        if after.is_some() {
+            found.truncate(limit);
+        } else {
+            found.drain(..found.len().saturating_sub(limit));
+        }
+        (found, days, head)
+    }
+
     /// Closes the books on sessions an earlier host left open: one that was spawned and never exited or reconciled died with its host.
     /// Writes `state.reconciled` for each and returns their ids. Only the last 20 000 events are read. ponytail: a session older than
     /// that is missed; add a persistent open-sessions list if a host ever lives that long under heavy `agent.status` traffic.

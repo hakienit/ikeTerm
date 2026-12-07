@@ -104,6 +104,8 @@ type Props = {
   runs?: ReactNode;
   /** The Tasks pane of a host (this machine's or a remote one), shown as one of the board's ways of looking. */
   hostTasks?: ReactNode;
+  /** The host's event log with the cost of its runs (IKE-197). */
+  timeline?: ReactNode;
   /** Agents › Extensions: the panels extensions show as cards of their own (G4). */
   extensions?: ReactNode;
   /** Agents › Bot: ask about this machine's host in plain words (Phase 7, B1). */
@@ -306,7 +308,7 @@ export function AgentsBoard(props: Props) {
       // not kept
     }
   };
-  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "extensions" | "bot">(() => {
+  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "extensions" | "bot">(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       return saved === "list" ||
@@ -314,6 +316,7 @@ export function AgentsBoard(props: Props) {
         saved === "tasks" ||
         saved === "runs" ||
         saved === "hosttasks" ||
+        saved === "timeline" ||
         saved === "extensions" ||
         saved === "bot"
         ? saved
@@ -322,7 +325,7 @@ export function AgentsBoard(props: Props) {
       return "board";
     }
   });
-  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "extensions" | "bot") => {
+  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "extensions" | "bot") => {
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -519,6 +522,11 @@ export function AgentsBoard(props: Props) {
           {props.hostTasks && (
             <Button size="sm" variant="outline" onClick={() => pickLayout("hosttasks")}>
               <span data-testid="view-hosttasks">{tr("Task")}</span>
+            </Button>
+          )}
+          {props.timeline && (
+            <Button size="sm" variant="outline" onClick={() => pickLayout("timeline")}>
+              {tr("Dòng thời gian")}
             </Button>
           )}
           {props.extensions && (
@@ -888,6 +896,7 @@ export function AgentsBoard(props: Props) {
                 ],
                 ...(props.runs ? [["runs", tr("Quy trình")] as const] : []),
                 ...(props.hostTasks ? [["hosttasks", <span data-testid="view-hosttasks">{tr("Task")}</span>] as const] : []),
+                ...(props.timeline ? [["timeline", tr("Dòng thời gian")] as const] : []),
                 ...(props.extensions ? [["extensions", tr("Phần mở rộng")] as const] : []),
                 ...(props.bot ? [["bot", tr("Bot")] as const] : []),
                 [
@@ -906,7 +915,7 @@ export function AgentsBoard(props: Props) {
                 ],
               ]}
             />
-            {layout !== "tasks" && layout !== "runs" && layout !== "hosttasks" && layout !== "extensions" && layout !== "bot" && (
+            {layout !== "tasks" && layout !== "runs" && layout !== "hosttasks" && layout !== "timeline" && layout !== "extensions" && layout !== "bot" && (
               <>
                 <Segmented
                   label={tr("Phạm vi")}
@@ -938,6 +947,7 @@ export function AgentsBoard(props: Props) {
           {layout === "tasks" && props.tasks}
           {layout === "runs" && props.runs}
           {layout === "hosttasks" && props.hostTasks}
+          {layout === "timeline" && props.timeline}
           {layout === "extensions" && props.extensions}
           {layout === "bot" && props.bot}
           {layout === "quality" && (

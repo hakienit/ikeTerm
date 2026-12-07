@@ -211,6 +211,15 @@ impl LinkCore {
         self.client.call::<DesktopKeysOk>(if accept { Command::DesktopKeyAccept(a) } else { Command::DesktopKeyRemove(a) }).map(|k| k.keys).map_err(failed)
     }
 
+    /// None: a host before IKE-197, which has no timeline.
+    pub fn events_page(&self, a: EventsPage) -> Result<Option<EventsPageOk>, String> {
+        self.check()?;
+        if !self.client.hello.caps.iter().any(|c| c == CAP_EVENTS_PAGE) {
+            return Ok(None);
+        }
+        self.client.call::<EventsPageOk>(Command::EventsPage(a)).map(Some).map_err(failed)
+    }
+
     /// None: a host before IKE-202, which fences no run.
     pub fn sandbox_get(&self) -> Result<Option<SandboxState>, String> {
         let client = self.tasks()?;
@@ -1144,6 +1153,10 @@ pub fn desktop_status(app: AppHandle, link: State<HostLink>, host_id: Option<Str
 #[tauri::command(async)]
 pub fn desktop_key_change(link: State<HostLink>, host_id: Option<String>, public_key: String, accept: bool) -> Result<Vec<DesktopKeyInfo>, String> {
     link.core_for(host_id.as_deref())?.desktop_key_change(public_key, accept)
+}
+#[tauri::command(async)]
+pub fn events_page(link: State<HostLink>, host_id: Option<String>, page: EventsPage) -> Result<Option<EventsPageOk>, String> {
+    link.core_for(host_id.as_deref())?.events_page(page)
 }
 #[tauri::command(async)]
 pub fn sandbox_get(link: State<HostLink>, host_id: Option<String>) -> Result<Option<SandboxState>, String> {

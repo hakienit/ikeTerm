@@ -308,6 +308,40 @@ mod log {
     }
 
     #[test]
+    fn a_page_is_the_newest_events_below_a_seq_or_the_oldest_above_one_and_each_day_has_the_cost_of_its_ended_runs() {
+        let (d, now) = (dir("page"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        let run = |id: &str, cost: Option<f64>| json!({ "task": "tk", "execution": { "id": id, "costUsd": cost } });
+        log.append(None, "execution.usage", run("ex-1", Some(0.5))).unwrap(); // 1: the cost so far, not counted
+        log.append(None, "execution.exited", run("ex-1", Some(0.5))).unwrap(); // 2
+        log.append(Some("s"), "agent.status", json!({})).unwrap(); // 3
+        *now.lock().unwrap() = at(2026, 12, 3);
+        log.append(None, "execution.exited", run("ex-2", Some(0.25))).unwrap(); // 4
+        log.append(None, "execution.exited", run("ex-3", None)).unwrap(); // 5: a run with no cost
+        log.append(Some("s"), "agent.status", json!({})).unwrap(); // 6
+        let seqs = |v: &[Value]| v.iter().map(|e| e["seq"].as_u64().unwrap()).collect::<Vec<_>>();
+        let all = |_: &Value| true;
+        let (newest, days, head) = log.page(None, None, 2, all);
+        assert_eq!(head, 6);
+        assert_eq!(seqs(&newest), [5, 6]);
+        assert_eq!(newest[0]["day"], "2026-12-03");
+        assert_eq!(days, [("2026-12-03".to_string(), 0.25, 1)], "only the files read");
+        let (older, days, _) = log.page(None, Some(5), 3, all);
+        assert_eq!(seqs(&older), [2, 3, 4], "below 5, across the day");
+        assert_eq!(days, [("2026-12-03".to_string(), 0.25, 1), ("2026-12-02".to_string(), 0.5, 1)], "the day totals whatever the filter");
+        let not_status = |v: &Value| v["type"] != "agent.status";
+        let (filtered, _, _) = log.page(None, None, 3, not_status);
+        let (none, _, head) = log.page(None, None, 3, |_| false);
+        assert_eq!((none.len(), head), (0, 6), "an empty page still says where the log is");
+        assert_eq!(log.page(Some(head), None, 3, |_| false).1.len(), 1, "what is new is read from the newest file only");
+        assert_eq!(seqs(&filtered), [2, 4, 5], "the filter is applied before the limit");
+        let (newer, _, _) = log.page(Some(3), None, 2, all);
+        assert_eq!(seqs(&newer), [4, 5], "above 3, oldest first");
+        assert!(log.page(Some(6), None, 10, all).0.is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn seq_goes_on_after_a_restart_and_across_days() {
         let (d, now) = (dir("seq"), clock(at(2026, 12, 2)));
         let log = open(&d, Limits::default(), &now);
@@ -590,6 +624,15 @@ mod service {
         let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 50 })).unwrap();
         let kinds: Vec<&str> = tail.events.iter().filter_map(|e| e["type"].as_str()).collect();
         assert!(kinds.contains(&"host.started") && kinds.contains(&"session.exited"), "{kinds:?}");
+        // the timeline's page (IKE-197): filtered by the start of the type and by words, on the host
+        let page = |kinds: &[&str], search: &str| -> Vec<String> {
+            let p: EventsPageOk = c.call(Command::EventsPage(EventsPage { limit: 50, kinds: kinds.iter().map(|k| k.to_string()).collect(), search: search.into(), ..Default::default() })).unwrap();
+            p.events.iter().filter_map(|e| e["type"].as_str().map(String::from)).collect()
+        };
+        let sessions = page(&["session."], "");
+        assert!(!sessions.is_empty() && sessions.iter().all(|k| k.starts_with("session.")), "{sessions:?}");
+        assert!(page(&[], "ASK").iter().any(|k| k == "session.exited"), "words match the session id, in any case");
+        assert!(page(&[], "no-such-words").is_empty());
         open_until_down(&d, rt);
     }
 
@@ -1362,7 +1405,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_DESKTOP_PROOF]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");

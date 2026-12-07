@@ -127,6 +127,8 @@ export type Fake = {
   /** The phone page (Phase 7, D1) as the host reports it. Absent: the host has no cap `phone.web`. A code is used by a phone at the second `phone_web_status` after `phone_web_pair`. */
   /** The fence of the runs (IKE-202) as `sandbox_get` tells it; absent: fenced, the default list; null: a host without the cap `sandbox`. */
   sandbox?: { off?: boolean; domains?: string[]; missing?: string | null } | null;
+  /** The host's event log (IKE-197), any order; absent: empty; null: a host without the cap `events.page`. */
+  timeline?: { seq: number; ts: string; day: string; session?: string | null; type: string; data: any }[] | null;
   /** Where this Desktop stands with the host (IKE-203); absent: accepted, the only key. */
   desktop?: { state: string; message?: string | null; keys: { publicKey: string; label: string; accepted: boolean; addedAt: string }[]; me?: string | null };
   /** What `tailscale_status` reads (D3); absent: not installed. */
@@ -789,6 +791,22 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       sandbox_set: (a) => {
         state.sandbox = { ...(state.sandbox ?? {}), off: a.off, domains: a.domains };
         return handlers.sandbox_get({});
+      },
+      events_page: (a) => {
+        if (state.timeline === null) return null;
+        const { after, before, limit, kinds, search } = a.page;
+        const all = [...(state.timeline ?? [])].sort((x, y) => x.seq - y.seq);
+        // like the host: words are looked for in the values, not the keys
+        const values = (v: any): string => (v && typeof v === "object" ? Object.values(v).map(values).join("\n") : String(v ?? "").toLowerCase());
+        const keep = (e: any) =>
+          (kinds.length === 0 || kinds.some((k: string) => e.type.startsWith(k))) && (!search || values(e).includes(search.toLowerCase()));
+        const hit = all.filter((e) => (after != null ? e.seq > after : e.seq < (before ?? Infinity)) && keep(e));
+        const events = after != null ? hit.slice(0, limit) : hit.slice(-limit);
+        const days = [...new Set(all.map((e) => e.day))].map((day) => {
+          const ended = all.filter((e) => e.day === day && e.type === "execution.exited" && typeof e.data?.execution?.costUsd === "number");
+          return { day, costUsd: ended.reduce((n, e) => n + e.data.execution.costUsd, 0), runs: ended.length };
+        });
+        return { events, days, head: all.at(-1)?.seq ?? 0 };
       },
       desktop_status: () => {
         state.desktop ??= { state: "accepted", keys: [{ publicKey: "me", label: "Mac", accepted: true, addedAt: "2026-12-07T00:00:00Z" }], me: "me" };
