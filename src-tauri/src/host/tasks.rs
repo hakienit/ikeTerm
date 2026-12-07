@@ -1647,8 +1647,17 @@ mod tests {
             let got = t.plan_get(&plans[0].id).unwrap();
             assert_eq!(got.steps.iter().map(|s| (s.key.as_str(), s.depends_on.clone(), s.gate)).collect::<Vec<_>>(), [("read", vec![], false), ("fix", vec!["read".to_string()], true)]);
             assert_eq!(t.plan_list(&PlanList { state: Some(PlanState::Approved), ..Default::default() }).unwrap().len(), 0);
-            let proposed: Vec<_> = rx.try_iter().filter_map(|ev| if let Event::TaskEvent { kind, .. } = ev { Some(kind) } else { None }).filter(|k| k == "plan.proposed").collect();
-            assert_eq!(proposed.len(), 1);
+            // told after the run's end is written, so it may come a moment after the Task reads ended
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut proposed = 0;
+            while let Ok(ev) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+                if matches!(&ev, Event::TaskEvent { kind, .. } if kind == "plan.proposed") {
+                    proposed += 1;
+                    break;
+                }
+            }
+            assert!(rx.try_iter().all(|ev| !matches!(&ev, Event::TaskEvent { kind, .. } if kind == "plan.proposed")), "told once");
+            assert_eq!(proposed, 1);
             let logged = serde_json::to_string(&log.tail(0, 200)).unwrap();
             assert!(logged.contains("plan.proposed") && logged.contains(&got.id) && !logged.contains("Fix the bug"), "the log has the Plan's id and none of its prompts");
             let _ = std::fs::remove_dir_all(&d);

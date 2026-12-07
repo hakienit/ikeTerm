@@ -57,6 +57,7 @@ fn dir(name: &str) -> TestDir {
 
 /// `dir`, with the Desktop's key as the app makes it at its start: Tasks are made and started by a proven Desktop only (IKE-223). Not for the
 /// folder of a remote host: a key there would make that machine's own Desktop the host's first, and the one under test would wait.
+#[cfg(unix)]
 fn desktop_dir(name: &str) -> TestDir {
     let d = dir(name);
     iketerm_lib::host_proto::proof::DesktopKey::ensure(&d, "local").unwrap();
