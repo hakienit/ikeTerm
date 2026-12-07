@@ -21,9 +21,26 @@ pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = home.join(".iketerm-dev");
     if !dir.join("config.json").exists() {
         let _ = fs::create_dir_all(&dir);
-        let _ = fs::copy(home.join(".iketerm/config.json"), dir.join("config.json"));
+        if let Ok(text) = fs::read_to_string(home.join(".iketerm/config.json")) {
+            let _ = fs::write(dir.join("config.json"), dev_config(&text));
+        }
     }
     Ok(dir)
+}
+
+/// The installed app's config for a debug build's first start, without the Claude account it picked: that account is a profile of
+/// `~/.iketerm/claude-profiles`, which the debug build does not know, so its first Claude tab would be refused (IKE-219).
+fn dev_config(text: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(mut v) => {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("claudeAccount");
+            }
+            serde_json::to_string_pretty(&v).unwrap_or_else(|_| text.to_owned())
+        }
+        // a file the installed app cannot read either: copied as it is, so the debug build says the same
+        Err(_) => text.to_owned(),
+    }
 }
 
 fn read_state(path: &Path) -> AppState {
@@ -165,5 +182,13 @@ mod tests {
         assert_eq!(repos.len(), MAX_REPOS);
         assert_eq!(repos[0], "/repo/5");
         assert_eq!(repos.iter().filter(|p| *p == "/repo/5").count(), 1);
+    }
+
+    #[test]
+    fn a_debug_builds_first_config_drops_the_installed_apps_claude_account_only() {
+        let text = r#"{"claudeAccounts":true,"claudeAccount":"/Users/me/.iketerm/claude-profiles/x/home","fontSize":13}"#;
+        let v: serde_json::Value = serde_json::from_str(&dev_config(text)).unwrap();
+        assert_eq!(v, serde_json::json!({ "claudeAccounts": true, "fontSize": 13 }));
+        assert_eq!(dev_config("{ not json"), "{ not json", "unreadable: left for the loader to report");
     }
 }

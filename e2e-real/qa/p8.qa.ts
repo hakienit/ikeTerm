@@ -9,7 +9,7 @@ import { execFileSync, spawn } from "child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
-import { alive, button, clickAndQuit, closeApp, events, hostInfo, invoke, openApp, reset, stopHost, until } from "../session.ts";
+import { alive, button, clickAndQuit, closeApp, events, hostInfo, invoke, openApp, printed, reset, stopHost, until } from "../session.ts";
 
 const SANDBOX = "https://github.com/hakienit/iketerm-qa-sandbox.git";
 const HAIKU = "claude-haiku-5-5";
@@ -356,5 +356,15 @@ describe("P8 QA on the real app", function () {
     await browser.pause(6000);
     expect(count("monitor.woken", m.id)).to.equal(woken);
     await shotPanel("03-webhook-card");
+  });
+
+  it("IKE-219: a fresh debug app's first Claude tab runs with the system account, not the installed app's profile", async () => {
+    await open();
+    await browser.pause(4000);
+    const text = await printed(browser);
+    console.log("first tab:", text.slice(0, 200).replace(/\s+/g, " "));
+    expect(text).to.not.include("no such Claude account");
+    expect(text).to.not.include("Không có tài khoản Claude này");
+    expect(JSON.parse(readFileSync(join(homedir(), ".iketerm-dev", "config.json"), "utf8")).claudeAccount).to.equal(undefined);
   });
 });
