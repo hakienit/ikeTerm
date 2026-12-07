@@ -383,6 +383,8 @@ describe("P8 QA on the real app", function () {
 
   it("item 8: Linear's signed webhook, through an ngrok tunnel, wakes a Linear monitor", async () => {
     expect(process.env.LINEAR_API_KEY, "LINEAR_API_KEY").to.be.a("string");
+    // the driver logs every command with its arguments at info, the key included
+    expect(process.env.WDIO_LOG_LEVEL, "WDIO_LOG_LEVEL").to.equal("warn");
     const me = (await linear('query { viewer { id } teams(filter: { key: { eq: "IKE" } }) { nodes { id } } }')) as any;
     const team = me.teams.nodes[0].id;
     await open();

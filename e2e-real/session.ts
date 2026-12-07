@@ -75,7 +75,8 @@ export async function openApp(): Promise<any> {
     hostname: "127.0.0.1",
     port: embedded ? embeddedPort : 4444,
     path: "/",
-    logLevel: "info",
+    // info prints every command with its arguments; a run that passes a secret sets WDIO_LOG_LEVEL=warn
+    logLevel: (process.env.WDIO_LOG_LEVEL as "info" | "warn" | undefined) ?? "info",
     // Linux: tauri-driver in front of WebKitWebDriver. Windows: msedgedriver itself (its verbose log is kept by
     // the workflow), with the capabilities tauri-driver would send. macOS: the server inside the app, which takes no capabilities.
     // WebdriverIO 9 asks for BiDi by default; all of them reject it.

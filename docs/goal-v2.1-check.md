@@ -5,8 +5,8 @@ Ngày 2026-12-07. Ticket IKE-221. So `docs/product-goal-v2.1.md` với code hi�
 ## Mốc kiểm
 
 - Code: `main` ở 469cfa1.
-- CI `ci.yml` xanh gần nhất: run 47819531287 (d47cf1f). Job `test` chạy `cargo test` trên macOS, Windows và Ubuntu. Lint và e2e Playwright chỉ chạy trên macOS (`ci.yml` dòng 41 và 57).
-- `real-app-e2e.yml` chỉ chạy khi gọi tay (`on: workflow_dispatch`). Lần xanh gần nhất là run 47624405904, ngày 2026-12-06, trên 598d8ba. Run này có trước P7 D, toàn bộ P8 và IKE-195, và chưa chạy lại từ đó.
+- CI `ci.yml` xanh gần nhất lúc viết: run 47819531287 (d47cf1f). Run của 469cfa1 (chỉ thêm test QA và tài liệu) đang chạy. Job `test` chạy `cargo test` trên macOS, Windows và Ubuntu. Lint và e2e Playwright chỉ chạy trên macOS (`ci.yml` dòng 41 và 57).
+- `real-app-e2e.yml` chỉ chạy khi gọi tay (`on: workflow_dispatch`). Lần xanh gần nhất là run 47624405904, ngày 2026-12-06, trên 598d8ba. Run này có sau D1 bước 1 (211d292) nhưng trước D2, D3, toàn bộ P8 và IKE-195, và chưa chạy lại từ đó.
 - QA P8 trên app thật: `docs/qa-p8.html`, IKE-218.
 
 ## Cách làm
@@ -21,7 +21,7 @@ Ngoài ra tôi gom các dòng "Not verified" trong comment đóng ticket, từ I
 
 | Quyết định | Trạng thái | Bằng chứng |
 | --- | --- | --- |
-| 1. Lịch và trigger: hàng chờ hoặc quy tắc đã duyệt | Đạt cho monitor trên host | Không có quy tắc thì monitor tạo đề xuất (`monitors.rs` dòng 321). Đề xuất đó chỉ Desktop duyệt được. Quy tắc ghi `decided_by` là `rule:<id>` (`monitors.rs` dòng 350). Quy tắc chạy chỉ khi nó đã được duyệt (dòng 344), sandbox đang bật (dòng 347) và chưa quá số lần mỗi giờ (dòng 353). Reaction của extension không đi qua hàng chờ: nó chạy theo quyền `actions` đã duyệt lúc cài, và ghi `extension:<id>` (`reactions.rs` dòng 476). |
+| 1. Lịch và trigger: hàng chờ hoặc quy tắc đã duyệt | Một phần: đạt cho monitor trên host, không đạt cho monitor trong app (lỗ hổng 2a) | Không có quy tắc thì monitor tạo đề xuất (`monitors.rs` dòng 321). Đề xuất đó chỉ Desktop duyệt được. Quy tắc ghi `decided_by` là `rule:<id>` (`monitors.rs` dòng 350). Quy tắc chạy chỉ khi nó đã được duyệt (dòng 344), sandbox đang bật (dòng 347) và chưa quá số lần mỗi giờ (dòng 353). Reaction của extension không đi qua hàng chờ: nó chạy theo quyền `actions` đã duyệt lúc cài, và ghi `extension:<id>` (`reactions.rs` dòng 476). |
 | 2. Webhook vào thuộc P8 | Đạt | IKE-200. QA thật qua ngrok: GitHub (mục 6, 7) và Linear (mục 8). Webhook chỉ đánh thức monitor (`webhook.rs` dòng 142), không tự bắt đầu việc gì. |
 | 3. P8 gồm bốn việc | Đạt, còn QA Funnel | IKE-197 đến IKE-200 đã xong. Phần Funnel của mục 6 và mục 9 trong QA chờ tailnet. |
 | 4. Duyệt từ điện thoại: Tailscale và PIN, WiFi tắt mặc định | Đạt | `phone_web_decide` từ chối đường WiFi khi công tắc tắt, từ chối khi chưa có PIN, và khóa sau nhiều lần sai (`phone_web.rs` dòng 375 đến 383). |
@@ -46,9 +46,10 @@ Một phần.
   - Hộp tạo monitor có lựa chọn "Trong app: gửi vào tab Claude" và chọn nó sẵn (`monitor-dialog/steps.tsx` dòng 51 và 54: `m.host?.hostId ?? "app"`). Khi chưa có host nào, ô chọn bị ẩn, nên mọi monitor đều chạy trong app.
   - Monitor trong app chạy bằng timer của React (`useMonitors.ts` dòng 206). Nó tự giao issue và mở worktree qua `runWorkflow` (`App.tsx` dòng 837 đến 870). Đóng app thì tất cả dừng.
   - Hàng đợi prompt chỉ nằm trong bộ nhớ (`useQueuedPrompts.ts` dòng 13).
+  - Lỗ hổng này chạm cả quyết định 1 và điều 4. Monitor mới trong app mặc định `deliver: "auto"` (`monitor-dialog/MonitorDialog.tsx` dòng 152). Chữ lấy từ tracker được gõ thẳng vào tab Claude khi tab rảnh (`useMonitorBridge.ts` dòng 70 đến 72). Tab đó là tab tương tác, không có sandbox. Không có hàng chờ, không có quy tắc, không ghi `decided_by`. Lần duyệt duy nhất là lúc người dùng tạo monitor.
 - **Lỗ hổng 2b. Một số thay đổi trạng thái không thành sự kiện.** Dòng thời gian không thấy chúng:
-  - **Tắt sandbox hoặc đổi danh sách domain.** `sandbox_set` (`tasks.rs` dòng 458) không ghi sự kiện. Đây là thay đổi quan trọng nhất về an toàn.
-  - **Nhận khóa của một Desktop mới.** `DesktopKeyAccept` (`server.rs` dòng 352) cũng không ghi sự kiện.
+  - **Tắt sandbox hoặc đổi danh sách domain.** Toàn bộ `sandbox_set` (`tasks.rs` dòng 458 đến 461) chỉ kiểm Desktop rồi ghi tệp, không ghi sự kiện. Grep `"sandbox.` trong `host` không thấy kiểu sự kiện nào. Đây là thay đổi quan trọng nhất về an toàn.
+  - **Nhận hay gỡ khóa của một Desktop.** `desktops_change` (`server.rs` dòng 105 đến 111) cũng chỉ kiểm Desktop rồi ghi tệp. Grep `"desktop.` không thấy kiểu sự kiện nào.
   - **Ghép tài khoản Discord, bật hay tắt bot, gỡ ghép** (`phone.rs` dòng 607, 536, 551).
   - **Hồ sơ chạy của điện thoại** (`phone_ops.rs` dòng 255). Bật hay tắt trang điện thoại, và tạo mã ghép (`phone_web.rs` dòng 249, 272).
   - **Webhook bị từ chối.** Chỉ tăng bộ đếm (`webhook.rs` dòng 123 và 136).
@@ -61,7 +62,8 @@ Một phần.
 - **Lỗ hổng 3a. Windows không có hàng rào nào cho lần chạy.**
   - Không có sandbox (`sandbox.rs` dòng 75).
   - Luật chặn công cụ Read và Edit cũng bị bỏ trên Windows (`sandbox.rs` dòng 135: `if !cfg!(windows)`). Chú thích ở dòng 7 lại nói luật quyền vẫn giữ. Spec đã ghi điều này (`desktop-identity-spec.md` dòng 113).
-  - Hệ quả: trên Windows, một lần chạy do host khởi động đọc được `host.json` và khóa riêng của Desktop, nên tự duyệt được gate của nó. Người dùng đã chọn "vẫn chạy, có cảnh báo" (spec mục 6), nhưng lúc đó luật quyền vẫn được coi là còn.
+  - Người dùng đã chọn điều này: trên Windows vẫn chạy, và Cài đặt cùng hộp Chạy quy trình nói rõ cổng duyệt không chặn được tác tử (`desktop-identity-spec.md` dòng 69). Đây là giới hạn đã chấp nhận, không phải lỗi mới.
+  - Suy ra, chưa thử: trên Windows, một lần chạy đọc được `host.json` và khóa riêng của Desktop, nên có thể tự duyệt gate của nó.
 - **Lỗ hổng 3b. Linux chưa từng chạy hàng rào thật.**
   - Code dò `bwrap` và `socat` (`sandbox.rs` dòng 80 đến 88).
   - Unix socket chỉ bị chặn khi có seccomp (spec dòng 112).
@@ -72,7 +74,7 @@ Một phần.
   - Test giọng nói cũng vậy (`phone.rs` dòng 1564 đến 1632, `voice.rs` dòng 251).
   - Test tệp secrets cũng vậy (`keychain.rs` dòng 116). Không có test nào cho `wincred`.
   - e2e Playwright chỉ chạy trên macOS.
-- **Lỗ hổng 3e. Chỉ macOS có `gh_env`.** Đó là token gh do host đưa cho lần chạy (`sandbox.rs` dòng 99). Tạo PR từ một lần chạy trong sandbox trên Linux chưa được thử.
+- **Chưa thử: `gh_env` chỉ có trên macOS.** Đó là token gh do host đưa cho lần chạy (`sandbox.rs` dòng 99). Trên Linux `gh` không cần Keychain nên có thể không cần nó, nhưng `gh` trong sandbox Linux chưa được thử.
 
 ### Điều 4. Người dùng kiểm soát
 
@@ -89,11 +91,13 @@ Phần lớn đạt. Bảng các đường bắt đầu việc:
 | Reaction của extension (`reactions.rs` dòng 476) | `extension:<id>` | Quyền `actions` đã duyệt lúc cài |
 | Các bước của Plan và vòng sửa | theo lần chạy hoặc Plan | Lần duyệt Plan hoặc lần chạy |
 
-- **Lỗ hổng 4a. Một số lệnh qua socket bắt đầu việc mà không kiểm ai gọi.**
-  - Bốn lệnh `task.create`, `execution.start`, `plan.propose` và `spawn` không kiểm `desktop_only` (`server.rs` dòng 245, 250, 253, 382).
-  - Client nào có token trong `host.json` cũng gọi được chúng. Lần chạy đó có quyền tùy ý, và không ghi ai đã bắt đầu nó. Bảng `tasks` và `executions` không có cột người quyết định.
-  - Gate `before_run` chỉ có khi người gọi gửi kèm grant (`tasks.rs` dòng 418).
-  - Trên macOS, tác tử trong sandbox không đọc được token. Nhưng tab Claude người dùng tự mở, và mọi lần chạy trên Windows, thì đọc được.
+- **Lỗ hổng 4a. Task và Execution không ghi ai bắt đầu chúng.**
+  - Bảng `tasks` và `executions` không có cột người quyết định. Chỉ lần chạy quy trình, gate và Plan có `decided_by`.
+  - Ba lệnh `task.create`, `execution.start` và `plan.propose` cũng không kiểm `desktop_only` (`server.rs` dòng 245, 250, 253). Gate `before_run` chỉ có khi người gọi gửi kèm grant (`tasks.rs` dòng 418).
+  - Hiện chỉ Desktop gọi ba lệnh này (`pty_host.rs` dòng 609, 628, 695, 726).
+  - Thêm `desktop_only` gần như không chặn thêm ai. Token và khóa riêng của Desktop cùng nằm trong thư mục dữ liệu (spec dòng 75, 167). Tiến trình nào đọc được token thì cũng đọc được khóa. Spec cũng để tiến trình cùng tài khoản ngoài sandbox ra ngoài phạm vi (spec dòng 17, 47, 48).
+  - Vì vậy chỗ thiếu thật là bản ghi: Task và Execution không truy được về lần duyệt nào.
+  - `spawn` là mở terminal, không phải bắt đầu việc của agent. Nó không thuộc lỗ hổng này.
 - **Lỗ hổng 4b. Quy tắc gắn với id của quy trình, không gắn với nội dung.**
   - Mã băm của quy tắc chỉ gồm các trường của monitor (`monitors.rs` dòng 204 đến 214).
   - Sửa quy trình hay vai trò thì quy tắc đã duyệt chạy nội dung mới mà không hỏi lại.
@@ -101,7 +105,11 @@ Phần lớn đạt. Bảng các đường bắt đầu việc:
 - **Lỗ hổng 4c. Duyệt qua hàng chờ đều ghi `desktop`.** Nguồn gốc (token API hay monitor) chỉ còn trong dòng `api_requests` và nhật ký.
 - **Lỗ hổng 4d. Thẻ duyệt trên điện thoại không cảnh báo khi host chạy không có sandbox.** Spec ghi "chưa làm" (`desktop-identity-spec.md` dòng 140). Ticket IKE-204 cũng ghi như vậy.
 - **Lỗ hổng 4e. Gỡ khóa của một Desktop không cắt kết nối đã chứng minh bằng khóa đó.** Đây là giới hạn đã biết, ghi trong spec mục 9.
-- **Lỗ hổng 4f. Giới hạn mỗi giờ của reaction chỉ nằm trong bộ nhớ** (`reactions.rs` dòng 437). Host khởi động lại thì bộ đếm về 0.
+- **Lỗ hổng 4f. Giới hạn mỗi giờ của reaction chỉ nằm trong bộ nhớ** (`reactions.rs` dòng 437, agent báo, chưa mở lại). Host khởi động lại thì bộ đếm về 0.
+- **Giới hạn đã biết, ghi lại cho đủ:**
+  - Host từ xa chưa có khóa nào thì Desktop chứng minh trước được nhận (IKE-203: "otherwise first connect (first come)").
+  - Đóng một chặng làm tay chỉ Desktop làm được, nhưng không ghi người quyết định, chỉ ghi chú thích (`engine.rs` dòng 616 đến 620).
+  - `decided_by` của trang điện thoại là `phone:<tên>`, và tên do điện thoại tự đặt lúc ghép (`phone_web.rs` dòng 551). Tên có thể trùng. Id của thiết bị chỉ nằm trong nhật ký.
 
 ## 3. Mốc M1 đến M9
 
@@ -110,11 +118,11 @@ Phần lớn đạt. Bảng các đường bắt đầu việc:
 | M1 Persistent Execution | Đạt | Đạt | Host tách riêng. QA P8 mục 2: monitor chạy khi app đóng. |
 | M2 Agent Operations | Đạt | Đạt | Board có Task, Execution và Plan, cùng Xem thay đổi và Tạo PR (IKE-199). |
 | M3 Multi-Agent | Đạt | **Một phần** | Agent chỉ đề xuất Plan. Host chạy các bước sau khi người dùng duyệt. Agent đang chạy không tự tạo task hay agent con trên host, và đó là cố ý, vì sandbox chặn nó khỏi host (`sandbox.rs` dòng 1 và 176). v2.1 ghi "Đạt" là dựa vào Plan. |
-| M4 Parallel Engineering | Đạt | Đạt | `max_parallel`, worktree (theo ticket). |
-| M5 Workflow Observability | Một phần | Đạt, còn lỗ hổng 2b | Dòng thời gian của host có chi phí theo lần chạy và theo ngày (`HostTimelineView.tsx` dòng 50 và 235). QA P8 mục 1 đã thử. |
+| M4 Parallel Engineering | Đạt | Đạt (chưa mở lại) | `max_parallel`, worktree (theo ticket). |
+| M5 Workflow Observability | Một phần | Đạt trong code, còn lỗ hổng 2b | Dòng thời gian của host có chi phí theo lần chạy và theo ngày (`HostTimelineView.tsx` dòng 50 và 235). QA P8 mục 1 đã thử. |
 | M6 Remote Execution | Một phần | Một phần | Chưa từng SSH thật tới máy khác. e2e dùng proxy trên cùng máy (`remote_hosts.rs` dòng 34). |
-| M7 Extensibility | Đạt | Đạt | Không đổi. |
-| M8 Anywhere Operations | Một phần | Đạt, trừ Telegram | Discord C1 đến C4, trang điện thoại D1 đến D3, webhook vào. Không có Telegram. Phần lớn chưa thử trên máy thật (mục 5). |
+| M7 Extensibility | Đạt | Đạt (chưa mở lại) | Không đổi. |
+| M8 Anywhere Operations | Một phần | Một phần: đủ trong code trừ Telegram, chưa chạy thật | Discord C1 đến C4, trang điện thoại D1 đến D3, webhook vào. Không có Telegram. Phần lớn chưa thử trên máy thật (mục 5). |
 | M9 Autonomous Engineering | Chưa | Một phần | Đã có monitor trên host kèm quy tắc, chi phí và webhook. Chưa có: Agent Evaluations, Memory Management, Advanced Recovery (host chỉ đánh dấu `lost`, không chạy tiếp), Multi-Host Load Balancing, Plugin Ecosystem Expansion. |
 
 ## 4. Mười hai hạng mục
@@ -123,14 +131,14 @@ Phần lớn đạt. Bảng các đường bắt đầu việc:
 | --- | --- | --- |
 | Background daemon | Đạt | Đã mở lại code. Đăng ký lúc đăng nhập có trên cả ba OS (`autostart.rs`). Trên macOS, chỉ ghi plist mà không gọi `launchctl`, nên phải chờ lần đăng nhập sau (dòng 3). Tùy chọn này mặc định tắt (`config.rs` dòng 213). Chưa có test nào đăng nhập lại để thấy host tự chạy. |
 | Local host | Đạt | Đã mở lại code. Host tự thoát khi rảnh (`lifecycle.rs` dòng 167), mặc định sau 10 phút. Bản `--resident` không thoát. Có test trong `host/tests.rs`. |
-| Remote host | Một phần | Không đổi. |
+| Remote host | Một phần | Không đổi, đã mở lại code: e2e đi qua proxy trên cùng máy. |
 | Central orchestrator | Đạt | Đã mở lại code, xem điều 1. |
 | Agent delegation | Đạt | Đã mở lại code. Runtime chỉ có Claude, và một runtime giả trong bản debug (`runtime/mod.rs` dòng 294). Adapter interactive chưa từng chạy với Claude thật, kể cả test chạy tay (`e2e-real/runtime.spec.ts` dòng 7). |
-| Workflow engine | Đạt | Không đổi. |
+| Workflow engine | Đạt (chưa mở lại) | Không đổi. |
 | Event store | Đạt | `events.tail` đã có màn hình (IKE-197). Còn lỗ hổng 2b. |
 | Agent Board | Đạt | Đã có diff và tạo PR (IKE-199). |
-| Extensible platform | Đạt | Không đổi. |
-| Internal agent, bot | Đạt | B1, B2, C1 đến C4, D1 đến D3 đã xong. Webhook ra qua extension, webhook vào ở P8. |
+| Extensible platform | Đạt (chưa mở lại) | Không đổi. |
+| Internal agent, bot | Đạt trong code, chưa chạy thật | B1, B2, C1 đến C4, D1 đến D3 đã xong. Webhook ra qua extension, webhook vào ở P8. Chưa thử bot Discord thật hay điện thoại thật (mục 5). |
 | Observability | Đạt | Chi phí theo lần chạy và theo ngày. |
 | Security, policy | Đạt, có rủi ro | Danh tính `desktop` đã được chứng minh bằng Ed25519 (IKE-203). Lần chạy có sandbox trên macOS (IKE-202 đến IKE-205). Còn các lỗ hổng 3a, 4a, 4b và 4d. |
 
@@ -175,12 +183,12 @@ Theo luật của v2.1, lỗ hổng của bốn điều cốt lõi làm trước
 
 **Nhóm A: vá điều cốt lõi**
 
-1. **A1. Lệnh bắt đầu việc chỉ dành cho Desktop đã chứng minh (điều 4, lỗ hổng 4a).** `task.create`, `execution.start`, `plan.propose` và `spawn` đòi `desktop_only`, hoặc ít nhất ghi người gọi vào Task và Execution. Cần kiểm trước những client hợp lệ đang dùng các lệnh này: hook, proxy, bot.
+1. **A1. Task và Execution ghi người quyết định (điều 4, lỗ hổng 4a).** Thêm `decided_by` cho hai bảng này, giống lần chạy quy trình. Kèm `desktop_only` cho `task.create`, `execution.start` và `plan.propose`, cho nhất quán, vì hiện chỉ Desktop gọi chúng.
 2. **A2. Sự kiện cho các thay đổi về an toàn (điều 2 và 4, lỗ hổng 2b).** Ghi sự kiện khi đổi sandbox, khi nhận hay gỡ khóa Desktop, khi ghép hay gỡ Discord, khi bật trang điện thoại, khi webhook bị từ chối và khi đề xuất hết hạn. Dòng thời gian hiện chúng.
 3. **A3. Quy tắc gắn với nội dung quy trình (điều 4, lỗ hổng 4b).** Mã băm của quy tắc gồm cả nội dung quy trình và vai trò. Sửa quy trình thì quy tắc phải được duyệt lại. Đây là quyết định IKE-210 để mở.
-4. **A4. Windows: luật quyền thật hoặc từ chối chạy (điều 3 và 4, lỗ hổng 3a).** Hoặc viết luật Read và Edit bằng đường dẫn Windows rồi thử, hoặc cho người dùng chọn từ chối chạy khi không có hàng rào. Chú thích ở `sandbox.rs` dòng 7 phải sửa cho đúng.
-5. **A5. Thẻ duyệt trên điện thoại cảnh báo khi host không có sandbox (điều 4, lỗ hổng 4d).**
-6. **A6. Monitor mới mặc định chạy trên host khi có host (điều 2, lỗ hổng 2a).** Monitor trong app vẫn giữ cho ai cần.
+4. **A4. Monitor trong app theo quyết định 1 (điều 2 và 4, lỗ hổng 2a).** Monitor mới mặc định chạy trên host khi có host. Monitor trong app mặc định vào hộp thư (`inbox`) thay vì tự gửi. Monitor trong app vẫn giữ cho ai cần.
+5. **A5. Mở lại giới hạn đã chấp nhận trên Windows (điều 3 và 4, lỗ hổng 3a).** Người dùng đã chọn "vẫn chạy, có cảnh báo". Câu hỏi mới: có nên viết luật Read và Edit bằng đường dẫn Windows rồi thử, hay thêm lựa chọn từ chối chạy khi không có hàng rào? Dù chọn gì, chú thích ở `sandbox.rs` dòng 7 phải sửa cho đúng.
+6. **A6. Thẻ duyệt trên điện thoại cảnh báo khi host không có sandbox (điều 4, lỗ hổng 4d).**
 
 **Nhóm B: chạy thật**
 
