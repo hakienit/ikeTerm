@@ -32,6 +32,11 @@ export type Monitor = {
   batchSec?: number;
   /** An issue monitor that gives each new issue to an agent by itself: off unless the user turned it on. */
   assign?: AutoAssign;
+  /**
+   * Run by a host, not by the app (IKE-198): only while the form edits it. The host keeps such a monitor, so it is never saved in
+   * monitors.json. `rule` is that of `hostMonitors.ts`.
+   */
+  host?: { hostId: string; id: string; workflow: string; rule: { perHour: number; [k: string]: unknown } | null };
 };
 
 /**

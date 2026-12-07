@@ -55,6 +55,7 @@ import { HostTasksView } from "@/components/HostTasksView";
 import { HostTimelineView } from "@/components/HostTimelineView";
 import { ApiQueue } from "@/components/ApiQueue";
 import { useApiRequests } from "@/lib/useApiRequests";
+import { fromHost, toHost, useHostMonitors } from "@/lib/hostMonitors";
 import { BotChat, BotPanel } from "@/components/BotChat";
 import { useBot } from "@/lib/useBot";
 import { WorkflowRunsView } from "@/components/WorkflowRunsView";
@@ -190,6 +191,7 @@ export default function App() {
   /** Counts the times the host was recovered: screens that read the host read it again. */
   const [hostEpoch, setHostEpoch] = useState(0);
   const apiRequests = useApiRequests(hostEpoch);
+  const hostMonitors = useHostMonitors(hostEpoch);
   const bot = useBot();
   const [botOpen, setBotOpen] = useState(false);
   const { fw: framework, ready: frameworkReady, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
@@ -1533,6 +1535,8 @@ export default function App() {
           {monitorOpen && (
             <MonitorPanel
               monitors={monitors}
+              hostMonitors={hostMonitors}
+              onEditHost={(row) => setMonitorEdit(fromHost(row.monitor, row.hostId))}
               onNew={() => setMonitorEdit("new")}
               onEdit={setMonitorEdit}
               onSend={sendInbox}
@@ -1627,7 +1631,22 @@ export default function App() {
               const t = tabs.find((x) => x.id === id);
               return t ? skipsPermissions(t) : false;
             }}
-            onSave={monitors.save}
+            hosts={hostMonitors.hosts}
+            onSave={async (m) => {
+              // one owner: saved where it runs now first, then the copy where it ran before goes
+              const was = monitorEdit === "new" ? null : monitorEdit;
+              if (m.host) await hostMonitors.save(m.host.hostId, toHost(m, { jira: config?.jira ?? null, sentry: config?.sentry ?? null }, m.host));
+              else monitors.save(m);
+              if (was && !was.host && m.host) monitors.remove(was.id);
+              if (was?.host && was.host.hostId !== m.host?.hostId)
+                await hostMonitors
+                  .remove(was.host.hostId, was.host.id)
+                  .catch((e) =>
+                    toast.error(
+                      tr("Đã lưu, nhưng chưa xoá được bản cũ trên {host}: {error}", { host: hostMonitors.hostName(was.host!.hostId), error: String(e) }),
+                    ),
+                  );
+            }}
             onSettings={() => {
               setMonitorEdit(null);
               openSettings("integrations");

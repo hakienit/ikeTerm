@@ -254,6 +254,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
 
     // the runs of the host a command names: this machine's when it names none
     const runsOf = (a: any) => (a.hostId ? state.remote?.[a.hostId]?.runs : state.wfRuns);
+    const hostMon = (a: any): any[] => ((state.hostMonitors ??= {})[a.hostId ?? "local"] ??= []);
     const queueOf = (a: any): any[] => {
       const q = a.hostId ? state.remote?.[a.hostId]?.requests : state.api?.requests;
       if (!q) throw "this host has no proposal queue yet";
@@ -680,6 +681,32 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           ? { name: a.name, text: state.skillBodies[`${a.scope}:${a.name}`], path: "/x/SKILL.md" }
           : null,
       skill_import: (a) => `/data/skills/${a.name}`,
+      // the monitors a host keeps (IKE-209): `hostMonitors[hostId or "local"]`
+      host_monitor_list: (a) => hostMon(a).map((m: any) => ({ ...m })),
+      host_monitor_save: (a) => {
+        const list = hostMon(a);
+        const old = list.find((m: any) => m.id === a.monitor.id);
+        const m = { ...a.monitor, id: a.monitor.id || `hm-${list.length + 1}`, ruleHash: old?.ruleHash ?? null, ruleOn: false };
+        if (old) Object.assign(old, m);
+        else list.push(m);
+        return { ...m };
+      },
+      host_monitor_delete: (a) => {
+        const list = hostMon(a);
+        list.splice(
+          list.findIndex((m: any) => m.id === a.id),
+          1,
+        );
+        return null;
+      },
+      host_monitor_run: () => null,
+      host_monitor_test: () => state.hostMonitorTest ?? [],
+      host_monitor_rule_approve: (a) =>
+        Object.assign(
+          hostMon(a).find((m: any) => m.id === a.id),
+          { ruleHash: "approved", ruleOn: true },
+        ),
+      host_monitor_secret_push: () => null,
       monitors_load: () => state.monitorsJson ?? null,
       monitors_save: (a) => {
         state.monitorsJson = a.json;

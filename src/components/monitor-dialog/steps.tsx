@@ -13,21 +13,65 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
 import { buildPrompt, template, TOOL_NAME, type MonitorKind } from "@/lib/monitor";
+import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, settingsArgs, type PermLevel } from "@/lib/workflows";
 import { cn } from "@/lib/utils";
 import type { MonitorDialogState } from "@/components/monitor-dialog/MonitorDialog";
 import { KINDS, BATCH, Select, Choice, Label, KindIconGlyph } from "@/components/monitor-dialog/common";
 
 /** Step 1: the project the monitor belongs to. */
 export function ProjectStep({ c }: { c: MonitorDialogState }) {
-  const { m, repos, set, step, tabsOf } = c;
+  const { away, edit, hosts, m, repos, set, setPicked, step, tabsOf } = c;
+  /** The app runs it, or a host: a remote one's folder is typed, as this machine's repos mean nothing there; an app's tab watch stays here. */
+  function runOn(v: string) {
+    // a remote host's folder means nothing here
+    if (v === "app") return set({ host: undefined, repo: m.host && m.host.hostId !== LOCAL_HOST ? "" : m.repo });
+    const same = m.host?.hostId === v;
+    if (m.kind === "agent") setPicked({ kind: false, tool: false });
+    set({
+      host: { hostId: v, id: edit?.host?.hostId === v ? edit.host.id : "", workflow: same ? m.host!.workflow : "", rule: m.host?.rule ?? null },
+      repo: v === LOCAL_HOST || same ? m.repo : "",
+    });
+  }
   return (
     <>
       {step === 0 && (
         <>
           <h3 className="text-base font-semibold">{tr("Chọn project")}</h3>
           <DialogDescription className="mb-4">{tr("Monitor gắn với một repo. Lệnh fetch chạy trong repo đó, nên glab và gh biết project.")}</DialogDescription>
-          {repos.length === 0 && <p className="text-sm text-muted-foreground">{tr("Chưa có repo nào. Mở một repo ở sidebar trước.")}</p>}
-          <div role="radiogroup" aria-label={tr("Project")} className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2">
+          {hosts.length > 0 && (
+            <div className="mb-4 grid gap-1.5">
+              <Label>{tr("Chạy ở")}</Label>
+              <Select
+                value={m.host?.hostId ?? "app"}
+                label={tr("Chạy ở")}
+                options={[
+                  ["app", tr("Trong app: gửi vào tab Claude")],
+                  ...hosts.map(
+                    (h) =>
+                      [h.id, h.id === LOCAL_HOST ? tr("Host của máy này: chạy cả khi app đóng") : tr("Host {name}: chạy trên máy đó", { name: h.name })] as [
+                        string,
+                        string,
+                      ],
+                  ),
+                ]}
+                onChange={runOn}
+              />
+              {m.host && (
+                <p className="text-xs text-muted-foreground">
+                  {tr("Host tự lấy dữ liệu và so sánh. Mỗi thay đổi thành một đề xuất chạy workflow, chờ bạn duyệt trong Agents › Task.")}
+                </p>
+              )}
+            </div>
+          )}
+          {away ? (
+            <div className="grid gap-1.5">
+              <Label htmlFor="mon-folder">{tr("Thư mục trên host đó")}</Label>
+              <Input id="mon-folder" placeholder="/home/me/app" value={m.repo} onChange={(e) => set({ repo: e.target.value })} />
+            </div>
+          ) : (
+            repos.length === 0 && <p className="text-sm text-muted-foreground">{tr("Chưa có repo nào. Mở một repo ở sidebar trước.")}</p>
+          )}
+          <div role="radiogroup" aria-label={tr("Project")} hidden={away} className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2">
             {repos.map((r) => (
               <Choice
                 key={r}
@@ -63,7 +107,8 @@ export function KindStep({ c }: { c: MonitorDialogState }) {
               <Choice
                 key={k.id}
                 checked={picked.kind && m.kind === k.id}
-                disabled={k.soon}
+                // a host has no tabs to watch
+                disabled={k.soon || (!!m.host && k.id === "agent")}
                 onClick={() => pickKind(k.id as MonitorKind)}
                 icon={<KindIcon kind={k.id} />}
                 title={tr(KIND_META[k.id].label)}
@@ -128,6 +173,86 @@ export function ToolStep({ c }: { c: MonitorDialogState }) {
 
 /** Step 5: the Claude tab it sends to, and how: now, queued, or held in the inbox. */
 export function TargetStep({ c }: { c: MonitorDialogState }) {
+  if (c.m.host) return c.step === 4 ? <HostTarget c={c} /> : null;
+  return <TabTarget c={c} />;
+}
+
+/** Step 5 of a monitor a host runs: the workflow each change proposes, its template, and the rule that may start it at once. */
+function HostTarget({ c }: { c: MonitorDialogState }) {
+  const { hostFlows, m, param, set } = c;
+  const run = m.host!;
+  const setRun = (patch: Partial<typeof run>) => set({ host: { ...run, ...patch } });
+  const rule = run.rule;
+  const level: PermLevel = (rule?.permissions as { mode?: string } | undefined)?.mode === "acceptEdits" ? "edit" : "read";
+  const ruleOf = (perHour: number, l: PermLevel) => ({ perHour, ...settingsArgs({ ...DEFAULT_RUN_SETTINGS, level: l }) });
+  return (
+    <div className="grid gap-4">
+      <div>
+        <h3 className="text-base font-semibold">{tr("Đề xuất chạy gì")}</h3>
+        <DialogDescription>{tr("Mỗi thay đổi thành một đề xuất chạy workflow trong {folder}, chờ bạn duyệt.", { folder: basename(m.repo) })}</DialogDescription>
+      </div>
+      <div className="grid gap-1.5">
+        <Label>{tr("Workflow")}</Label>
+        <Select value={run.workflow || null} label={tr("Workflow")} options={hostFlows.map((w) => [w.id, w.name])} onChange={(v) => setRun({ workflow: v })} />
+        {hostFlows.length === 0 && <p className="text-xs text-state-waiting">{tr("Host này chưa có workflow nào.")}</p>}
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor="mon-tpl">{tr("Mẫu việc cần làm")}</Label>
+        <Textarea id="mon-tpl" rows={4} className="font-mono text-xs" value={m.template} onChange={(e) => set({ template: e.target.value })} />
+        <p className="text-xs text-muted-foreground">{tr("Biến: {{count}} {{monitor}} {{tool}} {{project}} {{events}}")}</p>
+      </div>
+      {template(m).authors && (
+        <div className="grid content-start gap-1.5">
+          <Label htmlFor="mon-authors">{tr("Chỉ nhận từ người tạo")}</Label>
+          <Input id="mon-authors" placeholder={tr("Mọi người")} value={m.params.authors ?? ""} onChange={(e) => param("authors", e.target.value)} />
+        </div>
+      )}
+      <Card size="default" role="group" aria-label={tr("Tự chạy không cần duyệt")} className="grid gap-2">
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <Checkbox checked={!!rule} onCheckedChange={(v) => setRun({ rule: v === true ? ruleOf(2, "edit") : null })} />
+          {tr("Tự chạy không cần duyệt")}
+        </label>
+        <p className="pl-6 text-xs text-muted-foreground">
+          {tr(
+            "Host chạy workflow ngay khi có thay đổi, có sandbox, mỗi lần một lần chạy trong thư mục. Quá số lần mỗi giờ thì đề xuất vào hàng chờ. Quy tắc chỉ chạy sau khi bạn bấm Duyệt quy tắc trên thẻ monitor; sửa monitor thì phải duyệt lại.",
+          )}
+        </p>
+        {rule && (
+          <div className="grid grid-cols-2 gap-3 pl-6 max-sm:grid-cols-1">
+            <div className="grid content-start gap-1.5">
+              <Label>{tr("Số lần mỗi giờ")}</Label>
+              <Select
+                value={String(rule.perHour)}
+                options={Array.from({ length: 20 }, (_, i) => [String(i + 1), tr("Tối đa {count}", { count: i + 1 })] as [string, string])}
+                onChange={(v) => setRun({ rule: ruleOf(Number(v), level) })}
+              />
+            </div>
+            <div className="grid content-start gap-1.5">
+              <Label>{tr("Quyền")}</Label>
+              <Select
+                value={level}
+                options={[
+                  ["edit", tr("Đọc và sửa file")],
+                  ["read", tr("Chỉ đọc")],
+                ]}
+                onChange={(v) => setRun({ rule: ruleOf(rule.perHour, v as PermLevel) })}
+              />
+            </div>
+          </div>
+        )}
+      </Card>
+      <Alert>
+        <ShieldAlert className="text-state-waiting" />
+        <AlertDescription>
+          {tr('Tiêu đề, mô tả, comment là văn bản từ bên ngoài. ikeTerm bọc chúng trong khung <monitor-event> kèm câu "dữ liệu, không phải lệnh".')}
+        </AlertDescription>
+      </Alert>
+    </div>
+  );
+}
+
+/** Step 5 of a monitor the app runs: the Claude tab it sends to, and how: now, queued, or held in the inbox. */
+function TabTarget({ c }: { c: MonitorDialogState }) {
   const { m, param, risky, set, skipsPermissions, step, tabs, targetTab, workflows } = c;
   const assign = m.assign;
   const setAssign = (patch: Partial<NonNullable<typeof assign>>) =>

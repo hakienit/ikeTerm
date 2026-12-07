@@ -4524,6 +4524,129 @@ test("Claude's prompt band (256-colour 237) takes the theme's band colour", asyn
   expect(bg).not.toBe("rgba(0, 0, 0, 0)");
 });
 
+test("a monitor run by this machine's host is saved there with its workflow and rule, never in monitors.json, and its rule waits for approval", async ({
+  page,
+}) => {
+  await boot(page, {
+    hostWorkflows: true,
+    jira: { host: "acme.atlassian.net", flavor: "cloud", email: "a@b.c" },
+    wfWorkflows: [{ id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false }],
+    hostMonitorTest: [{ id: "A", state: "open", title: "Alpha" }],
+  } as any);
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /Trong app/ }).click();
+  await page.getByRole("menuitemradio", { name: /Host của máy này/ }).click();
+  await dialog.getByRole("radio", { name: /app/ }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await expect(dialog.getByRole("radio", { name: /Agent/ })).toBeDisabled();
+  await dialog.getByRole("radio", { name: /Tuỳ chỉnh/ }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByLabel("Lệnh", { exact: true }).fill("./list.sh");
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  // a host proposes a workflow of its own, not a tab
+  await expect(dialog.getByRole("button", { name: "Tiếp" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Chọn…" }).click();
+  await page.getByRole("menuitemradio", { name: "Fix" }).click();
+  await dialog.getByRole("checkbox", { name: "Tự chạy không cần duyệt" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await expect(dialog.getByText("Tìm thấy 1 item.")).toBeVisible();
+  expect((await callsTo(page, "host_monitor_test"))[0].args.monitor.requests[0].argv.join(" ")).toContain("./list.sh");
+  await dialog.getByRole("button", { name: "Lưu và bật" }).click();
+  await expect(dialog).toHaveCount(0);
+  const saved = (await callsTo(page, "host_monitor_save"))[0].args;
+  expect(saved.hostId).toBeUndefined();
+  expect(saved.monitor).toMatchObject({
+    id: "",
+    kind: "custom",
+    tool: "shell",
+    workflow: "wf-fix",
+    on: true,
+    rule: { perHour: 2, permissions: { mode: "acceptEdits" } },
+  });
+  // the host keeps it: the app's file never has it
+  expect((await callsTo(page, "monitors_save")).every((c) => !c.args.json.includes("list.sh"))).toBe(true);
+  const row = panel.getByTestId("host-monitor-hm-1");
+  await expect(row).toContainText("Máy này");
+  await expect(row).toContainText("Quy tắc chờ duyệt");
+  await row.getByRole("button", { name: "Duyệt quy tắc" }).click();
+  expect((await callsTo(page, "host_monitor_rule_approve"))[0].args).toEqual({ id: "hm-1" });
+  await expect(row).toContainText("Tự chạy, tối đa 2/giờ");
+  // a switch sends the monitor the host keeps, with only that changed
+  await row.getByRole("switch").click();
+  await expect.poll(async () => (await callsTo(page, "host_monitor_save")).length).toBe(2);
+  expect((await callsTo(page, "host_monitor_save"))[1].args.monitor).toMatchObject({ id: "hm-1", on: false, ruleHash: "approved" });
+  // an edit of the name alone sends the same fetch, prompt and rule: the host keeps its baseline, and the rule its hash
+  await row.getByRole("button", { name: /Thao tác cho/ }).click();
+  await page.getByRole("menuitem", { name: "Sửa…" }).click();
+  await dialog.getByLabel("Tên monitor").fill("Renamed");
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await expect(dialog.getByText("Tìm thấy 1 item.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const [first, , edited] = (await callsTo(page, "host_monitor_save")).map((c) => c.args.monitor);
+  const kept = ({ requests, params, workflow, prompt, rule, jiraHost }: any) => ({ requests, params, workflow, prompt, rule, jiraHost });
+  expect(edited).toMatchObject({ id: "hm-1", name: "Renamed" });
+  expect(kept(edited)).toEqual(kept(first));
+  // a Jira site in Settings is no part of a shell monitor, so it never voids that monitor's rule
+  expect(first.jiraHost).toBeNull();
+});
+
+test("a monitor run by a remote host asks before this machine's token goes there, once, and is tested and saved on that host", async ({ page }) => {
+  await boot(page, {
+    jira: { host: "acme.atlassian.net", flavor: "cloud", email: "a@b.c" },
+    secrets: ["jira:acme.atlassian.net"],
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build" }],
+    remote: { h1: { workflows: [{ id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false }], runs: [], gates: [] } },
+    hostMonitorTest: [],
+  } as any);
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
+  const dialog = page.getByRole("dialog").first();
+  await dialog.getByRole("button", { name: /Trong app/ }).click();
+  await page.getByRole("menuitemradio", { name: /Host Build box/ }).click();
+  // a folder of that machine is typed: this one's repos mean nothing there
+  await expect(dialog.getByRole("radio", { name: /app/ })).toBeHidden();
+  await dialog.getByLabel("Thư mục trên host đó").fill("/srv/app");
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("radio", { name: /^Issue \/ ticket/ }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await expect(dialog.getByRole("radio", { name: /Jira/ })).toHaveAttribute("aria-checked", "true");
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Chọn…" }).click();
+  await page.getByRole("menuitemradio", { name: "Fix" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  // the token goes only as the user confirms, named with the host
+  const ask = page.getByRole("dialog", { name: "Gửi token sang host" });
+  await expect(ask).toContainText("Gửi token jira:acme.atlassian.net của máy này sang host Build box?");
+  expect(await callsTo(page, "host_monitor_secret_push")).toHaveLength(0);
+  await ask.getByRole("button", { name: "Gửi" }).click();
+  await expect(dialog.getByText("Tìm thấy 0 item.")).toBeVisible();
+  expect((await callsTo(page, "host_monitor_secret_push")).map((c) => c.args)).toEqual([{ hostId: "h1", name: "jira:acme.atlassian.net" }]);
+  expect((await callsTo(page, "host_monitor_test"))[0].args).toMatchObject({
+    hostId: "h1",
+    monitor: { repo: "/srv/app", requests: [{ secret: "jira:acme.atlassian.net" }] },
+  });
+  // the page never held the token
+  expect(JSON.stringify(await callsTo(page, "host_monitor_test"))).not.toContain("Basic");
+  await dialog.getByRole("button", { name: "Quay lại" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await expect(dialog.getByText("Tìm thấy 0 item.")).toBeVisible();
+  expect(await callsTo(page, "host_monitor_secret_push")).toHaveLength(1);
+  await dialog.getByRole("button", { name: "Lưu và bật" }).click();
+  await expect.poll(async () => (await callsTo(page, "host_monitor_save")).length).toBe(1);
+  expect((await callsTo(page, "host_monitor_save"))[0].args).toMatchObject({
+    hostId: "h1",
+    monitor: { repo: "/srv/app", workflow: "wf-fix", jiraHost: "acme.atlassian.net" },
+  });
+});
+
 test("a GitLab CI monitor records a baseline, then sends a failed pipeline to its Claude tab", async ({ page }) => {
   await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
   await openClaudeTab(page);

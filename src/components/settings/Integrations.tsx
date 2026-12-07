@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { tokenChanged } from "@/lib/hostMonitors";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, LoaderCircle } from "lucide-react";
@@ -84,6 +85,7 @@ function LinearSettings() {
     try {
       if (key.trim()) {
         await invoke("secret_set", { name: linearSecret, value: key.trim() });
+        tokenChanged(linearSecret);
         setKey("");
         setSaved(true);
         linearKeyChanged();
@@ -197,6 +199,7 @@ export function Integrations({
       if (token) {
         const value = jira.flavor === "cloud" ? `Basic ${btoa(`${next.email}:${token.trim()}`)}` : `Bearer ${token.trim()}`;
         await invoke("secret_set", { name: jiraSecret(host), value });
+        tokenChanged(jiraSecret(host));
         setToken("");
         setSaved(true);
       }
@@ -464,6 +467,7 @@ function SentrySettings({ config, onSaved }: { config: LoadedConfig; onSaved: (c
       const next = { host, org: sentry.org.trim() };
       if (token) {
         await invoke("secret_set", { name: sentrySecret(host), value: `Bearer ${token.trim()}` });
+        tokenChanged(sentrySecret(host));
         setToken("");
         setSaved(true);
       }

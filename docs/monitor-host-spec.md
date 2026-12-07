@@ -26,6 +26,14 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 - Duyệt đề xuất của host từ xa dùng workflow của host đó và thư mục của đề xuất, không mang repo agent của máy này.
 - Dòng thời gian có nhóm lọc Monitor; sự kiện `framework.` nằm trong nhóm Host và tích hợp.
 
+### M5b (đã làm)
+
+- Bước đầu của form có ô "Chạy ở": trong app (gửi vào tab Claude), host của máy này, hoặc một host từ xa. Với host từ xa, người dùng gõ đường dẫn thư mục trên máy đó.
+- Monitor chạy trên host không có loại Agent. Bước thứ năm chọn workflow của host đó, mẫu việc cần làm, và phần "Tự chạy không cần duyệt": số lần mỗi giờ (mặc định 2) và quyền (mặc định đọc và sửa file, 25 lượt, 10 phút).
+- Bước Chạy thử chạy trên host (`monitor.test`). Host từ xa chưa có token thì hộp xác nhận nêu tên token và tên host. Bấm Gửi thì Rust đọc token trong máy và gửi đi; trang không giữ token. Ứng dụng nhớ token nào đã gửi tới host nào, và quên khi người dùng lưu lại token đó trong Cài đặt.
+- Host giữ bản duy nhất của monitor; `monitors.json` của app không có nó. Chuyển monitor từ app sang host thì lưu trên host trước, xong mới xóa bản trong app.
+- Panel Monitor có mục "Chạy trên host": tên host, thư mục, lần chạy cuối, lỗi cuối, và huy hiệu quy tắc (chờ duyệt, mất hiệu lực, hoặc tự chạy N lần mỗi giờ). Nút "Duyệt quy tắc" gọi `monitor.rule_approve`. Công tắc bật/tắt gửi lại monitor host đang giữ, chỉ đổi trường `on`.
+
 ## 2. Điều đã kiểm trong code
 
 - **Đời của host:** host của máy này tự tắt sau 10 phút không có session, không có client và không có trang điện thoại (`lifecycle.rs`, `busy`). Khi bật "chạy cùng đăng nhập", host chạy với `--resident` và không tự tắt. Sau khi máy khởi động lại, chỉ `--resident` mới mở lại host.

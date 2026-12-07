@@ -104,9 +104,12 @@ export type Props = {
   tabsOf: (repo: string) => TabChoice[];
   /** Whether a tab runs with --dangerously-skip-permissions; such a target defaults to the inbox. */
   skipsPermissions: (tabId: string) => boolean;
-  onSave: (m: Monitor) => void;
+  /** Saves; a monitor a host runs is saved there, and the form stays open on an error. */
+  onSave: (m: Monitor) => void | Promise<void>;
   onSettings: () => void;
   onClose: () => void;
+  /** The hosts that may run a monitor with the app closed (IKE-198): this machine's first. None: the app runs it. */
+  hosts?: { id: string; name: string }[];
 };
 
 export function Select<T extends string>({

@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+import { confirmDialog } from "@/components/ConfirmHost";
+import { Alert } from "@/components/ui/alert";
+import { hostArgs, secretsOf, toHost, tokensLost, tokensSent, tokensToSend } from "@/lib/hostMonitors";
+import { LOCAL_HOST } from "@/lib/workflows";
 import { invoke } from "@tauri-apps/api/core";
 import { Check } from "lucide-react";
 import { basename } from "@/lib/worktrees";
@@ -16,7 +20,7 @@ import { ParamsStep } from "@/components/monitor-dialog/ParamsStep";
 /** Six steps: project, kind, tool, params, target and delivery, dry run. Editing opens on the params. */
 export function MonitorDialog(props: Props) {
   const c = useMonitorDialog(props);
-  const { canNext, edit, m, name, onClose, onSave, picked, run, setStep, step } = c;
+  const { canNext, edit, m, onClose, picked, run, save, saveError, saving, setStep, step, hosts } = c;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="grid h-[min(600px,calc(100vh-40px))] grid-cols-[200px_1fr] gap-0 overflow-hidden p-0 sm:max-w-3xl max-sm:grid-cols-1">
@@ -64,9 +68,14 @@ export function MonitorDialog(props: Props) {
                 Tool: <b className="font-medium text-foreground">{tr(TOOL_NAME[m.tool])}</b>
               </div>
             )}
-            {m.target && (
+            {m.target && !m.host && (
               <div>
                 {tr("Gửi tới")}: <b className="font-medium text-foreground">{m.target.name}</b>
+              </div>
+            )}
+            {m.host && (
+              <div>
+                {tr("Chạy ở")}: <b className="font-medium text-foreground">{hosts.find((h) => h.id === m.host!.hostId)?.name ?? m.host.hostId}</b>
               </div>
             )}
           </dl>
@@ -80,6 +89,11 @@ export function MonitorDialog(props: Props) {
             <TargetStep c={c} />
             <TestStep c={c} />
           </div>
+          {saveError && (
+            <Alert variant="destructive" className="mx-5.5 mb-2 w-auto">
+              {saveError}
+            </Alert>
+          )}
           <div className="flex items-center gap-2 border-t px-5.5 py-3">
             <Button variant="ghost" onClick={onClose}>
               {tr("Huỷ")}
@@ -95,7 +109,7 @@ export function MonitorDialog(props: Props) {
                 {tr("Tiếp")}
               </Button>
             ) : (
-              <Button disabled={!run?.items} onClick={() => (onSave({ ...m, name, on: true }), onClose())}>
+              <Button disabled={!run?.items || saving} onClick={() => void save()}>
                 <Check />
                 {edit ? tr("Lưu") : tr("Lưu và bật")}
               </Button>
@@ -108,7 +122,20 @@ export function MonitorDialog(props: Props) {
 }
 
 /** The monitor wizard's state: the monitor being made or edited, the step, what each step may go on with, and the test run. */
-export function useMonitorDialog({ repos, edit, seed, workflows = [], cfg, ready, tabsOf, skipsPermissions, onSave, onSettings, onClose }: Props) {
+export function useMonitorDialog({
+  repos,
+  edit,
+  seed,
+  workflows = [],
+  cfg,
+  ready: readyHere,
+  tabsOf,
+  skipsPermissions,
+  onSave,
+  onSettings,
+  onClose,
+  hosts = [],
+}: Props) {
   const [step, setStep] = useState(edit ? 3 : seed ? 1 : 0);
   const [m, setM] = useState<Monitor>(
     () =>
@@ -130,14 +157,26 @@ export function useMonitorDialog({ repos, edit, seed, workflows = [], cfg, ready
   const [picked, setPicked] = useState({ kind: !!edit, tool: !!edit });
   const [remote, setRemote] = useState<string | null>(null);
   const [run, setRun] = useState<{ items?: Item[]; error?: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // a host runs it: that host's workflows; one on another machine has its own logins, which its test run checks
+  const hostId = m.host?.hostId ?? null;
+  const away = hostId !== null && hostId !== LOCAL_HOST;
+  const [hostFlows, setHostFlows] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    setHostFlows([]);
+    if (hostId === null) return;
+    invoke<{ id: string; name: string }[]>("workflow_list", hostArgs(hostId)).then(setHostFlows, () => setHostFlows([]));
+  }, [hostId]);
+  const ready = away ? { ...readyHere, gitlab: true, github: true } : readyHere;
   const set = (patch: Partial<Monitor>) => setM((x) => ({ ...x, ...patch }));
   const param = (k: string, v: string) => setM((x) => ({ ...x, params: { ...x.params, [k]: v } }));
   const events = new Set((m.params.events ?? "").split(",").filter(Boolean));
   const tabs = m.repo ? tabsOf(m.repo) : [];
 
-  // The repo's origin decides which tool the dialog suggests.
+  // The repo's origin decides which tool the dialog suggests: on this machine only, where the folder is.
   useEffect(() => {
-    if (!m.repo) return;
+    if (!m.repo || away) return setRemote(null);
     invoke<{ code: number | null; stdout: string }>("monitor_exec", {
       cwd: m.repo,
       argv: ["git", "remote", "get-url", "origin"],
@@ -147,7 +186,7 @@ export function useMonitorDialog({ repos, edit, seed, workflows = [], cfg, ready
     })
       .then((o) => setRemote(o.code === 0 ? o.stdout.trim() : null))
       .catch(() => setRemote(null));
-  }, [m.repo]);
+  }, [m.repo, away]);
   const guess: MonitorTool | null = remote ? (/github\.com/.test(remote) ? "github" : /gitlab/.test(remote) ? "gitlab" : null) : null;
 
   function pickKind(kind: MonitorKind) {
@@ -184,7 +223,7 @@ export function useMonitorDialog({ repos, edit, seed, workflows = [], cfg, ready
   }
 
   const name = m.name.trim() || `${tr(KIND_META[m.kind].label)} · ${tr(TOOL_NAME[m.tool])}`;
-  const canNext = [!!m.repo, picked.kind, picked.tool && ready[m.tool], paramsOk(), !!m.target, !!run?.items][step];
+  const canNext = [!!m.repo.trim(), picked.kind, picked.tool && ready[m.tool], paramsOk(), m.host ? !!m.host.workflow : !!m.target, !!run?.items][step];
   function paramsOk() {
     if (m.tool === "jira") return !!m.params.jql?.trim();
     if (m.kind === "cron") return (m.params.cron ?? "").trim().split(/\s+/).length === 5;
@@ -199,18 +238,59 @@ export function useMonitorDialog({ repos, edit, seed, workflows = [], cfg, ready
     if (step !== 5) return;
     setRun(null);
     let stale = false;
-    dryRun({ ...m, name }, cfg).then(
+    (m.host ? testOnHost() : dryRun({ ...m, name }, cfg)).then(
       (items) => !stale && setRun({ items }),
       (e) => !stale && setRun({ error: e instanceof Error ? e.message : String(e) }),
     );
     return () => void (stale = true);
   }, [step]);
 
+  /** The test run of a monitor a host runs: on that host, after the tokens it needs went there, as the user confirmed. */
+  async function testOnHost(): Promise<Item[]> {
+    const run = m.host!;
+    const h = toHost({ ...m, name }, cfg, run);
+    const names = tokensToSend(run.hostId, secretsOf(h));
+    if (names.length) {
+      const where = hosts.find((x) => x.id === run.hostId)?.name ?? run.hostId;
+      const ok = await confirmDialog(
+        tr("Gửi token {names} của máy này sang host {host}? Host giữ token để tự lấy dữ liệu, kể cả khi app đóng.", { names: names.join(", "), host: where }),
+        { title: tr("Gửi token sang host"), kind: "warning", okLabel: tr("Gửi"), cancelLabel: tr("Hủy") },
+      ).catch(() => false);
+      if (!ok) throw new Error(tr("Chưa gửi token, nên host chưa chạy thử được."));
+      for (const n of names) await invoke("host_monitor_secret_push", { ...hostArgs(run.hostId), name: n });
+      tokensSent(run.hostId, names);
+    }
+    return invoke<Item[]>("host_monitor_test", { ...hostArgs(run.hostId), monitor: h }).catch((e) => {
+      tokensLost(run.hostId, secretsOf(h), String(e));
+      throw e;
+    });
+  }
+
+  /** Saves and closes; a host's error keeps the form open, with what it said. */
+  async function save() {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSave({ ...m, name, on: true });
+      onClose();
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const targetTab = tabs.find((t) => (m.target?.sessionId && t.sessionId === m.target.sessionId) || t.title === m.target?.name);
   const risky = targetTab ? skipsPermissions(targetTab.id) : false;
   return {
     canNext,
     cfg,
+    hosts,
+    hostFlows,
+    away,
+    save,
+    saving,
+    saveError,
     edit,
     events,
     guess,

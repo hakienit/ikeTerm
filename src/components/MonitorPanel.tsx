@@ -44,6 +44,8 @@ import { confirmDialog } from "@/components/ConfirmHost";
 import { TOOL_NAME, type EventStatus, type Monitor, type MonitorKind, type MonitorTool } from "@/lib/monitor";
 import type { InboxItem, Monitors } from "@/lib/useMonitors";
 import { usePanelWidth } from "@/lib/panelWidth";
+import { HostMonitorList } from "@/components/HostMonitorList";
+import type { HostMonitorRow, HostMonitors } from "@/lib/hostMonitors";
 import { cn } from "@/lib/utils";
 
 /** Look of each kind and tool, shared with the dialog. Colours stay the same in every theme */
@@ -151,6 +153,9 @@ const STATUS_CLASS: Record<EventStatus, string> = {
 
 type Props = {
   monitors: Monitors;
+  /** The monitors hosts run (IKE-198), and opening one in the form. */
+  hostMonitors?: HostMonitors;
+  onEditHost?: (row: HostMonitorRow) => void;
   onNew: () => void;
   onEdit: (m: Monitor) => void;
   /** Sends an inbox item to its target tab, or to `tabId`. */
@@ -173,7 +178,7 @@ async function removeMonitor(mon: Monitors, m: Monitor) {
 }
 
 /** Right panel of the Terminal and Agents views: monitors by project, what they sent, and what waits in the inbox. */
-export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, tabsOf, onClose }: Props) {
+export function MonitorPanel({ monitors: mon, hostMonitors, onEditHost, onNew, onEdit, onSend, onAssign, tabsOf, onClose }: Props) {
   const { width, handle } = usePanelWidth("iketerm.monitorWidth", "right", 400, 300, 640);
   const [tab, setTab] = useState<"list" | "events" | "inbox">("list");
   const [filter, setFilter] = useState("");
@@ -309,8 +314,9 @@ export function MonitorPanel({ monitors: mon, onNew, onEdit, onSend, onAssign, t
         ))}
       </div>
       <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-4">
+        {tab === "list" && hostMonitors && hostMonitors.rows.length > 0 && <HostMonitorList hm={hostMonitors} onEdit={(row) => onEditHost?.(row)} />}
         {tab === "list" &&
-          (list.length === 0 ? (
+          (list.length === 0 && !hostMonitors?.rows.length ? (
             <div className="grid justify-items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground">
               <Activity className="size-7 opacity-60" />
               <span>{tr("Chưa có monitor. Monitor theo dõi Jira, GitLab, GitHub, lịch hoặc một lệnh, rồi báo cho một tab Claude.")}</span>
