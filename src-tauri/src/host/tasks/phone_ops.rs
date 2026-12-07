@@ -152,6 +152,19 @@ pub(super) fn card(a: &Action, code: &str, start: &PhoneStart) -> String {
     format!("{head}\n```\n{body}\n```\n{}", tr(format!("duyệt {code}  ·  từ chối {code}"), format!("approve {code}  ·  reject {code}")))
 }
 
+/// One message to send the phone. `code` is set on a card only, by the host: a Discord client shows buttons for it (C4), never for words
+/// the model wrote, which can hold a code since a spoken one reached it (C3).
+pub(super) struct Said {
+    pub(super) text: String,
+    pub(super) code: Option<String>,
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Said {
+        Said { text, code: None }
+    }
+}
+
 /// Lower case, without the combining marks that follow a letter: what a phone keyboard sends of "Duyệt" in either form compares equal.
 fn fold(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect()
@@ -159,7 +172,7 @@ fn fold(s: &str) -> String {
 
 /// An approval message: `Some((approve, code))`, the code absent when the message is the word alone. A longer message (a sentence that
 /// begins with the word) is no approval and goes to the model.
-fn command_of(text: &str) -> Option<(bool, Option<String>)> {
+pub(super) fn command_of(text: &str) -> Option<(bool, Option<String>)> {
     let t = fold(text.trim());
     // both spellings: the precomposed letters stay as they are when the marks are dropped
     let words: [(&[&str], bool); 2] = [(&["duyet", "duyệt", "approve"], true), (&["tu choi", "từ chối", "reject"], false)];
@@ -247,7 +260,7 @@ impl Tasks {
     /// that is kept for the app only, and why for each that did not pass. The reasons and notes hold no word of the model's.
     /// What the model proposed, checked and filed under `owner`. Discord's get a code to type back; the phone page's are decided in the app
     /// for now (its buttons come in D2), and a code typed on the page is never read as an approval.
-    pub(super) fn phone_propose(&self, actions: &Value, owner: &Owner) -> Vec<String> {
+    pub(super) fn phone_propose(&self, actions: &Value, owner: &Owner) -> Vec<Said> {
         let discord = owner.id == PHONE_TOKEN;
         self.phone_expire();
         let profile = self.phone_profile();
@@ -257,7 +270,7 @@ impl Tasks {
             let action = match check_proposal(p, &profile.dirs, &workflows) {
                 Ok(a) => a,
                 Err(why) => {
-                    out.push(tr(format!("Bỏ một đề xuất: {why}."), format!("A proposal was dropped: {why}.")));
+                    out.push(tr(format!("Bỏ một đề xuất: {why}."), format!("A proposal was dropped: {why}.")).into());
                     continue;
                 }
             };
@@ -266,17 +279,18 @@ impl Tasks {
             match self.store.phone_proposal_add(owner, action.kind(), &action.body(), code.as_deref(), PENDING_MAX) {
                 Ok(Some(r)) => {
                     let _ = self.log.append(None, "phone.proposed", json!({ "request": r.id, "kind": r.kind }));
-                    out.push(match &code {
+                    let text = match &code {
                         Some(c) => card(&action, c, &profile.start),
                         None if !discord => tr("Có một đề xuất chờ duyệt ở tab Tình hình, hoặc trong ikeTerm (Agents › Task).", "A proposal waits for you in the Overview tab, or in ikeTerm (Agents › Task)."),
                         None => tr(
                             "Có một đề xuất cần duyệt trong ikeTerm (Agents › Task): nó quá dài, hoặc có ký tự mà điện thoại không hiện an toàn.",
                             "A proposal waits in ikeTerm (Agents › Task): it is too long, or has characters a phone cannot show safely.",
                         ),
-                    });
+                    };
+                    out.push(Said { text, code });
                 }
-                Ok(None) => out.push(tr("Quá nhiều đề xuất đang chờ; quyết định trong ikeTerm (Agents › Task) trước.", "Too many proposals wait; decide some in ikeTerm (Agents › Task) first.")),
-                Err(_) => out.push(tr("Không lưu được đề xuất.", "The proposal could not be saved.")),
+                Ok(None) => out.push(tr("Quá nhiều đề xuất đang chờ; quyết định trong ikeTerm (Agents › Task) trước.", "Too many proposals wait; decide some in ikeTerm (Agents › Task) first.").into()),
+                Err(_) => out.push(tr("Không lưu được đề xuất.", "The proposal could not be saved.").into()),
             }
         }
         out

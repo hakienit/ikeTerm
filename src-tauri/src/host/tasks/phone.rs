@@ -5,6 +5,7 @@
 //! The host asks Discord, never the other way: one REST poll of one DM, so no port is open. The token is the user's own bot's, read from the
 //! Keychain at each start, and never goes in the database, the event log or a command line. Nothing here may panic: a release build aborts.
 use super::reactions::https_agent;
+use super::phone_ops::{command_of, Said};
 use super::voice::{self, Heard};
 use super::{err, from_store, Tasks};
 use crate::host::store::PhoneRow;
@@ -61,11 +62,15 @@ pub(super) struct Phone {
     /// The stop flag of the thread that listens; it sets it itself when it ends.
     run: Mutex<Option<Arc<AtomicBool>>>,
     pairing: Mutex<Option<Pairing>>,
-    error: Mutex<Option<String>>,
+    pub(super) error: Mutex<Option<String>>,
     /// Why the last answer failed (the Claude call), for Settings: the phone is told no more than that it failed.
     pub(super) answer_error: Mutex<Option<String>>,
     /// Held during a Claude call: one at a time, whatever channel asked.
     asking: Mutex<()>,
+    /// A Gateway connection is ready to hear a click (C4): cards get their buttons.
+    pub(super) buttons: AtomicBool,
+    /// Why the buttons are off for good, until the bot starts again.
+    pub(super) buttons_off: Mutex<Option<String>>,
     #[cfg(test)]
     seam: Mutex<Option<Seam>>,
 }
@@ -92,7 +97,7 @@ struct Seam {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Discord
 
-enum DErr {
+pub(super) enum DErr {
     /// 401: the token is not accepted. Nothing else is tried.
     Auth,
     /// 429: wait this long.
@@ -141,7 +146,7 @@ const IS_VOICE_MESSAGE: u64 = 1 << 13;
 const CDN: &[&str] = &["https://cdn.discordapp.com/", "https://media.discordapp.net/"];
 
 #[derive(Clone)]
-struct Discord {
+pub(super) struct Discord {
     base: String,
     token: String,
     agent: ureq::Agent,
@@ -162,7 +167,16 @@ impl Discord {
         Discord { base: base.to_string(), token: token.to_string(), agent: https_agent(base.starts_with("https://"), wait) }
     }
 
-    fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, DErr> {
+    /// The same Discord, its calls waiting at most `wait`.
+    pub(super) fn with_wait(&self, wait: Duration) -> Discord {
+        Discord::new(&self.base, &self.token, wait)
+    }
+
+    pub(super) fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub(super) fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, DErr> {
         let url = format!("{}{path}", self.base);
         let auth = format!("Bot {}", self.token);
         // ponytail: Discord asks for `DiscordBot ($url, $version)`; a generic one, so no name of the user's or of a private project is sent
@@ -220,11 +234,23 @@ impl Discord {
 
     /// One message, cut to what Discord takes. No mention in it pings anyone.
     fn send(&self, channel: &str, text: &str) -> Result<(), DErr> {
-        let text = fit(text);
-        match self.call("POST", &format!("/channels/{channel}/messages"), Some(json!({ "content": text, "allowed_mentions": { "parse": [] } }))) {
+        self.post(channel, json!({ "content": fit(text), "allowed_mentions": { "parse": [] } }))
+    }
+
+    /// A message of the host's: a card has its code's buttons under it (C4), which do what typing the code does.
+    fn send_said(&self, channel: &str, said: &Said, buttons: bool) -> Result<(), DErr> {
+        let Some(code) = said.code.as_ref().filter(|_| buttons) else { return self.send(channel, &said.text) };
+        let button = |id: &str, label: String, style: u8| json!({ "type": 2, "style": style, "label": label, "custom_id": format!("ikt:{id}:{code}") });
+        let row = json!({ "type": 1, "components": [button("a", tr("Duyệt", "Approve"), 3), button("r", tr("Từ chối", "Reject"), 4)] });
+        self.post(channel, json!({ "content": fit(&said.text), "allowed_mentions": { "parse": [] }, "components": [row] }))
+    }
+
+    fn post(&self, channel: &str, body: Value) -> Result<(), DErr> {
+        let path = format!("/channels/{channel}/messages");
+        match self.call("POST", &path, Some(body.clone())) {
             Err(DErr::Limited(wait)) => {
                 std::thread::sleep(wait);
-                self.call("POST", &format!("/channels/{channel}/messages"), Some(json!({ "content": text, "allowed_mentions": { "parse": [] } }))).map(|_| ())
+                self.call("POST", &path, Some(body)).map(|_| ())
             }
             r => r.map(|_| ()),
         }
@@ -464,7 +490,7 @@ impl Tasks {
             enabled: row.as_ref().is_some_and(|r| r.enabled),
             running: self.phone_running(),
             pairing_code: code,
-            error: self.phone.error.lock().unwrap().clone().or_else(|| self.phone.answer_error.lock().unwrap().clone()),
+            error: self.phone.error.lock().unwrap().clone().or_else(|| self.phone.answer_error.lock().unwrap().clone()).or_else(|| self.phone.buttons_off.lock().unwrap().clone()),
             voice: true,
         })
     }
@@ -666,6 +692,25 @@ fn phone_thread(me: Weak<Tasks>, stop: Arc<AtomicBool>) {
         let (d, me, stop, ask) = (d.clone(), me.clone(), stop.clone(), ask);
         std::thread::spawn(move || phone_worker(rx, d, me, stop, ask));
     }
+    {
+        // a click is decided off the Gateway's thread, so its heartbeats never wait on a decision or a send (which waits out a 429)
+        let (d2, me2) = (d.clone(), me.clone());
+        let clicked = move |c: super::phone_gateway::Click| {
+            let (d, me) = (d2.clone(), me2.clone());
+            std::thread::spawn(move || {
+                let Some(t) = me.upgrade() else { return };
+                let word = if c.approve { "approve" } else { "reject" };
+                let answer = t.phone_decide(&format!("{word} {}", c.code), "discord");
+                let channel = t.store.phone_get().ok().flatten().map(|r| r.channel_id);
+                drop(t);
+                if let (Some(a), Some(ch)) = (answer, channel) {
+                    let _ = d.send(&ch, &a);
+                }
+            });
+        };
+        let (d, me, stop) = (d.clone(), me.clone(), stop.clone());
+        std::thread::spawn(move || super::phone_gateway::gateway_thread(me, d, stop, clicked));
+    }
     let mut wait = POLL;
     let mut failing = false;
     while !stop.load(Ordering::Relaxed) {
@@ -704,7 +749,7 @@ pub(super) struct Conversation(Vec<(bool, String)>);
 impl Tasks {
     /// The answer to one message of the paired user, as the messages to send back: the model's words, then a card for each proposal. No
     /// channel in here: Discord and the phone page (D1) both call it. One Claude call at a time over all channels, which bounds the spend.
-    pub(super) fn phone_answer(&self, convo: &mut Conversation, text: &str, ask: &Ask, owner: &crate::host::store::Owner) -> Vec<String> {
+    pub(super) fn phone_answer(&self, convo: &mut Conversation, text: &str, ask: &Ask, owner: &crate::host::store::Owner) -> Vec<Said> {
         let answer = {
             let _one = self.phone.asking.lock().unwrap_or_else(|e| e.into_inner());
             ask(&input_of(&self.phone_snapshot(), &convo.0, text))
@@ -712,11 +757,11 @@ impl Tasks {
         // a failure says little to the phone (its text can hold paths of this machine) and all of it in Settings
         *self.phone.answer_error.lock().unwrap() = answer.as_ref().err().map(|e| cut(e, 300));
         let Ok(a) = answer else {
-            return vec![tr("Chưa trả lời được. Lỗi hiện trong ikeTerm › Cài đặt › Bot điện thoại.", "I cannot answer now. The error is in ikeTerm › Settings › Phone bot.")];
+            return vec![tr("Chưa trả lời được. Lỗi hiện trong ikeTerm › Cài đặt › Bot điện thoại.", "I cannot answer now. The error is in ikeTerm › Settings › Phone bot.").into()];
         };
         let said = a["reply"].as_str().unwrap_or("").trim().to_string();
         // what is proposed is the host's to write and to send: each in a message of its own, after the model's words
-        let mut out: Vec<String> = if said.is_empty() { vec![] } else { vec![said.clone()] };
+        let mut out: Vec<Said> = if said.is_empty() { vec![] } else { vec![said.clone().into()] };
         out.extend(self.phone_propose(&a["actions"], owner));
         let h = &mut convo.0;
         h.push((true, text.to_string()));
@@ -743,13 +788,18 @@ fn phone_worker(rx: Receiver<(String, Job)>, d: Discord, me: Weak<Tasks>, stop: 
         let text = match job {
             Job::Text(text) => Some(text),
             Job::Voice(clip) => match t.phone_hear(&d, &clip) {
+                // a code is typed: a spoken one goes neither to the approval nor to the model, which must never learn a code
+                Ok(text) if command_of(&text).is_some() => {
+                    out.push(tr("Mã duyệt phải gõ, không nói được.", "A code is typed, not spoken.").into());
+                    None
+                }
                 Ok(text) => {
                     // at once: the answer takes a Claude call more
                     let _ = d.send(&channel, &tr(format!("Tôi nghe: {text}"), format!("I heard: {text}")));
                     Some(text)
                 }
                 Err(why) => {
-                    out.push(why);
+                    out.push(why.into());
                     None
                 }
             },
@@ -757,12 +807,13 @@ fn phone_worker(rx: Receiver<(String, Job)>, d: Discord, me: Weak<Tasks>, stop: 
         if let Some(text) = text {
             out.extend(t.phone_answer(&mut convo, &text, &ask, &crate::host::store::DISCORD));
         }
+        let buttons = t.phone.buttons.load(Ordering::Relaxed);
         drop(t);
         for message in out {
             if stop.load(Ordering::Relaxed) {
                 break;
             }
-            if let Err(DErr::Auth) = d.send(&channel, &message) {
+            if let Err(DErr::Auth) = d.send_said(&channel, &message, buttons) {
                 if let Some(t) = me.upgrade() {
                     *t.phone.error.lock().unwrap() = Some(DErr::Auth.text());
                 }
@@ -810,6 +861,12 @@ mod tests {
         gets: usize,
         /// Files of voice messages, served at `/files/<n>`.
         files: Vec<Vec<u8>>,
+        /// The Gateway `GET /gateway/bot` names (C4), and the Identifies Discord says are left; none: 404, the buttons never connect.
+        gateway: Option<(String, u64)>,
+        /// The answers to clicks the host sent: the path and the body.
+        callbacks: Vec<(String, Value)>,
+        /// What an answer to a click gets back (204 when 0).
+        callback_status: u16,
     }
 
     struct Rig {
@@ -903,12 +960,20 @@ mod tests {
                     assert!(head.to_ascii_lowercase().contains("authorization: bot t"), "the token is sent as a bot's");
                     assert!(head.contains("DiscordBot ("), "the User-Agent Discord asks for");
                     let mut f = fake.lock().unwrap();
-                    if method == "GET" {
+                    if method == "GET" && !path.starts_with("/gateway") {
                         f.gets += 1;
                     }
                     let (status, retry, reply) = if let Some((st, n)) = f.fail.filter(|(_, n)| *n > 0) {
                         f.fail = Some((st, n - 1));
                         (st, st == 429, json!({ "message": "injected", "code": 0 }))
+                    } else if method == "GET" && path == "/gateway/bot" {
+                        match &f.gateway {
+                            Some((url, left)) => (200, false, json!({ "url": url, "shards": 1, "session_start_limit": { "total": 1000, "remaining": left, "reset_after": 0, "max_concurrency": 1 } })),
+                            None => (404, false, json!({ "message": "no gateway here", "code": 0 })),
+                        }
+                    } else if method == "POST" && path.starts_with("/interactions/") {
+                        f.callbacks.push((path.clone(), body.clone()));
+                        (if f.callback_status == 0 { 204 } else { f.callback_status }, false, json!({}))
                     } else if method == "POST" && path == "/users/@me/channels" {
                         (200, false, json!({ "id": "900" }))
                     } else if method == "GET" && path.starts_with("/channels/900/messages") {
@@ -922,7 +987,7 @@ mod tests {
                     } else if method == "POST" && path == "/channels/900/messages" {
                         f.next += 1;
                         let id = (1000 + f.next).to_string();
-                        f.messages.push(json!({ "id": id, "author": { "id": BOT, "bot": true }, "content": body["content"], "attachments": [], "mentions": body["allowed_mentions"] }));
+                        f.messages.push(json!({ "id": id, "author": { "id": BOT, "bot": true }, "content": body["content"], "attachments": [], "mentions": body["allowed_mentions"], "components": body["components"] }));
                         (200, false, json!({ "id": id }))
                     } else {
                         (404, false, json!({ "message": "unknown", "code": 10003 }))
@@ -1315,7 +1380,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let r = rig_with("fit", |_| Ok(json!({ "reply": "", "actions": [] })));
         allow(&r);
-        let one = |prompt: &str| r.t.phone_propose(&json!([task_action(&dir, prompt)]), &crate::host::store::DISCORD).remove(0);
+        let one = |prompt: &str| r.t.phone_propose(&json!([task_action(&dir, prompt)]), &crate::host::store::DISCORD).remove(0).text;
         let start = default_start();
         let a = |n: usize| Action::Task { title: "Fix login".into(), prompt: "x".repeat(n), cwd: dir.to_string_lossy().into() };
         let mut n = 1;
@@ -1330,7 +1395,7 @@ mod tests {
         assert!(one(&"😀".repeat(n / 2 + 1)).contains("ikeTerm"));
         // backticks, control characters, an override
         // a title with a new line could put a line of its own above the host's
-        let m = r.t.phone_propose(&json!([{ "type": "task", "title": "x\nREAD ONLY /fake", "prompt": "p", "cwd": dir.to_string_lossy() }]), &crate::host::store::DISCORD).remove(0);
+        let m = r.t.phone_propose(&json!([{ "type": "task", "title": "x\nREAD ONLY /fake", "prompt": "p", "cwd": dir.to_string_lossy() }]), &crate::host::store::DISCORD).remove(0).text;
         assert!(!m.contains("```") && m.contains("ikeTerm"), "{m}");
         for bad in ["a ``` b", "a\u{7}b", "a\r\nb", "a\u{202e}b"] {
             let m = one(bad);
@@ -1453,7 +1518,7 @@ mod tests {
         let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "cwd": dir.to_string_lossy() });
-        assert!(r.t.phone_propose(&json!([run]), &crate::host::store::DISCORD).remove(0).contains("```"));
+        assert!(r.t.phone_propose(&json!([run]), &crate::host::store::DISCORD).remove(0).text.contains("```"));
         let row = r.t.api_request_list(&ApiRequestList::default(), CLIENT_DESKTOP).unwrap().remove(0);
         assert_eq!((row.token_name.as_str(), row.state.as_str()), ("Phone bot", "pending"));
         // settings the host refuses: it waits again (it is not rejected for want of an API token, which a phone proposal never had)
@@ -1515,7 +1580,7 @@ mod tests {
         r.t.phone_stop();
     }
 
-    /// A code is typed: a spoken one reaches the model as words and approves nothing.
+    /// A code is typed: a spoken one approves nothing and never reaches the model, which must not learn a code.
     #[cfg(unix)]
     #[test]
     fn a_spoken_code_approves_nothing() {
@@ -1530,8 +1595,13 @@ mod tests {
         let code = code_of(&r);
         std::fs::write(w.join("said"), format!("duyệt {code}")).unwrap();
         r.say_voice(USER, clip(0.5), 0.5, 8192, "audio/ogg", None);
+        r.wait("told", |r| r.sent().len() == 5);
+        assert!(r.sent()[4].contains("gõ") || r.sent()[4].contains("typed"), "{:?}", r.sent());
+        assert!(!r.sent()[4].contains(&code), "the code is not said back");
+        // and a sentence that is no approval still goes to the model as words
+        std::fs::write(w.join("said"), "what runs").unwrap();
+        r.say_voice(USER, clip(0.5), 0.5, 8192, "audio/ogg", None);
         r.wait("asked again", |r| r.asked.load(Ordering::SeqCst) == 2);
-        r.wait("answered", |r| r.sent().len() >= 7);
         assert_eq!(r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state, "pending");
         assert_eq!(tasks_made(&r), 0);
         r.t.phone_stop();
@@ -1612,5 +1682,240 @@ mod tests {
         assert!(r.t.phone_state().unwrap().voice);
         // a profile with no voice is written without the field, so a host older than C3 takes it
         assert!(!serde_json::to_string(&PhoneProfile::default()).unwrap().contains("voice"));
+    }
+
+    // ----- C4: the buttons, through a fake Gateway -----
+
+    use std::collections::VecDeque;
+    use tungstenite::protocol::frame::{coding::CloseCode, CloseFrame};
+    use tungstenite::Message;
+
+    enum Out {
+        Text(Value),
+        Close(u16),
+        /// One text frame written in two halves, with a pause longer than the host's read tick between them.
+        Split(Value),
+    }
+
+    /// A Gateway of Discord's for a test: it says Hello, answers Identify with READY, Resume with RESUMED and heartbeats with ACK (unless
+    /// told not to), keeps what the host sent, and sends what the test queues.
+    struct Gw {
+        got: Vec<(usize, Value)>,
+        out: VecDeque<(usize, Out)>,
+        conns: usize,
+        heartbeat: u64,
+        ack: bool,
+        seq: u64,
+    }
+
+    fn gateway() -> (String, Arc<Mutex<Gw>>) {
+        let gw = Arc::new(Mutex::new(Gw { got: vec![], out: VecDeque::new(), conns: 0, heartbeat: 60_000, ack: true, seq: 1 }));
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let (g, u) = (gw.clone(), url.clone());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(s) = s else { continue };
+                let (gw, url) = (g.clone(), u.clone());
+                std::thread::spawn(move || {
+                    let n = {
+                        let mut g = gw.lock().unwrap();
+                        g.conns += 1;
+                        g.conns - 1
+                    };
+                    let Ok(mut ws) = tungstenite::accept(s) else { return };
+                    ws.get_ref().set_read_timeout(Some(Duration::from_millis(10))).unwrap();
+                    let hb = gw.lock().unwrap().heartbeat;
+                    let _ = ws.send(Message::text(json!({ "op": 10, "d": { "heartbeat_interval": hb } }).to_string()));
+                    loop {
+                        let next = {
+                            let mut g = gw.lock().unwrap();
+                            let i = g.out.iter().position(|(c, _)| *c == n);
+                            i.and_then(|i| g.out.remove(i))
+                        };
+                        match next.map(|(_, o)| o) {
+                            Some(Out::Text(v)) => {
+                                let _ = ws.send(Message::text(v.to_string()));
+                            }
+                            Some(Out::Close(code)) => {
+                                let _ = ws.close(Some(CloseFrame { code: CloseCode::from(code), reason: "".into() }));
+                                let _ = ws.flush();
+                            }
+                            Some(Out::Split(v)) => {
+                                let text = v.to_string();
+                                let mut frame = vec![0x81u8, 126];
+                                frame.extend_from_slice(&(text.len() as u16).to_be_bytes());
+                                frame.extend_from_slice(text.as_bytes());
+                                let (a, b) = frame.split_at(frame.len() / 2);
+                                let raw = ws.get_mut();
+                                let _ = raw.write_all(a).and_then(|_| raw.flush());
+                                std::thread::sleep(Duration::from_millis(150));
+                                let _ = raw.write_all(b).and_then(|_| raw.flush());
+                            }
+                            None => {}
+                        }
+                        let v: Value = match ws.read() {
+                            Ok(Message::Text(t)) => serde_json::from_str(&t).unwrap_or(Value::Null),
+                            Ok(_) => continue,
+                            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+                            Err(_) => return,
+                        };
+                        let mut g = gw.lock().unwrap();
+                        g.got.push((n, v.clone()));
+                        let reply = match v["op"].as_u64() {
+                            Some(2) => Some(json!({ "op": 0, "t": "READY", "s": 1, "d": { "session_id": "s1", "resume_gateway_url": url } })),
+                            Some(6) => Some(json!({ "op": 0, "t": "RESUMED", "s": v["d"]["seq"].as_u64().unwrap_or(0) + 1, "d": {} })),
+                            Some(1) if g.ack => Some(json!({ "op": 11 })),
+                            _ => None,
+                        };
+                        drop(g);
+                        if let Some(r) = reply {
+                            let _ = ws.send(Message::text(r.to_string()));
+                        }
+                    }
+                });
+            }
+        });
+        (url, gw)
+    }
+
+    impl Gw {
+        fn sent(&self, op: u64) -> Vec<(usize, Value)> {
+            self.got.iter().filter(|(_, v)| v["op"] == op).cloned().collect()
+        }
+        fn click(&mut self, conn: usize, user: &str, custom: &str, split: bool) {
+            self.seq += 1;
+            let v = json!({ "op": 0, "t": "INTERACTION_CREATE", "s": self.seq, "d": {
+                "id": format!("77{}", self.seq), "type": 3, "token": "aW50:ZXJh+Y3Rp/b24=", "channel_id": "900", "user": { "id": user },
+                "data": { "custom_id": custom, "component_type": 2 } } });
+            self.out.push_back((conn, if split { Out::Split(v) } else { Out::Text(v) }));
+        }
+    }
+
+    /// A rig whose Discord has a Gateway, paired, with a card waiting; its code.
+    fn gw_rig(name: &str, left: u64) -> (Rig, Arc<Mutex<Gw>>, String) {
+        let dir = std::env::temp_dir().join(format!("iketerm-phone-gw-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = rig_with(name, proposer("", json!([task_action(&dir, "Do it")])));
+        allow(&r);
+        r.t.phone_profile_set(&PhoneProfile { dirs: vec![dir.to_string_lossy().into()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        let (url, gw) = gateway();
+        r.fake.lock().unwrap().gateway = Some((url, left));
+        r.paired();
+        if left >= 100 {
+            r.wait("ready", |r| r.t.phone.buttons.load(Ordering::Relaxed));
+        }
+        r.say(USER, "go");
+        r.wait("the card", |r| r.sent().len() == 4);
+        let code = code_of(&r);
+        (r, gw, code)
+    }
+
+    fn wait_gw(what: &str, gw: &Mutex<Gw>, cond: impl Fn(&Gw) -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !cond(&gw.lock().unwrap()) {
+            assert!(Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_card_has_buttons_and_the_paired_users_click_does_what_the_code_does() {
+        let (r, gw, code) = gw_rig("click", 1000);
+        let msgs = r.fake.lock().unwrap().messages.clone();
+        let card = msgs.iter().rev().find(|m| m["content"].as_str().is_some_and(|c| c.contains("```"))).unwrap();
+        let ids: Vec<&str> = card["components"][0]["components"].as_array().unwrap().iter().map(|b| b["custom_id"].as_str().unwrap()).collect();
+        assert_eq!(ids, [format!("ikt:a:{code}"), format!("ikt:r:{code}")]);
+        assert!(msgs.iter().filter(|m| m["content"] == "Here is a proposal.").all(|m| m["components"].is_null()), "the model's words have no buttons");
+        wait_gw("identified", &gw, |g| !g.sent(2).is_empty());
+        let id = gw.lock().unwrap().sent(2)[0].1.clone();
+        assert_eq!((id["d"]["intents"].as_u64(), id["d"]["token"].as_str()), (Some(0), Some("t")), "{id}");
+        // a stranger's click, a click of something else: no answer, nothing decided
+        gw.lock().unwrap().click(0, STRANGER, &format!("ikt:a:{code}"), false);
+        gw.lock().unwrap().click(0, USER, "other:a:1", false);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(r.fake.lock().unwrap().callbacks.is_empty());
+        // the user's, in two halves on the wire
+        gw.lock().unwrap().click(0, USER, &format!("ikt:a:{code}"), true);
+        r.wait("made", |r| tasks_made(r) == 1);
+        let (path, body) = r.fake.lock().unwrap().callbacks[0].clone();
+        assert_eq!((path.as_str(), body), ("/interactions/774/aW50%3AZXJh%2BY3Rp%2Fb24%3D/callback", json!({ "type": 7, "data": { "components": [] } })), "the buttons go");
+        r.wait("told", |r| r.sent().last().is_some_and(|m| m.contains("made") || m.contains("tạo")));
+        // a second click finds it decided, as a second typed code does
+        gw.lock().unwrap().click(0, USER, &format!("ikt:r:{code}"), false);
+        r.wait("decided", |r| r.sent().last().is_some_and(|m| m.contains("decided") || m.contains("quyết định")));
+        assert_eq!(tasks_made(&r), 1);
+        r.t.phone_stop();
+    }
+
+    #[test]
+    fn a_click_discord_did_not_take_is_dropped() {
+        let (r, gw, code) = gw_rig("nocallback", 1000);
+        r.fake.lock().unwrap().callback_status = 404;
+        wait_gw("identified", &gw, |g| !g.sent(2).is_empty());
+        gw.lock().unwrap().click(0, USER, &format!("ikt:a:{code}"), false);
+        r.wait("answered", |r| !r.fake.lock().unwrap().callbacks.is_empty());
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(tasks_made(&r), 0);
+        assert_eq!(r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state, "pending");
+        r.t.phone_stop();
+    }
+
+    #[test]
+    fn a_reconnect_resumes_heartbeats_go_and_an_unanswered_one_reconnects() {
+        let (r, gw, _) = gw_rig("resume", 1000);
+        wait_gw("identified", &gw, |g| !g.sent(2).is_empty());
+        gw.lock().unwrap().out.push_back((0, Out::Text(json!({ "op": 0, "t": "MESSAGE_CREATE", "s": 5, "d": {} }))));
+        // Discord asks for a heartbeat: it is sent at once, with the last sequence
+        gw.lock().unwrap().out.push_back((0, Out::Text(json!({ "op": 1 }))));
+        wait_gw("heartbeat", &gw, |g| g.sent(1).iter().any(|(_, v)| v["d"] == 5));
+        gw.lock().unwrap().out.push_back((0, Out::Text(json!({ "op": 7 }))));
+        wait_gw("resumed", &gw, |g| !g.sent(6).is_empty());
+        let resume = gw.lock().unwrap().sent(6)[0].clone();
+        assert_eq!((resume.0, &resume.1["d"]), (1, &json!({ "token": "t", "session_id": "s1", "seq": 5 })), "the new connection resumes, not identifies");
+        assert_eq!(gw.lock().unwrap().sent(2).len(), 1);
+        // heartbeats Discord stops answering: the connection is taken for dead and resumed
+        {
+            let mut g = gw.lock().unwrap();
+            g.heartbeat = 100;
+            g.ack = false;
+        }
+        gw.lock().unwrap().out.push_back((1, Out::Text(json!({ "op": 7 }))));
+        wait_gw("a dead one is left", &gw, |g| g.sent(6).iter().any(|(c, _)| *c >= 3));
+        assert_eq!(gw.lock().unwrap().sent(2).len(), 1, "never a second Identify");
+        r.t.phone_stop();
+    }
+
+    #[test]
+    fn a_refused_token_or_few_identifies_left_turn_the_buttons_off_and_the_bot_goes_on() {
+        let (r, gw, _) = gw_rig("4004", 1000);
+        wait_gw("identified", &gw, |g| !g.sent(2).is_empty());
+        gw.lock().unwrap().out.push_back((0, Out::Close(4004)));
+        r.wait("told", |r| r.t.phone_state().unwrap().error.is_some_and(|e| e.contains("4004")));
+        // a card made now has no buttons: nothing would hear them
+        r.say(USER, "again");
+        r.wait("a card", |r| r.sent().len() == 6);
+        let last = r.fake.lock().unwrap().messages.last().cloned().unwrap();
+        assert!(last["content"].as_str().unwrap().contains("```") && last["components"].is_null(), "{last}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(gw.lock().unwrap().conns, 1, "no reconnect");
+        r.say(USER, "still there?");
+        r.wait("answered", |r| r.sent().len() >= 8);
+        assert!(r.t.phone_running());
+        r.t.phone_stop();
+        let (r, gw, _) = gw_rig("floor", 99);
+        r.wait("told", |r| r.t.phone_state().unwrap().error.is_some_and(|e| e.contains("Discord")));
+        assert_eq!(gw.lock().unwrap().conns, 0, "no Identify below the floor");
+        r.t.phone_stop();
+    }
+
+    #[test]
+    fn a_session_discord_ended_identifies_again_after_a_wait() {
+        let (r, gw, _) = gw_rig("invalid", 1000);
+        wait_gw("identified", &gw, |g| !g.sent(2).is_empty());
+        gw.lock().unwrap().out.push_back((0, Out::Text(json!({ "op": 9, "d": false }))));
+        wait_gw("again", &gw, |g| g.sent(2).len() == 2);
+        assert!(gw.lock().unwrap().sent(6).is_empty(), "an ended session is not resumed");
+        r.t.phone_stop();
     }
 }

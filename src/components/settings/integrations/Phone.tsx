@@ -145,7 +145,7 @@ export function Phone() {
           off
             ? unavailable
             : tr(
-                "Nhắn bot từ điện thoại trong tin nhắn riêng Discord; bot trả lời bằng chữ, kể cả khi cửa sổ ikeTerm đã đóng. Mọi tin nhắn và câu trả lời đi qua máy chủ của Discord. Chỉ chạy khi máy này bật và có mạng.",
+                "Nhắn bot từ điện thoại trong tin nhắn riêng Discord; bot trả lời bằng chữ, kể cả khi cửa sổ ikeTerm đã đóng. Mọi tin nhắn và câu trả lời đi qua máy chủ của Discord. Chỉ chạy khi máy này bật và có mạng. Đề xuất có nút Duyệt và Từ chối; nút không chạy nếu ứng dụng của bot có đặt Interactions Endpoint URL trong Discord Developer Portal, khi đó gõ mã.",
               )
         }
         keywords="phone bot discord dien thoai"

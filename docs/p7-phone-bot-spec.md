@@ -102,6 +102,58 @@ Chưa kiểm được trên máy này: whisper.cpp và ffmpeg đều chưa cài.
 
 Chưa kiểm: tệp mẫu duy nhất do chính `opus-pure` mã hóa, nên chưa có tệp nào của libopus hay của Discord đi qua bộ giải mã; một tin thoại Discord thật (định dạng tệp, `duration_secs`, URL CDN), whisper.cpp thật với tiếng Việt, ffmpeg thật, và Windows/Linux (các test có script giả chỉ chạy trên Unix).
 
+### Thiết kế C4 (IKE-189, 2026-12-07)
+
+Người dùng chọn crate `tungstenite` cho websocket.
+
+Đã đọc tài liệu Discord ngày 2026-12-07 (gateway.mdx, opcodes-and-status-codes.mdx, interactions/receiving-and-responding.mdx, components/reference.mdx):
+- Kết nối tới `url` của `GET /gateway/bot` với `?v=10&encoding=json`.
+- Discord gửi Hello (op 10) kèm `heartbeat_interval`. Nhịp đầu gửi sau `heartbeat_interval * jitter`, sau đó cứ mỗi `heartbeat_interval` một lần. Op 1 mang số thứ tự cuối cùng, hoặc `null` nếu chưa có. Không nhận được ACK (op 11) thì kết nối đã chết: đóng với mã khác 1000/1001, rồi Resume.
+- Identify là op 2 với `token`, `intents`, `properties`. Ready trả về `session_id` và `resume_gateway_url`. Resume là op 6 với `token`, `session_id`, `seq`, mở tới `resume_gateway_url`.
+- Op 7 nghĩa là phải Resume. Op 9 với `d = false` nghĩa là phải Identify lại từ đầu.
+- Không được nối lại khi đóng với mã 4004 hoặc từ 4010 tới 4014.
+- `INTERACTION_CREATE` không cần intent nào.
+- Mỗi kết nối gửi tối đa 120 sự kiện trong 60 giây. Identify tối đa 1000 lần trong 24 giờ; vượt mức thì Discord **đặt lại token bot**.
+- Tương tác nhận qua Gateway vẫn phải trả lời bằng HTTP: `POST /interactions/{id}/{token}/callback`, trong vòng 3 giây. Trong tin nhắn riêng, tương tác mang `user`, không mang `member`. Kiểu 7 (UPDATE_MESSAGE) sửa tin có nút.
+- Nút: một action row (type 1) chứa các button (type 2) có `style`, `label` (tối đa 80 ký tự) và `custom_id` (1 tới 100 ký tự, không trùng trong một tin).
+
+Thiết kế:
+- Một luồng Gateway chạy cạnh luồng đọc tin, dùng chung cờ dừng. Luồng đọc tin bằng REST vẫn giữ nguyên: đọc nội dung tin qua Gateway cần intent đặc quyền MESSAGE_CONTENT, nên Gateway chỉ nhận `INTERACTION_CREATE` (intents = 0). Gateway lỗi thì bot vẫn trả lời; chỉ nút không chạy.
+- TLS dùng rustls và webpki-roots đã có sẵn. `tungstenite` chỉ bật tính năng `handshake`. Một tin nhận vào tối đa 1 MiB. `url` và `resume_gateway_url` chỉ được nhận khi là `wss://` tới một host đuôi `.discord.gg`.
+- Giữ token an toàn: Identify cách nhau ít nhất 5 giây, chờ gấp đôi sau mỗi lần lỗi, tối đa 10 phút. Mọi lần nối lại đều thử Resume trước. Trước mỗi lần Identify, host đọc `session_start_limit.remaining` của `GET /gateway/bot`; còn dưới 100 thì tắt nút và báo trong Cài đặt. Con số này do Discord đếm, nên vẫn đúng khi host khởi động lại liên tục. Gặp mã 4004 hoặc 4010–4014 thì tắt nút và báo. Discord gửi op 1 thì host gửi nhịp tim ngay.
+- Tin đề xuất có mã gắn thêm hai nút "Duyệt" và "Từ chối". `custom_id` là `ikt:a:<mã>` và `ikt:r:<mã>`. Mã đi kèm tin theo cấu trúc: `phone_propose` trả về từng tin cùng mã của nó (`Said { text, code }`). Không đọc mã ra từ chữ trong tin, vì lời của model có thể chứa một mã.
+- Sửa lỗi của C3: chữ nghe từ tin thoại mà là một câu duyệt (`command_of`) thì không tới model và không duyệt gì. Bot trả lời "Mã duyệt phải gõ, không nói được." Trước bản sửa, câu "duyệt <mã>" đi vào model và nằm lại trong lịch sử, nên model biết được mã.
+- Khi có người bấm: chỉ nhận khi `user.id` là tài khoản đã gắn và `channel_id` là DM đã gắn. Host trả lời kiểu 7 trước, bỏ hai nút, bằng một agent chờ tối đa 3 giây. Lần bấm chỉ được tính khi lệnh trả lời đó nhận 2xx: Resume phát lại các sự kiện bị lỡ, và một lần bấm mà Discord đã báo hỏng thì không được duyệt muộn. Sau đó, ngoài luồng Gateway để không chặn nhịp tim, host gọi `phone_decide("approve <mã>")` (hoặc `reject`), giống hệt khi gõ mã. Câu trả lời gửi thành một tin mới.
+- Nếu ứng dụng của bot có đặt Interactions Endpoint URL trong Developer Portal, lần bấm đi tới URL đó và không bao giờ tới Gateway. Cài đặt phải nói điều này.
+
+Đã làm (2026-12-07):
+- `src-tauri/src/host/tasks/phone_gateway.rs`: kết nối, Hello, Identify hoặc Resume, nhịp tim, các op 1/7/9/11, mã đóng, và lần bấm. Các nút gắn vào tin ở `phone.rs` (`send_said`). Lần bấm được quyết định trong một luồng riêng.
+- Crate mới: `tungstenite` 0.30 (chỉ bật `handshake`). Nó kéo thêm `sha1`, `digest`, `block-buffer`, `crypto-common`, `hybrid-array`, `const-oid`, `cpufeatures` 0.3, `data-encoding`, `rand` 0.10, `rand_core` 0.10 và `chacha20`. `webpki-roots` 1 thành phụ thuộc trực tiếp; trước đó nó đã có qua ureq.
+- Đã chạy tay test `the_real_gateway_says_hello` (đánh dấu `#[ignore]`): TLS thật, gồm root, SNI và handshake, tới `wss://gateway.discord.gg`, và nhận được Hello. Không gửi token nào.
+- Test với Gateway giả:
+  - Identify mang intents 0 và token.
+  - Tin đề xuất có hai nút; lời của model không có nút.
+  - Người lạ bấm, hay bấm một `custom_id` khác, thì không có trả lời và không có gì được quyết định.
+  - Lần bấm của người dùng đến dưới dạng một frame chia làm hai nửa: trả lời kiểu 7 bỏ nút, Task được tạo, và bấm lần hai báo đã quyết định.
+  - Discord không nhận lời trả lời thì không quyết định gì.
+  - Op 1 làm host gửi nhịp tim ngay, mang số thứ tự cuối.
+  - Op 7 làm host Resume, không Identify lại.
+  - Nhịp tim không được ACK thì host nối lại và Resume.
+  - Op 9 với `false` làm host Identify lại.
+  - Mã 4004 tắt nút và không nối lại; bot vẫn trả lời.
+  - `remaining` dưới 100 thì không kết nối.
+- Cài đặt nói về Interactions Endpoint URL.
+- Tin đề xuất chỉ có nút khi một kết nối đã READY hoặc RESUMED. Kết nối đó đóng, hoặc nút đã tắt hẳn, thì tin chỉ có mã: một nút không ai nghe sẽ làm Discord báo lỗi. Lý do nút tắt hẳn hiện trong Cài đặt cho tới lần bot khởi động sau.
+- Token của tương tác được mã hóa phần trăm khi đặt vào đường dẫn, vì tài liệu không nói nó gồm những ký tự nào. Có test với token chứa `:`, `+`, `/` và `=`.
+- Resume thất bại 3 lần liền thì host bỏ phiên đó và Identify lại. `connect` thử lần lượt mọi địa chỉ mà tên miền trả về.
+
+Chưa kiểm:
+- Một lần bấm thật trên Discord: kiểu 7 với `components: []` và không có `content` có bỏ nút mà giữ chữ hay không (tài liệu không nói rõ). Nếu không, bấm lần hai vẫn chỉ báo đã quyết định.
+- Identify thật với token.
+- Mạng rớt thật, hay máy ngủ.
+- Windows: thời gian chờ khi đọc báo `TimedOut` thay vì `WouldBlock`. Code xử lý cả hai, và test Gateway giả chạy trên CI Windows.
+- Test dùng một Gateway giả (`tungstenite::accept` trên cổng loopback): Identify mang intents 0 và token; nhịp tim; bấm nút duyệt; người lạ bấm thì không duyệt gì; op 7 thì Resume bằng `session_id` và `seq`; mã 4004 thì dừng hẳn; giới hạn Identify.
+
 ## 8. Microsoft Teams
 
 - Bot Teams cần đăng ký Entra ID và Azure Bot, và một địa chỉ HTTPS công khai nhận POST; Teams không có đường poll. Nó không hợp mô hình "Mac tự hỏi ra ngoài".

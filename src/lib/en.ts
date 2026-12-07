@@ -2424,8 +2424,8 @@ export const en: Record<string, string> = {
   "Gắn tài khoản khác": "Pair another account",
   "Không nghe.": "Not listening.",
   "Mã gắn": "Pairing code",
-  "Nhắn bot từ điện thoại trong tin nhắn riêng Discord; bot trả lời bằng chữ, kể cả khi cửa sổ ikeTerm đã đóng. Mọi tin nhắn và câu trả lời đi qua máy chủ của Discord. Chỉ chạy khi máy này bật và có mạng.":
-    "Message the bot from your phone in a Discord direct message; it answers in text, even when the ikeTerm window is closed. Every message and answer goes through Discord's servers. It runs only while this machine is on and online.",
+  "Nhắn bot từ điện thoại trong tin nhắn riêng Discord; bot trả lời bằng chữ, kể cả khi cửa sổ ikeTerm đã đóng. Mọi tin nhắn và câu trả lời đi qua máy chủ của Discord. Chỉ chạy khi máy này bật và có mạng. Đề xuất có nút Duyệt và Từ chối; nút không chạy nếu ứng dụng của bot có đặt Interactions Endpoint URL trong Discord Developer Portal, khi đó gõ mã.":
+    "Message the bot from your phone in a Discord direct message; it answers in text, even when the ikeTerm window is closed. Every message and answer goes through Discord's servers. It runs only while this machine is on and online. A proposal has Approve and Reject buttons; they do not work when the bot's application has an Interactions Endpoint URL set in the Discord Developer Portal: type the code then.",
   "Nhắn mã này cho bot trong tin nhắn riêng Discord. Hết hạn sau 10 phút.":
     "Send this code to the bot in the Discord direct message. It expires in 10 minutes.",
   "Số id Discord của bạn (Discord › Cài đặt › Nâng cao › Chế độ nhà phát triển, rồi bấm phải tên bạn › Sao chép ID người dùng).":

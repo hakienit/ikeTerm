@@ -15,6 +15,7 @@ mod engine;
 mod engine_tests;
 mod orchestrator;
 mod phone;
+mod phone_gateway;
 mod phone_ops;
 mod phone_web;
 mod reactions;

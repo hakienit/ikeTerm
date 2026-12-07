@@ -724,7 +724,7 @@ fn answer_worker(rx: Receiver<(String, String, String)>, me: Weak<Tasks>, ask: A
             c.convo = convo;
             c.waiting = c.waiting.saturating_sub(1);
             for m in out {
-                c.push(false, m);
+                c.push(false, m.text);
             }
         }
     }
@@ -1108,7 +1108,7 @@ mod tests {
         assert_eq!(waiting.len(), 1);
         assert_eq!((waiting[0].token_id.clone(), waiting[0].token_name.as_str()), (format!("{PHONE_WEB_PREFIX}{device}"), "Pixel"));
         // a Discord proposal's real code, typed on the page, is a message like any other: nothing is approved
-        let card = t.phone_propose(&json!([{ "type": "task", "title": "From Discord", "prompt": "p", "cwd": cwd }]), &crate::host::store::DISCORD).remove(0);
+        let card = t.phone_propose(&json!([{ "type": "task", "title": "From Discord", "prompt": "p", "cwd": cwd }]), &crate::host::store::DISCORD).remove(0).text;
         // the last line says how: "duyệt 123456 · từ chối 123456"
         let code = card.lines().last().unwrap().split(|c: char| !c.is_ascii_digit()).find(|w| w.len() == 6).expect("the card has its code").to_string();
         let (status, _) = post(port, "/v1/messages", &token, &json!({ "text": format!("duyệt {code}") }).to_string());
