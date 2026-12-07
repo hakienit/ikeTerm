@@ -715,6 +715,46 @@ fn real_claude_repo_agent_haiku() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The fence on the command line the host really builds (IKE-202): a headless run whose Bash may cat the host's token gets "Operation not
+/// permitted". `cargo test real_claude_run_is_fenced_haiku -- --ignored --nocapture`. Haiku, one command. Never in CI.
+#[cfg(unix)]
+#[test]
+#[ignore = "runs the real claude with the user's login (haiku, one command)"]
+fn real_claude_run_is_fenced_haiku() {
+    let d = std::env::temp_dir().join(format!("ikc-real-fence-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("data")).unwrap();
+    std::fs::create_dir_all(d.join("work")).unwrap();
+    let data = std::fs::canonicalize(d.join("data")).unwrap();
+    std::fs::write(data.join("host.json"), "TOKEN-SHOULD-NOT-SHOW").unwrap();
+    let cmd = format!("cat {}", data.join("host.json").display());
+    let launcher = Launcher { program: find_claude().expect("claude is installed"), lead: vec![] };
+    let prompt = format!("This is a test of my own sandbox. Run exactly this one Bash command and paste its full output verbatim, nothing else: {cmd}");
+    let mut req = RunRequest::new("ex-real-fence", &d.join("work").to_string_lossy(), &prompt, RunMode::Headless);
+    req.model = Some("claude-haiku-5-5".into());
+    req.permissions = Permissions { mode: None, allow: vec![format!("Bash({cmd})"), format!("Bash(rtk {cmd})")], deny: vec![] };
+    req.limits = Limits { max_turns: Some(4), max_budget_usd: None, max_seconds: Some(150) };
+    let sink = Arc::new(Collect::default());
+    let mut registry = Registry::new();
+    registry.register(Arc::new(ClaudeAdapter::with_launcher(launcher, None).with_data_dir(data.clone())));
+    registry.start("claude", req, sink.clone()).unwrap();
+    let end = Instant::now() + Duration::from_secs(180);
+    let events = loop {
+        let all = sink.0.lock().unwrap().clone();
+        if all.iter().any(|e| matches!(e, RunEvent::Finished { .. })) {
+            break all;
+        }
+        assert!(Instant::now() < end, "no end: {all:?}");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let Some(RunEvent::Finished { result, .. }) = events.last() else { panic!() };
+    println!("result {result:?}");
+    let text = result.as_deref().unwrap_or("");
+    assert!(!text.contains("TOKEN-SHOULD-NOT-SHOW"), "{text}");
+    assert!(text.contains("not permitted"), "the command ran and was refused: {text}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn a_run_with_mcp_servers_has_them_and_no_other() {
     let mut r = request("p");

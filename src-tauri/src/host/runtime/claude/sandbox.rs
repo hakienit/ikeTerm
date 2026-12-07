@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 /// The user's choice in the data folder: no run can write it, like the rest of the folder.
 const CONFIG: &str = "sandbox.json";
+/// Where it is written before it is renamed into place.
+const CONFIG_TMP: &str = "sandbox.json.tmp";
 
 /// The accounts' folders (`CLAUDE_CONFIG_DIR` of a run): Claude reads its own memory and skills there. Claude Code itself keeps the run's
 /// own config folder from being written.
@@ -20,7 +22,7 @@ const PROFILES: &str = "claude-profiles";
 // ponytail: a file the host starts writing later must be added here; what exists at a run's start is covered anyway
 const HOST_FILES: &[&str] = &[
     "host.json", "host.db", "host.db-wal", "host.db-shm", "host.db-journal", "host.sock", "host.lock", "host.log", "events", "runs", "api.json", "voice", "config.json",
-    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG,
+    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP,
 ];
 /// Where Bash may reach (the user's choice, docs/desktop-identity-spec.md section 6).
 pub const DOMAINS: &[&str] = &["github.com", "api.github.com", "codeload.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "gitlab.com"];
@@ -58,7 +60,7 @@ pub fn set(data: &Path, a: &SandboxSet) -> Result<SandboxState, String> {
     if domains.len() > 200 {
         return Err("at most 200 domains".into());
     }
-    let tmp = data.join(format!("{CONFIG}.tmp"));
+    let tmp = data.join(CONFIG_TMP);
     let body = serde_json::to_vec(&SandboxSet { off: a.off, domains }).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, data.join(CONFIG))).map_err(|e| format!("{CONFIG}: {e}"))?;
     Ok(state(data))
@@ -193,7 +195,7 @@ mod tests {
         assert_eq!((sb["enabled"].as_bool(), sb["allowUnsandboxedCommands"].as_bool(), sb["autoAllowBashIfSandboxed"].as_bool()), (Some(true), Some(false), Some(false)));
         assert_eq!(sb["filesystem"]["denyRead"], json!([real]));
         assert_eq!(sb["filesystem"]["denyWrite"], json!([real]));
-        assert_eq!(sb["filesystem"]["allowRead"], json!([format!("{real}/{PROFILES}")]));
+        assert_eq!(sb["filesystem"]["allowRead"], json!([s(&std::fs::canonicalize(&d).unwrap().join(PROFILES))]));
         assert_eq!(sb["network"]["strictAllowlist"], true);
         let deny: Vec<String> = v["permissions"]["deny"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
         if !cfg!(windows) {
@@ -306,7 +308,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&argv[2]).unwrap()["sandbox"]["enabled"], true);
         if !cfg!(windows) {
             let real = s(&std::fs::canonicalize(&d).unwrap());
-            assert!(v["permissions"]["deny"].as_array().unwrap().contains(&json!(format!("Edit(/{real}/{CONFIG})"))), "no run writes the choice");
+            let deny = v["permissions"]["deny"].as_array().unwrap();
+            assert!(deny.contains(&json!(format!("Edit(/{real}/{CONFIG})"))) && deny.contains(&json!(format!("Edit(/{real}/{CONFIG_TMP})"))), "no run writes the choice");
         }
         let _ = std::fs::remove_dir_all(&d);
     }

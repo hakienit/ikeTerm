@@ -119,7 +119,7 @@ Chưa kiểm:
 - Lựa chọn của người dùng nằm trong `sandbox.json` của thư mục dữ liệu, được ghi qua tệp tạm rồi đổi tên. Lần chạy không ghi được tệp này: Bash bị chặn cả thư mục, công cụ Edit bị luật quyền chặn.
 - Tệp thiếu hoặc hỏng thì coi là sandbox bật với danh sách mặc định, không bao giờ coi là tắt. Danh sách rỗng nghĩa là không ra mạng.
 - Khi tắt, host không thêm khóa `sandbox` vào `--settings`, để sandbox người dùng tự đặt (nếu có) vẫn giữ. Luật quyền của công cụ Read và Edit vẫn còn.
-- Host dò một lần lúc khởi động:
+- Host dò một lần, khi được hỏi lần đầu:
   - Windows: không có sandbox;
   - macOS: có `/usr/bin/sandbox-exec`;
   - Linux: chạy thử `bwrap` thật (có thì chưa đủ, vì nhân có thể chặn user namespace), rồi kiểm `socat`.
@@ -129,5 +129,7 @@ Chưa kiểm:
   - danh sách domain, mỗi dòng một domain, có nút về mặc định;
   - cảnh báo khi máy không có sandbox hay sandbox đang tắt.
 - Hộp Chạy quy trình (cả khi duyệt yêu cầu từ API và từ bot) và hộp chạy Task cảnh báo khi host được chọn chạy tác tử không bị giới hạn: sandbox tắt, máy không có sandbox, hoặc host cũ chưa có cap `sandbox`.
+
+Test `real_claude_run_is_fenced_haiku` (`#[ignore]`, chạy tay, đã qua ngày 2026-12-07) chạy claude thật qua adapter của host, đúng dòng lệnh host dựng: Bash `cat host.json` bị chặn ("Operation not permitted").
 
 Chưa làm: thẻ duyệt trên điện thoại (bot Discord, trang điện thoại) chưa cảnh báo khi host không có sandbox.
