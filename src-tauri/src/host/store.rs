@@ -1370,6 +1370,14 @@ impl Store {
         c.query_row("SELECT COUNT(*) FROM wf_runs WHERE decided_by = ?1 AND created_at >= ?2", params![by, since], |r| r.get(0)).map_err(db_err)
     }
 
+    /// Work going on in a folder or under it: a run not ended, or a Task running there. No pull request is made from under it (IKE-199).
+    pub fn busy_in(&self, cwd: &str) -> Result<usize, String> {
+        let c = self.conn.lock().unwrap();
+        let q = "SELECT (SELECT COUNT(*) FROM wf_runs r JOIN tasks t ON t.id = r.task_id WHERE r.ended_at IS NULL AND (t.cwd = ?1 OR substr(t.cwd, 1, length(?1) + 1) = ?1 || '/'))
+                      + (SELECT COUNT(*) FROM tasks t WHERE t.observed = 'running' AND (t.cwd = ?1 OR substr(t.cwd, 1, length(?1) + 1) = ?1 || '/'))";
+        c.query_row(q, [cwd], |r| r.get(0)).map_err(db_err)
+    }
+
     /// The runs that have not ended in the folder `cwd`, whoever started them.
     pub fn runs_going_in(&self, cwd: &str) -> Result<usize, String> {
         let c = self.conn.lock().unwrap();
@@ -1613,6 +1621,18 @@ mod tests {
 
     fn new_task(title: &str) -> NewTask {
         NewTask { title: title.into(), prompt: "do it".into(), cwd: "/tmp/repo".into(), repo: None, legacy: None, grant: None }
+    }
+
+    #[test]
+    fn a_folder_is_busy_while_a_task_runs_in_it() {
+        let d = dir("busy");
+        let s = Store::open(&d).unwrap();
+        let t = s.task_create(&new_task("a")).unwrap();
+        assert_eq!(s.busy_in("/tmp/repo").unwrap(), 0);
+        s.task_set(&t.id, None, Some(TaskObserved::Running)).unwrap();
+        assert_eq!((s.busy_in("/tmp/repo").unwrap(), s.busy_in("/tmp").unwrap(), s.busy_in("/tmp/re").unwrap()), (1, 1, 0));
+        s.task_set(&t.id, None, Some(TaskObserved::Succeeded)).unwrap();
+        assert_eq!(s.busy_in("/tmp/repo").unwrap(), 0);
     }
 
     #[test]

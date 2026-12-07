@@ -317,6 +317,14 @@ impl Server {
                     return;
                 }
             },
+            Command::ReviewPrCreate(a) => match self.tasks().cloned() {
+                Err(e) => Response::from_error(id, e),
+                Ok(t) => {
+                    let (out, name) = (out.clone(), name.to_string());
+                    std::thread::spawn(move || drop(out.send(Frame::Res(answer(id, t.review_pr_create(&a, &name))))));
+                    return;
+                }
+            },
             Command::ReviewDiff(a) => match self.tasks().cloned() {
                 Err(e) => Response::from_error(id, e),
                 Ok(t) => {

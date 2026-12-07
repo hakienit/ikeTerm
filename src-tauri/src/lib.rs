@@ -321,6 +321,7 @@ pub fn run() {
             pty_host::host_monitor_rule_approve,
             pty_host::host_review_read,
             pty_host::host_review_diff,
+            pty_host::host_review_pr_create,
             pty_host::host_monitor_secret_push,
             extensions::extension_read,
             extensions::extension_clone,

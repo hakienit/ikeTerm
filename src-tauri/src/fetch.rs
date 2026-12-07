@@ -70,10 +70,14 @@ pub fn exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, token
     run_capped(cmd, input, Duration::from_secs(timeout_secs.unwrap_or(30).clamp(1, 300)))
 }
 
-/// Spawns `cmd` with piped output, writes `input` to its stdin, and kills it after `timeout`.
+/// Spawns `cmd` with piped output, writes `input` to its stdin, and kills it after `timeout`. On unix it runs in a process group of its
+/// own and the whole group is killed: a child it started (a shell's command, a hook's `gpg` or `ssh`) would keep the pipes open, and the
+/// reads would wait for it. ponytail: on Windows only the command itself is killed; a job object would take its children too.
 pub fn run_capped(mut cmd: Command, input: Option<String>, timeout: Duration) -> Result<ExecOutput, String> {
     let program = cmd.get_program().to_string_lossy().into_owned();
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| tr(format!("Không chạy được {program}: {e}"), format!("Cannot run {program}: {e}")))?;
     if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
         pipe.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
@@ -86,6 +90,11 @@ pub fn run_capped(mut cmd: Command, input: Option<String>, timeout: Duration) ->
             break status.code();
         }
         if Instant::now() > deadline {
+            #[cfg(unix)]
+            // SAFETY: a plain signal to the group this function made; the id is the child's, not yet waited for
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -127,6 +136,11 @@ mod tests {
         let out = exec(None, vec!["/bin/sh".into(), "-c".into(), "echo hi; exec sleep 5".into()], None, None, Some(1)).unwrap();
         assert_eq!(out.code, None);
         assert_eq!(out.stdout, "hi\n");
+        // a child of the command holds the pipes too: the whole group goes, the call returns at its limit
+        let t = Instant::now();
+        let out = exec(None, vec!["/bin/sh".into(), "-c".into(), "sleep 30; true".into()], None, None, Some(1)).unwrap();
+        assert_eq!(out.code, None);
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
         let out = exec(None, vec!["/bin/sh".into(), "-c".into(), "cat".into()], Some("x={{secret}}".into()), None, Some(5));
         assert!(out.is_err(), "a missing token stops the run before it starts");
     }

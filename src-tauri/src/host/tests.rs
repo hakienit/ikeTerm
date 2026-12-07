@@ -1094,6 +1094,8 @@ mod service {
         // what a task folder would push (IKE-199) is read from the Desktop only
         assert_eq!(code_of(hook.call::<ReviewOk>(Command::ReviewRead(ReviewRead { task: "t".into(), base: None }))), ErrorCode::Forbidden);
         assert_eq!(code_of(hook.call::<ReviewDiffOk>(Command::ReviewDiff(ReviewDiff { task: "t".into(), base: "origin/main".into(), file: "a".into() }))), ErrorCode::Forbidden);
+        let pr = ReviewPrCreate { task: "t".into(), stamp: "s".into(), base: "origin/main".into(), branch: None, title: "x".into(), body: String::new() };
+        assert_eq!(code_of(hook.call::<ReviewPrOk>(Command::ReviewPrCreate(pr))), ErrorCode::Forbidden);
         assert!(desktop.call::<WfRunListOk>(Command::WfRunList(WfRunList::default())).unwrap().runs.is_empty());
         let started: WfRunOk = desktop.call(Command::WfRunStart(start)).unwrap();
         assert_eq!((started.run.state, started.run.decided_by.as_str()), (RunState::Running, "desktop"));

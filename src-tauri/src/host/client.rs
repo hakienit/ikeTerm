@@ -173,16 +173,26 @@ impl HostClient {
 
     /// One command and its answer. Waits up to 20 seconds.
     pub fn request(&self, cmd: Command) -> Result<Response, ClientError> {
+        self.request_within(cmd, Duration::from_secs(20))
+    }
+
+    /// `request`, waiting up to `wait`: for the few commands that run programs of their own for minutes, such as a pull request's push.
+    pub fn request_within(&self, cmd: Command, wait: Duration) -> Result<Response, ClientError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.pending.lock().unwrap().insert(id, tx);
         write_frame(&mut *self.write.lock().unwrap(), &Frame::Req(Request { id, cmd })).map_err(|e| ClientError::Io(e.to_string()))?;
-        rx.recv_timeout(Duration::from_secs(20)).map_err(|_| ClientError::Io("no answer from the host".into()))
+        rx.recv_timeout(wait).map_err(|_| ClientError::Io("no answer from the host".into()))
     }
 
     /// `request`, with an error answer turned into `Failed` and the data read as `T`.
     pub fn call<T: DeserializeOwned>(&self, cmd: Command) -> Result<T, ClientError> {
-        let r = self.request(cmd)?;
+        self.call_within(cmd, Duration::from_secs(20))
+    }
+
+    /// `call`, waiting up to `wait`.
+    pub fn call_within<T: DeserializeOwned>(&self, cmd: Command, wait: Duration) -> Result<T, ClientError> {
+        let r = self.request_within(cmd, wait)?;
         if !r.ok {
             return Err(ClientError::Failed(r.error.unwrap_or(ErrorBody { code: ErrorCode::Internal, message: "failed".into(), host_proto: None })));
         }

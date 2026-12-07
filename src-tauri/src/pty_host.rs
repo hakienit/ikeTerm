@@ -292,6 +292,10 @@ impl LinkCore {
     pub fn review_diff(&self, a: ReviewDiff) -> Result<String, String> {
         self.reviewed()?.call::<ReviewDiffOk>(Command::ReviewDiff(a)).map(|o| o.diff).map_err(failed)
     }
+    /// A commit hook, a push and `gh` each have minutes on the host: the answer is waited for longer than their sum.
+    pub fn review_pr_create(&self, a: ReviewPrCreate) -> Result<ReviewPrOk, String> {
+        self.reviewed()?.call_within::<ReviewPrOk>(Command::ReviewPrCreate(a), std::time::Duration::from_secs(600)).map_err(failed)
+    }
     /// Monitors the host runs itself (IKE-209): a host that knows `monitors`.
     fn monitored(&self) -> Result<&HostClient, String> {
         self.check()?;
@@ -1199,6 +1203,21 @@ pub fn host_monitor_test(link: State<HostLink>, host_id: Option<String>, monitor
 #[tauri::command(async)]
 pub fn host_review_read(link: State<HostLink>, host_id: Option<String>, task: String, base: Option<String>) -> Result<ReviewOk, String> {
     link.core_for(host_id.as_deref())?.review_read(task, base)
+}
+
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+pub fn host_review_pr_create(
+    link: State<HostLink>,
+    host_id: Option<String>,
+    task: String,
+    stamp: String,
+    base: String,
+    branch: Option<String>,
+    title: String,
+    body: String,
+) -> Result<ReviewPrOk, String> {
+    link.core_for(host_id.as_deref())?.review_pr_create(ReviewPrCreate { task, stamp, base, branch, title, body })
 }
 
 #[tauri::command(async)]

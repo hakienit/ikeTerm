@@ -215,6 +215,8 @@ pub enum Command {
     ReviewRead(ReviewRead),
     #[serde(rename = "review.diff")]
     ReviewDiff(ReviewDiff),
+    #[serde(rename = "review.pr_create")]
+    ReviewPrCreate(ReviewPrCreate),
     /// How the host fences the runs it starts (cap "sandbox"), the Desktop only.
     #[serde(rename = "sandbox.get")]
     SandboxGet(Empty),
@@ -507,6 +509,26 @@ pub struct ReviewFile {
     pub removed: Option<u32>,
     pub committed: bool,
     pub uncommitted: bool,
+}
+
+/// The pull request the user confirmed, from the review it saw (`stamp`). `branch` is made when the folder is on the base's own branch.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewPrCreate {
+    pub task: String,
+    pub stamp: String,
+    pub base: String,
+    #[serde(default)]
+    pub branch: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ReviewPrOk {
+    pub branch: String,
+    pub url: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
