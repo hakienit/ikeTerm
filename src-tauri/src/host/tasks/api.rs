@@ -378,6 +378,14 @@ impl Tasks {
         Ok((202, json!({ "request": r })))
     }
 
+    /// The queue of proposals is every host's (IKE-207): an API token's, the phone's or a monitor's, decided from the Desktop.
+    fn queue_desktop(client: &str) -> Result<(), ErrorBody> {
+        if client != CLIENT_DESKTOP {
+            return Err(err(ErrorCode::Forbidden, "proposals are decided from the Desktop"));
+        }
+        Ok(())
+    }
+
     fn api_must_be_on(&self, client: &str) -> Result<(), ErrorBody> {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "the API is managed from the Desktop"));
@@ -423,7 +431,7 @@ impl Tasks {
     /// The newest 100 requests, each text of them cut to `LIST_TEXT` characters: a list is one frame (1 MiB), and JSON may write a byte
     /// as six. `api.request_get` has the whole of one.
     pub fn api_request_list(&self, a: &ApiRequestList, client: &str) -> Result<Vec<ApiRequest>, ErrorBody> {
-        self.api_must_be_on(client)?;
+        Self::queue_desktop(client)?;
         let mut list = self.store.api_requests(a.state.as_deref()).map_err(from_store)?;
         for r in &mut list {
             if let Some(body) = r.body.as_object_mut() {
@@ -438,7 +446,7 @@ impl Tasks {
     }
 
     pub fn api_request_get(&self, id: &str, client: &str) -> Result<ApiRequest, ErrorBody> {
-        self.api_must_be_on(client)?;
+        Self::queue_desktop(client)?;
         self.api_request(id)
     }
 
@@ -449,7 +457,7 @@ impl Tasks {
     /// Approves a pending request once: a second approval, from this Desktop or another, finds it decided. The Task or the run is made from
     /// what the request holds. One that cannot be made leaves the request `failed`, with why.
     pub fn api_request_approve(&self, a: &ApiRequestApprove, client: &str) -> Result<ApiRequest, ErrorBody> {
-        self.api_must_be_on(client)?;
+        Self::queue_desktop(client)?;
         let r = self.api_request(&a.id)?;
         // a run runs as the user chose when approving: never on defaults nobody picked
         if r.kind == "run" && a.run.is_none() {
@@ -491,7 +499,7 @@ impl Tasks {
     }
 
     pub fn api_request_reject(&self, id: &str, client: &str) -> Result<ApiRequest, ErrorBody> {
-        self.api_must_be_on(client)?;
+        Self::queue_desktop(client)?;
         let r = self.api_request(id)?;
         if !self.store.api_request_move(&r.id, "pending", "rejected", None, None).map_err(from_store)? {
             return Err(err(ErrorCode::Exists, format!("request {} is decided already", r.id)));
@@ -550,6 +558,24 @@ mod tests {
 
     fn logged(log: &EventLog, kind: &str) -> usize {
         log.tail(0, 1000).iter().filter(|e| e["type"] == kind).count()
+    }
+
+    #[test]
+    fn a_host_that_opens_no_api_still_keeps_a_queue_the_desktop_alone_decides() {
+        let (t, _, d) = rig("queue");
+        assert!(!t.api_on());
+        let owner = crate::host::store::Owner { id: "monitor:mo-1", name: "Issues" };
+        let r = t.store.phone_proposal_add(&owner, "task", &json!({ "title": "Fix it", "prompt": "do it", "cwd": d.to_string_lossy() }), None, 5).unwrap().unwrap();
+        assert_eq!(t.api_request_list(&ApiRequestList::default(), "hook").unwrap_err().code, ErrorCode::Forbidden);
+        assert_eq!(t.api_request_approve(&ApiRequestApprove { id: r.id.clone(), run: None }, "desktop-unproven").unwrap_err().code, ErrorCode::Forbidden);
+        let list = t.api_request_list(&ApiRequestList { state: Some("pending".into()) }, CLIENT_DESKTOP).unwrap();
+        assert_eq!((list.len(), list[0].token_id.as_str(), list[0].token_name.as_str()), (1, "monitor:mo-1", "Issues"));
+        let done = t.api_request_approve(&ApiRequestApprove { id: r.id, run: None }, CLIENT_DESKTOP).unwrap();
+        assert_eq!(done.state, "approved");
+        assert_eq!(t.get(done.result.as_deref().unwrap()).unwrap().task.title, "Fix it");
+        // the tokens stay the API's, which this host does not open
+        assert!(t.api_token_list(CLIENT_DESKTOP).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

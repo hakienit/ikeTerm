@@ -261,6 +261,19 @@ impl LinkCore {
         }
     }
 
+    /// The queue of proposals: every host that knows `queue`, and this machine's before it (which had it with the API).
+    fn queued(&self) -> Result<&HostClient, String> {
+        self.check()?;
+        let caps = &self.client.hello.caps;
+        if caps.iter().any(|c| c == CAP_QUEUE) || (self.api && !self.remote()) {
+            Ok(&self.client)
+        } else {
+            Err(crate::lang::tr(
+                "host này chưa có hàng chờ đề xuất; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host has no proposal queue yet; stop its terminals and open ikeTerm again to use the new host",
+            ))
+        }
+    }
     fn apied(&self) -> Result<&HostClient, String> {
         if self.api && !self.remote() {
             Ok(&self.client)
@@ -319,21 +332,21 @@ impl LinkCore {
         self.apied()?.call::<Empty>(Command::ApiTokenRevoke(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
     }
     pub fn api_request_list(&self, state: Option<String>) -> Result<Vec<ApiRequest>, String> {
-        self.apied()?.call::<ApiRequestListOk>(Command::ApiRequestList(ApiRequestList { state })).map(|o| o.requests).map_err(failed)
+        self.queued()?.call::<ApiRequestListOk>(Command::ApiRequestList(ApiRequestList { state })).map(|o| o.requests).map_err(failed)
     }
     pub fn api_request_get(&self, id: &str) -> Result<ApiRequest, String> {
-        self.apied()?.call::<ApiRequestOk>(Command::ApiRequestGet(IdRef { id: id.to_string() })).map(|o| o.request).map_err(failed)
+        self.queued()?.call::<ApiRequestOk>(Command::ApiRequestGet(IdRef { id: id.to_string() })).map(|o| o.request).map_err(failed)
     }
     /// A run is approved through the checks a run started here passes (`wfrun_start`).
     pub fn api_request_approve(&self, a: ApiRequestApprove) -> Result<ApiRequest, String> {
-        let client = self.apied()?;
+        let client = self.queued()?;
         if let Some(run) = &a.run {
             self.runtime_known(run.runtime.as_deref().unwrap_or("claude"))?;
         }
         client.call::<ApiRequestOk>(Command::ApiRequestApprove(a)).map(|o| o.request).map_err(failed)
     }
     pub fn api_request_reject(&self, id: &str) -> Result<ApiRequest, String> {
-        self.apied()?.call::<ApiRequestOk>(Command::ApiRequestReject(IdRef { id: id.to_string() })).map(|o| o.request).map_err(failed)
+        self.queued()?.call::<ApiRequestOk>(Command::ApiRequestReject(IdRef { id: id.to_string() })).map(|o| o.request).map_err(failed)
     }
 
     fn check(&self) -> Result<(), String> {
@@ -1206,23 +1219,23 @@ pub fn api_token_revoke(link: State<HostLink>, id: String) -> Result<(), String>
 }
 
 #[tauri::command(async)]
-pub fn api_request_list(link: State<HostLink>, state: Option<String>) -> Result<Vec<ApiRequest>, String> {
-    link.core_for(None)?.api_request_list(state)
+pub fn api_request_list(link: State<HostLink>, host_id: Option<String>, state: Option<String>) -> Result<Vec<ApiRequest>, String> {
+    link.core_for(host_id.as_deref())?.api_request_list(state)
 }
 
 #[tauri::command(async)]
-pub fn api_request_get(link: State<HostLink>, id: String) -> Result<ApiRequest, String> {
-    link.core_for(None)?.api_request_get(&id)
+pub fn api_request_get(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<ApiRequest, String> {
+    link.core_for(host_id.as_deref())?.api_request_get(&id)
 }
 
 #[tauri::command(async)]
-pub fn api_request_approve(link: State<HostLink>, id: String, run: Option<WfRunStart>) -> Result<ApiRequest, String> {
-    link.core_for(None)?.api_request_approve(ApiRequestApprove { id, run })
+pub fn api_request_approve(link: State<HostLink>, host_id: Option<String>, id: String, run: Option<WfRunStart>) -> Result<ApiRequest, String> {
+    link.core_for(host_id.as_deref())?.api_request_approve(ApiRequestApprove { id, run })
 }
 
 #[tauri::command(async)]
-pub fn api_request_reject(link: State<HostLink>, id: String) -> Result<ApiRequest, String> {
-    link.core_for(None)?.api_request_reject(&id)
+pub fn api_request_reject(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<ApiRequest, String> {
+    link.core_for(host_id.as_deref())?.api_request_reject(&id)
 }
 
 #[tauri::command(async)]

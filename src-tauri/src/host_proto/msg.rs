@@ -280,6 +280,8 @@ pub const CAP_DELEGATION: &str = "delegation";
 pub const CAP_WORKFLOWS: &str = "workflows";
 /// The host knows `extension.install`, `extension.list` and `extension.remove` (Phase 6).
 pub const CAP_EXTENSIONS: &str = "extensions";
+/// `api.request_*` on any host (IKE-207): the queue of proposals is no longer only the local API's.
+pub const CAP_QUEUE: &str = "queue";
 /// The host of this machine, which opens the local HTTP API and knows the `api.*` commands (Phase 7).
 pub const CAP_API: &str = "api";
 /// The phone bot (Phase 7, C1): advertised by the host of this machine, with the API.

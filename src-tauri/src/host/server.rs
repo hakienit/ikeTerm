@@ -162,6 +162,7 @@ impl Server {
                         CAP_SANDBOX.to_string(),
                         CAP_DESKTOP_PROOF.to_string(),
                         CAP_EVENTS_PAGE.to_string(),
+                        CAP_QUEUE.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());

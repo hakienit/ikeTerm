@@ -1,0 +1,63 @@
+# Monitor chạy trên host (IKE-198)
+
+Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, đóng app thì Monitor dừng.
+
+## 1. Quyết định của người dùng (2026-12-07)
+
+- **Phạm vi:** song song. Monitor có thêm tùy chọn "Chạy trên host". Host tự lấy dữ liệu và so sánh, kể cả khi app đóng. Monitor gửi vào tab Claude vẫn chạy trong Desktop như cũ.
+- **Host:** cả host của máy này và host từ xa.
+- **Quy tắc duyệt sẵn:** mặc định 2 lần mỗi giờ, tối đa 20. Mức quyền mặc định như một lần chạy thường: sửa file trong thư mục, có sandbox. Quá giới hạn thì sự kiện vào hàng chờ.
+- **Hàng chờ:** dùng chung hàng chờ đề xuất của API (Agents › Task, điện thoại, Discord). Duyệt thì host chạy workflow đã chọn.
+
+## 2. Điều đã kiểm trong code
+
+- **Đời của host:** host của máy này tự tắt sau 10 phút không có session, không có client và không có trang điện thoại (`lifecycle.rs`, `busy`). Khi bật "chạy cùng đăng nhập", host chạy với `--resident` và không tự tắt. Sau khi máy khởi động lại, chỉ `--resident` mới mở lại host.
+- **Ai sửa được thứ một quy tắc sẽ chạy:** `workflow.save` và `role.save` chỉ nhận từ Desktop đã chứng minh (`desktop_only`, IKE-203).
+- **Hàng chờ hiện nay:** `api_must_be_on` chỉ cho host của máy này. Mỗi đề xuất thuộc về một token API (`token_id`). Duyệt từ điện thoại chỉ có ở host của máy này.
+- **Lệnh của monitor:** `monitor.rs` (`exec`, token qua stdin) chỉ có trong bản `gui`. Đọc kết quả (`items`) chỉ có trong `src/lib/monitor.ts`.
+
+## 3. Thiết kế
+
+### 3.1 Monitor của host
+
+- Mỗi monitor chỉ có một nơi chạy: Desktop, hoặc đúng một host. Desktop không chạy monitor đã giao cho host.
+- Desktop dựng sẵn các lệnh lấy dữ liệu (`requests` của template trong `monitor.ts`) rồi gửi cho host cùng monitor. Host không dựng lệnh. Host chỉ chạy lệnh, đọc kết quả, so với lần trước và lọc theo `events` và `authors`.
+- Phần đọc kết quả được chuyển sang Rust. Bản Rust và `monitor.check.ts` đọc chung một tệp mẫu, để hai bản không lệch nhau.
+- Loại `agent` và việc gửi vào tab không chạy được trên host. Giao diện nói rõ điều này.
+- Lần chạy đầu chỉ ghi mốc, không đề xuất gì. Host lưu mốc mới trước khi đề xuất, để một lần chạy lặp không sinh lần chạy tốn tiền thứ hai.
+- Lịch `cron` theo giờ của host.
+- Host đang có monitor bật thì không tự tắt khi rảnh.
+- Lệnh `monitor.*` của host chỉ nhận từ Desktop đã chứng minh, vì một monitor là một lệnh chạy theo lịch, ngoài sandbox.
+
+### 3.2 Hàng chờ
+
+- Hàng chờ tách khỏi việc mở cổng HTTP: mọi host có hàng chờ, có cap riêng.
+- Mỗi đề xuất ghi nguồn thật trong cột `token_id`, như đề xuất của bot điện thoại đã làm (`phone-bot`, `phone-web:<máy>`): id của token API, hoặc `monitor:<id>` với tên monitor. Không tạo token giả.
+- M1 (đã làm): các lệnh `api.request_*` nhận ở mọi host, chỉ từ Desktop đã chứng minh, kể cả host không mở cổng HTTP. Host báo cap `queue`. Token API vẫn chỉ có ở host của máy này.
+- Mỗi monitor có tối đa một số đề xuất chờ; quá số đó thì bỏ và ghi vào log.
+- Đề xuất của host từ xa chỉ duyệt được từ Desktop, chưa duyệt được từ điện thoại.
+
+### 3.3 Quy tắc duyệt sẵn
+
+- Chỉ Desktop đã chứng minh tạo hoặc sửa được quy tắc.
+- Quy tắc gắn đúng workflow, thư mục, mức quyền, giới hạn và số lần mỗi giờ. Sửa một trong các thứ đó, hay sửa lệnh hoặc mẫu của monitor, thì quy tắc mất hiệu lực cho tới khi được duyệt lại.
+- Số lần mỗi giờ đếm từ các lần chạy đã lưu, nên khởi động lại host không đặt lại số đếm. Quá giới hạn thì đề xuất vào hàng chờ.
+- `decided_by` của lần chạy là id của quy tắc. Cổng duyệt giữa các giai đoạn vẫn cần Desktop.
+- Trên host có sandbox tắt hoặc thiếu (IKE-202), quy tắc không chạy: sự kiện vào hàng chờ.
+
+### 3.4 Token
+
+- Token tracker (Jira, Linear, Sentry) chỉ gửi sang host từ xa khi người dùng bấm xác nhận.
+- Token không có trong log, trong lỗi và trong danh sách trả về.
+- Tệp mới của host được thêm vào `HOST_FILES` của sandbox.
+- `gh` và `glab` dùng đăng nhập sẵn có trên máy của host.
+
+## 4. Các gói
+
+| Gói | Việc | Ticket |
+|---|---|---|
+| M1 | Hàng chờ cho mọi host, nguồn token hoặc monitor | IKE-207 |
+| M2 | Đọc kết quả bằng Rust, tệp mẫu chung với `monitor.check.ts` | IKE-208 |
+| M3 | Monitor của host: lưu, lịch, chạy lệnh, so sánh, đề xuất; host không tự tắt | IKE-209 |
+| M4 | Quy tắc duyệt sẵn | IKE-210 |
+| M5 | Giao diện: chạy trên host, quy tắc, gửi token, hàng chờ của host từ xa, bộ lọc dòng thời gian | IKE-211 |
