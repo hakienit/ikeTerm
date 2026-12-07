@@ -246,6 +246,7 @@ impl Tasks {
                         t.monitor_run_now(&m.id);
                     }
                 }
+                t.webhook_refused_flush();
                 drop(t);
                 std::thread::sleep(TICK);
             }
@@ -845,6 +846,16 @@ mod tests {
         assert!(!t.webhook_woke(&saved.id));
         let shown = t.monitor_list(CLIENT_DESKTOP).unwrap().remove(0);
         assert_eq!((shown.webhook_refused, shown.webhook_at.is_none(), shown.webhook_secret), (2, true, true));
+        // the log has the first refusal at once and holds the rest of the minute as one count (IKE-224)
+        let refusals = || -> Vec<serde_json::Value> {
+            serde_json::to_value(log.tail(0, 1000)).unwrap().as_array().unwrap().iter().filter(|e| e["type"] == "webhook.refused").map(|e| e["data"].clone()).collect()
+        };
+        assert_eq!(refusals(), [json!({ "monitor": saved.id, "count": 1 })]);
+        t.webhook_refused_flush();
+        assert_eq!(refusals().len(), 1, "held until the minute is over");
+        t.monitors.hooks.burst.lock().unwrap().0 = Some(std::time::Instant::now() - Duration::from_secs(61));
+        t.webhook_refused_flush();
+        assert_eq!(refusals()[1], json!({ "monitor": null, "count": 2 }));
         // signed: woken once, the mark goes before the run
         assert_eq!(post(&path, &sign(r#"{"action":"opened"}"#), r#"{"action":"opened"}"#), "200");
         assert!(t.webhook_woke(&saved.id) && !t.webhook_woke(&saved.id));

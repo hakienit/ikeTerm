@@ -247,6 +247,7 @@ impl Tasks {
         self.phone_web_must_be_on(client)?;
         let row = self.store.phone_web_get().map_err(from_store)?;
         self.store.phone_web_put(&PhoneWebRow { enabled, ..row }).map_err(from_store)?;
+        let _ = self.log.append(None, "phone.web_enabled", json!({ "enabled": enabled }));
         if enabled {
             self.phone_web_listen()?;
         } else {
@@ -269,6 +270,7 @@ impl Tasks {
         getrandom::fill(&mut b).map_err(|e| err(ErrorCode::Internal, format!("no random code: {e}")))?;
         let code = format!("{:06}", u32::from_le_bytes(b) % 1_000_000);
         *self.phone_web.pairing.lock().unwrap() = Some(Code { code, expires: Instant::now() + CODE_TTL, wrong: 0 });
+        let _ = self.log.append(None, "phone.web_code", json!({}));
         self.phone_web_state()
     }
 
@@ -282,6 +284,7 @@ impl Tasks {
             Some(n) => Some(check_ts_name(n)?),
         };
         let lan = a.lan.unwrap_or(row.lan);
+        let row_lan = row.lan;
         let pin = match a.pin.as_deref() {
             None => None,
             Some("") => Some(None),
@@ -322,6 +325,10 @@ impl Tasks {
             *self.phone_web.lan_error.lock().unwrap() = None;
         }
         drop(run);
+        // the home network and approving from it are what the PIN guards: each change is in the log (IKE-224)
+        if lan != row_lan || a.lan_approve.is_some() {
+            let _ = self.log.append(None, "phone.web_set", json!({ "lan": lan, "lanApprove": a.lan_approve }));
+        }
         self.phone_web_state()
     }
 

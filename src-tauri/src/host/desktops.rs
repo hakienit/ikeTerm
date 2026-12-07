@@ -30,7 +30,7 @@ fn save(dir: &Path, list: &[DesktopKeyInfo]) -> Result<(), String> {
     std::fs::rename(&tmp, dir.join(LIST)).map_err(|e| format!("{LIST}: {e}"))
 }
 
-fn label(l: &str) -> String {
+pub fn label(l: &str) -> String {
     l.chars().filter(|c| !c.is_control()).take(80).collect()
 }
 

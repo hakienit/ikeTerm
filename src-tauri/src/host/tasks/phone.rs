@@ -522,6 +522,8 @@ impl Tasks {
         getrandom::fill(&mut b).map_err(|e| err(ErrorCode::Internal, format!("no random code: {e}")))?;
         let code = format!("{:06}", u32::from_le_bytes(b) % 1_000_000);
         *self.phone.pairing.lock().unwrap() = Some(Pairing { user_id: user_id.to_string(), channel_id: channel, code, expires: Instant::now() + CODE_TTL, wrong: 0, last_id });
+        // who may talk to the bot is about to change (IKE-224); the account id is not logged
+        let _ = self.log.append(None, "phone.pair_started", json!({}));
         *self.phone.error.lock().unwrap() = None;
         *self.phone.answer_error.lock().unwrap() = None;
         self.phone_start();
@@ -534,6 +536,7 @@ impl Tasks {
             return Err(err(ErrorCode::InvalidArgs, "pair an account first"));
         }
         self.store.phone_enabled(enabled).map_err(from_store)?;
+        let _ = self.log.append(None, "phone.enabled", json!({ "enabled": enabled }));
         if enabled {
             *self.phone.error.lock().unwrap() = None;
             self.phone_start();
@@ -549,6 +552,7 @@ impl Tasks {
         self.phone_stop();
         *self.phone.pairing.lock().unwrap() = None;
         self.store.phone_delete().map_err(from_store)?;
+        let _ = self.log.append(None, "phone.unpaired", json!({}));
         self.phone_reject_waiting();
         self.phone_state()
     }
@@ -608,6 +612,7 @@ impl Tasks {
                         *self.phone.error.lock().unwrap() = Some(e);
                         return Ok(false);
                     }
+                    let _ = self.log.append(None, "phone.paired", json!({}));
                     let _ = d.send(&channel, &tr("Đã gắn. Nhắn cho tôi về quy trình, lần chạy và task của máy này.", "Paired. Ask me about this machine's workflows, runs and tasks."));
                     return Ok(true);
                 }
@@ -1055,6 +1060,11 @@ mod tests {
         let s = r.t.phone_state().unwrap();
         assert_eq!((s.user_id.as_deref(), s.enabled, s.pairing_code), (Some(USER), true, None));
         r.wait("paired message", |r| r.sent().len() == 2);
+        // the log says an account was paired, never which one or with what code (IKE-224)
+        let phone: Vec<Value> = r.t.log.tail(0, 1000).into_iter().filter(|v| v["type"].as_str().is_some_and(|k| k.starts_with("phone."))).collect();
+        assert!(phone.iter().any(|v| v["type"] == "phone.pair_started") && phone.iter().any(|v| v["type"] == "phone.paired"), "{phone:?}");
+        let data: String = phone.iter().map(|v| v["data"].to_string()).collect();
+        assert!(!data.contains(USER) && !data.contains(&code), "{data}");
         // the paired account is answered; a stranger in the same DM is not, and the bot's own messages are not read as questions
         r.say(STRANGER, "what runs?");
         r.say(USER, "what runs?");

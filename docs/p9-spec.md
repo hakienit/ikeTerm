@@ -31,3 +31,33 @@ Lỗ hổng 4a (điều 4): bảng `tasks` và `executions` không có người 
 - **Ai đặt giá trị:** client không gửi được `decided_by` hay `origin`. Host tự đặt hai trường này theo đường đi của lệnh.
 - **Giao thức:** `Task` có thêm `decidedBy` và `origin`, `Execution` có thêm `decidedBy`, `WorkflowRun` có thêm `origin`. Cả bốn trường là tùy chọn, nên Desktop cũ và host cũ vẫn đọc được.
 - **Nhật ký:** sự kiện `task.created` và `execution.started` trong nhật ký có `decidedBy` và `origin`. Dòng thời gian hiện chúng thành chữ. API cục bộ, trang điện thoại và bot tự dựng JSON riêng, không gửi hai trường này ra ngoài.
+
+## A2. Sự kiện cho thay đổi an toàn (IKE-224)
+
+Lỗ hổng 2b (điều 2 và 4): một số thay đổi quyết định ai được bắt đầu việc hay ai vào được host không để lại dấu vết trong nhật ký: bật tắt hàng rào sandbox, khóa Desktop mới, ghép điện thoại, webhook bị từ chối, đề xuất hết hạn.
+
+### Quyết định của người dùng (2026-12-07)
+
+1. **Gộp theo phút.** Webhook bị từ chối ghi ngay lần đầu, các lần sau trong cùng phút được giữ lại rồi ghi một dòng có số đếm.
+2. **Nhóm mới "An toàn"** trong bộ lọc của dòng thời gian.
+3. **Chỉ nhật ký.** Khi tắt sandbox hay nhận khóa Desktop mới, host chỉ ghi sự kiện, không gửi thông báo hệ thống tới các Desktop. Hai việc này vốn chỉ Desktop đã chứng minh làm được.
+
+### Sự kiện mới
+
+- `sandbox.set` `{off, domains}`: đổi hàng rào sandbox.
+- `desktop.key_added` `{key, label, accepted}`: một khóa Desktop lạ chứng minh lần đầu. `key` chỉ là 12 ký tự đầu.
+- `desktop.key_accepted`, `desktop.key_removed` `{key, label}`: nhận hay bỏ một khóa trong Cài đặt › Agent.
+- `webhook.refused` `{monitor, count}`: lần từ chối đầu tiên của mỗi phút ghi ngay. `monitor` là id khi chữ ký sai (401), `null` khi đường dẫn không có monitor nào (404). Hết phút, các lần bị giữ lại được ghi thành một dòng với `monitor: null` và số đếm, vì chúng có thể thuộc nhiều monitor. Không ghi secret, không ghi thân yêu cầu.
+- `phone.pair_started`, `phone.paired`, `phone.unpaired`, `phone.enabled {enabled}`: ghép và bật bot điện thoại. Không ghi id tài khoản Discord.
+- `phone.profile_set {dirs, permissions, voice}`: số thư mục, chế độ quyền, có giọng nói hay không.
+- `phone.expired {count}`: đề xuất hết hạn, chỉ khi có ít nhất một.
+- `phone.web_enabled {enabled}`, `phone.web_code`, `phone.web_set {lan, lanApprove}`: trang điện thoại.
+
+### Nhóm "An toàn"
+
+Lọc theo tiền tố trên host: `sandbox.`, `desktop.`, `webhook.refused`, các sự kiện ghép và cài đặt điện thoại ở trên, `phone.device_`, `phone.pin_`, `api.token_`, `monitor.rule_approved`, `monitor.secret_set`, `monitor.webhook_secret`. Nhóm "Host và tích hợp" giữ nguyên, nên một sự kiện có thể nằm trong cả hai nhóm.
+
+### Giới hạn đã biết
+
+- Bộ đếm webhook bị từ chối là một bộ đếm chung cho cả host. Khi một đường dẫn lạ bị dò liên tục, dòng gộp không nói monitor nào nhận chữ ký sai trong phút đó. Bộ đếm `refused` của từng monitor vẫn có trong danh sách monitor.
+- Bộ đếm chỉ nằm trong bộ nhớ. Host dừng giữa phút thì các lần bị giữ lại không được ghi.

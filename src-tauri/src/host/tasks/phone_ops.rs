@@ -205,7 +205,9 @@ impl Tasks {
     }
 
     pub(super) fn phone_expire(&self) {
-        let _ = self.store.phone_proposals_expire(&iso(SystemTime::now() - CODE_TTL));
+        if let Ok(n @ 1..) = self.store.phone_proposals_expire(&iso(SystemTime::now() - CODE_TTL)) {
+            let _ = self.log.append(None, "phone.expired", json!({ "count": n }));
+        }
     }
 
     pub fn phone_profile_get(&self, client: &str) -> Result<PhoneProfile, ErrorBody> {
@@ -254,7 +256,10 @@ impl Tasks {
         }
         let json = serde_json::to_string(a).map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
         self.store.phone_profile_put(&json).map_err(from_store)?;
-        Ok(self.phone_profile())
+        // what the phone may start changed: the folders, and how a run starts (IKE-224)
+        let p = self.phone_profile();
+        let _ = self.log.append(None, "phone.profile_set", json!({ "dirs": p.dirs.len(), "permissions": p.start.permissions.as_ref().and_then(|x| x.mode.clone()), "voice": p.voice.is_some() }));
+        Ok(p)
     }
 
     /// The messages to send the user for what the model proposed: a card with a code for each proposal that passes and fits, a note for each

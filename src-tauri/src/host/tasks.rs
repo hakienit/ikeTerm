@@ -476,7 +476,10 @@ impl Tasks {
 
     pub fn sandbox_set(&self, a: &SandboxSet, client: &str) -> Result<SandboxState, ErrorBody> {
         self.desktop_only(client)?;
-        super::runtime::claude::sandbox::set(self.store.dir(), a).map_err(|e| err(ErrorCode::InvalidArgs, e))
+        let state = super::runtime::claude::sandbox::set(self.store.dir(), a).map_err(|e| err(ErrorCode::InvalidArgs, e))?;
+        // turning the fence off lets a run reach the host's files: the change is in the log (IKE-224)
+        let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains }));
+        Ok(state)
     }
 
     pub fn gate_decide(&self, a: &GateDecide, client: &str) -> Result<Gate, ErrorBody> {

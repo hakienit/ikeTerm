@@ -8,6 +8,7 @@ use crate::host_proto::auth::check_hello;
 use crate::host_proto::*;
 use interprocess::local_socket::Stream;
 use serde::Serialize;
+use serde_json::json;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -102,13 +103,25 @@ impl Server {
         self.tasks.as_ref().map(|t| t.watching()).unwrap_or(0)
     }
 
-    /// The list of Desktops, read or changed by a proven Desktop only.
-    fn desktops_change(&self, name: &str, f: impl FnOnce(&std::path::Path) -> Result<Vec<DesktopKeyInfo>, String>) -> Result<Vec<DesktopKeyInfo>, ErrorBody> {
+    /// The list of Desktops, read by a proven Desktop only.
+    fn desktops_read(&self, name: &str) -> Result<Vec<DesktopKeyInfo>, ErrorBody> {
         if name != CLIENT_DESKTOP {
             return Err(ErrorBody { code: ErrorCode::Forbidden, message: "the Desktops are managed from a proven Desktop".into(), host_proto: None });
         }
         let _one = self.desktops.lock().unwrap();
-        f(&self.dir).map_err(|m| invalid(&m))
+        super::desktops::load(&self.dir).map_err(|m| invalid(&m))
+    }
+
+    /// The list of Desktops changed by a proven Desktop, and the change in the log as `kind` (IKE-224).
+    fn desktops_change(&self, name: &str, kind: &str, key: &str, f: impl FnOnce(&std::path::Path) -> Result<Vec<DesktopKeyInfo>, String>) -> Result<Vec<DesktopKeyInfo>, ErrorBody> {
+        if name != CLIENT_DESKTOP {
+            return Err(ErrorBody { code: ErrorCode::Forbidden, message: "the Desktops are managed from a proven Desktop".into(), host_proto: None });
+        }
+        let _one = self.desktops.lock().unwrap();
+        let label = super::desktops::load(&self.dir).ok().and_then(|l| l.into_iter().find(|k| k.public_key == key)).map(|k| k.label);
+        let keys = f(&self.dir).map_err(|m| invalid(&m))?;
+        let _ = self.log.append(None, kind, json!({ "key": key_short(key), "label": label }));
+        Ok(keys)
     }
 
     fn tasks(&self) -> Result<&Arc<Tasks>, ErrorBody> {
@@ -210,7 +223,13 @@ impl Server {
                         None => Err(invalid("one proof per connection, after a hello that said desktop")),
                         Some(n) => {
                             let _one = self.desktops.lock().unwrap();
-                            super::desktops::prove(&self.dir, &n, &p).map_err(|m| ErrorBody { code: ErrorCode::Forbidden, message: m, host_proto: None })
+                            let known = super::desktops::load(&self.dir).is_ok_and(|l| l.iter().any(|k| k.public_key == p.public_key));
+                            let r = super::desktops::prove(&self.dir, &n, &p).map_err(|m| ErrorBody { code: ErrorCode::Forbidden, message: m, host_proto: None });
+                            // a Desktop the host had not seen: accepted as the first, or waiting for one to accept it (IKE-224)
+                            if let (false, Ok(accepted)) = (known, &r) {
+                                let _ = self.log.append(None, "desktop.key_added", json!({ "key": key_short(&p.public_key), "label": super::desktops::label(&p.label), "accepted": accepted }));
+                            }
+                            r
                         }
                     };
                     match r {
@@ -350,9 +369,9 @@ impl Server {
             Command::PhoneWebUnlock(_) => answer(id, self.tasks().and_then(|t| t.phone_web_unlock(name))),
             Command::PhoneWebRevoke(a) => answer(id, self.tasks().and_then(|t| t.phone_web_revoke(&a.device, name))),
             Command::DesktopProve(_) => Response::from_error(id, invalid("desktop.prove is answered before this")),
-            Command::DesktopKeys(_) => answer(id, self.desktops_change(name, super::desktops::load).map(|keys| DesktopKeysOk { keys })),
-            Command::DesktopKeyAccept(a) => answer(id, self.desktops_change(name, |d| super::desktops::accept(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
-            Command::DesktopKeyRemove(a) => answer(id, self.desktops_change(name, |d| super::desktops::remove(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
+            Command::DesktopKeys(_) => answer(id, self.desktops_read(name).map(|keys| DesktopKeysOk { keys })),
+            Command::DesktopKeyAccept(a) => answer(id, self.desktops_change(name, "desktop.key_accepted", &a.public_key, |d| super::desktops::accept(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
+            Command::DesktopKeyRemove(a) => answer(id, self.desktops_change(name, "desktop.key_removed", &a.public_key, |d| super::desktops::remove(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
             Command::SandboxGet(_) => answer(id, self.tasks().and_then(|t| t.sandbox_get(name))),
             Command::SandboxSet(a) => answer(id, self.tasks().and_then(|t| t.sandbox_set(&a, name))),
             Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
@@ -453,6 +472,11 @@ impl Server {
         }
         let _ = out.send(Frame::Res(response));
     }
+}
+
+/// The start of a Desktop's public key, as the log names it: enough to tell two apart.
+fn key_short(key: &str) -> String {
+    key.chars().take(12).collect()
 }
 
 #[cfg(test)]

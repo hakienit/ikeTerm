@@ -544,6 +544,11 @@ mod service {
     use super::*;
     use crate::host_proto::auth::{host_info_path, read_host_info, HostInfo};
 
+    /// The host's event log as it is on disk, every day's file.
+    fn logged(d: &std::path::Path) -> String {
+        std::fs::read_dir(d.join("events")).unwrap().flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()).collect()
+    }
+
     /// A short folder name: a Unix socket path may not be long, and macOS temp folders already are.
     fn dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("ikh-{name}-{}", std::process::id() % 100000));
@@ -1342,6 +1347,11 @@ mod service {
         let keys: DesktopKeysOk = c.call(Command::DesktopKeys(Empty {})).unwrap();
         assert_eq!(keys.keys.iter().map(|k| k.accepted).collect::<Vec<_>>(), [true, false]);
         let _: DesktopKeysOk = c.call(Command::DesktopKeyAccept(DesktopKeyRef { public_key: other.public() })).unwrap();
+        // a new Desktop waiting, then accepted, is in the log by the start of its key (IKE-224)
+        let short: String = other.public().chars().take(12).collect();
+        let log = logged(&d);
+        assert!(log.lines().any(|l| l.contains("\"desktop.key_added\"") && l.contains(&short) && l.contains(r#""accepted":false"#)), "{log}");
+        assert!(log.lines().any(|l| l.contains("\"desktop.key_accepted\"") && l.contains(&short)), "{log}");
         assert!(stranger.call::<SandboxState>(Command::SandboxGet(Empty {})).is_ok(), "the waiting connection is let in once accepted");
         let mut again = keyless(&d);
         again.prove(&other);
@@ -1367,6 +1377,10 @@ mod service {
         let st: SandboxState = c.call(Command::SandboxSet(off)).unwrap();
         assert!(st.set.off && st.set.domains.is_empty());
         assert!(d.join("sandbox.json").exists());
+        // turning it off is in the log; the refused tries are not (IKE-224)
+        let log = logged(&d);
+        assert_eq!(log.matches("\"sandbox.set\"").count(), 1, "{log}");
+        assert!(log.contains(r#""off":true"#));
         drop((c, other));
         rt.stop();
     }

@@ -46,7 +46,13 @@ pub struct Hooks {
     seen: Mutex<HashMap<String, (Option<String>, u64)>>,
     /// Refusals of a monitor this host does not have, or of no monitor at all.
     refused: AtomicU64,
+    /// When a refusal was last written to the log, and how many came since (IKE-224): one line a minute at most, so a probe of the URL
+    /// does not fill the log.
+    pub(super) burst: Mutex<(Option<Instant>, u64)>,
 }
+
+/// How often refused webhooks are written to the log at most.
+const REFUSED_EVERY: Duration = Duration::from_secs(60);
 
 /// `sha256=<hex>` (GitHub) or `<hex>` (Linear), checked in constant time against the HMAC-SHA256 of the body.
 fn signed(secret: &str, body: &[u8], signature: &str) -> bool {
@@ -121,6 +127,7 @@ impl Tasks {
         let refused = || (401, json!({ "error": "refused" }));
         let Some(id) = path.strip_prefix("/webhook/").filter(|id| method == "POST" && !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) else {
             hooks.refused.fetch_add(1, Ordering::Relaxed);
+            self.webhook_refused_note(None);
             return fail(404, "not found");
         };
         let m = self.store.monitors().ok().and_then(|l| l.into_iter().map(|(m, _)| m).find(|m| m.id == id));
@@ -135,6 +142,7 @@ impl Tasks {
                 Some(_) => hooks.seen.lock().unwrap().entry(id.to_string()).or_default().1 += 1,
                 None => drop(hooks.refused.fetch_add(1, Ordering::Relaxed)),
             }
+            self.webhook_refused_note(Some(id));
             return refused();
         };
         hooks.seen.lock().unwrap().entry(m.id.clone()).or_default().0 = Some(now_iso());
@@ -147,6 +155,27 @@ impl Tasks {
 
     /// Whether a webhook woke the monitor and its floor has passed: the mark goes now, before its fetch, so one that comes during the
     /// fetch gives one more run.
+    /// A refused webhook in the log: the first of a minute at once, with the monitor it named; the rest of that minute as one count
+    /// (`webhook_refused_flush`, or the next refusal after the minute).
+    fn webhook_refused_note(&self, monitor: Option<&str>) {
+        let mut b = self.monitors.hooks.burst.lock().unwrap();
+        if b.0.is_some_and(|at| at.elapsed() < REFUSED_EVERY) {
+            b.1 += 1;
+            return;
+        }
+        let _ = self.log.append(None, "webhook.refused", json!({ "monitor": monitor, "count": 1 + b.1 }));
+        *b = (Some(Instant::now()), 0);
+    }
+
+    /// The refusals held back in the last minute, as one line once it is over. Called on every tick of the monitors.
+    pub(super) fn webhook_refused_flush(&self) {
+        let mut b = self.monitors.hooks.burst.lock().unwrap();
+        if b.1 > 0 && b.0.is_some_and(|at| at.elapsed() >= REFUSED_EVERY) {
+            let _ = self.log.append(None, "webhook.refused", json!({ "monitor": null, "count": b.1 }));
+            *b = (Some(Instant::now()), 0);
+        }
+    }
+
     pub(super) fn webhook_woke(&self, id: &str) -> bool {
         let hooks = &self.monitors.hooks;
         let mut woken = hooks.woken.lock().unwrap();
