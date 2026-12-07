@@ -141,17 +141,14 @@ fn fenced(text: &str, max: usize) -> String {
     }
 }
 
-/// The fetch, the items and the error of one run, with no token in what it says.
+/// The outputs of a monitor's fetch, or why it failed, which may hold a token: `unsecret` it before it is kept or logged.
 fn fetch(dir: &Path, m: &HostMonitor) -> Result<Vec<String>, String> {
     let mut outputs = vec![];
     for r in &m.requests {
         let token = r.secret.as_deref().and_then(|n| crate::keychain::get(dir, n));
-        let out = crate::fetch::exec(Some(m.repo.clone()), r.argv.clone(), r.stdin.clone(), token.clone(), Some(FETCH_SECS))?;
+        let out = crate::fetch::exec(Some(m.repo.clone()), r.argv.clone(), r.stdin.clone(), token, Some(FETCH_SECS))?;
         if out.code != Some(0) {
-            let mut why: String = out.stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect();
-            if let Some(t) = token.filter(|t| !t.is_empty()) {
-                why = why.replace(&t, "***");
-            }
+            let why = out.stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
             return Err(match out.code {
                 None => tr(format!("{} chạy quá {FETCH_SECS} giây", r.argv[0]), format!("{} ran over {FETCH_SECS} seconds", r.argv[0])),
                 Some(c) => format!("{} exit {c}: {why}", r.argv[0]),
@@ -160,6 +157,13 @@ fn fetch(dir: &Path, m: &HostMonitor) -> Result<Vec<String>, String> {
         outputs.push(out.stdout);
     }
     Ok(outputs)
+}
+
+/// Why a run failed, with every token of the monitor replaced first and then cut: a token cut in half would be left in part.
+fn unsecret(dir: &Path, m: &HostMonitor, why: &str) -> String {
+    let tokens = m.requests.iter().filter_map(|r| r.secret.as_deref()).filter_map(|n| crate::keychain::get(dir, n)).filter(|t| !t.is_empty());
+    let why = tokens.fold(why.to_string(), |w, t| w.replace(&t, "***"));
+    cut(&why, 300).to_string()
 }
 
 impl Tasks {
@@ -202,13 +206,14 @@ impl Tasks {
             Ok((outputs, items))
         });
         // saved again (another fetch) or deleted while it fetched: what it saw is not this monitor's any more
-        let same = |x: &HostMonitor| x.requests == m.requests && x.kind == m.kind && x.tool == m.tool && x.params == m.params;
-        if !self.store.monitors().is_ok_and(|l| l.iter().any(|(x, _)| x.id == m.id && same(x))) {
-            return;
-        }
+        // the rest (workflow, template, folder) is taken as it is now
+        let same = |x: &HostMonitor| x.id == m.id && x.requests == m.requests && x.kind == m.kind && x.tool == m.tool && x.params == m.params;
+        let Some(m) = self.store.monitors().ok().and_then(|l| l.into_iter().map(|(x, _)| x).find(same)) else { return };
+        let m = &m;
         let (outputs, items) = match seen {
             Ok(x) => x,
             Err(why) => {
+                let why = unsecret(self.store.dir(), m, &why);
                 let _ = self.store.monitor_ran(&m.id, None, &at, Some(&why));
                 let _ = self.log.append(None, "monitor.failed", json!({ "monitor": m.id, "reason": why }));
                 return;
@@ -486,8 +491,11 @@ mod tests {
             requests: vec![MonitorRequest { argv: vec!["/bin/sh".into(), "-c".into(), "cat >&2; exit 1".into()], stdin: Some("token {{secret}}".into()), secret: Some("jira:x".into()) }],
             ..Default::default()
         };
-        let why = fetch(&d, &m).unwrap_err();
+        let why = unsecret(&d, &m, &fetch(&d, &m).unwrap_err());
         assert_eq!(why, "/bin/sh exit 1: token ***", "the token reached the command and not the error");
+        // a token across the cut is replaced before the cut
+        let long = format!("{}s3cr3t{}", "x".repeat(297), "y".repeat(50));
+        assert!(!unsecret(&d, &m, &long).contains("s3c"));
         assert!(!serde_json::to_string(&log.tail(0, 100)).unwrap().contains("s3cr3t"));
         assert!(!format!("{:?}", MonitorSecret { name: "n".into(), value: "s3cr3t".into() }).contains("s3cr3t"));
         let _ = std::fs::remove_dir_all(&d);

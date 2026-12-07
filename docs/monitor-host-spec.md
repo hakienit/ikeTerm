@@ -29,6 +29,9 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 - Host đang có monitor bật thì không tự tắt khi rảnh.
 - Lệnh `monitor.*` của host chỉ nhận từ Desktop đã chứng minh, vì một monitor là một lệnh chạy theo lịch, ngoài sandbox.
 - M3 (đã làm): host lưu monitor trong bảng `host_monitors` cùng mốc lần trước. Host có cap `monitors` và các lệnh `monitor.list`, `monitor.save`, `monitor.delete`, `monitor.run`, `monitor.secret_set`. Một luồng chạy lần lượt các monitor đến hạn, mỗi 5 giây xem một lần. Mỗi lệnh lấy dữ liệu chạy tối đa 60 giây. Đổi lệnh hoặc cách đọc thì lần chạy sau lại chỉ ghi mốc. Mỗi thay đổi thành một đề xuất `run` với workflow và thư mục của monitor; mỗi monitor có tối đa 5 đề xuất chờ. Log ghi `monitor.saved`, `monitor.ran`, `monitor.proposed`, `monitor.failed`, `monitor.dropped`, `monitor.deleted`, `monitor.secret_set`, không có token. Xóa monitor thì các đề xuất chờ của nó bị từ chối.
+- Khác với Desktop: nếu mẫu của monitor không có `{{events}}`, host vẫn thêm khối sự kiện vào cuối task, để sự kiện không bị mất.
+- Lỗi của một lần chạy được thay mọi token của monitor bằng `***` trước khi cắt ngắn, rồi mới lưu và ghi log.
+- Còn cho M5: Desktop hiện chỉ hỏi hàng chờ khi host mở API (`useApiRequests`), nên đề xuất của monitor chưa hiện và chưa có thông báo.
 
 ### 3.2 Hàng chờ
 
