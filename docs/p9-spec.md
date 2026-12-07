@@ -61,3 +61,30 @@ Lọc theo tiền tố trên host: `sandbox.`, `desktop.`, `webhook.refused`, c�
 
 - Bộ đếm webhook bị từ chối là một bộ đếm chung cho cả host. Khi một đường dẫn lạ bị dò liên tục, dòng gộp không nói monitor nào nhận chữ ký sai trong phút đó. Bộ đếm `refused` của từng monitor vẫn có trong danh sách monitor.
 - Bộ đếm chỉ nằm trong bộ nhớ. Host dừng giữa phút thì các lần bị giữ lại không được ghi.
+
+## A3. Quy tắc gắn với nội dung quy trình (IKE-225)
+
+Lỗ hổng 4b (điều 4): mã băm của quy tắc chỉ gồm các trường của monitor. Sửa quy trình hay vai trò thì quy tắc đã duyệt vẫn tự chạy nội dung mới mà không hỏi lại. IKE-210 để mở quyết định này.
+
+### Quyết định của người dùng (2026-12-07)
+
+1. **Quy trình và vai trò.** Quy tắc gắn với định nghĩa quy trình (chặng, bước, vòng sửa, cổng) và các vai trò mà quy trình dùng: tên, lời dặn, model, effort, MCP nên dùng và nên tránh, đầu vào, đầu ra, điều kiện xong, từ khóa tìm agent, tên skill. Quyền của lần chạy là của quy tắc, đã nằm trong mã băm của monitor. Nội dung file skill và agent trong repo không gắn, vì chúng đổi ngoài host và chỉ được đọc lúc bước chạy.
+2. **Vào hàng chờ.** Quy tắc mất hiệu lực thì thay đổi mới thành đề xuất trong hàng chờ, giống khi sửa monitor. Thẻ monitor nói lý do: quy trình hoặc vai trò đã đổi.
+3. **Quy trình có sẵn cũng gắn.** Trên host, quy trình có sẵn được chép một lần qua `framework.import` và nằm trong cơ sở dữ liệu như quy trình tự viết. Cập nhật app không tự đổi bản trên host. Mọi thay đổi sau đó (sửa, nhập, cài extension) đều làm quy tắc mất hiệu lực như quy trình tự viết.
+4. **Ghi sự kiện.** `monitor.rule_void {monitor, workflow}` được ghi một lần khi host thấy nội dung đổi, nằm trong nhóm "An toàn". Nội dung được đổi lại như lúc duyệt rồi đổi lần nữa thì ghi lần nữa.
+
+### Cách làm
+
+- Khi duyệt, host lưu thêm `ruleContent`: mã băm của quy trình và các vai trò nó dùng, xếp theo id. Lưu lại monitor không đổi trường này, giống `ruleHash`.
+- Mỗi lần liệt kê hay bắt đầu một lần chạy, host tính lại mã băm đó. Khác thì quy tắc mất hiệu lực, và `ruleVoid` là `workflow`. Monitor đổi thì `ruleVoid` là `monitor`.
+- Lý do vào hàng chờ trong `monitor.queued` là "its workflow or a role changed since the rule was approved".
+- Không có migration: `ruleContent` và `ruleVoid` nằm trong JSON của monitor.
+- Toàn bộ quy trình và vai trò đều được gắn, kể cả tên và mô tả. Đổi tên quy trình cũng cần duyệt lại.
+
+### Giới hạn đã biết
+
+- Quy tắc duyệt trước bản này chưa có `ruleContent`, nên mất hiệu lực sau khi cập nhật và cần duyệt lại một lần. Thẻ hiện "Quy tắc mất hiệu lực" như khi sửa monitor (`ruleVoid` là `monitor`), và không có sự kiện `monitor.rule_void`.
+- Sự kiện `monitor.rule_void` chỉ được nhớ trong bộ nhớ. Host khởi động lại thì ghi lại một lần nữa khi thấy.
+- Host chỉ phát hiện khi liệt kê monitor hoặc khi có thay đổi cần chạy, không phải ngay lúc sửa quy trình.
+- Extension sở hữu quy trình còn cho lần chạy quyền, biến môi trường và máy chủ MCP của nó. Cập nhật extension mà chỉ đổi những thứ này thì quy tắc không mất hiệu lực.
+- Test của A3 nằm trong một test chỉ chạy trên Unix (dùng `/bin/cat`), nên chưa chạy trên Windows.

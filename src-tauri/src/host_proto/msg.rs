@@ -437,6 +437,14 @@ pub struct HostMonitor {
     /// The rule starts runs: approved, and nothing it binds changed since. Said by the host, never taken from a save.
     #[serde(default)]
     pub rule_on: bool,
+    /// What the rule's workflow was when the Desktop approved it (IKE-225): the workflow and the roles it takes, hashed. The host's, like
+    /// `rule_hash`.
+    #[serde(default)]
+    pub rule_content: Option<String>,
+    /// Why an approved rule no longer starts runs, said by the host: `monitor` (the monitor changed) or `workflow` (its workflow or a
+    /// role it takes changed).
+    #[serde(default)]
+    pub rule_void: Option<String>,
     /// A webhook wakes it (IKE-200): `github` or `linear`, signed with the monitor's own secret. None: the schedule only.
     #[serde(default)]
     pub webhook: Option<String>,

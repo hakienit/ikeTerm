@@ -44,6 +44,8 @@ pub struct Monitors {
     busy: Mutex<()>,
     /// What webhooks woke (IKE-200).
     pub(super) hooks: super::webhook::Hooks,
+    /// The workflow a rule was found void on, by monitor (IKE-225): logged once each, not on every list.
+    void_seen: Mutex<std::collections::HashMap<String, String>>,
 }
 
 fn forbidden() -> ErrorBody {
@@ -205,7 +207,7 @@ fn rule_hash(m: &HostMonitor) -> String {
     let mut v = serde_json::to_value(m).unwrap_or_default();
     if let Some(o) = v.as_object_mut() {
         // a webhook only wakes the monitor sooner: what it does when it runs is the same
-        for k in ["name", "on", "everySec", "lastRun", "lastError", "createdAt", "ruleHash", "ruleOn", "webhook", "webhookSecret", "webhookPort", "webhookError", "webhookAt", "webhookRefused"] {
+        for k in ["name", "on", "everySec", "lastRun", "lastError", "createdAt", "ruleHash", "ruleOn", "ruleContent", "ruleVoid", "webhook", "webhookSecret", "webhookPort", "webhookError", "webhookAt", "webhookRefused"] {
             o.remove(k);
         }
         // in key order, whatever order the map gives them in
@@ -214,20 +216,53 @@ fn rule_hash(m: &HostMonitor) -> String {
     super::api::sha256_hex(&v.to_string())
 }
 
-fn rule_on(m: &HostMonitor) -> bool {
-    m.rule.is_some() && m.rule_hash.as_deref() == Some(rule_hash(m).as_str())
-}
-
-fn shown(m: HostMonitor) -> HostMonitor {
-    HostMonitor { rule_on: rule_on(&m), ..m }
-}
-
 /// Whether the runs of this host are fenced: a rule starts none that is not.
 fn fences(s: &SandboxState) -> bool {
     !s.set.off && s.missing.is_none()
 }
 
 impl Tasks {
+    /// What a rule's runs do beyond the monitor (IKE-225): its workflow and the roles the workflow takes, hashed. Files a role only names
+    /// (skills, a repo's agents) are read as a step runs and are not bound. A workflow the host cannot read hashes as none.
+    fn rule_content(&self, workflow: &str) -> String {
+        let Ok(w) = self.workflow_get(workflow) else { return String::new() };
+        let used = crate::host::workflow::roles_used(&w);
+        let mut roles: Vec<_> = self.store.wf_roles().unwrap_or_default().into_iter().filter(|r| used.contains(&r.id)).collect();
+        roles.sort_by(|a, b| a.id.cmp(&b.id));
+        super::api::sha256_hex(&json!({ "workflow": w, "roles": roles }).to_string())
+    }
+
+    /// Why an approved rule no longer holds: `monitor` once the monitor changed, `workflow` once its workflow or a role did. The first
+    /// time a workflow is found changed, it is logged.
+    fn rule_void(&self, m: &HostMonitor) -> Option<&'static str> {
+        m.rule.as_ref()?;
+        if m.rule_hash.as_deref()? != rule_hash(m) {
+            return Some("monitor");
+        }
+        // approved before rules bound their workflow: approved again once, as for a changed monitor
+        let Some(approved) = m.rule_content.as_deref() else { return Some("monitor") };
+        let now = self.rule_content(&m.workflow);
+        if approved == now {
+            // put back as it was approved: a change after it is told again
+            self.monitors.void_seen.lock().unwrap().remove(&m.id);
+            return None;
+        }
+        if self.monitors.void_seen.lock().unwrap().insert(m.id.clone(), now.clone()).as_ref() != Some(&now) {
+            let _ = self.log.append(None, "monitor.rule_void", json!({ "monitor": m.id, "workflow": m.workflow }));
+        }
+        Some("workflow")
+    }
+
+    fn rule_on(&self, m: &HostMonitor) -> bool {
+        m.rule.is_some() && m.rule_hash.is_some() && self.rule_void(m).is_none()
+    }
+
+    fn shown(&self, m: HostMonitor) -> HostMonitor {
+        let void = self.rule_void(&m);
+        let rule_on = m.rule.is_some() && m.rule_hash.is_some() && void.is_none();
+        self.webhook_shown(HostMonitor { rule_on, rule_void: void.map(String::from), ..m })
+    }
+
     /// Starts the thread that runs the host's monitors, once. It ends with the host.
     pub fn monitors_start(&self) {
         if self.monitors.started.swap(true, Ordering::SeqCst) {
@@ -342,8 +377,10 @@ impl Tasks {
     fn rule_start(&self, m: &HostMonitor, task: &str, ticket: &str) -> Option<Result<String, String>> {
         let rule = m.rule.as_ref()?;
         Some((|| {
-            if !rule_on(m) {
-                return Err("the rule is not approved for the monitor as it is".to_string());
+            match (m.rule_hash.is_some(), self.rule_void(m)) {
+                (true, None) => {}
+                (true, Some("workflow")) => return Err("its workflow or a role changed since the rule was approved".to_string()),
+                _ => return Err("the rule is not approved for the monitor as it is".to_string()),
             }
             if !fences(&sandbox::state(self.store.dir())) {
                 return Err("the sandbox is off or missing".into());
@@ -384,7 +421,7 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(forbidden());
         }
-        Ok(self.store.monitors().map_err(from_store)?.into_iter().map(|(m, _)| self.webhook_shown(shown(m))).collect())
+        Ok(self.store.monitors().map_err(from_store)?.into_iter().map(|(m, _)| self.shown(m)).collect())
     }
 
     /// The Desktop approves a monitor's rule as the monitor is now. A rule runs with no one watching: it says how far a run may go.
@@ -399,9 +436,10 @@ impl Tasks {
             return Err(bad("a rule says what its runs may do and where they stop (turns, cost or time)"));
         }
         m.rule_hash = Some(rule_hash(&m));
+        m.rule_content = Some(self.rule_content(&m.workflow));
         self.store.monitor_put(&m, false).map_err(from_store)?;
         let _ = self.log.append(None, "monitor.rule_approved", json!({ "monitor": m.id, "perHour": rule.per_hour }));
-        Ok(self.webhook_shown(shown(m)))
+        Ok(self.shown(m))
     }
 
     /// Makes (no id) or changes a monitor. A change of what it fetches or how it reads it makes its next run a baseline.
@@ -443,18 +481,18 @@ impl Tasks {
         let created_at = old.map(|o| o.created_at.clone()).unwrap_or_else(now_iso);
         let fresh = old.is_none_or(|o| o.requests != m.requests || o.kind != m.kind || o.tool != m.tool || o.params != m.params);
         // what the rule was approved on is the host's: a save never brings its own
-        let rule_hash = old.and_then(|o| o.rule_hash.clone());
-        let saved = HostMonitor { id, name: name.into(), created_at, last_run: old.and_then(|o| o.last_run.clone()), last_error: old.and_then(|o| o.last_error.clone()), rule_hash, rule_on: false, webhook_secret: false, webhook_port: None, webhook_error: None, webhook_at: None, webhook_refused: 0, ..m.clone() };
+        let (rule_hash, rule_content) = (old.and_then(|o| o.rule_hash.clone()), old.and_then(|o| o.rule_content.clone()));
+        let saved = HostMonitor { id, name: name.into(), created_at, last_run: old.and_then(|o| o.last_run.clone()), last_error: old.and_then(|o| o.last_error.clone()), rule_hash, rule_content, rule_on: false, rule_void: None, webhook_secret: false, webhook_port: None, webhook_error: None, webhook_at: None, webhook_refused: 0, ..m.clone() };
         self.store.monitor_put(&saved, fresh).map_err(from_store)?;
         // one source's secret never signs for another: a changed or dropped source asks for a new one
         if old.is_some_and(|o| o.webhook.is_some() && o.webhook != saved.webhook) {
             let _ = crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(&saved.id));
         }
-        let _ = self.log.append(None, "monitor.saved", json!({ "monitor": saved.id, "on": saved.on, "kind": saved.kind, "tool": saved.tool, "baseline": fresh, "ruleOn": rule_on(&saved) }));
+        let _ = self.log.append(None, "monitor.saved", json!({ "monitor": saved.id, "on": saved.on, "kind": saved.kind, "tool": saved.tool, "baseline": fresh, "ruleOn": self.rule_on(&saved) }));
         if saved.webhook.is_some() {
             self.webhook_listen();
         }
-        Ok(self.webhook_shown(shown(saved)))
+        Ok(self.shown(saved))
     }
 
     pub fn monitor_delete(&self, id: &str, client: &str) -> Result<(), ErrorBody> {
@@ -690,6 +728,29 @@ mod tests {
         // renamed, turned off and on, run less often: still the rule that was approved
         let renamed = t.monitor_save(&HostMonitor { name: "Feed 2".into(), on: true, every_sec: 600, ..now() }, CLIENT_DESKTOP).unwrap();
         assert!(renamed.rule_on);
+        // a change of its workflow or of a role the workflow takes voids it too, logged once (IKE-225)
+        let wf = t.workflow_get("wf-fix").unwrap();
+        let voids = || log.tail(0, 1000).iter().filter(|e| e["type"] == "monitor.rule_void").count();
+        t.workflow_save(&Workflow { description: "Fix, then test".into(), ..wf.clone() }).unwrap();
+        let listed = t.monitor_list(CLIENT_DESKTOP).unwrap();
+        assert_eq!((listed[0].rule_on, listed[0].rule_void.as_deref()), (false, Some("workflow")));
+        assert_eq!(t.rule_start(&now(), "x", ""), Some(Err("its workflow or a role changed since the rule was approved".into())));
+        assert_eq!(voids(), 1, "logged once");
+        // put back as it was approved, it holds again; changed again, it is told again
+        t.workflow_save(&wf).unwrap();
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        t.workflow_save(&Workflow { description: "Fix, then test".into(), ..wf }).unwrap();
+        assert!(!t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        assert_eq!(voids(), 2);
+        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
+        t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test, then fix.".into(), ..Default::default() }).unwrap();
+        assert_eq!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_void.as_deref(), Some("workflow"));
+        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
+        // one approved before rules bound their workflow is approved again, as for a changed monitor, and nothing is logged
+        t.store.monitor_put(&HostMonitor { rule_content: None, ..now() }, false).unwrap();
+        assert_eq!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_void.as_deref(), Some("monitor"));
+        assert_eq!(voids(), 3, "the workflow twice, then the role");
+        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
 
         if !fences(&sandbox::state(&d)) {
             // this machine cannot fence a run: a rule starts nothing here, which is what it must do
@@ -747,11 +808,12 @@ mod tests {
     #[test]
     fn a_rule_is_approved_on_the_same_monitor_whatever_order_its_params_come_in_and_only_where_runs_are_fenced() {
         let m = || HostMonitor { params: [("a", "1"), ("b", "2"), ("c", "3"), ("d", "4")].map(|(k, v)| (k.to_string(), v.to_string())).into(), rule: Some(MonitorRule::default()), ..Default::default() };
-        let approved = HostMonitor { rule_hash: Some(rule_hash(&m())), ..m() };
+        let approved = rule_hash(&m());
         // each map has its own seed, so its own order
-        assert!((0..20).all(|_| rule_on(&HostMonitor { rule_hash: approved.rule_hash.clone(), ..m() })));
-        assert!(!rule_on(&HostMonitor { workflow: "other".into(), ..approved.clone() }));
-        assert!(rule_on(&HostMonitor { name: "renamed".into(), on: true, every_sec: 3600, webhook: Some("github".into()), webhook_at: Some("x".into()), webhook_refused: 3, ..approved }));
+        assert!((0..20).all(|_| rule_hash(&m()) == approved));
+        assert_ne!(rule_hash(&HostMonitor { workflow: "other".into(), ..m() }), approved);
+        let kept = HostMonitor { name: "renamed".into(), on: true, every_sec: 3600, webhook: Some("github".into()), webhook_at: Some("x".into()), webhook_refused: 3, ..m() };
+        assert_eq!(rule_hash(&HostMonitor { rule_content: Some("x".into()), rule_void: Some("workflow".into()), ..kept }), approved);
         let state = |off: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![] }, defaults: vec![], missing: missing.map(String::from) };
         assert!(fences(&state(false, None)) && !fences(&state(true, None)) && !fences(&state(false, Some("bubblewrap"))));
     }
