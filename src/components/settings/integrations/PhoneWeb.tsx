@@ -9,7 +9,7 @@ import { tr } from "@/lib/i18n";
 import { Card, SettingRow } from "../ui";
 
 /** What `tailscale_status` reads, read only (D3). `null` in `running`/`serves`: its answer could not be read. */
-type Tailscale = { installed: boolean; running: boolean | null; name: string | null; serves: boolean | null; funnel: boolean };
+export type Tailscale = { installed: boolean; running: boolean | null; name: string | null; serves: boolean | null; funnelTo: number | null };
 
 type Device = { id: string; name: string; createdAt: string; lastSeen?: string | null };
 
@@ -105,7 +105,7 @@ export function PhoneWeb() {
   async function lookTs() {
     if (!port) return;
     setTs(null);
-    setTs(await invoke<Tailscale>("tailscale_status", { port }).catch(() => ({ installed: true, running: null, name: null, serves: null, funnel: false })));
+    setTs(await invoke<Tailscale>("tailscale_status", { port }).catch(() => ({ installed: true, running: null, name: null, serves: null, funnelTo: null })));
   }
   useEffect(() => void lookTs(), [port]);
   const useTsName = async (name: string) => {
@@ -211,11 +211,11 @@ export function PhoneWeb() {
                     {tr("Kiểm tra lại")}
                   </Button>
                 </div>
-                {ts?.funnel && (
+                {ts?.funnelTo != null && (
                   <span className="text-state-error">
-                    {tr(
-                      "Funnel đang bật trên máy này: những gì tailscale serve phục vụ có thể mở ra Internet công cộng. Trang điện thoại chỉ nên đi trong tailnet.",
-                    )}
+                    {tr("Funnel đang mở trang điện thoại ra Internet công cộng (cổng {port}). Trang điện thoại chỉ nên đi trong tailnet.", {
+                      port: ts.funnelTo,
+                    })}
                   </span>
                 )}
                 <ol className="grid list-decimal gap-1 pl-5 text-muted-foreground">

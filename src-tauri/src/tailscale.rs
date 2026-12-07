@@ -23,8 +23,9 @@ pub struct TailscaleInfo {
     name: Option<String>,
     /// `tailscale serve` forwards to the page's port; `None`: not known.
     serves: Option<bool>,
-    /// Funnel is on for some name: what is served may be on the public Internet.
-    funnel: bool,
+    /// The public port (443, 8443 or 10000) at which Funnel puts this machine's `port` on the Internet; `None`: none, or not known. Funnel
+    /// on for another port (the webhooks' 8443) is not this port's.
+    funnel_to: Option<u16>,
 }
 
 /// Where the command may be: the login shell's PATH first, then where the apps install it.
@@ -76,21 +77,34 @@ fn find<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
     }
 }
 
-/// Whether a handler proxies to this machine's `port` (exactly: 4782 is not 47822), and whether Funnel is on, from
-/// `tailscale serve status --json`. An empty answer is no configuration.
-fn read_serve(json: &str, port: u16) -> (Option<bool>, bool) {
-    let json = if json.trim().is_empty() { "{}" } else { json };
-    let Ok(v) = serde_json::from_str::<Value>(json) else { return (None, false) };
+/// Whether one of `proxies` goes to this machine's `port` (exactly: 4782 is not 47822).
+fn to_port(proxies: &[&Value], port: u16) -> bool {
     let ours = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-    let (mut proxies, mut funnels) = (vec![], vec![]);
+    proxies.iter().filter_map(|p| p.as_str()).any(|p| ours.iter().any(|o| o == p.strip_prefix("http://").unwrap_or(p).trim_end_matches('/')))
+}
+
+/// Whether a handler proxies to this machine's `port`, from `tailscale serve status --json`. An empty answer is no configuration.
+fn read_serve(json: &str, port: u16) -> Option<bool> {
+    let json = if json.trim().is_empty() { "{}" } else { json };
+    let v = serde_json::from_str::<Value>(json).ok()?;
+    let mut proxies = vec![];
     find(&v, "Proxy", &mut proxies);
+    Some(to_port(&proxies, port))
+}
+
+/// The public port at which Funnel serves a handler that proxies to `port`: a `Web` entry `name:443` whose handler proxies there, and
+/// `AllowFunnel` true for the same `name:443`.
+fn read_funnel(json: &str, port: u16) -> Option<u16> {
+    let v = serde_json::from_str::<Value>(json).ok()?;
+    let (mut webs, mut funnels) = (vec![], vec![]);
+    find(&v, "Web", &mut webs);
     find(&v, "AllowFunnel", &mut funnels);
-    let serves = proxies.iter().filter_map(|p| p.as_str()).any(|p| {
-        let to = p.strip_prefix("http://").unwrap_or(p).trim_end_matches('/');
-        ours.iter().any(|o| o == to)
-    });
-    let funnel = funnels.iter().filter_map(|m| m.as_object()).any(|m| m.values().any(|x| x.as_bool() == Some(true)));
-    (Some(serves), funnel)
+    let open = |at: &str| funnels.iter().any(|f| f[at].as_bool() == Some(true));
+    webs.iter().filter_map(|w| w.as_object()).flatten().find_map(|(at, cfg)| {
+        let mut proxies = vec![];
+        find(cfg, "Proxy", &mut proxies);
+        (to_port(&proxies, port) && open(at)).then(|| at.rsplit(':').next()?.parse().ok()).flatten()
+    })
 }
 
 #[tauri::command(async)]
@@ -103,8 +117,10 @@ pub fn tailscale_status(port: u16) -> TailscaleInfo {
             status = run(&program, &["status", "--json"]).ok().flatten();
         }
         let (running, name) = status.as_deref().map(read_status).unwrap_or((None, None));
-        let (serves, funnel) = if running == Some(true) { run(&program, &["serve", "status", "--json"]).ok().flatten().map(|s| read_serve(&s, port)).unwrap_or((None, false)) } else { (None, false) };
-        return TailscaleInfo { installed: true, running, name, serves, funnel };
+        let serve = if running == Some(true) { run(&program, &["serve", "status", "--json"]).ok().flatten() } else { None };
+        let serves = serve.as_deref().and_then(|s| read_serve(s, port));
+        let funnel_to = serve.as_deref().and_then(|s| read_funnel(s, port));
+        return TailscaleInfo { installed: true, running, name, serves, funnel_to };
     }
     TailscaleInfo::default()
 }
@@ -125,17 +141,29 @@ mod tests {
     #[test]
     fn serve_points_at_the_port_only_when_a_handler_proxies_to_exactly_it() {
         let cfg = |proxy: &str| format!(r#"{{"TCP":{{"443":{{"HTTPS":true}}}},"Web":{{"mac.tail1.ts.net:443":{{"Handlers":{{"/":{{"Proxy":"{proxy}"}}}}}}}}}}"#);
-        assert_eq!(read_serve(&cfg("http://127.0.0.1:47822"), 47822), (Some(true), false));
-        assert_eq!(read_serve(&cfg("http://localhost:47822/"), 47822), (Some(true), false));
-        assert_eq!(read_serve(&cfg("http://127.0.0.1:4782"), 47822), (Some(false), false), "4782 is not 47822");
-        assert_eq!(read_serve(&cfg("http://127.0.0.1:478220"), 47822), (Some(false), false));
-        assert_eq!(read_serve(&cfg("http://127.0.0.1:3000"), 47822), (Some(false), false));
-        assert_eq!(read_serve("", 47822), (Some(false), false), "no configuration");
-        assert_eq!(read_serve("not json", 47822), (None, false), "unreadable: unknown");
+        assert_eq!(read_serve(&cfg("http://127.0.0.1:47822"), 47822), Some(true));
+        assert_eq!(read_serve(&cfg("http://localhost:47822/"), 47822), Some(true));
+        assert_eq!(read_serve(&cfg("http://127.0.0.1:4782"), 47822), Some(false), "4782 is not 47822");
+        assert_eq!(read_serve(&cfg("http://127.0.0.1:478220"), 47822), Some(false));
+        assert_eq!(read_serve(&cfg("http://127.0.0.1:3000"), 47822), Some(false));
+        assert_eq!(read_serve("", 47822), Some(false), "no configuration");
+        assert_eq!(read_serve("not json", 47822), None, "unreadable: unknown");
         let funnel = r#"{"Web":{"m:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47822"}}}},"AllowFunnel":{"m:443":true}}"#;
-        assert_eq!(read_serve(funnel, 47822), (Some(true), true));
+        assert_eq!((read_serve(funnel, 47822), read_funnel(funnel, 47822)), (Some(true), Some(443)));
         // nested deeper than the top `Web` (a serve in the foreground keeps its own): still found
         let nested = r#"{"Foreground":{"abc":{"Web":{"m:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47822"}}}}}}}"#;
-        assert_eq!(read_serve(nested, 47822), (Some(true), false));
+        assert_eq!((read_serve(nested, 47822), read_funnel(nested, 47822)), (Some(true), None));
+    }
+
+    #[test]
+    fn funnel_to_is_the_public_port_only_when_funnel_is_on_for_the_entry_that_proxies_to_the_port() {
+        let cfg = |to: u16, allow: &str| {
+            format!(r#"{{"Web":{{"m.ts.net:443":{{"Handlers":{{"/":{{"Proxy":"http://127.0.0.1:47822"}}}}}},"m.ts.net:8443":{{"Handlers":{{"/":{{"Proxy":"http://127.0.0.1:{to}"}}}}}}}},"AllowFunnel":{{{allow}}}}}"#)
+        };
+        assert_eq!(read_funnel(&cfg(47824, r#""m.ts.net:8443":true"#), 47824), Some(8443));
+        assert_eq!(read_funnel(&cfg(47824, r#""m.ts.net:443":true"#), 47824), None, "Funnel on for the phone page, not for this port");
+        assert_eq!(read_funnel(&cfg(47824, ""), 47824), None, "served in the tailnet only");
+        assert_eq!(read_funnel(&cfg(4782, r#""m.ts.net:8443":true"#), 47824), None);
+        assert_eq!(read_funnel("", 47824), None);
     }
 }

@@ -36,10 +36,23 @@ export type HostMonitor = {
   rule?: MonitorRule | null;
   ruleHash?: string | null;
   ruleOn?: boolean;
+  /** The source whose webhook wakes it (IKE-200); a host without the cap `webhook` drops it. */
+  webhook?: Webhook | null;
+  /** What the host says of its webhook: whether a secret is kept, the port it listens on or why not, the last one taken, refusals. */
+  webhookSecret?: boolean;
+  webhookPort?: number | null;
+  webhookError?: string | null;
+  webhookAt?: string | null;
+  webhookRefused?: number;
 };
 
+export type Webhook = "github" | "linear";
+/** The port every host listens on for webhooks, and the public one of the Funnel command. */
+export const WEBHOOK_PORT = 47824;
+export const WEBHOOK_PUBLIC = 8443;
+
 /** Where a monitor of the form runs, when a host runs it: the host, its id there (empty until saved), the workflow its changes propose. */
-export type HostRun = { hostId: string; id: string; workflow: string; rule: MonitorRule | null };
+export type HostRun = { hostId: string; id: string; workflow: string; rule: MonitorRule | null; webhook?: Webhook | null };
 
 /** A host monitor with the host that keeps it. */
 export type HostMonitorRow = { hostId: string; hostName: string; monitor: HostMonitor; workflowName: string };
@@ -66,6 +79,8 @@ export function toHost(m: Monitor, cfg: Integrations, run: HostRun): HostMonitor
     workflow: run.workflow,
     prompt: m.template,
     rule: run.rule,
+    // a schedule runs on its time only
+    webhook: m.kind === "cron" ? null : (run.webhook ?? null),
   };
 }
 
@@ -84,7 +99,7 @@ export function fromHost(h: HostMonitor, hostId: string): Monitor {
     deliver: "inbox",
     whenClosed: "hold",
     template: h.prompt,
-    host: { hostId, id: h.id, workflow: h.workflow, rule: h.rule ?? null },
+    host: { hostId, id: h.id, workflow: h.workflow, rule: h.rule ?? null, webhook: h.webhook ?? null },
   };
 }
 
@@ -160,6 +175,8 @@ async function ruleStarts(hostId: string): Promise<string[]> {
  */
 export function useHostMonitors(epoch: number) {
   const [rows, setRows] = useState<HostMonitorRow[]>([]);
+  /** The monitor whose webhook is being set up. */
+  const [webhookOf, setWebhookOf] = useState<{ hostId: string; id: string } | null>(null);
   const [hostList, setHostList] = useState<{ id: string; name: string }[]>([{ id: LOCAL_HOST, name: tr("Máy này") }]);
   const byHost = useRef<Record<string, HostMonitorRow[]>>({});
   const hosts = useRef<{ id: string; name: string }[]>([]);
@@ -239,6 +256,10 @@ export function useHostMonitors(epoch: number) {
     /** The hosts a monitor may run on, this machine's first. */
     hosts: hostList,
     hostName: name,
+    webhookOf,
+    setWebhookOf,
+    /** Reads one host's list again. */
+    again,
     /** Saves a monitor on its host, made or changed, and reads that host's list again. */
     async save(hostId: string, m: HostMonitor) {
       const saved = await invoke<HostMonitor>("host_monitor_save", { ...hostArgs(hostId), monitor: m });

@@ -28,7 +28,13 @@ export function ProjectStep({ c }: { c: MonitorDialogState }) {
     const same = m.host?.hostId === v;
     if (m.kind === "agent") setPicked({ kind: false, tool: false });
     set({
-      host: { hostId: v, id: edit?.host?.hostId === v ? edit.host.id : "", workflow: same ? m.host!.workflow : "", rule: m.host?.rule ?? null },
+      host: {
+        hostId: v,
+        id: edit?.host?.hostId === v ? edit.host.id : "",
+        workflow: same ? m.host!.workflow : "",
+        rule: m.host?.rule ?? null,
+        webhook: m.host?.webhook ?? null,
+      },
       repo: v === LOCAL_HOST || same ? m.repo : "",
     });
   }
@@ -241,6 +247,26 @@ function HostTarget({ c }: { c: MonitorDialogState }) {
           </div>
         )}
       </Card>
+      {m.kind !== "cron" && (
+        <div className="grid gap-1.5">
+          <Label>{tr("Đánh thức bằng webhook")}</Label>
+          <Select
+            value={run.webhook ?? "none"}
+            label={tr("Đánh thức bằng webhook")}
+            options={[
+              ["none", tr("Không: chỉ chạy theo lịch")],
+              ["github", "GitHub"],
+              ["linear", "Linear"],
+            ]}
+            onChange={(v) => setRun({ webhook: v === "none" ? null : (v as "github" | "linear") })}
+          />
+          <p className="text-xs text-muted-foreground">
+            {tr(
+              "Webhook chỉ làm monitor chạy sớm hơn: host vẫn tự lấy dữ liệu và so sánh, không đọc nội dung webhook. Lưu xong, ikeTerm hướng dẫn tạo secret và mở cổng bằng Tailscale Funnel.",
+            )}
+          </p>
+        </div>
+      )}
       <Alert>
         <ShieldAlert className="text-state-waiting" />
         <AlertDescription>

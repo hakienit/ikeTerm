@@ -36,7 +36,7 @@ export type Monitor = {
    * Run by a host, not by the app (IKE-198): only while the form edits it. The host keeps such a monitor, so it is never saved in
    * monitors.json. `rule` is that of `hostMonitors.ts`.
    */
-  host?: { hostId: string; id: string; workflow: string; rule: { perHour: number; [k: string]: unknown } | null };
+  host?: { hostId: string; id: string; workflow: string; rule: { perHour: number; [k: string]: unknown } | null; webhook?: "github" | "linear" | null };
 };
 
 /**

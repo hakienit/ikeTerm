@@ -13,6 +13,7 @@ import { PreviewPanel } from "@/components/preview/PreviewPanel";
 import { ChangesPanel } from "@/components/changes/ChangesPanel";
 import { MonitorPanel } from "@/components/MonitorPanel";
 import { MonitorDialog } from "@/components/monitor-dialog/MonitorDialog";
+import { WebhookDialog } from "@/components/WebhookDialog";
 import { TasksPanel } from "@/components/TasksPanel";
 import { SessionsDialog } from "@/components/SessionsDialog";
 import { NewPaneDialog } from "@/components/NewPaneDialog";
@@ -1609,6 +1610,7 @@ export default function App() {
           onQueue={(id, prompt) => setQueued((q) => ({ ...q, [id]: prompt }))}
           onSent={(ids) => (lastSent.current = ids)}
         />
+        {hostMonitors.webhookOf && <WebhookDialog hm={hostMonitors} />}
         {monitorEdit && (
           <MonitorDialog
             repos={recent}
@@ -1635,8 +1637,14 @@ export default function App() {
             onSave={async (m) => {
               // one owner: saved where it runs now first, then the copy where it ran before goes
               const was = monitorEdit === "new" ? null : monitorEdit;
-              if (m.host) await hostMonitors.save(m.host.hostId, toHost(m, { jira: config?.jira ?? null, sentry: config?.sentry ?? null }, m.host));
-              else monitors.save(m);
+              if (m.host) {
+                const sent = toHost(m, { jira: config?.jira ?? null, sentry: config?.sentry ?? null }, m.host);
+                const saved = await hostMonitors.save(m.host.hostId, sent);
+                // a host without the cap drops the field without a word
+                if (sent.webhook && !saved.webhook)
+                  toast.error(tr("Host {host} chưa nhận webhook: dừng host rồi mở lại ikeTerm để cập nhật.", { host: hostMonitors.hostName(m.host.hostId) }));
+                else if (saved.webhook && !saved.webhookSecret) hostMonitors.setWebhookOf({ hostId: m.host.hostId, id: saved.id });
+              } else monitors.save(m);
               if (was && !was.host && m.host) monitors.remove(was.id);
               if (was?.host && was.host.hostId !== m.host?.hostId)
                 await hostMonitors

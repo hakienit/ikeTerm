@@ -116,3 +116,59 @@ test("h host monitors", async ({ page }) => {
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUT}/04-h3-workflow-rule${SUF}.png`, clip: { x: 280, y: 60, width: 800, height: 700 } });
 });
+
+test("h6 webhook setup", async ({ page }) => {
+  await installTauri(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false }],
+    tailscale: { installed: true, running: true, name: "mac.tail1234.ts.net", serves: false, funnelTo: 8443 },
+    hostMonitors: {
+      local: [
+        hostMonitor({
+          id: "hm-1",
+          name: "PR cần review",
+          kind: "review",
+          tool: "github",
+          webhook: "github",
+          webhookSecret: false,
+          webhookPort: 47824,
+          webhookAt: null,
+          webhookRefused: 0,
+        }),
+        hostMonitor({
+          id: "hm-2",
+          name: "Issue Linear mới",
+          webhook: "linear",
+          webhookSecret: true,
+          webhookPort: 47824,
+          webhookAt: "2026-12-07T09:05:00Z",
+          webhookRefused: 2,
+        }),
+      ],
+    },
+  } as any);
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page
+    .getByRole("button", { name: /^Monitor/ })
+    .first()
+    .click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  const list = panel.getByTestId("host-monitors");
+  await expect(list).toContainText("Webhook chưa có secret");
+  await frame(list);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${OUT}/06-h6-webhook-card${SUF}.png`, clip: { x: 900, y: 40, width: 460, height: 420 } });
+  await list.evaluate((e) => ((e as HTMLElement).style.outline = ""));
+  await panel
+    .getByTestId("host-monitor-hm-1")
+    .getByRole("button", { name: /Thao tác cho/ })
+    .click();
+  await page.getByRole("menuitem", { name: "Webhook…" }).click();
+  const setup = page.getByTestId("webhook-setup");
+  await setup.getByRole("button", { name: "Tạo secret", exact: true }).click();
+  await expect(setup.getByTestId("webhook-secret")).toBeVisible();
+  await setup.locator(".overflow-y-auto").evaluate((e) => (e.scrollTop = 0));
+  await page.waitForTimeout(400);
+  await setup.screenshot({ path: `${OUT}/07-h6-webhook-setup${SUF}.png` });
+});

@@ -27,7 +27,7 @@ const KINDS = {
   gates: ["gate."],
   sessions: ["session.", "agent.", "client.", "state."],
   monitors: ["monitor."],
-  host: ["host.", "api.", "phone.", "ext.", "framework."],
+  host: ["host.", "api.", "phone.", "ext.", "framework.", "webhook."],
 } as const;
 type Kind = keyof typeof KINDS;
 

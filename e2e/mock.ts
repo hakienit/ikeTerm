@@ -135,7 +135,9 @@ export type Fake = {
   /** Where this Desktop stands with the host (IKE-203); absent: accepted, the only key. */
   desktop?: { state: string; message?: string | null; keys: { publicKey: string; label: string; accepted: boolean; addedAt: string }[]; me?: string | null };
   /** What `tailscale_status` reads (D3); absent: not installed. */
-  tailscale?: { installed: boolean; running: boolean | null; name: string | null; serves: boolean | null; funnel: boolean };
+  tailscale?: { installed: boolean; running: boolean | null; name: string | null; serves: boolean | null; funnelTo: number | null };
+  /** A host whose build predates webhooks (IKE-200): it drops `webhook` on save. */
+  hostNoWebhook?: boolean;
   phoneWeb?: {
     enabled?: boolean;
     lan?: boolean;
@@ -689,7 +691,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       host_monitor_save: (a) => {
         const list = hostMon(a);
         const old = list.find((m: any) => m.id === a.monitor.id);
-        const m = { ...a.monitor, id: a.monitor.id || `hm-${list.length + 1}`, ruleHash: old?.ruleHash ?? null, ruleOn: false };
+        // a host without the cap `webhook` drops the field; one with it listens and says whether it keeps a secret
+        const webhook = state.hostNoWebhook ? null : (a.monitor.webhook ?? null);
+        const hook = { webhook, webhookSecret: !!webhook && !!old?.webhookSecret, webhookPort: webhook ? 47824 : null };
+        const m = { ...a.monitor, id: a.monitor.id || `hm-${list.length + 1}`, ruleHash: old?.ruleHash ?? null, ruleOn: false, ...hook };
         if (old) Object.assign(old, m);
         else list.push(m);
         return { ...m };
@@ -710,6 +715,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           { ruleHash: "approved", ruleOn: true },
         ),
       host_monitor_secret_push: () => null,
+      // a secret made on the host is given back once; one given is kept and not said back
+      host_monitor_webhook_secret: (a) => {
+        hostMon(a).find((m: any) => m.id === a.id).webhookSecret = true;
+        return a.value == null ? "made-secret-0123456789abcdef" : null;
+      },
       monitors_load: () => state.monitorsJson ?? null,
       monitors_save: (a) => {
         state.monitorsJson = a.json;
@@ -891,7 +901,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (a.lanApprove !== undefined && a.lanApprove !== null) state.phoneWeb!.lanApprove = a.lanApprove;
         return handlers.phone_web_status({});
       },
-      tailscale_status: () => state.tailscale ?? { installed: false, running: null, name: null, serves: null, funnel: false },
+      tailscale_status: () => state.tailscale ?? { installed: false, running: null, name: null, serves: null, funnelTo: null },
       phone_web_unlock: () => {
         state.phoneWeb!.pinLocked = false;
         return handlers.phone_web_status({});

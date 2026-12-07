@@ -50,14 +50,27 @@ Nguồn: `docs/product-goal-v2.1.md`, P8, mission 10 và M8. Webhook ra đã có
 - **Host nói về mỗi monitor:** đã có secret chưa, cổng đang nghe hoặc lý do không nghe, lần cuối nhận webhook, và số lần từ chối từ khi host chạy.
 - **Mất webhook chỉ tốn thời gian.** Lịch chạy vẫn giữ (`everySec` vẫn bắt buộc). Vì vậy host không lọc trùng theo id lần giao và không kiểm timestamp.
 
-## 4. Các gói
+## 4. Giao diện (W2)
+
+- Form monitor chạy trên host có ô "Đánh thức bằng webhook" (Không, GitHub, Linear). Monitor kiểu lịch không có ô này.
+- Lưu xong mà host chưa có secret thì hộp cài webhook tự mở. Host bản cũ bỏ trường webhook thì app báo cần cập nhật host.
+- Hộp cài webhook:
+  - tình trạng do host nói;
+  - bước 1, secret: GitHub thì host tạo và app hiện đúng một lần, không lưu ở đâu trong app; Linear thì dán signing secret;
+  - bước 2, lệnh Funnel và kiểm trên máy này: Funnel có mở cổng 8443 tới đúng cổng 47824 không;
+  - bước 3, URL `https://<tên máy>.ts.net:8443/webhook/<id>`; host xa thì người dùng thay tên máy;
+  - bước 4, cách tạo webhook trên GitHub hoặc Linear, chỉ chọn sự kiện monitor đọc.
+- Thẻ monitor có badge webhook (chưa có secret, không nghe được, lần nhận cuối) và số lần từ chối.
+- Trang điện thoại chỉ cảnh báo Funnel khi Funnel mở chính trang điện thoại, không cảnh báo khi Funnel chỉ mở cổng webhook.
+
+## 5. Các gói
 
 | Gói | Việc | Ticket |
 |---|---|---|
 | W1 | Host nhận webhook có chữ ký và đánh thức monitor; lệnh secret | IKE-215 |
 | W2 | Giao diện: nguồn, secret, URL, hướng dẫn Funnel, kiểm Funnel trên máy này; thẻ hiện lần nhận cuối và số lần từ chối | IKE-216 |
 
-## 5. Chưa kiểm được ở đây
+## 6. Chưa kiểm được ở đây
 
 - Máy phát triển không có Tailscale.
 - Proxy của Funnel có thể gửi body dạng chunked, và host sẽ từ chối. Điều này cần kiểm với Funnel thật.

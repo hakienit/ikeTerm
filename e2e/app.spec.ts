@@ -4664,11 +4664,101 @@ test("a monitor run by this machine's host is saved there with its workflow and 
   await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const [first, , edited] = (await callsTo(page, "host_monitor_save")).map((c) => c.args.monitor);
-  const kept = ({ requests, params, workflow, prompt, rule, jiraHost }: any) => ({ requests, params, workflow, prompt, rule, jiraHost });
+  const kept = ({ requests, params, workflow, prompt, rule, jiraHost, webhook }: any) => ({ requests, params, workflow, prompt, rule, jiraHost, webhook });
   expect(edited).toMatchObject({ id: "hm-1", name: "Renamed" });
   expect(kept(edited)).toEqual(kept(first));
   // a Jira site in Settings is no part of a shell monitor, so it never voids that monitor's rule
   expect(first.jiraHost).toBeNull();
+});
+
+test("a host monitor woken by a GitHub webhook: the secret is made once, the Funnel command and URL are shown, and the card says what the host took", async ({
+  page,
+}) => {
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false }],
+    hostMonitorTest: [{ id: "A", state: "open", title: "Alpha" }],
+    tailscale: { installed: true, running: true, name: "mac.tail1234.ts.net", serves: false, funnelTo: null },
+  } as any);
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /Trong app/ }).click();
+  await page.getByRole("menuitemradio", { name: /Host của máy này/ }).click();
+  await dialog.getByRole("radio", { name: /app/ }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("radio", { name: /Tuỳ chỉnh/ }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByLabel("Lệnh", { exact: true }).fill("./list.sh");
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Chọn…" }).click();
+  await page.getByRole("menuitemradio", { name: "Fix" }).click();
+  await dialog.getByRole("button", { name: "Không: chỉ chạy theo lịch" }).click();
+  await page.getByRole("menuitemradio", { name: "GitHub" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await expect(dialog.getByText("Tìm thấy 1 item.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Lưu và bật" }).click();
+  expect((await callsTo(page, "host_monitor_save"))[0].args.monitor.webhook).toBe("github");
+  // saved with no secret yet: the setup opens by itself
+  const setup = page.getByTestId("webhook-setup");
+  await expect(setup).toContainText("Webhook GitHub cho");
+  await expect(setup).toContainText("Chưa có secret: mọi webhook đều bị từ chối.");
+  await expect(setup).toContainText("Host Máy này đang nghe ở cổng 47824 trên 127.0.0.1.");
+  await expect(setup.getByTestId("webhook-funnel")).toHaveText("tailscale funnel --bg --https=8443 http://127.0.0.1:47824");
+  await expect(setup.getByTestId("webhook-funnel-state")).toContainText("Chưa thấy Funnel mở cổng 8443 tới host.");
+  expect([...new Set((await callsTo(page, "tailscale_status")).map((c: any) => c.args.port))]).toEqual([47824]);
+  await expect(setup.getByTestId("webhook-url")).toHaveText("https://mac.tail1234.ts.net:8443/webhook/hm-1");
+  await setup.getByRole("button", { name: "Tạo secret", exact: true }).click();
+  await expect(setup.getByTestId("webhook-secret")).toHaveText("made-secret-0123456789abcdef");
+  expect((await callsTo(page, "host_monitor_webhook_secret")).map((c) => c.args)).toEqual([{ id: "hm-1", value: null }]);
+  await expect(setup).toContainText("Đã có secret.");
+  // the secret is never kept by the app
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("made-secret");
+  // Funnel turned on meanwhile: told after "Kiểm tra lại"
+  await setFake(page, { tailscale: { installed: true, running: true, name: "mac.tail1234.ts.net", serves: true, funnelTo: 8443 } } as any);
+  await setup.getByRole("button", { name: "Kiểm tra lại" }).click();
+  await expect(setup.getByTestId("webhook-funnel-state")).toContainText("Funnel đang mở cổng 8443 tới host.");
+  await setup.getByRole("button", { name: "Xong" }).click();
+  await expect(setup).toHaveCount(0);
+  // the card says what the host took and refused; opened again, the secret is not shown again
+  await page.evaluate(() => Object.assign((window as any).__fake.state.hostMonitors.local[0], { webhookAt: "2026-12-07T09:05:00Z", webhookRefused: 3 }));
+  await page.evaluate(() => window.dispatchEvent(new Event("iketerm:hosts-changed")));
+  const row = panel.getByTestId("host-monitor-hm-1");
+  await expect(row).toContainText("Webhook lúc");
+  await expect(row).toContainText("từ chối 3");
+  await row.getByRole("button", { name: /Thao tác cho/ }).click();
+  await page.getByRole("menuitem", { name: "Webhook…" }).click();
+  await expect(setup).toContainText("Đã từ chối 3 lần từ khi host chạy");
+  await expect(setup.getByTestId("webhook-secret")).toHaveCount(0);
+  await expect(setup.getByRole("button", { name: "Tạo secret mới" })).toBeVisible();
+});
+
+test("a host that predates webhooks drops the field, and the app says so instead of a setup that cannot work", async ({ page }) => {
+  const mon = { id: "hm-1", name: "Bugs", repo: "/r/app", on: true, everySec: 300, kind: "custom", tool: "shell", params: { command: "./list.sh" } };
+  await boot(page, {
+    hostNoWebhook: true,
+    wfWorkflows: [{ id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false }],
+    hostWorkflows: true,
+    hostMonitors: { local: [{ ...mon, requests: [], workflow: "wf-fix", prompt: "{{events}}", rule: null, lastError: null }] },
+  } as any);
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  await panel
+    .getByTestId("host-monitor-hm-1")
+    .getByRole("button", { name: /Thao tác cho/ })
+    .click();
+  await expect(page.getByRole("menuitem", { name: "Webhook…" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Sửa…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Không: chỉ chạy theo lịch" }).click();
+  await page.getByRole("menuitemradio", { name: "Linear" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(page.getByText("Host Máy này chưa nhận webhook: dừng host rồi mở lại ikeTerm để cập nhật.")).toBeVisible();
+  await expect(page.getByTestId("webhook-setup")).toHaveCount(0);
 });
 
 test("a host monitor tells when its fetch starts failing, once, and when its rule starts a run, never what came before the app looked", async ({ page }) => {
@@ -9512,7 +9602,7 @@ test("Cài đặt, Trang điện thoại: Tailscale is read, its name offered, s
   await boot(page, {
     phone: {},
     phoneWeb: { enabled: true },
-    tailscale: { installed: true, running: true, name: "mac.tail1234.ts.net", serves: false, funnel: true },
+    tailscale: { installed: true, running: true, name: "mac.tail1234.ts.net", serves: false, funnelTo: 443 },
   } as any);
   await page.getByRole("button", { name: "Cài đặt" }).first().click();
   await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
@@ -9520,7 +9610,7 @@ test("Cài đặt, Trang điện thoại: Tailscale is read, its name offered, s
   const card = page.getByTestId("phone-web-tailscale");
   await expect(card).toContainText("Máy này trong tailnet: mac.tail1234.ts.net.");
   await expect(card).toContainText("Chưa thấy tailscale serve trỏ tới port 47822");
-  await expect(card).toContainText("Funnel đang bật");
+  await expect(card).toContainText("Funnel đang mở trang điện thoại ra Internet công cộng (cổng 443).");
   await expect(card).toContainText("Mở https://mac.tail1234.ts.net trên điện thoại.");
   expect((await callsTo(page, "tailscale_status")).map((c: any) => c.args)).toEqual([{ port: 47822 }]);
   await card.getByRole("button", { name: "Dùng tên này" }).click();
@@ -9528,12 +9618,12 @@ test("Cài đặt, Trang điện thoại: Tailscale is read, its name offered, s
   await expect(page.locator("#set-phone-web-ts")).toHaveValue("mac.tail1234.ts.net");
   await expect(card.getByRole("button", { name: "Dùng tên này" })).toHaveCount(0);
   // serve set up meanwhile: told after "Kiểm tra lại"
-  await setFake(page, { tailscale: { installed: true, running: true, name: "mac.tail1234.ts.net", serves: true, funnel: false } } as any);
+  await setFake(page, { tailscale: { installed: true, running: true, name: "mac.tail1234.ts.net", serves: true, funnelTo: null } } as any);
   await card.getByRole("button", { name: "Kiểm tra lại" }).click();
   await expect(card).toContainText("tailscale serve đang trỏ tới port 47822.");
   await expect(card).not.toContainText("Funnel");
   // not installed
-  await setFake(page, { tailscale: { installed: false, running: null, name: null, serves: null, funnel: false } } as any);
+  await setFake(page, { tailscale: { installed: false, running: null, name: null, serves: null, funnelTo: null } } as any);
   await card.getByRole("button", { name: "Kiểm tra lại" }).click();
   await expect(card).toContainText("Chưa thấy Tailscale trên máy này.");
 });

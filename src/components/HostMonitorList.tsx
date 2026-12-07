@@ -1,4 +1,4 @@
-import { CircleAlert, Ellipsis, Pencil, Play, ShieldCheck, Trash2 } from "lucide-react";
+import { CircleAlert, Ellipsis, Pencil, Play, ShieldCheck, Trash2, Webhook } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -68,6 +68,12 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
                     <Pencil />
                     {tr("Sửa…")}
                   </DropdownMenuItem>
+                  {m.webhook && (
+                    <DropdownMenuItem onSelect={() => hm.setWebhookOf({ hostId: row.hostId, id: m.id })}>
+                      <Webhook />
+                      {tr("Webhook…")}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
@@ -95,6 +101,19 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
               {rule === "on" && <Badge variant="outline">{tr("Tự chạy, tối đa {n}/giờ", { n: m.rule!.perHour })}</Badge>}
               {rule === "void" && <Badge variant="waiting">{tr("Quy tắc mất hiệu lực")}</Badge>}
               {rule === "waiting" && <Badge variant="waiting">{tr("Quy tắc chờ duyệt")}</Badge>}
+              {m.webhook && (
+                <Badge variant={m.webhookSecret && !m.webhookError ? "outline" : "waiting"} title={m.webhookError ?? undefined}>
+                  <Webhook />
+                  {!m.webhookSecret
+                    ? tr("Webhook chưa có secret")
+                    : m.webhookError
+                      ? tr("Webhook không nghe được")
+                      : m.webhookAt
+                        ? tr("Webhook lúc {time}", { time: when(m.webhookAt) })
+                        : tr("Webhook {source}", { source: m.webhook === "github" ? "GitHub" : "Linear" })}
+                </Badge>
+              )}
+              {!!m.webhookRefused && <span>{tr("từ chối {count}", { count: m.webhookRefused })}</span>}
             </div>
             {(rule === "waiting" || rule === "void") && (
               <div className="col-span-2 mt-1 flex items-center gap-2 text-xs text-muted-foreground">

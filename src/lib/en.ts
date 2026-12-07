@@ -2551,8 +2551,6 @@ export const en: Record<string, string> = {
   "tailscale serve đang trỏ tới port {port}.": "tailscale serve points at port {port}.",
   "Chưa thấy tailscale serve trỏ tới port {port}: chạy lệnh bên dưới.": "tailscale serve was not seen pointing at port {port}: run the command below.",
   "Không đọc được cấu hình tailscale serve.": "The tailscale serve configuration could not be read.",
-  "Funnel đang bật trên máy này: những gì tailscale serve phục vụ có thể mở ra Internet công cộng. Trang điện thoại chỉ nên đi trong tailnet.":
-    "Funnel is on for this machine: what tailscale serve serves may be open to the public Internet. The phone page should stay inside the tailnet.",
   "Dùng tên này": "Use this name",
   "Cài Tailscale trên máy này và trên điện thoại, đăng nhập cùng một tài khoản.":
     "Install Tailscale on this machine and on the phone, signed in to the same account.",
@@ -2641,4 +2639,71 @@ export const en: Record<string, string> = {
   "Tải cũ hơn": "Load older",
   "Cổng duyệt": "Gates",
   "Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.": "Stop its terminals and open ikeTerm again to use the new host.",
+  "Host {host} chưa nhận webhook: dừng host rồi mở lại ikeTerm để cập nhật.":
+    "Host {host} does not take webhooks yet: stop the host, then open ikeTerm again to update it.",
+  "Webhook…": "Webhook…",
+  "Webhook chưa có secret": "Webhook has no secret",
+  "Webhook không nghe được": "Webhook port not listening",
+  "Webhook lúc {time}": "Webhook at {time}",
+  "Webhook {source}": "Webhook {source}",
+  "từ chối {count}": "{count} refused",
+  "<tên máy của host>.ts.net": "<host machine name>.ts.net",
+  "Webhook {source} cho {name}": "{source} webhook for {name}",
+  "Mỗi webhook có chữ ký đúng làm monitor chạy ở nhịp kế tiếp, cách nhau ít nhất 30 giây. Host không đọc nội dung webhook.":
+    "Each correctly signed webhook runs the monitor at its next tick, at least 30 seconds apart. The host never reads the webhook's content.",
+  "Tình trạng webhook": "Webhook status",
+  "Host {host} không nghe được webhook: {error}": "Host {host} cannot listen for webhooks: {error}",
+  "Host {host} đang nghe ở cổng {port} trên 127.0.0.1.": "Host {host} listens on port {port} on 127.0.0.1.",
+  "Host {host} chưa nghe webhook.": "Host {host} is not listening for webhooks.",
+  "Đã có secret.": "A secret is set.",
+  "Chưa có secret: mọi webhook đều bị từ chối.": "No secret yet: every webhook is refused.",
+  "Lần nhận cuối: {time}.": "Last received: {time}.",
+  "Chưa nhận webhook nào.": "No webhook received yet.",
+  "Đã từ chối {count} lần từ khi host chạy (chữ ký sai hoặc chưa có secret).":
+    "Refused {count} time since the host started (bad signature or no secret).|Refused {count} times since the host started (bad signature or no secret).",
+  Secret: "Secret",
+  "Tạo secret mới thì secret cũ thôi dùng được: dán secret mới vào webhook trên GitHub.":
+    "A new secret makes the old one stop working: paste the new one into the webhook on GitHub.",
+  "Host tạo một secret ngẫu nhiên và giữ trong máy của nó. ikeTerm chỉ hiện secret này một lần.":
+    "The host makes a random secret and keeps it on its machine. ikeTerm shows it only once.",
+  "Chép secret": "Copy secret",
+  "Chép ngay: đóng hộp này thì không xem lại được.": "Copy it now: once this dialog closes it cannot be shown again.",
+  "Tạo secret mới": "Make a new secret",
+  "Tạo secret": "Make secret",
+  "Linear tạo signing secret cho mỗi webhook. Tạo webhook ở bước 4, rồi dán secret đó vào đây.":
+    "Linear makes a signing secret for each webhook. Create the webhook in step 4, then paste that secret here.",
+  "Signing secret của Linear": "Linear signing secret",
+  "Dán secret mới để thay": "Paste a new secret to replace it",
+  "Lưu secret": "Save secret",
+  "Mở cổng bằng Tailscale Funnel": "Open the port with Tailscale Funnel",
+  "Chạy lệnh này trên máy này. Funnel chỉ mở cổng {public} tới host; trang điện thoại vẫn chỉ trong tailnet.":
+    "Run this command on this machine. Funnel opens only port {public} to the host; the phone page stays inside the tailnet.",
+  "Chạy lệnh này trên máy của host {host}. Funnel chỉ mở cổng {public} tới host.":
+    "Run this command on host {host}'s machine. Funnel opens only port {public} to the host.",
+  "Chép lệnh": "Copy command",
+  "Đang xem Tailscale…": "Looking at Tailscale…",
+  "Tailscale chưa chạy hoặc chưa đăng nhập.": "Tailscale is not running or not signed in.",
+  "Funnel đang mở cổng {public} tới host.": "Funnel opens port {public} to the host.",
+  "Funnel mở host ở cổng {port}, không phải {public}: URL dưới đây không tới.":
+    "Funnel opens the host on port {port}, not {public}: the URL below does not reach it.",
+  "Chưa thấy Funnel mở cổng {public} tới host.": "No Funnel seen opening port {public} to the host.",
+  "Tắt: tailscale funnel --bg --https={public} off": "Off: tailscale funnel --bg --https={public} off",
+  "URL của webhook": "Webhook URL",
+  "Chép URL": "Copy URL",
+  "Thay phần tên máy bằng tên trong tailnet của máy chạy host.": "Replace the machine name with the tailnet name of the machine running the host.",
+  "Tạo webhook trên {source}": "Create the webhook on {source}",
+  "Repo › Settings › Webhooks › Add webhook. Payload URL: URL ở bước 3. Content type: application/json. Secret: secret ở bước 1. Chỉ chọn các sự kiện monitor này đọc, như Issues hay Pull requests.":
+    "Repo › Settings › Webhooks › Add webhook. Payload URL: the URL from step 3. Content type: application/json. Secret: the secret from step 1. Pick only the events this monitor reads, such as Issues or Pull requests.",
+  "Settings › API › Webhooks › New webhook. URL: URL ở bước 3. Chỉ chọn các loại dữ liệu monitor này đọc, như Issues hay Comments.":
+    "Settings › API › Webhooks › New webhook. URL: the URL from step 3. Pick only the data types this monitor reads, such as Issues or Comments.",
+  "Body trên 1 MB bị từ chối, nên chỉ chọn những sự kiện cần.": "A body over 1 MB is refused, so pick only the events you need.",
+  "Mất webhook chỉ làm chậm: monitor vẫn chạy theo lịch của nó.": "A lost webhook only costs time: the monitor still runs on its schedule.",
+  "Chuyển monitor sang host khác thì nó có id mới: cần URL mới và secret mới.":
+    "Moving the monitor to another host gives it a new id: it needs a new URL and a new secret.",
+  "Đánh thức bằng webhook": "Wake by webhook",
+  "Không: chỉ chạy theo lịch": "No: run on the schedule only",
+  "Webhook chỉ làm monitor chạy sớm hơn: host vẫn tự lấy dữ liệu và so sánh, không đọc nội dung webhook. Lưu xong, ikeTerm hướng dẫn tạo secret và mở cổng bằng Tailscale Funnel.":
+    "A webhook only makes the monitor run sooner: the host still fetches and compares by itself and never reads the webhook's content. After saving, ikeTerm walks you through the secret and opening the port with Tailscale Funnel.",
+  "Funnel đang mở trang điện thoại ra Internet công cộng (cổng {port}). Trang điện thoại chỉ nên đi trong tailnet.":
+    "Funnel puts the phone page on the public Internet (port {port}). The phone page should stay inside the tailnet.",
 };
