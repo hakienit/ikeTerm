@@ -10,7 +10,7 @@ import { KIND_META } from "@/components/MonitorPanel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { tr } from "@/lib/i18n";
-import { defaultTemplate, TOOL_NAME, type Item, type Monitor, type MonitorKind, type MonitorTool } from "@/lib/monitor";
+import { defaultTemplate, fetchesText, TOOL_NAME, type Item, type Monitor, type MonitorKind, type MonitorTool } from "@/lib/monitor";
 import { dryRun } from "@/lib/useMonitors";
 import { cn } from "@/lib/utils";
 import { KINDS, eventChoices, JQL_PRESETS, STEPS, NO_EVENTS, type Props } from "@/components/monitor-dialog/common";
@@ -209,8 +209,8 @@ export function useMonitorDialog({
     if (kind === "error") params.query = "is:unresolved";
     if (kind === "local") Object.assign(params, { mode: "log", pattern: "ERROR|panicked" });
     if (kind === "agent") Object.assign(params, { when: "idle", include: "last" });
-    // Outside text that can reach agents unasked starts in the inbox (IKE-226); a tab watch tells another tab, which is its point.
-    const deliver = kind === "agent" ? "auto" : "inbox";
+    // Outside text that can reach agents unasked starts in the inbox (IKE-226); a schedule's own prompt and a tab watch go at once.
+    const deliver = fetchesText(kind) ? "inbox" : "auto";
     setM((x) => ({
       ...x,
       // a tab watch runs in the app: this machine's host has no tabs

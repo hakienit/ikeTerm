@@ -104,12 +104,13 @@ Lỗ hổng 2a (điều 2 và 4): hộp tạo monitor chọn sẵn "Trong app", 
 
 - `useMonitorDialog`: monitor mới có `host` là host của máy này và `deliver` là `inbox`.
 - Chọn loại theo dõi tab khi đang chọn host của máy này thì monitor chuyển về chạy trong app. Với host của máy khác, loại này vẫn bị khóa như trước.
-- Chọn loại và tool đặt `deliver` là `inbox` cho mọi loại trừ theo dõi tab. Loại này báo cho một tab khác, nên vẫn là "tự gửi".
-- Cảnh báo dưới ô "Cách gửi" khi chọn "Tự gửi": chữ monitor lấy về vào thẳng tab Claude, không sandbox, không ai duyệt.
-- Thẻ monitor trong app đang "tự gửi" (trừ loại theo dõi tab) có dòng gợi ý và nút Sửa. Không tự đổi gì.
-- Quyết định 4 không cần sửa code: `useHostMonitors` luôn đưa host của máy này vào danh sách, kể cả trước khi host trả lời. Nhận định "ô chọn bị ẩn khi chưa có host" trong `goal-v2.1-check.md` mục 2a chỉ đúng khi danh sách rỗng, điều này không xảy ra từ App.
+- Chọn loại và tool đặt `deliver` là `inbox` cho mọi loại lấy chữ từ bên ngoài (tracker, log, lệnh). Hai loại vẫn "tự gửi": theo dõi tab, vì nó báo cho một tab khác, và lịch chạy (cron), vì nó chỉ gửi mẫu prompt của chính người dùng (`fetchesText` trong `monitor.ts`).
+- Cảnh báo dưới ô "Cách gửi" khi chọn "Tự gửi" cho loại lấy chữ từ bên ngoài: chữ monitor lấy về vào thẳng tab Claude, không sandbox, không ai duyệt.
+- Thẻ monitor trong app đang "tự gửi" (trừ theo dõi tab và lịch chạy) có dòng gợi ý và nút Sửa. Không tự đổi gì.
+- Quyết định 4: câu hỏi dựa trên một nhận định sai. `useHostMonitors` luôn đưa host của máy này vào danh sách, kể cả trước khi host trả lời, nên ô "Chạy ở" luôn hiện. `goal-v2.1-check.md` mục 2a đã được sửa. Chỗ người dùng có thể kẹt là host không có workflow nào: dòng cảnh báo ở bước Target giờ nói quay lại bước Project để chạy trong app.
 
 ### Giới hạn đã biết
 
 - Monitor trong app vẫn chạy bằng timer của React và dừng khi đóng app. Ai chọn "Trong app" vẫn có hành vi cũ.
 - Gợi ý trên thẻ hiện mãi cho monitor "tự gửi", kể cả khi người dùng cố ý chọn như vậy.
+- Ảnh trong `docs/assets/monitor` (chụp bằng `e2e/capture-monitor.spec.ts`, không chạy trên CI) vẫn là mặc định cũ.

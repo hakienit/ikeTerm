@@ -43,7 +43,7 @@ Một phần.
   - Monitor trên host chạy khi app đóng. QA P8 mục 2 đã thử trên app thật.
   - Khi host khởi động lại, các lần chạy dở được đánh dấu `lost` hoặc failed (`tasks.rs` dòng 846, `engine.rs` dòng 671).
 - **Lỗ hổng 2a. Monitor của Desktop vẫn là mặc định.**
-  - Hộp tạo monitor có lựa chọn "Trong app: gửi vào tab Claude" và chọn nó sẵn (`monitor-dialog/steps.tsx` dòng 51 và 54: `m.host?.hostId ?? "app"`). Khi chưa có host nào, ô chọn bị ẩn, nên mọi monitor đều chạy trong app.
+  - Hộp tạo monitor có lựa chọn "Trong app: gửi vào tab Claude" và chọn nó sẵn (`monitor-dialog/steps.tsx` dòng 51 và 54: `m.host?.hostId ?? "app"`). Ô chọn chỉ ẩn khi danh sách host rỗng. Điều này không xảy ra từ App, vì `useHostMonitors` luôn có host của máy này (sửa ngày 2026-12-07, IKE-226).
   - Monitor trong app chạy bằng timer của React (`useMonitors.ts` dòng 206). Nó tự giao issue và mở worktree qua `runWorkflow` (`App.tsx` dòng 837 đến 870). Đóng app thì tất cả dừng.
   - Hàng đợi prompt chỉ nằm trong bộ nhớ (`useQueuedPrompts.ts` dòng 13).
   - Lỗ hổng này chạm cả quyết định 1 và điều 4. Monitor mới trong app mặc định `deliver: "auto"` (`monitor-dialog/MonitorDialog.tsx` dòng 152). Chữ lấy từ tracker được gõ thẳng vào tab Claude khi tab rảnh (`useMonitorBridge.ts` dòng 70 đến 72). Tab đó là tab tương tác, không có sandbox. Không có hàng chờ, không có quy tắc, không ghi `decided_by`. Lần duyệt duy nhất là lúc người dùng tạo monitor.

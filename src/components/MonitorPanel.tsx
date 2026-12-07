@@ -41,7 +41,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { tr } from "@/lib/i18n";
 import { confirmDialog } from "@/components/ConfirmHost";
-import { TOOL_NAME, type EventStatus, type Monitor, type MonitorKind, type MonitorTool } from "@/lib/monitor";
+import { fetchesText, TOOL_NAME, type EventStatus, type Monitor, type MonitorKind, type MonitorTool } from "@/lib/monitor";
 import type { InboxItem, Monitors } from "@/lib/useMonitors";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { HostMonitorList } from "@/components/HostMonitorList";
@@ -558,7 +558,7 @@ function MonitorRow({ m, mon, onEdit, onLog }: { m: Monitor; mon: Monitors; onEd
         <span>{everyText(m)}</span>
         <span>{ago(mon.lastRun[m.id])}</span>
       </div>
-      {m.deliver === "auto" && m.kind !== "agent" && (
+      {m.deliver === "auto" && fetchesText(m.kind) && (
         // made before monitors ran on the host by default (IKE-226): kept as it is, with the safer ways told
         <div className="col-span-2 mt-1 flex items-start gap-2 text-xs text-muted-foreground" data-testid="monitor-auto-hint">
           <span className="min-w-0 flex-1">{tr("Tự gửi vào tab, không ai duyệt. Nên chạy trên host hoặc dùng hộp thư.")}</span>

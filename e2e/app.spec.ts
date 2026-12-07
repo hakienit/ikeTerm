@@ -4631,7 +4631,11 @@ test("a monitor run by this machine's host is saved there with its workflow and 
   await dialog.getByRole("radio", { name: /app/ }).click();
   await dialog.getByRole("button", { name: "Tiếp" }).click();
   // a tab watch stays: picked, it runs in the app, as this machine's host has no tabs
-  await expect(dialog.getByRole("radio", { name: /Agent/ })).toBeEnabled();
+  await dialog.getByRole("radio", { name: /Agent/ }).click();
+  await dialog.getByRole("button", { name: /Project/ }).click();
+  await dialog.getByRole("button", { name: /Trong app/ }).click();
+  await page.getByRole("menuitemradio", { name: /Host của máy này/ }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
   await dialog.getByRole("radio", { name: /Tuỳ chỉnh/ }).click();
   await dialog.getByRole("button", { name: "Tiếp" }).click();
   await dialog.getByRole("button", { name: "Tiếp" }).click();
@@ -5023,6 +5027,9 @@ test("an auto-send monitor sends to a tab that skips permissions, because the us
   expect(paste.id).toBe(id);
   expect(paste.data).toContain("Crash on upload");
   await expect(page.getByRole("button", { name: "Monitor, 1 việc cần xem" })).toHaveCount(0);
+  // kept as the user chose it, with the safer ways told on its card (IKE-226)
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: "Monitor" }).getByTestId("monitor-auto-hint")).toContainText("Nên chạy trên host hoặc dùng hộp thư");
 });
 
 test("a monitor set to the inbox holds its events until the user sends them", async ({ page }) => {
@@ -5205,6 +5212,11 @@ test("an Agent → agent monitor tells the test tab when the fix tab finishes, w
   const paste = (await callsTo(page, "pty_write"))[0].args;
   expect(paste.id).toBe(testTab);
   expect(paste.data).toContain("đã xong lượt.\nFixed HBA-412, 4 tests pass.");
+  // telling another tab is its point: no hint to move it (IKE-226)
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  await expect(panel.getByText("Fix xong")).toBeVisible();
+  await expect(panel.getByTestId("monitor-auto-hint")).toHaveCount(0);
 });
 
 test("a Claude pane header shows model and effort, and its footer shows the context window", async ({ page }) => {

@@ -12,7 +12,7 @@ import { DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
-import { buildPrompt, template, TOOL_NAME, type MonitorKind } from "@/lib/monitor";
+import { buildPrompt, fetchesText, template, TOOL_NAME, type MonitorKind } from "@/lib/monitor";
 import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, settingsArgs, type PermLevel } from "@/lib/workflows";
 import { cn } from "@/lib/utils";
 import type { MonitorDialogState } from "@/components/monitor-dialog/MonitorDialog";
@@ -200,7 +200,9 @@ function HostTarget({ c }: { c: MonitorDialogState }) {
       <div className="grid gap-1.5">
         <Label>{tr("Workflow")}</Label>
         <Select value={run.workflow || null} label={tr("Workflow")} options={hostFlows.map((w) => [w.id, w.name])} onChange={(v) => setRun({ workflow: v })} />
-        {hostFlows.length === 0 && <p className="text-xs text-state-waiting">{tr("Host này chưa có workflow nào.")}</p>}
+        {hostFlows.length === 0 && (
+          <p className="text-xs text-state-waiting">{tr("Host này chưa có workflow nào. Quay lại bước Project để chạy monitor trong app.")}</p>
+        )}
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="mon-tpl">{tr("Mẫu việc cần làm")}</Label>
@@ -343,7 +345,7 @@ function TabTarget({ c }: { c: MonitorDialogState }) {
               desc={tr("Sự kiện chờ trong panel Monitor. Bạn bấm Gửi.")}
             />
           </div>
-          {m.deliver === "auto" && m.kind !== "agent" && (
+          {m.deliver === "auto" && fetchesText(m.kind) && (
             <p className="text-xs text-state-waiting" data-testid="monitor-auto-warning">
               {tr("Tự gửi: chữ monitor lấy về vào thẳng tab Claude, không sandbox, không ai duyệt. Chạy trên host thì mỗi thay đổi chờ bạn duyệt.")}
             </p>

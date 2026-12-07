@@ -2428,7 +2428,8 @@ export const en: Record<string, string> = {
   "Đề xuất chạy gì": "What it proposes to run",
   "Mỗi thay đổi thành một đề xuất chạy workflow trong {folder}, chờ bạn duyệt.":
     "Each change becomes a proposal to run a workflow in {folder}, waiting for your approval.",
-  "Host này chưa có workflow nào.": "This host has no workflow yet.",
+  "Host này chưa có workflow nào. Quay lại bước Project để chạy monitor trong app.":
+    "This host has no workflow yet. Go back to the Project step to run the monitor in the app.",
   "Mẫu việc cần làm": "Task template",
   "Tự chạy không cần duyệt": "Run without approval",
   "Host chạy workflow ngay khi có thay đổi, có sandbox, mỗi lần một lần chạy trong thư mục. Quá số lần mỗi giờ thì đề xuất vào hàng chờ. Quy tắc chỉ chạy sau khi bạn bấm Duyệt quy tắc trên thẻ monitor; sửa monitor thì phải duyệt lại.":

@@ -8,6 +8,9 @@ import { linearError, linearListRequest, parseLinearIssues } from "./linear.ts";
 export type MonitorKind = "issue" | "review" | "ci" | "error" | "local" | "cron" | "agent" | "custom";
 export type MonitorTool = "jira" | "linear" | "gitlab" | "github" | "sentry" | "cron" | "shell" | "agent";
 
+/** Whether what a kind sends a tab comes from outside (a tracker, a log, a command): not a schedule's own prompt or another tab's. */
+export const fetchesText = (kind: MonitorKind) => kind !== "agent" && kind !== "cron";
+
 export type Monitor = {
   id: string;
   name: string;
