@@ -9937,8 +9937,10 @@ test("Bot panel: the bot answers from a snapshot of the host, and what it propos
   const input = (await callsTo(page, "bot_ask"))[0].args.input as string;
   expect(input).toContain('"workflows":[{"id":"wf-ship","name":"Ship"');
   expect(input.endsWith("New message: có gì cần làm?")).toBe(true);
-  // the proposal for a folder that is not an opened repo is no card
+  // the proposal for a folder that is not an opened repo is no card; a run names its workflow as the host does
   await expect(chat.getByTestId("bot-action")).toHaveCount(2);
+  await expect(chat.getByTestId("bot-action").nth(1)).toContainText("Ship");
+  await expect(chat.getByTestId("bot-action").nth(1)).not.toContainText("wf-ship");
   await expect(chat).toContainText("thư mục /etc không phải repo bạn đã mở");
   expect(await callsTo(page, "task_create")).toHaveLength(0);
   await chat.getByTestId("bot-action").first().getByRole("button", { name: "Duyệt" }).dblclick();
@@ -9966,8 +9968,10 @@ test("Bot panel: ⌘⇧K opens and closes it over any view, the conversation is 
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
   await page.keyboard.press("Meta+Shift+KeyK");
   const panel = page.getByTestId("bot-panel");
-  await panel.getByLabel("Tin nhắn cho bot").fill("chạy ship");
-  await panel.getByLabel("Tin nhắn cho bot").press("Enter");
+  // opened by hand, its box takes the keys
+  await expect(panel.getByLabel("Tin nhắn cho bot")).toBeFocused();
+  await page.keyboard.type("chạy ship");
+  await page.keyboard.press("Enter");
   await expect(panel).toContainText("Một lần chạy đề xuất.");
   // closed and opened again on another view: the same conversation
   await page.keyboard.press("Meta+Shift+KeyK");

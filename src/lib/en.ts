@@ -2480,7 +2480,8 @@ export const en: Record<string, string> = {
   "Hỏi về quy trình, lần chạy và task của máy này, hoặc nhờ tạo task, chạy quy trình. Bot đề xuất; bạn duyệt.":
     "Ask about this machine's workflows, runs and tasks, or ask for a task or a run. The bot proposes; you approve.",
   "Bỏ một đề xuất: {why}": "A proposal was dropped: {why}",
-  "Hỏi bot… (Enter gửi, Shift+Enter xuống dòng)": "Ask the bot… (Enter sends, Shift+Enter adds a line)",
+  "Hỏi bot…": "Ask the bot…",
+  "Enter gửi, Shift+Enter xuống dòng": "Enter sends, Shift+Enter adds a line",
   "Hỏi bot về máy này": "Ask the bot about this machine",
   "Bot đang trả lời": "The bot is answering",
   "Đổi độ rộng panel Bot": "Resize the Bot panel",

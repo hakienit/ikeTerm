@@ -4,7 +4,7 @@ Spec chốt 2026-12-06. Người dùng chọn:
 
 - gói sau API cục bộ là bot chat; trong app trước, kênh ngoài để sau (chưa cần);
 - bot là Claude, hiểu câu tự nhiên;
-- chat nằm ở cả Agents › Bot và một khung nổi mở bằng phím tắt;
+- chat nằm ở một panel bên phải, mở bằng nút trên thanh trên cùng hoặc phím tắt (từ IKE-236; trước đó ở Agents › Bot và một khung nổi);
 - việc bot đề xuất được duyệt ngay trong chat, không qua hàng chờ API;
 - chỉ người dùng của app ra lệnh (kênh ngoài, khi có, chỉ nghe tài khoản đã gắn).
 
@@ -43,6 +43,7 @@ Người dùng hỏi bot bằng lời thường: quy trình nào đang chạy, l
 
 - **B1** (IKE-184): cách xem "Bot" ở Agents.
 - **B2** (IKE-185): khung nổi, mở bằng ⌘⇧K (Ctrl+Shift+K ngoài macOS) ở mọi màn. Cùng hội thoại với Agents › Bot.
+- **IKE-236** (2026-12-07): người dùng yêu cầu bỏ cách xem Bot ở Agents. Bot thành panel bên phải như Monitor, đổi được độ rộng, mở bằng nút Bot trên thanh trên cùng hoặc ⌘⇧K. Mở bằng tay thì ô nhập nhận phím ngay. Thẻ đề xuất ghi tên quy trình, không ghi id.
 
 ## 6. Kiểm
 

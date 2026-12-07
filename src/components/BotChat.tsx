@@ -18,14 +18,14 @@ import { LOCAL_HOST, runArgs, type WorkflowSummary } from "@/lib/workflows";
 const isMac = navigator.platform.startsWith("Mac");
 
 /** One proposal of the bot: all it would do, and its button. A Task is made, not started; a run opens the Run workflow dialog. */
-function ActionCard({ a, done, busy, onApprove }: { a: BotAction; done?: string; busy: boolean; onApprove: () => void }) {
+function ActionCard({ a, name, done, busy, onApprove }: { a: BotAction; name?: string; done?: string; busy: boolean; onApprove: () => void }) {
   return (
     <div className="grid min-w-0 gap-1.5 rounded-lg border bg-card p-2.5" data-testid="bot-action">
       <span className="flex min-w-0 items-center gap-2">
         <Badge variant="outline" className="shrink-0">
           {a.type === "run" ? tr("Chạy quy trình") : tr("Task")}
         </Badge>
-        <span className="min-w-0 truncate font-semibold">{a.type === "run" ? a.workflow : a.title}</span>
+        <span className="min-w-0 truncate font-semibold">{a.type === "run" ? (name ?? a.workflow) : a.title}</span>
         {done ? (
           <span className="ml-auto shrink-0 text-muted-foreground">{done}</span>
         ) : (
@@ -63,13 +63,18 @@ function Answering() {
 }
 
 /** The bot (Phase 7, B1): ask in plain words; what it proposes waits for the user's approval here. Its words are plain text. */
-function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repos: string[] }) {
+function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repos: string[]; focus: number }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   /** The card whose approval is being made: it is not approved twice. */
   const [approving, setApproving] = useState<string | null>(null);
   const [running, setRunning] = useState<{ key: string; fixed: FixedRun; workflows: WorkflowSummary[] } | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  // opened by the user (not kept open from the last launch): the box takes the keys
+  useEffect(() => {
+    if (focus > 0) input.current?.focus();
+  }, [focus]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [bot.turns.length, bot.busy]);
@@ -121,10 +126,17 @@ function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repos: stri
             <div key={i} className="flex min-w-0 flex-col gap-2 self-stretch" data-testid="bot-turn-bot">
               <p className="px-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{t.text}</p>
               {t.actions?.map((a, j) => (
-                <ActionCard key={j} a={a} done={bot.done[`${i}:${j}`]} busy={approving !== null} onApprove={() => void approve(`${i}:${j}`, a)} />
+                <ActionCard
+                  key={j}
+                  a={a}
+                  name={a.type === "run" ? bot.names[a.workflow] : undefined}
+                  done={bot.done[`${i}:${j}`]}
+                  busy={approving !== null}
+                  onApprove={() => void approve(`${i}:${j}`, a)}
+                />
               ))}
               {t.refused?.map((r, j) => (
-                <span key={j} className="px-0.5 text-state-waiting">
+                <span key={j} className="px-0.5 [overflow-wrap:anywhere] text-state-waiting">
                   {tr("Bỏ một đề xuất: {why}", { why: tr(r.text, r.params) })}
                 </span>
               ))}
@@ -138,6 +150,7 @@ function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repos: stri
         {(error ?? bot.error) && <Alert variant="destructive">{error ?? bot.error}</Alert>}
         <InputGroup className="h-auto items-end gap-1.5 rounded-xl bg-background p-1.5">
           <InputGroupTextarea
+            ref={input}
             rows={1}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
@@ -147,7 +160,8 @@ function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repos: stri
                 send();
               }
             }}
-            placeholder={tr("Hỏi bot… (Enter gửi, Shift+Enter xuống dòng)")}
+            placeholder={tr("Hỏi bot…")}
+            title={tr("Enter gửi, Shift+Enter xuống dòng")}
             aria-label={tr("Tin nhắn cho bot")}
             className="max-h-40 min-h-8 px-1 py-1.5 text-xs"
           />
@@ -192,7 +206,7 @@ function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repos: stri
 }
 
 /** The bot as a side panel on the right (Phase 7, B2; IKE-236), over any view: the top bar's button or ⌘⇧K. */
-export function BotPanel({ bot, fw, repos, onClose }: { bot: BotState; fw: Framework; repos: string[]; onClose: () => void }) {
+export function BotPanel({ bot, fw, repos, focus, onClose }: { bot: BotState; fw: Framework; repos: string[]; focus: number; onClose: () => void }) {
   const { width, handle } = usePanelWidth("iketerm.botWidth", "right", 400, 320, 720);
   const keys = isMac ? "⌘⇧K" : "Ctrl⇧K";
   return (
@@ -227,7 +241,7 @@ export function BotPanel({ bot, fw, repos, onClose }: { bot: BotState; fw: Frame
           <X />
         </Button>
       </div>
-      <BotChat bot={bot} fw={fw} repos={repos} />
+      <BotChat bot={bot} fw={fw} repos={repos} focus={focus} />
     </aside>
   );
 }

@@ -194,7 +194,10 @@ export default function App() {
   const apiRequests = useApiRequests(hostEpoch);
   const hostMonitors = useHostMonitors(hostEpoch);
   const bot = useBot();
-  const [botOpen, toggleBot] = useStoredToggle("iketerm.botOpen");
+  const [botOpen, toggleBotPanel] = useStoredToggle("iketerm.botOpen");
+  /** How often the user opened the Bot panel: its box takes the keys then, not when it was left open at the last launch. */
+  const [botAsked, setBotAsked] = useState(0);
+  const toggleBot = () => (setBotAsked((n) => n + 1), toggleBotPanel());
   const { fw: framework, ready: frameworkReady, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
   const { jobs, add: addJob, patch: patchJob } = useJobs();
   const { store: assigns, update: updateAssigns, peek: peekAssigns } = useAssignments();
@@ -1547,7 +1550,7 @@ export default function App() {
               onClose={toggleMonitor}
             />
           )}
-          {botOpen && <BotPanel bot={bot} fw={framework} repos={recent} onClose={toggleBot} />}
+          {botOpen && <BotPanel bot={bot} fw={framework} repos={recent} focus={botAsked} onClose={toggleBot} />}
           {previewOpen && !settingsOpen && <PreviewPanel onClose={togglePreview} />}
           {quickOpen && !settingsOpen && (
             <QuickActionsPanel

@@ -31,8 +31,8 @@ async function snapshot(repos: string[]): Promise<BotSnapshot> {
 }
 
 /**
- * The bot's conversation (Phase 7, B1): kept in memory only, one message at a time. Held by the app, so Agents › Bot and the floating
- * panel show the same one.
+ * The bot's conversation (Phase 7, B1): kept in memory only, one message at a time. Held by the app, so closing the Bot panel
+ * (IKE-236) keeps it.
  */
 export function useBot() {
   const [turns, setTurns] = useState<BotTurn[]>([]);
@@ -40,6 +40,8 @@ export function useBot() {
   const [error, setError] = useState<string | null>(null);
   /** Proposals approved, by "turn:action": each is approved once. */
   const [done, setDone] = useState<Record<string, string>>({});
+  /** The host's workflow names, by id, as the last snapshot gave them: a proposal card names its workflow as the user knows it. */
+  const [names, setNames] = useState<Record<string, string>>({});
   const job = useRef<string | null>(null);
   async function ask(message: string, repos: string[]) {
     const m = message.trim();
@@ -55,14 +57,18 @@ export function useBot() {
     try {
       const snap = await snapshot(repos);
       if (stopped()) return;
+      setNames(Object.fromEntries(snap.workflows.map((w) => [w.id, w.name])));
       const answer = await invoke<unknown>("bot_ask", { id, input: botInput(snap, history, m) });
       if (stopped()) return;
       setTurns((t) => [...t, botTurn(answer, { repos, workflows: snap.workflows.map((w) => w.id) })]);
     } catch (e) {
       if (!stopped()) setError(String(e));
     } finally {
-      if (!stopped()) job.current = null;
-      setBusy(false);
+      // a stopped message is no longer this one: a newer one may be busy
+      if (!stopped()) {
+        job.current = null;
+        setBusy(false);
+      }
     }
   }
   return {
@@ -70,11 +76,14 @@ export function useBot() {
     busy,
     error,
     done,
+    names,
     ask,
     cancel: () => {
       const id = job.current;
       if (!id) return;
       job.current = null;
+      // stopped at once: what the process still answers is dropped
+      setBusy(false);
       void invoke("cancel_claude", { id });
     },
     markDone: (key: string, what: string) => setDone((d) => ({ ...d, [key]: what })),
