@@ -118,6 +118,12 @@ pub fn settings(data: &Path) -> Value {
         }
         let profiles = rule_path(&data.join(PROFILES));
         deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({profiles}/*/home/{f})")));
+        // the system account's own: `~/.claude` and `~/.claude.json`
+        if let Some(h) = &home {
+            let claude = rule_path(&h.join(".claude"));
+            deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({claude}/{f})")));
+            deny.push(format!("Edit({})", rule_path(&h.join(".claude.json"))));
+        }
     }
     let mut v = json!({ "permissions": { "deny": deny } });
     if cfg.off {
@@ -204,6 +210,8 @@ mod tests {
             }
             assert!(deny.iter().filter(|r| r.contains(PROFILES)).all(|r| r.starts_with("Edit(") && r.contains("/*/home/")), "the accounts' folders stay readable to the tools");
             assert!(deny.contains(&format!("Edit(/{real}/{PROFILES}/*/home/settings.json)")) && deny.contains(&format!("Edit(/{real}/{PROFILES}/*/home/hooks/**)")));
+            let home = std::env::var("HOME").unwrap();
+            assert!(deny.contains(&format!("Edit(/{home}/.claude/settings.json)")) && deny.contains(&format!("Edit(/{home}/.claude.json)")), "the system account's config");
         }
         // no folder a run may write holds programs of the PATH
         if let Some(path) = std::env::var_os("PATH") {
