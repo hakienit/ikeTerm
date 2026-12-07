@@ -2373,8 +2373,10 @@ export const en: Record<string, string> = {
   "Tự chạy, tối đa {n}/giờ": "Runs by itself, at most {n}/hour",
   "Quy tắc mất hiệu lực": "Rule void",
   "Quy tắc chờ duyệt": "Rule waits for approval",
-  "Duyệt thì host tự chạy {workflow} trong {folder}, không hỏi, tối đa {n} lần mỗi giờ.":
-    "Approved, the host runs {workflow} in {folder} without asking, at most {n} times an hour.",
+  "Duyệt thì host tự chạy {workflow} trong {folder}, không hỏi, tối đa {n} lần mỗi giờ, quyền {level}.":
+    "Approve and the host runs {workflow} in {folder} on its own, without asking, at most {n} times an hour, with {level} permission.",
+  "đọc và sửa file": "read and edit files",
+  "chỉ đọc": "read-only",
   "Duyệt quy tắc": "Approve rule",
   "Gửi token {names} của máy này sang host {host}? Host giữ token để tự lấy dữ liệu, kể cả khi app đóng.":
     "Send this machine's token {names} to host {host}? The host keeps it to fetch by itself, also with the app closed.",
@@ -2382,6 +2384,7 @@ export const en: Record<string, string> = {
   "Chưa gửi token, nên host chưa chạy thử được.": "The token was not sent, so the host could not test the monitor.",
   "Đã lưu, nhưng chưa xoá được bản cũ trên {host}: {error}": "Saved, but the old copy on {host} could not be deleted: {error}",
   "Monitor {name} trên {host} lấy dữ liệu lỗi": "Monitor {name} on {host} failed to fetch",
+  "Quy tắc của monitor trên {host} đã mở {count} lần chạy": "Monitor rules on {host} started {count} runs",
   "Monitor {name} trên {host} tự mở một lần chạy theo quy tắc": "Monitor {name} on {host} started a run by its rule",
   "Trong app: gửi vào tab Claude": "In the app: send to a Claude tab",
   "Host của máy này: chạy cả khi app đóng": "This machine's host: runs with the app closed too",

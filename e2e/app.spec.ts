@@ -4617,6 +4617,56 @@ test("a host monitor tells when its fetch starts failing, once, and when its rul
   // still failing, nothing new: nothing told again
   await page.clock.runFor(16_000);
   expect(await callsTo(page, "notification")).toHaveLength(2);
+  // the panel counts it, and pausing every monitor pauses it on its host
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  await expect(panel).toContainText("1 lỗi");
+  await panel.getByRole("button", { name: "Tạm dừng mọi monitor" }).click();
+  await expect.poll(async () => (await callsTo(page, "host_monitor_save")).map((c) => c.args.monitor.on)).toEqual([false]);
+});
+
+test("rule runs a host started while the app was closed are told as one notice, and only those after the mark", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => localStorage.setItem("iketerm.monitorEventsTold", JSON.stringify({ local: 1 })));
+  const mon = { id: "hm-1", name: "Bugs", repo: "/r/app", on: true, everySec: 300, kind: "custom", tool: "shell", params: {}, requests: [] };
+  const started = (seq: number) => ({ seq, day: "2026-12-07", type: "monitor.started", data: { monitor: "hm-1", run: `r${seq}` } });
+  await boot(page, {
+    hostMonitors: { local: [{ ...mon, workflow: "wf-fix", prompt: "", rule: { perHour: 2 }, ruleOn: true, lastError: null }] },
+    timeline: [1, 2, 3, 4].map(started),
+  } as any);
+  await expect.poll(async () => (await callsTo(page, "notification")).map((c) => c.args.body)).toEqual(["Quy tắc của monitor trên Máy này đã mở 3 lần chạy"]);
+  await page.clock.runFor(16_000);
+  expect(await callsTo(page, "notification")).toHaveLength(1);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("iketerm.monitorEventsTold")!))).toEqual({ local: 4 });
+});
+
+test("a host monitor moved back into the app is saved there and deleted on its host: one owner", async ({ page }) => {
+  const mon = { id: "hm-1", name: "Bugs", repo: "/r/app", on: true, everySec: 300, kind: "custom", tool: "shell", params: { command: "./list.sh" } };
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    hostMonitors: { local: [{ ...mon, requests: [], workflow: "wf-fix", prompt: "{{events}}", rule: null, lastError: null }] },
+  } as any);
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  await panel
+    .getByTestId("host-monitor-hm-1")
+    .getByRole("button", { name: /Thao tác cho/ })
+    .click();
+  await page.getByRole("menuitem", { name: "Sửa…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /Project/ }).click();
+  await dialog.getByRole("button", { name: /Host của máy này/ }).click();
+  await page.getByRole("menuitemradio", { name: /Trong app/ }).click();
+  for (let i = 0; i < 4; i++) await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Chọn…" }).click();
+  await page.getByRole("menuitemradio").first().click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await callsTo(page, "host_monitor_delete")).map((c) => c.args)).toEqual([{ id: "hm-1" }]);
+  await expect.poll(async () => (await callsTo(page, "monitors_save")).at(-1)?.args.json ?? "").toContain("./list.sh");
+  await expect(panel.getByTestId("host-monitor-hm-1")).toHaveCount(0);
 });
 
 test("a monitor run by a remote host asks before this machine's token goes there, once, and is tested and saved on that host", async ({ page }) => {

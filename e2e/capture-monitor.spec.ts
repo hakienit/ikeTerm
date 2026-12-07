@@ -41,3 +41,78 @@ test("b9 delete", async ({ page }) => {
   await page.waitForTimeout(800);
   await page.screenshot({ path: `${OUT}/01-b9-delete${SUF}.png`, clip: { x: 280, y: 200, width: 1080, height: 420 } });
 });
+
+/** A red frame around what changed, as the flow docs show it. */
+const frame = (el: import("@playwright/test").Locator) => el.evaluate((e) => ((e as HTMLElement).style.outline = "3px solid #e11d48"));
+
+const hostMonitor = (over: any) => ({
+  repo: "/r/app",
+  on: true,
+  everySec: 300,
+  kind: "issue",
+  tool: "jira",
+  params: { jql: "project = APP" },
+  requests: [],
+  workflow: "wf-fix",
+  prompt: "{{events}}",
+  lastRun: new Date().toISOString(),
+  lastError: null,
+  ...over,
+});
+
+test("h host monitors", async ({ page }) => {
+  await installTauri(page, {
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build" }],
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false }],
+    hostMonitors: {
+      local: [hostMonitor({ id: "hm-1", name: "Bug Jira mới", rule: { perHour: 2, permissions: { mode: "acceptEdits" } }, ruleOn: false })],
+      h1: [
+        hostMonitor({
+          id: "hm-2",
+          name: "CI nhánh main",
+          kind: "custom",
+          tool: "shell",
+          repo: "/srv/app",
+          lastError: "Host này chưa có token linear:api",
+          rule: { perHour: 2 },
+          ruleOn: true,
+          ruleHash: "x",
+        }),
+      ],
+    },
+  } as any);
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page
+    .getByRole("button", { name: /^Monitor/ })
+    .first()
+    .click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  const list = panel.getByTestId("host-monitors");
+  await expect(list).toContainText("CI nhánh main");
+  await frame(list);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${OUT}/02-h1-host-list${SUF}.png`, clip: { x: 900, y: 40, width: 460, height: 520 } });
+  await list.evaluate((e) => ((e as HTMLElement).style.outline = ""));
+  // the form: where it runs, then the workflow and the rule a host monitor proposes
+  await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /Trong app/ }).click();
+  await page.getByRole("menuitemradio", { name: /Host của máy này/ }).click();
+  await frame(dialog.getByText("Chạy ở", { exact: true }).first().locator(".."));
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUT}/03-h2-run-on${SUF}.png`, clip: { x: 280, y: 100, width: 800, height: 520 } });
+  await dialog.getByRole("radio", { name: /app/ }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("radio", { name: /Tuỳ chỉnh/ }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByLabel("Lệnh", { exact: true }).fill("./list.sh");
+  await dialog.getByRole("button", { name: "Tiếp" }).click();
+  await dialog.getByRole("button", { name: "Chọn…" }).click();
+  await page.getByRole("menuitemradio", { name: "Fix" }).click();
+  await dialog.getByRole("checkbox", { name: "Tự chạy không cần duyệt" }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUT}/04-h3-workflow-rule${SUF}.png`, clip: { x: 280, y: 60, width: 800, height: 700 } });
+});

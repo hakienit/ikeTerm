@@ -46,6 +46,7 @@ import type { InboxItem, Monitors } from "@/lib/useMonitors";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { HostMonitorList } from "@/components/HostMonitorList";
 import type { HostMonitorRow, HostMonitors } from "@/lib/hostMonitors";
+import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
 /** Look of each kind and tool, shared with the dialog. Colours stay the same in every theme */
@@ -195,10 +196,17 @@ export function MonitorPanel({ monitors: mon, hostMonitors, onEditHost, onNew, o
     return m && inRepo(m.repo);
   });
   const unread = inbox.filter((i) => !i.read);
-  const running = mon.monitors.filter((m) => m.on && !mon.errors[m.id]).length;
-  const failed = mon.monitors.filter((m) => mon.errors[m.id]).length;
-  const paused = mon.monitors.filter((m) => !m.on).length;
-  const allOff = mon.monitors.length > 0 && mon.monitors.every((m) => !m.on);
+  // the counts and the pause button take the hosts' monitors too: the user sees one list
+  const hosted = (hostMonitors?.rows ?? []).map((r) => r.monitor);
+  const running = mon.monitors.filter((m) => m.on && !mon.errors[m.id]).length + hosted.filter((m) => m.on && !m.lastError).length;
+  const failed = mon.monitors.filter((m) => mon.errors[m.id]).length + hosted.filter((m) => m.lastError).length;
+  const paused = mon.monitors.filter((m) => !m.on).length + hosted.filter((m) => !m.on).length;
+  const total = mon.monitors.length + hosted.length;
+  const allOff = total > 0 && mon.monitors.every((m) => !m.on) && hosted.every((m) => !m.on);
+  function setAllOn(on: boolean) {
+    mon.setAllOn(on);
+    for (const r of hostMonitors?.rows ?? []) if (r.monitor.on !== on) hostMonitors!.save(r.hostId, { ...r.monitor, on }).catch((e) => toast.error(String(e)));
+  }
 
   return (
     <aside
@@ -271,10 +279,10 @@ export function MonitorPanel({ monitors: mon, hostMonitors, onEditHost, onNew, o
         <Button
           variant="outline"
           size="icon-sm"
-          disabled={mon.monitors.length === 0}
+          disabled={total === 0}
           aria-label={allOff ? tr("Bật lại mọi monitor") : tr("Tạm dừng mọi monitor")}
           title={allOff ? tr("Bật lại mọi monitor") : tr("Tạm dừng mọi monitor")}
-          onClick={() => mon.setAllOn(allOff)}
+          onClick={() => setAllOn(allOff)}
         >
           {allOff ? <Play /> : <Pause />}
         </Button>

@@ -96,3 +96,16 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 | M3 | Monitor của host: lưu, lịch, chạy lệnh, so sánh, đề xuất; host không tự tắt | IKE-209 |
 | M4 | Quy tắc duyệt sẵn (đã làm) | IKE-210 |
 | M5 | Giao diện: chạy trên host, quy tắc, gửi token, hàng chờ của host từ xa (đã làm), bộ lọc dòng thời gian (đã làm) | IKE-211 |
+
+### M5b, M5c: giao diện và thông báo (đã làm)
+
+- Form monitor có ô "Chạy ở": trong app, host của máy này, hoặc một host xa (gõ thư mục trên máy đó). Monitor chỉ có một chủ: lưu ở nơi mới trước, rồi xoá bản ở nơi cũ. Xoá bản cũ lỗi thì báo, bản mới vẫn giữ.
+- Bước "Đích & cách gửi" của monitor trên host: workflow của host đó, mẫu việc, người tạo, và quy tắc tự chạy (số lần mỗi giờ, quyền). Quy tắc chờ nút "Duyệt quy tắc" trên thẻ. Dòng duyệt nêu tên workflow, thư mục, số lần và quyền.
+- `jiraHost` chỉ ghi cho monitor Jira, vì nó nằm trong hash của quy tắc.
+- Token gửi sang host xa chỉ sau hộp xác nhận, một lần cho mỗi host và token. Lưu lại token trong Cài đặt thì hỏi lại. Host báo thiếu token thì lần chạy thử sau hỏi lại.
+- Số đếm của panel và nút "Tạm dừng mọi monitor" tính cả monitor trên host.
+- Thông báo (tắt khi tắt thông báo "chờ"):
+  - Một monitor bắt đầu lấy dữ liệu lỗi: báo một lần. Lỗi đã có khi mở app chỉ hiện trên thẻ.
+  - Quy tắc mở một lần chạy: đọc `monitor.started` trong nhật ký của host, sau mốc `seq` lưu cho mỗi host (`iketerm.monitorEventsTold`). Lần đầu chỉ đánh dấu mốc. Nhiều lần chạy mới trong một lượt đọc thì gộp thành một thông báo.
+  - Đề xuất mới: báo qua hàng chờ như trước.
+- Còn mở: monitor chuyển chỗ bắt đầu lại từ mốc mới; host chạy thử trong 15 giây, app trong 30 giây.

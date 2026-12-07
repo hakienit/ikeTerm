@@ -42,7 +42,7 @@ export type HostMonitor = {
 export type HostRun = { hostId: string; id: string; workflow: string; rule: MonitorRule | null };
 
 /** A host monitor with the host that keeps it. */
-export type HostMonitorRow = { hostId: string; hostName: string; monitor: HostMonitor };
+export type HostMonitorRow = { hostId: string; hostName: string; monitor: HostMonitor; workflowName: string };
 
 export const hostArgs = (hostId: string) => (hostId === LOCAL_HOST ? {} : { hostId });
 
@@ -150,6 +150,7 @@ async function ruleStarts(hostId: string): Promise<string[]> {
   const fresh = after == null || page.head < after;
   told[hostId] = !fresh && page.events.length === PAGE ? page.events[PAGE - 1].seq : page.head;
   localStorage.setItem(TOLD, JSON.stringify(told));
+  // ponytail: each ask parses the host's log file of today; keep a tail cursor on the host if that is ever slow
   return fresh ? [] : page.events.map((e) => e.data?.monitor ?? "");
 }
 
@@ -165,11 +166,22 @@ export function useHostMonitors(epoch: number) {
   const show = () => setRows(hosts.current.flatMap((h) => byHost.current[h.id] ?? []));
 
   const failing = useRef<Record<string, boolean>>({});
+  /** Each host's workflow names, read once a rule names one not known yet. */
+  const flowNames = useRef<Record<string, Record<string, string>>>({});
+  /** The hosts whose log is being read: two asks at once would tell the same runs twice. */
+  const reading = useRef(new Set<string>());
 
   const one = useCallback(async (h: { id: string; name: string }) => {
     const list = await invoke<HostMonitor[]>("host_monitor_list", hostArgs(h.id)).catch(() => null);
     if (!list) return;
-    byHost.current[h.id] = list.map((monitor) => ({ hostId: h.id, hostName: h.name, monitor }));
+    const named = () =>
+      (byHost.current[h.id] = list.map((monitor) => ({
+        hostId: h.id,
+        hostName: h.name,
+        monitor,
+        workflowName: flowNames.current[h.id]?.[monitor.workflow] ?? monitor.workflow,
+      })));
+    named();
     show();
     const tell = (text: string) => notifyOn("waiting") && notifyDone(text).catch(console.error);
     // a fetch that starts failing is told once; one that failed when first seen is on its card
@@ -178,10 +190,26 @@ export function useHostMonitors(epoch: number) {
       if (failing.current[key] === false && m.lastError) tell(tr("Monitor {name} trên {host} lấy dữ liệu lỗi", { name: m.name, host: h.name }));
       failing.current[key] = !!m.lastError;
     }
-    if (!list.some((m) => m.rule)) return;
-    for (const id of await ruleStarts(h.id)) {
-      const name = list.find((m) => m.id === id)?.name ?? id;
-      tell(tr("Monitor {name} trên {host} tự mở một lần chạy theo quy tắc", { name, host: h.name }));
+    const ruled = list.filter((m) => m.rule);
+    if (!ruled.length) return;
+    // a rule names the workflow it starts by its name, as the user approves it
+    if (ruled.some((m) => !flowNames.current[h.id]?.[m.workflow])) {
+      const flows = await invoke<{ id: string; name: string }[]>("workflow_list", hostArgs(h.id)).catch(() => null);
+      if (flows) {
+        flowNames.current[h.id] = Object.fromEntries(flows.map((f) => [f.id, f.name]));
+        if (byHost.current[h.id]?.[0]?.monitor === list[0]) (named(), show());
+      }
+    }
+    if (reading.current.has(h.id)) return;
+    reading.current.add(h.id);
+    try {
+      const ids = await ruleStarts(h.id);
+      // a night of runs, read as the app opens again, is one notice
+      if (ids.length > 1) tell(tr("Quy tắc của monitor trên {host} đã mở {count} lần chạy", { host: h.name, count: ids.length }));
+      else if (ids.length === 1)
+        tell(tr("Monitor {name} trên {host} tự mở một lần chạy theo quy tắc", { name: list.find((m) => m.id === ids[0])?.name ?? ids[0], host: h.name }));
+    } finally {
+      reading.current.delete(h.id);
     }
   }, []);
 

@@ -99,10 +99,11 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
             {(rule === "waiting" || rule === "void") && (
               <div className="col-span-2 mt-1 flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="min-w-0 flex-1">
-                  {tr("Duyệt thì host tự chạy {workflow} trong {folder}, không hỏi, tối đa {n} lần mỗi giờ.", {
-                    workflow: m.workflow,
+                  {tr("Duyệt thì host tự chạy {workflow} trong {folder}, không hỏi, tối đa {n} lần mỗi giờ, quyền {level}.", {
+                    workflow: row.workflowName,
                     folder: basename(m.repo),
                     n: m.rule!.perHour,
+                    level: m.rule!.permissions?.deny?.includes("Edit") ? tr("chỉ đọc") : tr("đọc và sửa file"),
                   })}
                 </span>
                 <Button size="xs" variant="outline" onClick={() => act(() => hm.approveRule(row.hostId, m.id))}>
