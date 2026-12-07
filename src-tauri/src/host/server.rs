@@ -294,6 +294,18 @@ impl Server {
             Command::MonitorDelete(a) => answer(id, self.tasks().and_then(|t| t.monitor_delete(&a.id, name)).map(|_| Empty {})),
             Command::MonitorRun(a) => answer(id, self.tasks().and_then(|t| t.monitor_run(&a.id, name)).map(|_| Empty {})),
             Command::MonitorSecretSet(a) => answer(id, self.tasks().and_then(|t| t.monitor_secret_set(&a, name)).map(|_| Empty {})),
+            // off this connection's thread: a fetch may take seconds, and the Desktop's other commands go on meanwhile
+            Command::MonitorTest(a) => match self.tasks().cloned() {
+                Err(e) => Response::from_error(id, e),
+                Ok(t) => {
+                    let (out, name) = (out.clone(), name.to_string());
+                    std::thread::spawn(move || {
+                        let items = t.monitor_test(&a, &name).map(|l| MonitorTestOk { items: l.into_iter().filter_map(|i| serde_json::to_value(i).ok()).collect() });
+                        let _ = out.send(Frame::Res(answer(id, items)));
+                    });
+                    return;
+                }
+            },
             Command::MonitorRuleApprove(a) => answer(id, self.tasks().and_then(|t| t.monitor_rule_approve(&a.id, name)).map(|monitor| HostMonitorOk { monitor })),
             Command::PhoneStatus(_) => answer(id, self.tasks().and_then(|t| t.phone_status(name))),
             Command::PhonePair(a) => answer(id, self.tasks().and_then(|t| t.phone_pair(&a.user_id, name))),

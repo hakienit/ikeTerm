@@ -26,13 +26,14 @@ const KINDS = {
   flows: ["wfrun.", "plan."],
   gates: ["gate."],
   sessions: ["session.", "agent.", "client.", "state."],
-  host: ["host.", "api.", "phone.", "ext."],
+  monitors: ["monitor."],
+  host: ["host.", "api.", "phone.", "ext.", "framework."],
 } as const;
 type Kind = keyof typeof KINDS;
 
 const usd = (n: number) => `$${n < 0.01 && n > 0 ? n.toFixed(4) : n.toFixed(2)}`;
 
-const NAMES = ["title", "run", "plan", "task"];
+const NAMES = ["title", "run", "plan", "task", "monitor"];
 const STATES = ["status", "state", "at", "stepState", "observed", "outcome", "reason"];
 
 /** What a line says in a few words: what it is about (a title, else an id), its state, what a run cost; else its plain fields. */
@@ -194,6 +195,7 @@ export function HostTimelineView({ epoch }: { epoch: number }) {
             ["flows", tr("Quy trình và Plan")],
             ["gates", tr("Cổng duyệt")],
             ["sessions", tr("Terminal")],
+            ["monitors", tr("Monitor")],
             ["host", tr("Host và tích hợp")],
           ]}
         />

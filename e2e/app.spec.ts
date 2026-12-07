@@ -9405,6 +9405,42 @@ test("Agents, Task: requests from the API wait in a queue, a Task is approved at
   await expect(queue).toHaveCount(0);
 });
 
+test("Agents, Task: a remote host's monitor proposal waits in the same queue, names its host and is decided on that host", async ({ page }) => {
+  const proposal = {
+    id: "req-m",
+    tokenId: "monitor:hm-1",
+    tokenName: "Nightly issues",
+    kind: "run",
+    body: { workflow: "wf-fix", task: "Fix HBA-2", ticket: "HBA-2", cwd: "/srv/app" },
+    state: "pending",
+    createdAt: "2026-12-07T10:00:00Z",
+  };
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [],
+    wfRuns: [],
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build" }],
+    remote: {
+      h1: { workflows: [{ id: "wf-fix", name: "Fix", description: "", stages: 1, steps: 1, builtin: false }], runs: [], gates: [], requests: [proposal] },
+    },
+    api: { tokens: [], requests: [] },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const row = page.getByTestId("api-request-req-m");
+  await expect(row).toContainText("từ monitor Nightly issues trên Build box");
+  await expect(row).not.toContainText("không phải repo bạn đã mở");
+  await expect.poll(async () => (await callsTo(page, "notification")).map((c) => c.args.body)).toContain("1 đề xuất đang chờ bạn duyệt");
+  await row.getByRole("button", { name: "Duyệt" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("fixed-workflow")).toHaveText("Fix");
+  await expect(dialog.getByTestId("fixed-cwd")).toContainText("/srv/app");
+  await dialog.getByRole("button", { name: "Duyệt và chạy" }).click();
+  const run = (await callsTo(page, "api_request_approve"))[0].args;
+  expect(run).toMatchObject({ hostId: "h1", id: "req-m", run: { workflow: "wf-fix", cwd: "/srv/app" } });
+  await expect(row).toHaveCount(0);
+});
+
 test("Agents, Task: an approval of the last API request that fails is still told", async ({ page }) => {
   await boot(page, {
     api: {

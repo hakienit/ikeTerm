@@ -2,7 +2,7 @@
 //! fetch on its interval or its cron, even with the app closed, reads it (`monitor_parse.rs`), and proposes what changed into its queue.
 //! A monitor is a command run on a schedule outside the sandbox: only a proven Desktop saves, runs or deletes one.
 use super::{err, from_store, Tasks};
-use crate::host::monitor_parse::{diff, Change, Kind, Snapshot};
+use crate::host::monitor_parse::{diff, Change, Item, Kind, Snapshot};
 use crate::host::store::{Owner, MONITOR_PREFIX};
 use crate::host::runtime::claude::sandbox;
 use crate::host::time::now_iso;
@@ -25,6 +25,7 @@ const EVERY_MIN: u64 = 60;
 const RULE_PER_HOUR_MAX: u32 = 20;
 const EVERY_MAX: u64 = 24 * 3600;
 const FETCH_SECS: u64 = 60;
+const TEST_SECS: u64 = 15;
 const TICK: Duration = Duration::from_secs(5);
 /// One event in a task, and its link, at most: with a template of `PROMPT_MAX` the task stays under `TASK_MAX`.
 const EVENT_MAX: usize = 4000;
@@ -144,15 +145,19 @@ fn fenced(text: &str, max: usize) -> String {
 }
 
 /// The outputs of a monitor's fetch, or why it failed, which may hold a token: `unsecret` it before it is kept or logged.
-fn fetch(dir: &Path, m: &HostMonitor) -> Result<Vec<String>, String> {
+fn fetch(dir: &Path, m: &HostMonitor, secs: u64) -> Result<Vec<String>, String> {
     let mut outputs = vec![];
     for r in &m.requests {
-        let token = r.secret.as_deref().and_then(|n| crate::keychain::get(dir, n));
-        let out = crate::fetch::exec(Some(m.repo.clone()), r.argv.clone(), r.stdin.clone(), token, Some(FETCH_SECS))?;
+        // a token that is not here fails the fetch, before a command runs without it
+        let token = match r.secret.as_deref() {
+            Some(n) => Some(crate::keychain::get(dir, n).ok_or_else(|| tr(format!("Host này chưa có token {n}"), format!("token {n} is not on this host")))?),
+            None => None,
+        };
+        let out = crate::fetch::exec(Some(m.repo.clone()), r.argv.clone(), r.stdin.clone(), token, Some(secs))?;
         if out.code != Some(0) {
             let why = out.stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
             return Err(match out.code {
-                None => tr(format!("{} chạy quá {FETCH_SECS} giây", r.argv[0]), format!("{} ran over {FETCH_SECS} seconds", r.argv[0])),
+                None => tr(format!("{} chạy quá {secs} giây", r.argv[0]), format!("{} ran over {secs} seconds", r.argv[0])),
                 Some(c) => format!("{} exit {c}: {why}", r.argv[0]),
             });
         }
@@ -166,6 +171,33 @@ fn unsecret(dir: &Path, m: &HostMonitor, why: &str) -> String {
     let tokens = m.requests.iter().filter_map(|r| r.secret.as_deref()).filter_map(|n| crate::keychain::get(dir, n)).filter(|t| !t.is_empty());
     let why = tokens.fold(why.to_string(), |w, t| w.replace(&t, "***"));
     cut(&why, 300).to_string()
+}
+
+/// The tokens a monitor may name: those the templates of `monitor.ts` and `linear.ts` use. The phone bot's, kept in the same file, is not.
+fn known_secret(name: &str) -> bool {
+    let site = |h: &str| !h.is_empty() && h.len() <= 253 && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c));
+    name == "linear:api" || name.strip_prefix("jira:").or_else(|| name.strip_prefix("sentry:")).is_some_and(site)
+}
+
+/// What a monitor runs and how it reads it can run on a host: its folder, its kind, its commands, the tokens they name.
+fn check_fetch(m: &HostMonitor) -> Result<(), ErrorBody> {
+    if !Path::new(&m.repo).is_absolute() || m.repo.len() > crate::host::store::PATH_MAX {
+        return Err(bad("the folder of a monitor is an absolute path"));
+    }
+    kind_of(m).check().map_err(|_| bad(format!("a {} monitor of {} cannot run on a host", m.kind, m.tool)))?;
+    if m.requests.len() > REQUESTS_MAX || m.requests.iter().any(|r| r.argv.is_empty() || r.argv.iter().chain(r.stdin.iter()).any(|a| a.len() > ARG_MAX)) {
+        return Err(bad(format!("at most {REQUESTS_MAX} fetches, each a command of arguments of at most {ARG_MAX} bytes")));
+    }
+    if m.requests.iter().filter_map(|r| r.secret.as_deref()).any(|n| !known_secret(n)) {
+        return Err(bad("a fetch names a token that is not a tracker's"));
+    }
+    if m.kind == "cron" && m.params.get("cron").is_none_or(|c| c.split_whitespace().count() != 5) {
+        return Err(bad("a schedule is a cron of five fields"));
+    }
+    if m.kind != "cron" && m.requests.is_empty() {
+        return Err(bad("a monitor fetches something"));
+    }
+    Ok(())
 }
 
 /// What a rule is approved on: the whole monitor but its name, whether it is on, how often it runs, and what the host keeps of it. A
@@ -230,7 +262,7 @@ impl Tasks {
         let (m, snapshot) = (&m, snapshot.as_deref());
         let at = now_iso();
         let k = kind_of(m);
-        let seen = fetch(self.store.dir(), m).and_then(|outputs| {
+        let seen = fetch(self.store.dir(), m, FETCH_SECS).and_then(|outputs| {
             let items = k.items(&outputs)?;
             Ok((outputs, items))
         });
@@ -327,6 +359,23 @@ impl Tasks {
         })())
     }
 
+    /// What a monitor would see now, run once as the host runs it, with nothing kept: the Desktop's test of a monitor before it saves it.
+    /// For a schedule, its command's output.
+    pub fn monitor_test(&self, m: &HostMonitor, client: &str) -> Result<Vec<Item>, ErrorBody> {
+        if client != CLIENT_DESKTOP {
+            return Err(forbidden());
+        }
+        check_fetch(m)?;
+        // the Desktop waits 20 s for an answer
+        let secs = (TEST_SECS / m.requests.len().max(1) as u64).max(1);
+        let outputs = fetch(self.store.dir(), m, secs).map_err(|why| bad(unsecret(self.store.dir(), m, &why)))?;
+        if m.kind == "cron" {
+            let out = outputs.join("\n").trim().to_string();
+            return Ok(if out.is_empty() { vec![] } else { vec![Item { id: "output".into(), title: cut(&out, 300).into(), ..Default::default() }] });
+        }
+        kind_of(m).items(&outputs).map_err(|why| bad(unsecret(self.store.dir(), m, &why)))
+    }
+
     pub fn monitor_list(&self, client: &str) -> Result<Vec<HostMonitor>, ErrorBody> {
         if client != CLIENT_DESKTOP {
             return Err(forbidden());
@@ -360,22 +409,10 @@ impl Tasks {
         if name.is_empty() || name.chars().count() > 80 {
             return Err(bad("a monitor needs a name of at most 80 characters"));
         }
-        if !Path::new(&m.repo).is_absolute() || m.repo.len() > crate::host::store::PATH_MAX {
-            return Err(bad("the folder of a monitor is an absolute path"));
-        }
-        kind_of(m).check().map_err(|_| bad(format!("a {} monitor of {} cannot run on a host", m.kind, m.tool)))?;
         if m.kind != "cron" && !(EVERY_MIN..=EVERY_MAX).contains(&m.every_sec) {
             return Err(bad(format!("a monitor runs every {EVERY_MIN} seconds to every day")));
         }
-        if m.requests.len() > REQUESTS_MAX || m.requests.iter().any(|r| r.argv.is_empty() || r.argv.iter().chain(r.stdin.iter()).any(|a| a.len() > ARG_MAX)) {
-            return Err(bad(format!("at most {REQUESTS_MAX} fetches, each a command of arguments of at most {ARG_MAX} bytes")));
-        }
-        if m.kind == "cron" && m.params.get("cron").is_none_or(|c| c.split_whitespace().count() != 5) {
-            return Err(bad("a schedule is a cron of five fields"));
-        }
-        if m.kind != "cron" && m.requests.is_empty() {
-            return Err(bad("a monitor fetches something"));
-        }
+        check_fetch(m)?;
         if m.rule.as_ref().is_some_and(|r| !(1..=RULE_PER_HOUR_MAX).contains(&r.per_hour)) {
             return Err(bad(format!("a rule starts 1 to {RULE_PER_HOUR_MAX} runs an hour")));
         }
@@ -432,7 +469,7 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(forbidden());
         }
-        if !crate::fetch::safe_secret(&s.name) || !crate::fetch::safe_secret(&s.value) || s.name.len() > 200 || s.value.len() > 8192 {
+        if !known_secret(&s.name) || !crate::fetch::safe_secret(&s.value) || s.value.len() > 8192 {
             return Err(bad("the token or its name has characters that are not allowed"));
         }
         crate::keychain::set(self.store.dir(), &s.name, &s.value).map_err(|_| err(ErrorCode::Internal, "the token could not be kept"))?;
@@ -755,7 +792,19 @@ mod tests {
             requests: vec![MonitorRequest { argv: vec!["/bin/sh".into(), "-c".into(), "cat >&2; exit 1".into()], stdin: Some("token {{secret}}".into()), secret: Some("jira:x".into()) }],
             ..Default::default()
         };
-        let why = unsecret(&d, &m, &fetch(&d, &m).unwrap_err());
+        // only a tracker's token is kept for a monitor: not the phone bot's, which shares the file
+        assert_eq!(t.monitor_secret_set(&MonitorSecret { name: "discord:bot".into(), value: "x".into() }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert!(known_secret("jira:a.atlassian.net") && known_secret("sentry:sentry.io:9000") && known_secret("linear:api") && !known_secret("jira:") && !known_secret("jira:a b"));
+        let named = |n: &str| HostMonitor { requests: vec![MonitorRequest { argv: vec!["/bin/echo".into(), "[]".into()], stdin: None, secret: Some(n.into()) }], ..m.clone() };
+        assert_eq!(t.monitor_test(&named("phone:bot"), CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
+        let none = t.monitor_test(&named("sentry:none"), CLIENT_DESKTOP).unwrap_err();
+        assert!(none.message.contains("token sentry:none"), "no command runs without its token: {}", none.message);
+        // the test of a monitor: what it sees now, nothing kept
+        let seen = t.monitor_test(&HostMonitor { requests: vec![MonitorRequest { argv: vec!["/bin/echo".into(), r#"[{"id":"A","state":"open","title":"Alpha"}]"#.into()], ..Default::default() }], ..m.clone() }, CLIENT_DESKTOP).unwrap();
+        assert_eq!((seen.len(), seen[0].title.as_str()), (1, "Alpha"));
+        assert_eq!(t.monitor_test(&m, "hook").unwrap_err().code, ErrorCode::Forbidden);
+        assert!(t.store.monitors().unwrap().is_empty());
+        let why = unsecret(&d, &m, &fetch(&d, &m, FETCH_SECS).unwrap_err());
         assert_eq!(why, "/bin/sh exit 1: token ***", "the token reached the command and not the error");
         // a token across the cut is replaced before the cut
         let long = format!("{}s3cr3t{}", "x".repeat(297), "y".repeat(50));

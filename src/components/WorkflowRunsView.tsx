@@ -512,7 +512,8 @@ export function StartDialog({
   onClose: () => void;
   onStart: (hostId: string, workflow: string, task: string, cwd: string, o: RunStartOptions) => Promise<void>;
 }) {
-  const [hostId, setHostId] = useState(LOCAL_HOST);
+  // a request of the queue is approved on the host that keeps it, the one host it gives
+  const [hostId, setHostId] = useState(fixed && hosts.length === 1 ? hosts[0].id : LOCAL_HOST);
   const host = hosts.find((h) => h.id === hostId) ?? hosts[0];
   const remote = hostId !== LOCAL_HOST;
   const workflows = workflowsOf(hostId);
@@ -526,7 +527,8 @@ export function StartDialog({
   const remoteCwd = remoteCwds[hostId] ?? "";
   const setRemoteCwd = (v: string) => setRemoteCwds((m) => ({ ...m, [hostId]: v }));
   // on another machine the folder is typed: this machine's repos mean nothing there
-  const cwd = remote ? remoteCwd.trim() : localCwd;
+  // a request's folder is its own, on whichever host
+  const cwd = fixed ? fixed.cwd : remote ? remoteCwd.trim() : localCwd;
   const offerImport = needsFramework.includes(hostId);
   const connected = host.state.state === "connected";
   const [busy, setBusy] = useState(false);

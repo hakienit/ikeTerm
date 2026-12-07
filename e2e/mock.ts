@@ -254,6 +254,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
 
     // the runs of the host a command names: this machine's when it names none
     const runsOf = (a: any) => (a.hostId ? state.remote?.[a.hostId]?.runs : state.wfRuns);
+    const queueOf = (a: any): any[] => {
+      const q = a.hostId ? state.remote?.[a.hostId]?.requests : state.api?.requests;
+      if (!q) throw "this host has no proposal queue yet";
+      return q;
+    };
     const handlers: Record<string, (args: any) => unknown> = {
       load_config: () => ({
         presets: state.presets,
@@ -883,10 +888,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         for (const r of state.api!.requests) if (r.tokenId === a.id && r.state === "pending") r.state = "rejected";
         return null;
       },
-      api_request_list: (a) => state.api!.requests.filter((r) => !a.state || r.state === a.state).map((r) => ({ ...r })),
-      api_request_get: (a) => ({ ...state.api!.requests.find((r) => r.id === a.id) }),
+      // a remote host keeps its own queue (`remote[hostId].requests`); one with none does not answer
+      api_request_list: (a) =>
+        queueOf(a)
+          .filter((r: any) => !a.state || r.state === a.state)
+          .map((r: any) => ({ ...r })),
+      api_request_get: (a) => ({ ...queueOf(a).find((r: any) => r.id === a.id) }),
       api_request_approve: (a) => {
-        const r = state.api!.requests.find((x) => x.id === a.id);
+        const r = queueOf(a).find((x: any) => x.id === a.id);
         if (r.state !== "pending") throw `request ${r.id} is decided already`;
         if (state.api!.approveError) {
           r.state = "failed";
@@ -896,7 +905,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return { ...r };
       },
       api_request_reject: (a) => {
-        const r = state.api!.requests.find((x) => x.id === a.id);
+        const r = queueOf(a).find((x: any) => x.id === a.id);
         if (r.state !== "pending") throw `request ${r.id} is decided already`;
         r.state = "rejected";
         return { ...r };

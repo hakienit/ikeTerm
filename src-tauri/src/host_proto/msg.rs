@@ -208,6 +208,8 @@ pub enum Command {
     MonitorSecretSet(MonitorSecret),
     #[serde(rename = "monitor.rule_approve")]
     MonitorRuleApprove(IdRef),
+    #[serde(rename = "monitor.test")]
+    MonitorTest(HostMonitor),
     /// How the host fences the runs it starts (cap "sandbox"), the Desktop only.
     #[serde(rename = "sandbox.get")]
     SandboxGet(Empty),
@@ -448,6 +450,12 @@ pub struct HostMonitorOk {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct HostMonitorsOk {
     pub monitors: Vec<HostMonitor>,
+}
+
+/// What `monitor.test` saw: the items of `monitor_parse.rs` (`id`, `state`, `title`, `url`, `author`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MonitorTestOk {
+    pub items: Vec<serde_json::Value>,
 }
 
 /// A tracker token the host's monitors fill into their fetch. It is never sent back, logged or put in an error.

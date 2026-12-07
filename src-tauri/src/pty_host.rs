@@ -274,6 +274,45 @@ impl LinkCore {
             ))
         }
     }
+    /// Monitors the host runs itself (IKE-209): a host that knows `monitors`.
+    fn monitored(&self) -> Result<&HostClient, String> {
+        self.check()?;
+        if self.client.hello.caps.iter().any(|c| c == CAP_MONITORS) {
+            Ok(&self.client)
+        } else {
+            Err(crate::lang::tr(
+                "host này chưa chạy được monitor; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host cannot run monitors yet; stop its terminals and open ikeTerm again to use the new host",
+            ))
+        }
+    }
+    pub fn monitor_list(&self) -> Result<Vec<HostMonitor>, String> {
+        self.monitored()?.call::<HostMonitorsOk>(Command::MonitorList(Empty {})).map(|o| o.monitors).map_err(failed)
+    }
+    pub fn monitor_save(&self, m: HostMonitor) -> Result<HostMonitor, String> {
+        self.monitored()?.call::<HostMonitorOk>(Command::MonitorSave(m)).map(|o| o.monitor).map_err(failed)
+    }
+    pub fn monitor_delete(&self, id: &str) -> Result<(), String> {
+        self.monitored()?.call::<Empty>(Command::MonitorDelete(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
+    }
+    pub fn monitor_run(&self, id: &str) -> Result<(), String> {
+        self.monitored()?.call::<Empty>(Command::MonitorRun(IdRef { id: id.to_string() })).map(|_| ()).map_err(failed)
+    }
+    pub fn monitor_test(&self, m: HostMonitor) -> Result<Vec<Value>, String> {
+        self.monitored()?.call::<MonitorTestOk>(Command::MonitorTest(m)).map(|o| o.items).map_err(failed)
+    }
+    pub fn monitor_rule_approve(&self, id: &str) -> Result<HostMonitor, String> {
+        self.monitored()?.call::<HostMonitorOk>(Command::MonitorRuleApprove(IdRef { id: id.to_string() })).map(|o| o.monitor).map_err(failed)
+    }
+    /// A token of this machine, sent to a remote host as the user confirmed. This machine's host reads the same data folder: nothing to send.
+    pub fn monitor_secret_push(&self, dir: &Path, name: &str) -> Result<(), String> {
+        let client = self.monitored()?;
+        if !self.remote() {
+            return Ok(());
+        }
+        let value = crate::keychain::get(dir, name).ok_or_else(|| crate::lang::tr(format!("Máy này chưa lưu token {name}"), format!("this machine has no token {name}")))?;
+        client.call::<Empty>(Command::MonitorSecretSet(MonitorSecret { name: name.to_string(), value })).map(|_| ()).map_err(failed)
+    }
     fn apied(&self) -> Result<&HostClient, String> {
         if self.api && !self.remote() {
             Ok(&self.client)
@@ -1097,6 +1136,43 @@ pub fn wfrun_delete(link: State<HostLink>, host_id: Option<String>, id: String) 
 #[tauri::command(async)]
 pub fn workflow_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
     link.core_for(host_id.as_deref())?.workflow_delete(&id)
+}
+
+#[tauri::command(async)]
+pub fn host_monitor_list(link: State<HostLink>, host_id: Option<String>) -> Result<Vec<HostMonitor>, String> {
+    link.core_for(host_id.as_deref())?.monitor_list()
+}
+
+#[tauri::command(async)]
+pub fn host_monitor_save(link: State<HostLink>, host_id: Option<String>, monitor: HostMonitor) -> Result<HostMonitor, String> {
+    link.core_for(host_id.as_deref())?.monitor_save(monitor)
+}
+
+#[tauri::command(async)]
+pub fn host_monitor_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
+    link.core_for(host_id.as_deref())?.monitor_delete(&id)
+}
+
+#[tauri::command(async)]
+pub fn host_monitor_run(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
+    link.core_for(host_id.as_deref())?.monitor_run(&id)
+}
+
+#[tauri::command(async)]
+pub fn host_monitor_test(link: State<HostLink>, host_id: Option<String>, monitor: HostMonitor) -> Result<Vec<Value>, String> {
+    link.core_for(host_id.as_deref())?.monitor_test(monitor)
+}
+
+#[tauri::command(async)]
+pub fn host_monitor_rule_approve(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<HostMonitor, String> {
+    link.core_for(host_id.as_deref())?.monitor_rule_approve(&id)
+}
+
+/// Sends the token `name` of this machine to a remote host, once the user confirmed it in the monitor's form. The token never passes the page.
+#[tauri::command(async)]
+pub fn host_monitor_secret_push(app: AppHandle, link: State<HostLink>, host_id: Option<String>, name: String) -> Result<(), String> {
+    let dir = crate::state::data_dir(&app)?;
+    link.core_for(host_id.as_deref())?.monitor_secret_push(&dir, &name)
 }
 
 #[tauri::command(async)]
