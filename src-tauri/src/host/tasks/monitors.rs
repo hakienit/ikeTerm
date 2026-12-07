@@ -26,7 +26,10 @@ const RULE_PER_HOUR_MAX: u32 = 20;
 const EVERY_MAX: u64 = 24 * 3600;
 const FETCH_SECS: u64 = 60;
 const TEST_SECS: u64 = 15;
+#[cfg(not(test))]
 const TICK: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const TICK: Duration = Duration::from_millis(100);
 /// One event in a task, and its link, at most: with a template of `PROMPT_MAX` the task stays under `TASK_MAX`.
 const EVENT_MAX: usize = 4000;
 const URL_MAX: usize = 1000;
@@ -419,6 +422,10 @@ impl Tasks {
         if m.webhook.as_deref().is_some_and(|w| w != "github" && w != "linear") {
             return Err(bad("a webhook comes from github or linear"));
         }
+        // a schedule fires on each run: woken by every event, it would make the payload the event
+        if m.webhook.is_some() && m.kind == "cron" {
+            return Err(bad("a schedule is not woken by a webhook"));
+        }
         if m.prompt.len() > PROMPT_MAX {
             return Err(bad(format!("the template of a monitor is at most {PROMPT_MAX} bytes")));
         }
@@ -453,6 +460,7 @@ impl Tasks {
             return Err(err(ErrorCode::NotFound, format!("no monitor {id}")));
         }
         let _ = crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(id));
+        self.webhook_forget(id);
         let _ = self.log.append(None, "monitor.deleted", json!({ "monitor": id }));
         Ok(())
     }
@@ -788,7 +796,7 @@ mod tests {
     #[test]
     fn a_signed_webhook_wakes_its_monitor_once_and_anything_else_gets_the_same_refusal() {
         use std::io::{Read, Write};
-        let (t, _log, d) = rig("webhook");
+        let (t, log, d) = rig("webhook");
         let m = HostMonitor {
             name: "Feed".into(),
             repo: d.to_string_lossy().into(),
@@ -803,6 +811,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(t.monitor_save(&HostMonitor { webhook: Some("gitlab".into()), ..m.clone() }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
+        let schedule = HostMonitor { kind: "cron".into(), params: [("cron".to_string(), "0 9 * * *".to_string())].into(), ..m.clone() };
+        assert_eq!(t.monitor_save(&schedule, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs, "a schedule is not woken");
         let saved = t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
         let port = saved.webhook_port.expect("listening");
         assert!(!saved.webhook_secret);
@@ -832,12 +842,12 @@ mod tests {
         let shown = t.monitor_list(CLIENT_DESKTOP).unwrap().remove(0);
         assert_eq!((shown.webhook_refused, shown.webhook_at.is_none(), shown.webhook_secret), (2, true, true));
         // signed: woken once, the mark goes before the run
-        assert_eq!(post(&path, &sign(r#"{"action":"opened"}"#), r#"{"action":"opened"}"#), "202");
+        assert_eq!(post(&path, &sign(r#"{"action":"opened"}"#), r#"{"action":"opened"}"#), "200");
         assert!(t.webhook_woke(&saved.id) && !t.webhook_woke(&saved.id));
         assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].webhook_at.is_some());
         // a monitor that is off is not woken
         t.monitor_save(&HostMonitor { on: false, ..saved.clone() }, CLIENT_DESKTOP).unwrap();
-        assert_eq!(post(&path, &sign("{}"), "{}"), "202");
+        assert_eq!(post(&path, &sign("{}"), "{}"), "200");
         assert!(!t.webhook_woke(&saved.id));
         // a Linear one is signed without the prefix
         t.monitor_save(&HostMonitor { on: true, webhook: Some("linear".into()), ..saved.clone() }, CLIENT_DESKTOP).unwrap();
@@ -845,9 +855,26 @@ mod tests {
         write!(s, "POST {path} HTTP/1.1\r\nLinear-Signature: {}\r\nContent-Length: 2\r\n\r\n{{}}", &sign("{}")["sha256=".len()..]).unwrap();
         let mut out = String::new();
         let _ = s.read_to_string(&mut out);
-        assert!(out.starts_with("HTTP/1.1 202"), "{out}");
+        assert!(out.starts_with("HTTP/1.1 200"), "{out}");
         assert!(t.webhook_woke(&saved.id));
-        // deleting the monitor takes its secret
+        t.monitor_save(&HostMonitor { on: true, ..saved.clone() }, CLIENT_DESKTOP).unwrap();
+        // the schedule runs a woken monitor at its next tick, though its hour is far off
+        t.monitors_start();
+        let count = |kind: &str| log.tail(0, 500).iter().filter(|e| e["type"] == kind).count();
+        let wait = |what: &str, ok: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while !ok() {
+                assert!(std::time::Instant::now() < end, "{what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait("its first run", &|| count("monitor.ran") == 1);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(count("monitor.ran"), 1, "not due for an hour");
+        let woken = count("monitor.woken");
+        assert_eq!(post(&path, &sign("{}"), "{}"), "200");
+        wait("woken and run", &|| count("monitor.woken") == woken + 1 && count("monitor.ran") == 2);
+        // deleting the monitor takes its secret and what the host kept of it
         t.monitor_delete(&saved.id, CLIENT_DESKTOP).unwrap();
         assert!(crate::keychain::get(t.store.dir(), &super::super::webhook::secret_name(&saved.id)).is_none());
     }

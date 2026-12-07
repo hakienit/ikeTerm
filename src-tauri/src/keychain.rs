@@ -72,6 +72,17 @@ pub fn get(dir: &Path, name: &str) -> Option<String> {
     }
 }
 
+/// A token saved by this release only, never looked for in the old keychain: cheap enough to ask on every poll and every request.
+pub fn saved(dir: &Path, name: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        wincred::read(name)
+    }
+    #[cfg(not(windows))]
+    all(dir).ok()?.remove(name)
+}
+
 pub fn set(dir: &Path, name: &str, value: &str) -> Result<(), String> {
     #[cfg(windows)]
     {

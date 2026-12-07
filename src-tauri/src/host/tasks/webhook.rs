@@ -124,7 +124,7 @@ impl Tasks {
             return fail(404, "not found");
         };
         let m = self.store.monitors().ok().and_then(|l| l.into_iter().map(|(m, _)| m).find(|m| m.id == id));
-        let secret = m.as_ref().and_then(|_| crate::keychain::get(self.store.dir(), &secret_name(id)));
+        let secret = m.as_ref().and_then(|_| crate::keychain::saved(self.store.dir(), &secret_name(id)));
         let ok = match (m.as_ref().and_then(|m| m.webhook.as_deref()), secret) {
             (Some("github"), Some(k)) => hub.is_some_and(|sig| sig.starts_with("sha256=") && signed(&k, body, sig)),
             (Some("linear"), Some(k)) => linear.is_some_and(|sig| signed(&k, body, sig)),
@@ -141,7 +141,8 @@ impl Tasks {
         if m.on {
             hooks.woken.lock().unwrap().insert(m.id.clone());
         }
-        (202, json!({ "ok": true }))
+        // Linear takes only a 200 as delivered; GitHub any 2xx
+        (200, json!({ "ok": true }))
     }
 
     /// Whether a webhook woke the monitor and its floor has passed: the mark goes now, before its fetch, so one that comes during the
@@ -155,7 +156,17 @@ impl Tasks {
         }
         woken.remove(id);
         ran.insert(id.to_string(), Instant::now());
+        // the timeline says why a run came off its schedule
+        let _ = self.log.append(None, "monitor.woken", json!({ "monitor": id }));
         true
+    }
+
+    /// A monitor deleted: nothing of it is kept here.
+    pub(super) fn webhook_forget(&self, id: &str) {
+        let hooks = &self.monitors.hooks;
+        hooks.woken.lock().unwrap().remove(id);
+        hooks.ran.lock().unwrap().remove(id);
+        hooks.seen.lock().unwrap().remove(id);
     }
 
     /// What the host says of a monitor's webhook, filled in where it shows a monitor.
@@ -170,7 +181,7 @@ impl Tasks {
             Some(Err(e)) => (None, Some(e)),
             None => (None, None),
         };
-        let secret = crate::keychain::get(self.store.dir(), &secret_name(&m.id)).is_some();
+        let secret = crate::keychain::saved(self.store.dir(), &secret_name(&m.id)).is_some();
         HostMonitor { webhook_secret: secret, webhook_port: port, webhook_error: error, webhook_at: at, webhook_refused: refused, ..m }
     }
 
