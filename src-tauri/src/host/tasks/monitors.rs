@@ -4,6 +4,7 @@
 use super::{err, from_store, Tasks};
 use crate::host::monitor_parse::{diff, Change, Kind, Snapshot};
 use crate::host::store::{Owner, MONITOR_PREFIX};
+use crate::host::runtime::claude::sandbox;
 use crate::host::time::now_iso;
 use crate::host_proto::*;
 use crate::lang::tr;
@@ -21,6 +22,7 @@ const PROMPT_MAX: usize = 8 * 1024;
 /// Proposals of one monitor that wait for the user, at most: more are dropped, and the log says so.
 const PENDING_MAX: usize = 5;
 const EVERY_MIN: u64 = 60;
+const RULE_PER_HOUR_MAX: u32 = 20;
 const EVERY_MAX: u64 = 24 * 3600;
 const FETCH_SECS: u64 = 60;
 const TICK: Duration = Duration::from_secs(5);
@@ -166,6 +168,31 @@ fn unsecret(dir: &Path, m: &HostMonitor, why: &str) -> String {
     cut(&why, 300).to_string()
 }
 
+/// What a rule is approved on: the whole monitor but its name, whether it is on, how often it runs, and what the host keeps of it. A
+/// field added later is bound too.
+fn rule_hash(m: &HostMonitor) -> String {
+    let mut v = serde_json::to_value(m).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        for k in ["name", "on", "everySec", "lastRun", "lastError", "createdAt", "ruleHash", "ruleOn"] {
+            o.remove(k);
+        }
+    }
+    super::api::sha256_hex(&v.to_string())
+}
+
+fn rule_on(m: &HostMonitor) -> bool {
+    m.rule.is_some() && m.rule_hash.as_deref() == Some(rule_hash(m).as_str())
+}
+
+fn shown(m: HostMonitor) -> HostMonitor {
+    HostMonitor { rule_on: rule_on(&m), ..m }
+}
+
+/// Whether the runs of this host are fenced: a rule starts none that is not.
+fn fences(s: &SandboxState) -> bool {
+    !s.set.off && s.missing.is_none()
+}
+
 impl Tasks {
     /// Starts the thread that runs the host's monitors, once. It ends with the host.
     pub fn monitors_start(&self) {
@@ -239,8 +266,21 @@ impl Tasks {
         let owner_id = format!("{MONITOR_PREFIX}{}", m.id);
         let owner = Owner { id: &owner_id, name: &m.name };
         let mut proposed = 0;
+        let mut started = 0;
         for (text, url, ticket) in &lines {
-            let body = json!({ "workflow": m.workflow, "task": task_text(m, &[(text.clone(), url.clone())]), "ticket": ticket, "cwd": m.repo });
+            let task = task_text(m, &[(text.clone(), url.clone())]);
+            match self.rule_start(m, &task, ticket) {
+                Some(Ok(run)) => {
+                    started += 1;
+                    let _ = self.log.append(None, "monitor.started", json!({ "monitor": m.id, "run": run }));
+                    continue;
+                }
+                Some(Err(why)) => {
+                    let _ = self.log.append(None, "monitor.queued", json!({ "monitor": m.id, "reason": why }));
+                }
+                None => {}
+            }
+            let body = json!({ "workflow": m.workflow, "task": task, "ticket": ticket, "cwd": m.repo });
             match self.store.phone_proposal_add(&owner, "run", &body, None, PENDING_MAX) {
                 Ok(Some(r)) => {
                     proposed += 1;
@@ -256,14 +296,57 @@ impl Tasks {
                 }
             }
         }
-        let _ = self.log.append(None, "monitor.ran", json!({ "monitor": m.id, "items": items.len(), "changes": lines.len(), "proposed": proposed, "baseline": snapshot.is_none() && m.kind != "cron" }));
+        let _ = self.log.append(None, "monitor.ran", json!({ "monitor": m.id, "items": items.len(), "changes": lines.len(), "started": started, "proposed": proposed, "baseline": snapshot.is_none() && m.kind != "cron" }));
+    }
+
+    /// A change the monitor's rule starts at once: `None` with no rule, `Err(why)` when it goes to the queue instead (the rule is void,
+    /// the runs would not be fenced, the hour's runs are used up, one still runs in the folder, or the run could not start).
+    fn rule_start(&self, m: &HostMonitor, task: &str, ticket: &str) -> Option<Result<String, String>> {
+        let rule = m.rule.as_ref()?;
+        Some((|| {
+            if !rule_on(m) {
+                return Err("the rule is not approved for the monitor as it is".to_string());
+            }
+            if !fences(&sandbox::state(self.store.dir())) {
+                return Err("the sandbox is off or missing".into());
+            }
+            let by = format!("rule:{}", m.id);
+            let hour_ago = crate::host::time::iso(std::time::SystemTime::now() - Duration::from_secs(3600));
+            let (in_hour, going) = self.store.runs_by(&by, &hour_ago)?;
+            if in_hour >= rule.per_hour as usize {
+                return Err(format!("{in_hour} runs in the last hour"));
+            }
+            if going > 0 {
+                // ponytail: one run of a rule at a time, as runs share the folder; a worktree per run would let them overlap
+                return Err("a run of the rule still runs".into());
+            }
+            let start = WfRunStart { workflow: m.workflow.clone(), task: task.into(), ticket: ticket.into(), cwd: m.repo.clone(), permissions: rule.permissions.clone(), limits: rule.limits.clone(), model: rule.model.clone(), effort: rule.effort.clone(), ..Default::default() };
+            self.wfrun_start_by(&start, &by).map(|r| r.id).map_err(|e| format!("the run did not start: {}", e.message))
+        })())
     }
 
     pub fn monitor_list(&self, client: &str) -> Result<Vec<HostMonitor>, ErrorBody> {
         if client != CLIENT_DESKTOP {
             return Err(forbidden());
         }
-        Ok(self.store.monitors().map_err(from_store)?.into_iter().map(|(m, _)| m).collect())
+        Ok(self.store.monitors().map_err(from_store)?.into_iter().map(|(m, _)| shown(m)).collect())
+    }
+
+    /// The Desktop approves a monitor's rule as the monitor is now. A rule runs with no one watching: it says how far a run may go.
+    pub fn monitor_rule_approve(&self, id: &str, client: &str) -> Result<HostMonitor, ErrorBody> {
+        if client != CLIENT_DESKTOP {
+            return Err(forbidden());
+        }
+        let (mut m, _) = self.store.monitors().map_err(from_store)?.into_iter().find(|(m, _)| m.id == id).ok_or_else(|| err(ErrorCode::NotFound, format!("no monitor {id}")))?;
+        let Some(rule) = &m.rule else { return Err(bad("the monitor has no rule")) };
+        let capped = rule.limits.as_ref().is_some_and(|l| l.max_turns.is_some() || l.max_budget_usd.is_some() || l.max_seconds.is_some());
+        if rule.permissions.is_none() || !capped {
+            return Err(bad("a rule says what its runs may do and where they stop (turns, cost or time)"));
+        }
+        m.rule_hash = Some(rule_hash(&m));
+        self.store.monitor_put(&m, false).map_err(from_store)?;
+        let _ = self.log.append(None, "monitor.rule_approved", json!({ "monitor": m.id, "perHour": rule.per_hour }));
+        Ok(shown(m))
     }
 
     /// Makes (no id) or changes a monitor. A change of what it fetches or how it reads it makes its next run a baseline.
@@ -291,6 +374,9 @@ impl Tasks {
         if m.kind != "cron" && m.requests.is_empty() {
             return Err(bad("a monitor fetches something"));
         }
+        if m.rule.as_ref().is_some_and(|r| !(1..=RULE_PER_HOUR_MAX).contains(&r.per_hour)) {
+            return Err(bad(format!("a rule starts 1 to {RULE_PER_HOUR_MAX} runs an hour")));
+        }
         if m.prompt.len() > PROMPT_MAX {
             return Err(bad(format!("the template of a monitor is at most {PROMPT_MAX} bytes")));
         }
@@ -306,10 +392,12 @@ impl Tasks {
         let id = if m.id.is_empty() { crate::host::store::new_id("hm").map_err(from_store)? } else { m.id.clone() };
         let created_at = old.map(|o| o.created_at.clone()).unwrap_or_else(now_iso);
         let fresh = old.is_none_or(|o| o.requests != m.requests || o.kind != m.kind || o.tool != m.tool || o.params != m.params);
-        let saved = HostMonitor { id, name: name.into(), created_at, last_run: old.and_then(|o| o.last_run.clone()), last_error: old.and_then(|o| o.last_error.clone()), ..m.clone() };
+        // what the rule was approved on is the host's: a save never brings its own
+        let rule_hash = old.and_then(|o| o.rule_hash.clone());
+        let saved = HostMonitor { id, name: name.into(), created_at, last_run: old.and_then(|o| o.last_run.clone()), last_error: old.and_then(|o| o.last_error.clone()), rule_hash, rule_on: false, ..m.clone() };
         self.store.monitor_put(&saved, fresh).map_err(from_store)?;
-        let _ = self.log.append(None, "monitor.saved", json!({ "monitor": saved.id, "on": saved.on, "kind": saved.kind, "tool": saved.tool, "baseline": fresh }));
-        Ok(saved)
+        let _ = self.log.append(None, "monitor.saved", json!({ "monitor": saved.id, "on": saved.on, "kind": saved.kind, "tool": saved.tool, "baseline": fresh, "ruleOn": rule_on(&saved) }));
+        Ok(shown(saved))
     }
 
     pub fn monitor_delete(&self, id: &str, client: &str) -> Result<(), ErrorBody> {
@@ -359,6 +447,7 @@ mod tests {
     use crate::host::{Host, NoObserver, RING_BYTES};
     use chrono::TimeZone;
     use std::sync::Arc;
+    use std::time::Duration;
 
     fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
         let d = std::env::temp_dir().join(format!("iketerm-monitors-{name}-{}", std::process::id()));
@@ -463,6 +552,125 @@ mod tests {
         assert!(pending(&t).is_empty());
         assert!(t.store.request_owner_gone(&format!("monitor:{}", saved.id)));
         t.cancel_all_runs();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The `claude` runtime of a test: it keeps what it was asked and never ends, as a run that still works.
+    struct Hang(Arc<Mutex<Vec<crate::host::runtime::RunRequest>>>);
+    /// Holds the sink: a run whose sink is dropped has exited.
+    struct Held(#[allow(dead_code)] Arc<dyn crate::host::runtime::RunSink>);
+    impl crate::host::runtime::RunHandle for Held {
+        fn cancel(&self) {}
+    }
+    impl crate::host::runtime::RuntimeAdapter for Hang {
+        fn kind(&self) -> &'static str {
+            "claude"
+        }
+        fn caps(&self) -> crate::host::runtime::AdapterCaps {
+            crate::host::runtime::AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+        }
+        fn start(&self, req: crate::host::runtime::RunRequest, sink: Arc<dyn crate::host::runtime::RunSink>) -> Result<Arc<dyn crate::host::runtime::RunHandle>, crate::host::runtime::RuntimeError> {
+            self.0.lock().unwrap().push(req);
+            sink.event(crate::host::runtime::RunEvent::Started { runtime_session: None, version: None });
+            Ok(Arc::new(Held(sink)))
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rule_starts_a_run_within_its_hour_one_at_a_time_and_queues_the_rest() {
+        let d = std::env::temp_dir().join(format!("iketerm-monitors-rule-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let registry = || {
+            let mut r = crate::host::runtime::Registry::new();
+            r.register(Arc::new(Hang(seen.clone())));
+            r
+        };
+        let host = || Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+        let log = EventLog::open(&d.join("events"), 1).unwrap();
+        let t = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host(), registry());
+        t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
+        t.workflow_save(&Workflow { id: "wf-fix".into(), name: "Fix".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        let feed = d.join("feed.json");
+        std::fs::write(&feed, "[]").unwrap();
+        let perms = PermissionsArg { mode: Some("acceptEdits".into()), ..Default::default() };
+        let rule = MonitorRule { per_hour: 2, permissions: Some(perms.clone()), limits: None, model: None, effort: None };
+        let m = HostMonitor {
+            name: "Feed".into(),
+            repo: d.to_string_lossy().into(),
+            every_sec: 60,
+            kind: "custom".into(),
+            tool: "shell".into(),
+            requests: vec![MonitorRequest { argv: vec!["/bin/cat".into(), feed.to_string_lossy().into()], ..Default::default() }],
+            workflow: "wf-fix".into(),
+            prompt: "{{events}}".into(),
+            rule: Some(rule.clone()),
+            rule_hash: Some("brought by the save".into()),
+            rule_on: true,
+            ..Default::default()
+        };
+        assert_eq!(t.monitor_save(&HostMonitor { rule: Some(MonitorRule { per_hour: 21, ..rule.clone() }), ..m.clone() }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
+        let saved = t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
+        assert!(!saved.rule_on && saved.rule_hash.is_none(), "a save never approves its own rule");
+        assert_eq!(t.monitor_rule_approve(&saved.id, "phone").unwrap_err().code, ErrorCode::Forbidden);
+        assert_eq!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs, "a rule with no limit");
+        let limits = LimitsArg { max_turns: Some(7), ..Default::default() };
+        let saved = t.monitor_save(&HostMonitor { rule: Some(MonitorRule { limits: Some(limits.clone()), ..rule.clone() }), ..saved }, CLIENT_DESKTOP).unwrap();
+        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
+        let now = || t.store.monitors().unwrap().remove(0).0;
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        // renamed, turned off and on, run less often: still the rule that was approved
+        let renamed = t.monitor_save(&HostMonitor { name: "Feed 2".into(), on: true, every_sec: 600, ..now() }, CLIENT_DESKTOP).unwrap();
+        assert!(renamed.rule_on);
+
+        if !fences(&sandbox::state(&d)) {
+            // this machine cannot fence a run: a rule starts nothing here, which is what it must do
+            assert_eq!(t.rule_start(&now(), "x", ""), Some(Err("the sandbox is off or missing".into())));
+            let _ = std::fs::remove_dir_all(&d);
+            return;
+        }
+        t.monitor_run_now(&saved.id);
+        std::fs::write(&feed, r#"[{"id":"A","state":"open","title":"Alpha"},{"id":"B","state":"open","title":"Beta"}]"#).unwrap();
+        t.monitor_run_now(&saved.id);
+        let by = format!("rule:{}", saved.id);
+        let runs = t.wfrun_list(&WfRunList::default()).unwrap();
+        assert_eq!(runs.len(), 1, "one change started, the other waits for it");
+        assert_eq!((runs[0].workflow_id.as_str(), runs[0].decided_by.as_str()), ("wf-fix", by.as_str()));
+        assert_eq!(t.get(&runs[0].task_id).unwrap().task.cwd, d.to_string_lossy());
+        let pending = t.store.api_requests(Some("pending")).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(log.tail(0, 500).iter().any(|e| e["type"] == "monitor.queued" && e["data"]["reason"] == "a run of the rule still runs"));
+        let wait = |what: &str, ok: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while !ok() {
+                assert!(std::time::Instant::now() < end, "{what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        wait("the step started", &|| !seen.lock().unwrap().is_empty());
+        let got = seen.lock().unwrap()[0].clone();
+        assert_eq!((got.limits.max_turns, got.permissions.mode.as_deref()), (Some(7), Some("acceptEdits")), "as the rule says");
+        // the second of the hour, once the first ended; the third waits for the next hour, also for a new host
+        t.wfrun_cancel(&runs[0].id).unwrap();
+        wait("the first ended", &|| t.store.runs_by(&by, "").unwrap().1 == 0);
+        let Some(Ok(second)) = t.rule_start(&now(), "x", "") else { panic!("the second of the hour starts") };
+        t.wfrun_cancel(&second).unwrap();
+        wait("the second ended", &|| t.store.runs_by(&by, "").unwrap().1 == 0);
+        let t2 = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host(), registry());
+        assert_eq!(t2.rule_start(&now(), "x", ""), Some(Err("2 runs in the last hour".into())));
+        // a change of what it binds voids it; approved again, it holds
+        let changed = t.monitor_save(&HostMonitor { prompt: "Fix:\n{{events}}".into(), ..now() }, CLIENT_DESKTOP).unwrap();
+        assert!(!changed.rule_on);
+        assert_eq!(t2.rule_start(&now(), "x", ""), Some(Err("the rule is not approved for the monitor as it is".into())));
+        t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap();
+        // the sandbox turned off: nothing starts on its own
+        sandbox::set(&d, &SandboxSet { off: true, domains: vec![] }).unwrap();
+        assert_eq!(t2.rule_start(&now(), "x", ""), Some(Err("the sandbox is off or missing".into())));
+        assert_eq!(t2.rule_start(&HostMonitor { rule: None, ..now() }, "x", ""), None, "no rule: the queue, as before");
         let _ = std::fs::remove_dir_all(&d);
     }
 

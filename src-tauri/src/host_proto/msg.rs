@@ -206,6 +206,8 @@ pub enum Command {
     MonitorRun(IdRef),
     #[serde(rename = "monitor.secret_set")]
     MonitorSecretSet(MonitorSecret),
+    #[serde(rename = "monitor.rule_approve")]
+    MonitorRuleApprove(IdRef),
     /// How the host fences the runs it starts (cap "sandbox"), the Desktop only.
     #[serde(rename = "sandbox.get")]
     SandboxGet(Empty),
@@ -412,6 +414,30 @@ pub struct HostMonitor {
     pub last_error: Option<String>,
     #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
+    pub rule: Option<MonitorRule>,
+    /// What the Desktop approved the rule on (IKE-210): the host's, kept through saves, so a change of anything it binds voids it.
+    #[serde(default)]
+    pub rule_hash: Option<String>,
+    /// The rule starts runs: approved, and nothing it binds changed since. Said by the host, never taken from a save.
+    #[serde(default)]
+    pub rule_on: bool,
+}
+
+/// A rule that starts the run of a monitor's change without asking (IKE-210), at most `perHour` an hour, with these settings and the
+/// `claude` runtime. The workflow, the folder, the fetch and the template it binds are the monitor's.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorRule {
+    pub per_hour: u32,
+    #[serde(default)]
+    pub permissions: Option<PermissionsArg>,
+    #[serde(default)]
+    pub limits: Option<LimitsArg>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

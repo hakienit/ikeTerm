@@ -294,6 +294,7 @@ impl Server {
             Command::MonitorDelete(a) => answer(id, self.tasks().and_then(|t| t.monitor_delete(&a.id, name)).map(|_| Empty {})),
             Command::MonitorRun(a) => answer(id, self.tasks().and_then(|t| t.monitor_run(&a.id, name)).map(|_| Empty {})),
             Command::MonitorSecretSet(a) => answer(id, self.tasks().and_then(|t| t.monitor_secret_set(&a, name)).map(|_| Empty {})),
+            Command::MonitorRuleApprove(a) => answer(id, self.tasks().and_then(|t| t.monitor_rule_approve(&a.id, name)).map(|monitor| HostMonitorOk { monitor })),
             Command::PhoneStatus(_) => answer(id, self.tasks().and_then(|t| t.phone_status(name))),
             Command::PhonePair(a) => answer(id, self.tasks().and_then(|t| t.phone_pair(&a.user_id, name))),
             Command::PhoneEnable(a) => answer(id, self.tasks().and_then(|t| t.phone_enable(a.enabled, name))),

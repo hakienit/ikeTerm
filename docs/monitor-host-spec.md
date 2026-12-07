@@ -48,6 +48,11 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 - Số lần mỗi giờ đếm từ các lần chạy đã lưu, nên khởi động lại host không đặt lại số đếm. Quá giới hạn thì đề xuất vào hàng chờ.
 - `decided_by` của lần chạy là id của quy tắc. Cổng duyệt giữa các giai đoạn vẫn cần Desktop.
 - Trên host có sandbox tắt hoặc thiếu (IKE-202), quy tắc không chạy: sự kiện vào hàng chờ.
+- M4 (đã làm): quy tắc nằm trong monitor (`rule`): số lần mỗi giờ (1 đến 20), mức quyền, giới hạn, model, effort. Lần chạy dùng runtime `claude`, không có biến môi trường, tài khoản hay agent riêng.
+- Quy tắc chỉ có hiệu lực sau lệnh `monitor.rule_approve` từ Desktop. Host lưu dấu (hash) của cả monitor, trừ tên, bật/tắt, chu kỳ và các trường host tự ghi. `monitor.save` không bao giờ mang dấu theo, nên sửa bất kỳ thứ gì khác (lệnh, mẫu, workflow, thư mục, thiết lập của quy tắc) thì quy tắc mất hiệu lực. Trường `ruleOn` trong danh sách cho biết quy tắc còn hiệu lực không.
+- Không duyệt quy tắc thiếu mức quyền, hoặc thiếu giới hạn (số lượt, chi phí hoặc thời gian), vì lần chạy không có người theo dõi.
+- Mỗi quy tắc chỉ có một lần chạy đang chạy, vì các lần chạy dùng chung thư mục. Sự kiện đến khi lần trước chưa xong thì vào hàng chờ.
+- `decided_by` của lần chạy là `rule:<id monitor>`. Log ghi `monitor.started` khi quy tắc chạy, `monitor.queued` kèm lý do khi sự kiện vào hàng chờ.
 
 ### 3.4 Token
 
@@ -63,5 +68,5 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 | M1 | Hàng chờ cho mọi host, nguồn token hoặc monitor | IKE-207 |
 | M2 | Đọc kết quả bằng Rust, tệp mẫu chung với `monitor.check.ts` | IKE-208 |
 | M3 | Monitor của host: lưu, lịch, chạy lệnh, so sánh, đề xuất; host không tự tắt | IKE-209 |
-| M4 | Quy tắc duyệt sẵn | IKE-210 |
+| M4 | Quy tắc duyệt sẵn (đã làm) | IKE-210 |
 | M5 | Giao diện: chạy trên host, quy tắc, gửi token, hàng chờ của host từ xa, bộ lọc dòng thời gian | IKE-211 |

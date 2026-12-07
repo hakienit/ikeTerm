@@ -1363,6 +1363,13 @@ impl Store {
         c.execute("UPDATE host_monitors SET snapshot = COALESCE(?2, snapshot), last_run = ?3, last_error = ?4 WHERE id = ?1", params![id, snapshot, at, error]).map(|_| ()).map_err(db_err)
     }
 
+    /// The runs `by` started since `since`, and those of its that have not ended: what a monitor's rule may start is counted from what is
+    /// kept, so a new host does not start the count again.
+    pub fn runs_by(&self, by: &str, since: &str) -> Result<(usize, usize), String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT COALESCE(SUM(created_at >= ?2), 0), COALESCE(SUM(ended_at IS NULL), 0) FROM wf_runs WHERE decided_by = ?1", params![by, since], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)
+    }
+
     /// Deletes a monitor, and rejects what it proposed that still waits. False when there was none.
     pub fn monitor_delete(&self, id: &str) -> Result<bool, String> {
         let mut c = self.conn.lock().unwrap();
