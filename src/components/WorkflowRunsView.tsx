@@ -13,6 +13,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { PickSelect } from "@/components/PickSelect";
+import { SandboxWarning } from "@/components/SandboxGuard";
 import { RunExtensionPanels } from "@/components/ExtensionPanel";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
@@ -592,6 +593,7 @@ export function StartDialog({
             </div>
           )}
           {error && <Alert variant="destructive">{error}</Alert>}
+          <SandboxWarning hostId={hostId} />
           {offerImport && (
             <Alert variant="warning" data-testid="host-needs-framework">
               <AlertTitle>{tr("Host này chưa có quy trình")}</AlertTitle>

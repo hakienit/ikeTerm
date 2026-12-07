@@ -296,6 +296,8 @@ pub fn run() {
             pty_host::phone_profile_get,
             pty_host::phone_profile_set,
             pty_host::phone_revoke,
+            pty_host::sandbox_get,
+            pty_host::sandbox_set,
             pty_host::phone_web_status,
             pty_host::phone_web_enable,
             pty_host::phone_web_pair,

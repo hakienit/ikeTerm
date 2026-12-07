@@ -120,7 +120,7 @@ impl Server {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
                     name = h.client.clone();
-                    let mut caps = vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string(), CAP_WORKFLOWS.to_string(), CAP_EXTENSIONS.to_string()];
+                    let mut caps = vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string(), CAP_WORKFLOWS.to_string(), CAP_EXTENSIONS.to_string(), CAP_SANDBOX.to_string()];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
                         caps.push(CAP_PHONE.to_string());
@@ -235,6 +235,8 @@ impl Server {
             Command::PhoneWebSet(a) => answer(id, self.tasks().and_then(|t| t.phone_web_set(&a, name))),
             Command::PhoneWebUnlock(_) => answer(id, self.tasks().and_then(|t| t.phone_web_unlock(name))),
             Command::PhoneWebRevoke(a) => answer(id, self.tasks().and_then(|t| t.phone_web_revoke(&a.device, name))),
+            Command::SandboxGet(_) => answer(id, self.tasks().and_then(|t| t.sandbox_get(name))),
+            Command::SandboxSet(a) => answer(id, self.tasks().and_then(|t| t.sandbox_set(&a, name))),
             Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {

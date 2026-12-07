@@ -5,8 +5,12 @@
 //! Edit tools, which the sandbox does not cover, are denied the host's files by permission rules.
 //!
 //! Hooks and MCP servers run outside the sandbox (Claude Code's rule). Windows has no sandbox: there only the permission rules hold.
+use crate::host_proto::msg::{SandboxSet, SandboxState};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+/// The user's choice in the data folder: no run can write it, like the rest of the folder.
+const CONFIG: &str = "sandbox.json";
 
 /// The accounts' folders (`CLAUDE_CONFIG_DIR` of a run): Claude reads its own memory and skills there. Claude Code itself keeps the run's
 /// own config folder from being written.
@@ -16,7 +20,7 @@ const PROFILES: &str = "claude-profiles";
 // ponytail: a file the host starts writing later must be added here; what exists at a run's start is covered anyway
 const HOST_FILES: &[&str] = &[
     "host.json", "host.db", "host.db-wal", "host.db-shm", "host.db-journal", "host.sock", "host.lock", "host.log", "events", "runs", "api.json", "voice", "config.json",
-    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log",
+    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG,
 ];
 /// Where Bash may reach (the user's choice, docs/desktop-identity-spec.md section 6).
 pub const DOMAINS: &[&str] = &["github.com", "api.github.com", "codeload.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "gitlab.com"];
@@ -28,8 +32,68 @@ const CACHES: &[&str] = &[".npm/_cacache", ".npm/_logs", ".cargo/registry", ".ca
 /// keeps the run's own account folder; these cover the others too.
 const PROFILE_CONFIG: &[&str] = &["settings.json", "settings.local.json", ".claude.json", "hooks/**", "plugins/**", "agents/**", "commands/**", "skills/**"];
 
-/// The settings for a run of the host whose data folder is `data`.
+/// The user's choice. A file that is missing or cannot be read is the default, fenced: never off by mistake.
+pub fn load(data: &Path) -> SandboxSet {
+    std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| SandboxSet { off: false, domains: DOMAINS.iter().map(|d| d.to_string()).collect() })
+}
+
+pub fn state(data: &Path) -> SandboxState {
+    SandboxState { set: load(data), defaults: DOMAINS.iter().map(|d| d.to_string()).collect(), missing: missing().map(String::from) }
+}
+
+/// Saves the user's choice (whole, through a temporary file) after checking every domain.
+pub fn set(data: &Path, a: &SandboxSet) -> Result<SandboxState, String> {
+    let mut domains: Vec<String> = vec![];
+    for d in &a.domains {
+        let d = d.trim().trim_end_matches('.').to_ascii_lowercase();
+        let host = d.strip_prefix("*.").unwrap_or(&d);
+        let ok = host.contains('.') && host.len() <= 253 && host.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+        if !ok {
+            return Err(format!("not a domain: {d}"));
+        }
+        if !domains.contains(&d) {
+            domains.push(d);
+        }
+    }
+    if domains.len() > 200 {
+        return Err("at most 200 domains".into());
+    }
+    let tmp = data.join(format!("{CONFIG}.tmp"));
+    let body = serde_json::to_vec(&SandboxSet { off: a.off, domains }).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, data.join(CONFIG))).map_err(|e| format!("{CONFIG}: {e}"))?;
+    Ok(state(data))
+}
+
+/// Why this machine cannot fence a run, found once: Claude Code then runs it unfenced (`failIfUnavailable: false`).
+pub fn missing() -> Option<&'static str> {
+    static FOUND: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        if cfg!(windows) {
+            Some("windows")
+        } else if cfg!(target_os = "macos") {
+            (!Path::new("/usr/bin/sandbox-exec").exists()).then_some("os")
+        } else if cfg!(target_os = "linux") {
+            // bubblewrap must start, not only be there: a kernel that restricts user namespaces stops it
+            let runs = |program: &str, args: &[&str]| {
+                std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+            };
+            if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-all", "true"]) {
+                Some("bubblewrap")
+            } else if !runs("socat", &["-V"]) {
+                Some("socat")
+            } else {
+                None
+            }
+        } else {
+            Some("os")
+        }
+    })
+}
+
+/// The settings for a run of the host whose data folder is `data`. With the sandbox off they hold only the tools' rules: the user's own
+/// sandbox settings, if any, then stand.
 pub fn settings(data: &Path) -> Value {
+    let cfg = load(data);
     // the sandbox and the rules compare real paths: /tmp is /private/tmp on macOS
     let data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -53,26 +117,28 @@ pub fn settings(data: &Path) -> Value {
         let profiles = rule_path(&data.join(PROFILES));
         deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({profiles}/*/home/{f})")));
     }
-    json!({
-        "sandbox": {
-            "enabled": true,
-            // the user's choice: no sandbox (Windows, Linux without bubblewrap) runs anyway, and Settings says so
-            "failIfUnavailable": false,
-            "allowUnsandboxedCommands": false,
-            // Bash stays what the run's permissions make it: a sandbox does not allow it by itself
-            "autoAllowBashIfSandboxed": false,
-            // macOS: lets Go programs (`gh`) reach the system's TLS trust service; without it their HTTPS fails certificate checks
-            "enableWeakerNetworkIsolation": true,
-            "filesystem": {
-                "denyRead": [s(&data)],
-                "allowRead": [s(&data.join(PROFILES))],
-                "denyWrite": [s(&data)],
-                "allowWrite": caches,
-            },
-            "network": { "allowedDomains": DOMAINS, "strictAllowlist": true },
+    let mut v = json!({ "permissions": { "deny": deny } });
+    if cfg.off {
+        return v;
+    }
+    v["sandbox"] = json!({
+        "enabled": true,
+        // the user's choice: no sandbox (Windows, Linux without bubblewrap) runs anyway, and Settings says so
+        "failIfUnavailable": false,
+        "allowUnsandboxedCommands": false,
+        // Bash stays what the run's permissions make it: a sandbox does not allow it by itself
+        "autoAllowBashIfSandboxed": false,
+        // macOS: lets Go programs (`gh`) reach the system's TLS trust service; without it their HTTPS fails certificate checks
+        "enableWeakerNetworkIsolation": true,
+        "filesystem": {
+            "denyRead": [s(&data)],
+            "allowRead": [s(&data.join(PROFILES))],
+            "denyWrite": [s(&data)],
+            "allowWrite": caches,
         },
-        "permissions": { "deny": deny },
-    })
+        "network": { "allowedDomains": cfg.domains, "strictAllowlist": true },
+    });
+    v
 }
 
 fn s(p: &Path) -> String {
@@ -84,8 +150,8 @@ fn rule_path(p: &Path) -> String {
     format!("/{}", s(p))
 }
 
-/// `settings` put into the `--settings` of `argv` (which `with_hooks` made JSON): the sandbox replaces any the argv had, the deny rules
-/// are added to its own.
+/// `settings` put into the `--settings` of `argv` (which `with_hooks` made JSON): their sandbox, if any, replaces the argv's, the deny
+/// rules are added to its own.
 pub fn into_argv(argv: &mut [String], guard: &Value) -> Result<(), String> {
     let i = argv.iter().position(|a| a == "--settings" || a.starts_with("--settings=")).ok_or("no --settings")?;
     let (inline, raw) = match argv[i].strip_prefix("--settings=") {
@@ -94,7 +160,9 @@ pub fn into_argv(argv: &mut [String], guard: &Value) -> Result<(), String> {
     };
     let mut v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let obj = v.as_object_mut().ok_or("--settings is not an object")?;
-    obj.insert("sandbox".into(), guard["sandbox"].clone());
+    if let Some(sb) = guard.get("sandbox") {
+        obj.insert("sandbox".into(), sb.clone());
+    }
     let perms = obj.entry("permissions").or_insert_with(|| json!({}));
     let perms = perms.as_object_mut().ok_or("permissions is not an object")?;
     let list = perms.entry("deny").or_insert_with(|| json!([]));
@@ -211,6 +279,35 @@ mod tests {
         let v: Value = serde_json::from_str(text.trim()).unwrap();
         let denied = v["permission_denials"].to_string();
         assert!(denied.contains("host.json") && denied.contains("api.json") && !denied.contains("memory.md") && !denied.contains("note"), "{denied}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_users_choice_is_kept_checked_and_never_lost_into_off() {
+        let d = std::env::temp_dir().join(format!("iksbx-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!load(&d).off && load(&d).domains.len() == DOMAINS.len(), "no file: fenced, the default list");
+        std::fs::write(d.join(CONFIG), "{not json").unwrap();
+        assert!(!load(&d).off, "a damaged file is not off");
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["evil.com/x".into()] }).is_err());
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["localhost".into()] }).is_err());
+        let st = set(&d, &SandboxSet { off: false, domains: vec![" Example.COM. ".into(), "*.example.com".into(), "example.com".into()] }).unwrap();
+        assert_eq!(st.set.domains, ["example.com", "*.example.com"]);
+        assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!(["example.com", "*.example.com"]));
+        set(&d, &SandboxSet { off: false, domains: vec![] }).unwrap();
+        assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!([]), "empty is no network, not the defaults");
+        set(&d, &SandboxSet { off: true, domains: vec![] }).unwrap();
+        let v = settings(&d);
+        assert!(v.get("sandbox").is_none() && v["permissions"]["deny"].is_array(), "off: no sandbox of the host, the tools' rules stay");
+        // off leaves the argv's own sandbox as it was
+        let mut argv: Vec<String> = ["claude", "--settings", r#"{"sandbox":{"enabled":true}}"#].map(String::from).to_vec();
+        into_argv(&mut argv, &v).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&argv[2]).unwrap()["sandbox"]["enabled"], true);
+        if !cfg!(windows) {
+            let real = s(&std::fs::canonicalize(&d).unwrap());
+            assert!(v["permissions"]["deny"].as_array().unwrap().contains(&json!(format!("Edit(/{real}/{CONFIG})"))), "no run writes the choice");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

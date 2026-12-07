@@ -10,6 +10,7 @@ import { RunSettingsFields } from "@/components/RunSettingsFields";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { HostChip } from "@/components/WorkflowRunsView";
 import { PickSelect } from "@/components/PickSelect";
+import { SandboxWarning } from "@/components/SandboxGuard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { executionsOf } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
@@ -197,6 +198,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
       {approving && (
         <TaskDialog
           host={hostName(w.hostId)}
+          hostId={w.hostId}
           remote={w.hostId !== LOCAL_HOST}
           repos={repos}
           existing={approving}
@@ -210,6 +212,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
       {(making || rerunning) && (
         <TaskDialog
           host={hostName(w.hostId)}
+          hostId={w.hostId}
           remote={w.hostId !== LOCAL_HOST}
           repos={repos}
           existing={making ? null : rerunning}
@@ -230,6 +233,7 @@ const KEY = "iketerm.taskRunSettings";
 /** A new Task (title, words, folder) or a run of one that is there, and the level and limits it runs under. Runs headless at once. */
 function TaskDialog({
   host,
+  hostId,
   remote,
   repos,
   existing,
@@ -240,6 +244,7 @@ function TaskDialog({
   onRerun,
 }: {
   host: string;
+  hostId: string;
   remote: boolean;
   repos: string[];
   existing: string | null;
@@ -271,6 +276,7 @@ function TaskDialog({
         </DialogHeader>
         <div className="grid gap-3.5 text-sm">
           {error && <Alert variant="destructive">{error}</Alert>}
+          <SandboxWarning hostId={hostId} />
           {approvePlan && (
             <div className="grid gap-1.5">
               <span className="font-semibold">{tr("Thư mục")}</span>

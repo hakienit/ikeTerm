@@ -445,6 +445,17 @@ impl Tasks {
         Ok(())
     }
 
+    /// The fence of the runs (IKE-202): from the Desktop only, as turning it off lets an agent approve its own gates.
+    pub fn sandbox_get(&self, client: &str) -> Result<SandboxState, ErrorBody> {
+        self.desktop_only(client)?;
+        Ok(super::runtime::claude::sandbox::state(self.store.dir()))
+    }
+
+    pub fn sandbox_set(&self, a: &SandboxSet, client: &str) -> Result<SandboxState, ErrorBody> {
+        self.desktop_only(client)?;
+        super::runtime::claude::sandbox::set(self.store.dir(), a).map_err(|e| err(ErrorCode::InvalidArgs, e))
+    }
+
     pub fn gate_decide(&self, a: &GateDecide, client: &str) -> Result<Gate, ErrorBody> {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "a gate is decided from the Desktop"));

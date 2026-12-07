@@ -190,6 +190,25 @@ impl LinkCore {
         }
     }
 
+    /// None: a host before IKE-202, which fences no run.
+    pub fn sandbox_get(&self) -> Result<Option<SandboxState>, String> {
+        let client = self.tasks()?;
+        if !client.hello.caps.iter().any(|c| c == CAP_SANDBOX) {
+            return Ok(None);
+        }
+        client.call::<SandboxState>(Command::SandboxGet(Empty {})).map(Some).map_err(failed)
+    }
+    pub fn sandbox_set(&self, a: SandboxSet) -> Result<SandboxState, String> {
+        let client = self.tasks()?;
+        if !client.hello.caps.iter().any(|c| c == CAP_SANDBOX) {
+            return Err(crate::lang::tr(
+                "host này chưa có sandbox; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host has no sandbox; stop its terminals and open ikeTerm again to use the new host",
+            ));
+        }
+        client.call::<SandboxState>(Command::SandboxSet(a)).map_err(failed)
+    }
+
     fn phone_webbed(&self) -> Result<&HostClient, String> {
         if self.phone_web && !self.remote() {
             Ok(&self.client)
@@ -1074,6 +1093,14 @@ pub fn phone_profile_set(link: State<HostLink>, profile: PhoneProfile) -> Result
 #[tauri::command(async)]
 pub fn phone_revoke(link: State<HostLink>) -> Result<PhoneState, String> {
     link.core_for(None)?.phone_revoke()
+}
+#[tauri::command(async)]
+pub fn sandbox_get(link: State<HostLink>, host_id: Option<String>) -> Result<Option<SandboxState>, String> {
+    link.core_for(host_id.as_deref())?.sandbox_get()
+}
+#[tauri::command(async)]
+pub fn sandbox_set(link: State<HostLink>, host_id: Option<String>, off: bool, domains: Vec<String>) -> Result<SandboxState, String> {
+    link.core_for(host_id.as_deref())?.sandbox_set(SandboxSet { off, domains })
 }
 #[tauri::command(async)]
 pub fn phone_web_status(link: State<HostLink>) -> Result<PhoneWebState, String> {

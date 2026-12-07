@@ -125,6 +125,8 @@ export type Fake = {
   /** The host opens the local HTTP API (Phase 7): its tokens and the requests made through it. Absent: the host has no cap `api`. */
   api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
   /** The phone page (Phase 7, D1) as the host reports it. Absent: the host has no cap `phone.web`. A code is used by a phone at the second `phone_web_status` after `phone_web_pair`. */
+  /** The fence of the runs (IKE-202) as `sandbox_get` tells it; absent: fenced, the default list; null: a host without the cap `sandbox`. */
+  sandbox?: { off?: boolean; domains?: string[]; missing?: string | null } | null;
   /** What `tailscale_status` reads (D3); absent: not installed. */
   tailscale?: { installed: boolean; running: boolean | null; name: string | null; serves: boolean | null; funnel: boolean };
   phoneWeb?: {
@@ -775,6 +777,16 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       phone_enable: (a) => {
         Object.assign(state.phone!, { enabled: a.enabled, running: a.enabled });
         return handlers.phone_status({});
+      },
+      sandbox_get: () => {
+        if (state.sandbox === null) return null;
+        const defaults = ["github.com", "registry.npmjs.org"];
+        const sb = state.sandbox ?? {};
+        return { off: !!sb.off, domains: sb.domains ?? defaults, defaults, missing: sb.missing ?? null };
+      },
+      sandbox_set: (a) => {
+        state.sandbox = { ...(state.sandbox ?? {}), off: a.off, domains: a.domains };
+        return handlers.sandbox_get({});
       },
       phone_web_status: () => {
         const w = state.phoneWeb;

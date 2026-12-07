@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { type RepoScripts } from "@/types";
 import { autoRenameOn, primarySyncOn, setAutoRename, setPrimarySync } from "@/lib/workspaceName";
 import { SettingRow, Card } from "./ui";
+import { SandboxCard } from "@/components/SandboxGuard";
 import { type Form, type ListRow, up } from "./form";
 
 type FormProps = { form: Form; set: (patch: Partial<Form>) => void };
@@ -128,6 +129,7 @@ export function AgentSection({ form, set }: FormProps) {
           <Switch id="set-host-login" checked={form.hostAutostart} onCheckedChange={(on) => set({ hostAutostart: on })} />
         </SettingRow>
       </Card>
+      <SandboxCard />
     </>
   );
 }

@@ -2519,4 +2519,28 @@ export const en: Record<string, string> = {
   "Mỗi máy một token; thu hồi thì máy đó không mở được trang nữa.": "Each phone has its own token; a revoked phone can no longer open the page.",
   "dùng lần cuối: {when}": "last used: {when}",
   "Điện thoại": "Phone",
+  "Host này chưa có sandbox. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
+    "This host has no sandbox. Stop its terminals and open ikeTerm again to use the new host.",
+  "Sandbox đang tắt trong Cài đặt › Agent.": "The sandbox is off in Settings › Agent.",
+  "Windows không có sandbox cho Claude Code.": "Windows has no sandbox for Claude Code.",
+  "Máy này thiếu bubblewrap, hoặc nó không chạy được. Cài bằng: sudo apt install bubblewrap socat":
+    "This machine has no bubblewrap, or it cannot start. Install it with: sudo apt install bubblewrap socat",
+  "Máy này thiếu socat. Cài bằng: sudo apt install socat": "This machine has no socat. Install it with: sudo apt install socat",
+  "Hệ điều hành này không có sandbox cho Claude Code.": "This operating system has no sandbox for Claude Code.",
+  "Tác tử chạy không bị giới hạn": "Agents run unfenced",
+  "Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.":
+    "On this host, approval gates cannot stop an agent: it can approve its own steps.",
+  "Tắt sandbox? Tác tử sẽ làm được mọi việc bạn làm được, kể cả tự duyệt cổng duyệt của nó.":
+    "Turn the sandbox off? Agents will be able to do anything you can, including approving their own gates.",
+  "Tắt sandbox": "Turn sandbox off",
+  "Sandbox của lần chạy": "Run sandbox",
+  Máy: "Machine",
+  Sandbox: "Sandbox",
+  "Mọi lần chạy mà host khởi động có Bash bị giới hạn: không đọc hay ghi được dữ liệu của ikeTerm, chỉ ra mạng tới các domain dưới đây. Nhờ vậy tác tử không tự duyệt được cổng duyệt của nó. Tab Claude bạn tự mở không bị ảnh hưởng.":
+    "Every run the host starts gets a fenced Bash: it cannot read or write ikeTerm's data, and reaches only the domains below. So an agent cannot approve its own gates. Claude tabs you open yourself are not affected.",
+  "Domain được ra mạng": "Allowed domains",
+  "Mỗi dòng một domain; *.example.com cho mọi domain con. Để trống thì Bash không ra mạng được. git qua ssh không đi được.":
+    "One domain per line; *.example.com for every subdomain. Empty: Bash reaches no network. git over ssh does not get through.",
+  "Lưu danh sách": "Save list",
+  "Về mặc định": "Reset to defaults",
 };

@@ -654,6 +654,40 @@ test("Agents, Quy trình: a workflow of an extension runs within the permissions
   expect((await callsTo(page, "wfrun_start")).at(-1)!.args.start.permissions).toEqual({ mode: "acceptEdits", deny: ["Bash"] });
 });
 
+test("Settings > Agent: the run sandbox is on by default, its domains are edited, turning it off asks first, and a run dialog then warns", async ({ page }) => {
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-a", name: "Build", description: "", stages: 1, steps: 1, builtin: false }],
+    wfRuns: [],
+  } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  const on = settings.getByRole("switch", { name: "Sandbox" });
+  await expect(on).toBeChecked();
+  await expect(settings.getByTestId("sandbox-unfenced")).toHaveCount(0);
+  const list = settings.getByRole("textbox", { name: "Domain được ra mạng" });
+  await expect(list).toHaveValue("github.com\nregistry.npmjs.org");
+  await list.fill("github.com\n\n  pypi.org ");
+  await settings.getByRole("button", { name: "Lưu danh sách" }).click();
+  await expect.poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args).toEqual({ off: false, domains: ["github.com", "pypi.org"] });
+  // off is asked again, and a cancel keeps it on
+  await on.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Hủy" }).click();
+  await expect(on).toBeChecked();
+  await on.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Tắt", exact: true }).click();
+  await expect(on).not.toBeChecked();
+  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"] });
+  await expect(settings.getByTestId("sandbox-unfenced")).toContainText("Sandbox đang tắt");
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await expect(page.getByRole("dialog").getByTestId("sandbox-warning")).toContainText("cổng duyệt không chặn được tác tử");
+});
+
 test("Agents, Quy trình: two hosts, runs keyed by host, a remote run started in a typed folder, the Framework offered once, and a connection that drops and returns", async ({
   page,
 }) => {

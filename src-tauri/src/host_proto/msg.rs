@@ -193,6 +193,32 @@ pub enum Command {
     ApiRequestApprove(ApiRequestApprove),
     #[serde(rename = "api.request_reject")]
     ApiRequestReject(IdRef),
+    /// How the host fences the runs it starts (cap "sandbox"), the Desktop only.
+    #[serde(rename = "sandbox.get")]
+    SandboxGet(Empty),
+    #[serde(rename = "sandbox.set")]
+    SandboxSet(SandboxSet),
+}
+
+/// What the user chose for the fence of the runs (IKE-202): also the host's `sandbox.json`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSet {
+    /// The host adds no sandbox: an agent can then do what the user can, approve its own gates included.
+    pub off: bool,
+    /// Where Bash may reach; empty: nowhere.
+    pub domains: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxState {
+    #[serde(flatten)]
+    pub set: SandboxSet,
+    /// The list a new host starts with.
+    pub defaults: Vec<String>,
+    /// Why this machine cannot fence a run: `windows`, `bubblewrap`, `socat` (Linux, not installed or not working), `os`. None: it can.
+    pub missing: Option<String>,
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.
@@ -213,6 +239,8 @@ pub const CAP_PHONE: &str = "phone";
 pub const CAP_PHONE_APPROVE: &str = "phone.approve";
 /// The phone page (Phase 7, D1): `phone_web.*`, from the host of this machine.
 pub const CAP_PHONE_WEB: &str = "phone.web";
+/// `sandbox.*` (IKE-202). A host without it fences no run.
+pub const CAP_SANDBOX: &str = "sandbox";
 /// The `client` of a `hello` that may decide a Gate.
 pub const CLIENT_DESKTOP: &str = "desktop";
 

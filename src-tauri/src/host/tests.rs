@@ -1248,6 +1248,25 @@ mod service {
     }
 
     #[test]
+    fn the_run_sandbox_is_listed_and_only_the_desktop_reads_or_changes_it() {
+        let d = dir("sandbox");
+        let rt = start(HostOptions::new(&d)).unwrap();
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_SANDBOX));
+        let st: SandboxState = c.call(Command::SandboxGet(Empty {})).unwrap();
+        assert!(!st.set.off && st.set.domains == st.defaults, "{st:?}");
+        let other = HostClient::connect_as(&d, Duration::from_secs(15), "helper").unwrap();
+        let off = SandboxSet { off: true, domains: vec![] };
+        assert!(other.call::<SandboxState>(Command::SandboxSet(off.clone())).is_err());
+        assert!(other.call::<SandboxState>(Command::SandboxGet(Empty {})).is_err());
+        let st: SandboxState = c.call(Command::SandboxSet(off)).unwrap();
+        assert!(st.set.off && st.set.domains.is_empty());
+        assert!(d.join("sandbox.json").exists());
+        drop((c, other));
+        rt.stop();
+    }
+
+    #[test]
     fn the_host_of_this_machine_lists_the_api_and_opens_it_and_closes_it_when_it_ends() {
         let d = dir("api");
         let mut o = HostOptions::new(&d);

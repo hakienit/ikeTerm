@@ -67,6 +67,9 @@ Làm A trước, vì chỉ A đóng được đường `host.db`. B để sau, k
 - **Làm A + B.** A trước (IKE-202), B sau (IKE-203).
 - **A, mạng:** mặc định cho phép một danh sách domain phổ biến, người dùng thêm hay bớt trong Cài đặt: `github.com`, `*.githubusercontent.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `crates.io`, `static.crates.io`, `gitlab.com`.
 - **A, Windows native:** vẫn chạy, không có sandbox. Cài đặt và hộp Chạy quy trình nói rõ rằng trên máy này cổng duyệt không chặn được tác tử.
+- **A2, danh sách domain:** một danh sách chung cho cả host, sửa trong Cài đặt, chỉ Desktop sửa được. Máy từ xa có danh sách riêng của nó.
+- **A2, tắt sandbox:** cho tắt bằng một công tắc trong Cài đặt, mặc định bật. Khi tắt, Cài đặt và hộp Chạy quy trình nói rõ cổng duyệt không chặn được tác tử.
+- **A2, Linux thiếu bubblewrap:** như Windows: vẫn chạy, có cảnh báo, kèm cách cài.
 - **B, khóa:** Desktop tạo khóa và đưa cho host qua stdin khi khởi động host; host chỉ lưu mã băm. Muốn đặt lại khóa thì bấm một nút trong Cài đặt, và chỉ Desktop đã xác thực mới bấm được. Mất khóa hoàn toàn thì người dùng tắt host và tự xóa tệp khóa. Spec phải ghi rõ rằng một tiến trình chạy ngoài sandbox cũng làm được việc xóa đó.
 
 ## 7. A, phần host (IKE-202, 2026-12-07)
@@ -79,6 +82,8 @@ Thử thật bằng haiku trên macOS, với `--settings` mang sandbox ở chế
 - curl tới example.com bị chặn ("host is not on the allow list"), còn github.com trả 200.
 
 Trong một git worktree dưới thư mục home, cùng bộ cài đặt: `git commit` chạy được, `git ls-remote origin` qua HTTPS chạy được, `gh api user` chạy được (sau khi thêm `enableWeakerNetworkIsolation`, xem dưới).
+
+Hook và cấu hình git: tác tử ghi được thư mục làm việc, nhưng sandbox của Claude Code chặn ghi `hooks/` và `config` trong thư mục `.git` chung của repo ("Operation not permitted"). Vì vậy nó không cài được hook hay `core.fsmonitor` để Desktop (Source Control chạy `git status`) chạy thay nó ngoài sandbox. Host không chạy lệnh nào trong thư mục của lần chạy, ngoài chính `claude`.
 
 Phát hiện khi thử, và đã sửa trong thiết kế:
 - Không thể chặn ghi cả thư mục dữ liệu rồi mở lại `claude-profiles`: `allowWrite` không mở lại được chỗ đã nằm trong `denyWrite`; chỉ `allowRead` làm được. Vì vậy Bash không ghi được gì trong thư mục dữ liệu, còn đọc thì được riêng `claude-profiles`. Claude ghi bộ nhớ bằng công cụ Write, không bị sandbox chặn. Claude Code tự chặn ghi vào thư mục cấu hình của lần chạy (`CLAUDE_CONFIG_DIR`).
@@ -104,9 +109,25 @@ Chưa kiểm:
 - Linux (bubblewrap; unix socket chỉ bị chặn khi có seccomp).
 - Windows: không có sandbox, chỉ có luật quyền, mà luật quyền cũng bị bỏ vì chưa rõ cách Windows viết đường dẫn tuyệt đối.
 - Grep thật trên tệp của host. Read, Write và Bash đã kiểm (xem test dưới).
-- Lệnh mà host tự chạy trong thư mục làm việc của lần chạy (git, lệnh kiểm), ngoài sandbox. Tác tử ghi được thư mục đó; nếu nó cài được hook git hay sửa cấu hình mà host rồi chạy theo, đó là một đường vòng qua hàng rào. Chưa xem hết các chỗ host chạy lệnh ở đó.
 - Tệp mới mà host bắt đầu ghi vào thư mục dữ liệu sau này: luật của công cụ ghi tên từng tệp (`HOST_FILES` cộng với những gì có sẵn lúc bắt đầu chạy), nên tên mới phải được thêm vào danh sách. Bash thì đã bị chặn cả thư mục.
 - git qua ssh (cổng 22 không đi qua proxy).
 - Máy chủ MCP và hook chạy ngoài sandbox, theo luật của Claude Code.
 
-Còn lại (A2): host báo có sandbox hay không; Cài đặt và hộp Chạy quy trình cảnh báo; người dùng sửa được danh sách domain (cần cap mới).
+## 8. A2: Cài đặt và cảnh báo (IKE-202, 2026-12-07)
+
+- Host có cap mới `sandbox` và hai lệnh `sandbox.get`, `sandbox.set`. Chỉ client tự khai `desktop` mới gọi được: tắt sandbox thì tác tử tự duyệt được cổng của nó.
+- Lựa chọn của người dùng nằm trong `sandbox.json` của thư mục dữ liệu, được ghi qua tệp tạm rồi đổi tên. Lần chạy không ghi được tệp này: Bash bị chặn cả thư mục, công cụ Edit bị luật quyền chặn.
+- Tệp thiếu hoặc hỏng thì coi là sandbox bật với danh sách mặc định, không bao giờ coi là tắt. Danh sách rỗng nghĩa là không ra mạng.
+- Khi tắt, host không thêm khóa `sandbox` vào `--settings`, để sandbox người dùng tự đặt (nếu có) vẫn giữ. Luật quyền của công cụ Read và Edit vẫn còn.
+- Host dò một lần lúc khởi động:
+  - Windows: không có sandbox;
+  - macOS: có `/usr/bin/sandbox-exec`;
+  - Linux: chạy thử `bwrap` thật (có thì chưa đủ, vì nhân có thể chặn user namespace), rồi kiểm `socat`.
+- Cài đặt › Agent có thẻ "Sandbox của lần chạy":
+  - chọn máy (máy này hoặc host từ xa);
+  - công tắc bật/tắt; tắt thì hỏi lại;
+  - danh sách domain, mỗi dòng một domain, có nút về mặc định;
+  - cảnh báo khi máy không có sandbox hay sandbox đang tắt.
+- Hộp Chạy quy trình (cả khi duyệt yêu cầu từ API và từ bot) và hộp chạy Task cảnh báo khi host được chọn chạy tác tử không bị giới hạn: sandbox tắt, máy không có sandbox, hoặc host cũ chưa có cap `sandbox`.
+
+Chưa làm: thẻ duyệt trên điện thoại (bot Discord, trang điện thoại) chưa cảnh báo khi host không có sandbox.
