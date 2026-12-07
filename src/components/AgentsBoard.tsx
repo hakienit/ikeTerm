@@ -108,8 +108,6 @@ type Props = {
   timeline?: ReactNode;
   /** Agents › Extensions: the panels extensions show as cards of their own (G4). */
   extensions?: ReactNode;
-  /** Agents › Bot: ask about this machine's host in plain words (Phase 7, B1). */
-  bot?: ReactNode;
   /** Tickets the Tasks pane has read, for the count on its button; null until the user has opened it once. */
   ticketCount?: number | null;
   /** Repos that have a running Monitor of kind issue, review or ci: the others get the button that makes one. */
@@ -308,7 +306,7 @@ export function AgentsBoard(props: Props) {
       // not kept
     }
   };
-  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "extensions" | "bot">(() => {
+  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "extensions">(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       return saved === "list" ||
@@ -317,15 +315,14 @@ export function AgentsBoard(props: Props) {
         saved === "runs" ||
         saved === "hosttasks" ||
         saved === "timeline" ||
-        saved === "extensions" ||
-        saved === "bot"
+        saved === "extensions"
         ? saved
         : "board";
     } catch {
       return "board";
     }
   });
-  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "extensions" | "bot") => {
+  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "extensions") => {
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -532,11 +529,6 @@ export function AgentsBoard(props: Props) {
           {props.extensions && (
             <Button size="sm" variant="outline" onClick={() => pickLayout("extensions")}>
               {tr("Phần mở rộng")}
-            </Button>
-          )}
-          {props.bot && (
-            <Button size="sm" variant="outline" onClick={() => pickLayout("bot")}>
-              {tr("Bot")}
             </Button>
           )}
           <Button size="sm" variant="outline" onClick={() => pickLayout("quality")}>
@@ -898,7 +890,6 @@ export function AgentsBoard(props: Props) {
                 ...(props.hostTasks ? [["hosttasks", <span data-testid="view-hosttasks">{tr("Task")}</span>] as const] : []),
                 ...(props.timeline ? [["timeline", tr("Dòng thời gian")] as const] : []),
                 ...(props.extensions ? [["extensions", tr("Phần mở rộng")] as const] : []),
-                ...(props.bot ? [["bot", tr("Bot")] as const] : []),
                 [
                   "quality",
                   <>
@@ -915,7 +906,7 @@ export function AgentsBoard(props: Props) {
                 ],
               ]}
             />
-            {layout !== "tasks" && layout !== "runs" && layout !== "hosttasks" && layout !== "timeline" && layout !== "extensions" && layout !== "bot" && (
+            {layout !== "tasks" && layout !== "runs" && layout !== "hosttasks" && layout !== "timeline" && layout !== "extensions" && (
               <>
                 <Segmented
                   label={tr("Phạm vi")}
@@ -949,7 +940,6 @@ export function AgentsBoard(props: Props) {
           {layout === "hosttasks" && props.hostTasks}
           {layout === "timeline" && props.timeline}
           {layout === "extensions" && props.extensions}
-          {layout === "bot" && props.bot}
           {layout === "quality" && (
             <QualityPanel
               repo={scope === "repo" ? repo : null}

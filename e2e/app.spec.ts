@@ -9909,7 +9909,7 @@ test("Agents, Task: an approval of the last API request that fails is still told
   await expect(page.getByTestId("api-request-req-1")).toHaveCount(0);
 });
 
-test("Agents, Bot: the bot answers from a snapshot of the host, and what it proposes is made only when approved", async ({ page }) => {
+test("Bot panel: the bot answers from a snapshot of the host, and what it proposes is made only when approved", async ({ page }) => {
   await boot(page, {
     hostWorkflows: true,
     wfWorkflows: [{ id: "wf-ship", name: "Ship", description: "", stages: 1, steps: 1, builtin: false }],
@@ -9923,9 +9923,14 @@ test("Agents, Bot: the bot answers from a snapshot of the host, and what it prop
       ],
     },
   } as any);
+  // a pane on the right, from the top bar (IKE-236); Agents has no Bot view
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
-  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Bot", exact: true }).click();
-  const chat = page.getByTestId("bot-chat");
+  await expect(page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Bot", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Bot", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Bot" });
+  await expect(panel.getByText("Hỏi bot về máy này")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Cuộc trò chuyện mới" })).toBeDisabled();
+  const chat = panel.getByTestId("bot-chat");
   await chat.getByLabel("Tin nhắn cho bot").fill("có gì cần làm?");
   await chat.getByLabel("Tin nhắn cho bot").press("Enter");
   await expect(chat.getByTestId("bot-turn-bot")).toContainText("Mình đề xuất hai việc.");
@@ -9951,7 +9956,7 @@ test("Agents, Bot: the bot answers from a snapshot of the host, and what it prop
   await expect(chat.getByTestId("bot-action").nth(1)).toContainText("Đã chạy wr-new");
 });
 
-test("Bot panel: ⌘⇧K opens the bot over any screen, with the conversation of Agents › Bot", async ({ page }) => {
+test("Bot panel: ⌘⇧K opens and closes it over any view, the conversation is kept, and a new one starts from its header", async ({ page }) => {
   await boot(page, {
     hostWorkflows: true,
     wfWorkflows: [{ id: "wf-ship", name: "Ship", description: "", stages: 1, steps: 1, builtin: false }],
@@ -9959,13 +9964,16 @@ test("Bot panel: ⌘⇧K opens the bot over any screen, with the conversation of
     botAnswer: { reply: "Một lần chạy đề xuất.", actions: [{ type: "run", workflow: "wf-ship", task: "Ship it", cwd: "/r/app" }] },
   } as any);
   await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
-  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Bot", exact: true }).click();
-  await page.getByTestId("bot-chat").getByLabel("Tin nhắn cho bot").fill("chạy ship");
-  await page.getByTestId("bot-chat").getByLabel("Tin nhắn cho bot").press("Enter");
-  await expect(page.getByTestId("bot-chat")).toContainText("Một lần chạy đề xuất.");
-  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" }).click();
   await page.keyboard.press("Meta+Shift+KeyK");
   const panel = page.getByTestId("bot-panel");
+  await panel.getByLabel("Tin nhắn cho bot").fill("chạy ship");
+  await panel.getByLabel("Tin nhắn cho bot").press("Enter");
+  await expect(panel).toContainText("Một lần chạy đề xuất.");
+  // closed and opened again on another view: the same conversation
+  await page.keyboard.press("Meta+Shift+KeyK");
+  await expect(panel).toHaveCount(0);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Terminal" }).click();
+  await page.keyboard.press("Meta+Shift+KeyK");
   await expect(panel).toContainText("chạy ship");
   await expect(panel).toContainText("Một lần chạy đề xuất.");
   // a run card opens the Run workflow dialog over the panel
@@ -9973,6 +9981,9 @@ test("Bot panel: ⌘⇧K opens the bot over any screen, with the conversation of
   await expect(page.getByRole("dialog", { name: "Duyệt yêu cầu chạy quy trình" })).toBeVisible();
   await page.getByRole("dialog", { name: "Duyệt yêu cầu chạy quy trình" }).getByRole("button", { name: "Duyệt và chạy" }).click();
   await expect(panel.getByTestId("bot-action")).toContainText("Đã chạy wr-new");
-  await page.keyboard.press("Meta+Shift+KeyK");
+  await panel.getByRole("button", { name: "Cuộc trò chuyện mới" }).click();
+  await expect(panel.getByText("Hỏi bot về máy này")).toBeVisible();
+  await expect(panel.getByTestId("bot-action")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Đóng panel Bot" }).click();
   await expect(panel).toHaveCount(0);
 });

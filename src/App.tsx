@@ -57,7 +57,7 @@ import { HostTimelineView } from "@/components/HostTimelineView";
 import { ApiQueue } from "@/components/ApiQueue";
 import { useApiRequests } from "@/lib/useApiRequests";
 import { fromHost, toHost, useHostMonitors } from "@/lib/hostMonitors";
-import { BotChat, BotPanel } from "@/components/BotChat";
+import { BotPanel } from "@/components/BotChat";
 import { useBot } from "@/lib/useBot";
 import { WorkflowRunsView } from "@/components/WorkflowRunsView";
 import { readTicket } from "@/lib/useTickets";
@@ -194,7 +194,7 @@ export default function App() {
   const apiRequests = useApiRequests(hostEpoch);
   const hostMonitors = useHostMonitors(hostEpoch);
   const bot = useBot();
-  const [botOpen, setBotOpen] = useState(false);
+  const [botOpen, toggleBot] = useStoredToggle("iketerm.botOpen");
   const { fw: framework, ready: frameworkReady, save: saveFramework, restore: restoreFramework, broken: frameworkBroken } = useFramework();
   const { jobs, add: addJob, patch: patchJob } = useJobs();
   const { store: assigns, update: updateAssigns, peek: peekAssigns } = useAssignments();
@@ -1027,6 +1027,7 @@ export default function App() {
     { key: "changes", name: tr("Thay đổi"), open: changesOpen, close: () => setChangesOpen(false) },
     { key: "tasks", name: tr("Tác vụ nền"), open: tasksOpen, close: () => setTasksOpen(false) },
     { key: "monitor", name: "Monitor", open: monitorOpen, close: toggleMonitor },
+    { key: "bot", name: "Bot", open: botOpen, close: toggleBot },
     { key: "browser", name: tr("Trình duyệt"), open: browserOpen && !settingsOpen, close: toggleBrowser },
     { key: "preview", name: "ikePreview", open: previewOpen && !settingsOpen, close: togglePreview },
     { key: "quick", name: tr("Thao tác nhanh"), open: quickOpen && !settingsOpen, close: toggleQuick },
@@ -1232,7 +1233,7 @@ export default function App() {
     closeTab: (id) => void closeTab(id),
     splitPane,
     openAsk: () => openAsk(),
-    toggleBot: () => setBotOpen((o) => !o),
+    toggleBot,
     openSettings,
     reloadApp: () => void reloadApp(),
     toggleCollapsed,
@@ -1327,6 +1328,8 @@ export default function App() {
               tasksCount={tasksCount}
               onToggleTasks={() => setTasksOpen((o) => !o)}
               onToggleMonitor={toggleMonitor}
+              bot={botOpen}
+              onToggleBot={toggleBot}
               browser={browserOpen}
               onToggleBrowser={toggleBrowser}
               quick={quickOpen}
@@ -1449,7 +1452,6 @@ export default function App() {
                   }
                   timeline={<HostTimelineView epoch={hostEpoch} />}
                   extensions={<ExtensionsView />}
-                  bot={<BotChat bot={bot} fw={framework} repos={recent} />}
                   tabs={agentTabs}
                   repo={repo}
                   activity={activity}
@@ -1492,7 +1494,6 @@ export default function App() {
                 <EmptyWorkspace ready={ready} repo={repo} presets={presets} onAdd={(p) => addTab(p)} onOpenRepo={() => void openRepo()} />
               )}
             </main>
-            {botOpen && <BotPanel bot={bot} fw={framework} repos={recent} onClose={() => setBotOpen(false)} />}
             {ask && <AskPanel key={ask.key} tabId={ask.tabId} selection={ask.selection} question={ask.question} cwd={ask.cwd} onClose={() => setAsk(null)} />}
           </div>
           {changesOpen && (
@@ -1546,6 +1547,7 @@ export default function App() {
               onClose={toggleMonitor}
             />
           )}
+          {botOpen && <BotPanel bot={bot} fw={framework} repos={recent} onClose={toggleBot} />}
           {previewOpen && !settingsOpen && <PreviewPanel onClose={togglePreview} />}
           {quickOpen && !settingsOpen && (
             <QuickActionsPanel

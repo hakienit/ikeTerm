@@ -1,36 +1,40 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { LoaderCircle } from "lucide-react";
+import { BotMessageSquare, SendHorizontal, Square, SquarePen, X } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/textarea";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
 import { StartDialog, type FixedRun } from "@/components/WorkflowRunsView";
 import type { BotAction } from "@/lib/bot";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
+import { usePanelWidth } from "@/lib/panelWidth";
 import type { BotState } from "@/lib/useBot";
-import { cn } from "@/lib/utils";
 import { LOCAL_HOST, runArgs, type WorkflowSummary } from "@/lib/workflows";
+
+const isMac = navigator.platform.startsWith("Mac");
 
 /** One proposal of the bot: all it would do, and its button. A Task is made, not started; a run opens the Run workflow dialog. */
 function ActionCard({ a, done, busy, onApprove }: { a: BotAction; done?: string; busy: boolean; onApprove: () => void }) {
   return (
-    <div className="grid gap-1.5 rounded-lg border bg-card p-2.5 text-sm" data-testid="bot-action">
-      <span className="flex items-center gap-2">
-        <Badge variant="outline">{a.type === "run" ? tr("Chạy quy trình") : tr("Task")}</Badge>
-        <span className="truncate font-semibold">{a.type === "run" ? a.workflow : a.title}</span>
+    <div className="grid min-w-0 gap-1.5 rounded-lg border bg-card p-2.5" data-testid="bot-action">
+      <span className="flex min-w-0 items-center gap-2">
+        <Badge variant="outline" className="shrink-0">
+          {a.type === "run" ? tr("Chạy quy trình") : tr("Task")}
+        </Badge>
+        <span className="min-w-0 truncate font-semibold">{a.type === "run" ? a.workflow : a.title}</span>
         {done ? (
-          <span className="ml-auto text-xs text-muted-foreground">{done}</span>
+          <span className="ml-auto shrink-0 text-muted-foreground">{done}</span>
         ) : (
-          <Button size="xs" className="ml-auto" disabled={busy} onClick={onApprove}>
+          <Button size="xs" className="ml-auto shrink-0" disabled={busy} onClick={onApprove}>
             {tr("Duyệt")}
           </Button>
         )}
       </span>
-      <span className="font-mono text-xs text-muted-foreground">
+      <span className="truncate font-mono text-muted-foreground" title={a.cwd}>
         {a.cwd}
         {a.type === "run" && a.ticket && ` · ${a.ticket}`}
       </span>
@@ -39,8 +43,27 @@ function ActionCard({ a, done, busy, onApprove }: { a: BotAction; done?: string;
   );
 }
 
+/** The bot is answering: the same dots as an agent's chat. */
+function Answering() {
+  return (
+    <div
+      role="status"
+      aria-label={tr("Bot đang trả lời")}
+      className="flex items-center gap-1.5 self-start rounded-full bg-muted px-3 py-2 text-(length:--text-caption) text-muted-foreground"
+    >
+      {[0, 1, 2].map((i) => (
+        <span
+          key={i}
+          className="size-1.5 animate-bounce rounded-full bg-muted-foreground motion-reduce:animate-none"
+          style={{ animationDelay: `${i * 120}ms` }}
+        />
+      ))}
+    </div>
+  );
+}
+
 /** The bot (Phase 7, B1): ask in plain words; what it proposes waits for the user's approval here. Its words are plain text. */
-export function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repos: string[] }) {
+function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repos: string[] }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   /** The card whose approval is being made: it is not approved twice. */
@@ -74,60 +97,70 @@ export function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repo
     }
   }
   return (
-    <div className="flex h-full min-h-80 flex-col gap-3" data-testid="bot-chat">
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
-        {bot.turns.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            {tr("Hỏi về quy trình, lần chạy và task của máy này, hoặc nhờ tạo task, chạy quy trình. Bot đề xuất; bạn duyệt.")}
-          </p>
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="bot-chat">
+      <div role="log" aria-label={tr("Hội thoại")} className="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 py-4 text-xs">
+        {bot.turns.length === 0 && !bot.busy && (
+          <Empty className="m-auto flex-none p-0">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <BotMessageSquare />
+              </EmptyMedia>
+              <EmptyTitle>{tr("Hỏi bot về máy này")}</EmptyTitle>
+              <EmptyDescription className="text-xs">
+                {tr("Hỏi về quy trình, lần chạy và task của máy này, hoặc nhờ tạo task, chạy quy trình. Bot đề xuất; bạn duyệt.")}
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         )}
-        {bot.turns.map((t, i) => (
-          <div key={i} className={cn("grid max-w-[85%] gap-2", t.from === "user" ? "self-end" : "self-start")} data-testid={`bot-turn-${t.from}`}>
-            <p className={cn("rounded-lg px-3 py-2 text-sm whitespace-pre-wrap", t.from === "user" ? "bg-primary text-primary-foreground" : "border bg-card")}>
-              {t.text}
-            </p>
-            {t.actions?.map((a, j) => (
-              <ActionCard key={j} a={a} done={bot.done[`${i}:${j}`]} busy={approving !== null} onApprove={() => void approve(`${i}:${j}`, a)} />
-            ))}
-            {t.refused?.map((r, j) => (
-              <span key={j} className="text-xs text-state-waiting">
-                {tr("Bỏ một đề xuất: {why}", { why: tr(r.text, r.params) })}
-              </span>
-            ))}
-          </div>
-        ))}
-        {bot.busy && <LoaderCircle className="size-4 animate-spin text-muted-foreground" />}
+        {bot.turns.map((t, i) =>
+          t.from === "user" ? (
+            <div key={i} className="flex max-w-[92%] flex-col items-end self-end" data-testid="bot-turn-user">
+              <p className="min-w-0 rounded-2xl rounded-br-md bg-primary/15 px-3 py-2 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{t.text}</p>
+            </div>
+          ) : (
+            <div key={i} className="flex min-w-0 flex-col gap-2 self-stretch" data-testid="bot-turn-bot">
+              <p className="px-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">{t.text}</p>
+              {t.actions?.map((a, j) => (
+                <ActionCard key={j} a={a} done={bot.done[`${i}:${j}`]} busy={approving !== null} onApprove={() => void approve(`${i}:${j}`, a)} />
+              ))}
+              {t.refused?.map((r, j) => (
+                <span key={j} className="px-0.5 text-state-waiting">
+                  {tr("Bỏ một đề xuất: {why}", { why: tr(r.text, r.params) })}
+                </span>
+              ))}
+            </div>
+          ),
+        )}
+        {bot.busy && <Answering />}
         <div ref={end} />
       </div>
-      {(error ?? bot.error) && <Alert variant="destructive">{error ?? bot.error}</Alert>}
-      <div className="flex items-end gap-2">
-        <Textarea
-          rows={2}
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              send();
-            }
-          }}
-          placeholder={tr("Hỏi bot…")}
-          aria-label={tr("Tin nhắn cho bot")}
-        />
-        {bot.turns.length > 0 && !bot.busy && (
-          <Button variant="ghost" onClick={bot.clear}>
-            {tr("Cuộc trò chuyện mới")}
-          </Button>
-        )}
-        {bot.busy ? (
-          <Button variant="outline" onClick={bot.cancel}>
-            {tr("Dừng")}
-          </Button>
-        ) : (
-          <Button disabled={!message.trim()} onClick={send}>
-            {tr("Gửi")}
-          </Button>
-        )}
+      <div className="grid shrink-0 gap-2 border-t px-4 py-3">
+        {(error ?? bot.error) && <Alert variant="destructive">{error ?? bot.error}</Alert>}
+        <InputGroup className="h-auto items-end gap-1.5 rounded-xl bg-background p-1.5">
+          <InputGroupTextarea
+            rows={1}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder={tr("Hỏi bot… (Enter gửi, Shift+Enter xuống dòng)")}
+            aria-label={tr("Tin nhắn cho bot")}
+            className="max-h-40 min-h-8 px-1 py-1.5 text-xs"
+          />
+          {bot.busy ? (
+            <Button size="icon-sm" variant="outline" aria-label={tr("Dừng")} title={tr("Dừng")} onClick={bot.cancel}>
+              <Square />
+            </Button>
+          ) : (
+            <Button size="icon-sm" disabled={!message.trim()} aria-label={tr("Gửi")} onClick={send}>
+              <SendHorizontal />
+            </Button>
+          )}
+        </InputGroup>
       </div>
       {running && (
         <StartDialog
@@ -158,19 +191,43 @@ export function BotChat({ bot, fw, repos }: { bot: BotState; fw: Framework; repo
   );
 }
 
-/** The bot over any screen (Phase 7, B2): ⌘⇧K. The same conversation as Agents › Bot. */
+/** The bot as a side panel on the right (Phase 7, B2; IKE-236), over any view: the top bar's button or ⌘⇧K. */
 export function BotPanel({ bot, fw, repos, onClose }: { bot: BotState; fw: Framework; repos: string[]; onClose: () => void }) {
+  const { width, handle } = usePanelWidth("iketerm.botWidth", "right", 400, 320, 720);
+  const keys = isMac ? "⌘⇧K" : "Ctrl⇧K";
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="flex h-[70vh] max-w-2xl flex-col" data-testid="bot-panel">
-        <DialogHeader>
-          <DialogTitle>{tr("Bot")}</DialogTitle>
-          <DialogDescription>{tr("Cùng cuộc trò chuyện với Agents › Bot.")}</DialogDescription>
-        </DialogHeader>
-        <div className="min-h-0 flex-1">
-          <BotChat bot={bot} fw={fw} repos={repos} />
-        </div>
-      </DialogContent>
-    </Dialog>
+    <aside
+      style={{ width, maxWidth: "max(280px, 100vw - 640px)" }}
+      aria-label={tr("Bot")}
+      data-testid="bot-panel"
+      className="relative flex min-h-0 shrink-0 flex-col border-l bg-sidebar text-sidebar-foreground"
+    >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={tr("Đổi độ rộng panel Bot")}
+        title={tr("Kéo để đổi độ rộng, bấm đúp để về mặc định")}
+        {...handle}
+        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-primary active:after:bg-primary"
+      />
+      <div data-tauri-drag-region className="flex h-[48px] shrink-0 items-center gap-2 border-b px-4">
+        <BotMessageSquare className="size-4 text-muted-foreground" />
+        <span className="flex-1 text-sm font-semibold">{tr("Bot")}</span>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={tr("Cuộc trò chuyện mới")}
+          title={tr("Cuộc trò chuyện mới")}
+          disabled={bot.turns.length === 0 || bot.busy}
+          onClick={bot.clear}
+        >
+          <SquarePen />
+        </Button>
+        <Button variant="ghost" size="icon-xs" aria-label={tr("Đóng panel Bot")} title={`${tr("Đóng panel Bot")} (${keys})`} onClick={onClose}>
+          <X />
+        </Button>
+      </div>
+      <BotChat bot={bot} fw={fw} repos={repos} />
+    </aside>
   );
 }

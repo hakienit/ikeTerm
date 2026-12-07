@@ -1,5 +1,6 @@
 import {
   Activity,
+  BotMessageSquare,
   Cpu,
   ChartColumn,
   Ellipsis,
@@ -57,6 +58,8 @@ type Props = {
   tasksCount: number;
   onToggleTasks: () => void;
   onToggleMonitor: () => void;
+  bot: boolean;
+  onToggleBot: () => void;
   browser: boolean;
   onToggleBrowser: () => void;
   /** The Quick actions panel for the active tab. */
@@ -95,6 +98,8 @@ export function TopBar({
   tasksCount,
   onToggleTasks,
   onToggleMonitor,
+  bot,
+  onToggleBot,
   browser,
   onToggleBrowser,
   quick,
@@ -242,6 +247,9 @@ export function TopBar({
                 </span>
               )}
             </Button>
+            <Button variant="ghost" size="icon-sm" aria-pressed={bot} aria-label="Bot" title={`Bot (${isMac ? "⌘⇧K" : "Ctrl⇧K"})`} onClick={onToggleBot}>
+              <BotMessageSquare />
+            </Button>
             <Button variant="ghost" size="icon-sm" aria-pressed={browser} aria-label={tr("Trình duyệt")} title={tr("Trình duyệt")} onClick={onToggleBrowser}>
               <Globe />
             </Button>
@@ -303,6 +311,10 @@ export function TopBar({
                 <DropdownMenuItem onSelect={onToggleMonitor}>
                   <Activity />
                   {monitorBadge ? tr("Monitor, {count} việc cần xem", { count: monitorBadge }) : "Monitor"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onToggleBot}>
+                  <BotMessageSquare />
+                  Bot
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={onToggleBrowser}>
                   <Globe />
