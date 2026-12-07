@@ -25,7 +25,8 @@ impl Tasks {
         let task = self.task(&a.task)?;
         // the pull request holds the whole repo: work in any folder of it counts
         let top = review::top(&task.cwd).map_err(|e| err(ErrorCode::InvalidArgs, e))?;
-        if self.store.busy_in(&top).map_err(from_store)? > 0 {
+        // the task's own folder too: git's resolved path may not be the one stored (a link, a Windows path)
+        if self.store.busy_in(&top).map_err(from_store)? + self.store.busy_in(&task.cwd).map_err(from_store)? > 0 {
             return Err(err(ErrorCode::InvalidArgs, crate::lang::tr("Thư mục còn việc đang chạy; chờ xong rồi tạo PR", "Work is still going on in the folder; create the PR when it ends")));
         }
         let ask = review::PrAsk { stamp: &a.stamp, base: &a.base, branch: a.branch.as_deref(), title: &a.title, body: &a.body };

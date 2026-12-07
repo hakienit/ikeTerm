@@ -19,7 +19,7 @@ Nguồn: `docs/product-goal-v2.1.md`, P8, mission 9: xem kết quả trước kh
 
 - **Một đường cho mọi host.** Host có lệnh `review.read`, `review.diff` và `review.pr_create`, sau cap `review`.
   - Chỉ Desktop đã chứng minh mới gọi được. Điện thoại hay token API không bao giờ làm host push.
-  - Host chưa có cap thì nút bị khoá, kèm lý do.
+  - Host chưa có cap thì hộp báo lý do (dừng terminal của host rồi mở lại ikeTerm).
 - **Task chọn thư mục.** Desktop gửi id của task, không gửi đường dẫn.
 - **Mọi đường dẫn tính từ gốc repo**, kể cả khi task chạy trong một thư mục con.
 - **Code git.** Module `git` build được khi không có `gui`. Host chỉ dùng bộ chạy lệnh, `diff` và `review`.
@@ -42,7 +42,9 @@ Nguồn: `docs/product-goal-v2.1.md`, P8, mission 9: xem kết quả trước kh
 - **Lệnh chậm.** Hai lệnh đọc chạy ngoài luồng của kết nối.
 - **`review.pr_create` (R2).**
   - Host đọc lại thư mục. Dấu khác thì từ chối. Sau đó host stage các đường dẫn trong `status` của chính nó.
-  - Từ chối khi: đang có lần chạy trong thư mục; HEAD tách khỏi nhánh; đang merge hoặc rebase dở.
+  - Từ chối khi: đang có lần chạy hay task chạy ở bất kỳ đâu trong repo; HEAD tách khỏi nhánh; đang merge hoặc rebase dở; không có gì để gửi; origin không phải GitHub hay GitLab; quá 2000 đường dẫn thay đổi (thêm thư mục không cần vào .gitignore).
+  - Đang ở nhánh gốc, hoặc ở nhánh mặc định của origin khi chọn nhánh gốc khác, thì bắt buộc tạo nhánh mới: không bao giờ commit thẳng lên nhánh đó.
+  - Mỗi tiến trình con chạy trong nhóm tiến trình riêng; quá giờ thì giết cả nhóm (unix).
   - Mỗi bước chỉ chạy khi cần: tạo nhánh, commit, push, mở PR. Thử lại sau một lần push lỗi sẽ làm nốt; PR đã có thì trả về link của nó.
   - Tiêu đề và mô tả đi qua argv, không qua shell. Tên nhánh được kiểm bằng `git check-ref-format`.
   - Mỗi tiến trình con có giới hạn thời gian. Client chờ lâu hơn 20 giây cho riêng lệnh này.

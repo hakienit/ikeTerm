@@ -2388,6 +2388,7 @@ export const en: Record<string, string> = {
   "Tạo PR": "Create PR",
   "Thay đổi của {title}": "Changes of {title}",
   "Đang đọc thư mục trên {host}…": "Reading the folder on {host}…",
+  "Không đọc được thư mục trên {host}.": "The folder on {host} could not be read.",
   "Origin không chỉ nhánh mặc định. Chọn nhánh gốc để so sánh.": "origin names no default branch. Pick the base branch to compare with.",
   "{branch} so với {base} trong {folder}, trên {host}: {ahead} commit, {count} file.":
     "{branch} against {base} in {folder}, on {host}: {ahead} commits, {count} files.",

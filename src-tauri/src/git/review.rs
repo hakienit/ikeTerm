@@ -99,7 +99,9 @@ pub fn read(path: &str, base: Option<&str>) -> Result<ReviewOk, String> {
     if let Some(base) = &base {
         let mb = git(&cwd, &["merge-base", "HEAD", base])?;
         r.ahead = git(&cwd, &["rev-list", "--count", &format!("{mb}..HEAD")])?.parse().unwrap_or(0);
-        r.on_base = branch.as_deref() == base.strip_prefix("origin/");
+        // on the base's own branch, or on origin's default one with another base picked: commits there would go straight to it
+        let default = git(&cwd, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]).unwrap_or_default();
+        r.on_base = [base.as_str(), default.as_str()].iter().any(|b| b.strip_prefix("origin/").is_some_and(|b| branch.as_deref() == Some(b)));
         let committed: HashSet<String> = git(&cwd, &["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", &mb, "HEAD"])?.split('\0').filter(|p| !p.is_empty()).map(str::to_owned).collect();
         let changes = parse_changes(&status);
         let uncommitted: HashSet<&str> = changes.iter().map(|c| c.path.as_str()).collect();
@@ -118,7 +120,7 @@ pub fn read(path: &str, base: Option<&str>) -> Result<ReviewOk, String> {
             }
         }
         for c in changes.iter().filter(|c| c.status == '?' && inside_worktree(&c.path)) {
-            let added = untracked_lines(&cwd, &c.path);
+            let added = if many > PATHS_MAX { None } else { untracked_lines(&cwd, &c.path) };
             let removed = added.map(|_| 0);
             files.insert(c.path.clone(), ReviewFile { path: c.path.clone(), status: "?".into(), added, removed, committed: false, uncommitted: true });
         }
@@ -394,6 +396,14 @@ mod tests {
         fs::write(p.join("c.txt"), "new\n").unwrap();
         let r = read(&w, None).unwrap();
         assert!(r.on_base);
+        // on origin's default branch with another base picked, a new branch is still needed: nothing goes to main
+        run(p, &["push", "-q", "origin", "main:develop"]);
+        run(p, &["fetch", "-q", &bare, "+refs/heads/*:refs/remotes/origin/*"]);
+        let r2 = read(&w, Some("origin/develop")).unwrap();
+        assert!(r2.on_base);
+        let s2: &'static str = Box::leak(r2.stamp.into_boxed_str());
+        assert!(create_pr(&w, &PrAsk { stamp: s2, base: "origin/develop", branch: None, title: "t", body: "" }).is_err());
+        assert_eq!(git(&w, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "main");
         let ask = |stamp: &'static str, branch: Option<&'static str>| PrAsk { stamp, base: "origin/main", branch, title: "-Fix login", body: "Body\n" };
         // a folder changed since the review is refused, as is a branch name read as an option
         assert!(create_pr(&w, &ask("old", Some("fix/x"))).is_err());

@@ -113,6 +113,8 @@ export function TaskReviewDialog({
       const args = { ...at, task: task.id, stamp: r.stamp, base: r.base, branch: r.onBase ? branch.trim() : null, title: title.trim(), body };
       setMade(await invoke<{ url: string; branch: string }>("host_review_pr_create", args));
       setAsking(false);
+      // the files are committed now: the list says so
+      setEpoch((n) => n + 1);
     } catch (e) {
       // what failed may have changed the folder (a branch made, a commit): read it again before asking again
       setError(String(e));
@@ -130,7 +132,9 @@ export function TaskReviewDialog({
           <DialogTitle>{asking ? tr("Tạo PR") : tr("Thay đổi của {title}", { title: task.title })}</DialogTitle>
           <DialogDescription>
             {!r
-              ? tr("Đang đọc thư mục trên {host}…", { host: hostName })
+              ? error
+                ? tr("Không đọc được thư mục trên {host}.", { host: hostName })
+                : tr("Đang đọc thư mục trên {host}…", { host: hostName })
               : !r.base
                 ? tr("Origin không chỉ nhánh mặc định. Chọn nhánh gốc để so sánh.")
                 : tr("{branch} so với {base} trong {folder}, trên {host}: {ahead} commit, {count} file.", {
