@@ -51,7 +51,8 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 - M4 (đã làm): quy tắc nằm trong monitor (`rule`): số lần mỗi giờ (1 đến 20), mức quyền, giới hạn, model, effort. Lần chạy dùng runtime `claude`, không có biến môi trường, tài khoản hay agent riêng.
 - Quy tắc chỉ có hiệu lực sau lệnh `monitor.rule_approve` từ Desktop. Host lưu dấu (hash) của cả monitor, trừ tên, bật/tắt, chu kỳ và các trường host tự ghi. `monitor.save` không bao giờ mang dấu theo, nên sửa bất kỳ thứ gì khác (lệnh, mẫu, workflow, thư mục, thiết lập của quy tắc) thì quy tắc mất hiệu lực. Trường `ruleOn` trong danh sách cho biết quy tắc còn hiệu lực không.
 - Không duyệt quy tắc thiếu mức quyền, hoặc thiếu giới hạn (số lượt, chi phí hoặc thời gian), vì lần chạy không có người theo dõi.
-- Mỗi quy tắc chỉ có một lần chạy đang chạy, vì các lần chạy dùng chung thư mục. Sự kiện đến khi lần trước chưa xong thì vào hàng chờ.
+- Quy tắc không mở lần chạy trong thư mục đang có lần chạy khác chưa xong, dù ai mở lần đó, vì các lần chạy dùng chung thư mục. Sự kiện khi ấy vào hàng chờ. Lần chạy còn dở khi host tắt sẽ được host sau kết thúc, nên thư mục không bị kẹt.
+- Bản host mới thêm trường cho monitor thì dấu đổi: mọi quy tắc cần duyệt lại.
 - `decided_by` của lần chạy là `rule:<id monitor>`. Log ghi `monitor.started` khi quy tắc chạy, `monitor.queued` kèm lý do khi sự kiện vào hàng chờ.
 
 ### 3.4 Token

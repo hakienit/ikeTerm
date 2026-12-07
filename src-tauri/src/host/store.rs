@@ -1363,11 +1363,17 @@ impl Store {
         c.execute("UPDATE host_monitors SET snapshot = COALESCE(?2, snapshot), last_run = ?3, last_error = ?4 WHERE id = ?1", params![id, snapshot, at, error]).map(|_| ()).map_err(db_err)
     }
 
-    /// The runs `by` started since `since`, and those of its that have not ended: what a monitor's rule may start is counted from what is
-    /// kept, so a new host does not start the count again.
-    pub fn runs_by(&self, by: &str, since: &str) -> Result<(usize, usize), String> {
+    /// The runs `by` started since `since`: what a monitor's rule may start is counted from what is kept, so a new host does not start the
+    /// count again.
+    pub fn runs_by(&self, by: &str, since: &str) -> Result<usize, String> {
         let c = self.conn.lock().unwrap();
-        c.query_row("SELECT COALESCE(SUM(created_at >= ?2), 0), COALESCE(SUM(ended_at IS NULL), 0) FROM wf_runs WHERE decided_by = ?1", params![by, since], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)
+        c.query_row("SELECT COUNT(*) FROM wf_runs WHERE decided_by = ?1 AND created_at >= ?2", params![by, since], |r| r.get(0)).map_err(db_err)
+    }
+
+    /// The runs that have not ended in the folder `cwd`, whoever started them.
+    pub fn runs_going_in(&self, cwd: &str) -> Result<usize, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT COUNT(*) FROM wf_runs r JOIN tasks t ON t.id = r.task_id WHERE r.ended_at IS NULL AND t.cwd = ?1", [cwd], |r| r.get(0)).map_err(db_err)
     }
 
     /// Deletes a monitor, and rejects what it proposed that still waits. False when there was none.
