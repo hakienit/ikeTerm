@@ -5,6 +5,7 @@
 //! `react(ptr, len)`. Each event gets a fresh instance with a memory cap, a fixed amount of fuel and a cap on calls. A guest pointer is only
 //! read through checked calls: release builds abort on a panic, and a panic here would end the host.
 use super::{err, from_store, Tasks};
+use crate::host::store::Decider;
 use crate::host_proto::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -449,7 +450,7 @@ impl Tasks {
         self.within_hour(&format!("{}:task", ext.id), TASKS_PER_HOUR, "Tasks")?;
         let text = |k: &str| req[k].as_str().map(str::to_string).ok_or(format!("{k} is text"));
         let new = NewTask { title: text("title")?, prompt: text("prompt")?, cwd: dir.to_string_lossy().into_owned(), repo: None, legacy: None, grant: None };
-        let task = self.create(&new).map_err(|e| e.message)?;
+        let task = self.create_by(&new, &Decider::by(format!("extension:{}", ext.id))).map_err(|e| e.message)?;
         let _ = self.log.append(None, "ext.task", json!({ "extension": ext.id, "task": task.id }));
         Ok(json!({ "task": task.id }))
     }
@@ -473,7 +474,7 @@ impl Tasks {
         // that hears events, which waits here for the mark (nothing `wfrun_start` does takes this lock)
         let mut by = self.reactor.started_by.lock().unwrap();
         // the user approved `actions: run` at install; who started this run is the extension, not the Desktop (IKE-194)
-        let run = self.wfrun_start_by(&a, &format!("extension:{}", ext.id)).map_err(|e| e.message)?;
+        let run = self.wfrun_start_by(&a, &Decider::by(format!("extension:{}", ext.id))).map_err(|e| e.message)?;
         by.insert(run.id.clone(), ext.id.clone());
         drop(by);
         let _ = self.log.append(None, "ext.run", json!({ "extension": ext.id, "run": run.id }));

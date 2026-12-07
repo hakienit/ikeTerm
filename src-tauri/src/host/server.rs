@@ -1,6 +1,7 @@
 //! The host's side of a connection: the `hello`, then one command after another, with events pushed back as they happen.
 //! A connection owns what it attached to: when it ends, the sessions are detached and keep running.
 use super::eventlog::EventLog;
+use super::store::Decider;
 use super::tasks::Tasks;
 use super::Host;
 use crate::host_proto::auth::check_hello;
@@ -242,15 +243,16 @@ impl Server {
         let (client, name) = who;
         let response = match cmd {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
-            Command::TaskCreate(a) => answer(id, self.tasks().and_then(|t| t.create(&a)).map(|task| TaskOk { task })),
+            // what starts an agent's work is the proven Desktop's, and the Task records it (IKE-223)
+            Command::TaskCreate(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.create_by(&a, &Decider::desktop()))).map(|task| TaskOk { task })),
             Command::TaskGet(a) => answer(id, self.tasks().and_then(|t| t.get(&a.id))),
             Command::TaskList(a) => answer(id, self.tasks().and_then(|t| t.list(&a)).map(|tasks| TaskListOk { tasks })),
             Command::TaskCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_task(&a.id)).map(|_| Empty {})),
             Command::ExecutionCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_execution(&a.id)).map(|_| Empty {})),
-            Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.refuse_step(&a.task).and_then(|_| t.start(&a))).map(|execution| ExecutionOk { execution })),
+            Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.refuse_step(&a.task)).and_then(|_| t.start(&a))).map(|execution| ExecutionOk { execution })),
             Command::GateList(a) => answer(id, self.tasks().and_then(|t| t.gate_list(&a)).map(|gates| GateListOk { gates })),
             Command::GateDecide(a) => answer(id, self.tasks().and_then(|t| t.gate_decide(&a, name)).map(|gate| GateOk { gate })),
-            Command::PlanPropose(a) => answer(id, self.tasks().and_then(|t| t.refuse_step(&a.task).and_then(|_| t.propose_plan(&a))).map(|execution| ExecutionOk { execution })),
+            Command::PlanPropose(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.refuse_step(&a.task)).and_then(|_| t.propose_plan(&a))).map(|execution| ExecutionOk { execution })),
             Command::PlanGet(a) => answer(id, self.tasks().and_then(|t| t.plan_get(&a.id)).map(|plan| PlanOk { plan })),
             Command::PlanDecide(a) => answer(id, self.tasks().and_then(|t| t.decide_plan(&a, name)).map(|plan| PlanOk { plan })),
             Command::PlanCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_plan(&a.id)).map(|plan| PlanOk { plan })),

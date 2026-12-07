@@ -1284,6 +1284,8 @@ mod tests {
         r.wait("told", |r| r.sent().last().is_some_and(|m| m.contains("made") || m.contains("tạo")));
         let made = r.t.task(&r.t.list(&TaskList::default()).unwrap()[0].id).unwrap();
         assert_eq!((made.title.as_str(), made.prompt.as_str(), made.desired), ("Fix login", "Fix the login bug", TaskDesired::Active));
+        // decided on Discord, proposed by the bot (IKE-223)
+        assert_eq!((made.decided_by.as_deref(), made.origin.as_deref()), (Some("discord"), Some("phone-bot")));
         // twice: the second finds it decided
         r.say(USER, &format!("duyệt {code}"));
         r.wait("told again", |r| r.sent().last().is_some_and(|m| m.contains("decided") || m.contains("quyết định")));

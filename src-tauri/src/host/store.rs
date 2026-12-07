@@ -238,7 +238,13 @@ CREATE TABLE phone_web (
     last_run TEXT,
     last_error TEXT,
     created_at TEXT NOT NULL
-);"];
+);",
+// 22: who decided a Task, an Execution and where a run came from (IKE-223): `decided_by` as on runs, gates and plans; `origin` is the
+// queue a proposal waited in (`api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<device>`). Rows from before stay empty.
+"ALTER TABLE tasks ADD COLUMN decided_by TEXT;
+ ALTER TABLE tasks ADD COLUMN origin TEXT;
+ ALTER TABLE executions ADD COLUMN decided_by TEXT;
+ ALTER TABLE wf_runs ADD COLUMN origin TEXT;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -302,6 +308,24 @@ pub struct RunStageSeed {
     pub steps: Vec<(String, String)>,
 }
 
+/// Who decided that work starts, set by the host from the path a command came in by, never by a client (IKE-223).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decider {
+    /// `desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>` or `plan:<id>`.
+    pub by: String,
+    /// The queue a proposal waited in before someone approved it, if it did.
+    pub origin: Option<String>,
+}
+
+impl Decider {
+    pub fn desktop() -> Self {
+        Decider { by: crate::host_proto::msg::CLIENT_DESKTOP.into(), origin: None }
+    }
+    pub fn by(by: impl Into<String>) -> Self {
+        Decider { by: by.into(), origin: None }
+    }
+}
+
 /// What `wfrun_create` keeps: `stages` is `(stage id, name, [(step id, role id)])` in order.
 pub struct NewRun<'a> {
     pub workflow_id: &'a str,
@@ -311,13 +335,14 @@ pub struct NewRun<'a> {
     pub task_id: &'a str,
     pub ticket: &'a str,
     pub decided_by: &'a str,
+    pub origin: Option<&'a str>,
     /// How the steps run, as JSON (`RunSettings`); never env, account or the Grant.
     pub settings: &'a str,
     pub stages: &'a [RunStageSeed],
 }
 
 const RUN_SELECT: &str = "SELECT id, workflow_id, name, task_id, state, ticket, created_at, ended_at, decided_by, trace, settings,
-    (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id) FROM wf_runs";
+    (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id), origin FROM wf_runs";
 
 fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     let trace: String = r.get(9)?;
@@ -332,6 +357,7 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
         created_at: r.get(6)?,
         ended_at: r.get(7)?,
         decided_by: r.get(8)?,
+        origin: r.get(13)?,
         trace: serde_json::from_str(&trace).map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into()))?,
         // a value that does not read is as good as none: the run shows "not recorded"
         settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
@@ -516,17 +542,12 @@ impl Store {
         &self.dir
     }
 
-    pub fn task_create(&self, new: &NewTask) -> Result<Task, String> {
-        self.task_create_in(new, None)
+    pub fn task_create(&self, new: &NewTask, by: &Decider) -> Result<Task, String> {
+        self.task_create_for(new, None, None, by)
     }
 
-    /// A Task, made for a step of a Plan when `link` is there. Two Tasks cannot be made for the same step.
-    pub fn task_create_in(&self, new: &NewTask, link: Option<&PlanLink>) -> Result<Task, String> {
-        self.task_create_for(new, link, None)
-    }
-
-    /// A Task, made for a step of a Plan or of a run of a workflow when a link is there.
-    pub fn task_create_for(&self, new: &NewTask, link: Option<&PlanLink>, run: Option<&RunLink>) -> Result<Task, String> {
+    /// A Task, made for a step of a Plan or of a run of a workflow when a link is there. Two Tasks cannot be made for the same step.
+    pub fn task_create_for(&self, new: &NewTask, link: Option<&PlanLink>, run: Option<&RunLink>, by: &Decider) -> Result<Task, String> {
         if new.title.trim().is_empty() || new.title.chars().count() > TITLE_MAX {
             return Err(format!("title must be 1 to {TITLE_MAX} characters"));
         }
@@ -562,14 +583,16 @@ impl Store {
             grant: new.grant.clone(),
             plan: link.cloned(),
             run: run.cloned(),
+            decided_by: Some(by.by.clone()),
+            origin: by.origin.clone(),
         };
         let grant_json = task.grant.as_ref().map(|g| serde_json::to_string(g).map_err(|e| format!("grant: {e}"))).transpose()?;
         self.conn
             .lock()
             .unwrap()
             .execute(
-                "INSERT INTO tasks (id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                "INSERT INTO tasks (id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round, decided_by, origin)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
                 params![
                     task.id,
                     task.title,
@@ -588,7 +611,9 @@ impl Store {
                     task.run.as_ref().map(|l| &l.run),
                     task.run.as_ref().map(|l| &l.stage),
                     task.run.as_ref().map(|l| &l.step),
-                    task.run.as_ref().map_or(0, |l| l.round)
+                    task.run.as_ref().map_or(0, |l| l.round),
+                    task.decided_by,
+                    task.origin
                 ],
             )
             .map_err(db_err)?;
@@ -647,12 +672,12 @@ impl Store {
     }
 
     /// The next run of a Task on `session`, as Phase 1 ran it (a terminal): attempt is one more than the last. The Task must exist.
-    pub fn execution_create(&self, task_id: &str, session: &str) -> Result<Execution, String> {
-        self.execution_create_with(task_id, session, "terminal", RunMode::Terminal)
+    pub fn execution_create(&self, task_id: &str, session: &str, by: Option<&str>) -> Result<Execution, String> {
+        self.execution_create_with(task_id, session, "terminal", RunMode::Terminal, by)
     }
 
     /// The same for a run of `runtime` in `mode`. An empty `session` is the run's own name, `run:<id>`.
-    pub fn execution_create_with(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode) -> Result<Execution, String> {
+    pub fn execution_create_with(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>) -> Result<Execution, String> {
         if runtime.is_empty() || runtime.len() > RUNTIME_MAX || !runtime.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err(format!("a runtime is 1 to {RUNTIME_MAX} letters, digits, - or _"));
         }
@@ -691,10 +716,11 @@ impl Store {
             limit_kind: None,
             limit_resets_at: None,
             run_phase: None,
+            decided_by: by.map(String::from),
         };
         tx.execute(
-            "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![e.id, e.task_id, e.attempt, e.session, e.desired.as_str(), e.observed.as_str(), e.started_at, e.runtime, e.mode.as_str()],
+            "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode, decided_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![e.id, e.task_id, e.attempt, e.session, e.desired.as_str(), e.observed.as_str(), e.started_at, e.runtime, e.mode.as_str(), e.decided_by],
         )
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
@@ -910,8 +936,8 @@ impl Store {
         let now = now_iso();
         let trace = serde_json::to_string(&RunTrace::default()).map_err(|e| e.to_string())?;
         tx.execute(
-            "INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at, settings) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9, ?10)",
-            params![id, n.workflow_id, n.name, n.snapshot, n.task_id, n.ticket, trace, n.decided_by, now, n.settings],
+            "INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at, settings, origin) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![id, n.workflow_id, n.name, n.snapshot, n.task_id, n.ticket, trace, n.decided_by, now, n.settings, n.origin],
         )
         .map_err(db_err)?;
         for (i, st) in n.stages.iter().enumerate() {
@@ -1521,11 +1547,11 @@ fn plan_row(r: &Row) -> rusqlite::Result<Plan> {
     })
 }
 
-const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round FROM tasks";
+const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round, decided_by, origin FROM tasks";
 const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
-    outcome, failure, limit_kind, limit_resets_at, run_phase FROM executions";
+    outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by FROM executions";
 
 /// The refused tool names as the column keeps them: a JSON list, at most `DENIED_MAX` names of `TOOL_NAME_MAX` bytes.
 fn denied_json(names: &[String]) -> String {
@@ -1562,6 +1588,8 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
             (Some(run), Some(stage), Some(step)) => Some(RunLink { run, stage, step, round: r.get(17)? }),
             _ => None,
         },
+        decided_by: r.get(18)?,
+        origin: r.get(19)?,
     })
 }
 
@@ -1605,6 +1633,7 @@ fn execution_row(r: &Row) -> rusqlite::Result<Execution> {
         limit_kind: r.get(19)?,
         limit_resets_at: r.get(20)?,
         run_phase: r.get::<_, Option<String>>(21)?.as_deref().and_then(RunPhase::parse),
+        decided_by: r.get(22)?,
     })
 }
 
@@ -1627,7 +1656,7 @@ mod tests {
     fn a_folder_is_busy_while_a_task_runs_in_it() {
         let d = dir("busy");
         let s = Store::open(&d).unwrap();
-        let t = s.task_create(&new_task("a")).unwrap();
+        let t = s.task_create(&new_task("a"), &Decider::desktop()).unwrap();
         assert_eq!(s.busy_in("/tmp/repo").unwrap(), 0);
         s.task_set(&t.id, None, Some(TaskObserved::Running)).unwrap();
         assert_eq!((s.busy_in("/tmp/repo").unwrap(), s.busy_in("/tmp").unwrap(), s.busy_in("/tmp/re").unwrap()), (1, 1, 0));
@@ -1655,8 +1684,8 @@ mod tests {
     fn a_task_is_made_read_listed_and_changed() {
         let d = dir("task");
         let s = Store::open(&d).unwrap();
-        let a = s.task_create(&new_task("first")).unwrap();
-        let b = s.task_create(&NewTask { repo: Some("r".into()), legacy: Some(Legacy { kind: "card".into(), id: "c1".into() }), ..new_task("second") }).unwrap();
+        let a = s.task_create(&new_task("first"), &Decider::desktop()).unwrap();
+        let b = s.task_create(&NewTask { repo: Some("r".into()), legacy: Some(Legacy { kind: "card".into(), id: "c1".into() }), ..new_task("second") }, &Decider::desktop()).unwrap();
         assert!(a.id.starts_with("tk-") && a.id.len() == 15 && a.id != b.id);
         assert_eq!((a.desired, a.observed), (TaskDesired::Active, TaskObserved::New));
         assert_eq!(s.task_get(&b.id).unwrap().unwrap(), b);
@@ -1681,8 +1710,8 @@ mod tests {
         let card = Legacy { kind: "card".into(), id: "repo|IKE-1".into() };
         let job = Legacy { kind: "job".into(), id: "repo|IKE-1".into() };
         assert_eq!(s.task_by_legacy(&card).unwrap(), None);
-        let t = s.task_create(&NewTask { legacy: Some(card.clone()), ..new_task("linked") }).unwrap();
-        s.task_create(&new_task("plain")).unwrap();
+        let t = s.task_create(&NewTask { legacy: Some(card.clone()), ..new_task("linked") }, &Decider::desktop()).unwrap();
+        s.task_create(&new_task("plain"), &Decider::desktop()).unwrap();
         assert_eq!(s.task_by_legacy(&card).unwrap(), Some(t));
         assert_eq!(s.task_by_legacy(&job).unwrap(), None, "the kind is part of the link");
         let _ = std::fs::remove_dir_all(&d);
@@ -1692,7 +1721,7 @@ mod tests {
     fn a_cancelled_task_is_not_moved_by_a_run_that_ends_after_the_cancel() {
         let d = dir("follow");
         let s = Store::open(&d).unwrap();
-        let t = s.task_create(&new_task("t")).unwrap();
+        let t = s.task_create(&new_task("t"), &Decider::desktop()).unwrap();
         assert!(s.task_follow(&t.id, TaskObserved::Running).unwrap());
         assert!(!s.task_follow(&t.id, TaskObserved::Running).unwrap(), "no change, nothing to announce");
         // the cancel lands between a reader's look and its write: the late write finds the Task cancelled and leaves it
@@ -1707,11 +1736,11 @@ mod tests {
         let d = dir("unique");
         let s = Store::open(&d).unwrap();
         let link = Legacy { kind: "card".into(), id: "repo|IKE-1".into() };
-        s.task_create(&NewTask { legacy: Some(link.clone()), ..new_task("first") }).unwrap();
-        assert!(s.task_create(&NewTask { legacy: Some(link), ..new_task("second") }).is_err(), "the database refuses the second");
+        s.task_create(&NewTask { legacy: Some(link.clone()), ..new_task("first") }, &Decider::desktop()).unwrap();
+        assert!(s.task_create(&NewTask { legacy: Some(link), ..new_task("second") }, &Decider::desktop()).is_err(), "the database refuses the second");
         // Tasks with no link are many
-        s.task_create(&new_task("a")).unwrap();
-        s.task_create(&new_task("b")).unwrap();
+        s.task_create(&new_task("a"), &Decider::desktop()).unwrap();
+        s.task_create(&new_task("b"), &Decider::desktop()).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1727,8 +1756,8 @@ mod tests {
         let s = Store::open(&d).unwrap();
         assert_eq!(s.task_get("tk-old").unwrap().unwrap().title, "t", "what was there stays");
         let link = Legacy { kind: "job".into(), id: "j".into() };
-        s.task_create(&NewTask { legacy: Some(link.clone()), ..new_task("x") }).unwrap();
-        assert!(s.task_create(&NewTask { legacy: Some(link), ..new_task("y") }).is_err());
+        s.task_create(&NewTask { legacy: Some(link.clone()), ..new_task("x") }, &Decider::desktop()).unwrap();
+        assert!(s.task_create(&NewTask { legacy: Some(link), ..new_task("y") }, &Decider::desktop()).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1754,10 +1783,10 @@ mod tests {
     fn a_run_of_a_runtime_keeps_its_session_cost_result_and_refused_tools_and_a_terminal_run_reads_as_before() {
         let d = dir("runtime");
         let s = Store::open(&d).unwrap();
-        let t = s.task_create(&new_task("t")).unwrap();
-        let old = s.execution_create(&t.id, "s1").unwrap();
+        let t = s.task_create(&new_task("t"), &Decider::desktop()).unwrap();
+        let old = s.execution_create(&t.id, "s1", None).unwrap();
         assert_eq!((old.runtime.as_str(), old.mode, old.denied.len()), ("terminal", RunMode::Terminal, 0));
-        let run = s.execution_create_with(&t.id, "run:ex", "claude", RunMode::Headless).unwrap();
+        let run = s.execution_create_with(&t.id, "run:ex", "claude", RunMode::Headless, None).unwrap();
         assert_eq!((run.runtime.as_str(), run.mode, run.attempt), ("claude", RunMode::Headless, 2));
         let patch = ExecutionPatch {
             runtime_session: Some("rs-1".into()),
@@ -1777,7 +1806,7 @@ mod tests {
         assert_eq!((got.turns, got.result.as_deref(), got.denied.len()), (Some(5), Some("the answer"), 2));
         // a runtime is a short word
         for bad in ["", "has space", "x".repeat(RUNTIME_MAX + 1).as_str(), "a;b"] {
-            assert!(s.execution_create_with(&t.id, "s", bad, RunMode::Headless).is_err(), "{bad:?}");
+            assert!(s.execution_create_with(&t.id, "s", bad, RunMode::Headless, None).is_err(), "{bad:?}");
         }
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1786,8 +1815,8 @@ mod tests {
     fn the_final_text_and_the_refused_tools_are_kept_within_bounds() {
         let d = dir("bounds");
         let s = Store::open(&d).unwrap();
-        let t = s.task_create(&new_task("t")).unwrap();
-        let e = s.execution_create_with(&t.id, "run:1", "fake", RunMode::Headless).unwrap();
+        let t = s.task_create(&new_task("t"), &Decider::desktop()).unwrap();
+        let e = s.execution_create_with(&t.id, "run:1", "fake", RunMode::Headless, None).unwrap();
         let many: Vec<String> = (0..200).map(|i| format!("tool-{i}-{}", "x".repeat(300))).collect();
         s.execution_update(&e.id, &ExecutionPatch { result: Some("é".repeat(100_000)), denied: Some(many), ..Default::default() }).unwrap();
         let got = s.execution_get(&e.id).unwrap().unwrap();
@@ -1833,7 +1862,7 @@ mod tests {
             NewTask { legacy: Some(Legacy { kind: "card".into(), id: "i".repeat(LINK_MAX + 1) }), ..new_task("x") },
             NewTask { legacy: Some(Legacy { kind: "other".into(), id: "1".into() }), ..new_task("x") },
         ] {
-            assert!(s.task_create(&bad).is_err(), "{bad:?}");
+            assert!(s.task_create(&bad, &Decider::desktop()).is_err(), "{bad:?}");
         }
         assert!(s.task_list(None, 10, None).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);
@@ -1843,12 +1872,12 @@ mod tests {
     fn executions_count_their_attempts_and_follow_their_patches() {
         let d = dir("exec");
         let s = Store::open(&d).unwrap();
-        let t = s.task_create(&new_task("t")).unwrap();
-        let other = s.task_create(&new_task("other")).unwrap();
-        assert!(s.execution_create("tk-nope", "s0").is_err());
-        let e1 = s.execution_create(&t.id, "s1").unwrap();
-        let e2 = s.execution_create(&t.id, "s2").unwrap();
-        let o1 = s.execution_create(&other.id, "s3").unwrap();
+        let t = s.task_create(&new_task("t"), &Decider::desktop()).unwrap();
+        let other = s.task_create(&new_task("other"), &Decider::desktop()).unwrap();
+        assert!(s.execution_create("tk-nope", "s0", None).is_err());
+        let e1 = s.execution_create(&t.id, "s1", None).unwrap();
+        let e2 = s.execution_create(&t.id, "s2", None).unwrap();
+        let o1 = s.execution_create(&other.id, "s3", None).unwrap();
         assert_eq!((e1.attempt, e2.attempt, o1.attempt), (1, 2, 1));
         assert_eq!((e1.desired, e1.observed), (ExecutionDesired::Running, ExecutionObserved::Starting));
         assert_eq!(s.executions_of(&t.id).unwrap().iter().map(|e| e.session.as_str()).collect::<Vec<_>>(), ["s1", "s2"]);
@@ -1870,8 +1899,8 @@ mod tests {
         let d = dir("reopen");
         let id = {
             let s = Store::open(&d).unwrap();
-            let t = s.task_create(&new_task("kept")).unwrap();
-            s.execution_create(&t.id, "s1").unwrap();
+            let t = s.task_create(&new_task("kept"), &Decider::desktop()).unwrap();
+            s.execution_create(&t.id, "s1", None).unwrap();
             t.id
         };
         let s = Store::open(&d).unwrap();
@@ -1954,14 +1983,14 @@ mod tests {
     fn a_plan_is_kept_with_its_steps_in_order_and_a_list_has_none_of_them() {
         let d = dir("plan");
         let s = Store::open(&d).unwrap();
-        let t = s.task_create(&new_task("a")).unwrap();
+        let t = s.task_create(&new_task("a"), &Decider::desktop()).unwrap();
         let steps = [step("b", &[], false), step("a", &["b"], true), step("c", &["a", "b"], false)];
         let p = s.plan_create(&t.id, Some("ex-1"), &steps).unwrap();
         assert_eq!((p.state, p.execution.as_deref(), p.steps.len()), (PlanState::Proposed, Some("ex-1"), 3));
         let got = s.plan_get(&p.id).unwrap().unwrap();
         assert_eq!(got, p, "what is read is what was made");
         assert_eq!(got.steps.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), ["b", "a", "c"], "the order the agent gave, not alphabetical");
-        let other = s.task_create(&new_task("o")).unwrap();
+        let other = s.task_create(&new_task("o"), &Decider::desktop()).unwrap();
         let later = s.plan_create(&other.id, None, &[step("x", &[], false)]).unwrap();
         let all = s.plans_list(None, None, 10).unwrap();
         assert_eq!(all.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), [later.id.as_str(), p.id.as_str()], "newest first");
@@ -1999,7 +2028,7 @@ mod tests {
     fn a_plan_is_decided_once_moves_only_from_the_states_given_and_each_step_has_one_task() {
         let d = dir("plan-state");
         let s = Store::open(&d).unwrap();
-        let root = s.task_create(&new_task("root")).unwrap();
+        let root = s.task_create(&new_task("root"), &Decider::desktop()).unwrap();
         let p = s.plan_create(&root.id, None, &[step("a", &[], false), step("b", &["a"], false)]).unwrap();
         assert!(s.plan_decide(&p.id, PlanState::Approved, "desktop").unwrap());
         assert!(!s.plan_decide(&p.id, PlanState::Cancelled, "desktop").unwrap(), "a decision is final");
@@ -2018,12 +2047,12 @@ mod tests {
         assert_eq!((a.state, a.note.as_deref()), (StepState::Skipped, Some("why")));
         // one Task for a step, found again by the step, and told by the Task
         let link = PlanLink { plan: p.id.clone(), step: "a".into() };
-        let t = s.task_create_in(&new_task("step"), Some(&link)).unwrap();
+        let t = s.task_create_for(&new_task("step"), Some(&link), None, &Decider::desktop()).unwrap();
         assert_eq!(t.plan.as_ref(), Some(&link));
         assert_eq!(s.task_get(&t.id).unwrap().unwrap().plan, Some(link.clone()));
         assert_eq!(s.task_of_step(&p.id, "a").unwrap().map(|x| x.id), Some(t.id.clone()));
         assert!(s.task_of_step(&p.id, "b").unwrap().is_none());
-        assert!(s.task_create_in(&new_task("again"), Some(&link)).is_err(), "two Tasks cannot be made for one step");
+        assert!(s.task_create_for(&new_task("again"), Some(&link), None, &Decider::desktop()).is_err(), "two Tasks cannot be made for one step");
         assert_eq!(s.plan_get(&p.id).unwrap().unwrap().steps[0].task, Some(t.id));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2032,7 +2061,7 @@ mod tests {
     fn a_plan_whose_steps_cannot_all_be_kept_is_not_kept_at_all() {
         let d = dir("plan-atomic");
         let s = Store::open(&d).unwrap();
-        let t = s.task_create(&new_task("a")).unwrap();
+        let t = s.task_create(&new_task("a"), &Decider::desktop()).unwrap();
         // the same key twice breaks the table's key after the plan row went in
         assert!(s.plan_create(&t.id, None, &[step("k", &[], false), step("k", &[], false)]).is_err());
         assert!(s.plans_list(None, None, 10).unwrap().is_empty());
@@ -2044,9 +2073,9 @@ mod tests {
         let d = dir("grant");
         let s = Store::open(&d).unwrap();
         let g = Grant { deny: vec!["Bash".into()], gates: vec![GateKind::BeforeRun], dirs: vec![crate::host::grant::abs("/x")], ..Default::default() };
-        let t = s.task_create(&NewTask { grant: Some(g.clone()), ..new_task("a") }).unwrap();
+        let t = s.task_create(&NewTask { grant: Some(g.clone()), ..new_task("a") }, &Decider::desktop()).unwrap();
         assert_eq!(s.task_get(&t.id).unwrap().unwrap().grant, Some(g));
-        assert!(s.task_create(&NewTask { grant: Some(Grant { permission_modes: vec!["bypassPermissions".into()], ..Default::default() }), ..new_task("b") }).is_err());
+        assert!(s.task_create(&NewTask { grant: Some(Grant { permission_modes: vec!["bypassPermissions".into()], ..Default::default() }), ..new_task("b") }, &Decider::desktop()).is_err());
         // damaged by hand: the Task is not read, so it cannot run without its ceiling
         Connection::open(db_path(&d)).unwrap().execute("UPDATE tasks SET grant_json = '{not json' WHERE id = ?1", [&t.id]).unwrap();
         assert!(s.task_get(&t.id).is_err());
@@ -2057,7 +2086,7 @@ mod tests {
     fn a_gate_is_one_per_task_for_before_run_and_one_per_execution_for_after_result_and_a_decision_is_final() {
         let d = dir("gates");
         let s = Store::open(&d).unwrap();
-        let t = s.task_create(&new_task("a")).unwrap();
+        let t = s.task_create(&new_task("a"), &Decider::desktop()).unwrap();
         let (g, made) = s.gate_ensure(&t.id, GateKind::BeforeRun, None).unwrap();
         assert!(made && g.state == GateState::Pending && g.execution.is_none());
         let (again, made) = s.gate_ensure(&t.id, GateKind::BeforeRun, None).unwrap();
@@ -2145,10 +2174,10 @@ mod tests {
     fn a_run_is_kept_with_its_stages_and_steps_and_a_task_is_made_once_for_a_step() {
         let d = dir("wf-run");
         let s = Store::open(&d).unwrap();
-        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let seed = |id: &str, name: &str, manual: bool, steps: &[(&str, &str)]| RunStageSeed { id: id.into(), name: name.into(), manual, steps: steps.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
         let stages = vec![seed("s1", "Build", false, &[("a", "dev"), ("b", "qa")]), seed("s2", "Ship", true, &[("c", "dev")])];
-        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", settings: "", stages: &stages }).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
         assert_eq!((run.state, run.ticket.as_str(), run.stages.len(), run.stages[0].steps.len()), (RunState::Running, "IKE-9", 2, 2));
         assert!(run.stages.iter().all(|st| st.state == StepState::Pending && st.steps.iter().all(|p| p.state == StepState::Pending && p.task.is_none())));
         assert_eq!(run.stages.iter().map(|st| st.manual).collect::<Vec<_>>(), [false, true]);
@@ -2163,8 +2192,8 @@ mod tests {
         // a Task for a step: found again by the step, listed with its link, and two cannot be made for one step
         let link = RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 };
         let new = NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None };
-        let child = s.task_create_for(&new, None, Some(&link)).unwrap();
-        assert!(s.task_create_for(&new, None, Some(&link)).is_err(), "one Task for a step");
+        let child = s.task_create_for(&new, None, Some(&link), &Decider::desktop()).unwrap();
+        assert!(s.task_create_for(&new, None, Some(&link), &Decider::desktop()).is_err(), "one Task for a step");
         assert_eq!(s.task_of_run_step(&run.id, "s1", "a", 0).unwrap().unwrap().id, child.id);
         assert!(s.task_of_run_step(&run.id, "s1", "b", 0).unwrap().is_none());
         assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().stages[0].steps[0].task, Some(child.id.clone()));
@@ -2174,7 +2203,7 @@ mod tests {
         assert!(!s.wfrun_move(&run.id, &[RunState::Running], RunState::Done).unwrap(), "an ended run does not move again");
         let ended = s.wfrun_get(&run.id).unwrap().unwrap();
         assert!(ended.state == RunState::Failed && ended.ended_at.is_some());
-        let second = s.wfrun_create(&NewRun { workflow_id: "wf-2", name: "Other", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", settings: "", stages: &[] }).unwrap();
+        let second = s.wfrun_create(&NewRun { workflow_id: "wf-2", name: "Other", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }).unwrap();
         let all = s.wfruns_list(None, None, 10).unwrap();
         assert_eq!((all.iter().map(|r| r.id.clone()).collect::<Vec<_>>(), all[0].stages.len()), (vec![second.id.clone(), run.id.clone()], 0));
         assert_eq!(s.wfruns_list(Some("wf-1"), None, 10).unwrap().len(), 1);
@@ -2209,13 +2238,13 @@ mod tests {
     fn a_stage_goes_to_its_next_round_with_its_steps_pending_and_a_step_has_a_task_for_each_round() {
         let d = dir("wf-round");
         let s = Store::open(&d).unwrap();
-        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let seed = |id: &str, name: &str, steps: &[(&str, &str)]| RunStageSeed { id: id.into(), name: name.into(), manual: false, steps: steps.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
         let stages = vec![seed("s1", "Build", &[("a", "dev")]), seed("s2", "Ship", &[("c", "dev")])];
-        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", settings: "", stages: &stages }).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
         let new = NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None };
         let link = |step: &str, round: u32| RunLink { run: run.id.clone(), stage: "s1".into(), step: step.into(), round };
-        let first = s.task_create_for(&new, None, Some(&link("a", 0))).unwrap();
+        let first = s.task_create_for(&new, None, Some(&link("a", 0)), &Decider::desktop()).unwrap();
         s.wfstep_set(&run.id, "s1", "a", StepState::Succeeded, Some("ok")).unwrap();
         s.wfstep_set(&run.id, "s2", "c", StepState::Succeeded, None).unwrap();
         assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().stages[0].steps[0].task, Some(first.id.clone()));
@@ -2224,9 +2253,9 @@ mod tests {
         assert_eq!((got.stages[0].round, got.stages[0].steps[0].state, got.stages[0].steps[0].note.clone(), got.stages[0].steps[0].task.clone()), (1, StepState::Pending, None, None), "the step starts over: no Task in this round yet");
         assert_eq!((got.stages[1].round, got.stages[1].steps[0].state), (0, StepState::Succeeded), "another stage is left as it is");
         // one Task for a step in a round: a second round has its own, the fixer too, and a round cannot have two
-        let second = s.task_create_for(&new, None, Some(&link("a", 1))).unwrap();
-        s.task_create_for(&new, None, Some(&link(".fix", 0))).unwrap();
-        assert!(s.task_create_for(&new, None, Some(&link("a", 1))).is_err());
+        let second = s.task_create_for(&new, None, Some(&link("a", 1)), &Decider::desktop()).unwrap();
+        s.task_create_for(&new, None, Some(&link(".fix", 0)), &Decider::desktop()).unwrap();
+        assert!(s.task_create_for(&new, None, Some(&link("a", 1)), &Decider::desktop()).is_err());
         assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().stages[0].steps[0].task, Some(second.id.clone()));
         assert_eq!(s.task_of_run_step(&run.id, "s1", "a", 0).unwrap().unwrap().id, first.id);
         assert_eq!(s.task_of_run_step(&run.id, "s1", ".fix", 0).unwrap().unwrap().run.unwrap().round, 0);
@@ -2237,9 +2266,9 @@ mod tests {
     fn a_run_keeps_how_it_was_started_and_one_from_before_or_unreadable_has_none() {
         let d = dir("wf-settings");
         let s = Store::open(&d).unwrap();
-        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
-        let made = |settings: &str| s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", settings, stages: &stages }).unwrap();
+        let made = |settings: &str| s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings, stages: &stages }).unwrap();
         let kept = RunSettings { permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] }), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), model: Some("haiku".into()), effort: Some("low".into()) };
         let run = made(&serde_json::to_string(&kept).unwrap());
         assert_eq!(run.settings, Some(kept.clone()));
@@ -2256,12 +2285,12 @@ mod tests {
 
     /// A run with a root Task, a Task for its step with an Execution (ended unless `going`), a stage gate and a Plan on the root.
     fn run_with_children(s: &Store, name: &str, going: bool) -> (WorkflowRun, Vec<String>) {
-        let task = |t: &str| s.task_create(&NewTask { title: t.into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let task = |t: &str| s.task_create(&NewTask { title: t.into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let root = task(&format!("root {name}"));
         let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
-        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name, snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", settings: "", stages: &stages }).unwrap();
-        let step = s.task_create_for(&NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, None, Some(&RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 })).unwrap();
-        let e = s.execution_create_with(&step.id, &format!("sess-{name}"), "claude", RunMode::Headless).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name, snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
+        let step = s.task_create_for(&NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, None, Some(&RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 }), &Decider::desktop()).unwrap();
+        let e = s.execution_create_with(&step.id, &format!("sess-{name}"), "claude", RunMode::Headless, None).unwrap();
         if !going {
             s.execution_update(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), ended_at: Some("2026-12-05T10:00:00Z".into()), ..Default::default() }).unwrap();
         }
@@ -2326,7 +2355,7 @@ mod tests {
     fn the_gate_that_ends_a_stage_is_made_once_and_belongs_to_the_run() {
         let d = dir("wf-stage-gate");
         let s = Store::open(&d).unwrap();
-        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let (g, made) = s.gate_ensure_stage(&root.id, "wr-1", "s1", "Review").unwrap();
         assert!(made && g.kind == GateKind::Stage && g.state == GateState::Pending);
         assert_eq!((g.task_id.as_str(), g.run.as_deref(), g.stage.as_deref(), g.label.as_deref()), (root.id.as_str(), Some("wr-1"), Some("s1"), Some("Review")));

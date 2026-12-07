@@ -4,6 +4,7 @@
 //! The server is std only: one thread per connection, at most `CONNS_MAX` at once, `Connection: close` always. What it reads is bounded by
 //! the bytes that came, not by what a header claims, and every connection has a deadline. Nothing here may panic: a release build aborts.
 use super::{err, from_store, Tasks};
+use crate::host::store::{Decider, MONITOR_PREFIX, PHONE_TOKEN, PHONE_WEB_PREFIX};
 use crate::host_proto::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -465,6 +466,16 @@ impl Tasks {
         self.store.api_request(id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no request {id}")))
     }
 
+    /// The queue a proposal waited in, as a Task or a run made from it keeps it (IKE-223): `monitor:<id>`, `phone-bot`,
+    /// `phone-web:<device>`, or `api:<token name>` for a token of the local API.
+    pub(super) fn origin_of(r: &ApiRequest) -> String {
+        if r.token_id == PHONE_TOKEN || r.token_id.starts_with(MONITOR_PREFIX) || r.token_id.starts_with(PHONE_WEB_PREFIX) {
+            r.token_id.clone()
+        } else {
+            format!("api:{}", r.token_name)
+        }
+    }
+
     /// Approves a pending request once: a second approval, from this Desktop or another, finds it decided. The Task or the run is made from
     /// what the request holds. One that cannot be made leaves the request `failed`, with why.
     pub fn api_request_approve(&self, a: &ApiRequestApprove, client: &str) -> Result<ApiRequest, ErrorBody> {
@@ -478,12 +489,14 @@ impl Tasks {
             return Err(err(ErrorCode::Exists, format!("request {} is decided already", r.id)));
         }
         let field = |k: &str| r.body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        // the Desktop approved it (checked above); where it waited is kept with what is made
+        let decider = Decider { by: client.into(), origin: Some(Self::origin_of(&r)) };
         let made = match r.kind.as_str() {
-            "task" => self.create(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }).map(|t| t.id),
+            "task" => self.create_by(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }, &decider).map(|t| t.id),
             _ => {
                 let Some(mut s) = a.run.clone() else { return Err(err(ErrorCode::Internal, "no run settings")) };
                 (s.workflow, s.task, s.ticket, s.cwd) = (field("workflow"), field("task"), field("ticket"), field("cwd"));
-                self.wfrun_start(&s, client).map(|run| run.id)
+                self.wfrun_start_by(&s, &decider).map(|run| run.id)
             }
         };
         match made {
@@ -583,7 +596,10 @@ mod tests {
         assert_eq!((list.len(), list[0].token_id.as_str(), list[0].token_name.as_str()), (1, "monitor:mo-1", "Issues"));
         let done = t.api_request_approve(&ApiRequestApprove { id: r.id, run: None }, CLIENT_DESKTOP).unwrap();
         assert_eq!(done.state, "approved");
-        assert_eq!(t.get(done.result.as_deref().unwrap()).unwrap().task.title, "Fix it");
+        let made = t.get(done.result.as_deref().unwrap()).unwrap().task;
+        assert_eq!(made.title, "Fix it");
+        // the Desktop decided it, and where it waited is kept with it (IKE-223)
+        assert_eq!((made.decided_by.as_deref(), made.origin.as_deref()), (Some("desktop"), Some("monitor:mo-1")));
         // the tokens stay the API's, which this host does not open
         assert!(t.api_token_list(CLIENT_DESKTOP).is_err());
         let _ = std::fs::remove_dir_all(&d);
@@ -747,7 +763,11 @@ mod tests {
         let r = t.api_request_approve(&ApiRequestApprove { id, run: Some(how.clone()) }, CLIENT_DESKTOP).unwrap();
         let made = t.wfrun_get(r.result.as_deref().unwrap()).unwrap();
         assert_eq!((made.workflow_id.as_str(), made.ticket.as_str()), (wf.id.as_str(), "IKE-1"));
-        assert_eq!(t.get(&made.task_id).unwrap().task.cwd, cwd);
+        let root = t.get(&made.task_id).unwrap().task;
+        assert_eq!(root.cwd, cwd);
+        // the Desktop decided it; it waited in the queue of the token named "bot", and its Task says so too (IKE-223)
+        assert_eq!((made.decided_by.as_str(), made.origin.as_deref()), ("desktop", Some("api:bot")));
+        assert_eq!((root.decided_by.as_deref(), root.origin.as_deref()), (Some("desktop"), Some("api:bot")));
         let (st, body) = call(p, "GET", &format!("/v1/requests/{}", r.id), Some(&run), None);
         assert_eq!((st, body["request"]["result"].as_str()), (200, Some(made.id.as_str())));
         t.wfrun_cancel(&made.id).unwrap();

@@ -1096,6 +1096,15 @@ mod service {
         assert_eq!(code_of(hook.call::<ReviewDiffOk>(Command::ReviewDiff(ReviewDiff { task: "t".into(), base: "origin/main".into(), file: "a".into() }))), ErrorCode::Forbidden);
         let pr = ReviewPrCreate { task: "t".into(), stamp: "s".into(), base: "origin/main".into(), branch: None, title: "x".into(), body: String::new() };
         assert_eq!(code_of(hook.call::<ReviewPrOk>(Command::ReviewPrCreate(pr))), ErrorCode::Forbidden);
+        // nor make a Task, start one, or have a Plan proposed: work starts from the proven Desktop only, which the Task records (IKE-223)
+        let new = NewTask { title: "x".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None };
+        assert_eq!(code_of(hook.call::<TaskOk>(Command::TaskCreate(new.clone()))), ErrorCode::Forbidden);
+        let mine: TaskOk = desktop.call(Command::TaskCreate(new)).unwrap();
+        assert_eq!((mine.task.decided_by.as_deref(), mine.task.origin.as_deref()), (Some("desktop"), None));
+        let on_mine = ExecutionStart { task: mine.task.id.clone(), runtime: Some("fake".into()), ..Default::default() };
+        assert_eq!(code_of(hook.call::<ExecutionOk>(Command::ExecutionStart(on_mine))), ErrorCode::Forbidden);
+        assert_eq!(code_of(hook.call::<ExecutionOk>(Command::PlanPropose(PlanPropose { task: mine.task.id.clone(), runtime: Some("fake".into()), ..Default::default() }))), ErrorCode::Forbidden);
+        let _ = desktop.call::<Empty>(Command::TaskCancel(IdRef { id: mine.task.id }));
         assert!(desktop.call::<WfRunListOk>(Command::WfRunList(WfRunList::default())).unwrap().runs.is_empty());
         let started: WfRunOk = desktop.call(Command::WfRunStart(start)).unwrap();
         assert_eq!((started.run.state, started.run.decided_by.as_str()), (RunState::Running, "desktop"));
@@ -1110,6 +1119,8 @@ mod service {
         let step_task = run.stages[0].steps[0].task.clone().unwrap();
         let got: TaskWithExecutions = desktop.call(Command::TaskGet(IdRef { id: step_task.clone() })).unwrap();
         assert_eq!(got.task.run, Some(RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 }));
+        // a step and its run are decided as the run was
+        assert_eq!((got.task.decided_by.as_deref(), got.executions[0].decided_by.as_deref()), (Some("desktop"), Some("desktop")));
         assert_eq!(code_of(desktop.call::<ExecutionOk>(Command::ExecutionStart(ExecutionStart { task: step_task, runtime: Some("fake".into()), ..Default::default() }))), ErrorCode::Forbidden);
         // a list has the runs without their stages; any client may cancel, and an ended run stays as it ended
         let list: WfRunListOk = hook.call(Command::WfRunList(WfRunList { workflow: Some("wf-1".into()), ..Default::default() })).unwrap();
@@ -1657,7 +1668,13 @@ mod service {
         let stream = super::super::transport::connect(&d).unwrap();
         let hello = Request { id: 1, cmd: Command::Hello(Hello { proto: PROTO, token: info.token, client: "desktop".into(), version: "x".into() }) };
         write_frame(&mut &stream, &Frame::Req(hello)).unwrap();
-        assert!(matches!(read_frame(&mut &stream), Ok(Some(Frame::Res(r))) if r.ok));
+        let Ok(Some(Frame::Res(r))) = read_frame(&mut &stream) else { panic!("no hello") };
+        assert!(r.ok);
+        // work starts from a proven Desktop only (IKE-223): this connection proves itself with the folder's key, as the app does
+        let nonce = r.data.unwrap()["nonce"].as_str().unwrap().to_string();
+        let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+        let prove = DesktopProve { public_key: key.public(), signature: key.sign(&nonce), label: "test".into() };
+        assert_eq!(raw_call(&stream, 9, Command::DesktopProve(prove))["accepted"], true);
         let task = raw_call(&stream, 2, Command::TaskCreate(NewTask { title: "T".into(), prompt: r#"[{"event":"started"},{"event":"hang"}]"#.into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None }));
         let task_id = task["task"]["id"].as_str().unwrap().to_string();
         let exec = raw_call(&stream, 3, Command::ExecutionStart(ExecutionStart { task: task_id.clone(), runtime: Some("fake".into()), ..Default::default() }));

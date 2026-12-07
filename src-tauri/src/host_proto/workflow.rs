@@ -408,6 +408,9 @@ pub struct WorkflowRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
     pub decided_by: String,
+    /// The queue the run waited in before approval (IKE-223), as on a Task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     #[serde(default)]
     pub trace: RunTrace,
     /// How the steps were started; none for a run from before this was kept.

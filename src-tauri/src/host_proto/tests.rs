@@ -299,6 +299,8 @@ fn sample_task() -> Task {
         grant: None,
         plan: None,
         run: None,
+        decided_by: None,
+        origin: None,
     }
 }
 
@@ -376,6 +378,7 @@ fn a_task_and_its_execution_are_camel_case_on_the_wire() {
         limit_kind: None,
         limit_resets_at: None,
         run_phase: None,
+        decided_by: None,
     };
     let v = serde_json::to_value(&e).unwrap();
     assert_eq!((v["taskId"].as_str(), v["observed"].as_str(), v["claudeSession"].is_null()), (Some("tk-1"), Some("lost"), true));
@@ -600,6 +603,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         created_at: "t".into(),
         ended_at: None,
         decided_by: "desktop".into(),
+        origin: None,
         trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
         settings: Some(RunSettings { model: Some("haiku".into()), effort: Some("low".into()), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), ..Default::default() }),
         progress: Some(RunProgress { done: 0, total: 1 }),

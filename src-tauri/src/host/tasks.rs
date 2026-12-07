@@ -26,7 +26,7 @@ pub mod voice;
 mod workflows;
 use engine::RunCtx;
 use orchestrator::PlanRun;
-use super::store::{ExecutionPatch, Store};
+use super::store::{Decider, ExecutionPatch, Store};
 use super::time::now_iso;
 use super::{valid_id, Host, Observer};
 use crate::host_proto::*;
@@ -223,6 +223,12 @@ impl Tasks {
                 data["execution"][k] = v;
             }
         }
+        // who decided the work, where it starts (IKE-223); the timeline shows it
+        match (kind, execution) {
+            ("task.created", _) => (data["decidedBy"], data["origin"]) = (json!(task.decided_by), json!(task.origin)),
+            ("execution.started", Some(e)) => (data["decidedBy"], data["origin"]) = (json!(e.decided_by), json!(task.origin)),
+            _ => {}
+        }
         let _ = self.log.append(execution.map(|e| e.session.as_str()), kind, data);
         // Without the prompt: it can be large, and a push goes to every watcher; `task.get` has it.
         let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))), gate: None, plan: None, run: None };
@@ -239,7 +245,8 @@ impl Tasks {
 
     /// Makes a Task. One made for a card or job of the Desktop's files (`legacy`) is made once: asking again for the same link gives the
     /// Task already made, so a ticket given twice is one Task.
-    pub fn create(&self, new: &NewTask) -> Result<Task, ErrorBody> {
+    /// `by` is who decided it is made, as the host knows it from the path the command came in by (IKE-223).
+    pub fn create_by(&self, new: &NewTask, by: &Decider) -> Result<Task, ErrorBody> {
         // A grant is fixed when the Task is made, so a Task found for the link must hold the grant that is asked: otherwise it would run
         // under another ceiling than the one the asker thinks it has.
         let same_grant = |found: Task| -> Result<Task, ErrorBody> {
@@ -253,7 +260,7 @@ impl Tasks {
         {
             return same_grant(found);
         }
-        let task = match self.store.task_create(new) {
+        let task = match self.store.task_create(new, by) {
             Ok(task) => task,
             // Another client made the Task for this link between the look and the insert: that one is the Task, and it announced itself.
             Err(e) => match new.legacy.as_ref().map(|l| self.store.task_by_legacy(l)) {
@@ -263,6 +270,18 @@ impl Tasks {
         };
         self.announce("task.created", &task, None);
         Ok(task)
+    }
+
+    /// A Task the Desktop makes, as most tests make theirs.
+    #[cfg(test)]
+    pub fn create(&self, new: &NewTask) -> Result<Task, ErrorBody> {
+        self.create_by(new, &Decider::desktop())
+    }
+
+    /// Who decides a new run of `task` (IKE-223): a step's run is decided by whoever decided its Task (the run or the Plan it is a step
+    /// of); any other Task is started only by the Desktop (`execution.start` and `plan.propose` are the Desktop's, and refuse a step).
+    fn run_decider(task: &Task) -> Option<&str> {
+        if task.plan.is_some() || task.run.is_some() { task.decided_by.as_deref() } else { Some(CLIENT_DESKTOP) }
     }
 
     pub fn get(&self, id: &str) -> Result<TaskWithExecutions, ErrorBody> {
@@ -387,7 +406,7 @@ impl Tasks {
         if self.host.is_running(session) || self.store.execution_open_on(session).map_err(from_store)?.is_some() {
             return Err(err(ErrorCode::Exists, format!("session {session} is running")));
         }
-        let e = self.store.execution_create(&task.id, session).map_err(from_store)?;
+        let e = self.store.execution_create(&task.id, session, Self::run_decider(&task)).map_err(from_store)?;
         // From here on the run exists: whatever goes wrong before a session runs it ends the run, so it is never left `starting`.
         let spawn_it = || -> Result<(), ErrorBody> {
             if a.claude_session.is_some() {
@@ -444,7 +463,7 @@ impl Tasks {
     /// Roles and workflows are edited from the Desktop only: what they say goes into the prompt of every later run.
     pub fn desktop_only(&self, client: &str) -> Result<(), ErrorBody> {
         if client != CLIENT_DESKTOP {
-            return Err(err(ErrorCode::Forbidden, "roles and workflows are edited from the Desktop"));
+            return Err(err(ErrorCode::Forbidden, "this is done from a proven Desktop"));
         }
         Ok(())
     }
@@ -588,7 +607,7 @@ impl Tasks {
                     .ok_or_else(|| err(ErrorCode::InvalidArgs, format!("task {} has no earlier {runtime} run to go on from", task.id)))?,
             ),
         };
-        let e = self.store.execution_create_with(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode).map_err(from_store)?;
+        let e = self.store.execution_create_with(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task)).map_err(from_store)?;
         // From here on the run exists: a database error before the adapter starts ends it, so it is never left `starting`.
         let announce = || -> Result<(), ErrorBody> {
             let started = self.execution(&e.id)?;
@@ -922,7 +941,7 @@ mod tests {
 
     /// The Executions go in through the store: starting one is W4.
     fn run(t: &Tasks, task: &str, session: &str) -> Execution {
-        t.store.execution_create(task, session).unwrap()
+        t.store.execution_create(task, session, None).unwrap()
     }
 
     fn exec(attempt: u32, observed: ExecutionObserved, code: Option<i32>) -> Execution {
@@ -949,6 +968,7 @@ mod tests {
             limit_kind: None,
             limit_resets_at: None,
             run_phase: None,
+            decided_by: None,
         }
     }
 
@@ -1003,7 +1023,7 @@ mod tests {
         let (t, log, d) = rig("private");
         let rx = t.watch();
         let task = t.create(&new_task("x")).unwrap();
-        let e = t.store.execution_create_with(&task.id, "run:1", "fake", RunMode::Headless).unwrap();
+        let e = t.store.execution_create_with(&task.id, "run:1", "fake", RunMode::Headless, None).unwrap();
         t.update_execution(
             &e.id,
             &ExecutionPatch { observed: Some(ExecutionObserved::Exited), exit_code: Some(0), result: Some("the private answer".into()), denied: Some(vec!["Bash".into()]), ..Default::default() },
@@ -1178,7 +1198,7 @@ mod tests {
         assert_eq!(t.host.runs_going(), 0);
         // an open run left by a host that died: lost, and the Task failed
         let other = run_task(&t, "[]");
-        let open = t.store.execution_create_with(&other.id, "", "fake", RunMode::Headless).unwrap();
+        let open = t.store.execution_create_with(&other.id, "", "fake", RunMode::Headless, None).unwrap();
         assert_eq!(t.reconcile(), 1);
         assert_eq!(t.get(&other.id).unwrap().executions[0].observed, ExecutionObserved::Lost);
         assert_eq!((open.session.starts_with("run:"), state(&t, &other.id)), (true, TaskObserved::Failed));
@@ -1294,7 +1314,7 @@ mod tests {
         let task = run_task(&t, "[]");
         let big = "x".repeat(super::super::runtime::RESULT_MAX);
         for i in 0..60 {
-            let e = t.store.execution_create_with(&task.id, "", "fake", RunMode::Headless).unwrap();
+            let e = t.store.execution_create_with(&task.id, "", "fake", RunMode::Headless, None).unwrap();
             let patch = ExecutionPatch { observed: Some(ExecutionObserved::Exited), result: Some(big.clone()), outcome: Some(RunOutcome::Succeeded), ended_at: Some(format!("t{i}")), ..Default::default() };
             t.store.execution_update(&e.id, &patch).unwrap();
         }
@@ -1790,6 +1810,9 @@ mod tests {
             // each step is a Task that says which step of which plan it is for, in a list too
             let c = child(&t, &plan.id, "b");
             assert_eq!(c.plan, Some(PlanLink { plan: plan.id.clone(), step: "b".into() }));
+            // a step is decided by its Plan, and so is its run (IKE-223)
+            let by_plan = format!("plan:{}", plan.id);
+            assert_eq!((c.decided_by.as_deref(), run("b").decided_by.as_deref()), (Some(by_plan.as_str()), Some(by_plan.as_str())));
             assert_eq!((c.cwd.as_str(), c.prompt.as_str(), c.grant), (root.cwd.as_str(), OK, None));
             assert!(t.list(&TaskList::default()).unwrap().iter().any(|x| x.plan.as_ref().is_some_and(|l| l.plan == plan.id)));
             // watchers heard it, with the plan and no steps; the log has ids, states and keys, and nothing the agent wrote

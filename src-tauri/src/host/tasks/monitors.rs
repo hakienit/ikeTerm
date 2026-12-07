@@ -3,7 +3,7 @@
 //! A monitor is a command run on a schedule outside the sandbox: only a proven Desktop saves, runs or deletes one.
 use super::{err, from_store, Tasks};
 use crate::host::monitor_parse::{diff, Change, Item, Kind, Snapshot};
-use crate::host::store::{Owner, MONITOR_PREFIX};
+use crate::host::store::{Decider, Owner, MONITOR_PREFIX};
 use crate::host::runtime::claude::sandbox;
 use crate::host::time::now_iso;
 use crate::host_proto::*;
@@ -358,7 +358,7 @@ impl Tasks {
                 return Err("a run still works in the folder".into());
             }
             let start = WfRunStart { workflow: m.workflow.clone(), task: task.into(), ticket: ticket.into(), cwd: m.repo.clone(), permissions: rule.permissions.clone(), limits: rule.limits.clone(), model: rule.model.clone(), effort: rule.effort.clone(), ..Default::default() };
-            self.wfrun_start_by(&start, &by).map(|r| r.id).map_err(|e| format!("the run did not start: {}", e.message))
+            self.wfrun_start_by(&start, &Decider::by(by)).map(|r| r.id).map_err(|e| format!("the run did not start: {}", e.message))
         })())
     }
 

@@ -141,12 +141,13 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "a workflow is started by the Desktop"));
         }
-        self.wfrun_start_by(a, client)
+        self.wfrun_start_by(a, &Decider::by(client))
     }
 
     /// Everything of `wfrun.start` but the check of the client: the extension, Grant, env and path checks are here, so every way to start a run
-    /// has them. `by` is who decided: `desktop`, or the channel (`discord`) the user approved on, with a code the host checked.
-    pub(super) fn wfrun_start_by(&self, a: &WfRunStart, by: &str) -> Result<WorkflowRun, ErrorBody> {
+    /// has them. `by` is who decided: `desktop`, or the channel (`discord`) the user approved on, with a code the host checked; with the queue
+    /// the run waited in, if it did. The run's Tasks are decided as the run is (IKE-223).
+    pub(super) fn wfrun_start_by(&self, a: &WfRunStart, by: &Decider) -> Result<WorkflowRun, ErrorBody> {
         if self.host.is_stopping() {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
@@ -218,7 +219,7 @@ impl Tasks {
         }
         let what = if ticket.is_empty() { job.lines().next().unwrap_or("").trim() } else { ticket };
         let title = cut_text(&format!("{}: {what}", workflow.name), 200);
-        let root = self.create(&NewTask { title, prompt: job.to_string(), cwd: a.cwd.clone(), repo: None, legacy: None, grant: a.grant.clone() })?;
+        let root = self.create_by(&NewTask { title, prompt: job.to_string(), cwd: a.cwd.clone(), repo: None, legacy: None, grant: a.grant.clone() }, by)?;
         // What can be checked now is, so that a run that could never start is not made: the steps compose with the Grant.
         if let Some(g) = &root.grant {
             let sample = ctx.start_for(&root.id);
@@ -234,7 +235,7 @@ impl Tasks {
             .map(|s| crate::host::store::RunStageSeed { id: s.id.clone(), name: s.name.clone(), manual: s.mode == StageMode::Manual, steps: s.steps.iter().map(|p| (p.id.clone(), p.role.clone())).collect() })
             .collect();
         let settings = serde_json::to_string(&RunSettings { permissions: a.permissions.clone(), limits: a.limits.clone(), model: a.model.clone(), effort: a.effort.clone() }).unwrap_or_default();
-        let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: by, settings: &settings, stages: &stages }) {
+        let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }) {
             Ok(r) => r,
             Err(e) => {
                 let _ = self.cancel_task(&root.id);
@@ -789,7 +790,8 @@ impl Tasks {
                 let title = cut_text(&format!("{} / {} / {}{what}", run.name, stage.name, role.name), 200);
                 let new = NewTask { title, prompt, cwd: root.cwd.clone(), repo: root.repo.clone(), legacy: None, grant };
                 let link = RunLink { run: run.id.clone(), stage: stage.id.clone(), step: step_id.to_string(), round };
-                match self.store.task_create_for(&new, None, Some(&link)) {
+                let by = Decider { by: run.decided_by.clone(), origin: run.origin.clone() };
+                match self.store.task_create_for(&new, None, Some(&link), &by) {
                     Ok(t) => {
                         self.announce("task.created", &t, None);
                         t

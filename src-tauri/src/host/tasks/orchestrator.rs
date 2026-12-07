@@ -346,7 +346,8 @@ impl Tasks {
                 // The title is the host's own words: the agent's title is in the Plan, and the log holds nothing the agent wrote.
                 let title = crate::host::runtime::cut_text(&format!("{} / {}", root.title, step.key), 200);
                 let new = NewTask { title, prompt: step.prompt.clone(), cwd: root.cwd.clone(), repo: root.repo.clone(), legacy: None, grant };
-                match self.store.task_create_in(&new, Some(&PlanLink { plan: plan.id.clone(), step: step.key.clone() })) {
+                let by = Decider::by(format!("plan:{}", plan.id));
+                match self.store.task_create_for(&new, Some(&PlanLink { plan: plan.id.clone(), step: step.key.clone() }), None, &by) {
                     Ok(t) => {
                         fresh = true;
                         t

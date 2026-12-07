@@ -55,6 +55,14 @@ fn dir(name: &str) -> TestDir {
     TestDir(d)
 }
 
+/// `dir`, with the Desktop's key as the app makes it at its start: Tasks are made and started by a proven Desktop only (IKE-223). Not for the
+/// folder of a remote host: a key there would make that machine's own Desktop the host's first, and the one under test would wait.
+fn desktop_dir(name: &str) -> TestDir {
+    let d = dir(name);
+    iketerm_lib::host_proto::proof::DesktopKey::ensure(&d, "local").unwrap();
+    d
+}
+
 fn spawn_ticker(c: &HostClient, session: &str) {
     let argv: Vec<String> = if cfg!(windows) {
         ["powershell", "-NoProfile", "-Command", "$i=0; while ($true) { 'tick ' + $i; $i++; Start-Sleep -Milliseconds 200 }"].map(String::from).to_vec()
@@ -622,7 +630,7 @@ fn run_hook(env_dir: Option<&Path>, execution: &str, event: &str, input: &str) -
 #[cfg(unix)]
 #[test]
 fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
-    let d = dir("hook");
+    let d = desktop_dir("hook");
     let client = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = client.hello.pid;
     assert!(client.hello.runtimes.iter().any(|r| r == "claude"), "{:?}", client.hello.runtimes);
@@ -679,7 +687,7 @@ fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
 #[test]
 #[ignore = "runs the real claude with the user's login (haiku, a few thousand tokens)"]
 fn real_claude_interactive_haiku() {
-    let d = dir("realclaude");
+    let d = desktop_dir("realclaude");
     let client = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = client.hello.pid;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_string_lossy().into_owned();

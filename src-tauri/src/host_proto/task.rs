@@ -130,6 +130,13 @@ pub struct Task {
     /// The step of a workflow run this Task was made for (Phase 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<RunLink>,
+    /// Who decided it is made (IKE-223): `desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>` or `plan:<id>`. Set by the
+    /// host, never by a client; none for a Task from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<String>,
+    /// The queue it waited in before approval: `api:<token>`, `monitor:<id>`, `phone-bot` or `phone-web:<device>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 /// The delegation contract (Phase 3, docs/p3-orchestrator-spec.md section 4): what every run of a Task may do at most. Set when the Task is
@@ -321,6 +328,9 @@ pub struct Execution {
     /// What the run is doing now, while it runs.
     #[serde(default)]
     pub run_phase: Option<RunPhase>,
+    /// Who decided this run starts (IKE-223): a step's run takes its Task's, any other run is the Desktop's. None for a run from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<String>,
 }
 
 /// What `task.create` takes.

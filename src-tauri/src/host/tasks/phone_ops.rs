@@ -4,6 +4,7 @@
 //! (D2) both call them. Approval is a code the host checks, never the model: a proposal is a row of `api_requests` (so the app shows it too), the
 //! host writes the message the user reads, and a code names one proposal, once, for 30 minutes. Nothing here may panic: a release build aborts.
 use super::{err, from_store, Tasks};
+use crate::host::store::Decider;
 use crate::host::store::{Owner, PHONE_TOKEN, PHONE_WEB_PREFIX};
 use crate::host::time::iso;
 use crate::host_proto::*;
@@ -344,15 +345,16 @@ impl Tasks {
             return Err(already());
         }
         let profile = self.phone_profile();
+        let decider = Decider { by: by.into(), origin: Some(Self::origin_of(r)) };
         let field = |k: &str| r.body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let made = if !profile.dirs.contains(&field("cwd")) {
             Err(err(ErrorCode::InvalidArgs, "the folder is no longer one the phone may use"))
         } else if r.kind == "task" {
-            self.create(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }).map(|t| t.id)
+            self.create_by(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }, &decider).map(|t| t.id)
         } else {
             let s = profile.start;
             let start = WfRunStart { workflow: field("workflow"), task: field("task"), ticket: field("ticket"), cwd: field("cwd"), permissions: s.permissions, limits: s.limits, model: s.model, effort: s.effort, ..Default::default() };
-            self.wfrun_start_by(&start, by).map(|run| run.id)
+            self.wfrun_start_by(&start, &decider).map(|run| run.id)
         };
         Ok(match made {
             Ok(id) => {
