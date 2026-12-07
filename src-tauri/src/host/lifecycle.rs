@@ -109,7 +109,7 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
             Err(e)
         }
     };
-    let server = Server::new(host.clone(), log.clone(), tasks, token, opts.version.clone());
+    let server = Server::new(host.clone(), log.clone(), tasks, token, opts.version.clone(), dir.clone());
     // Sessions the last host died with are closed in the log before this one says it started.
     let reconciled = log.reconcile();
     let _ = log.append(None, "host.started", json!({ "pid": pid, "version": opts.version, "reconciled": reconciled.len() }));

@@ -2261,6 +2261,7 @@ dependencies = [
  "objc2-foundation",
  "opus-pure",
  "portable-pty",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",

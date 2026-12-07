@@ -127,6 +127,8 @@ export type Fake = {
   /** The phone page (Phase 7, D1) as the host reports it. Absent: the host has no cap `phone.web`. A code is used by a phone at the second `phone_web_status` after `phone_web_pair`. */
   /** The fence of the runs (IKE-202) as `sandbox_get` tells it; absent: fenced, the default list; null: a host without the cap `sandbox`. */
   sandbox?: { off?: boolean; domains?: string[]; missing?: string | null } | null;
+  /** Where this Desktop stands with the host (IKE-203); absent: accepted, the only key. */
+  desktop?: { state: string; message?: string | null; keys: { publicKey: string; label: string; accepted: boolean; addedAt: string }[]; me?: string | null };
   /** What `tailscale_status` reads (D3); absent: not installed. */
   tailscale?: { installed: boolean; running: boolean | null; name: string | null; serves: boolean | null; funnel: boolean };
   phoneWeb?: {
@@ -787,6 +789,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       sandbox_set: (a) => {
         state.sandbox = { ...(state.sandbox ?? {}), off: a.off, domains: a.domains };
         return handlers.sandbox_get({});
+      },
+      desktop_status: () => {
+        state.desktop ??= { state: "accepted", keys: [{ publicKey: "me", label: "Mac", accepted: true, addedAt: "2026-12-07T00:00:00Z" }], me: "me" };
+        return state.desktop;
+      },
+      desktop_key_change: (a) => {
+        const d = state.desktop!;
+        d.keys = a.accept ? d.keys.map((k) => (k.publicKey === a.publicKey ? { ...k, accepted: true } : k)) : d.keys.filter((k) => k.publicKey !== a.publicKey);
+        return d.keys;
       },
       phone_web_status: () => {
         const w = state.phoneWeb;

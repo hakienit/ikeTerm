@@ -5,6 +5,7 @@
 pub mod agentwatch;
 pub mod autostart;
 pub mod client;
+pub mod desktops;
 pub mod detach;
 pub mod lifecycle;
 pub mod server;

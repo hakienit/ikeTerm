@@ -2532,7 +2532,7 @@ export const en: Record<string, string> = {
   "Tắt sandbox? Tác tử sẽ làm được mọi việc bạn làm được, kể cả tự duyệt cổng duyệt của nó.":
     "Turn the sandbox off? Agents will be able to do anything you can, including approving their own gates.",
   "Tắt sandbox": "Turn sandbox off",
-  "Sandbox của lần chạy": "Run sandbox",
+  "Sandbox và Desktop": "Sandbox and Desktops",
   Máy: "Machine",
   Sandbox: "Sandbox",
   "Mọi lần chạy mà host khởi động có Bash bị giới hạn: không đọc hay ghi được dữ liệu của ikeTerm, chỉ ra mạng tới các domain dưới đây. Nhờ vậy tác tử không tự duyệt được cổng duyệt của nó. Tab Claude bạn tự mở không bị ảnh hưởng.":
@@ -2542,4 +2542,20 @@ export const en: Record<string, string> = {
     "One domain per line; *.example.com for every subdomain. Empty: Bash reaches no network. git over ssh does not get through.",
   "Lưu danh sách": "Save list",
   "Về mặc định": "Reset to defaults",
+  "Host này đã nhận một Desktop khác. Mở Cài đặt › Agent ở Desktop đó và bấm Nhận cho khóa {key} của Desktop này.":
+    "This host has accepted another Desktop. Open Settings › Agent on that Desktop and press Accept for this Desktop's key {key}.",
+  "Desktop này không chứng minh được với host: {why}": "This Desktop could not prove itself to the host: {why}",
+  "Desktop này chưa có khóa. Mở lại ikeTerm để tạo khóa.": "This Desktop has no key yet. Open ikeTerm again to make one.",
+  "Desktop này chưa duyệt được trên host này": "This Desktop cannot approve on this host yet",
+  "Bỏ Desktop {name} khỏi host này? Lần kết nối sau của nó sẽ không duyệt được nữa, cho tới khi được nhận lại.":
+    "Remove the Desktop {name} from this host? From its next connection it cannot approve, until it is accepted again.",
+  "Bỏ Desktop": "Remove Desktop",
+  "Desktop được nhận": "Accepted Desktops",
+  "Host chỉ cho Desktop đã chứng minh bằng khóa của nó duyệt bước. Desktop đầu tiên được nhận ngay; Desktop sau (như bản dev) chờ một Desktop đã được nhận bấm Nhận.":
+    "The host lets only a Desktop that proves itself with its key approve steps. The first Desktop is accepted at once; later ones (such as a dev build) wait until an accepted Desktop presses Accept.",
+  "Host này từ trước khi có khóa: nó tin mọi kết nối tự xưng là Desktop. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
+    "This host predates the keys: it trusts any connection that says it is a Desktop. Stop its terminals and open ikeTerm again to use the new host.",
+  "(Desktop này)": "(this Desktop)",
+  "đang chờ": "waiting",
+  Nhận: "Accept",
 };

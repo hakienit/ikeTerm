@@ -34,8 +34,23 @@ pub struct HostClient {
     /// Everything the host pushes: output, exits, state changes, `host stopping`. Read through `recv_event`.
     events: Mutex<Receiver<Event>>,
     pub hello: HelloOk,
+    /// Whether this connection proved it is the Desktop (IKE-203).
+    pub proof: Proof,
     /// Held for its `Drop`: the child process of an SSH connection ends with the client.
     _guard: Box<dyn Send + Sync>,
+}
+
+/// How a connection that said `desktop` stands with its host.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Proof {
+    /// Nothing was proved: the hello said another name, or the host is from before proofs (it trusts the name), or no key was given.
+    NotAsked,
+    /// The host accepts this Desktop's key: the connection is the Desktop.
+    Accepted,
+    /// The host knows another Desktop: this key waits for it to accept it, and the connection may not decide gates meanwhile.
+    Waiting,
+    /// The proof failed, or the key could not be read.
+    Failed(String),
 }
 
 /// One local socket, read and written from two sides (`&Stream` reads and writes).
@@ -73,7 +88,28 @@ impl HostClient {
     pub fn connect_as(dir: &Path, answer_within: Duration, client: &str) -> Result<HostClient, ClientError> {
         let info = read_host_info(dir).ok_or_else(|| ClientError::NoHost("no host.json".into()))?;
         let stream = Arc::new(transport::connect(dir).map_err(|e| ClientError::NoHost(e.to_string()))?);
-        Self::over(Box::new(Shared(stream.clone())), Box::new(Shared(stream)), Box::new(()), info.token, answer_within, client)
+        let mut c = Self::over(Box::new(Shared(stream.clone())), Box::new(Shared(stream)), Box::new(()), info.token, answer_within, client)?;
+        if client == CLIENT_DESKTOP {
+            // the key of this data folder's Desktop, never made here (only the Desktop's start makes it)
+            match crate::host_proto::proof::DesktopKey::load(dir, "local") {
+                Ok(Some(key)) => c.prove(&key),
+                Ok(None) => {}
+                Err(e) => c.proof = Proof::Failed(e),
+            }
+        }
+        Ok(c)
+    }
+
+    /// Signs the nonce of the hello with `key`, when the host asks for a proof.
+    pub fn prove(&mut self, key: &crate::host_proto::proof::DesktopKey) {
+        let Some(nonce) = self.hello.nonce.clone().filter(|_| self.hello.caps.iter().any(|c| c == CAP_DESKTOP_PROOF)) else { return };
+        let p = DesktopProve { public_key: key.public(), signature: key.sign(&nonce), label: crate::host_proto::proof::label() };
+        self.proof = match self.call::<DesktopProveOk>(Command::DesktopProve(p)) {
+            Ok(DesktopProveOk { accepted: true }) => Proof::Accepted,
+            Ok(_) => Proof::Waiting,
+            Err(ClientError::Failed(e)) => Proof::Failed(e.message),
+            Err(e) => Proof::Failed(format!("{e:?}")),
+        };
     }
 
     /// A client over any pair of byte streams (the local socket, or the stdio of an `ssh ... iketerm-host proxy`): says `hello` with `token`
@@ -127,7 +163,7 @@ impl HostClient {
             return Err(ClientError::Rejected(reply.error.unwrap_or(ErrorBody { code: ErrorCode::Internal, message: "refused".into(), host_proto: None })));
         }
         let hello: HelloOk = serde_json::from_value(reply.data.unwrap_or_default()).map_err(|e| ClientError::Io(e.to_string()))?;
-        Ok(HostClient { write: Mutex::new(writer), pending, next_id: AtomicU64::new(2), events: Mutex::new(events), hello, _guard: guard })
+        Ok(HostClient { write: Mutex::new(writer), pending, next_id: AtomicU64::new(2), events: Mutex::new(events), hello, proof: Proof::NotAsked, _guard: guard })
     }
 
     /// The next pushed event. `Disconnected` means the connection to the host is gone. One reader at a time.
@@ -204,6 +240,10 @@ pub fn ensure_host(dir: &Path, exe: &Path) -> Result<HostClient, ClientError> {
         // A host of another protocol with nothing to run ends once it has heard from us (see `serve`): wait for that, then start our own.
         Err(ClientError::Rejected(e)) if e.code == ErrorCode::ProtoMismatch => wait_until_gone(dir, e)?,
         Err(other) => return Err(other),
+    }
+    // the Desktop of this data folder is the host's first, before anyone else can connect to it (in place of handing the key on stdin)
+    if let Ok(Some(key)) = crate::host_proto::proof::DesktopKey::load(dir, "local") {
+        let _ = super::desktops::register_first(dir, &key.public(), &crate::host_proto::proof::label());
     }
     let started = std::time::SystemTime::now();
     let cmd = detach::host_command(exe, dir).map_err(|e| ClientError::Io(e.to_string()))?;

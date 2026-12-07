@@ -14,6 +14,31 @@ import type { RemoteHost } from "@/lib/remoteHosts";
 /** How a host fences the runs it starts (IKE-202). `null` from `sandbox_get`: a host before it, which fences none. */
 export type SandboxState = { off: boolean; domains: string[]; defaults: string[]; missing?: string | null };
 
+/** Where this Desktop stands with a host (IKE-203), as `desktop_status` says it. */
+export type DesktopStatus = {
+  state: "accepted" | "waiting" | "failed" | "nokey" | "trusted";
+  message?: string | null;
+  keys: { publicKey: string; label: string; accepted: boolean; addedAt: string }[];
+  me?: string | null;
+};
+
+/** Why this Desktop may not approve on a host, or null when it may. */
+export function unaccepted(d: DesktopStatus | null): string | null {
+  switch (d?.state) {
+    case "waiting":
+      return tr("Host này đã nhận một Desktop khác. Mở Cài đặt › Agent ở Desktop đó và bấm Nhận cho khóa {key} của Desktop này.", { key: short(d.me) });
+    case "failed":
+      return tr("Desktop này không chứng minh được với host: {why}", { why: d.message ?? "" });
+    case "nokey":
+      return tr("Desktop này chưa có khóa. Mở lại ikeTerm để tạo khóa.");
+    default:
+      return null;
+  }
+}
+
+/** The start of a public key, to compare one Desktop's key with what another lists. */
+const short = (key?: string | null) => (key ?? "").slice(0, 8);
+
 const args = (hostId: string) => (hostId === LOCAL_HOST ? {} : { hostId });
 
 /** Why the runs of a host are not fenced, or null when they are. */
@@ -38,23 +63,38 @@ export function unfenced(s: SandboxState | null): string | null {
 /** Above a "start a run" form: says so when the chosen host runs its agents unfenced. Nothing while it reads, or when the host cannot be asked. */
 export function SandboxWarning({ hostId }: { hostId: string }) {
   const [why, setWhy] = useState<string | null>(null);
+  const [notMe, setNotMe] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     setWhy(null);
+    setNotMe(null);
     invoke<SandboxState | null>("sandbox_get", args(hostId)).then(
       (s) => live && setWhy(unfenced(s)),
       () => {},
     );
+    invoke<DesktopStatus>("desktop_status", args(hostId)).then(
+      (d) => live && setNotMe(unaccepted(d)),
+      () => {},
+    );
     return () => void (live = false);
   }, [hostId]);
-  if (!why) return null;
   return (
-    <Alert variant="warning" data-testid="sandbox-warning">
-      <AlertTitle>{tr("Tác tử chạy không bị giới hạn")}</AlertTitle>
-      <AlertDescription className="text-xs">
-        {why} {tr("Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.")}
-      </AlertDescription>
-    </Alert>
+    <>
+      {why && (
+        <Alert variant="warning" data-testid="sandbox-warning">
+          <AlertTitle>{tr("Tác tử chạy không bị giới hạn")}</AlertTitle>
+          <AlertDescription className="text-xs">
+            {why} {tr("Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.")}
+          </AlertDescription>
+        </Alert>
+      )}
+      {notMe && (
+        <Alert variant="warning" data-testid="desktop-unaccepted">
+          <AlertTitle>{tr("Desktop này chưa duyệt được trên host này")}</AlertTitle>
+          <AlertDescription className="text-xs">{notMe}</AlertDescription>
+        </Alert>
+      )}
+    </>
   );
 }
 
@@ -66,6 +106,36 @@ export function SandboxCard() {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [desk, setDesk] = useState<DesktopStatus | null>(null);
+  useEffect(() => {
+    let live = true;
+    setDesk(null);
+    invoke<DesktopStatus>("desktop_status", args(hostId)).then(
+      (d) => live && setDesk(d),
+      () => {},
+    );
+    return () => void (live = false);
+  }, [hostId]);
+  async function changeKey(publicKey: string, accept: boolean, label: string) {
+    if (!accept) {
+      const ok = await confirmDialog(
+        tr("Bỏ Desktop {name} khỏi host này? Lần kết nối sau của nó sẽ không duyệt được nữa, cho tới khi được nhận lại.", { name: label }),
+        {
+          title: tr("Bỏ Desktop"),
+          kind: "warning",
+          okLabel: tr("Bỏ"),
+          cancelLabel: tr("Hủy"),
+        },
+      ).catch(() => false);
+      if (!ok) return;
+    }
+    try {
+      const keys = await invoke<DesktopStatus["keys"]>("desktop_key_change", { ...args(hostId), publicKey, accept });
+      setDesk((d) => (d ? { ...d, keys } : d));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
   useEffect(() => {
     invoke<RemoteHost[]>("remote_hosts").then(setHosts, () => {});
   }, []);
@@ -115,7 +185,7 @@ export function SandboxCard() {
     .filter(Boolean);
   const why = state === undefined ? null : unfenced(state);
   return (
-    <Card title={tr("Sandbox của lần chạy")}>
+    <Card title={tr("Sandbox và Desktop")}>
       {hosts.length > 0 && (
         <SettingRow title={tr("Máy")} keywords="sandbox host">
           <PickSelect
@@ -162,6 +232,49 @@ export function SandboxCard() {
                 {tr("Về mặc định")}
               </Button>
             </div>
+          </div>
+        </SettingRow>
+      )}
+      {desk && (
+        <SettingRow
+          title={tr("Desktop được nhận")}
+          description={tr(
+            "Host chỉ cho Desktop đã chứng minh bằng khóa của nó duyệt bước. Desktop đầu tiên được nhận ngay; Desktop sau (như bản dev) chờ một Desktop đã được nhận bấm Nhận.",
+          )}
+          keywords="desktop key khóa duyệt approve"
+          stacked
+        >
+          <div className="flex flex-col gap-2" data-testid="desktop-keys">
+            {unaccepted(desk) && (
+              <Alert variant="warning" data-testid="desktop-unaccepted">
+                <AlertDescription className="text-xs">{unaccepted(desk)}</AlertDescription>
+              </Alert>
+            )}
+            {desk.state === "trusted" && (
+              <span className="text-xs text-muted-foreground">
+                {tr("Host này từ trước khi có khóa: nó tin mọi kết nối tự xưng là Desktop. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.")}
+              </span>
+            )}
+            {desk.keys.map((k) => (
+              <div key={k.publicKey} className="flex items-center gap-3 text-sm" data-testid="desktop-key">
+                <span className="min-w-0 flex-1 truncate">
+                  {k.label}
+                  <code className="ml-2 text-xs text-muted-foreground">{short(k.publicKey)}</code>
+                  {k.publicKey === desk.me && <span className="ml-2 text-xs text-muted-foreground">{tr("(Desktop này)")}</span>}
+                  {!k.accepted && <span className="ml-2 text-xs text-state-waiting">{tr("đang chờ")}</span>}
+                </span>
+                {!k.accepted && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => void changeKey(k.publicKey, true, k.label)}>
+                    {tr("Nhận")}
+                  </Button>
+                )}
+                {k.publicKey !== desk.me && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => void changeKey(k.publicKey, false, k.label)}>
+                    {tr("Bỏ")}
+                  </Button>
+                )}
+              </div>
+            ))}
           </div>
         </SettingRow>
       )}

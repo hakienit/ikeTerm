@@ -27,6 +27,9 @@ pub struct HostSpec {
     pub host_path: Option<String>,
     /// Replaces the whole `ssh ...` command (program and arguments), as a test does with a loop-back to this machine. None: ssh.
     pub ssh_command: Option<Vec<String>>,
+    /// The Desktop's data folder and this host's id: its key for this host signs the proof (IKE-203). None: no proof is sent.
+    #[serde(skip)]
+    pub proof_key: Option<(std::path::PathBuf, String)>,
 }
 
 /// Why a connection could not be made, and whether trying again can help.
@@ -132,7 +135,16 @@ pub fn connect(spec: &HostSpec, answer_within: Duration) -> Result<HostClient, R
     });
     let result = HostClient::over(Box::new(stdout), Box::new(stdin), Box::new(Ssh(child)), String::new(), answer_within, CLIENT_DESKTOP);
     match result {
-        Ok(c) => Ok(c),
+        Ok(mut c) => {
+            if let Some((dir, id)) = &spec.proof_key {
+                match crate::host_proto::proof::DesktopKey::load(dir, id) {
+                    Ok(Some(key)) => c.prove(&key),
+                    Ok(None) => {}
+                    Err(e) => c.proof = crate::host::client::Proof::Failed(e),
+                }
+            }
+            Ok(c)
+        }
         Err(e) => {
             // the guard is gone with the error: the child is ended, so stderr is at its end
             // bounded: something that outlives ssh and holds its stderr must not hold this up

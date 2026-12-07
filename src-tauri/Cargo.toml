@@ -41,6 +41,8 @@ opus-pure = "=0.2.6"
 # rustls and webpki-roots ureq already brings.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 webpki-roots = "1"
+# The Desktop proves itself to a host with an Ed25519 signature (IKE-203): the ring rustls already brings.
+ring = "0.17"
 
 [features]
 # `gui` is the whole app (Tauri and its plugins). Without it the crate is the host and its protocol only: `iketerm-host` (Phase 5, IKE-156)

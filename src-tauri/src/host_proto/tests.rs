@@ -248,7 +248,7 @@ fn a_whole_handshake_over_the_wire() {
     write_frame(&mut to_host, &req(1, Command::Hello(hello))).unwrap();
     let Some(Frame::Req(Request { id, cmd: Command::Hello(h) })) = read_frame(&mut std::io::Cursor::new(to_host)).unwrap() else { panic!("not a hello") };
     let answer = match check_hello(&h, "tok") {
-        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![], caps: vec![], runtimes: vec![] }),
+        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None }),
         Err(e) => Response::from_error(id, e),
     };
     let mut to_client = Vec::new();
@@ -437,7 +437,7 @@ fn a_task_event_is_pushed_with_its_kind_and_the_execution_it_is_about() {
 fn a_hello_answer_from_before_caps_reads_as_no_caps_and_a_new_one_lists_them() {
     let old = json!({ "proto": 1, "hostVersion": "0.0.9", "pid": 9, "sessions": [] });
     assert!(serde_json::from_value::<HelloOk>(old).unwrap().caps.is_empty());
-    let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()], runtimes: vec![] };
+    let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()], runtimes: vec![], nonce: None };
     assert_eq!(serde_json::to_value(&new).unwrap()["caps"], json!(["tasks"]));
 }
 

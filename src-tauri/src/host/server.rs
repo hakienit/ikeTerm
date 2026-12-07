@@ -25,6 +25,10 @@ pub struct Server {
     pub connected: AtomicUsize,
     /// Set by the `shutdown` command; the host's loop acts on it.
     pub shutdown: Mutex<Option<ShutdownMode>>,
+    /// The data folder: the Desktops this host accepts (`desktops.rs`).
+    dir: std::path::PathBuf,
+    /// One change of that list at a time.
+    desktops: Mutex<()>,
 }
 
 fn answer<T: Serialize>(id: u64, r: Result<T, ErrorBody>) -> Response {
@@ -55,8 +59,20 @@ fn write_or_say_too_large(w: &mut impl std::io::Write, frame: Frame) -> bool {
 }
 
 impl Server {
-    pub fn new(host: Arc<Host>, log: Arc<EventLog>, tasks: Result<Arc<Tasks>, String>, token: String, version: String) -> Arc<Server> {
-        Arc::new(Server { host, log, tasks, token, version, conns: Mutex::new(Vec::new()), next_client: AtomicU64::new(1), connected: AtomicUsize::new(0), shutdown: Mutex::new(None) })
+    pub fn new(host: Arc<Host>, log: Arc<EventLog>, tasks: Result<Arc<Tasks>, String>, token: String, version: String, dir: std::path::PathBuf) -> Arc<Server> {
+        Arc::new(Server {
+            host,
+            log,
+            tasks,
+            token,
+            version,
+            conns: Mutex::new(Vec::new()),
+            next_client: AtomicU64::new(1),
+            connected: AtomicUsize::new(0),
+            shutdown: Mutex::new(None),
+            dir,
+            desktops: Mutex::new(()),
+        })
     }
 
     /// Asks every run of a runtime to stop and waits a few seconds for them (the host is going down).
@@ -85,6 +101,15 @@ impl Server {
         self.tasks.as_ref().map(|t| t.watching()).unwrap_or(0)
     }
 
+    /// The list of Desktops, read or changed by a proven Desktop only.
+    fn desktops_change(&self, name: &str, f: impl FnOnce(&std::path::Path) -> Result<Vec<DesktopKeyInfo>, String>) -> Result<Vec<DesktopKeyInfo>, ErrorBody> {
+        if name != CLIENT_DESKTOP {
+            return Err(ErrorBody { code: ErrorCode::Forbidden, message: "the Desktops are managed from a proven Desktop".into(), host_proto: None });
+        }
+        let _one = self.desktops.lock().unwrap();
+        f(&self.dir).map_err(|m| invalid(&m))
+    }
+
     fn tasks(&self) -> Result<&Arc<Tasks>, ErrorBody> {
         self.tasks.as_ref().map_err(|why| invalid(&format!("this host has no tasks: {why}")))
     }
@@ -110,8 +135,12 @@ impl Server {
                 }
             }
         });
-        // What the connection called itself in its `hello`: a gate is decided only by `desktop`.
+        // What the connection called itself in its `hello`: a gate is decided only by `desktop`, which a connection is only once it signed
+        // the nonce of its `hello` (IKE-203); until then it is `desktop-unproven`.
         let mut name = String::new();
+        let mut nonce: Option<String> = None;
+        // The key this connection proved while it waited to be accepted: once a Desktop accepts it, the next command finds it so.
+        let mut waiting: Option<String> = None;
         let hello = match read_frame(&mut &*stream) {
             Ok(Some(Frame::Req(Request { id, cmd: Command::Hello(h) }))) => Some((id, h)),
             _ => None,
@@ -120,14 +149,26 @@ impl Server {
             Some((id, h)) => match check_hello(&h, &self.token) {
                 Ok(()) => {
                     name = h.client.clone();
-                    let mut caps = vec![CAP_TASKS.to_string(), CAP_RUNTIME.to_string(), CAP_DELEGATION.to_string(), CAP_WORKFLOWS.to_string(), CAP_EXTENSIONS.to_string(), CAP_SANDBOX.to_string()];
+                    if name == CLIENT_DESKTOP {
+                        name = CLIENT_UNPROVEN.into();
+                        nonce = crate::host_proto::proof::new_nonce().ok();
+                    }
+                    let mut caps = vec![
+                        CAP_TASKS.to_string(),
+                        CAP_RUNTIME.to_string(),
+                        CAP_DELEGATION.to_string(),
+                        CAP_WORKFLOWS.to_string(),
+                        CAP_EXTENSIONS.to_string(),
+                        CAP_SANDBOX.to_string(),
+                        CAP_DESKTOP_PROOF.to_string(),
+                    ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
                         caps.push(CAP_PHONE.to_string());
                         caps.push(CAP_PHONE_APPROVE.to_string());
                         caps.push(CAP_PHONE_WEB.to_string());
                     }
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps, runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default() };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps, runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default(), nonce: nonce.clone() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }
@@ -157,7 +198,29 @@ impl Server {
         // ponytail: a connection that never sends its hello holds a thread until the other side closes; the pipe is the user's own.
         while let Ok(Some(frame)) = read_frame(&mut &*stream) {
             match frame {
-                Frame::Req(Request { id, cmd }) => self.dispatch((client, &name), &out, &mut attached, &closed, id, cmd),
+                // the one command that changes who the connection is
+                Frame::Req(Request { id, cmd: Command::DesktopProve(p) }) => {
+                    let r = match nonce.take() {
+                        None => Err(invalid("one proof per connection, after a hello that said desktop")),
+                        Some(n) => {
+                            let _one = self.desktops.lock().unwrap();
+                            super::desktops::prove(&self.dir, &n, &p).map_err(|m| ErrorBody { code: ErrorCode::Forbidden, message: m, host_proto: None })
+                        }
+                    };
+                    match r {
+                        Ok(true) => name = CLIENT_DESKTOP.into(),
+                        Ok(false) => waiting = Some(p.public_key),
+                        Err(_) => {}
+                    }
+                    let _ = out.send(Frame::Res(answer(id, r.map(|accepted| DesktopProveOk { accepted }))));
+                }
+                Frame::Req(Request { id, cmd }) => {
+                    if waiting.as_ref().is_some_and(|k| super::desktops::load(&self.dir).is_ok_and(|l| l.iter().any(|d| &d.public_key == k && d.accepted))) {
+                        name = CLIENT_DESKTOP.into();
+                        waiting = None;
+                    }
+                    self.dispatch((client, &name), &out, &mut attached, &closed, id, cmd)
+                }
                 _ => break,
             }
         }
@@ -235,6 +298,10 @@ impl Server {
             Command::PhoneWebSet(a) => answer(id, self.tasks().and_then(|t| t.phone_web_set(&a, name))),
             Command::PhoneWebUnlock(_) => answer(id, self.tasks().and_then(|t| t.phone_web_unlock(name))),
             Command::PhoneWebRevoke(a) => answer(id, self.tasks().and_then(|t| t.phone_web_revoke(&a.device, name))),
+            Command::DesktopProve(_) => Response::from_error(id, invalid("desktop.prove is answered before this")),
+            Command::DesktopKeys(_) => answer(id, self.desktops_change(name, super::desktops::load).map(|keys| DesktopKeysOk { keys })),
+            Command::DesktopKeyAccept(a) => answer(id, self.desktops_change(name, |d| super::desktops::accept(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
+            Command::DesktopKeyRemove(a) => answer(id, self.desktops_change(name, |d| super::desktops::remove(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
             Command::SandboxGet(_) => answer(id, self.tasks().and_then(|t| t.sandbox_get(name))),
             Command::SandboxSet(a) => answer(id, self.tasks().and_then(|t| t.sandbox_set(&a, name))),
             Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
@@ -298,6 +365,11 @@ impl Server {
                 }
             }
         };
+        let mut response = response;
+        // what only the Desktop may do, refused to a Desktop that has not proved itself: said so, with the way out
+        if let Some(e) = response.error.as_mut().filter(|e| name == CLIENT_UNPROVEN && e.code == ErrorCode::Forbidden) {
+            e.message = "this Desktop is not accepted by this host yet: accept it in Settings › Agent of a Desktop the host knows".into();
+        }
         let _ = out.send(Frame::Res(response));
     }
 }

@@ -7,6 +7,7 @@ pub mod auth;
 pub mod frame;
 pub mod msg;
 pub mod phone;
+pub mod proof;
 pub mod task;
 pub mod workflow;
 

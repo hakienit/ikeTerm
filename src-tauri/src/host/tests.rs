@@ -514,6 +514,8 @@ mod service {
     fn dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("ikh-{name}-{}", std::process::id() % 100000));
         let _ = std::fs::remove_dir_all(&d);
+        // the Desktop's key, as the app makes it at its start: a test that connects as the Desktop proves it (IKE-203)
+        crate::host_proto::proof::DesktopKey::ensure(&d, "local").unwrap();
         d
     }
 
@@ -1248,6 +1250,50 @@ mod service {
     }
 
     #[test]
+    fn a_desktop_is_the_desktop_only_once_it_signs_and_a_second_key_waits_for_the_first_to_accept_it() {
+        use crate::host::client::Proof;
+        use crate::host_proto::proof::DesktopKey;
+        let d = dir("proof");
+        let rt = start(HostOptions::new(&d)).unwrap();
+        let c = HostClient::connect(&d).unwrap();
+        assert_eq!(c.proof, Proof::Accepted, "the first key is accepted");
+        assert!(c.call::<SandboxState>(Command::SandboxGet(Empty {})).is_ok());
+        let helper = HostClient::connect_as(&d, Duration::from_secs(15), "hook").unwrap();
+        assert!(helper.hello.nonce.is_none(), "only a hello that says desktop gets a nonce");
+        // a Desktop with another key: another data folder's, as a dev build has
+        let other_dir = dir("proof-other");
+        let other = DesktopKey::ensure(&other_dir, "local").unwrap();
+        let key = d.join("desktop-keys/local.key");
+        let keyless = |d: &std::path::Path| {
+            std::fs::rename(&key, key.with_extension("bak")).unwrap();
+            let c = HostClient::connect(d).unwrap();
+            std::fs::rename(key.with_extension("bak"), &key).unwrap();
+            c
+        };
+        let mut stranger = keyless(&d);
+        assert_eq!(stranger.proof, Proof::NotAsked);
+        assert!(stranger.call::<SandboxState>(Command::SandboxGet(Empty {})).is_err(), "an unproven desktop is not the Desktop");
+        let _: Vec<SessionInfo> = stranger.call::<ListOk>(Command::List(Empty {})).unwrap().sessions;
+        stranger.prove(&other);
+        assert_eq!(stranger.proof, Proof::Waiting);
+        assert!(stranger.call::<SandboxState>(Command::SandboxGet(Empty {})).is_err());
+        stranger.prove(&other);
+        assert!(matches!(stranger.proof, Proof::Failed(_)), "one proof per connection");
+        assert!(stranger.call::<DesktopKeysOk>(Command::DesktopKeys(Empty {})).is_err(), "only a proven Desktop sees the list");
+        let keys: DesktopKeysOk = c.call(Command::DesktopKeys(Empty {})).unwrap();
+        assert_eq!(keys.keys.iter().map(|k| k.accepted).collect::<Vec<_>>(), [true, false]);
+        let _: DesktopKeysOk = c.call(Command::DesktopKeyAccept(DesktopKeyRef { public_key: other.public() })).unwrap();
+        assert!(stranger.call::<SandboxState>(Command::SandboxGet(Empty {})).is_ok(), "the waiting connection is let in once accepted");
+        let mut again = keyless(&d);
+        again.prove(&other);
+        assert_eq!(again.proof, Proof::Accepted);
+        assert!(again.call::<SandboxState>(Command::SandboxGet(Empty {})).is_ok());
+        drop((c, helper, stranger, again));
+        rt.stop();
+        let _ = std::fs::remove_dir_all(&other_dir);
+    }
+
+    #[test]
     fn the_run_sandbox_is_listed_and_only_the_desktop_reads_or_changes_it() {
         let d = dir("sandbox");
         let rt = start(HostOptions::new(&d)).unwrap();
@@ -1316,7 +1362,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_DESKTOP_PROOF]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");

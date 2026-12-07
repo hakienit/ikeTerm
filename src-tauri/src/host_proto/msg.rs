@@ -198,6 +198,53 @@ pub enum Command {
     SandboxGet(Empty),
     #[serde(rename = "sandbox.set")]
     SandboxSet(SandboxSet),
+    /// The Desktop signs the nonce of `HelloOk` (cap "desktop.proof"). Once per connection.
+    #[serde(rename = "desktop.prove")]
+    DesktopProve(DesktopProve),
+    /// The Desktops this host knows, accepted or waiting; from a proven Desktop only.
+    #[serde(rename = "desktop.keys")]
+    DesktopKeys(Empty),
+    #[serde(rename = "desktop.key_accept")]
+    DesktopKeyAccept(DesktopKeyRef),
+    #[serde(rename = "desktop.key_remove")]
+    DesktopKeyRemove(DesktopKeyRef),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopProve {
+    pub public_key: String,
+    pub signature: String,
+    /// What the user sees this Desktop as in the list: the machine's name, and "dev" for a debug build.
+    pub label: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopProveOk {
+    /// False: the key waits for a proven Desktop to accept it, and this connection is not the Desktop meanwhile.
+    pub accepted: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopKeyInfo {
+    pub public_key: String,
+    pub label: String,
+    pub accepted: bool,
+    pub added_at: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopKeysOk {
+    pub keys: Vec<DesktopKeyInfo>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopKeyRef {
+    pub public_key: String,
 }
 
 /// What the user chose for the fence of the runs (IKE-202): also the host's `sandbox.json`.
@@ -241,6 +288,10 @@ pub const CAP_PHONE_APPROVE: &str = "phone.approve";
 pub const CAP_PHONE_WEB: &str = "phone.web";
 /// `sandbox.*` (IKE-202). A host without it fences no run.
 pub const CAP_SANDBOX: &str = "sandbox";
+/// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
+pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
+/// What a connection that said `desktop` is called until it proves it: everything but what only the Desktop may do.
+pub const CLIENT_UNPROVEN: &str = "desktop-unproven";
 /// The `client` of a `hello` that may decide a Gate.
 pub const CLIENT_DESKTOP: &str = "desktop";
 
@@ -696,6 +747,9 @@ pub struct HelloOk {
     /// The runtimes `execution.start` can name (`fake` only in a debug build). A host from before sends none.
     #[serde(default)]
     pub runtimes: Vec<String>,
+    /// For a `hello` that said `desktop`, from a host with the cap "desktop.proof": what `desktop.prove` signs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

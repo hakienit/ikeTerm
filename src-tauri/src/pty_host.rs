@@ -190,6 +190,27 @@ impl LinkCore {
         }
     }
 
+    /// Where this Desktop stands with the host (IKE-203), and the host's list of Desktops when it is one of them.
+    pub fn desktop_status(&self) -> DesktopStatus {
+        use crate::host::client::Proof;
+        let asks = self.client.hello.caps.iter().any(|c| c == CAP_DESKTOP_PROOF);
+        let (state, message) = match &self.client.proof {
+            _ if !asks => ("trusted", None),
+            Proof::Accepted => ("accepted", None),
+            // accepted since it connected: the host lets this connection in at its next command
+            Proof::Waiting if self.client.call::<DesktopKeysOk>(Command::DesktopKeys(Empty {})).is_ok() => ("accepted", None),
+            Proof::Waiting => ("waiting", None),
+            Proof::Failed(m) => ("failed", Some(m.clone())),
+            Proof::NotAsked => ("nokey", None),
+        };
+        let keys = if state == "accepted" { self.client.call::<DesktopKeysOk>(Command::DesktopKeys(Empty {})).map(|k| k.keys).unwrap_or_default() } else { vec![] };
+        DesktopStatus { state, message, keys, me: None }
+    }
+    pub fn desktop_key_change(&self, public_key: String, accept: bool) -> Result<Vec<DesktopKeyInfo>, String> {
+        let a = DesktopKeyRef { public_key };
+        self.client.call::<DesktopKeysOk>(if accept { Command::DesktopKeyAccept(a) } else { Command::DesktopKeyRemove(a) }).map(|k| k.keys).map_err(failed)
+    }
+
     /// None: a host before IKE-202, which fences no run.
     pub fn sandbox_get(&self) -> Result<Option<SandboxState>, String> {
         let client = self.tasks()?;
@@ -766,8 +787,13 @@ impl HostLink {
     }
 
     /// Starts keeping a connection to a remote host: from the list in Settings by `host_connect` and `core_for`, from a spec given by a test.
-    pub fn start_remote(&self, id: &str, spec: crate::host::remote::HostSpec) -> Result<(), String> {
+    pub fn start_remote(&self, id: &str, mut spec: crate::host::remote::HostSpec) -> Result<(), String> {
         let (log, emit) = self.context.lock().unwrap().as_ref().map(|c| (Some(c.0.clone()), c.1.clone())).ok_or_else(|| crate::lang::tr("ikeTerm chưa khởi động xong", "ikeTerm has not finished starting"))?;
+        // this Desktop's own key for this host (IKE-203): made here, by the Desktop, never by a connection
+        if let Some(dir) = &log {
+            crate::host_proto::proof::DesktopKey::ensure(dir, id)?;
+            spec.proof_key = Some((dir.clone(), id.to_string()));
+        }
         let mut remotes = self.remotes.lock().unwrap();
         if remotes.contains_key(id) {
             return Ok(());
@@ -877,6 +903,8 @@ impl HostLink {
 /// With no host to be had, the reason is kept for the page, which offers to try again.
 pub fn init(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) {
     *link.context.lock().unwrap() = Some((dir.to_path_buf(), emit.clone()));
+    // the Desktop's key for the host of this machine (IKE-203); a damaged one is not replaced: the connection says it failed to prove
+    let _ = crate::host_proto::proof::DesktopKey::ensure(dir, "local");
     match ensure_host(dir, exe) {
         Ok(client) => link.set(State_::Host(LinkCore::start(client, emit, true))),
         Err(e) => {
@@ -1093,6 +1121,29 @@ pub fn phone_profile_set(link: State<HostLink>, profile: PhoneProfile) -> Result
 #[tauri::command(async)]
 pub fn phone_revoke(link: State<HostLink>) -> Result<PhoneState, String> {
     link.core_for(None)?.phone_revoke()
+}
+/// What `desktop_status` tells the page. `state`: `accepted`; `waiting` (another Desktop must accept this one); `failed` (`message`);
+/// `nokey` (this Desktop has no key: it is not the Desktop); `trusted` (a host from before proofs, which takes the name as said).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopStatus {
+    state: &'static str,
+    message: Option<String>,
+    keys: Vec<DesktopKeyInfo>,
+    /// This Desktop's own key for the host, to mark it in the list.
+    me: Option<String>,
+}
+
+#[tauri::command(async)]
+pub fn desktop_status(app: AppHandle, link: State<HostLink>, host_id: Option<String>) -> Result<DesktopStatus, String> {
+    let mut st = link.core_for(host_id.as_deref())?.desktop_status();
+    let id = host_id.filter(|h| !h.is_empty()).unwrap_or_else(|| LOCAL.to_string());
+    st.me = crate::state::data_dir(&app).ok().and_then(|d| crate::host_proto::proof::DesktopKey::load(&d, &id).ok().flatten()).map(|k| k.public());
+    Ok(st)
+}
+#[tauri::command(async)]
+pub fn desktop_key_change(link: State<HostLink>, host_id: Option<String>, public_key: String, accept: bool) -> Result<Vec<DesktopKeyInfo>, String> {
+    link.core_for(host_id.as_deref())?.desktop_key_change(public_key, accept)
 }
 #[tauri::command(async)]
 pub fn sandbox_get(link: State<HostLink>, host_id: Option<String>) -> Result<Option<SandboxState>, String> {
@@ -1427,6 +1478,8 @@ mod tests {
     fn dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("ikl-{name}-{}", std::process::id() % 100000));
         let _ = std::fs::remove_dir_all(&d);
+        // the Desktop's key, as the app makes it at its start: a test that connects as the Desktop proves it (IKE-203)
+        crate::host_proto::proof::DesktopKey::ensure(&d, "local").unwrap();
         d
     }
 

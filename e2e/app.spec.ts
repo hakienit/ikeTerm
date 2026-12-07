@@ -688,6 +688,40 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await expect(page.getByRole("dialog").getByTestId("sandbox-warning")).toContainText("cổng duyệt không chặn được tác tử");
 });
 
+test("Settings > Agent: the host's Desktops are listed, a waiting one is accepted, another removed after a confirm, and an unaccepted Desktop is warned in the run dialog", async ({
+  page,
+}) => {
+  const key = (publicKey: string, label: string, accepted: boolean) => ({ publicKey, label, accepted, addedAt: "2026-12-07T00:00:00Z" });
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf-a", name: "Build", description: "", stages: 1, steps: 1, builtin: false }],
+    wfRuns: [],
+    desktop: { state: "accepted", me: "k1", keys: [key("k1", "Mac", true), key("k2", "Mac (dev)", false), key("k3", "Old", true)] },
+  } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  const keys = settings.getByTestId("desktop-key");
+  await expect(keys).toHaveCount(3);
+  await expect(keys.nth(0)).toContainText("(Desktop này)");
+  await expect(keys.nth(0).getByRole("button")).toHaveCount(0);
+  await expect(keys.nth(1)).toContainText("đang chờ");
+  await keys.nth(1).getByRole("button", { name: "Nhận" }).click();
+  await expect(keys.nth(1)).not.toContainText("đang chờ");
+  expect((await callsTo(page, "desktop_key_change")).at(-1)!.args).toEqual({ publicKey: "k2", accept: true });
+  await keys.nth(2).getByRole("button", { name: "Bỏ" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Bỏ", exact: true }).click();
+  await expect(keys).toHaveCount(2);
+  expect((await callsTo(page, "desktop_key_change")).at(-1)!.args).toEqual({ publicKey: "k3", accept: false });
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await setFake(page, { desktop: { state: "waiting", keys: [] } } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await expect(page.getByRole("dialog").getByTestId("desktop-unaccepted")).toContainText("bấm Nhận cho khóa");
+});
+
 test("Agents, Quy trình: two hosts, runs keyed by host, a remote run started in a typed folder, the Framework offered once, and a connection that drops and returns", async ({
   page,
 }) => {

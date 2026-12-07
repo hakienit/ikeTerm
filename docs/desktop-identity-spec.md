@@ -162,12 +162,29 @@ Chưa làm: thẻ duyệt trên điện thoại (bot Discord, trang điện tho�
 
 ## 9. B: chữ ký ở `hello` (IKE-203)
 
-Người dùng chọn B đầy đủ, với chữ ký Ed25519 (2026-12-07).
+Người dùng chọn B đầy đủ, với chữ ký Ed25519 và một danh sách khóa cho mỗi host (2026-12-07).
 
-- **Khóa:** Desktop tạo một cặp khóa Ed25519. Khóa riêng nằm trong một tệp `600` trong thư mục dữ liệu; sandbox chặn lần chạy đọc nó (tên tệp nằm trong `HOST_FILES`). Không dùng Keychain, vì lần chạy đọc được Keychain.
-- **Host:** giữ khóa công khai. Trả lời `hello` mang một số ngẫu nhiên. Desktop ký số đó và gửi một lệnh chứng minh, sau một cap mới; host cũ không biết cap thì không bị gửi gì.
-- **Tên của kết nối:** nơi duy nhất quyết định là chỗ `server.rs` đặt tên kết nối. Một kết nối khai `desktop` mà chưa chứng minh thì bị hạ xuống. Nhờ vậy mọi kiểm tra "chỉ Desktop" giữ nguyên.
-- **Đăng ký:** chỉ khi host chưa có khóa nào. Desktop khởi động host thì đưa khóa công khai qua stdin. Host tự chạy lúc đăng nhập thì Desktop đăng ký ở lần nối đầu: ai nối trước thì được, nên đây là điểm yếu đã biết.
-- **Đặt lại:** nút trong Cài đặt, chỉ Desktop đã chứng minh mới bấm được. Mất khóa hoàn toàn: người dùng tắt host và tự xóa tệp khóa công khai. Một tiến trình chạy ngoài sandbox cũng làm được việc xóa đó.
-- **B đóng được gì:** một tiến trình nối vào socket (hay qua `iketerm-host proxy`) với token nhưng không có khóa riêng thì không duyệt được cổng.
-- **B không đóng được gì:** tiến trình chạy ngoài sandbox (sandbox tắt, Windows, tab Claude tự mở, mã độc cùng tài khoản) đọc được tệp khóa riêng, y như đọc token trong `host.json`. Lần chạy trong sandbox thì đã bị A chặn khỏi socket, token và khóa.
+- **Khóa của Desktop:** mỗi thư mục dữ liệu của Desktop (bản cài đặt `~/.iketerm`, bản dev `~/.iketerm-dev`) có một khóa riêng Ed25519 trong một tệp `600`; tên tệp nằm trong `HOST_FILES`. Không dùng Keychain, vì lần chạy đọc được Keychain.
+  - Chỉ lúc Desktop khởi động mới tạo khóa. Kết nối không bao giờ tạo khóa.
+  - Tệp khóa hỏng thì là lỗi, hiện cho người dùng; không tự tạo khóa mới.
+- **Host:** giữ một danh sách khóa công khai của các Desktop được nhận.
+- **Chứng minh:**
+  - trả lời `hello` mang một số ngẫu nhiên, mỗi kết nối một số, và chỉ được thử một lần;
+  - Desktop ký một chuỗi cố định cộng với số đó, rồi gửi lệnh `desktop.prove` (sau một cap mới). Host cũ không có cap thì Desktop không gửi gì.
+- **Tên của kết nối:** chỉ `server.rs` quyết định.
+  - Kết nối khai `desktop` mà chưa chứng minh mang tên `desktop-unproven`. Nó vẫn làm được mọi việc không dành riêng cho Desktop, như terminal.
+  - Giao diện nói rõ trạng thái này và cách xử lý, thay vì chỉ báo lỗi "Forbidden" khi bấm Duyệt.
+  - Chứng minh xong thì tên thành `desktop`. Nhờ vậy mọi kiểm tra "chỉ Desktop" giữ nguyên.
+- **Nhận khóa:**
+  - Danh sách rỗng: khóa đầu tiên chứng minh được thì được nhận. Ai nối trước thì được, nên đây là điểm yếu đã biết.
+  - Danh sách đã có khóa: khóa mới chờ. Một Desktop đã chứng minh bấm đồng ý trong Cài đặt thì khóa đó mới được nhận.
+  - Với host của chính máy này, Desktop ghi khóa công khai của nó vào danh sách (chỉ khi danh sách chưa có) trước khi khởi động host. Cách này thay cho việc đưa khóa qua stdin như người dùng đã chọn ở mục 6: kết quả như nhau, vì Desktop và host dùng chung thư mục dữ liệu.
+- **Desktop đang chờ:** khi được nhận, kết nối đang chờ của nó được cho vào ở lệnh kế tiếp; không cần mở lại ikeTerm. Mỗi dòng và cảnh báo chờ hiện 8 ký tự đầu của khóa công khai, để người dùng so trước khi bấm Nhận.
+- **Bỏ khóa:** một Desktop đã chứng minh bỏ được một khóa khỏi danh sách trong Cài đặt. Host không cho bỏ khóa được nhận cuối cùng, vì khi đó khóa kế tiếp sẽ tự được nhận. Mất khóa hoàn toàn: người dùng tắt host và tự xóa tệp danh sách. Một tiến trình chạy ngoài sandbox cũng làm được việc xóa đó.
+- **Giao diện:** thẻ "Sandbox và Desktop" ở Cài đặt › Agent, theo từng host, liệt kê các Desktop của host (đánh dấu Desktop này, nút Nhận cho khóa đang chờ, nút Bỏ có hỏi lại). Hộp thoại bắt đầu lần chạy cảnh báo khi Desktop này đang chờ, không chứng minh được hoặc chưa có khóa. Host cũ không có cap thì thẻ nói host đó tin mọi kết nối tự xưng là Desktop.
+- **B đóng được gì:** trên host từ xa, tiến trình nào trên máy đó có token của host nhưng không có khóa riêng (khóa riêng nằm trên máy của Desktop) thì không duyệt được cổng.
+- **B không đóng được gì:**
+  - Trên máy này, khóa riêng và token nằm cùng một thư mục, nên B không thêm gì so với token. Tiến trình ngoài sandbox đọc được cả hai; lần chạy trong sandbox thì đã bị A chặn cả hai.
+  - Bỏ một khóa không cắt kết nối đã chứng minh bằng khóa đó; chỉ lần kết nối sau mới bị chặn.
+  - Nhãn của khóa chờ do bên gửi tự đặt; chỉ 8 ký tự đầu của khóa là đáng tin để so.
+  - Trên máy từ xa, một tiến trình cùng người dùng mà thay được chương trình ssh khởi động (`iketerm-host`) vẫn chen được lệnh vào sau khi Desktop đã chứng minh.

@@ -28,7 +28,7 @@ pub struct RemoteHost {
 impl RemoteHost {
     /// How the host is described to `ssh`: what `check` validates. Never carries a command of its own.
     pub fn spec(&self) -> HostSpec {
-        HostSpec { destination: self.destination.clone(), port: self.port, identity: self.identity.clone(), host_path: self.host_path.clone(), ssh_command: None }
+        HostSpec { destination: self.destination.clone(), port: self.port, identity: self.identity.clone(), host_path: self.host_path.clone(), ssh_command: None, proof_key: None }
     }
 
     /// `spec`, as the connection is made: in a debug build `IKETERM_TEST_SSH` (a JSON array: the program and its arguments) replaces the whole
