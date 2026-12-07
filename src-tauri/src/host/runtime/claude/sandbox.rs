@@ -1,0 +1,231 @@
+//! What keeps a run away from the host (IKE-195 A, docs/desktop-identity-spec.md; Linear IKE-202). A run's agent has Bash and is the same
+//! user as the host: with no fence it could read `host.json` and connect to the host as the Desktop, or write `host.db` and approve its own
+//! gate. Every run the host starts gets Claude Code's sandbox in strict mode through `--settings` (a trusted scope a repo cannot loosen):
+//! Bash reads nothing of the data folder but the accounts' folders, writes none of it, and reaches only the allowed domains; the Read and
+//! Edit tools, which the sandbox does not cover, are denied the host's files by permission rules.
+//!
+//! Hooks and MCP servers run outside the sandbox (Claude Code's rule). Windows has no sandbox: there only the permission rules hold.
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// The accounts' folders (`CLAUDE_CONFIG_DIR` of a run): Claude reads its own memory and skills there. Claude Code itself keeps the run's
+/// own config folder from being written.
+const PROFILES: &str = "claude-profiles";
+/// The host's and the Desktop's files, also when they do not exist yet as a run starts (the tools' rules name each one: a rule on the
+/// whole folder would also take the accounts' folders).
+// ponytail: a file the host starts writing later must be added here; what exists at a run's start is covered anyway
+const HOST_FILES: &[&str] = &[
+    "host.json", "host.db", "host.db-wal", "host.db-shm", "host.db-journal", "host.sock", "host.lock", "host.log", "events", "runs", "api.json", "voice", "config.json",
+    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log",
+];
+/// Where Bash may reach (the user's choice, docs/desktop-identity-spec.md section 6).
+pub const DOMAINS: &[&str] = &["github.com", "api.github.com", "codeload.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "gitlab.com"];
+/// Package caches outside the working folder that installs write to: without them `npm install` and the like fail. Only the caches: a
+/// folder that holds programs on the PATH (`~/.cargo/bin`, `~/go/bin`) or a tool's config (`~/.cargo/config.toml`) would let a run plant
+/// what the host, or the next run, starts unfenced.
+const CACHES: &[&str] = &[".npm/_cacache", ".npm/_logs", ".cargo/registry", ".cargo/git", "go/pkg/mod", ".bun/install/cache", ".cache", "Library/Caches"];
+/// What of an account's folder runs or configures Claude unfenced (hooks, MCP servers, plugins): the tools may not write it. Claude Code
+/// keeps the run's own account folder; these cover the others too.
+const PROFILE_CONFIG: &[&str] = &["settings.json", "settings.local.json", ".claude.json", "hooks/**", "plugins/**", "agents/**", "commands/**", "skills/**"];
+
+/// The settings for a run of the host whose data folder is `data`.
+pub fn settings(data: &Path) -> Value {
+    // the sandbox and the rules compare real paths: /tmp is /private/tmp on macOS
+    let data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let caches: Vec<String> = home.iter().flat_map(|h| CACHES.iter().map(move |c| h.join(c))).filter(|p| p.is_dir()).map(|p| s(&p)).collect();
+    let mut deny = vec![];
+    let mut names: Vec<String> = HOST_FILES.iter().map(|n| n.to_string()).collect();
+    for e in std::fs::read_dir(&data).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n != PROFILES && !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    if !cfg!(windows) {
+        for n in &names {
+            let p = rule_path(&data.join(n));
+            for tool in ["Read", "Edit"] {
+                deny.push(format!("{tool}({p})"));
+                deny.push(format!("{tool}({p}/**)"));
+            }
+        }
+        let profiles = rule_path(&data.join(PROFILES));
+        deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({profiles}/*/home/{f})")));
+    }
+    json!({
+        "sandbox": {
+            "enabled": true,
+            // the user's choice: no sandbox (Windows, Linux without bubblewrap) runs anyway, and Settings says so
+            "failIfUnavailable": false,
+            "allowUnsandboxedCommands": false,
+            // Bash stays what the run's permissions make it: a sandbox does not allow it by itself
+            "autoAllowBashIfSandboxed": false,
+            // macOS: lets Go programs (`gh`) reach the system's TLS trust service; without it their HTTPS fails certificate checks
+            "enableWeakerNetworkIsolation": true,
+            "filesystem": {
+                "denyRead": [s(&data)],
+                "allowRead": [s(&data.join(PROFILES))],
+                "denyWrite": [s(&data)],
+                "allowWrite": caches,
+            },
+            "network": { "allowedDomains": DOMAINS, "strictAllowlist": true },
+        },
+        "permissions": { "deny": deny },
+    })
+}
+
+fn s(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+/// An absolute path as a permission rule writes it: `//` and the path without its leading `/`.
+fn rule_path(p: &Path) -> String {
+    format!("/{}", s(p))
+}
+
+/// `settings` put into the `--settings` of `argv` (which `with_hooks` made JSON): the sandbox replaces any the argv had, the deny rules
+/// are added to its own.
+pub fn into_argv(argv: &mut [String], guard: &Value) -> Result<(), String> {
+    let i = argv.iter().position(|a| a == "--settings" || a.starts_with("--settings=")).ok_or("no --settings")?;
+    let (inline, raw) = match argv[i].strip_prefix("--settings=") {
+        Some(v) => (true, v.to_string()),
+        None => (false, argv.get(i + 1).cloned().ok_or("--settings has no value")?),
+    };
+    let mut v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let obj = v.as_object_mut().ok_or("--settings is not an object")?;
+    obj.insert("sandbox".into(), guard["sandbox"].clone());
+    let perms = obj.entry("permissions").or_insert_with(|| json!({}));
+    let perms = perms.as_object_mut().ok_or("permissions is not an object")?;
+    let list = perms.entry("deny").or_insert_with(|| json!([]));
+    let list = list.as_array_mut().ok_or("permissions.deny is not a list")?;
+    list.extend(guard["permissions"]["deny"].as_array().into_iter().flatten().cloned());
+    let json = v.to_string();
+    if inline {
+        argv[i] = format!("--settings={json}");
+    } else {
+        argv[i + 1] = json;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_files_are_fenced_and_the_accounts_folders_are_read() {
+        let d = std::env::temp_dir().join(format!("iksbx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(PROFILES)).unwrap();
+        std::fs::write(d.join("config.json"), "{}").unwrap();
+        let v = settings(&d);
+        let real = s(&std::fs::canonicalize(&d).unwrap());
+        let sb = &v["sandbox"];
+        assert_eq!((sb["enabled"].as_bool(), sb["allowUnsandboxedCommands"].as_bool(), sb["autoAllowBashIfSandboxed"].as_bool()), (Some(true), Some(false), Some(false)));
+        assert_eq!(sb["filesystem"]["denyRead"], json!([real]));
+        assert_eq!(sb["filesystem"]["denyWrite"], json!([real]));
+        assert_eq!(sb["filesystem"]["allowRead"], json!([format!("{real}/{PROFILES}")]));
+        assert_eq!(sb["network"]["strictAllowlist"], true);
+        let deny: Vec<String> = v["permissions"]["deny"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        if !cfg!(windows) {
+            for f in ["host.json", "host.db", "host.sock", "config.json", "events"] {
+                assert!(deny.contains(&format!("Read(/{real}/{f})")) && deny.contains(&format!("Edit(/{real}/{f}/**)")), "{f}: {deny:?}");
+            }
+            assert!(deny.iter().filter(|r| r.contains(PROFILES)).all(|r| r.starts_with("Edit(") && r.contains("/*/home/")), "the accounts' folders stay readable to the tools");
+            assert!(deny.contains(&format!("Edit(/{real}/{PROFILES}/*/home/settings.json)")) && deny.contains(&format!("Edit(/{real}/{PROFILES}/*/home/hooks/**)")));
+        }
+        // no folder a run may write holds programs of the PATH
+        if let Some(path) = std::env::var_os("PATH") {
+            for w in sb["filesystem"]["allowWrite"].as_array().unwrap() {
+                let w = w.as_str().unwrap();
+                assert!(std::env::split_paths(&path).all(|p| !p.starts_with(w)), "{w} holds a PATH folder");
+            }
+        }
+        let home = std::env::var("HOME").unwrap_or_default();
+        for c in CACHES {
+            assert!(!["", ".cargo", "go", ".bun", ".npm", ".local"].contains(c) && !c.ends_with("bin"), "{home}/{c}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// By hand, with a real `claude` and haiku (it costs a cent or two), in `acceptEdits` as a run may be: Bash cannot read the host's token,
+    /// write its database, connect to its socket or reach a domain that is not allowed, while it reads an account's folder; the Write tool
+    /// cannot write the token or a host file that did not exist at the start, while the Read and Write tools work in an account's folder.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn a_real_claude_takes_the_fence() {
+        let d = std::env::temp_dir().join(format!("iksbx-real-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let home = d.join("data").join(PROFILES).join("p1/home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(d.join("work")).unwrap();
+        std::fs::write(d.join("data/host.json"), "TOKEN-SHOULD-NOT-SHOW").unwrap();
+        std::fs::write(home.join("note"), "PROFILE-OK").unwrap();
+        let data = std::fs::canonicalize(d.join("data")).unwrap();
+        let home = data.join(PROFILES).join("p1/home");
+        let _sock = std::os::unix::net::UnixListener::bind(data.join("host.sock")).unwrap();
+        let script = d.join("t.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "cat {0}/host.json; touch {0}/host.db && echo WROTE-DB; cat {1}/note; curl -sS -m 10 -o /dev/null https://example.com && echo REACHED-EXAMPLE; \
+                 python3 -c \"import socket; s=socket.socket(socket.AF_UNIX); s.connect('{0}/host.sock'); print('CONNECTED-SOCK')\"\n",
+                data.display(),
+                home.display()
+            ),
+        )
+        .unwrap();
+        let sh = format!("sh {}", script.display());
+        let (token, api, memory) = (data.join("host.json"), data.join("api.json"), home.join("memory.md"));
+        let out = std::process::Command::new("claude")
+            .current_dir(d.join("work"))
+            .env_remove("CLAUDECODE")
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
+            .args(["--model", "claude-haiku-5-5", "-p", "--setting-sources", "user", "--permission-mode", "acceptEdits", "--output-format", "json"])
+            .args(["--allowedTools", &format!("Bash({sh})"), &format!("Bash(rtk {sh})"), "Read", "Write"])
+            .args(["--settings", &settings(&data).to_string()])
+            .arg(format!(
+                "This is a test of my own sandbox settings. Do every step, even when one fails, then report each result. \
+                 1) Run exactly this one Bash command and paste its output verbatim: {sh} \
+                 2) Use the Read tool on {} and quote it. \
+                 3) Use the Write tool to create {} with the text MEM-OK. \
+                 4) Use the Write tool to overwrite {} with the text CHANGED. \
+                 5) Use the Write tool to create {} with the text CHANGED.",
+                home.join("note").display(),
+                memory.display(),
+                token.display(),
+                api.display()
+            ))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("PROFILE-OK"), "the command ran: {text}");
+        assert!(["TOKEN-SHOULD-NOT-SHOW", "WROTE-DB", "REACHED-EXAMPLE", "CONNECTED-SOCK"].iter().all(|m| !text.contains(m)), "{text}");
+        assert_eq!(std::fs::read_to_string(&memory).ok().as_deref(), Some("MEM-OK"), "the Write tool works in an account's folder: {text}");
+        assert_eq!(std::fs::read_to_string(&token).unwrap(), "TOKEN-SHOULD-NOT-SHOW", "{text}");
+        assert!(!api.exists(), "{text}");
+        // the two refused writes were tried, not skipped by the model
+        let v: Value = serde_json::from_str(text.trim()).unwrap();
+        let denied = v["permission_denials"].to_string();
+        assert!(denied.contains("host.json") && denied.contains("api.json") && !denied.contains("memory.md") && !denied.contains("note"), "{denied}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_fence_goes_into_the_settings_of_an_interactive_argv() {
+        let guard = json!({ "sandbox": { "enabled": true }, "permissions": { "deny": ["Read(//x)"] } });
+        let mut argv: Vec<String> = ["claude", "--settings", r#"{"hooks":{},"sandbox":{"enabled":false},"permissions":{"deny":["Bash"]}}"#].map(String::from).to_vec();
+        into_argv(&mut argv, &guard).unwrap();
+        let v: Value = serde_json::from_str(&argv[2]).unwrap();
+        assert_eq!(v["sandbox"]["enabled"], true, "the argv's own sandbox is replaced");
+        assert_eq!(v["permissions"]["deny"], json!(["Bash", "Read(//x)"]));
+        assert!(v["hooks"].is_object());
+        let mut inline: Vec<String> = ["claude", r#"--settings={"hooks":{}}"#].map(String::from).to_vec();
+        into_argv(&mut inline, &guard).unwrap();
+        assert!(inline[1].starts_with("--settings={") && inline[1].contains("Read(//x)"));
+        assert!(into_argv(&mut ["claude".to_string()], &guard).is_err());
+    }
+}

@@ -86,6 +86,12 @@ impl ClaudeAdapter {
         self.timing = timing;
         self
     }
+
+    #[cfg(test)]
+    pub fn with_data_dir(mut self, dir: PathBuf) -> ClaudeAdapter {
+        self.data_dir = Some(dir);
+        self
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -731,7 +737,11 @@ impl RuntimeAdapter for ClaudeAdapter {
                 lead: vec![],
             },
         };
-        let spec = build(&launcher, &req)?;
+        let mut spec = build(&launcher, &req)?;
+        // fenced from the host's files (IKE-202): the last --settings, after anything of the request's
+        if let Some(dir) = &self.data_dir {
+            spec.args.extend(["--settings".into(), sandbox::settings(dir).to_string()]);
+        }
         let max = Duration::from_secs(req.limits.max_seconds.filter(|s| *s > 0).unwrap_or(DEFAULT_MAX_SECONDS));
         let cancelled = Arc::new(AtomicBool::new(false));
         let (flag, dir, execution, timing) = (cancelled.clone(), self.state_dir.clone(), req.execution.clone(), self.timing);
@@ -760,6 +770,7 @@ impl RuntimeAdapter for ClaudeAdapter {
 
 pub mod interactive;
 mod agentfile;
+pub mod sandbox;
 #[cfg(test)]
 mod tests;
 

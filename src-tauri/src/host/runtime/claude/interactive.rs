@@ -149,6 +149,8 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
     spawn.argv = with_hooks(&spawn.argv, &exe, &req.execution)?;
     if let Some(dir) = &adapter.data_dir {
         spawn.env.insert(HOST_DIR_ENV.into(), dir.to_string_lossy().into_owned());
+        // fenced from the host's files (IKE-202); the hooks, which tell the host what the run does, run outside the sandbox
+        super::sandbox::into_argv(&mut spawn.argv, &super::sandbox::settings(dir)).map_err(RuntimeError::Invalid)?;
     }
     if let Some(account) = &req.account {
         plain(account, "the account folder", 4096)?;
@@ -334,6 +336,9 @@ mod tests {
         assert_eq!(spawned.env.get(HOST_DIR_ENV).map(String::as_str), Some("/data"));
         assert_eq!(spawned.env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/accounts/a"));
         assert!(settings_of(&spawned.argv)["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap().contains("--adapter-hook ex-9 Stop"));
+        // fenced from the host's files (IKE-202)
+        let set = settings_of(&spawned.argv);
+        assert_eq!((set["sandbox"]["enabled"].as_bool(), set["sandbox"]["filesystem"]["denyRead"][0].as_str()), (Some(true), Some("/data")));
     }
 
     #[test]

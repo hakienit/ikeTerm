@@ -371,6 +371,21 @@ mod process {
         RunRequest::new("ex-p", &d.to_string_lossy(), prompt, RunMode::Headless)
     }
 
+    /// A run of the host is fenced from the host's files (IKE-202): the last `--settings` is the sandbox's.
+    #[test]
+    fn a_run_of_the_host_gets_the_sandbox_settings_last() {
+        let d = dir("fence");
+        let script = format!(r#"for a; do last2=$prev; prev=$a; done; printf '%s\n%s' "$last2" "$prev" > "{d}/args"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
+        let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(d.join("data")), req_in(&d, "p"));
+        assert!(started.is_ok());
+        sink.wait(20);
+        let got = std::fs::read_to_string(d.join("args")).unwrap();
+        let (flag, json) = got.split_once('\n').unwrap();
+        assert_eq!(flag, "--settings");
+        let v: Value = serde_json::from_str(json).unwrap();
+        assert_eq!((v["sandbox"]["enabled"].as_bool(), v["sandbox"]["allowUnsandboxedCommands"].as_bool()), (Some(true), Some(false)));
+    }
+
     #[test]
     fn a_run_reads_the_prompt_from_stdin_tells_what_claude_says_and_ends_with_its_exit_code() {
         let d = dir("ok");
