@@ -4626,11 +4626,12 @@ test("a monitor run by this machine's host is saved there with its workflow and 
   const panel = page.getByRole("complementary", { name: "Monitor" });
   await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /Trong app/ }).click();
-  await page.getByRole("menuitemradio", { name: /Host của máy này/ }).click();
+  // this machine's host runs a new monitor (IKE-226)
+  await expect(dialog.getByRole("button", { name: /Host của máy này/ })).toBeVisible();
   await dialog.getByRole("radio", { name: /app/ }).click();
   await dialog.getByRole("button", { name: "Tiếp" }).click();
-  await expect(dialog.getByRole("radio", { name: /Agent/ })).toBeDisabled();
+  // a tab watch stays: picked, it runs in the app, as this machine's host has no tabs
+  await expect(dialog.getByRole("radio", { name: /Agent/ })).toBeEnabled();
   await dialog.getByRole("radio", { name: /Tuỳ chỉnh/ }).click();
   await dialog.getByRole("button", { name: "Tiếp" }).click();
   await dialog.getByRole("button", { name: "Tiếp" }).click();
@@ -4698,7 +4699,7 @@ test("a host monitor woken by a GitHub webhook: the secret is made once, the Fun
   const panel = page.getByRole("complementary", { name: "Monitor" });
   await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /Trong app/ }).click();
+  await dialog.getByRole("button", { name: /Host của máy này/ }).click();
   await page.getByRole("menuitemradio", { name: /Host của máy này/ }).click();
   await dialog.getByRole("radio", { name: /app/ }).click();
   await dialog.getByRole("button", { name: "Tiếp" }).click();
@@ -4895,7 +4896,7 @@ test("a monitor run by a remote host asks before this machine's token goes there
   const panel = page.getByRole("complementary", { name: "Monitor" });
   await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
   const dialog = page.getByRole("dialog").first();
-  await dialog.getByRole("button", { name: /Trong app/ }).click();
+  await dialog.getByRole("button", { name: /Host của máy này/ }).click();
   await page.getByRole("menuitemradio", { name: /Host Build box/ }).click();
   // a folder of that machine is typed: this one's repos mean nothing there
   await expect(dialog.getByRole("radio", { name: /app/ })).toBeHidden();
@@ -4946,6 +4947,9 @@ test("a GitLab CI monitor records a baseline, then sends a failed pipeline to it
   await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
 
   const dialog = page.getByRole("dialog");
+  // the app runs it, not this machine's host, which it would by default (IKE-226)
+  await dialog.getByRole("button", { name: /Host của máy này/ }).click();
+  await page.getByRole("menuitemradio", { name: /Trong app/ }).click();
   await dialog.getByRole("radio", { name: /app/ }).click();
   await dialog.getByRole("button", { name: "Tiếp" }).click();
   await dialog.getByRole("radio", { name: /CI\/CD/ }).click();
@@ -4956,6 +4960,11 @@ test("a GitLab CI monitor records a baseline, then sends a failed pipeline to it
   await dialog.getByRole("button", { name: "Tiếp" }).click();
   await dialog.getByRole("button", { name: "Chọn…" }).click();
   await page.getByRole("menuitemradio").first().click();
+  // the inbox by default; sent at once only when asked, and warned
+  await expect(dialog.getByRole("radio", { name: /Hộp thư/ })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByTestId("monitor-auto-warning")).toHaveCount(0);
+  await dialog.getByRole("radio", { name: /Tự gửi/ }).click();
+  await expect(dialog.getByTestId("monitor-auto-warning")).toContainText("không sandbox, không ai duyệt");
   await dialog.getByRole("button", { name: "Tiếp" }).click();
   await expect(dialog.getByText("Tìm thấy 0 item.")).toBeVisible();
   await dialog.getByRole("button", { name: "Lưu và bật" }).click();

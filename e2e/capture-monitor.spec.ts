@@ -98,7 +98,7 @@ test("h host monitors", async ({ page }) => {
   // the form: where it runs, then the workflow and the rule a host monitor proposes
   await panel.getByRole("button", { name: "Monitor", exact: true }).first().click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /Trong app/ }).click();
+  await dialog.getByRole("button", { name: /Host của máy này/ }).click();
   await page.getByRole("menuitemradio", { name: /Host của máy này/ }).click();
   await frame(dialog.getByText("Chạy ở", { exact: true }).first().locator(".."));
   await page.waitForTimeout(300);

@@ -149,9 +149,11 @@ export function useMonitorDialog({
         everySec: 120,
         on: true,
         target: null,
-        deliver: "auto",
+        deliver: "inbox",
         whenClosed: "hold",
         template: defaultTemplate("issue"),
+        // this machine's host runs a new one (IKE-226): it goes on with the app closed, and what it finds waits for approval
+        host: hosts.some((h) => h.id === LOCAL_HOST) ? { hostId: LOCAL_HOST, id: "", workflow: "", rule: null, webhook: null } : undefined,
       },
   );
   const [picked, setPicked] = useState({ kind: !!edit, tool: !!edit });
@@ -207,10 +209,12 @@ export function useMonitorDialog({
     if (kind === "error") params.query = "is:unresolved";
     if (kind === "local") Object.assign(params, { mode: "log", pattern: "ERROR|panicked" });
     if (kind === "agent") Object.assign(params, { when: "idle", include: "last" });
-    // Outside text that can reach agents unasked (Sentry events can be forged) starts in the inbox.
-    const deliver = kind === "error" ? "inbox" : "auto";
+    // Outside text that can reach agents unasked starts in the inbox (IKE-226); a tab watch tells another tab, which is its point.
+    const deliver = kind === "agent" ? "auto" : "inbox";
     setM((x) => ({
       ...x,
+      // a tab watch runs in the app: this machine's host has no tabs
+      host: kind === "agent" && x.host?.hostId === LOCAL_HOST ? undefined : x.host,
       kind,
       tool,
       params,

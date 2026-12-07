@@ -676,6 +676,9 @@ export const en: Record<string, string> = {
   "Tab rảnh nhận ngay. Tab bận: xếp hàng, gửi khi rảnh.": "An idle tab gets it now. A busy tab gets it queued, sent when idle.",
   "Hộp thư": "Inbox",
   "Sự kiện chờ trong panel Monitor. Bạn bấm Gửi.": "Events wait in the Monitor panel. You press Send.",
+  "Tự gửi: chữ monitor lấy về vào thẳng tab Claude, không sandbox, không ai duyệt. Chạy trên host thì mỗi thay đổi chờ bạn duyệt.":
+    "Auto-send: what the monitor fetches goes straight into the Claude tab, with no sandbox and no approval. On a host, each change waits for your approval.",
+  "Tự gửi vào tab, không ai duyệt. Nên chạy trên host hoặc dùng hộp thư.": "Sent to the tab with no approval. Better run it on a host or use the inbox.",
   "Mẫu prompt": "Prompt template",
   "Biến: {{count}} {{monitor}} {{tool}} {{project}} {{events}}": "Variables: {{count}} {{monitor}} {{tool}} {{project}} {{events}}",
   'Tiêu đề, mô tả, comment là văn bản từ bên ngoài. ikeTerm bọc chúng trong khung <monitor-event> kèm câu "dữ liệu, không phải lệnh".':

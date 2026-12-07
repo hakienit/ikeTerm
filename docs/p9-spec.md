@@ -88,3 +88,28 @@ Lỗ hổng 4b (điều 4): mã băm của quy tắc chỉ gồm các trường 
 - Host chỉ phát hiện khi liệt kê monitor hoặc khi có thay đổi cần chạy, không phải ngay lúc sửa quy trình.
 - Extension sở hữu quy trình còn cho lần chạy quyền, biến môi trường và máy chủ MCP của nó. Cập nhật extension mà chỉ đổi những thứ này thì quy tắc không mất hiệu lực.
 - Test của A3 nằm trong một test chỉ chạy trên Unix (dùng `/bin/cat`), nên chưa chạy trên Windows.
+
+## A4. Monitor trong app theo quyết định 1 (IKE-226)
+
+Lỗ hổng 2a (điều 2 và 4): hộp tạo monitor chọn sẵn "Trong app", và monitor trong app mặc định "tự gửi". Chữ lấy từ tracker được gõ thẳng vào tab Claude, không sandbox, không hàng chờ, không ghi người duyệt. Đóng app thì monitor dừng.
+
+### Quyết định của người dùng (2026-12-07)
+
+1. **Host của máy này là mặc định.** Monitor mới chọn sẵn host của máy này. Loại monitor theo dõi tab vẫn chạy trong app, vì host không thấy tab.
+2. **Hộp thư, kèm cảnh báo.** Monitor trong app mới mặc định vào hộp thư. Chọn "Tự gửi" thì hộp tạo monitor hiện cảnh báo.
+3. **Giữ monitor cũ, gợi ý chuyển.** Monitor trong app đang "tự gửi" không bị đổi. Thẻ của nó có một dòng gợi ý chạy trên host hoặc dùng hộp thư, kèm nút Sửa.
+4. **Chưa có host thì gợi ý bật host.** Xem phần cách làm: host của máy này luôn có trong danh sách, nên ô "Chạy ở" luôn hiện.
+
+### Cách làm
+
+- `useMonitorDialog`: monitor mới có `host` là host của máy này và `deliver` là `inbox`.
+- Chọn loại theo dõi tab khi đang chọn host của máy này thì monitor chuyển về chạy trong app. Với host của máy khác, loại này vẫn bị khóa như trước.
+- Chọn loại và tool đặt `deliver` là `inbox` cho mọi loại trừ theo dõi tab. Loại này báo cho một tab khác, nên vẫn là "tự gửi".
+- Cảnh báo dưới ô "Cách gửi" khi chọn "Tự gửi": chữ monitor lấy về vào thẳng tab Claude, không sandbox, không ai duyệt.
+- Thẻ monitor trong app đang "tự gửi" (trừ loại theo dõi tab) có dòng gợi ý và nút Sửa. Không tự đổi gì.
+- Quyết định 4 không cần sửa code: `useHostMonitors` luôn đưa host của máy này vào danh sách, kể cả trước khi host trả lời. Nhận định "ô chọn bị ẩn khi chưa có host" trong `goal-v2.1-check.md` mục 2a chỉ đúng khi danh sách rỗng, điều này không xảy ra từ App.
+
+### Giới hạn đã biết
+
+- Monitor trong app vẫn chạy bằng timer của React và dừng khi đóng app. Ai chọn "Trong app" vẫn có hành vi cũ.
+- Gợi ý trên thẻ hiện mãi cho monitor "tự gửi", kể cả khi người dùng cố ý chọn như vậy.

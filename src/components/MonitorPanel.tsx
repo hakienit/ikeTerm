@@ -558,6 +558,15 @@ function MonitorRow({ m, mon, onEdit, onLog }: { m: Monitor; mon: Monitors; onEd
         <span>{everyText(m)}</span>
         <span>{ago(mon.lastRun[m.id])}</span>
       </div>
+      {m.deliver === "auto" && m.kind !== "agent" && (
+        // made before monitors ran on the host by default (IKE-226): kept as it is, with the safer ways told
+        <div className="col-span-2 mt-1 flex items-start gap-2 text-xs text-muted-foreground" data-testid="monitor-auto-hint">
+          <span className="min-w-0 flex-1">{tr("Tự gửi vào tab, không ai duyệt. Nên chạy trên host hoặc dùng hộp thư.")}</span>
+          <Button variant="outline" size="xs" onClick={onEdit}>
+            {tr("Sửa")}
+          </Button>
+        </div>
+      )}
       {error && (
         <div className="col-span-2 mt-1 flex items-start gap-2 text-xs text-state-error">
           <CircleAlert className="mt-px size-3.5 shrink-0" />

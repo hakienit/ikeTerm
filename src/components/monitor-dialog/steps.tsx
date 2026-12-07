@@ -113,8 +113,8 @@ export function KindStep({ c }: { c: MonitorDialogState }) {
               <Choice
                 key={k.id}
                 checked={picked.kind && m.kind === k.id}
-                // a host has no tabs to watch
-                disabled={k.soon || (!!m.host && k.id === "agent")}
+                // a host has no tabs to watch: this machine's runs it in the app, another machine's cannot
+                disabled={k.soon || (!!m.host && m.host.hostId !== LOCAL_HOST && k.id === "agent")}
                 onClick={() => pickKind(k.id as MonitorKind)}
                 icon={<KindIcon kind={k.id} />}
                 title={tr(KIND_META[k.id].label)}
@@ -343,6 +343,11 @@ function TabTarget({ c }: { c: MonitorDialogState }) {
               desc={tr("Sự kiện chờ trong panel Monitor. Bạn bấm Gửi.")}
             />
           </div>
+          {m.deliver === "auto" && m.kind !== "agent" && (
+            <p className="text-xs text-state-waiting" data-testid="monitor-auto-warning">
+              {tr("Tự gửi: chữ monitor lấy về vào thẳng tab Claude, không sandbox, không ai duyệt. Chạy trên host thì mỗi thay đổi chờ bạn duyệt.")}
+            </p>
+          )}
           <div className="grid gap-1.5">
             <Label htmlFor="mon-tpl">{tr("Mẫu prompt")}</Label>
             <Textarea id="mon-tpl" rows={4} className="font-mono text-xs" value={m.template} onChange={(e) => set({ template: e.target.value })} />
