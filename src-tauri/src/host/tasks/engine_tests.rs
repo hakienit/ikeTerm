@@ -196,9 +196,12 @@ fn a_step_that_fails_skips_what_has_not_started_and_the_run_fails() {
 #[test]
 fn steps_that_are_going_are_left_to_end_before_the_run_is_failed() {
     let (t, _, d) = rig("leave");
-    let fail = script(0, "failed", "");
-    save(&t, "wf-leave", vec![stage("s1", Arrangement::Parallel, &[("a", "qa", &fail), ("b", "qa", HANG)]), stage("s2", Arrangement::Sequence, &[("c", "qa", &fail)])]);
+    // a fails late enough for b to be going: a step that fails before b is launched skips b, as no step starts after a failure (IKE-190)
+    let (late, fail) = (script(500, "failed", ""), script(0, "failed", ""));
+    save(&t, "wf-leave", vec![stage("s1", Arrangement::Parallel, &[("a", "qa", &late), ("b", "qa", HANG)]), stage("s2", Arrangement::Sequence, &[("c", "qa", &fail)])]);
     let r = begin(&t, &d, "wf-leave");
+    wait_for("b to run", || step_of(&t, &r.id, "s1", "b").state == StepState::Running);
+    assert_eq!(step_of(&t, &r.id, "s1", "a").state, StepState::Running, "a is still going when b starts");
     wait_for("a to fail", || step_of(&t, &r.id, "s1", "a").state == StepState::Failed);
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!((run_state(&t, &r.id), step_of(&t, &r.id, "s1", "b").state), (WfState::Running, StepState::Running), "b is not cancelled for a's sake");
