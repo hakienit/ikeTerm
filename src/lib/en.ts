@@ -2724,4 +2724,5 @@ export const en: Record<string, string> = {
   "đề xuất của bot Discord": "a proposal of the Discord bot",
   "đề xuất từ trang điện thoại": "a proposal from the phone page",
   "Duyệt bởi {who}, từ {from}": "Decided by {who}, from {from}",
+  "An toàn": "Safety",
 };

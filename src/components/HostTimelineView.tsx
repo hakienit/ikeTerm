@@ -29,6 +29,26 @@ const KINDS = {
   sessions: ["session.", "agent.", "client.", "state."],
   monitors: ["monitor."],
   host: ["host.", "api.", "phone.", "ext.", "framework.", "webhook."],
+  // what changes who may start work or reach the host (IKE-224): the fence, Desktops, the phone, webhooks refused, rules and tokens
+  safety: [
+    "sandbox.",
+    "desktop.",
+    "webhook.refused",
+    "phone.pair",
+    "phone.unpaired",
+    "phone.enabled",
+    "phone.profile_set",
+    "phone.expired",
+    "phone.web_enabled",
+    "phone.web_set",
+    "phone.web_code",
+    "phone.device_",
+    "phone.pin_",
+    "api.token_",
+    "monitor.rule_approved",
+    "monitor.secret_set",
+    "monitor.webhook_secret",
+  ],
 } as const;
 type Kind = keyof typeof KINDS;
 
@@ -200,6 +220,7 @@ export function HostTimelineView({ epoch }: { epoch: number }) {
             ["sessions", tr("Terminal")],
             ["monitors", tr("Monitor")],
             ["host", tr("Host và tích hợp")],
+            ["safety", tr("An toàn")],
           ]}
         />
         <Input

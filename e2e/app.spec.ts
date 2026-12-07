@@ -738,6 +738,14 @@ test("Agents, Dòng thời gian: the host's events newest first under their day 
   // the next read starts at the head the host gave (106), not at the last event the filter kept (105)
   await emit(page, "task-event", { kind: "task.updated", task: { id: "tk-1" } });
   await expect.poll(async () => (await callsTo(page, "events_page")).at(-1)!.args.page.after).toBe(106);
+  // the safety group keeps what changes who may start work or reach the host (IKE-224), not the host's other phone events
+  await setFake(page, {
+    timeline: [...timeline, ev(107, "2026-12-07", "sandbox.set", { off: true }), ev(108, "2026-12-07", "phone.message", { count: 1 })],
+  } as any);
+  await view.getByRole("group", { name: "Loại sự kiện" }).getByRole("button", { name: "An toàn" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("sandbox.set");
+  expect((await callsTo(page, "events_page")).at(-1)!.args.page.kinds).toEqual(expect.arrayContaining(["sandbox.", "desktop.", "webhook.refused"]));
 });
 
 test("Settings > Agent: the host's Desktops are listed, a waiting one is accepted, another removed after a confirm, and an unaccepted Desktop is warned in the run dialog", async ({
