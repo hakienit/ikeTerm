@@ -2598,7 +2598,15 @@ export const en: Record<string, string> = {
   "Host này chưa có sandbox. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
     "This host has no sandbox. Stop its terminals and open ikeTerm again to use the new host.",
   "Sandbox đang tắt trong Cài đặt › Agent.": "The sandbox is off in Settings › Agent.",
-  "Windows không có sandbox cho Claude Code.": "Windows has no sandbox for Claude Code.",
+  "Windows không có sandbox cho Claude Code: chỉ công cụ Read và Edit bị chặn khỏi tệp của host, Bash thì không.":
+    "Windows has no sandbox for Claude Code: only the Read and Edit tools are kept from the host's files, not Bash.",
+  "Host sẽ từ chối mọi lần chạy tác tử cho tới khi có hàng rào.": "The host will refuse every agent run until it is fenced.",
+  "Host sẽ từ chối lần chạy này": "The host will refuse this run",
+  "Chỉ chạy khi có hàng rào": "Only run when fenced",
+  "Host này chưa có lựa chọn này. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
+    "This host does not have this option yet. Stop its terminals and open ikeTerm again to use the new host.",
+  "Host không khởi động lần chạy tác tử nào mà nó không rào được: khi sandbox tắt, trên Windows, hoặc trên Linux thiếu bubblewrap hay socat. Lần chạy đó báo lỗi kèm lý do. Terminal và tab Claude bạn tự mở không bị ảnh hưởng.":
+    "The host starts no agent run it cannot fence: with the sandbox off, on Windows, or on Linux without bubblewrap or socat. Such a run fails with the reason. Terminals and Claude tabs you open yourself are not affected.",
   "Máy này thiếu bubblewrap, hoặc nó không chạy được. Cài bằng: sudo apt install bubblewrap socat":
     "This machine has no bubblewrap, or it cannot start. Install it with: sudo apt install bubblewrap socat",
   "Máy này thiếu socat. Cài bằng: sudo apt install socat": "This machine has no socat. Install it with: sudo apt install socat",

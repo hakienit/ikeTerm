@@ -11,8 +11,9 @@ import { tr } from "@/lib/i18n";
 import { LOCAL_HOST } from "@/lib/workflows";
 import type { RemoteHost } from "@/lib/remoteHosts";
 
-/** How a host fences the runs it starts (IKE-202). `null` from `sandbox_get`: a host before it, which fences none. */
-export type SandboxState = { off: boolean; domains: string[]; defaults: string[]; missing?: string | null };
+/** How a host fences the runs it starts (IKE-202). `null` from `sandbox_get`: a host before it, which fences none. No `onlyFenced`: a host
+ * before IKE-227, which cannot refuse a run. */
+export type SandboxState = { off: boolean; domains: string[]; defaults: string[]; missing?: string | null; onlyFenced?: boolean };
 
 /** Where this Desktop stands with a host (IKE-203), as `desktop_status` says it. */
 export type DesktopStatus = {
@@ -50,7 +51,7 @@ export function unfenced(s: SandboxState | null): string | null {
     case undefined:
       return null;
     case "windows":
-      return tr("Windows không có sandbox cho Claude Code.");
+      return tr("Windows không có sandbox cho Claude Code: chỉ công cụ Read và Edit bị chặn khỏi tệp của host, Bash thì không.");
     case "bubblewrap":
       return tr("Máy này thiếu bubblewrap, hoặc nó không chạy được. Cài bằng: sudo apt install bubblewrap socat");
     case "socat":
@@ -60,16 +61,25 @@ export function unfenced(s: SandboxState | null): string | null {
   }
 }
 
+/** What an unfenced host does with a run: refuses it when the user asked for fenced runs only (IKE-227), else runs it unrestricted. */
+const outcome = (s: SandboxState | null) =>
+  s?.onlyFenced
+    ? tr("Host sẽ từ chối mọi lần chạy tác tử cho tới khi có hàng rào.")
+    : tr("Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.");
+
 /** Above a "start a run" form: says so when the chosen host runs its agents unfenced. Nothing while it reads, or when the host cannot be asked. */
 export function SandboxWarning({ hostId }: { hostId: string }) {
-  const [why, setWhy] = useState<string | null>(null);
+  const [why, setWhy] = useState<{ text: string; s: SandboxState | null } | null>(null);
   const [notMe, setNotMe] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     setWhy(null);
     setNotMe(null);
     invoke<SandboxState | null>("sandbox_get", args(hostId)).then(
-      (s) => live && setWhy(unfenced(s)),
+      (s) => {
+        const text = unfenced(s);
+        if (live) setWhy(text ? { text, s } : null);
+      },
       () => {},
     );
     invoke<DesktopStatus>("desktop_status", args(hostId)).then(
@@ -82,9 +92,9 @@ export function SandboxWarning({ hostId }: { hostId: string }) {
     <>
       {why && (
         <Alert variant="warning" data-testid="sandbox-warning">
-          <AlertTitle>{tr("Tác tử chạy không bị giới hạn")}</AlertTitle>
+          <AlertTitle>{why.s?.onlyFenced ? tr("Host sẽ từ chối lần chạy này") : tr("Tác tử chạy không bị giới hạn")}</AlertTitle>
           <AlertDescription className="text-xs">
-            {why} {tr("Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.")}
+            {why.text} {outcome(why.s)}
           </AlertDescription>
         </Alert>
       )}
@@ -153,11 +163,11 @@ export function SandboxCard() {
     );
     return () => void (live = false);
   }, [hostId]);
-  async function save(off: boolean, domains: string[]) {
+  async function save(off: boolean, domains: string[], onlyFenced: boolean) {
     setBusy(true);
     setError(null);
     try {
-      const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains });
+      const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains, onlyFenced });
       setState(s);
       setText(s.domains.join("\n"));
     } catch (e) {
@@ -177,7 +187,7 @@ export function SandboxCard() {
       }).catch(() => false);
       if (!ok) return;
     }
-    await save(!on, state.domains);
+    await save(!on, state.domains, !!state.onlyFenced);
   }
   const lines = text
     .split("\n")
@@ -210,10 +220,31 @@ export function SandboxCard() {
         <div className="px-4 py-3">
           <Alert variant="warning" data-testid="sandbox-unfenced">
             <AlertDescription className="text-xs">
-              {why} {tr("Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.")}
+              {why} {outcome(state ?? null)}
             </AlertDescription>
           </Alert>
         </div>
+      )}
+      {state && (
+        <SettingRow
+          title={tr("Chỉ chạy khi có hàng rào")}
+          description={
+            state.onlyFenced === undefined
+              ? tr("Host này chưa có lựa chọn này. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.")
+              : tr(
+                  "Host không khởi động lần chạy tác tử nào mà nó không rào được: khi sandbox tắt, trên Windows, hoặc trên Linux thiếu bubblewrap hay socat. Lần chạy đó báo lỗi kèm lý do. Terminal và tab Claude bạn tự mở không bị ảnh hưởng.",
+                )
+          }
+          htmlFor="sandbox-only-fenced"
+          keywords="sandbox fence hàng rào windows từ chối refuse"
+        >
+          <Switch
+            id="sandbox-only-fenced"
+            checked={!!state.onlyFenced}
+            disabled={busy || state.onlyFenced === undefined}
+            onCheckedChange={(on) => void save(state.off, state.domains, on)}
+          />
+        </SettingRow>
       )}
       {state && (
         <SettingRow
@@ -225,7 +256,12 @@ export function SandboxCard() {
           <div className="flex flex-col gap-2">
             <Textarea aria-label={tr("Domain được ra mạng")} rows={6} className="font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} />
             <div className="flex gap-2">
-              <Button type="button" size="sm" disabled={busy || lines.join("\n") === state.domains.join("\n")} onClick={() => void save(state.off, lines)}>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || lines.join("\n") === state.domains.join("\n")}
+                onClick={() => void save(state.off, lines, !!state.onlyFenced)}
+              >
                 {tr("Lưu danh sách")}
               </Button>
               <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setText(state.defaults.join("\n"))}>

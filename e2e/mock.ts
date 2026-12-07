@@ -129,7 +129,7 @@ export type Fake = {
   api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
   /** The phone page (Phase 7, D1) as the host reports it. Absent: the host has no cap `phone.web`. A code is used by a phone at the second `phone_web_status` after `phone_web_pair`. */
   /** The fence of the runs (IKE-202) as `sandbox_get` tells it; absent: fenced, the default list; null: a host without the cap `sandbox`. */
-  sandbox?: { off?: boolean; domains?: string[]; missing?: string | null } | null;
+  sandbox?: { off?: boolean; domains?: string[]; missing?: string | null; onlyFenced?: boolean | null } | null;
   /** The host's event log (IKE-197), any order; absent: empty; null: a host without the cap `events.page`. */
   timeline?: { seq: number; ts: string; day: string; session?: string | null; type: string; data: any }[] | null;
   /** Where this Desktop stands with the host (IKE-203); absent: accepted, the only key. */
@@ -832,10 +832,22 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (state.sandbox === null) return null;
         const defaults = ["github.com", "registry.npmjs.org"];
         const sb = state.sandbox ?? {};
-        return { off: !!sb.off, domains: sb.domains ?? defaults, defaults, missing: sb.missing ?? null };
+        // onlyFenced null: a host before IKE-227, which does not have it
+        return {
+          off: !!sb.off,
+          domains: sb.domains ?? defaults,
+          defaults,
+          missing: sb.missing ?? null,
+          ...(sb.onlyFenced === null ? {} : { onlyFenced: !!sb.onlyFenced }),
+        };
       },
       sandbox_set: (a) => {
-        state.sandbox = { ...(state.sandbox ?? {}), off: a.off, domains: a.domains };
+        state.sandbox = {
+          ...(state.sandbox ?? {}),
+          off: a.off,
+          domains: a.domains,
+          ...(state.sandbox?.onlyFenced === null ? {} : { onlyFenced: a.onlyFenced }),
+        };
         return handlers.sandbox_get({});
       },
       events_page: (a) => {

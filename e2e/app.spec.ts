@@ -670,7 +670,9 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await expect(list).toHaveValue("github.com\nregistry.npmjs.org");
   await list.fill("github.com\n\n  pypi.org ");
   await settings.getByRole("button", { name: "Lưu danh sách" }).click();
-  await expect.poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args).toEqual({ off: false, domains: ["github.com", "pypi.org"] });
+  await expect
+    .poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args)
+    .toEqual({ off: false, domains: ["github.com", "pypi.org"], onlyFenced: false });
   // off is asked again, and a cancel keeps it on
   await on.click();
   await page.getByRole("dialog").getByRole("button", { name: "Hủy" }).click();
@@ -678,7 +680,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await on.click();
   await page.getByRole("dialog").getByRole("button", { name: "Tắt", exact: true }).click();
   await expect(on).not.toBeChecked();
-  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"] });
+  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"], onlyFenced: false });
   await expect(settings.getByTestId("sandbox-unfenced")).toContainText("Sandbox đang tắt");
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
@@ -686,6 +688,28 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
   await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
   await expect(page.getByRole("dialog").getByTestId("sandbox-warning")).toContainText("cổng duyệt không chặn được tác tử");
+  // only fenced runs (IKE-227): the host now refuses them, and the run dialog says so
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  const only = settings.getByRole("switch", { name: "Chỉ chạy khi có hàng rào" });
+  await expect(only).not.toBeChecked();
+  await only.click();
+  await expect(only).toBeChecked();
+  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"], onlyFenced: true });
+  await expect(settings.getByTestId("sandbox-unfenced")).toContainText("Host sẽ từ chối mọi lần chạy tác tử");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  await expect(page.getByRole("dialog").getByTestId("sandbox-warning")).toContainText("Host sẽ từ chối lần chạy này");
+});
+
+test("Settings > Agent: a host before IKE-227 has no 'only fenced runs' switch to turn on", async ({ page }) => {
+  await boot(page, { sandbox: { onlyFenced: null } } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(settings.getByRole("switch", { name: "Chỉ chạy khi có hàng rào" })).toBeDisabled();
+  await expect(settings.getByText("Host này chưa có lựa chọn này.", { exact: false })).toBeVisible();
 });
 
 test("Agents, Dòng thời gian: the host's events newest first under their day with its cost, filtered on the host, older ones loaded, and a new one shown live", async ({
