@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA cuối P8</title>
+<style>
+  :root { --bg: #0e0f14; --fg: #e8e8ee; --muted: #9a9cab; --line: #2a2c38; --ok: #34d399; --wait: #fbbf24; --todo: #9a9cab; --bad: #f87171; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 32px 16px; }
+  h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 18px; margin-top: 32px; }
+  .lead { color: var(--muted); margin: 0 0 16px; } a { color: #a5b4fc; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .st { white-space: nowrap; font-weight: 600; }
+  .ok { color: var(--ok); } .wait { color: var(--wait); } .todo { color: var(--todo); } .bad { color: var(--bad); }
+  code { background: #1b1d27; padding: 1px 5px; border-radius: 4px; }
+  ol, ul { margin: 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<main>
+<h1>QA cuối P8 (IKE-218)</h1>
+<p class="lead">Một lần QA cho cả bốn việc của P8: dòng thời gian (IKE-197), monitor chạy trên host (IKE-198), xem thay đổi rồi tạo PR (IKE-199), webhook vào (IKE-200). <a href="qa-real-plan.html">← QA thật</a></p>
+
+<h2>Điều kiện</h2>
+<ul>
+<li>Repo thử: <a href="https://github.com/hakienit/iketerm-qa-sandbox">hakienit/iketerm-qa-sandbox</a>, bản clone ở <code>~/iketerm/qa/iketerm-qa-sandbox</code>.</li>
+<li>Claude thật chỉ dùng model <code>claude-haiku-5-5</code>, chạy tay, mỗi lần một lần chạy.</li>
+<li>Webhook cần Tailscale trên máy chạy host. Máy phát triển không có Tailscale, nên phần webhook qua Funnel do anh thử.</li>
+<li>Ghi kết quả vào cột Trạng thái: <span class="ok">Đạt</span>, <span class="bad">Lỗi</span> (kèm mô tả), hoặc để <span class="wait">Cần anh thử</span>.</li>
+</ul>
+
+<h2>Checklist</h2>
+<table>
+<thead><tr><th>#</th><th>Việc</th><th>Cách thử</th><th>Mong đợi</th><th>Ai</th><th>Trạng thái</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>Dòng thời gian của host (IKE-197)</td>
+<td><ol><li>Mở Agents › Dòng thời gian.</li><li>Chạy một task ngắn bằng haiku trong repo thử.</li><li>Lọc theo nhóm Task, rồi tìm theo tên task.</li></ol></td>
+<td>Thấy sự kiện <code>task.</code> và <code>execution.</code> của lần chạy, có chi phí của lần chạy. Bộ lọc và ô tìm thu đúng danh sách. Tải cũ hơn chạy được.</td>
+<td>Anh</td><td class="st wait">Cần anh thử</td></tr>
+<tr><td>2</td><td>Monitor chạy trên host của máy này (IKE-198)</td>
+<td><ol><li>Tạo monitor GitHub issue cho repo thử, chọn "Host của máy này", workflow bất kỳ, mỗi 5 phút.</li><li>Đóng app.</li><li>Tạo một issue trên repo thử.</li><li>Chờ quá 5 phút rồi mở app.</li></ol></td>
+<td>Thẻ trong mục "Chạy trên host" có lần chạy cuối. Đề xuất chạy workflow cho issue mới nằm trong hàng chờ. Lần chạy đầu chỉ ghi mốc, không đề xuất issue cũ. Duyệt đề xuất chỉ khi workflow dùng haiku.</td>
+<td>Anh</td><td class="st wait">Cần anh thử</td></tr>
+<tr><td>3</td><td>Quy tắc tự chạy (IKE-198)</td>
+<td><ol><li>Chọn cho monitor một workflow mà mọi bước dùng model haiku: form quy tắc chưa có ô model, nên lần chạy dùng model của workflow.</li><li>Sửa monitor ở mục 2: bật "Tự chạy không cần duyệt", tối đa 1 lần mỗi giờ, quyền chỉ đọc.</li><li>Bấm Duyệt quy tắc trên thẻ.</li><li>Tạo thêm một issue.</li></ol></td>
+<td>Host tự mở một lần chạy (có sandbox), app báo "tự mở một lần chạy theo quy tắc". Issue thứ hai trong cùng giờ vào hàng chờ, không tự chạy.</td>
+<td>Anh</td><td class="st wait">Cần anh thử</td></tr>
+<tr><td>4</td><td>Tạo PR bằng git và gh thật (IKE-199)</td>
+<td>Test Rust <code>real_review_pr_sandbox</code> (chỉ chạy khi gọi tên, có <code>QA_SANDBOX</code>): clone repo thử, sửa README và thêm một file mới trên <code>main</code>, đọc thay đổi, tạo PR, hỏi lại lần nữa, rồi đóng PR và xoá nhánh.</td>
+<td>Đọc thấy 2 file chưa commit trên <code>main</code>. Dấu cũ bị từ chối mà không đổi gì. PR mở trên nhánh mới, không commit lên <code>main</code>. Hỏi lại thì trả đúng PR đó.</td>
+<td>Tôi</td><td class="st ok">Đạt</td></tr>
+<tr><td>5</td><td>Xem thay đổi và tạo PR trong app (IKE-199)</td>
+<td><ol><li>Sau task ở mục 1 (có sửa file), mở Agents › Task › Xem thay đổi.</li><li>Bấm vài file để xem diff.</li><li>Tạo PR…, sửa tiêu đề, xác nhận.</li><li>Đóng PR trên GitHub sau khi xem.</li></ol></td>
+<td>Danh sách file và diff khớp với <code>git diff</code>. Hộp xác nhận nói đúng nhánh mới, các file sẽ commit và host dùng đăng nhập gh. Link PR mở được.</td>
+<td>Anh</td><td class="st wait">Cần anh thử</td></tr>
+<tr><td>6</td><td>Webhook GitHub (IKE-200)</td>
+<td><ol><li>Sửa monitor ở mục 2, chọn "Đánh thức bằng webhook": GitHub, lưu.</li><li>Trong hộp cài webhook: Tạo secret, chép.</li><li>Chạy lệnh <code>tailscale funnel</code> trong hộp, bấm Kiểm tra lại.</li><li>Repo thử › Settings › Webhooks › Add webhook: URL, <code>application/json</code>, secret, chỉ chọn Issues.</li><li>Tạo một issue.</li></ol></td>
+<td>Kiểm Funnel báo "Funnel đang mở cổng 8443 tới host". Ping của GitHub làm thẻ hiện "Webhook lúc …". Issue mới làm monitor chạy trong vòng vài giây, không chờ 5 phút; dòng thời gian có <code>monitor.woken</code>. Trên GitHub, mục Recent Deliveries trả 200.</td>
+<td>Anh</td><td class="st wait">Cần anh thử</td></tr>
+<tr><td>7</td><td>Webhook từ chối chữ ký sai (IKE-200)</td>
+<td>Trên GitHub, sửa secret của webhook thành giá trị khác, rồi bấm Redeliver một lần giao.</td>
+<td>GitHub nhận 401. Thẻ hiện "từ chối 1". Monitor không chạy thêm.</td>
+<td>Anh</td><td class="st wait">Cần anh thử</td></tr>
+<tr><td>8</td><td>Webhook Linear (IKE-200)</td>
+<td><ol><li>Tạo monitor Linear chạy trên host, chọn webhook Linear.</li><li>Linear › Settings › API › Webhooks › New webhook với URL trong hộp, chọn Issues.</li><li>Dán signing secret của Linear vào hộp, Lưu secret.</li><li>Tạo một issue trên Linear.</li></ol></td>
+<td>Hộp báo "Đã có secret". Issue mới làm monitor chạy ngay. Linear không báo giao lỗi.</td>
+<td>Anh</td><td class="st wait">Cần anh thử</td></tr>
+<tr><td>9</td><td>Cảnh báo Funnel của trang điện thoại</td>
+<td>Khi Funnel chỉ mở cổng webhook (mục 6), mở Cài đặt › Tích hợp › Điện thoại.</td>
+<td>Không có cảnh báo Funnel cho trang điện thoại. Nếu chạy thêm Funnel cho cổng 443 của trang điện thoại thì có cảnh báo, kèm số cổng.</td>
+<td>Anh</td><td class="st wait">Cần anh thử</td></tr>
+<tr><td>10</td><td>Dọn sau QA</td>
+<td><code>tailscale funnel --bg --https=8443 off</code>; xoá webhook trên repo thử và trên Linear; xoá hoặc tắt các monitor thử.</td>
+<td>Kiểm Funnel trong hộp báo chưa thấy Funnel mở cổng 8443.</td>
+<td>Anh</td><td class="st wait">Cần anh thử</td></tr>
+</tbody>
+</table>
+
+<h2>Nhật ký</h2>
+<ul>
+<li>2026-12-07: mục 4 đạt. Test thật tạo <a href="https://github.com/hakienit/iketerm-qa-sandbox/pull/2">PR #2</a> trên repo thử bằng gh thật, hỏi lại thì nhận đúng PR đó, rồi đóng PR và xoá nhánh. Chạy hết trong 17 giây.</li>
+</ul>
+</main>
+</body>
+</html>

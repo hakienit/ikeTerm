@@ -80,3 +80,49 @@ fn real_git_sandbox_round_trip() {
     step("remote branches deleted");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// IKE-199 against the real remote and the real `gh` (docs/qa-p8.html): a folder on `main` with work not committed is reviewed, then its
+/// pull request is made on a new branch; asked again, the open one is given back. The pull request is closed and its branch deleted at the end.
+/// `QA_SANDBOX=https://github.com/hakienit/iketerm-qa-sandbox.git cargo test real_review_pr -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_review_pr_sandbox() {
+    let Ok(url) = std::env::var("QA_SANDBOX") else { return };
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let dir = std::env::temp_dir().join(format!("iketerm-qa-pr-{stamp}"));
+    run(&std::env::temp_dir(), &["clone", "-q", &url, dir.to_str().unwrap()]);
+    run(&dir, &["config", "user.name", "ikeTerm QA"]);
+    run(&dir, &["config", "user.email", "qa@iketerm.invalid"]);
+    let p = dir.to_str().unwrap().to_owned();
+    fs::write(dir.join(format!("qa-{stamp}.md")), "a file the review shows as new\n").unwrap();
+    let readme = fs::read_to_string(dir.join("README.md")).unwrap();
+    fs::write(dir.join("README.md"), format!("{readme}\nQA {stamp}\n")).unwrap();
+
+    let r = review::read(&p, None).unwrap();
+    assert_eq!((r.branch.as_deref(), r.base.as_deref(), r.on_base, r.forge.as_deref()), (Some("main"), Some("origin/main"), true, Some("github")));
+    assert_eq!(r.files.len(), 2, "{:?}", r.files.iter().map(|f| &f.path).collect::<Vec<_>>());
+    assert!(r.files.iter().all(|f| f.uncommitted && !f.committed));
+    eprintln!("ok  review of main with two files not committed");
+
+    let branch = format!("qa/{stamp}-pr");
+    let ask = |stamp| review::PrAsk { stamp, base: "origin/main", branch: Some(&branch), title: "QA: review and PR from ikeTerm", body: "Made by the P8 QA test; closed at its end." };
+    // a stamp of another review is refused before anything is done
+    assert!(review::create_pr(&p, &ask("stale")).is_err());
+    assert_eq!(git(&p, &["symbolic-ref", "--short", "HEAD"]).unwrap().trim(), "main");
+    let (made, link) = review::create_pr(&p, &ask(&r.stamp)).unwrap();
+    assert_eq!(made, branch);
+    assert!(link.contains("/pull/"), "{link}");
+    eprintln!("ok  pull request {link}");
+
+    // asked again on the branch, nothing left to commit: the open one is given back, no second one is made
+    let again = review::read(&p, Some("origin/main")).unwrap();
+    assert_eq!((again.branch.as_deref(), again.on_base, again.ahead), (Some(branch.as_str()), false, 1));
+    assert!(again.files.iter().all(|f| f.committed && !f.uncommitted));
+    assert_eq!(review::create_pr(&p, &ask(&again.stamp)).unwrap().1, link);
+    eprintln!("ok  asked again, the same pull request");
+
+    let closed = Command::new("gh").current_dir(&dir).args(["pr", "close", &link, "--delete-branch"]).status().unwrap().success();
+    assert!(closed, "gh pr close");
+    eprintln!("ok  closed and its branch deleted");
+    fs::remove_dir_all(&dir).unwrap();
+}
