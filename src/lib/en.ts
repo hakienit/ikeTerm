@@ -2706,4 +2706,8 @@ export const en: Record<string, string> = {
     "A webhook only makes the monitor run sooner: the host still fetches and compares by itself and never reads the webhook's content. After saving, ikeTerm walks you through the secret and opening the port with Tailscale Funnel.",
   "Funnel đang mở trang điện thoại ra Internet công cộng (cổng {port}). Trang điện thoại chỉ nên đi trong tailnet.":
     "Funnel puts the phone page on the public Internet (port {port}). The phone page should stay inside the tailnet.",
+  "Tạo secret mới? Webhook trên GitHub bị từ chối cho tới khi bạn dán secret mới vào đó.":
+    "Make a new secret? The GitHub webhook is refused until you paste the new secret there.",
+  "Linear tạo signing secret cho mỗi webhook. Tạo webhook ở bước 4, rồi dán secret đó vào đây: secret được gửi tới host {host} và chỉ giữ ở đó.":
+    "Linear makes a signing secret for each webhook. Create the webhook in step 4, then paste that secret here: it is sent to host {host} and kept only there.",
 };

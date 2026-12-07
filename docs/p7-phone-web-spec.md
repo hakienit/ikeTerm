@@ -242,7 +242,7 @@ Chưa kiểm:
 - Trên iOS, app cài ra màn hình chính có thể không dùng chung bộ nhớ với Safari. Vì vậy hướng dẫn bảo cài app trước rồi mới gắn máy: gắn trong Safari rồi mới cài thì có thể phải gắn lại, và tốn thêm một chỗ trong giới hạn 10 máy.
 - Sau `tailscale serve`, khi host dừng, có lẽ Tailscale trả về lỗi HTTP (502) chứ không làm hỏng kết nối. Service worker xử lý được cả hai trường hợp, nhưng chưa thử với Tailscale thật.
 - Lệnh `tailscale status` chạy với `--peers=false` để không đọc cả tailnet. Chưa kiểm cờ này trên một máy thật.
-- Trường `AllowFunnel` (để báo Funnel đang bật) lấy theo mã nguồn của Tailscale, chưa kiểm trên máy thật.
+- Trường `AllowFunnel` lấy theo mã nguồn của Tailscale, chưa kiểm trên máy thật. Từ IKE-200, trang chỉ cảnh báo khi `AllowFunnel` bật đúng cho mục `tên:cổng` có handler trỏ tới cổng của trang điện thoại; Funnel chỉ mở cổng webhook thì không cảnh báo.
 - Máy này không cài Tailscale. Dạng JSON của `tailscale status --json` và `serve status --json` lấy theo cấu trúc trong mã nguồn Tailscale (`ipnstate.Status`, `ipn.ServeConfig`), chưa đọc từ một máy thật. Test dùng JSON mẫu.
 
 Đã làm (IKE-193):

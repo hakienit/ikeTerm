@@ -166,9 +166,9 @@ test("h6 webhook setup", async ({ page }) => {
     .click();
   await page.getByRole("menuitem", { name: "Webhook…" }).click();
   const setup = page.getByTestId("webhook-setup");
-  await setup.getByRole("button", { name: "Tạo secret", exact: true }).click();
+  // a click by Playwright scrolls the steps to the button first; a user's does not
+  await setup.getByRole("button", { name: "Tạo secret", exact: true }).dispatchEvent("click");
   await expect(setup.getByTestId("webhook-secret")).toBeVisible();
-  await setup.locator(".overflow-y-auto").evaluate((e) => (e.scrollTop = 0));
   await page.waitForTimeout(400);
   await setup.screenshot({ path: `${OUT}/07-h6-webhook-setup${SUF}.png` });
 });

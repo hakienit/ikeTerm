@@ -445,6 +445,10 @@ impl Tasks {
         let rule_hash = old.and_then(|o| o.rule_hash.clone());
         let saved = HostMonitor { id, name: name.into(), created_at, last_run: old.and_then(|o| o.last_run.clone()), last_error: old.and_then(|o| o.last_error.clone()), rule_hash, rule_on: false, webhook_secret: false, webhook_port: None, webhook_error: None, webhook_at: None, webhook_refused: 0, ..m.clone() };
         self.store.monitor_put(&saved, fresh).map_err(from_store)?;
+        // one source's secret never signs for another: a changed or dropped source asks for a new one
+        if old.is_some_and(|o| o.webhook.is_some() && o.webhook != saved.webhook) {
+            let _ = crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(&saved.id));
+        }
         let _ = self.log.append(None, "monitor.saved", json!({ "monitor": saved.id, "on": saved.on, "kind": saved.kind, "tool": saved.tool, "baseline": fresh, "ruleOn": rule_on(&saved) }));
         if saved.webhook.is_some() {
             self.webhook_listen();
@@ -850,14 +854,17 @@ mod tests {
         assert_eq!(post(&path, &sign("{}"), "{}"), "200");
         assert!(!t.webhook_woke(&saved.id));
         // a Linear one is signed without the prefix
-        t.monitor_save(&HostMonitor { on: true, webhook: Some("linear".into()), ..saved.clone() }, CLIENT_DESKTOP).unwrap();
+        // another source drops the secret: GitHub's never signs for Linear
+        assert!(!t.monitor_save(&HostMonitor { on: true, webhook: Some("linear".into()), ..saved.clone() }, CLIENT_DESKTOP).unwrap().webhook_secret);
+        ask(&saved.id, Some(&secret), CLIENT_DESKTOP).unwrap();
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         write!(s, "POST {path} HTTP/1.1\r\nLinear-Signature: {}\r\nContent-Length: 2\r\n\r\n{{}}", &sign("{}")["sha256=".len()..]).unwrap();
         let mut out = String::new();
         let _ = s.read_to_string(&mut out);
         assert!(out.starts_with("HTTP/1.1 200"), "{out}");
         assert!(t.webhook_woke(&saved.id));
-        t.monitor_save(&HostMonitor { on: true, ..saved.clone() }, CLIENT_DESKTOP).unwrap();
+        assert!(!t.monitor_save(&HostMonitor { on: true, ..saved.clone() }, CLIENT_DESKTOP).unwrap().webhook_secret);
+        ask(&saved.id, Some(&secret), CLIENT_DESKTOP).unwrap();
         // the schedule runs a woken monitor at its next tick, though its hour is far off
         t.monitors_start();
         let count = |kind: &str| log.tail(0, 500).iter().filter(|e| e["type"] == kind).count();

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { confirmDialog } from "@/components/ConfirmHost";
 import type { Tailscale } from "@/components/settings/integrations/PhoneWeb";
 import { hostArgs, WEBHOOK_PORT, WEBHOOK_PUBLIC, type HostMonitors } from "@/lib/hostMonitors";
 import { tr } from "@/lib/i18n";
@@ -71,6 +72,19 @@ export function WebhookDialog({ hm }: { hm: HostMonitors }) {
     }
   }
 
+  /** A new secret breaks the webhook that works until it is pasted on GitHub: asked first. */
+  async function remake() {
+    const ok =
+      !m!.webhookSecret ||
+      (await confirmDialog(tr("Tạo secret mới? Webhook trên GitHub bị từ chối cho tới khi bạn dán secret mới vào đó."), {
+        title: tr("Tạo secret mới"),
+        kind: "warning",
+        okLabel: tr("Tạo secret mới"),
+        cancelLabel: tr("Hủy"),
+      }));
+    if (ok) await keep(null);
+  }
+
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && close()}>
       <DialogContent className="sm:max-w-2xl" data-testid="webhook-setup">
@@ -123,7 +137,7 @@ export function WebhookDialog({ hm }: { hm: HostMonitors }) {
                     size="sm"
                     variant={m.webhookSecret ? "outline" : "default"}
                     disabled={busy}
-                    onClick={() => void keep(null)}
+                    onClick={() => void remake()}
                   >
                     {m.webhookSecret ? tr("Tạo secret mới") : tr("Tạo secret")}
                   </Button>
@@ -132,7 +146,14 @@ export function WebhookDialog({ hm }: { hm: HostMonitors }) {
             ) : (
               <>
                 <p className="text-xs text-muted-foreground">
-                  {tr("Linear tạo signing secret cho mỗi webhook. Tạo webhook ở bước 4, rồi dán secret đó vào đây.")}
+                  {local
+                    ? tr("Linear tạo signing secret cho mỗi webhook. Tạo webhook ở bước 4, rồi dán secret đó vào đây.")
+                    : tr(
+                        "Linear tạo signing secret cho mỗi webhook. Tạo webhook ở bước 4, rồi dán secret đó vào đây: secret được gửi tới host {host} và chỉ giữ ở đó.",
+                        {
+                          host: row!.hostName,
+                        },
+                      )}
                 </p>
                 <div className="flex gap-2">
                   <Input

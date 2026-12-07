@@ -4732,7 +4732,37 @@ test("a host monitor woken by a GitHub webhook: the secret is made once, the Fun
   await page.getByRole("menuitem", { name: "Webhook…" }).click();
   await expect(setup).toContainText("Đã từ chối 3 lần từ khi host chạy");
   await expect(setup.getByTestId("webhook-secret")).toHaveCount(0);
-  await expect(setup.getByRole("button", { name: "Tạo secret mới" })).toBeVisible();
+  // a new secret breaks the webhook that works: asked first, and nothing is made when declined
+  await setup.getByRole("button", { name: "Tạo secret mới" }).click();
+  await page.locator("[data-confirm]").getByRole("button", { name: "Hủy" }).click();
+  await expect(page.locator("[data-confirm]")).toHaveCount(0);
+  await expect(setup).toBeVisible();
+  expect(await callsTo(page, "host_monitor_webhook_secret")).toHaveLength(1);
+});
+
+test("a Linear webhook's signing secret is pasted, sent to the host once, and kept nowhere in the app", async ({ page }) => {
+  const mon = { id: "hm-1", name: "Issues", repo: "/r/app", on: true, everySec: 300, kind: "custom", tool: "shell", params: {}, requests: [] };
+  await boot(page, {
+    hostMonitors: {
+      local: [{ ...mon, workflow: "wf-fix", prompt: "", rule: null, lastError: null, webhook: "linear", webhookSecret: false, webhookPort: 47824 }],
+    },
+  } as any);
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Monitor" });
+  const row = panel.getByTestId("host-monitor-hm-1");
+  await expect(row).toContainText("Webhook chưa có secret");
+  await row.getByRole("button", { name: /Thao tác cho/ }).click();
+  await page.getByRole("menuitem", { name: "Webhook…" }).click();
+  const setup = page.getByTestId("webhook-setup");
+  const input = setup.getByLabel("Signing secret của Linear");
+  await expect(setup.getByRole("button", { name: "Lưu secret" })).toBeDisabled();
+  await input.fill("lin_wh_secret_42");
+  await setup.getByRole("button", { name: "Lưu secret" }).click();
+  await expect(setup).toContainText("Đã có secret.");
+  expect((await callsTo(page, "host_monitor_webhook_secret")).map((c) => c.args)).toEqual([{ id: "hm-1", value: "lin_wh_secret_42" }]);
+  await expect(input).toHaveValue("");
+  await expect(setup.getByTestId("webhook-secret")).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("lin_wh_secret_42");
 });
 
 test("a host that predates webhooks drops the field, and the app says so instead of a setup that cannot work", async ({ page }) => {

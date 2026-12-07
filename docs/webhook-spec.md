@@ -60,6 +60,7 @@ Nguồn: `docs/product-goal-v2.1.md`, P8, mission 10 và M8. Webhook ra đã có
   - bước 2, lệnh Funnel và kiểm trên máy này: Funnel có mở cổng 8443 tới đúng cổng 47824 không;
   - bước 3, URL `https://<tên máy>.ts.net:8443/webhook/<id>`; host xa thì người dùng thay tên máy;
   - bước 4, cách tạo webhook trên GitHub hoặc Linear, chỉ chọn sự kiện monitor đọc.
+- Đổi nguồn (GitHub sang Linear hay ngược lại) hoặc bỏ webhook thì host xoá secret: secret của nguồn này không ký cho nguồn kia. Tạo secret mới cho GitHub thì hỏi trước, vì webhook đang chạy sẽ bị từ chối tới khi dán secret mới.
 - Thẻ monitor có badge webhook (chưa có secret, không nghe được, lần nhận cuối) và số lần từ chối.
 - Trang điện thoại chỉ cảnh báo Funnel khi Funnel mở chính trang điện thoại, không cảnh báo khi Funnel chỉ mở cổng webhook.
 
@@ -77,4 +78,6 @@ Nguồn: `docs/product-goal-v2.1.md`, P8, mission 10 và M8. Webhook ra đã có
 - GitHub và Linear có nhận URL có cổng 8443 không.
 - Linear có cho người dùng tự đặt secret không: trang tài liệu không nói. Thiết kế nhận cả hai cách (dán secret của Linear, hoặc tạo trong ikeTerm).
 - Lần giao thật từ Linear, và host trên Windows.
+- Kiểm Funnel trên máy này và cảnh báo Funnel của trang điện thoại đọc JSON của `tailscale serve status` theo mã nguồn Tailscale, chưa có máy thật. Cảnh báo trang điện thoại giờ cần đúng mục `tên:cổng` trỏ tới trang.
+- Kiểm tay rẻ nhất: tạo webhook trên GitHub, GitHub gửi ping ngay; "Lần nhận cuối" phải hiện.
 - 16 kết nối chậm có thể giữ hết chỗ trong 10 giây: lần giao bị chậm, nhưng sự kiện không mất vì lịch vẫn chạy.

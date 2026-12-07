@@ -693,7 +693,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         const old = list.find((m: any) => m.id === a.monitor.id);
         // a host without the cap `webhook` drops the field; one with it listens and says whether it keeps a secret
         const webhook = state.hostNoWebhook ? null : (a.monitor.webhook ?? null);
-        const hook = { webhook, webhookSecret: !!webhook && !!old?.webhookSecret, webhookPort: webhook ? 47824 : null };
+        const hook = { webhook, webhookSecret: !!webhook && old?.webhook === webhook && !!old?.webhookSecret, webhookPort: webhook ? 47824 : null };
         const m = { ...a.monitor, id: a.monitor.id || `hm-${list.length + 1}`, ruleHash: old?.ruleHash ?? null, ruleOn: false, ...hook };
         if (old) Object.assign(old, m);
         else list.push(m);
