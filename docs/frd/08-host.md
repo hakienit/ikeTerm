@@ -102,6 +102,7 @@ Ngoài phạm vi:
   - Host chỉ từ chối khi người dùng muốn chỉ chạy có hàng rào và lần chạy không có. Rust: `a_run_is_refused_only_when_the_user_wants_fenced_runs_and_it_would_not_be`.
   - Lần chạy không có hàng rào bị từ chối khi bật chế độ đó. Rust: `a_run_that_would_not_be_fenced_is_refused_when_the_user_wants_fenced_runs_only`.
   - Đường dẫn Windows được viết theo dạng Claude Code so khớp. Rust: `a_windows_path_is_written_as_claude_code_matches_it`.
+  - Host chỉ báo có hàng rào khi hàng rào thật giữ được: không đọc được token, không ghi được cơ sở dữ liệu, không nối được socket của host hay socket khác, không ra được tên miền lạ, không tạo được user namespace; vẫn đọc được thư mục tài khoản, ghi được thư mục làm việc và ra được tên miền được phép. Test chạy luật của host qua sandbox-runtime, không cần Claude, trên CI Linux và trên macOS. Rust: `the_host_says_fenced_only_when_the_sandbox_holds`.
 
 ### FR-H6. Kho bí mật
 
@@ -126,5 +127,7 @@ Ngoài phạm vi:
 ## Giới hạn
 
 - Trên Windows, Bash của agent không bị rào. Bật "Chỉ chạy khi có hàng rào" để host từ chối các lần chạy đó.
-- Trên Linux không có seccomp, Unix socket không bị chặn.
+- Trên Linux không có bộ lọc seccomp (kiến trúc khác x64 và arm64), Bash nối được Unix socket khác của máy. Socket của host vẫn ngoài tầm vì thư mục dữ liệu bị che; điều này đã thử trên CI bằng cách mở mọi Unix socket, chưa thử trên máy không có bộ lọc.
+- Trên Ubuntu 24.04 trở lên, hàng rào chỉ chạy khi người dùng mở user namespace cho bubblewrap (sysctl, và gỡ profile AppArmor `bwrap-userns-restrict` nếu có). Hai lệnh đó mất sau khi máy khởi động lại. Host thường trú chỉ dò lại khi nó khởi động lại.
+- Chưa thử Claude Code thật trên Linux. Trên máy mà host báo `userns`, chưa biết Bash của lần chạy bị lỗi hay chạy không rào.
 - Chế độ "Chỉ chạy khi có hàng rào" chưa thử trên máy Windows thật.

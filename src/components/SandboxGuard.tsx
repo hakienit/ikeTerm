@@ -58,7 +58,7 @@ export function unfenced(s: SandboxState | null): string | null {
       return tr("Máy này thiếu socat. Cài bằng: sudo apt install socat");
     case "userns":
       return tr(
-        "Máy này không tạo được user namespace lồng mà sandbox cần, thường do AppArmor (Ubuntu 24.04 trở lên). Mở bằng: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, rồi dừng các terminal của host và mở lại ikeTerm để host thử lại.",
+        "Máy này không tạo được user namespace lồng mà sandbox cần, thường do AppArmor (Ubuntu 24.04 trở lên). Mở bằng: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, và nếu có profile bwrap-userns-restrict thì gỡ nó: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict. Rồi dừng các terminal của host và mở lại ikeTerm để host thử lại.",
       );
     default:
       return tr("Hệ điều hành này không có sandbox cho Claude Code.");

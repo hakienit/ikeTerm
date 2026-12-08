@@ -69,6 +69,7 @@ Một phần.
   - Code dò `bwrap` và `socat` (`sandbox.rs` dòng 80 đến 88).
   - Unix socket chỉ bị chặn khi có seccomp (spec dòng 112).
   - Test hàng rào với Claude thật chỉ chạy tay, và chỉ trên macOS.
+  - **Xử lý ở IKE-230 (P9 B2).** Luật hàng rào của host chạy qua sandbox-runtime trên CI Linux. Trên Ubuntu 24.04 nguyên bản, host từng báo có hàng rào dù sandbox không khởi động được; nay host báo `userns` kèm cách mở. Socket của host vẫn ngoài tầm khi không có seccomp. Chưa thử Claude Code thật trên Linux. Xem `p9-spec.md` mục B2.
 - **Lỗ hổng 3c. Quy tắc monitor không bao giờ chạy trên Windows.** `rule_start` từ chối khi không có sandbox (`monitors.rs` dòng 347). Cách này an toàn, nhưng trên Windows, monitor chỉ tạo được đề xuất.
 - **Lỗ hổng 3d. Test của P7 và P8 chỉ chạy trên Unix.**
   - Test webhook và monitor có `#[cfg(unix)]` (`monitors.rs` dòng 549, 642, 758, 799, 889).

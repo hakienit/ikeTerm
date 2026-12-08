@@ -2619,8 +2619,8 @@ export const en: Record<string, string> = {
   "Máy này thiếu bubblewrap, hoặc nó không chạy được. Cài bằng: sudo apt install bubblewrap socat":
     "This machine has no bubblewrap, or it cannot start. Install it with: sudo apt install bubblewrap socat",
   "Máy này thiếu socat. Cài bằng: sudo apt install socat": "This machine has no socat. Install it with: sudo apt install socat",
-  "Máy này không tạo được user namespace lồng mà sandbox cần, thường do AppArmor (Ubuntu 24.04 trở lên). Mở bằng: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, rồi dừng các terminal của host và mở lại ikeTerm để host thử lại.":
-    "This machine cannot make the nested user namespace the sandbox needs, usually because of AppArmor (Ubuntu 24.04 and later). Allow it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, then stop the host's terminals and open ikeTerm again so the host tries again.",
+  "Máy này không tạo được user namespace lồng mà sandbox cần, thường do AppArmor (Ubuntu 24.04 trở lên). Mở bằng: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, và nếu có profile bwrap-userns-restrict thì gỡ nó: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict. Rồi dừng các terminal của host và mở lại ikeTerm để host thử lại.":
+    "This machine cannot make the nested user namespace the sandbox needs, usually because of AppArmor (Ubuntu 24.04 and later). Allow it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 and, if the bwrap-userns-restrict profile is loaded, unload it: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict. Then stop the host's terminals and open ikeTerm again so the host tries again.",
   "Hệ điều hành này không có sandbox cho Claude Code.": "This operating system has no sandbox for Claude Code.",
   "Tác tử chạy không bị giới hạn": "Agents run unfenced",
   "Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.":

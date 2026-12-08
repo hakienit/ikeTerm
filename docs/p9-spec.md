@@ -186,3 +186,34 @@ Lỗ hổng 3d: test của P7 và P8 có `#[cfg(unix)]`, `wincred` không có te
 - e2e Playwright vẫn chỉ chạy trên macOS.
 - Lời từ chối gửi tới monitor lạ không được tính vào monitor nào, chỉ vào số đếm chung của host.
 
+
+## B2. QA hàng rào trên Linux (IKE-230)
+
+Lỗ hổng 3b: hàng rào Linux (bubblewrap, socat, seccomp) chưa từng chạy thật.
+
+### Quyết định của người dùng (2026-12-08)
+
+1. **Thử bằng sandbox-runtime trên CI.** Chạy chính các luật hàng rào của host bằng sandbox-runtime mã nguồn mở của Anthropic (bộ máy sandbox của Claude Code) trên runner Ubuntu. Không cần Claude, không cần khóa. Không kiểm bước Claude Code đọc `--settings`.
+2. **Hàng rào hở thì coi là không có hàng rào.** Host báo máy đó thiếu hàng rào, kèm lý do và cách sửa. Cảnh báo và "Chỉ chạy khi có hàng rào" áp dụng như với Windows; quy tắc monitor không tự chạy ở đó.
+
+### Cách làm
+
+- Test `the_host_says_fenced_only_when_the_sandbox_holds` (bị `#[ignore]`) đưa danh sách của `sandbox::settings` vào tệp thiết lập của `srt`, rồi thử từ bên trong: đọc `host.json`, ghi `host.db`, nối `host.sock` và một socket khác, ra `example.com` qua proxy và đi thẳng, tạo user namespace; đọc thư mục tài khoản, ghi thư mục làm việc, ra `github.com`.
+- Mỗi phép thử chạy trước một lần không có hàng rào, để chứng minh nó làm được. Kết quả được kiểm ở phía host (tệp không đổi, listener không nhận kết nối), không dựa vào mã thoát.
+- Điều test bắt buộc: `missing()` là `None` thì hàng rào phải giữ hết. Sandbox không khởi động được thì `missing()` phải báo lý do.
+- CI chạy test ở chân Linux, sau `cargo test`: một lần trên runner nguyên bản, một lần với `IKT_FENCE_MUST=1` sau khi mở user namespace.
+
+### Phát hiện
+
+- Trên Ubuntu 24.04 nguyên bản, bubblewrap chạy được, nên `missing()` cũ báo là có hàng rào. Nhưng bộ lọc seccomp của sandbox-runtime cần một user namespace lồng có quyền bên trong bubblewrap. AppArmor tước quyền đó, và sandbox không khởi động.
+- `missing()` nay thử đúng bước đó (`unshare --user --map-root-user` trong bubblewrap) và báo `userns`. Cài đặt nói lý do và cách mở.
+- Chỉ `sysctl kernel.apparmor_restrict_unprivileged_userns=0` là chưa đủ trên runner: profile `bwrap-userns-restrict` vẫn đặt tiến trình trong bubblewrap vào `unpriv_bwrap`. Gỡ profile đó cùng với sysctl thì hàng rào giữ hết các phép thử.
+- Khi mở mọi Unix socket (như máy không có bộ lọc seccomp), socket của host vẫn ngoài tầm, vì thư mục dữ liệu bị che. Không cần đổi code cho trường hợp này.
+- Host vẫn đưa thiết lập sandbox cho Claude Code trên máy báo `userns`. Bỏ thiết lập đi thì lần chạy sẽ không có hàng rào thật.
+
+### Giới hạn đã biết
+
+- Chưa thử Claude Code thật trên Linux. Chưa biết Claude Code đọc `--settings` thế nào ở đó, và trên máy báo `userns` thì Bash của lần chạy bị lỗi hay chạy không rào.
+- `srt` trên CI là bản 0.0.83, có thể khác bản Claude Code mang theo.
+- Chưa thử máy không có bộ lọc seccomp (kiến trúc khác x64 và arm64). Runner là x64.
+- Hai lệnh mở user namespace mất sau khi máy khởi động lại. Host thường trú chỉ dò lại khi nó khởi động lại.
