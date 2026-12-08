@@ -4,6 +4,7 @@
 //! (D2) both call them. Approval is a code the host checks, never the model: a proposal is a row of `api_requests` (so the app shows it too), the
 //! host writes the message the user reads, and a code names one proposal, once, for 30 minutes. Nothing here may panic: a release build aborts.
 use super::{err, from_store, Tasks};
+use crate::host::runtime::claude::sandbox;
 use crate::host::store::Decider;
 use crate::host::store::{Owner, PHONE_TOKEN, PHONE_WEB_PREFIX};
 use crate::host::time::iso;
@@ -137,8 +138,32 @@ pub(super) fn how(s: &PhoneStart) -> String {
     tr(format!("{level}, tối đa {} lượt, {} giây", l.max_turns.unwrap_or(25), l.max_seconds.unwrap_or(600)), format!("{level}, at most {} turns, {} s", l.max_turns.unwrap_or(25), l.max_seconds.unwrap_or(600)))
 }
 
-/// The message the user reads for one proposal, all of it in a code block, with the words that approve it.
-pub(super) fn card(a: &Action, code: &str, start: &PhoneStart) -> String {
+/// What a phone says above a run to approve when the host's agents are not fenced (IKE-228): that an agent may approve its own steps, or,
+/// with "only fenced runs" on, that the host will refuse the run. None when they are fenced.
+pub(super) fn unfenced_note(s: &SandboxState) -> Option<String> {
+    if sandbox::fences(s) {
+        return None;
+    }
+    let why = if s.set.off {
+        tr("sandbox đang tắt trong Cài đặt › Agent", "the sandbox is off in Settings › Agent")
+    } else {
+        match s.missing.as_deref() {
+            Some("windows") => tr("Windows không có sandbox", "Windows has no sandbox"),
+            Some("bubblewrap") => tr("máy thiếu bubblewrap", "this machine has no bubblewrap"),
+            Some("socat") => tr("máy thiếu socat", "this machine has no socat"),
+            _ => tr("hệ điều hành không có sandbox", "the operating system has no sandbox"),
+        }
+    };
+    Some(if s.set.only_fenced {
+        tr(format!("Cảnh báo: host sẽ từ chối lần chạy tác tử ({why}), vì nó chỉ chạy khi có hàng rào."), format!("Warning: the host will refuse agent runs ({why}): it only runs when fenced."))
+    } else {
+        tr(format!("Cảnh báo: host chạy tác tử không có hàng rào ({why}). Tác tử có thể tự duyệt bước của chính nó."), format!("Warning: the host runs agents unfenced ({why}). An agent can approve its own steps."))
+    })
+}
+
+/// The message the user reads for one proposal, all of it in a code block, with the words that approve it. A run has `warn` above it
+/// (`unfenced_note`); a task does not, since approving it runs nothing.
+pub(super) fn card(a: &Action, code: &str, start: &PhoneStart, warn: Option<&str>) -> String {
     let body = match a {
         Action::Task { title, prompt, cwd } => format!("{title}\n{cwd}\n\n{prompt}"),
         Action::Run { workflow, task, ticket, cwd } => {
@@ -150,7 +175,11 @@ pub(super) fn card(a: &Action, code: &str, start: &PhoneStart) -> String {
         Action::Task { .. } => tr("Đề xuất task:", "Task proposed:"),
         Action::Run { .. } => tr("Đề xuất chạy quy trình:", "Run of a workflow proposed:"),
     };
-    format!("{head}\n```\n{body}\n```\n{}", tr(format!("duyệt {code}  ·  từ chối {code}"), format!("approve {code}  ·  reject {code}")))
+    let warn = match (a, warn) {
+        (Action::Run { .. }, Some(w)) => format!("{w}\n"),
+        _ => String::new(),
+    };
+    format!("{warn}{head}\n```\n{body}\n```\n{}", tr(format!("duyệt {code}  ·  từ chối {code}"), format!("approve {code}  ·  reject {code}")))
 }
 
 /// One message to send the phone. `code` is set on a card only, by the host: a Discord client shows buttons for it (C4), never for words
@@ -270,6 +299,7 @@ impl Tasks {
         let discord = owner.id == PHONE_TOKEN;
         self.phone_expire();
         let profile = self.phone_profile();
+        let warn = unfenced_note(&sandbox::state(self.store.dir()));
         let workflows: Vec<String> = self.workflow_list().unwrap_or_default().into_iter().map(|w| w.id).collect();
         let mut out = vec![];
         for p in actions.as_array().into_iter().flatten().take(MAX_ACTIONS) {
@@ -280,13 +310,13 @@ impl Tasks {
                     continue;
                 }
             };
-            let fits = action.texts().into_iter().all(shown_as_written) && action.one_line().into_iter().all(|t| !t.contains('\n')) && units(&card(&action, "000000", &profile.start)) <= CARD_MAX;
+            let fits = action.texts().into_iter().all(shown_as_written) && action.one_line().into_iter().all(|t| !t.contains('\n')) && units(&card(&action, "000000", &profile.start, warn.as_deref())) <= CARD_MAX;
             let code = if fits && discord { self.phone_new_code() } else { None };
             match self.store.phone_proposal_add(owner, action.kind(), &action.body(), code.as_deref(), PENDING_MAX) {
                 Ok(Some(r)) => {
                     let _ = self.log.append(None, "phone.proposed", json!({ "request": r.id, "kind": r.kind }));
                     let text = match &code {
-                        Some(c) => card(&action, c, &profile.start),
+                        Some(c) => card(&action, c, &profile.start, warn.as_deref()),
                         None if !discord => tr("Có một đề xuất chờ duyệt ở tab Tình hình, hoặc trong ikeTerm (Agents › Task).", "A proposal waits for you in the Overview tab, or in ikeTerm (Agents › Task)."),
                         None => tr(
                             "Có một đề xuất cần duyệt trong ikeTerm (Agents › Task): nó quá dài, hoặc có ký tự mà điện thoại không hiện an toàn.",
@@ -405,6 +435,25 @@ mod tests {
             Value::Object(m) => Value::Object(m.iter().filter(|(_, x)| !x.is_null()).map(|(k, x)| (k.clone(), strip_nulls(x))).collect()),
             x => x.clone(),
         }
+    }
+
+    /// A run to approve says the host is unfenced, or that it will refuse the run (IKE-228); a task, which runs nothing, does not.
+    #[test]
+    fn a_run_card_warns_when_the_host_is_unfenced_and_a_task_card_does_not() {
+        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced }, defaults: vec![], missing: missing.map(String::from) };
+        assert_eq!(unfenced_note(&state(false, true, None)), None, "fenced: nothing to say");
+        let open = unfenced_note(&state(false, false, Some("windows"))).unwrap();
+        assert!(open.contains("Windows") && open.contains("tự duyệt"), "{open}");
+        let off = unfenced_note(&state(true, false, None)).unwrap();
+        assert!(off.contains("sandbox đang tắt"), "{off}");
+        let refused = unfenced_note(&state(false, true, Some("bubblewrap"))).unwrap();
+        assert!(refused.contains("từ chối") && refused.contains("bubblewrap"), "{refused}");
+        let start = default_start();
+        let run = Action::Run { workflow: "wf-ship".into(), task: "ship it".into(), ticket: String::new(), cwd: "/r".into() };
+        let task = Action::Task { title: "Fix".into(), prompt: "p".into(), cwd: "/r".into() };
+        assert!(card(&run, "123456", &start, Some(&open)).starts_with(&format!("{open}\n")));
+        assert_eq!(card(&task, "123456", &start, Some(&open)), card(&task, "123456", &start, None));
+        assert!(!card(&run, "123456", &start, None).contains("Cảnh báo"));
     }
 
     /// The set `bot.check.ts` runs too: the page and the host judge a proposal the same way.

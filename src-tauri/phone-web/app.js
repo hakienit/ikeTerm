@@ -288,6 +288,10 @@ async function overview() {
     const waiting = (r.proposals ?? []).length + r.gates.length > 0;
     $("decide-note").hidden = may || !waiting;
     $("decide-note").textContent = CANNOT[r.why] ?? "";
+    // a run to approve, or a gate, on a host that runs its agents unfenced (IKE-228); a task to make runs nothing
+    const runs = (r.proposals ?? []).some((p) => p.kind === "run") || r.gates.length > 0;
+    $("unfenced").hidden = !(r.unfenced && runs);
+    $("unfenced").textContent = r.unfenced ?? "";
     // the host may have said no since the form opened (locked, the network): the PIN is not asked for then
     if (!may) endAsk();
     fill($("runs"), r.runs, (x) => [x.name, stateText(x.state) + (x.progress ? " · " + x.progress.done + "/" + x.progress.total : "")]);

@@ -142,3 +142,24 @@ Lỗ hổng 3a (điều 3 và 4): Windows không có sandbox, và luật chặn 
 - Đường dẫn mạng (UNC) được viết nguyên dạng, chưa thử.
 - Bot trong app (`bot_ask`) không phải lần chạy của host. Nó chạy không có công cụ, nên công tắc không áp cho nó.
 
+## A6. Thẻ duyệt trên điện thoại cảnh báo khi host không có hàng rào (IKE-228)
+
+Lỗ hổng 4d (điều 4): hộp Chạy quy trình trong app cảnh báo khi host chạy tác tử không có hàng rào, nhưng thẻ duyệt trên Discord và trang điện thoại thì không. Người duyệt trên điện thoại không biết rằng tác tử có thể tự duyệt bước của nó.
+
+### Quyết định của người dùng (2026-12-08)
+
+1. **Vị trí.** Discord: một dòng cảnh báo ở đầu thẻ. Trang điện thoại: một dải cảnh báo ngay trên mục chờ duyệt, vì mọi thẻ ở đó cùng một host.
+2. **Thẻ nào.** Đề xuất chạy quy trình và cổng duyệt. Đề xuất tạo task thì không, vì duyệt nó chỉ tạo task, chưa chạy tác tử.
+3. **Khi bật "Chỉ chạy khi có hàng rào" (A5).** Vẫn cho duyệt, nhưng thẻ nói host sẽ từ chối lần chạy, kèm lý do, giống hộp Chạy quy trình trong app.
+
+### Cách làm
+
+- `phone_ops::unfenced_note` dựng câu cảnh báo từ trạng thái sandbox của host. Host có hàng rào thì không có câu nào. Lý do là một trong: sandbox tắt, Windows, máy thiếu bubblewrap, máy thiếu socat, hệ điều hành không có sandbox.
+- Discord: thẻ đề xuất chạy quy trình có câu cảnh báo ở dòng đầu. Câu này được tính vào giới hạn 2.000 ký tự của thẻ, nên thẻ quá dài vẫn chuyển về app như trước. Discord không gửi thẻ cổng duyệt, nên cổng duyệt chỉ có cảnh báo trên trang điện thoại.
+- Trang điện thoại: `/v1/overview` trả thêm `unfenced` (câu cảnh báo, hoặc `null`). Trang hiện dải cảnh báo trên mục "Đề xuất của bot" khi có đề xuất chạy quy trình hoặc cổng duyệt đang chờ. Dải dùng màu `--state-waiting` của app, chép vào `app.css` và được `phoneWeb.check.ts` kiểm.
+
+### Giới hạn đã biết
+
+- Thẻ Discord đã gửi trước khi sandbox đổi không được sửa lại. Câu cảnh báo là trạng thái lúc thẻ được gửi.
+- Chưa thử với bot Discord thật hay trên điện thoại thật. Phần này nằm trong B3.
+

@@ -137,7 +137,7 @@ Test `real_claude_run_is_fenced_haiku` (`#[ignore]`, chạy tay, đã qua ngày 
 
 Keychain: sandbox của Claude Code không chặn Keychain. Đã thử: Bash trong sandbox chạy `security find-generic-password ... -w` và in được bí mật, có hay không có `enableWeakerNetworkIsolation`. Token ikeTerm cất ở đó (bot Discord, Monitor) vì vậy đọc được, và có thể bị gửi tới một domain được phép. Không token nào duyệt được cổng: người giữ token bot không bấm được thay người dùng đã ghép, và mã duyệt chỉ có khi chính người dùng đề xuất. Chặn cả `~/Library/Keychains` thì giữ được Keychain nhưng `gh` trong lần chạy mất đăng nhập. Người dùng chọn chuyển token ra khỏi Keychain (IKE-204). Linux Secret Service chưa kiểm.
 
-Chưa làm: thẻ duyệt trên điện thoại (bot Discord, trang điện thoại) chưa cảnh báo khi host không có sandbox.
+Thẻ duyệt trên điện thoại (bot Discord, trang điện thoại) cảnh báo khi host không có sandbox từ IKE-228 (P9 A6, `p9-spec.md` mục A6).
 
 ## 8b. Token ra khỏi Keychain (IKE-204, 2026-12-07)
 

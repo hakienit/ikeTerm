@@ -104,7 +104,7 @@ Phần lớn đạt. Bảng các đường bắt đầu việc:
   - Sửa quy trình hay vai trò thì quy tắc đã duyệt chạy nội dung mới mà không hỏi lại.
   - IKE-210 ghi rõ đây là quyết định chưa được người dùng chốt.
 - **Lỗ hổng 4c. Duyệt qua hàng chờ đều ghi `desktop`.** Nguồn gốc (token API hay monitor) chỉ còn trong dòng `api_requests` và nhật ký.
-- **Lỗ hổng 4d. Thẻ duyệt trên điện thoại không cảnh báo khi host chạy không có sandbox.** Spec ghi "chưa làm" (`desktop-identity-spec.md` dòng 140). Ticket IKE-204 cũng ghi như vậy.
+- **Lỗ hổng 4d. Thẻ duyệt trên điện thoại không cảnh báo khi host chạy không có sandbox.** Spec ghi "chưa làm" (`desktop-identity-spec.md` dòng 140). Ticket IKE-204 cũng ghi như vậy. **Đã xử lý ở IKE-228 (P9 A6).**
 - **Lỗ hổng 4e. Gỡ khóa của một Desktop không cắt kết nối đã chứng minh bằng khóa đó.** Đây là giới hạn đã biết, ghi trong spec mục 9.
 - **Lỗ hổng 4f. Giới hạn mỗi giờ của reaction chỉ nằm trong bộ nhớ** (`reactions.rs` dòng 437, agent báo, chưa mở lại). Host khởi động lại thì bộ đếm về 0.
 - **Giới hạn đã biết, ghi lại cho đủ:**

@@ -13,6 +13,7 @@
   --input: oklch(1 0 0 / 13%);
   --ring: oklch(0.64 0.17 277);
   --radius: 0.625rem;
+  --state-waiting: #f5a524;
 }
 * {
   box-sizing: border-box;
@@ -218,6 +219,16 @@ button.reject {
 }
 #decide-done.failed {
   color: var(--destructive);
+}
+/* the host runs its agents unfenced (IKE-228): above what waits, as the app's warning alert */
+.warn {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in oklch, var(--state-waiting) 45%, transparent);
+  border-radius: calc(var(--radius) * 0.8);
+  background: color-mix(in oklch, var(--state-waiting) 10%, transparent);
+  color: var(--state-waiting);
+  font-size: 13px;
 }
 /* a prompt can be long: it scrolls in its own box */
 pre.detail {

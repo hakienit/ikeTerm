@@ -1396,10 +1396,10 @@ mod tests {
         let start = default_start();
         let a = |n: usize| Action::Task { title: "Fix login".into(), prompt: "x".repeat(n), cwd: dir.to_string_lossy().into() };
         let mut n = 1;
-        while units(&card(&a(n + 1), "000000", &start)) <= CARD_MAX {
+        while units(&card(&a(n + 1), "000000", &start, None)) <= CARD_MAX {
             n += 1;
         }
-        assert_eq!(units(&card(&a(n), "000000", &start)), CARD_MAX, "the most a card holds is exactly the limit");
+        assert_eq!(units(&card(&a(n), "000000", &start, None)), CARD_MAX, "the most a card holds is exactly the limit");
         let at_limit = one(&"x".repeat(n));
         assert!(at_limit.contains("```") && units(&at_limit) == CARD_MAX, "a card of exactly 2000 units is whole and has its code");
         assert!(!one(&"x".repeat(n + 1)).contains("```"), "one unit more: no card, no code");

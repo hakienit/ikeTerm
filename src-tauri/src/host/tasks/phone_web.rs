@@ -8,7 +8,7 @@
 //! sends `Origin`, name it there too. The server is the API's (`api.rs`): std only, bounded, `Connection: close`. Nothing here may panic.
 use super::api::{drain, fail, read_request, run_summary, sha256_hex, status_of, write_bytes, Head, HttpRequest, Reply, CONNS_MAX, READ_WAIT, REQUEST_TIME};
 use super::phone::{Ask, Conversation};
-use super::phone_ops::how;
+use super::phone_ops::{how, unfenced_note};
 use super::{err, from_store, Tasks};
 use crate::host::store::{Owner, PhoneWebPin, PhoneWebRow, PHONE_WEB_PREFIX};
 use crate::host_proto::*;
@@ -631,6 +631,8 @@ impl Tasks {
                         "proposals": proposals,
                         "canDecide": why.is_none(),
                         "why": why,
+                        // the page shows it above what waits, when a run or a gate does (IKE-228)
+                        "unfenced": unfenced_note(&crate::host::runtime::claude::sandbox::state(self.store.dir())),
                     }),
                 ))
             }
@@ -992,6 +994,11 @@ mod tests {
         assert_eq!(shown.len(), 1, "only this phone's, only waiting: {body}");
         assert_eq!((shown[0]["title"].as_str(), shown[0]["prompt"].as_str(), shown[0]["cwd"].as_str()), (Some("Fix it"), Some("fix the login"), Some(cwd.as_str())));
         assert_eq!((v["canDecide"].as_bool(), v["why"].as_str()), (Some(true), None));
+        // the host's fence, as the page shows it above what waits (IKE-228)
+        assert_eq!(v["unfenced"], json!(unfenced_note(&crate::host::runtime::claude::sandbox::state(t.store.dir()))));
+        crate::host::runtime::claude::sandbox::set(t.store.dir(), &SandboxSet { off: true, domains: vec![], only_fenced: false }).unwrap();
+        let (_, body) = get(port, "/v1/overview", &mine);
+        assert!(serde_json::from_str::<Value>(&body).unwrap()["unfenced"].as_str().is_some_and(|w| w.contains("sandbox đang tắt")), "{body}");
         let id = shown[0]["id"].as_str().unwrap().to_string();
         assert!(ids.contains(&id));
         let iphone = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.id != id).unwrap().id;

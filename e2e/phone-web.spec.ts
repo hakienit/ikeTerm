@@ -227,6 +227,19 @@ test("Phone page: a phone that cannot decide is never asked for its PIN; one tha
   await page.getByRole("button", { name: "Tình hình" }).click();
   await expect(page.locator("#decide-form")).toBeHidden();
   await expect(page.getByText("Duyệt đã bị khóa sau 5 lần sai PIN.", { exact: false })).toBeVisible();
+  await expect(page.locator("#unfenced")).toBeHidden();
+
+  // the host runs its agents unfenced (IKE-228): a band above what waits while a run or a gate does, not for a task alone
+  const warn = "Cảnh báo: host chạy tác tử không có hàng rào (Windows không có sandbox). Tác tử có thể tự duyệt bước của chính nó.";
+  h.overview = { ...base, canDecide: true, why: null, unfenced: warn };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.getByRole("note")).toHaveText(warn);
+  h.overview = { ...base, proposals: [proposal], gates: [], canDecide: true, why: null, unfenced: warn };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#proposals")).not.toContainText("Chạy quy trình");
+  await expect(page.locator("#unfenced")).toBeHidden();
   expect(errors).toEqual([]);
 });
 
