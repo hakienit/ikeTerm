@@ -547,12 +547,12 @@ export function TasksView({
                       <span className="rounded border border-state-busy/40 px-1.5 text-(length:--text-2xs) text-state-busy">⌨ {tr("chỉ dẫn")}</span>
                     )}
                     {col.setStatus && (
-                      <span className="rounded border px-1.5 text-(length:--text-2xs) text-muted-foreground">
+                      <span className="rounded-chip border px-1.5 text-(length:--text-2xs) text-muted-foreground">
                         {tr("đặt: {status}", { status: col.setStatus })}
                       </span>
                     )}
                     {col.statuses.length > 0 && (
-                      <span className="rounded border px-1.5 text-(length:--text-2xs) text-muted-foreground">{col.statuses.join(", ")}</span>
+                      <span className="rounded-chip border px-1.5 text-(length:--text-2xs) text-muted-foreground">{col.statuses.join(", ")}</span>
                     )}
                     {col.auto && (
                       <span className="rounded border border-state-waiting/45 px-1.5 text-(length:--text-2xs) text-state-waiting">{tr("tự động")}</span>

@@ -24,6 +24,10 @@ const RULES: [string, string][] = [
   ["Vài lựa chọn: Segmented; danh sách dài: PickSelect", "Segmented tự xuống dòng khi hẹp, không tràn khung."],
   ["Một nút chính mỗi màn hình", "Nút khác dùng outline, ghost hoặc secondary."],
   ["Màu qua token", "bg-card, text-muted-foreground, text-state-busy… để mọi theme đúng."],
+  [
+    "Nhãn nhỏ trong hàng dày: rounded-chip",
+    "Badge là viên thuốc cho một trạng thái. Tag, ref hoặc công cụ trong hàng dày dùng rounded-chip, không tự viết rounded-[5px].",
+  ],
   ["Đệm theo thang 4 px", "Khối nội dung p-3 hoặc p-4; giữa các khối gap-3 hoặc gap-4; danh sách chọn có đệm trong."],
   ["Chữ dài trong ô hẹp", "truncate một dòng hoặc xuống dòng; không tràn khỏi khung."],
   ["Nút chỉ có biểu tượng có aria-label", "Thêm title nếu ý nghĩa không hiển nhiên."],

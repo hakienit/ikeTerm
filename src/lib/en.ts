@@ -1852,6 +1852,9 @@ export const en: Record<string, string> = {
   "Nút khác dùng outline, ghost hoặc secondary.": "The other buttons are outline, ghost or secondary.",
   "Màu qua token": "Color through tokens",
   "bg-card, text-muted-foreground, text-state-busy… để mọi theme đúng.": "bg-card, text-muted-foreground, text-state-busy… so every theme is right.",
+  "Nhãn nhỏ trong hàng dày: rounded-chip": "A small tag in a dense row: rounded-chip",
+  "Badge là viên thuốc cho một trạng thái. Tag, ref hoặc công cụ trong hàng dày dùng rounded-chip, không tự viết rounded-[5px].":
+    "A Badge is the pill for one state. A tag, ref or tool in a dense row uses rounded-chip, never a hand-written rounded-[5px].",
   "Đệm theo thang 4 px": "Padding on a 4 px scale",
   "Khối nội dung p-3 hoặc p-4; giữa các khối gap-3 hoặc gap-4; danh sách chọn có đệm trong.":
     "Content blocks use p-3 or p-4; gap-3 or gap-4 between blocks; pickers have inner padding.",

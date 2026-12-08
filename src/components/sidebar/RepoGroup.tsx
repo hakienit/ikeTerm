@@ -245,7 +245,7 @@ export function RepoGroup({
                     {w === primary && (
                       <span
                         title={tr("Worktree chính của repo")}
-                        className="flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1.5 py-0.5 text-(length:--text-2xs) text-primary"
+                        className="flex shrink-0 items-center gap-0.5 rounded-chip bg-primary/15 px-1.5 py-0.5 text-(length:--text-2xs) text-primary"
                       >
                         <Star className="size-2.5" />
                         <span className="@max-[14rem]:hidden">primary</span>

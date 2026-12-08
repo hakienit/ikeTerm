@@ -118,7 +118,7 @@ export function OpenFile({ c }: { c: ChangesState }) {
                 {file.slice(0, file.length - basename(file).length)}
                 <span className="text-foreground">{basename(file)}</span>
               </span>
-              <span className="shrink-0 rounded bg-muted px-1.5 font-sans text-(length:--text-caption)">{fileType(basename(file)).name}</span>
+              <span className="shrink-0 rounded-chip bg-muted px-1.5 font-sans text-(length:--text-caption)">{fileType(basename(file)).name}</span>
             </span>
             {shown === "source" && (
               <Button variant="ghost" size="icon-xs" aria-pressed={wrap} aria-label={tr("Ngắt dòng")} title={tr("Ngắt dòng dài")} onClick={toggleWrap}>

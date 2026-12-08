@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IKE-237 UI polish: plan and status</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; background: #0b0d10; color: #d8dce2; max-width: 980px; margin: 32px auto; padding: 0 16px; }
+  h1 { font-size: 20px } h2 { font-size: 15px; margin-top: 28px }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px }
+  th, td { border-bottom: 1px solid #23272e; padding: 6px 8px; text-align: left; vertical-align: top }
+  th { color: #8b93a0; font-weight: 500 }
+  .s { font-weight: 600; white-space: nowrap } .done { color: #3ecf8e } .no { color: #8b93a0 } .open { color: #f5a524 }
+  a { color: #8b8bf7 } code { background: #171a20; padding: 1px 4px; border-radius: 4px }
+</style>
+</head>
+<body>
+<h1>IKE-237: UI polish (appearance only)</h1>
+<p>Scope (decided 2026-12-08): spacing, type, colour, states, token consistency. No behaviour, label, role or layout change. The method is to measure the
+design canvas (<a href="design/index.html">docs/design/index.html</a>, 226 frames from the real app on mock data) and to fix by category. Linear is
+unreachable, so this page stands in for the ticket until it works.</p>
+
+<h2>Measured on the 226 frames</h2>
+<table>
+  <tr><th>Check</th><th>Result</th></tr>
+  <tr><td>Font sizes</td><td>On the scale (10, 11, 12, 13, 14, 15, 16, 18, 24 px at the frame's root size). Off-scale values (11.5, 11.88, 12.5, 13.5, 21.6 px) come only from the Markdown prose styles in <code>index.css</code>, which are in <code>em</code> on purpose.</td></tr>
+  <tr><td>Button heights</td><td>Only the Button sizes xs, sm, default (and the row and card variants). No stray fixed heights.</td></tr>
+  <tr><td>Radii</td><td>Theme radii, plus one hand-written <code>5px</code> repeated in 9 places and a <code>4px</code> variant in 5 more: see item 1.</td></tr>
+  <tr><td>Hex colours, <code>text-[Npx]</code>, raw palette classes</td><td>4 hex (graph palette, SVG, an example of what not to do), 3 <code>text-[Npx]</code> (2 in TopBar, 1 in Button sm), 0 palette classes. The code is already on tokens.</td></tr>
+  <tr><td>Text clipped without an ellipsis</td><td>Only <code>sr-only</code> text and one muted line. No visible clipping.</td></tr>
+</table>
+
+<h2>Items</h2>
+<table>
+  <tr><th>#</th><th>Item</th><th>Status</th><th>Detail</th></tr>
+  <tr><td>1</td><td>Tags and chips: one radius token</td><td class="s done">Done</td>
+    <td>New token <code>--radius-chip</code> (5px) and class <code>rounded-chip</code>. Replaced the hand-written <code>rounded-[5px]</code> and the 4px <code>rounded</code> chips in
+    Pane, TabRow, RepoGroup, MonitorPanel, SessionsDialog, TasksView, TraceChain, AgentsBoard, OpenFile, History and the monitor dialog. A Badge stays the pill for a state. The rule is in Design system.
+    Before: <a href="design/index.html#agents.overview.board">agents.overview.board</a> and <a href="design/index.html#terminal.sidebar-options">terminal.sidebar-options</a> at commit 3c75976 (hand-written radii). After: the same frames now.</td></tr>
+  <tr><td>2</td><td>TopBar count badges use the type scale</td><td class="s done">Done</td>
+    <td><code>text-[10px]</code> became <code>text-(length:--text-2xs)</code>, so the app's scale setting moves it. Same size at the default scale.</td></tr>
+  <tr><td>3</td><td>Job card buttons cut off on narrow board cards</td><td class="s no">Not reproduced</td>
+    <td>The labels themselves end with an ellipsis ("Approve, run stage 2…", "Reject…") and fit at 1360 px; the buttons wrap. Nothing changed. See <a href="design/index.html#agents.jobs.gate">agents.jobs.gate</a>.</td></tr>
+  <tr><td>4</td><td>Task board "Done" column off the right edge at 1360 px</td><td class="s no">Not changed</td>
+    <td>The board scrolls sideways by design and the filter panel takes the left. Narrowing the columns is a layout change, which is out of scope. Say if you want it.</td></tr>
+  <tr><td>5</td><td>Markdown prose sizes in <code>em</code></td><td class="s no">Kept</td>
+    <td>Deliberate typography of rendered Markdown (headings 1.6, 1.25, 1.05 em). Not part of the UI type scale.</td></tr>
+  <tr><td>6</td><td>Spacing and states</td><td class="s open">Open</td>
+    <td>Not measurable by script. Needs a pass by eye on the frames, view by view. First sweep of 12 contact sheets (Agents, Monitor, Source Control) found nothing off.</td></tr>
+</table>
+
+<h2>Checks per step</h2>
+<p>Each fix touches only <code>className</code> and CSS. After a fix: <code>tsc</code>, prettier, lint, the capture spec of the touched module (its locators guard behaviour),
+then one clean regeneration of all frames at the end of the phase.</p>
+</body>
+</html>

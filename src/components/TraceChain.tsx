@@ -123,7 +123,7 @@ export function TraceChain({
             <Card as="li" tone="inset" key={l.key} className={cn("min-w-0 rounded-lg px-2 py-1.5", TONE[l.state])} data-link={l.key} data-state={l.state}>
               <b className="flex items-center gap-1">
                 <span className="truncate">{l.label}</span>
-                {l.source && <span className="rounded border px-1 text-(length:--text-2xs) font-normal text-muted-foreground">{SOURCE[l.source]}</span>}
+                {l.source && <span className="rounded-chip border px-1 text-(length:--text-2xs) font-normal text-muted-foreground">{SOURCE[l.source]}</span>}
               </b>
               <span className="block break-words text-(length:--text-caption) text-muted-foreground">{l.text}</span>
               {href && (

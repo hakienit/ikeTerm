@@ -66,7 +66,7 @@ function Refs({ refs }: { refs: string[] }) {
         <span
           key={r}
           className={cn(
-            "shrink-0 rounded-[5px] px-1 text-(length:--text-2xs)",
+            "shrink-0 rounded-chip px-1 text-(length:--text-2xs)",
             r.startsWith("tag: ")
               ? "bg-state-waiting/15 text-state-waiting"
               : r.includes("/")

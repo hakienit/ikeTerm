@@ -104,7 +104,7 @@ export function TabRow({
             {monitors > 0 && (
               <span
                 title={tr("Nhận sự kiện từ {count} monitor", { count: monitors })}
-                className="mt-0.5 flex shrink-0 items-center gap-0.5 rounded-[5px] bg-primary/15 px-1 text-(length:--text-caption) text-primary"
+                className="mt-0.5 flex shrink-0 items-center gap-0.5 rounded-chip bg-primary/15 px-1 text-(length:--text-caption) text-primary"
               >
                 <Activity className="size-3" />
                 {monitors}

@@ -88,7 +88,7 @@ export function ToolTag({ tool }: { tool: MonitorTool }) {
   const c = TOOL_COLOR[tool];
   return (
     <span
-      className="inline-flex h-[18px] items-center rounded-[5px] px-1.5 text-(length:--text-caption) font-medium whitespace-nowrap"
+      className="inline-flex h-[18px] items-center rounded-chip px-1.5 text-(length:--text-caption) font-medium whitespace-nowrap"
       style={{ color: c, background: `color-mix(in srgb, ${c} 14%, transparent)` } as CSSProperties}
     >
       {tr(TOOL_NAME[tool])}

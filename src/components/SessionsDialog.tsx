@@ -240,12 +240,12 @@ export function SessionsDialog({ repo, dir, worktrees, tabs, agents, onOpen, onR
                       )}
                       <span className="flex-1" />
                       {r.tab && (
-                        <span className="flex shrink-0 items-center gap-1 rounded-[5px] border border-state-busy/40 px-1.5 text-(length:--text-caption) text-state-busy">
+                        <span className="flex shrink-0 items-center gap-1 rounded-chip border border-state-busy/40 px-1.5 text-(length:--text-caption) text-state-busy">
                           <span className="size-1.5 rounded-full bg-state-busy" />
                           {tr("đang mở")}
                         </span>
                       )}
-                      <span className="shrink-0 rounded-[5px] border px-1.5 text-(length:--text-caption) text-muted-foreground">{basename(r.repo)}</span>
+                      <span className="shrink-0 rounded-chip border px-1.5 text-(length:--text-caption) text-muted-foreground">{basename(r.repo)}</span>
                       <span className="w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
                         {r.modified ? time(r.modified) : r.tab ? tr("Bây giờ") : ""}
                       </span>

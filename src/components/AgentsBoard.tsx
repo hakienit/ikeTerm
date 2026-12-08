@@ -781,7 +781,7 @@ export function AgentsBoard(props: Props) {
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption) text-muted-foreground">
           <span className="truncate">{basename(b.cwd)}</span>
-          <span className="rounded border px-1 font-mono text-(length:--text-2xs)">--bg</span>
+          <span className="rounded-chip border px-1 font-mono text-(length:--text-2xs)">--bg</span>
         </span>
         <span className="text-xs text-foreground/85">{tr("Phiên nền, không có tab")}</span>
         {props.onOpenBackground && (
