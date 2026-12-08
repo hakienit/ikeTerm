@@ -1900,7 +1900,9 @@ mod tests {
         fn a_step_that_fails_skips_what_has_not_started_leaves_what_is_going_to_end_and_the_plan_fails() {
             let (t, _, d) = rig("orch-fail");
             let root = root_task(&t, None);
-            let plan = plan_of(&t, &root, &[("bad", FAIL, &[], false), ("side", HANG, &[], false), ("after", OK, &["bad"], false), ("later", OK, &[], false)]);
+            // it fails once "side" has had time to start: failing at once, it could beat "side" and skip it (seen on a slow CI runner)
+            let late_fail = r#"[{"event":"started"},{"event":"finished","after_ms":500,"outcome":"failed","reason":"boom"}]"#;
+            let plan = plan_of(&t, &root, &[("bad", late_fail, &[], false), ("side", HANG, &[], false), ("after", OK, &["bad"], false), ("later", OK, &[], false)]);
             approve(&t, &plan, Some(2));
             wait_for("the step to fail", || step(&t, &plan.id, "bad").state == StepState::Failed);
             wait_for("the rest to be skipped", || step(&t, &plan.id, "after").state == StepState::Skipped && step(&t, &plan.id, "later").state == StepState::Skipped);
