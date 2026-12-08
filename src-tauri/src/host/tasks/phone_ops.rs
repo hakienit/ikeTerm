@@ -151,6 +151,7 @@ pub(super) fn unfenced_note(s: &SandboxState) -> Option<String> {
             Some("windows") => tr("Windows không có sandbox", "Windows has no sandbox"),
             Some("bubblewrap") => tr("máy thiếu bubblewrap", "this machine has no bubblewrap"),
             Some("socat") => tr("máy thiếu socat", "this machine has no socat"),
+            Some("userns") => tr("AppArmor của máy chặn user namespace mà sandbox cần", "this machine's AppArmor blocks the user namespace the sandbox needs"),
             _ => tr("hệ điều hành không có sandbox", "the operating system has no sandbox"),
         }
     };

@@ -216,7 +216,8 @@ Lỗ hổng 3b: hàng rào Linux (bubblewrap, socat, seccomp) chưa từng chạ
 - Chưa thử Claude Code thật trên Linux. Chưa biết Claude Code đọc `--settings` thế nào ở đó, và trên máy báo `userns` thì Bash của lần chạy bị lỗi hay chạy không rào.
 - `srt` trên CI là bản 0.0.83, có thể khác bản Claude Code mang theo.
 - Chưa thử máy không có bộ lọc seccomp (kiến trúc khác x64 và arm64). Runner là x64.
-- Hai lệnh mở user namespace mất sau khi máy khởi động lại. Host thường trú chỉ dò lại khi nó khởi động lại.
+- Hai lệnh mở user namespace mất sau khi máy khởi động lại, và chỉ được thử cùng nhau.
+- `missing()` dò lại sau một phút khi lý do là thứ người dùng sửa được trên Linux (`bubblewrap`, `socat`, `userns`). Lý do khác và "có hàng rào" được giữ tới khi host khởi động lại.
 
 ## B3. QA tay phần cần người dùng (IKE-231)
 

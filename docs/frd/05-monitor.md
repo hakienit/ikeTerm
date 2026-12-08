@@ -287,7 +287,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 **H3. Workflow, mẫu việc và quy tắc tự chạy**
 
 - Khi: Bước Đích & cách gửi khi host chạy monitor
-- Kết quả: Chọn workflow của host đó, mẫu việc, người tạo. Ô "Tự chạy không cần duyệt" với số lần mỗi giờ (tối đa 20) và quyền (đọc và sửa file hoặc chỉ đọc). Quy tắc chỉ chạy sau khi bấm Duyệt quy tắc trên thẻ; sửa monitor thì phải duyệt lại.
+- Kết quả: Chọn workflow của host đó, mẫu việc, người tạo. Ô "Tự chạy không cần duyệt" với số lần mỗi giờ (tối đa 20), quyền (đọc và sửa file hoặc chỉ đọc), model và effort (để Theo role thì mỗi bước dùng của role). Quy tắc chỉ chạy sau khi bấm Duyệt quy tắc trên thẻ; sửa monitor thì phải duyệt lại.
 - Test e2e: chưa gắn.
 
 **H4. Gửi token sang host xa**

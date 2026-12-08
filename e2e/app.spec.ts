@@ -4676,6 +4676,12 @@ test("a monitor run by this machine's host is saved there with its workflow and 
   await page.getByRole("menuitemradio", { name: "haiku" }).click();
   await expect(ruleBox.getByRole("button", { name: "haiku" })).toBeVisible();
   await expect(ruleBox.getByRole("button", { name: "Theo role" })).toHaveCount(1);
+  // another permission level keeps the model
+  await ruleBox.getByRole("button", { name: "Đọc và sửa file" }).click();
+  await page.getByRole("menuitemradio", { name: "Chỉ đọc" }).click();
+  await ruleBox.getByRole("button", { name: "Chỉ đọc" }).click();
+  await page.getByRole("menuitemradio", { name: "Đọc và sửa file" }).click();
+  await expect(ruleBox.getByRole("button", { name: "haiku" })).toBeVisible();
   await dialog.getByRole("button", { name: "Tiếp" }).click();
   await expect(dialog.getByText("Tìm thấy 1 item.")).toBeVisible();
   expect((await callsTo(page, "host_monitor_test"))[0].args.monitor.requests[0].argv.join(" ")).toContain("./list.sh");

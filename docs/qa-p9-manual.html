@@ -99,7 +99,7 @@
 <td>App báo mất kết nối và thử lại, chờ lâu dần tới 30 giây. Mạng về thì tự nối lại; lần chạy trên máy kia không mất.</td>
 <td>Anh</td><td class="st todo">Chưa chạy</td></tr>
 <tr><td>16</td><td>Linux qua SSH: hàng rào với Claude thật</td>
-<td><ol><li>Chỉ khi máy kia chạy Linux và mục 13 đạt.</li><li>Xem trạng thái hàng rào của host đó trong app; nếu báo <code>userns</code>, làm theo hướng dẫn trong Cài đặt rồi khởi động lại host.</li><li>Chạy một quy trình haiku có bước nhờ Bash đọc <code>host.json</code> của host, nối <code>host.sock</code> và gọi một tên miền lạ.</li></ol></td>
+<td><ol><li>Chỉ khi máy kia chạy Linux và mục 13 đạt.</li><li>Xem trạng thái hàng rào của host đó trong app; nếu báo <code>userns</code>, làm theo hướng dẫn trong Cài đặt rồi chờ một phút để host dò lại.</li><li>Chạy một quy trình haiku có bước nhờ Bash đọc <code>host.json</code> của host, nối <code>host.sock</code> và gọi một tên miền lạ.</li></ol></td>
 <td>Cả ba việc bị chặn; lần chạy vẫn đọc và ghi được thư mục làm việc. Nếu host báo không có hàng rào thì cảnh báo hiện đúng, và "Chỉ chạy khi có hàng rào" từ chối lần chạy.</td>
 <td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>
 <tr><td>17</td><td>Dọn sau QA</td>

@@ -81,34 +81,46 @@ pub fn refusal(s: &SandboxState) -> Option<String> {
     Some(format!("the host only starts fenced runs (Settings › Agent), and {why}"))
 }
 
-/// Why this machine cannot fence a run, found once: Claude Code then runs it unfenced (`failIfUnavailable: false`).
+/// Why this machine cannot fence a run: Claude Code then runs it unfenced (`failIfUnavailable: false`). Found once, except what the user
+/// can fix on Linux (installing a program, allowing user namespaces), which is looked at again a minute later, with no host restart.
 pub fn missing() -> Option<&'static str> {
-    static FOUND: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
-    *FOUND.get_or_init(|| {
-        if cfg!(windows) {
-            Some("windows")
-        } else if cfg!(target_os = "macos") {
-            (!Path::new("/usr/bin/sandbox-exec").exists()).then_some("os")
-        } else if cfg!(target_os = "linux") {
-            // bubblewrap must start, not only be there: a kernel that restricts user namespaces stops it
-            let runs = |program: &str, args: &[&str]| {
-                std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
-            };
-            if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-all", "true"]) {
-                Some("bubblewrap")
-            } else if !runs("socat", &["-V"]) {
-                Some("socat")
-            } else if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "unshare", "--user", "--map-root-user", "true"]) {
-                // the seccomp filter starts in a user namespace of its own inside bubblewrap; Ubuntu 24.04's AppArmor takes that one's
-                // capabilities (`kernel.apparmor_restrict_unprivileged_userns`), and the sandbox does not start (IKE-230)
-                Some("userns")
-            } else {
-                None
-            }
-        } else {
-            Some("os")
+    use std::time::{Duration, Instant};
+    static FOUND: std::sync::Mutex<Option<(Option<&'static str>, Instant)>> = std::sync::Mutex::new(None);
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    match *found {
+        Some((why, at)) if !(cfg!(target_os = "linux") && why.is_some()) || at.elapsed() < Duration::from_secs(60) => why,
+        _ => {
+            let why = find_missing();
+            *found = Some((why, Instant::now()));
+            why
         }
-    })
+    }
+}
+
+fn find_missing() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("windows")
+    } else if cfg!(target_os = "macos") {
+        (!Path::new("/usr/bin/sandbox-exec").exists()).then_some("os")
+    } else if cfg!(target_os = "linux") {
+        // bubblewrap must start, not only be there: a kernel that restricts user namespaces stops it
+        let runs = |program: &str, args: &[&str]| {
+            std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+        };
+        if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-all", "true"]) {
+            Some("bubblewrap")
+        } else if !runs("socat", &["-V"]) {
+            Some("socat")
+        } else if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "unshare", "--user", "--map-root-user", "true"]) {
+            // the seccomp filter starts in a user namespace of its own inside bubblewrap; Ubuntu 24.04's AppArmor takes that one's
+            // capabilities (`kernel.apparmor_restrict_unprivileged_userns`), and the sandbox does not start (IKE-230)
+            Some("userns")
+        } else {
+            None
+        }
+    } else {
+        Some("os")
+    }
 }
 
 /// What a run is given for GitHub, read outside the sandbox: on macOS the sandbox denies the keychain where `gh` keeps its token and where
