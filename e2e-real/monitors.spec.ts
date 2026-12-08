@@ -115,7 +115,7 @@ describe("ikeTerm monitors on the host in the real app", function () {
     expect(await post(path, "{}", "sha256=00")).to.equal(401);
     expect(await post("/webhook/hm-nope", "{}", sign("{}"))).to.equal(401, "an unknown monitor reads the same");
     let shown = (await list())[0];
-    expect([shown.webhookRefused, shown.webhookAt ?? null]).to.deep.equal([2, null]);
+    expect([shown.webhookRefused, shown.webhookAt ?? null]).to.deep.equal([1, null], "a refusal naming another monitor is not counted here");
     await until("the refusal in the log", 10000, () => events().some((e) => e.type === "webhook.refused"));
 
     const body = JSON.stringify({ action: "opened" });

@@ -163,3 +163,26 @@ Lỗ hổng 4d (điều 4): hộp Chạy quy trình trong app cảnh báo khi ho
 - Thẻ Discord đã gửi trước khi sandbox đổi không được sửa lại. Câu cảnh báo là trạng thái lúc thẻ được gửi.
 - Chưa thử với bot Discord thật hay trên điện thoại thật. Phần này nằm trong B3.
 
+## B1. Chạy lại real-app-e2e trên ba hệ điều hành, thêm test Windows cho monitor, webhook và secrets (IKE-229)
+
+Lỗ hổng 3d: test của P7 và P8 có `#[cfg(unix)]`, `wincred` không có test, và `real-app-e2e` chạy lần cuối trước P8.
+
+### Quyết định của người dùng (2026-12-08)
+
+1. **Chạy lại và thêm test P8.** Chạy `real-app-e2e.yml` trên macOS, Windows và Linux, sửa chỗ hỏng. Thêm test e2e-real cho monitor trên host và cho webhook ký đúng, ký sai.
+2. **Chuyển hết test chỉ cho Unix, và test `wincred`.** Test monitor, webhook, giọng nói chạy được trên Windows. Test `wincred` ghi, đọc, xóa một mục có tên riêng cho lần chạy, chỉ chạy trên Windows CI.
+3. **Chạy tay, mỗi phase một lần.** `real-app-e2e.yml` vẫn là `workflow_dispatch`, chạy cùng vòng QA cuối phase.
+
+### Cách làm
+
+- Test monitor (`monitors.rs`), giọng nói (`phone.rs`, `voice.rs`) gọi `node -e` thay cho `/bin/cat`, `sh` và `sleep`. CI có node ở mọi job test. Chương trình giả là tệp `.js` cộng một tệp chạy: shell script, hoặc `.cmd` trên Windows.
+- Test token của monitor dùng tên có pid của lần chạy, và xóa mục đó khi xong.
+- `keychain.rs` có `wincred_tests`: ghi, đọc, thay và xóa một token trong Credential Manager.
+- `e2e-real/monitors.spec.ts` có hai test. Test đầu: lần lấy đầu là mốc, thay đổi vào hàng đợi một lần, lần lấy hỏng ghi lỗi lên monitor, xóa monitor thì từ chối đề xuất của nó. Test sau: webhook ký đúng đánh thức monitor; ký sai hoặc monitor lạ đều nhận 401; bí mật không có trong log.
+
+### Giới hạn đã biết
+
+- Test tệp secrets vẫn chỉ cho Unix. Windows giữ token trong Credential Manager, không dùng tệp đó.
+- e2e Playwright vẫn chỉ chạy trên macOS.
+- Lời từ chối gửi tới monitor lạ không được tính vào monitor nào, chỉ vào số đếm chung của host.
+

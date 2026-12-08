@@ -75,6 +75,7 @@ Một phần.
   - Test giọng nói cũng vậy (`phone.rs` dòng 1564 đến 1632, `voice.rs` dòng 251).
   - Test tệp secrets cũng vậy (`keychain.rs` dòng 116). Không có test nào cho `wincred`.
   - e2e Playwright chỉ chạy trên macOS.
+  - IKE-229 (P9 B1): test monitor, webhook và giọng nói nay chạy cả trên Windows, thay `/bin/cat` và `sh` bằng `node`. Có thêm test `wincred` chỉ chạy trên Windows. Test tệp secrets vẫn chỉ cho Unix, vì Windows giữ token trong Credential Manager. `real-app-e2e` có thêm `monitors.spec.ts`. e2e Playwright vẫn chỉ chạy trên macOS. Xem `p9-spec.md` mục B1.
 - **Chưa thử: `gh_env` chỉ có trên macOS.** Đó là token gh do host đưa cho lần chạy (`sandbox.rs` dòng 99). Trên Linux `gh` không cần Keychain nên có thể không cần nó, nhưng `gh` trong sandbox Linux chưa được thử.
 
 ### Điều 4. Người dùng kiểm soát
