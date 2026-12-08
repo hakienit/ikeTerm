@@ -463,6 +463,8 @@ pub const PHONE_TOKEN: &str = "phone-bot";
 pub const MONITOR_PREFIX: &str = "monitor:";
 /// A proposal made on the phone page is filed under `phone-web:<device id>`: revoking the phone rejects what it asked.
 pub const PHONE_WEB_PREFIX: &str = "phone-web:";
+/// Sub-tasks an agent proposed are filed under `agent:<task id>`, the Task whose run proposed them (P9 C3).
+pub const AGENT_PREFIX: &str = "agent:";
 
 /// Who a proposal of a phone is filed under: the Discord bot, or one phone of the page.
 pub struct Owner<'a> {
@@ -1283,6 +1285,9 @@ impl Store {
         }
         if let Some(device) = token_id.strip_prefix(PHONE_WEB_PREFIX) {
             return self.phone_devices().is_ok_and(|l| !l.iter().any(|d| d.id == device));
+        }
+        if let Some(task) = token_id.strip_prefix(AGENT_PREFIX) {
+            return self.task_get(task).is_ok_and(|t| t.is_none());
         }
         self.api_tokens().is_ok_and(|l| !l.iter().any(|t| t.id == token_id))
     }

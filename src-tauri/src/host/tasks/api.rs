@@ -4,7 +4,7 @@
 //! The server is std only: one thread per connection, at most `CONNS_MAX` at once, `Connection: close` always. What it reads is bounded by
 //! the bytes that came, not by what a header claims, and every connection has a deadline. Nothing here may panic: a release build aborts.
 use super::{err, from_store, Tasks};
-use crate::host::store::{Decider, MONITOR_PREFIX, PHONE_TOKEN, PHONE_WEB_PREFIX};
+use crate::host::store::{Decider, AGENT_PREFIX, MONITOR_PREFIX, PHONE_TOKEN, PHONE_WEB_PREFIX};
 use crate::host_proto::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -467,9 +467,9 @@ impl Tasks {
     }
 
     /// The queue a proposal waited in, as a Task or a run made from it keeps it (IKE-223): `monitor:<id>`, `phone-bot`,
-    /// `phone-web:<device>`, or `api:<token name>` for a token of the local API.
+    /// `phone-web:<device>`, `agent:<task id>` (a sub-task an agent proposed), or `api:<token name>` for a token of the local API.
     pub(super) fn origin_of(r: &ApiRequest) -> String {
-        if r.token_id == PHONE_TOKEN || r.token_id.starts_with(MONITOR_PREFIX) || r.token_id.starts_with(PHONE_WEB_PREFIX) {
+        if r.token_id == PHONE_TOKEN || [MONITOR_PREFIX, PHONE_WEB_PREFIX, AGENT_PREFIX].iter().any(|p| r.token_id.starts_with(p)) {
             r.token_id.clone()
         } else {
             format!("api:{}", r.token_name)
@@ -493,6 +493,7 @@ impl Tasks {
         let decider = Decider { by: client.into(), origin: Some(Self::origin_of(&r)) };
         let made = match r.kind.as_str() {
             "task" => self.create_by(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }, &decider).map(|t| t.id),
+            "subtask" => self.subtask_approve(&r, a.run.as_ref(), &decider),
             _ => {
                 let Some(mut s) = a.run.clone() else { return Err(err(ErrorCode::Internal, "no run settings")) };
                 (s.workflow, s.task, s.ticket, s.cwd) = (field("workflow"), field("task"), field("ticket"), field("cwd"));

@@ -285,3 +285,37 @@ Mặc định khi thiết kế (người dùng có thể đổi):
 - Execution mới ghi người quyết của lần chạy gốc; sự kiện `wfrun.resumed` cho biết Desktop quyết chạy tiếp.
 - Lần chạy dừng vì người dùng từ chối cổng `after_result` của một bước không chạy tiếp được.
 - Chưa thử với Claude thật.
+
+## C3. Agent đề xuất task con (IKE-234)
+
+Trước đây chỉ người dùng, token API, điện thoại và monitor đề xuất được việc. Agent đang chạy thấy việc cần làm thêm thì chỉ ghi trong câu trả lời.
+
+### Quyết định của người dùng (2026-12-08)
+
+1. **Đề xuất lúc kết thúc lần chạy.** Agent viết đề xuất trong câu trả lời cuối; host đọc khi lần chạy xong.
+2. **Mọi lần chạy headless.** Task thường và bước của quy trình.
+3. **Duyệt là tạo và chạy.** Task con lấy thư mục, quyền và giới hạn của lần chạy cha làm mặc định và mức trần. Người duyệt hạ được, không nâng được.
+4. **Tối đa 5 mỗi lần chạy.** Phần thừa bị bỏ và ghi nhật ký.
+
+Mặc định khi thiết kế (người dùng có thể đổi):
+
+- Chỉ lần chạy thành công mới đề xuất. Lần chạy đề xuất kế hoạch và lần chạy interactive không đề xuất.
+- Lần chạy cha có biến môi trường hay account riêng không đề xuất.
+- Chỉ Desktop duyệt; điện thoại và bot không duyệt được đề xuất này.
+
+### Cách làm
+
+- Host thêm chỉ dẫn qua `--append-system-prompt`. Task thường kết thúc câu trả lời bằng khối `iketerm-subtasks`; bước của quy trình dùng trường `subtasks` trong câu trả lời JSON.
+- Host đọc đề xuất khi lần chạy kết thúc, bỏ khối khỏi kết quả lưu, giữ tối đa 5 đề xuất hợp lệ. Câu trả lời dài bị cắt ở đầu để giữ khối ở cuối.
+- Đề xuất vào hàng chờ duyệt dưới `agent:<id task cha>`. Agent chỉ viết tiêu đề và prompt; host ghi thư mục, Task cha, lần chạy quy trình và mức trần.
+- Mức trần là Grant của task con, lấy từ quyền của lần chạy cha sau Grant của cha. Cha không giới hạn công cụ thì trần chỉ đọc.
+- Duyệt kiểm yêu cầu với trần trước khi tạo Task, rồi tạo Task và chạy. Lần chạy đầu không có MCP server. Không chạy được thì hủy Task vừa tạo.
+- Desktop: dòng "Task con" trong hàng chờ, Xem hiện prompt đầy đủ, mức trần và nhắc quy trình cha có thể vẫn làm trong thư mục; Duyệt mở hộp "Tạo và chạy task con" với Chỉ đọc và giới hạn.
+
+### Giới hạn đã biết
+
+- Task con không mang MCP của cha.
+- Mỗi task con có giới hạn bằng cha: năm task con có thể tiêu tới năm lần ngân sách của cha.
+- Agent không đề xuất giữa lần chạy.
+- Trần chỉ đọc (Read, Grep, Glob) chỉ là danh sách công cụ được duyệt sẵn: công cụ mà cài đặt riêng của người dùng cho phép vẫn dùng được, như ở lần chạy cha. Chỉ danh sách cấm của "Chỉ đọc" chặn hẳn.
+- Chưa thử với Claude thật.

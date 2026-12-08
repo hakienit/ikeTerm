@@ -1,0 +1,159 @@
+//! Sub-tasks an agent proposes at the end of its run (P9 C3; Linear IKE-234): what it is told, how its answer is read, and the ceiling a
+//! sub-task runs under. Pure text in and out: `tasks/subtask.rs` files the proposals and approves them.
+//!
+//! What an agent proposes is data: it is checked and cut here, and the host writes every other field of the proposal (the folder, the
+//! parent, the ceiling). Nothing runs until the user approves it on the Desktop.
+use crate::host::grant::{self, Effective};
+use crate::host::runtime::SUBTASKS_FENCE;
+use crate::host::steprun::is_format;
+use crate::host::store::PROMPT_MAX;
+use crate::host_proto::*;
+use serde_json::Value;
+
+/// Proposals kept of one run; more are dropped and logged.
+pub const MAX: usize = 5;
+const TITLE_MAX: usize = 200;
+
+/// Added to the instructions of a plain headless run.
+pub const PLAIN_PROMPT: &str = "If work you found should be done later as a separate task, you may propose up to 5 such tasks. \
+To propose them, end your final answer with one block that starts with the line ```iketerm-subtasks and holds a JSON array of objects \
+with a short \"title\" and a self-contained \"prompt\", then the line ```. The user reads each one and decides whether it runs. \
+Propose nothing when nothing is needed.";
+
+/// Added to the instructions of a step of a workflow run, which answers in JSON.
+pub const STEP_PROMPT: &str = "If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 \
+such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each \
+one and decides whether it runs. Leave the field out when nothing is needed.";
+
+/// One proposal, checked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposed {
+    pub title: String,
+    pub prompt: String,
+}
+
+/// Text an agent wrote, kept as it is but for control and format characters (a new line and a tab stay). Unlike `steprun::clean`, no line
+/// is quoted: the prompt becomes a Task's own prompt.
+fn plain_text(s: &str) -> String {
+    s.chars().filter(|c| (!c.is_control() || matches!(c, '\n' | '\t')) && !is_format(*c)).collect::<String>().trim().to_string()
+}
+
+/// The last proposal block of a plain run's answer: its items, and the answer without it (a line the agent wrote after it stays). `None`
+/// when it has none, or one that is not closed.
+pub fn from_plain(text: &str) -> Option<(Vec<Value>, String)> {
+    let at = text.rfind(SUBTASKS_FENCE)?;
+    let inner = &text[at + SUBTASKS_FENCE.len()..];
+    let close = inner.find("```")?;
+    let items = match serde_json::from_str::<Value>(inner[..close].trim()) {
+        Ok(Value::Array(items)) => items,
+        _ => vec![],
+    };
+    let after = inner[close + 3..].trim();
+    let before = text[..at].trim_end();
+    Some((items, if after.is_empty() { before.to_string() } else { format!("{before}\n\n{after}") }))
+}
+
+/// The `subtasks` of a step's JSON answer (fenced or not).
+pub fn from_step(text: &str) -> Vec<Value> {
+    let t = text.trim();
+    let t = t.strip_prefix("```").map(|r| r.strip_prefix("json").unwrap_or(r).trim().strip_suffix("```").unwrap_or(r)).unwrap_or(t);
+    serde_json::from_str::<Value>(t.trim()).ok().and_then(|v| v.get("subtasks").and_then(Value::as_array).cloned()).unwrap_or_default()
+}
+
+/// The first `MAX` items that hold up, and how many were dropped (over the count, or not a title and a prompt of a sound size).
+pub fn read(items: &[Value]) -> (Vec<Proposed>, usize) {
+    let mut kept = vec![];
+    for item in items {
+        let field = |k: &str| item.get(k).and_then(Value::as_str).map(plain_text).unwrap_or_default();
+        let (title, prompt) = (field("title"), field("prompt"));
+        if kept.len() < MAX && !title.is_empty() && title.chars().count() <= TITLE_MAX && !prompt.is_empty() && prompt.len() <= PROMPT_MAX {
+            kept.push(Proposed { title, prompt });
+        }
+    }
+    let dropped = items.len() - kept.len();
+    (kept, dropped)
+}
+
+/// The most a sub-task may do: what its parent's run was given, as a Grant on the sub-task. A parent that could use any tool has a
+/// ceiling of the tools that only read; one in `bypassPermissions` has `default`. Refused when it is not a sound Grant (lists too long).
+pub fn ceiling(runtime: &str, parent: &Effective) -> Result<Grant, String> {
+    let mode = parent.permissions.mode.clone().filter(|m| m != "bypassPermissions").unwrap_or_else(|| "default".into());
+    let allow = if parent.permissions.allow.is_empty() { ["Read", "Grep", "Glob"].map(String::from).to_vec() } else { parent.permissions.allow.clone() };
+    let g = Grant {
+        runtimes: vec![runtime.into()],
+        modes: vec![RunMode::Headless],
+        model: parent.model.clone(),
+        permission_modes: vec![mode],
+        allow,
+        deny: parent.permissions.deny.clone(),
+        limits: parent.limits.clone(),
+        dirs: vec![],
+        gates: vec![],
+    };
+    grant::validate(&g)?;
+    Ok(g)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_plain_answer_proposes_with_a_block_at_its_end_and_the_block_is_taken_out() {
+        let text = "Done.\n\n```iketerm-subtasks\n[{\"title\":\"Add tests\",\"prompt\":\"Write tests for x\"}]\n```\n";
+        let (items, rest) = from_plain(text).unwrap();
+        assert_eq!((items.len(), rest.as_str()), (1, "Done."));
+        assert!(from_plain("Done, nothing more.").is_none());
+        // a block that is not a list is read as none, and still taken out of the answer
+        assert_eq!(from_plain("ok\n```iketerm-subtasks\n{oops}\n```").unwrap(), (vec![], "ok".into()));
+        // one that is not closed is not a block
+        assert!(from_plain("ok\n```iketerm-subtasks\n[]").is_none());
+        // a line after it stays in the answer
+        let (items, rest) = from_plain("ok\n```iketerm-subtasks\n[{\"title\":\"t\",\"prompt\":\"p\"}]\n```\nThat is all.").unwrap();
+        assert_eq!((items.len(), rest.as_str()), (1, "ok\n\nThat is all."));
+    }
+
+    #[test]
+    fn a_step_proposes_in_its_json_answer() {
+        let a = json!({ "summary": "s", "findings": [], "subtasks": [{ "title": "t", "prompt": "p" }] }).to_string();
+        assert_eq!(from_step(&a).len(), 1);
+        assert_eq!(from_step(&format!("```json\n{a}\n```")).len(), 1);
+        assert!(from_step("{\"summary\":\"s\",\"findings\":[]}").is_empty() && from_step("not json").is_empty());
+    }
+
+    #[test]
+    fn five_sound_proposals_are_kept_and_the_rest_counted_as_dropped() {
+        let ok = |i: usize| json!({ "title": format!("t{i}"), "prompt": "## Goal\nfix \u{202e}it" });
+        let mut items: Vec<Value> = (0..7).map(ok).collect();
+        items.insert(1, json!({ "title": "", "prompt": "p" }));
+        items.insert(2, json!({ "title": "x".repeat(TITLE_MAX + 1), "prompt": "p" }));
+        items.insert(3, json!("not an object"));
+        let (kept, dropped) = read(&items);
+        assert_eq!((kept.len(), dropped), (MAX, 5));
+        // a markdown heading stays as it is; a format character goes
+        assert_eq!(kept[0].prompt, "## Goal\nfix it");
+    }
+
+    fn parent(mode: Option<&str>, allow: &[&str]) -> Effective {
+        Effective {
+            permissions: PermissionsArg { mode: mode.map(String::from), allow: allow.iter().map(|s| s.to_string()).collect(), deny: vec!["WebFetch".into()] },
+            limits: LimitsArg { max_turns: Some(20), max_budget_usd: Some(1.0), max_seconds: None },
+            model: Some("claude-haiku-5-5".into()),
+            cwd: "/r".into(),
+        }
+    }
+
+    #[test]
+    fn the_ceiling_is_what_the_parent_had_and_an_open_tool_list_is_read_only() {
+        let g = ceiling("claude", &parent(Some("acceptEdits"), &["Read", "Edit"])).unwrap();
+        assert_eq!((g.runtimes, g.modes, g.permission_modes), (vec!["claude".to_string()], vec![RunMode::Headless], vec!["acceptEdits".to_string()]));
+        assert_eq!((g.allow, g.deny, g.limits.max_turns, g.model.as_deref()), (vec!["Read".to_string(), "Edit".into()], vec!["WebFetch".to_string()], Some(20), Some("claude-haiku-5-5")));
+        let open = ceiling("claude", &parent(None, &[])).unwrap();
+        assert_eq!((open.allow, open.permission_modes), (vec!["Read".to_string(), "Grep".into(), "Glob".into()], vec!["default".to_string()]));
+        assert_eq!(ceiling("claude", &parent(Some("bypassPermissions"), &[])).unwrap().permission_modes, ["default"]);
+        // a parent list too long for a Grant gives no ceiling, so that run proposes nothing
+        let long: Vec<String> = (0..40).map(|i| format!("Tool{i}")).collect();
+        assert!(ceiling("claude", &parent(None, &long.iter().map(String::as_str).collect::<Vec<_>>())).is_err());
+    }
+}

@@ -367,6 +367,10 @@ impl Tasks {
     /// with the words to show when it was decided meanwhile. `by` is written as `decided_by` of a run.
     pub(super) fn phone_decide_request(&self, r: &ApiRequest, approve: bool, by: &str) -> Result<String, String> {
         let already = || tr("Đề xuất này đã được quyết định.", "That proposal is decided already.").to_string();
+        // what an agent proposed runs with its parent's rights: only the Desktop decides it
+        if r.kind == "subtask" {
+            return Err(tr("Đề xuất này chỉ duyệt trên máy tính.", "That proposal is decided on the computer only.").to_string());
+        }
         if !approve {
             return match self.store.api_request_move(&r.id, "pending", "rejected", None, Some("rejected on the phone")) {
                 Ok(true) => {

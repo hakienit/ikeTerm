@@ -481,6 +481,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Host giữ task đọc thư mục của nó như một PR: nhánh so với nhánh gốc (origin/HEAD, hoặc chọn một nhánh của origin), số commit, mọi file từ điểm rẽ nhánh tới cây làm việc kể cả file mới; file chưa commit có nhãn, file nhị phân không có số dòng; bấm file xem diff. "Tạo PR…" mở hộp xác nhận: nhánh mới (khi đang ở nhánh gốc), tiêu đề và mô tả lấy từ task, và nói rõ PR gồm cả nhánh, thư mục ở lại nhánh mới hoặc commit đẩy thẳng lên nhánh đang ở, các file sẽ commit, cách bỏ một file, và đăng nhập gh/glab của host nào. Host tự tạo nhánh, commit, push, mở PR rồi trả link; lỗi thì đọc lại thư mục trước khi hỏi lại. Chạy được trên host máy này và host xa.
 - Test e2e: `Agents, Task: a Task's changes are reviewed as its pull request would hold them, and the PR is made only after the user confirms`
 
+**L4. Agent đề xuất task con**
+
+- Khi: Agents › Task, mục đề xuất chờ duyệt
+- Kết quả: Lần chạy headless thành công (task thường hay bước của quy trình) đề xuất tối đa 5 task con lúc kết thúc (FR-RT15). Mỗi đề xuất là một dòng "Task con" từ agent của task cha. Xem cho biết một agent viết lời này, hiện toàn bộ prompt, mức trần (model, chế độ, công cụ, giới hạn của lần chạy cha) và nhắc rằng quy trình cha có thể vẫn đang làm trong thư mục. Duyệt mở hộp "Tạo và chạy task con": chọn Chỉ đọc, hạ số lượt hay ngân sách; bấm Tạo và chạy thì host tạo Task dưới trần và chạy ngay. Chỉ duyệt trên Desktop.
+- Test e2e: `Agents, Task: a sub-task an agent proposed says an agent wrote it, shows its ceiling and runs read only and lower when approved (IKE-234)`
+
 <!-- flows:end -->
 
 ## Giới hạn

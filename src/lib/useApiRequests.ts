@@ -10,13 +10,32 @@ export type ApiRequest = {
   id: string;
   tokenId: string;
   tokenName: string;
-  kind: "task" | "run";
-  body: { title?: string; prompt?: string; workflow?: string; task?: string; ticket?: string; cwd?: string };
+  kind: "task" | "run" | "subtask";
+  body: {
+    title?: string;
+    prompt?: string;
+    workflow?: string;
+    task?: string;
+    ticket?: string;
+    cwd?: string;
+    /** A sub-task (P9 C3): the workflow run its parent step is of, and the most it may do (its parent's run). */
+    run?: string | null;
+    ceiling?: SubtaskCeiling;
+  };
   state: "pending" | "approved" | "rejected" | "failed";
   result?: string | null;
   reason?: string | null;
   createdAt: string;
   decidedAt?: string | null;
+};
+
+/** What a proposed sub-task may do at most: what the run that proposed it had. */
+export type SubtaskCeiling = {
+  model?: string | null;
+  permissionModes?: string[];
+  allow?: string[];
+  deny?: string[];
+  limits?: { maxTurns?: number | null; maxBudgetUsd?: number | null; maxSeconds?: number | null };
 };
 
 /** A request of the queue, with the host that keeps it: every decision about it goes to that host. */
@@ -29,18 +48,21 @@ const POLL_MS = 10_000;
 /** A proposal a host's own monitor made (IKE-209): filed under `monitor:<id>`, with the monitor's name. */
 export const byMonitor = (r: ApiRequest) => r.tokenId.startsWith("monitor:");
 const byPhone = (r: ApiRequest) => r.tokenId === "phone-bot" || r.tokenId.startsWith("phone-web:");
+/** A sub-task an agent proposed at the end of its run (P9 C3): filed under `agent:<task id>`, with the Task's title. */
+export const byAgent = (r: ApiRequest) => r.tokenId.startsWith("agent:");
 
 /** The args of a call about a request: a remote host is named, this machine's is not. */
 export const hostArgs = (r: { hostId: string }) => (r.hostId === LOCAL_HOST ? {} : { hostId: r.hostId });
 
 /** What a new request is called in a notification: who asked, never what it asks. */
 function told(fresh: QueuedRequest[], first: boolean): string {
-  if (fresh.every((r) => !byPhone(r) && !byMonitor(r)) && (fresh.length > 1 || first))
+  if (fresh.every((r) => !byPhone(r) && !byMonitor(r) && !byAgent(r)) && (fresh.length > 1 || first))
     return tr("{count} yêu cầu từ API đang chờ bạn duyệt", { count: fresh.length });
   if (fresh.length > 1 || first) return tr("{count} đề xuất đang chờ bạn duyệt", { count: fresh.length });
   const r = fresh[0];
   if (byMonitor(r)) return tr("Monitor {name} đề xuất chạy một quy trình", { name: r.tokenName });
   if (byPhone(r)) return tr("Điện thoại đề xuất một việc");
+  if (byAgent(r)) return tr("Agent của task {name} đề xuất một task con", { name: r.tokenName });
   return r.kind === "run" ? tr("{name} xin chạy một quy trình qua API", { name: r.tokenName }) : tr("{name} xin tạo một task qua API", { name: r.tokenName });
 }
 

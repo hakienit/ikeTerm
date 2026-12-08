@@ -17,6 +17,7 @@ pub mod proxy;
 pub mod remote;
 pub mod workflow;
 pub mod steprun;
+pub mod subtasks;
 pub mod replay;
 pub mod runtime;
 pub use lifecycle::run_cli;

@@ -118,7 +118,7 @@ Ngoài phạm vi:
 
 ### FR-RT7. Người quyết
 
-- Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<tên>`, `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có.
+- Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<tên>`, `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<thiết bị>` hoặc `agent:<task>` (task con do agent đề xuất, FR-RT15).
 - Execution kế thừa người quyết của Task.
 - Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`.
 - Nhật ký ghi người quyết trong sự kiện.
@@ -188,7 +188,31 @@ Ngoài phạm vi:
   - Fixer hỏng chạy lại: `a_fixer_that_failed_runs_again_when_the_run_goes_on`.
   - Từ chối lần chạy có biến hay account, lần chạy cũ, và lần chạy còn blocker: `a_run_cannot_go_on_with_what_the_host_never_kept_or_with_defects_left`.
 
+### FR-RT15. Agent đề xuất task con
+
+- Lần chạy headless thường và bước của quy trình được đề xuất task con. Lần chạy đề xuất kế hoạch, lần chạy interactive và lần chạy có biến môi trường hay account riêng thì không.
+- Host thêm vào chỉ dẫn của runtime cách đề xuất (Claude: `--append-system-prompt`). Lần chạy thường kết thúc câu trả lời bằng một khối `iketerm-subtasks` chứa danh sách JSON `{ title, prompt }`. Bước của quy trình dùng trường `subtasks` trong câu trả lời JSON.
+- Chỉ lần chạy `succeeded` mới đề xuất. Host đọc đề xuất lúc lần chạy kết thúc, bỏ khối đề xuất khỏi kết quả lưu của lần chạy thường. Câu trả lời dài bị cắt ở phần đầu, khối đề xuất ở cuối được giữ.
+- Mỗi lần chạy giữ tối đa 5 đề xuất. Đề xuất thừa, tiêu đề rỗng hay quá 200 ký tự, prompt rỗng hay quá dài bị bỏ. Nhật ký `subtask.proposed` chỉ ghi id lần chạy, id Task, số đề xuất đã nhận và đã bỏ.
+- Đề xuất nằm trong hàng chờ duyệt, dưới `agent:<id task cha>`, tối đa 10 đề xuất chờ mỗi Task. Agent chỉ viết tiêu đề và prompt. Host ghi thư mục, Task cha, lần chạy quy trình (nếu có) và mức trần.
+- Mức trần là Grant của task con, lấy từ lần chạy cha sau khi áp Grant của cha: runtime, chế độ headless, model, chế độ quyền, allow, deny, giới hạn. Cha không giới hạn công cụ thì trần là các công cụ chỉ đọc (Read, Grep, Glob). Cha ở `bypassPermissions` thì trần là `default`. Trần không phải Grant hợp lệ (danh sách quá dài) thì lần chạy không được đề xuất, nhật ký ghi `subtask.unoffered`.
+- Chỉ Desktop duyệt. Điện thoại và bot không duyệt hay từ chối được đề xuất này.
+- Duyệt tạo Task với trần làm Grant và chạy ngay, lần chạy đầu không có MCP server. Người duyệt chỉ hạ được: cấm thêm công cụ (Chỉ đọc cấm Bash, Edit, Write, NotebookEdit), giới hạn nhỏ hơn. Yêu cầu vượt trần bị từ chối trước khi tạo Task, đề xuất chờ lại.
+- Không chạy được sau khi đã tạo Task: Task bị hủy, đề xuất ghi `failed` kèm lý do.
+- AC:
+  - Lần chạy thành công gửi tối đa 5 đề xuất với trần của lần chạy, khối đề xuất ra khỏi kết quả: `a_run_that_succeeded_files_five_proposals_with_the_ceiling_its_run_had_and_its_answer_loses_the_block`.
+  - Lần chạy hỏng hay có biến riêng không đề xuất: `a_failed_run_or_one_with_its_own_variables_proposes_nothing`.
+  - Duyệt tạo Task dưới trần và chạy, yêu cầu vượt trần bị từ chối, điện thoại không quyết được: `approving_makes_the_task_under_the_ceiling_and_runs_it_and_asking_more_is_refused`.
+  - Bước của quy trình đề xuất trong câu trả lời, đề xuất ghi lần chạy: `a_step_proposes_sub_tasks_in_its_answer_and_they_wait_for_the_desktop_naming_the_run`.
+  - Trần là quyền của cha, cha không giới hạn công cụ thì chỉ đọc: `the_ceiling_is_what_the_parent_had_and_an_open_tool_list_is_read_only`.
+  - Câu trả lời dài giữ khối đề xuất ở cuối: `a_long_answer_that_ends_with_proposed_sub_tasks_keeps_them_and_cuts_its_head`.
+
 ## Giới hạn
+
+- Task con chỉ mang quyền và giới hạn, không mang MCP: lần chạy đầu không có MCP server, lần chạy sau của Task do Desktop chạy theo cách người dùng chọn.
+- Mỗi task con được giới hạn bằng giới hạn của cha: năm task con có thể tiêu tới năm lần ngân sách của cha.
+- Agent chỉ đề xuất lúc kết thúc lần chạy, không đề xuất giữa chừng.
+- Trần chỉ đọc (Read, Grep, Glob) chỉ là danh sách công cụ được duyệt sẵn: công cụ mà cài đặt riêng của người dùng cho phép vẫn dùng được, như ở lần chạy cha. Chỉ danh sách cấm của "Chỉ đọc" chặn hẳn.
 
 - Execution mới của bước chạy tiếp ghi người quyết của lần chạy gốc; sự kiện `wfrun.resumed` cho biết Desktop quyết chạy tiếp.
 - Lần chạy dừng vì người dùng từ chối cổng `after_result` của một bước không chạy tiếp được: dùng "Chạy lại từ đầu".

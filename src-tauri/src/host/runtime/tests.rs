@@ -159,6 +159,18 @@ fn the_final_text_is_cut_to_what_one_answer_can_carry() {
 }
 
 #[test]
+fn a_long_answer_that_ends_with_proposed_sub_tasks_keeps_them_and_cuts_its_head() {
+    let block = format!("{SUBTASKS_FENCE}\n[{{\"title\":\"t\",\"prompt\":\"p\"}}]\n```");
+    let text = format!("{}\n{block}", "x".repeat(RESULT_MAX * 2));
+    let cut = cut_result(&text);
+    assert!(cut.len() <= RESULT_MAX && cut.ends_with(&block) && cut.contains("[cut]"), "{} bytes", cut.len());
+    // a block too big to be a list of five is not kept, and a short answer is left alone
+    let huge = format!("{}\n{SUBTASKS_FENCE}\n{}", "x".repeat(RESULT_MAX), "y".repeat(RESULT_MAX));
+    assert!(!cut_result(&huge).contains(SUBTASKS_FENCE));
+    assert_eq!(cut_result(&block), block);
+}
+
+#[test]
 fn a_request_the_runtime_cannot_serve_is_refused_before_anything_starts_and_says_nothing() {
     let sink = Arc::new(Collect::default());
     let registry = Registry::standard(RegistryOptions::default());

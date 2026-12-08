@@ -30,7 +30,7 @@
 <li>App: bản phát hành có đủ P9, cài trên máy Mac của anh. Bot Discord và trang điện thoại sống trong host chạy liên tục. Việc phát hành chờ anh duyệt lúc đó.</li>
 <li>Repo thử: <a href="https://github.com/hakienit/iketerm-qa-sandbox">hakienit/iketerm-qa-sandbox</a>. Claude thật chỉ dùng model <code>claude-haiku-5-5</code>, mỗi lần một lần chạy.</li>
 <li>Token bot, secret webhook và PIN chỉ gõ vào app, không dán vào chat. Không ghi ID tài khoản Discord vào đây.</li>
-<li>Trước khi mở một đường công khai (Funnel), tôi báo một dòng. Sau QA, mọi thứ tạo ra để thử đều được gỡ (mục 18).</li>
+<li>Trước khi mở một đường công khai (Funnel), tôi báo một dòng. Sau QA, mọi thứ tạo ra để thử đều được gỡ (mục 19).</li>
 <li>Ghi kết quả vào cột Trạng thái: <span class="ok">Đạt</span>, <span class="bad">Lỗi</span> (kèm mô tả), hoặc để <span class="todo">Chưa chạy</span>.</li>
 </ul>
 
@@ -106,7 +106,11 @@
 <td><ol><li>Trên "Host của máy này", chạy một quy trình ngắn dùng haiku, ít nhất hai giai đoạn, trong repo thử.</li><li>Khi giai đoạn thứ hai đang chạy, thoát hẳn app và host, rồi mở lại.</li><li>Agents › Quy trình: mở lần chạy hỏng, bấm "Chạy tiếp từ bước hỏng", đọc hộp xác nhận, bấm Chạy tiếp.</li><li>Ở một lần chạy hỏng khác, bấm "Chạy lại từ đầu" và chạy.</li></ol></td>
 <td>Lần chạy mất được ghi "the host restarted". Hộp xác nhận ghi đúng giai đoạn, bước và cách chạy. Giai đoạn đầu không chạy lại; bước hỏng chạy lại trong phiên mới và lần chạy xong. "Chạy lại từ đầu" tạo lần chạy mới với việc, thư mục và ticket cũ.</td>
 <td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
-<tr><td>18</td><td>Dọn sau QA</td>
+<tr><td>18</td><td>Agent đề xuất task con (C3) với Claude thật</td>
+<td><ol><li>Trên "Host của máy này", tạo task trong repo thử, chạy headless bằng haiku với lời: đọc README rồi đề xuất hai việc nhỏ làm sau.</li><li>Agents › Task: xem hai dòng "Task con", bấm Xem, đọc prompt và mức trần.</li><li>Duyệt một dòng với Chỉ đọc và số lượt nhỏ hơn; từ chối dòng kia.</li><li>Thử duyệt dòng đó trên trang điện thoại.</li></ol></td>
+<td>Kết quả của task cha không còn khối đề xuất. Mức trần đúng là quyền của lần chạy cha. Task con được tạo, chạy chỉ đọc và xong; nguồn ghi agent của task cha. Trang điện thoại không thấy hay không duyệt được đề xuất này.</td>
+<td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
+<tr><td>19</td><td>Dọn sau QA</td>
 <td><ol><li><code>tailscale funnel --bg --https=8443 off</code>, và Funnel cổng 443 nếu đã mở.</li><li>Xóa webhook trên repo thử; xóa monitor thử; đóng issue và PR thử.</li><li>Thu hồi điện thoại và tài khoản Discord đã gắn nếu anh không dùng tiếp; xóa token bot nếu bot chỉ để thử.</li><li>Xóa host từ xa nếu không dùng tiếp.</li></ol></td>
 <td>Kiểm Funnel báo không còn cổng nào mở. Không còn gì tạo ra để thử.</td>
 <td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>

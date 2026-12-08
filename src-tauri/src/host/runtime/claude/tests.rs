@@ -30,6 +30,15 @@ fn the_command_has_the_flags_of_a_headless_run_and_the_prompt_is_not_in_the_argu
 }
 
 #[test]
+fn the_hosts_own_instructions_are_added_to_claudes_and_none_are_added_unasked() {
+    assert!(!build(&launcher(), &request("p")).unwrap().args.iter().any(|a| a == "--append-system-prompt"));
+    let mut req = request("p");
+    req.append_system_prompt = Some("propose sub-tasks so".into());
+    let a = build(&launcher(), &req).unwrap().args;
+    assert_eq!(a[a.iter().position(|x| x == "--append-system-prompt").unwrap() + 1], "propose sub-tasks so");
+}
+
+#[test]
 fn only_the_users_own_settings_are_read_in_a_headless_run() {
     let args = build(&launcher(), &request("p")).unwrap().args;
     let at = args.iter().position(|a| a == "--setting-sources").expect("--setting-sources");

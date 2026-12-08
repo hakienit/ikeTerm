@@ -9940,6 +9940,68 @@ test("Agents, Task: a proposal of the phone bot or of a phone of the phone page 
   await expect(phone).not.toContainText("(API)");
 });
 
+test("Agents, Task: a sub-task an agent proposed says an agent wrote it, shows its ceiling and runs read only and lower when approved (IKE-234)", async ({
+  page,
+}) => {
+  const ceiling = {
+    runtimes: ["claude"],
+    modes: ["headless"],
+    model: "claude-haiku-5-5",
+    permissionModes: ["acceptEdits"],
+    allow: ["Read", "Edit"],
+    deny: [],
+    limits: { maxTurns: 20, maxBudgetUsd: 1 },
+  };
+  await boot(page, {
+    api: {
+      tokens: [],
+      requests: [
+        {
+          id: "req-s",
+          tokenId: "agent:tk-parent",
+          tokenName: "Build the login page",
+          kind: "subtask",
+          body: {
+            title: "Add tests for login",
+            prompt: "## Goal\nWrite the login tests",
+            cwd: "/r/app",
+            task: "tk-parent",
+            execution: "ex-1",
+            run: "wr-7",
+            ceiling,
+          },
+          state: "pending",
+          createdAt: "2026-12-08T10:00:00Z",
+        },
+      ],
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const row = page.getByTestId("api-request-req-s");
+  await expect(row).toContainText("Task con");
+  await expect(row).toContainText("từ agent của task Build the login page");
+  await expect.poll(async () => (await callsTo(page, "notification")).map((c) => c.args.body)).toContain("1 đề xuất đang chờ bạn duyệt");
+  await row.getByRole("button", { name: "Xem" }).click();
+  let dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Một agent viết lời này");
+  await expect(dialog.getByTestId("api-request-text")).toContainText("## Goal");
+  await expect(dialog.getByTestId("subtask-notes")).toContainText("claude-haiku-5-5");
+  await expect(dialog.getByTestId("subtask-notes")).toContainText("Quy trình wr-7 có thể vẫn đang làm trong thư mục này.");
+  await page.keyboard.press("Escape");
+  await row.getByRole("button", { name: "Duyệt" }).click();
+  dialog = page.getByTestId("subtask-dialog");
+  await expect(dialog.getByTestId("subtask-text")).toContainText("Write the login tests");
+  await expect(dialog.getByLabel("Số lượt tối đa")).toHaveValue("20");
+  await dialog.getByRole("checkbox", { name: "Chỉ đọc" }).click();
+  await dialog.getByLabel("Số lượt tối đa").fill("5");
+  await dialog.getByRole("button", { name: "Tạo và chạy" }).click();
+  const sent = (await callsTo(page, "api_request_approve"))[0].args;
+  expect(sent.id).toBe("req-s");
+  expect(sent.run).toMatchObject({ permissions: { allow: [], deny: ["Bash", "Edit", "Write", "NotebookEdit"] }, limits: { maxTurns: 5, maxBudgetUsd: 1 } });
+  await expect(page.getByTestId("api-queue")).toHaveCount(0);
+});
+
 test("Agents, Task: requests from the API wait in a queue, a Task is approved at once and a run in the Run workflow dialog", async ({ page }) => {
   const req = (id: string, kind: string, body: object) => ({
     id,

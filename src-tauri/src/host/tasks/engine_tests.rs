@@ -1481,3 +1481,20 @@ fn a_run_cannot_go_on_with_what_the_host_never_kept_or_with_defects_left() {
     assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_step_proposes_sub_tasks_in_its_answer_and_they_wait_for_the_desktop_naming_the_run() {
+    let (t, _, d) = rig("subtasks");
+    let a = json!({ "summary": "built", "findings": [], "subtasks": [{ "title": "Tidy the docs", "prompt": "Update the docs" }] }).to_string();
+    save(&t, "wf-sub", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", &script(0, "succeeded", &a))])]);
+    let started = begin(&t, &d, "wf-sub");
+    wait_for("the run to end", || run_state(&t, &started.id) != WfState::Running);
+    assert_eq!(run_state(&t, &started.id), WfState::Done, "a step that proposes is a step that succeeded");
+    let waiting = t.store.api_requests(Some("pending")).unwrap();
+    let step = task_of(&t, &started.id, "s1", "a");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!((waiting[0].kind.as_str(), waiting[0].token_id.clone(), waiting[0].body["run"].as_str()), ("subtask", format!("agent:{}", step.id), Some(started.id.as_str())));
+    // the step's own answer is kept as it was given
+    assert!(run_of(&t, &step.id).result.unwrap().contains("subtasks"));
+    let _ = std::fs::remove_dir_all(&d);
+}

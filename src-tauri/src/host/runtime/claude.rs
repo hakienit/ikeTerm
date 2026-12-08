@@ -231,6 +231,9 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         }
         args.extend(["--agent".into(), agent.clone()]);
     }
+    if let Some(text) = &req.append_system_prompt {
+        args.extend(["--append-system-prompt".into(), text.clone()]);
+    }
     if req.tools_only {
         args.push("--tools".into());
         args.extend(req.permissions.allow.iter().cloned());

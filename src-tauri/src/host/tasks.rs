@@ -21,6 +21,7 @@ mod phone_ops;
 mod phone_web;
 mod reactions;
 mod review;
+mod subtask;
 mod webhook;
 pub mod voice;
 mod workflows;
@@ -63,6 +64,8 @@ pub struct Tasks {
     runs: Mutex<HashMap<String, Arc<dyn RunHandle>>>,
     /// The Executions that are running to propose a Plan. Only memory: a host that restarts loses such a run, and with it the Plan.
     proposals: Mutex<HashSet<String>>,
+    /// The runs that may propose sub-tasks, by Execution id, with their ceiling (`subtask.rs`). Only memory.
+    offers: Mutex<HashMap<String, subtask::Offer>>,
     /// One pass of the orchestrator over a Plan at a time (see `orchestrator.rs`; taken before `starting`).
     sched: Mutex<()>,
     /// How the steps of each Plan that was approved run. Only memory.
@@ -184,7 +187,7 @@ impl Tasks {
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -622,12 +625,14 @@ impl Tasks {
             return Err(failure);
         }
         // Under a grant the run is what the grant leaves of the request; without one, what was asked.
-        let Effective { permissions: perms, limits, model, cwd } = granted.unwrap_or_else(|| Effective {
+        let effective = granted.unwrap_or_else(|| Effective {
             permissions: a.permissions.clone().unwrap_or_default(),
             limits: a.limits.clone().unwrap_or_default(),
             model: a.model.clone(),
             cwd: a.cwd.clone().unwrap_or_else(|| task.cwd.clone()),
         });
+        let offer = self.offer(a, runtime, mode, purpose, &effective, &e.id);
+        let Effective { permissions: perms, limits, model, cwd } = effective;
         let mut req = RunRequest::new(&e.id, &cwd, a.prompt.as_deref().unwrap_or(&task.prompt), mode);
         req.model = model;
         req.effort = a.effort.clone();
@@ -653,6 +658,11 @@ impl Tasks {
         self.host.run_started();
         if proposing {
             self.proposals.lock().unwrap().insert(e.id.clone());
+        }
+        // before the adapter starts: it may finish before `start` returns
+        if let Some((offer, words)) = offer {
+            req.append_system_prompt = Some(words.into());
+            self.offers.lock().unwrap().insert(e.id.clone(), offer);
         }
         let bridge = Arc::new(Bridge { tasks: self.me.clone(), execution: e.id.clone(), done: AtomicBool::new(false) });
         match self.registry.start(runtime, req, bridge.clone()) {
@@ -783,6 +793,7 @@ impl Tasks {
     /// A run of a runtime ended: the Execution is `exited` with how it ended, once. Its number is given back to the host.
     fn run_ended(&self, id: &str, outcome: Outcome, result: Option<String>, exit_code: Option<i32>) {
         let proposing = self.proposals.lock().unwrap().remove(id);
+        let offer = self.offers.lock().unwrap().remove(id);
         let Ok(e) = self.execution(id) else {
             // the database could not be read: the run is over all the same, and the host must not think it still goes
             self.runs.lock().unwrap().remove(id);
@@ -794,6 +805,8 @@ impl Tasks {
         }
         self.runs.lock().unwrap().remove(id);
         let (outcome, plan) = if proposing { self.settle_proposal(&e, outcome, result.as_deref()) } else { (outcome, None) };
+        let mut result = result;
+        let subtasks = Self::proposed(offer, &outcome, &mut result);
         let (word, failure) = match outcome {
             Outcome::Succeeded => (RunOutcome::Succeeded, None),
             Outcome::Failed(reason) => (RunOutcome::Failed, Some(reason)),
@@ -810,6 +823,10 @@ impl Tasks {
             clear_phase: true,
             ..Default::default()
         };
+        // filed first: whoever hears that the run ended finds what it proposed
+        if let Some((offer, items)) = subtasks {
+            self.file_subtasks(&e, offer, &items);
+        }
         let _ = self.update_execution(id, &patch, "execution.exited");
         if let (Some(plan), Ok(task)) = (plan, self.task(&e.task_id)) {
             self.announce_plan("plan.proposed", &task, &plan, None);

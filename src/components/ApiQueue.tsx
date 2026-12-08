@@ -3,12 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CodeBlock } from "@/components/ui/code-block";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { StartDialog, type FixedRun } from "@/components/WorkflowRunsView";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
-import { byMonitor, hostArgs, type ApiQueueState, type ApiRequest, type QueuedRequest } from "@/lib/useApiRequests";
+import { byAgent, byMonitor, hostArgs, type ApiQueueState, type ApiRequest, type QueuedRequest, type SubtaskCeiling } from "@/lib/useApiRequests";
 import { LOCAL_HOST, runArgs, type WorkflowSummary } from "@/lib/workflows";
 
 /** A request decided by someone else meanwhile (another Desktop, a click before): no error, the list is read again. */
@@ -24,7 +26,9 @@ const askedBy = (r: ApiRequest) =>
       ? tr("điện thoại {name}", { name: r.tokenName })
       : byMonitor(r)
         ? tr("monitor {name}", { name: r.tokenName })
-        : r.tokenName;
+        : byAgent(r)
+          ? tr("agent của task {name}", { name: r.tokenName })
+          : r.tokenName;
 /** The same, with the host when it is not this machine. */
 const askedWhere = (r: QueuedRequest) => (r.hostId === LOCAL_HOST ? askedBy(r) : tr("{who} trên {host}", { who: askedBy(r), host: r.hostName }));
 const key = (r: QueuedRequest) => `${r.hostId}|${r.id}`;
@@ -37,6 +41,7 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<QueuedRequest | null>(null);
   const [running, setRunning] = useState<{ r: QueuedRequest; fixed: FixedRun; workflows: WorkflowSummary[] } | null>(null);
+  const [sub, setSub] = useState<QueuedRequest | null>(null);
   // an error is about the request it was for: a request that comes later starts clean
   const ids = useRef(new Set<string>());
   useEffect(() => {
@@ -61,6 +66,14 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
   async function approve(r: QueuedRequest) {
     if (r.kind === "task") return act(r, () => invoke("api_request_approve", { ...hostArgs(r), id: r.id }));
     setError(null);
+    if (r.kind === "subtask") {
+      try {
+        setSub({ ...r, ...(await invoke<ApiRequest>("api_request_get", { ...hostArgs(r), id: r.id })) });
+      } catch (e) {
+        setError(String(e));
+      }
+      return;
+    }
     try {
       const [whole, workflows] = await Promise.all([
         invoke<ApiRequest>("api_request_get", { ...hostArgs(r), id: r.id }),
@@ -97,7 +110,7 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
       {api.pending.map((r) => (
         <Alert key={key(r)} variant="warning" data-testid={`api-request-${r.id}`}>
           <AlertTitle className="flex items-center gap-2">
-            <Badge variant="outline">{r.kind === "run" ? tr("Chạy quy trình") : tr("Task")}</Badge>
+            <Badge variant="outline">{r.kind === "run" ? tr("Chạy quy trình") : r.kind === "subtask" ? tr("Task con") : tr("Task")}</Badge>
             <span className="truncate">{r.kind === "run" ? r.body.task : r.body.title}</span>
           </AlertTitle>
           <AlertDescription className="flex items-center gap-3 text-xs">
@@ -132,11 +145,14 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
             <DialogHeader>
               <DialogTitle>{open.kind === "run" ? tr("Yêu cầu chạy quy trình") : (open.body.title ?? tr("Task"))}</DialogTitle>
               <DialogDescription>
-                {byPhone(open) || byMonitor(open)
-                  ? tr("Từ {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: askedWhere(open) })
-                  : tr("Từ token {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: open.tokenName })}
+                {byAgent(open)
+                  ? tr("Một agent viết lời này ({name}). Đọc kỹ trước khi duyệt: task con làm theo đúng lời này.", { name: askedWhere(open) })
+                  : byPhone(open) || byMonitor(open)
+                    ? tr("Từ {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: askedWhere(open) })
+                    : tr("Từ token {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: open.tokenName })}
               </DialogDescription>
             </DialogHeader>
+            {open.kind === "subtask" && <SubtaskNotes r={open} />}
             <div className="grid gap-2 text-sm">
               {open.kind === "run" && <span>{tr("Quy trình: {id}", { id: open.body.workflow ?? "" })}</span>}
               <span className="font-mono text-xs">{open.body.cwd}</span>
@@ -151,6 +167,18 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      )}
+      {sub && (
+        <SubtaskDialog
+          r={sub}
+          busy={busy === key(sub)}
+          error={error}
+          onClose={() => setSub(null)}
+          onApprove={async (run) => {
+            await act(sub, () => invoke("api_request_approve", { ...hostArgs(sub), id: sub.id, run }));
+            setSub(null);
+          }}
+        />
       )}
       {running && (
         <StartDialog
@@ -174,5 +202,122 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
         />
       )}
     </div>
+  );
+}
+
+/** Read only: the tools that change things are refused, as a run that proposes a Plan has them. */
+const CHANGES = ["Bash", "Edit", "Write", "NotebookEdit"];
+
+/** What a sub-task may do at most, in words. */
+function ceilingText(c: SubtaskCeiling | undefined): string {
+  const l = c?.limits ?? {};
+  const parts = [
+    c?.model ? tr("model {m}", { m: c.model }) : tr("model mặc định"),
+    tr("chế độ {m}", { m: c?.permissionModes?.[0] ?? "default" }),
+    tr("công cụ: {list}", { list: (c?.allow ?? []).join(", ") || "-" }),
+  ];
+  if (c?.deny?.length) parts.push(tr("cấm: {list}", { list: c.deny.join(", ") }));
+  if (l.maxTurns) parts.push(tr("{n} lượt", { n: l.maxTurns }));
+  if (l.maxBudgetUsd) parts.push(`$${l.maxBudgetUsd}`);
+  if (l.maxSeconds) parts.push(tr("{n} giây", { n: l.maxSeconds }));
+  return parts.join(" · ");
+}
+
+/** What the user must know of a sub-task before it runs: the most it may do, and a workflow that may still work in its folder. */
+function SubtaskNotes({ r }: { r: ApiRequest }) {
+  return (
+    <div className="grid gap-1.5 text-xs" data-testid="subtask-notes">
+      <span>{tr("Tối đa như lần chạy đã đề xuất: {what}", { what: ceilingText(r.body.ceiling) })}</span>
+      {r.body.run && <span className="text-state-waiting">{tr("Quy trình {run} có thể vẫn đang làm trong thư mục này.", { run: r.body.run })}</span>}
+    </div>
+  );
+}
+
+type Lower = { permissions?: { allow: string[]; deny: string[] }; limits?: { maxTurns?: number; maxBudgetUsd?: number; maxSeconds?: number } };
+
+/** Approving a sub-task: it is made and run at once, at the ceiling or lower (read only, smaller limits); the host refuses more. */
+function SubtaskDialog({
+  r,
+  busy,
+  error,
+  onClose,
+  onApprove,
+}: {
+  r: ApiRequest;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onApprove: (run: Lower & { workflow: string; task: string; cwd: string }) => Promise<void>;
+}) {
+  const top = r.body.ceiling?.limits ?? {};
+  const [readOnly, setReadOnly] = useState(false);
+  const [turns, setTurns] = useState(top.maxTurns ? String(top.maxTurns) : "");
+  const [budget, setBudget] = useState(top.maxBudgetUsd ? String(top.maxBudgetUsd) : "");
+  const num = (v: string) => (v.trim() && Number(v) > 0 ? Number(v) : undefined);
+  const approve = () =>
+    onApprove({
+      workflow: "",
+      task: "",
+      cwd: "",
+      permissions: readOnly ? { allow: [], deny: CHANGES } : undefined,
+      limits: { maxTurns: num(turns), maxBudgetUsd: num(budget), maxSeconds: top.maxSeconds ?? undefined },
+    });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-xl" data-testid="subtask-dialog">
+        <DialogHeader>
+          <DialogTitle>{tr("Tạo và chạy task con: {title}", { title: r.body.title ?? "" })}</DialogTitle>
+          <DialogDescription>
+            {tr("Một agent viết lời này ({name}). Đọc kỹ trước khi duyệt: task con làm theo đúng lời này.", { name: askedBy(r) })}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3 text-sm">
+          <span className="font-mono text-xs">{r.body.cwd}</span>
+          <CodeBlock className="max-h-60" data-testid="subtask-text">
+            {r.body.prompt}
+          </CodeBlock>
+          <SubtaskNotes r={r} />
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={readOnly} onCheckedChange={(v) => setReadOnly(v === true)} aria-label={tr("Chỉ đọc")} />
+            {tr("Chỉ đọc (cấm {list})", { list: CHANGES.join(", ") })}
+          </label>
+          <div className="flex gap-3">
+            <label className="grid gap-1 text-xs">
+              {tr("Số lượt tối đa")}
+              <Input
+                type="number"
+                min={1}
+                max={top.maxTurns ?? undefined}
+                value={turns}
+                onChange={(e) => setTurns(e.target.value)}
+                aria-label={tr("Số lượt tối đa")}
+              />
+            </label>
+            <label className="grid gap-1 text-xs">
+              {tr("Ngân sách tối đa (USD)")}
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                max={top.maxBudgetUsd ?? undefined}
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+                aria-label={tr("Ngân sách tối đa (USD)")}
+              />
+            </label>
+          </div>
+          <span className="text-xs text-muted-foreground">{tr("Chỉ hạ được, không nâng: máy chủ từ chối mức cao hơn lần chạy đã đề xuất.")}</span>
+          {error && <Alert variant="destructive">{error}</Alert>}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {tr("Hủy")}
+          </Button>
+          <Button disabled={busy} onClick={() => void approve()}>
+            {tr("Tạo và chạy")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

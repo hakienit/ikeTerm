@@ -35,6 +35,24 @@ pub fn cut_text(text: &str, max: usize) -> String {
     format!("{}{MARK}", &text[..end])
 }
 
+/// Opens the block an agent ends its answer with to propose sub-tasks (`host/subtasks.rs`).
+pub const SUBTASKS_FENCE: &str = "```iketerm-subtasks";
+/// A proposal block bigger than this is not kept when an answer is cut.
+const SUBTASKS_BLOCK_MAX: usize = 8 * 1024;
+
+/// A run's final text cut to `RESULT_MAX`. When it ends with a proposal block of sub-tasks, the head is cut and the block kept: it is what
+/// the host reads from the end of the answer.
+pub fn cut_result(text: &str) -> String {
+    if text.len() > RESULT_MAX
+        && let Some(at) = text.rfind(SUBTASKS_FENCE)
+        && text.len() - at <= SUBTASKS_BLOCK_MAX
+    {
+        let block = &text[at..];
+        return format!("{}\n{block}", cut_text(&text[..at], RESULT_MAX - block.len() - 1));
+    }
+    cut_text(text, RESULT_MAX)
+}
+
 /// A session id as a runtime gives it (a UUID for Claude): letters, digits, `-` and `_`, not starting with `-`, up to 128. What a hook or
 /// a run says about its session is checked with this, so a later `--resume <id>` cannot be given a flag.
 pub fn plain_id(s: &str) -> bool {
@@ -88,6 +106,8 @@ pub struct RunRequest {
     pub agent: Option<String>,
     /// MCP servers the run has, and none else (Claude: `--mcp-config <json>` and `--strict-mcp-config`).
     pub mcp_config: Option<String>,
+    /// Words the host adds to the runtime's own instructions (Claude: `--append-system-prompt`): how to propose sub-tasks.
+    pub append_system_prompt: Option<String>,
 }
 
 impl RunRequest {
@@ -111,6 +131,7 @@ impl RunRequest {
             tools_only: false,
             agent: None,
             mcp_config: None,
+            append_system_prompt: None,
         }
     }
 }
@@ -145,7 +166,7 @@ pub enum RunEvent {
     Usage { cost_usd: f64, turns: u32 },
     /// The runtime reports a usage limit (`session`, `weekly`, `credits`...), and when it resets, if it says.
     Limit { kind: String, resets_at: Option<String> },
-    /// The last event, once. `result` is the final text (cut to `RESULT_MAX`).
+    /// The last event, once. `result` is the final text (cut to `RESULT_MAX`, see `cut_result`).
     Finished { outcome: Outcome, result: Option<String>, exit_code: Option<i32> },
 }
 
@@ -259,7 +280,7 @@ impl RunSink for Guard {
         let e = match e {
             RunEvent::Finished { outcome, result, exit_code } => {
                 *done = true;
-                RunEvent::Finished { outcome, result: result.map(|r| cut_text(&r, RESULT_MAX)), exit_code }
+                RunEvent::Finished { outcome, result: result.map(|r| cut_result(&r)), exit_code }
             }
             other => other,
         };

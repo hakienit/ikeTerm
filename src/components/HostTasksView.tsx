@@ -52,7 +52,9 @@ export function decidedText(by?: string | null, origin?: string | null): string 
           ? tr("đề xuất của bot Discord")
           : okind === "phone-web"
             ? tr("đề xuất từ trang điện thoại")
-            : origin;
+            : okind === "agent"
+              ? tr("đề xuất của agent trong task {id}", { id: oid })
+              : origin;
   return tr("Duyệt bởi {who}, từ {from}", { who, from });
 }
 

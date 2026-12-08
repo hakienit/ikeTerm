@@ -26,7 +26,7 @@ export type Task = {
   run?: RunLink;
   /** Who decided it is made (IKE-223): `desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>` or `plan:<id>`. None before. */
   decidedBy?: string;
-  /** The queue it waited in: `api:<token>`, `monitor:<id>`, `phone-bot` or `phone-web:<device>`. */
+  /** The queue it waited in: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<device>` or `agent:<task>`. */
   origin?: string;
 };
 
