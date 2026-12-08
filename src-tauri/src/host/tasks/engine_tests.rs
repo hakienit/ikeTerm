@@ -1381,7 +1381,9 @@ fn a_failed_run_goes_on_from_its_failed_step_as_a_new_execution_of_the_same_task
             break;
         }
     }
-    assert_eq!(kinds.first().map(String::as_str), Some("wfrun.resumed"), "{kinds:?}");
+    // the failed run's own last event may still be on its way when the watcher starts: the resume is heard before the run is done
+    let at = |k: &str| kinds.iter().position(|x| x == k);
+    assert!(at("wfrun.resumed").is_some_and(|r| Some(r) < at("wfrun.done")), "{kinds:?}");
     assert!(t.log.tail(0, 400).iter().any(|e| e["type"] == "wfrun.resumed" && e["data"]["stage"] == "s2"));
     assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::Exists, "a run that is done does not go on");
     let _ = std::fs::remove_dir_all(&d);
