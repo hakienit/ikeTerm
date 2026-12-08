@@ -1,75 +1,210 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>ikeTerm: canvas thiết kế</title>
+<title>ikeTerm screens</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #1a1a1f; color: #ececf1; font: 13px -apple-system, "Geist", sans-serif; }
-  #view { position: fixed; inset: 0; cursor: grab; background-image: radial-gradient(#2c2c34 1px, transparent 1px); background-size: 24px 24px; }
+  :root { --bg: #1a1a1f; --panel: #212127; --line: #34343c; --fg: #ececf1; --muted: #9a9aa6; --accent: #8b8cf6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 12px -apple-system, "Geist", sans-serif; user-select: none; }
+  #layers, #inspector { position: fixed; top: 0; bottom: 0; background: var(--panel); border: solid var(--line); border-width: 0 1px 0 0; overflow-y: auto; z-index: 2; }
+  #layers { left: 0; width: 240px; }
+  #inspector { right: 0; width: 240px; border-width: 0 0 0 1px; padding: 12px; display: none; }
+  body.sel #inspector { display: block; }
+  #layers h3, #inspector h3 { margin: 0; padding: 12px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  #inspector h3 { padding: 0 0 8px; }
+  #q { width: calc(100% - 24px); margin: 0 12px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; color: var(--fg); font: inherit; user-select: text; }
+  details { border-top: 1px solid var(--line); }
+  summary { padding: 8px 12px; cursor: pointer; font-weight: 600; }
+  .layer { display: flex; justify-content: space-between; gap: 8px; padding: 5px 12px 5px 24px; cursor: pointer; }
+  .layer:hover { background: #2b2b33; }
+  .layer.on { background: #34346a; }
+  .layer small { color: var(--muted); font-family: ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #view { position: fixed; left: 240px; right: 0; top: 0; bottom: 0; cursor: default; overflow: hidden; outline: 0;
+    background-image: radial-gradient(#2c2c34 1px, transparent 1px); background-size: 24px 24px; }
+  body.sel #view { right: 240px; }
+  #view.hand, #view.space { cursor: grab; }
   #view.drag { cursor: grabbing; }
   #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .frame { position: absolute; }
-  .frame > b { position: absolute; top: -22px; left: 0; white-space: nowrap; font-weight: 500; color: #9a9aa6; }
-  .frame > b em { font-style: normal; color: #6b6b76; margin-left: 8px; }
-  .frame > b .node { font-family: ui-monospace, Menlo, monospace; cursor: pointer; }
-  .frame > b .node:hover { color: #ececf1; }
-  .frame iframe { display: block; border: 0; background: #0f0f12; border-radius: 6px; box-shadow: 0 0 0 1px #34343c, 0 8px 32px #0008; pointer-events: none; }
-  .section { position: absolute; font-size: 28px; font-weight: 600; color: #ececf1; white-space: nowrap; }
-  #bar { position: fixed; left: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center; background: #25252c; border: 1px solid #34343c; border-radius: 8px; padding: 4px 8px; }
-  #bar button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 2px 8px; border-radius: 4px; }
-  #bar button:hover { background: #34343c; }
+  .frame > b { position: absolute; top: -20px; left: 0; white-space: nowrap; font-weight: 500; color: var(--muted); font-size: 12px; transform-origin: 0 100%; }
+  .frame.on > b { color: var(--accent); }
+  .frame .box { position: relative; background: #0f0f12; border-radius: 4px; box-shadow: 0 0 0 1px var(--line), 0 8px 32px #0008; overflow: hidden; }
+  .frame.on .box { box-shadow: 0 0 0 calc(2px / var(--s)) var(--accent), 0 8px 32px #0008; }
+  .frame:hover:not(.on) .box { box-shadow: 0 0 0 calc(1.5px / var(--s)) #6b6b9a, 0 8px 32px #0008; }
+  .frame iframe { display: block; border: 0; pointer-events: none; }
+  .frame .ph { position: absolute; inset: 0; display: grid; place-items: center; font-size: 40px; color: var(--muted); }
+  .section { position: absolute; font-size: 28px; font-weight: 600; white-space: nowrap; }
+  #bar { position: fixed; left: 252px; bottom: 12px; display: flex; gap: 2px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 3px; z-index: 3; }
+  #bar button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 4px 9px; border-radius: 5px; }
+  #bar button:hover { background: var(--line); }
+  #pct { min-width: 46px; text-align: center; color: var(--muted); }
+  dl { margin: 0 0 12px; } dt { color: var(--muted); margin: 8px 0 2px; } dd { margin: 0; user-select: text; word-break: break-all; }
+  .copy { display: flex; gap: 6px; align-items: center; justify-content: space-between; }
+  .copy button, .chip { background: var(--bg); border: 1px solid var(--line); color: var(--fg); border-radius: 5px; font: inherit; cursor: pointer; padding: 2px 8px; }
+  .copy button:hover { border-color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; } .chip { cursor: default; font-family: ui-monospace, Menlo, monospace; }
+  #menu { position: fixed; z-index: 5; display: none; min-width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 32px #000a; }
+  #menu div { display: flex; justify-content: space-between; gap: 24px; padding: 6px 10px; border-radius: 5px; cursor: pointer; } #menu div:hover { background: #34346a; } #menu span { color: var(--muted); }
+  #toast { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 6px 12px; border-radius: 6px; z-index: 6; display: none; }
+  a { color: var(--accent); }
 </style>
 </head>
 <body>
-<div id="view"><div id="world"></div></div>
-<div id="bar"><button id="out">−</button><span id="pct">100%</span><button id="in">+</button><button id="fit">Vừa khung</button></div>
+<nav id="layers"><h3>Screens</h3><input id="q" type="search" placeholder="Search by name, node ID or flow" aria-label="Search screens"><div id="tree"></div></nav>
+<div id="view" tabindex="0" aria-label="Canvas"><div id="world"></div></div>
+<aside id="inspector" aria-label="Inspector"></aside>
+<div id="bar"><button id="out" title="Zoom out (Cmd -)">−</button><span id="pct">100%</span><button id="in" title="Zoom in (Cmd +)">+</button><button id="fit" title="Zoom to fit all (Shift 1)">Fit</button><button id="zsel" title="Zoom to selection (Shift 2)">Selection</button></div>
+<div id="menu"></div><div id="toast"></div>
 <script src="manifest.js"></script>
 <script>
-// One frame is one screen state of the app, saved from mock data by e2e/capture-design-*.spec.ts (IKE-238).
-// The frames and their node ids are in manifest.js. The id is a frame's node id, as in Figma, never renamed and never reused:
-// a ticket, an FRD or a commit points at a frame with `docs/design/index.html#settings.agent`, and the page opens on that frame.
-const W = 1360, H = 820, GAP = 160, ROW = H + 240;
+// A read-only canvas of the app's screens (IKE-238): view them, move around as in Figma, and copy a node. Nothing is edited here.
+// Each frame is one screen state saved from mock data by e2e/capture-design-*.spec.ts. Its node id (docs/design/manifest.js) is never
+// renamed and never reused, so a ticket, an FRD or a commit points at a frame with `docs/design/index.html#settings.agent`.
+// Keys: wheel or drag on empty space (or space + drag, or middle button) pans; Cmd/Ctrl + wheel zooms; Shift 1 fits all, Shift 2 fits
+// the selection, Cmd/Ctrl 0 is 100%; click selects, double-click zooms to a frame; arrows pick the next frame; Cmd/Ctrl C copies the node
+// id, Cmd/Ctrl L the link; Esc deselects.
+const W = 1360, H = 820, GAP = 160, ROW = H + 240, MIN_LOAD = 0.18;
+const $ = (id) => document.getElementById(id);
 const rows = [...new Set(FRAMES.map((f) => f[1]))];
 const pos = (f) => [FRAMES.filter((r) => r[1] === f[1]).indexOf(f) * (W + GAP), rows.indexOf(f[1]) * ROW];
-const world = document.getElementById("world"), view = document.getElementById("view");
+const view = $("view"), world = $("world");
+let s = 0.5, px = 40, py = 100, sel = null;
+const els = new Map();
+
 rows.forEach((t, i) => world.insertAdjacentHTML("beforeend", `<div class="section" style="left:0;top:${i * ROW - 90}px">${t}</div>`));
 for (const f of FRAMES) {
   const [id, m, n, , flows] = f, [x, y] = pos(f);
-  world.insertAdjacentHTML("beforeend", `<div class="frame" data-node="${id}" style="left:${x}px;top:${y}px"><b>${m} / ${n}<em>${flows.join(" ")}</em><em class="node" data-id="${id}" title="Chép liên kết">#${id}</em></b><iframe src="frames/${id}.html" width="${W}" height="${H}" loading="lazy"></iframe></div>`);
+  world.insertAdjacentHTML("beforeend", `<div class="frame" data-id="${id}" style="left:${x}px;top:${y}px"><b>${m} / ${n}</b><div class="box" style="width:${W}px;height:${H}px"><div class="ph">${n}</div></div></div>`);
+  els.set(id, world.lastElementChild);
 }
-let s = 0.5, px = 80, py = 120;
-const apply = () => { world.style.transform = `translate(${px}px,${py}px) scale(${s})`; document.getElementById("pct").textContent = Math.round(s * 100) + "%"; };
-const zoom = (k, cx = innerWidth / 2, cy = innerHeight / 2) => { const n = Math.min(4, Math.max(0.05, s * k)); px = cx - ((cx - px) * n) / s; py = cy - ((cy - py) * n) / s; s = n; apply(); };
-view.addEventListener("wheel", (e) => { e.preventDefault(); if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY); else { px -= e.deltaX; py -= e.deltaY; apply(); } }, { passive: false });
-let d = null;
-view.addEventListener("pointerdown", (e) => { if (e.target.dataset?.id) return; d = [e.clientX - px, e.clientY - py]; view.classList.add("drag"); view.setPointerCapture(e.pointerId); });
-view.addEventListener("pointermove", (e) => { if (d) { px = e.clientX - d[0]; py = e.clientY - d[1]; apply(); } });
-view.addEventListener("pointerup", () => { d = null; view.classList.remove("drag"); });
-document.getElementById("in").onclick = () => zoom(1.25);
-document.getElementById("out").onclick = () => zoom(0.8);
-document.getElementById("fit").onclick = () => { const k = Math.min(innerWidth / ((FRAMES.length ? Math.max(...FRAMES.map((f) => pos(f)[0])) : 0) + W), innerHeight / (rows.length * ROW)) * 0.9; s = k; px = 40; py = 80; apply(); };
-// a frame by its node id: zoom to it, and keep the id in the address so the link can be copied
-const goTo = (id) => {
-  const f = FRAMES.find((r) => r[0] === id);
-  if (!f) return false;
-  const [x, y] = pos(f);
-  s = Math.min(1, (innerWidth * 0.9) / W, (innerHeight * 0.85) / H);
-  px = (innerWidth - W * s) / 2 - x * s;
-  py = (innerHeight - H * s) / 2 - y * s;
-  apply();
-  return true;
+// the layers: a frame row per frame, grouped by module
+$("tree").innerHTML = rows.map((r) => `<details open><summary>${r}</summary>${FRAMES.filter((f) => f[1] === r).map((f) => `<div class="layer" data-id="${f[0]}" data-q="${(f[0] + " " + f[2] + " " + f[4].join(" ")).toLowerCase()}"><span>${f[2]}</span><small>${f[0]}</small></div>`).join("")}</details>`).join("");
+
+const apply = () => {
+  world.style.transform = `translate(${px}px,${py}px) scale(${s})`;
+  world.style.setProperty("--s", s);
+  $("pct").textContent = Math.round(s * 100) + "%";
+  // a frame loads when it is near the screen and big enough to read: far out, the name stands for it
+  const r = view.getBoundingClientRect();
+  for (const f of FRAMES) {
+    const box = els.get(f[0]).querySelector(".box");
+    if (box.querySelector("iframe") || s < MIN_LOAD) continue;
+    const [x, y] = pos(f), l = px + x * s, t = py + y * s;
+    if (l < r.width + 400 && l + W * s > -400 && t < r.height + 400 && t + H * s > -400) box.innerHTML = `<iframe src="frames/${f[0]}.html" width="${W}" height="${H}" title="${f[2]}"></iframe>`;
+  }
 };
-world.addEventListener("click", (e) => {
-  const id = e.target.dataset?.id;
-  if (!id) return;
-  history.replaceState(null, "", "#" + id);
-  navigator.clipboard?.writeText(location.href);
-  e.target.textContent = "đã chép";
-  setTimeout(() => (e.target.textContent = "#" + id), 1200);
+const zoomAt = (k, cx = view.clientWidth / 2, cy = view.clientHeight / 2) => {
+  const n = Math.min(4, Math.max(0.05, s * k));
+  px = cx - ((cx - px) * n) / s; py = cy - ((cy - py) * n) / s; s = n; apply();
+};
+const fitRect = (x, y, w, h, max = 1) => {
+  s = Math.min(max, (view.clientWidth * 0.92) / w, (view.clientHeight * 0.88) / h);
+  px = (view.clientWidth - w * s) / 2 - x * s; py = (view.clientHeight - h * s) / 2 - y * s; apply();
+};
+const fitAll = () => fitRect(0, -90, Math.max(...FRAMES.map((f) => pos(f)[0])) + W, rows.length * ROW, 1);
+const fitSel = () => { if (!sel) return; const [x, y] = pos(FRAMES.find((f) => f[0] === sel)); fitRect(x, y, W, H); };
+
+const toast = (m) => { const t = $("toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = "none"), 1400); };
+const link = (id) => location.href.split("#")[0] + "#" + id;
+const copy = (text, what) => {
+  const ok = () => toast(what + " copied");
+  // a page inside the app may not own the clipboard: the old way works there
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(ok, () => {
+    const a = document.createElement("textarea"); a.value = text; document.body.append(a); a.select(); document.execCommand("copy"); a.remove(); ok();
+  });
+};
+
+function select(id, zoom) {
+  sel = id;
+  for (const [k, e] of els) e.classList.toggle("on", k === id);
+  document.querySelectorAll(".layer").forEach((l) => l.classList.toggle("on", l.dataset.id === id));
+  document.body.classList.toggle("sel", !!id);
+  const f = id && FRAMES.find((r) => r[0] === id);
+  $("inspector").innerHTML = f
+    ? `<h3>${f[1]}</h3><dl><dt>Name</dt><dd>${f[2]}</dd><dt>Node ID</dt><dd class="copy"><code>${f[0]}</code><button data-copy="id">Copy</button></dd>` +
+      `<dt>Link</dt><dd class="copy"><span>#${f[0]}</span><button data-copy="link">Copy</button></dd><dt>Size</dt><dd>${W} × ${H}</dd>` +
+      `<dt>Flows shown</dt><dd class="chips">${f[4].map((x) => `<span class="chip">${x}</span>`).join("")}</dd><dt>Flow page</dt><dd>docs/${f[3]}.html</dd>` +
+      `<dt>Frame file</dt><dd><a href="frames/${f[0]}.html" target="_blank">frames/${f[0]}.html</a></dd></dl>`
+    : "";
+  history.replaceState(null, "", id ? "#" + id : location.pathname + location.search);
+  if (zoom) fitSel();
+}
+const order = () => FRAMES.map((f) => f[0]);
+const step = (d) => { const o = order(), i = o.indexOf(sel); select(o[(i < 0 ? (d > 0 ? 0 : o.length - 1) : (i + d + o.length) % o.length)], true); };
+
+// the canvas: wheel pans, Cmd/Ctrl + wheel zooms, drag on empty space (or space, or the middle button) pans, click selects
+let drag = null, space = false;
+view.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - view.getBoundingClientRect().left, e.clientY);
+  else { px -= e.deltaX; py -= e.deltaY; apply(); }
+}, { passive: false });
+view.addEventListener("pointerdown", (e) => {
+  $("menu").style.display = "none"; view.focus();
+  if (e.button === 2) return;
+  const f = e.target.closest(".frame");
+  const pan = e.button === 1 || space || !f;
+  drag = { x: e.clientX - px, y: e.clientY - py, moved: false, f: f?.dataset.id, pan };
+  if (pan) { view.classList.add("drag"); view.setPointerCapture(e.pointerId); }
+  if (e.button === 1) e.preventDefault();
 });
-addEventListener("hashchange", () => goTo(decodeURIComponent(location.hash.slice(1))));
-apply();
-goTo(decodeURIComponent(location.hash.slice(1)));
+view.addEventListener("pointermove", (e) => {
+  if (!drag || !drag.pan) return;
+  if (Math.abs(e.clientX - px - drag.x) + Math.abs(e.clientY - py - drag.y) > 3) drag.moved = true;
+  px = e.clientX - drag.x; py = e.clientY - drag.y; apply();
+});
+view.addEventListener("pointerup", () => {
+  if (drag && !drag.moved && !space) select(drag.f || null, false);
+  drag = null; view.classList.remove("drag");
+});
+view.addEventListener("dblclick", (e) => { const f = e.target.closest(".frame"); if (f) select(f.dataset.id, true); });
+view.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  const f = e.target.closest(".frame"); if (!f) return;
+  select(f.dataset.id, false);
+  const m = $("menu");
+  m.innerHTML = `<div data-a="id">Copy node ID <span>⌘C</span></div><div data-a="link">Copy link <span>⌘L</span></div><div data-a="zoom">Zoom to frame <span>⇧2</span></div><div data-a="open">Open frame in a tab</div>`;
+  m.style.left = Math.min(e.clientX, innerWidth - 210) + "px"; m.style.top = Math.min(e.clientY, innerHeight - 140) + "px"; m.style.display = "block";
+});
+$("menu").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-a]")?.dataset.a; $("menu").style.display = "none";
+  if (a === "id") copy(sel, "Node ID"); else if (a === "link") copy(link(sel), "Link"); else if (a === "zoom") fitSel(); else if (a === "open") window.open(`frames/${sel}.html`, "_blank");
+});
+$("inspector").addEventListener("click", (e) => { const k = e.target.dataset?.copy; if (k) copy(k === "id" ? sel : link(sel), k === "id" ? "Node ID" : "Link"); });
+$("tree").addEventListener("click", (e) => { const l = e.target.closest(".layer"); if (l) select(l.dataset.id, true); });
+$("q").addEventListener("input", (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  document.querySelectorAll(".layer").forEach((l) => (l.style.display = !q || l.dataset.q.includes(q) ? "" : "none"));
+});
+
+// keys, as in Figma; a typed search box keeps its own keys
+addEventListener("keydown", (e) => {
+  const typing = e.target === $("q"), mod = e.metaKey || e.ctrlKey;
+  if (e.key === " " && !typing) { space = true; view.classList.add("space"); e.preventDefault(); return; }
+  if (typing) { if (e.key === "Escape") e.target.blur(); return; }
+  if (e.key === "Escape") { select(null); $("menu").style.display = "none"; }
+  else if (mod && (e.key === "=" || e.key === "+")) { e.preventDefault(); zoomAt(1.25); }
+  else if (mod && e.key === "-") { e.preventDefault(); zoomAt(0.8); }
+  else if (mod && e.key === "0") { e.preventDefault(); zoomAt(1 / s); }
+  else if (e.shiftKey && (e.key === "!" || e.code === "Digit1")) fitAll();
+  else if (e.shiftKey && (e.key === "@" || e.code === "Digit2")) fitSel();
+  else if (mod && e.key.toLowerCase() === "c" && sel && !getSelection().toString()) { e.preventDefault(); copy(sel, "Node ID"); }
+  else if (mod && e.key.toLowerCase() === "l" && sel) { e.preventDefault(); copy(link(sel), "Link"); }
+  else if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); step(1); }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); step(-1); }
+});
+addEventListener("keyup", (e) => { if (e.key === " ") { space = false; view.classList.remove("space"); } });
+$("in").onclick = () => zoomAt(1.25);
+$("out").onclick = () => zoomAt(0.8);
+$("fit").onclick = fitAll;
+$("zsel").onclick = fitSel;
+addEventListener("resize", apply);
+addEventListener("hashchange", () => { const id = decodeURIComponent(location.hash.slice(1)); if (els.has(id)) select(id, true); });
+
+const first = decodeURIComponent(location.hash.slice(1));
+if (els.has(first)) select(first, true); else { fitAll(); apply(); }
+view.focus();
 </script>
 </body>
 </html>

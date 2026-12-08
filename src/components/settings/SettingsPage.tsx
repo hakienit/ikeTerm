@@ -10,6 +10,7 @@ import { initial, parseEnv, problem } from "@/components/settings/form";
 import type { Framework } from "@/lib/framework";
 import type { GateRule } from "@/lib/gates";
 import { DesignSystemPage } from "@/components/design-system/DesignSystemPage";
+import { ScreensPage } from "@/components/design-canvas/ScreensPage";
 import { RemoteHostsSection } from "@/components/settings/RemoteHosts";
 import { Integrations } from "@/components/settings/Integrations";
 import { LibrarySection } from "@/components/settings/Library";
@@ -31,7 +32,7 @@ import type { LoadedConfig } from "@/types";
 // The docs carry every FRD and guide: their chunk loads when the page opens, not with the app.
 const DocsPage = lazy(() => import("@/components/docs/DocsPage"));
 /** Sections that fill the content area with a page of their own, outside the form, and have no setting rows to search. */
-const ownPage = (id: Section) => id === "design" || id === "docs";
+const ownPage = (id: Section) => id === "design" || id === "docs" || id === "screens";
 
 const isMac = navigator.platform.startsWith("Mac");
 
@@ -224,6 +225,7 @@ export function SettingsPage({
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,
     design: null,
+    screens: null,
     docs: null,
     about: <AboutSection />,
   };
@@ -332,6 +334,8 @@ export function SettingsPage({
           {/* The design system and the docs fill the content area with their own tree, outside the form: their buttons submit nothing. */}
           {!searching && section === "design" ? (
             <DesignSystemPage />
+          ) : !searching && section === "screens" ? (
+            <ScreensPage />
           ) : !searching && section === "docs" ? (
             <Suspense fallback={null}>
               <DocsPage />

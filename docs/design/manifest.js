@@ -6,24 +6,24 @@
 // NO_UI: [flow page, flow id, why the flow has no frame]. `npm run check` fails when a flow of a DONE module is in neither list.
 const DONE = ["settings"];
 const FRAMES = [
-  ["agents.notes", "Agents", "Ghi chú", "agents-view", ["L6"]],
+  ["agents.notes", "Agents", "Notes", "agents-view", ["L6"]],
 
-  ["settings.appearance", "Settings", "Giao diện", "settings", ["A1", "A2", "A3", "A4", "S3"]],
+  ["settings.appearance", "Settings", "Appearance", "settings", ["A1", "A2", "A3", "A4", "S3"]],
   ["settings.terminal", "Settings", "Terminal", "settings", ["B1", "B2"]],
-  ["settings.notifications", "Settings", "Thông báo", "settings", ["C1", "C2", "C3"]],
-  ["settings.shortcuts", "Settings", "Phím tắt", "settings", ["D1"]],
+  ["settings.notifications", "Settings", "Notifications", "settings", ["C1", "C2", "C3"]],
+  ["settings.shortcuts", "Settings", "Shortcuts", "settings", ["D1"]],
   ["settings.agent", "Settings", "Agent", "settings", ["E1", "E2", "E3", "E4", "E5"]],
-  ["settings.agent.dirty", "Settings", "Agent, có thay đổi chưa lưu", "settings", ["S1", "S2"]],
-  ["settings.accounts", "Settings", "Tài khoản", "settings", ["F1", "F2", "F3", "F4"]],
+  ["settings.agent.dirty", "Settings", "Agent, unsaved changes", "settings", ["S1", "S2"]],
+  ["settings.accounts", "Settings", "Accounts", "settings", ["F1", "F2", "F3", "F4"]],
   ["settings.worktree", "Settings", "Worktree", "settings", ["G1", "G2", "G3", "G4", "G5"]],
-  ["settings.presets", "Settings", "Preset", "settings", ["H1", "H2", "H3", "H4", "H5"]],
-  ["settings.snippets", "Settings", "Prompt đã lưu", "settings", ["I1", "I2", "I3", "I4", "I5"]],
+  ["settings.presets", "Settings", "Presets", "settings", ["H1", "H2", "H3", "H4", "H5"]],
+  ["settings.snippets", "Settings", "Saved prompts", "settings", ["I1", "I2", "I3", "I4", "I5"]],
   ["settings.usage", "Settings", "Usage", "settings", ["K1", "K2", "K3", "K4"]],
-  ["settings.about", "Settings", "Giới thiệu", "settings", ["J1", "J2"]],
-  ["settings.search", "Settings", "Tìm cài đặt", "settings", ["S4"]],
-  ["settings.update", "Settings", "Banner cập nhật", "settings", ["L2"]],
-  ["settings.quick-actions", "Settings", "Thao tác nhanh", "settings", ["M5"]],
-  ["settings.quick-actions.edit", "Settings", "Thao tác nhanh, chế độ sửa", "settings", ["M2", "M3", "M4"]],
-  ["settings.quick-actions.add", "Settings", "Thao tác nhanh, thêm", "settings", ["M1"]],
+  ["settings.about", "Settings", "About", "settings", ["J1", "J2"]],
+  ["settings.search", "Settings", "Search settings", "settings", ["S4"]],
+  ["settings.update", "Settings", "Update banner", "settings", ["L2"]],
+  ["settings.quick-actions", "Settings", "Quick actions", "settings", ["M5"]],
+  ["settings.quick-actions.edit", "Settings", "Quick actions, edit mode", "settings", ["M2", "M3", "M4"]],
+  ["settings.quick-actions.add", "Settings", "Quick actions, add", "settings", ["M1"]],
 ];
-const NO_UI = [["settings", "L1", "kiểm tra nền mỗi 6 giờ hoặc khi mở app, không có giao diện"]];
+const NO_UI = [["settings", "L1", "a background check every 6 hours and when the app opens, no screen"]];

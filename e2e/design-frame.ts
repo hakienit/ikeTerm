@@ -42,6 +42,9 @@ export async function saveFrame(page: Page, id: string, shows: Record<string, Lo
   writeFileSync(`${FRAMES}/css/${sheet}`, css);
   writeFileSync(
     `${FRAMES}/${id}.html`,
-    `<!doctype html><html lang="vi" class="${page_.cls}" style="${page_.style}"><head><meta charset="utf-8"><meta name="shows" content="${shown}"><link rel="stylesheet" href="css/${sheet}"></head>${page_.body}</html>`,
+    `<!doctype html><html lang="en" class="${page_.cls}" style="${page_.style}"><head><meta charset="utf-8"><meta name="shows" content="${shown}"><link rel="stylesheet" href="css/${sheet}"></head>${page_.body}</html>`,
   );
 }
+
+/** The frames are in English: the app starts in English, as it does for a system in English. */
+export const english = (page: Page) => page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));

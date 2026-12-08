@@ -1775,6 +1775,8 @@ export const en: Record<string, string> = {
   "Ticket được giao cho bạn sẽ hiện ở đây.": "Tickets assigned to you show here.",
   "Ô số liệu": "Figure tile",
   "Design system": "Design system",
+  Screens: "Screens",
+  "Screens page": "Screens page",
   "Quy tắc, token và mọi component giao diện của ikeTerm, vẽ bằng chính component thật để không lệch với app.":
     "ikeTerm's rules, tokens and every interface component, drawn with the real components so they never drift from the app.",
   "Mục của component": "Component sections",

@@ -3,6 +3,7 @@ import {
   BookOpen,
   Bot,
   Component,
+  Frame,
   ChartColumn,
   FolderGit2,
   Info,
@@ -37,9 +38,12 @@ export type Section =
   | "integrations"
   | "docs"
   | "design"
+  | "screens"
   | "about";
 
-export const GROUPS: { label: string; sections: { id: Section; label: string; icon: LucideIcon; description: string }[] }[] = [
+type Entry = { id: Section; label: string; icon: LucideIcon; description: string; dev?: true };
+
+const ALL: { label: string; sections: Entry[] }[] = [
   {
     label: "Chung",
     sections: [
@@ -112,8 +116,17 @@ export const GROUPS: { label: string; sections: { id: Section; label: string; ic
         icon: Component,
         description: "Quy tắc, token và mọi component giao diện của ikeTerm, vẽ bằng chính component thật để không lệch với app.",
       },
+      {
+        id: "screens",
+        label: "Screens",
+        icon: Frame,
+        description: "Every screen of the app on a canvas, one frame per state, to look at and copy a node ID from. Only in the dev app.",
+        dev: true,
+      },
       { id: "about", label: "Giới thiệu", icon: Info, description: "Phiên bản và nơi ikeTerm lưu dữ liệu." },
     ],
   },
 ];
+/** A section marked `dev` is there only while the app runs from the dev server (`npm run tauri dev`), never in a build. */
+export const GROUPS = ALL.map((g) => ({ ...g, sections: g.sections.filter((s) => !s.dev || import.meta.env.DEV) }));
 export const SECTIONS = GROUPS.flatMap((g) => g.sections);
