@@ -487,6 +487,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Lần chạy headless thành công (task thường hay bước của quy trình) đề xuất tối đa 5 task con lúc kết thúc (FR-RT15). Mỗi đề xuất là một dòng "Task con" từ agent của task cha. Xem cho biết một agent viết lời này, hiện toàn bộ prompt, mức trần (model, chế độ, công cụ, giới hạn của lần chạy cha) và nhắc rằng quy trình cha có thể vẫn đang làm trong thư mục. Duyệt mở hộp "Tạo và chạy task con": chọn Chỉ đọc, hạ số lượt hay ngân sách; bấm Tạo và chạy thì host tạo Task dưới trần và chạy ngay. Chỉ duyệt trên Desktop.
 - Test e2e: `Agents, Task: a sub-task an agent proposed says an agent wrote it, shows its ceiling and runs read only and lower when approved (IKE-234)`
 
+**L5. Đánh giá agent từ lần chạy thật**
+
+- Khi: Agents › Đánh giá
+- Kết quả: Bảng số liệu các lần chạy headless mà host còn giữ (FR-RT16): chọn host, khoảng 7, 30 hay 90 ngày (mặc định 30), nhóm theo quy trình, vai hay model. Mỗi dòng: số lần chạy, tỷ lệ xong (thành công trên số đã kết thúc, kể cả mất), chi phí tổng và trung bình, lượt và thời gian trung bình, số lần fixer, số lần chạy lại task, findings theo mức (mọi vòng), công cụ bị từ chối nhiều nhất; nhóm theo quy trình có số lần chạy quy trình đã xong. Task thường là một nhóm. Bảng ghi ngày của lần chạy cũ nhất được tính, và nhắc host chỉ giữ 200 lần chạy quy trình mới nhất. Host cũ chưa có số liệu thì bảng báo dùng host mới.
+- Test e2e: `Agents, Đánh giá: a host's runs are counted by workflow, role or model, with the share finished over the runs that ended (IKE-241)`
+
 <!-- flows:end -->
 
 ## Giới hạn

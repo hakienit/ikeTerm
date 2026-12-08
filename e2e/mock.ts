@@ -850,6 +850,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         };
         return handlers.sandbox_get({});
       },
+      // the host groups and counts (IKE-241): the mock keeps one answer for each `by`, and null for a host that cannot
+      eval_stats: (a) =>
+        state.evals === null ? null : { since: "2026-11-08T00:00:00Z", oldest: state.evals?.oldest ?? null, groups: state.evals?.[a.by] ?? [] },
       events_page: (a) => {
         if (state.timeline === null) return null;
         const { after, before, limit, kinds, search } = a.page;

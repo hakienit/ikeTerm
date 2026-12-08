@@ -610,6 +610,15 @@ impl LinkCore {
         client.call::<WfRunOk>(Command::WfRunResume(IdRef { id: id.to_string() })).map(|o| o.run).map_err(failed)
     }
 
+    /// Figures of the runs the host keeps (IKE-241): `None` from a host that does not know `eval.stats`.
+    pub fn eval_stats(&self, days: u32, by: &str) -> Result<Option<EvalStats>, String> {
+        let client = self.workflowed()?;
+        if !client.hello.caps.iter().any(|c| c == CAP_EVAL_STATS) {
+            return Ok(None);
+        }
+        client.call::<EvalStats>(Command::EvalStats(EvalStatsArgs { days, by: by.into() })).map(Some).map_err(failed)
+    }
+
     /// The user says a manual stage is done or failed.
     pub fn wfrun_stage_done(&self, a: WfStageDone) -> Result<WorkflowRun, String> {
         self.workflowed()?.call::<WfRunOk>(Command::WfRunStageDone(a)).map(|o| o.run).map_err(failed)
@@ -1445,6 +1454,12 @@ pub fn wfrun_cancel(link: State<HostLink>, host_id: Option<String>, id: String) 
 #[tauri::command(async)]
 pub fn wfrun_resume(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowRun, String> {
     link.core_for(host_id.as_deref())?.wfrun_resume(&id)
+}
+
+/// Figures of the runs a host keeps (IKE-241); `None` from an older host.
+#[tauri::command(async)]
+pub fn eval_stats(link: State<HostLink>, host_id: Option<String>, days: u32, by: String) -> Result<Option<EvalStats>, String> {
+    link.core_for(host_id.as_deref())?.eval_stats(days, &by)
 }
 
 /// The user's word that a manual stage is done (`ok`) or failed. The page calls this only from what the user clicked.

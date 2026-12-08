@@ -120,7 +120,7 @@ Ngoài phạm vi:
 
 - Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<tên>`, `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<thiết bị>` hoặc `agent:<task>` (task con do agent đề xuất, FR-RT15).
 - Execution kế thừa người quyết của Task.
-- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`.
+- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `eval.stats`.
 - Nhật ký ghi người quyết trong sự kiện.
 - AC:
   - Chỉ Desktop được duyệt cổng: `a_stage_that_ends_in_a_gate_waits_for_the_desktop_and_a_rejected_gate_fails_the_run`.
@@ -160,6 +160,7 @@ Ngoài phạm vi:
 - `wfrun.cancel` — hủy WorkflowRun.
 - `wfrun.stage_done` — đánh dấu chặng thủ công xong (Desktop only).
 - `wfrun.resume` — cho lần chạy hỏng hay đã hủy chạy tiếp từ bước hỏng (Desktop only, cap `wfrun.resume`).
+- `eval.stats` — số liệu các lần chạy headless host còn giữ, theo quy trình, vai hay model (Desktop only, cap `eval.stats`, FR-RT16).
 
 ### FR-RT13. Sự kiện adapter
 
@@ -207,11 +208,30 @@ Ngoài phạm vi:
   - Trần là quyền của cha, cha không giới hạn công cụ thì chỉ đọc: `the_ceiling_is_what_the_parent_had_and_an_open_tool_list_is_read_only`.
   - Câu trả lời dài giữ khối đề xuất ở cuối: `a_long_answer_that_ends_with_proposed_sub_tasks_keeps_them_and_cuts_its_head`.
 
+### FR-RT16. Số liệu đánh giá agent
+
+- Lệnh `eval.stats { days, by }`: các lần chạy headless bắt đầu trong 7, 30 hay 90 ngày qua, nhóm theo quy trình, vai hay model. Chỉ Desktop gọi.
+- Số liệu lấy từ dữ liệu host đã giữ, không tạo lần chạy nào. Lần chạy interactive và terminal không được tính.
+- Task thường và bước của Plan là một nhóm. Vai lấy theo id, tên theo bản quy trình mà lần chạy đã giữ. Lần chạy của fixer thuộc vai fixer của chặng.
+- Model là model đã chọn khi chạy. Host ghi model mỗi lần chạy, `default` khi không chọn. Bước cũ lấy model từ cách chạy của lần chạy quy trình. Lần chạy từ trước khi host ghi model là `unknown`.
+- Mỗi nhóm có: số lần chạy; số thành công, hỏng, hủy, hết hạn mức, mất; tổng chi phí và số lần có chi phí; tổng lượt; tổng thời gian của lần chạy đã kết thúc; số lần của fixer; số lần chạy lại một Task đã chạy; findings theo mức của các bước thành công (mọi vòng); ba công cụ bị từ chối nhiều nhất. Nhóm theo quy trình có thêm số lần chạy quy trình bắt đầu trong khoảng và số đã xong.
+- Tỷ lệ xong = thành công / đã kết thúc. Đã kết thúc gồm thành công, hỏng, hủy, hết hạn mức và mất. Lần chạy đang chạy chỉ được tính vào số lần chạy.
+- Host chỉ giữ 200 lần chạy quy trình mới nhất: câu trả lời ghi thời điểm của lần chạy cũ nhất được tính.
+- Kết quả của các bước chỉ được đọc vài cái mỗi lần, để không giữ cơ sở dữ liệu và bộ nhớ lâu.
+- AC:
+  - Lần chạy được đếm theo cách kết thúc, lần chạy đang chạy chỉ là một lần chạy: `runs_are_counted_by_how_they_ended_and_a_run_going_counts_only_as_a_run`.
+  - Fixer thuộc vai của chặng, vai mang tên lần chạy đã giữ: `a_fixer_is_its_stages_role_and_a_role_is_named_as_the_run_kept_it`.
+  - Model là model đã chọn, lần chạy cũ là không rõ: `the_model_is_the_one_asked_and_a_run_from_before_the_host_kept_it_is_unknown`.
+  - Findings đếm theo mức: `findings_are_counted_by_severity_and_an_answer_that_is_not_one_adds_nothing`.
+  - Host đếm lần chạy headless theo quy trình, vai và model, chỉ cho Desktop: `the_evaluations_count_a_hosts_headless_runs_by_workflow_role_and_model_for_the_desktop_only`.
+
 ## Giới hạn
 
 - Task con chỉ mang quyền và giới hạn, không mang MCP: lần chạy đầu không có MCP server, lần chạy sau của Task do Desktop chạy theo cách người dùng chọn.
 - Mỗi task con được giới hạn bằng giới hạn của cha: năm task con có thể tiêu tới năm lần ngân sách của cha.
 - Agent chỉ đề xuất lúc kết thúc lần chạy, không đề xuất giữa chừng.
+- Số liệu đánh giá chỉ tính lần chạy host còn giữ: lần chạy quy trình bị xóa hay quá 200 lần mới nhất không còn trong số liệu.
+- Findings lặp lại qua các vòng sửa được đếm mỗi vòng.
 - Trần chỉ đọc (Read, Grep, Glob) chỉ là danh sách công cụ được duyệt sẵn: công cụ mà cài đặt riêng của người dùng cho phép vẫn dùng được, như ở lần chạy cha. Chỉ danh sách cấm của "Chỉ đọc" chặn hẳn.
 
 - Execution mới của bước chạy tiếp ghi người quyết của lần chạy gốc; sự kiện `wfrun.resumed` cho biết Desktop quyết chạy tiếp.

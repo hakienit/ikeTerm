@@ -333,6 +333,7 @@ pub fn run() {
             pty_host::wfrun_list,
             pty_host::wfrun_cancel,
             pty_host::wfrun_resume,
+            pty_host::eval_stats,
             pty_host::wfrun_stage_done,
             pty_host::execution_start,
             pty_host::execution_run,

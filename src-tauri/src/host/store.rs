@@ -244,7 +244,9 @@ CREATE TABLE phone_web (
 "ALTER TABLE tasks ADD COLUMN decided_by TEXT;
  ALTER TABLE tasks ADD COLUMN origin TEXT;
  ALTER TABLE executions ADD COLUMN decided_by TEXT;
- ALTER TABLE wf_runs ADD COLUMN origin TEXT;"];
+ ALTER TABLE wf_runs ADD COLUMN origin TEXT;",
+// 23: the model a run of a runtime asked for (IKE-241): `default` when it asked none; rows from before stay empty.
+"ALTER TABLE executions ADD COLUMN model TEXT;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -465,6 +467,31 @@ pub const MONITOR_PREFIX: &str = "monitor:";
 pub const PHONE_WEB_PREFIX: &str = "phone-web:";
 /// Sub-tasks an agent proposed are filed under `agent:<task id>`, the Task whose run proposed them (P9 C3).
 pub const AGENT_PREFIX: &str = "agent:";
+
+/// One run as `eval.stats` reads it (`eval_rows`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EvalRow {
+    pub execution: String,
+    pub observed: String,
+    pub outcome: Option<String>,
+    pub attempt: u32,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub turns: Option<u32>,
+    pub denied: Vec<String>,
+    pub model: Option<String>,
+    /// The workflow run, stage and step the run's Task is for; none for a plain task.
+    pub run: Option<String>,
+    pub stage: Option<String>,
+    pub step: Option<String>,
+    /// The step's role; none for a fixer (`.fix`) and a plain task.
+    pub role: Option<String>,
+    pub workflow: Option<String>,
+    pub workflow_name: Option<String>,
+    /// How the workflow run was started (`RunSettings` JSON); none before the host kept it.
+    pub settings: Option<String>,
+}
 
 /// Who a proposal of a phone is filed under: the Discord bot, or one phone of the page.
 pub struct Owner<'a> {
@@ -1052,6 +1079,72 @@ impl Store {
     }
 
     /// The workflow and roles a run kept when it began (JSON).
+    /// The model a run asked for, written when it starts (`default` for none).
+    pub fn execution_model_set(&self, id: &str, model: &str) -> Result<(), String> {
+        self.conn.lock().unwrap().execute("UPDATE executions SET model = ?2 WHERE id = ?1", params![id, model]).map(|_| ()).map_err(db_err)
+    }
+
+    /// The headless runs that started since `since`, with what `eval.stats` groups them by, newest first. No result is read here: a list of
+    /// thousands of answers would hold the database and the memory (see `execution_results`).
+    pub fn eval_rows(&self, since: &str) -> Result<Vec<EvalRow>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT e.id, e.observed, e.outcome, e.attempt, e.started_at, e.ended_at, e.cost_usd, e.turns, e.denied, e.model,
+                        t.run_id, t.run_stage, t.run_step, s.role, r.workflow_id, r.name, r.settings
+                 FROM executions e JOIN tasks t ON t.id = e.task_id
+                 LEFT JOIN wf_runs r ON r.id = t.run_id
+                 LEFT JOIN wf_run_steps s ON s.run_id = t.run_id AND s.stage = t.run_stage AND s.step = t.run_step
+                 WHERE e.mode = 'headless' AND e.started_at >= ?1 ORDER BY e.started_at DESC",
+            )
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([since], |r| {
+                Ok(EvalRow {
+                    execution: r.get(0)?,
+                    observed: r.get(1)?,
+                    outcome: r.get(2)?,
+                    attempt: r.get(3)?,
+                    started_at: r.get(4)?,
+                    ended_at: r.get(5)?,
+                    cost_usd: r.get(6)?,
+                    turns: r.get(7)?,
+                    denied: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
+                    model: r.get(9)?,
+                    run: r.get(10)?,
+                    stage: r.get(11)?,
+                    step: r.get(12)?,
+                    role: r.get(13)?,
+                    workflow: r.get(14)?,
+                    workflow_name: r.get(15)?,
+                    settings: r.get(16)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// The results of these runs, by id (a few at a time: each may be 16 KiB).
+    pub fn execution_results(&self, ids: &[String]) -> Result<Vec<(String, String)>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut out = vec![];
+        let mut st = c.prepare("SELECT id, result FROM executions WHERE id = ?1 AND result IS NOT NULL").map_err(db_err)?;
+        for id in ids {
+            if let Some(row) = st.query_row([id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)? {
+                out.push(row);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The workflow runs created since `since`: their workflow and state.
+    pub fn wfruns_since(&self, since: &str) -> Result<Vec<(String, String)>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT workflow_id, state FROM wf_runs WHERE created_at >= ?1").map_err(db_err)?;
+        let rows = st.query_map([since], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
     pub fn wfrun_snapshot(&self, id: &str) -> Result<String, String> {
         self.conn.lock().unwrap().query_row("SELECT snapshot FROM wf_runs WHERE id = ?1", [id], |r| r.get(0)).map_err(db_err)
     }
@@ -1679,6 +1772,24 @@ mod tests {
 
     fn new_task(title: &str) -> NewTask {
         NewTask { title: title.into(), prompt: "do it".into(), cwd: "/tmp/repo".into(), repo: None, legacy: None, grant: None }
+    }
+
+    #[test]
+    fn the_evaluations_read_only_headless_runs_that_started_in_the_range() {
+        let d = dir("evals");
+        let s = Store::open(&d).unwrap();
+        let t = s.task_create(&new_task("a"), &Decider::desktop()).unwrap();
+        let mk = |mode: RunMode, runtime: &str| s.execution_create_with(&t.id, "", runtime, mode, None).unwrap().id;
+        let headless = mk(RunMode::Headless, "fake");
+        let (interactive, terminal, old) = (mk(RunMode::Interactive, "fake"), mk(RunMode::Terminal, "terminal"), mk(RunMode::Headless, "fake"));
+        s.conn.lock().unwrap().execute("UPDATE executions SET started_at = '2020-01-01T00:00:00Z' WHERE id = ?1", [&old]).unwrap();
+        let rows = s.eval_rows("2026-01-01T00:00:00Z").unwrap();
+        assert_eq!(rows.iter().map(|r| r.execution.as_str()).collect::<Vec<_>>(), [headless.as_str()], "not {interactive}, {terminal} nor {old}");
+        // a row from before the model was kept has none
+        assert_eq!(rows[0].model, None);
+        s.execution_model_set(&headless, "default").unwrap();
+        assert_eq!(s.eval_rows("2026-01-01T00:00:00Z").unwrap()[0].model.as_deref(), Some("default"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

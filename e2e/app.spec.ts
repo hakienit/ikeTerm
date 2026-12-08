@@ -712,6 +712,75 @@ test("Settings > Agent: a host before IKE-227 has no 'only fenced runs' switch t
   await expect(settings.getByText("Host này chưa có lựa chọn này.", { exact: false })).toBeVisible();
 });
 
+test("Agents, Đánh giá: a host's runs are counted by workflow, role or model, with the share finished over the runs that ended (IKE-241)", async ({ page }) => {
+  const group = (key: string, name: string, o: object = {}) => ({
+    key,
+    name,
+    runs: 0,
+    succeeded: 0,
+    failed: 0,
+    cancelled: 0,
+    limited: 0,
+    lost: 0,
+    costUsd: 0,
+    costed: 0,
+    turns: 0,
+    turned: 0,
+    seconds: 0,
+    timed: 0,
+    fixRuns: 0,
+    reruns: 0,
+    findings: { blocker: 0, high: 0, medium: 0, low: 0 },
+    denied: [],
+    workflowRuns: 0,
+    workflowDone: 0,
+    ...o,
+  });
+  await boot(page, {
+    evals: {
+      oldest: "2026-12-01T00:00:00Z",
+      workflow: [
+        group("wf-ship", "Ship", {
+          runs: 5,
+          succeeded: 3,
+          failed: 1,
+          lost: 1,
+          costUsd: 2,
+          costed: 4,
+          turns: 40,
+          turned: 4,
+          seconds: 600,
+          timed: 4,
+          fixRuns: 1,
+          findings: { blocker: 1, high: 2, medium: 0, low: 3 },
+          denied: [{ name: "Bash", count: 2 }],
+          workflowRuns: 2,
+          workflowDone: 1,
+        }),
+        group("", "", { runs: 2, succeeded: 1, failed: 0, reruns: 1 }),
+      ],
+      model: [group("default", "default", { runs: 3, succeeded: 3 }), group("unknown", "unknown", { runs: 1, cancelled: 1 })],
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Đánh giá", exact: true }).click();
+  const ship = page.getByTestId("eval-wf-ship");
+  // 3 of the 5 that ended (a lost one counts as ended), $0.50 a run over the 4 that said what they cost, 2.5 minutes, 10 turns
+  for (const text of ["Ship", "60%", "$2.00", "$0.50", "10.0", "2.5 phút", "1 blocker · 2 high · 0 medium · 3 low", "Bash ×2", "1/2"])
+    await expect(ship).toContainText(text);
+  const plain = page.getByTestId("eval-plain");
+  await expect(plain).toContainText("Task thường");
+  await expect(plain).toContainText("100%");
+  await expect(page.getByTestId("evals-view")).toContainText("Lần chạy cũ nhất được tính:");
+  // the range and the grouping are asked of the host
+  await page.getByRole("group", { name: "Nhóm theo" }).getByRole("button", { name: "Model" }).click();
+  await expect(page.getByTestId("eval-default")).toContainText("Mặc định");
+  await expect(page.getByTestId("eval-unknown")).toContainText("Không rõ (lần chạy cũ)");
+  await expect(page.getByTestId("evals-view")).toContainText("agent của repo có thể dùng model khác");
+  await page.getByRole("group", { name: "Khoảng thời gian" }).getByRole("button", { name: "7 ngày" }).click();
+  await expect.poll(async () => (await callsTo(page, "eval_stats")).at(-1)?.args).toEqual({ days: 7, by: "model" });
+});
+
 test("Agents, Dòng thời gian: the host's events newest first under their day with its cost, filtered on the host, older ones loaded, and a new one shown live", async ({
   page,
 }) => {

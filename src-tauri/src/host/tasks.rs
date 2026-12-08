@@ -11,6 +11,7 @@ use super::plan;
 use super::steprun;
 mod api;
 mod engine;
+mod evals;
 #[cfg(test)]
 mod engine_tests;
 mod monitors;
@@ -632,6 +633,8 @@ impl Tasks {
             cwd: a.cwd.clone().unwrap_or_else(|| task.cwd.clone()),
         });
         let offer = self.offer(a, runtime, mode, purpose, &effective, &e.id);
+        // the model asked, for the Evaluations view (IKE-241)
+        let _ = self.store.execution_model_set(&e.id, effective.model.as_deref().unwrap_or("default"));
         let Effective { permissions: perms, limits, model, cwd } = effective;
         let mut req = RunRequest::new(&e.id, &cwd, a.prompt.as_deref().unwrap_or(&task.prompt), mode);
         req.model = model;

@@ -1498,3 +1498,33 @@ fn a_step_proposes_sub_tasks_in_its_answer_and_they_wait_for_the_desktop_naming_
     assert!(run_of(&t, &step.id).result.unwrap().contains("subtasks"));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn the_evaluations_count_a_hosts_headless_runs_by_workflow_role_and_model_for_the_desktop_only() {
+    let (t, _, d) = rig("evals");
+    let a = script(0, "succeeded", &answer("checked", &[("low", "a nit"), ("medium", "a gap")], json!({})));
+    save(&t, "wf-ev", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &a)])]);
+    let started = begin(&t, &d, "wf-ev");
+    wait_for("the run to end", || run_state(&t, &started.id) != WfState::Running);
+    let plain = t.create(&NewTask { title: "Plain".into(), prompt: script(0, "failed", ""), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    t.start(&ExecutionStart { task: plain.id.clone(), runtime: Some("fake".into()), model: Some("claude-haiku-5-5".into()), ..Default::default() }).unwrap();
+    wait_for("the plain run to end", || t.get(&plain.id).unwrap().executions[0].observed == ExecutionObserved::Exited);
+    let stats = |by: &str| t.eval_stats(&EvalStatsArgs { days: 30, by: by.into() }, "desktop").unwrap();
+    let by_flow = stats("workflow");
+    let flow = by_flow.groups.iter().find(|g| g.key == "wf-ev").unwrap();
+    assert_eq!((flow.name.as_str(), flow.runs, flow.succeeded, flow.workflow_runs, flow.workflow_done), ("Flow wf-ev", 1, 1, 1, 1));
+    assert_eq!((flow.findings.low, flow.findings.medium), (1, 1));
+    let none = by_flow.groups.iter().find(|g| g.key.is_empty()).unwrap();
+    assert_eq!((none.runs, none.failed), (1, 1));
+    assert!(by_flow.oldest.is_some() && by_flow.since < by_flow.oldest.clone().unwrap());
+    let by_role = stats("role");
+    assert_eq!(by_role.groups.iter().find(|g| g.key == "qa").map(|g| (g.name.as_str(), g.runs)), Some(("QA", 1)));
+    // the model asked is kept with each run: none asked is `default`
+    let by_model = stats("model");
+    let models: Vec<(&str, u32)> = by_model.groups.iter().map(|g| (g.key.as_str(), g.runs)).collect();
+    assert!(models.contains(&("default", 1)) && models.contains(&("claude-haiku-5-5", 1)), "{models:?}");
+    assert_eq!(t.eval_stats(&EvalStatsArgs { days: 30, by: "role".into() }, "phone").unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(t.eval_stats(&EvalStatsArgs { days: 5, by: "role".into() }, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
+    assert_eq!(t.eval_stats(&EvalStatsArgs { days: 7, by: "cost".into() }, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
+    let _ = std::fs::remove_dir_all(&d);
+}

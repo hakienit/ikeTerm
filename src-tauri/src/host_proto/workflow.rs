@@ -519,3 +519,70 @@ pub struct WfRunOk {
 pub struct WfRunListOk {
     pub runs: Vec<WorkflowRun>,
 }
+
+/// `eval.stats` (IKE-241): the headless runs that started in the last `days` (7, 30 or 90), grouped `by` `workflow`, `role` or `model`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EvalStatsArgs {
+    pub days: u32,
+    pub by: String,
+}
+
+/// The figures of one group. Totals and counts only: the Desktop makes the averages.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalGroup {
+    /// The workflow id, the role id, or the model asked; empty for plain tasks (and Plan steps), `default` for no model asked, `unknown`
+    /// for a run from before the host kept the model.
+    pub key: String,
+    /// The workflow's or the role's name as the run kept it.
+    pub name: String,
+    pub runs: u32,
+    /// Ended: succeeded, failed, cancelled, limit reached or lost. A run still going is in `runs` only.
+    pub succeeded: u32,
+    pub failed: u32,
+    pub cancelled: u32,
+    pub limited: u32,
+    pub lost: u32,
+    pub cost_usd: f64,
+    /// Runs that said what they cost, turns, and ended with a time: what the averages are over.
+    pub costed: u32,
+    pub turns: u64,
+    pub turned: u32,
+    pub seconds: f64,
+    pub timed: u32,
+    /// Runs of a fix loop's fixer.
+    pub fix_runs: u32,
+    /// Runs of a Task that had run before (a step run again, a task run again).
+    pub reruns: u32,
+    /// Findings of the steps that succeeded, every round counted.
+    pub findings: EvalFindings,
+    /// The tools refused most, at most three.
+    pub denied: Vec<EvalCount>,
+    /// `workflow` only: the runs of the workflow that started in the range, and those done.
+    pub workflow_runs: u32,
+    pub workflow_done: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct EvalFindings {
+    pub blocker: u32,
+    pub high: u32,
+    pub medium: u32,
+    pub low: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct EvalCount {
+    pub name: String,
+    pub count: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalStats {
+    pub groups: Vec<EvalGroup>,
+    /// The start of the range, and the start of the oldest run counted: runs older than what the host keeps are gone.
+    pub since: String,
+    pub oldest: Option<String>,
+}

@@ -53,7 +53,7 @@ const KINDS = {
 } as const;
 type Kind = keyof typeof KINDS;
 
-const usd = (n: number) => `$${n < 0.01 && n > 0 ? n.toFixed(4) : n.toFixed(2)}`;
+export const usd = (n: number) => `$${n < 0.01 && n > 0 ? n.toFixed(4) : n.toFixed(2)}`;
 
 const NAMES = ["title", "run", "plan", "task", "monitor", "branch"];
 const STATES = ["status", "state", "at", "stepState", "observed", "outcome", "reason"];

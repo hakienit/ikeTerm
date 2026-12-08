@@ -3,7 +3,7 @@ use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
-use super::workflow::{ExtInstall, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
+use super::workflow::{EvalStatsArgs, ExtInstall, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -146,6 +146,9 @@ pub enum Command {
     /// `wfrun.resume`.
     #[serde(rename = "wfrun.resume")]
     WfRunResume(IdRef),
+    /// Figures of the headless runs of the last days, by workflow, role or model (IKE-241). Desktop only, under cap `eval.stats`.
+    #[serde(rename = "eval.stats")]
+    EvalStats(EvalStatsArgs),
     /// Deletes a run that has ended, with its Tasks, Executions and gates. The Desktop only.
     WfRunDelete(IdRef),
     /// The user says a manual stage is done or failed (a client that said `desktop` only).
@@ -334,6 +337,8 @@ pub const CAP_EVENTS_PAGE: &str = "events.page";
 pub const CAP_SANDBOX: &str = "sandbox";
 /// `wfrun.resume` (IKE-233): a run that failed or was cancelled goes on from its failed step.
 pub const CAP_WFRUN_RESUME: &str = "wfrun.resume";
+/// `eval.stats` (IKE-241): figures of the runs a host keeps.
+pub const CAP_EVAL_STATS: &str = "eval.stats";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// What a connection that said `desktop` is called until it proves it: everything but what only the Desktop may do.

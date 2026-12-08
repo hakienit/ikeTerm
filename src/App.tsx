@@ -54,6 +54,7 @@ import { TasksView } from "@/components/TasksView";
 import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
 import { HostTimelineView } from "@/components/HostTimelineView";
+import { EvalsView } from "@/components/EvalsView";
 import { ApiQueue } from "@/components/ApiQueue";
 import { useApiRequests } from "@/lib/useApiRequests";
 import { fromHost, toHost, useHostMonitors } from "@/lib/hostMonitors";
@@ -1454,6 +1455,7 @@ export default function App() {
                     </>
                   }
                   timeline={<HostTimelineView epoch={hostEpoch} />}
+                  evals={<EvalsView epoch={hostEpoch} />}
                   extensions={<ExtensionsView />}
                   tabs={agentTabs}
                   repo={repo}

@@ -319,3 +319,30 @@ Mặc định khi thiết kế (người dùng có thể đổi):
 - Agent không đề xuất giữa lần chạy.
 - Trần chỉ đọc (Read, Grep, Glob) chỉ là danh sách công cụ được duyệt sẵn: công cụ mà cài đặt riêng của người dùng cho phép vẫn dùng được, như ở lần chạy cha. Chỉ danh sách cấm của "Chỉ đọc" chặn hẳn.
 - Chưa thử với Claude thật.
+
+## C4a. Đánh giá agent từ lần chạy thật (IKE-241)
+
+C4 (IKE-235) được tách thành ba bước, làm lần lượt: C4a Đánh giá agent (IKE-241), C4b Ghi chú theo repo (IKE-242), C4c Chọn host rảnh nhất (IKE-243).
+
+### Quyết định của người dùng (2026-12-08)
+
+1. **Số liệu từ lần chạy thật**, không phải bộ bài chấm điểm. Không tốn thêm token.
+2. **Cách xem mới "Đánh giá" trong Agents**, cạnh Task và Quy trình.
+3. **Nhóm theo quy trình, vai hoặc model.** Task thường là một nhóm. Lần chạy cũ chưa ghi model là "không rõ".
+4. **7, 30 hoặc 90 ngày, mặc định 30, từng host.**
+5. **Bộ chỉ số đầy đủ.**
+
+### Cách làm
+
+- Lệnh host `eval.stats` (cap `eval.stats`, chỉ Desktop). Host ghi model đã chọn của mỗi lần chạy (`default` khi không chọn).
+- Chỉ lần chạy headless được tính. Tỷ lệ xong = thành công / đã kết thúc (kể cả mất).
+- Host đọc các dòng không kèm kết quả rồi gom số liệu; kết quả của bước chỉ được đọc 50 cái mỗi lần để đếm findings.
+- Desktop: cách xem "Đánh giá" với chọn host, khoảng thời gian, nhóm và bảng.
+
+### Giới hạn đã biết
+
+- Chỉ tính lần chạy host còn giữ (200 lần chạy quy trình mới nhất); bảng ghi ngày của lần chạy cũ nhất được tính.
+- Model là model đã chọn, không phải model agent của repo thật sự dùng.
+- Findings lặp lại qua các vòng sửa được đếm mỗi vòng.
+- Chưa thử với host có nhiều lần chạy thật.
+
