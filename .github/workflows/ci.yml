@@ -64,6 +64,11 @@ jobs:
           npm install -g @anthropic-ai/sandbox-runtime@0.0.83
           cargo test --manifest-path src-tauri/Cargo.toml --lib the_host_says_fenced_only_when_the_sandbox_holds -- --ignored --nocapture
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # the sysctl alone left the nested namespace refused: what confines a process inside bubblewrap, and the profiles that name it
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all cat /proc/self/attr/current || true
+          ls /etc/apparmor.d | grep -i -e bwrap -e userns || true
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; fi
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all cat /proc/self/attr/current || true
           IKT_FENCE_MUST=1 cargo test --manifest-path src-tauri/Cargo.toml --lib the_host_says_fenced_only_when_the_sandbox_holds -- --ignored --nocapture
       - name: e2e (React UI in Chromium, fake Rust side)
         if: runner.os == 'macOS'
