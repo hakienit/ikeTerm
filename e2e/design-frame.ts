@@ -1,6 +1,8 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { en } from "../src/lib/en";
+import { callsTo, installTauri, type Fake } from "./mock";
 
 /** Where the frames of the design canvas go (IKE-238). */
 export const FRAMES = process.env.OUT ?? "docs/design/frames";
@@ -48,3 +50,15 @@ export async function saveFrame(page: Page, id: string, shows: Record<string, Lo
 
 /** The frames are in English: the app starts in English, as it does for a system in English. */
 export const english = (page: Page) => page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+
+/** The English of a Vietnamese label (the app's keys are Vietnamese), with `{name}` slots filled. */
+export const t = (vi: string, params: Record<string, string | number> = {}) =>
+  Object.entries(params).reduce((out, [k, v]) => out.replaceAll(`{${k}}`, String(v)), en[vi] ?? vi);
+
+/** The app, in English, on the mock Rust side, with its first Shell tab spawned. */
+export async function bootApp(page: Page, fake: Fake = {}) {
+  await english(page);
+  await installTauri(page, fake);
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+}
