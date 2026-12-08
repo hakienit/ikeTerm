@@ -39,16 +39,18 @@ fn plain_text(s: &str) -> String {
 }
 
 /// The last proposal block of a plain run's answer: its items, and the answer without it (a line the agent wrote after it stays). `None`
-/// when it has none, or one that is not closed.
+/// when it has none, or one that is not closed. The list is read as one JSON value, so a prompt that holds a fenced code block does not
+/// end the block early.
 pub fn from_plain(text: &str) -> Option<(Vec<Value>, String)> {
     let at = text.rfind(SUBTASKS_FENCE)?;
     let inner = &text[at + SUBTASKS_FENCE.len()..];
-    let close = inner.find("```")?;
-    let items = match serde_json::from_str::<Value>(inner[..close].trim()) {
-        Ok(Value::Array(items)) => items,
-        _ => vec![],
+    let mut values = serde_json::Deserializer::from_str(inner).into_iter::<Value>();
+    let (items, rest) = match values.next() {
+        Some(Ok(v)) => (v.as_array().cloned().unwrap_or_default(), &inner[values.byte_offset()..]),
+        // not JSON: the block ends at its closing fence, and holds nothing
+        _ => (vec![], &inner[inner.find("```")?..]),
     };
-    let after = inner[close + 3..].trim();
+    let after = rest.trim_start().strip_prefix("```")?.trim();
     let before = text[..at].trim_end();
     Some((items, if after.is_empty() { before.to_string() } else { format!("{before}\n\n{after}") }))
 }
@@ -109,6 +111,10 @@ mod tests {
         assert_eq!(from_plain("ok\n```iketerm-subtasks\n{oops}\n```").unwrap(), (vec![], "ok".into()));
         // one that is not closed is not a block
         assert!(from_plain("ok\n```iketerm-subtasks\n[]").is_none());
+        // a prompt with a fenced code block in it does not end the block
+        let fenced = format!("ok\n```iketerm-subtasks\n{}\n```", json!([{ "title": "t", "prompt": "run ```sh\nls\n``` now" }]));
+        let (items, rest) = from_plain(&fenced).unwrap();
+        assert_eq!((items[0]["prompt"].as_str(), rest.as_str()), (Some("run ```sh\nls\n``` now"), "ok"));
         // a line after it stays in the answer
         let (items, rest) = from_plain("ok\n```iketerm-subtasks\n[{\"title\":\"t\",\"prompt\":\"p\"}]\n```\nThat is all.").unwrap();
         assert_eq!((items.len(), rest.as_str()), (1, "ok\n\nThat is all."));
