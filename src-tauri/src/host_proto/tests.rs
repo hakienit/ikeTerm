@@ -588,7 +588,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
     roundtrip(req(c));
     // a field it does not know is refused, not dropped: a start cannot carry what the shape does not have
     assert!(serde_json::from_value::<Command>(json!({ "cmd": "wfrun.start", "args": { "workflow": "w", "task": "t", "cwd": "/r", "steps": [] } })).is_err());
-    for (cmd, args) in [("wfrun.get", json!({ "id": "wr-1" })), ("wfrun.cancel", json!({ "id": "wr-1" })), ("wfrun.list", json!({ "workflow": "wf-1", "state": "failed", "limit": 5 }))] {
+    for (cmd, args) in [("wfrun.get", json!({ "id": "wr-1" })), ("wfrun.cancel", json!({ "id": "wr-1" })), ("wfrun.resume", json!({ "id": "wr-1" })), ("wfrun.list", json!({ "workflow": "wf-1", "state": "failed", "limit": 5 }))] {
         let c: Command = serde_json::from_value(json!({ "cmd": cmd, "args": args })).unwrap();
         assert_eq!(wire(&req(c.clone()))["cmd"], cmd);
         roundtrip(req(c));

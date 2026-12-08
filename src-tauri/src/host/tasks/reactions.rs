@@ -251,6 +251,14 @@ impl Tasks {
         }
     }
 
+    /// A run that ended goes on (`wfrun_resume`): its reactions know again how it runs, and an extension that started it does not react to it.
+    pub(super) fn reaction_resumed(&self, run: &str, start: WfRunStart, decided_by: &str) {
+        self.reactor.runs.lock().unwrap().insert(run.to_string(), Of { start: Some(start) });
+        if let Some(ext) = decided_by.strip_prefix("extension:") {
+            self.reactor.started_by.lock().unwrap().insert(run.to_string(), ext.to_string());
+        }
+    }
+
     /// The compiled module of an extension, if it has one.
     fn module_of(&self, id: &str) -> Result<Option<Module>, String> {
         let Some(bytes) = self.store.ext_module(id)? else { return Ok(None) };

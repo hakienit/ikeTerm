@@ -2220,6 +2220,23 @@ export const en: Record<string, string> = {
   "Giai đoạn {done}/{total}": "Stage {done}/{total}",
   "Chọn một lần chạy để xem các giai đoạn.": "Pick a run to see its stages.",
   "Hủy lần chạy": "Cancel run",
+  "Chạy tiếp từ bước hỏng": "Go on from the failed step",
+  "Chạy lại từ đầu": "Run again from the start",
+  "Chạy tiếp lần chạy này?": "Let this run go on?",
+  "Host chạy tiếp từ giai đoạn {stage}. Các giai đoạn đã xong giữ kết quả, và vẫn là đầu vào của giai đoạn sau.":
+    "The host goes on from stage {stage}. The stages that finished keep their results, which stay the input of the stage after.",
+  "Giai đoạn này là bước tay: nó chờ bạn đánh dấu xong một lần nữa.": "This stage is done by hand: it waits for you to mark it done again.",
+  "Chạy lại, mỗi bước trong một phiên Claude mới với cùng prompt: {roles}.": "Runs again, each step in a new Claude session with the same prompt: {roles}.",
+  "Các bước của giai đoạn này đã xong: host làm tiếp phần còn dở, vòng sửa hoặc cổng duyệt.":
+    "The steps of this stage are done: the host goes on with what is left, a fix round or a gate.",
+  "Bước hỏng có thể đã sửa file trong thư mục. Các thay đổi đó vẫn còn, và bước chạy lại làm việc trên chúng. Nếu một lần chạy khác đang dùng cùng thư mục, hai lần chạy có thể ghi đè lên nhau.":
+    "The failed step may have changed files in the folder. Those changes are still there, and the step that runs again works on them. If another run uses the same folder, the two runs may overwrite each other.",
+  "Cổng duyệt mà host đóng khi lần chạy dừng sẽ hỏi lại bạn. Cổng bạn đã duyệt giữ nguyên.":
+    "Gates the host closed when the run stopped are asked again. Gates you approved stand.",
+  "Chạy tiếp": "Go on",
+  "Một lần chạy mới, điền sẵn quy trình, việc, thư mục và cách chạy của lần chạy cũ. Bạn sửa được trước khi chạy.":
+    "A new run, filled in with the workflow, task, folder and settings of the old run. You can change them before it starts.",
+  "Quy trình của lần chạy cũ không còn trên host này: chọn một quy trình khác.": "The workflow of the old run is no longer on this host: pick another.",
   nhánh: "branch",
   "Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.": "The host runs the steps. You can close the app; the run goes on.",
   "{name} · {stages} giai đoạn, {steps} bước": "{name} · {stages} stages, {steps} steps",

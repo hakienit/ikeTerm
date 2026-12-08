@@ -142,6 +142,10 @@ pub enum Command {
     /// Stops a run: the steps that have not started will not, and the runs that are going are cancelled.
     #[serde(rename = "wfrun.cancel")]
     WfRunCancel(IdRef),
+    /// A run that failed or was cancelled goes on from the steps that did not succeed (IKE-233). The Desktop only, under the cap
+    /// `wfrun.resume`.
+    #[serde(rename = "wfrun.resume")]
+    WfRunResume(IdRef),
     /// Deletes a run that has ended, with its Tasks, Executions and gates. The Desktop only.
     WfRunDelete(IdRef),
     /// The user says a manual stage is done or failed (a client that said `desktop` only).
@@ -328,6 +332,8 @@ pub const CAP_PHONE_WEB: &str = "phone.web";
 pub const CAP_EVENTS_PAGE: &str = "events.page";
 /// `sandbox.*` (IKE-202). A host without it fences no run.
 pub const CAP_SANDBOX: &str = "sandbox";
+/// `wfrun.resume` (IKE-233): a run that failed or was cancelled goes on from its failed step.
+pub const CAP_WFRUN_RESUME: &str = "wfrun.resume";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// What a connection that said `desktop` is called until it proves it: everything but what only the Desktop may do.

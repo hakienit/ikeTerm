@@ -378,7 +378,7 @@ pub struct RunStage {
 }
 
 /// How the steps of a run were started: what `wfrun.start` gave for them. Kept with the run so it can say how it ran. Never the env, the
-/// account or the Grant.
+/// account or the Grant. What `wfrun.resume` (IKE-233) needs to run the steps again as they ran is here too.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RunSettings {
@@ -390,6 +390,20 @@ pub struct RunSettings {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The runtime of the steps. Every run kept since a run could go on has it: a run without it cannot go on, only start again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_parallel: Option<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agents: BTreeMap<String, String>,
+    /// The extension the workflow came with: a run goes on only while that extension is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+    /// The start gave variables (to set or to remove) or an account, which the host never keeps, not even their names: the run cannot go on
+    /// as it ran, only start again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unkept: bool,
 }
 
 /// One run of a workflow. A list and a push leave out the stages; `wfrun.get` has them.

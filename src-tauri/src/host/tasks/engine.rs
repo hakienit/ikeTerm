@@ -34,6 +34,9 @@ const NOTE_MAX: usize = 300;
 const HAND_NOTE_MAX: usize = 4096;
 /// The note of a manual step the user closed with no words of their own.
 const BY_HAND: &str = "done by hand";
+/// The notes of a stage the user said no to: a run that ended on them has no failed step to run again.
+const GATE_REJECTED: &str = "the user rejected the gate of the stage";
+const GATE_BEFORE_REJECTED: &str = "the user rejected the gate of the stage before";
 pub const PARALLEL_DEFAULT: u32 = 2;
 pub const PARALLEL_MAX: u32 = 4;
 
@@ -57,6 +60,10 @@ pub(super) struct RunCtx {
     roles: Vec<Role>,
     task: String,
     ticket: String,
+    /// The extension the workflow came with.
+    extension: Option<String>,
+    /// The Tasks a resumed run runs again (`wfrun_resume`): each gets a new Execution once, then leaves the set.
+    retry: std::collections::BTreeSet<String>,
 }
 
 impl RunCtx {
@@ -152,17 +159,6 @@ impl Tasks {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
         let workflow = self.workflow_get(&a.workflow)?;
-        // a workflow that came with an extension runs within what the user approved for it (Phase 6, G1)
-        let ext = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.workflows.contains(&workflow.id));
-        if let Some(ext) = &ext {
-            wf::within_extension(a.permissions.as_ref(), &ext.permissions).map_err(|e| err(ErrorCode::Forbidden, e))?;
-            if a.grant.is_some() {
-                return Err(err(ErrorCode::Forbidden, "an extension's workflow runs under the permissions approved for it, not a Grant"));
-            }
-            if let Some(k) = a.env.keys().find(|k| !ext.permissions.env.contains(k)) {
-                return Err(err(ErrorCode::Forbidden, format!("the extension did not ask for the variable {k}")));
-            }
-        }
         let job = a.task.trim();
         if job.is_empty() || job.len() > TASK_MAX {
             return Err(bad(format!("the task is 1 to {TASK_MAX} bytes")));
@@ -177,43 +173,7 @@ impl Tasks {
         }
         let used = wf::roles_used(&workflow);
         let roles: Vec<Role> = self.store.wf_roles().map_err(from_store)?.into_iter().filter(|r| used.contains(&r.id)).collect();
-        // the MCP servers of the extension, for the steps of a role that names them (G2)
-        let mcp: BTreeMap<String, (String, Vec<String>)> = ext
-            .as_ref()
-            .map(|e| {
-                let names = |r: &Role| e.mcp.iter().filter(|s| r.mcp.contains(&s.name)).map(|s| s.name.clone()).collect();
-                roles.iter().filter_map(|r| wf::step_mcp_config(&e.mcp, r).map(|c| (r.id.clone(), (c, names(r))))).collect()
-            })
-            .unwrap_or_default();
-        let ctx = RunCtx {
-            mcp,
-            runtime: a.runtime.clone().unwrap_or_else(|| "claude".into()),
-            model: a.model.clone(),
-            effort: a.effort.clone(),
-            account: a.account.clone(),
-            env: a.env.clone(),
-            env_remove: a.env_remove.clone(),
-            permissions: a.permissions.clone(),
-            limits: a.limits.clone(),
-            max_parallel: a.max_parallel.unwrap_or(PARALLEL_DEFAULT).clamp(1, PARALLEL_MAX) as usize,
-            agents: a.agents.clone(),
-            workflow: workflow.clone(),
-            roles,
-            task: job.to_string(),
-            ticket: ticket.to_string(),
-        };
-        if ctx.runtime == "terminal" || self.registry.caps(&ctx.runtime).is_none() {
-            return Err(bad(format!("no runtime {} to run the steps on", ctx.runtime)));
-        }
-        if a.effort.as_deref().is_some_and(|e| e.is_empty() || e.len() > 20 || !e.chars().all(|c| c.is_ascii_alphanumeric())) {
-            return Err(bad("the effort is one plain word"));
-        }
-        if a.agents.len() > wf::ROLES_MAX || a.agents.iter().any(|(r, n)| !wf::plain_id(r) || !wf::plain_word(n)) {
-            return Err(bad("an agent is one plain word, for a role id"));
-        }
-        if !a.agents.is_empty() && !matches!(ctx.runtime.as_str(), "claude" | "fake") {
-            return Err(bad(format!("the {} runtime does not work as a repo agent", ctx.runtime)));
-        }
+        let ctx = self.run_ctx(a, workflow.clone(), roles, job, ticket)?;
         if let Some(g) = &a.grant {
             grant::validate(g).map_err(|m| bad(format!("the grant is not sound: {m}")))?;
         }
@@ -234,7 +194,18 @@ impl Tasks {
             .iter()
             .map(|s| crate::host::store::RunStageSeed { id: s.id.clone(), name: s.name.clone(), manual: s.mode == StageMode::Manual, steps: s.steps.iter().map(|p| (p.id.clone(), p.role.clone())).collect() })
             .collect();
-        let settings = serde_json::to_string(&RunSettings { permissions: a.permissions.clone(), limits: a.limits.clone(), model: a.model.clone(), effort: a.effort.clone() }).unwrap_or_default();
+        let settings = RunSettings {
+            permissions: a.permissions.clone(),
+            limits: a.limits.clone(),
+            model: a.model.clone(),
+            effort: a.effort.clone(),
+            runtime: Some(ctx.runtime.clone()),
+            max_parallel: Some(ctx.max_parallel as u32),
+            agents: a.agents.clone(),
+            extension: ctx.extension.clone(),
+            unkept: !a.env.is_empty() || !a.env_remove.is_empty() || a.account.is_some(),
+        };
+        let settings = serde_json::to_string(&settings).unwrap_or_default();
         let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }) {
             Ok(r) => r,
             Err(e) => {
@@ -246,6 +217,157 @@ impl Tasks {
         self.wf_runs.lock().unwrap().insert(run.id.clone(), ctx);
         self.announce_run("wfrun.started", &root, &run, None);
         self.kick_run(&run.id);
+        Ok(run)
+    }
+
+    /// How the steps of a run go, checked: against the extension the workflow came with as it is now (Phase 6, G1), and the runtime, effort
+    /// and agents asked for. For a start and for a run that goes on.
+    fn run_ctx(&self, a: &WfRunStart, workflow: Workflow, roles: Vec<Role>, job: &str, ticket: &str) -> Result<RunCtx, ErrorBody> {
+        // a workflow that came with an extension runs within what the user approved for it
+        let ext = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.workflows.contains(&workflow.id));
+        if let Some(ext) = &ext {
+            wf::within_extension(a.permissions.as_ref(), &ext.permissions).map_err(|e| err(ErrorCode::Forbidden, e))?;
+            if a.grant.is_some() {
+                return Err(err(ErrorCode::Forbidden, "an extension's workflow runs under the permissions approved for it, not a Grant"));
+            }
+            if let Some(k) = a.env.keys().find(|k| !ext.permissions.env.contains(k)) {
+                return Err(err(ErrorCode::Forbidden, format!("the extension did not ask for the variable {k}")));
+            }
+        }
+        // the MCP servers of the extension, for the steps of a role that names them (G2)
+        let mcp: BTreeMap<String, (String, Vec<String>)> = ext
+            .as_ref()
+            .map(|e| {
+                let names = |r: &Role| e.mcp.iter().filter(|s| r.mcp.contains(&s.name)).map(|s| s.name.clone()).collect();
+                roles.iter().filter_map(|r| wf::step_mcp_config(&e.mcp, r).map(|c| (r.id.clone(), (c, names(r))))).collect()
+            })
+            .unwrap_or_default();
+        let ctx = RunCtx {
+            mcp,
+            runtime: a.runtime.clone().unwrap_or_else(|| "claude".into()),
+            model: a.model.clone(),
+            effort: a.effort.clone(),
+            account: a.account.clone(),
+            env: a.env.clone(),
+            env_remove: a.env_remove.clone(),
+            permissions: a.permissions.clone(),
+            limits: a.limits.clone(),
+            max_parallel: a.max_parallel.unwrap_or(PARALLEL_DEFAULT).clamp(1, PARALLEL_MAX) as usize,
+            agents: a.agents.clone(),
+            workflow,
+            roles,
+            task: job.to_string(),
+            ticket: ticket.to_string(),
+            extension: ext.map(|e| e.id),
+            retry: Default::default(),
+        };
+        if ctx.runtime == "terminal" || self.registry.caps(&ctx.runtime).is_none() {
+            return Err(bad(format!("no runtime {} to run the steps on", ctx.runtime)));
+        }
+        if a.effort.as_deref().is_some_and(|e| e.is_empty() || e.len() > 20 || !e.chars().all(|c| c.is_ascii_alphanumeric())) {
+            return Err(bad("the effort is one plain word"));
+        }
+        if a.agents.len() > wf::ROLES_MAX || a.agents.iter().any(|(r, n)| !wf::plain_id(r) || !wf::plain_word(n)) {
+            return Err(bad("an agent is one plain word, for a role id"));
+        }
+        if !a.agents.is_empty() && !matches!(ctx.runtime.as_str(), "claude" | "fake") {
+            return Err(bad(format!("the {} runtime does not work as a repo agent", ctx.runtime)));
+        }
+        Ok(ctx)
+    }
+
+    /// The user lets a run that failed or was cancelled go on (IKE-233), from the Desktop only. The stages that succeeded stand; from the
+    /// first that did not, every step that did not succeed runs again: a step that had a Task gets a new Execution of it, in a new session,
+    /// with the same prompt. The steps run as the run kept it (the workflow and roles as they were, the settings it started with), and the
+    /// extension the workflow came with is asked again as it is now. A run started with variables (to set or to remove) or an account cannot
+    /// go on: the host never kept them. Nor can a run the user stopped with a "no" (a rejected gate) or that ended with defects left: it has no failed step.
+    pub fn wfrun_resume(&self, id: &str, client: &str) -> Result<WorkflowRun, ErrorBody> {
+        if client != CLIENT_DESKTOP {
+            return Err(err(ErrorCode::Forbidden, "a run goes on from the Desktop"));
+        }
+        let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        if self.host.is_stopping() {
+            return Err(err(ErrorCode::HostStopping, "the host is stopping"));
+        }
+        let run = self.wfrun_get(id)?;
+        if !matches!(run.state, WfState::Failed | WfState::Cancelled) {
+            return Err(err(ErrorCode::Exists, format!("run {id} is {}: only a run that failed or was cancelled goes on", run.state.as_str())));
+        }
+        let s = run.settings.clone().unwrap_or_default();
+        if s.runtime.is_none() {
+            return Err(bad("this run began before the host kept how its steps run: start it again"));
+        }
+        if s.unkept {
+            return Err(bad("this run was started with variables or an account, which the host does not keep: start it again"));
+        }
+        let Some(si) = run.stages.iter().position(|st| st.state != StepState::Succeeded) else {
+            return Err(bad("every stage of this run succeeded"));
+        };
+        let broken = &run.stages[si];
+        if broken.state == StepState::DefectsLeft || matches!(broken.note.as_deref(), Some(GATE_REJECTED | GATE_BEFORE_REJECTED)) {
+            return Err(bad("this run ended on a rejected gate or with defects left: there is no failed step to run again. Start it again"));
+        }
+        #[derive(serde::Deserialize)]
+        struct Kept {
+            workflow: Workflow,
+            roles: Vec<Role>,
+        }
+        let kept: Kept = serde_json::from_str(&self.store.wfrun_snapshot(id).map_err(from_store)?).map_err(|_| bad("the workflow this run kept cannot be read: start it again"))?;
+        let root = self.task(&run.task_id)?;
+        let a = WfRunStart {
+            workflow: kept.workflow.id.clone(),
+            task: root.prompt.clone(),
+            ticket: run.ticket.clone(),
+            cwd: root.cwd.clone(),
+            runtime: s.runtime.clone(),
+            model: s.model.clone(),
+            effort: s.effort.clone(),
+            permissions: s.permissions.clone(),
+            limits: s.limits.clone(),
+            agents: s.agents.clone(),
+            max_parallel: s.max_parallel,
+            ..Default::default()
+        };
+        let mut ctx = self.run_ctx(&a, kept.workflow, kept.roles, &a.task, &a.ticket)?;
+        if ctx.extension != s.extension {
+            return Err(err(ErrorCode::Forbidden, "the extension this workflow came with is not there as it was: start the run again"));
+        }
+        // The Tasks to run again: of the steps that did not succeed, and the fixer of the round, unless what it gave holds. None may be going:
+        // a cancelled run's processes may still be going away.
+        let mut retry = vec![];
+        for st in &run.stages[si..] {
+            let fixer = self.store.task_of_run_step(id, &st.id, FIXER, st.round).map_err(from_store)?;
+            let steps = st.steps.iter().filter(|p| p.state != StepState::Succeeded).filter_map(|p| p.task.as_deref().and_then(|t| self.task(t).ok()));
+            for t in steps.chain(fixer) {
+                if self.store.executions_of(&t.id).map_err(from_store)?.iter().any(|e| matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)) {
+                    return Err(err(ErrorCode::Exists, "a step of this run is still stopping: try again in a moment"));
+                }
+                if !(t.observed == TaskObserved::Succeeded && self.answer_of(&t.id).is_ok()) {
+                    retry.push(t);
+                }
+            }
+        }
+        let stages: Vec<String> = run.stages[si..].iter().map(|st| st.id.clone()).collect();
+        if !self.store.wfrun_resume(id, &[WfState::Failed, WfState::Cancelled], &stages).map_err(from_store)? {
+            return Err(err(ErrorCode::Exists, format!("run {id} is going already")));
+        }
+        // a step the cancel stopped is the user's work again
+        for t in retry.iter().filter(|t| t.desired == TaskDesired::Cancelled) {
+            let observed = observe(TaskDesired::Active, &self.store.executions_of(&t.id).unwrap_or_default());
+            if self.store.task_set(&t.id, Some(TaskDesired::Active), Some(observed)).is_ok()
+                && let Ok(t) = self.task(&t.id)
+            {
+                self.announce("task.updated", &t, None);
+            }
+        }
+        ctx.retry = retry.into_iter().map(|t| t.id).collect();
+        self.reaction_resumed(id, ctx.template(), &run.decided_by);
+        // in memory before the pass, as at a start
+        self.wf_runs.lock().unwrap().insert(id.to_string(), ctx);
+        let run = self.wfrun_get(id)?;
+        // only the Desktop gets here: the kind says who decided
+        self.announce_run("wfrun.resumed", &root, &run, Some((&stages[0], None, StepState::Pending)));
+        self.kick_run(id);
         Ok(run)
     }
 
@@ -391,6 +513,10 @@ impl Tasks {
                 continue;
             }
             let Some(t) = stages[si].steps[pi].task.as_deref().and_then(|id| self.task(id).ok()) else { continue };
+            // a Task a resumed run runs again says where the step stands only once it has its new Execution
+            if ctx.retry.contains(&t.id) {
+                continue;
+            }
             let now = of_task(&t);
             if now != stages[si].steps[pi].state {
                 let (sid, pid) = (stages[si].id.clone(), stages[si].steps[pi].id.clone());
@@ -497,7 +623,7 @@ impl Tasks {
                     stages[si].steps[pi].state = StepState::Skipped;
                 }
                 // the stage that was never let in is `skipped` (the run fails, because the user said no to what came before it)
-                self.set_at(root, run, &sid, None, StepState::Skipped, Some("the user rejected the gate of the stage before"));
+                self.set_at(root, run, &sid, None, StepState::Skipped, Some(GATE_BEFORE_REJECTED));
                 stages[si].state = StepState::Skipped;
                 return Err(Flow::Broken { going: false });
             }
@@ -550,12 +676,16 @@ impl Tasks {
             Ok(t) => t,
             Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
         };
-        let Some(task) = task else {
-            let text = steprun::fix_text(&stages[si].name, round, blocking, &ctx.task, &ctx.ticket);
-            return match self.launch_task(root, run, ctx, &stages[si], FIXER, &fl.fixer, &text, "") {
-                Launch::Started => Flow::Wait,
-                Launch::Failed(why) => self.stage_fail(root, run, stages, si, StepState::Failed, &why),
-            };
+        // none yet, or one a resumed run runs again: it is started
+        let task = match task {
+            Some(t) if !ctx.retry.contains(&t.id) => t,
+            _ => {
+                let text = steprun::fix_text(&stages[si].name, round, blocking, &ctx.task, &ctx.ticket);
+                return match self.launch_task(root, run, ctx, &stages[si], FIXER, &fl.fixer, &text, "") {
+                    Launch::Started => Flow::Wait,
+                    Launch::Failed(why) => self.stage_fail(root, run, stages, si, StepState::Failed, &why),
+                };
+            }
         };
         match of_task(&task) {
             StepState::Pending | StepState::Running => Flow::Wait,
@@ -595,7 +725,7 @@ impl Tasks {
                     }
                     match gate.state {
                         GateState::Pending => return Flow::Wait,
-                        GateState::Rejected => return self.stage_fail(root, run, stages, si, StepState::Failed, "the user rejected the gate of the stage"),
+                        GateState::Rejected => return self.stage_fail(root, run, stages, si, StepState::Failed, GATE_REJECTED),
                         GateState::Approved => {}
                     }
                 }
@@ -820,7 +950,12 @@ impl Tasks {
         if start.effort.is_none() && start.agent.is_none() {
             start.effort = ctx.roles.iter().find(|r| r.id == role_id).and_then(|r| r.effort.clone());
         }
-        match self.start_run(&start, &ctx.runtime, Purpose::Step) {
+        let started = self.start_run(&start, &ctx.runtime, Purpose::Step);
+        // run again once: from now on its Task says where the step stands
+        if let Some(c) = self.wf_runs.lock().unwrap().get_mut(&run.id) {
+            c.retry.remove(&child.id);
+        }
+        match started {
             Ok(_) => Launch::Started,
             Err(e) => Launch::Failed(cut_text(&e.message, NOTE_MAX)),
         }

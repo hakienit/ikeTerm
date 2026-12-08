@@ -319,6 +319,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Ô Ticket trong hộp Chạy workflow (khi giao từ Việc, hoặc workflow của ikeTerm): "Lấy từ ticket" tra bằng Tích hợp, điền tiêu đề và mô tả vào việc cần làm. Tra không ra thì báo đỏ "Không đọc được ticket này." (hoặc lỗi của lệnh). Mỗi lần tra mới xoá báo lỗi cũ.
 - Test e2e: `in the run dialog a failed ticket lookup says so, and a later good one clears the message`
 
+**W6. Chạy tiếp hoặc chạy lại lần chạy hỏng**
+
+- Khi: Lần chạy hỏng hay đã hủy, trong Agents › Quy trình
+- Kết quả: Hai nút cạnh "Xóa lần chạy". "Chạy tiếp từ bước hỏng" mở hộp xác nhận: giai đoạn chạy tiếp, các bước chạy lại, cách chạy (quyền, giới hạn, model), và nhắc rằng thay đổi của bước hỏng vẫn nằm trong thư mục, lần chạy khác dùng cùng thư mục có thể ghi đè. Bấm "Chạy tiếp" thì host chạy tiếp lần chạy cũ (FR-RT14). Nút này không hiện khi lần chạy bắt đầu với biến môi trường (đặt hay bỏ) hay account, còn blocker sau vòng sửa, hay host chưa ghi cách chạy. "Chạy lại từ đầu" mở hộp Chạy quy trình điền sẵn quy trình, việc, thư mục, ticket và cách chạy của lần chạy cũ; bấm Chạy thì tạo lần chạy mới. Quy trình cũ không còn trên host thì hộp không chọn quy trình nào thay, và báo người dùng chọn.
+- Test e2e: `Agents, Quy trình: a failed run goes on from its failed step after a confirm, or starts again from the start filled in (IKE-233)`
+
 ### FR-T. Việc: ticket và Bảng việc
 
 **T1. Danh sách hoặc Bảng**

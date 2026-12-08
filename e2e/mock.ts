@@ -1038,6 +1038,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return null;
       },
       wfrun_cancel: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
+      // the run goes on: what the page shows next is the host's answer, a run that is going again
+      wfrun_resume: (a) => {
+        const run = (runsOf(a) ?? []).find((r: any) => r.id === a.id);
+        if (!run) throw `no run ${a.id}`;
+        run.state = "running";
+        delete run.endedAt;
+        return run;
+      },
       wfrun_stage_done: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
       gate_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.gates ?? []) : (state.wfGates ?? [])),
       gate_decide: (a) => {

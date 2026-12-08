@@ -46,8 +46,11 @@ export type WorkflowRun = {
   stages: RunStage[];
 };
 
-/** What the host keeps of `wfrun_start` for a run: never the env, the account or a Grant. */
-export type StartedWith = { permissions?: Permissions; limits?: Limits; model?: string; effort?: string };
+/**
+ * What the host keeps of `wfrun_start` for a run: never the env, the account or a Grant. `runtime` is kept by a host that lets a run go on
+ * (IKE-233); `unkept`: the run was started with variables (to set or to remove) or an account, so it cannot go on as it ran.
+ */
+export type StartedWith = { permissions?: Permissions; limits?: Limits; model?: string; effort?: string; runtime?: string; unkept?: boolean };
 
 /** `extension`: the extension it came with, whose approved permissions a run stays within. */
 export type WorkflowSummary = { id: string; name: string; description: string; stages: number; steps: number; builtin: boolean; extension?: string };
@@ -249,6 +252,23 @@ export const applyRunEvent = (runs: WorkflowRun[], e: { kind: string; run?: Work
   if (!e.kind.startsWith("wfrun.") || !run) return runs;
   return runs.some((r) => r.id === run.id) ? runs.map((r) => (r.id === run.id ? run : r)) : [run, ...runs];
 };
+
+/** A run started again from the start (IKE-233): the Run dialog opens with what it ran, each field still the user's to change. */
+export type AgainRun = { hostId: string; workflow: string; task: string; cwd: string; ticket: string; settings?: StartedWith };
+
+/** What going on from the failed step runs again (IKE-233): the first stage that did not succeed, and its steps that did not. */
+export function resumeFrom(run: Pick<WorkflowRun, "stages">): { stage: RunStage; steps: RunStage["steps"] } | null {
+  const stage = run.stages.find((s) => s.state !== "succeeded");
+  return stage ? { stage, steps: stage.steps.filter((p) => p.state !== "succeeded") } : null;
+}
+
+/**
+ * Whether a run may go on from its failed step: it failed or was cancelled, on a host that kept how it ran (a host that keeps the runtime is one
+ * that lets a run go on), without variables or an account, and not with defects left. The host checks it all again, and refuses a run that
+ * ended on a gate the user rejected.
+ */
+export const resumable = (run: Pick<WorkflowRun, "state" | "settings" | "stages">) =>
+  (run.state === "failed" || run.state === "cancelled") && !!run.settings?.runtime && !run.settings.unkept && resumeFrom(run)?.stage.state !== "defects_left";
 
 /** The stage a running run is in: the first that has not ended. */
 export const currentStage = (run: Pick<WorkflowRun, "stages">): RunStage | null =>

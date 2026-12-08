@@ -598,6 +598,18 @@ impl LinkCore {
         self.workflowed()?.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: id.to_string() })).map(|o| o.run).map_err(failed)
     }
 
+    /// A run that failed or was cancelled goes on from its failed step (IKE-233): a host that knows `wfrun.resume`.
+    pub fn wfrun_resume(&self, id: &str) -> Result<WorkflowRun, String> {
+        let client = self.workflowed()?;
+        if !client.hello.caps.iter().any(|c| c == CAP_WFRUN_RESUME) {
+            return Err(crate::lang::tr(
+                "host này chưa chạy tiếp được lần chạy hỏng; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host cannot let a failed run go on yet; stop its terminals and open ikeTerm again to use the new host",
+            ));
+        }
+        client.call::<WfRunOk>(Command::WfRunResume(IdRef { id: id.to_string() })).map(|o| o.run).map_err(failed)
+    }
+
     /// The user says a manual stage is done or failed.
     pub fn wfrun_stage_done(&self, a: WfStageDone) -> Result<WorkflowRun, String> {
         self.workflowed()?.call::<WfRunOk>(Command::WfRunStageDone(a)).map(|o| o.run).map_err(failed)
@@ -1427,6 +1439,12 @@ pub fn wfrun_list(link: State<HostLink>, host_id: Option<String>, workflow: Opti
 #[tauri::command(async)]
 pub fn wfrun_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowRun, String> {
     link.core_for(host_id.as_deref())?.wfrun_cancel(&id)
+}
+
+/// The user lets a failed or cancelled run go on. The page calls this only from what the user confirmed.
+#[tauri::command(async)]
+pub fn wfrun_resume(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<WorkflowRun, String> {
+    link.core_for(host_id.as_deref())?.wfrun_resume(&id)
 }
 
 /// The user's word that a manual stage is done (`ok`) or failed. The page calls this only from what the user clicked.

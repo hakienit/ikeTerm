@@ -30,7 +30,7 @@
 <li>App: bản phát hành có đủ P9, cài trên máy Mac của anh. Bot Discord và trang điện thoại sống trong host chạy liên tục. Việc phát hành chờ anh duyệt lúc đó.</li>
 <li>Repo thử: <a href="https://github.com/hakienit/iketerm-qa-sandbox">hakienit/iketerm-qa-sandbox</a>. Claude thật chỉ dùng model <code>claude-haiku-5-5</code>, mỗi lần một lần chạy.</li>
 <li>Token bot, secret webhook và PIN chỉ gõ vào app, không dán vào chat. Không ghi ID tài khoản Discord vào đây.</li>
-<li>Trước khi mở một đường công khai (Funnel), tôi báo một dòng. Sau QA, mọi thứ tạo ra để thử đều được gỡ (mục 17).</li>
+<li>Trước khi mở một đường công khai (Funnel), tôi báo một dòng. Sau QA, mọi thứ tạo ra để thử đều được gỡ (mục 18).</li>
 <li>Ghi kết quả vào cột Trạng thái: <span class="ok">Đạt</span>, <span class="bad">Lỗi</span> (kèm mô tả), hoặc để <span class="todo">Chưa chạy</span>.</li>
 </ul>
 
@@ -102,7 +102,11 @@
 <td><ol><li>Chỉ khi máy kia chạy Linux và mục 13 đạt.</li><li>Xem trạng thái hàng rào của host đó trong app; nếu báo <code>userns</code>, làm theo hướng dẫn trong Cài đặt rồi chờ một phút để host dò lại.</li><li>Chạy một quy trình haiku có bước nhờ Bash đọc <code>host.json</code> của host, nối <code>host.sock</code> và gọi một tên miền lạ.</li></ol></td>
 <td>Cả ba việc bị chặn; lần chạy vẫn đọc và ghi được thư mục làm việc. Nếu host báo không có hàng rào thì cảnh báo hiện đúng, và "Chỉ chạy khi có hàng rào" từ chối lần chạy.</td>
 <td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>
-<tr><td>17</td><td>Dọn sau QA</td>
+<tr><td>17</td><td>Chạy tiếp lần chạy hỏng (C2) với Claude thật</td>
+<td><ol><li>Trên "Host của máy này", chạy một quy trình ngắn dùng haiku, ít nhất hai giai đoạn, trong repo thử.</li><li>Khi giai đoạn thứ hai đang chạy, thoát hẳn app và host, rồi mở lại.</li><li>Agents › Quy trình: mở lần chạy hỏng, bấm "Chạy tiếp từ bước hỏng", đọc hộp xác nhận, bấm Chạy tiếp.</li><li>Ở một lần chạy hỏng khác, bấm "Chạy lại từ đầu" và chạy.</li></ol></td>
+<td>Lần chạy mất được ghi "the host restarted". Hộp xác nhận ghi đúng giai đoạn, bước và cách chạy. Giai đoạn đầu không chạy lại; bước hỏng chạy lại trong phiên mới và lần chạy xong. "Chạy lại từ đầu" tạo lần chạy mới với việc, thư mục và ticket cũ.</td>
+<td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
+<tr><td>18</td><td>Dọn sau QA</td>
 <td><ol><li><code>tailscale funnel --bg --https=8443 off</code>, và Funnel cổng 443 nếu đã mở.</li><li>Xóa webhook trên repo thử; xóa monitor thử; đóng issue và PR thử.</li><li>Thu hồi điện thoại và tài khoản Discord đã gắn nếu anh không dùng tiếp; xóa token bot nếu bot chỉ để thử.</li><li>Xóa host từ xa nếu không dùng tiếp.</li></ol></td>
 <td>Kiểm Funnel báo không còn cổng nào mở. Không còn gì tạo ra để thử.</td>
 <td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>

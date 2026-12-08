@@ -1049,6 +1049,30 @@ impl Store {
         tx.commit().map_err(db_err)
     }
 
+    /// The workflow and roles a run kept when it began (JSON).
+    pub fn wfrun_snapshot(&self, id: &str) -> Result<String, String> {
+        self.conn.lock().unwrap().query_row("SELECT snapshot FROM wf_runs WHERE id = ?1", [id], |r| r.get(0)).map_err(db_err)
+    }
+
+    /// A run that ended goes on (`wfrun.resume`, IKE-233), together or not at all: it is `running` again with no end; the `stages` given are
+    /// `pending` with no note, and so are their steps that did not succeed; the stage gates the host closed when the run ended are deleted,
+    /// so they are asked again (those the user decided stay). False: the run was in none of the states `from`, and nothing changed.
+    pub fn wfrun_resume(&self, id: &str, from: &[RunState], stages: &[String]) -> Result<bool, String> {
+        let list = from.iter().map(|s| format!("'{}'", s.as_str())).collect::<Vec<_>>().join(",");
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        if tx.execute(&format!("UPDATE wf_runs SET state = 'running', ended_at = NULL WHERE id = ?1 AND state IN ({list})"), [id]).map_err(db_err)? == 0 {
+            return Ok(false);
+        }
+        for st in stages {
+            tx.execute("UPDATE wf_run_stages SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2", params![id, st]).map_err(db_err)?;
+            tx.execute("UPDATE wf_run_steps SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2 AND state != 'succeeded'", params![id, st]).map_err(db_err)?;
+        }
+        tx.execute("DELETE FROM gates WHERE kind = 'stage' AND run_id = ?1 AND state = 'rejected' AND decided_by = 'host'", [id]).map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(true)
+    }
+
     /// The gate that ends a stage of a run, made `pending` for the root Task of the run when there is none. True when this call made it.
     pub fn gate_ensure_stage(&self, task_id: &str, run: &str, stage: &str, label: &str) -> Result<(Gate, bool), String> {
         let c = self.conn.lock().unwrap();
@@ -2269,7 +2293,7 @@ mod tests {
         let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
         let made = |settings: &str| s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings, stages: &stages }).unwrap();
-        let kept = RunSettings { permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] }), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), model: Some("haiku".into()), effort: Some("low".into()) };
+        let kept = RunSettings { permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] }), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), model: Some("haiku".into()), effort: Some("low".into()), ..Default::default() };
         let run = made(&serde_json::to_string(&kept).unwrap());
         assert_eq!(run.settings, Some(kept.clone()));
         assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().settings, Some(kept.clone()), "read again, it is the same");

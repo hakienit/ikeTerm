@@ -12,6 +12,7 @@ import {
   runArgs,
   runKey,
   shouldImport,
+  type AgainRun,
   type ConnState,
   type HostRun,
   type RunStartOptions,
@@ -231,6 +232,19 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     error,
     select,
     cancel: (run: HostRun) => act(run.hostId, "wfrun_cancel", { id: run.id }),
+    /** A run that failed or was cancelled goes on from its failed step (IKE-233): only after the user confirmed it. */
+    resume: (run: HostRun) => act(run.hostId, "wfrun_resume", { id: run.id }),
+    /** What "run again from the start" fills the Run dialog with: the run's workflow, ticket and settings, and its task and folder (its root Task). */
+    again: async (run: HostRun): Promise<AgainRun | null> => {
+      setError(null);
+      try {
+        const { task } = await call<{ task: { prompt: string; cwd: string } }>(run.hostId, "task_get", { id: run.taskId });
+        return { hostId: run.hostId, workflow: run.workflowId, task: task.prompt, cwd: task.cwd, ticket: run.ticket, settings: run.settings };
+      } catch (e) {
+        setError(String(e));
+        return null;
+      }
+    },
     /** Deletes a run that has ended, with its Tasks and results; the list drops it and a picked run is let go. */
     remove: async (run: HostRun) => {
       setError(null);

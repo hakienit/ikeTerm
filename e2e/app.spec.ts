@@ -9579,6 +9579,90 @@ test("Agents, Quy trình: the Framework goes to a host that has no workflow once
   await expect(page.getByRole("textbox", { name: "Lệnh được chạy" })).toHaveValue("Bash(git status)\nBash(npm test)");
 });
 
+test("Agents, Quy trình: a failed run goes on from its failed step after a confirm, or starts again from the start filled in (IKE-233)", async ({ page }) => {
+  const step = (id: string, state: string, note?: string) => ({ id, role: "dev", state, ...(note ? { note } : {}) });
+  const settings = {
+    permissions: { mode: "acceptEdits", deny: ["Bash"] },
+    limits: { maxTurns: 25, maxSeconds: 600 },
+    model: "haiku",
+    runtime: "claude",
+    maxParallel: 2,
+  };
+  const failed = {
+    id: "wr-2",
+    workflowId: "wf",
+    name: "Feature to MR",
+    taskId: "tk-root",
+    state: "failed",
+    ticket: "IKE-7",
+    createdAt: "2026-12-08T10:00:00Z",
+    endedAt: "2026-12-08T10:05:00Z",
+    decidedBy: "desktop",
+    trace: {},
+    settings,
+    stages: [
+      { id: "build", name: "Build", state: "succeeded", round: 0, manual: false, steps: [step("a", "succeeded")] },
+      { id: "check", name: "Kiểm thử", state: "failed", round: 0, manual: false, steps: [step("c", "failed", "the host restarted")] },
+      { id: "ship", name: "Ship", state: "skipped", round: 0, manual: false, steps: [step("d", "skipped")] },
+    ],
+  };
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [{ id: "wf", name: "Feature to MR", description: "", stages: 3, steps: 3, builtin: false }],
+    wfRuns: [failed, { ...failed, id: "wr-3", name: "With variables", settings: { ...settings, unkept: true } }],
+    hostTasks: [
+      {
+        id: "tk-root",
+        title: "Feature to MR: IKE-7",
+        prompt: "Fix the login bug",
+        cwd: "/work/app",
+        desired: "active",
+        observed: "new",
+        createdAt: "2026-12-08T10:00:00Z",
+        updatedAt: "2026-12-08T10:00:00Z",
+      },
+    ],
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  const view = page.getByTestId("workflow-runs");
+  // a run started with variables cannot go on as it ran: only "start again" is offered
+  await view.getByTestId("run-wr-3").click();
+  await expect(view.getByRole("button", { name: "Chạy lại từ đầu" })).toBeVisible();
+  await expect(view.getByRole("button", { name: "Chạy tiếp từ bước hỏng" })).toHaveCount(0);
+  // go on: the confirm names the stage and the steps that run again, how they run, and that the failed step's edits are in the folder
+  await view.getByTestId("run-wr-2").click();
+  await view.getByRole("button", { name: "Chạy tiếp từ bước hỏng" }).click();
+  const confirm = page.getByRole("dialog");
+  await expect(confirm).toContainText("Host chạy tiếp từ giai đoạn Kiểm thử");
+  await expect(confirm.getByTestId("resume-what")).toContainText("Chạy lại, mỗi bước trong một phiên Claude mới với cùng prompt");
+  await expect(confirm.getByTestId("run-how")).toHaveText("Cho sửa tệp · 25 lượt · 600 giây · haiku · effort theo role");
+  await expect(confirm).toContainText("Các thay đổi đó vẫn còn");
+  await confirm.getByRole("button", { name: "Hủy", exact: true }).click();
+  expect(await callsTo(page, "wfrun_resume")).toHaveLength(0);
+  await view.getByRole("button", { name: "Chạy tiếp từ bước hỏng" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Chạy tiếp", exact: true }).click();
+  expect((await callsTo(page, "wfrun_resume")).at(-1)?.args).toEqual({ id: "wr-2" });
+  await expect(view.getByRole("button", { name: "Hủy lần chạy" })).toBeVisible();
+  // start again: a new run, filled in from the old one, the ticket kept
+  await view.getByTestId("run-wr-3").click();
+  await view.getByRole("button", { name: "Chạy lại từ đầu" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Chạy lại từ đầu" })).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Việc cần làm" })).toHaveValue("Fix the login bug");
+  await expect(dialog).toContainText("Ticket: IKE-7");
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  const start = (await callsTo(page, "wfrun_start")).at(-1)?.args.start;
+  expect(start).toMatchObject({
+    workflow: "wf",
+    task: "Fix the login bug",
+    cwd: "/work/app",
+    ticket: "IKE-7",
+    model: "haiku",
+    permissions: { mode: "acceptEdits", deny: ["Bash"] },
+  });
+});
+
 test("Cài đặt, API: a token is made with its scopes, its secret shown once, and revoked", async ({ page }) => {
   await boot(page, { api: { tokens: [], requests: [] } } as any);
   await page.getByRole("button", { name: "Cài đặt" }).first().click();

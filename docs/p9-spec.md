@@ -254,3 +254,34 @@ Nợ từ QA P8: form quy tắc tự chạy không có ô model, nên QA phải 
 ### Giới hạn đã biết
 
 - Giới hạn số lượt và số giây mỗi bước chưa sửa được trong form quy tắc.
+
+## C2. Chạy tiếp lần chạy hỏng (IKE-233)
+
+Lần chạy quy trình hỏng (host khởi động lại, bước lỗi, hết lượt hay hết giờ, bị hủy) trước đây chỉ có thể xóa hoặc chạy lại bằng tay từ đầu.
+
+### Quyết định của người dùng (2026-12-08)
+
+1. **Mọi lần chạy hỏng.** Mất vì host khởi động lại, bước lỗi, hết giới hạn lượt hay thời gian, hoặc bị hủy: cùng một cách làm.
+2. **Chạy lại bước hỏng.** Bước hỏng chạy lại từ đầu trong phiên Claude mới, cùng prompt. Kết quả các giai đoạn đã xong được giữ và vẫn là đầu vào như cũ. Không phụ thuộc phiên cũ.
+3. **Có cả hai nút.** "Chạy tiếp từ bước hỏng" và "Chạy lại từ đầu".
+4. **Chỉ trên Desktop.**
+
+Mặc định khi thiết kế (người dùng có thể đổi):
+
+- Lần chạy dừng vì người dùng từ chối cổng, hay còn blocker sau vòng sửa, không có bước hỏng để chạy lại: host từ chối "chạy tiếp", còn "chạy lại từ đầu".
+- Lần chạy bắt đầu với biến môi trường (đặt hay bỏ) hay account (host không giữ), hoặc từ trước khi host ghi cách chạy: chỉ chạy lại từ đầu.
+- Cổng mà host đóng khi lần chạy dừng được hỏi lại; cổng người dùng đã duyệt giữ nguyên.
+
+### Cách làm
+
+- Lệnh host `wfrun.resume`, chỉ Desktop, cap `wfrun.resume`. Lệnh chuyển lần chạy `failed` hay `cancelled` về `running` đúng một lần, trong một transaction: xóa thời điểm kết thúc, đặt các giai đoạn từ giai đoạn hỏng về `pending`, các bước chưa xong về `pending`, xóa cổng chặng mà host đã đóng.
+- Host dựng lại cách chạy từ snapshot workflow và role của lần chạy, và từ `settings`. `settings` nay ghi thêm runtime, số bước cùng lúc, agent của repo, extension, và cờ `unkept` khi lần chạy có biến (đặt hay bỏ) hay account. Tên biến cũng không được ghi. Extension được kiểm lại theo hiện tại.
+- Bước chưa xong có Task thì Task đó chạy thêm một Execution (phiên mới, cùng prompt); fixer của vòng đang dở cũng vậy. Task bị hủy cùng lần chạy được mở lại. Danh sách Task chạy lại nằm trong bộ nhớ của lần chạy, mỗi Task rời danh sách khi đã bắt đầu.
+- Sự kiện `wfrun.resumed` ghi chặng chạy tiếp.
+- Desktop: hai nút trên lần chạy hỏng hay đã hủy, hộp xác nhận cho "Chạy tiếp", và hộp Chạy quy trình điền sẵn cho "Chạy lại từ đầu".
+
+### Giới hạn đã biết
+
+- Execution mới ghi người quyết của lần chạy gốc; sự kiện `wfrun.resumed` cho biết Desktop quyết chạy tiếp.
+- Lần chạy dừng vì người dùng từ chối cổng `after_result` của một bước không chạy tiếp được.
+- Chưa thử với Claude thật.

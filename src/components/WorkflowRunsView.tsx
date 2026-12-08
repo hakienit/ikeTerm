@@ -28,11 +28,15 @@ import {
   howShort,
   levelOf,
   progress,
+  resumable,
+  resumeFrom,
   runKey,
   settingsArgs,
   settingsErrors,
+  settingsOf,
   waitingFor,
   LOCAL_HOST,
+  type AgainRun,
   type ConnState,
   type HostRun,
   type RunSettings,
@@ -103,6 +107,8 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
   const w = useWorkflowRuns(fw, ready, epoch);
   const [starting, setStarting] = useState(false);
   const [deleting, setDeleting] = useState<HostRun | null>(null);
+  const [resuming, setResuming] = useState<HostRun | null>(null);
+  const [again, setAgain] = useState<AgainRun | null>(null);
   if (w.supported === null) return null;
   if (!w.supported && w.hosts.length === 1)
     return (
@@ -281,9 +287,21 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                     </Button>
                   )}
                   {run.state !== "running" && (
-                    <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => setDeleting(run)}>
-                      {tr("Xóa lần chạy")}
-                    </Button>
+                    <span className="ml-auto flex shrink-0 gap-1.5">
+                      {resumable(run) && (
+                        <Button size="sm" onClick={() => setResuming(run)}>
+                          {tr("Chạy tiếp từ bước hỏng")}
+                        </Button>
+                      )}
+                      {run.state !== "done" && (
+                        <Button size="sm" variant="outline" onClick={() => void w.again(run).then((a) => a && setAgain(a))}>
+                          {tr("Chạy lại từ đầu")}
+                        </Button>
+                      )}
+                      <Button size="sm" variant="outline" className="text-state-error" onClick={() => setDeleting(run)}>
+                        {tr("Xóa lần chạy")}
+                      </Button>
+                    </span>
                   )}
                 </div>
                 <HowRan s={run.settings} />
@@ -352,6 +370,26 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
           </DialogContent>
         </Dialog>
       )}
+      {resuming && (
+        <ResumeDialog run={resuming} roleName={roleName} onClose={() => setResuming(null)} onResume={() => w.resume(resuming).then(() => setResuming(null))} />
+      )}
+      {again && (
+        <StartDialog
+          again={again}
+          fw={fw}
+          repos={repos}
+          hosts={w.hosts}
+          workflowsOf={w.workflowsOf}
+          needsFramework={w.needsFramework}
+          onImport={w.importFramework}
+          error={w.error}
+          onClose={() => setAgain(null)}
+          onStart={async (hostId, id, task, cwd, o) => {
+            const r = await w.start(hostId, id, task, cwd, { ...o, ticket: again.ticket || undefined });
+            if (r) setAgain(null);
+          }}
+        />
+      )}
       {starting && (
         <StartDialog
           fw={fw}
@@ -396,6 +434,68 @@ export function HostChip({ name, state, onRetry }: { name: string; state: ConnSt
         </Button>
       )}
     </span>
+  );
+}
+
+/** The confirm before a run goes on from its failed step (IKE-233): what runs again, how, and what is still in the folder. */
+function ResumeDialog({
+  run,
+  roleName,
+  onClose,
+  onResume,
+}: {
+  run: HostRun;
+  roleName: (id: string) => string;
+  onClose: () => void;
+  onResume: () => Promise<unknown>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const from = resumeFrom(run);
+  if (!from) return null;
+  const { stage, steps } = from;
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{tr("Chạy tiếp lần chạy này?")}</DialogTitle>
+          <DialogDescription>
+            {tr("Host chạy tiếp từ giai đoạn {stage}. Các giai đoạn đã xong giữ kết quả, và vẫn là đầu vào của giai đoạn sau.", { stage: stage.name })}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-2.5 text-sm">
+          <p data-testid="resume-what">
+            {stage.manual
+              ? tr("Giai đoạn này là bước tay: nó chờ bạn đánh dấu xong một lần nữa.")
+              : steps.length > 0
+                ? tr("Chạy lại, mỗi bước trong một phiên Claude mới với cùng prompt: {roles}.", { roles: steps.map((p) => roleName(p.role)).join(", ") })
+                : tr("Các bước của giai đoạn này đã xong: host làm tiếp phần còn dở, vòng sửa hoặc cổng duyệt.")}
+          </p>
+          <HowRan s={run.settings} />
+          <Alert variant="warning">
+            <AlertDescription className="text-xs">
+              {tr(
+                "Bước hỏng có thể đã sửa file trong thư mục. Các thay đổi đó vẫn còn, và bước chạy lại làm việc trên chúng. Nếu một lần chạy khác đang dùng cùng thư mục, hai lần chạy có thể ghi đè lên nhau.",
+              )}
+            </AlertDescription>
+          </Alert>
+          <p className="text-xs text-muted-foreground">{tr("Cổng duyệt mà host đóng khi lần chạy dừng sẽ hỏi lại bạn. Cổng bạn đã duyệt giữ nguyên.")}</p>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
+            {tr("Hủy")}
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void onResume().finally(() => setBusy(false));
+            }}
+          >
+            {tr("Chạy tiếp")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -491,6 +591,7 @@ export type FixedRun = { workflow: string; task: string; ticket: string; cwd: st
 
 export function StartDialog({
   fixed,
+  again,
   fw,
   repos,
   hosts,
@@ -502,6 +603,8 @@ export function StartDialog({
   onStart,
 }: {
   fixed?: FixedRun;
+  /** A run started again from the start: every field is filled from it, and stays the user's to change. */
+  again?: AgainRun;
   fw: Framework;
   repos: string[];
   hosts: { id: string; name: string; state: ConnState }[];
@@ -513,17 +616,20 @@ export function StartDialog({
   onStart: (hostId: string, workflow: string, task: string, cwd: string, o: RunStartOptions) => Promise<void>;
 }) {
   // a request of the queue is approved on the host that keeps it, the one host it gives
-  const [hostId, setHostId] = useState(fixed && hosts.length === 1 ? hosts[0].id : LOCAL_HOST);
+  const [hostId, setHostId] = useState(again?.hostId ?? (fixed && hosts.length === 1 ? hosts[0].id : LOCAL_HOST));
   const host = hosts.find((h) => h.id === hostId) ?? hosts[0];
   const remote = hostId !== LOCAL_HOST;
   const workflows = workflowsOf(hostId);
-  const [picked, setWorkflow] = useState("");
-  // a host has its own workflows: the one picked for another host does not carry over
-  const workflow = fixed ? fixed.workflow : workflows.some((x) => x.id === picked) ? picked : (workflows[0]?.id ?? "");
-  const [task, setTask] = useState(fixed?.task ?? "");
-  const [localCwd, setLocalCwd] = useState(fixed?.cwd ?? repos[0] ?? "");
+  const [picked, setWorkflow] = useState(again?.workflow ?? "");
+  // a host has its own workflows: the one picked for another host does not carry over. A run started again whose workflow is gone picks
+  // none, so another is never run with its task unseen
+  const gone = !!again && !workflows.some((x) => x.id === again.workflow);
+  const workflow = fixed ? fixed.workflow : workflows.some((x) => x.id === picked) ? picked : gone && picked === again.workflow ? "" : (workflows[0]?.id ?? "");
+  const [task, setTask] = useState(fixed?.task ?? again?.task ?? "");
+  const againLocal = again?.hostId === LOCAL_HOST ? again.cwd : undefined;
+  const [localCwd, setLocalCwd] = useState(fixed?.cwd ?? againLocal ?? repos[0] ?? "");
   // a folder is typed per host: the one typed for another host is not carried over
-  const [remoteCwds, setRemoteCwds] = useState<Record<string, string>>({});
+  const [remoteCwds, setRemoteCwds] = useState<Record<string, string>>(again && !againLocal ? { [again.hostId]: again.cwd } : {});
   const remoteCwd = remoteCwds[hostId] ?? "";
   const setRemoteCwd = (v: string) => setRemoteCwds((m) => ({ ...m, [hostId]: v }));
   // on another machine the folder is typed: this machine's repos mean nothing there
@@ -533,7 +639,8 @@ export function StartDialog({
   const connected = host.state.state === "connected";
   const [busy, setBusy] = useState(false);
   // the last choice is the default, so a run is never started on a level the user did not see
-  const [set, setSet] = useState<RunSettings>(() => parseRunSettings(localStorage.getItem(SETTINGS_KEY)));
+  // a run started again shows how it ran
+  const [set, setSet] = useState<RunSettings>(() => (again?.settings ? settingsOf(again.settings) : parseRunSettings(localStorage.getItem(SETTINGS_KEY))));
   const change = (p: Partial<RunSettings>) => setSet((x) => ({ ...x, ...p }));
   // a workflow of an extension runs within what was approved for it: the levels above it are off, and its commands are the ones it asked
   // for. The user's own settings stay as they are, and are not kept from such a run.
@@ -571,11 +678,13 @@ export function StartDialog({
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{fixed ? tr("Duyệt yêu cầu chạy quy trình") : tr("Chạy quy trình")}</DialogTitle>
+          <DialogTitle>{fixed ? tr("Duyệt yêu cầu chạy quy trình") : again ? tr("Chạy lại từ đầu") : tr("Chạy quy trình")}</DialogTitle>
           <DialogDescription>
             {fixed
               ? tr("{name} xin chạy quy trình này. Quy trình, việc và thư mục là của yêu cầu; bạn chọn cách các bước chạy.", { name: fixed.from })
-              : tr("Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.")}
+              : again
+                ? tr("Một lần chạy mới, điền sẵn quy trình, việc, thư mục và cách chạy của lần chạy cũ. Bạn sửa được trước khi chạy.")
+                : tr("Host chạy các bước. Bạn có thể đóng ứng dụng, lần chạy vẫn tiếp tục.")}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3.5 text-sm">
@@ -619,11 +728,16 @@ export function StartDialog({
                 options={workflows.map((x) => [x.id, tr("{name} · {stages} giai đoạn, {steps} bước", { name: x.name, stages: x.stages, steps: x.steps })])}
               />
             )}
+            {gone && !workflow && (
+              <span className="text-xs text-state-waiting">{tr("Quy trình của lần chạy cũ không còn trên host này: chọn một quy trình khác.")}</span>
+            )}
           </div>
           <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Việc cần làm")}</span>
             <Textarea rows={3} value={task} readOnly={!!fixed} onChange={(e) => setTask(e.target.value)} aria-label={tr("Việc cần làm")} />
-            {fixed?.ticket && <span className="text-xs text-muted-foreground">{tr("Ticket: {key}", { key: fixed.ticket })}</span>}
+            {(fixed?.ticket || again?.ticket) && (
+              <span className="text-xs text-muted-foreground">{tr("Ticket: {key}", { key: fixed?.ticket || again?.ticket || "" })}</span>
+            )}
           </div>
           <div className="grid gap-1.5">
             <span className="font-semibold">{tr("Thư mục")}</span>
@@ -640,7 +754,12 @@ export function StartDialog({
                 </span>
               </>
             ) : (
-              <PickSelect value={localCwd} onChange={setLocalCwd} label={tr("Thư mục")} options={repos.map((r) => [r, `${basename(r)} · ${r}`])} />
+              <PickSelect
+                value={localCwd}
+                onChange={setLocalCwd}
+                label={tr("Thư mục")}
+                options={(againLocal && !repos.includes(againLocal) ? [...repos, againLocal] : repos).map((r) => [r, `${basename(r)} · ${r}`])}
+              />
             )}
           </div>
           {roles.length > 0 && !remote && (

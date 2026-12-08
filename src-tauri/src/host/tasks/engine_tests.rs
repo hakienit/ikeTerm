@@ -875,6 +875,7 @@ fn a_run_reports_how_it_was_started_and_nothing_secret() {
         a.effort = Some("low".into());
         a.account = Some("/home/me/.claude-work".into());
         a.env.insert("SECRET_TOKEN".into(), "hunter2".into());
+        a.env_remove.push("REMOVED_SECRET_NAME".into());
         a.permissions = Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] });
         a.limits = Some(LimitsArg { max_turns: Some(7), max_budget_usd: None, max_seconds: Some(90) });
     });
@@ -883,9 +884,11 @@ fn a_run_reports_how_it_was_started_and_nothing_secret() {
     assert_eq!((said.model.as_deref(), said.effort.as_deref(), said.limits.map(|l| (l.max_turns, l.max_seconds))), (Some("haiku"), Some("low"), Some((Some(7), Some(90)))));
     assert_eq!(said.permissions.map(|p| (p.mode, p.deny)), Some((Some("acceptEdits".to_string()), vec!["Bash".to_string()])));
     let wire = serde_json::to_string(&got).unwrap();
-    assert!(!wire.contains("hunter2") && !wire.contains("SECRET_TOKEN") && !wire.contains(".claude-work"), "{wire}");
-    // nothing given is still a record: the host's defaults
-    assert_eq!(start(&|_| {}).settings, Some(Default::default()));
+    assert!(!wire.contains("hunter2") && !wire.contains("SECRET_TOKEN") && !wire.contains("REMOVED_SECRET_NAME") && !wire.contains(".claude-work"), "{wire}");
+    // only that they were given: such a run cannot go on as it ran (IKE-233)
+    assert!(said.unkept);
+    // nothing given is still a record: the host's defaults, with the runtime and the steps at once a run that goes on needs
+    assert_eq!(start(&|_| {}).settings, Some(RunSettings { runtime: Some("fake".into()), max_parallel: Some(2), ..Default::default() }));
     wait_for("the runs to end", || t.wfrun_list(&WfRunList::default()).unwrap().iter().all(|x| x.state != WfState::Running));
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -1283,5 +1286,196 @@ fn an_extension_makes_at_most_twenty_tasks_an_hour() {
         t.extension_panel(&ExtPanelAsk { extension: e.id.clone(), panel: "p".into(), run: Some(r.id.clone()), action: Some("go".into()) }).unwrap();
     }
     assert_eq!(log.tail(0, 4000).iter().filter(|x| x["type"] == "ext.task").count(), 20);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// An adapter for runs that go on (IKE-233), with what it was asked in order. A prompt with ONCE-FAIL fails the first time it runs, and one
+/// with ONCE-HANG hangs the first time until it is cancelled; both succeed after. A prompt with FINDS-HIGH finds a high finding in round 1,
+/// and in every round with ALWAYS.
+struct Flaky(Arc<Mutex<Vec<RunRequest>>>);
+struct Hung(Arc<dyn RunSink>);
+impl RunHandle for Hung {
+    fn cancel(&self) {
+        // not on the caller's thread: it holds the host's list of runs, which the end of a run takes
+        let sink = self.0.clone();
+        std::thread::spawn(move || sink.event(RunEvent::Finished { outcome: Outcome::Cancelled, result: None, exit_code: None }));
+    }
+}
+impl RuntimeAdapter for Flaky {
+    fn kind(&self) -> &'static str {
+        "fake"
+    }
+    fn caps(&self) -> AdapterCaps {
+        AdapterCaps { modes: vec![RunMode::Headless], resume: false, structured_usage: false, permission_rules: true }
+    }
+    fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        let mut seen = self.0.lock().unwrap();
+        let first = !seen.iter().any(|q| q.prompt == req.prompt);
+        let (fail, hang) = (first && req.prompt.contains("ONCE-FAIL"), first && req.prompt.contains("ONCE-HANG"));
+        let finds = req.prompt.contains("FINDS-HIGH") && (!req.prompt.contains("This is round") || req.prompt.contains("ALWAYS"));
+        seen.push(req);
+        drop(seen);
+        sink.event(RunEvent::Started { runtime_session: None, version: None });
+        if hang {
+            return Ok(Arc::new(Hung(sink)));
+        }
+        let (outcome, text) = match (fail, finds) {
+            (true, _) => (Outcome::Failed("asked to".into()), String::new()),
+            (false, true) => (Outcome::Succeeded, answer("looked", &[("high", "a bug")], json!({}))),
+            (false, false) => (Outcome::Succeeded, answer("done", &[], json!({}))),
+        };
+        sink.event(RunEvent::Finished { outcome, result: Some(text), exit_code: None });
+        Ok(Arc::new(Done))
+    }
+}
+
+/// Tasks on `d` with the Flaky adapter, telling `seen` what it is asked, and its roles.
+fn flaky_on(d: &std::path::Path, seen: &Arc<Mutex<Vec<RunRequest>>>, events: &str) -> Arc<Tasks> {
+    let mut registry = Registry::new();
+    registry.register(Arc::new(Flaky(seen.clone())));
+    let t = Tasks::with_registry(Store::open(d).unwrap(), EventLog::open(&d.join(events), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    for (id, words) in [("ok", "You work."), ("flaky", "You are ONCE-FAIL."), ("hangs", "You are ONCE-HANG."), ("finds", "You are FINDS-HIGH."), ("always", "You are FINDS-HIGH ALWAYS.")] {
+        t.role_save(&Role { id: id.into(), name: id.to_uppercase(), instruction: words.into(), ..Default::default() }).unwrap();
+    }
+    t
+}
+
+fn flaky(name: &str) -> (Arc<Tasks>, Arc<Mutex<Vec<RunRequest>>>, std::path::PathBuf) {
+    let d = std::env::temp_dir().join(format!("iketerm-engine-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    (flaky_on(&d, &seen, "events"), seen, d)
+}
+
+fn ended(t: &Tasks, id: &str) -> WorkflowRun {
+    wait_for("the run to end", || run_state(t, id) != WfState::Running);
+    t.wfrun_get(id).unwrap()
+}
+
+#[test]
+fn a_failed_run_goes_on_from_its_failed_step_as_a_new_execution_of_the_same_task_and_only_from_the_desktop() {
+    let (t, seen, d) = flaky("resume-fail");
+    save(&t, "wf-r", vec![stage("s1", Arrangement::Sequence, &[("a", "ok", "first")]), stage("s2", Arrangement::Sequence, &[("b", "flaky", "second"), ("c", "ok", "third")])]);
+    let r = begin(&t, &d, "wf-r");
+    let failed = ended(&t, &r.id);
+    assert_eq!((failed.state, failed.stages[1].steps[0].state, failed.stages[1].steps[1].state), (WfState::Failed, StepState::Failed, StepState::Skipped));
+    let (a, b) = (task_of(&t, &r.id, "s1", "a"), task_of(&t, &r.id, "s2", "b"));
+    assert_eq!(t.wfrun_resume(&r.id, "claude").unwrap_err().code, ErrorCode::Forbidden, "only the Desktop lets a run go on");
+    let rx = t.watch();
+    let going = t.wfrun_resume(&r.id, "desktop").unwrap();
+    assert_eq!((going.state, going.ended_at.as_deref(), going.stages[1].state, going.stages[1].steps[0].note.as_deref()), (WfState::Running, None, StepState::Pending, None));
+    assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::Exists, "once");
+    let done = ended(&t, &r.id);
+    assert_eq!(done.state, WfState::Done, "{done:?}");
+    // the stage that succeeded stands: its step ran once; the failed step is the same Task with a second Execution, the same prompt
+    assert_eq!((t.get(&a.id).unwrap().executions.len(), task_of(&t, &r.id, "s2", "b").id, t.get(&b.id).unwrap().executions.len()), (1, b.id.clone(), 2));
+    let asked: Vec<String> = seen.lock().unwrap().iter().map(|q| q.prompt.clone()).collect();
+    assert_eq!((asked.len(), asked[1] == asked[2]), (4, true), "a, b, b again, then c");
+    // what was decided is heard and kept: the run went on, from which stage
+    let mut kinds = vec![];
+    while let Ok(Event::TaskEvent { kind, .. }) = rx.recv_timeout(Duration::from_secs(5)) {
+        let last = kind == "wfrun.done";
+        kinds.push(kind);
+        if last {
+            break;
+        }
+    }
+    assert_eq!(kinds.first().map(String::as_str), Some("wfrun.resumed"), "{kinds:?}");
+    assert!(t.log.tail(0, 400).iter().any(|e| e["type"] == "wfrun.resumed" && e["data"]["stage"] == "s2"));
+    assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::Exists, "a run that is done does not go on");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_run_lost_to_a_restart_or_cancelled_goes_on_and_its_cancelled_step_is_the_users_work_again() {
+    let (t, seen, d) = flaky("resume-lost");
+    // the step's prompt holds the task of its run: a new run's step hangs the first time as well
+    save(&t, "wf-h", vec![stage("s1", Arrangement::Sequence, &[("a", "hangs", "work on {{task}}")])]);
+    let r = begin(&t, &d, "wf-h");
+    wait_for("a to run", || step_of(&t, &r.id, "s1", "a").state == StepState::Running);
+    // the next host: the same database, what was asked of the adapter kept so the step does not hang again
+    let next = flaky_on(&d, &seen, "events2");
+    next.reconcile();
+    wait_for("the run to be lost", || next.wfrun_get(&r.id).unwrap().state == WfState::Failed);
+    next.wfrun_resume(&r.id, "desktop").unwrap();
+    assert_eq!(ended(&next, &r.id).state, WfState::Done);
+    t.cancel_all_runs();
+    // cancelled: the step's Task was cancelled with it, and is active again when the run goes on
+    let c = next.wfrun_start(&WfRunStart { workflow: "wf-h".into(), task: "another".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap();
+    wait_for("a to run", || step_of(&next, &c.id, "s1", "a").state == StepState::Running);
+    assert_eq!(seen.lock().unwrap().len(), 3, "a hung, a again on the next host, then the new run's a");
+    next.wfrun_cancel(&c.id).unwrap();
+    let a = task_of(&next, &c.id, "s1", "a");
+    wait_for("the run of a to stop", || next.get(&a.id).unwrap().executions.iter().all(|e| e.observed == ExecutionObserved::Exited));
+    next.wfrun_resume(&c.id, "desktop").unwrap();
+    assert_eq!(next.task(&a.id).unwrap().desired, TaskDesired::Active);
+    assert_eq!(ended(&next, &c.id).state, WfState::Done);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_run_that_goes_on_asks_again_the_gate_the_host_closed_and_the_users_no_stands() {
+    let (t, _, d) = flaky("resume-gate");
+    let mut s1 = stage("s1", Arrangement::Sequence, &[("a", "ok", "work")]);
+    s1.gate = "Go on?".into();
+    save(&t, "wf-g", vec![s1, stage("s2", Arrangement::Sequence, &[("b", "ok", "after")])]);
+    let r = begin(&t, &d, "wf-g");
+    let first = open_gate(&t, &r.task_id);
+    t.wfrun_cancel(&r.id).unwrap();
+    t.wfrun_resume(&r.id, "desktop").unwrap();
+    // the gate the host closed is asked again, as a new one; the step that had succeeded is not run again
+    wait_for("the gate again", || t.gate_list(&GateList { task: Some(r.task_id.clone()), state: Some(GateState::Pending), ..Default::default() }).unwrap().len() == 1);
+    let again = t.gate_list(&GateList { task: Some(r.task_id.clone()), state: Some(GateState::Pending), ..Default::default() }).unwrap().remove(0);
+    assert_ne!(again.id, first.id);
+    assert_eq!(t.get(&task_of(&t, &r.id, "s1", "a").id).unwrap().executions.len(), 1);
+    // the user says no: that stands, and the run does not go on from it
+    t.gate_decide(&GateDecide { id: again.id.clone(), approve: false }, "desktop").unwrap();
+    assert_eq!(ended(&t, &r.id).state, WfState::Failed);
+    assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_fixer_that_failed_runs_again_when_the_run_goes_on() {
+    let (t, seen, d) = flaky("resume-fixer");
+    let mut s1 = stage("s1", Arrangement::Sequence, &[("a", "finds", "look")]);
+    s1.fix_loop = Some(FixLoop { fixer: "flaky".into(), max: 2 });
+    save(&t, "wf-f", vec![s1, stage("s2", Arrangement::Sequence, &[("b", "ok", "after")])]);
+    let r = begin(&t, &d, "wf-f");
+    let failed = ended(&t, &r.id);
+    assert_eq!((failed.state, failed.stages[0].note.as_deref()), (WfState::Failed, Some("the fixer did not go through")));
+    let fixer = t.store.task_of_run_step(&r.id, "s1", engine::FIXER, 0).unwrap().unwrap();
+    t.wfrun_resume(&r.id, "desktop").unwrap();
+    let done = ended(&t, &r.id);
+    assert_eq!((done.state, done.stages[0].round), (WfState::Done, 1), "{done:?}");
+    assert_eq!(t.get(&fixer.id).unwrap().executions.len(), 2, "the same fixer Task, run again");
+    assert_eq!(seen.lock().unwrap().len(), 5, "a, the fixer twice, a in round 2, then b");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_run_cannot_go_on_with_what_the_host_never_kept_or_with_defects_left() {
+    let (t, _, d) = flaky("resume-refuse");
+    save(&t, "wf-x", vec![stage("s1", Arrangement::Sequence, &[("a", "flaky", "work on {{task}}")])]);
+    // variables, or an account: the host never keeps them
+    for (task, env, account) in [("t1", std::collections::BTreeMap::from([("X".to_string(), "SECRET-VALUE".to_string())]), None), ("t2", std::collections::BTreeMap::new(), Some("acct".to_string()))] {
+        let r = t.wfrun_start(&WfRunStart { workflow: "wf-x".into(), task: task.into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), env, account, ..Default::default() }, "desktop").unwrap();
+        assert_eq!(ended(&t, &r.id).state, WfState::Failed);
+        assert!(r.settings.as_ref().unwrap().unkept && !serde_json::to_string(&r).unwrap().contains("SECRET-VALUE"));
+        assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
+    }
+    // a run from before the host kept how its steps run
+    let root = t.wfrun_list(&WfRunList::default()).unwrap()[0].task_id.clone();
+    let old = t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-x", name: "Old", snapshot: "{}", task_id: &root, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }).unwrap();
+    t.store.wfrun_move(&old.id, &[WfState::Running], WfState::Failed).unwrap();
+    assert!(t.wfrun_resume(&old.id, "desktop").unwrap_err().message.contains("start it again"));
+    // defects left after the fix loop: no failed step to run again
+    let mut s = stage("s1", Arrangement::Sequence, &[("a", "always", "look")]);
+    s.fix_loop = Some(FixLoop { fixer: "ok".into(), max: 1 });
+    save(&t, "wf-left", vec![s]);
+    let r = begin(&t, &d, "wf-left");
+    assert_eq!(ended(&t, &r.id).stages[0].state, StepState::DefectsLeft);
+    assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
     let _ = std::fs::remove_dir_all(&d);
 }
