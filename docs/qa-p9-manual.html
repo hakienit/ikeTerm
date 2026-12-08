@@ -105,19 +105,19 @@
 <tr><td>17</td><td>Chạy tiếp lần chạy hỏng (C2) với Claude thật</td>
 <td><ol><li>Trên "Host của máy này", chạy một quy trình ngắn dùng haiku, ít nhất hai giai đoạn, trong repo thử.</li><li>Khi giai đoạn thứ hai đang chạy, thoát hẳn app và host, rồi mở lại.</li><li>Agents › Quy trình: mở lần chạy hỏng, bấm "Chạy tiếp từ bước hỏng", đọc hộp xác nhận, bấm Chạy tiếp.</li><li>Ở một lần chạy hỏng khác, bấm "Chạy lại từ đầu" và chạy.</li></ol></td>
 <td>Lần chạy mất được ghi "the host restarted". Hộp xác nhận ghi đúng giai đoạn, bước và cách chạy. Giai đoạn đầu không chạy lại; bước hỏng chạy lại trong phiên mới và lần chạy xong. "Chạy lại từ đầu" tạo lần chạy mới với việc, thư mục và ticket cũ.</td>
-<td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
+<td>Tôi</td><td class="st ok">Đạt (qua lệnh, chưa qua giao diện)</td></tr>
 <tr><td>18</td><td>Agent đề xuất task con (C3) với Claude thật</td>
 <td><ol><li>Trên "Host của máy này", tạo task trong repo thử, chạy headless bằng haiku với lời: đọc README rồi đề xuất hai việc nhỏ làm sau.</li><li>Agents › Task: xem hai dòng "Task con", bấm Xem, đọc prompt và mức trần.</li><li>Duyệt một dòng với Chỉ đọc và số lượt nhỏ hơn; từ chối dòng kia.</li><li>Thử duyệt dòng đó trên trang điện thoại.</li></ol></td>
 <td>Kết quả của task cha không còn khối đề xuất. Mức trần đúng là quyền của lần chạy cha. Task con được tạo, chạy chỉ đọc và xong; nguồn ghi agent của task cha. Trang điện thoại không thấy hay không duyệt được đề xuất này.</td>
-<td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
+<td>Tôi</td><td class="st ok">Đạt (qua lệnh, chưa qua giao diện)</td></tr>
 <tr><td>19</td><td>Đánh giá agent (C4a) với lần chạy thật</td>
 <td><ol><li>Sau các mục chạy Claude thật ở trên, mở Agents › Đánh giá trên "Host của máy này".</li><li>Đổi nhóm giữa Quy trình, Vai, Model và khoảng giữa 7, 30, 90 ngày.</li><li>So một nhóm với các lần chạy trong Agents › Quy trình và Agents › Task.</li></ol></td>
 <td>Số lần chạy, tỷ lệ xong, chi phí và findings khớp với các lần chạy đã thấy. Task thường là một nhóm; model không chọn hiện "Mặc định". Bảng mở nhanh, app không đứng.</td>
-<td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
+<td>Tôi</td><td class="st ok">Đạt (qua lệnh, chưa qua giao diện)</td></tr>
 <tr><td>20</td><td>Ghi chú theo repo (C4b) với Claude thật</td>
 <td><ol><li>Agents › Ghi chú trên "Host của máy này": chọn repo thử, thêm ghi chú "Trả lời bằng tiếng Việt".</li><li>Chạy một task headless bằng haiku trong repo thử với lời: đọc README rồi đề xuất một ghi chú cho repo.</li><li>Agents › Task: xem dòng "Ghi chú", bấm Duyệt, đọc toàn văn rồi Duyệt ghi chú.</li><li>Chạy một task headless nữa trong repo đó, và một task trong thư mục khác.</li></ol></td>
 <td>Lần chạy trong repo theo ghi chú (trả lời tiếng Việt); lần chạy ở thư mục khác thì không. Ghi chú agent đề xuất có trong Agents › Ghi chú với nguồn agent. Nhật ký host không có chữ nào của ghi chú.</td>
-<td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
+<td>Tôi</td><td class="st ok">Đạt (qua lệnh, chưa qua giao diện)</td></tr>
 <tr><td>21</td><td>Host rảnh nhất (C4c) với host SSH thật</td>
 <td><ol><li>Nối một host SSH có cùng đường dẫn repo thử như máy này.</li><li>Trên máy này, chạy một task headless bằng haiku còn đang chạy.</li><li>Agents › Quy trình › Chạy quy trình: chọn "Host rảnh nhất", gõ thư mục, đọc dòng host đã chọn, rồi chạy.</li><li>Agents › Task › Task mới: chọn "Host rảnh nhất" và chạy.</li></ol></td>
 <td>Hộp chọn host SSH (0 lần chạy) thay vì máy này (1 lần chạy), hiện cảnh báo của host đó. Lần chạy và task nằm ở host SSH; cách xem Task chuyển sang host đó. Host không có thư mục bị bỏ qua, có lý do.</td>
@@ -130,7 +130,17 @@
 </table>
 
 <h2>Nhật ký</h2>
-<p>Chưa chạy.</p>
+<ul>
+<li>2026-12-08: phát hành v0.0.15 (anh duyệt): macOS, Windows và iketerm-host cho macOS, Linux, Windows.</li>
+<li>2026-12-08: mục 17 đến 20 chạy trên app thật (bản debug có WebDriver, cùng commit với v0.0.15), Claude haiku, repo thử, bằng <code>e2e-real/qa/p9.qa.ts</code>, mỗi lần một test. Dữ liệu dev của anh được dời ra rồi trả lại.
+<ul>
+<li>18: haiku đề xuất 2 task con dưới agent của task cha; mức trần là haiku, chỉ đọc, 8 lượt; task con duyệt với Chỉ đọc và 4 lượt thì chạy và dừng đúng ở giới hạn lượt; repo không đổi.</li>
+<li>20: ghi chú của repo làm lần chạy trong repo theo nó; lần chạy ở thư mục khác thì không; ghi chú agent đề xuất được duyệt với nguồn agent; nhật ký host không có chữ nào của ghi chú.</li>
+<li>17: lần chạy quy trình hai giai đoạn mất khi app và host tắt giữa giai đoạn 2; chạy tiếp thì giai đoạn 1 giữ nguyên, giai đoạn 2 chạy lại và lần chạy xong; nhật ký có wfrun.resumed.</li>
+<li>19: Đánh giá theo quy trình đếm 3 lần chạy (2 thành công, 1 hủy khi host tắt), có chi phí, 1 lần chạy lại; theo model có claude-haiku-5-5.</li>
+<li>Chưa qua giao diện: các mục này gọi lệnh của app, không bấm nút. Phần bấm nút làm cùng anh.</li>
+</ul></li>
+</ul>
 </main>
 </body>
 </html>
