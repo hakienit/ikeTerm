@@ -56,6 +56,10 @@ export function unfenced(s: SandboxState | null): string | null {
       return tr("Máy này thiếu bubblewrap, hoặc nó không chạy được. Cài bằng: sudo apt install bubblewrap socat");
     case "socat":
       return tr("Máy này thiếu socat. Cài bằng: sudo apt install socat");
+    case "userns":
+      return tr(
+        "Máy này không tạo được user namespace lồng mà sandbox cần, thường do AppArmor (Ubuntu 24.04 trở lên). Mở bằng: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, rồi dừng các terminal của host và mở lại ikeTerm để host thử lại.",
+      );
     default:
       return tr("Hệ điều hành này không có sandbox cho Claude Code.");
   }
@@ -232,7 +236,7 @@ export function SandboxCard() {
             state.onlyFenced === undefined
               ? tr("Host này chưa có lựa chọn này. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.")
               : tr(
-                  "Host không khởi động lần chạy tác tử nào mà nó không rào được: khi sandbox tắt, trên Windows, hoặc trên Linux thiếu bubblewrap hay socat. Lần chạy đó báo lỗi kèm lý do. Terminal và tab Claude bạn tự mở không bị ảnh hưởng.",
+                  "Host không khởi động lần chạy tác tử nào mà nó không rào được: khi sandbox tắt, trên Windows, hoặc trên Linux khi sandbox không chạy được. Lần chạy đó báo lỗi kèm lý do. Terminal và tab Claude bạn tự mở không bị ảnh hưởng.",
                 )
           }
           htmlFor="sandbox-only-fenced"

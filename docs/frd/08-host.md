@@ -94,7 +94,7 @@ Ngoài phạm vi:
 - Hàng rào chặn lần chạy đọc và sửa tệp của host, và chỉ cho gọi các tên miền được phép.
 - Tên miền mặc định: `github.com`, `api.github.com`, `codeload.github.com`, `*.githubusercontent.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `crates.io`, `static.crates.io`, `gitlab.com`.
 - `sandbox.get` trả thiết lập và lý do máy không có hàng rào. `sandbox.set` tắt hay bật hàng rào, đổi tên miền, và bật "Chỉ chạy khi có hàng rào". Thiết lập nằm trong `sandbox.json`.
-- Máy không có hàng rào: Windows, và Linux thiếu bubblewrap hoặc socat.
+- Máy không có hàng rào: Windows; Linux thiếu bubblewrap hoặc socat; Linux có AppArmor chặn user namespace lồng mà sandbox cần (Ubuntu 24.04 mặc định). Host thử đúng bước đó trước khi báo là có hàng rào.
 - Trên Windows, chỉ quy tắc Read và Edit của Claude Code có hiệu lực. Bash vẫn đọc và ghi được tệp của host.
 - "Chỉ chạy khi có hàng rào" bật thì host từ chối mọi lần chạy không có hàng rào, kèm lý do.
 - AC:

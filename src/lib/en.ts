@@ -2614,11 +2614,13 @@ export const en: Record<string, string> = {
   "Chỉ chạy khi có hàng rào": "Only run when fenced",
   "Host này chưa có lựa chọn này. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
     "This host does not have this option yet. Stop its terminals and open ikeTerm again to use the new host.",
-  "Host không khởi động lần chạy tác tử nào mà nó không rào được: khi sandbox tắt, trên Windows, hoặc trên Linux thiếu bubblewrap hay socat. Lần chạy đó báo lỗi kèm lý do. Terminal và tab Claude bạn tự mở không bị ảnh hưởng.":
-    "The host starts no agent run it cannot fence: with the sandbox off, on Windows, or on Linux without bubblewrap or socat. Such a run fails with the reason. Terminals and Claude tabs you open yourself are not affected.",
+  "Host không khởi động lần chạy tác tử nào mà nó không rào được: khi sandbox tắt, trên Windows, hoặc trên Linux khi sandbox không chạy được. Lần chạy đó báo lỗi kèm lý do. Terminal và tab Claude bạn tự mở không bị ảnh hưởng.":
+    "The host starts no agent run it cannot fence: with the sandbox off, on Windows, or on Linux where the sandbox cannot start. Such a run fails with the reason. Terminals and Claude tabs you open yourself are not affected.",
   "Máy này thiếu bubblewrap, hoặc nó không chạy được. Cài bằng: sudo apt install bubblewrap socat":
     "This machine has no bubblewrap, or it cannot start. Install it with: sudo apt install bubblewrap socat",
   "Máy này thiếu socat. Cài bằng: sudo apt install socat": "This machine has no socat. Install it with: sudo apt install socat",
+  "Máy này không tạo được user namespace lồng mà sandbox cần, thường do AppArmor (Ubuntu 24.04 trở lên). Mở bằng: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, rồi dừng các terminal của host và mở lại ikeTerm để host thử lại.":
+    "This machine cannot make the nested user namespace the sandbox needs, usually because of AppArmor (Ubuntu 24.04 and later). Allow it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, then stop the host's terminals and open ikeTerm again so the host tries again.",
   "Hệ điều hành này không có sandbox cho Claude Code.": "This operating system has no sandbox for Claude Code.",
   "Tác tử chạy không bị giới hạn": "Agents run unfenced",
   "Trên host này, cổng duyệt không chặn được tác tử: nó có thể tự duyệt bước của chính nó.":

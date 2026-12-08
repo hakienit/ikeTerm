@@ -98,6 +98,10 @@ pub fn missing() -> Option<&'static str> {
                 Some("bubblewrap")
             } else if !runs("socat", &["-V"]) {
                 Some("socat")
+            } else if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "unshare", "--user", "--map-root-user", "true"]) {
+                // the seccomp filter starts in a user namespace of its own inside bubblewrap; Ubuntu 24.04's AppArmor takes that one's
+                // capabilities (`kernel.apparmor_restrict_unprivileged_userns`), and the sandbox does not start (IKE-230)
+                Some("userns")
             } else {
                 None
             }
@@ -447,6 +451,11 @@ mod tests {
         let sysctl = std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").unwrap_or_default();
         let bwrap = std::process::Command::new("bwrap").arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
         eprintln!("missing(): {said:?}; apparmor_restrict_unprivileged_userns: {}; {bwrap}", sysctl.trim());
+        if linux {
+            // what `missing()` saw of the nested user namespace, which it does not keep
+            let o = std::process::Command::new("bwrap").args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "unshare", "--user", "--map-root-user", "true"]).output();
+            eprintln!("nested user namespace: {:?}", o.map(|o| (o.status.code(), String::from_utf8_lossy(&o.stderr).trim().to_string())));
+        }
 
         // every probe that the fence must stop works without it
         let (open, _) = run(None, &probes);

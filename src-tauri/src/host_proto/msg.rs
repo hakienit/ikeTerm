@@ -293,7 +293,8 @@ pub struct SandboxState {
     pub set: SandboxSet,
     /// The list a new host starts with.
     pub defaults: Vec<String>,
-    /// Why this machine cannot fence a run: `windows`, `bubblewrap`, `socat` (Linux, not installed or not working), `os`. None: it can.
+    /// Why this machine cannot fence a run: `windows`, `bubblewrap`, `socat` (Linux, not installed or not working), `userns` (Linux, the
+    /// nested user namespace of the seccomp filter is refused), `os`. None: it can.
     pub missing: Option<String>,
 }
 
