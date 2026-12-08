@@ -622,6 +622,24 @@ pub struct NoteUpdate {
     pub text: String,
 }
 
+/// `host.load` (IKE-243): how busy the host is, and whether `cwd` is a folder on it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostLoadArgs {
+    /// A folder to look for on the host.
+    #[serde(default)]
+    pub cwd: Option<String>,
+}
+
+/// `host.load`'s answer: the headless runs starting or running, and whether the folder asked is one on this host.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HostLoad {
+    pub headless: u32,
+    #[serde(default)]
+    pub cwd: Option<bool>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct NotesOk {
     /// The notes of the repo asked; none when no repo is asked.

@@ -3,7 +3,7 @@ use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
-use super::workflow::{EvalStatsArgs, ExtInstall, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
+use super::workflow::{EvalStatsArgs, ExtInstall, HostLoadArgs, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
 /// Protocol version. A change of meaning of a command or a removed field raises it; an added optional field does not.
@@ -158,6 +158,9 @@ pub enum Command {
     NoteUpdate(NoteUpdate),
     #[serde(rename = "note.delete")]
     NoteDelete(IdRef),
+    /// How busy the host is, and whether a folder is there (IKE-243). Desktop only, under cap `host.load`.
+    #[serde(rename = "host.load")]
+    HostLoad(HostLoadArgs),
     /// Deletes a run that has ended, with its Tasks, Executions and gates. The Desktop only.
     WfRunDelete(IdRef),
     /// The user says a manual stage is done or failed (a client that said `desktop` only).
@@ -350,6 +353,8 @@ pub const CAP_WFRUN_RESUME: &str = "wfrun.resume";
 pub const CAP_EVAL_STATS: &str = "eval.stats";
 /// `note.*` (IKE-242): notes kept for repos, read by every headless run in the repo.
 pub const CAP_NOTES: &str = "notes";
+/// `host.load` (IKE-243): the headless runs going on a host, for the Desktop to pick the least busy one.
+pub const CAP_HOST_LOAD: &str = "host.load";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// What a connection that said `desktop` is called until it proves it: everything but what only the Desktop may do.

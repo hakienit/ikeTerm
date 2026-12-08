@@ -161,9 +161,10 @@ export function useHostTasks(epoch: number) {
     error,
     connected,
     select,
-    /** Makes a Task on the host in view and runs it headless. A reason comes back when the Task was not made; a run that did not start leaves the Task and says so on the page. */
-    create: async (title: string, prompt: string, cwd: string, set: RunSettings): Promise<string | null> => {
-      const on = host.current;
+    /** Makes a Task on the host in view, or on `target` (the least busy one, IKE-243: the view then goes to it), and runs it headless. A
+     * reason comes back when the Task was not made; a run that did not start leaves the Task and says so on the page. */
+    create: async (title: string, prompt: string, cwd: string, set: RunSettings, target?: string): Promise<string | null> => {
+      const on = target ?? host.current;
       const a = newTaskArgs(title, prompt, cwd, set);
       let made: Task;
       try {
@@ -172,6 +173,7 @@ export function useHostTasks(epoch: number) {
         return String(e);
       }
       if (host.current === on) select(made.id);
+      else setHostId(on);
       try {
         await call(on, "execution_run", a.run(made.id));
       } catch (e) {

@@ -10071,6 +10071,83 @@ test("Agents, Task: a sub-task an agent proposed says an agent wrote it, shows i
   await expect(page.getByTestId("api-queue")).toHaveCount(0);
 });
 
+test('Agents, Quy trình: "Host rảnh nhất" picks the connected host with the fewest headless runs that has the folder and the workflow, shows it, and asks again at start (IKE-243)', async ({
+  page,
+}) => {
+  const wf = { id: "wf-a", name: "Build", description: "", stages: 1, steps: 1, builtin: false };
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [wf],
+    wfRuns: [],
+    hosts: [
+      { id: "h1", name: "Build box", destination: "me@build.example" },
+      { id: "h2", name: "Spare box", destination: "me@spare.example" },
+      { id: "h3", name: "Old box", destination: "me@old.example" },
+      { id: "h4", name: "Off box", destination: "me@off.example" },
+      { id: "h5", name: "Bare box", destination: "me@bare.example" },
+    ],
+    hostConn: { h4: { state: "disconnected" } },
+    remote: {
+      h1: { workflows: [wf], runs: [], gates: [] },
+      h2: { workflows: [wf], runs: [], gates: [] },
+      h3: { workflows: [wf], runs: [], gates: [] },
+      h4: { workflows: [wf], runs: [], gates: [] },
+      h5: { workflows: [], runs: [], gates: [] },
+    },
+    // this machine is busy, the spare box has no such folder, the old box does not say, the bare box has no such workflow, the off box is
+    // disconnected
+    loads: { local: { headless: 2 }, h1: { headless: 1 }, h2: { headless: 0, dirs: [] }, h4: { headless: 0 }, h5: { headless: 0 } },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  const dialog = page.getByRole("dialog");
+  // the view tries every host when it opens; the pick itself connects none
+  const tried = async () => (await callsTo(page, "host_connect")).filter((c) => c.args.hostId === "h4").length;
+  const before = await tried();
+  await pick(dialog.getByRole("combobox", { name: "Chạy ở" }), "Host rảnh nhất");
+  await dialog.getByRole("textbox", { name: "Thư mục" }).fill("/srv/app");
+  await expect(dialog.getByTestId("least-busy")).toHaveText("Host rảnh nhất: Build box, 1 lần chạy headless đang chạy.");
+  await dialog.getByRole("textbox", { name: "Việc cần làm" }).fill("Sửa lỗi lọc");
+  // meanwhile this machine has one run less: a tie goes to this machine; the dialog shows it and waits for a second click
+  await page.evaluate(() => ((window as any).__fake.state.loads.local.headless = 1));
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  await expect(dialog.getByTestId("least-busy")).toHaveText("Host rảnh nhất giờ là Máy này. Xem lại rồi bấm Chạy lần nữa.");
+  expect(await callsTo(page, "wfrun_start")).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  const started = (await callsTo(page, "wfrun_start")).at(-1)!.args;
+  expect(started.hostId).toBeUndefined();
+  expect(started.start.cwd).toBe("/srv/app");
+  // a disconnected host is never asked, nor connected again
+  const asked = (await callsTo(page, "host_load")).map((c) => c.args.hostId ?? "local");
+  expect(asked).toEqual(expect.arrayContaining(["local", "h1", "h2", "h3", "h5"]));
+  expect(asked).not.toContain("h4");
+  expect(await tried()).toBe(before);
+});
+
+test("Agents, Task: a new Task goes to the least busy host when the user picks it, and the view follows it there (IKE-243)", async ({ page }) => {
+  await boot(page, {
+    hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+    remote: { h1: { workflows: [], runs: [], gates: [], tasks: [] } },
+    loads: { local: { headless: 3 }, h1: { headless: 0 } },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const view = page.getByTestId("host-tasks");
+  await view.getByRole("button", { name: "Task mới" }).click();
+  const dlg = page.getByRole("dialog");
+  await dlg.getByRole("group", { name: "Chạy ở" }).getByRole("button", { name: "Host rảnh nhất" }).click();
+  await dlg.getByRole("textbox", { name: "Tiêu đề" }).fill("Check the build");
+  await dlg.getByRole("textbox", { name: "Yêu cầu" }).fill("Run the checks");
+  await dlg.getByRole("textbox", { name: "Thư mục" }).fill("/srv/app");
+  await expect(dlg.getByTestId("least-busy")).toHaveText("Host rảnh nhất: Build box, 0 lần chạy headless đang chạy.");
+  await expect(dlg).toContainText("Host Build box chạy Task");
+  await dlg.getByRole("button", { name: "Chạy", exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+  expect((await callsTo(page, "task_create")).at(-1)!.args).toEqual({ title: "Check the build", prompt: "Run the checks", cwd: "/srv/app", hostId: "h1" });
+  await expect.poll(async () => (await callsTo(page, "task_list")).at(-1)?.args.hostId).toBe("h1");
+});
+
 test("Agents, Ghi chú: an agent's note waits in the queue with its whole text, and the repo's notes are added, edited and deleted (IKE-242)", async ({
   page,
 }) => {

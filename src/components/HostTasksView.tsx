@@ -9,7 +9,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { RunSettingsFields } from "@/components/RunSettingsFields";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { HostChip } from "@/components/WorkflowRunsView";
+import { Segmented } from "@/components/ui/segmented";
 import { PickSelect } from "@/components/PickSelect";
+import { pickedText, useLeastBusy } from "@/lib/leastBusy";
 import { SandboxWarning } from "@/components/SandboxGuard";
 import { TaskReviewDialog } from "@/components/TaskReviewDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -265,6 +267,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
           remote={w.hostId !== LOCAL_HOST}
           repos={repos}
           existing={making ? null : rerunning}
+          canPick={making && w.hosts.length > 1}
           onClose={() => {
             setMaking(false);
             setRerunning(null);
@@ -288,6 +291,7 @@ function TaskDialog({
   existing,
   approvePlan = false,
   taskCwd = "",
+  canPick = false,
   onClose,
   onMake,
   onRerun,
@@ -301,8 +305,10 @@ function TaskDialog({
   approvePlan?: boolean;
   /** The folder of the Task a Plan is for: where its steps run unless another is picked. */
   taskCwd?: string;
+  /** A new Task may go to the least busy host (IKE-243) instead of the one in view. */
+  canPick?: boolean;
   onClose: () => void;
-  onMake: (title: string, prompt: string, cwd: string, set: RunSettings) => Promise<string | null>;
+  onMake: (title: string, prompt: string, cwd: string, set: RunSettings, target?: string) => Promise<string | null>;
   onRerun: (id: string, set: RunSettings, cwd?: string) => Promise<string | null>;
 }) {
   const [title, setTitle] = useState("");
@@ -313,7 +319,15 @@ function TaskDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errors = settingsErrors(set);
-  const cwd = remote ? remoteCwd.trim() : localCwd;
+  const [auto, setAuto] = useState(false);
+  const [autoCwd, setAutoCwd] = useState(repos[0] ?? "");
+  // "the least busy host changed" holds only for the folder it was said for
+  const [moved, setMoved] = useState<{ text: string; for: string } | null>(null);
+  const cwd = auto ? autoCwd.trim() : remote ? remoteCwd.trim() : localCwd;
+  const least = useLeastBusy(auto, cwd, () => true);
+  // the host the Task goes to: its warnings are the ones shown
+  const on = auto ? (least.picked?.id ?? hostId) : hostId;
+  const onName = auto && least.picked?.id ? least.picked.name : host;
   const ready = existing !== null ? !approvePlan || cwd : title.trim() && prompt.trim() && cwd;
   const folders = approvePlan && taskCwd && !repos.includes(taskCwd) ? [taskCwd, ...repos] : repos;
   return (
@@ -321,11 +335,32 @@ function TaskDialog({
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{approvePlan ? tr("Duyệt Plan") : existing ? tr("Chạy Task") : tr("Task mới")}</DialogTitle>
-          <DialogDescription>{tr("Host {name} chạy Task, không cần terminal. Bạn có thể đóng ứng dụng, Task vẫn tiếp tục.", { name: host })}</DialogDescription>
+          <DialogDescription>
+            {tr("Host {name} chạy Task, không cần terminal. Bạn có thể đóng ứng dụng, Task vẫn tiếp tục.", { name: onName })}
+          </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3.5 text-sm">
           {error && <Alert variant="destructive">{error}</Alert>}
-          <SandboxWarning hostId={hostId} />
+          {canPick && (
+            <div className="grid gap-1.5">
+              <Segmented
+                label={tr("Chạy ở")}
+                size="sm"
+                value={auto ? "least" : "here"}
+                onChange={(v) => (setMoved(null), setAuto(v === "least"))}
+                options={[
+                  ["here", host],
+                  ["least", tr("Host rảnh nhất")],
+                ]}
+              />
+              {auto && (
+                <span className="text-xs text-muted-foreground" data-testid="least-busy">
+                  {moved?.for === cwd ? moved.text : pickedText(least.picked, cwd)}
+                </span>
+              )}
+            </div>
+          )}
+          <SandboxWarning hostId={on} />
           {approvePlan && (
             <div className="grid gap-1.5">
               <span className="font-semibold">{tr("Thư mục")}</span>
@@ -349,7 +384,12 @@ function TaskDialog({
               </div>
               <div className="grid gap-1.5">
                 <span className="font-semibold">{tr("Thư mục")}</span>
-                {remote ? (
+                {auto ? (
+                  <>
+                    <Input value={autoCwd} onChange={(e) => setAutoCwd(e.target.value)} aria-label={tr("Thư mục")} />
+                    <span className="text-xs text-muted-foreground">{tr("Cùng đường dẫn trên mọi host. Host không có thư mục này bị bỏ qua.")}</span>
+                  </>
+                ) : remote ? (
                   <>
                     <Input value={remoteCwd} onChange={(e) => setRemoteCwd(e.target.value)} placeholder="/home/me/project" aria-label={tr("Thư mục")} />
                     <span className="text-xs text-muted-foreground">{tr("Đường dẫn trên máy đó. Host kiểm tra thư mục có tồn tại.")}</span>
@@ -367,14 +407,24 @@ function TaskDialog({
             {tr("Hủy")}
           </Button>
           <Button
-            disabled={busy || !ready || Object.keys(errors).length > 0}
+            disabled={busy || !ready || Object.keys(errors).length > 0 || (auto && !least.picked?.id)}
             onClick={() => {
               setBusy(true);
               setError(null);
               localStorage.setItem(KEY, JSON.stringify(set));
-              void (existing ? onRerun(existing, set, approvePlan && cwd !== taskCwd ? cwd : undefined) : onMake(title, prompt, cwd, set))
-                .then((why) => (why ? setError(why) : onClose()))
-                .finally(() => setBusy(false));
+              void (async () => {
+                // the loads may have changed since the pick: another host is shown first, with its warnings, and waits for a second click
+                if (auto) {
+                  const p = await least.again();
+                  if (p.id !== on)
+                    return setMoved(p.id ? { text: tr("Host rảnh nhất giờ là {host}. Xem lại rồi bấm Chạy lần nữa.", { host: p.name }), for: cwd } : null);
+                }
+                const why = await (existing
+                  ? onRerun(existing, set, approvePlan && cwd !== taskCwd ? cwd : undefined)
+                  : onMake(title, prompt, cwd, set, auto ? on : undefined));
+                if (why) setError(why);
+                else onClose();
+              })().finally(() => setBusy(false));
             }}
           >
             {approvePlan ? tr("Duyệt và chạy") : tr("Chạy")}

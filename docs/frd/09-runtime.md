@@ -120,7 +120,7 @@ Ngoài phạm vi:
 
 - Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<tên>`, `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<thiết bị>` hoặc `agent:<task>` (task con do agent đề xuất, FR-RT15).
 - Execution kế thừa người quyết của Task.
-- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `eval.stats`, `note.list`, `note.add`, `note.update`, `note.delete`.
+- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `eval.stats`, `note.list`, `note.add`, `note.update`, `note.delete`, `host.load`.
 - Nhật ký ghi người quyết trong sự kiện.
 - AC:
   - Chỉ Desktop được duyệt cổng: `a_stage_that_ends_in_a_gate_waits_for_the_desktop_and_a_rejected_gate_fails_the_run`.
@@ -162,6 +162,7 @@ Ngoài phạm vi:
 - `wfrun.resume` — cho lần chạy hỏng hay đã hủy chạy tiếp từ bước hỏng (Desktop only, cap `wfrun.resume`).
 - `eval.stats` — số liệu các lần chạy headless host còn giữ, theo quy trình, vai hay model (Desktop only, cap `eval.stats`, FR-RT16).
 - `note.list`, `note.add`, `note.update`, `note.delete` — ghi chú host giữ cho mỗi repo (Desktop only, cap `notes`, FR-RT17).
+- `host.load` — số lần chạy headless đang chạy, và thư mục có trên host không (Desktop only, cap `host.load`, FR-RT18).
 
 ### FR-RT13. Sự kiện adapter
 
@@ -245,6 +246,15 @@ Ngoài phạm vi:
   - Worktree phụ và thư mục con đọc ghi chú của repo: `a_linked_worktree_and_a_folder_inside_read_the_notes_of_their_repo`.
   - Ghi chú đến trong khối hay trường riêng, giữ ba ghi chú hợp lệ: `notes_come_in_their_own_block_or_field_and_three_sound_ones_are_kept`.
   - Ghi chú đi sau prompt trên stdin, không trong tham số: `the_repos_notes_follow_the_prompt_on_stdin_and_never_in_the_arguments`.
+
+### FR-RT18. Độ bận của host
+
+- Lệnh `host.load { cwd? }` trả `headless`: số Execution headless đang `starting` hay `running` trên host.
+- Khi có `cwd`, câu trả lời có thêm `cwd`: đường dẫn tuyệt đối đó có phải thư mục trên host không.
+- Chỉ Desktop gọi: hỏi thư mục có tồn tại không là việc của người dùng, không phải của mọi client.
+- Desktop dùng lệnh này để chọn host rảnh nhất (FRD Host từ xa, FR-R6).
+- AC:
+  - Độ bận là số lần chạy headless đang chạy, thư mục được kiểm, chỉ Desktop hỏi được: `a_hosts_load_is_its_headless_runs_going_and_it_says_whether_a_folder_is_there_to_the_desktop_only`.
 
 ## Giới hạn
 

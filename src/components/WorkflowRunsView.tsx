@@ -18,6 +18,7 @@ import { RunExtensionPanels } from "@/components/ExtensionPanel";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
+import { LEAST_BUSY, pickedText, useLeastBusy } from "@/lib/leastBusy";
 import {
   DEFAULT_SECONDS,
   DEFAULT_TURNS,
@@ -634,7 +635,16 @@ export function StartDialog({
   const setRemoteCwd = (v: string) => setRemoteCwds((m) => ({ ...m, [hostId]: v }));
   // on another machine the folder is typed: this machine's repos mean nothing there
   // a request's folder is its own, on whichever host
-  const cwd = fixed ? fixed.cwd : remote ? remoteCwd.trim() : localCwd;
+  // "Host rảnh nhất" (IKE-243): one folder, the same path on every host, and the host the pick found shown with its warnings
+  const [auto, setAuto] = useState(false);
+  const [autoCwd, setAutoCwd] = useState("");
+  // "the least busy host changed" holds only for the folder and workflow it was said for
+  const [moved, setMoved] = useState<{ text: string; for: string } | null>(null);
+  const cwd = fixed ? fixed.cwd : auto ? autoCwd.trim() : remote ? remoteCwd.trim() : localCwd;
+  const least = useLeastBusy(auto, cwd, (id) => workflowsOf(id).some((x) => x.id === workflow), workflow);
+  useEffect(() => {
+    if (auto && least.picked?.id) setHostId(least.picked.id);
+  }, [auto, least.picked]);
   const offerImport = needsFramework.includes(hostId);
   const connected = host.state.state === "connected";
   const [busy, setBusy] = useState(false);
@@ -692,14 +702,29 @@ export function StartDialog({
             <div className="grid gap-1.5">
               <span className="font-semibold">{tr("Chạy ở")}</span>
               <PickSelect
-                value={hostId}
-                onChange={setHostId}
+                value={auto ? LEAST_BUSY : hostId}
+                onChange={(v) => {
+                  setMoved(null);
+                  if (v !== LEAST_BUSY) return (setAuto(false), setHostId(v));
+                  // the workflow stays as picked while the host changes under it
+                  setWorkflow(workflow);
+                  setAutoCwd(cwd || localCwd);
+                  setAuto(true);
+                }}
                 label={tr("Chạy ở")}
-                options={hosts.map((h) => [
-                  h.id,
-                  `${h.id === LOCAL_HOST ? tr("Máy này") : h.name}${h.state.state === "connected" ? "" : ` · ${tr("chưa nối được")}`}`,
-                ])}
+                options={[
+                  [LEAST_BUSY, tr("Host rảnh nhất")],
+                  ...hosts.map(
+                    (h) =>
+                      [h.id, `${h.id === LOCAL_HOST ? tr("Máy này") : h.name}${h.state.state === "connected" ? "" : ` · ${tr("chưa nối được")}`}`] as const,
+                  ),
+                ]}
               />
+              {auto && (
+                <span className="text-xs text-muted-foreground" data-testid="least-busy">
+                  {moved?.for === `${cwd}|${workflow}` ? moved.text : pickedText(least.picked, cwd)}
+                </span>
+              )}
               {!connected && <span className="text-xs text-muted-foreground">{tr("Host này chưa nối được. Xem trạng thái ở thanh trên.")}</span>}
             </div>
           )}
@@ -746,6 +771,11 @@ export function StartDialog({
                 {fixed.cwd}
                 {!repos.includes(fixed.cwd) && <span className="ml-2 font-sans text-state-waiting">{tr("không phải repo bạn đã mở")}</span>}
               </span>
+            ) : auto ? (
+              <>
+                <Input value={autoCwd} onChange={(e) => setAutoCwd(e.target.value)} aria-label={tr("Thư mục")} />
+                <span className="text-xs text-muted-foreground">{tr("Cùng đường dẫn trên mọi host. Host không có thư mục này bị bỏ qua.")}</span>
+              </>
             ) : remote ? (
               <>
                 <Input value={remoteCwd} onChange={(e) => setRemoteCwd(e.target.value)} placeholder="/home/me/project" aria-label={tr("Thư mục")} />
@@ -789,11 +819,24 @@ export function StartDialog({
             {tr("Hủy")}
           </Button>
           <Button
-            disabled={busy || !workflow || !cwd || !task.trim() || Object.keys(errors).length > 0 || !connected || offerImport}
+            disabled={busy || !workflow || !cwd || !task.trim() || Object.keys(errors).length > 0 || !connected || offerImport || (auto && !least.picked?.id)}
             onClick={() => {
               setBusy(true);
               if (!limit) localStorage.setItem(SETTINGS_KEY, JSON.stringify(set));
-              void onStart(hostId, workflow, task.trim(), cwd, settingsArgs(shown)).finally(() => setBusy(false));
+              void (async () => {
+                // the loads may have changed since the pick: another host is shown first, with its warnings, and waits for a second click
+                if (auto) {
+                  const p = await least.again();
+                  if (p.id !== hostId) {
+                    if (p.id) setHostId(p.id);
+                    setMoved(
+                      p.id ? { text: tr("Host rảnh nhất giờ là {host}. Xem lại rồi bấm Chạy lần nữa.", { host: p.name }), for: `${cwd}|${workflow}` } : null,
+                    );
+                    return;
+                  }
+                }
+                await onStart(hostId, workflow, task.trim(), cwd, settingsArgs(shown));
+              })().finally(() => setBusy(false));
             }}
           >
             {fixed ? tr("Duyệt và chạy") : tr("Chạy")}

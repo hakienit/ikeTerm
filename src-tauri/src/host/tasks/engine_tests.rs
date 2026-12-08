@@ -1528,3 +1528,20 @@ fn the_evaluations_count_a_hosts_headless_runs_by_workflow_role_and_model_for_th
     assert_eq!(t.eval_stats(&EvalStatsArgs { days: 7, by: "cost".into() }, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_hosts_load_is_its_headless_runs_going_and_it_says_whether_a_folder_is_there_to_the_desktop_only() {
+    let (t, _, d) = rig("load");
+    let load = |cwd: Option<String>| t.host_load(&HostLoadArgs { cwd }, "desktop").unwrap();
+    assert_eq!(load(None), HostLoad { headless: 0, cwd: None });
+    let busy = t.create(&NewTask { title: "Busy".into(), prompt: HANG.into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    t.start(&ExecutionStart { task: busy.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap();
+    wait_for("the run to go", || load(None).headless == 1);
+    assert_eq!(load(Some(d.to_string_lossy().into())).cwd, Some(true));
+    assert_eq!(load(Some(d.join("nope").to_string_lossy().into())).cwd, Some(false));
+    assert_eq!(load(Some("rel".into())).cwd, Some(false), "a folder is an absolute path");
+    assert_eq!(t.host_load(&HostLoadArgs { cwd: None }, "phone").unwrap_err().code, ErrorCode::Forbidden);
+    t.cancel_task(&busy.id).unwrap();
+    wait_for("the run to end", || load(None).headless == 0);
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -9,6 +9,14 @@ const RESULTS_AT_ONCE: usize = 50;
 impl Tasks {
     /// Desktop only. The runs that started in the last 7, 30 or 90 days; a host keeps the newest workflow runs only, so `oldest` says how far
     /// back they really go.
+    /// How busy this host is, for the Desktop to pick the least busy host (IKE-243). Desktop only: whether a folder is there is not for
+    /// every client to ask.
+    pub fn host_load(&self, a: &HostLoadArgs, client: &str) -> Result<HostLoad, ErrorBody> {
+        self.desktop_only(client)?;
+        let cwd = a.cwd.as_deref().map(|c| std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir());
+        Ok(HostLoad { headless: self.store.headless_going().map_err(from_store)?, cwd })
+    }
+
     pub fn eval_stats(&self, a: &EvalStatsArgs, client: &str) -> Result<EvalStats, ErrorBody> {
         self.desktop_only(client)?;
         if ![7, 30, 90].contains(&a.days) {

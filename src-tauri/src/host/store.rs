@@ -1105,6 +1105,12 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
+    /// The headless runs starting or running (IKE-243).
+    pub fn headless_going(&self) -> Result<u32, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row("SELECT COUNT(*) FROM executions WHERE mode = 'headless' AND observed IN ('starting', 'running')", [], |r| r.get(0)).map_err(db_err)
+    }
+
     /// The repos that keep notes.
     pub fn note_repos(&self) -> Result<Vec<String>, String> {
         let c = self.conn.lock().unwrap();

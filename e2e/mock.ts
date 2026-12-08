@@ -132,6 +132,7 @@ export type Fake = {
   sandbox?: { off?: boolean; domains?: string[]; missing?: string | null; onlyFenced?: boolean | null } | null;
   /** The host's event log (IKE-197), any order; absent: empty; null: a host without the cap `events.page`. */
   notes?: any[] | null;
+  loads?: Record<string, { headless: number; dirs?: string[] }>;
   timeline?: { seq: number; ts: string; day: string; session?: string | null; type: string; data: any }[] | null;
   /** Where this Desktop stands with the host (IKE-203); absent: accepted, the only key. */
   desktop?: { state: string; message?: string | null; keys: { publicKey: string; label: string; accepted: boolean; addedAt: string }[]; me?: string | null };
@@ -969,6 +970,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
             updatedAt: r.createdAt,
           });
         return { ...r };
+      },
+      // how busy each host is (IKE-243): `loads[hostId or "local"]`, with the folders it has; a host with none is an older host
+      host_load: (a) => {
+        const l = state.loads?.[a.hostId ?? "local"];
+        return l ? { headless: l.headless, cwd: a.cwd == null ? null : (l.dirs ?? [a.cwd]).includes(a.cwd) } : null;
       },
       // notes a host keeps for repos (IKE-242); `notes: null` is a host from before them
       note_list: (a) =>

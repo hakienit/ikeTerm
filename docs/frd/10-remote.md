@@ -81,6 +81,21 @@ Ngoài phạm vi:
 - AC:
   - Nhật ký có host và điều ssh nói trên một dòng sạch, và giữ nhỏ. Rust: `the_log_has_the_host_and_what_ssh_said_in_one_clean_line_and_stays_small`.
 
+### FR-R6. Host rảnh nhất
+
+- Hộp Chạy quy trình và hộp Task mới có lựa chọn "Host rảnh nhất" khi có hơn một host.
+- Desktop hỏi host của máy này và các host từ xa đang nối. Host người dùng đã ngắt không bị nối lại.
+- Mỗi host trả số lần chạy headless đang bắt đầu hay đang chạy (lệnh `host.load`, FR-RT18).
+- Host bị bỏ qua khi: là host cũ chưa có lệnh này, không có thư mục, không có quy trình đã chọn, hay không trả lời. Dòng dưới ô "Chạy ở" nói lý do của từng host khi không host nào chạy được.
+- Thư mục là một đường dẫn, giống nhau trên mọi host, điền sẵn repo của máy này.
+- Ít lần chạy nhất thắng. Bằng nhau thì máy này trước, rồi theo thứ tự danh sách host.
+- Desktop chọn host ngay khi người dùng chọn "Host rảnh nhất", và chọn lại khi thư mục hay quy trình đổi. Hộp hiện host đã chọn, số lần chạy của nó, và cảnh báo của host đó.
+- Khi bấm Chạy, Desktop hỏi lại. Host rảnh nhất đã đổi thì hộp chuyển sang host mới, báo, và chờ người dùng bấm Chạy lần nữa.
+- Task mới chạy ở host được chọn thì cách xem Task chuyển sang host đó.
+- AC:
+  - Chọn host đang nối có ít lần chạy nhất, có thư mục và quy trình, hỏi lại khi chạy: e2e `"Host rảnh nhất" picks the connected host with the fewest headless runs that has the folder and the workflow, shows it, and asks again at start`.
+  - Task mới tới host rảnh nhất, cách xem theo sang: e2e `a new Task goes to the least busy host when the user picks it, and the view follows it there`.
+
 ## Giới hạn
 
 - SSH chỉ dùng khóa. Không có đăng nhập bằng mật khẩu.
@@ -88,3 +103,5 @@ Ngoài phạm vi:
 - Danh sách host không đồng bộ giữa các máy.
 - Framework được nhập vào từng host. Hai bên không tự đồng bộ.
 - Chưa thử SSH thật từ Desktop chạy trên Windows.
+- Host rảnh nhất không giữ chỗ: hai lần bấm Chạy liền nhau có thể chọn cùng một host.
+- Độ bận chỉ đếm lần chạy headless đang chạy: quy trình đang chờ giữa hai bước, đang chờ duyệt, hay phiên interactive không được tính.

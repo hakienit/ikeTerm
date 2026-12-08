@@ -619,6 +619,16 @@ impl LinkCore {
         client.call::<EvalStats>(Command::EvalStats(EvalStatsArgs { days, by: by.into() })).map(Some).map_err(failed)
     }
 
+    /// How busy the host is, and whether `cwd` is a folder on it (IKE-243): `None` from a host that does not say.
+    pub fn host_load(&self, cwd: Option<String>) -> Result<Option<HostLoad>, String> {
+        let client = self.workflowed()?;
+        if !client.hello.caps.iter().any(|c| c == CAP_HOST_LOAD) {
+            return Ok(None);
+        }
+        // a host that does not answer soon is left out of the pick, not waited for
+        client.call_within::<HostLoad>(Command::HostLoad(HostLoadArgs { cwd }), Duration::from_secs(5)).map(Some).map_err(failed)
+    }
+
     /// The notes kept for repos (IKE-242): `None` from a host that does not keep notes.
     pub fn note_list(&self, repo: Option<String>) -> Result<Option<NotesOk>, String> {
         let client = self.workflowed()?;
@@ -1492,6 +1502,12 @@ pub fn wfrun_resume(link: State<HostLink>, host_id: Option<String>, id: String) 
 #[tauri::command(async)]
 pub fn eval_stats(link: State<HostLink>, host_id: Option<String>, days: u32, by: String) -> Result<Option<EvalStats>, String> {
     link.core_for(host_id.as_deref())?.eval_stats(days, &by)
+}
+
+/// How busy a host is, for the least busy pick (IKE-243); `None` from an older host.
+#[tauri::command(async)]
+pub fn host_load(link: State<HostLink>, host_id: Option<String>, cwd: Option<String>) -> Result<Option<HostLoad>, String> {
+    link.core_for(host_id.as_deref())?.host_load(cwd)
 }
 
 /// The notes a host keeps for a repo, or every repo (IKE-242); `None` from an older host.

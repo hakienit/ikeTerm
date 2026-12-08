@@ -368,3 +368,24 @@ C4 (IKE-235) được tách thành ba bước, làm lần lượt: C4a Đánh gi
 - Bước chạy tiếp đọc ghi chú hiện tại, không phải ghi chú lúc lần chạy bắt đầu.
 - Cùng repo ở hai thư mục là hai bộ ghi chú.
 - Chưa thử với Claude thật: agent có viết khối ghi chú không.
+
+## C4c. Chọn host rảnh nhất (IKE-243)
+
+### Quyết định của người dùng (2026-12-08)
+
+1. **Hộp Chạy quy trình và hộp Task mới** có lựa chọn "Host rảnh nhất".
+2. **Độ bận là số lần chạy headless đang chạy** trên host.
+3. **Chỉ xét host đang nối và chạy được**: có lệnh mới, có thư mục, có quy trình. Không nối lại host đã ngắt.
+4. **Bằng nhau thì máy này trước**, rồi theo thứ tự danh sách host.
+
+### Cách làm
+
+- Lệnh host `host.load { cwd? }` (cap `host.load`, chỉ Desktop): số lần chạy headless đang chạy, và thư mục có trên host không.
+- Desktop chọn host ngay khi người dùng chọn "Host rảnh nhất" (không đợi lúc bấm Chạy), để hộp hiện cảnh báo của đúng host đó. Khi bấm Chạy, Desktop hỏi lại; host rảnh nhất đã đổi thì hộp chuyển host và chờ bấm lần nữa.
+- Thư mục là một đường dẫn chung cho mọi host.
+
+### Giới hạn đã biết
+
+- Không giữ chỗ: hai lần chạy liền nhau có thể vào cùng một host.
+- Quy trình đang chờ giữa hai bước hay chờ duyệt không được tính là bận.
+- Chưa thử với nhiều host SSH thật.

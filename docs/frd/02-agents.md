@@ -499,6 +499,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Host giữ ghi chú cho mỗi repo (FR-RT17); mọi lần chạy headless trong repo đọc chúng sau prompt, sửa gần nhất trước, tối đa 8 KB. Cách xem Ghi chú: chọn host, chọn repo (repo có ghi chú, repo gần đây của máy này, hay gõ thư mục), thêm, sửa, xóa; đếm n/50; ghi chú vượt 8 KB có nhãn. Agent đề xuất tối đa 3 ghi chú lúc kết thúc lần chạy; mỗi đề xuất là một dòng "Ghi chú" trong hàng chờ, Duyệt mở toàn văn và nói mọi lần chạy headless sau này trong repo sẽ đọc nó. Host cũ chưa giữ ghi chú thì báo dùng host mới.
 - Test e2e: `Agents, Ghi chú: an agent's note waits in the queue with its whole text, and the repo's notes are added, edited and deleted (IKE-242)`
 
+**L7. Host rảnh nhất**
+
+- Khi: Hộp Chạy quy trình (ô Chạy ở) và hộp Task mới (Chạy ở)
+- Kết quả: Khi có hơn một host, chọn "Host rảnh nhất": Desktop hỏi máy này và các host đang nối số lần chạy headless đang chạy, bỏ host cũ, host không có thư mục hay quy trình, rồi chọn host ít lần chạy nhất (bằng nhau thì máy này trước). Thư mục là một đường dẫn chung. Hộp hiện host đã chọn với số lần chạy và cảnh báo của host đó; bấm Chạy thì hỏi lại, host đổi thì hộp chuyển host và chờ bấm lần nữa. Task mới tới host khác thì cách xem Task theo sang.
+- Test e2e: `Agents, Task: a new Task goes to the least busy host when the user picks it, and the view follows it there (IKE-243)`
+
 <!-- flows:end -->
 
 ## Giới hạn

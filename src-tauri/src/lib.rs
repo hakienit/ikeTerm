@@ -334,6 +334,7 @@ pub fn run() {
             pty_host::wfrun_cancel,
             pty_host::wfrun_resume,
             pty_host::eval_stats,
+            pty_host::host_load,
             pty_host::note_list,
             pty_host::note_add,
             pty_host::note_update,

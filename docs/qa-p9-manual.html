@@ -30,7 +30,7 @@
 <li>App: bản phát hành có đủ P9, cài trên máy Mac của anh. Bot Discord và trang điện thoại sống trong host chạy liên tục. Việc phát hành chờ anh duyệt lúc đó.</li>
 <li>Repo thử: <a href="https://github.com/hakienit/iketerm-qa-sandbox">hakienit/iketerm-qa-sandbox</a>. Claude thật chỉ dùng model <code>claude-haiku-5-5</code>, mỗi lần một lần chạy.</li>
 <li>Token bot, secret webhook và PIN chỉ gõ vào app, không dán vào chat. Không ghi ID tài khoản Discord vào đây.</li>
-<li>Trước khi mở một đường công khai (Funnel), tôi báo một dòng. Sau QA, mọi thứ tạo ra để thử đều được gỡ (mục 21).</li>
+<li>Trước khi mở một đường công khai (Funnel), tôi báo một dòng. Sau QA, mọi thứ tạo ra để thử đều được gỡ (mục 22).</li>
 <li>Ghi kết quả vào cột Trạng thái: <span class="ok">Đạt</span>, <span class="bad">Lỗi</span> (kèm mô tả), hoặc để <span class="todo">Chưa chạy</span>.</li>
 </ul>
 
@@ -118,7 +118,11 @@
 <td><ol><li>Agents › Ghi chú trên "Host của máy này": chọn repo thử, thêm ghi chú "Trả lời bằng tiếng Việt".</li><li>Chạy một task headless bằng haiku trong repo thử với lời: đọc README rồi đề xuất một ghi chú cho repo.</li><li>Agents › Task: xem dòng "Ghi chú", bấm Duyệt, đọc toàn văn rồi Duyệt ghi chú.</li><li>Chạy một task headless nữa trong repo đó, và một task trong thư mục khác.</li></ol></td>
 <td>Lần chạy trong repo theo ghi chú (trả lời tiếng Việt); lần chạy ở thư mục khác thì không. Ghi chú agent đề xuất có trong Agents › Ghi chú với nguồn agent. Nhật ký host không có chữ nào của ghi chú.</td>
 <td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
-<tr><td>21</td><td>Dọn sau QA</td>
+<tr><td>21</td><td>Host rảnh nhất (C4c) với host SSH thật</td>
+<td><ol><li>Nối một host SSH có cùng đường dẫn repo thử như máy này.</li><li>Trên máy này, chạy một task headless bằng haiku còn đang chạy.</li><li>Agents › Quy trình › Chạy quy trình: chọn "Host rảnh nhất", gõ thư mục, đọc dòng host đã chọn, rồi chạy.</li><li>Agents › Task › Task mới: chọn "Host rảnh nhất" và chạy.</li></ol></td>
+<td>Hộp chọn host SSH (0 lần chạy) thay vì máy này (1 lần chạy), hiện cảnh báo của host đó. Lần chạy và task nằm ở host SSH; cách xem Task chuyển sang host đó. Host không có thư mục bị bỏ qua, có lý do.</td>
+<td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>
+<tr><td>22</td><td>Dọn sau QA</td>
 <td><ol><li><code>tailscale funnel --bg --https=8443 off</code>, và Funnel cổng 443 nếu đã mở.</li><li>Xóa webhook trên repo thử; xóa monitor thử; đóng issue và PR thử.</li><li>Thu hồi điện thoại và tài khoản Discord đã gắn nếu anh không dùng tiếp; xóa token bot nếu bot chỉ để thử.</li><li>Xóa host từ xa nếu không dùng tiếp.</li></ol></td>
 <td>Kiểm Funnel báo không còn cổng nào mở. Không còn gì tạo ra để thử.</td>
 <td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>
