@@ -494,6 +494,7 @@ impl Tasks {
         let made = match r.kind.as_str() {
             "task" => self.create_by(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }, &decider).map(|t| t.id),
             "subtask" => self.subtask_approve(&r, a.run.as_ref(), &decider),
+            "note" => self.note_approve(&r),
             _ => {
                 let Some(mut s) = a.run.clone() else { return Err(err(ErrorCode::Internal, "no run settings")) };
                 (s.workflow, s.task, s.ticket, s.cwd) = (field("workflow"), field("task"), field("ticket"), field("cwd"));

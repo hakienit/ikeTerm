@@ -586,3 +586,52 @@ pub struct EvalStats {
     pub since: String,
     pub oldest: Option<String>,
 }
+
+/// A note kept for a repo (IKE-242). `repo` is the repo's main worktree (or the folder, outside a repo); `source` is `desktop`, or
+/// `agent:<task id>` for one an agent proposed and the user approved.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoNote {
+    pub id: String,
+    pub repo: String,
+    pub text: String,
+    pub source: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// `note.list`: the notes of one repo, or of every repo.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NoteList {
+    #[serde(default)]
+    pub repo: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NoteAdd {
+    pub repo: String,
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NoteUpdate {
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct NotesOk {
+    /// The notes of the repo asked; none when no repo is asked.
+    pub notes: Vec<RepoNote>,
+    /// Every repo that keeps notes, as the host spells it.
+    #[serde(default)]
+    pub repos: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct NoteOk {
+    pub note: RepoNote,
+}

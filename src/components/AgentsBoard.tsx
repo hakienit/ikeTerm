@@ -108,6 +108,8 @@ type Props = {
   timeline?: ReactNode;
   /** Figures of the runs a host keeps (IKE-241). */
   evals?: ReactNode;
+  /** The notes a host keeps for each repo (IKE-242). */
+  notes?: ReactNode;
   /** Agents › Extensions: the panels extensions show as cards of their own (G4). */
   extensions?: ReactNode;
   /** Tickets the Tasks pane has read, for the count on its button; null until the user has opened it once. */
@@ -308,7 +310,7 @@ export function AgentsBoard(props: Props) {
       // not kept
     }
   };
-  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "extensions">(() => {
+  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "notes" | "extensions">(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       return saved === "list" ||
@@ -318,6 +320,7 @@ export function AgentsBoard(props: Props) {
         saved === "hosttasks" ||
         saved === "timeline" ||
         saved === "evals" ||
+        saved === "notes" ||
         saved === "extensions"
         ? saved
         : "board";
@@ -325,7 +328,7 @@ export function AgentsBoard(props: Props) {
       return "board";
     }
   });
-  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "extensions") => {
+  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "notes" | "extensions") => {
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -532,6 +535,11 @@ export function AgentsBoard(props: Props) {
           {props.evals && (
             <Button size="sm" variant="outline" onClick={() => pickLayout("evals")}>
               {tr("Đánh giá")}
+            </Button>
+          )}
+          {props.notes && (
+            <Button size="sm" variant="outline" onClick={() => pickLayout("notes")}>
+              {tr("Ghi chú")}
             </Button>
           )}
           {props.extensions && (
@@ -898,6 +906,7 @@ export function AgentsBoard(props: Props) {
                 ...(props.hostTasks ? [["hosttasks", <span data-testid="view-hosttasks">{tr("Task")}</span>] as const] : []),
                 ...(props.timeline ? [["timeline", tr("Dòng thời gian")] as const] : []),
                 ...(props.evals ? [["evals", tr("Đánh giá")] as const] : []),
+                ...(props.notes ? [["notes", tr("Ghi chú")] as const] : []),
                 ...(props.extensions ? [["extensions", tr("Phần mở rộng")] as const] : []),
                 [
                   "quality",
@@ -915,26 +924,32 @@ export function AgentsBoard(props: Props) {
                 ],
               ]}
             />
-            {layout !== "tasks" && layout !== "runs" && layout !== "hosttasks" && layout !== "timeline" && layout !== "evals" && layout !== "extensions" && (
-              <>
-                <Segmented
-                  label={tr("Phạm vi")}
-                  size="sm"
-                  value={scope}
-                  onChange={setScope}
-                  options={[
-                    { value: "all", label: tr("Tất cả repo") },
-                    { value: "repo", label: tr("Repo này"), disabled: repo === null, title: repo === null ? tr("Chọn một repo ở sidebar") : undefined },
-                  ]}
-                />
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox checked={hideIdle} onCheckedChange={(v) => setHideIdle(v === true)} />
-                  {tr("Ẩn session rảnh quá 1 giờ")}
-                  {hiddenIdle > 0 && ` (${hiddenIdle})`}
-                </label>
-                <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
-              </>
-            )}
+            {layout !== "tasks" &&
+              layout !== "runs" &&
+              layout !== "hosttasks" &&
+              layout !== "timeline" &&
+              layout !== "evals" &&
+              layout !== "notes" &&
+              layout !== "extensions" && (
+                <>
+                  <Segmented
+                    label={tr("Phạm vi")}
+                    size="sm"
+                    value={scope}
+                    onChange={setScope}
+                    options={[
+                      { value: "all", label: tr("Tất cả repo") },
+                      { value: "repo", label: tr("Repo này"), disabled: repo === null, title: repo === null ? tr("Chọn một repo ở sidebar") : undefined },
+                    ]}
+                  />
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Checkbox checked={hideIdle} onCheckedChange={(v) => setHideIdle(v === true)} />
+                    {tr("Ẩn session rảnh quá 1 giờ")}
+                    {hiddenIdle > 0 && ` (${hiddenIdle})`}
+                  </label>
+                  <span className="ml-auto text-xs text-muted-foreground">{tr("{shown}/{total} session", { shown: shown.length, total: tabs.length })}</span>
+                </>
+              )}
             {props.onRunWorkflow && (
               <Button size="sm" onClick={() => props.onRunWorkflow?.(scope === "repo" ? repo : null)}>
                 <Play data-icon="inline-start" />
@@ -949,6 +964,7 @@ export function AgentsBoard(props: Props) {
           {layout === "hosttasks" && props.hostTasks}
           {layout === "timeline" && props.timeline}
           {layout === "evals" && props.evals}
+          {layout === "notes" && props.notes}
           {layout === "extensions" && props.extensions}
           {layout === "quality" && (
             <QualityPanel

@@ -246,7 +246,18 @@ CREATE TABLE phone_web (
  ALTER TABLE executions ADD COLUMN decided_by TEXT;
  ALTER TABLE wf_runs ADD COLUMN origin TEXT;",
 // 23: the model a run of a runtime asked for (IKE-241): `default` when it asked none; rows from before stay empty.
-"ALTER TABLE executions ADD COLUMN model TEXT;"];
+"ALTER TABLE executions ADD COLUMN model TEXT;",
+// 24: notes kept for a repo (IKE-242): every headless run in the repo reads them. `repo` is the repo's main worktree; `source` is
+// `desktop` or `agent:<task id>` for a note an agent proposed and the user approved.
+"CREATE TABLE repo_notes (
+    id TEXT PRIMARY KEY,
+    repo TEXT NOT NULL,
+    text TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ CREATE INDEX repo_notes_repo ON repo_notes(repo, updated_at);"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -467,6 +478,9 @@ pub const MONITOR_PREFIX: &str = "monitor:";
 pub const PHONE_WEB_PREFIX: &str = "phone-web:";
 /// Sub-tasks an agent proposed are filed under `agent:<task id>`, the Task whose run proposed them (P9 C3).
 pub const AGENT_PREFIX: &str = "agent:";
+
+/// The notes a repo keeps at most (IKE-242).
+pub const NOTES_MAX: usize = 50;
 
 /// One run as `eval.stats` reads it (`eval_rows`).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1079,6 +1093,61 @@ impl Store {
     }
 
     /// The workflow and roles a run kept when it began (JSON).
+    /// The notes of a repo, or of every repo, the newest change first.
+    pub fn notes(&self, repo: Option<&str>) -> Result<Vec<RepoNote>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT id, repo, text, source, created_at, updated_at FROM repo_notes WHERE ?1 IS NULL OR repo = ?1 ORDER BY updated_at DESC, rowid DESC")
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([repo], |r| Ok(RepoNote { id: r.get(0)?, repo: r.get(1)?, text: r.get(2)?, source: r.get(3)?, created_at: r.get(4)?, updated_at: r.get(5)? }))
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// The repos that keep notes.
+    pub fn note_repos(&self) -> Result<Vec<String>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT DISTINCT repo FROM repo_notes ORDER BY repo").map_err(db_err)?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// A new note of `repo`; refused when the repo keeps `NOTES_MAX` already, or the same text.
+    pub fn note_add(&self, repo: &str, text: &str, source: &str) -> Result<RepoNote, String> {
+        let c = self.conn.lock().unwrap();
+        let (n, same): (usize, bool) = c
+            .query_row("SELECT COUNT(*), COALESCE(MAX(text = ?2), 0) FROM repo_notes WHERE repo = ?1", params![repo, text], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db_err)?;
+        if n >= NOTES_MAX {
+            return Err(format!("a repo keeps at most {NOTES_MAX} notes: delete one first"));
+        }
+        if same {
+            return Err("the repo has this note already".into());
+        }
+        let now = now_iso();
+        let note = RepoNote { id: new_id("nt")?, repo: repo.into(), text: text.into(), source: source.into(), created_at: now.clone(), updated_at: now };
+        c.execute(
+            "INSERT INTO repo_notes (id, repo, text, source, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![note.id, note.repo, note.text, note.source, note.created_at, note.updated_at],
+        )
+        .map_err(db_err)?;
+        Ok(note)
+    }
+
+    pub fn note_update(&self, id: &str, text: &str) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        c.execute("UPDATE repo_notes SET text = ?2, updated_at = ?3 WHERE id = ?1", params![id, text, now_iso()]).map(|n| n > 0).map_err(db_err)
+    }
+
+    pub fn note_delete(&self, id: &str) -> Result<bool, String> {
+        self.conn.lock().unwrap().execute("DELETE FROM repo_notes WHERE id = ?1", [id]).map(|n| n > 0).map_err(db_err)
+    }
+
+    pub fn note_get(&self, id: &str) -> Result<Option<RepoNote>, String> {
+        Ok(self.notes(None)?.into_iter().find(|n| n.id == id))
+    }
+
     /// The model a run asked for, written when it starts (`default` for none).
     pub fn execution_model_set(&self, id: &str, model: &str) -> Result<(), String> {
         self.conn.lock().unwrap().execute("UPDATE executions SET model = ?2 WHERE id = ?1", params![id, model]).map(|_| ()).map_err(db_err)

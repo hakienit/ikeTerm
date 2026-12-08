@@ -39,6 +39,16 @@ fn the_hosts_own_instructions_are_added_to_claudes_and_none_are_added_unasked() 
 }
 
 #[test]
+fn the_repos_notes_follow_the_prompt_on_stdin_and_never_in_the_arguments() {
+    let mut req = request("the prompt");
+    req.notes = Some("- PRIVATE-NOTE use pnpm".into());
+    let spec = build(&launcher(), &req).unwrap();
+    assert!(spec.stdin.starts_with("the prompt") && spec.stdin.contains("- PRIVATE-NOTE use pnpm") && spec.stdin.contains("end of the notes"));
+    assert!(!spec.args.iter().any(|a| a.contains("PRIVATE-NOTE")));
+    assert_eq!(build(&launcher(), &request("p")).unwrap().stdin, "p");
+}
+
+#[test]
 fn only_the_users_own_settings_are_read_in_a_headless_run() {
     let args = build(&launcher(), &request("p")).unwrap().args;
     let at = args.iter().position(|a| a == "--setting-sources").expect("--setting-sources");

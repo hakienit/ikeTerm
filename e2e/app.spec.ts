@@ -10071,6 +10071,63 @@ test("Agents, Task: a sub-task an agent proposed says an agent wrote it, shows i
   await expect(page.getByTestId("api-queue")).toHaveCount(0);
 });
 
+test("Agents, Ghi chú: an agent's note waits in the queue with its whole text, and the repo's notes are added, edited and deleted (IKE-242)", async ({
+  page,
+}) => {
+  await boot(page, {
+    notes: [
+      { id: "nt-old", repo: "/r/app", text: "Use pnpm, not npm", source: "desktop", createdAt: "2026-12-01T10:00:00Z", updatedAt: "2026-12-01T10:00:00Z" },
+    ],
+    api: {
+      tokens: [],
+      requests: [
+        {
+          id: "req-n",
+          tokenId: "agent:tk-parent",
+          tokenName: "Build the login page",
+          kind: "note",
+          body: { text: "Tests need --workers=1", repo: "/r/app", task: "tk-parent", execution: "ex-1", run: null },
+          state: "pending",
+          createdAt: "2026-12-08T10:00:00Z",
+        },
+      ],
+    },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const row = page.getByTestId("api-request-req-n");
+  await expect(row).toContainText("Ghi chú");
+  await expect(row).toContainText("Tests need --workers=1");
+  await expect(row).toContainText("/r/app");
+  // approving shows the whole note and what it reaches first
+  await row.getByRole("button", { name: "Duyệt" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("mọi lần chạy headless sau này trong repo này đọc ghi chú này");
+  await expect(dialog.getByTestId("api-request-text")).toContainText("Tests need --workers=1");
+  await dialog.getByRole("button", { name: "Duyệt ghi chú" }).click();
+  expect((await callsTo(page, "api_request_approve"))[0].args.id).toBe("req-n");
+  await expect(page.getByTestId("api-queue")).toHaveCount(0);
+
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Ghi chú", exact: true }).click();
+  const view = page.getByTestId("notes-view");
+  await expect(view.getByTestId("notes-count")).toHaveText("2/50 ghi chú");
+  // the host picks the repo's notes: it reads a worktree as its repo
+  expect((await callsTo(page, "note_list")).at(-1)?.args).toEqual({ repo: "/r/app" });
+  await expect(view.getByTestId("note-nt-agent")).toContainText("agent đề xuất, bạn đã duyệt");
+  await view.getByLabel("Ghi chú mới").fill("Run cargo with --lib");
+  await view.getByRole("button", { name: "Thêm ghi chú" }).click();
+  await expect(view.getByTestId("notes-count")).toHaveText("3/50 ghi chú");
+  expect((await callsTo(page, "note_add"))[0].args).toEqual({ repo: "/r/app", text: "Run cargo with --lib" });
+  const old = view.getByTestId("note-nt-old");
+  await old.getByRole("button", { name: "Sửa" }).click();
+  await old.getByLabel("Sửa ghi chú").fill("Use pnpm");
+  await old.getByRole("button", { name: "Lưu" }).click();
+  await expect(old).toContainText("Use pnpm");
+  await old.getByRole("button", { name: "Xóa" }).click();
+  await expect(view.getByTestId("note-nt-old")).toHaveCount(0);
+  await expect(view.getByTestId("notes-count")).toHaveText("2/50 ghi chú");
+});
+
 test("Agents, Task: requests from the API wait in a queue, a Task is approved at once and a run in the Run workflow dialog", async ({ page }) => {
   const req = (id: string, kind: string, body: object) => ({
     id,

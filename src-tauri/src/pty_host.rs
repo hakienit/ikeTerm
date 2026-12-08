@@ -619,6 +619,38 @@ impl LinkCore {
         client.call::<EvalStats>(Command::EvalStats(EvalStatsArgs { days, by: by.into() })).map(Some).map_err(failed)
     }
 
+    /// The notes kept for repos (IKE-242): `None` from a host that does not keep notes.
+    pub fn note_list(&self, repo: Option<String>) -> Result<Option<NotesOk>, String> {
+        let client = self.workflowed()?;
+        if !client.hello.caps.iter().any(|c| c == CAP_NOTES) {
+            return Ok(None);
+        }
+        client.call::<NotesOk>(Command::NoteList(NoteList { repo })).map(Some).map_err(failed)
+    }
+
+    fn noted(&self) -> Result<&HostClient, String> {
+        let client = self.workflowed()?;
+        if !client.hello.caps.iter().any(|c| c == CAP_NOTES) {
+            return Err(crate::lang::tr(
+                "host này chưa giữ ghi chú; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+                "this host does not keep notes yet; stop its terminals and open ikeTerm again to use the new host",
+            ));
+        }
+        Ok(client)
+    }
+
+    pub fn note_add(&self, repo: String, text: String) -> Result<RepoNote, String> {
+        self.noted()?.call::<NoteOk>(Command::NoteAdd(NoteAdd { repo, text })).map(|o| o.note).map_err(failed)
+    }
+
+    pub fn note_update(&self, id: String, text: String) -> Result<RepoNote, String> {
+        self.noted()?.call::<NoteOk>(Command::NoteUpdate(NoteUpdate { id, text })).map(|o| o.note).map_err(failed)
+    }
+
+    pub fn note_delete(&self, id: String) -> Result<(), String> {
+        self.noted()?.call::<Empty>(Command::NoteDelete(IdRef { id })).map(|_| ()).map_err(failed)
+    }
+
     /// The user says a manual stage is done or failed.
     pub fn wfrun_stage_done(&self, a: WfStageDone) -> Result<WorkflowRun, String> {
         self.workflowed()?.call::<WfRunOk>(Command::WfRunStageDone(a)).map(|o| o.run).map_err(failed)
@@ -1460,6 +1492,28 @@ pub fn wfrun_resume(link: State<HostLink>, host_id: Option<String>, id: String) 
 #[tauri::command(async)]
 pub fn eval_stats(link: State<HostLink>, host_id: Option<String>, days: u32, by: String) -> Result<Option<EvalStats>, String> {
     link.core_for(host_id.as_deref())?.eval_stats(days, &by)
+}
+
+/// The notes a host keeps for a repo, or every repo (IKE-242); `None` from an older host.
+#[tauri::command(async)]
+pub fn note_list(link: State<HostLink>, host_id: Option<String>, repo: Option<String>) -> Result<Option<NotesOk>, String> {
+    link.core_for(host_id.as_deref())?.note_list(repo)
+}
+
+/// The page calls the three below only from what the user typed or clicked.
+#[tauri::command(async)]
+pub fn note_add(link: State<HostLink>, host_id: Option<String>, repo: String, text: String) -> Result<RepoNote, String> {
+    link.core_for(host_id.as_deref())?.note_add(repo, text)
+}
+
+#[tauri::command(async)]
+pub fn note_update(link: State<HostLink>, host_id: Option<String>, id: String, text: String) -> Result<RepoNote, String> {
+    link.core_for(host_id.as_deref())?.note_update(id, text)
+}
+
+#[tauri::command(async)]
+pub fn note_delete(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), String> {
+    link.core_for(host_id.as_deref())?.note_delete(id)
 }
 
 /// The user's word that a manual stage is done (`ok`) or failed. The page calls this only from what the user clicked.

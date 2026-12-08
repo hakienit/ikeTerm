@@ -30,7 +30,7 @@
 <li>App: bản phát hành có đủ P9, cài trên máy Mac của anh. Bot Discord và trang điện thoại sống trong host chạy liên tục. Việc phát hành chờ anh duyệt lúc đó.</li>
 <li>Repo thử: <a href="https://github.com/hakienit/iketerm-qa-sandbox">hakienit/iketerm-qa-sandbox</a>. Claude thật chỉ dùng model <code>claude-haiku-5-5</code>, mỗi lần một lần chạy.</li>
 <li>Token bot, secret webhook và PIN chỉ gõ vào app, không dán vào chat. Không ghi ID tài khoản Discord vào đây.</li>
-<li>Trước khi mở một đường công khai (Funnel), tôi báo một dòng. Sau QA, mọi thứ tạo ra để thử đều được gỡ (mục 20).</li>
+<li>Trước khi mở một đường công khai (Funnel), tôi báo một dòng. Sau QA, mọi thứ tạo ra để thử đều được gỡ (mục 21).</li>
 <li>Ghi kết quả vào cột Trạng thái: <span class="ok">Đạt</span>, <span class="bad">Lỗi</span> (kèm mô tả), hoặc để <span class="todo">Chưa chạy</span>.</li>
 </ul>
 
@@ -114,7 +114,11 @@
 <td><ol><li>Sau các mục chạy Claude thật ở trên, mở Agents › Đánh giá trên "Host của máy này".</li><li>Đổi nhóm giữa Quy trình, Vai, Model và khoảng giữa 7, 30, 90 ngày.</li><li>So một nhóm với các lần chạy trong Agents › Quy trình và Agents › Task.</li></ol></td>
 <td>Số lần chạy, tỷ lệ xong, chi phí và findings khớp với các lần chạy đã thấy. Task thường là một nhóm; model không chọn hiện "Mặc định". Bảng mở nhanh, app không đứng.</td>
 <td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
-<tr><td>20</td><td>Dọn sau QA</td>
+<tr><td>20</td><td>Ghi chú theo repo (C4b) với Claude thật</td>
+<td><ol><li>Agents › Ghi chú trên "Host của máy này": chọn repo thử, thêm ghi chú "Trả lời bằng tiếng Việt".</li><li>Chạy một task headless bằng haiku trong repo thử với lời: đọc README rồi đề xuất một ghi chú cho repo.</li><li>Agents › Task: xem dòng "Ghi chú", bấm Duyệt, đọc toàn văn rồi Duyệt ghi chú.</li><li>Chạy một task headless nữa trong repo đó, và một task trong thư mục khác.</li></ol></td>
+<td>Lần chạy trong repo theo ghi chú (trả lời tiếng Việt); lần chạy ở thư mục khác thì không. Ghi chú agent đề xuất có trong Agents › Ghi chú với nguồn agent. Nhật ký host không có chữ nào của ghi chú.</td>
+<td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
+<tr><td>21</td><td>Dọn sau QA</td>
 <td><ol><li><code>tailscale funnel --bg --https=8443 off</code>, và Funnel cổng 443 nếu đã mở.</li><li>Xóa webhook trên repo thử; xóa monitor thử; đóng issue và PR thử.</li><li>Thu hồi điện thoại và tài khoản Discord đã gắn nếu anh không dùng tiếp; xóa token bot nếu bot chỉ để thử.</li><li>Xóa host từ xa nếu không dùng tiếp.</li></ol></td>
 <td>Kiểm Funnel báo không còn cổng nào mở. Không còn gì tạo ra để thử.</td>
 <td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>

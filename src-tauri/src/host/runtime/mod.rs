@@ -37,15 +37,16 @@ pub fn cut_text(text: &str, max: usize) -> String {
 
 /// Opens the block an agent ends its answer with to propose sub-tasks (`host/subtasks.rs`).
 pub const SUBTASKS_FENCE: &str = "```iketerm-subtasks";
+/// Opens the block of notes it proposes for the repo (IKE-242).
+pub const NOTES_FENCE: &str = "```iketerm-notes";
 /// A proposal block bigger than this is not kept when an answer is cut.
 const SUBTASKS_BLOCK_MAX: usize = 8 * 1024;
 
-/// A run's final text cut to `RESULT_MAX`. When it ends with a proposal block of sub-tasks, the head is cut and the block kept: it is what
-/// the host reads from the end of the answer.
+/// A run's final text cut to `RESULT_MAX`. When it ends with proposal blocks (sub-tasks, notes), the head is cut and the blocks kept: they
+/// are what the host reads from the end of the answer.
 pub fn cut_result(text: &str) -> String {
     if text.len() > RESULT_MAX
-        && let Some(at) = text.rfind(SUBTASKS_FENCE)
-        && text.len() - at <= SUBTASKS_BLOCK_MAX
+        && let Some(at) = [SUBTASKS_FENCE, NOTES_FENCE].iter().filter_map(|f| text.rfind(f)).filter(|at| text.len() - at <= SUBTASKS_BLOCK_MAX).min()
     {
         let block = &text[at..];
         return format!("{}\n{block}", cut_text(&text[..at], RESULT_MAX - block.len() - 1));
@@ -108,6 +109,8 @@ pub struct RunRequest {
     pub mcp_config: Option<String>,
     /// Words the host adds to the runtime's own instructions (Claude: `--append-system-prompt`): how to propose sub-tasks.
     pub append_system_prompt: Option<String>,
+    /// The notes the user keeps for the run's repo (IKE-242). Private like the prompt: Claude gets them after the prompt, on stdin.
+    pub notes: Option<String>,
 }
 
 impl RunRequest {
@@ -132,6 +135,7 @@ impl RunRequest {
             agent: None,
             mcp_config: None,
             append_system_prompt: None,
+            notes: None,
         }
     }
 }

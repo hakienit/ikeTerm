@@ -120,7 +120,7 @@ Ngoài phạm vi:
 
 - Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<tên>`, `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<thiết bị>` hoặc `agent:<task>` (task con do agent đề xuất, FR-RT15).
 - Execution kế thừa người quyết của Task.
-- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `eval.stats`.
+- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `eval.stats`, `note.list`, `note.add`, `note.update`, `note.delete`.
 - Nhật ký ghi người quyết trong sự kiện.
 - AC:
   - Chỉ Desktop được duyệt cổng: `a_stage_that_ends_in_a_gate_waits_for_the_desktop_and_a_rejected_gate_fails_the_run`.
@@ -161,6 +161,7 @@ Ngoài phạm vi:
 - `wfrun.stage_done` — đánh dấu chặng thủ công xong (Desktop only).
 - `wfrun.resume` — cho lần chạy hỏng hay đã hủy chạy tiếp từ bước hỏng (Desktop only, cap `wfrun.resume`).
 - `eval.stats` — số liệu các lần chạy headless host còn giữ, theo quy trình, vai hay model (Desktop only, cap `eval.stats`, FR-RT16).
+- `note.list`, `note.add`, `note.update`, `note.delete` — ghi chú host giữ cho mỗi repo (Desktop only, cap `notes`, FR-RT17).
 
 ### FR-RT13. Sự kiện adapter
 
@@ -225,6 +226,25 @@ Ngoài phạm vi:
   - Findings đếm theo mức: `findings_are_counted_by_severity_and_an_answer_that_is_not_one_adds_nothing`.
   - Host đếm lần chạy headless theo quy trình, vai và model, chỉ cho Desktop: `the_evaluations_count_a_hosts_headless_runs_by_workflow_role_and_model_for_the_desktop_only`.
 
+### FR-RT17. Ghi chú theo repo
+
+- Host giữ ghi chú cho mỗi repo. Repo là worktree chính của thư mục; thư mục ngoài repo là chính nó. Worktree phụ đọc ghi chú của repo.
+- Mọi lần chạy headless trong repo đọc ghi chú sau prompt: lần chạy thường, bước của quy trình, lần chạy đề xuất kế hoạch, kể cả lần chạy có biến môi trường hay account riêng. Lần chạy interactive và terminal không đọc.
+- Ghi chú đi qua stdin, sau prompt, giữa hai dòng đánh dấu của host. Ghi chú không bao giờ nằm trong tham số dòng lệnh hay nhật ký.
+- Mỗi lần chạy nhận ghi chú nguyên vẹn, sửa gần nhất trước, tối đa 8 KB. Ghi chú vượt 8 KB không được gửi; Desktop đánh dấu chúng.
+- Mỗi repo tối đa 50 ghi chú, mỗi ghi chú 1 đến 1000 ký tự sau khi bỏ ký tự điều khiển. Ghi chú là một dòng: xuống dòng thành dấu cách. Repo đã đủ hay ghi chú trùng thì bị từ chối.
+- Lệnh `note.list { repo? }`, `note.add { repo, text }`, `note.update { id, text }`, `note.delete { id }`: chỉ Desktop. Thư mục được đổi thành repo của nó như lần chạy. `note.list` trả các repo có ghi chú, và chỉ ghi chú của repo được hỏi. Nhật ký `note.added`, `note.updated`, `note.deleted` chỉ ghi id, repo và nguồn.
+- Agent đề xuất ghi chú lúc kết thúc lần chạy, như task con (FR-RT15): lần chạy thường dùng khối `iketerm-notes` chứa danh sách chuỗi JSON, bước của quy trình dùng trường `notes`. Mỗi lần chạy tối đa 3 ghi chú, 1000 ký tự mỗi ghi chú.
+- Đề xuất ghi chú vào hàng chờ duyệt dưới `agent:<id task>`, loại `note`. Ghi chú repo đã có hay đang chờ duyệt thì bị bỏ. Nhật ký `note.proposed` chỉ ghi số đã nhận và đã bỏ.
+- Chỉ Desktop duyệt. Duyệt thêm ghi chú với nguồn `agent:<id task>`. Repo đã đủ 50 ghi chú thì từ chối, đề xuất chờ lại. Ghi chú đang chờ không tới lần chạy nào.
+- AC:
+  - Lần chạy chỉ đọc ghi chú của repo nó, ghi chú đang chờ không tới lần chạy nào, điện thoại không quyết được: `a_run_reads_the_notes_of_its_repo_only_and_a_note_waiting_for_approval_reaches_none`.
+  - Repo giữ tối đa 50 ghi chú, duyệt quá số đó thì đề xuất chờ lại: `a_repo_keeps_fifty_notes_and_an_approval_past_them_waits_again`.
+  - Lần chạy nhận ghi chú nguyên vẹn, mới nhất trước, tối đa 8 KB: `a_run_gets_whole_notes_newest_first_up_to_eight_kilobytes`.
+  - Repo là thư mục tuyệt đối, không phải gốc ổ đĩa: `a_repo_is_an_absolute_folder_and_never_a_disks_root`.
+  - Ghi chú đến trong khối hay trường riêng, giữ ba ghi chú hợp lệ: `notes_come_in_their_own_block_or_field_and_three_sound_ones_are_kept`.
+  - Ghi chú đi sau prompt trên stdin, không trong tham số: `the_repos_notes_follow_the_prompt_on_stdin_and_never_in_the_arguments`.
+
 ## Giới hạn
 
 - Task con chỉ mang quyền và giới hạn, không mang MCP: lần chạy đầu không có MCP server, lần chạy sau của Task do Desktop chạy theo cách người dùng chọn.
@@ -232,6 +252,10 @@ Ngoài phạm vi:
 - Agent chỉ đề xuất lúc kết thúc lần chạy, không đề xuất giữa chừng.
 - Số liệu đánh giá chỉ tính lần chạy host còn giữ: lần chạy quy trình bị xóa hay quá 200 lần mới nhất không còn trong số liệu.
 - Findings lặp lại qua các vòng sửa được đếm mỗi vòng.
+- Bước chạy tiếp (FR-RT14) đọc ghi chú hiện tại của repo, không phải ghi chú lúc lần chạy bắt đầu.
+- Ghi chú vượt 8 KB không tới lần chạy: người dùng xóa hay rút gọn ghi chú cũ.
+- Ghi chú theo đường dẫn trên host: cùng một repo ở hai thư mục khác nhau là hai bộ ghi chú.
+- Lần chạy headless tiếp phiên cũ cũng nhận lại ghi chú (tới 8 KB mỗi lượt), để luôn có ghi chú mới nhất.
 - Trần chỉ đọc (Read, Grep, Glob) chỉ là danh sách công cụ được duyệt sẵn: công cụ mà cài đặt riêng của người dùng cho phép vẫn dùng được, như ở lần chạy cha. Chỉ danh sách cấm của "Chỉ đọc" chặn hẳn.
 
 - Execution mới của bước chạy tiếp ghi người quyết của lần chạy gốc; sự kiện `wfrun.resumed` cho biết Desktop quyết chạy tiếp.

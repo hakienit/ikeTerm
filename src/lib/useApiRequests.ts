@@ -10,7 +10,7 @@ export type ApiRequest = {
   id: string;
   tokenId: string;
   tokenName: string;
-  kind: "task" | "run" | "subtask";
+  kind: "task" | "run" | "subtask" | "note";
   body: {
     title?: string;
     prompt?: string;
@@ -21,6 +21,9 @@ export type ApiRequest = {
     /** A sub-task (P9 C3): the workflow run its parent step is of, and the most it may do (its parent's run). */
     run?: string | null;
     ceiling?: SubtaskCeiling;
+    /** A note (P9 C4b): its text and the repo whose runs will read it. */
+    text?: string;
+    repo?: string;
   };
   state: "pending" | "approved" | "rejected" | "failed";
   result?: string | null;
@@ -62,7 +65,10 @@ function told(fresh: QueuedRequest[], first: boolean): string {
   const r = fresh[0];
   if (byMonitor(r)) return tr("Monitor {name} đề xuất chạy một quy trình", { name: r.tokenName });
   if (byPhone(r)) return tr("Điện thoại đề xuất một việc");
-  if (byAgent(r)) return tr("Agent của task {name} đề xuất một task con", { name: r.tokenName });
+  if (byAgent(r))
+    return r.kind === "note"
+      ? tr("Agent của task {name} đề xuất một ghi chú", { name: r.tokenName })
+      : tr("Agent của task {name} đề xuất một task con", { name: r.tokenName });
   return r.kind === "run" ? tr("{name} xin chạy một quy trình qua API", { name: r.tokenName }) : tr("{name} xin tạo một task qua API", { name: r.tokenName });
 }
 

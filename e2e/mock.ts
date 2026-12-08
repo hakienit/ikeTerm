@@ -131,6 +131,7 @@ export type Fake = {
   /** The fence of the runs (IKE-202) as `sandbox_get` tells it; absent: fenced, the default list; null: a host without the cap `sandbox`. */
   sandbox?: { off?: boolean; domains?: string[]; missing?: string | null; onlyFenced?: boolean | null } | null;
   /** The host's event log (IKE-197), any order; absent: empty; null: a host without the cap `events.page`. */
+  notes?: any[] | null;
   timeline?: { seq: number; ts: string; day: string; session?: string | null; type: string; data: any }[] | null;
   /** Where this Desktop stands with the host (IKE-203); absent: accepted, the only key. */
   desktop?: { state: string; message?: string | null; keys: { publicKey: string; label: string; accepted: boolean; addedAt: string }[]; me?: string | null };
@@ -958,7 +959,45 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           throw state.api!.approveError;
         }
         Object.assign(r, { state: "approved", result: r.kind === "run" ? "run-api" : "tk-api" });
+        if (r.kind === "note")
+          (state.notes ??= []).unshift({
+            id: "nt-agent",
+            repo: r.body.repo,
+            text: r.body.text,
+            source: r.tokenId,
+            createdAt: r.createdAt,
+            updatedAt: r.createdAt,
+          });
         return { ...r };
+      },
+      // notes a host keeps for repos (IKE-242); `notes: null` is a host from before them
+      note_list: (a) =>
+        state.notes === null
+          ? null
+          : {
+              notes: a.repo ? (state.notes ?? []).filter((n: any) => n.repo === a.repo).map((n: any) => ({ ...n })) : [],
+              repos: [...new Set((state.notes ?? []).map((n: any) => n.repo))].sort(),
+            },
+      note_add: (a) => {
+        const n = {
+          id: `nt-${(state.notes ??= []).length + 1}`,
+          repo: a.repo,
+          text: a.text,
+          source: "desktop",
+          createdAt: "2026-12-08T10:00:00Z",
+          updatedAt: "2026-12-08T10:00:00Z",
+        };
+        state.notes.unshift(n);
+        return { ...n };
+      },
+      note_update: (a) => {
+        const n = state.notes.find((x: any) => x.id === a.id);
+        n.text = a.text;
+        return { ...n };
+      },
+      note_delete: (a) => {
+        state.notes = state.notes.filter((x: any) => x.id !== a.id);
+        return null;
       },
       api_request_reject: (a) => {
         const r = queueOf(a).find((x: any) => x.id === a.id);

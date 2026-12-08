@@ -32,6 +32,8 @@ const askedBy = (r: ApiRequest) =>
 /** The same, with the host when it is not this machine. */
 const askedWhere = (r: QueuedRequest) => (r.hostId === LOCAL_HOST ? askedBy(r) : tr("{who} trên {host}", { who: askedBy(r), host: r.hostName }));
 const key = (r: QueuedRequest) => `${r.hostId}|${r.id}`;
+const badge = (r: ApiRequest) =>
+  r.kind === "run" ? tr("Chạy quy trình") : r.kind === "subtask" ? tr("Task con") : r.kind === "note" ? tr("Ghi chú") : tr("Task");
 
 /** Agents › Task: the proposals waiting for the user on every host: what scripts asked through the local API (Phase 7, A2), what a phone
  * or a host's monitor proposed. A Task is made on approval; a run is approved in the Run workflow dialog, where the user picks how its steps
@@ -65,6 +67,8 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
   }
   async function approve(r: QueuedRequest) {
     if (r.kind === "task") return act(r, () => invoke("api_request_approve", { ...hostArgs(r), id: r.id }));
+    // a note is approved from its whole text, in the dialog that shows it
+    if (r.kind === "note") return show(r);
     setError(null);
     if (r.kind === "subtask") {
       try {
@@ -110,12 +114,12 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
       {api.pending.map((r) => (
         <Alert key={key(r)} variant="warning" data-testid={`api-request-${r.id}`}>
           <AlertTitle className="flex items-center gap-2">
-            <Badge variant="outline">{r.kind === "run" ? tr("Chạy quy trình") : r.kind === "subtask" ? tr("Task con") : tr("Task")}</Badge>
-            <span className="truncate">{r.kind === "run" ? r.body.task : r.body.title}</span>
+            <Badge variant="outline">{badge(r)}</Badge>
+            <span className="truncate">{r.kind === "run" ? r.body.task : r.kind === "note" ? r.body.text : r.body.title}</span>
           </AlertTitle>
           <AlertDescription className="flex items-center gap-3 text-xs">
             <span className="min-w-0 truncate">
-              {tr("từ {name}", { name: askedWhere(r) })} · <span className="font-mono">{r.body.cwd}</span>
+              {tr("từ {name}", { name: askedWhere(r) })} · <span className="font-mono">{r.body.repo ?? r.body.cwd}</span>
               {r.hostId === LOCAL_HOST && r.body.cwd && !repos.includes(r.body.cwd) && (
                 <span className="ml-1 text-state-waiting">· {tr("không phải repo bạn đã mở")}</span>
               )}
@@ -143,27 +147,45 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
         <Dialog open onOpenChange={(o) => !o && setOpen(null)}>
           <DialogContent className="max-w-xl">
             <DialogHeader>
-              <DialogTitle>{open.kind === "run" ? tr("Yêu cầu chạy quy trình") : (open.body.title ?? tr("Task"))}</DialogTitle>
+              <DialogTitle>
+                {open.kind === "run" ? tr("Yêu cầu chạy quy trình") : open.kind === "note" ? tr("Ghi chú cho repo") : (open.body.title ?? tr("Task"))}
+              </DialogTitle>
               <DialogDescription>
-                {byAgent(open)
-                  ? tr("Một agent viết lời này ({name}). Đọc kỹ trước khi duyệt: task con làm theo đúng lời này.", { name: askedWhere(open) })
-                  : byPhone(open) || byMonitor(open)
-                    ? tr("Từ {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: askedWhere(open) })
-                    : tr("Từ token {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: open.tokenName })}
+                {open.kind === "note"
+                  ? tr("Một agent viết ghi chú này ({name}). Đọc kỹ trước khi duyệt: mọi lần chạy headless sau này trong repo này đọc ghi chú này.", {
+                      name: askedWhere(open),
+                    })
+                  : byAgent(open)
+                    ? tr("Một agent viết lời này ({name}). Đọc kỹ trước khi duyệt: task con làm theo đúng lời này.", { name: askedWhere(open) })
+                    : byPhone(open) || byMonitor(open)
+                      ? tr("Từ {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: askedWhere(open) })
+                      : tr("Từ token {name}. Đọc kỹ trước khi duyệt: agent làm theo đúng lời này.", { name: open.tokenName })}
               </DialogDescription>
             </DialogHeader>
             {open.kind === "subtask" && <SubtaskNotes r={open} />}
             <div className="grid gap-2 text-sm">
               {open.kind === "run" && <span>{tr("Quy trình: {id}", { id: open.body.workflow ?? "" })}</span>}
-              <span className="font-mono text-xs">{open.body.cwd}</span>
+              <span className="font-mono text-xs">{open.body.repo ?? open.body.cwd}</span>
               <CodeBlock className="max-h-80" data-testid="api-request-text">
-                {open.kind === "run" ? open.body.task : open.body.prompt}
+                {open.kind === "run" ? open.body.task : open.kind === "note" ? open.body.text : open.body.prompt}
               </CodeBlock>
             </div>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setOpen(null)}>
                 {tr("Đóng")}
               </Button>
+              {open.kind === "note" && (
+                <Button
+                  disabled={busy === key(open)}
+                  onClick={() => {
+                    const r = open;
+                    setOpen(null);
+                    void act(r, () => invoke("api_request_approve", { ...hostArgs(r), id: r.id }));
+                  }}
+                >
+                  {tr("Duyệt ghi chú")}
+                </Button>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>

@@ -23,6 +23,7 @@ mod phone_web;
 mod reactions;
 mod review;
 mod subtask;
+mod notes;
 mod webhook;
 pub mod voice;
 mod workflows;
@@ -647,6 +648,10 @@ impl Tasks {
         req.env_remove = a.env_remove.clone();
         req.agent = a.agent.clone();
         req.mcp_config = a.mcp_config.clone();
+        // every headless run reads the notes kept for its repo (IKE-242)
+        if mode == RunMode::Headless {
+            req.notes = self.notes_for(&req.cwd);
+        }
         let proposing = purpose == Purpose::Proposal;
         match purpose {
             Purpose::Plain => {}
@@ -827,8 +832,8 @@ impl Tasks {
             ..Default::default()
         };
         // filed first: whoever hears that the run ended finds what it proposed
-        if let Some((offer, items)) = subtasks {
-            self.file_subtasks(&e, offer, &items);
+        if let Some(p) = subtasks {
+            self.file_subtasks(&e, p);
         }
         let _ = self.update_execution(id, &patch, "execution.exited");
         if let (Some(plan), Ok(task)) = (plan, self.task(&e.task_id)) {

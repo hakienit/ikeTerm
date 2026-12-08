@@ -164,6 +164,10 @@ fn new_uuid() -> Result<String, RuntimeError> {
     Ok(format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]))
 }
 
+/// Around the notes of the repo after the prompt.
+const NOTES_START: &str = "\n\n--- host: notes the user keeps for this repository (approved by the user) ---\n";
+const NOTES_END: &str = "\n--- host: end of the notes ---\n";
+
 /// The command for a request. Nothing is started; an invalid request is refused here.
 pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, RuntimeError> {
     if req.mode != RunMode::Headless {
@@ -272,7 +276,12 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         env.insert(k.clone(), v.clone());
     }
     env_remove.extend(req.env_remove.iter().cloned());
-    Ok(CommandSpec { program: launcher.program.clone(), args, env, env_remove, cwd: req.cwd.clone(), stdin: req.prompt.clone() })
+    // the repo's notes follow the prompt on stdin, framed, never in the arguments (IKE-242)
+    let stdin = match &req.notes {
+        Some(notes) => format!("{}{NOTES_START}{notes}{NOTES_END}", req.prompt),
+        None => req.prompt.clone(),
+    };
+    Ok(CommandSpec { program: launcher.program.clone(), args, env, env_remove, cwd: req.cwd.clone(), stdin })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

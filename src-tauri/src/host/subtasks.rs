@@ -4,7 +4,7 @@
 //! What an agent proposes is data: it is checked and cut here, and the host writes every other field of the proposal (the folder, the
 //! parent, the ceiling). Nothing runs until the user approves it on the Desktop.
 use crate::host::grant::{self, Effective};
-use crate::host::runtime::SUBTASKS_FENCE;
+use crate::host::runtime::{NOTES_FENCE, SUBTASKS_FENCE};
 use crate::host::steprun::is_format;
 use crate::host::store::PROMPT_MAX;
 use crate::host_proto::*;
@@ -13,17 +13,25 @@ use serde_json::Value;
 /// Proposals kept of one run; more are dropped and logged.
 pub const MAX: usize = 5;
 const TITLE_MAX: usize = 200;
+/// Notes kept of one run (IKE-242), and the characters of one note.
+pub const NOTES_MAX: usize = 3;
+pub const NOTE_CHARS: usize = 1000;
 
 /// Added to the instructions of a plain headless run.
 pub const PLAIN_PROMPT: &str = "If work you found should be done later as a separate task, you may propose up to 5 such tasks. \
 To propose them, end your final answer with one block that starts with the line ```iketerm-subtasks and holds a JSON array of objects \
 with a short \"title\" and a self-contained \"prompt\", then the line ```. The user reads each one and decides whether it runs. \
-Propose nothing when nothing is needed.";
+Propose nothing when nothing is needed. \
+If you learned something about this repository that later runs here should know (a command, a convention, a trap), you may propose up \
+to 3 short notes for the repository: end your final answer with one block that starts with the line ```iketerm-notes and holds a JSON \
+array of strings of at most 1000 characters, then the line ```. The user reads each note and decides whether later runs get it.";
 
 /// Added to the instructions of a step of a workflow run, which answers in JSON.
 pub const STEP_PROMPT: &str = "If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 \
 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each \
-one and decides whether it runs. Leave the field out when nothing is needed.";
+one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later \
+runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides \
+whether later runs get them.";
 
 /// One proposal, checked.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,16 +42,25 @@ pub struct Proposed {
 
 /// Text an agent wrote, kept as it is but for control and format characters (a new line and a tab stay). Unlike `steprun::clean`, no line
 /// is quoted: the prompt becomes a Task's own prompt.
-fn plain_text(s: &str) -> String {
+pub fn plain_text(s: &str) -> String {
     s.chars().filter(|c| (!c.is_control() || matches!(c, '\n' | '\t')) && !is_format(*c)).collect::<String>().trim().to_string()
 }
 
-/// The last proposal block of a plain run's answer: its items, and the answer without it (a line the agent wrote after it stays). `None`
-/// when it has none, or one that is not closed. The list is read as one JSON value, so a prompt that holds a fenced code block does not
-/// end the block early.
+/// The last proposal block of sub-tasks of a plain run's answer: its items, and the answer without it (a line the agent wrote after it
+/// stays). `None` when it has none, or one that is not closed. The list is read as one JSON value, so a prompt that holds a fenced code
+/// block does not end the block early.
 pub fn from_plain(text: &str) -> Option<(Vec<Value>, String)> {
-    let at = text.rfind(SUBTASKS_FENCE)?;
-    let inner = &text[at + SUBTASKS_FENCE.len()..];
+    block(text, SUBTASKS_FENCE)
+}
+
+/// The same for the block of notes.
+pub fn notes_from_plain(text: &str) -> Option<(Vec<Value>, String)> {
+    block(text, NOTES_FENCE)
+}
+
+fn block(text: &str, fence: &str) -> Option<(Vec<Value>, String)> {
+    let at = text.rfind(fence)?;
+    let inner = &text[at + fence.len()..];
     let mut values = serde_json::Deserializer::from_str(inner).into_iter::<Value>();
     let (items, rest) = match values.next() {
         Some(Ok(v)) => (v.as_array().cloned().unwrap_or_default(), &inner[values.byte_offset()..]),
@@ -57,9 +74,31 @@ pub fn from_plain(text: &str) -> Option<(Vec<Value>, String)> {
 
 /// The `subtasks` of a step's JSON answer (fenced or not).
 pub fn from_step(text: &str) -> Vec<Value> {
+    step_field(text, "subtasks")
+}
+
+/// The `notes` of a step's JSON answer.
+pub fn notes_from_step(text: &str) -> Vec<Value> {
+    step_field(text, "notes")
+}
+
+fn step_field(text: &str, field: &str) -> Vec<Value> {
     let t = text.trim();
     let t = t.strip_prefix("```").map(|r| r.strip_prefix("json").unwrap_or(r).trim().strip_suffix("```").unwrap_or(r)).unwrap_or(t);
-    serde_json::from_str::<Value>(t.trim()).ok().and_then(|v| v.get("subtasks").and_then(Value::as_array).cloned()).unwrap_or_default()
+    serde_json::from_str::<Value>(t.trim()).ok().and_then(|v| v.get(field).and_then(Value::as_array).cloned()).unwrap_or_default()
+}
+
+/// The first `NOTES_MAX` notes that hold up, and how many were dropped (over the count, empty, too long, or not a string).
+pub fn read_notes(items: &[Value]) -> (Vec<String>, usize) {
+    let mut kept: Vec<String> = vec![];
+    for item in items {
+        let text = item.as_str().map(plain_text).unwrap_or_default();
+        if kept.len() < NOTES_MAX && !text.is_empty() && text.chars().count() <= NOTE_CHARS && !kept.contains(&text) {
+            kept.push(text);
+        }
+    }
+    let dropped = items.len() - kept.len();
+    (kept, dropped)
 }
 
 /// The first `MAX` items that hold up, and how many were dropped (over the count, or not a title and a prompt of a sound size).
@@ -118,6 +157,18 @@ mod tests {
         // a line after it stays in the answer
         let (items, rest) = from_plain("ok\n```iketerm-subtasks\n[{\"title\":\"t\",\"prompt\":\"p\"}]\n```\nThat is all.").unwrap();
         assert_eq!((items.len(), rest.as_str()), (1, "ok\n\nThat is all."));
+    }
+
+    #[test]
+    fn notes_come_in_their_own_block_or_field_and_three_sound_ones_are_kept() {
+        let text = "Done.\n```iketerm-subtasks\n[{\"title\":\"t\",\"prompt\":\"p\"}]\n```\n```iketerm-notes\n[\"Run npm test with --workers=1\"]\n```";
+        let (notes, rest) = notes_from_plain(text).unwrap();
+        let (tasks, rest) = from_plain(&rest).unwrap();
+        assert_eq!((notes.len(), tasks.len(), rest.as_str()), (1, 1, "Done."));
+        assert_eq!(notes_from_step(&json!({ "summary": "s", "findings": [], "notes": ["a"] }).to_string()).len(), 1);
+        let items = vec![json!("one"), json!(""), json!(5), json!("x".repeat(NOTE_CHARS + 1)), json!("one"), json!("two"), json!("three"), json!("four")];
+        let (kept, dropped) = read_notes(&items);
+        assert_eq!((kept, dropped), (vec!["one".to_string(), "two".into(), "three".into()], 5));
     }
 
     #[test]

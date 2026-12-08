@@ -493,6 +493,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Bảng số liệu các lần chạy headless mà host còn giữ (FR-RT16): chọn host, khoảng 7, 30 hay 90 ngày (mặc định 30), nhóm theo quy trình, vai hay model. Mỗi dòng: số lần chạy, tỷ lệ xong (thành công trên số đã kết thúc, kể cả mất), chi phí tổng và trung bình, lượt và thời gian trung bình, số lần fixer, số lần chạy lại task, findings theo mức (mọi vòng), công cụ bị từ chối nhiều nhất; nhóm theo quy trình có số lần chạy quy trình đã xong. Task thường là một nhóm. Bảng ghi ngày của lần chạy cũ nhất được tính, và nhắc host chỉ giữ 200 lần chạy quy trình mới nhất. Host cũ chưa có số liệu thì bảng báo dùng host mới.
 - Test e2e: `Agents, Đánh giá: a host's runs are counted by workflow, role or model, with the share finished over the runs that ended (IKE-241)`
 
+**L6. Ghi chú theo repo**
+
+- Khi: Agents › Ghi chú; Agents › Task, mục đề xuất chờ duyệt
+- Kết quả: Host giữ ghi chú cho mỗi repo (FR-RT17); mọi lần chạy headless trong repo đọc chúng sau prompt, sửa gần nhất trước, tối đa 8 KB. Cách xem Ghi chú: chọn host, chọn repo (repo có ghi chú, repo gần đây của máy này, hay gõ thư mục), thêm, sửa, xóa; đếm n/50; ghi chú vượt 8 KB có nhãn. Agent đề xuất tối đa 3 ghi chú lúc kết thúc lần chạy; mỗi đề xuất là một dòng "Ghi chú" trong hàng chờ, Duyệt mở toàn văn và nói mọi lần chạy headless sau này trong repo sẽ đọc nó. Host cũ chưa giữ ghi chú thì báo dùng host mới.
+- Test e2e: `Agents, Ghi chú: an agent's note waits in the queue with its whole text, and the repo's notes are added, edited and deleted (IKE-242)`
+
 <!-- flows:end -->
 
 ## Giới hạn

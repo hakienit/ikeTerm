@@ -9,6 +9,13 @@ const PENDING_MAX: usize = 10;
 /// The first run of a sub-task has no MCP server: its parent's servers are not known here, and may hold secrets.
 const NO_MCP: &str = r#"{"mcpServers":{}}"#;
 
+/// What a run proposed when it ended.
+pub(super) struct Proposals {
+    pub offer: Offer,
+    pub items: Vec<Value>,
+    pub notes: Vec<Value>,
+}
+
 /// A run that may propose sub-tasks: the ceiling they get, and where its proposals are read from. Only memory, until the run ends.
 pub(super) struct Offer {
     pub grant: Grant,
@@ -35,23 +42,39 @@ impl Tasks {
         }
     }
 
-    /// What a run that ended proposed: taken out of a plain run's answer, read from a step's. Nothing unless it succeeded.
-    pub(super) fn proposed(offer: Option<Offer>, outcome: &Outcome, result: &mut Option<String>) -> Option<(Offer, Vec<Value>)> {
+    /// What a run that ended proposed, sub-tasks and notes (IKE-242): taken out of a plain run's answer, read from a step's. Nothing
+    /// unless it succeeded.
+    pub(super) fn proposed(offer: Option<Offer>, outcome: &Outcome, result: &mut Option<String>) -> Option<Proposals> {
         let offer = offer.filter(|_| *outcome == Outcome::Succeeded)?;
-        let items = if offer.step {
-            result.as_deref().map(subtasks::from_step).unwrap_or_default()
+        let (items, notes) = if offer.step {
+            let text = result.as_deref().unwrap_or_default();
+            (subtasks::from_step(text), subtasks::notes_from_step(text))
         } else {
-            let (items, rest) = result.as_deref().and_then(subtasks::from_plain)?;
-            *result = Some(rest);
-            items
+            type Read = fn(&str) -> Option<(Vec<Value>, String)>;
+            let mut take = |read: Read| match result.as_deref().and_then(read) {
+                Some((items, rest)) => {
+                    *result = Some(rest);
+                    items
+                }
+                None => vec![],
+            };
+            let notes = take(subtasks::notes_from_plain);
+            (take(subtasks::from_plain), notes)
         };
-        (!items.is_empty()).then_some((offer, items))
+        (!items.is_empty() || !notes.is_empty()).then_some(Proposals { offer, items, notes })
     }
 
     /// Files what a run proposed. The agent wrote the title and the prompt; the host writes the rest. The log has ids and counts only.
-    pub(super) fn file_subtasks(&self, e: &Execution, offer: Offer, items: &[Value]) {
+    pub(super) fn file_subtasks(&self, e: &Execution, p: Proposals) {
         let Ok(task) = self.task(&e.task_id) else { return };
-        let (kept, mut dropped) = subtasks::read(items);
+        let Proposals { offer, items, notes } = p;
+        if !notes.is_empty() {
+            self.file_notes(e, &task, &offer.cwd, &notes);
+        }
+        if items.is_empty() {
+            return;
+        }
+        let (kept, mut dropped) = subtasks::read(&items);
         let owner_id = format!("{AGENT_PREFIX}{}", task.id);
         let name: String = task.title.chars().take(100).collect();
         let owner = Owner { id: &owner_id, name: &name };
@@ -164,6 +187,18 @@ mod tests {
         assert_eq!((entry["data"]["made"].as_u64(), entry["data"]["dropped"].as_u64()), (Some(5), Some(2)));
         assert!(!entry.to_string().contains("Follow-up"), "the log holds ids and counts, not what the agent wrote");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_plain_answer_gives_both_its_sub_tasks_and_its_notes_in_either_order_and_keeps_neither_block() {
+        let subs = "```iketerm-subtasks\n[{\"title\":\"T\",\"prompt\":\"P\"}]\n```";
+        let notes = "```iketerm-notes\n[\"Use pnpm\"]\n```";
+        for (a, b) in [(subs, notes), (notes, subs)] {
+            let offer = Offer { grant: Grant::default(), cwd: "/r".into(), step: false };
+            let mut result = Some(format!("Done.\n\n{a}\n{b}"));
+            let p = Tasks::proposed(Some(offer), &Outcome::Succeeded, &mut result).unwrap();
+            assert_eq!((p.items.len(), p.notes, result.as_deref()), (1, vec![json!("Use pnpm")], Some("Done.")));
+        }
     }
 
     #[test]

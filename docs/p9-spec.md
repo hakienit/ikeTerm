@@ -346,3 +346,25 @@ C4 (IKE-235) được tách thành ba bước, làm lần lượt: C4a Đánh gi
 - Findings lặp lại qua các vòng sửa được đếm mỗi vòng.
 - Chưa thử với host có nhiều lần chạy thật.
 
+## C4b. Ghi chú theo repo do host giữ (IKE-242)
+
+### Quyết định của người dùng (2026-12-08)
+
+1. **Mọi lần chạy headless trong repo đọc ghi chú.**
+2. **Agent đề xuất ghi chú, người dùng duyệt** trong hàng chờ.
+3. **Cách xem mới "Ghi chú" trong Agents.**
+4. **Tối đa 50 ghi chú mỗi repo, 8 KB mỗi lần chạy.**
+
+### Cách làm
+
+- Host giữ ghi chú theo repo: worktree chính của thư mục, hay chính thư mục khi ngoài repo.
+- Lần chạy headless nhận ghi chú qua stdin sau prompt, sửa gần nhất trước, nguyên vẹn đến 8 KB. Ghi chú không vào tham số dòng lệnh hay nhật ký.
+- Lệnh host `note.list`, `note.add`, `note.update`, `note.delete` (cap `notes`, chỉ Desktop).
+- Agent đề xuất tối đa 3 ghi chú lúc kết thúc lần chạy: khối `iketerm-notes` hay trường `notes`. Đề xuất vào hàng chờ loại `note`; ghi chú trùng bị bỏ.
+- Desktop: dòng "Ghi chú" trong hàng chờ; Duyệt mở toàn văn và nói mọi lần chạy headless sau này trong repo sẽ đọc nó. Cách xem "Ghi chú": chọn host, repo, thêm, sửa, xóa, đếm n/50, đánh dấu ghi chú vượt 8 KB.
+
+### Giới hạn đã biết
+
+- Bước chạy tiếp đọc ghi chú hiện tại, không phải ghi chú lúc lần chạy bắt đầu.
+- Cùng repo ở hai thư mục là hai bộ ghi chú.
+- Chưa thử với Claude thật: agent có viết khối ghi chú không.
