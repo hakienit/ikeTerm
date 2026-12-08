@@ -98,7 +98,9 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
                 {basename(m.repo)}
               </span>
               <span>{when(m.lastRun)}</span>
-              {rule === "on" && <Badge variant="outline">{tr("Tự chạy, tối đa {n}/giờ", { n: m.rule!.perHour })}</Badge>}
+              {rule === "on" && (
+                <Badge variant="outline">{tr("Tự chạy, tối đa {n}/giờ, model {model}", { n: m.rule!.perHour, model: m.rule!.model ?? tr("theo role") })}</Badge>
+              )}
               {rule === "void" && (
                 <Badge variant="waiting">
                   {m.ruleVoid === "workflow" ? tr("Quy tắc mất hiệu lực: quy trình hoặc vai trò đã đổi") : tr("Quy tắc mất hiệu lực")}
@@ -122,11 +124,12 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
             {(rule === "waiting" || rule === "void") && (
               <div className="col-span-2 mt-1 flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="min-w-0 flex-1">
-                  {tr("Duyệt thì host tự chạy {workflow} trong {folder}, không hỏi, tối đa {n} lần mỗi giờ, quyền {level}.", {
+                  {tr("Duyệt thì host tự chạy {workflow} trong {folder}, không hỏi, tối đa {n} lần mỗi giờ, quyền {level}, model {model}.", {
                     workflow: row.workflowName,
                     folder: basename(m.repo),
                     n: m.rule!.perHour,
                     level: m.rule!.permissions?.deny?.includes("Edit") ? tr("chỉ đọc") : tr("đọc và sửa file"),
+                    model: m.rule!.model ?? tr("theo role"),
                   })}
                 </span>
                 <Button size="xs" variant="outline" onClick={() => act(() => hm.approveRule(row.hostId, m.id))}>

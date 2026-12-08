@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { tr } from "@/lib/i18n";
 import { buildPrompt, fetchesText, template, TOOL_NAME, type MonitorKind } from "@/lib/monitor";
 import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, settingsArgs, type PermLevel } from "@/lib/workflows";
+import { EFFORTS, MODELS } from "@/components/RunSettingsFields";
 import { cn } from "@/lib/utils";
 import type { MonitorDialogState } from "@/components/monitor-dialog/MonitorDialog";
 import { KINDS, BATCH, Select, Choice, Label, KindIconGlyph } from "@/components/monitor-dialog/common";
@@ -190,7 +191,11 @@ function HostTarget({ c }: { c: MonitorDialogState }) {
   const setRun = (patch: Partial<typeof run>) => set({ host: { ...run, ...patch } });
   const rule = run.rule;
   const level: PermLevel = (rule?.permissions as { mode?: string } | undefined)?.mode === "acceptEdits" ? "edit" : "read";
-  const ruleOf = (perHour: number, l: PermLevel) => ({ perHour, ...settingsArgs({ ...DEFAULT_RUN_SETTINGS, level: l }) });
+  // an empty model or effort is the role's own, as in Run workflow
+  const ruleOf = (perHour: number, l: PermLevel, model = rule?.model ?? "", effort = rule?.effort ?? "") => ({
+    perHour,
+    ...settingsArgs({ ...DEFAULT_RUN_SETTINGS, level: l, model, effort }),
+  });
   return (
     <div className="grid gap-4">
       <div>
@@ -222,7 +227,7 @@ function HostTarget({ c }: { c: MonitorDialogState }) {
         </label>
         <p className="pl-6 text-xs text-muted-foreground">
           {tr(
-            "Host chạy workflow ngay khi có thay đổi, có sandbox, mỗi lần một lần chạy trong thư mục. Quá số lần mỗi giờ thì đề xuất vào hàng chờ. Quy tắc chỉ chạy sau khi bạn bấm Duyệt quy tắc trên thẻ monitor; sửa monitor thì phải duyệt lại.",
+            "Host chạy workflow ngay khi có thay đổi, có sandbox, mỗi lần một lần chạy trong thư mục. Quá số lần mỗi giờ thì đề xuất vào hàng chờ. Quy tắc chỉ chạy sau khi bạn bấm Duyệt quy tắc trên thẻ monitor; sửa monitor thì phải duyệt lại. Model và effort để Theo role thì mỗi bước dùng của role trong workflow.",
           )}
         </p>
         {rule && (
@@ -244,6 +249,24 @@ function HostTarget({ c }: { c: MonitorDialogState }) {
                   ["read", tr("Chỉ đọc")],
                 ]}
                 onChange={(v) => setRun({ rule: ruleOf(rule.perHour, v as PermLevel) })}
+              />
+            </div>
+            <div className="grid content-start gap-1.5">
+              <Label>{tr("Model")}</Label>
+              <Select
+                value={rule.model ?? ""}
+                label={tr("Model")}
+                options={[["", tr("Theo role")], ...MODELS.map((x) => [x, x] as [string, string])]}
+                onChange={(v) => setRun({ rule: ruleOf(rule.perHour, level, v) })}
+              />
+            </div>
+            <div className="grid content-start gap-1.5">
+              <Label>{tr("Effort")}</Label>
+              <Select
+                value={rule.effort ?? ""}
+                label={tr("Effort")}
+                options={[["", tr("Theo role")], ...EFFORTS.map((x) => [x, x] as [string, string])]}
+                onChange={(v) => setRun({ rule: ruleOf(rule.perHour, level, undefined, v) })}
               />
             </div>
           </div>

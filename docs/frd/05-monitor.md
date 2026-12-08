@@ -56,10 +56,12 @@ Các yêu cầu này nằm ở host, không có flow giao diện riêng. Monitor
 
 - Quy tắc có hiệu lực sau `monitor.rule_approve` từ Desktop. Host lưu dấu (hash) của monitor; sửa lệnh, mẫu, workflow, thư mục hay thiết lập của quy tắc thì quy tắc mất hiệu lực.
 - Số lần mỗi giờ từ 1 đến 20, mặc định 2. Quá giới hạn thì sự kiện vào hàng chờ.
+- Form quy tắc có Số lần mỗi giờ, Quyền (Đọc và sửa file, hoặc Chỉ đọc), Model và Effort. Model và effort để Theo role thì mỗi bước dùng của role trong workflow. Thẻ monitor ghi model của quy tắc. Giới hạn mỗi bước là mặc định: 25 lượt, 600 giây.
 - Không duyệt quy tắc thiếu mức quyền hoặc thiếu giới hạn.
 - Host không có hàng rào thì quy tắc không chạy; sự kiện vào hàng chờ.
 - AC:
   - Quy tắc mở lần chạy trong giờ của nó, mỗi lần một lần chạy, phần còn lại vào hàng chờ. Rust: `a_rule_starts_a_run_within_its_hour_one_at_a_time_and_queues_the_rest`.
+  - Form lưu quy tắc với model đã chọn, effort theo role, và thẻ chờ duyệt nói model đó. e2e: `e2e: a monitor run by this machine's host is saved there with its workflow and rule, never in monitors.json, and its rule waits for approval`.
   - Quy tắc duyệt cho đúng monitor dù tham số đến theo thứ tự nào, và chỉ ở nơi lần chạy có hàng rào. Rust: `a_rule_is_approved_on_the_same_monitor_whatever_order_its_params_come_in_and_only_where_runs_are_fenced`.
 
 ### FR-HM4. Webhook đánh thức monitor

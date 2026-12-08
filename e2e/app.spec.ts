@@ -4670,6 +4670,12 @@ test("a monitor run by this machine's host is saved there with its workflow and 
   await dialog.getByRole("button", { name: "Chọn…" }).click();
   await page.getByRole("menuitemradio", { name: "Fix" }).click();
   await dialog.getByRole("checkbox", { name: "Tự chạy không cần duyệt" }).click();
+  // the rule's model (IKE-232); its effort stays the role's
+  const ruleBox = dialog.getByRole("group", { name: "Tự chạy không cần duyệt" });
+  await ruleBox.getByRole("button", { name: "Theo role" }).first().click();
+  await page.getByRole("menuitemradio", { name: "haiku" }).click();
+  await expect(ruleBox.getByRole("button", { name: "haiku" })).toBeVisible();
+  await expect(ruleBox.getByRole("button", { name: "Theo role" })).toHaveCount(1);
   await dialog.getByRole("button", { name: "Tiếp" }).click();
   await expect(dialog.getByText("Tìm thấy 1 item.")).toBeVisible();
   expect((await callsTo(page, "host_monitor_test"))[0].args.monitor.requests[0].argv.join(" ")).toContain("./list.sh");
@@ -4683,16 +4689,18 @@ test("a monitor run by this machine's host is saved there with its workflow and 
     tool: "shell",
     workflow: "wf-fix",
     on: true,
-    rule: { perHour: 2, permissions: { mode: "acceptEdits" } },
+    rule: { perHour: 2, permissions: { mode: "acceptEdits" }, model: "haiku" },
   });
+  expect(saved.monitor.rule.effort).toBeUndefined();
   // the host keeps it: the app's file never has it
   expect((await callsTo(page, "monitors_save")).every((c) => !c.args.json.includes("list.sh"))).toBe(true);
   const row = panel.getByTestId("host-monitor-hm-1");
   await expect(row).toContainText("Máy này");
   await expect(row).toContainText("Quy tắc chờ duyệt");
+  await expect(row).toContainText("quyền đọc và sửa file, model haiku.");
   await row.getByRole("button", { name: "Duyệt quy tắc" }).click();
   expect((await callsTo(page, "host_monitor_rule_approve"))[0].args).toEqual({ id: "hm-1" });
-  await expect(row).toContainText("Tự chạy, tối đa 2/giờ");
+  await expect(row).toContainText("Tự chạy, tối đa 2/giờ, model haiku");
   // a switch sends the monitor the host keeps, with only that changed
   await row.getByRole("switch").click();
   await expect.poll(async () => (await callsTo(page, "host_monitor_save")).length).toBe(2);

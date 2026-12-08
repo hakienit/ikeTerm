@@ -234,3 +234,22 @@ Gồm Tailscale Funnel (QA P8 mục 6 và 9), bot Discord thật, trang điện 
 
 - IKE-231 còn mở tới khi checklist được chạy.
 - Máy từ xa cần có sẵn `claude` đã đăng nhập; QA không đăng nhập mới.
+
+## C1. Ô model trong form quy tắc (IKE-232)
+
+Nợ từ QA P8: form quy tắc tự chạy không có ô model, nên QA phải gửi model bằng lệnh.
+
+### Quyết định của người dùng (2026-12-08)
+
+1. **Thêm Model và Effort.** Hai ô giống hộp Chạy quy trình. Quyền giữ hai mức (Đọc và sửa file, Chỉ đọc). Giới hạn giữ mặc định: 25 lượt, 600 giây mỗi bước.
+2. **Để trống là theo role.** Mỗi bước dùng model và effort của role trong workflow, như trước. Thẻ monitor ghi model của quy tắc, hoặc "theo role".
+
+### Cách làm
+
+- `HostTarget` (bước 5 của monitor chạy trên host) có thêm hai ô Model và Effort, lấy danh sách từ `RunSettingsFields`. Đổi số lần hay quyền không làm mất model và effort đã chọn.
+- Host đã nhận `model` và `effort` trong `MonitorRule` từ P8 và gửi chúng vào `WfRunStart`. Dấu của quy tắc phủ cả hai, nên đổi model thì phải duyệt lại.
+- Thẻ monitor: huy hiệu "Tự chạy, tối đa {n}/giờ, model {model}", và câu chờ duyệt có model.
+
+### Giới hạn đã biết
+
+- Giới hạn số lượt và số giây mỗi bước chưa sửa được trong form quy tắc.

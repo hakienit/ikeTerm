@@ -2382,12 +2382,13 @@ export const en: Record<string, string> = {
   "Đề xuất đang chờ duyệt": "Proposals waiting for approval",
   "Chạy trên host": "Run on a host",
   "Xoá monitor {name}? Các đề xuất của nó đang chờ duyệt sẽ bị từ chối.": "Delete monitor {name}? Its proposals waiting for approval are rejected.",
-  "Tự chạy, tối đa {n}/giờ": "Runs by itself, at most {n}/hour",
+  "Tự chạy, tối đa {n}/giờ, model {model}": "Runs by itself, at most {n}/hour, model {model}",
+  "theo role": "from the role",
   "Quy tắc mất hiệu lực": "Rule void",
   "Quy tắc mất hiệu lực: quy trình hoặc vai trò đã đổi": "Rule void: the workflow or a role changed",
   "Quy tắc chờ duyệt": "Rule waits for approval",
-  "Duyệt thì host tự chạy {workflow} trong {folder}, không hỏi, tối đa {n} lần mỗi giờ, quyền {level}.":
-    "Approve and the host runs {workflow} in {folder} on its own, without asking, at most {n} times an hour, with {level} permission.",
+  "Duyệt thì host tự chạy {workflow} trong {folder}, không hỏi, tối đa {n} lần mỗi giờ, quyền {level}, model {model}.":
+    "Approve and the host runs {workflow} in {folder} on its own, without asking, at most {n} times an hour, with {level} permission, model {model}.",
   "đọc và sửa file": "read and edit files",
   "chỉ đọc": "read-only",
   "Duyệt quy tắc": "Approve rule",
@@ -2441,8 +2442,8 @@ export const en: Record<string, string> = {
     "This host has no workflow yet. Go back to the Project step to run the monitor in the app.",
   "Mẫu việc cần làm": "Task template",
   "Tự chạy không cần duyệt": "Run without approval",
-  "Host chạy workflow ngay khi có thay đổi, có sandbox, mỗi lần một lần chạy trong thư mục. Quá số lần mỗi giờ thì đề xuất vào hàng chờ. Quy tắc chỉ chạy sau khi bạn bấm Duyệt quy tắc trên thẻ monitor; sửa monitor thì phải duyệt lại.":
-    "The host runs the workflow as soon as something changes, sandboxed, one run at a time in the folder. Over the hourly count, the proposal goes to the queue. The rule runs only after you press Approve rule on the monitor's card; editing the monitor needs a new approval.",
+  "Host chạy workflow ngay khi có thay đổi, có sandbox, mỗi lần một lần chạy trong thư mục. Quá số lần mỗi giờ thì đề xuất vào hàng chờ. Quy tắc chỉ chạy sau khi bạn bấm Duyệt quy tắc trên thẻ monitor; sửa monitor thì phải duyệt lại. Model và effort để Theo role thì mỗi bước dùng của role trong workflow.":
+    "The host runs the workflow as soon as something changes, sandboxed, one run at a time in the folder. Over the hourly count, the proposal goes to the queue. The rule runs only after you press Approve rule on the monitor's card; editing the monitor needs a new approval. With model and effort From role, each step uses its role's in the workflow.",
   "Số lần mỗi giờ": "Times an hour",
   Quyền: "Permissions",
   "Đọc và sửa file": "Read and edit files",
