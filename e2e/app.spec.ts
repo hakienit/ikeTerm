@@ -9106,6 +9106,37 @@ test("the design system page: tree of rules, tokens and components, each with a 
   await expect(settings).toBeVisible();
 });
 
+test("Settings > Tài liệu: the guides and every module's FRD, bundled with the app, read and searched there", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  const sections = settings.getByRole("navigation", { name: "Mục cài đặt" });
+  await sections.getByRole("button", { name: "Tài liệu", exact: true }).click();
+  // like the design system, the docs fill the content area beside the Settings sidebar
+  const docs = settings.getByRole("region", { name: "Trang tài liệu" });
+  await expect(docs).toBeVisible();
+  await expect(sections).toBeVisible();
+  const list = docs.getByRole("navigation", { name: "Mục tài liệu" });
+  // the guides first, then the twelve FRDs; the user guide is open
+  await expect(list.getByRole("button")).toHaveCount(14);
+  await expect(list.getByRole("button").first()).toHaveAttribute("aria-current", "true");
+  await expect(docs.getByRole("heading", { level: 1, name: "Hướng dẫn dùng ikeTerm" })).toBeVisible();
+  // an FRD: its own requirements, then one AC per flow with the e2e test that checks it
+  await list.getByRole("button", { name: "Monitor", exact: true }).click();
+  await expect(docs.getByRole("heading", { level: 1, name: "FRD: Monitor" })).toBeVisible();
+  await expect(docs.getByRole("heading", { name: "FR-HM4. Webhook đánh thức monitor" })).toBeVisible();
+  await expect(docs.getByRole("heading", { name: "FR-H. Monitor chạy trên host (IKE-198)" })).toBeVisible();
+  // search reads the text, not only the titles
+  await docs.getByLabel("Tìm", { exact: true }).fill("47824");
+  await expect(list.getByRole("button", { name: "Monitor", exact: true })).toBeVisible();
+  await expect(list.getByRole("button", { name: "Terminal", exact: true })).toBeHidden();
+  await docs.getByLabel("Tìm", { exact: true }).fill("không có ở đâu cả 0xdead");
+  await expect(docs.getByText("Không có tài liệu nào khớp.")).toBeVisible();
+  // the Settings search finds settings only: the docs page is not drawn into its results
+  await settings.getByLabel("Tìm cài đặt").fill("monitor");
+  await expect(docs).toBeHidden();
+});
+
 test("Settings > Appearance: the interface scale and density apply to the whole app at once and are kept", async ({ page }) => {
   await boot(page);
   await page.getByRole("button", { name: "Cài đặt" }).click();

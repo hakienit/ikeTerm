@@ -1,0 +1,130 @@
+# FRD: Host
+
+Host là tiến trình nền `iketerm-host`. Nó giữ phiên terminal, task, lần chạy, workflow, monitor và nhật ký sự kiện. Đóng app thì host vẫn chạy; mở lại app thì app nối vào cùng host.
+
+## Mục đích
+
+- Phiên terminal và việc của agent không mất khi app đóng.
+- Chỉ Desktop đã chứng minh danh tính mới mở được việc cho agent.
+- Mọi việc quan trọng có trong nhật ký, nhưng nhật ký không bao giờ chứa bí mật.
+- Lần chạy của agent nằm trong hàng rào, không đọc được dữ liệu của host.
+
+## Phạm vi
+
+Trong phạm vi:
+
+- Vòng đời của host: khởi động, tự tắt khi rảnh, chế độ thường trú, tắt theo lệnh.
+- Đường nối, giao thức và lệnh `hello`.
+- Danh tính của Desktop và khóa của nó.
+- Nhật ký sự kiện.
+- Hàng rào (sandbox) của lần chạy.
+- Kho bí mật và thư mục dữ liệu.
+
+Ngoài phạm vi:
+
+- Phiên terminal và lệnh của nó. Xem FRD Terminal.
+- Task, lần chạy, plan, cổng duyệt, workflow. Xem FRD Runtime và điều phối.
+- Host trên máy khác. Xem FRD Host từ xa.
+- Monitor và webhook. Xem FRD Monitor.
+- API, bot và trang điện thoại. Xem FRD API, bot và điện thoại.
+
+## Thuật ngữ
+
+- **Desktop:** cửa sổ app ikeTerm, một client của host.
+- **Desktop đã chứng minh:** Desktop đã ký đúng bằng khóa được host chấp nhận. Trước đó host gọi nó là `desktop-unproven`.
+- **Thư mục dữ liệu:** `~/.iketerm`. Bản debug dùng `~/.iketerm-dev`.
+- **Hàng rào:** sandbox của Claude Code quanh một lần chạy của host.
+
+## Yêu cầu
+
+### FR-H1. Vòng đời
+
+- Client khởi động host khi cần. Host tách khỏi tiến trình đã mở nó, nên đóng app không dừng host. Trên Windows, host cũng ra khỏi job object của app khi job cho phép.
+- Mỗi thư mục dữ liệu chỉ có một host. Host giữ khóa `host.lock`.
+- Host tự tắt sau 10 phút không có session, không có client và không có trang điện thoại.
+- Host đang có lần chạy thì không tự tắt, dù không ai nối tới.
+- Chế độ thường trú (`--resident`, khi bật "chạy cùng đăng nhập") không tự tắt.
+- `shutdown` tắt host. Kiểu nhẹ chờ session cuối kết thúc và từ chối session mới. Kiểu dừng ngay dừng mọi session và báo các client.
+- Host khởi động lại thì kết thúc tiến trình mà host trước bỏ lại, và để yên tiến trình khác.
+- AC:
+  - Client khởi động host chỉ có binary, và host trả lời đủ như host thường. Rust: `the_host_only_binary_is_started_by_a_client_and_answers_as_a_whole_host`.
+  - Nhiều client khởi động cùng lúc vẫn chỉ có một host. Rust: `clients_starting_at_once_end_up_on_one_host_and_a_second_host_start_is_not_an_error`.
+  - Session sống sau khi client đi. Rust: `a_client_starts_a_host_process_that_keeps_a_session_after_the_client_is_gone`.
+  - Host rảnh tự tắt; host có session thì không. Rust: `a_client_refused_for_its_protocol_waits_for_an_idle_host_to_end_and_not_for_one_with_a_session`.
+  - Host có lần chạy thì không tự tắt. Rust: `a_host_with_a_run_going_and_nobody_connected_does_not_end_by_itself`.
+  - Host thường trú không tự tắt. Rust: `a_resident_host_has_no_idle_end`.
+  - Tắt nhẹ chờ session cuối và từ chối session mới. Rust: `graceful_shutdown_waits_for_the_last_session_and_refuses_new_ones`.
+  - Tắt ngay dừng các session và báo client. Rust: `a_kill_shutdown_stops_the_sessions_and_tells_the_clients`.
+  - Host khởi động lại dọn tiến trình host cũ bỏ lại. Rust: `a_host_that_starts_again_ends_the_process_a_dead_one_left_and_leaves_another_process_alone`.
+
+### FR-H2. Đường nối và giao thức
+
+- macOS và Linux: Unix domain socket `host.sock` trong thư mục dữ liệu, mode 0600. Windows: named pipe. Host không mở cổng TCP cho giao thức.
+- Mỗi frame là 4 byte độ dài (big endian) rồi JSON, tối đa 1 MiB.
+- Lệnh đầu tiên là `hello`, kèm token trong `host.json`. Host kiểm token trước mọi thứ khác, rồi trả về các khả năng (cap) của nó.
+- `events.tail` đọc nhật ký sự kiện từ một `seq`.
+- AC:
+  - `hello` kiểm token trước giao thức. Rust: `hello_checks_the_token_before_the_protocol`.
+
+### FR-H3. Danh tính của Desktop
+
+- Desktop có khóa riêng. Host giữ khóa công khai được chấp nhận trong `desktops.json`.
+- Desktop ký nonce của `hello` bằng `desktop.prove`. Ký đúng bằng khóa được chấp nhận thì nó là Desktop đã chứng minh.
+- Khóa đầu tiên tự được chấp nhận. Khóa sau phải chờ một Desktop đã chứng minh chấp nhận qua `desktop.key_accept`. Tối đa 10 khóa chờ.
+- `desktop.keys` liệt kê khóa. `desktop.key_remove` bỏ một khóa.
+- Chỉ Desktop đã chứng minh mới mở việc cho agent hay đổi thứ agent sẽ chạy. Ví dụ: `task.create`, `execution.start`, `gate.decide`, `plan.decide`, `wfrun.start`, `workflow.save`, `role.save`, mọi lệnh `monitor.*`, `api.*`, `phone.*`, `phone_web.*`, `sandbox.get` và `sandbox.set`.
+- AC:
+  - Desktop chỉ là Desktop khi đã ký; khóa thứ hai chờ khóa đầu chấp nhận. Rust: `a_desktop_is_the_desktop_only_once_it_signs_and_a_second_key_waits_for_the_first_to_accept_it`.
+  - Khóa đầu được chấp nhận, khóa sau chờ; bằng chứng sai hay tệp hỏng không chấp nhận ai. Rust: `the_first_key_is_accepted_a_later_one_waits_and_a_bad_proof_or_file_accepts_nobody`.
+
+### FR-H4. Nhật ký sự kiện
+
+- Nhật ký nằm ở `events/YYYY-MM-DD.jsonl`, mỗi ngày (giờ máy) một tệp, chỉ ghi thêm.
+- Mỗi dòng là `{ v, seq, ts, host, session, type, data }`. `seq` tăng liên tục qua các tệp và các lần khởi động. `ts` là giờ UTC.
+- Host ghi cơ sở dữ liệu trước, rồi ghi nhật ký.
+- Nhật ký không bao giờ chứa nội dung terminal, biến môi trường, token hay dòng lệnh đầy đủ.
+- Host đẩy nhật ký xuống đĩa mỗi giây. Mỗi ngày host xóa phần cũ: giữ 30 ngày và tối đa 200 MB.
+- AC:
+  - Session kết thúc được ghi với mã thoát. Rust: `a_session_that_ends_is_recorded_with_its_exit_code_and_its_output`.
+  - Lần chạy ghi cách nó được mở, không có bí mật. Rust: `a_run_reports_how_it_was_started_and_nothing_secret`.
+
+### FR-H5. Hàng rào của lần chạy
+
+- Mỗi lần chạy `claude` của host nhận thiết lập hàng rào của Claude Code. Thiết lập này đặt cuối cùng, nên không gì ghi đè được nó.
+- Hàng rào chặn lần chạy đọc và sửa tệp của host, và chỉ cho gọi các tên miền được phép.
+- Tên miền mặc định: `github.com`, `api.github.com`, `codeload.github.com`, `*.githubusercontent.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `crates.io`, `static.crates.io`, `gitlab.com`.
+- `sandbox.get` trả thiết lập và lý do máy không có hàng rào. `sandbox.set` tắt hay bật hàng rào, đổi tên miền, và bật "Chỉ chạy khi có hàng rào". Thiết lập nằm trong `sandbox.json`.
+- Máy không có hàng rào: Windows, và Linux thiếu bubblewrap hoặc socat.
+- Trên Windows, chỉ quy tắc Read và Edit của Claude Code có hiệu lực. Bash vẫn đọc và ghi được tệp của host.
+- "Chỉ chạy khi có hàng rào" bật thì host từ chối mọi lần chạy không có hàng rào, kèm lý do.
+- AC:
+  - Lần chạy của host nhận thiết lập hàng rào sau cùng. Rust: `a_run_of_the_host_gets_the_sandbox_settings_last`.
+  - Host chỉ từ chối khi người dùng muốn chỉ chạy có hàng rào và lần chạy không có. Rust: `a_run_is_refused_only_when_the_user_wants_fenced_runs_and_it_would_not_be`.
+  - Lần chạy không có hàng rào bị từ chối khi bật chế độ đó. Rust: `a_run_that_would_not_be_fenced_is_refused_when_the_user_wants_fenced_runs_only`.
+  - Đường dẫn Windows được viết theo dạng Claude Code so khớp. Rust: `a_windows_path_is_written_as_claude_code_matches_it`.
+
+### FR-H6. Kho bí mật
+
+- Token của tracker, token bot và secret webhook nằm trong kho bí mật của host.
+- macOS và Linux: `secrets.json` trong thư mục dữ liệu, mode 600. Mỗi lần sửa, host khóa tệp, ghi cả tệp qua tệp tạm, rồi đổi tên. Tệp hỏng thì không bị ghi đè.
+- Windows: Credential Manager.
+- Token của bản cũ trong Keychain macOS được chuyển sang tệp ở lần đọc đầu.
+- Hàng rào chặn mọi lần chạy đọc tệp này.
+- AC:
+  - Token nằm trong thư mục dữ liệu và chỉ chủ của nó đọc được. Rust: `a_token_is_kept_in_the_data_folder_only_by_its_owner`.
+  - Nhiều lần ghi cùng lúc không mất gì; tệp hỏng không bị ghi đè. Rust: `writers_at_once_lose_nothing_and_a_damaged_file_is_not_written_over`.
+  - Credential Manager ghi, đọc, thay và xóa token. Rust: `a_token_is_kept_read_replaced_and_removed_in_the_credential_manager`.
+
+### FR-H7. Thư mục dữ liệu
+
+- Host giữ trong thư mục dữ liệu: `host.json`, `host.lock`, `host.sock`, `host.log`, `host.db`, `events/`, `runs/`, `desktops.json`, `sandbox.json`, `secrets.json`, `api.json`, `skills/`.
+- `host.db` là SQLite, nguồn sự thật của task, lần chạy, plan, workflow, role, monitor và hàng chờ. Chỉ host mở nó.
+- AC:
+  - Tệp cơ sở dữ liệu là riêng của người dùng. Rust: `the_database_file_is_private`.
+  - Cơ sở dữ liệu của host mới hơn bị từ chối và để nguyên. Rust: `a_database_of_a_newer_host_is_refused_and_left_alone`.
+
+## Giới hạn
+
+- Trên Windows, Bash của agent không bị rào. Bật "Chỉ chạy khi có hàng rào" để host từ chối các lần chạy đó.
+- Trên Linux không có seccomp, Unix socket không bị chặn.
+- Chế độ "Chỉ chạy khi có hàng rào" chưa thử trên máy Windows thật.

@@ -1864,6 +1864,15 @@ export const en: Record<string, string> = {
   "Theo theme đang chọn. Luôn dùng class token, không viết mã màu.": "From the current theme. Always use token classes, never color codes.",
   "Một thang dùng chung cho cả app, kể cả thanh cuộn.": "One scale for the whole app, scrollbars included.",
   "Trang Design system": "Design system page",
+  "Tài liệu": "Docs",
+  "Hướng dẫn dùng, kiến trúc cho dev, và FRD của từng module: yêu cầu, tiêu chí chấp nhận và test kiểm chúng.":
+    "User guide, architecture for developers, and the FRD of each module: requirements, acceptance criteria and the tests that check them. Written in Vietnamese.",
+  "Trang tài liệu": "Docs page",
+  "Mục tài liệu": "Docs",
+  "Tìm trong tài liệu…": "Search the docs…",
+  "Không có tài liệu nào khớp.": "No document matches.",
+  "Hướng dẫn": "Guides",
+  FRD: "FRD",
   "Chuyển động": "Motion",
   "Ba tốc độ và một đường cong cho cả app. Người bật giảm chuyển động trong hệ thống thì mọi hiệu ứng tắt.":
     "Three speeds and one curve for the whole app. Anyone who asks the system for less motion gets none.",

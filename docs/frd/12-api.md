@@ -1,0 +1,115 @@
+# FRD: API, bot và điện thoại
+
+API HTTP cục bộ cho phép script hay bot gọi ikeTerm, với token và phạm vi. Bot trên Discord hay trang web điện thoại duyệt yêu cầu ngay trên điện thoại bằng mã hay nút.
+
+## Mục đích
+
+- Script trên máy này gọi ikeTerm để tạo task, chạy quy trình, xem trạng thái.
+- Người dùng duyệt mọi yêu cầu từ bot và API trước khi chạy.
+- Bot Discord và trang điện thoại trả lời ngay, không cần mở app.
+
+## Phạm vi
+
+Trong phạm vi:
+
+- API HTTP trên 127.0.0.1 với token: danh sách quy trình, lần chạy, task, tạo task, chạy quy trình.
+- Yêu cầu chờ duyệt trong app. Duyệt hoặc từ chối từ Agents › Task.
+- Bot Discord nghe tin nhắn riêng: chat, tạo task, chạy quy trình, duyệt bằng mã hay nút.
+- Trang web điện thoại (PWA) qua Tailscale hoặc mạng nhà: chat, xem task, duyệt bằng PIN.
+- Tin nhắn thoại trên Discord: chuyển sang chữ bằng whisper.cpp chạy trên máy.
+
+Ngoài phạm vi:
+
+- Monitor của host, vốn cũng đưa đề xuất vào hàng chờ này. Xem FRD Monitor.
+- Chạy quy trình sau khi duyệt. Xem FRD Runtime và điều phối.
+- Mở cổng ra Internet. Người dùng tự bật Tailscale; app chỉ hiện lệnh và kiểm trên máy này.
+
+## Thuật ngữ
+
+- **Token API:** một dòng bí mật `ikt_…` cho phép gọi HTTP API. Người dùng tạo, danh sách, thu hồi ở Cài đặt › Tích hợp › API. Host chỉ giữ SHA-256.
+- **Yêu cầu (request):** một việc tạo task hay chạy quy trình từ API hoặc bot, chờ duyệt. Trạng thái: `pending`, `approved`, `rejected`, `failed`.
+- **Mã duyệt:** một chuỗi 6 số (hết hạn 30 phút) gõ trên bot Discord để duyệt yêu cầu. Chỉ dùng một lần; bot nuốt mã không tới Claude.
+- **PIN:** một chuỗi 6-12 chữ số đặt trong app để duyệt từ trang web điện thoại. Khóa sau 5 lần nhập sai.
+
+## Yêu cầu
+
+### FR-P1. API HTTP cục bộ
+
+- Host mở HTTP trên 127.0.0.1, cổng mặc định 47821 (dùng cổng khác nếu bận). Chỉ khi có ít nhất một token. Cổng thực tế ghi vào `api.json`.
+- Xác thực bằng `Authorization: Bearer ikt_…`. Host chỉ giữ SHA-256. Request có `Origin` hay `Host` lạ bị từ chối.
+- Thân request JSON, tối đa 64 KiB. Mỗi lần gọi ghi `api.call` vào nhật ký: token nào, đường dẫn nào, mã trả về. Không ghi thân.
+- AC:
+  - API mở khi có token đầu tiên, và từ chối lời gọi sai hoặc không đến từ máy này. Rust: `the_api_opens_with_the_first_token_and_refuses_what_is_not_a_good_call_from_this_machine`.
+
+### FR-P2. Token API
+
+- `api.token_create` tạo token có phạm vi (read/task/run). `api.token_list` danh sách token (lần dùng cuối). `api.token_revoke` thu hồi.
+- Token hiện một lần lúc tạo; sau đó chỉ ID và SHA-256. Thu hồi xong, token không dùng được nữa; yêu cầu đang chờ của nó bị từ chối.
+- Chỉ Desktop được gọi các lệnh này.
+- AC:
+  - e2e: `e2e: Cài đặt, API: a token is made with its scopes, its secret shown once, and revoked`.
+
+### FR-P3. Yêu cầu tạo task
+
+- `POST /v1/tasks {title, prompt, cwd}` gửi một yêu cầu tạo task. Host trả `202` cùng yêu cầu đang chờ duyệt.
+- Token cần phạm vi `task`. Yêu cầu nằm trong hàng chờ của host và ghi nguồn là token đã gửi nó.
+- Người dùng duyệt thì host tạo task. Task chưa chạy cho tới khi người dùng chạy nó.
+- AC:
+  - Yêu cầu tạo task được giữ, hiện trong hàng chờ app, chờ duyệt. Chưa có test.
+
+### FR-P4. Yêu cầu chạy quy trình
+
+- `POST /v1/runs {workflow, task, ticket, cwd}` chạy quy trình. Phạm vi `run` được phép.
+- Người dùng chọn hồ sơ (quyền, giới hạn, model) ở Cài đặt › Bot điện thoại › Hồ sơ chạy khi duyệt. Host không phép vượt quyền của hồ sơ đó.
+- AC:
+  - Yêu cầu chạy được lưu chờ duyệt. Rust: `a_run_is_asked_by_a_workflow_that_exists_and_approved_only_with_how_it_runs`.
+
+### FR-P5. Danh sách yêu cầu và duyệt
+
+- `GET /v1/requests/{id}` xem một yêu cầu của token đó.
+- `api.request_list` và `api.request_get` cho Desktop: danh sách yêu cầu, lời người tạo cắt tối đa 300 ký tự. `api.request_approve` duyệt bằng hộp Chạy quy trình (người dùng chọn quyền, giới hạn). `api.request_reject` từ chối.
+- Tối đa 20 yêu cầu chờ trên một token; yêu cầu thứ 21 trả `429`.
+- AC:
+  - Chỉ Desktop được quản lý yêu cầu. Rust: `the_api_is_managed_by_the_desktop_of_the_host_that_opens_it`.
+  - e2e: `e2e: Agents, Task: requests from the API wait in a queue, a Task is approved at once and a run in the Run workflow dialog`.
+
+### FR-P6. Bot Discord
+
+- Lõi bot nằm trong host, chạy dù app đóng.
+- Token bot nằm trong kho bí mật của host: `secrets.json` (mode 600) trên macOS và Linux, Credential Manager trên Windows. Token không có trong log.
+- Gắn tài khoản: Desktop tạo mã 6 số (hết hạn 10 phút, dùng một lần). Người dùng gõ mã cho bot trong DM. Host mở DM, gửi lời chào, chờ mã. Chỉ DM của ID đã gắn, loại khác bị bỏ.
+- Mỗi tin là một yêu cầu, kèm snapshot của host. Lịch sử tối đa 32 KiB, mất khi host dừng.
+- `phone.status`, `phone.pair`, `phone.enable`, `phone.profile_get`, `phone.profile_set`, `phone.revoke` chỉ Desktop được gọi.
+- AC:
+  - Mã sai 5 lần thì bị hủy. Rust: `five_wrong_codes_end_the_pairing`.
+  - Tin duyệt bằng mã không tới Claude, chỉ trả "đã duyệt" hoặc "mã sai". Rust: `a_proposal_is_a_card_with_a_code_and_the_code_makes_the_task_once`.
+  - Tin thoại chuyển sang chữ, hiện lại (để thấy nghe sai), rồi gửi chữ cho model. Rust: `a_voice_message_is_heard_shown_and_answered_as_words`.
+  - e2e: `e2e: Agents, Task: a proposal of the phone bot or of a phone of the phone page is in the queue as theirs, not as an API token's`.
+
+### FR-P7. Trang web điện thoại
+
+- Host mở cổng thứ hai (47822) chỉ cho trang web. Người dùng bật trong Cài đặt › Điện thoại.
+- Gắn máy: mã 6 số do app tạo, dùng một lần. Người dùng nhập mã trên trang điện thoại, nhận token máy (lưu trong `localStorage`).
+- Mỗi máy có tên. Tối đa 10 máy; thu hồi thì token chết ngay.
+- Điện thoại duyệt qua cổng loopback (qua Tailscale). Qua cổng mạng nhà, nó chỉ duyệt được khi người dùng cho phép duyệt từ mạng nhà ở địa chỉ máy đang dùng.
+- Trang chat cùng lõi bot, duyệt bằng PIN. `phone_web.status`, `phone_web.enable`, `phone_web.pair`, `phone_web.set`, `phone_web.revoke`, `phone_web.unlock` chỉ Desktop được gọi.
+- AC:
+  - Mã sai 5 lần bị bỏ. Rust: `a_code_pairs_one_phone_once_and_five_wrong_codes_drop_it`.
+  - Điện thoại chỉ duyệt khi nhập đúng PIN; sai 5 lần thì khóa tới khi app mở khóa (`phone_web.unlock`). Rust: `a_phone_decides_only_with_the_pin_and_five_wrong_pins_lock_it_until_the_app_unlocks`.
+
+### FR-P8. Tin nhắn thoại
+
+- Host tải tệp Opus từ Discord, giải mã bằng crate `opus-pure` ra 16 kHz mono, chạy `whisper-cli` chạy trên máy.
+- Người dùng gõ đường dẫn `whisper-cli` và model trong Cài đặt › Điện thoại › Tin thoại.
+- Chữ từ tin thoại hiện lại ("Tôi nghe: …") trước khi gửi cho model; không bao giờ duyệt bằng lệnh thoại.
+- AC:
+  - Chuyển sang chữ được cắt ở 2 phút hoặc 1 MiB. Rust: `a_clip_becomes_16k_mono_wav_cut_at_two_minutes`.
+  - Phần whisper ghi trong ngoặc (như tiếng ồn) bị bỏ khỏi chữ. Rust: `whispers_text_drops_what_is_in_brackets`.
+
+## Giới hạn
+
+- API chỉ nghe 127.0.0.1, nên chỉ chương trình trên máy này gọi được.
+- Bot Discord và trang web chỉ hoạt động khi host máy này chạy.
+- Cổng của trang trên mạng nhà dùng http thường, không mã hóa. Muốn HTTPS thì dùng Tailscale.
+- Mã duyệt không bao giờ tới model; bot nuốt nó trước.
+- Chưa kiểm: Windows, Linux, host từ xa, Tailscale Funnel thật, whisper.cpp với tiếng Việt, trang web thật trên iOS/Android.

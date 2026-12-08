@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, LoaderCircle, Search } from "lucide-react";
 import { confirmDialog } from "@/components/ConfirmHost";
@@ -27,6 +27,11 @@ import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import type { LoadedConfig } from "@/types";
+
+// The docs carry every FRD and guide: their chunk loads when the page opens, not with the app.
+const DocsPage = lazy(() => import("@/components/docs/DocsPage"));
+/** Sections that fill the content area with a page of their own, outside the form, and have no setting rows to search. */
+const ownPage = (id: Section) => id === "design" || id === "docs";
 
 const isMac = navigator.platform.startsWith("Mac");
 
@@ -219,6 +224,7 @@ export function SettingsPage({
     presets: <PresetsSection form={form} set={set} />,
     snippets: <SnippetsSection form={form} set={set} />,
     design: null,
+    docs: null,
     about: <AboutSection />,
   };
 
@@ -230,7 +236,7 @@ export function SettingsPage({
         aria-labelledby={`settings-${id}`}
         className={cn(
           "flex flex-col gap-4",
-          id !== "usage" && id !== "library" && id !== "framework" && id !== "design" && "[&:not(:has([data-setting-row]))]:hidden",
+          id !== "usage" && id !== "library" && id !== "framework" && !ownPage(id) && "[&:not(:has([data-setting-row]))]:hidden",
         )}
       >
         <header className="flex flex-col gap-1">
@@ -323,9 +329,13 @@ export function SettingsPage({
               </div>
             ))}
           </nav>
-          {/* The design system fills the content area with its own tree, outside the form: its sample buttons submit nothing. */}
+          {/* The design system and the docs fill the content area with their own tree, outside the form: their buttons submit nothing. */}
           {!searching && section === "design" ? (
             <DesignSystemPage />
+          ) : !searching && section === "docs" ? (
+            <Suspense fallback={null}>
+              <DocsPage />
+            </Suspense>
           ) : (
             <form
               className="flex min-w-0 flex-1 flex-col"
@@ -356,7 +366,7 @@ export function SettingsPage({
                           (s) =>
                             s.id !== "library" &&
                             s.id !== "framework" &&
-                            s.id !== "design" &&
+                            !ownPage(s.id) &&
                             // Usage has no setting rows to match: it shows when its own name or text does
                             (s.id !== "usage" || `${tr(s.label)} ${tr(s.description)}`.toLowerCase().includes(query.trim().toLowerCase())),
                         ).map((s) => sectionView(s.id))

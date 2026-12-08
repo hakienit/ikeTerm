@@ -1,0 +1,172 @@
+# FRD: Runtime và điều phối
+
+Runtime là hợp đồng để giao tác vụ cho tác tử (Claude Code hiện nay), nhận trạng thái có cấu trúc, và dừng tác tử. Orchestrator là máy trạng thái chạy các bước theo kế hoạch, từng bước là một Task và Execution.
+
+## Mục đích
+
+- Tác vụ chạy dưới host, trả kết quả có cấu trúc (tóm tắt, findings, trace).
+- Kế hoạch do tác tử đề xuất, host kiểm và chạy, người dùng duyệt mỗi cổng.
+- Quy trình (workflow) là tác vụ gốc có danh sách chặng; mỗi chặng có danh sách bước (hàng sắp hay song song), vòng sửa, cổng. Chạy được bắt đầu từ Desktop.
+
+## Phạm vi
+
+Trong phạm vi:
+
+- Tác vụ (Task) và thực thi (Execution): vòng đời, trạng thái, quyền, giới hạn.
+- Adapter runtime: hợp đồng để gọi Claude Code và adapter giả để kiểm.
+- Kế hoạch: host dựng lời tác tử, tác tử trả dữ liệu JSON (danh sách bước), host kiểm.
+- Orchestrator: máy trạng thái cho kế hoạch và quy trình, chạy các bước theo phụ thuộc.
+- Hợp đồng giao việc (Grant): mức trần quyền, giới hạn, danh sách thư mục cho Task.
+- Cổng (Gate): điểm dừng để người dùng duyệt hoặc bác: trước chạy (before_run) hoặc sau kết quả (after_result).
+- Vòng sửa: fixer nhận blocker và high finding, sửa, chặng chạy lại tối đa N vòng.
+- Chặng thủ công: host không chạy bước, chờ người dùng bấm Đã xong.
+- Trace: nhánh, commit, MR, liveTest, báo cáo từ từng bước, gộp theo thứ tự.
+
+Ngoài phạm vi:
+
+- Workflow và role: cách tạo, sửa, nhập, xuất. Xem FRD Framework.
+- Hộp Chạy quy trình và cách xem lần chạy. Xem FRD Agents view.
+- Hàng rào của lần chạy. Xem FRD Host.
+- Chạy ở host trên máy khác. Xem FRD Host từ xa.
+
+## Thuật ngữ
+
+- **Tác vụ (Task)**: công việc cần làm, chứa prompt, thư mục, repo, Grant (nếu có) và người quyết.
+- **Thực thi (Execution)**: một lần chạy một Task, chứa runtime, chế độ (headless/interactive), model, quyền, giới hạn, trạng thái, kết quả.
+- **Hợp đồng (Grant)**: mức trần cho một Task: runtime nào, chế độ nào, quyền, giới hạn, danh sách thư mục, cổng bắt buộc.
+- **Cổng (Gate)**: điểm dừng. `before_run`: trước Execution đầu. `after_result`: sau Execution thành công. `stage`: sau chặng chạy. Trạng thái: `pending`, `approved`, `rejected`.
+- **Kế hoạch (Plan)**: dữ liệu: danh sách bước (khoá, tiêu đề, lời, phụ thuộc, cổng). Do tác tử đề xuất qua Execution headless.
+- **Quy trình (Workflow)**: tên, mô tả, danh sách chặng (arrangement, mode, bước, vòng sửa, cổng). Dữ liệu thuần, không có mã, lưu trong host.
+- **Chặng (Stage)**: danh sách bước tuần tự hoặc song song (tối đa N cùng lúc). Có vòng sửa và cổng.
+- **Vòng sửa (FixLoop)**: vai fixer nhận blocker và high, sửa, chặng chạy lại. Tối đa N vòng (vòng 0 là lần chạy đầu).
+- **Lần chạy (WorkflowRun)**: một lần chạy quy trình cho một việc (tác vụ gốc, ticket, repo, thư mục).
+- **Vai (Role)**: hướng dẫn, đầu vào, đầu ra, khi nào xong, MCP nên/không dùng, kỹ năng. Dữ liệu, không mã.
+
+## Yêu cầu
+
+### FR-RT1. Tác vụ và Execution
+
+- Task có: id, tên, prompt, thư mục, repo, Grant (tuỳ chọn), người quyết (desktop, rule, discord, phone, extension, plan hay monitor).
+- Execution có: id, task, runtime (claude hay terminal), chế độ (headless/interactive), model, trạng thái (starting, running, exited, lost), kết quả khi kết thúc (succeeded, failed, cancelled, limit_reached), pha khi chạy (running, waiting, idle), kết quả text (tối đa 16 KiB), chi phí USD ước lượng, số lượt, danh sách công cụ bị từ chối.
+- Một Task chỉ chạy một Execution tại một thời điểm.
+- AC:
+  - Lần chạy ghi cách nó được mở và không chứa bí mật: `a_run_reports_how_it_was_started_and_nothing_secret`.
+
+### FR-RT2. Adapter runtime
+
+- Hợp đồng `RuntimeAdapter`: adapter nhận `RunRequest` (tác vụ, cwd, lời, chế độ, model, quyền, giới hạn, tiếp lượt), sinh sự kiện có cấu trúc, ghi kết quả.
+- Sự kiện: `Started` (phiên runtime), `State` (Running/Waiting/Idle), `ToolDenied` (công cụ từ chối), `Usage` (chi phí), `Limit` (hết hạn mức), `Finished` (kết quả cuối, một lần duy nhất).
+- Adapter Claude headless: `claude -p --output-format stream-json --session-id <id mới hoặc tiếp lượt>`. Môi trường bỏ `ANTHROPIC_API_KEY`, bỏ `CLAUDECODE`, thêm `DISABLE_AUTOUPDATER=1`. Phân tích NDJSON, ánh xạ sự kiện, giết cây tiến trình khi huỷ.
+- Adapter Claude interactive: phiên PTY của host như tab, `--settings` với hook (PreToolUse, PermissionRequest, Notification, Stop), hook báo qua lệnh `runtime.event` trên socket.
+- Adapter giả (debug): kịch bản JSON trong lời (danh sách bước với độ trễ ms, kiểu sự kiện).
+- AC:
+  - Adapter giả sinh đúng một `Finished`: Rust: `what_comes_after_the_first_end_is_dropped`.
+  - Adapter Claude phân tích NDJSON từ `claude -p`: chưa có test, không trong CI.
+
+### FR-RT3. Quyền và Grant
+
+- Quyền: chế độ quyền của Claude Code, danh sách công cụ cho phép (allow) và danh sách cấm (deny).
+- Grant: danh sách runtime, chế độ, model, chế độ quyền, allow/deny, giới hạn (maxTurns, maxBudgetUsd, maxSeconds), danh sách thư mục (dirs), danh sách cổng (gates). Khi tạo Execution, hợp thành với quyền của Execution (deny hợp, allow giao).
+- Mặc định khi Task không có Grant: Grant rỗng (tương thích Phase 2), Execution chạy dưới quyền mặc định `default`.
+- Grant đi cùng `task.create` từ Desktop.
+- AC:
+  - Grant giữ cho mọi bước của lần chạy: `the_grant_holds_for_every_step_and_its_after_result_gate_holds_the_stage_that_waits`.
+  - Vượt Grant bị từ chối ngay: lệnh không tạo Execution: `only_the_desktop_starts_a_run_and_what_could_never_run_is_refused_with_nothing_made`.
+
+### FR-RT4. Kế hoạch
+
+- Người đề xuất là Execution headless của Task gốc, lệnh `plan.propose`.
+- Host dựng lời: prompt của Task, dấu phân cách, chỉ dẫn của host, `--json-schema` cho câu trả lời.
+- Tác tử trả JSON: `{ steps: [{ key, title, prompt, dependsOn: [key], gate: bool }] }`. Tối đa 20 bước, khoá không trùng, không vòng phụ thuộc.
+- Host kiểm: hình dạng, khoá duy nhất, giới hạn kích thước, Grant của bước không lớn hơn Grant gốc.
+- Nếu kiểm qua: Plan `proposed`. Nếu không: Execution `failed` với lý do, không có Plan.
+- Lệnh `plan.decide` chỉ Desktop gọi. Duyệt: Plan `approved` → chạy ngay. Từ chối: Plan `cancelled`.
+- AC:
+  - Câu trả lời không phải kế hoạch bị từ chối, kèm lý do: `what_is_not_a_plan_is_refused_with_a_reason`.
+  - Kế hoạch tác tử trả được kiểm, lưu cùng các bước và báo cho người theo dõi: `a_plan_the_agent_answered_is_checked_kept_with_its_steps_and_told_to_watchers`.
+  - Chỉ Desktop duyệt Plan; Plan chạy tới cuối, mỗi bước là một Task: `a_plan_is_approved_by_the_desktop_only_and_runs_to_the_end_with_the_steps_as_tasks`.
+
+### FR-RT5. Orchestrator
+
+- Máy trạng thái cho Plan: `proposed` → `approved` (duyệt) → `running` → `done` (kết thúc bình thường) hay `failed` (bước lỗi), `cancelled` (huỷ).
+- Mỗi bước là Task con chạy qua `execution.start` như mọi Execution, chứa Grant gốc bỏ `before_run`.
+- Phụ thuộc: bước chỉ chạy khi mọi bước nó chờ `succeeded` và cổng `after_result` được duyệt.
+- Song song: tối đa N bước cùng lúc (mặc định 2, kẹp 1–4).
+- Bước lỗi: các bước chưa bắt đầu `skipped`, bước đang chạy để kết thúc, Plan `failed`.
+- Không thử lại.
+- AC:
+  - Bước chỉ chạy sau các bước nó chờ, và Plan kết thúc `done`: `an_approved_plan_runs_its_steps_after_the_steps_they_wait_for_and_ends_done`.
+  - Bước lỗi làm Plan lỗi; mọi client hủy được Plan đang chạy: `a_failing_step_fails_the_plan_and_a_plan_can_be_cancelled_by_any_client_while_it_runs`.
+  - Plan đang chạy khi host dừng được host sau cho kết thúc `failed`: `a_plan_that_was_running_when_the_host_stopped_is_failed_by_the_next_host`.
+
+### FR-RT6. Lần chạy quy trình
+
+- Lệnh `wfrun.start` Desktop gọi: quy trình, việc (prompt), ticket, thư mục, vai → agent của repo, tuỳ chọn chạy (runtime, model, env, quyền, giới hạn).
+- Task gốc chứa việc, ticket, repo, thư mục, Grant từ quy trình.
+- Mỗi chặng có trạng thái: `pending`, `running`, `succeeded`, `failed`, `defects_left` (hết vòng còn blocker), `cancelled`.
+- Mỗi bước của chặng là Task con; nếu chặng có vòng sửa, bước fixer là Task với `step_key = ".fix"` (không bao giờ trùng khoá bước của workflow).
+- Chặng thủ công (`manual`): host không chạy gì, chờ Desktop bấm `wfrun.stage_done` (xong hay không xong).
+- Cổng chặng: host tạo Gate loại `stage` khi chặng có nhãn, chờ Desktop `gate.decide`.
+- Lệnh `wfrun.get`, `wfrun.list`, `wfrun.cancel`, `wfrun.stage_done` (chỉ Desktop).
+- AC:
+  - Lần chạy tuân theo Grant và cổng: `the_grant_holds_for_every_step_and_its_after_result_gate_holds_the_stage_that_waits`.
+  - Fixer nhận blocker và high, sửa, chặng chạy lại: `blocker_and_high_findings_go_to_the_fixer_and_the_steps_run_again_in_the_next_round`.
+  - Chặng thủ công chờ người dùng: `a_manual_stage_runs_nothing_and_waits_for_the_desktop_to_say_it_is_done`.
+  - Chặng chạy theo thứ tự, bước trong chặng tuần tự chạy lần lượt, trace được gộp: `stages_run_in_order_steps_in_a_sequence_one_by_one_and_the_trace_is_merged`.
+  - Chặng song song không chạy quá số bước cùng lúc nó cho phép: `no_more_steps_run_at_once_than_the_stage_allows`.
+
+### FR-RT7. Người quyết
+
+- Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<tên>`, `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có.
+- Execution kế thừa người quyết của Task.
+- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `wfrun.start`, `wfrun.stage_done`.
+- Nhật ký ghi người quyết trong sự kiện.
+- AC:
+  - Chỉ Desktop được duyệt cổng: `a_stage_that_ends_in_a_gate_waits_for_the_desktop_and_a_rejected_gate_fails_the_run`.
+  - Người quyết ghi vào nhật ký: `a_run_reports_how_it_was_started_and_nothing_secret`.
+
+### FR-RT8. Các lệnh task
+
+- `task.create` — tạo Task mới (Desktop only).
+- `task.get` — lấy Task (kèm prompt, Grant).
+- `task.list` — danh sách Task (không mang prompt).
+- `task.cancel` — hủy Task (huỷ Execution đang chạy).
+- `task.watch` — nghe sự kiện Task (trả task-event qua push).
+
+### FR-RT9. Các lệnh execution
+
+- `execution.start` — chạy Execution của Task (Desktop only, kiểm Grant).
+- `execution.cancel` — hủy Execution (kết thúc tiến trình adapter).
+
+### FR-RT10. Các lệnh cổng
+
+- `gate.list` — danh sách Gate (task, state, limit).
+- `gate.decide` — duyệt hay bác Gate (chỉ Desktop, ghi người quyết).
+
+### FR-RT11. Các lệnh kế hoạch
+
+- `plan.propose` — đề xuất Plan (Desktop only, lệnh tạo Execution headless của người đề xuất).
+- `plan.get` — lấy Plan (kèm danh sách bước).
+- `plan.list` — danh sách Plan (không mang bước).
+- `plan.decide` — duyệt hay bác Plan (chỉ Desktop).
+- `plan.cancel` — hủy Plan.
+
+### FR-RT12. Các lệnh lần chạy
+
+- `wfrun.start` — chạy Workflow (Desktop only).
+- `wfrun.get` — lấy WorkflowRun (kèm chặng, bước, trace).
+- `wfrun.list` — danh sách WorkflowRun (không mang chặng).
+- `wfrun.cancel` — hủy WorkflowRun.
+- `wfrun.stage_done` — đánh dấu chặng thủ công xong (Desktop only).
+
+### FR-RT13. Sự kiện adapter
+
+- `runtime.event` — hook của lần chạy interactive báo sự kiện cho host. Hook chạy `iketerm --adapter-hook`.
+- AC:
+  - Hook adapter không gửi thông tin nhạy cảm: chưa có test.
+
+## Giới hạn
+
+- Tiếp lượt (resume) chưa thử trên Windows thật.
+- Vòng sửa chỉ gửi blocker và high cho fixer, không cho người dùng chọn.
+- Không thử lại bước thất bại giữa vòng sửa.

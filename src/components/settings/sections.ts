@@ -1,5 +1,6 @@
 import {
   Bell,
+  BookOpen,
   Bot,
   Component,
   ChartColumn,
@@ -34,6 +35,7 @@ export type Section =
   | "presets"
   | "snippets"
   | "integrations"
+  | "docs"
   | "design"
   | "about";
 
@@ -98,6 +100,12 @@ export const GROUPS: { label: string; sections: { id: Section; label: string; ic
   {
     label: "Khác",
     sections: [
+      {
+        id: "docs",
+        label: "Tài liệu",
+        icon: BookOpen,
+        description: "Hướng dẫn dùng, kiến trúc cho dev, và FRD của từng module: yêu cầu, tiêu chí chấp nhận và test kiểm chúng.",
+      },
       {
         id: "design",
         label: "Design system",
