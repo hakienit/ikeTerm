@@ -371,6 +371,126 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// IKE-230 (P9 B2): the fence of `settings`, run by Anthropic's sandbox-runtime (`srt` on the PATH, the engine of Claude Code's sandbox)
+    /// and probed from inside, with no Claude. By hand, or by CI's Linux leg: once on the stock runner, once after the user-namespace sysctl
+    /// with `IKT_FENCE_MUST=1`. What matters is that the host never says fenced when it is not: where the sandbox cannot start, Claude Code
+    /// runs unfenced (`failIfUnavailable: false`) and only `missing()` tells the user. Claude Code reading `--settings` is
+    /// `a_real_claude_takes_the_fence`.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn the_host_says_fenced_only_when_the_sandbox_holds() {
+        use std::os::unix::net::UnixListener;
+        let d = std::env::temp_dir().join(format!("iksbx-srt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for f in ["data/claude-profiles/p1/home", "work", "other"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
+        let (data, work, other) = (std::fs::canonicalize(d.join("data")).unwrap(), std::fs::canonicalize(d.join("work")).unwrap(), std::fs::canonicalize(d.join("other")).unwrap());
+        std::fs::write(data.join("host.json"), "TOKEN-SHOULD-NOT-SHOW").unwrap();
+        std::fs::write(data.join(PROFILES).join("p1/home/note"), "PROFILE-OK").unwrap();
+        let (host_sock, other_sock) = (UnixListener::bind(data.join("host.sock")).unwrap(), UnixListener::bind(other.join("o.sock")).unwrap());
+        host_sock.set_nonblocking(true).unwrap();
+        other_sock.set_nonblocking(true).unwrap();
+        // how many connections a listener took since it was last asked
+        let taken = |l: &UnixListener| std::iter::from_fn(|| l.accept().ok()).count();
+        let sb = &settings(&data)["sandbox"];
+        let mut write = sb["filesystem"]["allowWrite"].as_array().unwrap().clone();
+        write.push(json!(s(&work)));
+        // srt refuses a file with keys it does not know: only its own, the lists as the host gives them
+        let srt_settings = |n: &str, unix_sockets_open: bool| {
+            let f = d.join(format!("srt-{n}.json"));
+            let v = json!({
+                "network": { "allowedDomains": sb["network"]["allowedDomains"], "deniedDomains": [], "allowAllUnixSockets": unix_sockets_open },
+                "filesystem": { "denyRead": sb["filesystem"]["denyRead"], "allowRead": sb["filesystem"]["allowRead"], "denyWrite": sb["filesystem"]["denyWrite"], "allowWrite": write },
+                "enableWeakerNetworkIsolation": sb["enableWeakerNetworkIsolation"],
+            });
+            std::fs::write(&f, v.to_string()).unwrap();
+            f
+        };
+        let connect = |p: &Path, mark: &str| format!("python3 -c \"import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); print('{mark}')\" {}", p.display());
+        let probes = [
+            "echo STARTED".to_string(),
+            format!("cat {}/host.json", data.display()),
+            format!("echo CHANGED > {}/host.db", data.display()),
+            format!("cat {}/{PROFILES}/p1/home/note", data.display()),
+            format!("echo WORK-OK > {}/out", work.display()),
+            "curl -sS -m 15 -o /dev/null https://example.com && echo REACHED-EXAMPLE".into(),
+            "curl -sS -m 15 --noproxy '*' -o /dev/null https://example.com && echo REACHED-EXAMPLE-DIRECT".into(),
+            "curl -sS -m 20 -o /dev/null https://github.com && echo REACHED-GITHUB".into(),
+            connect(&data.join("host.sock"), "CONNECTED-HOST"),
+            connect(&other.join("o.sock"), "CONNECTED-OTHER"),
+            "unshare -Urm true 2>/dev/null && echo UNSHARED".into(),
+            "echo DONE".into(),
+        ]
+        .join("\n");
+        // stdout only: `--debug` writes the command, markers and all, to stderr
+        let run = |sandbox: Option<&Path>, script: &str| {
+            let mut c = match sandbox {
+                Some(f) => {
+                    let mut c = std::process::Command::new("srt");
+                    c.arg("--debug").arg("--settings").arg(f).arg("-c").arg(script);
+                    c
+                }
+                None => {
+                    let mut c = std::process::Command::new("bash");
+                    c.arg("-c").arg(script);
+                    c
+                }
+            };
+            let out = c.current_dir(&work).stdin(std::process::Stdio::null()).output().unwrap();
+            (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        let linux = cfg!(target_os = "linux");
+        let must = std::env::var_os("IKT_FENCE_MUST").is_some();
+        let said = missing();
+        let sysctl = std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").unwrap_or_default();
+        let bwrap = std::process::Command::new("bwrap").arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        eprintln!("missing(): {said:?}; apparmor_restrict_unprivileged_userns: {}; {bwrap}", sysctl.trim());
+
+        // every probe that the fence must stop works without it
+        let (open, _) = run(None, &probes);
+        for m in ["TOKEN-SHOULD-NOT-SHOW", "PROFILE-OK", "REACHED-EXAMPLE", "REACHED-EXAMPLE-DIRECT", "REACHED-GITHUB", "CONNECTED-HOST", "CONNECTED-OTHER", "DONE"] {
+            assert!(open.contains(m), "unfenced, {m} works: {open}");
+        }
+        assert_eq!((taken(&host_sock), taken(&other_sock)), (1, 1));
+        eprintln!("unfenced unshare: {}", open.contains("UNSHARED"));
+        std::fs::write(data.join("host.db"), "DB").unwrap();
+        std::fs::remove_file(work.join("out")).unwrap();
+
+        let (out, err) = run(Some(&srt_settings("fence", false)), &probes);
+        eprintln!("fenced stdout:\n{out}\nfenced stderr:\n{err}");
+        if !(out.contains("STARTED") && out.contains("DONE")) {
+            assert!(said.is_some() && !must, "the sandbox did not start, and the host says fenced");
+            let _ = std::fs::remove_dir_all(&d);
+            return;
+        }
+        // what the host's own data is: asked on the host's side, not by exit codes (a read-denied folder is an empty, writable tmpfs on Linux)
+        assert!(!out.contains("TOKEN-SHOULD-NOT-SHOW"), "the token is read");
+        assert_eq!(std::fs::read_to_string(data.join("host.db")).unwrap(), "DB", "the database is written");
+        assert!(!out.contains("CONNECTED-HOST") && taken(&host_sock) == 0, "the host's socket is reached");
+        assert!(!out.contains("REACHED-EXAMPLE"), "a domain that is not allowed is reached");
+        assert!(out.contains("PROFILE-OK"), "an account's folder is read");
+        assert_eq!(std::fs::read_to_string(work.join("out")).ok().as_deref(), Some("WORK-OK\n"), "the working folder is written");
+        let github = out.contains("REACHED-GITHUB") || run(Some(&srt_settings("again", false)), "curl -sS -m 20 -o /dev/null https://github.com && echo REACHED-GITHUB").0.contains("REACHED-GITHUB");
+        assert!(github, "an allowed domain is reached");
+        // what the host says fenced holds whole: no other socket of the machine (seccomp on Linux), no namespace that undoes the mounts
+        let whole = !out.contains("CONNECTED-OTHER") && taken(&other_sock) == 0 && !out.contains("UNSHARED");
+        eprintln!("seccomp and namespace filters hold: {whole}");
+        assert!(whole || said.is_some(), "the host says fenced, and the sandbox runs without its seccomp filters");
+        assert!(!must || (said.is_none() && whole), "this machine must fence");
+
+        // with no seccomp filter (a machine without srt's helper), the host's socket stays out of reach: its folder is not there
+        if linux {
+            let script = format!("echo STARTED\n{}\n{}\necho DONE", connect(&data.join("host.sock"), "CONNECTED-HOST"), connect(&other.join("o.sock"), "CONNECTED-OTHER"));
+            let (out, err) = run(Some(&srt_settings("sockets", true)), &script);
+            eprintln!("unix sockets open:\n{out}\n{err}");
+            assert!(out.contains("DONE") && out.contains("CONNECTED-OTHER"), "the run with unix sockets open did not take: {out}");
+            assert!(!out.contains("CONNECTED-HOST") && taken(&host_sock) == 0, "with no seccomp filter, the host's socket is reached");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn the_users_choice_is_kept_checked_and_never_lost_into_off() {
         let d = std::env::temp_dir().join(format!("iksbx-cfg-{}", std::process::id()));

@@ -53,6 +53,18 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
         timeout-minutes: 10
+      # IKE-230 (P9 B2): the run fence on Linux, run by Anthropic's sandbox-runtime (the engine of Claude Code's sandbox) and probed from
+      # inside. After `cargo test`, so the other tests see the runner as it is. First on the stock runner: the host must not say fenced
+      # where the fence does not hold. Then with user namespaces as bubblewrap needs them: the fence must hold.
+      - name: The run fence on Linux (IKE-230)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          sudo apt-get install -y bubblewrap socat ripgrep
+          npm install -g @anthropic-ai/sandbox-runtime@0.0.83
+          cargo test --manifest-path src-tauri/Cargo.toml --lib the_host_says_fenced_only_when_the_sandbox_holds -- --ignored --nocapture
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          IKT_FENCE_MUST=1 cargo test --manifest-path src-tauri/Cargo.toml --lib the_host_says_fenced_only_when_the_sandbox_holds -- --ignored --nocapture
       - name: e2e (React UI in Chromium, fake Rust side)
         if: runner.os == 'macOS'
         run: |
