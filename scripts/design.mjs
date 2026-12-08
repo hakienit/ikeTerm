@@ -1,7 +1,7 @@
 // Run: node scripts/design.mjs --check
 // Fails when the design canvas (docs/design) misses a flow: every flow of a module in DONE (docs/design/manifest.js) is shown by a
 // frame or listed in NO_UI with a reason, every frame has its file, and no file is left without a frame (IKE-238).
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import vm from "node:vm";
 
 const root = new URL("../", import.meta.url);
@@ -15,6 +15,53 @@ function flowIds(page) {
   const b = html.indexOf("\n];", html.indexOf("const FLOWS = ["));
   const { FLOWS } = vm.runInNewContext(`${html.slice(a, b + 3)}\n({ FLOWS })`);
   return FLOWS.map((r) => r[0]);
+}
+
+const MODULES = {
+  terminal: ["Terminal", "terminal"],
+  agents: ["Agents", "agents-view"],
+  framework: ["Framework", "framework"],
+  "source-control": ["Source Control", "source-control"],
+  monitor: ["Monitor", "monitor"],
+  browser: ["Browser", "browser"],
+  preview: ["Browser", "browser"],
+  settings: ["Settings", "settings"],
+};
+const savedFlows = (id) => read(`docs/design/frames/${id}.html`).match(/<meta name="shows" content="([^"]*)">/)?.[1];
+const listed = new Set(FRAMES.map((f) => f[0]));
+const framesDir = readdirSync(new URL("docs/design/frames/", root))
+  .filter((f) => f.endsWith(".html"))
+  .map((f) => f.replace(/\.html$/, ""));
+
+// --missing: the flows of every page that no frame shows and no NO_UI row explains, counting the frames saved but not yet in the manifest
+if (process.argv.includes("--missing")) {
+  for (const [page] of [...new Set(Object.values(MODULES).map((m) => m[1]))].map((p) => [p])) {
+    const shown = new Set([
+      ...FRAMES.filter((f) => f[3] === page).flatMap((f) => f[4]),
+      ...framesDir.filter((id) => !listed.has(id) && MODULES[id.split(".")[0]]?.[1] === page).flatMap((id) => (savedFlows(id) ?? "").split(" ")),
+      ...NO_UI.filter((n) => n[0] === page).map((n) => n[1]),
+    ]);
+    const miss = flowIds(page).filter((id) => !shown.has(id));
+    console.log(`${page}: ${flowIds(page).length - miss.length}/${flowIds(page).length} shown or explained; missing ${miss.join(" ") || "none"}`);
+  }
+  process.exit(0);
+}
+
+// --sync: lists in the manifest the frames that were saved but are not in it yet, with the flows they were saved for
+if (process.argv.includes("--sync")) {
+  const rows = framesDir
+    .filter((id) => !listed.has(id))
+    .map((id) => {
+      const [mod, page] = MODULES[id.split(".")[0]] ?? [];
+      const name = id.split(".").slice(1).join(" ").replace(/-/g, " ");
+      return `  [${JSON.stringify(id)}, ${JSON.stringify(mod)}, ${JSON.stringify(name[0].toUpperCase() + name.slice(1))}, ${JSON.stringify(page)}, ${JSON.stringify((savedFlows(id) ?? "").split(" ").filter(Boolean))}],`;
+    });
+  const file = new URL("docs/design/manifest.js", root);
+  const text = read("docs/design/manifest.js");
+  const at = text.indexOf("\n];\nconst NO_UI");
+  writeFileSync(file, text.slice(0, at) + "\n" + rows.join("\n") + text.slice(at));
+  console.log(`${rows.length} frame(s) added to the manifest`);
+  process.exit(0);
 }
 
 const bad = [];
