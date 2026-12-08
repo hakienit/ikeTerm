@@ -535,13 +535,21 @@ impl Tasks {
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    // what only the tests that run commands use: Windows builds the others alone
-    #[cfg(unix)]
     use crate::host::{eventlog::EventLog, store::Store, Host, NoObserver, RING_BYTES};
-    #[cfg(unix)]
     use std::sync::Arc;
 
-    #[cfg(unix)]
+    /// A fetch that runs on every OS (gap 3d, IKE-229): node, which the CI runners have (the npm `claude` tests need it too). `process.argv[1]`
+    /// is the first of `args`.
+    fn node(js: &str, args: &[&str]) -> Vec<String> {
+        ["node", "-e", js].iter().chain(args).map(|a| a.to_string()).collect()
+    }
+    fn cat(p: &Path) -> Vec<String> {
+        node("process.stdout.write(require('fs').readFileSync(process.argv[1]))", &[&p.to_string_lossy()])
+    }
+    fn echo(s: &str) -> Vec<String> {
+        node("process.stdout.write(process.argv[1])", &[s])
+    }
+
     fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
         let d = std::env::temp_dir().join(format!("iketerm-monitors-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -580,7 +588,6 @@ mod tests {
         assert!(!cron_matches("bad", at(2026, 12, 6, 1, 45)) && !cron_matches("*/0 * * * *", at(2026, 12, 6, 1, 0)));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_monitor_proposes_what_changed_once_after_its_baseline_and_only_the_desktop_manages_it() {
         let (t, log, d) = rig("run");
@@ -594,7 +601,7 @@ mod tests {
             every_sec: 60,
             kind: "custom".into(),
             tool: "shell".into(),
-            requests: vec![MonitorRequest { argv: vec!["/bin/cat".into(), feed.to_string_lossy().into()], ..Default::default() }],
+            requests: vec![MonitorRequest { argv: cat(&feed), ..Default::default() }],
             workflow: "wf-fix".into(),
             prompt: "{{count}} from {{monitor}}\n{{events}}\nFix it.".into(),
             ..Default::default()
@@ -632,12 +639,12 @@ mod tests {
         assert_eq!(t.get(&made.task_id).unwrap().task.cwd, d.to_string_lossy());
         t.wfrun_cancel(&made.id).unwrap();
         // a change of the fetch makes the next run a baseline again
-        t.monitor_save(&HostMonitor { requests: vec![MonitorRequest { argv: vec!["/bin/echo".into(), "[]".into()], ..Default::default() }], ..saved.clone() }, CLIENT_DESKTOP).unwrap();
+        t.monitor_save(&HostMonitor { requests: vec![MonitorRequest { argv: echo("[]"), ..Default::default() }], ..saved.clone() }, CLIENT_DESKTOP).unwrap();
         assert!(t.store.monitors().unwrap()[0].1.is_none());
         // a failed fetch says why and keeps what was seen
-        t.monitor_save(&HostMonitor { requests: vec![MonitorRequest { argv: vec!["/bin/sh".into(), "-c".into(), "echo nope >&2; exit 3".into()], ..Default::default() }], ..saved.clone() }, CLIENT_DESKTOP).unwrap();
+        t.monitor_save(&HostMonitor { requests: vec![MonitorRequest { argv: node("console.error('nope'); process.exitCode = 3", &[]), ..Default::default() }], ..saved.clone() }, CLIENT_DESKTOP).unwrap();
         run(&t);
-        assert_eq!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].last_error.as_deref(), Some("/bin/sh exit 3: nope"));
+        assert_eq!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].last_error.as_deref(), Some("node exit 3: nope"));
         assert!(log.tail(0, 500).iter().any(|e| e["type"] == "monitor.failed"));
         // deleting it rejects what it proposed
         assert_eq!(t.monitor_delete(&saved.id, "phone").unwrap_err().code, ErrorCode::Forbidden);
@@ -649,16 +656,12 @@ mod tests {
     }
 
     /// The `claude` runtime of a test: it keeps what it was asked and never ends, as a run that still works.
-    #[cfg(unix)]
     struct Hang(Arc<Mutex<Vec<crate::host::runtime::RunRequest>>>);
     /// Holds the sink: a run whose sink is dropped has exited.
-    #[cfg(unix)]
     struct Held(#[allow(dead_code)] Arc<dyn crate::host::runtime::RunSink>);
-    #[cfg(unix)]
     impl crate::host::runtime::RunHandle for Held {
         fn cancel(&self) {}
     }
-    #[cfg(unix)]
     impl crate::host::runtime::RuntimeAdapter for Hang {
         fn kind(&self) -> &'static str {
             "claude"
@@ -673,7 +676,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_rule_starts_a_run_within_its_hour_one_at_a_time_and_queues_the_rest() {
         let d = std::env::temp_dir().join(format!("iketerm-monitors-rule-{}", std::process::id()));
@@ -702,7 +704,7 @@ mod tests {
             every_sec: 60,
             kind: "custom".into(),
             tool: "shell".into(),
-            requests: vec![MonitorRequest { argv: vec!["/bin/cat".into(), feed.to_string_lossy().into()], ..Default::default() }],
+            requests: vec![MonitorRequest { argv: cat(&feed), ..Default::default() }],
             workflow: "wf-fix".into(),
             prompt: "{{events}}".into(),
             rule: Some(rule.clone()),
@@ -811,7 +813,6 @@ mod tests {
         assert_eq!(rule_hash(&HostMonitor { rule_content: Some("x".into()), rule_void: Some("workflow".into()), ..kept }), approved);
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_host_runs_a_monitor_that_is_on_by_itself_and_stays_up_for_it() {
         let (t, log, d) = rig("schedule");
@@ -822,7 +823,7 @@ mod tests {
             every_sec: 60,
             kind: "custom".into(),
             tool: "shell".into(),
-            requests: vec![MonitorRequest { argv: vec!["/bin/echo".into(), "[]".into()], ..Default::default() }],
+            requests: vec![MonitorRequest { argv: echo("[]"), ..Default::default() }],
             workflow: "wf-fix".into(),
             prompt: "{{events}}".into(),
             ..Default::default()
@@ -852,7 +853,6 @@ mod tests {
         assert!(t.len() < super::super::engine::TASK_MAX);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_signed_webhook_wakes_its_monitor_once_and_anything_else_gets_the_same_refusal() {
         use std::io::{Read, Write};
@@ -864,7 +864,7 @@ mod tests {
             every_sec: 3600,
             kind: "custom".into(),
             tool: "shell".into(),
-            requests: vec![MonitorRequest { argv: vec!["/bin/echo".into(), "[]".into()], ..Default::default() }],
+            requests: vec![MonitorRequest { argv: echo("[]"), ..Default::default() }],
             workflow: "wf-fix".into(),
             prompt: "{{events}}".into(),
             webhook: Some("github".into()),
@@ -952,39 +952,45 @@ mod tests {
         assert!(crate::keychain::get(t.store.dir(), &super::super::webhook::secret_name(&saved.id)).is_none());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_token_is_filled_into_the_fetch_from_the_host_and_never_said_back() {
         let (t, log, d) = rig("secret");
-        assert_eq!(t.monitor_secret_set(&MonitorSecret { name: "jira:x".into(), value: "s3cr3t".into() }, "hook").unwrap_err().code, ErrorCode::Forbidden);
-        t.monitor_secret_set(&MonitorSecret { name: "jira:x".into(), value: "s3cr3t".into() }, CLIENT_DESKTOP).unwrap();
+        // Windows keeps a token in the user's Credential Manager, not the data folder: names of this run only, removed at the end
+        let (jira, none) = (format!("jira:x{}", std::process::id()), format!("sentry:none{}", std::process::id()));
+        assert_eq!(t.monitor_secret_set(&MonitorSecret { name: jira.clone(), value: "s3cr3t".into() }, "hook").unwrap_err().code, ErrorCode::Forbidden);
+        t.monitor_secret_set(&MonitorSecret { name: jira.clone(), value: "s3cr3t".into() }, CLIENT_DESKTOP).unwrap();
         let m = HostMonitor {
             id: "hm-1".into(),
             name: "Echo".into(),
             repo: d.to_string_lossy().into(),
             kind: "custom".into(),
             tool: "shell".into(),
-            requests: vec![MonitorRequest { argv: vec!["/bin/sh".into(), "-c".into(), "cat >&2; exit 1".into()], stdin: Some("token {{secret}}".into()), secret: Some("jira:x".into()) }],
+            requests: vec![MonitorRequest {
+                argv: node("let s = ''; process.stdin.on('data', (d) => (s += d)).on('end', () => { process.stderr.write(s); process.exitCode = 1; })", &[]),
+                stdin: Some("token {{secret}}".into()),
+                secret: Some(jira.clone()),
+            }],
             ..Default::default()
         };
         // only a tracker's token is kept for a monitor: not the phone bot's, which shares the file
         assert_eq!(t.monitor_secret_set(&MonitorSecret { name: "discord:bot".into(), value: "x".into() }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
-        let named = |n: &str| HostMonitor { requests: vec![MonitorRequest { argv: vec!["/bin/echo".into(), "[]".into()], stdin: None, secret: Some(n.into()) }], ..m.clone() };
+        let named = |n: &str| HostMonitor { requests: vec![MonitorRequest { argv: echo("[]"), stdin: None, secret: Some(n.into()) }], ..m.clone() };
         assert_eq!(t.monitor_test(&named("phone:bot"), CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
-        let none = t.monitor_test(&named("sentry:none"), CLIENT_DESKTOP).unwrap_err();
-        assert!(none.message.contains("token sentry:none"), "no command runs without its token: {}", none.message);
+        let missing = t.monitor_test(&named(&none), CLIENT_DESKTOP).unwrap_err();
+        assert!(missing.message.contains(&format!("token {none}")), "no command runs without its token: {}", missing.message);
         // the test of a monitor: what it sees now, nothing kept
-        let seen = t.monitor_test(&HostMonitor { requests: vec![MonitorRequest { argv: vec!["/bin/echo".into(), r#"[{"id":"A","state":"open","title":"Alpha"}]"#.into()], ..Default::default() }], ..m.clone() }, CLIENT_DESKTOP).unwrap();
+        let seen = t.monitor_test(&HostMonitor { requests: vec![MonitorRequest { argv: echo(r#"[{"id":"A","state":"open","title":"Alpha"}]"#), ..Default::default() }], ..m.clone() }, CLIENT_DESKTOP).unwrap();
         assert_eq!((seen.len(), seen[0].title.as_str()), (1, "Alpha"));
         assert_eq!(t.monitor_test(&m, "hook").unwrap_err().code, ErrorCode::Forbidden);
         assert!(t.store.monitors().unwrap().is_empty());
         let why = unsecret(&d, &m, &fetch(&d, &m, FETCH_SECS).unwrap_err());
-        assert_eq!(why, "/bin/sh exit 1: token ***", "the token reached the command and not the error");
+        assert_eq!(why, "node exit 1: token ***", "the token reached the command and not the error");
         // a token across the cut is replaced before the cut
         let long = format!("{}s3cr3t{}", "x".repeat(297), "y".repeat(50));
         assert!(!unsecret(&d, &m, &long).contains("s3c"));
         assert!(!serde_json::to_string(&log.tail(0, 100)).unwrap().contains("s3cr3t"));
         assert!(!format!("{:?}", MonitorSecret { name: "n".into(), value: "s3cr3t".into() }).contains("s3cr3t"));
+        crate::keychain::delete(&d, &jira).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 }

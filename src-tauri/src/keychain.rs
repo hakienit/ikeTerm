@@ -149,6 +149,27 @@ mod tests {
     }
 }
 
+/// The Credential Manager through the same calls as the file (gap 3d, IKE-229): a name of this run only, removed at the end.
+#[cfg(all(test, windows))]
+mod wincred_tests {
+    use super::*;
+
+    #[test]
+    fn a_token_is_kept_read_replaced_and_removed_in_the_credential_manager() {
+        let d = std::env::temp_dir().join(format!("ikkc-win-{}", std::process::id()));
+        let name = format!("test:{}", std::process::id());
+        assert_eq!(get(&d, &name), None);
+        set(&d, &name, "s3cret").unwrap();
+        assert_eq!((get(&d, &name).as_deref(), saved(&d, &name).as_deref()), (Some("s3cret"), Some("s3cret")));
+        set(&d, &name, "änother").unwrap();
+        assert_eq!(get(&d, &name).as_deref(), Some("änother"), "replaced, and not ASCII only");
+        assert!(!d.join(FILE).exists(), "nothing in the data folder");
+        delete(&d, &name).unwrap();
+        assert_eq!(get(&d, &name), None);
+        delete(&d, &name).unwrap();
+    }
+}
+
 /// Generic credentials named `ikeTerm monitor:<name>`, one per token, for the current user.
 #[cfg(windows)]
 pub mod wincred {

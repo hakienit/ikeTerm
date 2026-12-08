@@ -248,15 +248,18 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[cfg(unix)]
+    /// node on every OS (gap 3d, IKE-229).
     #[test]
     fn a_program_that_hangs_is_killed() {
+        let node = |js: &str| {
+            let mut c = Command::new(crate::platform::program("node"));
+            c.args(["-e", js]);
+            c
+        };
         let t = Instant::now();
-        let mut c = Command::new("sleep");
-        c.arg("5");
-        assert!(run(c, Duration::from_millis(200)).unwrap_err().contains("timed out"));
+        assert!(run(node("setTimeout(() => {}, 5000)"), Duration::from_millis(200)).unwrap_err().contains("timed out"));
         assert!(t.elapsed() < Duration::from_secs(3));
-        assert!(run(Command::new("false"), Duration::from_secs(5)).unwrap_err().starts_with("exit 1"));
+        assert!(run(node("process.exitCode = 1"), Duration::from_secs(5)).unwrap_err().starts_with("exit 1"));
     }
 
     #[test]

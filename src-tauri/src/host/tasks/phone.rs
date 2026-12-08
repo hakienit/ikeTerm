@@ -890,7 +890,6 @@ mod tests {
             f.messages.push(json!({ "id": id, "author": { "id": author, "bot": author == BOT }, "content": content, "attachments": [] }));
         }
         /// A voice message of the user's: its file is served by the fake, at a URL of the fake's.
-        #[cfg(unix)]
         fn say_voice(&self, author: &str, file: Vec<u8>, secs: f64, flags: u64, content_type: &str, url: Option<&str>) {
             let mut f = self.fake.lock().unwrap();
             f.next += 1;
@@ -1543,24 +1542,39 @@ mod tests {
 
     // ----- C3: voice messages -----
 
-    #[cfg(unix)]
     use crate::host::tasks::voice::tests::clip;
 
-    #[cfg(unix)]
-    fn script(dir: &std::path::Path, name: &str, body: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
-        let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    /// A program of a test on every OS (gap 3d, IKE-229): `js` run by node with the program's arguments as `a`, beside a launcher that is
+    /// a shell script, or a `.cmd` on Windows. `w` is the program's folder.
+    fn script(dir: &std::path::Path, name: &str, js: &str) -> String {
+        let code = dir.join(format!("{name}.js"));
+        std::fs::write(&code, format!("const fs = require('fs'), path = require('path'), a = process.argv.slice(2), w = __dirname;\n{js}\n")).unwrap();
+        #[cfg(windows)]
+        let p = {
+            let p = dir.join(format!("{name}.cmd"));
+            std::fs::write(&p, format!("@node \"{}\" %*\r\n", code.display())).unwrap();
+            p
+        };
+        #[cfg(not(windows))]
+        let p = {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join(name);
+            std::fs::write(&p, format!("#!/bin/sh\nexec node '{}' \"$@\"\n", code.display())).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
         p.to_string_lossy().into()
     }
 
     /// A whisper-cli that keeps its arguments and the head of the WAV it was given, and says what is in `said` (or fails when there is none).
-    #[cfg(unix)]
     fn hear(r: &Rig, ffmpeg: Option<String>) -> std::path::PathBuf {
         let w = r.dir.join("whisper");
         std::fs::create_dir_all(&w).unwrap();
-        let whisper = script(&w, "whisper-cli", &format!("cd '{0}'; echo \"$@\" > args; head -c 4 \"$4\" > wav; cat said", w.display()));
+        let whisper = script(
+            &w,
+            "whisper-cli",
+            "fs.writeFileSync(path.join(w, 'args'), a.join(' ') + '\\n'); fs.writeFileSync(path.join(w, 'wav'), fs.readFileSync(a[3]).subarray(0, 4)); process.stdout.write(fs.readFileSync(path.join(w, 'said')));",
+        );
         let model = w.join("ggml-base.bin");
         std::fs::write(&model, b"model").unwrap();
         let voice = PhoneVoice { whisper, model: model.to_string_lossy().into(), language: "auto".into(), ffmpeg };
@@ -1568,12 +1582,10 @@ mod tests {
         w
     }
 
-    #[cfg(unix)]
     fn voice_files_left(r: &Rig) -> usize {
         std::fs::read_dir(r.dir.join("voice")).map(|d| d.count()).unwrap_or(0)
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_voice_message_is_heard_shown_and_answered_as_words() {
         let r = rig("voice", |i| Ok(format!("echo {}", last_line(i))));
@@ -1593,7 +1605,6 @@ mod tests {
     }
 
     /// A code is typed: a spoken one approves nothing and never reaches the model, which must not learn a code.
-    #[cfg(unix)]
     #[test]
     fn a_spoken_code_approves_nothing() {
         let dir = std::env::temp_dir().join(format!("iketerm-phone-spoken-{}", std::process::id()));
@@ -1619,7 +1630,6 @@ mod tests {
         r.t.phone_stop();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_voice_message_that_is_off_too_long_or_not_audio_is_told_so_and_never_fetched() {
         let r = rig("voiceoff", |_| Ok("x".into()));
@@ -1641,14 +1651,13 @@ mod tests {
         r.t.phone_stop();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_clip_the_crate_cannot_decode_goes_to_ffmpeg_and_failures_are_told_in_settings() {
         let r = rig("voicefail", |i| Ok(format!("echo {}", last_line(i))));
         // an ffmpeg that writes a WAV to its last argument
         let ff = r.dir.join("ff");
         std::fs::create_dir_all(&ff).unwrap();
-        let ffmpeg = script(&ff, "ffmpeg", &format!("echo \"$@\" > '{}/args'; for a; do last=$a; done; printf RIFF > \"$last\"", ff.display()));
+        let ffmpeg = script(&ff, "ffmpeg", "fs.writeFileSync(path.join(w, 'args'), a.join(' ') + '\\n'); fs.writeFileSync(a[a.length - 1], 'RIFF');");
         let w = hear(&r, Some(ffmpeg));
         std::fs::write(w.join("said"), "hello").unwrap();
         r.t.phone.seam.lock().unwrap().as_mut().unwrap().decode = Arc::new(|_: &std::path::Path, _: &std::path::Path| Err("not opus".into()));
