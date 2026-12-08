@@ -56,12 +56,13 @@ Ngoài phạm vi:
 
 - Hợp đồng `RuntimeAdapter`: adapter nhận `RunRequest` (tác vụ, cwd, lời, chế độ, model, quyền, giới hạn, tiếp lượt), sinh sự kiện có cấu trúc, ghi kết quả.
 - Sự kiện: `Started` (phiên runtime), `State` (Running/Waiting/Idle), `ToolDenied` (công cụ từ chối), `Usage` (chi phí), `Limit` (hết hạn mức), `Finished` (kết quả cuối, một lần duy nhất).
-- Adapter Claude headless: `claude -p --output-format stream-json --session-id <id mới hoặc tiếp lượt>`. Môi trường bỏ `ANTHROPIC_API_KEY`, bỏ `CLAUDECODE`, thêm `DISABLE_AUTOUPDATER=1`. Phân tích NDJSON, ánh xạ sự kiện, giết cây tiến trình khi huỷ.
+- Adapter Claude headless: `claude -p --output-format stream-json --session-id <id mới hoặc tiếp lượt>`. Môi trường bỏ API key của Anthropic, bỏ `CLAUDECODE`, thêm `DISABLE_AUTOUPDATER=1`. Phân tích NDJSON, ánh xạ sự kiện, giết cây tiến trình khi huỷ.
 - Adapter Claude interactive: phiên PTY của host như tab, `--settings` với hook (PreToolUse, PermissionRequest, Notification, Stop), hook báo qua lệnh `runtime.event` trên socket.
 - Adapter giả (debug): kịch bản JSON trong lời (danh sách bước với độ trễ ms, kiểu sự kiện).
 - AC:
   - Adapter giả sinh đúng một `Finished`: Rust: `what_comes_after_the_first_end_is_dropped`.
-  - Adapter Claude phân tích NDJSON từ `claude -p`: chưa có test, không trong CI.
+  - Adapter Claude đọc đúng output thật của `claude -p`. Rust: `the_real_output_of_claude_code_is_read_as_it_was_written`.
+  - Dòng parser không biết bị bỏ qua, không kết thúc lần chạy. Rust: `what_the_parser_does_not_know_is_passed_over_and_never_ends_the_run`.
 
 ### FR-RT3. Quyền và Grant
 
@@ -163,7 +164,7 @@ Ngoài phạm vi:
 
 - `runtime.event` — hook của lần chạy interactive báo sự kiện cho host. Hook chạy `iketerm --adapter-hook`.
 - AC:
-  - Hook adapter không gửi thông tin nhạy cảm: chưa có test.
+  - Hook báo cho host thật việc Claude đang làm, không bao giờ làm Claude chờ hay lỗi, và prompt trong input của hook không tới host. Rust: `the_hook_program_tells_a_real_host_what_claude_does_and_never_fails` (chỉ Unix).
 
 ## Giới hạn
 

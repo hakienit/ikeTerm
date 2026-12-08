@@ -8,7 +8,8 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import vm from "node:vm";
 
 const root = new URL("../", import.meta.url);
-const read = (p) => readFileSync(new URL(p, root), "utf8");
+// a Windows checkout has CRLF; the blocks are compared as LF
+const read = (p) => readFileSync(new URL(p, root), "utf8").replace(/\r\n/g, "\n");
 const FRDS = [
   ["01-terminal", "terminal"],
   ["02-agents", "agents-view"],

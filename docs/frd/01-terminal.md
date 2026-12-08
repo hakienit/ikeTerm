@@ -122,7 +122,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **B5. Mở lại tab thoát**
 
 - Khi: Nút "Mở lại" trên tab
-- Kết quả: Spawn process mới với \`--resume \<sessionId\>\`, same tab id, run+1. Terminal reset, phiên khôi phục.
+- Kết quả: Mở lại tiến trình với \`--resume \<sessionId\>\` trong cùng tab. Terminal được làm mới, phiên Claude được khôi phục.
 - Test e2e: `an exited process leaves the pane open with a reopen button that resumes its session`
 
 ### FR-C. Đổi tên tab
@@ -234,7 +234,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **G1. Chọn repo ở sidebar**
 
 - Khi: Bấm repo row ở thanh bên
-- Kết quả: Tab đầu của repo đó kích hoạt (or first if none). App chuyển sang repo. Pane không grid chỉ hiện active tab.
+- Kết quả: Tab đầu của repo đó được chọn. App chuyển sang repo. Khi không ở chế độ lưới, pane chỉ hiện tab đang chọn.
 - Test e2e: `a repo moves to the top of the sidebar, and leaves it only once its tabs are closed`
 
 **G2. Thu gọn/mở repo**
@@ -267,10 +267,10 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Tìm tab của repo+worktree này. Nếu có thì hiển thị. Nếu không thì tạo Claude tab mới (resume phiên cũ nếu có).
 - Test e2e: `a worktree opened from the sidebar, worked in and closed with the pane's X, comes back as the same session on the next click`
 
-**G7. Sidebar view options**
+**G7. Tùy chọn hiển thị sidebar**
 
-- Khi: Top-right menu ở sidebar
-- Kết quả: Toggles: Fold empty repos, Show git metadata, Show subagents. Sort: by attention or by name. Lưu ở localStorage.
+- Khi: Menu góc trên bên phải của sidebar
+- Kết quả: Bật tắt: gập repo trống, hiện thông tin git, hiện subagent. Sắp theo mức cần chú ý hoặc theo tên. Lựa chọn được nhớ.
 - Test e2e: chưa gắn.
 
 ### FR-H. Chọn tab
@@ -331,16 +331,16 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Hiển thị CPU% và memory MB của tab process (gồm con). Nếu narrow thì ẩn.
 - Test e2e: `the pane header shows the tab's CPU and memory`
 
-**I5. Toggle grid**
+**I5. Bật tắt lưới**
 
 - Khi: Phải-click pane › "Xem lưới" hay "Chỉ một pane", hoặc từ sidebar
-- Kết quả: On: show tất cả panes của repo (or chosen list). Off: chỉ active tab. Layout layout.
+- Kết quả: Bật: hiện mọi pane của repo (hoặc danh sách đã chọn). Tắt: chỉ hiện tab đang chọn.
 - Test e2e: `the grid and Changes toggles show clearly when they are on`
 
 **I6. Lưu layout khi restart**
 
-- Khi: Restart app sau khi sắp xếp panes
-- Kết quả: Grid on/off, pane order, divider positions lưu ở session. Khôi phục khi mở lại.
+- Khi: Mở lại app sau khi sắp xếp pane
+- Kết quả: Lưới bật tắt, thứ tự pane và vị trí thanh chia được lưu, rồi khôi phục khi mở lại.
 - Test e2e: `the split layout survives a restart: grid on, pane order, and divider position`
 
 <!-- flows:end -->

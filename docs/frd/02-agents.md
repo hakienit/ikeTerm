@@ -20,10 +20,10 @@ Trong phạm vi:
 
 Ngoài phạm vi:
 
-- Agent hoặc bot từ xa. Xem FRD Host từ xa.
+- Host trên máy khác. Xem FRD Host từ xa.
 - Quy trình workflow chi tiết. Xem FRD Framework.
 - Lịch sử chạy, trace. Xem FRD Runtime và điều phối.
-- Tích hợp Slack, Discord. Xem FRD API, bot và điện thoại.
+- Bot Discord và trang điện thoại. Xem FRD API, bot và điện thoại.
 
 ## Thuật ngữ
 
@@ -34,7 +34,7 @@ Ngoài phạm vi:
 
 ## Yêu cầu của host
 
-Host cung cấp một dòng sự kiện toàn bộ: sự kiện agent, job, workflow, task. Desktop gọi lệnh `events.page` để lấy dòng theo thời gian (cơ chế L1 theo P1-spec).
+Host cung cấp một dòng sự kiện toàn bộ: sự kiện agent, job, workflow, task. Desktop gọi lệnh `events.page` để lấy dòng theo thời gian.
 
 ### FR-AH1. Event log trên host
 
@@ -42,8 +42,8 @@ Host cung cấp một dòng sự kiện toàn bộ: sự kiện agent, job, work
 - Event có trường: `v`, `seq`, `ts`, `host`, `session`, `type` (ví dụ `task.started`, `execution.exited`), `data` (nội dung loại sự kiện).
 - Desktop gọi `events.page {after, before, limit, kinds, search}` để lấy sự kiện, trả `events`, `days` (mỗi ngày với chi phí), `head` (seq mới nhất).
 - AC:
-  - Event log được ghi vào file bền, đọc được sau khi host khởi động lại. chưa có test.
-  - Desktop gọi `events.page` lấy được sự kiện đúng seq và thứ tự. chưa có test.
+  - `seq` tăng tiếp sau khi host khởi động lại và qua các ngày. Rust: `seq_goes_on_after_a_restart_and_across_days`.
+  - Một trang là các sự kiện mới nhất dưới một `seq`, hoặc cũ nhất trên một `seq`; mỗi ngày có chi phí của các lần chạy đã xong. Rust: `a_page_is_the_newest_events_below_a_seq_or_the_oldest_above_one_and_each_day_has_the_cost_of_its_ended_runs`.
 
 ## Yêu cầu theo flow
 

@@ -243,7 +243,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 - Kết quả: Liệt kê file và diff của stash.
 - Test e2e: `Stash keeps the changes under a name, lists stashes by branch with their files and diffs, and applies, pops or drops them`
 
-### FR-G. History
+### FR-G. Lịch sử
 
 **G1. History**
 
