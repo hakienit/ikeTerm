@@ -51,11 +51,12 @@ fn git(path: &str, args: &[&str]) -> Result<String, String> {
     git_bytes(path, args).map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
 }
 
-/// The main worktree of the repo `path` is in (the folder its common git dir sits in), canonical: a linked worktree's runs find the
-/// repo's own notes (IKE-242). `None` outside a repo.
+/// The main worktree of the repo `path` is in (the folder its common `.git` dir sits in), canonical: a linked worktree's runs find the
+/// repo's own notes (IKE-242). A submodule keeps its git dir inside its parent's `.git`: it is its own top folder. `None` outside a repo.
 pub fn main_worktree(path: &str) -> Option<String> {
     let common = std::path::PathBuf::from(git(path, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()?);
-    let root = common.parent()?.canonicalize().ok()?;
+    let root = if common.file_name()? == ".git" { common.parent()?.to_path_buf() } else { git(path, &["rev-parse", "--show-toplevel"]).ok()?.into() };
+    let root = root.canonicalize().ok()?;
     let root = root.to_string_lossy();
     // Windows writes a canonical path with the verbatim prefix; the folder is shown to the user as they know it
     Some(root.strip_prefix(r"\\?\").unwrap_or(&root).to_string())

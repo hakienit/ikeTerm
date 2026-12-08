@@ -244,6 +244,27 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_worktree_and_a_folder_inside_read_the_notes_of_their_repo() {
+        let d = std::env::temp_dir().join(format!("iketerm-notes-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let main = d.join("main");
+        std::fs::create_dir_all(main.join("src")).unwrap();
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&main, &["init", "-q"]);
+        git(&main, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&main, &["worktree", "add", "-q", &d.join("linked").to_string_lossy(), "-b", "side"]);
+        let key = repo_of(&main.to_string_lossy());
+        assert!(!key.starts_with(r"\\?\"), "the key is the folder as the user knows it: {key}");
+        assert_eq!(key, std::fs::canonicalize(&main).unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
+        assert_eq!(repo_of(&d.join("linked").to_string_lossy()), key);
+        assert_eq!(repo_of(&main.join("src").to_string_lossy()), key);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_run_gets_whole_notes_newest_first_up_to_eight_kilobytes() {
         assert_eq!(joined(&[]), None);
         assert_eq!(joined(&[note("a"), note("b")]).as_deref(), Some("- a\n- b"));

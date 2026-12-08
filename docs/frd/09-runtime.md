@@ -242,6 +242,7 @@ Ngoài phạm vi:
   - Repo giữ tối đa 50 ghi chú, duyệt quá số đó thì đề xuất chờ lại: `a_repo_keeps_fifty_notes_and_an_approval_past_them_waits_again`.
   - Lần chạy nhận ghi chú nguyên vẹn, mới nhất trước, tối đa 8 KB: `a_run_gets_whole_notes_newest_first_up_to_eight_kilobytes`.
   - Repo là thư mục tuyệt đối, không phải gốc ổ đĩa: `a_repo_is_an_absolute_folder_and_never_a_disks_root`.
+  - Worktree phụ và thư mục con đọc ghi chú của repo: `a_linked_worktree_and_a_folder_inside_read_the_notes_of_their_repo`.
   - Ghi chú đến trong khối hay trường riêng, giữ ba ghi chú hợp lệ: `notes_come_in_their_own_block_or_field_and_three_sound_ones_are_kept`.
   - Ghi chú đi sau prompt trên stdin, không trong tham số: `the_repos_notes_follow_the_prompt_on_stdin_and_never_in_the_arguments`.
 
