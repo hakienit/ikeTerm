@@ -51,6 +51,8 @@ test("browser.dev-ports", async ({ page }) => {
   await saveFrame(page, "browser.dev-ports", {
     A3: panel.getByRole("button", { name: /:5173/ }),
     D1: panel.getByRole("button", { name: /:5173/ }),
+    // the tooltip is the button's own title (a native tooltip, not drawn in a frame): it names the command and the port
+    D2: panel.getByTitle(/localhost:5173/),
   });
 });
 
@@ -110,6 +112,7 @@ test("browser.crash-note", async ({ page }) => {
   const panel = br(page);
   await expect(panel.getByRole("alert")).toContainText("localhost:5173");
   await saveFrame(page, "browser.crash-note", {
+    E1: panel.getByRole("alert"),
     E2: panel.getByRole("alert"),
   });
 });
@@ -287,16 +290,14 @@ test("browser.preview-diff-unified", async ({ page }) => {
   });
   await bootApp(page);
   const p = preview(page);
-  await expect(p.getByText(/old line|new line/)).toBeVisible();
+  const line = (text: string) => p.getByText(text, { exact: true });
+  await expect(line("+new line")).toBeVisible();
   await saveFrame(page, "browser.preview-diff-unified", {
-    G8: p.getByText(/old line|new line/).first(),
-    K1: p
-      .locator("div")
-      .filter({ hasText: /^--- |^\\+\\+\\+ / })
-      .first(),
-    K2: p.getByText(/@@/).first(),
-    K3: p.getByText(/^\\+new line/).first(),
-    K4: p.getByText(/^-old line/).first(),
+    G8: line("+new line"),
+    K1: line("--- a/x.ts"),
+    K2: line("@@ -10,3 +10,4 @@"),
+    K3: line("+new line"),
+    K4: line("-old line"),
   });
 });
 
@@ -307,13 +308,12 @@ test("browser.preview-diff-sidebyside", async ({ page }) => {
   });
   await bootApp(page);
   const p = preview(page);
-  await expect(p.getByText(/old line|new line/)).toBeVisible();
-  const modes = p.locator('[role="group"]');
-  if (await modes.isVisible()) {
-    await modes.getByRole("button").last().click();
-  }
+  await expect(p.getByText("+new line", { exact: true })).toBeVisible();
+  await p.getByText(t("Gộp"), { exact: true }).click();
+  await page.getByText(t("Hai cột"), { exact: true }).click();
+  await expect(p.locator("table")).toBeVisible();
   await saveFrame(page, "browser.preview-diff-sidebyside", {
-    G9: p.getByText(/old line|new line/).first(),
+    G9: p.locator("table"),
   });
 });
 
@@ -328,6 +328,9 @@ test("browser.preview-image", async ({ page }) => {
   await expect(p.getByRole("img")).toBeVisible();
   await saveFrame(page, "browser.preview-image", {
     H1: p.getByRole("img"),
+    H2: p.getByRole("button", { name: "100%" }),
+    H3: p.getByRole("button", { name: t("Phóng to") }),
+    H4: p.getByRole("button", { name: t("Thu nhỏ") }),
     H5: p.getByRole("img"),
   });
 });
@@ -340,11 +343,13 @@ test("browser.preview-pdf", async ({ page }) => {
   });
   await bootApp(page);
   const p = preview(page);
-  // PDF viewer renders with canvas or embed
-  const pdfContent = p.locator("canvas, embed, [data-testid='pdf']");
-  await expect(pdfContent).toBeVisible({ timeout: 3000 });
+  const pages = p.getByLabel(t("Trang"), { exact: true });
+  await expect(pages).toBeVisible({ timeout: 8000 });
+  const first = p.getByRole("button", { name: t("Trang {n}", { n: 1 }) });
+  await expect(first).toBeVisible();
   await saveFrame(page, "browser.preview-pdf", {
-    I1: pdfContent,
+    I1: pages,
+    I2: first,
   });
 });
 
@@ -354,11 +359,12 @@ test("browser.preview-log-tail", async ({ page }) => {
     localStorage.setItem("iketerm.previewOpen", "1");
     localStorage.setItem("iketerm.previewTabs", JSON.stringify({ tabs: [{ id: "p1", path: "/r/app/app.log", line: null }], active: "p1" }));
   });
-  await bootApp(page, { previewLog: "INFO start\nERROR boom\n" } as any);
+  await bootApp(page, { previewLog: "INFO start\nWARN slow disk\nERROR boom\n" } as any);
   const p = preview(page);
   await expect(p.getByText("ERROR boom")).toBeVisible();
   await saveFrame(page, "browser.preview-log-tail", {
     J1: p.getByText("ERROR boom"),
+    J3: p.getByText("WARN slow disk"),
     L1: p.getByText(t("đang theo dõi")),
   });
 });
@@ -394,6 +400,7 @@ test("browser.preview-file-changed", async ({ page }) => {
   // The file would be reloaded automatically on next poll
   await expect.poll(async () => (await p.getByText("NEW content").isVisible()).valueOf(), { timeout: 3000 }).toBeTruthy();
   await saveFrame(page, "browser.preview-file-changed", {
+    L2: p.getByText(t("đang theo dõi")),
     L3: p.getByText("NEW content"),
   });
 });
@@ -437,7 +444,7 @@ test("browser.preview-open-with", async ({ page }) => {
   const p = preview(page);
   const openBtn = p.getByRole("button", { name: t("Mở bằng…") });
   await openBtn.click();
-  await expect(page.getByRole("menuitem")).toBeVisible({ timeout: 2000 });
+  await expect(page.getByRole("menuitem").first()).toBeVisible({ timeout: 2000 });
   await saveFrame(page, "browser.preview-open-with", {
     M1: page.getByRole("menuitem").first(),
   });

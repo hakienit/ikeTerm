@@ -57,10 +57,19 @@ if (process.argv.includes("--sync")) {
       return `  [${JSON.stringify(id)}, ${JSON.stringify(mod)}, ${JSON.stringify(name[0].toUpperCase() + name.slice(1))}, ${JSON.stringify(page)}, ${JSON.stringify((savedFlows(id) ?? "").split(" ").filter(Boolean))}],`;
     });
   const file = new URL("docs/design/manifest.js", root);
-  const text = read("docs/design/manifest.js");
+  let text = read("docs/design/manifest.js");
+  // a frame saved again for other flows: the manifest row follows the file
+  let changed = 0;
+  for (const [id, , , , flows] of FRAMES) {
+    const saved = (savedFlows(id) ?? "").split(" ").filter(Boolean);
+    if (!saved.length || saved.join(" ") === [...flows].sort().join(" ")) continue;
+    const row = new RegExp(`(\\[${JSON.stringify(id)}, "[^"]*", "[^"]*", "[^"]*", )\\[[^\\]]*\\]`);
+    text = text.replace(row, `$1${JSON.stringify(saved)}`);
+    changed++;
+  }
   const at = text.indexOf("\n];\nconst NO_UI");
   writeFileSync(file, text.slice(0, at) + "\n" + rows.join("\n") + text.slice(at));
-  console.log(`${rows.length} frame(s) added to the manifest`);
+  console.log(`${rows.length} frame(s) added to the manifest, ${changed} row(s) updated to the flows their file was saved for`);
   process.exit(0);
 }
 
