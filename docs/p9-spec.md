@@ -217,3 +217,20 @@ Lỗ hổng 3b: hàng rào Linux (bubblewrap, socat, seccomp) chưa từng chạ
 - `srt` trên CI là bản 0.0.83, có thể khác bản Claude Code mang theo.
 - Chưa thử máy không có bộ lọc seccomp (kiến trúc khác x64 và arm64). Runner là x64.
 - Hai lệnh mở user namespace mất sau khi máy khởi động lại. Host thường trú chỉ dò lại khi nó khởi động lại.
+
+## B3. QA tay phần cần người dùng (IKE-231)
+
+Gồm Tailscale Funnel (QA P8 mục 6 và 9), bot Discord thật, trang điện thoại trên điện thoại thật, và SSH thật tới máy khác.
+
+### Quyết định của người dùng (2026-12-08: theo khuyên của em)
+
+1. **Một trang checklist**, `docs/qa-p9-manual.html`, cùng dạng với `qa-p8.html`. `qa-real-plan.html` dẫn tới nó.
+2. **Viết ngay, chạy một lần ở cuối P9** (sau C1 đến C4), cùng người dùng. Phần không cần thiết bị hay tài khoản của người dùng, em làm trước buổi đó.
+3. **Thử trên bản phát hành có đủ P9**, cài trên máy Mac của người dùng. Việc phát hành chờ người dùng duyệt lúc đó.
+4. **Nếu máy từ xa chạy Linux**, thử thêm hàng rào với Claude thật (haiku) trên máy đó. Việc này phủ phần B2 chưa thử.
+5. Token, secret và PIN chỉ gõ vào app. Báo một dòng trước khi mở đường công khai. Dọn mọi thứ tạo ra để thử.
+
+### Giới hạn đã biết
+
+- IKE-231 còn mở tới khi checklist được chạy.
+- Máy từ xa cần có sẵn `claude` đã đăng nhập; QA không đăng nhập mới.
