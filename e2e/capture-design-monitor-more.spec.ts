@@ -93,6 +93,7 @@ test("monitor.dialog.host-run", async ({ page }) => {
   const { dialog } = await form(page, 5, flows);
   await saveFrame(page, "monitor.dialog.host-run", {
     H3: dialog.getByText(/^Workflow$/),
+    H6: dialog.getByText(/^Wake by webhook/),
   });
 });
 
@@ -253,4 +254,24 @@ test("monitor.host.no-webhook", async ({ page }) => {
   const note = page.getByText(/does not take webhooks yet/);
   await expect(note).toBeVisible();
   await saveFrame(page, "monitor.host.no-webhook", { H7: note });
+});
+
+test("monitor.dialog.cancel", async ({ page }) => {
+  const { dialog } = await form(page, 3);
+  const cancel = dialog.getByRole("button", { name: t("Hủy") });
+  await expect(cancel).toBeVisible();
+  await saveFrame(page, "monitor.dialog.cancel", { C8: cancel });
+});
+
+test("monitor.host.list", async ({ page }) => {
+  await bootApp(page, {
+    hostWorkflows: true,
+    wfWorkflows: flows.wfWorkflows,
+    hostMonitors: { local: [hostMon(), hostMon({ id: "hm-2", name: "Deploys", everySec: 600 })] },
+  } as any);
+  const panel = await openMonitor(page);
+  const row = panel.getByTestId("host-monitor-hm-1");
+  await expect(row).toBeVisible();
+  await expect(panel.getByTestId("host-monitor-hm-2")).toBeVisible();
+  await saveFrame(page, "monitor.host.list", { H1: row });
 });
