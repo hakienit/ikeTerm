@@ -45,7 +45,7 @@
 <tr><td>2</td><td>Webhook GitHub qua Funnel (QA P8 mục 6)</td>
 <td><ol><li>Sửa monitor ở mục 1, chọn "Đánh thức bằng webhook": GitHub, lưu.</li><li>Trong hộp cài webhook: Tạo secret, chép.</li><li>Chạy lệnh <code>tailscale funnel</code> trong hộp, bấm Kiểm tra lại.</li><li>Repo thử › Settings › Webhooks › Add webhook: URL trong hộp, <code>application/json</code>, secret, chỉ chọn Issues.</li><li>Tạo một issue.</li></ol></td>
 <td>Kiểm Funnel báo Funnel đang mở cổng 8443 tới host. Ping của GitHub làm thẻ hiện "Webhook lúc …". Issue mới làm monitor chạy trong vài giây; dòng thời gian có <code>monitor.woken</code>. GitHub › Recent Deliveries trả 200.</td>
-<td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>
+<td>Anh + tôi</td><td class="st todo">Đạt (bản 0.0.15, 2026-12-09): monitor "QA sandbox issues" sửa qua giao diện, Đánh thức bằng webhook: GitHub, Tạo secret. Chạy đúng lệnh trong hộp (tailscale funnel --bg --https=8443 http://127.0.0.1:47824): hộp báo "Funnel opens port 8443 to the host". Webhook tạo bằng gh (Issues, application/json). Ping đầu trả 500 (Funnel chưa có chứng chỉ, chưa tới host), ping thứ hai và issue #14 trả 200; thẻ monitor hiện "Webhook at 14:34"; sự kiện monitor.woken lúc 07:34:41 và 07:35:12Z. "2 refused" là hai lệnh curl không ký của tôi (401). Issue mới không có sự kiện trong Events vì monitor chỉ báo khi được giao cho tôi hoặc đổi nhãn.</td></tr>
 <tr><td>3</td><td>Cảnh báo Funnel của trang điện thoại (QA P8 mục 9)</td>
 <td><ol><li>Khi Funnel chỉ mở cổng webhook (mục 2), mở Cài đặt › Tích hợp › Điện thoại.</li><li>Chạy thêm Funnel cho cổng 443 của trang điện thoại, mở lại mục đó.</li></ol></td>
 <td>Lúc đầu không có cảnh báo Funnel cho trang điện thoại. Khi cổng 443 mở ra Internet thì có cảnh báo, kèm số cổng.</td>
