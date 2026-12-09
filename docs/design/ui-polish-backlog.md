@@ -24,8 +24,8 @@ Linear was not reachable when this was written, so the findings were kept here. 
 FRDs 08–12 (host, runtime, remote, extensions, api) have no flow page, so their flows are their requirements: `scripts/design.mjs` reads the `### FR-…` headings of `docs/frd/<name>.md` as the flow ids, and a frame lists them in its row (`frd/10-remote`, `FR-R3`). 53 frames: Host 12, Runtime 5, Remote hosts 8, Extensions 19, API and phone 17 (captured by `e2e/capture-design-{host,runtime,remote,extensions,api}.spec.ts`). Requirements with no screen of their own (protocol, files, the event log, the hook) are `NO_UI` rows that name the frame that shows their result.
 
 - Runtime (FRD 09) is mostly the Agents frames; only the Task list, a gate and a Plan have frames of their own. The other FRs point at `agents.*` frames.
-- The auto-recovery countdown of the host-lost banner (FR-H1) needs a fake clock and is not a frame; the host that did not start is (`host.lifecycle.down`).
-- Phone page for phones (FR-P7) is a web page of the host, not an app screen: the frames show its Settings side (code, devices, PIN, home network), not the page itself.
+- The auto-recovery countdown of the host-lost banner (FR-H1) is a frame (`host.lifecycle.recovering`, saved with a paused fake clock: one failed try, next try in 2 s); the host that did not start is `host.lifecycle.down`.
+- The phone page (FR-P7) is a web page of the host, not an app screen. Its Settings side has frames (`api.web.*`), and the page itself has four (`api.web.page.pair`, `.chat`, `.approve`, `.lan`), saved by `e2e/capture-design-phone.spec.ts` from `src-tauri/phone-web` served from disk with made-up answers. The page is Vietnamese and dark only, so the frames are drawn as a 390 px phone and ignore the canvas theme switch (`<meta name="theme-fixed">`). Not framed: the unfenced warning strip, the locked-PIN state.
 - A frame keeps the scroll position of a panel now (`data-scroll-top`), so a control below the fold of a long Settings page is shown. Frames saved before this show the top of the page.
 
 ## Themes and formal ACs on the canvas (2026-12-09)

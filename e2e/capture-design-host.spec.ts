@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { bootApp, saveFrame, t } from "./design-frame";
-import { type Fake } from "./mock";
+import { emit, type Fake } from "./mock";
 
 /**
  * Not a test: IKE-238. Saves the frames of FRD 8, Host (docs/design/manifest.js), from mock data only: the sandbox card and the
@@ -134,4 +134,17 @@ test("host.lifecycle.autostart-error", async ({ page }) => {
   await page.getByRole("switch", { name: t("Host tự chạy khi đăng nhập") }).click();
   await page.getByRole("button", { name: t("Lưu"), exact: true }).click();
   await saveFrame(page, "host.lifecycle.autostart-error", { "FR-H1": page.getByText(/systemctl: no systemd here/) });
+});
+
+test("host.lifecycle.recovering", async ({ page }) => {
+  // a fake clock: the banner counts down 1 s, then 2 s while the recovery fails
+  await page.clock.install();
+  await bootApp(page, { recoverError: "no host yet" } as any);
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 50));
+  await emit(page, "host-lost", { sessions: [] });
+  const banner = page.getByTestId("host-lost-banner");
+  await expect(banner).toContainText("Recovering by itself in 1 s");
+  await page.clock.runFor(1100);
+  await expect(banner).toContainText("Recovering by itself in 2 s");
+  await saveFrame(page, "host.lifecycle.recovering", { "FR-H1": banner.getByText(t("Tự khôi phục sau {n} giây.", { n: 2 })) });
 });

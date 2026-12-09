@@ -241,6 +241,7 @@ const FRAMES = [
   ["host.lifecycle.settings", "Host", "Lifecycle: start at login", "frd/08-host", ["FR-H1"]],
   ["host.lifecycle.quit", "Host", "Lifecycle: quitting", "frd/08-host", ["FR-H1"]],
   ["host.lifecycle.down", "Host", "Lifecycle: host not running", "frd/08-host", ["FR-H1"]],
+  ["host.lifecycle.recovering", "Host", "Lifecycle: host lost, recovering by itself", "frd/08-host", ["FR-H1"]],
   ["host.lifecycle.autostart-error", "Host", "Lifecycle: autostart refused", "frd/08-host", ["FR-H1"]],
   ["host.desktops.list", "Host", "Desktops: list", "frd/08-host", ["FR-H3"]],
   ["host.desktops.remove-confirm", "Host", "Desktops: remove confirm", "frd/08-host", ["FR-H3"]],
@@ -304,6 +305,10 @@ const FRAMES = [
   ["api.web.revoke-confirm", "API and phone", "Phone page: revoke confirm", "frd/12-api", ["FR-P7"]],
   ["api.web.pin", "API and phone", "Phone page: PIN locked", "frd/12-api", ["FR-P7"]],
   ["api.web.lan-confirm", "API and phone", "Phone page: home network confirm", "frd/12-api", ["FR-P7"]],
+  ["api.web.page.pair", "API and phone", "Phone page: pairing screen", "frd/12-api", ["FR-P7"]],
+  ["api.web.page.chat", "API and phone", "Phone page: chat", "frd/12-api", ["FR-P7"]],
+  ["api.web.page.approve", "API and phone", "Phone page: PIN to approve", "frd/12-api", ["FR-P7"]],
+  ["api.web.page.lan", "API and phone", "Phone page: cannot approve on the home network", "frd/12-api", ["FR-P7"]],
 ];
 const NO_UI = [
   ["browser", "L4", "The app window is hidden or minimised, so there is nothing on screen: the file check pauses and starts again when the window returns (the Watching chip in browser.preview-log-tail is what pauses)."],

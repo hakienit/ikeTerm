@@ -51,6 +51,7 @@ window.DESIGN_THEMES = ${JSON.stringify(table, null, 1)};
 window.DESIGN_DEFAULT_THEME = ${JSON.stringify(DEFAULT_THEME)};
 (function () {
   if (!/\\/frames\\//.test(location.pathname)) return;
+  if (document.querySelector('meta[name="theme-fixed"]')) return;
   var t = window.DESIGN_THEMES[new URLSearchParams(location.search).get("theme")];
   if (!t) return;
   var r = document.documentElement;
