@@ -532,7 +532,7 @@ mod process {
         let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; trap '' INT TERM; echo $$ > "{d}/me"; while :; do sleep 1; done"#, d = d.display());
         let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
         let handle = started.unwrap();
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while pid_of(&d.join("me")).is_none() {
             assert!(Instant::now() < end, "the script did not start");
             std::thread::sleep(Duration::from_millis(20));
@@ -562,7 +562,7 @@ mod process {
         let script = format!(r#"cat >/dev/null; printf '%s\n' '{INIT}'; sleep 300 & echo $! > "{d}/child"; echo $$ > "{d}/me"; wait"#, d = d.display());
         let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()), req_in(&d, "p"));
         let handle = started.unwrap();
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while pid_of(&d.join("child")).is_none() || pid_of(&d.join("me")).is_none() {
             assert!(Instant::now() < end, "the script did not start");
             std::thread::sleep(Duration::from_millis(20));

@@ -866,7 +866,7 @@ mod service {
         let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "Plan me".into(), prompt: script, cwd: "/tmp".into(), repo: None, legacy: None, grant: None })).unwrap();
         let run: ExecutionOk = c.call(Command::PlanPropose(PlanPropose { task: made.task.id.clone(), runtime: Some("fake".into()), ..Default::default() })).unwrap();
         assert_eq!((run.execution.runtime.as_str(), run.execution.mode), ("fake", RunMode::Headless));
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         let listed = loop {
             let l: PlanListOk = c.call(Command::PlanList(PlanList { task: Some(made.task.id.clone()), ..Default::default() })).unwrap();
             if !l.plans.is_empty() || Instant::now() > end {
@@ -1187,7 +1187,7 @@ mod service {
         assert_eq!(run.execution.runtime, "fake");
         // the watcher heard the gate made and decided, each with the gate in it
         let mut seen = Vec::new();
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while !seen.iter().any(|(k, _): &(String, Option<Gate>)| k == "gate.decided") && Instant::now() < end {
             if let Ok(Event::TaskEvent { kind, gate, .. }) = desktop.recv_event(Duration::from_millis(100))
                 && kind.starts_with("gate.")

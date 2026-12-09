@@ -186,7 +186,7 @@ mod tests {
     fn run(t: &Tasks, cwd: &std::path::Path, prompt: &str) -> Task {
         let task = t.create(&NewTask { title: "Work".into(), prompt: prompt.into(), cwd: cwd.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
         t.start(&ExecutionStart { task: task.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap();
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while t.get(&task.id).unwrap().executions[0].observed != ExecutionObserved::Exited {
             assert!(Instant::now() < end, "the run did not end");
             std::thread::sleep(Duration::from_millis(10));

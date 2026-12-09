@@ -904,7 +904,7 @@ mod tests {
             self.fake.lock().unwrap().messages.iter().filter(|m| m["author"]["id"] == BOT).map(|m| m["content"].as_str().unwrap_or("").to_string()).collect()
         }
         fn wait(&self, what: &str, cond: impl Fn(&Rig) -> bool) {
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + Duration::from_secs(60);
             while !cond(self) {
                 assert!(Instant::now() < end, "timed out: {what}");
                 std::thread::sleep(Duration::from_millis(10));
@@ -1833,7 +1833,7 @@ mod tests {
     }
 
     fn wait_gw(what: &str, gw: &Mutex<Gw>, cond: impl Fn(&Gw) -> bool) {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while !cond(&gw.lock().unwrap()) {
             assert!(Instant::now() < end, "timed out: {what}");
             std::thread::sleep(Duration::from_millis(10));

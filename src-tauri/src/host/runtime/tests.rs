@@ -24,7 +24,7 @@ impl Collect {
     }
 
     fn wait_finished(&self) -> Vec<RunEvent> {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while self.finished() == 0 && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(5));
         }

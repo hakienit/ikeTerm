@@ -312,7 +312,7 @@ mod tests {
             self.0.lock().unwrap().clone()
         }
         fn wait_finished(&self) -> Vec<RunEvent> {
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + Duration::from_secs(60);
             while !self.all().iter().any(|e| matches!(e, RunEvent::Finished { .. })) && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(5));
             }

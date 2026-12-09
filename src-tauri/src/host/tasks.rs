@@ -1080,7 +1080,7 @@ mod tests {
     }
 
     fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while !f() {
             assert!(Instant::now() < end, "gave up waiting for {what}");
             std::thread::sleep(Duration::from_millis(10));

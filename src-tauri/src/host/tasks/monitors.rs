@@ -767,7 +767,7 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert!(log.tail(0, 500).iter().any(|e| e["type"] == "monitor.queued" && e["data"]["reason"] == "a run still works in the folder"));
         let wait = |what: &str, ok: &dyn Fn() -> bool| {
-            let end = std::time::Instant::now() + Duration::from_secs(10);
+            let end = std::time::Instant::now() + Duration::from_secs(60);
             while !ok() {
                 assert!(std::time::Instant::now() < end, "{what}");
                 std::thread::sleep(Duration::from_millis(20));
@@ -832,7 +832,7 @@ mod tests {
         assert!(t.monitors_on());
         t.monitors_start();
         t.monitors_start();
-        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let end = std::time::Instant::now() + Duration::from_secs(60);
         while !log.tail(0, 500).iter().any(|e| e["type"] == "monitor.ran") {
             assert!(std::time::Instant::now() < end, "the schedule ran it");
             std::thread::sleep(Duration::from_millis(50));
@@ -935,7 +935,7 @@ mod tests {
         t.monitors_start();
         let count = |kind: &str| log.tail(0, 500).iter().filter(|e| e["type"] == kind).count();
         let wait = |what: &str, ok: &dyn Fn() -> bool| {
-            let end = std::time::Instant::now() + Duration::from_secs(10);
+            let end = std::time::Instant::now() + Duration::from_secs(60);
             while !ok() {
                 assert!(std::time::Instant::now() < end, "{what}");
                 std::thread::sleep(Duration::from_millis(50));

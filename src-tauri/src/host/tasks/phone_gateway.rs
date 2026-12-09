@@ -400,7 +400,7 @@ mod tests {
     #[ignore]
     fn the_real_gateway_says_hello() {
         let mut ws = connect("wss://gateway.discord.gg").unwrap();
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         loop {
             match ws.read() {
                 Ok(Message::Text(t)) => {

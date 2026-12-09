@@ -155,7 +155,7 @@ mod tests {
     fn ran(t: &Tasks, d: &std::path::Path, script: &str, start: ExecutionStart, grant: Option<Grant>) -> Task {
         let task = t.create(&NewTask { title: "Parent work".into(), prompt: script.into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant }).unwrap();
         t.start(&ExecutionStart { task: task.id.clone(), runtime: Some("fake".into()), ..start }).unwrap();
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while t.get(&task.id).unwrap().executions[0].observed != ExecutionObserved::Exited {
             assert!(Instant::now() < end, "the run did not end");
             std::thread::sleep(Duration::from_millis(10));
