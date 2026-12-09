@@ -46,7 +46,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm thanh địa chỉ, chọn tất cả, gõ
 - Kết quả: Sửa URL ngay trong thanh địa chỉ
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 **A3. Mở dev port nhanh**
 
@@ -58,7 +58,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Gõ javascript: hoặc data: + Enter
 - Kết quả: Hiện lỗi, không vào URL
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 ### FR-B. Browser: điều hướng
 
@@ -66,31 +66,31 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm nút Quay lại
 - Kết quả: Trang quay lại trang trước
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: nút Quay lại chưa được test (test Browser chỉ bấm DevTools qua browser\_go).
 
 **B2. Nút Tiến**
 
 - Khi: Bấm nút Tiến
 - Kết quả: Trang tiến tới trang tiếp theo
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: nút Tiến chưa được test (test Browser chỉ bấm DevTools qua browser\_go).
 
 **B3. Nút Làm mới**
 
 - Khi: Bấm nút Làm mới
 - Kết quả: Trang tải lại
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: nút Làm mới chưa được test (test Browser chỉ bấm DevTools qua browser\_go).
 
 **B4. Nút DevTools**
 
 - Khi: Bấm icon DevTools
 - Kết quả: Mở DevTools của trình duyệt
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 **B5. Theo dõi đổi URL SPA**
 
 - Khi: Trang dùng history.pushState
 - Kết quả: Thanh địa chỉ theo URL mới, chậm tối đa 1 giây
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 ### FR-C. Browser: tab
 
@@ -98,13 +98,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm nút + ở thanh tab
 - Kết quả: Mở tab trình duyệt mới, trống
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 **C2. Chọn tab**
 
 - Khi: Bấm tên tab
 - Kết quả: Tab đó trở thành tab đang dùng
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 **C3. Đóng tab**
 
@@ -116,7 +116,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Tiêu đề trang thay đổi
 - Kết quả: Tên tab cập nhật theo tiêu đề trang
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 ### FR-D. Browser: cổng dev
 
@@ -124,13 +124,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Hiện port từ process theo dõi
 - Kết quả: Hiển thị các nút port dưới 49152, sắp xếp theo số port
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 **D2. Tooltip nút port**
 
 - Khi: Rê chuột trên nút port
 - Kết quả: Hiện tên lệnh và số port
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: tooltip là thuộc tính title gốc của trình duyệt, test không đọc được.
 
 ### FR-E. Browser: lỗi và khôi phục
 
@@ -138,25 +138,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: App khởi động sau khi bị crash
 - Kết quả: Kiểm tra tab bị crash trước đó
-- Test e2e: chưa gắn.
+- Test e2e: `after a crash with a Browser page open, the panel does not load that page again and says why`
 
 **E2. Thông báo trang bị crash**
 
 - Khi: App mở lại sau khi thoát đột ngột lúc một trang đang mở
 - Kết quả: Thông báo hiện địa chỉ trang đó. Trang không tự mở lại; có nút ẩn thông báo
-- Test e2e: chưa gắn.
+- Test e2e: `after a crash with a Browser page open, the panel does not load that page again and says why`
 
 **E3. Xóa dấu crash**
 
 - Khi: Nhập lại URL bị crash
 - Kết quả: Trang vào lại, thông báo mất
-- Test e2e: chưa gắn.
+- Test e2e: `after a crash with a Browser page open, the panel does not load that page again and says why`
 
 **E4. Thông báo lỗi mạng**
 
 - Khi: URL không tải được (mất mạng…)
 - Kết quả: Hiện thông báo lỗi
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: thông báo lỗi mạng khi trang không tải được chưa được test.
 
 ### FR-F. Preview: mở và đóng
 
@@ -164,7 +164,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Output terminal có đường dẫn file
 - Kết quả: File đó được thêm vào hàng đợi xem
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview shows the files a terminal names: Markdown rendered and cleaned, code at its line, a CSV table`
 
 **F2. Xem file trong Preview**
 
@@ -176,25 +176,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: File mở trong Preview
 - Kết quả: Thêm tab mới với đường dẫn file và dòng
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview shows the files a terminal names: Markdown rendered and cleaned, code at its line, a CSV table`
 
 **F4. Chọn tab Preview**
 
 - Khi: Bấm tên tab
 - Kết quả: Tab đó trở thành tab đang xem
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview shows the files a terminal names: Markdown rendered and cleaned, code at its line, a CSV table`
 
 **F5. Đóng tab Preview**
 
 - Khi: Bấm X trên tab
 - Kết quả: Tab đó đóng, chọn tab khác
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview shows the files a terminal names: Markdown rendered and cleaned, code at its line, a CSV table`
 
 **F6. Preview trống**
 
 - Khi: Chưa mở tab nào
 - Kết quả: Hiện thông báo nhắc bấm file
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: trạng thái Preview trống chưa được test.
 
 ### FR-G. Preview: chế độ xem
 
@@ -202,37 +202,37 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: File .md/.markdown/.mdx
 - Kết quả: Hiển thị file dưới dạng Markdown đã render
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview shows the files a terminal names: Markdown rendered and cleaned, code at its line, a CSV table`
 
 **G2. Hiển thị code**
 
 - Khi: File .ts/.js/… hoặc text không biết
 - Kết quả: Hiển thị code có highlight cú pháp và số dòng
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview shows the files a terminal names: Markdown rendered and cleaned, code at its line, a CSV table`
 
 **G3. Hiển thị JSON cây**
 
 - Khi: File .json/.jsonc, mode=0
 - Kết quả: Hiển thị JSON dưới dạng cây có thể mở/đóng
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: hiển thị JSON dạng cây chưa được test.
 
 **G4. Hiển thị JSON mã**
 
 - Khi: File .json/.jsonc, mode=1
 - Kết quả: Hiển thị JSON dưới dạng code có highlight
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: hiển thị JSON dạng mã chưa được test.
 
 **G5. Hiển thị CSV bảng**
 
 - Khi: File .csv/.tsv, mode=0
 - Kết quả: Hiển thị CSV dưới dạng bảng có thể sắp xếp và lọc
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview shows the files a terminal names: Markdown rendered and cleaned, code at its line, a CSV table`
 
 **G6. Hiển thị CSV mã**
 
 - Khi: File .csv/.tsv, mode=1
 - Kết quả: Hiển thị CSV dưới dạng text có highlight
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: hiển thị CSV dạng mã chưa được test.
 
 **G7. Hiển thị HTML**
 
@@ -244,13 +244,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: File .patch/.diff, mode=0
 - Kết quả: Hiển thị file diff với dòng thêm/xóa tô màu
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: hiển thị diff thống nhất chưa được test (test chỉ kiểm diff hai cột).
 
 **G9. Hiển thị diff 2 cột**
 
 - Khi: File .patch/.diff, mode=1
 - Kết quả: Hiển thị diff 2 cột: cũ bên trái, mới bên phải
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview: a PDF with page thumbnails, a diff in two columns, a Markdown image read from beside the file`
 
 ### FR-H. Preview: xem ảnh
 
@@ -282,7 +282,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Mở file ảnh
 - Kết quả: Nền hiển thị hoa văn bàn cờ cho phần trong suốt
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: nền bàn cờ của ảnh chưa được test.
 
 ### FR-I. Preview: xem PDF
 
@@ -290,7 +290,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Mở file PDF
 - Kết quả: Hiện các ảnh nhỏ của từng trang PDF
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview: a PDF with page thumbnails, a diff in two columns, a Markdown image read from beside the file`
 
 **I2. Điều hướng trang PDF**
 
@@ -304,19 +304,19 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: File .log/.out, mode=0
 - Kết quả: Hiện phần cuối file log
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview follows the file on screen: a change on disk reads it again, and a file cut at 2 MB says so`
 
 **J2. Log chế độ từ đầu**
 
 - Khi: File .log/.out, mode=1
 - Kết quả: Hiện phần đầu file log
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: log chế độ từ đầu chưa được test (test chỉ kiểm chế độ cuối file).
 
 **J3. Log tô màu mức độ**
 
 - Khi: Hiển thị file log
 - Kết quả: Tô màu ERROR/WARN/INFO/DEBUG khác nhau
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: tô màu mức độ log chưa được test.
 
 ### FR-K. Preview: xem diff
 
@@ -356,7 +356,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: File thay đổi trên đĩa
 - Kết quả: Kiểm tra file mỗi 1 giây
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview follows the file on screen: a change on disk reads it again, and a file cut at 2 MB says so`
 
 **L3. Tải lại khi đổi**
 
@@ -368,7 +368,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Cửa sổ app bị ẩn hoặc thu nhỏ
 - Kết quả: Dừng kiểm tra file cho tới khi cửa sổ hiện lại
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: dừng kiểm tra file khi cửa sổ ẩn chưa được test.
 
 ### FR-M. Preview: theo dõi file
 
@@ -376,25 +376,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm nút Mở bằng…
 - Kết quả: Hiện menu chọn editor để mở file
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: menu Mở bằng editor chưa được test.
 
 **M2. Editor mở tại dòng**
 
 - Khi: Editor + dòng:cột trong path
 - Kết quả: Editor mở file tại dòng và cột chỉ định
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: mở editor tại dòng và cột chưa được test.
 
 **M3. Mở thư mục Mac**
 
 - Khi: Mac + bấm icon thư mục
 - Kết quả: Mở Finder, hiện file trong thư mục
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: mở thư mục bằng Finder cần hệ điều hành thật, test chỉ thấy nút.
 
 **M4. Mở thư mục Windows/Linux**
 
 - Khi: Windows/Linux + bấm icon thư mục
 - Kết quả: Mở Explorer/file manager, hiện file trong thư mục
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: mở thư mục bằng Explorer hoặc file manager cần hệ điều hành thật, test chỉ thấy nút.
 
 ### FR-N. Preview: mở bằng editor
 
@@ -422,25 +422,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Kéo cạnh trái panel
 - Kết quả: Panel thay đổi chiều rộng
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: kéo đổi chiều rộng panel Browser chưa được test.
 
 **O2. Thay đổi kích thước panel Preview**
 
 - Khi: Kéo cạnh trái panel
 - Kết quả: Panel thay đổi chiều rộng
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: kéo đổi chiều rộng panel Preview chưa được test.
 
 **O3. Đóng panel Browser**
 
 - Khi: Bấm nút X ở thanh công cụ
 - Kết quả: Panel Browser đóng
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: đóng panel Browser bằng nút X chưa được test riêng.
 
 **O4. Đóng panel Preview**
 
 - Khi: Bấm nút X ở thanh công cụ
 - Kết quả: Panel Preview đóng
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes`
 
 <!-- flows:end -->
 

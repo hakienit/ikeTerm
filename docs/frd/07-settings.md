@@ -134,7 +134,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Input number trong Settings › Agent, Ngưỡng agent chạy cùng lúc
 - Kết quả: save\_config với maxBusyAgents
-- Test e2e: chưa gắn.
+- Test e2e: `warns when more agents are busy than maxBusyAgents`
 
 **E5. Bật/tắt fullscreen cho tab Claude**
 

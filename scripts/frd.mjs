@@ -85,7 +85,16 @@ function block(page) {
     for (const [id, name, trig, now, test] of rows) {
       const named = tests(test);
       out.push(`**${id}. ${md(name)}**`, "", `- Khi: ${md(trig)}`, `- Kết quả: ${md(now)}`);
-      out.push(named.length ? `- Test e2e: ${named.map((t) => `\`${t.replaceAll("`", "'")}\``).join("; ")}` : "- Test e2e: chưa gắn.", "");
+      // a flow with no test of its own says so in its page: "Chưa có test e2e riêng: <why>"
+      const none = /^Chưa có test e2e riêng(?::\s*(.+))?$/s.exec(String(test).trim());
+      out.push(
+        named.length
+          ? `- Test e2e: ${named.map((t) => `\`${t.replaceAll("`", "'")}\``).join("; ")}`
+          : none
+            ? `- Test e2e: không có riêng${none[1] ? `: ${md(none[1])}` : "."}`
+            : "- Test e2e: chưa gắn.",
+        "",
+      );
     }
   }
   out.push(END);

@@ -139,7 +139,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: "Đổi tên branch…"
 - Kết quả: Hộp nhập tên mới.
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: hộp đổi tên branch chưa được test; test có sẵn chỉ kiểm tên branch tự đặt theo tiêu đề phiên.
 
 **C4. Merge branch**
 
