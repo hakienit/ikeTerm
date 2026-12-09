@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { botInput, botTurn, type BotSnapshot, type BotTurn } from "@/lib/bot";
 import type { WorkflowRun, WorkflowSummary } from "@/lib/workflows";
@@ -31,18 +31,45 @@ async function snapshot(repos: string[]): Promise<BotSnapshot> {
 }
 
 /**
- * The bot's conversation (Phase 7, B1): kept in memory only, one message at a time. Held by the app, so closing the Bot panel
+ * The bot's conversation (Phase 7, B1): kept in localStorage (IKE-255), one message at a time. Held by the app, so closing the Bot panel
  * (IKE-236) keeps it.
  */
+const KEY = "iketerm.bot";
+/** Turns kept on disk: the newest ones, a proposal's prompt can be large. */
+const KEEP = 40;
+function stored(): { turns: BotTurn[]; done: Record<string, string> } {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? "");
+    if (Array.isArray(v.turns)) return { turns: v.turns, done: v.done ?? {} };
+  } catch {
+    /* none, or not ours */
+  }
+  return { turns: [], done: {} };
+}
+
 export function useBot() {
-  const [turns, setTurns] = useState<BotTurn[]>([]);
+  const [turns, setTurns] = useState<BotTurn[]>(() => stored().turns);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Proposals approved, by "turn:action": each is approved once. */
-  const [done, setDone] = useState<Record<string, string>>({});
+  const [done, setDone] = useState<Record<string, string>>(() => stored().done);
   /** The host's workflow names, by id, as the last snapshot gave them: a proposal card names its workflow as the user knows it. */
   const [names, setNames] = useState<Record<string, string>>({});
   const job = useRef<string | null>(null);
+  // kept across restarts; the proposals' keys are turn indexes, so only the whole tail is cut, never the middle
+  useEffect(() => {
+    const cut = Math.max(0, turns.length - KEEP);
+    const kept = Object.fromEntries(
+      Object.entries(done)
+        .filter(([k]) => +k.split(":")[0] >= cut)
+        .map(([k, v]) => [`${+k.split(":")[0] - cut}:${k.split(":")[1]}`, v]),
+    );
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ turns: turns.slice(cut), done: kept }));
+    } catch {
+      /* full: the conversation stays in memory */
+    }
+  }, [turns, done]);
   async function ask(message: string, repos: string[]) {
     const m = message.trim();
     if (!m || job.current) return;
@@ -58,7 +85,7 @@ export function useBot() {
       const snap = await snapshot(repos);
       if (stopped()) return;
       setNames(Object.fromEntries(snap.workflows.map((w) => [w.id, w.name])));
-      const answer = await invoke<unknown>("bot_ask", { id, input: botInput(snap, history, m) });
+      const answer = await invoke<unknown>("bot_ask", { id, input: botInput(snap, history, m, done) });
       if (stopped()) return;
       setTurns((t) => [...t, botTurn(answer, { repos, workflows: snap.workflows.map((w) => w.id) })]);
     } catch (e) {

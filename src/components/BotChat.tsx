@@ -85,6 +85,8 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
   };
   async function approve(key: string, a: BotAction) {
     if (approving) return;
+    // a card kept from an earlier launch is judged again as it is approved: the folder or the workflow may be gone
+    if (!repos.includes(a.cwd)) return setError(tr("thư mục {path} không phải bạn đã mở", { path: a.cwd }));
     setApproving(key);
     setError(null);
     try {
@@ -93,6 +95,7 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
         bot.markDone(key, tr("Đã tạo task {id}", { id: t.id }));
       } else {
         const workflows = await invoke<WorkflowSummary[]>("workflow_list");
+        if (!workflows.some((w) => w.id === a.workflow)) return setError(tr("không có quy trình {id}", { id: a.workflow }));
         setRunning({ key, workflows, fixed: { workflow: a.workflow, task: a.task, ticket: a.ticket, cwd: a.cwd, from: tr("Bot") } });
       }
     } catch (e) {

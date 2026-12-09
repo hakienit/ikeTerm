@@ -1419,6 +1419,14 @@ impl Store {
         c.query_row(&format!("{API_REQUEST_SELECT} WHERE token_id = ?1 AND code = ?2 ORDER BY created_at DESC, rowid DESC LIMIT 1"), params![PHONE_TOKEN, code], api_request_row).optional().map_err(db_err)
     }
 
+    /// The latest proposals of one asker (`token_id`: Discord's or a phone page's), newest first: what its bot is told became of them.
+    pub fn phone_proposals_recent(&self, owner: &str, limit: usize) -> Result<Vec<ApiRequest>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&format!("{API_REQUEST_SELECT} WHERE token_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2")).map_err(db_err)?;
+        let rows = st.query_map(params![owner, limit as i64], api_request_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
     /// Whether a waiting proposal has this code already.
     pub fn phone_code_waits(&self, code: &str) -> Result<bool, String> {
         let c = self.conn.lock().unwrap();

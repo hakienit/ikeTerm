@@ -26,12 +26,19 @@ const MAX_ACTIONS = 3;
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
-/** The input of one message: the snapshot, as much of the conversation as fits `HISTORY_BYTES` (newest kept), the new message. */
-export function botInput(snapshot: BotSnapshot, history: BotTurn[], message: string): string {
+/** What the bot is told of a proposal it made: the card's gist and what became of it (`done` is the card's outcome, empty while it waits). */
+const proposalLine = (a: BotAction, outcome?: string) =>
+  `\n[Proposed ${a.type === "task" ? `task "${a.title}" in ${a.cwd}` : `run of ${a.workflow}: ${a.task}`}`.slice(0, 300) +
+  ` - ${outcome ?? "waiting for the user"}]`;
+
+/** The input of one message: the snapshot, as much of the conversation as fits `HISTORY_BYTES` (newest kept), the new message. A bot turn
+ * carries its proposals and their outcome (`done`, by "turn:proposal"), so "yes, do it" is understood and a decided proposal is not made again. */
+export function botInput(snapshot: BotSnapshot, history: BotTurn[], message: string, done: Record<string, string> = {}): string {
   const lines: string[] = [];
   let used = 0;
   for (let i = history.length - 1; i >= 0; i--) {
-    const line = `${history[i].from === "user" ? "User" : "Bot"}: ${history[i].text}`;
+    const t = history[i];
+    const line = `${t.from === "user" ? "User" : "Bot"}: ${t.text}${(t.actions ?? []).map((a, j) => proposalLine(a, done[`${i}:${j}`])).join("")}`;
     used += bytes(line) + 1;
     if (used > HISTORY_BYTES) break;
     lines.unshift(line);

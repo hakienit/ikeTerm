@@ -28,6 +28,29 @@ const long = Array.from({ length: 10 }, (_, i) => ({ from: "user" as const, text
 const cut = botInput(snap, long, "x");
 eq(cut.includes("User: 9") && !cut.includes("User: 0"), true, "the newest turns are kept");
 
+// a bot turn carries its proposals and what became of them: "yes, do it" is understood, and a decided one is not made again
+const withCard = botInput(
+  snap,
+  [
+    { from: "user", text: "ship it" },
+    {
+      from: "bot",
+      text: "ok",
+      actions: [
+        { type: "run", workflow: "wf-ship", task: "ship", ticket: "", cwd: "/r/app" },
+        { type: "task", title: "Fix", prompt: "p", cwd: "/r/app" },
+      ],
+    },
+  ],
+  "yes",
+  { "1:0": "Đã chạy r1" },
+);
+eq(
+  withCard.includes('Bot: ok\n[Proposed run of wf-ship: ship - Đã chạy r1]\n[Proposed task "Fix" in /r/app - waiting for the user]'),
+  true,
+  "proposals and outcomes in the conversation",
+);
+
 // proposals
 const isRefused = (p: Parameters<typeof checkProposal>[0]) => "text" in checkProposal(p, ctx);
 eq(

@@ -339,6 +339,7 @@ impl Tasks {
             return Err(err(ErrorCode::NotFound, format!("no phone {device}")));
         }
         self.phone_web.chats.lock().unwrap().remove(device);
+        Conversation::forget(self.store.dir(), device);
         let _ = self.store.phone_proposals_reject(&format!("{PHONE_WEB_PREFIX}{device}"), "the phone was revoked");
         let _ = self.log.append(None, "phone.device_revoked", json!({ "device": device }));
         self.phone_web_state()
@@ -653,7 +654,7 @@ impl Tasks {
                 let Some(queue) = run.as_ref().map(|r| r.queue.clone()) else { return Err(fail(503, "the phone page is off")) };
                 drop(run);
                 let mut chats = self.phone_web.chats.lock().unwrap();
-                let chat = chats.entry(device.to_string()).or_default();
+                let chat = chats.entry(device.to_string()).or_insert_with(|| Chat { convo: Conversation::load(self.store.dir(), device), ..Default::default() });
                 if chat.waiting >= WAITING_MAX {
                     return Err(fail(429, "wait for the answers before you send more"));
                 }
@@ -727,9 +728,11 @@ fn answer_worker(rx: Receiver<(String, String, String)>, me: Weak<Tasks>, ask: A
         if t.store.request_owner_gone(&owner_id) {
             let _ = t.store.phone_proposals_reject(&owner_id, "the phone was revoked");
         }
+        let dir = t.store.dir().to_path_buf();
         drop(t);
         // revoked meanwhile: what it was answered goes nowhere
         if let Some(c) = chats.lock().unwrap().get_mut(&device) {
+            convo.save(&dir, &device);
             c.convo = convo;
             c.waiting = c.waiting.saturating_sub(1);
             for m in out {

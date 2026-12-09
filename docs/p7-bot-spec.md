@@ -34,7 +34,8 @@ Người dùng hỏi bot bằng lời thường: quy trình nào đang chạy, l
 
 ## 4. Hội thoại
 
-- Chỉ giữ trong bộ nhớ của app. Đóng app là mất.
+- Lưu trong app (localStorage, 40 lượt mới nhất), nên đóng mở app vẫn còn; nút Xóa hội thoại xóa hết (IKE-255). Trước đây chỉ giữ trong bộ nhớ.
+- Mỗi lượt của bot kèm dòng `[Proposed ...]` cho từng thẻ và kết quả duyệt, để "ừ làm đi" có nghĩa và đề xuất đã duyệt không bị đề xuất lại.
 - Lịch sử gửi kèm tối đa 32 KiB, bỏ phần cũ nhất trước.
 - Mỗi lúc một lần gọi. Có nút Dừng; quá thời gian của Cài đặt › Hỏi Claude thì dừng.
 - Chữ của bot hiện như chữ thường, không markdown, không ảnh.
