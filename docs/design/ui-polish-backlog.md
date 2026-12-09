@@ -9,18 +9,16 @@ Linear was not reachable when this was written, so the findings were kept here. 
 
 ### Seen in the installed 0.0.15 app during P9 manual QA (2026-12-09, 1920 px window)
 
-- Agents › Agent tasks: after a second task exists, the Task list on the left overlaps the detail pane. The "Running" badge of the first item is hidden under the detail title and the card border runs under the detail text.
-- New Task dialog: opening Advanced makes the dialog taller than the window area, so it scrolls and the header (title, intro) goes out of view; the Run button stays at the bottom edge close to the Dock.
-- Monitor panel tabs (`src/components/MonitorPanel.tsx`, the Monitor / Events / Inbox tablist): the active tab is drawn as a square outline box and the primary underline is not readable, so the active state does not look like the other tab bars. User report with screenshot, 2026-12-09. Not yet reproduced in a dev build; the tab has `focus-visible:ring-2 ring-inset` with `rounded-none`, which may be what draws the box.
-- Switch (`src/components/ui/switch.tsx`, seen on the host monitor card "QA sandbox issues"): when on, the white thumb sits left of the track end, not at the right edge, so on and off read alike. User report with screenshot, 2026-12-09. Not yet reproduced in a dev build.
+- Agents › Agent tasks: after a second task exists, the Task list on the left overlaps the detail pane. The "Running" badge of the first item is hidden under the detail title and the card border runs under the detail text. Fixed in 35913cb (IKE-245): the list column has `min-w-0 grid-cols-1`; an e2e test keeps a long title in its column.
+- New Task dialog: opening Advanced makes the dialog taller than the window area, so it scrolls and the header (title, intro) goes out of view; the Run button stays at the bottom edge close to the Dock. Retracted: the dialog header is sticky and my screenshot region cut the dialog; not reproduced.
+- Monitor panel tabs (`src/components/MonitorPanel.tsx`, the Monitor / Events / Inbox tablist): the active tab is drawn as a square outline box and the primary underline is not readable, so the active state does not look like the other tab bars. User report with screenshot, 2026-12-09. Not yet reproduced in a dev build; the tab has `focus-visible:ring-2 ring-inset` with `rounded-none`, which may be what draws the box. Fixed in 35913cb (IKE-245): the active tab colours only its bottom border.
+- Switch (`src/components/ui/switch.tsx`, seen on the host monitor card "QA sandbox issues"): when on, the white thumb sits left of the track end, not at the right edge, so on and off read alike. User report with screenshot, 2026-12-09. Not yet reproduced in a dev build. Fixed in 35913cb (IKE-245): `in-data-[size=sm]` matched the Card of size sm; the size is now read from the switch's own group.
 - Agents › Agent tasks, confirmed again by the user with a second screenshot: the list column overlaps the detail pane for every task, and the "Done" badge of the detail title sits on top of the list item.
-- New monitor dialog, step 5: the workflow picker does not say that the model is chosen when the proposal is approved (the QA row expects "a workflow that uses haiku", and no workflow in the list names a model).
+- New monitor dialog, step 5: the workflow picker does not say that the model is chosen when the proposal is approved (the QA row expects "a workflow that uses haiku", and no workflow in the list names a model). Fixed (IKE-245): a line under the picker says the model is chosen when the proposal is approved.
 
-## Flow pages that no longer match the app (need the user's approval to change)
+## Flow pages and the app
 
-- Framework A8: the page says Settings search skips library items; the app lists matching workflows and roles under a Framework heading.
-- Framework A9: the page says unsaved drafts are lost without asking; the app asks "Discard the unsaved changes to …?".
-- Agents B9: the page says List rows have an "open terminal" button; they show only Stop, Continue and the changes chip (Board cards have the button).
+- Framework A8, Framework A9 and Agents B9 were first listed here as pages that disagree with the app. They do not: each flow page is a review log (before, decision, done), approved and pushed on 2026-11-28; its "before" column describes the state before the fix and its decision column describes what the app does now. Nothing to change (IKE-246, closed).
 - Monitor H5 is an OS notification: `monitor.host.error` shows the host card and its error count, not the notification itself.
 
 ## Frames that cover a flow only in part
