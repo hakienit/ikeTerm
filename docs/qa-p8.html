@@ -60,7 +60,7 @@
 <tr><td>6</td><td>Webhook GitHub (IKE-200)</td>
 <td><ol><li>Sửa monitor ở mục 2, chọn "Đánh thức bằng webhook": GitHub, lưu.</li><li>Trong hộp cài webhook: Tạo secret, chép.</li><li>Chạy lệnh <code>tailscale funnel</code> trong hộp, bấm Kiểm tra lại.</li><li>Repo thử › Settings › Webhooks › Add webhook: URL, <code>application/json</code>, secret, chỉ chọn Issues.</li><li>Tạo một issue.</li></ol></td>
 <td>Kiểm Funnel báo "Funnel đang mở cổng 8443 tới host". Ping của GitHub làm thẻ hiện "Webhook lúc …". Issue mới làm monitor chạy trong vòng vài giây, không chờ 5 phút; dòng thời gian có <code>monitor.woken</code>. Trên GitHub, mục Recent Deliveries trả 200.</td>
-<td>Tôi + anh</td><td class="st wait">GitHub đạt qua ngrok; Funnel chờ anh</td></tr>
+<td>Tôi + anh</td><td class="st ok">Đạt (GitHub qua ngrok 2026-12-07; Funnel thật 2026-12-09, xem nhật ký)</td></tr>
 <tr><td>7</td><td>Webhook từ chối chữ ký sai (IKE-200)</td>
 <td>Trên GitHub, sửa secret của webhook thành giá trị khác, rồi bấm Redeliver một lần giao.</td>
 <td>GitHub nhận 401. Thẻ hiện "từ chối 1". Monitor không chạy thêm.</td>
@@ -72,7 +72,7 @@
 <tr><td>9</td><td>Cảnh báo Funnel của trang điện thoại</td>
 <td>Khi Funnel chỉ mở cổng webhook (mục 6), mở Cài đặt › Tích hợp › Điện thoại.</td>
 <td>Không có cảnh báo Funnel cho trang điện thoại. Nếu chạy thêm Funnel cho cổng 443 của trang điện thoại thì có cảnh báo, kèm số cổng.</td>
-<td>Anh</td><td class="st wait">Cần anh thử (cần tailnet)</td></tr>
+<td>Anh</td><td class="st ok">Đạt (2026-12-09, xem nhật ký)</td></tr>
 <tr><td>10</td><td>Dọn sau QA</td>
 <td><code>tailscale funnel --bg --https=8443 off</code>; xoá webhook trên repo thử và trên Linear; xoá hoặc tắt các monitor thử.</td>
 <td>Kiểm Funnel trong hộp báo chưa thấy Funnel mở cổng 8443.</td>
@@ -91,6 +91,7 @@
 <li><b>Mục 6 (phần GitHub) và 7</b>: tunnel ngrok tạm tới cổng 47824, webhook trên repo thử chỉ nhận sự kiện Issues. Ping của GitHub nhận 200 và thẻ hiện “Webhook at …”. Issue mới đánh thức monitor (có <code>monitor.woken</code>) và có đề xuất sau 31 giây: vì ping vừa đánh thức một lần, lần sau phải chờ sàn 30 giây. GitHub ghi lần giao issues là 200. Đổi secret trên GitHub rồi giao lại: host trả 401, đếm 1 lần từ chối, không đánh thức thêm. Chưa thử Funnel: proxy của Funnel khác ngrok.</li>
 <li><b>Dọn</b>: webhook trên repo thử đã xoá (còn 0), ngrok đã tắt, các issue thử đã đóng, PR thử đã đóng, host thử đã dừng, <code>~/.iketerm-dev</code> đã trả lại.</li>
 <li><b>Mục 8</b> (anh đồng ý chạy qua ngrok): monitor Linear chạy trên host, khoá Linear chỉ để trong file secrets của host thử. Tunnel ngrok tạm tới cổng 47824, webhook Linear trên team IKE chỉ nhận Issue, signing secret do Linear tạo được gửi vào host bằng <code>host_monitor_webhook_secret</code>. Issue mới IKE-220 giao cho mình đánh thức monitor (có <code>monitor.woken</code>) và có đề xuất chứa IKE-220 sau 4 giây; thẻ có giờ nhận webhook, 0 lần từ chối. Bước dán secret trong hộp chỉ thử trên bản giả lập (e2e). Dọn: webhook Linear đã xoá (còn 0), IKE-220 vào thùng rác, ngrok đã tắt.</li>
+<li>2026-12-09, bản 0.0.15 cài thật, Tailscale Funnel thật (ghi ở <code>docs/qa-p9-manual.html</code> mục 2 và 3, commit 6bd5040 và 6e167f5): <b>mục 6 (phần Funnel)</b> hộp cài webhook chạy đúng lệnh <code>tailscale funnel --bg --https=8443 http://127.0.0.1:47824</code> và báo "Funnel opens port 8443 to the host"; ping GitHub lần đầu nhận 500 (chứng chỉ Funnel khởi động lạnh), lần hai và issue thật nhận 200, có <code>monitor.woken</code>. <b>Mục 9</b> khi chỉ Funnel 8443 thì trang điện thoại không có cảnh báo; thêm Funnel 443 thì hiện cảnh báo đỏ kèm số cổng. Đã dọn: Funnel 8443 tắt, webhook, monitor, issue và PR thử xoá.</li>
 <li><b>Ghi nhận ngoài P8</b>: trên bản app thử, tab Claude mặc định báo “ikeTerm has no such Claude account.” Chưa rõ nguyên nhân (có thể do cách chạy thử); đã ghi thành ticket IKE-219 để xem sau.</li>
 </ul>
 <img src="assets/qa-p8/01-timeline.png" alt="Dòng thời gian trên app thật: task QA P8 và chi phí $0.0096" style="max-width:100%;margin-top:8px">
