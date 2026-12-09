@@ -354,23 +354,23 @@ export function Sidebar({
         </div>
       </ScrollArea>
       <div className="@container flex shrink-0 gap-2 border-t px-3 py-3">
-        <Button variant="outline" size="sm" className="min-w-0 flex-1" onClick={onOpenRepo}>
+        <Button variant="outline" size="sm" className="min-w-0 flex-auto" onClick={onOpenRepo}>
           <FolderGit2 data-icon="inline-start" />
-          <span className="@max-[16rem]:sr-only">Repo</span>
+          <span className="truncate @max-[16rem]:sr-only">Repo</span>
         </Button>
         <Button
           variant="outline"
           size="sm"
-          className="min-w-0 flex-1"
+          className="min-w-0 flex-auto"
           title={`${tr("Workspace mới")} (${isMac ? "⌘N" : "Ctrl⇧N"})`}
           onClick={() => onNewTask(repo ?? repos[0] ?? "")}
         >
           <GitBranchPlus data-icon="inline-start" />
-          <span className="@max-[16rem]:sr-only">Workspace</span>
+          <span className="truncate @max-[16rem]:sr-only">Workspace</span>
         </Button>
-        <Button size="sm" className="min-w-0 flex-1" onClick={onLaunch}>
+        <Button size="sm" className="min-w-0 flex-auto" onClick={onLaunch}>
           <Plus data-icon="inline-start" />
-          Tab
+          <span className="truncate">Tab</span>
         </Button>
       </div>
     </aside>

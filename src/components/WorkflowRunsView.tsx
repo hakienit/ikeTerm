@@ -212,7 +212,7 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
         </Empty>
       ) : (
         <div className="grid grid-cols-[minmax(230px,330px)_1fr] items-start gap-4">
-          <div className="grid gap-1.5">
+          <div className="grid min-w-0 grid-cols-1 gap-1.5">
             {w.runs.map((r) => {
               const key = runKey(r.hostId, r.id);
               const waiting = waitingRuns.has(key);

@@ -305,7 +305,7 @@ export function MonitorPanel({ monitors: mon, hostMonitors, onEditHost, onNew, o
             onClick={() => setTab(id)}
             className={cn(
               "h-auto rounded-none hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset -mb-px flex shrink-0 items-center gap-1.5 border-b-2 whitespace-nowrap border-transparent px-1.5 py-2 text-(length:--text-compact) font-medium text-muted-foreground hover:text-foreground",
-              tab === id && "border-primary text-foreground",
+              tab === id && "border-b-primary text-foreground",
             )}
           >
             {label}

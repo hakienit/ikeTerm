@@ -20,7 +20,7 @@ function RadioGroupItem({ className, size = "default", ...props }: React.Compone
       {...props}
     >
       <RadioGroupPrimitive.Indicator data-slot="radio-group-indicator" className="flex size-full items-center justify-center">
-        <span className="absolute top-1/2 left-1/2 size-2 in-data-[size=lg]:size-2.5 in-data-[size=sm]:size-1.5 -translate-x-1/2 -translate-y-1/2 animate-pop rounded-full bg-primary-foreground" />
+        <span className="absolute top-1/2 left-1/2 size-2 group-data-[size=lg]/radio-group-item:size-2.5 group-data-[size=sm]/radio-group-item:size-1.5 -translate-x-1/2 -translate-y-1/2 animate-pop rounded-full bg-primary-foreground" />
       </RadioGroupPrimitive.Indicator>
     </RadioGroupPrimitive.Item>
   );
