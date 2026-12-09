@@ -48,25 +48,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút trong Settings › Giao diện
 - Kết quả: setLang()
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Appearance switches the language at once, tells Rust, and keeps it after a reload`
 
 **A2. Chọn chủ đề**
 
 - Khi: RadioGroup chủ đề hoặc Tuỳ chọn
 - Kết quả: applyTheme() + applyBackdrop() + applyDockIcon()
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Appearance lists six themes and a custom one, applies one at once, and keeps it after a reload`
 
 **A3. Chỉnh cỡ giao diện (scale)**
 
 - Khi: Segmented 75% - 125%
 - Kết quả: applyUi({ scale })
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Appearance: the interface scale and density apply to the whole app at once and are kept`
 
 **A4. Chỉnh mật độ (density)**
 
 - Khi: Segmented: Gọn / Vừa / Rộng
 - Kết quả: applyUi({ density })
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Appearance: the interface scale and density apply to the whole app at once and are kept`
 
 ### FR-B. Terminal
 
@@ -74,13 +74,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút +/- / Mặc định trong Settings › Terminal
 - Kết quả: zoomFont()
-- Test e2e: chưa gắn.
+- Test e2e: `Settings: search finds a setting in any section; Terminal font size, Shortcuts and About show`
 
 **B2. Chọn font terminal**
 
 - Khi: RadioGroup font trong Settings › Terminal
 - Kết quả: setTerminalFont()
-- Test e2e: chưa gắn.
+- Test e2e: `Settings: search finds a setting in any section; Terminal font size, Shortcuts and About show`
 
 ### FR-C. Thông báo (Notifications)
 
@@ -88,7 +88,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Switch trong Settings › Thông báo
 - Kết quả: setNotifyOn('done', bool)
-- Test e2e: chưa gắn.
+- Test e2e: `Settings: turning off 'agent finished' notifications stops them, and a test notification can be sent`
 
 **C2. Bật/tắt thông báo khi agent cần bạn**
 
@@ -100,7 +100,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút trong Settings › Thông báo
 - Kết quả: notifyDone() - hiện thông báo test
-- Test e2e: chưa gắn.
+- Test e2e: `Settings: turning off 'agent finished' notifications stops them, and a test notification can be sent`
 
 ### FR-D. Phím tắt (Shortcuts)
 
@@ -108,7 +108,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Mở Settings › Phím tắt, bảng chỉ đọc
 - Kết quả: Hiện bảng ShortcutsSection
-- Test e2e: chưa gắn.
+- Test e2e: `Settings: search finds a setting in any section; Terminal font size, Shortcuts and About show`
 
 ### FR-E. Agent
 
@@ -116,7 +116,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút 'Dò lại' trong Settings › Agent
 - Kết quả: invoke('claude\_version') rồi setClaude()
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Agent: Claude Code's version, default arguments and environment for claude tabs`
 
 **E2. Đặt tham số mặc định cho claude tab**
 
@@ -270,7 +270,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Chỉ đọc trong Settings › Giới thiệu
 - Kết quả: getVersion() hiện version
-- Test e2e: chưa gắn.
+- Test e2e: `Settings: search finds a setting in any section; Terminal font size, Shortcuts and About show`
 
 **J2. Xem đường dẫn config**
 
@@ -310,7 +310,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nền mỗi 6 giờ hoặc khi mở
 - Kết quả: check() - nếu có bản mới thì hiện banner
-- Test e2e: chưa gắn.
+- Test e2e: `Settings › About checks for updates on request and says how it went; a newer release also shows the bar`
 
 **L2. Tải và cài bản cập nhật**
 
@@ -336,7 +336,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút trash hoặc menu
 - Kết quả: Xóa khỏi form.snippets
-- Test e2e: chưa gắn.
+- Test e2e: `the Quick actions panel sends or types the active tab's actions, runs them on ⌘⇧1–9, and adds or deletes them in config.json`
 
 **M4. Kéo thứ tự thao tác nhanh**
 
@@ -348,7 +348,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút tile quick action khi tab Claude đang mở
 - Kết quả: p.onRun(snippet) gửi hoặc gõ
-- Test e2e: chưa gắn.
+- Test e2e: `the Quick actions panel sends or types the active tab's actions, runs them on ⌘⇧1–9, and adds or deletes them in config.json`
 
 ### FR-S. Lưu, bỏ, chuyển mục, tìm trong Cài đặt
 
