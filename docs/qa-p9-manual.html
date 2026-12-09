@@ -41,7 +41,7 @@
 <tr><td>1</td><td>Chuẩn bị</td>
 <td><ol><li>Phát hành bản có đủ P9 (khi anh duyệt), cài lên máy.</li><li>Tạo monitor GitHub issue cho repo thử, chạy trên "Host của máy này", mỗi 5 phút, workflow dùng haiku.</li><li>Chuẩn bị <code>iketerm-host</code> cho máy từ xa (bản build từ CI).</li></ol></td>
 <td>App mở được, host chạy. Monitor có lần chạy đầu (chỉ ghi mốc).</td>
-<td>Tôi</td><td class="st todo">Chưa chạy</td></tr>
+<td>Tôi</td><td class="st ok">Đạt một phần (UI, bản 0.0.15, 2026-12-09): monitor GitHub issue "QA sandbox issues" tạo qua giao diện, chạy trên host máy này, 5 phút; lần chạy đầu ghi mốc (<code>monitor.saved</code> baseline, <code>monitor.ran</code> baseline, 0 đề xuất); lần hai 5 phút sau, 0 thay đổi. Chưa làm: bản phát hành do anh duyệt, host từ xa. Workflow không ghi sẵn haiku (chọn haiku lúc duyệt đề xuất).</td></tr>
 <tr><td>2</td><td>Webhook GitHub qua Funnel (QA P8 mục 6)</td>
 <td><ol><li>Sửa monitor ở mục 1, chọn "Đánh thức bằng webhook": GitHub, lưu.</li><li>Trong hộp cài webhook: Tạo secret, chép.</li><li>Chạy lệnh <code>tailscale funnel</code> trong hộp, bấm Kiểm tra lại.</li><li>Repo thử › Settings › Webhooks › Add webhook: URL trong hộp, <code>application/json</code>, secret, chỉ chọn Issues.</li><li>Tạo một issue.</li></ol></td>
 <td>Kiểm Funnel báo Funnel đang mở cổng 8443 tới host. Ping của GitHub làm thẻ hiện "Webhook lúc …". Issue mới làm monitor chạy trong vài giây; dòng thời gian có <code>monitor.woken</code>. GitHub › Recent Deliveries trả 200.</td>
@@ -109,15 +109,15 @@
 <tr><td>18</td><td>Agent đề xuất task con (C3) với Claude thật</td>
 <td><ol><li>Trên "Host của máy này", tạo task trong repo thử, chạy headless bằng haiku với lời: đọc README rồi đề xuất hai việc nhỏ làm sau.</li><li>Agents › Task: xem hai dòng "Task con", bấm Xem, đọc prompt và mức trần.</li><li>Duyệt một dòng với Chỉ đọc và số lượt nhỏ hơn; từ chối dòng kia.</li><li>Thử duyệt dòng đó trên trang điện thoại.</li></ol></td>
 <td>Kết quả của task cha không còn khối đề xuất. Mức trần đúng là quyền của lần chạy cha. Task con được tạo, chạy chỉ đọc và xong; nguồn ghi agent của task cha. Trang điện thoại không thấy hay không duyệt được đề xuất này.</td>
-<td>Tôi</td><td class="st ok">Đạt (qua lệnh, chưa qua giao diện)</td></tr>
+<td>Tôi</td><td class="st ok">Đạt qua giao diện (bản 0.0.15, 2026-12-09): task haiku trong repo thử sinh hai dòng "Task con"; Xem hiện prompt và mức trần (haiku, Read/Grep/Glob, 25 lượt, 600 s); Duyệt một dòng với Chỉ đọc và 8 lượt, task con chạy xong, repo không đổi, nguồn <code>agent:tk-4bcb…</code>; Từ chối dòng kia, khối đề xuất biến mất. Còn mở: thử duyệt trên trang điện thoại. Ghi nhận: chi phí task con 0,38 USD cho 1 lượt, chưa rõ lý do.</td></tr>
 <tr><td>19</td><td>Đánh giá agent (C4a) với lần chạy thật</td>
 <td><ol><li>Sau các mục chạy Claude thật ở trên, mở Agents › Đánh giá trên "Host của máy này".</li><li>Đổi nhóm giữa Quy trình, Vai, Model và khoảng giữa 7, 30, 90 ngày.</li><li>So một nhóm với các lần chạy trong Agents › Quy trình và Agents › Task.</li></ol></td>
 <td>Số lần chạy, tỷ lệ xong, chi phí và findings khớp với các lần chạy đã thấy. Task thường là một nhóm; model không chọn hiện "Mặc định". Bảng mở nhanh, app không đứng.</td>
-<td>Tôi</td><td class="st ok">Đạt (qua lệnh, chưa qua giao diện)</td></tr>
+<td>Tôi</td><td class="st ok">Đạt qua giao diện (bản 0.0.15, 2026-12-09): Agents › Evaluations đổi giữa Workflows, Role, Model và 7/30/90 ngày; hai lần chạy task thường hiện đúng: 2 lần, 100%, 0,02 USD (0,0092/lần), nhóm model haiku; bảng mở nhanh. Chưa thử "Mặc định" khi không chọn model, và chưa có findings.</td></tr>
 <tr><td>20</td><td>Ghi chú theo repo (C4b) với Claude thật</td>
 <td><ol><li>Agents › Ghi chú trên "Host của máy này": chọn repo thử, thêm ghi chú "Trả lời bằng tiếng Việt".</li><li>Chạy một task headless bằng haiku trong repo thử với lời: đọc README rồi đề xuất một ghi chú cho repo.</li><li>Agents › Task: xem dòng "Ghi chú", bấm Duyệt, đọc toàn văn rồi Duyệt ghi chú.</li><li>Chạy một task headless nữa trong repo đó, và một task trong thư mục khác.</li></ol></td>
 <td>Lần chạy trong repo theo ghi chú (trả lời tiếng Việt); lần chạy ở thư mục khác thì không. Ghi chú agent đề xuất có trong Agents › Ghi chú với nguồn agent. Nhật ký host không có chữ nào của ghi chú.</td>
-<td>Tôi</td><td class="st ok">Đạt (qua lệnh, chưa qua giao diện)</td></tr>
+<td>Tôi</td><td class="st ok">Đạt qua giao diện (bản 0.0.15, 2026-12-09): ghi chú "Trả lời bằng tiếng Việt" thêm trong Ghi chú; task headless haiku đề xuất một ghi chú, hiện dòng "Ghi chú", Xem rồi Duyệt ghi chú, có thêm vào Ghi chú (2/50, nguồn <code>agent:tk-e08a…</code>); lần chạy trong repo trả lời tiếng Việt, lần chạy ở ikeTerm trả lời tiếng Anh. Chưa chạy lại một task thứ hai trong repo sau khi duyệt.</td></tr>
 <tr><td>21</td><td>Host rảnh nhất (C4c) với host SSH thật</td>
 <td><ol><li>Nối một host SSH có cùng đường dẫn repo thử như máy này.</li><li>Trên máy này, chạy một task headless bằng haiku còn đang chạy.</li><li>Agents › Quy trình › Chạy quy trình: chọn "Host rảnh nhất", gõ thư mục, đọc dòng host đã chọn, rồi chạy.</li><li>Agents › Task › Task mới: chọn "Host rảnh nhất" và chạy.</li></ol></td>
 <td>Hộp chọn host SSH (0 lần chạy) thay vì máy này (1 lần chạy), hiện cảnh báo của host đó. Lần chạy và task nằm ở host SSH; cách xem Task chuyển sang host đó. Host không có thư mục bị bỏ qua, có lý do.</td>
