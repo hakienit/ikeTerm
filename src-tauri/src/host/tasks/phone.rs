@@ -934,6 +934,15 @@ mod tests {
         assert!(st.success());
         let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
         assert_eq!(got, ARGS, "the schema, the empty --tools and the system prompt arrive unchanged");
+        // the read tools (IKE-258) hold `(`, `)`, `*` and `,`: they too reach the program as written, on Windows as well
+        std::fs::create_dir_all(d.join("two")).unwrap();
+        let (with_tools, cwd) = crate::host::botread::with_read_tools(ARGS, &[d.to_string_lossy().into_owned(), d.join("two").to_string_lossy().into_owned()]);
+        assert_eq!(cwd.as_deref(), Some(d.as_path()));
+        assert!(with_tools.iter().any(|a| a == "Read(**/.env*)"));
+        let st = std::process::Command::new(&program).args(&with_tools).stdin(std::process::Stdio::null()).status().unwrap();
+        assert!(st.success());
+        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        assert_eq!(got, with_tools, "the read-tool arguments arrive unchanged");
         let _ = std::fs::remove_dir_all(&d);
     }
 
