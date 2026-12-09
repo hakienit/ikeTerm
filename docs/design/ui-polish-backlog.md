@@ -7,6 +7,12 @@ Linear was not reachable when this was written, so the findings were kept here. 
 - Agents board: job card buttons ("Approve, run stage 2…", "Reject…") are cut off on narrow board cards.
 - Agents Task board: the "Done" column scrolls off the right edge at 1360 px width.
 
+### Seen in the installed 0.0.15 app during P9 manual QA (2026-12-09, 1920 px window)
+
+- Agents › Agent tasks: after a second task exists, the Task list on the left overlaps the detail pane. The "Running" badge of the first item is hidden under the detail title and the card border runs under the detail text.
+- New Task dialog: opening Advanced makes the dialog taller than the window area, so it scrolls and the header (title, intro) goes out of view; the Run button stays at the bottom edge close to the Dock.
+- New monitor dialog, step 5: the workflow picker does not say that the model is chosen when the proposal is approved (the QA row expects "a workflow that uses haiku", and no workflow in the list names a model).
+
 ## Flow pages that no longer match the app (need the user's approval to change)
 
 - Framework A8: the page says Settings search skips library items; the app lists matching workflows and roles under a Framework heading.
