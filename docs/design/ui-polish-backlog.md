@@ -11,6 +11,9 @@ Linear was not reachable when this was written, so the findings were kept here. 
 
 - Agents › Agent tasks: after a second task exists, the Task list on the left overlaps the detail pane. The "Running" badge of the first item is hidden under the detail title and the card border runs under the detail text.
 - New Task dialog: opening Advanced makes the dialog taller than the window area, so it scrolls and the header (title, intro) goes out of view; the Run button stays at the bottom edge close to the Dock.
+- Monitor panel tabs (`src/components/MonitorPanel.tsx`, the Monitor / Events / Inbox tablist): the active tab is drawn as a square outline box and the primary underline is not readable, so the active state does not look like the other tab bars. User report with screenshot, 2026-12-09. Not yet reproduced in a dev build; the tab has `focus-visible:ring-2 ring-inset` with `rounded-none`, which may be what draws the box.
+- Switch (`src/components/ui/switch.tsx`, seen on the host monitor card "QA sandbox issues"): when on, the white thumb sits left of the track end, not at the right edge, so on and off read alike. User report with screenshot, 2026-12-09. Not yet reproduced in a dev build.
+- Agents › Agent tasks, confirmed again by the user with a second screenshot: the list column overlaps the detail pane for every task, and the "Done" badge of the detail title sits on top of the list item.
 - New monitor dialog, step 5: the workflow picker does not say that the model is chosen when the proposal is approved (the QA row expects "a workflow that uses haiku", and no workflow in the list names a model).
 
 ## Flow pages that no longer match the app (need the user's approval to change)
