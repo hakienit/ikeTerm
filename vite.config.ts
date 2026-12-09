@@ -1,3 +1,4 @@
+import { cpSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -9,7 +10,16 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      // Settings › Screens (IKE-254): the screens canvas is plain files in docs/design; the dev server serves them, a build copies them.
+      name: "copy-screens-canvas",
+      apply: "build",
+      closeBundle: () => cpSync("docs/design", "dist/docs/design", { recursive: true }),
+    },
+  ],
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

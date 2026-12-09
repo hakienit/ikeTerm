@@ -228,6 +228,12 @@ for (const id of files)
 // a style sheet is kept only while a frame links it
 const linked = new Set([...files].flatMap((id) => [...read(`docs/design/frames/${id}.html`).matchAll(/href="css\/([^"]+)"/g)].map((m) => m[1])));
 for (const f of readdirSync(new URL("docs/design/frames/css/", root))) if (!linked.has(f)) bad.push(`docs/design/frames/css/${f} is linked by no frame`);
+// Settings › Screens in a build (IKE-254): the canvas is copied into dist, and the release CSP lets the page frame its own files.
+if (!/frame-src 'self'(;|")/.test(read("src-tauri/tauri.conf.json")))
+  bad.push("src-tauri/tauri.conf.json: the CSP needs frame-src 'self' for Settings > Screens");
+if (!read("vite.config.ts").includes('cpSync("docs/design", "dist/docs/design"'))
+  bad.push("vite.config.ts no longer copies docs/design into dist for Settings > Screens");
+if (/id: "screens"[^}]*dev: true/s.test(read("src/components/settings/sections.ts"))) bad.push("Settings > Screens is dev-only again (sections.ts)");
 if (bad.length) {
   console.error(bad.join("\n"));
   process.exit(1);
