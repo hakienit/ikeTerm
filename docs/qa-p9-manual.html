@@ -125,7 +125,7 @@
 <tr><td>22</td><td>Dọn sau QA</td>
 <td><ol><li><code>tailscale funnel --bg --https=8443 off</code>, và Funnel cổng 443 nếu đã mở.</li><li>Xóa webhook trên repo thử; xóa monitor thử; đóng issue và PR thử.</li><li>Thu hồi điện thoại và tài khoản Discord đã gắn nếu anh không dùng tiếp; xóa token bot nếu bot chỉ để thử.</li><li>Xóa host từ xa nếu không dùng tiếp.</li></ol></td>
 <td>Kiểm Funnel báo không còn cổng nào mở. Không còn gì tạo ra để thử.</td>
-<td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>
+<td>Anh + tôi</td><td class="st todo">Đạt một phần (2026-12-09): đã dọn phần repo thử và webhook. <code>tailscale funnel --https=8443 off</code> rồi <code>tailscale funnel status</code> báo "No serve config"; webhook GitHub 722682582 đã xóa (còn 0 webhook); issue #14 và PR #1 đã đóng; nhánh <code>qa/ike-77</code> trên GitHub đã xóa; monitor "QA sandbox issues" đã xóa qua giao diện (<code>monitor.deleted</code>); 2 lần chạy quy trình thử đã xóa (<code>wfrun.deleted</code>); 18 đề xuất còn chờ từ các lần chạy đó đã từ chối (<code>api.rejected</code>, không có duyệt nào); 2 ghi chú repo đã xóa; bản clone <code>iketerm-qa-sandbox</code> đã xóa (sạch, không có commit chưa đẩy). Còn lại: 4 task thử trạng thái Xong (app không có nút xóa task) và tên thư mục sandbox trong danh sách repo gần đây của host (<code>state.json</code>, do host giữ). Điện thoại, tài khoản Discord, token bot và host SSH dọn khi IKE-248, IKE-249, IKE-250 xong.</td></tr>
 </tbody>
 </table>
 
