@@ -44,12 +44,14 @@ unreachable, so this page stands in for the ticket until it works.</p>
     <td>The board scrolls sideways by design and the filter panel takes the left. Narrowing the columns is a layout change, which is out of scope. Say if you want it.</td></tr>
   <tr><td>5</td><td>Markdown prose sizes in <code>em</code></td><td class="s no">Kept</td>
     <td>Deliberate typography of rendered Markdown (headings 1.6, 1.25, 1.05 em). Not part of the UI type scale.</td></tr>
-  <tr><td>6</td><td>Spacing and states</td><td class="s open">Open</td>
-    <td>Not measurable by script. Needs a pass by eye on the frames, view by view. First sweep of 12 contact sheets (Agents, Monitor, Source Control) found nothing off. The 66 frames of FRDs 08–12 (host, runtime, remote hosts, extensions, API and phone) were looked at too: two things found, see items 7 and 8.</td></tr>
+  <tr><td>6</td><td>Spacing and states</td><td class="s done">Done</td>
+    <td>Not measurable by script, so looked at by eye on contact sheets of the frames: Agents, Monitor, Source Control, Terminal (17), Settings (17), Framework (38), Browser (33) and the 66 frames of FRDs 08–12. Three things found: items 7, 8 and 9. Everything else looked consistent (spacing, type scale, states, dialogs). Seen and left: the file path in the preview header shortens to "change…" in a narrow panel (deliberate truncation); the Open with menu in a narrow preview panel reaches the panel edge.</td></tr>
   <tr><td>7</td><td>Run workflow dialog: "This host has no workflows" alert squeezed the text</td><td class="s done">Done</td>
     <td>The text sat in a column about 60 px wide beside the import button. The button now sits under the text (<code>WorkflowRunsView.tsx</code>, className only).</td></tr>
   <tr><td>8</td><td>Phone page steps showed <code>&lt;tên máy&gt;.ts.net</code> in Vietnamese in the English app</td><td class="s done">Done</td>
     <td>The placeholder goes through <code>tr()</code> and uses the existing key <code>&lt;tên máy của host&gt;.ts.net</code> (<code>PhoneWeb.tsx</code>). A string, not a layout change.</td></tr>
+  <tr><td>9</td><td>Workflow stage name field shrank to about 30 px</td><td class="s done">Done</td>
+    <td>"Spec and design" showed as "Spec :". The input was <code>flex-1</code> in a wrapping row with no minimum width. It now has <code>min-w-32</code> (<code>StageEditor.tsx</code>, className only). At the frame width the Delete button of the stage row wraps to a second line; that is the row's normal wrap.</td></tr>
 </table>
 
 <h2>Checks per step</h2>

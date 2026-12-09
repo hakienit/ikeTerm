@@ -36,7 +36,7 @@ export function StageEditor({
       <div className="flex flex-wrap items-center gap-2">
         <span className="grid size-5 place-items-center rounded-full border bg-card text-(length:--text-caption) text-muted-foreground">{index + 1}</span>
         <Input
-          className="h-8 max-w-56 flex-1"
+          className="h-8 min-w-32 max-w-56 flex-1"
           aria-label={tr("Tên chặng {n}", { n: index + 1 })}
           value={s.name}
           onChange={(e) => onChange({ name: e.target.value })}
