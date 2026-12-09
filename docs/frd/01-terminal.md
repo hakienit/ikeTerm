@@ -197,37 +197,37 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Sessions dialog › "Mọi nơi"
 - Kết quả: Liệt kê tab Claude đang mở, phân theo folder. Nhập để vào tab, không resume.
-- Test e2e: chưa gắn.
+- Test e2e: `the Sessions dialog lists open and past sessions, filters them, jumps to an open tab, and resumes a past one`
 
 **F2. Xem phiên cũ**
 
 - Khi: Sessions dialog › "Phiên cũ" or scroll
 - Kết quả: Liệt kê phiên Claude đã đóng (ngoài mở), phân theo folder và ngày (Hôm nay / Hôm qua / ngày/tháng). Nhập để khôi phục.
-- Test e2e: chưa gắn.
+- Test e2e: `the Sessions dialog lists open and past sessions, filters them, jumps to an open tab, and resumes a past one`
 
 **F3. Lọc theo repo**
 
 - Khi: Sessions dialog › "Repo này"
 - Kết quả: Chỉ hiện phiên của repo hiện tại (tab đang mở).
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: lọc phiên theo repo của dòng đang chọn chưa được test; test chỉ lọc bằng ô tìm.
 
 **F4. Lọc theo branch**
 
 - Khi: Sessions dialog › "Branch này"
 - Kết quả: Chỉ hiện phiên của folder hiện tại (branch của tab đang mở).
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: lọc phiên theo branch của dòng đang chọn chưa được test; test chỉ lọc bằng ô tìm.
 
 **F5. Tìm phiên**
 
 - Khi: Sessions dialog › ô tìm
 - Kết quả: Lọc theo title, path, branch, basename(repo). Match substring.
-- Test e2e: chưa gắn.
+- Test e2e: `the Sessions dialog lists open and past sessions, filters them, jumps to an open tab, and resumes a past one`
 
 **F6. Xóa phiên cũ**
 
 - Khi: Sessions dialog › phiên cũ › phím Delete hoặc menu
 - Kết quả: Hỏi xác nhận "Xóa session \\"{name}\\"? Transcript chuyển Thùng rác.", OK thì xóa, toast success.
-- Test e2e: chưa gắn.
+- Test e2e: `a past session is deleted from the Sessions dialog only after a confirmation`
 
 ### FR-G. Thanh bên
 
@@ -241,7 +241,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Bấm mũi tên cạnh repo (nếu có worktrees)
 - Kết quả: Toggle collapse state. Thanh bên nhớ state ở localStorage.
-- Test e2e: chưa gắn.
+- Test e2e: `a project collapses from its chevron and the sidebar view menu, and stays collapsed after a reload`
 
 **G3. Đánh dấu primary**
 
@@ -253,13 +253,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Phải-click repo › "Xóa"
 - Kết quả: Hỏi, xóa. Các tab của repo vẫn mở. Repo không còn ở sidebar, nhưng có thể add lại.
-- Test e2e: chưa gắn.
+- Test e2e: `a repo moves to the top of the sidebar, and leaves it only once its tabs are closed`
 
 **G5. Xóa worktree**
 
 - Khi: Phải-click worktree › "Xóa"
 - Kết quả: Hỏi, xóa folder. Các tab ở worktree đó đóng. Worktree không còn ở sidebar.
-- Test e2e: chưa gắn.
+- Test e2e: `removing a dirty worktree warns, forces, and kills its tabs`
 
 **G6. Mở worktree (tab mới)**
 
@@ -279,7 +279,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Cmd+1–9 (hay Ctrl+Shift+1–9 không phải Mac)
 - Kết quả: Pick tab nth ở danh sách shown (repo hiện tại). Kích hoạt, focus terminal.
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: phím ⌘1–9 chọn tab chưa được test; ⌘1 đã gặp trong test là thao tác nhanh, không phải chọn tab.
 
 **H2. Chờ đợi tiếp theo (Cmd+Shift+N)**
 
@@ -291,13 +291,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Cmd+Shift+B
 - Kết quả: Tìm tab mà fan-out cuối gửi đến, kích hoạt.
-- Test e2e: chưa gắn.
+- Test e2e: `Cmd+Shift+B returns to the tab the last fan-out sent to`
 
 **H4. Nhảy dialog (Cmd+J)**
 
 - Khi: Cmd+J
 - Kết quả: Mở dialog, liệt kê tất cả tab (mọi repo). Search/filter, Enter kích hoạt.
-- Test e2e: chưa gắn.
+- Test e2e: `Cmd+J jumps to a tab and opens a worktree that has no tab`
 
 **H5. Tìm text terminal (Cmd+F)**
 
@@ -317,7 +317,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Context menu pane › "Tắt thông báo" or "Bật"
 - Kết quả: Toggle muted. Tab kế tiếp không gửi notification.
-- Test e2e: chưa gắn.
+- Test e2e: `a muted tab sends no notification, is saved muted, and notifies again once unmuted`
 
 **I3. Context window (Claude)**
 

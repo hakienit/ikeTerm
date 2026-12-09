@@ -69,7 +69,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm nút stage/bỏ stage trên hunk trong diff
 - Kết quả: Hunk đó được stage hoặc bỏ stage riêng
-- Test e2e: chưa gắn.
+- Test e2e: `a hunk is staged on its own, and a staged file shows its staged diff with unstage per hunk`
 
 **A4. Bỏ thay đổi một file**
 

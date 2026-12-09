@@ -296,7 +296,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm ảnh nhỏ hoặc nút điều hướng
 - Kết quả: PDF chuyển tới trang đó
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview: a PDF with page thumbnails, a diff in two columns, a Markdown image read from beside the file`
 
 ### FR-J. Preview: xem chữ (code, Markdown, JSON, CSV)
 
@@ -324,25 +324,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Hiển thị file diff
 - Kết quả: Hiển thị dòng '---' '+++' với tô màu
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: màu dòng tiêu đề file của diff chưa được test.
 
 **K2. Diff tiêu đề hunk**
 
 - Khi: Hiển thị file diff
 - Kết quả: Hiển thị dòng '@@' với tô màu
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: màu dòng tiêu đề hunk của diff chưa được test.
 
 **K3. Diff dòng thêm**
 
 - Khi: Hiển thị file diff
 - Kết quả: Hiển thị dòng thêm bắt đầu bằng '+' tô xanh
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: màu dòng thêm của diff chưa được test.
 
 **K4. Diff dòng xóa**
 
 - Khi: Hiển thị file diff
 - Kết quả: Hiển thị dòng xóa bắt đầu bằng '-' tô đỏ
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: màu dòng xoá của diff chưa được test.
 
 ### FR-L. Preview: xem log
 

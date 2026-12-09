@@ -411,7 +411,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Hai bảng trong tab
 - Kết quả: Nguyên nhân: ticket mở lại, test live thất bại, chặng FAILED hoặc còn lỗi nặng, bạn từ chối ở gate. Mỗi job tính một lần, ghi nguyên nhân nặng nhất.
-- Test e2e: chưa gắn.
+- Test e2e: `the Chất lượng tab shows failed jobs over closed jobs in the window, by cause and repo, and says when there are too few jobs`
 
 **Q3. Job lỗi gần đây và danh sách Job**
 

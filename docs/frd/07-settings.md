@@ -160,7 +160,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút trong "Nhập từ thiết bị" phần Accounts
 - Kết quả: invoke('device\_import') sau xác nhận, thêm vào danh sách
-- Test e2e: chưa gắn.
+- Test e2e: `Settings › Accounts offers accounts found on this device and imports one`
 
 **F4. Dùng tài khoản khác**
 

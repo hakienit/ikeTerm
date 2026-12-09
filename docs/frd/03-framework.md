@@ -89,7 +89,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Nhóm nút "Phạm vi" (Repo / Global / ikeTerm), "Loại" (Workflows / Skills / Agents / Rules / MCP), ô chọn Repo
 - Kết quả: Số đếm theo phạm vi. Ở ikeTerm, Rules và MCP luôn trống với dòng "…tạo ở phần sau" (chưa xong). Sửa workflow/role ở ikeTerm › Workflows/Agents nhưng ghép role với repo lại ở Repo › Agents: một khái niệm chia hai ô.
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: đổi phạm vi và loại trong thư viện chỉ được chạm gián tiếp, chưa được test riêng.
 
 **A3. Lọc danh sách**
 
@@ -213,7 +213,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Tên, Mô tả, Chỉ dẫn, Đầu vào, Đầu ra, Tiêu chí xong, Model, Effort, MCP nên dùng, MCP không dùng, Từ khoá
 - Kết quả: Đầu vào, Đầu ra, Tiêu chí xong của role đi vào prompt mỗi bước chạy role (script chặng: "Inputs you get / Outputs you give / Done when"; chặng thủ công: "Đầu vào / Đầu ra / Xong khi"). MCP không dùng chọn bằng chip như MCP nên dùng, và có cả trong prompt chặng thủ công.
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: sửa các trường kiểm tra của role chưa được test riêng.
 
 **C4. Lưu / huỷ / nhân đôi / xoá role**
 

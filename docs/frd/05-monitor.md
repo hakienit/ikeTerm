@@ -106,49 +106,49 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút "Project", chọn một repo hoặc "Tất cả"
 - Kết quả: Danh sách chỉ còn monitor của repo đã chọn; số monitor cập nhật theo.
-- Test e2e: chưa gắn.
+- Test e2e: `a monitor set to the inbox holds its events until the user sends them`
 
 **B2. Bật/tắt tất cả monitor**
 
 - Khi: Bấm nút Play/Pause ở thanh
 - Kết quả: Mọi monitor bật lên (Play) hoặc tắt (Pause)
-- Test e2e: chưa gắn.
+- Test e2e: `a session's monitors show as chips and in its Links strip; held events go out from the drawer, which shuts on Esc or a click outside`
 
 **B3. Huy hiệu trạng thái monitor**
 
 - Khi: Panel hiện số: "{count} đang chạy", "{n} lỗi", "{n} tạm dừng"
 - Kết quả: Các huy hiệu cập nhật khi monitor chạy, lỗi, hoặc được bật tắt.
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: huy hiệu đếm trạng thái monitor chưa được test riêng.
 
 **B4. Bật/tắt một monitor**
 
 - Khi: Bấm nút công tắc bên cạnh tên monitor
 - Kết quả: Monitor bật/tắt, chấm màu đổi (đỏ/xanh/xám), thời gian chạy cuối xóa
-- Test e2e: chưa gắn.
+- Test e2e: `an auto-send monitor sends to a tab that skips permissions, because the user chose auto-send`
 
 **B5. Chạy monitor ngay**
 
 - Khi: "Chạy ngay" trong menu của monitor (nút …)
 - Kết quả: Monitor chạy ngay, kể cả khi đang tắt. Trạng thái và giờ chạy cuối cập nhật.
-- Test e2e: chưa gắn.
+- Test e2e: `a monitor set to the inbox holds its events until the user sends them`
 
 **B6. Sửa monitor**
 
 - Khi: "Sửa…" trong menu, hoặc bấm tên monitor
 - Kết quả: Hộp thoại mở ở bước 4 (tham số). Người dùng sửa rồi lưu.
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: sửa monitor có sẵn chưa được test riêng.
 
 **B7. Nhân bản monitor**
 
 - Khi: "Nhân bản" trong menu
 - Kết quả: Tạo monitor mới cùng tham số, đang tắt, tên thêm " (bản sao)".
-- Test e2e: chưa gắn.
+- Test e2e: `an auto-send monitor sends to a tab that skips permissions, because the user chose auto-send`
 
 **B8. Xem lịch sử sự kiện**
 
 - Khi: "Lịch sử sự kiện" trong menu
 - Kết quả: Chuyển sang tab Sự kiện, lọc theo monitor này, nhảy tới hôm nay.
-- Test e2e: chưa gắn.
+- Test e2e: `a monitor set to the inbox holds its events until the user sends them`
 
 **B9. Delete monitor**
 
@@ -160,7 +160,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Hộp lỗi đỏ dưới dòng monitor khi monitor lỗi
 - Kết quả: Hiện nội dung lỗi (ví dụ "Quá 30 giây") và nút Sửa.
-- Test e2e: chưa gắn.
+- Test e2e: `a GitLab CI monitor records a baseline, then sends a failed pipeline to its Claude tab`
 
 ### FR-C. Tạo và sửa theo bước
 
@@ -174,43 +174,43 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút radio: Issue, Review, CI, Cron, Custom, Error, Local, Agent
 - Kết quả: Chọn loại, tự đoán công cụ, chuyển sang Bước 3
-- Test e2e: chưa gắn.
+- Test e2e: `a GitLab CI monitor records a baseline, then sends a failed pipeline to its Claude tab`
 
 **C3. Chọn công cụ (Bước 3)**
 
 - Khi: Nút radio cho công cụ của loại đã chọn
 - Kết quả: Chọn công cụ, form tham số cập nhật, chuyển sang Bước 4
-- Test e2e: chưa gắn.
+- Test e2e: `a GitLab CI monitor records a baseline, then sends a failed pipeline to its Claude tab`
 
 **C4. Cấu hình tham số (Bước 4)**
 
 - Khi: Khác loại: JQL, cron, branch, … và tên monitor, chu kỳ
 - Kết quả: Nhập tham số và chu kỳ. Tên để trống thì dùng tên gợi ý theo loại và công cụ. Chuyển sang Bước 5 để chọn nơi gửi
-- Test e2e: chưa gắn.
+- Test e2e: `a GitLab CI monitor records a baseline, then sends a failed pipeline to its Claude tab`
 
 **C5. Chọn đích & cách gửi (Bước 5)**
 
 - Khi: Chọn tab, khi đóng tab, gửi (tự động/hộp), mẫu, lô, tác giả, gán
 - Kết quả: Lưu cài đặt vào monitor. Tab đích chạy --dangerously-skip-permissions thì mặc định dùng Hộp thư và hiện cảnh báo
-- Test e2e: chưa gắn.
+- Test e2e: `a monitor set to the inbox holds its events until the user sends them`
 
 **C6. Chạy thử (bước 6)**
 
 - Khi: Bước 6 của hộp thoại
 - Kết quả: Hiện vòng chờ, rồi bảng tối đa 8 mục và prompt mẫu. Người dùng xem rồi lưu, hoặc Quay lại để sửa.
-- Test e2e: chưa gắn.
+- Test e2e: `a GitLab CI monitor records a baseline, then sends a failed pipeline to its Claude tab`
 
 **C7. Lưu monitor**
 
 - Khi: Nút "Lưu" (khi sửa) hoặc "Lưu và bật" (khi tạo)
 - Kết quả: Monitor được thêm hoặc cập nhật; hộp thoại đóng. Đổi tham số thì mốc cũ bị xóa. Monitor bật thì chạy.
-- Test e2e: chưa gắn.
+- Test e2e: `a GitLab CI monitor records a baseline, then sends a failed pipeline to its Claude tab`
 
 **C8. Hủy hộp thoại**
 
 - Khi: Nút "Huỷ", phím Esc, hoặc nút đóng
 - Kết quả: Hộp thoại đóng, không lưu gì.
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: huỷ hộp thoại monitor bằng Esc chưa được test riêng.
 
 ### FR-D. Xem sự kiện
 
@@ -218,7 +218,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút "Sự kiện" có số sự kiện
 - Kết quả: Tab được chọn; dòng thời gian sự kiện hiện theo ngày.
-- Test e2e: chưa gắn.
+- Test e2e: `the monitor's events and inbox are grouped by day, and the inbox can be marked read all at once`
 
 **D2. Events grouped by day**
 
@@ -230,7 +230,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Mỗi sự kiện: icon, text, tag công cụ, tên monitor, mũi tên+đích, badge, thời gian
 - Kết quả: Xem sự kiện gì, lúc nào, đi đâu
-- Test e2e: chưa gắn.
+- Test e2e: `a GitLab CI monitor records a baseline, then sends a failed pipeline to its Claude tab`
 
 ### FR-E. Hộp thư
 
@@ -262,13 +262,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Menu "Tab khác": các tab Claude của repo khác
 - Kết quả: Như E4, nhưng gửi tới tab đã chọn; sự kiện ghi tên tab đó.
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: gửi sự kiện tới tab khác chưa được test riêng.
 
 **E6. Bỏ một mục**
 
 - Khi: Nút "Bỏ qua"
 - Kết quả: Mục rời hộp thư, không ghi gì vào lịch sử sự kiện.
-- Test e2e: chưa gắn.
+- Test e2e: `a monitor set to the inbox holds its events until the user sends them`
 
 ### FR-H. Monitor chạy trên host (IKE-198)
 
@@ -288,7 +288,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bước Đích & cách gửi khi host chạy monitor
 - Kết quả: Chọn workflow của host đó, mẫu việc, người tạo. Ô "Tự chạy không cần duyệt" với số lần mỗi giờ (tối đa 20), quyền (đọc và sửa file hoặc chỉ đọc), model và effort (để Theo role thì mỗi bước dùng của role). Quy tắc chỉ chạy sau khi bấm Duyệt quy tắc trên thẻ; sửa monitor thì phải duyệt lại.
-- Test e2e: chưa gắn.
+- Test e2e: `a monitor run by this machine's host is saved there with its workflow and rule, never in monitors.json, and its rule waits for approval`
 
 **H4. Gửi token sang host xa**
 
