@@ -123,7 +123,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Tab mở bằng Mở trong tab
 - Kết quả: Tab mở bằng claude attach không nhận prompt tự động từ app: nút Tiếp tục và ô nhắn tắt, monitor tự gửi bị giữ lại. Nút tắt có tooltip nói lý do. Trả lời quyền hoặc câu hỏi do chính bạn bấm (B7) vẫn gửi được.
-- Test e2e: chưa gắn.
+- Test e2e: `an attach tab never gets a prompt from the app: the board's composer and Continue button are off for it`
 
 **B13. Chip liên kết dưới card**
 
@@ -173,13 +173,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Bấm một card trong flow
 - Kết quả: Mở ngăn bên phải: loại, trạng thái, model, token, số tool, prompt, kết quả. Bấm lại để đóng; Esc hoặc bấm ngoài cũng đóng.
-- Test e2e: chưa gắn.
+- Test e2e: `a session's monitors show as chips and in its Links strip; held events go out from the drawer, which shuts on Esc or a click outside`
 
 **F6. Đường nối và chú giải**
 
 - Khi: Màn flow có lần chạy
 - Kết quả: Đường nối có màu: chuyển kết quả, thử lại sau lỗi, vòng lặp quay lại, đang chạy. Suy ra từ thứ tự agent trong run.
-- Test e2e: chưa gắn.
+- Test e2e: `a session's flow follows its repo's Workflow run, else its prompts, and the side panel chats with the agent`
 
 **F7. Dải Liên kết**
 
@@ -191,7 +191,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Ngăn chi tiết của một liên kết
 - Kết quả: Event giữ (monitor đặt chế độ inbox) chỉ gửi khi bạn bấm Gửi event giữ. Có nút bật hoặc tắt monitor.
-- Test e2e: chưa gắn.
+- Test e2e: `a monitor set to the inbox holds its events until the user sends them`
 
 **F9. Thêm Monitor cho session**
 
@@ -203,7 +203,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: ← Tổng quan
 - Kết quả: Đóng flow, về Board hoặc Danh sách đang chọn.
-- Test e2e: chưa gắn.
+- Test e2e: `the Agents overview lists Claude sessions by repo with waiting ones first, and opens, stops or shows the flow of a tab`
 
 ### FR-C. Hội thoại với agent
 
@@ -217,13 +217,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Gõ trong ô nhập, Enter gửi, Shift+Enter xuống dòng
 - Kết quả: Dán nội dung vào terminal của tab (bracketed paste). Tắt khi tab đã thoát hoặc là tab attach.
-- Test e2e: chưa gắn.
+- Test e2e: `a session's flow follows its repo's Workflow run, else its prompts, and the side panel chats with the agent`
 
 **C3. Đính kèm ảnh**
 
 - Khi: Dán, kéo thả hoặc chọn file trong ô nhập
 - Kết quả: Lưu ảnh vào thư mục paste như terminal rồi gửi kèm đường dẫn. Thumbnail bấm mở lớn.
-- Test e2e: chưa gắn.
+- Test e2e: `the conversation drawer reads like a chat: markdown, framed code with Copy, pictures, folded tool calls, and a width the user drags`
 
 **C4. Đọc tin kiểu chat**
 
@@ -235,7 +235,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Chuyển sang CLI trong ngăn
 - Kết quả: Mượn đúng terminal xterm của tab vào ngăn, trả lại khi đóng hoặc đổi sang Chat.
-- Test e2e: chưa gắn.
+- Test e2e: `the conversation drawer reads like a chat: markdown, framed code with Copy, pictures, folded tool calls, and a width the user drags`
 
 ### FR-J. Gate và Job (workflow của ikeTerm)
 
@@ -285,7 +285,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Nút Xem job
 - Kết quả: Mở flow của tab với các chặng của job làm cột.
-- Test e2e: chưa gắn.
+- Test e2e: `a job's manual stage is marked done by the user, and the job's flow shows every stage`
 
 ### FR-W. Chạy workflow
 
@@ -293,7 +293,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Nút Chạy workflow (thanh trên, Thư viện agent, Thao tác nhanh, New workspace)
 - Kết quả: Mở hộp chọn workflow. Từ Agents view, repo mặc định theo phạm vi đang lọc.
-- Test e2e: chưa gắn.
+- Test e2e: `the Agents view's Run workflow button opens the run dialog on the repo`
 
 **W2. Chọn workflow, nơi chạy, cách gửi**
 
@@ -331,7 +331,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Nút Danh sách / Bảng trong pane Việc
 - Kết quả: Đổi cách xem, nhớ (iketerm.tasksLayout).
-- Test e2e: chưa gắn.
+- Test e2e: `the Tasks board puts each ticket in a column by where giving it stands, filters what waits for the user, and links a loose session to a ticket`
 
 **T2. Lọc và tìm ticket**
 
@@ -367,13 +367,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Chế độ Bảng
 - Kết quả: Cột Phiên chưa gắn việc, rồi Chưa giao, Đang làm, Chờ duyệt, Xong. Thứ tự đặt thẻ: bạn đặt tay, trạng thái tracker, trạng thái giao việc. Job lỗi ở Đang làm kèm nhãn Lỗi; ticket mất tab ở Chờ duyệt. Nút Cần bạn lọc thẻ chờ bạn.
-- Test e2e: chưa gắn.
+- Test e2e: `the Tasks board puts each ticket in a column by where giving it stands, filters what waits for the user, and links a loose session to a ticket`
 
 **T8. Gắn phiên lỏng với ticket**
 
 - Khi: Nút trên card ở cột Phiên chưa gắn việc
 - Kết quả: Tạo bản ghi gắn phiên (theo thư mục) với ticket; thẻ chuyển sang cột đúng trạng thái.
-- Test e2e: chưa gắn.
+- Test e2e: `the Tasks board puts each ticket in a column by where giving it stands, filters what waits for the user, and links a loose session to a ticket`
 
 **T9. Kéo thả thẻ sang cột**
 
@@ -435,7 +435,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Nút Đạt / Không đạt
 - Kết quả: Ghi kết quả test live bằng tay. Không đạt tính job lỗi, mỗi job chỉ một lần.
-- Test e2e: chưa gắn.
+- Test e2e: `a job's trace shows what the stages reported and what the lookups found, each with its source, and a failed live test counts once`
 
 **Q7. Đóng ticket**
 
@@ -447,13 +447,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Nút "Ghi nhận: ticket bị mở lại"
 - Kết quả: Job tính lỗi vì ticket mở lại, kể cả job đã mất tab.
-- Test e2e: chưa gắn.
+- Test e2e: `a job whose tab is gone is still reachable from Chất lượng: a reopened ticket can be recorded there, and it joins the failures`
 
 **Q9. Monitor chạy thì tra lại**
 
 - Khi: Tự động khi Monitor của repo chạy
 - Kết quả: Ticket và MR của job được tra lại; ảnh chụp của Monitor thay thế khi tra không ra.
-- Test e2e: chưa gắn.
+- Test e2e: `a Monitor run of the job's repo makes the job's ticket and merge request be looked at again`
 
 **Q10. Biến việc đã xong thành skill**
 

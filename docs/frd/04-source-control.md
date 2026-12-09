@@ -95,13 +95,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Sync khi behind
 - Kết quả: Hỏi rebase hay merge khi hai bên rẽ nhánh, nhớ lựa chọn
-- Test e2e: chưa gắn.
+- Test e2e: `the Sync button shows what is ahead and behind, pulls then pushes, asks rebase or merge once branches split, and publishes a new branch`
 
 **B3. Push**
 
 - Khi: Sync khi ahead
 - Kết quả: Đẩy commit lên remote, nếu chưa có upstream thì đẩy với -u origin
-- Test e2e: chưa gắn.
+- Test e2e: `the Sync button shows what is ahead and behind, pulls then pushes, asks rebase or merge once branches split, and publishes a new branch`
 
 **B4. Push force**
 
@@ -113,13 +113,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Sync khi vừa ahead vừa behind
 - Kết quả: Pull rồi push; pull lỗi thì dừng.
-- Test e2e: chưa gắn.
+- Test e2e: `the Sync button shows what is ahead and behind, pulls then pushes, asks rebase or merge once branches split, and publishes a new branch`
 
 **B6. Publish branch**
 
 - Khi: Sync khi chưa có upstream
 - Kết quả: push -u origin HEAD.
-- Test e2e: chưa gắn.
+- Test e2e: `the Sync button shows what is ahead and behind, pulls then pushes, asks rebase or merge once branches split, and publishes a new branch`
 
 ### FR-C. Branch local
 
@@ -133,7 +133,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: "Tạo branch…"
 - Kết quả: Hộp nhập tên và gốc (branch hoặc hash), tạo rồi chuyển sang.
-- Test e2e: chưa gắn.
+- Test e2e: `the branch menu creates a branch from a chosen base, and deletes one only after a warning when it holds unmerged commits`
 
 **C3. Đổi tên branch**
 
@@ -145,13 +145,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: "Merge \<branch\>"
 - Kết quả: git\_merge; có conflict thì mở chế độ merge.
-- Test e2e: chưa gắn.
+- Test e2e: `the Changes panel switches branch, merges, and offers an abort while a merge has conflicts`
 
 **C5. Xoá branch**
 
 - Khi: "Xoá \<branch\>"
 - Kết quả: Hỏi, nói số commit chưa merge; còn commit chưa merge thì xoá force.
-- Test e2e: chưa gắn.
+- Test e2e: `the branch menu creates a branch from a chosen base, and deletes one only after a warning when it holds unmerged commits`
 
 ### FR-D. Branch remote
 
@@ -179,7 +179,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm Của mình / Của họ
 - Kết quả: Lấy cả file theo một bên khi xung đột
-- Test e2e: chưa gắn.
+- Test e2e: `conflicted files group on top: mine or theirs settles one, the merge finishes once none is left, and Claude can be asked to resolve them`
 
 **E2. Merge 3 cột**
 
@@ -197,19 +197,19 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút hoàn tất khi hết file xung đột
 - Kết quả: git\_merge\_continue.
-- Test e2e: chưa gắn.
+- Test e2e: `conflicted files group on top: mine or theirs settles one, the merge finishes once none is left, and Claude can be asked to resolve them`
 
 **E5. Huỷ merge**
 
 - Khi: "Abort"
 - Kết quả: Hỏi “Hủy merge và trả worktree về trước khi merge? Thay đổi đã sửa trong lúc merge sẽ mất.” rồi mới huỷ.
-- Test e2e: chưa gắn.
+- Test e2e: `the Changes panel switches branch, merges, and offers an abort while a merge has conflicts`
 
 **E6. Nhờ Claude gỡ**
 
 - Khi: "Nhờ Claude gỡ"
 - Kết quả: Mở tab Claude ở worktree, dán prompt.
-- Test e2e: chưa gắn.
+- Test e2e: `asking Claude to resolve conflicts in a worktree with no Claude tab opens one there and pastes the prompt once Claude is up`
 
 ### FR-F. Stash
 
@@ -331,13 +331,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: "Skip"
 - Kết quả: Hỏi “Bỏ qua commit đang kẹt? Thay đổi của commit đó sẽ không có trong branch sau rebase.” rồi mới skip.
-- Test e2e: chưa gắn.
+- Test e2e: `rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted`
 
 **I5. Huỷ rebase**
 
 - Khi: "Abort"
 - Kết quả: Hỏi “Huỷ rebase và trả branch về trước khi rebase? Phần đã gỡ trong lúc rebase sẽ mất.” rồi mới huỷ, cùng cách với huỷ merge (E5).
-- Test e2e: chưa gắn.
+- Test e2e: `rebase plain or as a reordered plan, the rebasing note goes on or aborts, remote branches check out or go, force-with-lease asks, and tags are made, pushed and deleted`
 
 ### FR-J. Tag
 

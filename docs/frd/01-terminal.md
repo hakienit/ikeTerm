@@ -85,7 +85,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Sessions dialog › phiên cũ › Enter
 - Kết quả: Tạo tab Claude mới với \`--resume \<sessionId\>\`, mở pane đó. Transcript từ phiên cũ.
-- Test e2e: chưa gắn.
+- Test e2e: `an old session of a worktree resumes in a new Claude tab there`
 
 **A5. Gắn phiên nền**
 
@@ -131,7 +131,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Double-click tab row ở sidebar hoặc Pane context menu › Đổi tên tab
 - Kết quả: Hộp nhập, nhập tên. Lưu (nút hoặc Enter), or bỏ trống để quay lại tên tự động.
-- Test e2e: chưa gắn.
+- Test e2e: `right-click offers Rename, and the sidebar row renames on double-click`
 
 ### FR-D. Chia pane
 
@@ -247,7 +247,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Phải-click worktree ở sidebar › "Đánh dấu chính"
 - Kết quả: worktree này là primary (main). Chip màu ở sidebar. Claude tab bấy giờ có hook path.
-- Test e2e: chưa gắn.
+- Test e2e: `a worktree marked primary moves to the top, takes the badge, and stays primary after a reload`
 
 **G4. Xóa repo khỏi sidebar**
 
@@ -271,7 +271,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Menu góc trên bên phải của sidebar
 - Kết quả: Bật tắt: gập repo trống, hiện thông tin git, hiện subagent. Sắp theo mức cần chú ý hoặc theo tên. Lựa chọn được nhớ.
-- Test e2e: chưa gắn.
+- Test e2e: `a project collapses from its chevron and the sidebar view menu, and stays collapsed after a reload`
 
 ### FR-H. Chọn tab
 
@@ -285,7 +285,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Cmd+Shift+N
 - Kết quả: Tìm tab đầu tiên needsYou(agent) không phải active, kích hoạt. Wrap quanh.
-- Test e2e: chưa gắn.
+- Test e2e: `the next-waiting shortcut focuses the tab that waits on the user and does nothing when none waits`
 
 **H3. Quay lại lần cuối gửi (Cmd+Shift+B)**
 

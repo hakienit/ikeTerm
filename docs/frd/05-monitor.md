@@ -168,7 +168,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút radio cho mỗi repo
 - Kết quả: Chọn repo, bỏ tab đích đã chọn, chuyển sang Bước 2 (loại)
-- Test e2e: chưa gắn.
+- Test e2e: `a repo with no issue or CI monitor offers to make one, and the Monitor wizard opens on that repo`
 
 **C2. Chọn loại monitor (Bước 2)**
 
@@ -224,7 +224,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Section per day (Hôm nay, Hôm qua, date), items per section
 - Kết quả: Timeline rendered, oldest day last, newest day first
-- Test e2e: chưa gắn.
+- Test e2e: `the monitor's events and inbox are grouped by day, and the inbox can be marked read all at once`
 
 **D3. Chi tiết sự kiện**
 
@@ -238,25 +238,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút "Hộp thư" có số chưa đọc hoặc tổng số
 - Kết quả: Tab được chọn; các mục trong hộp thư hiện theo ngày.
-- Test e2e: chưa gắn.
+- Test e2e: `the Monitor tabs all show their count, an empty inbox's 0 too`
 
 **E2. Các item hộp thư sắp xếp theo ngày**
 
 - Khi: Mục theo ngày, item trong mục với chỉ báo đã đọc
 - Kết quả: Dòng thời gian, ngày mới trước
-- Test e2e: chưa gắn.
+- Test e2e: `the monitor's events and inbox are grouped by day, and the inbox can be marked read all at once`
 
 **E3. Đánh dấu đã đọc tất cả**
 
 - Khi: Nút "Đánh dấu đã đọc tất cả" (mờ khi không có mục chưa đọc)
 - Kết quả: Mọi mục thành đã đọc; dấu chưa đọc và huy hiệu mất.
-- Test e2e: chưa gắn.
+- Test e2e: `the monitor's events and inbox are grouped by day, and the inbox can be marked read all at once`
 
 **E4. Gửi tới tab đích**
 
 - Khi: Nút "Gửi tới {name}"
 - Kết quả: Mọi dòng thành một prompt gửi vào tab đích. Mục rời hộp thư; sự kiện ghi là đã gửi.
-- Test e2e: chưa gắn.
+- Test e2e: `a monitor set to the inbox holds its events until the user sends them`
 
 **E5. Gửi tới tab khác**
 

@@ -353,7 +353,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: "Nhập vào ikeTerm"
 - Kết quả: Chép thư mục skill vào ikeTerm, không cho trùng. Xong thì báo "Đã nhập {tên} vào ikeTerm.". Có role đang dùng bản global thì hỏi "Đổi n role … sang bản vừa nhập?" (Đổi sang bản nhập / Giữ bản global).
-- Test e2e: chưa gắn.
+- Test e2e: `a global skill can be imported into ikeTerm's library, and the Library says which roles use a skill`
 
 **G4. Tạo skill từ một việc**
 
@@ -373,7 +373,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Hộp Đóng ticket (closeVia), hộp Cột của Bảng việc (boards)
 - Kết quả: Cách đóng ticket (closeVia) và cột Bảng việc (boards) vẫn sửa ngay chỗ dùng. Framework › Ghép repo có dòng chỉ ra nơi sửa và nói chúng lưu và xuất cùng framework.
-- Test e2e: chưa gắn.
+- Test e2e: `a repo with no skills of its own says so instead of hiding the table, and an agent that is gone shows as gone`
 
 **H3. Nhập / xuất framework**
 
