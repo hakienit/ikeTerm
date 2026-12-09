@@ -1,6 +1,6 @@
 # UI polish backlog (IKE-237) and open items from the design canvas (IKE-238)
 
-Linear was not reachable when this was written, so the findings are kept here until tickets can be made.
+Linear was not reachable when this was written, so the findings were kept here. Linear works again (2026-12-09): the work and its gaps are recorded in IKE-237 (Done) and IKE-238 (In Review). This file stays as the detailed list.
 
 ## Appearance findings (IKE-237, appearance only)
 
