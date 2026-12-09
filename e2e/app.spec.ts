@@ -10414,3 +10414,72 @@ test("Bot panel: ⌘⇧K opens and closes it over any view, the conversation is 
   await panel.getByRole("button", { name: "Đóng panel Bot" }).click();
   await expect(panel).toHaveCount(0);
 });
+
+test("Settings > Prompt đã lưu: add, edit, move up and delete a prompt, then save to config.json", async ({ page }) => {
+  await boot(page, { snippets: [{ name: "Review", text: "Review the diff" }] });
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Prompt đã lưu" }).click();
+  await expect(settings.getByLabel("Tên snippet 1")).toHaveValue("Review");
+  // add: an empty row at the end, name and text typed in
+  await settings.getByRole("button", { name: "Thêm prompt" }).click();
+  await settings.getByLabel("Tên snippet 2").fill("Ship");
+  await settings.getByLabel("Nội dung prompt 2").fill("Ship it");
+  // edit: the first row keeps its place and takes the new text
+  await settings.getByLabel("Nội dung prompt 1").fill("Review the diff and list bugs");
+  // move: the first row cannot go up, the second goes above it
+  await expect(settings.getByRole("button", { name: "Đưa snippet 1 lên" })).toBeDisabled();
+  await settings.getByRole("button", { name: "Đưa snippet 2 lên" }).click();
+  await expect(settings.getByLabel("Tên snippet 1")).toHaveValue("Ship");
+  await expect(settings.getByLabel("Tên snippet 2")).toHaveValue("Review");
+  // delete: the row goes, the other stays
+  await settings.getByRole("button", { name: "Thêm prompt" }).click();
+  await settings.getByLabel("Tên snippet 3").fill("Temp");
+  await settings.getByRole("button", { name: "Xóa snippet 3" }).click();
+  await expect(settings.getByLabel("Tên snippet 3")).toHaveCount(0);
+  await settings.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(settings.getByText("Có thay đổi chưa lưu")).toHaveCount(0);
+  const saved = (await callsTo(page, "save_config")).at(-1)!.args.patch.snippets;
+  expect(saved.map((s: { name: string; text: string }) => [s.name, s.text])).toEqual([
+    ["Ship", "Ship it"],
+    ["Review", "Review the diff and list bugs"],
+  ]);
+});
+
+test("Settings: turning off 'agent needs you' notifications stops them, and the tab still shows it waits", async ({ page }) => {
+  await boot(page, { agents: { 4000: { status: "busy", sessionId: "a", name: null } } });
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Thông báo" }).click();
+  const waiting = settings.getByRole("switch", { name: "Khi agent cần bạn" });
+  await expect(waiting).toBeChecked();
+  await waiting.click();
+  await expect(waiting).not.toBeChecked();
+  expect(await page.evaluate(() => localStorage.getItem("iketerm.notify.waiting"))).toBe("off");
+  await settings.getByRole("button", { name: "Quay lại" }).click();
+  await page.evaluate(() => (document.hasFocus = () => false));
+  await setFake(page, { agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "a", name: null } } });
+  await expect(page.getByRole("img", { name: "Cần bạn" }).first()).toBeVisible({ timeout: 8000 });
+  await page.waitForTimeout(500);
+  expect(await callsTo(page, "notification")).toHaveLength(0);
+});
+
+test("the Quick actions panel reorders actions by dragging them in edit mode, and saves the order to config.json", async ({ page }) => {
+  await boot(page, {
+    agents: { 4000: { status: "idle", sessionId: "s1", name: null } },
+    snippets: [
+      { name: "Một", text: "one", mode: "send" },
+      { name: "Hai", text: "two", mode: "send" },
+      { name: "Ba", text: "three", mode: "send" },
+    ],
+  } as any);
+  await openClaudeTab(page);
+  await page.getByRole("button", { name: "Thao tác nhanh" }).click();
+  const panel = page.getByRole("complementary", { name: "Thao tác nhanh" });
+  await panel.getByRole("button", { name: "Sửa", exact: true }).click();
+  const tile = (name: string) => panel.locator("[draggable=true]").filter({ has: page.getByRole("button", { name, exact: true }) });
+  await tile("Một").dragTo(tile("Ba"));
+  const saved = async () => ((await callsTo(page, "save_config")).at(-1)?.args.patch.snippets ?? []).map((x: { name: string }) => x.name);
+  await expect.poll(saved).toEqual(["Hai", "Ba", "Một"]);
+});

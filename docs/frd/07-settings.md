@@ -94,7 +94,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Switch trong Settings › Thông báo
 - Kết quả: setNotifyOn('waiting', bool)
-- Test e2e: chưa gắn.
+- Test e2e: `Settings: turning off 'agent needs you' notifications stops them, and the tab still shows it waits`
 
 **C3. Thử thông báo**
 
@@ -244,25 +244,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút '+' trong Settings › Prompt đã lưu
 - Kết quả: Thêm row trống rồi nhập tên + nội dung
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Prompt đã lưu: add, edit, move up and delete a prompt, then save to config.json`
 
 **I3. Sửa prompt**
 
 - Khi: Nhập tên/nội dung vào từng row trong Settings › Prompt đã lưu
 - Kết quả: setForm({ snippets })
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Prompt đã lưu: add, edit, move up and delete a prompt, then save to config.json`
 
 **I4. Xoá prompt**
 
 - Khi: Nút trash trên row snippet
 - Kết quả: Lọc khỏi danh sách
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Prompt đã lưu: add, edit, move up and delete a prompt, then save to config.json`
 
 **I5. Đưa prompt lên / xuống**
 
 - Khi: Nút mũi tên trên row snippet
 - Kết quả: up() reorder
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Prompt đã lưu: add, edit, move up and delete a prompt, then save to config.json`
 
 ### FR-J. Giới thiệu (About)
 
@@ -342,7 +342,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Kéo row trong chế độ sửa (editing)
 - Kết quả: move() reorder
-- Test e2e: chưa gắn.
+- Test e2e: `the Quick actions panel reorders actions by dragging them in edit mode, and saves the order to config.json`
 
 **M5. Chạy thao tác nhanh**
 
