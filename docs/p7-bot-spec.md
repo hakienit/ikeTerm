@@ -15,10 +15,10 @@ Người dùng hỏi bot bằng lời thường: quy trình nào đang chạy, l
 ## 2. Cách bot hiểu
 
 - Mỗi tin nhắn là một lần gọi `claude -p` của Desktop, model `claude-haiku-5-5` mặc định (Cài đặt › Hỏi Claude đổi được, như hộp hỏi Claude).
-- Lần gọi không có công cụ nào: `--tools ""`, `--strict-mcp-config`, `--no-session-persistence`. Nó đọc cài đặt của người dùng (`--setting-sources user`), như mọi lần chạy của host: đăng nhập và đường gọi API nằm ở đó. Nó chạy trong thư mục riêng `<data dir>/bot`, không phải một repo, nên không đọc cài đặt của dự án nào. Không MCP, không file session.
+- Khi chưa mở repo nào: lần gọi không có công cụ (`--tools ""`). Khi có repo (IKE-258): chỉ ba công cụ đọc `Read`, `Grep`, `Glob` với `--permission-mode dontAsk`, chạy trong repo đầu tiên và `--add-dir` các repo còn lại, nên file ngoài các repo đó bị công cụ từ chối; tên file bí mật (`.env*`, `*.pem`, `*.key`, `id_*`, `credentials*`, `secrets*`...) bị chặn theo mẫu tên, không có Bash, ghi file hay mạng. Còn lại: `--strict-mcp-config`, `--no-session-persistence`. Nó đọc cài đặt của người dùng (`--setting-sources user`), như mọi lần chạy của host: đăng nhập và đường gọi API nằm ở đó. Nó chạy trong thư mục riêng `<data dir>/bot`, không phải một repo, nên không đọc cài đặt của dự án nào. Không MCP, không file session.
 - Câu trả lời theo JSON schema (`--json-schema`): `{reply, actions}`. Desktop đọc `structured_output`.
 - Desktop gửi kèm một ảnh chụp của host máy này: quy trình, 20 lần chạy mới nhất (trạng thái, tiến độ), 30 task mới nhất (tiêu đề, trạng thái), gate đang chờ, các repo đã mở. Prompt, lời agent và trace không được gửi.
-- Giới hạn: bot chỉ thấy ảnh chụp đó. Nó không tự đi xem thêm (không có công cụ đọc). Hỏi lại sau một lúc thì ảnh chụp mới được gửi.
+- Giới hạn: bot chỉ thấy ảnh chụp đó. Khi có repo mở, nó tự đọc file trong repo bằng công cụ chỉ-đọc (IKE-258). Hỏi lại sau một lúc thì ảnh chụp mới được gửi.
 - Prompt đi qua stdin, không qua argv.
 
 ## 3. Đề xuất

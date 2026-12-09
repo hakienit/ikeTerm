@@ -85,7 +85,7 @@ export function useBot() {
       const snap = await snapshot(repos);
       if (stopped()) return;
       setNames(Object.fromEntries(snap.workflows.map((w) => [w.id, w.name])));
-      const answer = await invoke<unknown>("bot_ask", { id, input: botInput(snap, history, m, done) });
+      const answer = await invoke<unknown>("bot_ask", { id, input: botInput(snap, history, m, done), repos });
       if (stopped()) return;
       setTurns((t) => [...t, botTurn(answer, { repos, workflows: snap.workflows.map((w) => w.id) })]);
     } catch (e) {

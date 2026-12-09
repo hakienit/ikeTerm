@@ -4,6 +4,7 @@
 //! through `Observer`.
 pub mod agentwatch;
 pub mod autostart;
+pub mod botread;
 pub mod client;
 pub mod desktops;
 pub mod detach;
