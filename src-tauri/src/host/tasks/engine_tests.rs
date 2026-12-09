@@ -24,8 +24,10 @@ fn seed(t: &Tasks) {
     t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
 }
 
+/// The ceiling is for a runner that is starved, not a pace: a test that passes does not wait for it (the Windows runner ran a whole
+/// `cargo test` in about 150 s and gave up at 10 s here, IKE-244).
 fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while !f() {
         assert!(Instant::now() < end, "gave up waiting for {what}");
         std::thread::sleep(Duration::from_millis(10));
@@ -151,26 +153,32 @@ fn stages_run_in_order_steps_in_a_sequence_one_by_one_and_the_trace_is_merged() 
 #[test]
 fn no_more_steps_run_at_once_than_the_stage_allows() {
     let (t, _, d) = rig("limit");
-    let slow = script(150, "succeeded", &answer("slow", &[], json!({})));
-    let four: Vec<(&str, &str, &str)> = ["a", "b", "c", "d"].iter().map(|k| (*k, "qa", slow.as_str())).collect();
-    save(&t, "wf-par", vec![stage("s1", Arrangement::Parallel, &four)]);
-    save(&t, "wf-seq", vec![stage("s1", Arrangement::Sequence, &four[..3])]);
-    let most = |id: &str| {
-        let mut most = 0;
-        while run_state(&t, id) == WfState::Running {
-            most = most.max(going(&t, id));
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        most
+    // six steps that stay going until the run is cancelled: what counts is how many are going, not how long a step takes (a slow
+    // runner has no say), and the run is left to settle for a moment to see that no more start
+    let six: Vec<(&str, &str, &str)> = ["a", "b", "c", "d", "e", "f"].iter().map(|k| (*k, "qa", HANG)).collect();
+    save(&t, "wf-par", vec![stage("s1", Arrangement::Parallel, &six)]);
+    let quick = script(20, "succeeded", &answer("quick", &[], json!({})));
+    let three: Vec<(&str, &str, &str)> = ["a", "b", "c"].iter().map(|k| (*k, "qa", quick.as_str())).collect();
+    save(&t, "wf-seq", vec![stage("s1", Arrangement::Sequence, &three)]);
+    let held_at = |run: &str, n: usize| {
+        wait_for("the steps to be going", || going(&t, run) == n);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(going(&t, run), n);
+        t.wfrun_cancel(run).unwrap();
     };
     // two by default, and the number the user gave when it is more than the host allows is held to four
     let p = begin(&t, &d, "wf-par");
-    assert_eq!(most(&p.id), 2);
-    assert_eq!(run_state(&t, &p.id), WfState::Done);
+    held_at(&p.id, 2);
     let p = t.wfrun_start(&WfRunStart { workflow: "wf-par".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), max_parallel: Some(99), ..Default::default() }, "desktop").unwrap();
-    assert_eq!(most(&p.id), 4);
+    held_at(&p.id, 4);
+    // a sequence goes one step at a time: no look can find two going
     let s = begin(&t, &d, "wf-seq");
-    assert_eq!(most(&s.id), 1, "a sequence goes one step at a time");
+    let mut most = 0;
+    while run_state(&t, &s.id) == WfState::Running {
+        most = most.max(going(&t, &s.id));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(most, 1, "a sequence goes one step at a time");
     assert_eq!(run_state(&t, &s.id), WfState::Done);
     let _ = std::fs::remove_dir_all(&d);
 }
