@@ -30,6 +30,10 @@ const AC_SOURCES = {
   "WH-": ["docs/webhook-spec.md, \u00a71 decisions", "docs/webhook-spec.md", "anchor"],
   "DI-": ["docs/desktop-identity-spec.md, \u00a76 decisions", "docs/desktop-identity-spec.md", "anchor"],
   "PW-": ["docs/p7-phone-web-spec.md, \u00a78 confirmed by the user", "docs/p7-phone-web-spec.md", "anchor"],
+  "API-": ["docs/p7-api-spec.md, goal and token/approval rules", "docs/p7-api-spec.md", "anchor"],
+  "BOT-": ["docs/p7-bot-spec.md, goal and proposal rules", "docs/p7-bot-spec.md", "anchor"],
+  "PB-": ["docs/p7-phone-bot-spec.md, pairing and approval rules", "docs/p7-phone-bot-spec.md", "anchor"],
+  "UIR-": ["docs/ui-redesign-spec.md, layout and state matrix", "docs/ui-redesign-spec.md", "anchor"],
 };
 const ACS = [
   // docs/p0-host-spec.md section 14
@@ -142,4 +146,30 @@ const ACS = [
   ["PW-2", "By default only the loopback (Tailscale) port can approve, and each approval needs a PIN", "partial", [], ["api.web.pin"], "The PIN setting is framed; the approval on the phone page is not.", "Mỗi lần duyệt cần PIN.", []],
   ["PW-3", "A switch \"Allow approving over the local network\", default off, warns that PIN and token travel in clear text", "shown", [], ["api.web.lan-confirm"], "", "Lúc bật, app cảnh báo", []],
   ["PW-4", "The switch turns itself off when the address of the machine changes", "unchecked", [], [], "Behaviour of the host over time; the source itself lists a case the host cannot tell apart (§11).", "công tắc \"Cho duyệt qua mạng nội bộ\" tự tắt khi địa chỉ mạng nội bộ đổi", []],
+
+  ["API-1", "A local script reads workflows, runs and tasks, and asks for work; nothing starts before the user approves in the app", "shown", [], ["api.requests.queue", "api.requests.approve-run", "api.tokens.list"], "", "Không việc nào chạy trước khi người dùng duyệt trong app.", [["src-tauri/src/host/tasks/api.rs", "the_api_opens_with_the_first_token_and_refuses_what_is_not_a_good_call_from_this_machine"]]],
+  ["API-2", "The token is shown once at creation; the host keeps only its SHA-256", "shown", [], ["api.tokens.secret"], "", "Token thật chỉ hiện một lần lúc tạo.", []],
+  ["API-3", "A request with an Origin header or a foreign Host header is refused (browsers, DNS rebinding)", "none", [], [], "No screen: a refusal on the socket.", "Request có header `Origin` thì bị từ chối, để chặn trình duyệt.", [["src-tauri/src/host/tasks/api.rs", "the_api_opens_with_the_first_token_and_refuses_what_is_not_a_good_call_from_this_machine"]]],
+  ["API-4", "A token has at most 20 pending requests; the 21st gets 429", "none", [], [], "No screen.", "Yêu cầu thứ 21 bị trả `429`.", [["src-tauri/src/host/tasks/api.rs", "429"]]],
+  ["API-5", "The user creates, lists (with last use) and revokes tokens in Settings; revoking rejects its pending requests", "shown", [], ["api.tokens.empty", "api.tokens.list", "api.tokens.revoke-confirm"], "", "Các yêu cầu đang chờ của nó bị từ chối.", []],
+  ["API-6", "Approving a run request opens the Run dialog, pre-filled; pressing Run is the approval", "shown", [], ["api.requests.approve-run"], "", "bấm Chạy mới là duyệt", []],
+  ["API-7", "A request is approved once: two clicks or two Desktops never run it twice", "none", [], [], "No screen: an atomic step in the host.", "Host chỉ đổi `pending` sang `approved` khi yêu cầu còn `pending`", [["src-tauri/src/host/tasks/api.rs", "a_request_waits_for_the_user_is_decided_once_and_dies_with_its_token"]]],
+  ["BOT-1", "The user asks the bot in plain words and it proposes tasks and runs; nothing starts before Approve", "shown", [], ["api.bot.panel", "agents.conversation.chat"], "The bot is a side panel (IKE-236); frames of the panel are in the API module.", "Không việc nào bắt đầu trước khi người dùng bấm Duyệt.", []],
+  ["BOT-2", "The bot has no tools and sees only a snapshot of the host, never prompts or traces", "none", [], [], "No screen.", "Lần gọi không có công cụ nào", [["src/lib/bot.check.ts", "actions"]]],
+  ["BOT-3", "An answer holds at most three proposals; a wrong one is not a card and the bot says why", "none", [], [], "No screen shows a refused proposal; the check of proposals does.", "Một câu trả lời có tối đa 3 đề xuất.", [["src/lib/bot.check.ts", "actions"]]],
+  ["BOT-4", "The bot panel opens with a top-bar button or the shortcut, and is resizable", "partial", [], ["api.bot.panel"], "The panel is framed; its resize and the shortcut are not a picture.", "mở bằng nút Bot trên thanh trên cùng hoặc ⌘⇧K", []],
+  ["PB-1", "The Discord bot is paired with a 6-digit code shown in Settings (valid 10 minutes), typed to the bot in a DM", "shown", [], ["api.bot.setup", "api.bot.pairing", "api.bot.paired"], "A real Discord was not tried (P9 B3).", "App hiện một mã 6 số (hết hạn sau 10 phút) ngay trong Cài đặt", []],
+  ["PB-2", "Only messages from the paired id count; five wrong codes cancel the pairing", "none", [], [], "No screen.", "Gõ sai 5 lần thì hủy việc gắn.", [["src-tauri/src/host/tasks/phone.rs", "five_wrong_codes_end_the_pairing"]]],
+  ["PB-3", "Approval is a code, not the model: \"duyệt <code>\" and \"từ chối <code>\" are caught before Claude sees the message", "none", [], [], "No screen: a rule in the host.", "Duyệt là mã, không phải model.", [["src-tauri/src/host/tasks/phone.rs", "a_proposal_is_a_card_with_a_code_and_the_code_makes_the_task_once"]]],
+  ["PB-4", "A run from the phone uses a read-only profile and an allowed-folder list set in Settings; an empty list approves nothing", "partial", [], ["api.bot.panel", "api.bot.voice"], "The bot settings are framed; the profile fields are not a separate frame.", "danh sách rỗng thì không duyệt được gì từ điện thoại", []],
+
+  ["UIR-1", "A pinned \"Cần bạn\" section at the top of the sidebar: oldest wait first, hidden when empty", "shown", [], ["terminal.sessions", "agents.overview.board"], "", "Hidden when empty.", [["e2e/app.spec.ts", "the sidebar pins every waiting tab under 'Cần bạn', longest wait first"]]],
+  ["UIR-2", "A top bar with two count pills and a Terminal | Agents segmented control", "partial", [], ["terminal.shell", "agents.overview.board"], "The top bar shows in every frame; the segmented control's aria-pressed is not a picture.", "segmented control **Terminal | Agents**", []],
+  ["UIR-3", "A pane header with status dot, title, agent, status pill, a Stop button and a queued-prompt chip", "shown", [], ["terminal.claude", "terminal.shell", "terminal.close-busy"], "", "queued-prompt chip when a prompt waits", []],
+  ["UIR-4", "The Agents board has three columns (Cần bạn, Đang chạy, Rảnh) and its cards open the tab", "shown", [], ["agents.overview.board", "agents.overview.list", "agents.overview.empty"], "", "Clicking a card switches to Terminal view with that tab active.", []],
+  ["UIR-5", "One state matrix on every surface: seven states, each with a dot shape or motion and a text label", "partial", [], ["agents.overview.board", "terminal.exited", "agents.overview.exited"], "Waiting, busy, idle and exited are framed; the missing-folder and unknown-status states are not.", "Color never carries state alone", [["e2e/app.spec.ts", "the busy spinner and the waiting pulse stop under reduced motion, and the matrix colors apply"]]],
+  ["UIR-6", "Pulse and spin stop under prefers-reduced-motion", "none", [], [], "A media query, not a picture.", "Pulse and spin stop under `prefers-reduced-motion`.", [["src/index.css", "prefers-reduced-motion: reduce"], ["e2e/app.spec.ts", "the busy spinner and the waiting pulse stop under reduced motion"]]],
+  ["UIR-7", "Empty, exited and loading states: an empty main area with a new tab and open folder, an exit code with the reopen button", "shown", [], ["terminal.new-tab", "terminal.exited", "agents.overview.empty"], "The loading skeleton bars have no frame.", "exited pane shows the exit code and the existing reopen button", []],
+  ["UIR-8", "Contrast ratios of the token pairs are measured before acceptance", "unchecked", [], [], "The source says not measured yet; the other themes (Paper, Frost) add pairs nobody measured either.", "Contrast ratios: not measured yet.", []],
+  ["UIR-9", "The look inside the real Tauri window and on Windows is run by the user", "unchecked", [], [], "The source reports it unverified until the user runs it.", "Not provable here and reported as unverified until the user runs it", []],
 ];
