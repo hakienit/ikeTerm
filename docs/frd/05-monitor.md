@@ -86,19 +86,19 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm nút Monitor (icon nhịp tim) trên thanh trên
 - Kết quả: Mở panel bên phải với danh sách monitor, 3 tab: Monitor, Sự kiện, Hộp thư
-- Test e2e: chưa gắn.
+- Test e2e: `the Monitor tabs all show their count, an empty inbox's 0 too`
 
 **A2. Đóng panel Monitor**
 
 - Khi: Bấm nút X ở header hoặc Esc
 - Kết quả: Panel đóng, view chính lấp đầy
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: đóng panel Monitor bằng nút X hoặc Esc chưa được test riêng.
 
 **A3. Thay đổi kích thước panel Monitor**
 
 - Khi: Kéo cạnh trái hoặc double-click để reset
 - Kết quả: Panel thay đổi chiều rộng (320-640px), nhớ cài đặt
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: kéo đổi chiều rộng panel Monitor chưa được test riêng.
 
 ### FR-B. Danh sách monitor
 

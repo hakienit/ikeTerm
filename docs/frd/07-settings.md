@@ -140,7 +140,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Switch trong Settings › Agent
 - Kết quả: save\_config với claudeFullscreen
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: công tắc fullscreen cho tab Claude chỉ được tìm thấy qua ô tìm, chưa được bật hay tắt trong test.
 
 ### FR-F. Tài khoản (Accounts)
 
@@ -174,13 +174,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Switch trong Settings › Worktree
 - Kết quả: setAutoRename() - lưu vào localStorage
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: công tắc tự đổi tên nhánh chưa được test; test có sẵn chỉ kiểm tên nhánh theo tiêu đề phiên.
 
 **G2. Bật/tắt giữ primary cập nhật**
 
 - Khi: Switch trong Settings › Worktree
 - Kết quả: setPrimarySync() - lưu vào localStorage
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: công tắc giữ primary cập nhật chưa được test.
 
 **G3. Chọn thư mục workspace**
 
@@ -230,7 +230,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút mũi tên trên row preset
 - Kết quả: up() reorder
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: đưa preset lên hoặc xuống chưa được test (test chỉ đưa prompt lên, đây là một danh sách khác).
 
 ### FR-I. Prompt đã lưu (Snippets)
 
@@ -276,7 +276,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Chỉ đọc trong Settings › Giới thiệu
 - Kết quả: Hiện ~/ .iketerm/config.json
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: đường dẫn file config chưa được test.
 
 ### FR-K. Usage
 
@@ -302,7 +302,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bảng 'Theo model' trong Settings › Usage
 - Kết quả: group(rows, r =\> r.model)
-- Test e2e: chưa gắn.
+- Test e2e: `usage dialog lists tokens by worktree and model with the honesty labels`
 
 ### FR-L. Cập nhật (UpdateBanner)
 
@@ -316,7 +316,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút 'Cập nhật' trên UpdateBanner
 - Kết quả: downloadAndInstall() rồi relaunch(), hỏi nếu agent chạy
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: tải và cài bản cập nhật chưa được test; test chỉ kiểm tra có bản mới và hiện thanh báo.
 
 ### FR-M. Thao tác nhanh (QuickActions)
 

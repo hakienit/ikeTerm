@@ -95,13 +95,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Ô "Lọc" (Lọc theo tên hoặc mô tả)
 - Kết quả: Ô Lọc giờ ở Framework › Workflow/Role (sau A1). Lọc theo tên và mô tả. Trước đây mục đang sửa bị lọc mất thì trình sửa nhảy sang mục đầu và bỏ nháp không hỏi.
-- Test e2e: chưa gắn.
+- Test e2e: không có riêng: ô Lọc của Framework chưa được test.
 
 **A4. Xem chi tiết mục của repo/global**
 
 - Khi: Bấm dòng; nút "Mở file"
 - Kết quả: Thẻ chi tiết: phạm vi, chạy qua lead/trực tiếp, khi nào dùng, phase, file nguồn. "Mở file" gọi open\_with. MCP chỉ có tên và loại.
-- Test e2e: chưa gắn.
+- Test e2e: `a library item's file can be read in place, collapsed until asked, and opened in the default app; an MCP server shows no content (it may hold tokens)`
 
 **A5. Cảnh báo repo tự điều phối**
 
@@ -119,19 +119,19 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Khi: Lỗi lưu/đọc framework, thư viện, gate
 - Kết quả: Lỗi hiện ở thanh lưu config.json. Nút "Bỏ thay đổi"/"Lưu" tắt khi form config không đổi, nên lỗi Framework không tắt được cho tới khi rời Cài đặt.
-- Test e2e: chưa gắn.
+- Test e2e: `a Framework error shows in the section with a close button, not in the config save bar, and a later save clears it`
 
 **A8. Tìm trong Cài đặt**
 
 - Khi: Ô "Tìm cài đặt"
 - Kết quả: Tìm kiếm bỏ qua mục thư viện: không tìm được workflow, role.
-- Test e2e: chưa gắn.
+- Test e2e: `searching Settings finds ikeTerm's workflows and roles by name, and a result opens it in Framework`
 
 **A9. Rời Cài đặt khi còn sửa dở**
 
 - Khi: "Quay lại" hoặc Esc
 - Kết quả: Chỉ form config được theo dõi. Nháp role/workflow/luật gate mất không hỏi. Esc trong ô nhập cũng rời trang.
-- Test e2e: chưa gắn.
+- Test e2e: `every way of leaving an unsaved role, workflow or gate rule asks first, and Esc in a field only leaves the field`
 
 ### FR-B. Workflow của ikeTerm
 
