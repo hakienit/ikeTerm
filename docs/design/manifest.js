@@ -311,6 +311,7 @@ const FRAMES = [
   ["api.web.page.lan", "API and phone", "Phone page: cannot approve on the home network", "frd/12-api", ["FR-P7"]],
   ["api.web.page.unfenced", "API and phone", "Phone page: warning that the host runs unfenced", "frd/12-api", ["FR-P7"]],
   ["api.web.page.locked", "API and phone", "Phone page: approval locked after five wrong PINs", "frd/12-api", ["FR-P7"]],
+
 ];
 const NO_UI = [
   ["browser", "L4", "The app window is hidden or minimised, so there is nothing on screen: the file check pauses and starts again when the window returns (the Watching chip in browser.preview-log-tail is what pauses)."],

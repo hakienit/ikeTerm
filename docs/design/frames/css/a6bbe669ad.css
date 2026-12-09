@@ -585,6 +585,7 @@
   .min-w-full { min-width: 100%; }
   .min-w-max { min-width: max-content; }
   .flex-1 { flex: 1 1 0%; }
+  .flex-auto { flex: 1 1 auto; }
   .flex-none { flex: 0 0 auto; }
   .flex-shrink { flex-shrink: 1; }
   .shrink { flex-shrink: 1; }
@@ -888,6 +889,7 @@
 }
 }
   .border-transparent { border-color: transparent; }
+  .border-b-primary { border-bottom-color: var(--primary); }
   .border-l-primary\/70 {
   border-left-color: var(--primary);
   @supports (color: color-mix(in lab, red, red)) {
@@ -1549,13 +1551,17 @@
   .group-data-\[disabled\=true\]\:opacity-50:is(:where(.group)[data-disabled="true"] *) { opacity: 0.5; }
   .group-data-\[disabled\=true\]\/field\:opacity-50:is(:where(.group\/field)[data-disabled="true"] *) { opacity: 0.5; }
   .group-data-\[disabled\=true\]\/input-group\:opacity-50:is(:where(.group\/input-group)[data-disabled="true"] *) { opacity: 0.5; }
+  .group-data-\[size\=lg\]\/radio-group-item\:size-2\.5:is(:where(.group\/radio-group-item)[data-size="lg"] *) { width: calc(var(--spacing) * 2.5); height: calc(var(--spacing) * 2.5); }
   .group-data-\[size\=lg\]\/select-content\:py-2\.5:is(:where(.group\/select-content)[data-size="lg"] *) { padding-block: calc(var(--spacing) * 2.5); }
   .group-data-\[size\=lg\]\/select-content\:pl-3\.5:is(:where(.group\/select-content)[data-size="lg"] *) { padding-left: calc(var(--spacing) * 3.5); }
+  .group-data-\[size\=lg\]\/switch\:size-5:is(:where(.group\/switch)[data-size="lg"] *) { width: calc(var(--spacing) * 5); height: calc(var(--spacing) * 5); }
   .group-data-\[size\=lg\]\/table\:h-11:is(:where(.group\/table)[data-size="lg"] *) { height: calc(var(--spacing) * 11); }
   .group-data-\[size\=lg\]\/table\:py-3\.5:is(:where(.group\/table)[data-size="lg"] *) { padding-block: calc(var(--spacing) * 3.5); }
+  .group-data-\[size\=sm\]\/radio-group-item\:size-1\.5:is(:where(.group\/radio-group-item)[data-size="sm"] *) { width: calc(var(--spacing) * 1.5); height: calc(var(--spacing) * 1.5); }
   .group-data-\[size\=sm\]\/select-content\:py-1\.5:is(:where(.group\/select-content)[data-size="sm"] *) { padding-block: calc(var(--spacing) * 1.5); }
   .group-data-\[size\=sm\]\/select-content\:pl-2\.5:is(:where(.group\/select-content)[data-size="sm"] *) { padding-left: calc(var(--spacing) * 2.5); }
   .group-data-\[size\=sm\]\/select-content\:text-xs:is(:where(.group\/select-content)[data-size="sm"] *) { font-size: var(--text-xs); line-height: var(--tw-leading, var(--text-xs--line-height)); }
+  .group-data-\[size\=sm\]\/switch\:size-3:is(:where(.group\/switch)[data-size="sm"] *) { width: calc(var(--spacing) * 3); height: calc(var(--spacing) * 3); }
   .group-data-\[size\=sm\]\/table\:h-7:is(:where(.group\/table)[data-size="sm"] *) { height: calc(var(--spacing) * 7); }
   .group-data-\[size\=sm\]\/table\:px-2:is(:where(.group\/table)[data-size="sm"] *) { padding-inline: calc(var(--spacing) * 2); }
   .group-data-\[size\=sm\]\/table\:py-1:is(:where(.group\/table)[data-size="sm"] *) { padding-block: var(--spacing); }
@@ -2016,6 +2022,8 @@
 }
 }
   .data-\[state\=checked\]\:font-medium[data-state="checked"] { --tw-font-weight: var(--font-weight-medium); font-weight: var(--font-weight-medium); }
+  .group-data-\[size\=lg\]\/switch\:data-\[state\=checked\]\:translate-x-5:is(:where(.group\/switch)[data-size="lg"] *)[data-state="checked"] { --tw-translate-x: calc(var(--spacing) * 5); translate: var(--tw-translate-x) var(--tw-translate-y); }
+  .group-data-\[size\=sm\]\/switch\:data-\[state\=checked\]\:translate-x-3:is(:where(.group\/switch)[data-size="sm"] *)[data-state="checked"] { --tw-translate-x: calc(var(--spacing) * 3); translate: var(--tw-translate-x) var(--tw-translate-y); }
   :where([data-size="lg"]) .in-data-\[size\=lg\]\:data-\[state\=checked\]\:translate-x-5[data-state="checked"] { --tw-translate-x: calc(var(--spacing) * 5); translate: var(--tw-translate-x) var(--tw-translate-y); }
   :where([data-size="sm"]) .in-data-\[size\=sm\]\:data-\[state\=checked\]\:translate-x-3[data-state="checked"] { --tw-translate-x: calc(var(--spacing) * 3); translate: var(--tw-translate-x) var(--tw-translate-y); }
   .data-\[state\=closed\]\:animate-fold-up[data-state="closed"] { animation: fold-up var(--duration-fast) var(--ease-in); }
@@ -2384,8 +2392,8 @@
   .\[\&\>svg\]\:pointer-events-none > svg { pointer-events: none; }
   .\[\&\>svg\]\:size-3\! > svg { width: calc(var(--spacing) * 3) !important; height: calc(var(--spacing) * 3) !important; }
   .\[\&\>svg\]\:size-3\.5 > svg { width: calc(var(--spacing) * 3.5); height: calc(var(--spacing) * 3.5); }
-  :where([data-size="lg"]) .in-data-\[size\=lg\]\:\[\&\>svg\]\:size-4 > svg { width: calc(var(--spacing) * 4); height: calc(var(--spacing) * 4); }
-  :where([data-size="sm"]) .in-data-\[size\=sm\]\:\[\&\>svg\]\:size-3 > svg { width: calc(var(--spacing) * 3); height: calc(var(--spacing) * 3); }
+  .group-data-\[size\=lg\]\/checkbox\:\[\&\>svg\]\:size-4:is(:where(.group\/checkbox)[data-size="lg"] *) > svg { width: calc(var(--spacing) * 4); height: calc(var(--spacing) * 4); }
+  .group-data-\[size\=sm\]\/checkbox\:\[\&\>svg\]\:size-3:is(:where(.group\/checkbox)[data-size="sm"] *) > svg { width: calc(var(--spacing) * 3); height: calc(var(--spacing) * 3); }
   .\[\&\>svg\:not\(\[class\*\=\'size-\'\]\)\]\:size-3\.5 > svg:not([class*="size-"]) { width: calc(var(--spacing) * 3.5); height: calc(var(--spacing) * 3.5); }
   .\[\&\>svg\:not\(\[class\*\=\'size-\'\]\)\]\:size-4 > svg:not([class*="size-"]) { width: calc(var(--spacing) * 4); height: calc(var(--spacing) * 4); }
   .\[\&\>tr\]\:last\:border-b-0 > tr:last-child { border-bottom-style: var(--tw-border-style); border-bottom-width: 0px; }
