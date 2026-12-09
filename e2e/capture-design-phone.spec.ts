@@ -82,3 +82,18 @@ test("api.web.page.lan", async ({ page }) => {
   await saveFrame(page, "api.web.page.lan", { "FR-P7": page.locator("#decide-note") });
   asPhone("api.web.page.lan");
 });
+
+test("api.web.page.unfenced", async ({ page }) => {
+  const unfenced = "This host runs its agents without a fence (the sandbox is off), so an approved step can do what the agent chooses.";
+  await phone(page, { token: true, overview: { ...overview, unfenced } });
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await saveFrame(page, "api.web.page.unfenced", { "FR-P7": page.locator("#unfenced") });
+  asPhone("api.web.page.unfenced");
+});
+
+test("api.web.page.locked", async ({ page }) => {
+  await phone(page, { token: true, overview: { ...overview, canDecide: false, why: "locked" } });
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await saveFrame(page, "api.web.page.locked", { "FR-P7": page.locator("#decide-note") });
+  asPhone("api.web.page.locked");
+});
