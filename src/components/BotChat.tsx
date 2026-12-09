@@ -150,7 +150,16 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
         <div ref={end} />
       </div>
       <div className="grid shrink-0 gap-2 border-t px-4 py-3">
-        {(error ?? bot.error) && <Alert variant="destructive">{error ?? bot.error}</Alert>}
+        {(error ?? bot.error) && (
+          <Alert variant="destructive" className="flex items-start gap-2">
+            <span className="min-w-0 flex-1 break-words">{error ?? bot.error}</span>
+            {bot.error && !error && bot.turns[bot.turns.length - 1]?.from === "user" && (
+              <Button size="xs" variant="outline" disabled={bot.busy} onClick={() => bot.retry(repos)}>
+                {tr("Thử lại")}
+              </Button>
+            )}
+          </Alert>
+        )}
         <InputGroup className="h-auto items-end gap-1.5 rounded-xl bg-background p-1.5">
           <InputGroupTextarea
             ref={input}

@@ -70,15 +70,15 @@ export function useBot() {
       /* full: the conversation stays in memory */
     }
   }, [turns, done]);
-  async function ask(message: string, repos: string[]) {
+  async function ask(message: string, repos: string[], base: BotTurn[] = turns) {
     const m = message.trim();
     if (!m || job.current) return;
     const id = `bot-${Date.now()}`;
     job.current = id;
     setBusy(true);
     setError(null);
-    const history = turns;
-    setTurns((t) => [...t, { from: "user", text: m }]);
+    const history = base;
+    setTurns([...base, { from: "user", text: m }]);
     // stopped by the user: `job` no longer names this message, and what comes back of it is dropped
     const stopped = () => job.current !== id;
     try {
@@ -105,6 +105,11 @@ export function useBot() {
     done,
     names,
     ask,
+    /** Sends the last message again after a failure: it takes the place of the turn that got no answer. */
+    retry: (repos: string[]) => {
+      const last = turns[turns.length - 1];
+      if (last?.from === "user") void ask(last.text, repos, turns.slice(0, -1));
+    },
     cancel: () => {
       const id = job.current;
       if (!id) return;

@@ -316,8 +316,9 @@ fn claude_reply(dir: &std::path::Path, input: &str) -> Result<Value, String> {
     loop {
         let r = claude_once(dir, input);
         attempt += 1;
-        // the proxy's passing 400, as `ask_claude` does
-        if attempt > 2 || !matches!(&r, Err(e) if e.contains("Input should be 'text'")) {
+        // the proxy's passing 400, as `ask_claude` does; an answer that is no JSON or empty is asked once more. A timeout is not: the
+        // user is told at once, and a second wait would hold every channel for 4 minutes
+        if attempt > 2 || !matches!(&r, Err(e) if e.contains("Input should be 'text'") || e == "no answer" || *e == tr("Bot trả lời không phải JSON.", "The bot did not answer JSON.")) {
             return r;
         }
     }
@@ -788,14 +789,27 @@ impl Tasks {
     /// The answer to one message of the paired user, as the messages to send back: the model's words, then a card for each proposal. No
     /// channel in here: Discord and the phone page (D1) both call it. One Claude call at a time over all channels, which bounds the spend.
     pub(super) fn phone_answer(&self, convo: &mut Conversation, text: &str, ask: &Ask, owner: &crate::host::store::Owner) -> Vec<Said> {
+        let started = Instant::now();
         let answer = {
             let _one = self.phone.asking.lock().unwrap_or_else(|e| e.into_inner());
             ask(&input_of(&self.phone_snapshot(owner.id), &convo.0, text))
         };
+        // one event for each call: how long it took and how it ended, so a slow or failing bot can be told from the log (IKE-256)
+        let _ = self.log.append(None, "phone.asked", json!({ "ms": started.elapsed().as_millis() as u64, "ok": answer.is_ok(), "error": answer.as_ref().err().map(|e| cut(e, 200)) }));
         // a failure says little to the phone (its text can hold paths of this machine) and all of it in Settings
         *self.phone.answer_error.lock().unwrap() = answer.as_ref().err().map(|e| cut(e, 300));
-        let Ok(a) = answer else {
-            return vec![tr("Chưa trả lời được. Lỗi hiện trong ikeTerm › Cài đặt › Bot điện thoại.", "I cannot answer now. The error is in ikeTerm › Settings › Phone bot.").into()];
+        let a = match answer {
+            Ok(a) => a,
+            Err(e) => {
+                // not in the conversation: a message that makes the call fail would fail every call after it
+                let timed_out = e.starts_with("Quá thời gian") || e.starts_with("Timed out");
+                return vec![if timed_out {
+                    tr("Bot quá thời gian chờ nên chưa trả lời. Gửi lại tin nhắn nhé.", "The bot timed out and did not answer. Send the message again.")
+                } else {
+                    tr("Chưa trả lời được. Lỗi hiện trong ikeTerm › Cài đặt › Bot điện thoại.", "I cannot answer now. The error is in ikeTerm › Settings › Phone bot.")
+                }
+                .into()];
+            }
         };
         let said = a["reply"].as_str().unwrap_or("").trim().to_string();
         // what is proposed is the host's to write and to send: each in a message of its own, after the model's words
@@ -1147,6 +1161,25 @@ mod tests {
         assert_eq!(Conversation::load(&r.dir, "discord").0, convo.0, "a restart keeps it");
         Conversation::forget(&r.dir, "discord");
         assert!(Conversation::load(&r.dir, "discord").0.is_empty());
+    }
+
+    #[test]
+    fn a_failed_call_is_logged_and_told_plainly() {
+        let fail = Arc::new(Mutex::new("Timed out (120 s).".to_string()));
+        let f = fail.clone();
+        let r = rig_with("failed", move |_| Err(f.lock().unwrap().clone()));
+        let ask = r.t.phone.seam.lock().unwrap().as_ref().unwrap().ask.clone();
+        let mut convo = Conversation::default();
+        let out = r.t.phone_answer(&mut convo, "what runs?", &ask, &crate::host::store::DISCORD);
+        assert!(out[0].text.contains("quá thời gian") || out[0].text.contains("timed out"), "a timeout is said as one: {}", out[0].text);
+        *fail.lock().unwrap() = "boom".into();
+        let out = r.t.phone_answer(&mut convo, "again", &ask, &crate::host::store::DISCORD);
+        assert!(out[0].text.contains("Settings") || out[0].text.contains("Cài đặt"), "{}", out[0].text);
+        assert!(convo.0.is_empty(), "a failed turn is not remembered");
+        let asked: Vec<Value> = r.t.log.tail(0, 1000).into_iter().filter(|v| v["type"] == "phone.asked").collect();
+        assert_eq!(asked.len(), 2);
+        assert_eq!((asked[0]["data"]["ok"].as_bool(), asked[1]["data"]["error"].as_str()), (Some(false), Some("boom")));
+        assert!(asked[0]["data"]["ms"].is_u64());
     }
 
     #[test]
