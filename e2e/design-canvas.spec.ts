@@ -47,6 +47,46 @@ test("Screens canvas: a frame is picked from the layers or the address, its node
   expect(after!.x - before!.x).toBe(0);
 });
 
+test("Screens canvas: the theme switch shows every frame in another theme of the app, light or dark, and the choice is kept in the address", async ({
+  page,
+}) => {
+  await page.goto("/docs/design/index.html#settings.worktree");
+  const frame = page.frameLocator('.frame[data-id="settings.worktree"] iframe');
+  await expect(frame.locator("html")).toHaveClass(/dark/);
+  await page.getByLabel("Theme of the frames").selectOption("paper");
+  expect(page.url()).toContain("theme=paper");
+  expect(page.url()).toContain("#settings.worktree");
+  await expect(frame.locator("html")).not.toHaveClass(/dark/);
+  await expect(frame.locator("html")).toHaveAttribute("data-theme", "paper");
+  expect(await frame.locator("html").evaluate((e) => getComputedStyle(e).getPropertyValue("--background").trim())).toBe("#f4efe6");
+  // opened with the theme in the address, the frames start in it
+  await page.goto("/docs/design/index.html?theme=ink#settings.worktree");
+  await expect(page.getByLabel("Theme of the frames")).toHaveValue("ink");
+  await expect(page.frameLocator('.frame[data-id="settings.worktree"] iframe').locator("html")).toHaveAttribute("data-theme", "ink");
+});
+
+test("Screens canvas: the coverage counts every flow, and each formal AC opens with its outcome and the frames that show it", async ({ page }) => {
+  await page.goto("/docs/design/index.html");
+  await expect(page.locator("#covsum")).toContainText("FRD ACs:");
+  await page.locator("#covsum").click();
+  await expect(page.locator("#covbody")).toContainText("Host");
+  await expect(page.locator("#acsum")).toContainText("Formal ACs (28)");
+  await page.locator("#acsum").click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await page.locator('[data-ac="SC-P4.1"]').click();
+  await expect(inspector).toContainText("not built");
+  await expect(inspector).toContainText("Amend last commit + sign-off options");
+  // an AC points at its frames, and a frame at its ACs
+  await page.locator('[data-ac="P0-AC7"]').click();
+  await inspector.getByText("host.lifecycle.quit", { exact: true }).click();
+  await expect(inspector).toContainText("host.lifecycle.quit");
+  await inspector.getByText("P0-AC7", { exact: true }).click();
+  await expect(inspector).toContainText("Acceptance criterion");
+  // the search finds an AC by its outcome or id
+  await page.getByLabel("Search screens").fill("p0-ac3");
+  await expect(page.locator(".layer:visible")).toHaveCount(1);
+});
+
 test("Settings › Screens shows the canvas in the app, under Design system", async ({ page }) => {
   await installTauri(page, {} as any);
   await page.goto("/");

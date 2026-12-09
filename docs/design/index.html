@@ -19,6 +19,11 @@
   .layer { display: flex; justify-content: space-between; gap: 8px; padding: 5px 12px 5px 24px; cursor: pointer; }
   .layer:hover { background: #2b2b33; }
   .layer.on { background: #34346a; }
+  #covbody, #acs { padding: 0 0 8px; }
+  #covbody div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 12px 3px 24px; color: var(--muted); }
+  #covbody b { color: var(--fg); font-weight: 500; }
+  .layer.ac { flex-direction: column; gap: 1px; } .layer.ac small { font-family: inherit; }
+  .out { font-size: 10px; letter-spacing: .04em; text-transform: uppercase; } .out.shown { color: #5fd49a; } .out.partial { color: #e8b45a; } .out.none { color: var(--muted); } .out.notbuilt { color: #ef7b7b; }
   .layer small { color: var(--muted); font-family: ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #view { position: fixed; left: 240px; right: 0; top: 0; bottom: 0; cursor: default; overflow: hidden; outline: 0;
     background-image: radial-gradient(#2c2c34 1px, transparent 1px); background-size: 24px 24px; }
@@ -39,10 +44,12 @@
   #bar button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 4px 9px; border-radius: 5px; }
   #bar button:hover { background: var(--line); }
   #pct { min-width: 46px; text-align: center; color: var(--muted); }
-  dl { margin: 0 0 12px; } dt { color: var(--muted); margin: 8px 0 2px; } dd { margin: 0; user-select: text; word-break: break-all; }
+  #bar select { background: var(--bg); border: 1px solid var(--line); color: inherit; font: inherit; border-radius: 5px; padding: 3px 6px; margin-left: 2px; }
+  dl { margin: 0 0 12px; } dt { color: var(--muted); margin: 8px 0 2px; } dd { margin: 0; user-select: text; word-break: break-all; } dd.txt { word-break: normal; overflow-wrap: anywhere; }
   .copy { display: flex; gap: 6px; align-items: center; justify-content: space-between; }
   .copy button, .chip { background: var(--bg); border: 1px solid var(--line); color: var(--fg); border-radius: 5px; font: inherit; cursor: pointer; padding: 2px 8px; }
   .copy button:hover { border-color: var(--accent); }
+  .chip.pick { cursor: pointer; } .chip.pick:hover { border-color: var(--accent); }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; } .chip { cursor: default; font-family: ui-monospace, Menlo, monospace; }
   #menu { position: fixed; z-index: 5; display: none; min-width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 32px #000a; }
   #menu div { display: flex; justify-content: space-between; gap: 24px; padding: 6px 10px; border-radius: 5px; cursor: pointer; } #menu div:hover { background: #34346a; } #menu span { color: var(--muted); }
@@ -51,12 +58,15 @@
 </style>
 </head>
 <body>
-<nav id="layers"><h3>Screens</h3><input id="q" type="search" placeholder="Search by name, node ID or flow" aria-label="Search screens"><div id="tree"></div></nav>
+<nav id="layers"><h3>Screens</h3><input id="q" type="search" placeholder="Search by name, node ID or flow" aria-label="Search screens"><details id="cov"><summary id="covsum"></summary><div id="covbody"></div></details><details id="acd"><summary id="acsum"></summary><div id="acs"></div></details><div id="tree"></div></nav>
 <div id="view" tabindex="0" aria-label="Canvas"><div id="world"></div></div>
 <aside id="inspector" aria-label="Inspector"></aside>
-<div id="bar"><button id="out" title="Zoom out (Cmd -)">−</button><span id="pct">100%</span><button id="in" title="Zoom in (Cmd +)">+</button><button id="fit" title="Zoom to fit all (Shift 1)">Fit</button><button id="zsel" title="Zoom to selection (Shift 2)">Selection</button></div>
+<div id="bar"><button id="out" title="Zoom out (Cmd -)">−</button><span id="pct">100%</span><button id="in" title="Zoom in (Cmd +)">+</button><button id="fit" title="Zoom to fit all (Shift 1)">Fit</button><button id="zsel" title="Zoom to selection (Shift 2)">Selection</button><select id="theme" aria-label="Theme of the frames" title="Theme of the frames"></select></div>
 <div id="menu"></div><div id="toast"></div>
 <script src="manifest.js"></script>
+<script src="theme.js"></script>
+<script src="flows.js"></script>
+<script src="acs.js"></script>
 <script>
 // A read-only canvas of the app's screens (IKE-238): view them, move around as in Figma, and copy a node. Nothing is edited here.
 // Each frame is one screen state saved from mock data by e2e/capture-design-*.spec.ts. Its node id (docs/design/manifest.js) is never
@@ -70,6 +80,10 @@ const rows = [...new Set(FRAMES.map((f) => f[1]))];
 const pos = (f) => [FRAMES.filter((r) => r[1] === f[1]).indexOf(f) * (W + GAP), rows.indexOf(f[1]) * ROW];
 const view = $("view"), world = $("world");
 let s = 0.5, px = 40, py = 100, sel = null;
+// the theme of the frames: each frame applies it itself (frames/<id>.html?theme=<id>, docs/design/theme.js); the page keeps it in ?theme=
+let theme = new URLSearchParams(location.search).get("theme");
+if (!DESIGN_THEMES[theme]) theme = DESIGN_DEFAULT_THEME;
+const src = (id) => `frames/${id}.html?theme=${theme}`;
 const els = new Map();
 
 rows.forEach((t, i) => world.insertAdjacentHTML("beforeend", `<div class="section" style="left:0;top:${i * ROW - 90}px">${t}</div>`));
@@ -77,6 +91,31 @@ for (const f of FRAMES) {
   const [id, m, n, , flows] = f, [x, y] = pos(f);
   world.insertAdjacentHTML("beforeend", `<div class="frame" data-id="${id}" style="left:${x}px;top:${y}px"><b>${m} / ${n}</b><div class="box" style="width:${W}px;height:${H}px"><div class="ph">${n}</div></div></div>`);
   els.set(id, world.lastElementChild);
+}
+// coverage: every flow of an FRD is an AC; the flows are counted from the flow pages and FRDs (flows.js), the formal ACs from acs.js
+const pageName = (page) => FRAMES.find((f) => f[3] === page)[1];
+const cov = Object.entries(FLOW_IDS).map(([page, all]) => {
+  const shown = new Set(FRAMES.filter((f) => f[3] === page).flatMap((f) => f[4]));
+  return [pageName(page), all.length, all.filter((i) => shown.has(i)).length, all.filter((i) => !shown.has(i) && NO_UI.some((n) => n[0] === page && n[1] === i)).length];
+});
+const sum = (i) => cov.reduce((a, r) => a + r[i], 0);
+$("covsum").textContent = `FRD ACs: ${sum(2)} shown, ${sum(3)} explained of ${sum(1)}`;
+$("covbody").innerHTML = cov.map((r) => `<div><span>${r[0]}</span><span><b>${r[2]}</b> shown · ${r[3]} explained · ${r[1]} flows</span></div>`).join("");
+const OUT = { shown: "shown", partial: "partial", none: "no screen", "not built": "not built" };
+const outClass = (o) => o.replace(" ", "");
+const acFrames = (a) => [...new Set([...a[4], ...FRAMES.filter((f) => a[3].some(([p, fl]) => f[3] === p && f[4].includes(fl))).map((f) => f[0])])];
+const count = (o) => ACS.filter((a) => a[2] === o).length;
+$("acsum").textContent = `Formal ACs (${ACS.length}): ${count("shown")} shown, ${count("partial")} partial, ${count("none")} no screen, ${count("not built")} not built`;
+$("acs").innerHTML = ACS.map((a) => `<div class="layer ac" data-ac="${a[0]}" data-q="${(a[0] + " " + a[1] + " " + a[2]).toLowerCase()}"><span>${a[1]}</span><small><span class="out ${outClass(a[2])}">${OUT[a[2]]}</span> · ${a[0]}</small></div>`).join("");
+function showAc(id) {
+  const a = ACS.find((r) => r[0] === id), src = Object.entries(AC_SOURCES).find(([k]) => id.startsWith(k))[1];
+  sel = null; for (const e of els.values()) e.classList.remove("on");
+  document.querySelectorAll(".layer").forEach((l) => l.classList.toggle("on", l.dataset.ac === id));
+  document.body.classList.add("sel");
+  $("inspector").innerHTML = `<h3>Acceptance criterion</h3><dl><dt>ID</dt><dd><code>${a[0]}</code></dd><dt>Title</dt><dd class="txt">${a[1]}</dd><dt>Outcome</dt><dd><span class="out ${outClass(a[2])}">${OUT[a[2]]}</span></dd>` +
+    `<dt>The spec says</dt><dd class="txt">${a[6]}</dd><dt>Source</dt><dd>${src}</dd>${a[5] ? `<dt>Note</dt><dd class="txt">${a[5]}</dd>` : ""}` +
+    `<dt>Frames</dt><dd class="chips">${acFrames(a).map((f) => `<span class="chip pick" data-frame="${f}">${f}</span>`).join("") || "none"}</dd></dl>`;
+  history.replaceState(null, "", location.pathname + location.search);
 }
 // the layers: a frame row per frame, grouped by module
 $("tree").innerHTML = rows.map((r) => `<details open><summary>${r}</summary>${FRAMES.filter((f) => f[1] === r).map((f) => `<div class="layer" data-id="${f[0]}" data-q="${(f[0] + " " + f[2] + " " + f[4].join(" ")).toLowerCase()}"><span>${f[2]}</span><small>${f[0]}</small></div>`).join("")}</details>`).join("");
@@ -91,7 +130,7 @@ const apply = () => {
     const box = els.get(f[0]).querySelector(".box");
     if (box.querySelector("iframe") || s < MIN_LOAD) continue;
     const [x, y] = pos(f), l = px + x * s, t = py + y * s;
-    if (l < r.width + 400 && l + W * s > -400 && t < r.height + 400 && t + H * s > -400) box.innerHTML = `<iframe src="frames/${f[0]}.html" width="${W}" height="${H}" title="${f[2]}"></iframe>`;
+    if (l < r.width + 400 && l + W * s > -400 && t < r.height + 400 && t + H * s > -400) box.innerHTML = `<iframe src="${src(f[0])}" width="${W}" height="${H}" title="${f[2]}"></iframe>`;
   }
 };
 const zoomAt = (k, cx = view.clientWidth / 2, cy = view.clientHeight / 2) => {
@@ -124,8 +163,8 @@ function select(id, zoom) {
   $("inspector").innerHTML = f
     ? `<h3>${f[1]}</h3><dl><dt>Name</dt><dd>${f[2]}</dd><dt>Node ID</dt><dd class="copy"><code>${f[0]}</code><button data-copy="id">Copy</button></dd>` +
       `<dt>Link</dt><dd class="copy"><span>#${f[0]}</span><button data-copy="link">Copy</button></dd><dt>Size</dt><dd>${W} × ${H}</dd>` +
-      `<dt>Flows shown</dt><dd class="chips">${f[4].map((x) => `<span class="chip">${x}</span>`).join("")}</dd><dt>Flow page</dt><dd>docs/${f[3]}.${f[3].startsWith("frd/") ? "md" : "html"}</dd>` +
-      `<dt>Frame file</dt><dd><a href="frames/${f[0]}.html" target="_blank">frames/${f[0]}.html</a></dd></dl>`
+      `<dt>Flows shown</dt><dd class="chips">${f[4].map((x) => `<span class="chip">${x}</span>`).join("")}</dd><dt>Formal ACs</dt><dd class="chips">${ACS.filter((a) => acFrames(a).includes(f[0])).map((a) => `<span class="chip pick" data-ac="${a[0]}">${a[0]}</span>`).join("") || "none"}</dd><dt>Flow page</dt><dd>docs/${f[3]}.${f[3].startsWith("frd/") ? "md" : "html"}</dd>` +
+      `<dt>Frame file</dt><dd><a href="${src(f[0])}" target="_blank">frames/${f[0]}.html</a></dd></dl>`
     : "";
   history.replaceState(null, "", id ? "#" + id : location.pathname + location.search);
   if (zoom) fitSel();
@@ -169,9 +208,14 @@ view.addEventListener("contextmenu", (e) => {
 });
 $("menu").addEventListener("click", (e) => {
   const a = e.target.closest("[data-a]")?.dataset.a; $("menu").style.display = "none";
-  if (a === "id") copy(sel, "Node ID"); else if (a === "link") copy(link(sel), "Link"); else if (a === "zoom") fitSel(); else if (a === "open") window.open(`frames/${sel}.html`, "_blank");
+  if (a === "id") copy(sel, "Node ID"); else if (a === "link") copy(link(sel), "Link"); else if (a === "zoom") fitSel(); else if (a === "open") window.open(src(sel), "_blank");
 });
-$("inspector").addEventListener("click", (e) => { const k = e.target.dataset?.copy; if (k) copy(k === "id" ? sel : link(sel), k === "id" ? "Node ID" : "Link"); });
+$("inspector").addEventListener("click", (e) => {
+  const d = e.target.dataset ?? {};
+  if (d.frame) select(d.frame, true); else if (d.ac) showAc(d.ac);
+  else if (d.copy) copy(d.copy === "id" ? sel : link(sel), d.copy === "id" ? "Node ID" : "Link");
+});
+$("acs").addEventListener("click", (e) => { const l = e.target.closest("[data-ac]"); if (l) showAc(l.dataset.ac); });
 $("tree").addEventListener("click", (e) => { const l = e.target.closest(".layer"); if (l) select(l.dataset.id, true); });
 $("q").addEventListener("input", (e) => {
   const q = e.target.value.trim().toLowerCase();
@@ -199,6 +243,14 @@ $("in").onclick = () => zoomAt(1.25);
 $("out").onclick = () => zoomAt(0.8);
 $("fit").onclick = fitAll;
 $("zsel").onclick = fitSel;
+$("theme").innerHTML = Object.entries(DESIGN_THEMES).map(([id, t]) => `<option value="${id}">${t.name}</option>`).join("");
+$("theme").value = theme;
+$("theme").onchange = (e) => {
+  theme = e.target.value;
+  const u = new URL(location.href); u.searchParams.set("theme", theme); history.replaceState(null, "", u);
+  document.querySelectorAll(".frame iframe").forEach((i) => (i.src = src(i.closest(".frame").dataset.id)));
+  e.target.blur(); view.focus();
+};
 addEventListener("resize", apply);
 addEventListener("hashchange", () => { const id = decodeURIComponent(location.hash.slice(1)); if (els.has(id)) select(id, true); });
 

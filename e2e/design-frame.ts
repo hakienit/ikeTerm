@@ -50,7 +50,7 @@ export async function saveFrame(page: Page, id: string, shows: Record<string, Lo
   writeFileSync(`${FRAMES}/css/${sheet}`, css);
   writeFileSync(
     `${FRAMES}/${id}.html`,
-    `<!doctype html><html lang="en" class="${page_.cls}" style="${page_.style}"><head><meta charset="utf-8"><meta name="shows" content="${shown}"><link rel="stylesheet" href="css/${sheet}"></head>${page_.body}<script>document.querySelectorAll("[data-scroll-top]").forEach((e) => (e.scrollTop = +e.dataset.scrollTop));</script></html>`,
+    `<!doctype html><html lang="en" class="${page_.cls}" style="${page_.style}"><head><meta charset="utf-8"><meta name="shows" content="${shown}"><link rel="stylesheet" href="css/${sheet}"><script src="../theme.js"></script></head>${page_.body}<script>document.querySelectorAll("[data-scroll-top]").forEach((e) => (e.scrollTop = +e.dataset.scrollTop));</script></html>`,
   );
 }
 

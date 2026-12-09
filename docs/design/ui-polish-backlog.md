@@ -27,3 +27,10 @@ FRDs 08–12 (host, runtime, remote, extensions, api) have no flow page, so thei
 - The auto-recovery countdown of the host-lost banner (FR-H1) needs a fake clock and is not a frame; the host that did not start is (`host.lifecycle.down`).
 - Phone page for phones (FR-P7) is a web page of the host, not an app screen: the frames show its Settings side (code, devices, PIN, home network), not the page itself.
 - A frame keeps the scroll position of a panel now (`data-scroll-top`), so a control below the fold of a long Settings page is shown. Frames saved before this show the top of the page.
+
+## Themes and formal ACs on the canvas (2026-12-09)
+
+- The canvas has a theme switch (`docs/design/theme.js`, generated from `src/lib/themes.ts`): every frame can be opened as `frames/<id>.html?theme=<theme>`. Looked at by eye: Paper Light (the only light theme) on a sample from every module, Frost Glass and Ink Mono on two frames. Amber and Dusk are generated and load, but nobody looked at them. No hard-coded dark surface found. A script that flags large dark surfaces in Paper Light gave false positives only (translucent colours). In a frame the terminal text keeps the colours xterm painted (the cursor stays indigo); the theme's own background and text colour are laid over it.
+- `docs/design/acs.js` maps the 28 formal ACs (p0-host-spec section 14, product-goal-v2-discovery section 4.9, source-control-spec) to frames: 12 shown, 10 partial, 5 no screen (each names its test or CI job), 1 not built (amend and sign-off, `SC-P4.1`). `npm run check` compares the file with the three specs.
+- Every FRD flow is an AC; the canvas counts them from `docs/design/flows.js` (408 flows: 384 shown, 24 explained).
+- Not mapped: requirement lists with no AC (PLAN.md, product-goal-v2.1.md M1-M9, p1-p7, P8, p9-spec.md).
