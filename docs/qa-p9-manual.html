@@ -49,7 +49,7 @@
 <tr><td>3</td><td>Cảnh báo Funnel của trang điện thoại (QA P8 mục 9)</td>
 <td><ol><li>Khi Funnel chỉ mở cổng webhook (mục 2), mở Cài đặt › Tích hợp › Điện thoại.</li><li>Chạy thêm Funnel cho cổng 443 của trang điện thoại, mở lại mục đó.</li></ol></td>
 <td>Lúc đầu không có cảnh báo Funnel cho trang điện thoại. Khi cổng 443 mở ra Internet thì có cảnh báo, kèm số cổng.</td>
-<td>Anh</td><td class="st todo">Chưa chạy</td></tr>
+<td>Anh</td><td class="st todo">Đạt (bản 0.0.15, 2026-12-09): bật "Page on the phone" (cổng 47822), lúc đầu chỉ Funnel 8443 của webhook thì không có cảnh báo. Chạy tailscale funnel --bg --https=443 http://127.0.0.1:47822, bấm Check again: hiện chữ đỏ "Funnel puts the phone page on the public Internet (port 443)" kèm số cổng. Sau đó tắt Funnel 443 và tắt lại "Page on the phone".</td></tr>
 <tr><td>4</td><td>Bot Discord: cài và gắn tài khoản</td>
 <td><ol><li>Tạo ứng dụng và bot trong Discord Developer Portal, chép token. Không đặt Interactions Endpoint URL: có nó thì nút Duyệt không chạy, phải gõ mã.</li><li>Mời bot vào một server của anh, hoặc cài vào tài khoản, để nhắn riêng được cho bot.</li><li>Cài đặt › Tích hợp › Điện thoại › Bot điện thoại: dán Token bot, Bật bot.</li><li>Bấm tạo Mã gắn, gửi mã cho bot trong tin nhắn riêng.</li></ol></td>
 <td>Bot trả lời lời chào rồi nhận mã. "Tài khoản đã gắn" hiện tài khoản. Mã sai 5 lần thì việc gắn bị hủy. Token không có trong log của host.</td>
