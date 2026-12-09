@@ -45,7 +45,11 @@ unreachable, so this page stands in for the ticket until it works.</p>
   <tr><td>5</td><td>Markdown prose sizes in <code>em</code></td><td class="s no">Kept</td>
     <td>Deliberate typography of rendered Markdown (headings 1.6, 1.25, 1.05 em). Not part of the UI type scale.</td></tr>
   <tr><td>6</td><td>Spacing and states</td><td class="s open">Open</td>
-    <td>Not measurable by script. Needs a pass by eye on the frames, view by view. First sweep of 12 contact sheets (Agents, Monitor, Source Control) found nothing off.</td></tr>
+    <td>Not measurable by script. Needs a pass by eye on the frames, view by view. First sweep of 12 contact sheets (Agents, Monitor, Source Control) found nothing off. The 66 frames of FRDs 08–12 (host, runtime, remote hosts, extensions, API and phone) were looked at too: two things found, see items 7 and 8.</td></tr>
+  <tr><td>7</td><td>Run workflow dialog: "This host has no workflows" alert squeezed the text</td><td class="s done">Done</td>
+    <td>The text sat in a column about 60 px wide beside the import button. The button now sits under the text (<code>WorkflowRunsView.tsx</code>, className only).</td></tr>
+  <tr><td>8</td><td>Phone page steps showed <code>&lt;tên máy&gt;.ts.net</code> in Vietnamese in the English app</td><td class="s done">Done</td>
+    <td>The placeholder goes through <code>tr()</code> and uses the existing key <code>&lt;tên máy của host&gt;.ts.net</code> (<code>PhoneWeb.tsx</code>). A string, not a layout change.</td></tr>
 </table>
 
 <h2>Checks per step</h2>

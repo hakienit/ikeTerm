@@ -124,7 +124,7 @@ function select(id, zoom) {
   $("inspector").innerHTML = f
     ? `<h3>${f[1]}</h3><dl><dt>Name</dt><dd>${f[2]}</dd><dt>Node ID</dt><dd class="copy"><code>${f[0]}</code><button data-copy="id">Copy</button></dd>` +
       `<dt>Link</dt><dd class="copy"><span>#${f[0]}</span><button data-copy="link">Copy</button></dd><dt>Size</dt><dd>${W} × ${H}</dd>` +
-      `<dt>Flows shown</dt><dd class="chips">${f[4].map((x) => `<span class="chip">${x}</span>`).join("")}</dd><dt>Flow page</dt><dd>docs/${f[3]}.html</dd>` +
+      `<dt>Flows shown</dt><dd class="chips">${f[4].map((x) => `<span class="chip">${x}</span>`).join("")}</dd><dt>Flow page</dt><dd>docs/${f[3]}.${f[3].startsWith("frd/") ? "md" : "html"}</dd>` +
       `<dt>Frame file</dt><dd><a href="frames/${f[0]}.html" target="_blank">frames/${f[0]}.html</a></dd></dl>`
     : "";
   history.replaceState(null, "", id ? "#" + id : location.pathname + location.search);

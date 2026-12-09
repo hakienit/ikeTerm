@@ -16,12 +16,18 @@ export const FRAMES = process.env.OUT ?? "docs/design/frames";
  * and the ids are written into the file (`<meta name="shows">`), where scripts/design.mjs compares them with the manifest.
  */
 export async function saveFrame(page: Page, id: string, shows: Record<string, Locator>) {
-  for (const [flow, control] of Object.entries(shows)) await expect(control.first(), `${id}: ${flow}`).toBeVisible();
+  for (const [flow, control] of Object.entries(shows)) {
+    await expect(control.first(), `${id}: ${flow}`).toBeVisible();
+    // a control below the fold of a scrolling page is brought into view: the frame keeps the scroll position
+    await control.first().scrollIntoViewIfNeeded();
+  }
   const shown = Object.keys(shows).sort().join(" ");
   const page_ = await page.evaluate(() => {
     // a typed value and a ticked box live in the element's properties, not in its markup
     document.querySelectorAll("input").forEach((i) => (i.setAttribute("value", i.value), i.toggleAttribute("checked", i.checked)));
     document.querySelectorAll("textarea").forEach((t) => (t.textContent = t.value));
+    // a scrolled panel: the scroll position is kept in the frame, which sets it again when it loads
+    document.querySelectorAll("*").forEach((e) => e.scrollTop > 0 && e.setAttribute("data-scroll-top", String(e.scrollTop)));
     const css = [...document.styleSheets]
       .map((s) => {
         try {
@@ -44,7 +50,7 @@ export async function saveFrame(page: Page, id: string, shows: Record<string, Lo
   writeFileSync(`${FRAMES}/css/${sheet}`, css);
   writeFileSync(
     `${FRAMES}/${id}.html`,
-    `<!doctype html><html lang="en" class="${page_.cls}" style="${page_.style}"><head><meta charset="utf-8"><meta name="shows" content="${shown}"><link rel="stylesheet" href="css/${sheet}"></head>${page_.body}</html>`,
+    `<!doctype html><html lang="en" class="${page_.cls}" style="${page_.style}"><head><meta charset="utf-8"><meta name="shows" content="${shown}"><link rel="stylesheet" href="css/${sheet}"></head>${page_.body}<script>document.querySelectorAll("[data-scroll-top]").forEach((e) => (e.scrollTop = +e.dataset.scrollTop));</script></html>`,
   );
 }
 

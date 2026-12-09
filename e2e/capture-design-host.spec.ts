@@ -1,0 +1,137 @@
+import { expect, test, type Page } from "@playwright/test";
+import { bootApp, saveFrame, t } from "./design-frame";
+import { type Fake } from "./mock";
+
+/**
+ * Not a test: IKE-238. Saves the frames of FRD 8, Host (docs/design/manifest.js), from mock data only: the sandbox card and the
+ * Desktops of Settings › Agent, what quitting does, and the banner of a host that did not start. A frame is saved only when the
+ * control of every requirement it is listed for is on the screen.
+ * Run: `CAPTURE=1 npx playwright test capture-design-host --workers=1`.
+ */
+test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/design/frames");
+test.use({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1, locale: "en-US" });
+
+const wf = { id: "wf-a", name: "Build", description: "", stages: 1, steps: 1, builtin: false };
+const runs = { hostWorkflows: true, wfWorkflows: [wf], wfRuns: [] } as Fake;
+const key = (publicKey: string, label: string, accepted: boolean) => ({ publicKey, label, accepted, addedAt: "2026-12-07T00:00:00Z" });
+
+async function agentSettings(page: Page, fake: Fake = {}) {
+  await bootApp(page, { ...runs, ...fake } as Fake);
+  await page
+    .getByRole("button", { name: t("Cài đặt"), exact: true })
+    .first()
+    .click();
+  await page
+    .getByRole("navigation", { name: t("Mục cài đặt") })
+    .getByRole("button", { name: "Agent", exact: true })
+    .click();
+  await page.waitForTimeout(500);
+}
+/** The Run workflow dialog of Agents › Workflows. */
+async function runDialog(page: Page) {
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("group", { name: t("Chế độ xem") })
+    .getByRole("button", { name: "Agents" })
+    .click();
+  await page
+    .getByRole("group", { name: t("Cách xem"), exact: true })
+    .getByRole("button", { name: "Workflows", exact: true })
+    .click();
+  await page
+    .getByTestId("workflow-runs")
+    .getByRole("button", { name: t("Chạy quy trình") })
+    .click();
+  return page.getByRole("dialog");
+}
+
+test("host.sandbox.on", async ({ page }) => {
+  await agentSettings(page);
+  await expect(page.getByRole("switch", { name: t("Sandbox") })).toBeChecked();
+  await saveFrame(page, "host.sandbox.on", { "FR-H5": page.getByRole("textbox", { name: t("Domain được ra mạng") }) });
+});
+
+test("host.sandbox.off-confirm", async ({ page }) => {
+  await agentSettings(page);
+  await page.getByRole("switch", { name: t("Sandbox") }).click();
+  await saveFrame(page, "host.sandbox.off-confirm", { "FR-H5": page.getByRole("dialog").getByRole("button", { name: t("Tắt"), exact: true }) });
+});
+
+test("host.sandbox.unfenced", async ({ page }) => {
+  await agentSettings(page, { sandbox: { off: true, onlyFenced: true } } as any);
+  await saveFrame(page, "host.sandbox.unfenced", { "FR-H5": page.getByTestId("sandbox-unfenced") });
+});
+
+test("host.sandbox.missing", async ({ page }) => {
+  await agentSettings(page, { sandbox: { missing: "userns" } } as any);
+  await saveFrame(page, "host.sandbox.missing", { "FR-H5": page.getByTestId("sandbox-unfenced") });
+});
+
+test("host.sandbox.windows", async ({ page }) => {
+  await agentSettings(page, { sandbox: { missing: "windows" } } as any);
+  await saveFrame(page, "host.sandbox.windows", { "FR-H5": page.getByTestId("sandbox-unfenced") });
+});
+
+test("host.sandbox.run-warning", async ({ page }) => {
+  await bootApp(page, { ...runs, sandbox: { off: true } } as any);
+  await page
+    .getByRole("button", { name: t("Cài đặt"), exact: true })
+    .first()
+    .click();
+  const dialog = await runDialog(page);
+  await saveFrame(page, "host.sandbox.run-warning", { "FR-H5": dialog.getByTestId("sandbox-warning") });
+});
+
+test("host.desktops.list", async ({ page }) => {
+  await agentSettings(page, {
+    desktop: { state: "accepted", me: "k1", keys: [key("k1", "Mac", true), key("k2", "Mac (dev)", false), key("k3", "Old", true)] },
+  } as any);
+  await expect(page.getByTestId("desktop-key")).toHaveCount(3);
+  await saveFrame(page, "host.desktops.list", { "FR-H3": page.getByTestId("desktop-key").nth(1) });
+});
+
+test("host.desktops.remove-confirm", async ({ page }) => {
+  await agentSettings(page, { desktop: { state: "accepted", me: "k1", keys: [key("k1", "Mac", true), key("k3", "Old", true)] } } as any);
+  await page
+    .getByTestId("desktop-key")
+    .nth(1)
+    .getByRole("button", { name: t("Bỏ") })
+    .click();
+  await saveFrame(page, "host.desktops.remove-confirm", { "FR-H3": page.getByRole("dialog").getByRole("button", { name: t("Bỏ"), exact: true }) });
+});
+
+test("host.desktops.unaccepted", async ({ page }) => {
+  await bootApp(page, { ...runs, desktop: { state: "waiting", keys: [] } } as any);
+  const dialog = await runDialog(page);
+  await saveFrame(page, "host.desktops.unaccepted", { "FR-H3": dialog.getByTestId("desktop-unaccepted") });
+});
+
+test("host.lifecycle.settings", async ({ page }) => {
+  await agentSettings(page);
+  await saveFrame(page, "host.lifecycle.settings", {
+    "FR-H1": page.getByRole("switch", { name: t("Host tự chạy khi đăng nhập") }),
+  });
+});
+
+test("host.lifecycle.quit", async ({ page }) => {
+  await agentSettings(page);
+  await saveFrame(page, "host.lifecycle.quit", { "FR-H1": page.getByRole("group", { name: t("Khi thoát app mà terminal còn chạy") }) });
+});
+
+test("host.lifecycle.down", async ({ page }) => {
+  await bootApp(page, { hostDown: "no data folder or executable" } as any);
+  await expect(page.getByTestId("host-lost-banner")).toContainText("no data folder or executable", { timeout: 8000 });
+  await saveFrame(page, "host.lifecycle.down", { "FR-H1": page.getByTestId("host-lost-banner").getByRole("button", { name: t("Thử lại") }) });
+});
+
+test("host.lifecycle.autostart-error", async ({ page }) => {
+  await bootApp(page, { hostAutostartError: "systemctl: no systemd here" } as any);
+  await page
+    .getByRole("button", { name: t("Cài đặt"), exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await page.getByRole("switch", { name: t("Host tự chạy khi đăng nhập") }).click();
+  await page.getByRole("button", { name: t("Lưu"), exact: true }).click();
+  await saveFrame(page, "host.lifecycle.autostart-error", { "FR-H1": page.getByText(/systemctl: no systemd here/) });
+});

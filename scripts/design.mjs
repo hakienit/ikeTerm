@@ -8,8 +8,10 @@ const root = new URL("../", import.meta.url);
 const read = (p) => readFileSync(new URL(p, root), "utf8").replace(/\r\n/g, "\n");
 const { DONE, FRAMES, NO_UI } = vm.runInNewContext(`${read("docs/design/manifest.js")}\n({ DONE, FRAMES, NO_UI })`);
 
-/** The ids of the flows of a flow page, read as scripts/frd.mjs reads them. */
+/** The ids of the flows of a flow page, read as scripts/frd.mjs reads them. A page `frd/<name>` (FRDs 08–12, which have no flow page) is
+ * the FRD itself: its flows are its requirements, the `### FR-…` headings. */
 function flowIds(page) {
+  if (page.startsWith("frd/")) return [...read(`docs/${page}.md`).matchAll(/^### (FR-[A-Z]+\d+)\./gm)].map((m) => m[1]);
   const html = read(`docs/${page}.html`);
   const a = html.indexOf("const GROUPS = ");
   const b = html.indexOf("\n];", html.indexOf("const FLOWS = ["));
@@ -26,6 +28,11 @@ const MODULES = {
   browser: ["Browser", "browser"],
   preview: ["Browser", "browser"],
   settings: ["Settings", "settings"],
+  host: ["Host", "frd/08-host"],
+  runtime: ["Runtime", "frd/09-runtime"],
+  remote: ["Remote hosts", "frd/10-remote"],
+  extensions: ["Extensions", "frd/11-extensions"],
+  api: ["API and phone", "frd/12-api"],
 };
 const savedFlows = (id) => read(`docs/design/frames/${id}.html`).match(/<meta name="shows" content="([^"]*)">/)?.[1];
 const listed = new Set(FRAMES.map((f) => f[0]));

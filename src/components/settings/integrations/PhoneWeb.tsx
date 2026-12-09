@@ -221,7 +221,7 @@ export function PhoneWeb() {
                 <ol className="grid list-decimal gap-1 pl-5 text-muted-foreground">
                   <li>{tr("Cài Tailscale trên máy này và trên điện thoại, đăng nhập cùng một tài khoản.")}</li>
                   <li>{tr("Chạy lệnh dưới đây trên máy này. Nếu Tailscale hỏi bật HTTPS cho tailnet, làm theo nó.")}</li>
-                  <li>{tr("Mở {url} trên điện thoại.", { url: `https://${state.tsName || ts?.name || "<tên máy>.ts.net"}` })}</li>
+                  <li>{tr("Mở {url} trên điện thoại.", { url: `https://${state.tsName || ts?.name || tr("<tên máy của host>.ts.net")}` })}</li>
                   <li>
                     {tr(
                       "Cài như app trước khi gắn: trên iPhone, Safari › Chia sẻ › Thêm vào MH chính; trên Android, Chrome › menu › Cài đặt ứng dụng. Mở app đó rồi nhập mã gắn.",

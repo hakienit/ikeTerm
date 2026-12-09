@@ -733,9 +733,9 @@ export function StartDialog({
           {offerImport && (
             <Alert variant="warning" data-testid="host-needs-framework">
               <AlertTitle>{tr("Host này chưa có quy trình")}</AlertTitle>
-              <AlertDescription className="flex items-center gap-3 text-xs">
+              <AlertDescription className="flex flex-col items-start gap-2 text-xs">
                 <span>{tr("Nhập role và quy trình của ikeTerm vào host này một lần. Việc này ghi vào dữ liệu của host trên máy kia.")}</span>
-                <Button size="sm" variant="outline" className="ml-auto shrink-0" disabled={busy} onClick={() => void onImport(hostId)}>
+                <Button size="sm" variant="outline" className="shrink-0" disabled={busy} onClick={() => void onImport(hostId)}>
                   {tr("Nhập Framework vào host này")}
                 </Button>
               </AlertDescription>
