@@ -22,8 +22,9 @@
   #covbody, #acs { padding: 0 0 8px; }
   #covbody div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 12px 3px 24px; color: var(--muted); }
   #covbody b { color: var(--fg); font-weight: 500; }
+  .grp { padding: 8px 12px 2px; color: var(--muted); font-size: 11px; }
   .layer.ac { flex-direction: column; gap: 1px; } .layer.ac small { font-family: inherit; }
-  .out { font-size: 10px; letter-spacing: .04em; text-transform: uppercase; } .out.shown { color: #5fd49a; } .out.partial { color: #e8b45a; } .out.none { color: var(--muted); } .out.notbuilt { color: #ef7b7b; }
+  .out { font-size: 10px; letter-spacing: .04em; text-transform: uppercase; } .out.shown { color: #5fd49a; } .out.partial { color: #e8b45a; } .out.none { color: var(--muted); } .out.unchecked { color: #b58cf0; } .out.notbuilt { color: #ef7b7b; }
   .layer small { color: var(--muted); font-family: ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #view { position: fixed; left: 240px; right: 0; top: 0; bottom: 0; cursor: default; overflow: hidden; outline: 0;
     background-image: radial-gradient(#2c2c34 1px, transparent 1px); background-size: 24px 24px; }
@@ -101,19 +102,25 @@ const cov = Object.entries(FLOW_IDS).map(([page, all]) => {
 const sum = (i) => cov.reduce((a, r) => a + r[i], 0);
 $("covsum").textContent = `FRD ACs: ${sum(2)} shown, ${sum(3)} explained of ${sum(1)}`;
 $("covbody").innerHTML = cov.map((r) => `<div><span>${r[0]}</span><span><b>${r[2]}</b> shown · ${r[3]} explained · ${r[1]} flows</span></div>`).join("");
-const OUT = { shown: "shown", partial: "partial", none: "no screen", "not built": "not built" };
+const OUT = { shown: "shown", partial: "partial", none: "no screen", unchecked: "no check", "not built": "not built" };
+const srcOf = (id) => Object.entries(AC_SOURCES).find(([k]) => id.startsWith(k))[1];
 const outClass = (o) => o.replace(" ", "");
 const acFrames = (a) => [...new Set([...a[4], ...FRAMES.filter((f) => a[3].some(([p, fl]) => f[3] === p && f[4].includes(fl))).map((f) => f[0])])];
 const count = (o) => ACS.filter((a) => a[2] === o).length;
-$("acsum").textContent = `Formal ACs (${ACS.length}): ${count("shown")} shown, ${count("partial")} partial, ${count("none")} no screen, ${count("not built")} not built`;
-$("acs").innerHTML = ACS.map((a) => `<div class="layer ac" data-ac="${a[0]}" data-q="${(a[0] + " " + a[1] + " " + a[2]).toLowerCase()}"><span>${a[1]}</span><small><span class="out ${outClass(a[2])}">${OUT[a[2]]}</span> · ${a[0]}</small></div>`).join("");
+$("acsum").textContent = `Criteria (${ACS.length}): ${count("shown")} shown, ${count("partial")} partial, ${count("none")} no screen, ${count("unchecked")} no check, ${count("not built")} not built`;
+const acRow = (a) => `<div class="layer ac" data-ac="${a[0]}" data-q="${(a[0] + " " + a[1] + " " + a[2]).toLowerCase()}"><span>${a[1]}</span><small><span class="out ${outClass(a[2])}">${OUT[a[2]]}</span> · ${a[0]}</small></div>`;
+// grouped by source; where a source is only pinned by a line, a criterion added to it later is not caught
+$("acs").innerHTML = Object.entries(AC_SOURCES).map(([k, [label, , mode]]) => {
+  const rows = ACS.filter((a) => srcOf(a[0]) === AC_SOURCES[k]);
+  return `<div class="grp">${label} · ${rows.length}${mode === "anchor" ? " · new ones here are not caught" : ""}</div>${rows.map(acRow).join("")}`;
+}).join("");
 function showAc(id) {
-  const a = ACS.find((r) => r[0] === id), src = Object.entries(AC_SOURCES).find(([k]) => id.startsWith(k))[1];
+  const a = ACS.find((r) => r[0] === id), src = srcOf(id)[0];
   sel = null; for (const e of els.values()) e.classList.remove("on");
   document.querySelectorAll(".layer").forEach((l) => l.classList.toggle("on", l.dataset.ac === id));
   document.body.classList.add("sel");
   $("inspector").innerHTML = `<h3>Acceptance criterion</h3><dl><dt>ID</dt><dd><code>${a[0]}</code></dd><dt>Title</dt><dd class="txt">${a[1]}</dd><dt>Outcome</dt><dd><span class="out ${outClass(a[2])}">${OUT[a[2]]}</span></dd>` +
-    `<dt>The spec says</dt><dd class="txt">${a[6]}</dd><dt>Source</dt><dd>${src}</dd>${a[5] ? `<dt>Note</dt><dd class="txt">${a[5]}</dd>` : ""}` +
+    `<dt>The source says</dt><dd class="txt">${a[6]}</dd><dt>Source</dt><dd>${src}</dd>${a[5] ? `<dt>Note</dt><dd class="txt">${a[5]}</dd>` : ""}` +
     `<dt>Frames</dt><dd class="chips">${acFrames(a).map((f) => `<span class="chip pick" data-frame="${f}">${f}</span>`).join("") || "none"}</dd></dl>`;
   history.replaceState(null, "", location.pathname + location.search);
 }
@@ -163,7 +170,7 @@ function select(id, zoom) {
   $("inspector").innerHTML = f
     ? `<h3>${f[1]}</h3><dl><dt>Name</dt><dd>${f[2]}</dd><dt>Node ID</dt><dd class="copy"><code>${f[0]}</code><button data-copy="id">Copy</button></dd>` +
       `<dt>Link</dt><dd class="copy"><span>#${f[0]}</span><button data-copy="link">Copy</button></dd><dt>Size</dt><dd>${W} × ${H}</dd>` +
-      `<dt>Flows shown</dt><dd class="chips">${f[4].map((x) => `<span class="chip">${x}</span>`).join("")}</dd><dt>Formal ACs</dt><dd class="chips">${ACS.filter((a) => acFrames(a).includes(f[0])).map((a) => `<span class="chip pick" data-ac="${a[0]}">${a[0]}</span>`).join("") || "none"}</dd><dt>Flow page</dt><dd>docs/${f[3]}.${f[3].startsWith("frd/") ? "md" : "html"}</dd>` +
+      `<dt>Flows shown</dt><dd class="chips">${f[4].map((x) => `<span class="chip">${x}</span>`).join("")}</dd><dt>Criteria</dt><dd class="chips">${ACS.filter((a) => acFrames(a).includes(f[0])).map((a) => `<span class="chip pick" data-ac="${a[0]}">${a[0]}</span>`).join("") || "none"}</dd><dt>Flow page</dt><dd>docs/${f[3]}.${f[3].startsWith("frd/") ? "md" : "html"}</dd>` +
       `<dt>Frame file</dt><dd><a href="${src(f[0])}" target="_blank">frames/${f[0]}.html</a></dd></dl>`
     : "";
   history.replaceState(null, "", id ? "#" + id : location.pathname + location.search);

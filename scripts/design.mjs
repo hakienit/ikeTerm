@@ -93,6 +93,8 @@ function specAcs() {
   for (const m of p0.matchAll(/^\| (AC\d+) \| (.+?) \| [^|]+ \|$/gm)) out.set(`P0-${m[1]}`, m[2]);
   const disc = section(read("docs/product-goal-v2-discovery.md"), "### 4.9. ", "\n#");
   for (const m of disc.matchAll(/^(\d+)\. (.+)$/gm)) out.set(`DISC-4.9.${m[1]}`, m[2]);
+  // the milestones table of the v2.1 goal: the requirement is the second cell; the status in the third changes often and is not pinned
+  for (const m of read("docs/product-goal-v2.1.md").matchAll(/^\| (M\d) [^|]+ \| ([^|]+?) \| [^|]+ \|$/gm)) out.set(`V21-${m[1]}`, m[2]);
   const sc = section(read("docs/source-control-spec.md"), "## Acceptance Criteria by Phase", "\n---");
   let phase = "",
     n = 0;
@@ -180,26 +182,40 @@ for (const page of DONE) {
 // docs/design/flows.js follows the flow pages and the FRDs
 if (read("docs/design/flows.js") !== flowsFile())
   bad.push("docs/design/flows.js is behind the flow pages: run node --experimental-strip-types scripts/design.mjs --flows");
-// the formal ACs: the file lists exactly the criteria of the specs, each mapped to frames that exist, or told why not
+// the ACs and done-criteria: the file lists exactly the criteria of the sources read word for word, each mapped to frames that exist, or told why not
 {
   const spec = specAcs();
+  const source = (id) => Object.entries(AC_SOURCES).find(([k]) => id.startsWith(k))?.[1];
+  const exact = (id) => source(id)?.[2] === "exact";
   const listedAcs = new Set(ACS.map((r) => r[0]));
-  for (const id of ACS.map((r) => r[0])) if (ACS.filter((r) => r[0] === id).length > 1) bad.push(`AC ${id} is listed twice`);
+  for (const id of listedAcs) if (ACS.filter((r) => r[0] === id).length > 1) bad.push(`AC ${id} is listed twice`);
   for (const [id, text] of spec) {
     if (!listedAcs.has(id)) bad.push(`AC ${id} of a spec is not in docs/design/acs.js: ${text}`);
     else if (ACS.find((r) => r[0] === id)[6] !== text) bad.push(`AC ${id}: the spec now says "${text}"`);
   }
-  for (const [id, title, outcome, flows, frames, note] of ACS) {
-    if (!spec.has(id)) bad.push(`AC ${id} is in docs/design/acs.js and in no spec`);
-    if (!Object.keys(AC_SOURCES).some((k) => id.startsWith(k))) bad.push(`AC ${id} has no source in AC_SOURCES`);
+  const evidenceOk = ([file, text]) => {
+    try {
+      return read(file).includes(text);
+    } catch {
+      return false;
+    }
+  };
+  for (const [id, title, outcome, flows, frames, note, said, evidence] of ACS) {
+    const src = source(id);
+    if (!src) bad.push(`AC ${id} has no source in AC_SOURCES`);
+    else if (exact(id) && !spec.has(id)) bad.push(`AC ${id} is in docs/design/acs.js and in no spec`);
+    else if (!exact(id) && !read(src[1]).includes(said)) bad.push(`AC ${id}: "${said}" is no longer in ${src[1]}`);
     if (!title.trim()) bad.push(`AC ${id} has no title`);
-    if (!["shown", "partial", "none", "not built"].includes(outcome)) bad.push(`AC ${id}: outcome "${outcome}" is not one of shown, partial, none, not built`);
+    if (!["shown", "partial", "none", "unchecked", "not built"].includes(outcome))
+      bad.push(`AC ${id}: outcome "${outcome}" is not one of shown, partial, none, unchecked, not built`);
     for (const [page, fl] of flows) if (!flowIds(page).includes(fl)) bad.push(`AC ${id}: ${page} has no flow ${fl}`);
     for (const f of frames) if (!ids.includes(f)) bad.push(`AC ${id}: no frame ${f}`);
     const seen = [...frames, ...FRAMES.filter((f) => flows.some(([page, fl]) => f[3] === page && f[4].includes(fl))).map((f) => f[0])];
     if ((outcome === "shown" || outcome === "partial") && !seen.length) bad.push(`AC ${id} is ${outcome} but no frame shows it`);
-    if (outcome === "none" && !/src-tauri|e2e|\.github|Same as/.test(note))
-      bad.push(`AC ${id} has no screen: the note must name the test or CI job that checks it`);
+    for (const e of evidence) if (!evidenceOk(e)) bad.push(`AC ${id}: ${e[0]} does not contain "${e[1]}"`);
+    if (outcome === "none" && !evidence.length && !/^Same as /.test(note))
+      bad.push(`AC ${id} has no screen: name the test or CI job that checks it in the evidence`);
+    if (outcome === "unchecked" && !note.trim()) bad.push(`AC ${id} is unchecked: the note must say how it is checked, if at all`);
     if ((outcome === "partial" || outcome === "not built") && !note.trim()) bad.push(`AC ${id} is ${outcome}: the note must say what is missing`);
   }
 }
@@ -215,4 +231,4 @@ if (bad.length) {
   console.error(bad.join("\n"));
   process.exit(1);
 }
-console.log(`design canvas: ${ids.length} frames, ${DONE.length} module(s) complete, ${ACS.length} formal ACs mapped`);
+console.log(`design canvas: ${ids.length} frames, ${DONE.length} module(s) complete, ${ACS.length} criteria mapped`);

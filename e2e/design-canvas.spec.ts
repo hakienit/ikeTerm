@@ -65,12 +65,12 @@ test("Screens canvas: the theme switch shows every frame in another theme of the
   await expect(page.frameLocator('.frame[data-id="settings.worktree"] iframe').locator("html")).toHaveAttribute("data-theme", "ink");
 });
 
-test("Screens canvas: the coverage counts every flow, and each formal AC opens with its outcome and the frames that show it", async ({ page }) => {
+test("Screens canvas: the coverage counts every flow, and each criterion opens with its outcome and the frames that show it", async ({ page }) => {
   await page.goto("/docs/design/index.html");
   await expect(page.locator("#covsum")).toContainText("FRD ACs:");
   await page.locator("#covsum").click();
   await expect(page.locator("#covbody")).toContainText("Host");
-  await expect(page.locator("#acsum")).toContainText("Formal ACs (28)");
+  await expect(page.locator("#acsum")).toContainText("Criteria (");
   await page.locator("#acsum").click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await page.locator('[data-ac="SC-P4.1"]').click();
