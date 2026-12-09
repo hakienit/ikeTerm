@@ -1124,7 +1124,7 @@ test("Agents, Task: the Tasks of this machine and of a remote host, apart, with 
   await boot(page, {
     hostTasks: [
       task("tk-1", "Local old", "2026-12-06T09:00:00Z", { observed: "succeeded" }),
-      task("tk-2", "Local newer", "2026-12-06T11:00:00Z"),
+      task("tk-2", "Local newer, with a title long enough to run past the list column of the Task view", "2026-12-06T11:00:00Z"),
       task("tk-step", "A step of a run", "2026-12-06T12:00:00Z", { run: { run: "wr-1", stage: "s", step: "a", round: 0 } }),
       task("tk-root", "Root of a run", "2026-12-06T12:30:00Z"),
     ],
@@ -1162,6 +1162,11 @@ test("Agents, Task: the Tasks of this machine and of a remote host, apart, with 
   await view.getByTestId("task-tk-1").click();
   await expect.poll(async () => (await callsTo(page, "task_get")).at(-1)?.args).toEqual({ id: "tk-1" });
   await expect(view.getByTestId("task-detail")).toContainText("Prompt of Local old");
+  // a long title stays inside the list column and does not run over the detail pane (IKE-245)
+  const row = (await view.getByTestId("task-tk-2").boundingBox())!;
+  const pane = (await view.getByTestId("task-detail").boundingBox())!;
+  expect(row.width).toBeLessThanOrEqual(331);
+  expect(row.x + row.width).toBeLessThanOrEqual(pane.x);
   // a Task from before the host recorded who decided it says so (IKE-223)
   await expect(view.getByTestId("task-decided")).toHaveText("Duyệt bởi: không rõ");
   await expect(view.getByTestId("task-exec-1")).toContainText("Lần 1 · xong");

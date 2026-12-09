@@ -2458,6 +2458,8 @@ export const en: Record<string, string> = {
     "The host fetches and compares by itself. Each change becomes a proposal to run a workflow, waiting for your approval in Agents › Task.",
   "Thư mục trên host đó": "Folder on that host",
   "Đề xuất chạy gì": "What it proposes to run",
+  "Model và effort chọn lúc bạn duyệt đề xuất; chỉ khi tự chạy không cần duyệt thì chọn ở bước này.":
+    "Model and effort are chosen when you approve a proposal; only a run without approval has them chosen in this step.",
   "Mỗi thay đổi thành một đề xuất chạy workflow trong {folder}, chờ bạn duyệt.":
     "Each change becomes a proposal to run a workflow in {folder}, waiting for your approval.",
   "Host này chưa có workflow nào. Quay lại bước Project để chạy monitor trong app.":

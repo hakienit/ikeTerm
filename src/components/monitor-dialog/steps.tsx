@@ -205,6 +205,9 @@ function HostTarget({ c }: { c: MonitorDialogState }) {
       <div className="grid gap-1.5">
         <Label>{tr("Workflow")}</Label>
         <Select value={run.workflow || null} label={tr("Workflow")} options={hostFlows.map((w) => [w.id, w.name])} onChange={(v) => setRun({ workflow: v })} />
+        <p className="text-xs text-muted-foreground">
+          {tr("Model và effort chọn lúc bạn duyệt đề xuất; chỉ khi tự chạy không cần duyệt thì chọn ở bước này.")}
+        </p>
         {hostFlows.length === 0 && (
           <p className="text-xs text-state-waiting">{tr("Host này chưa có workflow nào. Quay lại bước Project để chạy monitor trong app.")}</p>
         )}
