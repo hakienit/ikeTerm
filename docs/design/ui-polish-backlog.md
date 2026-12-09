@@ -26,7 +26,7 @@ FRDs 08–12 (host, runtime, remote, extensions, api) have no flow page, so thei
 - Runtime (FRD 09) is mostly the Agents frames; only the Task list, a gate and a Plan have frames of their own. The other FRs point at `agents.*` frames.
 - The auto-recovery countdown of the host-lost banner (FR-H1) is a frame (`host.lifecycle.recovering`, saved with a paused fake clock: one failed try, next try in 2 s); the host that did not start is `host.lifecycle.down`.
 - The phone page (FR-P7) is a web page of the host, not an app screen. Its Settings side has frames (`api.web.*`), and the page itself has four (`api.web.page.pair`, `.chat`, `.approve`, `.lan`), saved by `e2e/capture-design-phone.spec.ts` from `src-tauri/phone-web` served from disk with made-up answers. The page is Vietnamese and dark only, so the frames are drawn as a 390 px phone and ignore the canvas theme switch (`<meta name="theme-fixed">`). Not framed: the unfenced warning strip, the locked-PIN state.
-- A frame keeps the scroll position of a panel now (`data-scroll-top`), so a control below the fold of a long Settings page is shown. Frames saved before this show the top of the page.
+- A frame keeps the scroll position of a panel now (`data-scroll-top`), so a control below the fold of a long Settings page is shown. Frames saved before this show the top of the page; all of them were saved again on 2026-12-09 (22 capture specs, run one or two at a time against one dev server: four at once time out).
 
 ## Themes and formal ACs on the canvas (2026-12-09)
 
