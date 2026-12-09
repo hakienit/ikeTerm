@@ -122,13 +122,13 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Input trong Settings › Agent, Tham số mặc định
 - Kết quả: save\_config với claudeArgs
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Agent: Claude Code's version, default arguments and environment for claude tabs`
 
 **E3. Đặt biến môi trường cho claude tab**
 
 - Khi: Textarea trong Settings › Agent, Biến môi trường
 - Kết quả: save\_config với claudeEnv, parseEnv() kiểm lỗi
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Agent: Claude Code's version, default arguments and environment for claude tabs`
 
 **E4. Đặt ngưỡng agent chạy cùng lúc**
 
@@ -148,7 +148,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút 'Thêm tài khoản' trong Settings › Tài khoản
 - Kết quả: invoke('account\_add') tạo profile mới rồi mở tab đăng nhập
-- Test e2e: chưa gắn.
+- Test e2e: `Settings > Accounts adds an account: a new empty profile and a tab that signs it in`
 
 **F2. Liệt kê tài khoản Claude**
 
@@ -186,19 +186,19 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút 'Chọn thư mục…' trong Settings › Worktree
 - Kết quả: open() dialog rồi set worktreeRoot
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 **G4. Đặt lệnh chạy sau tạo worktree**
 
 - Khi: Input trong Settings › Worktree
 - Kết quả: save\_config với worktreePostCreate, gợi ý từ repo
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 **G5. Đặt lệnh của bảng so sánh**
 
 - Khi: Input trong Settings › Worktree
 - Kết quả: save\_config với compareCommand, gợi ý từ repo
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 ### FR-H. Preset
 
@@ -206,25 +206,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Danh sách trong Settings › Preset
 - Kết quả: Hiện form.presets
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 **H2. Thêm preset**
 
 - Khi: Nút '+' trong Settings › Preset
 - Kết quả: Thêm row trống rồi nhập tên + lệnh
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 **H3. Sửa preset**
 
 - Khi: Nhập tên/lệnh vào từng row trong Settings › Preset
 - Kết quả: setForm({ presets })
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 **H4. Xoá preset**
 
 - Khi: Nút trash trên row preset
 - Kết quả: Lọc khỏi danh sách
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 **H5. Đưa preset lên / xuống**
 
@@ -238,7 +238,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Danh sách trong Settings › Prompt đã lưu
 - Kết quả: Hiện form.snippets
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 **I2. Thêm prompt**
 
@@ -284,19 +284,19 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Toggle 'Hôm nay' / '7 ngày' trong Settings › Usage
 - Kết quả: invoke('usage\_query') theo sinceHour, hiện 5 card tổng hợp
-- Test e2e: chưa gắn.
+- Test e2e: `the Usage dialog lists each session's tokens, not only worktrees and models`
 
 **K2. Xem token usage theo worktree**
 
 - Khi: Bảng 'Theo worktree' trong Settings › Usage
 - Kết quả: group(rows, r =\> r.cwd), hiện top 15
-- Test e2e: chưa gắn.
+- Test e2e: `the Usage dialog lists each session's tokens, not only worktrees and models`
 
 **K3. Xem token usage theo session**
 
 - Khi: Bảng 'Theo session' trong Settings › Usage
 - Kết quả: group(rows, r =\> r.sessionId), hiện top 15
-- Test e2e: chưa gắn.
+- Test e2e: `the Usage dialog lists each session's tokens, not only worktrees and models`
 
 **K4. Xem token usage theo model**
 
@@ -356,25 +356,25 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Nút 'Lưu' trên save bar khi có thay đổi
 - Kết quả: invoke('save\_config') với patch, cập nhật onSaved
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 **S2. Bỏ thay đổi chưa lưu**
 
 - Khi: Nút 'Bỏ thay đổi' trên save bar
 - Kết quả: setForm(saved), lại quay về trạng thái cuối cùng lưu
-- Test e2e: chưa gắn.
+- Test e2e: `Settings is its own page with sections, saves config.json and applies it without a restart`
 
 **S3. Quay lại từ Settings**
 
 - Khi: Nút 'Quay lại' hoặc Esc
 - Kết quả: onClose() khi không có draft chưa xác nhận; hỏi nếu có thay đổi chưa lưu
-- Test e2e: chưa gắn.
+- Test e2e: `React warns about no duplicate keys, also on the Settings page`
 
 **S4. Tìm cài đặt**
 
 - Khi: Ô tìm kiếm trong Settings
 - Kết quả: Query.Provider filter rows, hiện tất cả section nếu khớp
-- Test e2e: chưa gắn.
+- Test e2e: `React warns about no duplicate keys, also on the Settings page`
 
 <!-- flows:end -->
 

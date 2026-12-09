@@ -40,7 +40,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Gõ URL ở thanh địa chỉ + Enter
 - Kết quả: Trình duyệt chuyển tới URL đó
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 **A2. Sửa thanh địa chỉ**
 
@@ -52,7 +52,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm nút port (:5173)
 - Kết quả: Trình duyệt vào localhost:{port}
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 **A4. Chặn URL nguy hiểm**
 
@@ -110,7 +110,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm X trên tab
 - Kết quả: Tab đó đóng, chọn tab khác
-- Test e2e: chưa gắn.
+- Test e2e: `the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs`
 
 **C4. Tên tab từ tiêu đề trang**
 
@@ -170,7 +170,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 
 - Khi: Bấm đường dẫn file → menu → Xem trong ikePreview
 - Kết quả: File mở ở panel Preview
-- Test e2e: chưa gắn.
+- Test e2e: `ikePreview shows the files a terminal names: Markdown rendered and cleaned, code at its line, a CSV table`
 
 **F3. Tab Preview mới**
 
