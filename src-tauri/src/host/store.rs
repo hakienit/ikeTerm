@@ -1427,6 +1427,15 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
+    /// Approved proposals of `owner` that made a Task or run and were not reported to the chat yet (`reason` is set to `reported` when they
+    /// are), made since `since`: what finished is told once, and what finished long ago is not told at all.
+    pub fn phone_proposals_unreported(&self, owner: &str, since: &str) -> Result<Vec<ApiRequest>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare(&format!("{API_REQUEST_SELECT} WHERE token_id = ?1 AND state = 'approved' AND result IS NOT NULL AND reason IS NULL AND created_at >= ?2 ORDER BY created_at LIMIT 20")).map_err(db_err)?;
+        let rows = st.query_map(params![owner, since], api_request_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
     /// Whether a waiting proposal has this code already.
     pub fn phone_code_waits(&self, code: &str) -> Result<bool, String> {
         let c = self.conn.lock().unwrap();

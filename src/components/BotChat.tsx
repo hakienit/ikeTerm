@@ -8,7 +8,7 @@ import { CodeBlock } from "@/components/ui/code-block";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
 import { StartDialog, type FixedRun } from "@/components/WorkflowRunsView";
-import type { BotAction } from "@/lib/bot";
+import { gist, type BotAction } from "@/lib/bot";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
@@ -92,7 +92,7 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
     try {
       if (a.type === "task") {
         const t = await invoke<{ id: string }>("task_create", { title: a.title, prompt: a.prompt, cwd: a.cwd });
-        bot.markDone(key, tr("Đã tạo task {id}", { id: t.id }));
+        bot.markDone(key, tr("Đã tạo task {id}", { id: t.id }), { kind: "task", id: t.id, what: gist(a) });
       } else {
         const workflows = await invoke<WorkflowSummary[]>("workflow_list");
         if (!workflows.some((w) => w.id === a.workflow)) return setError(tr("không có quy trình {id}", { id: a.workflow }));
@@ -205,7 +205,11 @@ function BotChat({ bot, fw, repos, focus }: { bot: BotState; fw: Framework; repo
               const run = await invoke<{ id: string }>("wfrun_start", {
                 ...runArgs(w, task, cwd, fw, cwd, { ...o, ticket: running.fixed.ticket || undefined }),
               });
-              bot.markDone(running.key, tr("Đã chạy {id}", { id: run.id }));
+              bot.markDone(running.key, tr("Đã chạy {id}", { id: run.id }), {
+                kind: "run",
+                id: run.id,
+                what: `run of ${running.fixed.workflow}: ${running.fixed.task}`.slice(0, 150),
+              });
               setRunning(null);
             } catch (e) {
               setError(String(e));

@@ -352,6 +352,14 @@ impl Tasks {
         out
     }
 
+    /// How far what an approved proposal made has come: the state of its Task or run (`running`, `succeeded`/`done`, `failed`,
+    /// `cancelled`), `None` when it is gone.
+    pub(super) fn made_state(&self, r: &ApiRequest) -> Option<String> {
+        let id = r.result.as_deref()?;
+        let state = if r.kind == "task" { json!(self.store.task_get(id).ok().flatten()?.observed) } else { json!(self.store.wfrun_get(id).ok().flatten()?.state) };
+        state.as_str().map(String::from)
+    }
+
     /// A code no waiting proposal has.
     fn phone_new_code(&self) -> Option<String> {
         for _ in 0..10 {

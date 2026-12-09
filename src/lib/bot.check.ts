@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types src/lib/bot.check.ts
 // @ts-expect-error The project has no @types/node. Node runs this file.
 import { readFileSync } from "node:fs";
-import { botInput, botTurn, checkProposal, HISTORY_BYTES, type BotSnapshot } from "./bot.ts";
+import { botInput, botTurn, checkProposal, ended, gist, HISTORY_BYTES, type BotSnapshot } from "./bot.ts";
 import { DEFAULT_RUN_SETTINGS, settingsArgs } from "./workflows.ts";
 
 function eq(a: unknown, b: unknown, what: string) {
@@ -50,6 +50,15 @@ eq(
   true,
   "proposals and outcomes in the conversation",
 );
+
+// how a made Task or run ended, and a proposal in a few words
+eq(
+  [ended("succeeded"), ended("done"), ended("failed"), ended("cancelled"), ended("running"), ended("new"), ended(undefined)],
+  ["ok", "ok", "failed", "cancelled", null, null, null],
+  "ended",
+);
+eq(gist({ type: "task", title: "Fix", prompt: "p", cwd: "/r/app" }), 'task "Fix"', "gist of a task");
+eq(gist({ type: "run", workflow: "wf-ship", task: "ship", ticket: "", cwd: "/r/app" }), "run of wf-ship: ship", "gist of a run");
 
 // proposals
 const isRefused = (p: Parameters<typeof checkProposal>[0]) => "text" in checkProposal(p, ctx);

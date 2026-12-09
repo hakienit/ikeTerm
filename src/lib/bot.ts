@@ -28,8 +28,16 @@ const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 /** What the bot is told of a proposal it made: the card's gist and what became of it (`done` is the card's outcome, empty while it waits). */
 const proposalLine = (a: BotAction, outcome?: string) =>
-  `\n[Proposed ${a.type === "task" ? `task "${a.title}" in ${a.cwd}` : `run of ${a.workflow}: ${a.task}`}`.slice(0, 300) +
-  ` - ${outcome ?? "waiting for the user"}]`;
+  `\n[Proposed ${a.type === "task" ? `${gist(a)} in ${a.cwd}` : gist(a)}`.slice(0, 300) + ` - ${outcome ?? "waiting for the user"}]`;
+
+/** A proposal in a few words, as the host says it on the phone. */
+export const gist = (a: BotAction) => (a.type === "task" ? `task "${a.title}"` : `run of ${a.workflow}: ${a.task}`).slice(0, 150);
+
+/** How a Task or run a proposal made stands: `null` while it goes on, else how it ended. `state` is the Task's `observed` or the run's `state`. */
+export function ended(state: string | undefined): "ok" | "failed" | "cancelled" | null {
+  if (state === "succeeded" || state === "done") return "ok";
+  return state === "failed" || state === "cancelled" ? state : null;
+}
 
 /** The input of one message: the snapshot, as much of the conversation as fits `HISTORY_BYTES` (newest kept), the new message. A bot turn
  * carries its proposals and their outcome (`done`, by "turn:proposal"), so "yes, do it" is understood and a decided proposal is not made again. */

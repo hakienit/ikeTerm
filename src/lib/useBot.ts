@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { botInput, botTurn, type BotSnapshot, type BotTurn } from "@/lib/bot";
+import { botInput, botTurn, ended, type BotSnapshot, type BotTurn } from "@/lib/bot";
+import { tr } from "@/lib/i18n";
 import type { WorkflowRun, WorkflowSummary } from "@/lib/workflows";
 
 type HostTask = { id: string; title: string; observed: string };
@@ -37,14 +38,16 @@ async function snapshot(repos: string[]): Promise<BotSnapshot> {
 const KEY = "iketerm.bot";
 /** Turns kept on disk: the newest ones, a proposal's prompt can be large. */
 const KEEP = 40;
-function stored(): { turns: BotTurn[]; done: Record<string, string> } {
+/** What a card made, kept watching until it ends: the Task or run, and the card's gist for the words told then. */
+export type Made = { key: string; kind: "task" | "run"; id: string; what: string };
+function stored(): { turns: BotTurn[]; done: Record<string, string>; watch: Made[] } {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "");
-    if (Array.isArray(v.turns)) return { turns: v.turns, done: v.done ?? {} };
+    if (Array.isArray(v.turns)) return { turns: v.turns, done: v.done ?? {}, watch: Array.isArray(v.watch) ? v.watch : [] };
   } catch {
     /* none, or not ours */
   }
-  return { turns: [], done: {} };
+  return { turns: [], done: {}, watch: [] };
 }
 
 export function useBot() {
@@ -55,21 +58,55 @@ export function useBot() {
   const [done, setDone] = useState<Record<string, string>>(() => stored().done);
   /** The host's workflow names, by id, as the last snapshot gave them: a proposal card names its workflow as the user knows it. */
   const [names, setNames] = useState<Record<string, string>>({});
+  /** What approved cards made and has not ended: looked at until it has (IKE-259). */
+  const [watch, setWatch] = useState<Made[]>(() => stored().watch);
   const job = useRef<string | null>(null);
+  // what the user approved is told in the chat when it ends, in the host's words and with no call to the model; the card and the
+  // conversation line say it too, so the next question knows
+  useEffect(() => {
+    if (!watch.length) return;
+    const timer = setInterval(async () => {
+      const [tasks, runs] = await Promise.all([
+        invoke<HostTask[]>("task_list", { limit: 30 }).catch(() => null),
+        invoke<WorkflowRun[]>("wfrun_list", { limit: 20 }).catch(() => null),
+      ]);
+      if (!tasks || !runs) return;
+      const over: { m: Made; text: string | null }[] = [];
+      for (const m of watch) {
+        const state = m.kind === "task" ? tasks.find((t) => t.id === m.id)?.observed : runs.find((r) => r.id === m.id)?.state;
+        // gone from the lists (old, or deleted): nothing to tell
+        if (state === undefined) over.push({ m, text: null });
+        const end = ended(state);
+        if (end) {
+          const how = end === "ok" ? tr("xong") : end === "failed" ? tr("bị lỗi") : tr("đã bị hủy");
+          over.push({ m, text: tr("{what} ({id}): {how}.", { what: m.what, id: m.id, how }) });
+        }
+      }
+      if (!over.length) return;
+      const told = over.filter((o) => o.text);
+      setDone((d) => ({ ...d, ...Object.fromEntries(told.map((o) => [o.m.key, o.text!])) }));
+      setTurns((t) => [...t, ...told.map((o) => ({ from: "bot" as const, text: o.text! }))]);
+      setWatch((w) => w.filter((x) => !over.some((o) => o.m.key === x.key)));
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [watch]);
   // kept across restarts; the proposals' keys are turn indexes, so only the whole tail is cut, never the middle
   useEffect(() => {
     const cut = Math.max(0, turns.length - KEEP);
+    const shift = (k: string) => `${+k.split(":")[0] - cut}:${k.split(":")[1]}`;
+    const keep = (k: string) => +k.split(":")[0] >= cut;
     const kept = Object.fromEntries(
       Object.entries(done)
-        .filter(([k]) => +k.split(":")[0] >= cut)
-        .map(([k, v]) => [`${+k.split(":")[0] - cut}:${k.split(":")[1]}`, v]),
+        .filter(([k]) => keep(k))
+        .map(([k, v]) => [shift(k), v]),
     );
+    const kw = watch.filter((m) => keep(m.key)).map((m) => ({ ...m, key: shift(m.key) }));
     try {
-      localStorage.setItem(KEY, JSON.stringify({ turns: turns.slice(cut), done: kept }));
+      localStorage.setItem(KEY, JSON.stringify({ turns: turns.slice(cut), done: kept, watch: kw }));
     } catch {
       /* full: the conversation stays in memory */
     }
-  }, [turns, done]);
+  }, [turns, done, watch]);
   async function ask(message: string, repos: string[], base: BotTurn[] = turns) {
     const m = message.trim();
     if (!m || job.current) return;
@@ -118,10 +155,14 @@ export function useBot() {
       setBusy(false);
       void invoke("cancel_claude", { id });
     },
-    markDone: (key: string, what: string) => setDone((d) => ({ ...d, [key]: what })),
+    markDone: (key: string, what: string, made?: Omit<Made, "key">) => {
+      setDone((d) => ({ ...d, [key]: what }));
+      if (made) setWatch((w) => [...w, { ...made, key }]);
+    },
     clear: () => {
       setTurns([]);
       setDone({});
+      setWatch([]);
       setError(null);
     },
   };
