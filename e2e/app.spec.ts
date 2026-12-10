@@ -4145,6 +4145,21 @@ test("the Update button in Settings › About downloads with progress on the row
   await expect.poll(async () => (await callsTo(page, "plugin:process|restart")).length).toBe(1);
 });
 
+test("while the update downloads the Browser page steps aside so the card is not covered, and an offer alone does not hide it", async ({ page }) => {
+  await boot(page, { update: { version: "0.0.2" } });
+  await page.getByRole("button", { name: "Trình duyệt" }).click();
+  const panel = page.getByRole("complementary", { name: "Trình duyệt" });
+  await panel.getByRole("button", { name: ":5173" }).click();
+  await expect.poll(async () => (await callsTo(page, "browser_show")).length).toBeGreaterThan(0);
+  const card = page.getByTestId("update-card");
+  await expect(card).toContainText("Có bản mới 0.0.2");
+  const hidden = async () => (await callsTo(page, "browser_hide")).length;
+  const before = await hidden();
+  await card.getByRole("button", { name: "Cập nhật" }).click();
+  await expect(card.getByRole("progressbar")).toBeVisible();
+  await expect.poll(hidden).toBeGreaterThan(before);
+});
+
 test("a failed download says why on the card and the row, and Retry on the card downloads again", async ({ page }) => {
   await boot(page, { update: { version: "0.0.2" }, updateDownloadFails: true });
   const card = page.getByTestId("update-card");

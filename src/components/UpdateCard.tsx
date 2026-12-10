@@ -42,6 +42,9 @@ export function UpdateCard() {
   return (
     <Floating
       data-testid="update-card"
+      // the offer waits quietly; a download, an install or a failure must stay in sight, so the native webviews of the Browser and
+      // the phone simulator step aside
+      data-covers-webview={s.phase === "found" ? undefined : ""}
       role={s.phase === "error" ? "alert" : "status"}
       className="pointer-events-auto grid animate-in gap-3 p-3 text-sm fade-in slide-in-from-bottom-2"
     >
