@@ -8,8 +8,12 @@ import { tr } from "@/lib/i18n";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { DEVICES, fitZoom, type Platform } from "@/lib/phoneSim";
 
-/** The black bezel around the screen (CSS pixels), and the room the frame leaves in the body for its caption. */
+/**
+ * The black bezel around the screen (CSS pixels). The screen is square: a native webview is drawn above the app's HTML and cannot be
+ * rounded by CSS, so the bezel's corners are small enough that a square screen sits inside them.
+ */
 const BEZEL = 12;
+/** What the frame leaves in the body besides the screen: the bezel on both sides and the caption. */
 const ROOM = 2 * BEZEL + 56;
 
 type PhoneWebState = { enabled: boolean; running: boolean; port?: number | null };
@@ -128,10 +132,10 @@ export function PhoneSimPanel({ onClose }: { onClose: () => void }) {
           </p>
         ) : (
           <div className="grid justify-items-center gap-2">
-            <div className="rounded-[2.5rem] bg-black" style={{ padding: BEZEL }}>
+            <div className="rounded-[1.25rem] bg-black" style={{ padding: BEZEL }}>
               <div
                 ref={screen}
-                className="overflow-hidden rounded-[1.75rem] bg-background"
+                className="overflow-hidden bg-background"
                 style={{ width: device.width * zoom, height: device.height * zoom }}
                 data-testid={`phone-sim-screen-${platform}`}
               />
