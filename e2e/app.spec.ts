@@ -667,7 +667,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await expect(on).toBeChecked();
   await expect(settings.getByTestId("sandbox-unfenced")).toHaveCount(0);
   const list = settings.getByRole("textbox", { name: "Domain được ra mạng" });
-  await expect(list).toHaveValue("github.com\nregistry.npmjs.org");
+  await expect(list).toHaveValue("codeload.github.com\nregistry.npmjs.org");
   await list.fill("github.com\n\n  pypi.org ");
   await settings.getByRole("button", { name: "Lưu danh sách" }).click();
   await expect
@@ -742,7 +742,13 @@ test("Settings > Agent: extra environment variables for runs are saved by name, 
   await save.click();
   await expect
     .poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args)
-    .toEqual({ off: false, domains: ["github.com", "registry.npmjs.org"], onlyFenced: false, allowUnfenced: false, envExtra: ["MY_PROXY_URL", "JAVA_OPTS"] });
+    .toEqual({
+      off: false,
+      domains: ["codeload.github.com", "registry.npmjs.org"],
+      onlyFenced: false,
+      allowUnfenced: false,
+      envExtra: ["MY_PROXY_URL", "JAVA_OPTS"],
+    });
   await expect(list).toHaveValue("MY_PROXY_URL\nJAVA_OPTS");
   // the host's refusal is shown and nothing is saved
   await list.fill("DEPLOY_TOKEN");
@@ -755,6 +761,23 @@ test("Settings > Agent: extra environment variables for runs are saved by name, 
   const oldSettings = old.getByRole("region", { name: "Cài đặt" });
   await oldSettings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
   await expect(oldSettings.getByRole("textbox", { name: "Biến môi trường được truyền" })).toBeDisabled();
+});
+
+test("Settings > Agent: the names a host dropped from the saved domains once (IKE-273) are told, and nothing is said when none were dropped", async ({
+  page,
+}) => {
+  await boot(page, { sandbox: { dropped: ["github.com", "api.github.com"] } } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(settings.getByTestId("sandbox-dropped")).toContainText("github.com, api.github.com");
+  const clean = await page.context().newPage();
+  await boot(clean);
+  await clean.getByRole("button", { name: "Cài đặt" }).click();
+  const cleanSettings = clean.getByRole("region", { name: "Cài đặt" });
+  await cleanSettings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(cleanSettings.getByRole("switch", { name: "Sandbox" })).toBeChecked();
+  await expect(cleanSettings.getByTestId("sandbox-dropped")).toHaveCount(0);
 });
 
 test("Settings > Agent: a host before IKE-227 has no 'only fenced runs' switch to turn on", async ({ page }) => {

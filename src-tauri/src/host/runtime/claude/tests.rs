@@ -450,6 +450,22 @@ mod process {
         assert_eq!((v["sandbox"]["enabled"].as_bool(), v["sandbox"]["allowUnsandboxedCommands"].as_bool()), (Some(true), Some(false)));
     }
 
+    /// IKE-273: the process a headless run starts has no forge login, with `gh` on the PATH printing a token and the sandbox on.
+    #[cfg(unix)]
+    #[test]
+    fn a_headless_run_is_given_no_forge_login_when_gh_would_print_a_token() {
+        envallow::tests::stub_gh_on_path();
+        let d = dir("no-gh-token");
+        let script = format!(r#"env > "{d}/env"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
+        let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(d.join("data")), req_in(&d, "p"));
+        assert!(started.is_ok());
+        sink.wait(20);
+        let out = std::fs::read_to_string(d.join("env")).unwrap();
+        assert!(out.contains("PATH="), "the child's environment was written: {out}");
+        assert!(envallow::tests::forge_names(out.lines().filter_map(|l| l.split_once('=')).map(|(k, _)| k)).is_empty(), "{out}");
+        assert!(!out.contains("STUBTOKEN"));
+    }
+
     /// With "only fenced runs" on (IKE-227), a run the host cannot fence is refused before anything starts, headless or interactive.
     #[test]
     fn a_run_that_would_not_be_fenced_is_refused_when_the_user_wants_fenced_runs_only() {

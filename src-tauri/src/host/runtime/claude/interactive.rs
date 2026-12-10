@@ -155,9 +155,6 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
         spawn.env.insert(HOST_DIR_ENV.into(), dir.to_string_lossy().into_owned());
         // fenced from the host's files (IKE-202); the hooks, which tell the host what the run does, run outside the sandbox
         super::sandbox::into_argv(&mut spawn.argv, &super::sandbox::settings(dir)).map_err(RuntimeError::Invalid)?;
-        for (k, v) in super::sandbox::gh_env(dir) {
-            spawn.env.entry(k).or_insert(v);
-        }
     }
     // Windows: the settings go by file, as for a headless run
     let spilled = adapter.state_dir.as_deref().filter(|_| cfg!(windows) && adapter.data_dir.is_some()).map(|runs| super::settings_path(runs, &req.execution));
@@ -364,6 +361,18 @@ mod tests {
         // fenced from the host's files (IKE-202)
         let set = settings_of(&spawned.argv);
         assert_eq!((set["sandbox"]["enabled"].as_bool(), set["sandbox"]["filesystem"]["denyRead"][0].as_str()), (Some(true), Some("/data")));
+    }
+
+    /// IKE-273: a session of a run is given no forge login, whatever `gh` on the machine would print.
+    #[cfg(unix)]
+    #[test]
+    fn an_interactive_run_is_given_no_forge_login_when_gh_would_print_a_token() {
+        super::super::envallow::tests::stub_gh_on_path();
+        let t = Arc::new(Terminals::default());
+        adapter(&t).start(request("tab-gh"), Arc::new(Collect::default())).unwrap();
+        let spawned = t.spawned.lock().unwrap()[0].clone();
+        assert!(super::super::envallow::tests::forge_names(spawned.env.keys().map(String::as_str)).is_empty(), "{:?}", spawned.env.keys());
+        assert!(spawned.env.values().all(|v| !v.contains("STUBTOKEN")));
     }
 
     #[test]

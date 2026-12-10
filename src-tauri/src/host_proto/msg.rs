@@ -323,6 +323,10 @@ pub struct SandboxState {
     /// Why this machine cannot fence a run: `windows`, `bubblewrap`, `socat` (Linux, not installed or not working), `userns` (Linux, the
     /// nested user namespace of the seccomp filter is refused), `os`. None: it can.
     pub missing: Option<String>,
+    /// Names taken out of a saved list the first time it is read after IKE-273 (`github.com`, `api.github.com`): the user may add them
+    /// back. Empty once the list is saved again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<String>,
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.

@@ -21,6 +21,8 @@ export type SandboxState = {
   onlyFenced?: boolean;
   allowUnfenced?: boolean;
   envExtra?: string[];
+  /** Names the host left out of the saved list, once (IKE-273): a run no longer reaches the forge. Absent when none. */
+  dropped?: string[];
 };
 
 /** Where this Desktop stands with a host (IKE-203), as `desktop_status` says it. */
@@ -294,6 +296,13 @@ export function SandboxCard() {
           stacked
         >
           <div className="flex flex-col gap-2">
+            {state.dropped && state.dropped.length > 0 ? (
+              <p role="note" data-testid="sandbox-dropped" className="text-xs text-muted-foreground">
+                {tr("Đã bỏ khỏi danh sách: {names}. Lần chạy không còn gọi GitHub; push và tạo PR do host làm sau khi bạn duyệt. Có thể thêm lại nếu cần.", {
+                  names: state.dropped.join(", "),
+                })}
+              </p>
+            ) : null}
             <Textarea aria-label={tr("Domain được ra mạng")} rows={6} className="font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} />
             <div className="flex gap-2">
               <Button

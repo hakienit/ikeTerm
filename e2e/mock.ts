@@ -841,7 +841,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       sandbox_get: () => {
         if (state.sandbox === null) return null;
-        const defaults = ["github.com", "registry.npmjs.org"];
+        const defaults = ["codeload.github.com", "registry.npmjs.org"];
         const sb = state.sandbox ?? {};
         // onlyFenced null: a host before IKE-227, which does not have it
         return {
@@ -851,6 +851,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           missing: sb.missing ?? null,
           ...(sb.onlyFenced === null ? {} : { onlyFenced: !!sb.onlyFenced }),
           allowUnfenced: !!sb.allowUnfenced,
+          ...(sb.dropped?.length ? { dropped: sb.dropped } : {}),
           // envExtra null: a host before IKE-272, which does not have it
           ...(sb.envExtra === null ? {} : { envExtra: sb.envExtra ?? [] }),
         };

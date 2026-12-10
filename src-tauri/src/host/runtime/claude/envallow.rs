@@ -194,6 +194,33 @@ pub(crate) mod tests {
         text.match_indices(&key).any(|(i, _)| !text[..i].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_'))
     }
 
+    /// A `gh` that prints a token, first on the PATH of this test process (IKE-273: a run must not be given what `gh` would print). The
+    /// folder is made once and stays; the stub only prints.
+    #[cfg(unix)]
+    pub(crate) fn stub_gh_on_path() {
+        use std::os::unix::fs::PermissionsExt;
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let d = std::env::temp_dir().join(format!("ikgh-stub-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&d);
+            let gh = d.join("gh");
+            let _ = std::fs::write(&gh, "#!/bin/sh\necho gho_STUBTOKEN123\n");
+            let _ = std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755));
+            let mut paths = vec![d];
+            paths.extend(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
+            if let Ok(joined) = std::env::join_paths(paths) {
+                // SAFETY: test-only, done once, before the process under test starts
+                unsafe { std::env::set_var("PATH", joined) };
+            }
+        });
+    }
+
+    /// The names among `names` that give a run a forge login (IKE-273): `GH_TOKEN` and git's `GIT_CONFIG_*` credential helper.
+    #[cfg(unix)]
+    pub(crate) fn forge_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+        names.filter(|n| *n == "GH_TOKEN" || *n == "GIT_CONFIG_COUNT" || n.starts_with("GIT_CONFIG_KEY_") || n.starts_with("GIT_CONFIG_VALUE_")).collect()
+    }
+
     /// The smallest name of the test process that is not on any list and that a shell can print as `NAME=`.
     pub(crate) fn leaked_name() -> String {
         let mut names: Vec<String> = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).collect();

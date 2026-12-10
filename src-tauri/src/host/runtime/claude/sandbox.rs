@@ -26,7 +26,12 @@ const HOST_FILES: &[&str] = &[
     "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR,
 ];
 /// Where Bash may reach (the user's choice, docs/desktop-identity-spec.md section 6).
-pub const DOMAINS: &[&str] = &["github.com", "api.github.com", "codeload.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "gitlab.com"];
+pub const DOMAINS: &[&str] = &["codeload.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "gitlab.com"];
+/// Names that older versions allowed by default and a run no longer needs: it holds no credential for a forge (IKE-273). A saved list without
+/// `domainsV` loses them once, in memory; the file is not rewritten until the user saves.
+const DROPPED: &[&str] = &["github.com", "api.github.com"];
+/// The key `set` writes into the file: the list was seen by a version that dropped `DROPPED`.
+const DOMAINS_V: &str = "domainsV";
 /// Package caches outside the working folder that installs write to: without them `npm install` and the like fail. Only the caches: a
 /// folder that holds programs on the PATH (`~/.cargo/bin`, `~/go/bin`) or a tool's config (`~/.cargo/config.toml`) would let a run plant
 /// what the host, or the next run, starts unfenced.
@@ -37,23 +42,43 @@ const PROFILE_CONFIG: &[&str] = &["settings.json", "settings.local.json", ".clau
 
 /// The user's choice. A file that is missing or cannot be read is the default, fenced: never off by mistake.
 pub fn load(data: &Path) -> SandboxSet {
-    let mut s: SandboxSet = std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| SandboxSet {
+    load_dropped(data).0
+}
+
+/// `load`, and the names of `DROPPED` taken out of a list saved before `domainsV` (none for a list the user saved since, or no file).
+fn load_dropped(data: &Path) -> (SandboxSet, Vec<String>) {
+    let file: Option<Value> = std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let old = file.as_ref().is_some_and(|v| v.get(DOMAINS_V).is_none());
+    let mut s: SandboxSet = file.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_else(|| SandboxSet {
         off: false,
         domains: DOMAINS.iter().map(|d| d.to_string()).collect(),
         only_fenced: false,
         allow_unfenced: false,
         env_extra: None,
     });
+    let mut dropped = vec![];
+    if old {
+        s.domains.retain(|d| match DROPPED.iter().find(|n| d.trim().eq_ignore_ascii_case(n)) {
+            Some(n) => {
+                if !dropped.iter().any(|x: &String| x == n) {
+                    dropped.push(n.to_string());
+                }
+                false
+            }
+            None => true,
+        });
+    }
     // the file can be edited by hand: a name that `set` would refuse is not honoured, and not given back to the Desktop to save again
     let mut extra = s.env_extra.take().unwrap_or_default();
     extra.retain(|n| super::envallow::denied(n).is_none());
     extra.truncate(super::envallow::MAX_EXTRA);
     s.env_extra = Some(extra);
-    s
+    (s, dropped)
 }
 
 pub fn state(data: &Path) -> SandboxState {
-    SandboxState { set: load(data), defaults: DOMAINS.iter().map(|d| d.to_string()).collect(), missing: missing().map(String::from) }
+    let (set, dropped) = load_dropped(data);
+    SandboxState { set, defaults: DOMAINS.iter().map(|d| d.to_string()).collect(), missing: missing().map(String::from), dropped }
 }
 
 /// Saves the user's choice (whole, through a temporary file) after checking every domain.
@@ -92,7 +117,9 @@ pub fn set(data: &Path, a: &SandboxSet) -> Result<SandboxState, String> {
         return Err(crate::lang::tr(format!("Tối đa {} biến", super::envallow::MAX_EXTRA), format!("at most {} variables", super::envallow::MAX_EXTRA)));
     }
     let tmp = data.join(CONFIG_TMP);
-    let body = serde_json::to_vec(&SandboxSet { off: a.off, domains, only_fenced: a.only_fenced, allow_unfenced: a.allow_unfenced, env_extra: Some(env_extra) }).map_err(|e| e.to_string())?;
+    let mut body = serde_json::to_value(SandboxSet { off: a.off, domains, only_fenced: a.only_fenced, allow_unfenced: a.allow_unfenced, env_extra: Some(env_extra) }).map_err(|e| e.to_string())?;
+    body[DOMAINS_V] = json!(1);
+    let body = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, data.join(CONFIG))).map_err(|e| format!("{CONFIG}: {e}"))?;
     Ok(state(data))
 }
@@ -171,30 +198,6 @@ fn find_missing() -> Option<&'static str> {
     }
 }
 
-/// What a run is given for GitHub, read outside the sandbox: on macOS the sandbox denies the keychain where `gh` keeps its token and where
-/// git's `osxkeychain` helper looks. `GH_TOKEN`, and git asking `gh` for HTTPS logins to github.com (after the helpers of the user's own
-/// config). `gh` runs from the allowed environment, so a `GH_TOKEN` of the host does not come back through it. Nothing when the sandbox is off,
-/// off macOS, or when `gh` has no login.
-pub fn gh_env(data: &Path) -> Vec<(String, String)> {
-    if !cfg!(target_os = "macos") || load(data).off {
-        return vec![];
-    }
-    let mut cmd = std::process::Command::new("gh");
-    cmd.args(["auth", "token"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    super::envallow::apply(&mut cmd, &[]);
-    if let Some(p) = crate::pty::login_path() {
-        cmd.env("PATH", p);
-    }
-    let token = cmd.output().ok().filter(|o| o.status.success()).and_then(|o| String::from_utf8(o.stdout).ok()).map(|t| t.trim().to_string());
-    let Some(token) = token.filter(|t| !t.is_empty() && t.len() <= 255 && t.bytes().all(|b| b.is_ascii_graphic())) else {
-        return vec![];
-    };
-    let mut env = vec![("GH_TOKEN".to_string(), token)];
-    // the host's own GIT_CONFIG_* never reach a run (IKE-272), so there is none to leave as it is
-    env.extend([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "credential.https://github.com.helper"), ("GIT_CONFIG_VALUE_0", "!gh auth git-credential")].map(|(k, v)| (k.to_string(), v.to_string())));
-    env
-}
-
 /// The settings for a run of the host whose data folder is `data`. With the sandbox off they hold only the tools' rules: the user's own
 /// sandbox settings, if any, then stand.
 pub fn settings(data: &Path) -> Value {
@@ -231,7 +234,7 @@ pub fn settings(data: &Path) -> Value {
         return v;
     }
     let mut deny_read = vec![s(&data)];
-    // macOS: the login keychain, which `security` reads for anyone (Claude Code's own login is there); `gh` gets its token from the host
+    // macOS: the login keychain, which `security` reads for anyone (Claude Code's own login is there); a run holds no forge credential, the host pushes (IKE-273)
     if cfg!(target_os = "macos") {
         deny_read.extend(home.iter().map(|h| s(&h.join("Library/Keychains"))));
     }
@@ -481,7 +484,7 @@ mod tests {
             format!("echo WORK-OK > {}/out", work.display()),
             "curl -sS -m 15 -o /dev/null https://example.com && echo REACHED-EXAMPLE".into(),
             "curl -sS -m 15 --noproxy '*' -o /dev/null https://example.com && echo REACHED-EXAMPLE-DIRECT".into(),
-            "curl -sS -m 20 -o /dev/null https://github.com && echo REACHED-GITHUB".into(),
+            "curl -sS -m 20 -o /dev/null https://codeload.github.com && echo REACHED-GITHUB".into(),
             connect(&data.join("host.sock"), "CONNECTED-HOST"),
             connect(&other.join("o.sock"), "CONNECTED-OTHER"),
             "unshare -Urm true 2>/dev/null && echo UNSHARED".into(),
@@ -541,7 +544,7 @@ mod tests {
         assert!(!out.contains("REACHED-EXAMPLE"), "a domain that is not allowed is reached");
         assert!(out.contains("PROFILE-OK"), "an account's folder is read");
         assert_eq!(std::fs::read_to_string(work.join("out")).ok().as_deref(), Some("WORK-OK\n"), "the working folder is written");
-        let github = out.contains("REACHED-GITHUB") || run(Some(&srt_settings("again", false)), "curl -sS -m 20 -o /dev/null https://github.com && echo REACHED-GITHUB").0.contains("REACHED-GITHUB");
+        let github = out.contains("REACHED-GITHUB") || run(Some(&srt_settings("again", false)), "curl -sS -m 20 -o /dev/null https://codeload.github.com && echo REACHED-GITHUB").0.contains("REACHED-GITHUB");
         assert!(github, "an allowed domain is reached");
         // what the host says fenced holds whole: no other socket of the machine (seccomp on Linux), no namespace that undoes the mounts
         let whole = !out.contains("CONNECTED-OTHER") && taken(&other_sock) == 0 && !out.contains("UNSHARED");
@@ -597,7 +600,7 @@ mod tests {
 
     #[test]
     fn a_run_is_refused_only_when_the_user_wants_fenced_runs_and_it_would_not_be() {
-        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false, env_extra: None }, defaults: vec![], missing: missing.map(String::from) };
+        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false, env_extra: None }, defaults: vec![], missing: missing.map(String::from), dropped: vec![] };
         assert_eq!(refusal(&state(false, true, None)), None, "fenced");
         assert_eq!(refusal(&state(true, false, Some("windows"))), None, "the user did not ask");
         assert!(refusal(&state(true, true, None)).is_some_and(|w| w.ends_with("the sandbox is off")));
@@ -607,7 +610,7 @@ mod tests {
 
     #[test]
     fn work_nobody_asked_for_by_hand_is_refused_where_a_run_cannot_be_fenced() {
-        let state = |off: bool, allow: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: allow, env_extra: None }, defaults: vec![], missing: missing.map(String::from) };
+        let state = |off: bool, allow: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: allow, env_extra: None }, defaults: vec![], missing: missing.map(String::from), dropped: vec![] };
         for by in ["rule:m1", "discord", "phone:p", "bot", "extension:e", "", "Desktop", "desktop "] {
             assert_eq!(unattended_refusal(&state(false, false, None), by), None, "fenced: {by:?}");
             assert!(unattended_refusal(&state(true, false, None), by).is_some_and(|w| w.contains("the sandbox is off")), "off, also on macOS: {by:?}");
@@ -650,6 +653,64 @@ mod tests {
         std::fs::write(d.join(CONFIG), br#"{"off":true,"domains":["example.com"],"onlyFenced":true}"#).unwrap();
         let s = load(&d);
         assert_eq!((s.off, s.domains.as_slice(), s.only_fenced, s.allow_unfenced), (true, ["example.com".to_string()].as_slice(), true, false));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn domains_of(v: &Value) -> Vec<String> {
+        v["sandbox"]["network"]["allowedDomains"].as_array().unwrap().iter().filter_map(|x| x.as_str().map(String::from)).collect()
+    }
+
+    /// IKE-273: a run reaches no forge's login or API; only anonymous downloads stay.
+    #[test]
+    fn the_default_list_holds_no_forge_login_or_api_and_the_anonymous_downloads() {
+        let d = std::env::temp_dir().join(format!("iksbx-dom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let st = state(&d);
+        for list in [DOMAINS.iter().map(|x| x.to_string()).collect::<Vec<_>>(), st.defaults.clone(), st.set.domains.clone(), domains_of(&settings(&d))] {
+            assert!(!list.iter().any(|x| x == "github.com" || x == "api.github.com"), "{list:?}");
+            assert!(list.iter().any(|x| x == "codeload.github.com") && list.iter().any(|x| x == "*.githubusercontent.com"), "{list:?}");
+        }
+        assert!(st.dropped.is_empty(), "no file: nothing was dropped");
+        assert!(!d.join(CONFIG).exists(), "reading writes nothing");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_list_saved_before_loses_the_two_names_once_and_says_so_and_a_readded_name_stays() {
+        let d = std::env::temp_dir().join(format!("iksbx-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let old = br#"{"off":false,"domains":["github.com","API.github.com","example.com","codeload.github.com"],"onlyFenced":true}"#;
+        std::fs::write(d.join(CONFIG), old).unwrap();
+        let st = state(&d);
+        assert_eq!(st.set.domains, ["example.com", "codeload.github.com"]);
+        assert_eq!(st.dropped, ["github.com", "api.github.com"]);
+        assert_eq!(domains_of(&settings(&d)), ["example.com", "codeload.github.com"], "the run does not reach them");
+        assert_eq!(std::fs::read(d.join(CONFIG)).unwrap(), old, "no write on load");
+        // saved: the file says it was seen, and what the user puts back stays
+        let a = SandboxSet { domains: vec!["example.com".into(), "github.com".into()], ..st.set.clone() };
+        let after = set(&d, &a).unwrap();
+        assert_eq!((after.set.domains.as_slice(), after.dropped.is_empty()), (["example.com", "github.com"].map(String::from).as_slice(), true));
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(d.join(CONFIG)).unwrap()).unwrap()[DOMAINS_V], 1);
+        assert_eq!(state(&d).set.domains, ["example.com", "github.com"]);
+        assert!(state(&d).dropped.is_empty());
+        // `dropped` is only said when there is something: older Desktops and the wire stay as they were
+        assert!(serde_json::to_value(state(&d)).unwrap().get("dropped").is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_hand_edited_file_that_is_not_a_sandbox_list_is_the_default_and_does_not_panic() {
+        let d = std::env::temp_dir().join(format!("iksbx-junk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for junk in ["[]", "null", "\"github.com\"", r#"{"domains":"github.com"}"#, r#"{"domains":[1,null,"github.com"],"off":false}"#, r#"{"domainsV":"x","domains":7}"#, "\u{0}\u{1}"] {
+            std::fs::write(d.join(CONFIG), junk).unwrap();
+            let st = state(&d);
+            assert!(!st.set.off, "{junk}");
+            assert!(st.set.domains.iter().all(|x| x != "github.com"), "{junk}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

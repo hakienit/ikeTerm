@@ -773,9 +773,6 @@ impl RuntimeAdapter for ClaudeAdapter {
         // fenced from the host's files (IKE-202): the last --settings, after anything of the request's
         if let Some(dir) = &self.data_dir {
             spec.args.extend(["--settings".into(), sandbox::settings(dir).to_string()]);
-            for (k, v) in sandbox::gh_env(dir) {
-                spec.env.entry(k).or_insert(v);
-            }
             if cfg!(windows)
                 && let Some(runs) = &self.state_dir
             {

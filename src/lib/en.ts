@@ -2701,6 +2701,8 @@ export const en: Record<string, string> = {
     "One domain per line; *.example.com for every subdomain. Empty: Bash reaches no network. git over ssh does not get through.",
   "Lưu danh sách": "Save list",
   "Về mặc định": "Reset to defaults",
+  "Đã bỏ khỏi danh sách: {names}. Lần chạy không còn gọi GitHub; push và tạo PR do host làm sau khi bạn duyệt. Có thể thêm lại nếu cần.":
+    "Removed from the list: {names}. A run no longer reaches GitHub; the host pushes and opens the pull request after you approve. You can add them back.",
   "Host này đã nhận một Desktop khác. Mở Cài đặt › Agent ở Desktop đó và bấm Nhận cho khóa {key} của Desktop này.":
     "This host has accepted another Desktop. Open Settings › Agent on that Desktop and press Accept for this Desktop's key {key}.",
   "Desktop này không chứng minh được với host: {why}": "This Desktop could not prove itself to the host: {why}",
