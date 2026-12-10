@@ -853,13 +853,18 @@ test("Settings > Agent: a host before IKE-274 has the folder box disabled and sa
   await expect(settings.getByTestId("sandbox-read-builtin")).toHaveCount(0);
 });
 
-test("Settings > Agent: the notes of the folder fence list seven things to know (IKE-274)", async ({ page }) => {
+test("Settings > Agent: the notes of the folder fence list ten things to know (IKE-274)", async ({ page }) => {
   await boot(page);
   const settings = await openAgentSettings(page);
   const notes = settings.getByTestId("sandbox-read-notes");
-  await expect(notes.getByRole("listitem")).toHaveCount(7);
+  await expect(notes.getByRole("listitem")).toHaveCount(10);
   await expect(notes).toContainText("includeIf");
   await expect(notes).toContainText(".npmrc");
+  await expect(notes).toContainText(".claude");
+  await expect(notes).toContainText("không ghi được");
+  await expect(notes).toContainText("core.excludesFile");
+  await expect(notes).toContainText("commit không ký");
+  await expect(notes).toContainText("cargo fetch");
 });
 
 test("Settings > Agent: without a fence the folder box says only Read and Edit are blocked, Windows adds that it is unverified, and an older host has no such note (IKE-274)", async ({

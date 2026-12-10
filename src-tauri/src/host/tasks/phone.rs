@@ -1519,8 +1519,10 @@ mod tests {
         let convo = Conversation::load(&r.dir, "discord");
         assert!(convo.0.iter().all(|(_, t)| !t.contains("duyệt") && !t.contains("approve")), "and none is in its history: {:?}", convo.0);
         // a code that is decided or expired gets the same words: nothing says whether it exists
-        r.say(USER, &format!("từ chối {code}"));
-        r.wait("rejected", |r| r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state == "rejected");
+        // the reply is sent after the state changes: wait for the reply, or the next command reads this one
+        let said = command(&r, &format!("từ chối {code}"));
+        assert!(said.contains("Đã từ chối") || said.contains("Rejected"), "{said}");
+        assert_eq!(r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state, "rejected");
         let said = command(&r, &format!("duyệt {code}"));
         assert!(is_pointer(&said), "{said}");
         r.t.store.phone_proposals_expire("9999-01-01T00:00:00Z").unwrap();
@@ -1572,10 +1574,11 @@ mod tests {
         r.wait("answered too", |r| r.sent().iter().filter(|m| m.contains("000000")).count() == 2);
         assert_eq!(tasks_made(&r), 0);
         assert_eq!(r.asked.load(Ordering::SeqCst), 1, "an approval word never reaches the model");
-        r.say(USER, &format!("Từ chối {code}"));
-        r.wait("rejected", |r| r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state == "rejected");
-        r.say(USER, &format!("duyệt {code}"));
-        r.wait("decided", |r| r.sent().len() >= 9);
+        let said = command(&r, &format!("Từ chối {code}"));
+        assert!(said.contains("Đã từ chối") || said.contains("Rejected"), "{said}");
+        assert_eq!(r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state, "rejected");
+        let said = command(&r, &format!("duyệt {code}"));
+        assert!(is_pointer(&said), "{said}");
         assert_eq!(tasks_made(&r), 0, "a rejected proposal cannot be approved after");
         r.t.phone_stop();
     }

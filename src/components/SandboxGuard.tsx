@@ -442,6 +442,21 @@ export function SandboxCard() {
                   <li>{tr("Alias và hàm shell không được nạp.")}</li>
                   <li>{tr("Lần chạy trong repo có thư mục git chung không tên .git (repo bare repo.git có worktree, --separate-git-dir) bị từ chối.")}</li>
                   <li>{tr("Thư mục lần chạy nằm dưới gốc repo mất git và node_modules ở gốc.")}</li>
+                  <li>
+                    {tr(
+                      "Trong run có hàng rào, thư mục `.claude` của dự án không ghi được (agents, skills, commands, rules, hooks, settings, workflows...). Sửa các file này ngoài run, hoặc ở tab terminal không có hàng rào.",
+                    )}
+                  </li>
+                  <li>
+                    {tr(
+                      "Run có hàng rào không dùng file gitignore chung của anh (`core.excludesFile`) và commit không ký. Git vẫn đọc `.gitignore` của dự án.",
+                    )}
+                  </li>
+                  <li>
+                    {tr(
+                      "Thư mục cargo (`~/.cargo`) và thư mục module Go chỉ đọc: build một dependency chưa từng tải về máy thì thất bại trong run có hàng rào. Chạy `cargo fetch` (hoặc `go mod download`) ngoài run một lần, rồi run build được.",
+                    )}
+                  </li>
                 </ul>
               </div>
             ) : null}
