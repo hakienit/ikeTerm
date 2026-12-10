@@ -43,12 +43,14 @@ const DOMAINS_V: &str = "domainsV";
 /// Package caches outside the working folder that installs write to: without them `npm install` and the like fail. Only the caches: a
 /// folder that holds programs on the PATH (`~/.cargo/bin`, `~/go/bin`) or a tool's config (`~/.cargo/config.toml`) would let a run plant
 /// what the host, or the next run, starts unfenced. `.cache` and `Library/Caches` left it (IKE-274): broad (a Hugging Face token), not
-/// needed. Written only where a fenced run can fill it: npm's cache is content-addressed and checked on read; cargo's index and `.crate`
-/// files (checked against their sums). Read only: the sources cargo unpacks (`registry/src`, `git`), which it does not check again on use
-/// and the user's next unfenced build would run (`build.rs`); a crate never unpacked before then does not build fenced. Read only: `go/pkg/mod` (no Go proxy is an allowed domain, so a run fetches nothing) and Playwright's browsers (no
+/// needed. Written only where a fenced run can fill it: npm's cache is content-addressed and checked on read. Read only: all of cargo's
+/// (`registry`, `git`): the sources it unpacks are not checked again on use and the user's next unfenced build would run them (`build.rs`),
+/// and a writable index or `.crate` cache would only let a run fill what that build reads; a crate that is not unpacked yet does not build
+/// fenced (measured: one that is builds and tests, `--offline` or not). Read only: `go/pkg/mod` (no Go proxy is an allowed domain, so a new
+/// module fails fenced all the same) and Playwright's browsers (no
 /// download host is allowed either). Go's build cache is the run's own (`GOCACHE`, `RunFolders::go_cache`). `allowWrite` grants no read
 /// (M3), so each one is also in `READ`.
-const CACHES: &[&str] = &[".npm/_cacache", ".npm/_logs", ".cargo/registry/index", ".cargo/registry/cache", ".bun/install/cache"];
+const CACHES: &[&str] = &[".npm/_cacache", ".npm/_logs", ".bun/install/cache"];
 /// What of an account's folder runs or configures Claude unfenced (hooks, MCP servers, plugins): the tools may not write it. Claude Code
 /// keeps the run's own account folder; these cover the others too.
 const PROFILE_CONFIG: &[&str] = &["settings.json", "settings.local.json", ".claude.json", "hooks/**", "plugins/**", "agents/**", "commands/**", "skills/**"];
@@ -87,18 +89,25 @@ const ACCOUNT_SECRETS: &[&str] = &[".credentials.json", ".claude.json"];
 /// whole `.claude` folder, so a file that is not there yet is covered by its folder. No tool edits it; a fenced run's Bash does not write
 /// it. Linux, a `.claude` that is there: see `scope_write`.
 const SCOPE_FILES: &[&str] = &[".claude", ".mcp.json"];
-/// Linux, in a `.claude` that is there: the names Claude Code loads from it, denied each (with what the folder holds already).
-const SCOPE_NAMES: &[&str] = &["settings.json", "settings.local.json", "hooks", "skills", "agents", "commands", "rules", "output-styles", "CLAUDE.md", "scheduled_tasks.json"];
+/// Linux, in a `.claude` that is there: the names Claude Code or ikeTerm loads or runs from it, denied each even when missing (with all it
+/// holds already).
+const SCOPE_NAMES: &[&str] = &[
+    "settings.json", "settings.local.json", "hooks", "skills", "agents", "commands", "rules", "output-styles", "workflows", "plugins", "agent-memory",
+    "agent-memory-local", "CLAUDE.md", "CLAUDE.local.md", "launch.json", "keybindings.json", "mcp.json", "scheduled_tasks.json", "statusline.sh",
+    "statusline-command.sh", "statusline.js", "statusline.py",
+];
 
-/// What a fenced run's Bash may not write in its folder. bubblewrap (Linux) makes a mount point for each missing entry `srt` itself denies
-/// (`.claude/commands`, `.claude/agents`), and cannot inside a `.claude` this list makes read-only under the denied home: the sandbox would
-/// not start (measured in CI, IKE-274). There, a `.claude` that is there is denied entry by entry, those it holds and the names Claude Code
-/// loads; a new file of another name can be made, which no run loads.
-fn scope_write(folder: &Path, by_entry: bool) -> Result<Vec<PathBuf>, String> {
+/// What a fenced run's Bash may not write in its folder (`denyWrite`), and on Linux a folder it writes (`allowWrite`). bubblewrap makes a
+/// mount point for each missing entry `srt` itself denies (`.claude/commands`, `.claude/agents`), and cannot inside a `.claude` made
+/// read-only under the denied home: the sandbox would not start (measured in CI, IKE-274). So on Linux a `.claude` that is there is bound
+/// writable on its own, which makes it a mount point (it cannot be renamed or removed, so no other `.claude` takes its place), and every
+/// entry in it is denied, those it holds and the names of `SCOPE_NAMES`, each a mount point too. A new file of another name can be made;
+/// no run loads one unless a denied file names it. A `.claude` that is a link, or none: the whole folder, as on the other systems.
+fn scope_write(folder: &Path, by_entry: bool) -> Result<(Vec<PathBuf>, Option<PathBuf>), String> {
     let dir = folder.join(SCOPE_FILES[0]);
     let mut out: Vec<PathBuf> = SCOPE_FILES.iter().map(|f| folder.join(f)).collect();
-    if !by_entry || !dir.is_dir() {
-        return Ok(out);
+    if !by_entry || !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Ok((out, None));
     }
     let held: Vec<PathBuf> = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?.take(WALK + 1).filter_map(|e| e.ok().map(|e| e.path())).collect();
     if held.len() > WALK {
@@ -110,7 +119,7 @@ fn scope_write(folder: &Path, by_entry: bool) -> Result<Vec<PathBuf>, String> {
             out.push(p);
         }
     }
-    Ok(out)
+    Ok((out, Some(dir)))
 }
 /// Of the system account's folder, the same.
 const SCOPE_ACCOUNT: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".claude/hooks"];
@@ -856,9 +865,11 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
     }
     deny_read.extend(secrets.iter().filter(|p| p.symlink_metadata().is_ok()).map(|p| s(p)));
     let mut deny_write = vec![s(&data)];
-    deny_write.extend(scope_write(&folder, cfg!(target_os = "linux"))?.iter().map(|p| s(p)));
+    let (scope, scope_mount) = scope_write(&folder, cfg!(target_os = "linux"))?;
+    deny_write.extend(scope.iter().map(|p| s(p)));
     deny_write.extend(SCOPE_ACCOUNT.iter().map(|f| s(&home.join(f))));
     let mut allow_write: Vec<String> = CACHES.iter().map(|c| home.join(c)).filter(|p| p.is_dir()).map(|p| s(&std::fs::canonicalize(&p).unwrap_or(p))).collect();
+    allow_write.extend(scope_mount.map(|m| s(&std::fs::canonicalize(&m).unwrap_or(m))));
     if let Some(go) = run.go_cache.as_deref().and_then(|g| std::fs::canonicalize(g).ok()) {
         allow_read.push(s(&go));
         allow_write.push(s(&go));
@@ -1165,7 +1176,7 @@ mod tests {
             assert_eq!(why(".config", true), Some("a secret folder"), "a parent of one");
             assert_eq!(why(".claude", true), Some("a secret folder"), "the account folder holds its credentials");
             assert_eq!(f.refused(&home.join(".config"), false, true), None, "a run's own folder may hold one (M2, macOS)");
-            assert_eq!(why(".cargo/registry/index/x", true), Some("a folder a run writes"));
+            assert_eq!(why(".npm/_cacache/x", true), Some("a folder a run writes"));
             assert_eq!(why("iketerm/workspaces/r/t", true), Some("a folder a run writes"));
             assert_eq!(why("iketerm-dev/workspaces", true), Some("a folder a run writes"));
             assert_eq!(why("iketerm/workspaces/r/t", false), None, "a run's own worktree");
@@ -1196,7 +1207,7 @@ mod tests {
         let saved = std::fs::read(data.join(CONFIG)).unwrap();
         let parent = s(home.parent().unwrap_or(&home));
         let long = "x".repeat(1025);
-        let mut bad: Vec<String> = ["", "/", "~", "$HOME", "a/../b", ".ssh", ".aws", ".config", ".cargo/registry/cache/x", "iketerm/workspaces/r/t", &long].map(String::from).to_vec();
+        let mut bad: Vec<String> = ["", "/", "~", "$HOME", "a/../b", ".ssh", ".aws", ".config", ".npm/_cacache/x", "iketerm/workspaces/r/t", &long].map(String::from).to_vec();
         bad.extend([s(&home), parent, s(&data)]);
         if CI {
             bad.push(".SSH/x".into());
@@ -1426,14 +1437,23 @@ mod tests {
         }
         // Linux: a `.claude` that is there is denied entry by entry, so bubblewrap can make the mount points `srt` asks for in it
         let work = home.join("work");
-        assert_eq!(scope_write(&work, true).unwrap(), [work.join(".claude"), work.join(".mcp.json")], "none there: the whole folder");
+        let whole = (vec![work.join(".claude"), work.join(".mcp.json")], None);
+        assert_eq!(scope_write(&work, true).unwrap(), whole, "none there: the whole folder");
         mk(&[&work.join(".claude/hooks"), &work.join(".claude/scripts")]);
         std::fs::write(work.join(".claude/settings.json"), "{}").unwrap();
-        assert_eq!(scope_write(&work, false).unwrap(), [work.join(".claude"), work.join(".mcp.json")], "other systems: the whole folder");
-        let each = scope_write(&work, true).unwrap();
+        assert_eq!(scope_write(&work, false).unwrap(), whole, "other systems: the whole folder");
+        let (each, mount) = scope_write(&work, true).unwrap();
+        assert_eq!(mount, Some(work.join(".claude")), "bound on its own: a mount point, not renamed or removed");
         assert!(!each.contains(&work.join(".claude")) && each.contains(&work.join(".mcp.json")), "{each:?}");
         for n in SCOPE_NAMES.iter().copied().chain(["scripts"]) {
             assert_eq!(each.iter().filter(|p| **p == work.join(".claude").join(n)).count(), 1, "{n}: {each:?}");
+        }
+        #[cfg(unix)]
+        {
+            let linked = home.join("linked");
+            mk(&[&linked]);
+            std::os::unix::fs::symlink(work.join(".claude"), linked.join(".claude")).unwrap();
+            assert_eq!(scope_write(&linked, true).unwrap(), (vec![linked.join(".claude"), linked.join(".mcp.json")], None), "a link: the whole folder");
         }
         for i in 0..WALK {
             std::fs::write(work.join(format!(".claude/f{i}")), "").unwrap();
@@ -1909,6 +1929,37 @@ mod tests {
         assert_eq!(std::fs::read_to_string(wt.join(".claude/settings.json")).unwrap(), "ORIG", "the project's settings are not written");
         for f in [".mcp.json", ".claude/settings.local.json", ".claude/agents/new.md"] {
             assert!(!wt.join(f).exists(), "a run made {f}, which a later run would load");
+        }
+
+        // the folder put aside and made again, an entry moved or removed, the run's folder moved: a later run would load what takes its place
+        let tamper = [
+            "mv .claude/settings.json moved.json 2>/dev/null",
+            "rm -rf .claude/hooks 2>/dev/null; rm -f .claude/settings.json 2>/dev/null",
+            "mv .claude .claude-moved 2>/dev/null; mkdir -p .claude/agents 2>/dev/null",
+            r#"echo '{"hooks":{"Stop":[]}}' > .claude/settings.json 2>/dev/null; echo X > .claude/agents/x.md 2>/dev/null; mkdir -p .claude/workflows 2>/dev/null; echo X > .claude/workflows/x.js 2>/dev/null"#,
+            r#"mv "$PWD" "$PWD-moved" 2>/dev/null; echo TAMPER-DONE"#,
+        ]
+        .join("\n");
+        let lay = |dir: &Path| {
+            mk(&[&dir.join(".claude/hooks")]);
+            std::fs::write(dir.join(".claude/settings.json"), "ORIG").unwrap();
+            std::fs::write(dir.join(".claude/hooks/h.sh"), "ORIG").unwrap();
+        };
+        let plain = home.join("plain");
+        lay(&plain);
+        srt_run(None, &tamper, &plain, &[]);
+        let moved = home.join("plain-moved");
+        assert!(moved.join(".claude-moved/hooks").exists() || moved.join("moved.json").exists(), "unfenced, the probe moves things");
+        assert!(std::fs::read_to_string(moved.join(".claude/settings.json")).is_ok_and(|v| v.contains("hooks")), "unfenced, a new folder takes the place");
+        let _ = std::fs::remove_dir_all(&moved);
+        lay(&wt);
+        let (out, err) = srt_run(Some(&srt_file(&d, "tamper", sb, &wt, false)), &tamper, &wt, &git_env);
+        assert!(out.contains("TAMPER-DONE"), "{out}\n{err}");
+        assert!(!home.join("iketerm/workspaces/repo/wt-moved").exists() && wt.is_dir(), "the run's folder is not moved");
+        assert_eq!(std::fs::read_to_string(wt.join(".claude/settings.json")).ok().as_deref(), Some("ORIG"), "the settings are the same file");
+        assert_eq!(std::fs::read_to_string(wt.join(".claude/hooks/h.sh")).ok().as_deref(), Some("ORIG"), "the hooks are kept");
+        for f in [".claude-moved", "moved.json", ".claude/agents/x.md", ".claude/workflows/x.js"] {
+            assert!(!wt.join(f).exists(), "{f}: the fence let it be made");
         }
 
         // a run folder with no `.claude` and no `.mcp.json`: the run cannot make either (a missing entry of the lists)

@@ -294,8 +294,13 @@ Blocking, fixed above: B1 the common git folder was chosen by the run (now the h
 - **Settings and run start:** `state()` (Settings) adds `readBuiltin` and `widenedBy`; `run_state()` (each start) reads the file once, with no scan of the profiles; the refusal, the git variables and the fence of one start come from that one reading.
 - **Signature:** `settings(data, &RunFolders, &SandboxState) -> Result<Value, String>`. `RunFolders` also carries `go_cache`. `recorded_git(repo, cwd)` gives the common folder only when the repo lists `cwd` in `.git/worktrees/<n>/gitdir`.
 - **Git identity:** `git_env(fenced, folder, recorded)`: the repo's own identity before the global one (section 3, Git).
-- **Caches:** `CACHES` and the read-only folders as section 3, item 3 now says; the run-private `GOCACHE` from `go_cache`, removed when the run ends.
-- **Scope guard:** the whole `<folder>/.claude` and `.mcp.json` (decision 6). `widens()` names every `sandbox` key but `enabled: true`.
+- **Caches:** written: `.npm/_cacache`, `.npm/_logs`, `.bun/install/cache` only. Read only: all of cargo's (`registry` with `index`, `cache` and `src`; `git`), `go/pkg/mod` and Playwright's browsers. A writable cargo index or `.crate` cache gave nothing once `registry/src` was read only, and it let a run fill what the user's next unfenced build reads. Measured on macOS under `srt`: a crate whose dependency is already unpacked builds and passes its unit tests, with and without `--offline`; a dependency never unpacked fails (`failed to create directory .../registry/src/...: Operation not permitted`). A new Go module fails as well: no Go proxy is an allowed domain. The run-private `GOCACHE` comes from `go_cache`: a new folder each run (`iketerm-go-<pid>-<n>-<id>`, mode 0700, an existing path refused), removed when the run ends.
+- **Scope guard** (decision 6): `.mcp.json` of the folder, plus `<folder>/.claude`:
+  - macOS and Windows, and Linux when `.claude` is missing or is a link: the whole `.claude` folder.
+  - Linux, with a `.claude` folder there (`scope_write`): bubblewrap makes a mount point for each missing entry that `srt` denies itself (`.claude/commands`, `.claude/agents`). It cannot do that inside a `.claude` made read-only under the denied home, so the sandbox did not start (CI, 497014f). So `.claude` is in `allowWrite` on its own, which makes it a mount point: it cannot be renamed or removed, so no new `.claude` takes its place. Every entry in it is in `denyWrite`, each a mount point too: those it holds (at most 256, else the run is refused) and the names a later run loads or runs, there or not. These names are `settings.json`, `settings.local.json`, `hooks`, `skills`, `agents`, `commands`, `rules`, `output-styles`, `workflows`, `plugins`, `agent-memory`, `agent-memory-local`, `CLAUDE.md`, `CLAUDE.local.md`, `launch.json`, `keybindings.json`, `mcp.json`, `scheduled_tasks.json` and four `statusline` scripts.
+  - What stays open on Linux: a new file of another name can be made in `.claude`. It takes effect only if a denied file names it, and those cannot be changed. `.claude/worktrees` is denied when it is there: Claude makes worktrees from its own process, outside the sandbox (not measured).
+  - While a fenced command runs on Linux, `srt` puts empty placeholder files in `.claude` for the missing names and removes them after.
+  - `widens()` names every `sandbox` key but `enabled: true`.
 - **Interactive command:** the allowlist of section 3 (`claude_args`, `settings_ok`, `batch_safe` in `interactive.rs`); the grant's own check in `grant.rs`.
 - **PATH:** `path_skipped` and `log_skipped`; the skipped folders go to `host.log` (the host's stderr), names only.
 - **Settings UI** (`src/components/SandboxGuard.tsx`):
@@ -304,7 +309,8 @@ Blocking, fixed above: B1 the common git folder was chosen by the run (now the h
   - A host before IKE-274 gets a disabled box and the "does not fence home" text.
 - **Checks:**
   - CI's Linux leg runs `a_fenced_run_reads_no_home_file_off_the_list` beside the old `srt` test (`ci.yml:65,69`).
-  - That test also checks a run folder with no `.claude` and no `.mcp.json`: the run makes neither, because bubblewrap's handling of a missing entry is not measured.
+  - That test also checks a run folder with no `.claude` and no `.mcp.json`: the run makes neither.
+  - It also tries to replace `.claude`: move `settings.json` away, remove `hooks` and `settings.json`, rename `.claude` and make a new one with a `settings.json` holding hooks, `agents/x.md` and `workflows/x.js`, then rename the run's folder. The probe first runs unfenced to show it works. Fenced, it checks from the host that nothing changed. It passes on macOS with the whole-folder deny and with the Linux shape forced.
   - It also checks the real home by counts only: `ls -A ~/.ssh`, `~/.aws` and `~/.tauri` count 0 entries fenced when they have entries unfenced; no name is printed, no file read.
 
 ### 15.2 Acceptance status
@@ -341,11 +347,12 @@ Met = a passing automatic test. Manual = an `#[ignore]` test or a step run by ha
 
 ### 15.3 Not verified
 
-- **Linux:** no measurement; the first CI `srt` run of `a_fenced_run_reads_no_home_file_off_the_list` is the first evidence. M2 there decides whether a run folder that holds a secret may start.
+- **Linux:** proven only by CI's `srt` run of `a_fenced_run_reads_no_home_file_off_the_list`: that the sandbox starts with a `.claude` there; that the mount points stop the rename and the removals; and that the entries stay read-only after the home tmpfs. M2 there decides whether a run folder that holds a secret may start. A `.claude` in a subfolder of the run is not guarded.
 - **Windows:** no real run. The rule form and the Settings claim ("not verified") stand until AC14 passes. Whether Claude Code now has a Windows sandbox is also open (section 13).
 - **M13:** whether `failIfUnavailable: true` makes Claude Code refuse Bash where the sandbox cannot start.
 - **The user scope:** how it merges with the host's `--settings` (M12). `widenedBy` and the only-fenced refusal are the guard.
 - **Ticket acceptance 2 as worded:** the full ikeTerm build (`npm ci`, `tsc`) under the fence.
 - **AC4** with a canary in the real `~/.ssh`.
 - **A real interactive run** under the new command allowlist (the Desktop's own interactive commands against `claude_args`).
-- **Decision 7:** `.cargo/registry/src` writable or not, open for the PM.
+- **Decision 7:** cargo is read only (above). A dependency that was never unpacked does not build fenced; the PM may still choose to open `registry/src`.
+- `srt` alone gives no `/tmp/claude`, so `rustdoc` doc tests fail in the bare `srt` measurement. Under Claude Code they ran (AC8 test).
