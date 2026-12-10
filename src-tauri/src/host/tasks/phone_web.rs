@@ -8,9 +8,9 @@
 //! sends `Origin`, name it there too. The server is the API's (`api.rs`): std only, bounded, `Connection: close`. Nothing here may panic.
 use super::api::{drain, fail, read_request, run_summary, sha256_hex, status_of, write_bytes, Head, HttpRequest, Reply, CONNS_MAX, READ_WAIT, REQUEST_TIME};
 use super::phone::{Ask, Conversation};
-use super::phone_ops::{how, unfenced_note};
+use super::phone_ops::{body_shown_as_written, how, unfenced_note};
 use super::{err, from_store, Tasks};
-use crate::host::store::{Owner, PhoneWebPin, PhoneWebRow, PHONE_WEB_PREFIX};
+use crate::host::store::{Owner, PhoneWebPin, PhoneWebRow, PHONE_TOKEN, PHONE_WEB_PREFIX};
 use crate::host_proto::*;
 use crate::lang::tr;
 use serde_json::{json, Value};
@@ -115,6 +115,12 @@ impl Chat {
         }
         self.next
     }
+}
+
+/// What binds an approval on the page to the run profile it was shown: a SHA-256 of the effective folders and run start (IKE-275, review m2).
+pub(super) fn phone_profile_rev(p: &PhoneProfile) -> String {
+    // the folders and how a run starts: what an approval depends on. The voice paths are not part of it.
+    sha256_hex(&serde_json::to_string(&json!({ "dirs": p.dirs, "start": p.start })).unwrap_or_default())
 }
 
 /// A refusal the page tells apart by `code`, not by its words.
@@ -369,8 +375,22 @@ impl Tasks {
         }
     }
 
-    /// `{kind: "proposal"|"gate", id, approve, pin}`: the checks in the order the spec gives (section 11), then the decision, written as made
-    /// by this phone. A proposal must be this phone's own.
+    /// Whether the chat may tell the user to approve on the phone page: it is on, has a PIN and is not locked. `Err` says which (`off`, `no_pin`,
+    /// `locked`). The home-network switch is not part of it: the chat cannot know which port the phone uses.
+    pub(super) fn phone_web_can_approve(&self) -> Result<(), &'static str> {
+        if self.phone_web.run.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            return Err("off");
+        }
+        let pin = self.store.phone_web_pin().map_err(|_| "no_pin")?;
+        match Self::phone_web_cannot_decide(&pin, None) {
+            None => Ok(()),
+            Some("no_pin") => Err("no_pin"),
+            Some(_) => Err("locked"),
+        }
+    }
+
+    /// `{kind: "proposal"|"gate", id, approve, pin}` (and `profileRev` to approve a proposal): the checks in the order the spec gives
+    /// (section 11), then the decision, written as made by this phone. A proposal must be this phone's own or the Discord bot's.
     fn phone_web_decide(&self, device: &str, name: &str, req: &HttpRequest, lan: Option<SocketAddr>) -> Result<Reply, Reply> {
         let body: Value = serde_json::from_slice(&req.body).map_err(|_| fail(400, "the body is JSON: {kind, id, approve, pin}"))?;
         let (kind, id, pin) = (body["kind"].as_str().unwrap_or_default(), body["id"].as_str().unwrap_or_default(), body["pin"].as_str().unwrap_or_default());
@@ -406,11 +426,23 @@ impl Tasks {
         let decided = |m: String| refuse(409, "decided", m);
         let (text, state) = if kind == "proposal" {
             self.phone_expire();
-            let r = self.store.api_request(id).map_err(|e| fail(500, e))?.filter(|r| r.token_id == format!("{PHONE_WEB_PREFIX}{device}")).ok_or_else(missing)?;
+            let own = format!("{PHONE_WEB_PREFIX}{device}");
+            let r = self.store.api_request(id).map_err(|e| fail(500, e))?.filter(|r| r.token_id == own || r.token_id == PHONE_TOKEN).ok_or_else(missing)?;
             if r.state != "pending" {
                 return Err(decided("the proposal is decided already".into()));
             }
-            let text = self.phone_decide_request(&r, approve, &by).map_err(decided)?;
+            // an approval is bound to what the page showed: a body with a hidden character is rejected only, and the run profile is the
+            // one the page loaded. A rejection needs neither. `phone_decide_request` checks both again.
+            let shown_rev = body["profileRev"].as_str();
+            if approve {
+                if !body_shown_as_written(&r.body) {
+                    return Err(refuse(403, "app_only", "this proposal is approved in ikeTerm only"));
+                }
+                if shown_rev != Some(phone_profile_rev(&self.phone_profile()).as_str()) {
+                    return Err(refuse(409, "profile_changed", "the run profile changed"));
+                }
+            }
+            let text = self.phone_decide_request(&r, approve, &by, shown_rev).map_err(decided)?;
             // what it ended as: made ("approved"), "rejected", or approved but not made ("failed", the text says why)
             (text, self.store.api_request(id).ok().flatten().map(|r| r.state).unwrap_or_default())
         } else {
@@ -602,12 +634,22 @@ impl Tasks {
                     .api_requests(Some("pending"))
                     .map_err(|e| fail(500, e))?
                     .into_iter()
-                    .filter(|r| r.token_id == owner)
+                    .filter(|r| r.token_id == owner || r.token_id == PHONE_TOKEN)
                     .map(|r| {
-                        // all the user approves, as the Discord card shows it: the page writes it as text
-                        let mut p = json!({ "id": r.id, "kind": r.kind, "createdAt": r.created_at });
+                        // all the user approves, as the Discord card shows it: the page writes it as text. `from` says who filed it; `appOnly`,
+                        // that a hidden character makes it the app's to approve (the page may only reject it)
+                        // the body first, the host's fields after it: a body key named `from` or `appOnly` can never overwrite them
+                        let mut p = json!({});
                         if let (Some(m), Some(b)) = (p.as_object_mut(), r.body.as_object()) {
                             m.extend(b.iter().map(|(k, v)| (k.clone(), v.clone())));
+                            m.insert("id".into(), json!(r.id));
+                            m.insert("kind".into(), json!(r.kind));
+                            m.insert("createdAt".into(), json!(r.created_at));
+                            m.insert("from".into(), json!(if r.token_id == PHONE_TOKEN { "discord" } else { "phone" }));
+                            m.remove("appOnly");
+                            if !body_shown_as_written(&r.body) {
+                                m.insert("appOnly".into(), json!(true));
+                            }
                             if r.kind == "run" {
                                 m.insert("how".into(), json!(how(&start)));
                             }
@@ -638,6 +680,7 @@ impl Tasks {
                         "tasks": tasks.iter().map(|t| json!({ "id": t.id, "title": t.title, "state": t.observed, "createdAt": t.created_at })).collect::<Vec<_>>(),
                         "gates": gates,
                         "proposals": proposals,
+                        "profileRev": phone_profile_rev(&self.phone_profile()),
                         "canDecide": why.is_none(),
                         "why": why,
                         // the page shows it above what waits, when a run or a gate does (IKE-228)
@@ -919,6 +962,11 @@ mod tests {
         (status, serde_json::from_str(&b).unwrap_or(Value::Null))
     }
 
+    /// The profile revision the overview carries now: what a page sends back with an approval.
+    fn profile_rev(port: u16, token: &str) -> String {
+        serde_json::from_str::<Value>(&get(port, "/v1/overview", token).1).unwrap()["profileRev"].as_str().unwrap().to_string()
+    }
+
     fn set(t: &Tasks, a: PhoneWebSet) -> Result<PhoneWebState, ErrorBody> {
         t.phone_web_set(&a, CLIENT_DESKTOP)
     }
@@ -1052,6 +1100,9 @@ mod tests {
         let (_, body) = get(port, "/v1/overview", &mine);
         let v: Value = serde_json::from_str(&body).unwrap();
         let shown = v["proposals"].as_array().unwrap();
+        let rev = v["profileRev"].as_str().unwrap().to_string();
+        assert_eq!(rev, phone_profile_rev(&t.phone_profile()));
+        assert_eq!((shown[0]["from"].as_str(), shown[0]["appOnly"].is_null()), (Some("phone"), true), "its own, and shown whole");
         assert_eq!(shown.len(), 1, "only this phone's, only waiting: {body}");
         assert_eq!((shown[0]["title"].as_str(), shown[0]["prompt"].as_str(), shown[0]["cwd"].as_str()), (Some("Fix it"), Some("fix the login"), Some(cwd.as_str())));
         assert_eq!((v["canDecide"].as_bool(), v["why"].as_str()), (Some(true), None));
@@ -1065,7 +1116,7 @@ mod tests {
         let iphone = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.id != id).unwrap().id;
         let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": iphone, "approve": true, "pin": "482913" }));
         assert_eq!((status, v["code"].as_str()), (404, Some("not_found")), "another phone's proposal is not this one's");
-        let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": id, "approve": true, "pin": "482913" }));
+        let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": id, "approve": true, "pin": "482913", "profileRev": rev }));
         assert_eq!((status, v["state"].as_str()), (200, Some("approved")), "{v}");
         let made = t.store.api_request(&id).unwrap().unwrap();
         assert_eq!(made.state, "approved");
@@ -1079,7 +1130,8 @@ mod tests {
         t.phone_propose(&json!([{ "type": "task", "title": "Late", "prompt": "p", "cwd": cwd }]), &Owner { id: &pixel, name: "Pixel" });
         let late = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.body["title"] == "Late").unwrap().id;
         t.phone_profile_set(&PhoneProfile { dirs: vec![], ..Default::default() }, CLIENT_DESKTOP).unwrap();
-        let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": late, "approve": true, "pin": "482913" }));
+        let rev = profile_rev(port, &mine);
+        let (status, v) = decide(port, &host, &mine, json!({ "kind": "proposal", "id": late, "approve": true, "pin": "482913", "profileRev": rev }));
         assert_eq!((status, v["state"].as_str()), (200, Some("failed")), "approved but not made: the page tells it apart");
         assert!(v["message"].as_str().is_some_and(|m| m.contains("no longer one the phone may use")), "{v}");
         assert_eq!(t.store.api_request(&late).unwrap().unwrap().state, "failed");
@@ -1279,5 +1331,178 @@ mod tests {
         assert_eq!(statuses.last(), Some(&429), "{statuses:?}");
         drop(held);
         wait_for("the answers", || !get(port2, "/v1/messages", &token).1.contains("\"waiting\":true"));
+    }
+
+    /// IKE-275 (AC18, AC19, AC20): the page lists the Discord bot's proposals too, marked as Discord's, and the PIN approves one: a Task is
+    /// made, `decided_by` is the phone's. Both devices may decide a Discord one; neither another phone's own.
+    #[test]
+    fn a_discord_proposal_is_approved_on_the_page_with_the_pin() {
+        let dir = std::env::temp_dir().join(format!("ikw-discord-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = dir.to_string_lossy().to_string();
+        let (t, _d, port) = on("discordprop", json!({ "reply": "", "actions": [] }));
+        let host = format!("127.0.0.1:{port}");
+        t.phone_enable_host();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        let (pixel, iphone) = (pair(&t, port, "Pixel"), pair(&t, port, "iPhone"));
+        let devices = t.phone_web_status(CLIENT_DESKTOP).unwrap().devices;
+        let pixel_owner = format!("{PHONE_WEB_PREFIX}{}", devices.iter().find(|d| d.name == "Pixel").unwrap().id);
+        t.phone_propose(&json!([{ "type": "task", "title": "Own", "prompt": "mine", "cwd": cwd }]), &Owner { id: &pixel_owner, name: "Pixel" });
+        let said = t.phone_propose(&json!([{ "type": "task", "title": "From the bot", "prompt": "fix the login", "cwd": cwd }, { "type": "task", "title": "Second", "prompt": "p", "cwd": cwd }]), &crate::host::store::DISCORD);
+        assert!(said.iter().all(|m| m.code.is_some()), "Discord's got codes");
+        let (_, body) = get(port, "/v1/overview", &iphone);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let titles: Vec<(&str, &str)> = v["proposals"].as_array().unwrap().iter().map(|p| (p["title"].as_str().unwrap(), p["from"].as_str().unwrap())).collect();
+        assert_eq!(titles.len(), 2, "the other phone's own proposal is not listed: {body}");
+        assert!(titles.contains(&("From the bot", "discord")) && titles.contains(&("Second", "discord")), "{titles:?}");
+        let first = v["proposals"].as_array().unwrap().iter().find(|p| p["title"] == "From the bot").unwrap();
+        assert_eq!((first["prompt"].as_str(), first["cwd"].as_str(), first["kind"].as_str()), (Some("fix the login"), Some(cwd.as_str()), Some("task")), "all of what the card showed");
+        // a wrong PIN counts and decides nothing; the right one makes the Task, not run
+        let id = first["id"].as_str().unwrap().to_string();
+        let rev = v["profileRev"].as_str().unwrap().to_string();
+        let (status, v2) = decide(port, &host, &iphone, json!({ "kind": "proposal", "id": id, "approve": true, "pin": "000000", "profileRev": rev }));
+        assert_eq!((status, v2["code"].as_str()), (403, Some("no_pin")), "no PIN set yet");
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        let (status, v2) = decide(port, &host, &iphone, json!({ "kind": "proposal", "id": id, "approve": true, "pin": "000000", "profileRev": rev }));
+        assert_eq!((status, v2["code"].as_str(), t.store.api_request(&id).unwrap().unwrap().state.as_str()), (403, Some("wrong_pin"), "pending"));
+        let (status, v2) = decide(port, &host, &iphone, json!({ "kind": "proposal", "id": id, "approve": true, "pin": "482913", "profileRev": rev }));
+        assert_eq!((status, v2["state"].as_str()), (200, Some("approved")), "{v2}");
+        let made = t.store.api_request(&id).unwrap().unwrap();
+        let task = t.task(made.result.as_deref().unwrap()).unwrap();
+        assert_eq!((task.title.as_str(), task.decided_by.as_deref(), task.origin.as_deref(), task.observed), ("From the bot", Some("phone:iPhone"), Some("phone-bot"), TaskObserved::New), "made, not run, by the phone that held the PIN");
+        // the other device decides the other one (reject needs no revision); neither may touch the first phone's own proposal from the other
+        let second = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.body["title"] == "Second").unwrap().id;
+        let (status, _) = decide(port, &host, &pixel, json!({ "kind": "proposal", "id": second, "approve": false, "pin": "482913" }));
+        assert_eq!(status, 200);
+        assert_eq!(t.store.api_request(&second).unwrap().unwrap().state, "rejected");
+        let own = t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.body["title"] == "Own").unwrap().id;
+        let (status, v2) = decide(port, &host, &iphone, json!({ "kind": "proposal", "id": own, "approve": true, "pin": "482913", "profileRev": rev }));
+        assert_eq!((status, v2["code"].as_str()), (404, Some("not_found")), "a device never decides another phone's own");
+        // AC24: a proposal from 0.0.17, with its code, is listed and approved as any other
+        let old = t.store.phone_proposal_add(&crate::host::store::DISCORD, "task", &json!({ "title": "Old card", "prompt": "p", "cwd": cwd }), Some("123456"), 20).unwrap().unwrap();
+        let (status, v2) = decide(port, &host, &pixel, json!({ "kind": "proposal", "id": old.id, "approve": true, "pin": "482913", "profileRev": profile_rev(port, &pixel) }));
+        assert_eq!((status, v2["state"].as_str()), (200, Some("approved")), "{v2}");
+        // a run on a host that cannot fence stays pending (IKE-271), whoever filed it
+        crate::host::runtime::claude::sandbox::set(t.store.dir(), &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
+        let run = t.store.phone_proposal_add(&crate::host::store::DISCORD, "run", &json!({ "workflow": "wf-x", "task": "t", "ticket": "", "cwd": cwd }), None, 20).unwrap().unwrap();
+        let (status, v2) = decide(port, &host, &pixel, json!({ "kind": "proposal", "id": run.id, "approve": true, "pin": "482913", "profileRev": profile_rev(port, &pixel) }));
+        assert_eq!((status, v2["code"].as_str()), (409, Some("decided")), "{v2}");
+        assert!(v2["error"].as_str().is_some_and(|m| m.contains("không bắt đầu từ điện thoại") || m.contains("does not start it from the phone")), "the host says why: {v2}");
+        assert_eq!(t.store.api_request(&run.id).unwrap().unwrap().state, "pending", "it waits for the Desktop");
+    }
+
+    /// AC18, AC28: a proposal with a hidden character, whoever filed it, is listed as `appOnly`; its approval is refused and it stays pending;
+    /// its rejection works. A Discord proposal that was only too long for a card is approvable.
+    #[test]
+    fn a_proposal_with_a_hidden_character_is_only_rejected_on_the_page() {
+        let dir = std::env::temp_dir().join(format!("ikw-hidden-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = dir.to_string_lossy().to_string();
+        let (t, _d, port) = on("hidden", json!({ "reply": "", "actions": [] }));
+        let host = format!("127.0.0.1:{port}");
+        t.phone_enable_host();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        let pixel = pair(&t, port, "Pixel");
+        let owner = format!("{PHONE_WEB_PREFIX}{}", t.phone_web_status(CLIENT_DESKTOP).unwrap().devices[0].id);
+        // the page's own proposal and the bot's, each with a character that hides or reorders
+        t.phone_propose(&json!([{ "type": "task", "title": "Own \u{202e}hidden", "prompt": "p", "cwd": cwd }]), &Owner { id: &owner, name: "Pixel" });
+        let bot = t.phone_propose(&json!([{ "type": "task", "title": "Bot", "prompt": "a\u{200b}b", "cwd": cwd }, { "type": "task", "title": "Long", "prompt": "x".repeat(3000), "cwd": cwd }, { "type": "task", "title": "Lines\nREAD ONLY /fake", "prompt": "p", "cwd": cwd }]), &crate::host::store::DISCORD);
+        assert!(bot.iter().all(|m| m.code.is_none()), "no code for a hidden character, a new line in the title, nor for a card that does not fit");
+        let (_, body) = get(port, "/v1/overview", &pixel);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let app_only = |title: &str| v["proposals"].as_array().unwrap().iter().find(|p| p["title"].as_str().is_some_and(|t| t.starts_with(title))).map(|p| p["appOnly"].as_bool());
+        assert_eq!((app_only("Own"), app_only("Bot"), app_only("Long"), app_only("Lines")), (Some(Some(true)), Some(Some(true)), Some(None), Some(Some(true))), "{body}");
+        let rev = v["profileRev"].as_str().unwrap().to_string();
+        let id = |title: &str| t.store.api_requests(Some("pending")).unwrap().into_iter().find(|r| r.body["title"].as_str().unwrap().starts_with(title)).unwrap().id;
+        for title in ["Own", "Bot", "Lines"] {
+            let (status, v) = decide(port, &host, &pixel, json!({ "kind": "proposal", "id": id(title), "approve": true, "pin": "482913", "profileRev": rev }));
+            assert_eq!((status, v["code"].as_str()), (403, Some("app_only")), "{title}: {v}");
+            assert_eq!(t.store.api_request(&id(title)).unwrap().unwrap().state, "pending");
+        }
+        assert_eq!(t.list(&TaskList::default()).unwrap().len(), 0, "nothing was made");
+        let (status, v) = decide(port, &host, &pixel, json!({ "kind": "proposal", "id": id("Bot"), "approve": false, "pin": "482913" }));
+        assert_eq!((status, v["state"].as_str()), (200, Some("rejected")), "{v}");
+        // the long one has no hidden character: the page shows all of it and approves it
+        let (status, v) = decide(port, &host, &pixel, json!({ "kind": "proposal", "id": id("Long"), "approve": true, "pin": "482913", "profileRev": rev }));
+        assert_eq!((status, v["state"].as_str()), (200, Some("approved")), "{v}");
+        // even the host's own check refuses it, whoever asks
+        let own = t.store.api_request(&id("Own")).unwrap().unwrap();
+        assert!(t.phone_decide_request(&own, true, "phone:test", Some(&rev)).is_err());
+        assert_eq!(t.store.api_request(&own.id).unwrap().unwrap().state, "pending");
+    }
+
+    /// AC29: an approval carries the profile revision of the page that showed it; one with an old or no revision is refused 409 and makes
+    /// nothing; a rejection needs none.
+    #[test]
+    fn an_approval_shown_an_old_profile_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ikw-rev-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = dir.to_string_lossy().to_string();
+        let (t, _d, port) = on("rev", json!({ "reply": "", "actions": [] }));
+        let host = format!("127.0.0.1:{port}");
+        t.phone_enable_host();
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        let pixel = pair(&t, port, "Pixel");
+        t.phone_propose(&json!([{ "type": "task", "title": "One", "prompt": "p", "cwd": cwd }, { "type": "task", "title": "Two", "prompt": "p", "cwd": cwd }]), &crate::host::store::DISCORD);
+        let ids: Vec<String> = t.store.api_requests(Some("pending")).unwrap().into_iter().map(|r| r.id).collect();
+        let shown = profile_rev(port, &pixel);
+        assert_eq!(profile_rev(port, &pixel), shown, "the same profile, the same revision");
+        // the profile is saved in between: the permissions the run would get change
+        t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], start: PhoneStart { model: Some("haiku".into()), ..Default::default() }, ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        assert_ne!(profile_rev(port, &pixel), shown);
+        for body in [json!({ "profileRev": shown }), json!({}), json!({ "profileRev": "" })] {
+            let mut b = json!({ "kind": "proposal", "id": ids[0], "approve": true, "pin": "482913" });
+            b.as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
+            let (status, v) = decide(port, &host, &pixel, b);
+            assert_eq!((status, v["code"].as_str()), (409, Some("profile_changed")), "{v}");
+        }
+        assert_eq!(t.store.api_request(&ids[0]).unwrap().unwrap().state, "pending");
+        assert_eq!(t.list(&TaskList::default()).unwrap().len(), 0);
+        // the host's own function refuses it too, whoever calls
+        assert!(t.phone_decide_request(&t.store.api_request(&ids[0]).unwrap().unwrap(), true, "phone:test", Some(&shown)).is_err());
+        // the current one passes; a rejection needs none
+        let (status, v) = decide(port, &host, &pixel, json!({ "kind": "proposal", "id": ids[0], "approve": true, "pin": "482913", "profileRev": profile_rev(port, &pixel) }));
+        assert_eq!((status, v["state"].as_str()), (200, Some("approved")), "{v}");
+        let (status, v) = decide(port, &host, &pixel, json!({ "kind": "proposal", "id": ids[1], "approve": false, "pin": "482913" }));
+        assert_eq!((status, v["state"].as_str()), (200, Some("rejected")), "{v}");
+        assert_eq!(t.list(&TaskList::default()).unwrap().len(), 1);
+    }
+
+    /// The chat is told the page may approve only when it is on, has a PIN and is not locked.
+    #[test]
+    fn the_chat_may_point_to_the_page_only_when_it_can_approve() {
+        let (t, _d) = tasks("canapprove");
+        assert_eq!(t.phone_web_can_approve(), Err("off"));
+        t.phone_web_enable_host();
+        t.phone_web_enable(true, CLIENT_DESKTOP).unwrap();
+        assert_eq!(t.phone_web_can_approve(), Err("no_pin"));
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        assert_eq!(t.phone_web_can_approve(), Ok(()));
+        t.store.phone_web_pin_wrong(PIN_WRONG_MAX).unwrap();
+        assert_eq!(t.phone_web_can_approve(), Err("locked"));
+        t.phone_web_unlock(CLIENT_DESKTOP).unwrap();
+        t.phone_web_enable(false, CLIENT_DESKTOP).unwrap();
+        assert_eq!(t.phone_web_can_approve(), Err("off"));
+    }
+
+    /// AC15: the phone page's chat never stops anything: `dừng 1` typed there is a message for the model like any other.
+    #[test]
+    fn the_page_chat_never_stops_anything() {
+        let (t, _d, port) = on("pagestop", json!({ "reply": "model answer", "actions": [] }));
+        let token = pair(&t, port, "Pixel");
+        let cwd = std::env::temp_dir().join(format!("ikw-pagestop-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let task = t.create(&NewTask { title: "Running".into(), prompt: "p".into(), cwd: cwd.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+        t.store.task_set(&task.id, None, Some(TaskObserved::Running)).unwrap();
+        for text in ["dừng", "dừng 1", "stop 1"] {
+            let (status, _) = post(port, "/v1/messages", &token, &json!({ "text": text }).to_string());
+            assert_eq!(status, 202);
+            wait_for("the model's answer", || !get(port, "/v1/messages?after=0", &token).1.contains("\"waiting\":true") && get(port, "/v1/messages?after=0", &token).1.matches("model answer").count() >= 1);
+        }
+        wait_for("all three answered", || get(port, "/v1/messages?after=0", &token).1.matches("model answer").count() == 3);
+        assert_eq!(t.task(&task.id).unwrap().observed, TaskObserved::Running, "nothing was stopped");
+        assert!(t.log.tail(0, 1000).into_iter().all(|e| e["type"] != "phone.stopped"));
     }
 }

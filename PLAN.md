@@ -326,6 +326,7 @@ macOS build xong 2026-10-15 theo yêu cầu "làm tiếp phase mới". Windows c
 - Tab Claude chạy `claude` làm process PTY trực tiếp, để map pid chính xác.
 - Worktree nằm ngoài repo, mặc định `~/iketerm/workspaces/<repo>/<tên task>` (trước 2026-11-16 là `~/.iketerm/worktrees`).
 - App không tự push, không tự merge, không tự xóa branch.
+- Chat của bot (Discord) chỉ hỏi, từ chối và dừng; không bao giờ duyệt. Duyệt đề xuất chỉ bằng PIN trên trang điện thoại hoặc trong app (2026-12-10, IKE-275). Lý do: mã duyệt đến và được gõ trên cùng một kênh, nên ai đọc được chat là duyệt được. Chi tiết: `docs/h3-bot-approval-spec.md`.
 - Usage hiển thị theo token, không hiển thị tiền. Quota (đã dùng và còn lại, cửa sổ 5 giờ và 7 ngày) hiển thị trong dialog "Tài khoản & quota" theo quyết định 2026-11-16. Nguồn: endpoint usage của Anthropic với OAuth token của từng tài khoản, đúng cách Orca làm. Endpoint không có trong tài liệu công khai: nếu lỗi hoặc đổi, dialog báo "không lấy được quota" và không ảnh hưởng phần còn lại. Mỗi tài khoản được gọi tối đa một lần mỗi 5 phút, chỉ khi dialog mở. Footer không hiện quota.
 - Tracking dùng polling, không dùng file watcher.
 - PATH của tab lấy từ login shell (`zsh -ilc`), lấy một lần. App mở từ Finder không có PATH của nvm, nên `claude` không tìm thấy nếu không làm vậy.

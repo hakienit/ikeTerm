@@ -227,7 +227,7 @@ mod tests {
         let got = waiting(&t);
         assert_eq!(got.len(), 2);
         // the phone never decides one
-        assert!(t.phone_decide_request(&got[0], true, "phone-web:dev-1").is_err() && t.phone_decide_request(&got[0], false, "phone-web:dev-1").is_err());
+        assert!(t.phone_decide_request(&got[0], true, "phone-web:dev-1", None).is_err() && t.phone_decide_request(&got[0], false, "phone-web:dev-1", None).is_err());
         assert_eq!(waiting(&t).len(), 2);
         // a model the ceiling does not have is refused, and the proposal waits again with nothing made
         let more = WfRunStart { model: Some("claude-opus-5-5".into()), ..Default::default() };

@@ -10142,6 +10142,24 @@ test("Cài đặt, Bot điện thoại: the token is saved, a pairing shows its 
   await expect(page.getByTestId("phone-user")).toHaveCount(0);
 });
 
+test("Cài đặt, Bot điện thoại: the text says Discord cannot approve, approval is the PIN on the phone page or in the app, từ chối rejects and dừng stops", async ({
+  page,
+}) => {
+  await boot(page, { phone: {} } as any);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Tích hợp", exact: true }).click();
+  await page.getByRole("button", { name: "Điện thoại", exact: true }).click();
+  const body = page.locator("body");
+  await expect(body).toContainText("Chat không duyệt được việc");
+  await expect(body).toContainText("duyệt bằng PIN ở tab Tình hình của trang điện thoại, hoặc trong ikeTerm (Agents › Task)");
+  await expect(body).toContainText("Gõ từ chối kèm mã, hoặc bấm nút Từ chối, để bỏ một đề xuất");
+  await expect(body).toContainText("gõ dừng để xem việc đang chạy, rồi dừng 1 (có dấu) để dừng việc số 1");
+  await expect(body).toContainText("Từ chối và dừng phải gõ, nói không được.");
+  // the old wording, where Discord approved, is gone
+  await expect(body).not.toContainText("Đề xuất có nút Duyệt và Từ chối");
+  await expect(body).not.toContainText("Mã duyệt vẫn phải gõ");
+});
+
 test("Cài đặt, Bot điện thoại: voice messages are saved with the folders, and each Save keeps the other's part", async ({ page }) => {
   await boot(page, { phone: {} } as any);
   await page.getByRole("button", { name: "Cài đặt" }).first().click();

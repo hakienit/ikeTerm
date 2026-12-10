@@ -153,7 +153,7 @@ test("Phone page: a phone that cannot decide is never asked for its PIN; one tha
   const proposal = { id: "rq-1", kind: "task", title: "Fix login", prompt: long, cwd: "/Users/me/app" };
   const run = { id: "rq-2", kind: "run", workflow: "ship", ticket: "IKE-9", task: "Ship it", cwd: "/Users/me/app", how: "chỉ đọc, tối đa 25 lượt, 600 giây" };
   const gate = { id: "gt-1", kind: "before_run", task: "tk-1", title: "Deploy", run: null, stage: null };
-  const base = { device: { id: "dev-1", name: "Pixel" }, runs: [], tasks: [], proposals: [proposal, run], gates: [gate] };
+  const base = { device: { id: "dev-1", name: "Pixel" }, runs: [], tasks: [], proposals: [proposal, run], gates: [gate], profileRev: "rev-1" };
   const h: Host = {
     code: "604217",
     token: "iktp_test",
@@ -207,8 +207,8 @@ test("Phone page: a phone that cannot decide is never asked for its PIN; one tha
   await expect(page.locator("#decide-done")).toHaveText("Đã tạo task tk-9. Chưa chạy.");
   await expect(page.locator("#decide-form")).toBeHidden();
   expect(h.decided).toEqual([
-    { kind: "proposal", id: "rq-1", approve: true, pin: "111111" },
-    { kind: "proposal", id: "rq-1", approve: true, pin: "482913" },
+    { kind: "proposal", id: "rq-1", approve: true, pin: "111111", profileRev: "rev-1" },
+    { kind: "proposal", id: "rq-1", approve: true, pin: "482913", profileRev: "rev-1" },
   ]);
   // a gate decided meanwhile in the app
   await page.locator("#gates li").first().getByRole("button", { name: "Từ chối" }).click();
@@ -241,6 +241,104 @@ test("Phone page: a phone that cannot decide is never asked for its PIN; one tha
   await expect(page.locator("#proposals")).not.toContainText("Chạy quy trình");
   await expect(page.locator("#unfenced")).toBeHidden();
   expect(errors).toEqual([]);
+});
+
+/** A paired phone on the overview tab, for the proposal tests: the host answers /v1/decide with `decide` and /v1/overview with `h.overview`. */
+async function overviewTab(page: Page, h: Host) {
+  await host(page, h);
+  await page.goto(`${ORIGIN}/`);
+  await page.evaluate(() => localStorage.setItem("ikt-phone-token", "iktp_test"));
+  await page.reload();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+}
+
+const own = { id: "rq-1", kind: "task", title: "Fix login", prompt: "from the page", cwd: "/Users/me/app", from: "phone" };
+const fromDiscord = { id: "rq-2", kind: "task", title: "Fix <b>login</b>", prompt: "echo <b>x</b>", cwd: "/Users/me/app", from: "discord" };
+const hostOf = (overview: Record<string, unknown>, decide: Host["decide"]): Host => ({
+  code: "604217",
+  token: "iktp_test",
+  messages: [],
+  waiting: false,
+  revoked: false,
+  calls: [],
+  decided: [],
+  overview: { device: { id: "dev-1", name: "Pixel" }, runs: [], tasks: [], gates: [], canDecide: true, why: null, profileRev: "rev-1", ...overview },
+  decide,
+});
+
+test("Phone page: a Discord proposal is marked 'từ Discord', shown as text, and approved with the PIN and the profile revision the page showed", async ({
+  page,
+}) => {
+  const h = hostOf({ proposals: [own, fromDiscord] }, () => [200, { message: "Đã tạo task tk-9. Chưa chạy.", state: "approved" }]);
+  await overviewTab(page, h);
+  const li = page.locator("#proposals li").filter({ hasText: "từ Discord" });
+  await expect(page.locator("#proposals li")).toHaveCount(2);
+  await expect(li).toHaveCount(1);
+  // only the Discord one has the mark; the page's own proposal has none
+  await expect(page.locator("#proposals li").filter({ hasText: "Fix login" }).first()).not.toContainText("từ Discord");
+  // text from Discord stays text: a tag in the title or the prompt is never markup
+  await expect(li).toContainText("Tạo task: Fix <b>login</b>");
+  await expect(li).toContainText("echo <b>x</b>");
+  await expect(page.locator("#proposals b")).toHaveCount(0);
+  // approving needs the PIN, and sends back the revision of the overview it was shown in
+  await li.getByRole("button", { name: "Duyệt", exact: true }).click();
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đã tạo task tk-9. Chưa chạy.");
+  expect(h.decided).toEqual([{ kind: "proposal", id: "rq-2", approve: true, pin: "482913", profileRev: "rev-1" }]);
+});
+
+test("Phone page: an app-only proposal shows only Từ chối and the note, a rejection needs no profile revision, and a 403 app_only is said in the page's words", async ({
+  page,
+}) => {
+  const hidden = { ...fromDiscord, id: "rq-3", title: "Hidden", prompt: "a\u200Bb", appOnly: true };
+  const h = hostOf({ proposals: [hidden, own] }, (b) =>
+    b.approve ? [403, { error: "app only", code: "app_only" }] : [200, { message: "Đã từ chối.", state: "rejected" }],
+  );
+  await overviewTab(page, h);
+  const only = page.locator("#proposals li").filter({ hasText: "Hidden" });
+  await expect(only).toContainText("Đề xuất này chỉ duyệt trong ikeTerm (Agents › Task).");
+  await expect(only.getByRole("button", { name: "Duyệt", exact: true })).toHaveCount(0);
+  await expect(only.getByRole("button", { name: "Từ chối" })).toHaveCount(1);
+  // a proposal without the flag still has both buttons
+  await expect(page.locator("#proposals li").filter({ hasText: "Fix login" }).getByRole("button", { name: "Duyệt", exact: true })).toHaveCount(1);
+  // the rejection works with the PIN alone
+  await only.getByRole("button", { name: "Từ chối" }).click();
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đã từ chối.");
+  expect(h.decided).toEqual([{ kind: "proposal", id: "rq-3", approve: false, pin: "482913" }]);
+  // the host refuses an approval of a proposal the page thought it could approve: the page says so and does not show a success
+  await page.locator("#proposals li").filter({ hasText: "Fix login" }).getByRole("button", { name: "Duyệt", exact: true }).click();
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đề xuất này chỉ duyệt trong ikeTerm (Agents › Task).");
+  await expect(page.locator("#decide-done")).toHaveClass(/failed/);
+  await expect(page.locator("#decide-form")).toBeHidden();
+});
+
+test("Phone page: a 409 profile_changed says the profile changed, reloads the overview, and the next approval sends the new revision", async ({ page }) => {
+  const h = hostOf({ proposals: [fromDiscord] }, (b) =>
+    b.profileRev !== "rev-2" ? [409, { error: "changed", code: "profile_changed" }] : [200, { message: "Đã tạo task tk-9. Chưa chạy.", state: "approved" }],
+  );
+  await overviewTab(page, h);
+  const li = page.locator("#proposals li");
+  await li.getByRole("button", { name: "Duyệt", exact: true }).click();
+  // the profile is saved in the app while the PIN form is open
+  h.overview = { ...h.overview, profileRev: "rev-2" };
+  const before = h.calls.filter((c) => c === "GET /v1/overview").length;
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Hồ sơ chạy đã đổi; xem lại đề xuất.");
+  await expect(page.locator("#decide-done")).toHaveClass(/failed/);
+  await expect.poll(() => h.calls.filter((c) => c === "GET /v1/overview").length).toBeGreaterThan(before);
+  // nothing was made; the proposal is still there, and approving it again sends the revision of the reloaded overview
+  await expect(li).toHaveCount(1);
+  await li.getByRole("button", { name: "Duyệt", exact: true }).click();
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đã tạo task tk-9. Chưa chạy.");
+  expect(h.decided?.map((d) => d.profileRev)).toEqual(["rev-1", "rev-2"]);
 });
 
 test("Phone page: installed, the service worker keeps only the page's own files, and the page still opens and says so when the machine is off", async ({

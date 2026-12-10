@@ -55,8 +55,8 @@
 <td>Bot trả lời lời chào rồi nhận mã. "Tài khoản đã gắn" hiện tài khoản. Mã sai 5 lần thì việc gắn bị hủy. Token không có trong log của host.</td>
 <td>Anh</td><td class="st todo">Chưa chạy</td></tr>
 <tr><td>5</td><td>Bot Discord: chat và duyệt đề xuất</td>
-<td><ol><li>Hỏi bot tình trạng các task.</li><li>Nhờ bot tạo một task trong repo thử; duyệt bằng nút trên thẻ.</li><li>Nhờ bot chạy một quy trình dùng haiku; duyệt bằng cách gõ mã trên thẻ.</li><li>Gõ một mã sai.</li></ol></td>
-<td>Bot trả lời theo tình trạng thật của host. Mỗi đề xuất là một thẻ có mã. Duyệt bằng nút hoặc mã tạo đúng một task hay lần chạy, có trong hàng chờ là của bot. Mã không tới Claude; mã sai chỉ nhận "mã sai".</td>
+<td><ol><li>Hỏi bot tình trạng các task.</li><li>Nhờ bot tạo một task trong repo thử; duyệt bằng PIN ở tab Tình hình của trang điện thoại (từ IKE-275, 2026-12-10 Discord không duyệt nữa: gõ <code>duyệt &lt;mã&gt;</code> chỉ nhận lời chỉ sang trang điện thoại hoặc app).</li><li>Nhờ bot chạy một quy trình dùng haiku; duyệt bằng PIN trên trang điện thoại.</li><li>Gõ một mã sai; bấm nút Từ chối trên một thẻ; gõ <code>dừng</code> rồi <code>dừng &lt;số&gt;</code>. Các bước thử chi tiết: docs/h3-qa-steps.md.</li></ol></td>
+<td>Bot trả lời theo tình trạng thật của host. Mỗi đề xuất là một thẻ có mã. Chỉ duyệt bằng PIN tạo đúng một task hay lần chạy, có trong hàng chờ là của bot. Mã gõ trên Discord không duyệt được và không tới Claude; Từ chối và dừng chạy được.</td>
 <td>Anh + tôi</td><td class="st todo">Chưa chạy</td></tr>
 <tr><td>6</td><td>Bot Discord: tin thoại</td>
 <td><ol><li>Chỉ khi máy có <code>whisper-cli</code> và model: điền đường dẫn ở mục Tin thoại.</li><li>Gửi bot một tin thoại ngắn, ví dụ hỏi tình trạng task.</li></ol></td>

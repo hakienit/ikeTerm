@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(sent[1].notes.as_deref(), Some("- Use pnpm, not npm"));
         assert_eq!(sent[2].notes, None, "a folder next to the repo is another repo");
         // the phone never decides it; the Desktop approves it, and the next run reads it
-        assert!(t.phone_decide_request(&waiting[0], true, "phone-web:dev-1").is_err());
+        assert!(t.phone_decide_request(&waiting[0], true, "phone-web:dev-1", None).is_err());
         let done = t.api_request_approve(&ApiRequestApprove { id: waiting[0].id.clone(), run: None }, CLIENT_DESKTOP).unwrap();
         let listed = t.note_list(&NoteList { repo: Some(app.clone()) }, CLIENT_DESKTOP).unwrap();
         assert_eq!(listed.repos, vec![app.clone()]);

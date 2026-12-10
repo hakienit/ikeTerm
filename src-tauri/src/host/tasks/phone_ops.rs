@@ -6,12 +6,12 @@
 use super::{err, from_store, Tasks};
 use crate::host::runtime::claude::sandbox;
 use crate::host::store::Decider;
-use crate::host::store::{Owner, PHONE_TOKEN, PHONE_WEB_PREFIX};
+use crate::host::store::{Owner, PHONE_TOKEN};
 use crate::host::time::iso;
 use crate::host_proto::*;
 use crate::lang::tr;
 use serde_json::{json, Value};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Proposals that may wait at once (as for an API token).
 const PENDING_MAX: usize = 20;
@@ -44,21 +44,6 @@ impl Action {
         match self {
             Action::Task { title, prompt, cwd } => json!({ "title": title, "prompt": prompt, "cwd": cwd }),
             Action::Run { workflow, task, ticket, cwd } => json!({ "workflow": workflow, "task": task, "ticket": ticket, "cwd": cwd }),
-        }
-    }
-
-    /// The fields a card shows on a line of their own: a new line in one could put a line that is not the host's above the real ones.
-    fn one_line(&self) -> Vec<&str> {
-        match self {
-            Action::Task { title, cwd, .. } => vec![title, cwd],
-            Action::Run { workflow, ticket, cwd, .. } => vec![workflow, ticket, cwd],
-        }
-    }
-
-    fn texts(&self) -> Vec<&str> {
-        match self {
-            Action::Task { title, prompt, cwd } => vec![title, prompt, cwd],
-            Action::Run { workflow, task, ticket, cwd } => vec![workflow, task, ticket, cwd],
         }
     }
 }
@@ -102,10 +87,39 @@ pub fn check_proposal(p: &Value, dirs: &[String], workflows: &[String]) -> Resul
     }
 }
 
+/// A character that reorders what is read or shows nothing: the direction marks and overrides, the Arabic letter mark, the zero-width
+/// characters, the invisible format characters (soft hyphen, joiners and fillers, invisible operators, line and paragraph separators), the
+/// variation selectors and the tag characters (IKE-275, review M1). A closed list: `is_control` is only the Cc characters.
+fn hidden(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}'
+            | '\u{e0000}'..='\u{e007f}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}' | '\u{00ad}' | '\u{034f}' | '\u{115f}' | '\u{1160}'
+            | '\u{3164}' | '\u{ffa0}' | '\u{180e}' | '\u{2061}'..='\u{2064}' | '\u{206a}'..='\u{206f}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
 /// A text Discord shows as it is written: no backtick (it would end the code block), no control character but a new line, and none that
-/// reorders what is read (a right-to-left override).
-fn shown_as_written(s: &str) -> bool {
-    s.chars().all(|c| c != '`' && (!c.is_control() || c == '\n') && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}'))
+/// hides or reorders what is read.
+pub(super) fn shown_as_written(s: &str) -> bool {
+    s.chars().all(|c| c != '`' && (!c.is_control() || c == '\n') && !hidden(c))
+}
+
+fn strings_shown_as_written(body: &Value) -> bool {
+    match body {
+        Value::String(s) => shown_as_written(s),
+        Value::Array(a) => a.iter().all(strings_shown_as_written),
+        Value::Object(m) => m.iter().all(|(k, v)| shown_as_written(k) && strings_shown_as_written(v)),
+        _ => true,
+    }
+}
+
+/// The one check of what a card or the phone page may show whole (IKE-275): every string of the body is shown as written, and the fields
+/// a card puts on a line of their own (title, ticket, workflow, cwd) hold no new line or control character, which could put a line that is
+/// not the host's above the real ones. A card gets a code only when it passes, the page approves only what passes, and the host checks it
+/// again when it decides.
+pub(super) fn body_shown_as_written(body: &Value) -> bool {
+    strings_shown_as_written(body) && ["title", "ticket", "workflow", "cwd"].iter().all(|k| body.get(k).and_then(Value::as_str).is_none_or(|s| !s.chars().any(char::is_control)))
 }
 
 pub(super) fn units(s: &str) -> usize {
@@ -168,9 +182,10 @@ pub(super) fn unfenced_note(s: &SandboxState) -> Option<String> {
     })
 }
 
-/// The message the user reads for one proposal, all of it in a code block, with the words that approve it. A run has `warn` above it
-/// (`unfenced_note`); a task does not, since approving it runs nothing.
-pub(super) fn card(a: &Action, code: &str, start: &PhoneStart, warn: Option<&str>) -> String {
+/// The message the user reads for one proposal, all of it in a code block, with where it is approved and the code that rejects it. A run
+/// has `warn` above it (`unfenced_note`); a task does not, since approving it runs nothing. `page`: the phone page may approve it, so the
+/// line names it; else only the app (IKE-275: the chat never approves).
+pub(super) fn card(a: &Action, code: &str, start: &PhoneStart, warn: Option<&str>, page: bool) -> String {
     let body = match a {
         Action::Task { title, prompt, cwd } => format!("{title}\n{cwd}\n\n{prompt}"),
         Action::Run { workflow, task, ticket, cwd } => {
@@ -186,7 +201,11 @@ pub(super) fn card(a: &Action, code: &str, start: &PhoneStart, warn: Option<&str
         (Action::Run { .. }, Some(w)) => format!("{w}\n"),
         _ => String::new(),
     };
-    format!("{warn}{head}\n```\n{body}\n```\n{}", tr(format!("duyệt {code}  ·  từ chối {code}"), format!("approve {code}  ·  reject {code}")))
+    let line = match page {
+        true => tr(format!("Duyệt: tab Tình hình của trang điện thoại (nhập PIN) hoặc ikeTerm › Agents › Task  ·  từ chối {code}"), format!("Approve: the Overview tab of the phone page (PIN) or ikeTerm › Agents › Task  ·  reject {code}")),
+        false => tr(format!("Duyệt: ikeTerm › Agents › Task  ·  từ chối {code}"), format!("Approve: ikeTerm › Agents › Task  ·  reject {code}")),
+    };
+    format!("{warn}{head}\n```\n{body}\n```\n{line}")
 }
 
 /// A proposal in a few words for the bot: what it is, as the host filed it.
@@ -214,10 +233,60 @@ fn fold(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect()
 }
 
-/// An approval message: `Some((approve, code))`, the code absent when the message is the word alone. A longer message (a sentence that
-/// begins with the word) is no approval and goes to the model.
-pub(super) fn command_of(text: &str) -> Option<(bool, Option<String>)> {
-    let t = fold(text.trim());
+/// What a chat message asks of the host, typed words the model never sees (IKE-275). `Approve` only gets a pointer to where approval is done:
+/// the chat never approves, so its code is dropped and never looked up. `Stop(None)` and `List` list what runs; `Stop(Some(n))` stops number `n`.
+#[derive(Debug, PartialEq)]
+pub(super) enum Command {
+    Approve,
+    Reject(Option<String>),
+    Stop(Option<String>),
+    List,
+}
+
+/// The first word of a stop command read with its horn: lower case, and only `ừ` (the horn with the grave: precomposed, or `u`/`ư` with
+/// U+031B and U+0300 in either order, or a mix) becomes `ừ`; every other letter stays as it is, so `dưng`, `dứng`, `dựng` and the like are
+/// not `dừng`, and the other combining marks do not count. `dừng` and `stop` are what stops; `dung`, `dùng` and the rest are not (they are
+/// how "đúng" and "dùng" are typed without marks).
+fn horn_fold(s: &str) -> String {
+    let marks = |c: char| ('\u{300}'..='\u{36f}').contains(&c);
+    let chars: Vec<char> = s.to_lowercase().chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        if marks(c) {
+            continue;
+        }
+        let mut end = i;
+        while end < chars.len() && marks(chars[end]) {
+            end += 1;
+        }
+        let after = &chars[i..end];
+        let tone: Vec<char> = after.iter().copied().filter(|m| *m != '\u{31b}').collect();
+        let horn = c != 'u' || after.contains(&'\u{31b}');
+        let grave = (c == 'ừ' && tone.is_empty()) || (matches!(c, 'u' | 'ư') && tone == ['\u{300}']);
+        out.push(if grave && horn { 'ừ' } else { c });
+        i = end;
+    }
+    out
+}
+
+/// A command message: `None` when it is a sentence for the model. A longer message than the word and one token is no command.
+pub(super) fn command_of(text: &str) -> Option<Command> {
+    let t = text.trim();
+    let mut parts = t.split_whitespace();
+    let first = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    if matches!(horn_fold(first).as_str(), "dừng" | "stop") {
+        // a number stops that item; a word that is no number ("dừng lại") is the list
+        return (rest.len() <= 1).then(|| Command::Stop(rest.first().filter(|n| n.bytes().all(|b| b.is_ascii_digit())).map(|n| n.to_string())));
+    }
+    // no horn: only the list, and only the bare word
+    if first.to_lowercase() == "dung" {
+        return rest.is_empty().then_some(Command::List);
+    }
+    let t = fold(t);
     // both spellings: the precomposed letters stay as they are when the marks are dropped
     let words: [(&[&str], bool); 2] = [(&["duyet", "duyệt", "approve"], true), (&["tu choi", "từ chối", "reject"], false)];
     for (list, approve) in words {
@@ -227,14 +296,109 @@ pub(super) fn command_of(text: &str) -> Option<(bool, Option<String>)> {
                 continue;
             }
             let tokens: Vec<&str> = rest.split_whitespace().collect();
-            // a code with words after it ("duyệt 482913 nhé") is an approval too: a code never goes to the model
+            // a code with words after it ("duyệt 482913 nhé") is a command too: a code never goes to the model
             let coded = tokens.first().is_some_and(|c| c.len() <= 12 && c.bytes().all(|b| b.is_ascii_digit()));
             if tokens.len() <= 1 || coded {
-                return Some((approve, tokens.first().map(|c| c.to_string())));
+                return Some(if approve { Command::Approve } else { Command::Reject(tokens.first().map(|c| c.to_string())) });
             }
         }
     }
     None
+}
+
+/// How many chat commands the host answers in one window, and how long the window is (IKE-275).
+const COMMANDS_MAX: u32 = 10;
+const COMMAND_WINDOW: Duration = Duration::from_secs(60);
+/// How long a stop list's numbers stay good, from the last list.
+const STOP_TTL: Duration = Duration::from_secs(10 * 60);
+/// The most items a stop list holds.
+const STOP_LIST_MAX: usize = 10;
+
+/// One fixed window of commands: the count, and whether the notice of the limit was sent.
+#[derive(Default)]
+pub(super) struct Window {
+    pub(super) start: Option<Instant>,
+    count: u32,
+    told: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Take {
+    Go,
+    /// The first command over the limit in a window: one word is sent.
+    Notice,
+    Drop,
+}
+
+pub(super) fn take(w: &mut Window, now: Instant) -> Take {
+    if w.start.is_none_or(|s| now.saturating_duration_since(s) >= COMMAND_WINDOW) {
+        *w = Window { start: Some(now), count: 0, told: false };
+    }
+    if w.count < COMMANDS_MAX {
+        w.count += 1;
+        Take::Go
+    } else if !w.told {
+        w.told = true;
+        Take::Notice
+    } else {
+        Take::Drop
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum StopKind {
+    Run,
+    Task,
+}
+
+struct StopItem {
+    n: u32,
+    kind: StopKind,
+    id: String,
+    /// The list line without its number: made once, when the number was given.
+    line: String,
+}
+
+/// The numbers a stop list gave, in memory only: a restart, a pairing or a revoke drops it. A number is never reused or moved.
+pub(super) struct StopWindow {
+    /// When the numbers stop being good: 10 minutes after the last list.
+    pub(super) until: Instant,
+    next: u32,
+    items: Vec<StopItem>,
+}
+
+/// Seconds since 1970 of `2026-12-02T09:00:00Z` (what `time::iso` writes), `None` when it is no such text.
+fn iso_secs(s: &str) -> Option<i64> {
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, m, d, h, mi, se) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    // days from civil (Howard Hinnant)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + se)
+}
+
+/// "12 phút", "3 giờ", "2 ngày": minutes under an hour, else hours, else days.
+fn age_of(created: &str, now: SystemTime) -> String {
+    let now = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let mins = iso_secs(created).map(|t| (now - t).max(0) / 60).unwrap_or(0);
+    match mins {
+        0..=59 => tr(format!("{mins} phút"), format!("{mins} min")),
+        60..=1439 => tr(format!("{} giờ", mins / 60), format!("{} h", mins / 60)),
+        _ => tr(format!("{} ngày", mins / 1440), format!("{} d", mins / 1440)),
+    }
+}
+
+/// A name for the list: no line break, control character, backtick or hidden character, at most 40 characters.
+fn plain(s: &str) -> String {
+    s.chars().filter(|c| *c != '`' && !c.is_control() && !hidden(*c)).take(40).collect()
+}
+
+fn folder_of(cwd: &str) -> String {
+    let name = std::path::Path::new(cwd).file_name().map(|n| plain(&n.to_string_lossy())).unwrap_or_default();
+    if name.is_empty() { "?".into() } else { name }
 }
 
 impl Tasks {
@@ -320,7 +484,10 @@ impl Tasks {
         let discord = owner.id == PHONE_TOKEN;
         self.phone_expire();
         let profile = self.phone_profile();
-        let warn = unfenced_note(&sandbox::state(self.store.dir()));
+        let fence = sandbox::state(self.store.dir());
+        let warn = unfenced_note(&fence);
+        // where a card may say a phone approves: the page is on and unlocked, and for a run the host would not refuse it as unattended
+        let page_on = self.phone_web_can_approve().is_ok();
         let workflows: Vec<String> = self.workflow_list().unwrap_or_default().into_iter().map(|w| w.id).collect();
         let mut out = vec![];
         for p in actions.as_array().into_iter().flatten().take(MAX_ACTIONS) {
@@ -332,14 +499,15 @@ impl Tasks {
                     continue;
                 }
             };
-            let fits = action.texts().into_iter().all(shown_as_written) && action.one_line().into_iter().all(|t| !t.contains('\n')) && units(&card(&action, "000000", &profile.start, warn.as_deref())) <= CARD_MAX;
+            let page = page_on && (action.kind() == "task" || sandbox::unattended_refusal(&fence, "phone:").is_none());
+            let fits = body_shown_as_written(&action.body()) && units(&card(&action, "000000", &profile.start, warn.as_deref(), page)) <= CARD_MAX;
             let code = if fits && discord { self.phone_new_code() } else { None };
             match self.store.phone_proposal_add(owner, action.kind(), &action.body(), code.as_deref(), PENDING_MAX) {
                 Ok(Some(r)) => {
                     let _ = self.log.append(None, "phone.proposed", json!({ "request": r.id, "kind": r.kind }));
                     notes.push(format!("[Proposed {} - waiting for the user]", gist(&r.kind, &r.body)));
                     let text = match &code {
-                        Some(c) => card(&action, c, &profile.start, warn.as_deref()),
+                        Some(c) => card(&action, c, &profile.start, warn.as_deref(), page),
                         None if !discord => tr("Có một đề xuất chờ duyệt ở tab Tình hình, hoặc trong ikeTerm (Agents › Task).", "A proposal waits for you in the Overview tab, or in ikeTerm (Agents › Task)."),
                         None => tr(
                             "Có một đề xuất cần duyệt trong ikeTerm (Agents › Task): nó quá dài, hoặc có ký tự mà điện thoại không hiện an toàn.",
@@ -379,26 +547,174 @@ impl Tasks {
         None
     }
 
-    /// `Some(answer)` when `message` is an approval or a refusal (the model never sees it), whatever its code: the answer is fixed text. `by` is
-    /// the channel, written as `decided_by` of a run. A Task is made, not started; a run starts as the profile says.
-    pub fn phone_decide(&self, message: &str, by: &str) -> Option<String> {
-        let (approve, code) = command_of(message)?;
-        self.phone_expire();
-        let Some(code) = code.filter(|c| c.len() <= 12 && c.bytes().all(|b| b.is_ascii_digit())) else {
-            return Some(tr("Gõ: duyệt 123456, hoặc từ chối 123456 (mã nằm dưới đề xuất).", "Type: approve 123456, or reject 123456 (the code is under the proposal)."));
-        };
-        let Ok(Some(r)) = self.store.phone_proposal_by_code(&code) else {
-            return Some(tr(format!("Không có đề xuất nào mang mã {code}."), format!("No proposal has the code {code}.")));
-        };
-        if r.state != "pending" {
-            return Some(if r.reason.as_deref() == Some("expired") { tr("Mã này đã hết hạn.", "That code has expired.") } else { tr("Đề xuất này đã được quyết định.", "That proposal is decided already.") });
+    /// The words that say where a proposal is approved, since the chat never approves (IKE-275): the page, in words only (no link, no
+    /// address), when it is on, has a PIN and is not locked; the app always. The same text whatever the code, so it never tells whether
+    /// a code exists.
+    pub(super) fn phone_pointer(&self) -> String {
+        match self.phone_web_can_approve() {
+            Ok(()) => tr(
+                "Chat không duyệt được. Duyệt bằng PIN ở tab Tình hình của trang điện thoại, hoặc trong ikeTerm › Agents › Task.",
+                "Chat cannot approve. Approve with the PIN in the Overview tab of the phone page, or in ikeTerm › Agents › Task.",
+            ),
+            Err(why) => {
+                let (vi, en) = match why {
+                    "off" => ("Trang điện thoại đang tắt", "The phone page is off"),
+                    "no_pin" => ("Trang điện thoại chưa đặt PIN", "The phone page has no PIN"),
+                    _ => ("Trang điện thoại đang khóa duyệt", "The phone page is locked"),
+                };
+                tr(format!("Chat không duyệt được. {vi}: duyệt trong ikeTerm › Agents › Task."), format!("Chat cannot approve. {en}: approve in ikeTerm › Agents › Task."))
+            }
         }
-        Some(self.phone_decide_request(&r, approve, by).unwrap_or_else(|already| already))
     }
 
-    /// Decides one proposal the phone made, found and waiting: the code typed on Discord, or a button with the PIN on the phone page. `Err`
-    /// with the words to show when it was decided meanwhile. `by` is written as `decided_by` of a run.
-    pub(super) fn phone_decide_request(&self, r: &ApiRequest, approve: bool, by: &str) -> Result<String, String> {
+    /// The limit of 10 chat commands a minute, clicks included: what to do with this one.
+    fn phone_limit(&self) -> Take {
+        let t = take(&mut self.phone.limit.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
+        if t == Take::Notice {
+            let _ = self.log.append(None, "phone.limited", json!({}));
+        }
+        t
+    }
+
+    /// `None` when `message` is no command (it goes to the queue, and the model); `Some(None)` when it is swallowed with no answer (over the
+    /// limit); `Some(Some(answer))` with the fixed answer. Typed words of the paired account, the model never sees them. Approval is not
+    /// done here: it gets the pointer. A rejection is; a stop is (see `phone_stop_list`).
+    pub(super) fn phone_command(&self, message: &str) -> Option<Option<String>> {
+        let cmd = command_of(message)?;
+        Some(match self.phone_limit() {
+            Take::Go => Some(self.phone_run_command(cmd)),
+            Take::Notice => Some(tr("Nhiều lệnh quá; chờ một phút.", "Too many commands; wait a minute.")),
+            Take::Drop => None,
+        })
+    }
+
+    /// A click of a card's button (the Gateway has checked who clicked): the same limit. Approve gets the pointer, reject rejects. Never a stop.
+    pub(super) fn phone_click(&self, approve: bool, code: &str) -> Option<String> {
+        match self.phone_limit() {
+            Take::Go => Some(if approve { self.phone_pointer() } else { self.phone_reject_code(Some(code)) }),
+            Take::Notice => Some(tr("Nhiều lệnh quá; chờ một phút.", "Too many commands; wait a minute.")),
+            Take::Drop => None,
+        }
+    }
+
+    fn phone_run_command(&self, cmd: Command) -> String {
+        match cmd {
+            Command::Approve => self.phone_pointer(),
+            Command::Reject(code) => self.phone_reject_code(code.as_deref()),
+            Command::Stop(None) | Command::List => self.phone_stop_list(),
+            Command::Stop(Some(n)) => self.phone_stop_number(&n),
+        }
+    }
+
+    /// Rejects the waiting proposal that has `code`: the only decision the chat makes. `by` is `discord`.
+    fn phone_reject_code(&self, code: Option<&str>) -> String {
+        self.phone_expire();
+        let Some(code) = code.filter(|c| c.len() <= 12 && c.bytes().all(|b| b.is_ascii_digit())) else {
+            return tr("Gõ: từ chối 123456 (mã nằm dưới đề xuất).", "Type: reject 123456 (the code is under the proposal).");
+        };
+        let Ok(Some(r)) = self.store.phone_proposal_by_code(code) else {
+            return tr(format!("Không có đề xuất nào mang mã {code}."), format!("No proposal has the code {code}."));
+        };
+        if r.state != "pending" {
+            return if r.reason.as_deref() == Some("expired") { tr("Mã này đã hết hạn.", "That code has expired.") } else { tr("Đề xuất này đã được quyết định.", "That proposal is decided already.") };
+        }
+        self.phone_decide_request(&r, false, "discord", None).unwrap_or_else(|already| already)
+    }
+
+    /// Lists what runs on this host and can be stopped: workflow runs and Tasks outside a run, newest first, at most 10, whoever started them.
+    /// Each has a number that holds for the window (10 minutes from this list) and is never reused. No title: only kind, workflow id, the
+    /// repo folder's last name and the age (a title can hold a pasted secret, and nothing filters what leaves for Discord).
+    fn phone_stop_list(&self) -> String {
+        // (created, kind, id, line without number)
+        let mut running: Vec<(String, StopKind, String, String)> = vec![];
+        let now = SystemTime::now();
+        let mut own: Vec<String> = vec![];
+        for r in self.wfrun_list(&WfRunList { workflow: None, state: Some(RunState::Running), limit: Some(50) }).unwrap_or_default() {
+            let cwd = self.store.task_get(&r.task_id).ok().flatten().map(|t| t.cwd).unwrap_or_default();
+            let line = tr(format!("Quy trình {} · {} · {}", plain(&r.workflow_id), folder_of(&cwd), age_of(&r.created_at, now)), format!("Run {} · {} · {}", plain(&r.workflow_id), folder_of(&cwd), age_of(&r.created_at, now)));
+            own.push(r.task_id.clone());
+            running.push((r.created_at.clone(), StopKind::Run, r.id.clone(), line));
+        }
+        for t in self.store.task_list(Some(TaskObserved::Running), 50, None).unwrap_or_default() {
+            // a step Task is part of its run, and a run's own Task is no work of its own
+            if t.run.is_some() || own.contains(&t.id) {
+                continue;
+            }
+            running.push((t.created_at.clone(), StopKind::Task, t.id.clone(), format!("Task · {} · {}", folder_of(&t.cwd), age_of(&t.created_at, now))));
+        }
+        running.sort_by(|a, b| b.0.cmp(&a.0));
+        running.truncate(STOP_LIST_MAX);
+        let mut g = self.phone.stops.lock().unwrap_or_else(|e| e.into_inner());
+        if g.as_ref().is_some_and(|w| w.until <= Instant::now()) {
+            *g = None;
+        }
+        let w = g.get_or_insert_with(|| StopWindow { until: Instant::now() + STOP_TTL, next: 1, items: vec![] });
+        w.until = Instant::now() + STOP_TTL;
+        let mut shown: Vec<(u32, String)> = vec![];
+        for (_, kind, id, line) in running {
+            let n = match w.items.iter().find(|i| i.kind == kind && i.id == id) {
+                Some(i) => i.n,
+                None => {
+                    let n = w.next;
+                    w.next += 1;
+                    w.items.push(StopItem { n, kind, id, line: line.clone() });
+                    n
+                }
+            };
+            shown.push((n, line));
+        }
+        shown.sort_by_key(|(n, _)| *n);
+        let Some((first, _)) = shown.first() else { return tr("Không có gì đang chạy.", "Nothing is running.") };
+        let list: Vec<String> = shown.iter().map(|(n, l)| format!("{n}. {l}")).collect();
+        format!("{}\n{}", list.join("\n"), tr(format!("Gõ: dừng {first}"), format!("Type: stop {first}")))
+    }
+
+    /// Stops the item that has number `n` in the live window: a run with `wfrun_cancel`, a Task with `cancel_task`. The answer says it was
+    /// asked, not that it happened. No fence rule, no PIN: a stop starts nothing.
+    fn phone_stop_number(&self, n: &str) -> String {
+        let stale = || {
+            let _ = self.log.append(None, "phone.stop_refused", json!({ "reason": "stale" }));
+            tr("Danh sách đã cũ; gõ dừng để xem lại.", "The list is out of date; type stop to see it again.")
+        };
+        let found = {
+            let mut g = self.phone.stops.lock().unwrap_or_else(|e| e.into_inner());
+            if g.as_ref().is_some_and(|w| w.until <= Instant::now()) {
+                *g = None;
+            }
+            let n: Option<u32> = Some(n).filter(|n| n.len() <= 6 && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok());
+            g.as_ref().and_then(|w| w.items.iter().find(|i| Some(i.n) == n).map(|i| (i.n, i.kind, i.id.clone(), i.line.clone())))
+        };
+        let Some((n, kind, id, line)) = found else { return stale() };
+        let ended = match kind {
+            StopKind::Run => match self.wfrun_cancel(&id) {
+                Ok(_) => false,
+                Err(e) if matches!(e.code, ErrorCode::Exists | ErrorCode::NotFound) => true,
+                Err(_) => return tr("Không dừng được; xem trong ikeTerm.", "It could not be stopped; look in ikeTerm."),
+            },
+            StopKind::Task => match self.store.task_get(&id).ok().flatten() {
+                Some(t) if t.observed == TaskObserved::Running => match self.cancel_task(&id) {
+                    Ok(()) => false,
+                    Err(_) => return tr("Không dừng được; xem trong ikeTerm.", "It could not be stopped; look in ikeTerm."),
+                },
+                _ => true,
+            },
+        };
+        let kind_word = if kind == StopKind::Run { "run" } else { "task" };
+        let _ = self.log.append(None, "phone.stopped", json!({ "kind": kind_word, "id": id, "by": "discord", "result": if ended { "ended" } else { "asked" } }));
+        if ended {
+            return tr(format!("Việc số {n} đã kết thúc rồi."), format!("Item {n} has ended already."));
+        }
+        tr(
+            format!("Đã yêu cầu dừng việc số {n} ({line}). Việc đã commit, đã push hoặc đã ghi trong worktree không bị hoàn tác."),
+            format!("Asked to stop item {n} ({line}). What was committed, pushed or written in the worktree is not undone."),
+        )
+    }
+
+    /// Decides one proposal that is found and waiting: a rejection, by the code typed or the button on Discord, or an approval with the PIN
+    /// on the phone page. The chat never approves (`approve` is false from Discord). `Err` with the words to show when it was decided
+    /// meanwhile, or when an approval is refused. `by` is written as `decided_by`. `shown_rev`: the profile revision the page showed, needed
+    /// to approve (the profile may have changed since).
+    pub(super) fn phone_decide_request(&self, r: &ApiRequest, approve: bool, by: &str, shown_rev: Option<&str>) -> Result<String, String> {
         let already = || tr("Đề xuất này đã được quyết định.", "That proposal is decided already.").to_string();
         // what an agent proposed runs with its parent's rights: only the Desktop decides it
         if r.kind == "subtask" || r.kind == "note" {
@@ -412,6 +728,14 @@ impl Tasks {
                 }
                 _ => Err(already()),
             };
+        }
+        // read once: this is the profile the proposal is judged by and made with
+        let profile = self.phone_profile();
+        if !body_shown_as_written(&r.body) {
+            return Err(tr("Đề xuất này chỉ duyệt trong ikeTerm (Agents › Task).", "This proposal is approved in ikeTerm only (Agents › Task).").to_string());
+        }
+        if shown_rev != Some(super::phone_web::phone_profile_rev(&profile).as_str()) {
+            return Err(tr("Hồ sơ chạy đã đổi; xem lại đề xuất.", "The run profile changed; look at the proposal again.").to_string());
         }
         // IKE-271: where no fence holds, approving a run here is refused before the request is consumed, so it waits for the Desktop
         if r.kind != "task" {
@@ -428,7 +752,6 @@ impl Tasks {
         if !matches!(self.store.api_request_move(&r.id, "pending", "approved", None, None), Ok(true)) {
             return Err(already());
         }
-        let profile = self.phone_profile();
         let decider = Decider { by: by.into(), origin: Some(Self::origin_of(r)) };
         let field = |k: &str| r.body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let made = if !profile.dirs.contains(&field("cwd")) {
@@ -456,11 +779,8 @@ impl Tasks {
                 let why: String = e.message.chars().take(200).collect();
                 let _ = self.store.api_request_move(&r.id, "approved", "failed", None, Some(&why));
                 let _ = self.log.append(None, "phone.decided", json!({ "request": r.id, "by": by, "state": "failed" }));
-                if r.token_id.starts_with(PHONE_WEB_PREFIX) {
-                    return Ok(tr(format!("Không làm được: {why}"), format!("It could not be done: {why}")).to_string());
-                }
-                *self.phone.answer_error.lock().unwrap() = Some(format!("a proposal could not be made: {why}"));
-                tr("Không làm được; lý do hiện ở ikeTerm › Cài đặt › Bot điện thoại.", "It could not be done; the reason is in ikeTerm › Settings › Phone bot.").to_string()
+                // only the phone page approves (the chat never does), and it is this machine's own: it says why where the user pressed
+                tr(format!("Không làm được: {why}"), format!("It could not be done: {why}")).to_string()
             }
         })
     }
@@ -505,9 +825,9 @@ mod tests {
         let start = default_start();
         let run = Action::Run { workflow: "wf-ship".into(), task: "ship it".into(), ticket: String::new(), cwd: "/r".into() };
         let task = Action::Task { title: "Fix".into(), prompt: "p".into(), cwd: "/r".into() };
-        assert!(card(&run, "123456", &start, Some(&open)).starts_with(&format!("{open}\n")));
-        assert_eq!(card(&task, "123456", &start, Some(&open)), card(&task, "123456", &start, None));
-        assert!(!card(&run, "123456", &start, None).contains("Cảnh báo"));
+        assert!(card(&run, "123456", &start, Some(&open), true).starts_with(&format!("{open}\n")));
+        assert_eq!(card(&task, "123456", &start, Some(&open), true), card(&task, "123456", &start, None, true));
+        assert!(!card(&run, "123456", &start, None, true).contains("Cảnh báo"));
     }
 
     /// The set `bot.check.ts` runs too: the page and the host judge a proposal the same way.
@@ -536,25 +856,82 @@ mod tests {
     }
 
     #[test]
-    fn what_a_phone_sends_of_the_approval_words_is_understood() {
+    fn what_a_phone_sends_of_the_command_words_is_understood() {
         let ok = |t: &str| command_of(t);
-        assert_eq!(ok("duyệt 123456"), Some((true, Some("123456".into()))));
-        assert_eq!(ok("Duyệt 123456"), Some((true, Some("123456".into()))));
-        assert_eq!(ok("DUYET 123456"), Some((true, Some("123456".into()))));
-        assert_eq!(ok("duye\u{323}\u{302}t 123456"), Some((true, Some("123456".into()))), "the marks after the letter");
-        assert_eq!(ok("  Approve   123456 "), Some((true, Some("123456".into()))));
-        assert_eq!(ok("từ chối 123456"), Some((false, Some("123456".into()))));
-        assert_eq!(ok("Tu choi 123456"), Some((false, Some("123456".into()))));
-        assert_eq!(ok("tu\u{300} cho\u{301}\u{302}i 123456"), Some((false, Some("123456".into()))));
-        assert_eq!(ok("Reject 123456"), Some((false, Some("123456".into()))));
-        assert_eq!(ok("duyệt"), Some((true, None)), "the word alone is answered with how to type it");
-        assert_eq!(ok("duyệt abc"), Some((true, Some("abc".into()))), "a code that is no code is answered, not asked of the model");
-        assert_eq!(ok("duyệt 482913 nhé"), Some((true, Some("482913".into()))), "a code with words after it is still an approval, and never the model's");
-        assert_eq!(ok("từ chối 482913 vì sai thư mục"), Some((false, Some("482913".into()))));
+        let reject = |c: &str| Some(Command::Reject(Some(c.into())));
+        // an approval is recognised, so it is swallowed and pointed; its code is never kept
+        for t in ["duyệt 123456", "Duyệt 123456", "DUYET 123456", "duye\u{323}\u{302}t 123456", "  Approve   123456 ", "duyệt", "duyệt abc", "duyệt 482913 nhé", "duyệt 2 PR giúp tôi"] {
+            assert_eq!(ok(t), Some(Command::Approve), "{t}");
+        }
+        assert_eq!(ok("từ chối 123456"), reject("123456"));
+        assert_eq!(ok("Tu choi 123456"), reject("123456"));
+        assert_eq!(ok("tu\u{300} cho\u{301}\u{302}i 123456"), reject("123456"));
+        assert_eq!(ok("Reject 123456"), reject("123456"));
+        assert_eq!(ok("từ chối"), Some(Command::Reject(None)), "the word alone is answered with how to type it");
+        assert_eq!(ok("từ chối 482913 vì sai thư mục"), reject("482913"));
         assert_eq!(ok("duyệt giúp tôi các PR"), None, "a sentence goes to the model");
-        assert_eq!(ok("duyệt 2 PR giúp tôi"), Some((true, Some("2".into()))), "digits after the word are a code: a sentence is typed to the model without them");
         assert_eq!(ok("duyetxyz 1"), None, "the word ends at a space");
         assert_eq!(ok("hello"), None);
+        assert_eq!(ok(""), None);
+    }
+
+    /// AC30: a numbered stop needs the horn mark (any Unicode form) or `stop`; `dung` only lists, and `dung 2` is a sentence.
+    #[test]
+    fn the_horn_mark_decides_a_stop_word_in_any_unicode_form() {
+        let stop = |n: &str| Some(Command::Stop(Some(n.into())));
+        for t in ["dừng 1", "d\u{1eeb}ng 1", "d\u{75}\u{31b}\u{300}ng 1", "d\u{75}\u{300}\u{31b}ng 1", "d\u{1b0}\u{300}ng 1", "dư\u{300}ng 1", "DỪNG 1", "Dừng 1", "stop 1", "Stop 1", "  stop   1 "] {
+            assert_eq!(command_of(t), stop("1"), "{t:?}");
+        }
+        for t in ["dừng", "d\u{75}\u{31b}\u{300}ng", "stop", "Stop"] {
+            assert_eq!(command_of(t), Some(Command::Stop(None)), "{t:?}");
+        }
+        assert_eq!(command_of("dung"), Some(Command::List));
+        assert_eq!(command_of("Dung"), Some(Command::List));
+        // only the grave: every other tone on the u with a horn is a word for the model, as is a horn with no tone
+        for t in ["dung 1", "Dung 1", "dung 2", "d\u{75}\u{300}ng 1", "dùng 1", "dung abc", "đừng 1", "dừng cả đám", "stop the build", "dừng 1 2", "dungg 1", "stopp 1", "dựng 1", "dứng 1", "dưng 1", "dửng 1", "dững 1", "d\u{75}\u{31b}ng 1", "d\u{75}\u{31b}\u{301}ng 1", "d\u{1b0}\u{301}ng 1", "d\u{75}\u{31b}\u{323}ng 1", "d\u{1b0}\u{300}\u{301}ng 1"] {
+            assert_eq!(command_of(t), None, "{t:?} is no command: the model reads it");
+        }
+        assert_eq!(command_of("dừng abc"), Some(Command::Stop(None)), "a word that is no number lists");
+        assert_eq!(command_of("dừng lại"), Some(Command::Stop(None)));
+        assert_eq!(command_of("stop it"), Some(Command::Stop(None)));
+    }
+
+    /// AC17: ten commands in a minute are answered, the eleventh gets one notice, later ones nothing; the next minute starts over.
+    #[test]
+    fn the_command_limit_counts_a_fixed_minute() {
+        let t0 = Instant::now();
+        let mut w = Window::default();
+        for i in 0..10 {
+            assert_eq!(take(&mut w, t0 + Duration::from_secs(i)), Take::Go, "{i}");
+        }
+        assert_eq!(take(&mut w, t0 + Duration::from_secs(10)), Take::Notice);
+        for _ in 0..5 {
+            assert_eq!(take(&mut w, t0 + Duration::from_secs(11)), Take::Drop);
+        }
+        assert_eq!(take(&mut w, t0 + Duration::from_secs(59)), Take::Drop, "still the same minute");
+        assert_eq!(take(&mut w, t0 + Duration::from_secs(60)), Take::Go, "a new minute");
+        for _ in 0..9 {
+            assert_eq!(take(&mut w, t0 + Duration::from_secs(61)), Take::Go);
+        }
+        assert_eq!(take(&mut w, t0 + Duration::from_secs(62)), Take::Notice, "told again once in the new minute");
+    }
+
+    #[test]
+    fn the_age_of_an_item_is_minutes_then_hours_then_days() {
+        let at = |secs: u64| std::time::UNIX_EPOCH + Duration::from_secs(secs);
+        let then = "2023-11-14T22:13:20Z"; // 1_700_000_000
+        assert_eq!(iso_secs(then), Some(1_700_000_000));
+        assert_eq!(iso_secs("2000-02-29T00:00:00Z"), Some(951_782_400));
+        assert_eq!(iso_secs("nope"), None);
+        let vi = |secs: u64| age_of(then, at(1_700_000_000 + secs));
+        assert_eq!(vi(12 * 60 + 5), tr("12 phút", "12 min"));
+        assert_eq!(vi(3 * 3600), tr("3 giờ", "3 h"));
+        assert_eq!(vi(2 * 86_400 + 5), tr("2 ngày", "2 d"));
+        assert_eq!(age_of("nope", at(1_700_000_000)), tr("0 phút", "0 min"), "a time that cannot be read is not a panic");
+        assert_eq!(plain("a`b\nc\u{202e}d\u{200b}e"), "abcde");
+        assert_eq!(plain(&"x".repeat(60)).len(), 40);
+        assert_eq!(folder_of("/home/u/ikeTerm"), "ikeTerm");
+        assert_eq!(folder_of("/"), "?");
     }
 
     #[test]
@@ -564,5 +941,35 @@ mod tests {
         assert!(!shown_as_written("a\u{7}b"));
         assert!(!shown_as_written("a\r\nb"), "a carriage return");
         assert!(!shown_as_written("a\u{202e}b"), "a right-to-left override");
+    }
+
+    /// AC28 (review M1): a hidden or reordering character is never "as written", in a text and in any string of a proposal's body.
+    #[test]
+    fn hidden_characters_are_not_shown_as_written() {
+        let hidden: Vec<char> = ['\u{061c}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}', '\u{200e}', '\u{200f}', '\u{00ad}', '\u{034f}', '\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}', '\u{180e}', '\u{2028}', '\u{2029}']
+            .into_iter()
+            .chain('\u{202a}'..='\u{202e}')
+            .chain('\u{2066}'..='\u{2069}')
+            .chain('\u{2061}'..='\u{2064}')
+            .chain('\u{206a}'..='\u{206f}')
+            .chain('\u{fe00}'..='\u{fe0f}')
+            .chain('\u{e0100}'..='\u{e01ef}')
+            .chain('\u{e0000}'..='\u{e007f}')
+            .collect();
+        for c in hidden {
+            assert!(!shown_as_written(&format!("a{c}b")), "U+{:04X}", c as u32);
+            assert!(!body_shown_as_written(&json!({ "title": "t", "prompt": format!("a{c}b"), "cwd": "/r" })), "U+{:04X} in a body", c as u32);
+        }
+        for c in ['`', '\u{7}', '\r', '\u{0}'] {
+            assert!(!shown_as_written(&format!("a{c}b")), "{c:?}");
+        }
+        assert!(body_shown_as_written(&json!({ "title": "Fix é ✓", "prompt": "line\nline", "cwd": "/r", "n": 3, "list": ["a"] })));
+        assert!(!body_shown_as_written(&json!({ "list": ["a\u{200b}"] })), "nested strings count");
+        // one check for the card and the page: the fields a card puts on a line of their own hold no new line or control character
+        for k in ["title", "ticket", "workflow", "cwd"] {
+            assert!(!body_shown_as_written(&json!({ k: "a\nb" })), "a new line in {k}");
+            assert!(!body_shown_as_written(&json!({ k: "a\tb" })), "a tab in {k}");
+        }
+        assert!(body_shown_as_written(&json!({ "prompt": "a\nb", "task": "a\nb" })), "the long texts may have lines");
     }
 }

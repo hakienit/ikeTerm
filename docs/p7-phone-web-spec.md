@@ -45,7 +45,7 @@ Spec chốt 2026-12-06 (xem mục 8 cho điều cần người dùng xác nhận
 
 - Chat với bot (cùng lõi, trả lời bằng chữ).
 - Xem: task, lần chạy (id, trạng thái, tiến độ), gate đang chờ. Như `GET /v1/*` của API: không có prompt, không có lời của agent.
-- Duyệt bằng nút (D2, sau C2): nút Duyệt/Từ chối cho đề xuất của bot (task, chạy quy trình) và cho gate đang chờ. Duyệt là một lệnh của host, không phải của model; đề xuất đã lưu ở host (C2), dùng một lần, hết hạn.
+- Duyệt bằng nút (D2, sau C2): nút Duyệt/Từ chối cho đề xuất của bot (task, chạy quy trình) và cho gate đang chờ. Duyệt là một lệnh của host, không phải của model; đề xuất đã lưu ở host (C2), dùng một lần, hết hạn. Từ H3, trang cũng duyệt được đề xuất của bot Discord, vì chat Discord không còn duyệt được (xem "D2 sau H3" ở mục 11).
 - Mỗi lần duyệt từ điện thoại cần thêm mã PIN do người dùng đặt trong Cài đặt (từ 6 số, host chỉ giữ băm; nhập sai 5 lần thì khóa duyệt từ điện thoại cho tới khi mở khóa trong app). Token của máy chỉ đọc và chat; PIN mới cho phép quyết định. Đây là lớp bảo vệ thêm cho cả đề xuất và gate: gate vốn chỉ Desktop quyết, nay thêm điện thoại có PIN, với `decided_by` ghi tên máy.
 
 ## 6. Gói việc
@@ -165,17 +165,17 @@ Host:
 - Một yêu cầu duyệt đến từ port mạng nội bộ chỉ được nhận khi `lan_approve_ip` bằng địa chỉ của listener đang nghe. Mỗi lần listener mạng nội bộ mở trên một địa chỉ khác `lan_approve_ip`, hoặc không mở được, host xóa `lan_approve_ip`, nên công tắc tự tắt. Điều này xảy ra khi máy đổi mạng, mất mạng, hoặc host khởi động lại ở một mạng khác. Cách này đúng cả khi host khởi động lại ở một mạng khác.
 - Giới hạn: hai mạng khác nhau có thể cho máy cùng một địa chỉ (ví dụ 192.168.1.5 ở nhà và ở quán). Trường hợp đó host không phân biệt được. Muốn phân biệt phải đọc thêm gateway hoặc tên WiFi; chưa làm.
 - `GET /v1/overview` thêm:
-  - `proposals`: các đề xuất đang chờ của chính máy này (owner `phone-web:<id>`). Mỗi đề xuất gửi đủ những gì người dùng duyệt: loại, tiêu đề, thư mục, prompt (task), hoặc quy trình, ticket, việc và cách chạy (run, cùng dòng mà thẻ Discord hiện);
+  - `proposals`: các đề xuất đang chờ của chính máy này (owner `phone-web:<id>`) và, từ H3, của bot Discord (owner `phone-bot`, đánh dấu `from: "discord"`; xem "D2 sau H3" dưới). Mỗi đề xuất gửi đủ những gì người dùng duyệt: loại, tiêu đề, thư mục, prompt (task), hoặc quy trình, ticket, việc và cách chạy (run, cùng dòng mà thẻ Discord hiện);
   - mỗi gate kèm tiêu đề task, và tên lần chạy với gate chặng;
   - `canDecide`: có PIN, chưa khóa, và (port loopback, hoặc port mạng nội bộ với công tắc duyệt hợp lệ).
-- `POST /v1/decide` nhận `{kind: "proposal"|"gate", id, approve, pin}`. Cả duyệt lẫn từ chối đều cần PIN. Mỗi lỗi có một `code` để trang phân biệt (`lan`, `no_pin`, `locked`, `wrong_pin`, `not_found`, `decided`). Các bước kiểm theo thứ tự:
+- `POST /v1/decide` nhận `{kind: "proposal"|"gate", id, approve, pin}`. Cả duyệt lẫn từ chối đều cần PIN. Mỗi lỗi có một `code` để trang phân biệt (`lan`, `no_pin`, `locked`, `wrong_pin`, `not_found`, `decided`; từ H3 thêm `app_only`, `profile_changed`, và lần duyệt một đề xuất còn mang `profileRev`). Các bước kiểm theo thứ tự:
   1. Yêu cầu từ mạng nội bộ mà công tắc duyệt không hợp lệ: 403.
   2. Chưa đặt PIN: 403.
   3. Đã khóa: 423.
   4. PIN sai: 403, và tăng đếm sai.
-  5. Không có đề xuất hoặc gate đó, hoặc đề xuất không phải của máy này: 404.
+  5. Không có đề xuất hoặc gate đó, hoặc đề xuất không phải của máy này (từ H3: cũng không phải của bot Discord): 404.
   6. Đã được quyết định rồi: 409.
-- Đề xuất: phần thân của `phone_decide` (bot Discord) được tách thành một hàm dùng chung, nhận request đã tìm được. Duyệt task thì tạo task, chưa chạy. Duyệt chạy quy trình thì chạy theo hồ sơ của bot. `decided_by` là `phone:<tên máy>`.
+- Đề xuất: phần thân của `phone_decide` (bot Discord; từ H3 là `phone_decide_request`, còn `phone_decide` thành `phone_command` và không còn duyệt) được tách thành một hàm dùng chung, nhận request đã tìm được. Duyệt task thì tạo task, chưa chạy. Duyệt chạy quy trình thì chạy theo hồ sơ của bot. `decided_by` là `phone:<tên máy>`.
 - Đề xuất của trang hết hạn sau 30 phút, như đề xuất có mã của Discord. Sau đó chúng bị từ chối với lý do `expired`, cả trên trang lẫn trong app.
 - Gate: phần thân của `gate_decide` được tách thành một hàm riêng tư nhận `by`. Desktop vẫn gọi với `desktop`; điện thoại gọi với `phone:<tên máy>`. `gate_decide` vẫn từ chối mọi client không phải Desktop.
 - Nhật ký: `phone.decided` (máy, loại, id, quyết định), `phone.pin_wrong`, `phone.pin_locked`. Không bao giờ ghi PIN.
@@ -191,7 +191,7 @@ Cài đặt:
 
 Trang:
 
-- Tab Tình hình có thêm "Đề xuất của bot". Đề xuất và gate có nút Duyệt và Từ chối khi `canDecide` đúng. Khi không, trang ghi lý do: chưa có PIN, đã khóa, hoặc đang ở mạng nội bộ nên phải duyệt qua Tailscale.
+- Tab Tình hình có thêm "Đề xuất của bot" (từ H3 gồm cả đề xuất từ Discord, ghi "từ Discord"). Đề xuất và gate có nút Duyệt và Từ chối khi `canDecide` đúng. Khi không, trang ghi lý do: chưa có PIN, đã khóa, hoặc đang ở mạng nội bộ nên phải duyệt qua Tailscale.
 - Bấm nút thì một form hỏi PIN hiện ra. Form có `autocomplete=off` và xóa PIN ngay sau khi gửi. Trang không lưu PIN. Khi `canDecide` sai, form PIN không bao giờ hiện, để PIN không đi qua mạng rồi mới bị từ chối.
 
 Các bước:
@@ -212,6 +212,16 @@ Các bước:
    - Có một form PIN duy nhất, nằm ngoài các danh sách. Lần làm mới 10 giây dừng trong lúc form mở. PIN được xóa khỏi ô ngay khi gửi và không lưu ở đâu.
    - Các lỗi `wrong_pin` (còn mấy lần), `locked`, `decided`, `not_found`, `lan` và `no_pin` đều có câu riêng.
    - Khi đã duyệt mà không làm được (`failed`), câu trả lời hiện màu lỗi.
+
+### D2 sau H3 (IKE-275, 2026-12-10)
+
+Chat Discord không còn duyệt được ([h3-bot-approval-spec.md](h3-bot-approval-spec.md), quyết định D3 của `docs/product-goal-v3-plan.md`), nên trang điện thoại là nơi duyệt đề xuất của bot bằng PIN, cạnh Agents › Task trong app. Những gì đổi so với D2 ở trên:
+
+- **Hai nguồn.** `GET /v1/overview` liệt kê mọi đề xuất đang chờ của bot Discord (owner `phone-bot`) cùng đề xuất của chính máy, mỗi đề xuất có `from` là `phone` hay `discord`, đủ nội dung như thẻ Discord. Trang ghi "từ Discord" dưới đề xuất của bot. `POST /v1/decide` nhận cả hai nguồn; một máy vẫn không quyết được đề xuất của trang điện thoại khác, còn hai máy đều quyết được đề xuất của Discord. PIN, khóa 5 lần, cổng loopback hay công tắc mạng nội bộ như D2; `decided_by` là `phone:<tên máy>`; một lần chạy vẫn qua luật không giám sát của host.
+- **Ký tự ẩn.** Đề xuất mà chữ có ký tự điều khiển (trừ xuống dòng), ký tự rộng bằng không, ký tự đổi chiều chữ hay ký tự chọn biến thể, hoặc có xuống dòng trong tiêu đề, ticket, quy trình hay thư mục, được overview đánh dấu `appOnly: true`, dù do Discord hay do chính trang gửi. Trang chỉ cho từ chối và ghi "Đề xuất này chỉ duyệt trong ikeTerm (Agents › Task)."; `POST /v1/decide` từ chối lần duyệt với 403 `app_only` và đề xuất vẫn chờ. Đề xuất của Discord chỉ quá dài để có mã trên thẻ thì duyệt được trên trang, trang hiện hết.
+- **Gắn với điều đã hiện.** Overview mang `profileRev`, bản băm của hồ sơ chạy (thư mục và cách chạy). Trang gửi lại nó cùng lần duyệt. Thiếu hay cũ (hồ sơ đã lưu lại giữa chừng) thì host trả 409 `profile_changed`, không tạo gì, đề xuất vẫn chờ, và trang hiện "Hồ sơ chạy đã đổi; xem lại đề xuất." rồi tải lại. Lần từ chối không cần `profileRev`.
+- Kết quả tới chat Discord qua báo cáo sẵn có khi việc xong (`xong`, `bị lỗi`, `đã bị hủy`).
+- Kiểm: `a_discord_proposal_is_approved_on_the_page_with_the_pin`, `a_proposal_with_a_hidden_character_is_only_rejected_on_the_page`, `an_approval_shown_an_old_profile_is_refused` (Rust, `phone_web.rs`), `e2e/phone-web.spec.ts`.
 
 ## 12. Thiết kế D3 (IKE-193)
 

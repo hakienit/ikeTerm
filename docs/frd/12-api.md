@@ -1,6 +1,6 @@
 # FRD: API, bot và điện thoại
 
-API HTTP cục bộ cho phép script hay bot gọi ikeTerm, với token và phạm vi. Bot trên Discord hay trang web điện thoại duyệt yêu cầu ngay trên điện thoại bằng mã hay nút.
+API HTTP cục bộ cho phép script hay bot gọi ikeTerm, với token và phạm vi. Bot trên Discord từ chối bằng mã hay nút và dừng việc đang chạy; duyệt bằng PIN trên trang web điện thoại hoặc trong app.
 
 ## Mục đích
 
@@ -14,8 +14,8 @@ Trong phạm vi:
 
 - API HTTP trên 127.0.0.1 với token: danh sách quy trình, lần chạy, task, tạo task, chạy quy trình.
 - Yêu cầu chờ duyệt trong app. Duyệt hoặc từ chối từ Agents › Task.
-- Bot Discord nghe tin nhắn riêng: chat, tạo task, chạy quy trình, duyệt bằng mã hay nút.
-- Trang web điện thoại (PWA) qua Tailscale hoặc mạng nhà: chat, xem task, duyệt bằng PIN.
+- Bot Discord nghe tin nhắn riêng: chat, đề xuất task hay chạy quy trình, từ chối bằng mã hay nút, dừng việc đang chạy. Chat không duyệt được.
+- Trang web điện thoại (PWA) qua Tailscale hoặc mạng nhà: chat, xem task, duyệt bằng PIN, cả đề xuất của bot Discord.
 - Tin nhắn thoại trên Discord: chuyển sang chữ bằng whisper.cpp chạy trên máy.
 
 Ngoài phạm vi:
@@ -28,7 +28,7 @@ Ngoài phạm vi:
 
 - **Token API:** một dòng bí mật `ikt_…` cho phép gọi HTTP API. Người dùng tạo, danh sách, thu hồi ở Cài đặt › Tích hợp › API. Host chỉ giữ SHA-256.
 - **Yêu cầu (request):** một việc tạo task hay chạy quy trình từ API hoặc bot, chờ duyệt. Trạng thái: `pending`, `approved`, `rejected`, `failed`.
-- **Mã duyệt:** một chuỗi 6 số (hết hạn 30 phút) gõ trên bot Discord để duyệt yêu cầu. Chỉ dùng một lần; bot nuốt mã không tới Claude.
+- **Mã đề xuất:** một chuỗi 6 số (hết hạn 30 phút) gõ trên bot Discord, sau `từ chối`, để từ chối một đề xuất. Mã không duyệt được gì; câu duyệt nhận câu chỉ nơi duyệt. Bot nuốt mã không tới Claude.
 - **PIN:** một chuỗi 6-12 chữ số đặt trong app để duyệt từ trang web điện thoại. Khóa sau 5 lần nhập sai.
 
 ## Yêu cầu
@@ -79,10 +79,17 @@ Ngoài phạm vi:
 - Token bot nằm trong kho bí mật của host: `secrets.json` (mode 600) trên macOS và Linux, Credential Manager trên Windows. Token không có trong log.
 - Gắn tài khoản: Desktop tạo mã 6 số (hết hạn 10 phút, dùng một lần). Người dùng gõ mã cho bot trong DM. Host mở DM, gửi lời chào, chờ mã. Chỉ DM của ID đã gắn, loại khác bị bỏ.
 - Mỗi tin là một yêu cầu, kèm snapshot của host. Lịch sử tối đa 32 KiB, mất khi host dừng.
+- Chat không duyệt được: `duyệt <mã>`, `approve` và nút Duyệt cũ không tạo gì và nhận câu chỉ nơi duyệt (PIN ở tab Tình hình của trang điện thoại, hoặc ikeTerm › Agents › Task). `từ chối <mã>` và nút Từ chối vẫn từ chối.
+- `dừng` (có dấu) hoặc `stop` liệt kê việc đang chạy theo số, không có tiêu đề; `dừng <số>` dừng việc đó. Chỉ gõ, không nói, không bấm. Số không đổi trong 10 phút. `dung` không dấu chỉ liệt kê.
+- Host trả lời tối đa 10 lệnh chat mỗi phút; lệnh thứ 11 nhận một câu báo, phần còn lại của phút bị bỏ.
 - `phone.status`, `phone.pair`, `phone.enable`, `phone.profile_get`, `phone.profile_set`, `phone.revoke` chỉ Desktop được gọi.
 - AC:
   - Mã sai 5 lần thì bị hủy. Rust: `five_wrong_codes_end_the_pairing`.
-  - Tin duyệt bằng mã không tới Claude, chỉ trả "đã duyệt" hoặc "mã sai". Rust: `a_proposal_is_a_card_with_a_code_and_the_code_makes_the_task_once`.
+  - Tin duyệt trong chat không tạo gì, chỉ trả câu chỉ nơi duyệt. Rust: `a_typed_approval_makes_nothing_and_points_to_the_pin`.
+  - Thẻ đề xuất nói nơi duyệt và có một nút Từ chối. Rust: `a_card_names_where_to_approve_and_has_one_reject_button`.
+  - `dừng` liệt kê và `dừng <số>` dừng đúng việc đó; số cũ thì không dừng gì. Rust: `stop_lists_what_runs_and_stops_the_numbered_one`, `a_stale_stop_list_stops_nothing`.
+  - Chỉ `dừng` có dấu hay `stop` dừng được; `dung <số>` không. Rust: `only_dung_with_the_horn_stops`.
+  - Lệnh thứ 11 trong một phút không làm gì. Rust: `chat_commands_are_limited_to_ten_a_minute`.
   - Tin thoại chuyển sang chữ, hiện lại (để thấy nghe sai), rồi gửi chữ cho model. Rust: `a_voice_message_is_heard_shown_and_answered_as_words`.
   - e2e: `e2e: Agents, Task: a proposal of the phone bot or of a phone of the phone page is in the queue as theirs, not as an API token's`.
 
@@ -93,15 +100,19 @@ Ngoài phạm vi:
 - Mỗi máy có tên. Tối đa 10 máy; thu hồi thì token chết ngay.
 - Điện thoại duyệt qua cổng loopback (qua Tailscale). Qua cổng mạng nhà, nó chỉ duyệt được khi người dùng cho phép duyệt từ mạng nhà ở địa chỉ máy đang dùng.
 - Trang chat cùng lõi bot, duyệt bằng PIN. `phone_web.status`, `phone_web.enable`, `phone_web.pair`, `phone_web.set`, `phone_web.revoke`, `phone_web.unlock` chỉ Desktop được gọi.
+- Trang liệt kê và duyệt cả đề xuất của bot Discord ("từ Discord"); đề xuất có ký tự ẩn chỉ từ chối được; lần duyệt gắn với hồ sơ chạy đã hiện (`profileRev`).
 - AC:
   - Mã sai 5 lần bị bỏ. Rust: `a_code_pairs_one_phone_once_and_five_wrong_codes_drop_it`.
   - Điện thoại chỉ duyệt khi nhập đúng PIN; sai 5 lần thì khóa tới khi app mở khóa (`phone_web.unlock`). Rust: `a_phone_decides_only_with_the_pin_and_five_wrong_pins_lock_it_until_the_app_unlocks`.
+  - Đề xuất của Discord duyệt được trên trang bằng PIN. Rust: `a_discord_proposal_is_approved_on_the_page_with_the_pin`.
+  - Đề xuất có ký tự ẩn chỉ từ chối được trên trang. Rust: `a_proposal_with_a_hidden_character_is_only_rejected_on_the_page`.
+  - Lần duyệt với hồ sơ chạy cũ bị từ chối. Rust: `an_approval_shown_an_old_profile_is_refused`.
 
 ### FR-P8. Tin nhắn thoại
 
 - Host tải tệp Opus từ Discord, giải mã bằng crate `opus-pure` ra 16 kHz mono, chạy `whisper-cli` chạy trên máy.
 - Người dùng gõ đường dẫn `whisper-cli` và model trong Cài đặt › Điện thoại › Tin thoại.
-- Chữ từ tin thoại hiện lại ("Tôi nghe: …") trước khi gửi cho model; không bao giờ duyệt bằng lệnh thoại.
+- Chữ từ tin thoại hiện lại ("Tôi nghe: …") trước khi gửi cho model; không bao giờ duyệt, từ chối hay dừng bằng lệnh thoại.
 - AC:
   - Chuyển sang chữ được cắt ở 2 phút hoặc 1 MiB. Rust: `a_clip_becomes_16k_mono_wav_cut_at_two_minutes`.
   - Phần whisper ghi trong ngoặc (như tiếng ồn) bị bỏ khỏi chữ. Rust: `whispers_text_drops_what_is_in_brackets`.
@@ -111,5 +122,6 @@ Ngoài phạm vi:
 - API chỉ nghe 127.0.0.1, nên chỉ chương trình trên máy này gọi được.
 - Bot Discord và trang web chỉ hoạt động khi host máy này chạy.
 - Cổng của trang trên mạng nhà dùng http thường, không mã hóa. Muốn HTTPS thì dùng Tailscale.
-- Mã duyệt không bao giờ tới model; bot nuốt nó trước.
+- Mã đề xuất không bao giờ tới model; bot nuốt nó trước.
+- Chat Discord không duyệt được. Việc duyệt cần PIN trên trang điện thoại hoặc Desktop.
 - Chưa kiểm: Windows, Linux, host từ xa, Tailscale Funnel thật, whisper.cpp với tiếng Việt, trang web thật trên iOS/Android.

@@ -2555,8 +2555,8 @@ export const en: Record<string, string> = {
   "Gắn tài khoản khác": "Pair another account",
   "Không nghe.": "Not listening.",
   "Mã gắn": "Pairing code",
-  "Nhắn bot từ điện thoại trong tin nhắn riêng Discord; bot trả lời bằng chữ, kể cả khi cửa sổ ikeTerm đã đóng. Mọi tin nhắn và câu trả lời đi qua máy chủ của Discord. Chỉ chạy khi máy này bật và có mạng. Đề xuất có nút Duyệt và Từ chối; nút không chạy nếu ứng dụng của bot có đặt Interactions Endpoint URL trong Discord Developer Portal, khi đó gõ mã.":
-    "Message the bot from your phone in a Discord direct message; it answers in text, even when the ikeTerm window is closed. Every message and answer goes through Discord's servers. It runs only while this machine is on and online. A proposal has Approve and Reject buttons; they do not work when the bot's application has an Interactions Endpoint URL set in the Discord Developer Portal: type the code then.",
+  "Nhắn bot từ điện thoại trong tin nhắn riêng Discord; bot trả lời bằng chữ, kể cả khi cửa sổ ikeTerm đã đóng. Mọi tin nhắn và câu trả lời đi qua máy chủ của Discord. Chỉ chạy khi máy này bật và có mạng. Chat không duyệt được việc: đề xuất của bot được duyệt bằng PIN ở tab Tình hình của trang điện thoại, hoặc trong ikeTerm (Agents › Task). Gõ từ chối kèm mã, hoặc bấm nút Từ chối, để bỏ một đề xuất; gõ dừng để xem việc đang chạy, rồi dừng 1 (có dấu) để dừng việc số 1. Nút Từ chối không chạy nếu ứng dụng của bot có đặt Interactions Endpoint URL trong Discord Developer Portal; khi đó gõ mã.":
+    "Message the bot from your phone in a Discord DM; it answers in words, even when the ikeTerm window is closed. Every message and answer passes through Discord's servers. It runs only while this machine is on and online. The chat cannot approve work: the bot's proposals are approved with the PIN in the Overview tab of the phone page, or in ikeTerm (Agents › Task). Type reject and the code, or press Reject, to drop a proposal; type stop to see what runs, then stop 1 to stop item 1. The Reject button does not work if the bot's application has an Interactions Endpoint URL set in the Discord Developer Portal; type the code then.",
   "Nhắn mã này cho bot trong tin nhắn riêng Discord. Hết hạn sau 10 phút.":
     "Send this code to the bot in the Discord direct message. It expires in 10 minutes.",
   "Số id Discord của bạn (Discord › Cài đặt › Nâng cao › Chế độ nhà phát triển, rồi bấm phải tên bạn › Sao chép ID người dùng).":
@@ -2573,8 +2573,8 @@ export const en: Record<string, string> = {
   "Thư mục điện thoại được dùng": "Folders the phone may use",
   "Việc điện thoại được xin": "What the phone may ask for",
   "Tin thoại": "Voice messages",
-  "Bot nghe tin thoại Discord (tối đa 2 phút): whisper.cpp trên máy này chuyển thành chữ, rồi bot trả lời như tin gõ. Cài bằng brew install whisper.cpp, tải một model ggml (ví dụ ggml-small.bin), rồi chỉ đường dẫn đầy đủ. Mã duyệt vẫn phải gõ, nói không duyệt được.":
-    "The bot hears Discord voice messages (up to 2 minutes): whisper.cpp on this machine turns them into words, and the bot answers them as typed ones. Install it with brew install whisper.cpp, download a ggml model (for example ggml-small.bin), then give the full paths. An approval code is still typed: a spoken one approves nothing.",
+  "Bot nghe tin thoại Discord (tối đa 2 phút): whisper.cpp trên máy này chuyển thành chữ, rồi bot trả lời như tin gõ. Cài bằng brew install whisper.cpp, tải một model ggml (ví dụ ggml-small.bin), rồi chỉ đường dẫn đầy đủ. Từ chối và dừng phải gõ, nói không được.":
+    "The bot hears Discord voice messages (up to 2 minutes): whisper.cpp on this machine turns them into words, and the bot answers them as typed ones. Install it with brew install whisper.cpp, download a ggml model (for example ggml-small.bin), then give the full paths. Reject and stop are typed, never spoken.",
   "Nghe tin thoại": "Hear voice messages",
   "Đường dẫn whisper-cli": "Path of whisper-cli",
   "Đường dẫn model": "Path of the model",

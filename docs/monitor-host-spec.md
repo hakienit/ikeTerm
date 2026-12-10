@@ -7,7 +7,7 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 - **Phạm vi:** song song. Monitor có thêm tùy chọn "Chạy trên host". Host tự lấy dữ liệu và so sánh, kể cả khi app đóng. Monitor gửi vào tab Claude vẫn chạy trong Desktop như cũ.
 - **Host:** cả host của máy này và host từ xa.
 - **Quy tắc duyệt sẵn:** mặc định 2 lần mỗi giờ, tối đa 20. Mức quyền mặc định như một lần chạy thường: sửa file trong thư mục, có sandbox. Quá giới hạn thì sự kiện vào hàng chờ.
-- **Hàng chờ:** dùng chung hàng chờ đề xuất của API (Agents › Task, điện thoại, Discord). Duyệt thì host chạy workflow đã chọn.
+- **Hàng chờ:** dùng chung hàng chờ đề xuất của API (Agents › Task, điện thoại, Discord). Duyệt thì host chạy workflow đã chọn. Từ H3 (IKE-275), đề xuất của Discord chỉ duyệt được bằng PIN trên trang điện thoại hoặc trong Agents › Task, không bằng mã hay nút trong chat ([spec](h3-bot-approval-spec.md)); hàng chờ và việc duyệt trong app không đổi.
 
 ### Quyết định cho giao diện (M5, 2026-12-07)
 
@@ -38,7 +38,7 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 
 - **Đời của host:** host của máy này tự tắt sau 10 phút không có session, không có client và không có trang điện thoại (`lifecycle.rs`, `busy`). Khi bật "chạy cùng đăng nhập", host chạy với `--resident` và không tự tắt. Sau khi máy khởi động lại, chỉ `--resident` mới mở lại host.
 - **Ai sửa được thứ một quy tắc sẽ chạy:** `workflow.save` và `role.save` chỉ nhận từ Desktop đã chứng minh (`desktop_only`, IKE-203).
-- **Hàng chờ hiện nay:** `api_must_be_on` chỉ cho host của máy này. Mỗi đề xuất thuộc về một token API (`token_id`). Duyệt từ điện thoại chỉ có ở host của máy này.
+- **Hàng chờ hiện nay:** `api_must_be_on` chỉ cho host của máy này. Mỗi đề xuất thuộc về một token API (`token_id`). Duyệt từ điện thoại (trang điện thoại bằng PIN; chat Discord không duyệt được từ H3) chỉ có ở host của máy này.
 - **Lệnh của monitor:** `monitor.rs` (`exec`, token qua stdin) chỉ có trong bản `gui`. Đọc kết quả (`items`) chỉ có trong `src/lib/monitor.ts`.
 
 ## 3. Thiết kế
@@ -64,7 +64,7 @@ Nguồn: `docs/product-goal-v2.1.md`, điều 2: Monitor chạy trong Desktop, �
 - Mỗi đề xuất ghi nguồn thật trong cột `token_id`, như đề xuất của bot điện thoại đã làm (`phone-bot`, `phone-web:<máy>`): id của token API, hoặc `monitor:<id>` với tên monitor. Không tạo token giả.
 - M1 (đã làm): các lệnh `api.request_*` nhận ở mọi host, chỉ từ Desktop đã chứng minh, kể cả host không mở cổng HTTP. Host báo cap `queue`. Token API vẫn chỉ có ở host của máy này.
 - Mỗi monitor có tối đa một số đề xuất chờ; quá số đó thì bỏ và ghi vào log.
-- Đề xuất của host từ xa chỉ duyệt được từ Desktop, chưa duyệt được từ điện thoại.
+- Đề xuất của host từ xa chỉ duyệt được từ Desktop, chưa duyệt được từ điện thoại. Trang điện thoại chỉ liệt kê đề xuất của chính nó và của bot Discord (H3), nên đề xuất của monitor chỉ duyệt trong app.
 
 ### 3.3 Quy tắc duyệt sẵn
 

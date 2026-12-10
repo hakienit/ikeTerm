@@ -206,13 +206,17 @@ function decidables(list, items, line) {
   list.replaceChildren(...items.map((x) => decidable(...line(x))));
 }
 
-/** What a proposal holds, all of it: what the user approves. */
-function proposalLine(p, may) {
+/** What a proposal holds, all of it: what the user approves. A Discord one says so; one with a hidden character (`appOnly`) is only
+ * rejected here, and an approval sends back the profile revision of the overview it was shown in (`profileRev`). */
+function proposalLine(p, may, profileRev) {
+  const extra = { bind: { profileRev } };
+  if (p.appOnly) extra.noApprove = CANNOT.app_only;
+  const from = p.from === "discord" ? " · từ Discord" : "";
   if (p.kind === "run") {
     const ticket = p.ticket ? " (" + p.ticket + ")" : "";
-    return ["Chạy quy trình " + p.workflow + ticket, p.cwd + " · " + (p.how ?? ""), p.task, "proposal", p.id, may];
+    return ["Chạy quy trình " + p.workflow + ticket, p.cwd + " · " + (p.how ?? "") + from, p.task, "proposal", p.id, may, extra];
   }
-  return ["Tạo task: " + p.title, p.cwd + " · chưa chạy", p.prompt, "proposal", p.id, may];
+  return ["Tạo task: " + p.title, p.cwd + " · chưa chạy" + from, p.prompt, "proposal", p.id, may, extra];
 }
 
 const GATE = { before_run: "Duyệt trước khi chạy", after_result: "Xem kết quả", stage: "Duyệt chặng" };
@@ -264,6 +268,8 @@ const CANNOT = {
   lan: "Đang ở mạng nội bộ nên không duyệt được ở đây. Duyệt qua Tailscale, hoặc bật “Cho duyệt qua mạng nội bộ” trong ikeTerm.",
   no_pin: "Chưa có PIN. Đặt PIN trong ikeTerm › Cài đặt › Tích hợp › Điện thoại để duyệt ở đây.",
   locked: "Duyệt đã bị khóa sau 5 lần sai PIN. Mở khóa trong ikeTerm › Cài đặt.",
+  app_only: "Đề xuất này chỉ duyệt trong ikeTerm (Agents › Task).",
+  profile_changed: "Hồ sơ chạy đã đổi; xem lại đề xuất.",
 };
 
 let deciding = null;
@@ -329,7 +335,7 @@ async function overview() {
   try {
     const r = await api("GET", "/v1/overview");
     const may = !!r.canDecide;
-    decidables($("proposals"), r.proposals ?? [], (p) => proposalLine(p, may));
+    decidables($("proposals"), r.proposals ?? [], (p) => proposalLine(p, may, r.profileRev));
     decidables($("gates"), r.gates, (g) => gateLine(g, may));
     const waiting = (r.proposals ?? []).length + r.gates.length > 0;
     $("decide-note").hidden = may || !waiting;

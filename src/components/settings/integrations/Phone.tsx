@@ -145,7 +145,7 @@ export function Phone() {
           off
             ? unavailable
             : tr(
-                "Nhắn bot từ điện thoại trong tin nhắn riêng Discord; bot trả lời bằng chữ, kể cả khi cửa sổ ikeTerm đã đóng. Mọi tin nhắn và câu trả lời đi qua máy chủ của Discord. Chỉ chạy khi máy này bật và có mạng. Đề xuất có nút Duyệt và Từ chối; nút không chạy nếu ứng dụng của bot có đặt Interactions Endpoint URL trong Discord Developer Portal, khi đó gõ mã.",
+                "Nhắn bot từ điện thoại trong tin nhắn riêng Discord; bot trả lời bằng chữ, kể cả khi cửa sổ ikeTerm đã đóng. Mọi tin nhắn và câu trả lời đi qua máy chủ của Discord. Chỉ chạy khi máy này bật và có mạng. Chat không duyệt được việc: đề xuất của bot được duyệt bằng PIN ở tab Tình hình của trang điện thoại, hoặc trong ikeTerm (Agents › Task). Gõ từ chối kèm mã, hoặc bấm nút Từ chối, để bỏ một đề xuất; gõ dừng để xem việc đang chạy, rồi dừng 1 (có dấu) để dừng việc số 1. Nút Từ chối không chạy nếu ứng dụng của bot có đặt Interactions Endpoint URL trong Discord Developer Portal; khi đó gõ mã.",
               )
         }
         keywords="phone bot discord dien thoai"
@@ -277,7 +277,7 @@ export function Phone() {
             <SettingRow
               title={tr("Tin thoại")}
               description={tr(
-                "Bot nghe tin thoại Discord (tối đa 2 phút): whisper.cpp trên máy này chuyển thành chữ, rồi bot trả lời như tin gõ. Cài bằng brew install whisper.cpp, tải một model ggml (ví dụ ggml-small.bin), rồi chỉ đường dẫn đầy đủ. Mã duyệt vẫn phải gõ, nói không duyệt được.",
+                "Bot nghe tin thoại Discord (tối đa 2 phút): whisper.cpp trên máy này chuyển thành chữ, rồi bot trả lời như tin gõ. Cài bằng brew install whisper.cpp, tải một model ggml (ví dụ ggml-small.bin), rồi chỉ đường dẫn đầy đủ. Từ chối và dừng phải gõ, nói không được.",
               )}
               keywords="phone bot discord voice whisper ffmpeg tin thoai"
               stacked
