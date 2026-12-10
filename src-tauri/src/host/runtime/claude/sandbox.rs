@@ -84,10 +84,34 @@ const XDG_SECRETS: &[&str] = &["gh", "gcloud", "git/credentials"];
 /// Of the run's own account folder, in layer B.
 const ACCOUNT_SECRETS: &[&str] = &[".credentials.json", ".claude.json"];
 /// The scope guard (B3a): of the run's folder, what a later run would take as settings, hooks, agents, commands, skills or MCP servers: the
-/// whole `.claude` folder, so a file that is not there yet is covered by its folder (how bubblewrap treats a missing entry is not measured:
-/// the `srt` test makes both in a folder that has neither). No tool edits it;
-/// a fenced run's Bash does not write it.
+/// whole `.claude` folder, so a file that is not there yet is covered by its folder. No tool edits it; a fenced run's Bash does not write
+/// it. Linux, a `.claude` that is there: see `scope_write`.
 const SCOPE_FILES: &[&str] = &[".claude", ".mcp.json"];
+/// Linux, in a `.claude` that is there: the names Claude Code loads from it, denied each (with what the folder holds already).
+const SCOPE_NAMES: &[&str] = &["settings.json", "settings.local.json", "hooks", "skills", "agents", "commands", "rules", "output-styles", "CLAUDE.md", "scheduled_tasks.json"];
+
+/// What a fenced run's Bash may not write in its folder. bubblewrap (Linux) makes a mount point for each missing entry `srt` itself denies
+/// (`.claude/commands`, `.claude/agents`), and cannot inside a `.claude` this list makes read-only under the denied home: the sandbox would
+/// not start (measured in CI, IKE-274). There, a `.claude` that is there is denied entry by entry, those it holds and the names Claude Code
+/// loads; a new file of another name can be made, which no run loads.
+fn scope_write(folder: &Path, by_entry: bool) -> Result<Vec<PathBuf>, String> {
+    let dir = folder.join(SCOPE_FILES[0]);
+    let mut out: Vec<PathBuf> = SCOPE_FILES.iter().map(|f| folder.join(f)).collect();
+    if !by_entry || !dir.is_dir() {
+        return Ok(out);
+    }
+    let held: Vec<PathBuf> = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?.take(WALK + 1).filter_map(|e| e.ok().map(|e| e.path())).collect();
+    if held.len() > WALK {
+        return Err(tr(format!("Lần chạy có hàng rào không bắt đầu: {} có hơn {WALK} mục", dir.display()), format!("a fenced run does not start: {} holds more than {WALK} entries", dir.display())));
+    }
+    out.retain(|p| *p != dir);
+    for p in SCOPE_NAMES.iter().map(|n| dir.join(n)).chain(held) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
 /// Of the system account's folder, the same.
 const SCOPE_ACCOUNT: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".claude/hooks"];
 /// Where the worktrees of runs live (`config.rs`), relative to home: a run writes there, so no Settings folder is in it.
@@ -494,6 +518,10 @@ impl Fence {
         if e.chars().count() > MAX_PATH {
             return Err("too long");
         }
+        // checked as written: joined to a `\\?\` home, Windows takes the `..` out (`a/../b` would name `b`)
+        if e.split(['/', '\\']).any(|c| c == "..") {
+            return Err("has ..");
+        }
         let (stored, p) = expand(e, &self.home);
         match self.refused(&p, true, false) {
             Some(why) => Err(why),
@@ -828,7 +856,7 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
     }
     deny_read.extend(secrets.iter().filter(|p| p.symlink_metadata().is_ok()).map(|p| s(p)));
     let mut deny_write = vec![s(&data)];
-    deny_write.extend(SCOPE_FILES.iter().map(|f| s(&folder.join(f))));
+    deny_write.extend(scope_write(&folder, cfg!(target_os = "linux"))?.iter().map(|p| s(p)));
     deny_write.extend(SCOPE_ACCOUNT.iter().map(|f| s(&home.join(f))));
     let mut allow_write: Vec<String> = CACHES.iter().map(|c| home.join(c)).filter(|p| p.is_dir()).map(|p| s(&std::fs::canonicalize(&p).unwrap_or(p))).collect();
     if let Some(go) = run.go_cache.as_deref().and_then(|g| std::fs::canonicalize(g).ok()) {
@@ -1361,9 +1389,11 @@ mod tests {
             assert_eq!((asked.home, asked.host_env), (plain.home.clone(), plain.host_env.clone()), "{h}");
             // what the child is given: home is the host's, whatever the request said (the adapters' own tests check the child)
             pin_home(&mut env);
-            let home = host_home().map(|h| s(&h));
-            assert_eq!(env.get("HOME"), home.as_ref(), "{h}");
-            assert!(env.iter().all(|(k, v)| v != h || k == "HOME" && home.as_deref() == Some(h)), "{env:?}");
+            // the host's own value, as the host has it (Windows: `USERPROFILE`, and `HOME` only when the host has one), naming its home
+            let own = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            assert_eq!(env.get(own), std::env::var(own).ok().as_ref(), "{h}");
+            assert_eq!(env.get(own).and_then(|v| std::fs::canonicalize(v).ok()), host_home(), "{h}");
+            assert!(env.iter().all(|(k, v)| v != h || std::env::var(k).ok().as_deref() == Some(h)), "{env:?}");
         }
         let mut lost = run_in(&work, &d);
         lost.home = None;
@@ -1390,10 +1420,25 @@ mod tests {
             }
             let dw = list(&v["sandbox"]["filesystem"]["denyWrite"]);
             let work = home.join("work");
-            for p in [work.join(".claude"), work.join(".mcp.json"), home.join(".claude/settings.json")] {
+            for p in [work.join(".mcp.json"), home.join(".claude/settings.json")].into_iter().chain((!cfg!(target_os = "linux")).then(|| work.join(".claude"))) {
                 assert!(dw.contains(&s(&p)), "{p:?}");
             }
         }
+        // Linux: a `.claude` that is there is denied entry by entry, so bubblewrap can make the mount points `srt` asks for in it
+        let work = home.join("work");
+        assert_eq!(scope_write(&work, true).unwrap(), [work.join(".claude"), work.join(".mcp.json")], "none there: the whole folder");
+        mk(&[&work.join(".claude/hooks"), &work.join(".claude/scripts")]);
+        std::fs::write(work.join(".claude/settings.json"), "{}").unwrap();
+        assert_eq!(scope_write(&work, false).unwrap(), [work.join(".claude"), work.join(".mcp.json")], "other systems: the whole folder");
+        let each = scope_write(&work, true).unwrap();
+        assert!(!each.contains(&work.join(".claude")) && each.contains(&work.join(".mcp.json")), "{each:?}");
+        for n in SCOPE_NAMES.iter().copied().chain(["scripts"]) {
+            assert_eq!(each.iter().filter(|p| **p == work.join(".claude").join(n)).count(), 1, "{n}: {each:?}");
+        }
+        for i in 0..WALK {
+            std::fs::write(work.join(format!(".claude/f{i}")), "").unwrap();
+        }
+        assert!(scope_write(&work, true).unwrap_err().contains(&WALK.to_string()), "more than the walk cap: refused, not cut");
         let _ = std::fs::remove_dir_all(&d);
     }
 
