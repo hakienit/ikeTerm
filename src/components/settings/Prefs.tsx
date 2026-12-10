@@ -1,12 +1,13 @@
 import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table";
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { Bell, Check, Minus, Plus } from "lucide-react";
+import { Bell, Check, LoaderCircle, Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Switch } from "@/components/ui/switch";
 import { tr } from "@/lib/i18n";
-import { CHECK_UPDATE_EVENT, UPDATE_RESULT_EVENT, type UpdateResult } from "@/components/UpdateBanner";
+import { checkNow, install, simulate, useUpdater } from "@/app/updater";
+import { UpdateProgress } from "@/components/UpdateCard";
 import { IS_DEV_APP } from "@/lib/dev";
 import { notifyDone, notifyOn, setNotifyOn, type NotifyKind } from "@/lib/notify";
 import { DEFAULT_FONT_SIZE, TERMINAL_FONTS, fontSize, setTerminalFont, terminalFontId, zoomFont } from "@/lib/terminals";
@@ -195,40 +196,59 @@ export function ShortcutsSection() {
   );
 }
 
-/** Looks for a newer release now. The app also looks when it starts and every 6 hours; a newer one shows as a bar at the top of the window. */
+/** Looks for a newer release now and, when one is found, updates from here as from the card in the corner. The app also looks when it
+ * starts and every 6 hours. */
 function UpdateRow() {
-  const [state, setState] = useState<"idle" | "checking" | UpdateResult>("idle");
-  useEffect(() => {
-    const on = (e: Event) => setState((e as CustomEvent<UpdateResult>).detail);
-    window.addEventListener(UPDATE_RESULT_EVENT, on);
-    return () => window.removeEventListener(UPDATE_RESULT_EVENT, on);
-  }, []);
-  const text = IS_DEV_APP
-    ? tr("Bản Dev không tự cập nhật.")
-    : state === "checking"
-      ? tr("Đang kiểm tra…")
-      : state === "idle"
-        ? tr("Kiểm tra khi mở app và mỗi 6 giờ.")
-        : state.state === "found"
-          ? tr("Có bản {version}. Bấm Cập nhật ở thanh trên cùng.", { version: state.version })
-          : state.state === "current"
-            ? tr("Bạn đang dùng bản mới nhất.")
-            : tr("Không kiểm tra được: {error}", { error: state.error });
+  const { state, look, lookError } = useUpdater();
+  const text =
+    IS_DEV_APP && state.phase === "none"
+      ? tr("Bản Dev không tự cập nhật.")
+      : look === "failed" && (state.phase === "found" || state.phase === "none")
+        ? tr("Không kiểm tra được: {error}", { error: lookError ?? "" })
+        : state.phase === "found"
+          ? tr("Có bản {version}, đang dùng {current}.", { version: state.version, current: state.current })
+          : state.phase === "downloading"
+            ? tr("Đang tải bản {version}. Giữ app mở tới khi tải xong.", { version: state.version })
+            : state.phase === "installing"
+              ? tr("Đang cài đặt. ikeTerm sẽ tự khởi động lại.")
+              : state.phase === "error"
+                ? tr("Cập nhật lỗi: {error}", { error: state.error })
+                : look === "checking"
+                  ? tr("Đang kiểm tra…")
+                  : look === "current"
+                    ? tr("Bạn đang dùng bản mới nhất.")
+                    : tr("Kiểm tra khi mở app và mỗi 6 giờ.");
+  const working = state.phase === "downloading" || state.phase === "installing";
   return (
-    <SettingRow title={tr("Cập nhật")} description={text} keywords="update upgrade check version release">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={IS_DEV_APP || state === "checking"}
-        onClick={() => {
-          setState("checking");
-          window.dispatchEvent(new Event(CHECK_UPDATE_EVENT));
-        }}
-      >
-        {tr("Kiểm tra cập nhật")}
-      </Button>
-    </SettingRow>
+    <>
+      <SettingRow title={tr("Cập nhật")} description={text} keywords="update upgrade check version release">
+        {state.phase === "downloading" && <UpdateProgress state={state} className="w-56" />}
+        {state.phase === "installing" && <LoaderCircle aria-label={tr("Đang cài đặt")} className="size-4 animate-spin text-muted-foreground" />}
+        {!working && (
+          <Button type="button" variant="outline" size="sm" disabled={IS_DEV_APP || look === "checking"} onClick={() => void checkNow()}>
+            {tr("Kiểm tra cập nhật")}
+          </Button>
+        )}
+        {(state.phase === "found" || state.phase === "error") && (
+          <Button type="button" size="sm" onClick={() => void install()}>
+            {state.phase === "error" ? tr("Thử lại") : tr("Cập nhật")}
+          </Button>
+        )}
+      </SettingRow>
+      {IS_DEV_APP && (
+        <SettingRow
+          title={tr("Giả lập cập nhật")}
+          description={tr("Chỉ ở bản Dev: hiện từng trạng thái của thẻ cập nhật và của hàng này, không tải gì.")}
+          keywords="update simulate dev"
+        >
+          {(["found", "downloading", "installing", "error", "none"] as const).map((k) => (
+            <Button key={k} type="button" variant="outline" size="sm" onClick={() => simulate(k)}>
+              {{ found: tr("Có bản mới"), downloading: tr("Tải xuống"), installing: tr("Đang cài"), error: tr("Lỗi"), none: tr("Ẩn") }[k]}
+            </Button>
+          ))}
+        </SettingRow>
+      )}
+    </>
   );
 }
 

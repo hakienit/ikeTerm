@@ -98,6 +98,8 @@ export type Fake = {
   update?: { version: string; body?: string } | null;
   /** Makes `plugin:updater|check` reject, as when offline. */
   updateCheckFails?: boolean;
+  /** Makes `plugin:updater|download_and_install` reject, as when the connection drops. */
+  updateDownloadFails?: boolean;
   /** Makes `framework_save` reject with this message. */
   frameworkSaveFails?: string | null;
   /** What `framework_import_read` answers: the text of the file picked to import. */
@@ -1157,6 +1159,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return state.update && { rid: 7, currentVersion: "0.0.1", version: state.update.version, date: null, body: state.update.body ?? "", rawJson: {} };
       },
       "plugin:updater|download_and_install": async (a) => {
+        if (state.updateDownloadFails) throw "connection lost";
         send(a.onEvent, 0, { event: "Started", data: { contentLength: 1000 } });
         send(a.onEvent, 1, { event: "Progress", data: { chunkLength: 400 } });
         await gate;

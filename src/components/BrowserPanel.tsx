@@ -275,10 +275,11 @@ export function BrowserPanel({ pids, onClose }: Props) {
               role="tab"
               aria-selected={t.id === active.id}
               title={t.url}
-              className="h-full min-w-0 justify-start truncate p-0 pl-2.5 text-xs font-medium hover:bg-transparent"
+              className="h-full min-w-0 flex-1 justify-start p-0 pl-2.5 text-xs font-medium hover:bg-transparent"
               onClick={() => select(t.id)}
             >
-              {tabName(t)}
+              {/* the ellipsis needs a block of its own: the button is a flex box and would let a long title run over the next tab */}
+              <span className="truncate">{tabName(t)}</span>
             </Button>
             <Button
               type="button"

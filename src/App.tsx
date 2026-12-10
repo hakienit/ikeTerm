@@ -35,7 +35,6 @@ import type { Section } from "@/components/settings/sections";
 import { QuitDialog } from "@/components/QuitDialog";
 import { RenameDialog } from "@/components/RenameDialog";
 import { HostLostBanner } from "@/components/HostLostBanner";
-import { UpdateBanner } from "@/components/UpdateBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/Toaster";
@@ -91,6 +90,7 @@ import { PaneDividers } from "@/components/PaneDividers";
 import type { PaneNode, Rect, Side } from "@/lib/paneTree";
 import { EmptyWorkspace } from "@/app/EmptyWorkspace";
 import { Pane } from "@/app/Pane";
+import { setBusy as setUpdateBusy } from "@/app/updater";
 import { StatusFooter } from "@/app/StatusFooter";
 import { useAppKeys } from "@/app/useAppKeys";
 import { useAutoBranches } from "@/app/useAutoBranches";
@@ -241,6 +241,7 @@ export default function App() {
   );
   const busyCount = Object.values(agents).filter((a) => a.status === "busy").length;
   const needCount = Object.values(agents).filter(needsYou).length;
+  useEffect(() => setUpdateBusy(busyCount), [busyCount]);
   useEffect(() => {
     invoke("keep_awake", { on: busyCount > 0 }).catch(() => {});
   }, [busyCount > 0]);
@@ -1351,7 +1352,6 @@ export default function App() {
               needCount={needCount}
               busyCount={busyCount}
             />
-            <UpdateBanner busyCount={busyCount} />
             <HostLostBanner
               onRecover={() => {
                 setHostEpoch((e) => e + 1);

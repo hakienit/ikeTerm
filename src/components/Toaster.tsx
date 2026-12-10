@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { Floating } from "@/components/ui/floating";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { UpdateCard } from "@/components/UpdateCard";
 import { tr } from "@/lib/i18n";
 import { toast, toasts, type ToastKind } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -18,6 +19,7 @@ export function Toaster() {
   const list = useSyncExternalStore(toasts.subscribe, toasts.get);
   return (
     <div id="toasts" className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(420px,calc(100vw-32px))] flex-col items-stretch gap-2">
+      <UpdateCard />
       {list.map((t) => {
         const { icon: Icon, className } = LOOK[t.kind];
         return (

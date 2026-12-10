@@ -4063,7 +4063,7 @@ test("the Agents board says so when the repo has no Claude tab, and a tab picked
   await expect(page.getByText("Chưa có agent nào")).toHaveCount(0);
 });
 
-test("Settings › About checks for updates on request and says how it went; a newer release also shows the bar", async ({ page }) => {
+test("Settings › About checks for updates on request and says how it went; a newer release also shows the card", async ({ page }) => {
   await boot(page, { update: null });
   await expect.poll(async () => (await callsTo(page, "plugin:updater|check")).length).toBeGreaterThan(0);
   await page.getByRole("button", { name: "Cài đặt" }).first().click();
@@ -4074,34 +4074,35 @@ test("Settings › About checks for updates on request and says how it went; a n
   await row.getByRole("button", { name: "Kiểm tra cập nhật" }).click();
   await expect(row).toContainText("Bạn đang dùng bản mới nhất.");
   expect((await callsTo(page, "plugin:updater|check")).length).toBe(before + 1);
-  await expect(page.getByTestId("update-banner")).toHaveCount(0);
-  // a newer release: the row says so and the bar appears
+  await expect(page.getByTestId("update-card")).toHaveCount(0);
+  // a newer release: the row says so and the card appears
   await setFake(page, { update: { version: "9.9.9" } } as any);
   await row.getByRole("button", { name: "Kiểm tra cập nhật" }).click();
-  await expect(row).toContainText("Có bản 9.9.9.");
-  await expect(page.getByTestId("update-banner")).toContainText("9.9.9");
+  await expect(row).toContainText("Có bản 9.9.9, đang dùng 0.0.1.");
+  await expect(page.getByTestId("update-card")).toContainText("9.9.9");
   // a failed check says why instead of staying silent
   await setFake(page, { updateCheckFails: true } as any);
   await row.getByRole("button", { name: "Kiểm tra cập nhật" }).click();
   await expect(row).toContainText("Không kiểm tra được:");
 });
 
-test("no banner when the app is current or the update check fails", async ({ page }) => {
+test("no update card when the app is current or the update check fails", async ({ page }) => {
   await boot(page, { update: null });
   await expect.poll(async () => (await callsTo(page, "plugin:updater|check")).length).toBeGreaterThan(0);
-  await expect(page.getByTestId("update-banner")).toHaveCount(0);
+  await expect(page.getByTestId("update-card")).toHaveCount(0);
   const offline = await page.context().newPage();
   await boot(offline, { updateCheckFails: true });
   await expect.poll(async () => (await callsTo(offline, "plugin:updater|check")).length).toBeGreaterThan(0);
-  await expect(offline.getByTestId("update-banner")).toHaveCount(0);
+  await expect(offline.getByTestId("update-card")).toHaveCount(0);
 });
 
 test("one click downloads the update with progress, then restarts the app", async ({ page }) => {
   await boot(page, { update: { version: "0.0.2" } });
-  const banner = page.getByTestId("update-banner");
-  await expect(banner).toContainText("0.0.2");
-  await banner.getByRole("button", { name: "Cập nhật" }).click();
-  await expect(banner.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
+  const card = page.getByTestId("update-card");
+  await expect(card).toContainText("0.0.2");
+  await card.getByRole("button", { name: "Cập nhật" }).click();
+  await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
+  await expect(card).toContainText("0 / 1 KB");
   expect(await callsTo(page, "plugin:process|restart")).toHaveLength(0);
   await finishDownload(page);
   await expect.poll(async () => (await callsTo(page, "plugin:process|restart")).length).toBe(1);
@@ -4111,9 +4112,50 @@ test("updating while an agent is busy asks first and downloads nothing on No", a
   await boot(page, { update: { version: "0.0.2" }, agents: { 4000: { status: "busy", sessionId: "s", name: null } } });
   await openClaudeTab(page);
   await expect(page.getByLabel("Đang chạy").first()).toBeVisible();
-  await page.getByTestId("update-banner").getByRole("button", { name: "Cập nhật" }).click();
+  await page.getByTestId("update-card").getByRole("button", { name: "Cập nhật" }).click();
   await answer(page, false);
   expect(await callsTo(page, "plugin:updater|download_and_install")).toHaveLength(0);
+});
+
+test("Later hides the update card until the next check, and a check that finds the release shows it again", async ({ page }) => {
+  await boot(page, { update: { version: "0.0.2" } });
+  const card = page.getByTestId("update-card");
+  await expect(card).toContainText("Có bản mới 0.0.2");
+  await card.getByRole("button", { name: "Để sau" }).click();
+  await expect(card).toHaveCount(0);
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Giới thiệu", exact: true }).click();
+  const row = page.getByRole("region", { name: "Cài đặt" });
+  // the row keeps the offer while the card is hidden
+  await expect(row.getByRole("button", { name: "Cập nhật", exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Kiểm tra cập nhật" }).click();
+  await expect(card).toContainText("Có bản mới 0.0.2");
+});
+
+test("the Update button in Settings › About downloads with progress on the row, then restarts", async ({ page }) => {
+  await boot(page, { update: { version: "0.0.2" } });
+  await page.getByRole("button", { name: "Cài đặt" }).first().click();
+  await page.getByRole("button", { name: "Giới thiệu", exact: true }).click();
+  const row = page.getByRole("region", { name: "Cài đặt" });
+  await row.getByRole("button", { name: "Cập nhật", exact: true }).click();
+  await expect(row.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
+  await expect(row).toContainText("Đang tải bản 0.0.2");
+  expect(await callsTo(page, "plugin:process|restart")).toHaveLength(0);
+  await finishDownload(page);
+  await expect.poll(async () => (await callsTo(page, "plugin:process|restart")).length).toBe(1);
+});
+
+test("a failed download says why on the card and the row, and Retry on the card downloads again", async ({ page }) => {
+  await boot(page, { update: { version: "0.0.2" }, updateDownloadFails: true });
+  const card = page.getByTestId("update-card");
+  await card.getByRole("button", { name: "Cập nhật" }).click();
+  await expect(card).toContainText("Cập nhật lỗi");
+  await expect(card).toContainText("connection lost");
+  await setFake(page, { updateDownloadFails: false } as any);
+  await card.getByRole("button", { name: "Thử lại" }).click();
+  await expect(card.getByRole("progressbar")).toBeVisible();
+  await finishDownload(page);
+  await expect.poll(async () => (await callsTo(page, "plugin:process|restart")).length).toBe(1);
 });
 
 const panes = (page: Page) => page.locator("main section:visible");
@@ -7714,6 +7756,27 @@ test("a clean last run restores the Browser page as before", async ({ page }) =>
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("http://localhost:5199/");
   await expect(page.getByRole("complementary", { name: "Trình duyệt" }).getByRole("alert")).toHaveCount(0);
+});
+
+test("a long page title is cut inside its Browser tab and does not run over the next tab", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Trình duyệt" }).click();
+  const panel = page.getByRole("complementary", { name: "Trình duyệt" });
+  await panel.getByRole("button", { name: ":5173" }).click();
+  await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("http://localhost:5173/");
+  const id = (await callsTo(page, "browser_show")).at(-1)!.args.id;
+  await emit(page, "browser-title", [id, "Update card and Settings update row draft (UPD-1, IKE-296) with a very long title"]);
+  await panel.getByRole("button", { name: "Tab trình duyệt mới" }).click();
+  const long = panel.getByRole("tab").first();
+  const [tab, pill, next] = [
+    (await long.boundingBox())!,
+    (await long.locator("..").boundingBox())!,
+    (await panel.getByRole("tab").nth(1).locator("..").boundingBox())!,
+  ];
+  expect(tab.x + tab.width).toBeLessThanOrEqual(pill.x + pill.width);
+  expect(pill.x + pill.width).toBeLessThanOrEqual(next.x);
+  // the text is cut with an ellipsis inside a block of its own
+  expect(await long.locator("span").evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
 });
 
 test("the Browser panel opens a dev port, follows a single-page app's URL, and keeps tabs", async ({ page }) => {

@@ -304,19 +304,19 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 - Kết quả: group(rows, r =\> r.model)
 - Test e2e: `usage dialog lists tokens by worktree and model with the honesty labels`
 
-### FR-L. Cập nhật (UpdateBanner)
+### FR-L. Cập nhật (thẻ cập nhật)
 
 **L1. Kiểm tra cập nhật app**
 
 - Khi: Nền mỗi 6 giờ hoặc khi mở
-- Kết quả: check() - nếu có bản mới thì hiện banner
-- Test e2e: `Settings › About checks for updates on request and says how it went; a newer release also shows the bar`
+- Kết quả: check() - nếu có bản mới thì hiện thẻ ở góc phải dưới
+- Test e2e: `Settings › About checks for updates on request and says how it went; a newer release also shows the card`
 
 **L2. Tải và cài bản cập nhật**
 
-- Khi: Nút 'Cập nhật' trên UpdateBanner
-- Kết quả: downloadAndInstall() rồi relaunch(), hỏi nếu agent chạy
-- Test e2e: không có riêng: tải và cài bản cập nhật chưa được test; test chỉ kiểm tra có bản mới và hiện thanh báo.
+- Khi: Nút 'Cập nhật' trên thẻ ở góc hoặc trong Settings › Giới thiệu
+- Kết quả: downloadAndInstall() rồi relaunch(), hỏi nếu agent chạy; thẻ và hàng Settings cùng hiện % và dung lượng, rồi 'Đang cài đặt'; lỗi hiện Thử lại
+- Test e2e: `one click downloads the update with progress, then restarts the app`
 
 ### FR-M. Thao tác nhanh (QuickActions)
 
