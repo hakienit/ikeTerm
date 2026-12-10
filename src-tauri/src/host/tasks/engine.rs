@@ -716,8 +716,30 @@ impl Tasks {
         }
         let _ = self.store.wfrun_trace_set(&run.id, trace);
         let sid = stages[si].id.clone();
+        // a stage with `push` ends in a push gate, which the label names; built off the pass (IKE-273)
+        if def.push {
+            let note = match self.store.gate_stage_get(&run.id, &sid) {
+                Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
+                Ok(Some(gate)) => match (gate.state, gate.push.and_then(|p| p.url)) {
+                    (GateState::Pending, _) | (GateState::Approved, None) => return Flow::Wait,
+                    // not pushing is a normal end: the run goes on
+                    (GateState::Rejected, _) => push::NOT_PUSHED.to_string(),
+                    (GateState::Approved, Some(url)) => url,
+                },
+                Ok(None) if self.push_nothing(&run.id, &sid) => push::NOTHING_TO_PUSH.to_string(),
+                Ok(None) => {
+                    let said: Vec<String> = results.iter().flatten().map(|r| r.summary.clone()).collect();
+                    let label = Some(def.gate.trim()).filter(|l| !l.is_empty()).unwrap_or("Push");
+                    self.push_build_later(root, &run.id, &sid, label, push::body_of(&said, &root.prompt));
+                    return Flow::Wait;
+                }
+            };
+            self.set_at(root, run, &sid, None, StepState::Succeeded, Some(&cut_text(&note, NOTE_MAX)));
+            stages[si].state = StepState::Succeeded;
+            return Flow::Next;
+        }
         if !def.gate.trim().is_empty() {
-            match self.store.gate_ensure_stage(&root.id, &run.id, &sid, def.gate.trim()) {
+            match self.store.gate_ensure_stage(&root.id, &run.id, &sid, def.gate.trim(), None) {
                 Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
                 Ok((gate, made)) => {
                     if made {

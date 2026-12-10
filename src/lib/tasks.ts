@@ -65,6 +65,39 @@ export type Gate = {
   run?: string;
   stage?: string;
   label?: string;
+  /** For a stage that ends in a push (H2b, IKE-273): what the host will push, to show before the gate is decided. */
+  push?: PushGate;
+};
+
+export type PushCommit = { hash: string; subject: string; author: string };
+export type PushPath = { path: string; committed: boolean; uncommitted: boolean; ci: boolean };
+/** What a push gate holds (spec 8.2). Every address and message is redacted by the host: the page shows them as they are. */
+export type PushGate = {
+  remote: string;
+  branch: string;
+  /** The folder is on the base's branch: the host makes `branch`, which the Desktop may rename. */
+  newBranch: boolean;
+  base: string;
+  head: string;
+  stamp: string;
+  textHash: string;
+  rev: number;
+  commits: PushCommit[];
+  total: number;
+  paths: PushPath[];
+  pathsTotal: number;
+  added: number;
+  removed: number;
+  /** A changed path is one a CI system runs: only the Desktop approves. */
+  ci: boolean;
+  title: string;
+  body: string;
+  blocked?: string;
+  pushing?: boolean;
+  committed?: string;
+  pushed?: string;
+  url?: string;
+  error?: string;
 };
 
 export type PlanState = "proposed" | "approved" | "running" | "done" | "failed" | "cancelled";

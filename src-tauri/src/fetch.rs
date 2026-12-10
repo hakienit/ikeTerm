@@ -2,6 +2,8 @@
 //! into its stdin, never on its command line, its output capped and the command killed when it runs too long.
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -43,12 +45,33 @@ pub fn safe_secret(value: &str) -> bool {
     !value.is_empty() && !value.contains(['"', '\\', '\n', '\r'])
 }
 
-fn read_capped(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+/// Reads a pipe on a thread of its own into a buffer the caller can take at any time: a grandchild that holds the pipe open (an `ssh` a
+/// killed `git` started, on Windows) must not hold the caller. The receiver hears once when the pipe ends.
+fn read_capped(mut from: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, Receiver<()>) {
+    let (buf, (tx, rx)) = (Arc::new(Mutex::new(Vec::new())), channel());
+    let into = buf.clone();
     std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = from.by_ref().take(MAX_OUTPUT as u64).read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    })
+        let mut chunk = [0u8; 8192];
+        loop {
+            match from.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let mut b = into.lock().unwrap_or_else(|e| e.into_inner());
+                    let room = MAX_OUTPUT.saturating_sub(b.len());
+                    b.extend_from_slice(&chunk[..n.min(room)]);
+                }
+            }
+        }
+        let _ = tx.send(());
+    });
+    (buf, rx)
+}
+
+/// What was read by `until`: the readers are waited for no longer.
+fn taken((buf, done): (Arc<Mutex<Vec<u8>>>, Receiver<()>), until: Instant) -> String {
+    let _ = done.recv_timeout(until.saturating_duration_since(Instant::now()));
+    let b = buf.lock().unwrap_or_else(|e| e.into_inner());
+    String::from_utf8_lossy(&b).into_owned()
 }
 
 /// `monitor_exec` with the token itself.
@@ -72,19 +95,27 @@ pub fn exec(cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, token
 
 /// Spawns `cmd` with piped output, writes `input` to its stdin, and kills it after `timeout`. On unix it runs in a process group of its
 /// own and the whole group is killed: a child it started (a shell's command, a hook's `gpg` or `ssh`) would keep the pipes open, and the
-/// reads would wait for it. ponytail: on Windows only the command itself is killed; a job object would take its children too.
+/// reads would wait for it. The output is waited for at most 2 s after the command ended, so a child left holding a pipe (on Windows only the
+/// command itself is killed) cannot hold the call either. ponytail: a job object on Windows would take the children too.
 pub fn run_capped(mut cmd: Command, input: Option<String>, timeout: Duration) -> Result<ExecOutput, String> {
     let program = cmd.get_program().to_string_lossy().into_owned();
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| tr(format!("Không chạy được {program}: {e}"), format!("Cannot run {program}: {e}")))?;
-    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
-        pipe.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    }
     let out = read_capped(child.stdout.take().ok_or("no stdout")?);
     let err = read_capped(child.stderr.take().ok_or("no stderr")?);
     let deadline = Instant::now() + timeout;
+    // written on a thread of its own, after the readers and the clock start: a long input to a child that writes as it reads cannot hold
+    // the call. The write ends when the child does (its end of the pipe closes).
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        let writer = std::thread::Builder::new().name("stdin".into()).spawn(move || drop(pipe.write_all(text.as_bytes())));
+        if let Err(e) = writer {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e.to_string());
+        }
+    }
     let code = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status.code();
@@ -101,13 +132,30 @@ pub fn run_capped(mut cmd: Command, input: Option<String>, timeout: Duration) ->
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    Ok(ExecOutput { code, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
+    let until = Instant::now() + Duration::from_secs(2);
+    Ok(ExecOutput { code, stdout: taken(out, until), stderr: taken(err, until) })
 }
 
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A child that writes as it reads, given more than a pipe holds: the call neither hangs on the write nor loses the time limit.
+    #[test]
+    fn a_long_input_to_a_child_that_echoes_it_is_read_whole() {
+        let text = format!("{}\n", "x".repeat(99)).repeat(10_000);
+        #[cfg(unix)]
+        let cmd = Command::new("cat");
+        #[cfg(windows)]
+        let cmd = {
+            let mut c = Command::new("findstr");
+            c.arg("x");
+            c
+        };
+        let got = run_capped(cmd, Some(text), Duration::from_secs(20)).unwrap();
+        assert_eq!((got.code, got.stdout.matches('x').count()), (Some(0), 990_000));
+    }
 
     #[test]
     fn a_monitor_names_only_a_trackers_token() {
@@ -143,5 +191,27 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
         let out = exec(None, vec!["/bin/sh".into(), "-c".into(), "cat".into()], Some("x={{secret}}".into()), None, Some(5));
         assert!(out.is_err(), "a missing token stops the run before it starts");
+    }
+
+    /// A child that ends while a process it started still holds the output pipe (an `ssh` left by `git`): the call returns 2 s after the
+    /// end with what was written, not when the pipe closes. The grandchild is put in a group of its own so the group kill misses it, as on
+    /// Windows.
+    #[test]
+    fn a_grandchild_holding_the_pipe_does_not_hold_the_call() {
+        let t = Instant::now();
+        let mut cmd = if cfg!(windows) {
+            // `start /b` leaves ping with cmd's own output pipe; killing cmd does not take it
+            let mut c = Command::new("cmd");
+            c.args(["/C", "echo hi & start /b ping -n 20 127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("/bin/sh");
+            c.args(["-c", "echo hi; perl -e 'setpgrp(0,0); sleep 20' & exit 0"]);
+            c
+        };
+        crate::platform::hide_window(&mut cmd);
+        let out = run_capped(cmd, None, Duration::from_secs(1)).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(1 + 2 + 3), "{:?}", t.elapsed());
+        assert!(out.stdout.contains("hi"), "{:?}", out.stdout);
     }
 }

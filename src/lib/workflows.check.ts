@@ -207,6 +207,48 @@ eq(
 );
 eq(waitingFor(run("wr-6", "running", [stage("s1", "running")]), []), [], "an auto stage is the host's");
 
+// a push gate (H2b): waited for while pending, blocked, pushing or failed (kind "push", never "gate"); not once done or rejected
+const pushOf = (over: object = {}) =>
+  ({
+    remote: "r",
+    branch: "b",
+    newBranch: false,
+    base: "origin/main",
+    head: "h",
+    stamp: "s",
+    textHash: "t",
+    rev: 0,
+    commits: [],
+    total: 0,
+    paths: [],
+    pathsTotal: 0,
+    added: 0,
+    removed: 0,
+    ci: false,
+    title: "T",
+    body: "",
+    ...over,
+  }) as Gate["push"];
+const pg = (state: Gate["state"], over: object = {}) => gate(state, { push: pushOf(over), label: "Push" });
+const pushWaits = (g: Gate) => waitingFor(going, [g]).filter((w) => w.kind !== "stage_done");
+eq(pushWaits(pg("pending")), [{ kind: "push", stage: "s1", gate: "gt-1", label: "Push" }], "a pending push gate");
+eq(pushWaits(pg("pending", { blocked: "x" })).length, 1, "a blocked push gate");
+eq(pushWaits(pg("approved", { pushing: true })).length, 1, "a pushing gate");
+eq(pushWaits(pg("approved", { error: "e" })).length, 1, "a failed push gate");
+eq(pushWaits(pg("approved", { url: "u" })), [], "a done push gate");
+eq(pushWaits(pg("rejected")), [], "a rejected push gate");
+
+// a stage sends push only when on
+const pushStages = (push?: boolean) =>
+  (
+    hostImport({ roles: [], workflows: [{ ...wf, stages: [{ ...wf.stages[0], ...(push === undefined ? {} : { push }) }] } as never] }).workflows[0] as {
+      stages: object[];
+    }
+  ).stages[0];
+eq("push" in pushStages(), false, "no push field when absent");
+eq("push" in pushStages(false), false, "no push field when off");
+eq((pushStages(true) as { push?: boolean }).push, true, "push true when on");
+
 // the permissions and limits of the Run dialog
 const st = (o: Partial<typeof DEFAULT_RUN_SETTINGS>) => ({ ...DEFAULT_RUN_SETTINGS, ...o });
 eq(

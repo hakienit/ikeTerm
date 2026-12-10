@@ -120,7 +120,7 @@ Ngoài phạm vi:
 
 - Task ghi người quyết (decided_by): `desktop`, `rule:<id>`, `discord`, `phone:<tên>`, `extension:<id>` hoặc `plan:<id>`. Task cũng ghi hàng chờ mà đề xuất đã nằm trong, nếu có: `api:<token>`, `monitor:<id>`, `phone-bot`, `phone-web:<thiết bị>` hoặc `agent:<task>` (task con do agent đề xuất, FR-RT15).
 - Execution kế thừa người quyết của Task.
-- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `eval.stats`, `note.list`, `note.add`, `note.update`, `note.delete`, `host.load`.
+- Lệnh chỉ Desktop: `task.create`, `execution.start`, `plan.propose`, `plan.decide`, `gate.decide`, `gate.push_edit`, `gate.push_retry`, `wfrun.start`, `wfrun.stage_done`, `wfrun.resume`, `eval.stats`, `note.list`, `note.add`, `note.update`, `note.delete`, `host.load`.
 - Nhật ký ghi người quyết trong sự kiện.
 - AC:
   - Chỉ Desktop được duyệt cổng: `a_stage_that_ends_in_a_gate_waits_for_the_desktop_and_a_rejected_gate_fails_the_run`.
@@ -143,6 +143,8 @@ Ngoài phạm vi:
 
 - `gate.list` — danh sách Gate (task, state, limit).
 - `gate.decide` — duyệt hay bác Gate (chỉ Desktop, ghi người quyết).
+- `gate.push_edit` — sửa tiêu đề, nội dung và tên nhánh của gate push đang chờ (chỉ Desktop).
+- `gate.push_retry` — thử lại push đã duyệt nhưng thất bại, hoặc kiểm tra lại gate push đang bị chặn (chỉ Desktop). Host push và mở PR sau khi duyệt; lần chạy không giữ khoá nào (IKE-273).
 
 ### FR-RT11. Các lệnh kế hoạch
 

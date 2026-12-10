@@ -47,6 +47,8 @@ export type Stage = {
   fixLoop: { fixer: string; max: number } | null;
   /** A label makes the stage end in a gate the user approves; empty means none. */
   gate: string;
+  /** The stage ends in a push the user approves (H2b): the host pushes the branch and opens the pull request. Absent means off. */
+  push?: boolean;
 };
 
 export type FrameworkWorkflow = { id: string; name: string; description: string; stages: Stage[]; builtin?: boolean };

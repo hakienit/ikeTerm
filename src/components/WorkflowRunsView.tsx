@@ -12,11 +12,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { PushGateDialog } from "@/components/PushGateDialog";
 import { PickSelect } from "@/components/PickSelect";
 import { SandboxWarning } from "@/components/SandboxGuard";
 import { RunExtensionPanels } from "@/components/ExtensionPanel";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
+import { pushOpen, pushStatus, type PushStatus } from "@/lib/pushGate";
 import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
 import { LEAST_BUSY, pickedText, useLeastBusy } from "@/lib/leastBusy";
 import {
@@ -76,6 +78,16 @@ const RUN_LABEL: Record<RunState, string> = { running: "Đang chạy", done: "Xo
 const RUN_TONE: Record<RunState, Tone> = { running: "busy", done: "busy", failed: "error", cancelled: "outline" };
 const DOT: Record<Tone, string> = { waiting: "bg-state-waiting", busy: "bg-state-busy", error: "bg-state-error", outline: "bg-muted-foreground/50" };
 
+/** What the footer of a push gate says. */
+const PUSH_FOOT: Record<PushStatus, string> = {
+  pending: "Chờ bạn duyệt push",
+  blocked: "Push đang bị chặn",
+  pushing: "Host đang push…",
+  failed: "Push chưa xong",
+  done: "Đã push",
+  rejected: "Đã từ chối push",
+};
+
 const when = (iso: string) => new Date(iso).toLocaleString();
 
 /** The bar of a run: one cell per stage, coloured by how that stage ended. */
@@ -110,6 +122,7 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
   const [deleting, setDeleting] = useState<HostRun | null>(null);
   const [resuming, setResuming] = useState<HostRun | null>(null);
   const [again, setAgain] = useState<AgainRun | null>(null);
+  const [pushing, setPushing] = useState<{ hostId: string; id: string } | null>(null);
   if (w.supported === null) return null;
   if (!w.supported && w.hosts.length === 1)
     return (
@@ -126,7 +139,7 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
     w.hosts.flatMap((h) =>
       w
         .gatesOf(h.id)
-        .filter((g) => g.kind === "stage" && g.run && going.has(runKey(h.id, g.run)))
+        .filter((g) => g.kind === "stage" && g.run && going.has(runKey(h.id, g.run)) && (g.push ? pushOpen(g) : g.state === "pending"))
         .map((g) => runKey(h.id, g.run!)),
     ),
   );
@@ -139,15 +152,25 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
   const stage = (s: RunStage, n: number) => {
     const gate = waits.find((x) => x.kind === "gate" && x.stage === s.id);
     const manual = waits.some((x) => x.kind === "stage_done" && x.stage === s.id);
+    // a push gate is read and approved in its dialog, never from the inline buttons; a settled one (done, rejected) stays in view
+    const pushGate = run && w.gatesOf(run.hostId).find((g) => g.kind === "stage" && g.run === run.id && g.stage === s.id && g.push);
+    const pushState = pushGate ? pushStatus(pushGate) : null;
+    const pushWaits = waits.some((x) => x.kind === "push" && x.stage === s.id);
     return (
-      <div key={s.id} data-testid={`run-stage-${s.id}`} className={cn("mt-2.5 rounded-lg border bg-card", (gate || manual) && "border-state-waiting/55")}>
+      <div
+        key={s.id}
+        data-testid={`run-stage-${s.id}`}
+        className={cn("mt-2.5 rounded-lg border bg-card", (gate || manual || pushWaits) && "border-state-waiting/55")}
+      >
         <div className="flex items-center gap-2 px-2.5 py-2 text-sm">
           <span className="grid size-[18px] place-items-center rounded-full border text-(length:--text-2xs) text-muted-foreground">{n}</span>
           <span className="font-semibold">{s.name}</span>
           <span className="ml-auto flex items-center gap-1.5">
             {s.manual && <Badge variant="outline">{tr("Bước tay")}</Badge>}
             {s.round > 0 && <Badge variant="outline">{tr("Vòng sửa {count}", { count: s.round })}</Badge>}
-            <Badge variant={gate || manual ? "waiting" : STATE_TONE[s.state]}>{gate || manual ? tr("Chờ bạn") : tr(STATE_LABEL[s.state])}</Badge>
+            <Badge variant={gate || manual || pushWaits ? "waiting" : STATE_TONE[s.state]}>
+              {gate || manual || pushWaits ? tr("Chờ bạn") : tr(STATE_LABEL[s.state])}
+            </Badge>
           </span>
         </div>
         {(s.steps.length > 0 || s.note) && (
@@ -175,6 +198,33 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                 {tr("Duyệt")}
               </Button>
             </span>
+          </div>
+        )}
+        {pushGate && pushState && (
+          <div
+            data-testid="push-gate-footer"
+            className={cn(
+              "flex items-center gap-2 rounded-b-lg border-t px-2.5 py-2 text-xs",
+              pushWaits ? "border-state-waiting/35 bg-state-waiting/8" : "border-border",
+            )}
+          >
+            <span className={cn(pushState === "failed" && "text-state-error")} data-testid="push-gate-status">
+              {tr(PUSH_FOOT[pushState])}
+              {pushGate.push?.ci && pushWaits && ` · ${tr("có file CI")}`}
+            </span>
+            {w.gatesStale(run!.hostId) && (
+              <span className="text-state-waiting" data-testid="push-gate-stale">
+                {tr("Chưa đọc được gate mới nhất; đây là lần đọc trước.")}
+              </span>
+            )}
+            <Button
+              size="xs"
+              variant={pushState === "pending" ? "default" : "outline"}
+              className="ml-auto"
+              onClick={() => setPushing({ hostId: run!.hostId, id: pushGate.id })}
+            >
+              {pushState === "pending" || pushState === "blocked" ? tr("Xem và duyệt push") : tr("Xem push")}
+            </Button>
           </div>
         )}
         {manual && run && <ManualFooter onDone={(ok, note) => void w.stageDone(run, s.id, ok, note)} />}
@@ -345,6 +395,19 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
             )}
           </div>
         </div>
+      )}
+      {pushing && (
+        <PushGateDialog
+          gate={w.gateOf(pushing.hostId, pushing.id)}
+          hostName={hostName(pushing.hostId)}
+          ready={w.hosts.find((h) => h.id === pushing.hostId)?.state.state === "connected"}
+          actions={{
+            decide: (g, approve) => w.decidePush(pushing.hostId, g, approve),
+            edit: (id, title, body, branch) => w.pushEdit(pushing.hostId, id, title, body, branch),
+            retry: (id) => w.pushRetry(pushing.hostId, id),
+          }}
+          onClose={() => setPushing(null)}
+        />
       )}
       {deleting && (
         <Dialog open onOpenChange={(o) => !o && setDeleting(null)}>

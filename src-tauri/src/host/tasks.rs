@@ -20,6 +20,7 @@ mod phone;
 mod phone_gateway;
 mod phone_ops;
 mod phone_web;
+mod push;
 mod reactions;
 mod review;
 mod subtask;
@@ -83,6 +84,8 @@ pub struct Tasks {
     phone: phone::Phone,
     phone_web: phone_web::PhoneWeb,
     monitors: monitors::Monitors,
+    /// The push gates being built, and one change of a push gate at a time (IKE-273). Only memory.
+    push: push::PushState,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
     me: Weak<Tasks>,
 }
@@ -189,7 +192,7 @@ impl Tasks {
     }
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), push: push::PushState::default(), me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -520,6 +523,10 @@ impl Tasks {
             self.refuse_unattended(by, "gate")?;
         }
         let gate = self.store.gate_get(&a.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no gate {}", a.id)))?;
+        // a push gate's approval is bound to what was shown and to the folder, and starts the push (IKE-273)
+        if gate.push.is_some() {
+            return self.push_decide(a, by);
+        }
         let state = if a.approve { GateState::Approved } else { GateState::Rejected };
         if !self.store.gate_decide(&gate.id, state, by).map_err(from_store)? {
             return Err(err(ErrorCode::Exists, format!("gate {} is decided already", gate.id)));
@@ -536,10 +543,15 @@ impl Tasks {
     }
 
     fn announce_gate(&self, kind: &str, task: &Task, gate: &Gate) {
-        let data = json!({
+        let mut data = json!({
             "task": task.id, "title": task.title,
             "gate": { "id": gate.id, "kind": gate.kind, "state": gate.state, "execution": gate.execution, "decidedBy": gate.decided_by },
         });
+        // what a push gate sends where, never its title or body (IKE-273)
+        if let Some(p) = &gate.push {
+            data["gate"]["run"] = json!(gate.run);
+            data["push"] = json!({ "branch": p.branch, "head": p.head, "remote": p.remote, "ci": p.ci, "rev": p.rev });
+        }
         let _ = self.log.append(None, kind, data);
         let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: Some(Box::new(gate.clone())), plan: None, run: None };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
@@ -939,6 +951,8 @@ impl Tasks {
             }
         }
         self.reconcile_plans();
+        // a push that was going is over: its gate says so, for the Desktop to retry
+        let _ = self.store.gates_push_interrupted();
         self.reconcile_runs();
         self.prune_runs();
         // and once a day while the host stays up (a Weak, so a host that is dropped is not kept alive by its own timer)
@@ -1612,15 +1626,15 @@ mod tests {
             assert!(t.get(&task.id).unwrap().executions.is_empty() && seen.lock().unwrap().is_empty(), "nothing ran");
             // a client that is not the Desktop cannot decide, and nothing changed
             for who in ["hook", "", "Desktop", "desktop "] {
-                assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true }, who).unwrap_err().code, ErrorCode::Forbidden, "{who:?}");
+                assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true, ..Default::default() }, who).unwrap_err().code, ErrorCode::Forbidden, "{who:?}");
             }
             assert_eq!(t.start(&ask).unwrap_err().code, ErrorCode::GateRequired);
             // the Desktop approves; the decision is final
-            let done = t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true }, "desktop").unwrap();
+            let done = t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true, ..Default::default() }, "desktop").unwrap();
             assert_eq!((done.state, done.decided_by.as_deref()), (GateState::Approved, Some("desktop")));
             assert!(done.decided_at.is_some());
-            assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: false }, "desktop").unwrap_err().code, ErrorCode::Exists);
-            assert_eq!(t.gate_decide(&GateDecide { id: "gt-nope".into(), approve: true }, "desktop").unwrap_err().code, ErrorCode::NotFound);
+            assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: false, ..Default::default() }, "desktop").unwrap_err().code, ErrorCode::Exists);
+            assert_eq!(t.gate_decide(&GateDecide { id: "gt-nope".into(), approve: true, ..Default::default() }, "desktop").unwrap_err().code, ErrorCode::NotFound);
             t.start(&ask).unwrap();
             wait_for("the Task to succeed", || state(&t, &task.id) == TaskObserved::Succeeded);
             // approved once for the Task: a later run is not held again
@@ -1644,7 +1658,7 @@ mod tests {
             let other = granted(&t, "go", Grant { gates: vec![GateKind::BeforeRun], ..Default::default() });
             t.start(&ExecutionStart { task: other.id.clone(), ..ask.clone() }).unwrap_err();
             let gate = t.gate_list(&GateList { task: Some(task.id.clone()), ..Default::default() }).unwrap().remove(0);
-            t.gate_decide(&GateDecide { id: gate.id, approve: false }, "desktop").unwrap();
+            t.gate_decide(&GateDecide { id: gate.id, approve: false, ..Default::default() }, "desktop").unwrap();
             let refused = t.start(&ask).unwrap_err();
             assert_eq!(refused.code, ErrorCode::GateRequired);
             assert!(refused.message.contains("rejected"), "{}", refused.message);
@@ -2040,8 +2054,8 @@ mod tests {
             assert_eq!((step(&t, &plan.id, "deploy").state, plan_state(&t, &plan.id)), (StepState::Pending, PlanState::Running));
             assert!(t.get(&held.id).unwrap().executions.is_empty());
             // a client that is not the Desktop cannot let it through
-            assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true }, "hook").unwrap_err().code, ErrorCode::Forbidden);
-            t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true }, "desktop").unwrap();
+            assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true, ..Default::default() }, "hook").unwrap_err().code, ErrorCode::Forbidden);
+            t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true, ..Default::default() }, "desktop").unwrap();
             wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
             let created = rx.try_iter().filter(|ev| matches!(ev, Event::TaskEvent { kind, .. } if kind == "gate.created")).count();
             assert_eq!(created, 1, "the gate is made and told once, though the plan was passed over many times");
@@ -2050,7 +2064,7 @@ mod tests {
             approve(&t, &other, None);
             wait_for("the gate of go", || t.gate_list(&GateList { state: Some(GateState::Pending), ..Default::default() }).unwrap().len() == 1);
             let g = t.gate_list(&GateList { state: Some(GateState::Pending), ..Default::default() }).unwrap().remove(0);
-            t.gate_decide(&GateDecide { id: g.id, approve: false }, "desktop").unwrap();
+            t.gate_decide(&GateDecide { id: g.id, approve: false, ..Default::default() }, "desktop").unwrap();
             wait_for("the plan to fail", || plan_state(&t, &other.id) == PlanState::Failed);
             let go = step(&t, &other.id, "go");
             assert!(go.state == StepState::Skipped && go.note.as_deref().is_some_and(|n| n.contains("rejected")), "{go:?}");
@@ -2076,7 +2090,7 @@ mod tests {
             assert!(step(&t, &plan.id, "b").task.is_none(), "b waits for the user to look at the result of a");
             let gate = t.gate_list(&GateList { task: Some(a.id.clone()), ..Default::default() }).unwrap().remove(0);
             assert_eq!(gate.kind, GateKind::AfterResult);
-            t.gate_decide(&GateDecide { id: gate.id, approve: true }, "desktop").unwrap();
+            t.gate_decide(&GateDecide { id: gate.id, approve: true, ..Default::default() }, "desktop").unwrap();
             wait_for("b to succeed", || step(&t, &plan.id, "b").state == StepState::Succeeded);
             // the last step's own gate does not hold the plan
             wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
@@ -2087,7 +2101,7 @@ mod tests {
             let other_a = child(&t, &other.id, "a");
             wait_for("the gate of a", || !t.gate_list(&GateList { task: Some(other_a.id.clone()), ..Default::default() }).unwrap().is_empty());
             let g = t.gate_list(&GateList { task: Some(other_a.id.clone()), ..Default::default() }).unwrap().remove(0);
-            t.gate_decide(&GateDecide { id: g.id, approve: false }, "desktop").unwrap();
+            t.gate_decide(&GateDecide { id: g.id, approve: false, ..Default::default() }, "desktop").unwrap();
             wait_for("the plan to fail", || plan_state(&t, &other.id) == PlanState::Failed);
             assert_eq!((step(&t, &other.id, "a").state, step(&t, &other.id, "b").state), (StepState::Succeeded, StepState::Skipped));
             let _ = std::fs::remove_dir_all(&d);

@@ -1,41 +1,89 @@
 //! What a task's folder would put in a pull request (IKE-199): its branch against a base of origin's, commits and the work not
 //! committed yet, untracked files included. The host reads it for the Desktop, on whichever machine the folder is.
+//!
+//! Since IKE-273 every git command here goes through `hardened`: the folder's config is checked first, hooks are off, and the one push
+//! (`create_pr`, for the push gate and for the Desktop's "Tạo PR") sends the approved commit, by its hash, to a branch origin does not have.
 
 use std::collections::{BTreeMap, HashSet};
-use std::process::Command;
+use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use super::hardened::{self, Git, Opened, READ_SECS};
 use crate::host_proto::msg::{ReviewFile, ReviewOk};
+use crate::host_proto::{PushCommit, PushGate, PushPath};
 use crate::lang::tr;
 
-use super::*;
+use super::{inside_worktree, parse_changes, MAX_DIFF_BYTES};
+
+/// The most commits and paths a push gate lists; the totals say how many there are.
+pub const LIST_MAX: usize = 50;
+/// A pull request's title and body.
+pub const TITLE_MAX: usize = 200;
+pub const BODY_MAX: usize = 16 * 1024;
 
 /// origin's branches as `origin/<name>`, without `origin/HEAD`.
-fn origin_branches(path: &str) -> Result<Vec<String>, String> {
-    let out = git(path, &["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/"])?;
+fn origin_branches(g: &Git, top: &str) -> Result<Vec<String>, String> {
+    let out = g.git(top, &["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/"], READ_SECS)?;
     Ok(out.lines().filter(|b| b.starts_with("origin/") && *b != "origin/HEAD").map(str::to_owned).collect())
 }
 
 /// Why no pull request can be made from the folder now, or none.
-fn blocked(path: &str, branch: &Option<String>) -> Option<String> {
+fn blocked(g: &Git, top: &str, branch: &Option<String>) -> Option<String> {
     if branch.is_none() {
         return Some(tr("HEAD đang tách khỏi nhánh", "HEAD is detached"));
     }
-    let busy = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD"].iter().any(|p| {
-        git(path, &["rev-parse", "--git-path", p]).is_ok_and(|rel| std::path::Path::new(path).join(rel).exists())
-    });
+    let busy = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD"]
+        .iter()
+        .any(|p| g.git(top, &["rev-parse", "--git-path", p], READ_SECS).is_ok_and(|rel| Path::new(top).join(rel).exists()));
     busy.then(|| tr("Đang merge hoặc rebase dở", "A merge or rebase is in progress"))
 }
 
-/// `github` or `gitlab`, from the host of origin's URL (`https://host/…`, `ssh://user@host/…` or `user@host:…`), never its path.
-fn forge(path: &str) -> Option<String> {
-    let url = git(path, &["remote", "get-url", "origin"]).ok()?.to_lowercase();
-    let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
-    let host = rest.split(['/', ':']).next()?.rsplit('@').next()?;
-    ["github", "gitlab"].into_iter().find(|f| host.contains(f)).map(str::to_owned)
+/// With hooks off, Git LFS uploads nothing, and a filter changes what is committed: a change with a path that has a `filter` attribute (from
+/// any `.gitattributes`, a new one in the change too, or `info/attributes`) is pushed from Changes.
+fn filtered(g: &Git, top: &str, paths: &[&str]) -> Result<Option<String>, String> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let list: String = paths.iter().map(|p| format!("{p}\0")).collect();
+    let out = g.git_with(top, &["check-attr", "-z", "--stdin", "filter"], &list, READ_SECS)?;
+    let parts: Vec<&str> = out.split('\0').collect();
+    let any = parts.chunks(3).filter(|c| c.len() == 3).any(|c| !matches!(c[2], "unspecified" | "unset"));
+    Ok(any.then(|| tr("Thay đổi này có file dùng filter của git (như Git LFS): push tay từ Changes", "This change has files with a git filter (such as Git LFS): push it from Changes")))
+}
+
+/// The forge of origin from its fetch and push addresses, which must have the same host: `github.com` is GitHub and `gitlab.com` GitLab;
+/// another host only when `gh` (else `glab`) is logged in to it. Gives `github` or `gitlab` and `<host>/<owner>/<name>`, or why not.
+pub fn forge_of(fetch: &str, push: &str, logged_in: impl Fn(&str, &str) -> bool) -> Result<(&'static str, String), String> {
+    let not = || tr("origin không phải forge mà host này đã đăng nhập", "origin is not a forge this host is logged in to");
+    let (Some(a), Some(b)) = (hardened::host_of(fetch), hardened::host_of(push)) else { return Err(not()) };
+    if a != b {
+        return Err(tr("Địa chỉ fetch và push của origin khác host", "origin's fetch and push addresses are on different hosts"));
+    }
+    let repo = hardened::repo_of(push).ok_or_else(not)?;
+    let forge = match a.as_str() {
+        "github.com" => "github",
+        "gitlab.com" => "gitlab",
+        h if logged_in("gh", h) => "github",
+        h if logged_in("glab", h) => "gitlab",
+        _ => return Err(not()),
+    };
+    Ok((forge, repo))
+}
+
+/// origin's fetch and push addresses, as git resolves them (the user's own global `insteadOf` and `pushInsteadOf` too: the folder's are
+/// refused).
+fn origin_urls(g: &Git, top: &str) -> Result<(String, String), String> {
+    let no = |_| tr("Repo không có origin", "The repo has no origin");
+    let fetch = g.git(top, &["remote", "get-url", "origin"], READ_SECS).map_err(no)?;
+    let push = g.git(top, &["remote", "get-url", "--push", "origin"], READ_SECS).map_err(no)?;
+    Ok((fetch, push))
+}
+
+fn forge(g: &Git, top: &str) -> Result<(&'static str, String), String> {
+    let (fetch, push) = origin_urls(g, top)?;
+    forge_of(&fetch, &push, |tool, host| g.tool(tool, &["auth", "status", "--hostname", host], None, READ_SECS).is_ok())
 }
 
 /// More changed paths than this is a folder no pull request should hold whole (a dependency folder not ignored, say).
@@ -47,21 +95,25 @@ fn name_status(text: &str) -> Vec<(String, String)> {
     parts.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0][..1].to_owned(), c[1].to_owned())).collect()
 }
 
+/// The folder's git once its config passed the allowlist; a refusal is an error here.
+fn ready(data: &Path, path: &str) -> Result<Git, String> {
+    match hardened::open(data, path)? {
+        Opened::Ready(g) => Ok(g),
+        Opened::Refused(why) => Err(why),
+    }
+}
+
 /// The top of the repo the folder is in: every path of a review is relative to it, whichever subfolder a task ran in.
-pub fn top(path: &str) -> Result<String, String> {
-    git(path, &["rev-parse", "--show-toplevel"]).map_err(|_| tr(format!("{path} không phải repo git"), format!("{path} is not a git repo")))
+pub fn top(data: &Path, path: &str) -> Result<String, String> {
+    let g = ready(data, path)?;
+    g.git(path, &["rev-parse", "--show-toplevel"], READ_SECS).map_err(|_| tr(format!("{path} không phải repo git"), format!("{path} is not a git repo")))
 }
 
 /// Lines added in an untracked file, read from the file itself (one git process per file is too slow for many); none for a binary
 /// or one that cannot be read, such as a nested repo git lists as `dir/`.
 /// Only a regular file of at most 2 MB is read: a link may lead to a pipe or a device, and a big file is not counted.
 fn untracked_lines(top: &str, file: &str) -> Option<u32> {
-    let path = std::path::Path::new(top).join(file);
-    let meta = std::fs::symlink_metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > 2_000_000 {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = hardened::read_regular(&Path::new(top).join(file), 2_000_000, false)?;
     if bytes.contains(&0) {
         return None;
     }
@@ -69,18 +121,49 @@ fn untracked_lines(top: &str, file: &str) -> Option<u32> {
     u32::try_from(n).ok()
 }
 
-/// Reads the folder's pull request against `base`, or origin's default branch.
-pub fn read(path: &str, base: Option<&str>) -> Result<ReviewOk, String> {
-    let cwd = top(path)?;
+/// Reads the folder's pull request against `base`, or origin's default branch. A folder whose config the allowlist refuses is read as
+/// `blocked` with nothing else: no other git command runs in it.
+pub fn read(data: &Path, path: &str, base: Option<&str>) -> Result<ReviewOk, String> {
+    match hardened::open(data, path)? {
+        Opened::Refused(why) => Ok(ReviewOk { cwd: path.to_owned(), blocked: Some(why), ..Default::default() }),
+        Opened::Ready(g) => read_with(&g, path, base).map(|(r, _)| r),
+    }
+}
+
+/// A nested repository (a gitlink, mode 160000) changed between `mb` and the working tree: the host does not push it.
+fn nested_repo(raw: &str) -> bool {
+    raw.split('\0').filter_map(|e| e.strip_prefix(':')).any(|e| e.split(' ').take(2).any(|m| m == "160000"))
+}
+
+/// What the stamp covered of the work not committed: each changed plain file and its blob, each changed link and where it points. What the
+/// host's own commit may hold.
+#[derive(Default)]
+struct Covered {
+    files: Vec<(String, String)>,
+    links: Vec<(String, String)>,
+}
+
+/// Where a link points, as git keeps it (with `/` on every system).
+fn link_target(p: &Path) -> Option<String> {
+    let t = std::fs::read_link(p).ok()?.to_string_lossy().into_owned();
+    Some(if cfg!(windows) { t.replace('\\', "/") } else { t })
+}
+
+/// The review, and what its stamp covered of the work not committed.
+fn read_with(g: &Git, path: &str, base: Option<&str>) -> Result<(ReviewOk, Covered), String> {
+    let git = |dir: &str, args: &[&str]| g.git(dir, args, READ_SECS);
+    let cwd = git(path, &["rev-parse", "--show-toplevel"]).map_err(|_| tr(format!("{path} không phải repo git"), format!("{path} is not a git repo")))?;
     let branch = git(&cwd, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|b| !b.is_empty());
-    let bases = origin_branches(&cwd)?;
+    let bases = origin_branches(g, &cwd)?;
     let base = match base {
         Some(b) if bases.iter().any(|x| x == b) => Some(b.to_owned()),
         Some(b) => return Err(tr(format!("Không có branch {b}"), format!("No branch {b}"))),
         None => git(&cwd, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]).ok().filter(|b| bases.contains(b)),
     };
-    let mut r = ReviewOk { blocked: blocked(&cwd, &branch), forge: forge(&cwd), ..Default::default() };
-    let status = git(&cwd, &["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z"])?;
+    let mut r = ReviewOk { blocked: blocked(g, &cwd, &branch), forge: forge(g, &cwd).ok().map(|(f, _)| f.to_owned()), ..Default::default() };
+    // the address the push goes to, as the user must see it before saying yes
+    r.remote = origin_urls(g, &cwd).ok().map(|(_, push)| hardened::redact(&push));
+    let status = git(&cwd, &["status", "--porcelain=v1", "-uall", "-z"])?;
     let many = parse_changes(&status).len();
     if many > PATHS_MAX {
         r.blocked = Some(tr(
@@ -88,16 +171,30 @@ pub fn read(path: &str, base: Option<&str>) -> Result<ReviewOk, String> {
             format!("{many} changed files, too many for one pull request; add the folders it should not hold to .gitignore, then review again"),
         ));
     }
+    if parse_changes(&status).iter().any(|c| c.path.contains('\n')) {
+        r.blocked = Some(tr("Có tên file chứa xuống dòng: push tay từ Changes", "A file name holds a line break: push it by hand from Changes"));
+    }
     let head = git(&cwd, &["rev-parse", "-q", "--verify", "HEAD"]).unwrap_or_default();
-    // what each changed file holds now, so an edit after the review shows too
-    // ponytail: every changed path is one argument; a folder with tens of thousands of changes would need --stdin-paths
-    let changed: Vec<String> = parse_changes(&status).into_iter().map(|c| c.path).filter(|p| inside_worktree(p) && std::path::Path::new(&cwd).join(p).is_file()).collect();
-    let mut args = vec!["hash-object", "--no-filters", "--"];
-    args.extend(changed.iter().map(String::as_str));
-    let blobs = if changed.is_empty() || many > PATHS_MAX { String::new() } else { git(&cwd, &args)? };
-    r.stamp = format!("{:x}", Sha256::digest(format!("{head}\0{}\0{status}\0{blobs}", base.as_deref().unwrap_or("")).as_bytes()));
+    // what each changed file holds now, and where each changed link points, so an edit after the review shows too
+    let mut changed: Vec<String> = Vec::new();
+    let mut covered = Covered::default();
+    for c in parse_changes(&status).into_iter().filter(|c| inside_worktree(&c.path) && !c.path.contains('\n')) {
+        let full = Path::new(&cwd).join(&c.path);
+        match std::fs::symlink_metadata(&full) {
+            Ok(m) if m.is_file() => changed.push(c.path),
+            Ok(m) if m.file_type().is_symlink() => covered.links.push((c.path, link_target(&full).unwrap_or_default())),
+            _ => {}
+        }
+    }
+    let blobs = if changed.is_empty() || many > PATHS_MAX { String::new() } else { hash_files(g, &cwd, &changed)? };
+    covered.files = changed.iter().cloned().zip(blobs.lines().map(str::to_owned)).collect();
+    let links: String = covered.links.iter().map(|(p, t)| format!("{p}\0{t}\0")).collect();
+    r.stamp = format!("{:x}", Sha256::digest(format!("{head}\0{}\0{status}\0{blobs}\0{links}", base.as_deref().unwrap_or("")).as_bytes()));
     if let Some(base) = &base {
         let mb = git(&cwd, &["merge-base", "HEAD", base])?;
+        if r.blocked.is_none() && nested_repo(&git(&cwd, &["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", &mb])?) {
+            r.blocked = Some(tr("Một repo lồng bên trong nằm trong thay đổi này: push tay từ Changes", "A nested repository is part of this change: push it by hand from Changes"));
+        }
         r.ahead = git(&cwd, &["rev-list", "--count", &format!("{mb}..HEAD")])?.parse().unwrap_or(0);
         // on the base's own branch, or on origin's default one with another base picked: commits there would go straight to it
         let default = git(&cwd, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]).unwrap_or_default();
@@ -126,25 +223,42 @@ pub fn read(path: &str, base: Option<&str>) -> Result<ReviewOk, String> {
         }
         r.files = files.into_values().collect();
     }
-    Ok(ReviewOk { cwd, branch, base, bases, ..r })
+    if r.blocked.is_none() && many <= PATHS_MAX {
+        let mut paths: Vec<&str> = r.files.iter().map(|f| f.path.as_str()).collect();
+        paths.extend(covered.files.iter().chain(&covered.links).map(|(p, _)| p.as_str()));
+        r.blocked = filtered(g, &cwd, &paths)?;
+    }
+    Ok((ReviewOk { cwd, branch, base, bases, head, ..r }, covered))
+}
+
+/// The blob of each file as it is on disk, no filter applied, one line each (paths on stdin: many would pass the command line's limit).
+fn hash_files(g: &Git, top: &str, paths: &[String]) -> Result<String, String> {
+    let list: String = paths.iter().map(|p| format!("{p}\n")).collect();
+    g.git_with(top, &["hash-object", "--no-filters", "--stdin-paths"], &list, READ_SECS)
 }
 
 /// One file's patch: the working tree against where the branch left `base`; an untracked file against nothing. Cut when too long.
-pub fn file_diff(path: &str, base: &str, file: &str) -> Result<String, String> {
-    let top = top(path)?;
+pub fn file_diff(data: &Path, path: &str, base: &str, file: &str) -> Result<String, String> {
+    let g = ready(data, path)?;
+    let top = g.git(path, &["rev-parse", "--show-toplevel"], READ_SECS)?;
     let path = top.as_str();
     if !inside_worktree(file) {
         return Err(tr(format!("Đường dẫn không hợp lệ: {file}"), format!("Invalid path: {file}")));
     }
-    if !origin_branches(path)?.iter().any(|b| b == base) {
+    if !origin_branches(&g, path)?.iter().any(|b| b == base) {
         return Err(tr(format!("Không có branch {base}"), format!("No branch {base}")));
     }
-    let untracked = git(path, &["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z", "--", file])?.starts_with("??");
+    let untracked = g.git(path, &["status", "--porcelain=v1", "-uall", "-z", "--", file], READ_SECS)?.starts_with("??");
     let text = if untracked {
-        diff_untracked(path, "--no-color", file)?
+        // `--no-index` exits 1 when the files differ
+        let out = g.run(path, &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--no-color", "--", "/dev/null", file], None, READ_SECS)?;
+        if out.code.is_none_or(|c| c > 1) {
+            return Err(hardened::redact(out.stderr.trim()));
+        }
+        out.stdout
     } else {
-        let mb = git(path, &["merge-base", "HEAD", base])?;
-        git(path, &["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-color", &mb, "--", file])?
+        let mb = g.git(path, &["merge-base", "HEAD", base], READ_SECS)?;
+        g.git(path, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", &mb, "--", file], READ_SECS)?
     };
     Ok(match text.char_indices().nth(MAX_DIFF_BYTES) {
         Some((i, _)) => tr(format!("{}\n… cắt bớt, diff quá dài", &text[..i]), format!("{}\n… truncated, the diff is too long", &text[..i])),
@@ -152,52 +266,168 @@ pub fn file_diff(path: &str, base: &str, file: &str) -> Result<String, String> {
     })
 }
 
-/// What the user confirmed: the review it saw (its stamp, against `base`), the branch to make when the folder is on the base's own, and
-/// the pull request's text.
+/// sha256 hex of what a push gate's approval binds of its text.
+pub fn text_hash(title: &str, body: &str, branch: &str) -> String {
+    format!("{:x}", Sha256::digest(format!("{title}\0{body}\0{branch}").as_bytes()))
+}
+
+/// A branch name for work done on the base's own branch: `iketerm/` and the title's words, then the end of `fallback` (the run's id).
+pub fn branch_for(title: &str, fallback: &str) -> String {
+    let mut slug = String::new();
+    for c in title.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+        if slug.len() >= 40 {
+            break;
+        }
+    }
+    let tail: Vec<char> = fallback.chars().filter(char::is_ascii_alphanumeric).collect();
+    let tail: String = tail[tail.len().saturating_sub(6)..].iter().collect();
+    let parts: Vec<&str> = [slug.trim_matches('-'), tail.as_str()].into_iter().filter(|p| !p.is_empty()).collect();
+    format!("iketerm/{}", if parts.is_empty() { "push".to_owned() } else { parts.join("-") })
+}
+
+/// Why the host does not push to `name`: not a branch name, origin's default or the base, or a branch origin has (as the last fetch knows).
+pub fn branch_refusal(g: &Git, top: &str, base: &str, name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some(tr("Cần tên nhánh", "A branch name is needed"));
+    }
+    let invalid = || Some(tr(format!("Tên nhánh không hợp lệ: {name}"), format!("Not a valid branch name: {name}")));
+    if name.starts_with('-') || name.contains("@{") || name.len() > 200 || name.chars().any(char::is_control) {
+        return invalid();
+    }
+    if g.git(top, &["check-ref-format", "--branch", name], READ_SECS).ok().as_deref() != Some(name) {
+        return invalid();
+    }
+    let default = g.git(top, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], READ_SECS).unwrap_or_default();
+    let short = |b: &str| b.strip_prefix("origin/").unwrap_or(b).to_owned();
+    if [base.to_owned(), short(base), default.clone(), short(&default)].iter().any(|b| !b.is_empty() && b == name) {
+        return Some(tr(format!("Host không bao giờ push vào {name}, nhánh gốc của origin"), format!("The host never pushes to {name}, a base branch of origin")));
+    }
+    if g.git(top, &["rev-parse", "-q", "--verify", &format!("refs/remotes/origin/{name}")], READ_SECS).is_ok() {
+        return Some(tr(format!("Nhánh {name} đã có trên origin: push tay từ Changes"), format!("The branch {name} is already on origin: push it by hand from Changes")));
+    }
+    None
+}
+
+/// The text a push gate is made with: the PR's title and body, the edited branch name (for a new branch), and what the default branch name
+/// ends with.
+pub struct PushText<'a> {
+    pub title: &'a str,
+    pub body: &'a str,
+    pub branch: Option<&'a str>,
+    pub fallback: &'a str,
+}
+
+/// What a push gate shows of the folder now: never an error, a reason it cannot be approved is `blocked`. `rev` is 0.
+pub fn push_payload(data: &Path, path: &str, text: &PushText) -> PushGate {
+    let mut p = PushGate { title: text.title.to_owned(), body: text.body.to_owned(), branch: text.branch.unwrap_or("").to_owned(), ..Default::default() };
+    if let Err(why) = fill(&mut p, data, path, text) {
+        p.blocked = Some(hardened::redact(&crate::host::runtime::cut_text(&why, 2000)));
+    }
+    p.text_hash = text_hash(&p.title, &p.body, &p.branch);
+    p
+}
+
+fn fill(p: &mut PushGate, data: &Path, path: &str, text: &PushText) -> Result<(), String> {
+    let g = ready(data, path)?;
+    let (r, _) = read_with(&g, path, None)?;
+    let top = r.cwd.as_str();
+    let base = r.base.clone().ok_or_else(|| tr("origin chưa có nhánh mặc định (git remote set-head origin -a)", "origin names no default branch (git remote set-head origin -a)"))?;
+    // set only once the folder was read against a base: an empty stamp says what it holds is not known
+    (p.head, p.stamp, p.new_branch, p.base) = (r.head.clone(), r.stamp.clone(), r.on_base, base.clone());
+    p.branch = match (r.on_base, text.branch.map(str::trim).filter(|b| !b.is_empty())) {
+        (true, Some(b)) => b.to_owned(),
+        (true, None) => branch_for(text.title, text.fallback),
+        (false, _) => r.branch.clone().unwrap_or_default(),
+    };
+    // what goes: the commits since the base, newest first, and every changed path, CI paths first
+    let mb = g.git(top, &["merge-base", "HEAD", &base], READ_SECS)?;
+    let log = g.git(top, &["log", "--no-show-signature", "--format=%h%x00%s%x00%an", "-n", "50", &format!("{mb}..HEAD")], READ_SECS)?;
+    p.commits = log
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(3, '\0');
+            Some(PushCommit { hash: f.next()?.to_owned(), subject: crate::host::runtime::cut_text(f.next()?, 200), author: crate::host::runtime::cut_text(f.next()?, 200) })
+        })
+        .collect();
+    p.total = r.ahead;
+    let mut paths: Vec<PushPath> = r.files.iter().map(|f| PushPath { path: f.path.clone(), committed: f.committed, uncommitted: f.uncommitted, ci: hardened::is_ci(&f.path) }).collect();
+    p.ci = paths.iter().any(|x| x.ci);
+    paths.sort_by_key(|x| !x.ci);
+    p.paths_total = u32::try_from(paths.len()).unwrap_or(u32::MAX);
+    paths.truncate(LIST_MAX);
+    p.paths = paths;
+    (p.added, p.removed) = r.files.iter().fold((0u32, 0u32), |(a, d), f| (a.saturating_add(f.added.unwrap_or(0)), d.saturating_add(f.removed.unwrap_or(0))));
+    let (_, push) = origin_urls(&g, top)?;
+    p.remote = hardened::redact(&push);
+    // why it cannot be approved now
+    if let Some(why) = r.blocked {
+        return Err(why);
+    }
+    if let Some(why) = branch_refusal(&g, top, &base, &p.branch) {
+        return Err(why);
+    }
+    if !hardened::remote_ok(&push) {
+        return Err(tr("Địa chỉ push của origin phải là https://, ssh:// hoặc user@host:", "origin's push address must be https://, ssh:// or user@host:"));
+    }
+    forge(&g, top)?;
+    Ok(())
+}
+
+/// What the user approved: the review it saw (its stamp and HEAD, against `base`), the branch, the pull request's text, and what a push
+/// that failed before already did (`committed`, `pushed`). `remote`: the address the gate showed, redacted (none on the hand path).
 pub struct PrAsk<'a> {
     pub stamp: &'a str,
+    pub head: Option<&'a str>,
     pub base: &'a str,
     pub branch: Option<&'a str>,
     pub title: &'a str,
     pub body: &'a str,
+    pub committed: Option<&'a str>,
+    pub pushed: Option<&'a str>,
+    pub remote: Option<&'a str>,
 }
 
-/// One pull request made at a time on this host: a second click waits for nothing, it is refused.
-static MAKING: Mutex<()> = Mutex::new(());
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrDone {
+    pub branch: String,
+    pub url: String,
+    pub committed: Option<String>,
+    pub pushed: Option<String>,
+}
 
-/// A program run in the folder, killed after `secs`: a commit hook or a prompt nobody sees cannot hold the host. Its stdout, or why not.
-fn capped(top: &str, program: &str, args: &[&str], stdin: Option<&str>, secs: u64) -> Result<String, String> {
-    let mut cmd = Command::new(crate::platform::program(&forge_program(program)));
-    if program == "git" {
-        cmd.args(["-C", top]).args(SAFE);
-    }
-    cmd.current_dir(top).args(args);
-    if let Some(p) = crate::pty::login_path() {
-        cmd.env("PATH", p);
-    }
-    // no prompt can wait for an answer nobody gives
-    cmd.envs([("GIT_TERMINAL_PROMPT", "0"), ("GH_PROMPT_DISABLED", "1"), ("NO_COLOR", "1")]);
-    crate::platform::hide_window(&mut cmd);
-    let out = crate::fetch::run_capped(cmd, stdin.map(str::to_owned), Duration::from_secs(secs))?;
-    let shown = || format!("{program} {}", args.first().copied().unwrap_or(""));
-    match out.code {
-        Some(0) => Ok(out.stdout.trim_end().to_owned()),
-        None => Err(tr(format!("{} chạy quá {secs} giây nên đã dừng", shown()), format!("{} ran over {secs} seconds and was stopped", shown()))),
-        Some(_) => Err(Some(out.stderr.trim()).filter(|e| !e.is_empty()).map(str::to_owned).unwrap_or_else(|| tr(format!("{} lỗi", shown()), format!("{} failed", shown())))),
+/// Why it stopped, redacted, and what was done before it did: a retry runs only what is left.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrFail {
+    pub message: String,
+    pub committed: Option<String>,
+    pub pushed: Option<String>,
+    /// The folder is not as it was approved: nothing was pushed, and the approval does not hold any more.
+    pub changed: bool,
+}
+
+/// Why the push stopped; `changed`: the folder is not what was approved.
+struct Stop(String, bool);
+
+impl From<String> for Stop {
+    fn from(m: String) -> Stop {
+        Stop(m, false)
     }
 }
 
-/// Where a test keeps its stub `gh` and `glab`.
-#[cfg(test)]
-static FORGE_DIR: Mutex<Option<String>> = Mutex::new(None);
+/// One push at a time in a folder: a second one waits for nothing, it is refused.
+static MAKING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// `gh` and `glab` by name; a test points them at stubs.
-fn forge_program(name: &str) -> String {
-    #[cfg(test)]
-    if let (true, Some(dir)) = (name != "git", FORGE_DIR.lock().unwrap().clone()) {
-        return format!("{dir}/{name}");
+struct Making(String);
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        MAKING.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != self.0);
     }
-    name.to_owned()
 }
 
 /// Every path `git status -z` names, a rename's old path too, so its deletion is committed with it.
@@ -207,7 +437,7 @@ fn status_paths(status: &str) -> Vec<String> {
     while let Some(entry) = parts.next() {
         let Some(path) = entry.get(3..) else { continue };
         out.push(path.to_owned());
-        if matches!(entry.as_bytes()[0], b'R' | b'C') {
+        if matches!(entry.as_bytes().first(), Some(b'R' | b'C')) {
             out.extend(parts.next().map(str::to_owned));
         }
     }
@@ -219,228 +449,223 @@ fn url_in(text: &str) -> Option<String> {
 }
 
 /// The open pull request of `branch`, if one is there already.
-fn open_pr(top: &str, forge: &str, branch: &str) -> Result<Option<String>, String> {
+fn open_pr(g: &Git, forge: &str, repo: &str, branch: &str) -> Result<Option<String>, String> {
+    let repo = format!("--repo={repo}");
     if forge == "github" {
-        let out = capped(top, "gh", &["pr", "list", &format!("--head={branch}"), "--state=open", "--json=url", "--jq=.[0].url"], None, 60)?;
+        let out = g.tool("gh", &["pr", "list", &repo, &format!("--head={branch}"), "--state=open", "--json=url", "--jq=.[0].url"], None, 60)?;
         return Ok(url_in(&out));
     }
-    let out = capped(top, "glab", &["mr", "list", &format!("--source-branch={branch}"), "--output=json"], None, 60)?;
+    let out = g.tool("glab", &["mr", "list", &repo, &format!("--source-branch={branch}"), "--output=json"], None, 60)?;
     let list: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap_or_default();
     Ok(list.first().and_then(|m| m["web_url"].as_str()).map(str::to_owned))
 }
 
-/// Makes the pull request the user confirmed, from the folder as it was reviewed: a new branch when the folder is on the base's own,
-/// a commit of everything not committed, a push, then the pull request. Each step runs only when needed, so a retry after a failed push
-/// finishes the work, and a pull request already open is given back. Returns the branch and the link.
-pub fn create_pr(path: &str, ask: &PrAsk) -> Result<(String, String), String> {
-    let Ok(_one) = MAKING.try_lock() else {
-        return Err(tr("Đang tạo một PR khác trên host này", "Another pull request is being made on this host"));
+/// The one push of the host, for the push gate and for the Desktop's "Tạo PR" (docs/h2b-gated-push-spec.md section 8.2). From the folder as
+/// it was approved: the allowlist, the folder read again (the same stamp, or HEAD the host's own commit of the listed work on the approved
+/// head with nothing else changed), the branch and the forge checked, a new branch made when the folder is on the base's own, the work not
+/// committed committed with hooks off, then the approved commit pushed by its hash to a branch origin does not have yet, and the pull
+/// request. Each step runs only when still needed, so a retry finishes the work and a pull request already open is given back.
+pub fn create_pr(data: &Path, path: &str, ask: &PrAsk) -> Result<PrDone, PrFail> {
+    let mut committed = ask.committed.map(str::to_owned);
+    let mut pushed = ask.pushed.map(str::to_owned);
+    let result = push_steps(data, path, ask, &mut committed, &mut pushed);
+    result.map_err(|Stop(m, changed)| PrFail { message: hardened::redact(&crate::host::runtime::cut_text(&m, 2000)), committed: committed.clone(), pushed: pushed.clone(), changed })
+}
+
+fn push_steps(data: &Path, path: &str, ask: &PrAsk, committed: &mut Option<String>, pushed: &mut Option<String>) -> Result<PrDone, Stop> {
+    let changed = || Stop(tr("Thư mục đã đổi từ lúc duyệt; xem lại rồi duyệt lại", "The folder changed since it was approved; look at it again, then approve again"), true);
+    let _one = {
+        let mut making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+        if making.iter().any(|p| p == path) {
+            return Err(tr("Đang push từ thư mục này", "A push from this folder is going on").into());
+        }
+        making.push(path.to_owned());
+        Making(path.to_owned())
     };
-    let r = read(path, Some(ask.base))?;
-    if r.stamp != ask.stamp {
-        return Err(tr("Thư mục đã đổi từ lúc bạn xem; xem lại rồi tạo PR", "The folder changed since you reviewed it; review it again, then create the PR"));
+    let g = ready(data, path)?;
+    let title = ask.title.trim();
+    if title.is_empty() || title.len() > TITLE_MAX || title.chars().any(char::is_control) || ask.body.len() > BODY_MAX {
+        return Err(tr(format!("PR cần tiêu đề một dòng 1 đến {TITLE_MAX} byte, nội dung tối đa 16 KiB"), format!("A pull request needs a one-line title of 1 to {TITLE_MAX} bytes and a body of at most 16 KiB")).into());
     }
-    if let Some(why) = r.blocked {
-        return Err(why);
+    // pushed on an earlier try (only the pull request failed): the folder is not read again, origin's branch must still be that commit
+    if let Some(sha) = ask.pushed {
+        let branch = ask.branch.map(str::trim).filter(|b| !b.is_empty()).ok_or_else(|| tr("Cần tên nhánh", "A branch name is needed"))?;
+        let top = g.git(path, &["rev-parse", "--show-toplevel"], READ_SECS)?;
+        let url = push_url(&g, &top, ask.remote)?;
+        let (forge, repo) = forge(&g, &top)?;
+        if on_origin(&g, &top, &url, branch)?.as_deref() != Some(sha) {
+            return Err(tr(format!("Nhánh {branch} trên origin không còn ở commit đã push: push tay từ Changes"), format!("The branch {branch} on origin is no longer at the commit pushed: push it by hand from Changes")).into());
+        }
+        return pr_step(&g, forge, &repo, branch, ask, title).map(|url| PrDone { branch: branch.to_owned(), url, committed: committed.clone(), pushed: pushed.clone() });
     }
-    let forge = r.forge.as_deref().ok_or_else(|| tr("Origin không phải GitHub hay GitLab", "origin is neither GitHub nor GitLab"))?;
-    if ask.title.trim().is_empty() {
-        return Err(tr("PR cần tiêu đề", "A pull request needs a title"));
-    }
-    if r.ahead == 0 && r.files.is_empty() {
-        return Err(tr("Không có thay đổi nào để tạo PR", "There is nothing to put in a pull request"));
+    let (r, covered) = read_with(&g, path, Some(ask.base))?;
+    if let Some(why) = &r.blocked {
+        return Err(why.clone().into());
     }
     let top = r.cwd.as_str();
-    let branch = if r.on_base {
-        let b = ask.branch.map(str::trim).filter(|b| !b.is_empty()).ok_or_else(|| tr("Cần tên nhánh mới", "A new branch name is needed"))?;
-        if b.starts_with('-') || git(top, &["check-ref-format", "--branch", b]).is_err() {
-            return Err(tr(format!("Tên nhánh không hợp lệ: {b}"), format!("Not a valid branch name: {b}")));
-        }
-        capped(top, "git", &["checkout", "-q", "-b", b], None, 30)?;
-        b.to_owned()
-    } else {
-        r.branch.clone().unwrap_or_default()
-    };
-    // what is not committed yet: every path git names now, which the stamp says is what the user saw
-    let paths = status_paths(&git(top, &["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z"])?);
-    if !paths.is_empty() {
-        let mut add = vec!["--literal-pathspecs", "add", "-A", "--"];
-        // a nested repo (`dir/`) would go in as a link to its commit: it stays out
-        add.extend(paths.iter().filter(|p| !p.ends_with('/')).map(String::as_str));
-        capped(top, "git", &add, None, 60)?;
-        capped(top, "git", &["commit", "-q", "-m", ask.title], None, 120)?;
+    let git = |args: &[&str], secs: u64| g.git(top, args, secs);
+    let clean = r.files.iter().all(|f| !f.uncommitted);
+    // the folder as approved, or the host's own commit of what was listed, made on the approved head, with nothing after it
+    let same = r.stamp == ask.stamp && ask.head.is_none_or(|h| h == r.head);
+    let ours = !same && clean && committed.as_deref() == Some(r.head.as_str()) && ask.head.is_some_and(|h| git(&["rev-parse", "-q", "--verify", &format!("{}^", r.head)], READ_SECS).ok().as_deref() == Some(h));
+    if !(same || ours) {
+        return Err(changed());
     }
-    capped(top, "git", &["push", "-q", "-u", "origin", &branch], None, 180)?;
-    if let Some(url) = open_pr(top, forge, &branch)? {
-        return Ok((branch, url));
+    let head = if ours { ask.head.unwrap_or_default().to_owned() } else { r.head.clone() };
+    if r.ahead == 0 && r.files.is_empty() {
+        return Err(tr("Không có thay đổi nào để tạo PR", "There is nothing to put in a pull request").into());
+    }
+    let branch = if r.on_base {
+        ask.branch.map(str::trim).filter(|b| !b.is_empty()).ok_or_else(|| tr("Cần tên nhánh mới", "A new branch name is needed"))?.to_owned()
+    } else {
+        let b = r.branch.clone().unwrap_or_default();
+        if ask.branch.is_some_and(|want| want != b) {
+            return Err(changed());
+        }
+        b
+    };
+    if let Some(why) = branch_refusal(&g, top, ask.base, &branch) {
+        return Err(why.into());
+    }
+    let (forge, repo) = forge(&g, top)?;
+    let url = push_url(&g, top, ask.remote)?;
+    // what follows runs the folder's filters (`checkout`, `status`, `add`): the config is read again right before each
+    g.recheck()?;
+    if r.on_base {
+        git(&["checkout", "-q", "-b", &branch], 30)?;
+    }
+    let mut target = if ours { committed.clone().unwrap_or_default() } else { head.clone() };
+    if same && !clean {
+        // what is not committed yet: every path git names now, which the stamp says is what the user saw
+        if r.on_base {
+            g.recheck()?;
+        }
+        let paths = status_paths(&git(&["status", "--porcelain=v1", "-uall", "-z"], READ_SECS)?);
+        // a nested repo (`dir/`) would go in as a link to its commit: it stays out
+        let list: String = paths.iter().filter(|p| !p.ends_with('/')).map(|p| format!("{p}\0")).collect();
+        g.recheck()?;
+        g.git_with(top, &["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], &list, 60)?;
+        git(&["commit", "--no-verify", "-q", "-m", title], 120)?;
+        let new = git(&["rev-parse", "HEAD"], READ_SECS)?;
+        if git(&["rev-parse", "HEAD^"], READ_SECS)? != head {
+            return Err(changed());
+        }
+        // what was committed is what the stamp covered: the paths read, and each file as it was read (unchanged across `add`); git's own
+        // line-ending or attribute conversion of a file is the user's config, not a change
+        let read: Vec<String> = covered.files.iter().map(|(p, _)| p.clone()).collect();
+        let now = if read.is_empty() { String::new() } else { hash_files(&g, top, &read)? };
+        let same_files = now.lines().eq(covered.files.iter().map(|(_, b)| b.as_str()));
+        let tree = git(&["diff-tree", "-r", "-z", "--no-renames", "--no-commit-id", &head, &new], READ_SECS)?;
+        if !same_files || !holds_only(&tree, &covered, |sha| git(&["cat-file", "blob", sha], READ_SECS).ok()) {
+            return Err(changed());
+        }
+        *committed = Some(new.clone());
+        target = new;
+    }
+    // origin has the branch at this commit already (a retry after the pull request failed): no push. Another commit there: refused.
+    let refname = format!("refs/heads/{branch}");
+    match on_origin(&g, top, &url, &branch)? {
+        Some(sha) if sha == target => {}
+        Some(_) => return Err(tr(format!("Nhánh {branch} đã có trên origin: push tay từ Changes"), format!("The branch {branch} is already on origin: push it by hand from Changes")).into()),
+        None => {
+            g.recheck()?;
+            let lease = format!("--force-with-lease={refname}:");
+            let spec = format!("{target}:{refname}");
+            let out = g.run(top, &["push", "--no-verify", "--porcelain", &lease, &url, &spec], None, 180)?;
+            if out.code != Some(0) {
+                let refused: Vec<&str> = out.stdout.lines().filter(|l| l.starts_with('!')).collect();
+                let words = [out.stderr.trim(), &refused.join("\n")].iter().filter(|w| !w.is_empty()).copied().collect::<Vec<_>>().join("\n");
+                return Err(if out.code.is_none() { tr("git push chạy quá giờ nên đã dừng", "git push ran over its time and was stopped") } else { words }.into());
+            }
+        }
+    }
+    *pushed = Some(target);
+    // what `push -u` would have written, as config of the folder
+    let _ = git(&["config", &format!("branch.{branch}.remote"), "origin"], READ_SECS);
+    let _ = git(&["config", &format!("branch.{branch}.merge"), &refname], READ_SECS);
+    let url = pr_step(&g, forge, &repo, &branch, ask, title)?;
+    Ok(PrDone { branch, url, committed: committed.clone(), pushed: pushed.clone() })
+}
+
+/// origin's push address, checked: a form the host pushes to, and the one the user saw (`want`, redacted; none on an older Desktop's
+/// "Tạo PR", which saw none and is refused).
+fn push_url(g: &Git, top: &str, want: Option<&str>) -> Result<String, Stop> {
+    let (_, url) = origin_urls(g, top)?;
+    if !hardened::remote_ok(&url) {
+        return Err(tr("Địa chỉ push của origin phải là https://, ssh:// hoặc user@host:", "origin's push address must be https://, ssh:// or user@host:").into());
+    }
+    let now = hardened::redact(&url);
+    let Some(want) = want else {
+        return Err(Stop(tr("Bản Desktop này không gửi địa chỉ push đã xem; cập nhật ikeTerm rồi tạo PR lại", "This Desktop does not send the push address it showed; update ikeTerm, then make the pull request again"), true));
+    };
+    if want != now {
+        let want = hardened::redact(want);
+        return Err(Stop(
+            tr(format!("Địa chỉ push của origin là {now}, không phải địa chỉ đã xem ({want}); xem lại"), format!("origin's push address is {now}, not the one shown ({want}); look again")),
+            true,
+        ));
+    }
+    Ok(url)
+}
+
+/// The sha origin has for the branch, or none; the allowlist is checked again first.
+fn on_origin(g: &Git, top: &str, url: &str, branch: &str) -> Result<Option<String>, String> {
+    g.recheck()?;
+    let refname = format!("refs/heads/{branch}");
+    let there = g.git(top, &["ls-remote", url, &refname], 60)?;
+    Ok(there.lines().find_map(|l| l.split_once('\t').filter(|(_, r)| *r == refname).map(|(sha, _)| sha.to_owned())))
+}
+
+/// Whether a commit (`diff-tree -r -z` against its parent) holds only what the stamp covered: each plain file one read, each link pointing
+/// where it was read to point (`blob` gives a blob's content), nothing deleted that was read as there, and no nested repository.
+fn holds_only(raw: &str, covered: &Covered, blob: impl Fn(&str) -> Option<String>) -> bool {
+    let files: HashSet<&str> = covered.files.iter().map(|(p, _)| p.as_str()).collect();
+    let links: std::collections::HashMap<&str, &str> = covered.links.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+    let mut parts = raw.split('\0').filter(|p| !p.is_empty());
+    while let (Some(meta), Some(path)) = (parts.next(), parts.next()) {
+        let f: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+        let (Some(mode), Some(sha)) = (f.get(1), f.get(3)) else { return false };
+        let ok = match *mode {
+            "000000" => !files.contains(path) && !links.contains_key(path),
+            "120000" => links.get(path).is_some_and(|t| blob(sha).as_deref() == Some(*t)),
+            "160000" => false,
+            _ => files.contains(path),
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/// The pull request of a pushed branch: the open one, or a new one. The allowlist is checked again before `gh` or `glab` runs.
+fn pr_step(g: &Git, forge: &str, repo: &str, branch: &str, ask: &PrAsk, title: &str) -> Result<String, Stop> {
+    g.recheck()?;
+    if let Some(url) = open_pr(g, forge, repo, branch)? {
+        return Ok(url);
     }
     let base = ask.base.strip_prefix("origin/").unwrap_or(ask.base);
-    let (title, head) = (format!("--title={}", ask.title), format!("--head={branch}"));
+    let (title, head_arg, repo) = (format!("--title={title}"), format!("--head={branch}"), format!("--repo={repo}"));
     let out = if forge == "github" {
-        capped(top, "gh", &["pr", "create", &format!("--base={base}"), &head, &title, "--body-file=-"], Some(ask.body), 120)?
+        g.tool("gh", &["pr", "create", &repo, &format!("--base={base}"), &head_arg, &title, "--body-file=-"], Some(ask.body), 120)?
     } else {
         let (source, target) = (format!("--source-branch={branch}"), format!("--target-branch={base}"));
-        capped(top, "glab", &["mr", "create", &source, &target, &title, "--description-file=-", "--yes"], Some(ask.body), 120)?
+        g.tool("glab", &["mr", "create", &repo, &source, &target, &title, "--description-file=-", "--yes"], Some(ask.body), 120)?
     };
-    let url = url_in(&out).ok_or_else(|| tr("Đã tạo PR nhưng không đọc được link", "The pull request was made, but its link could not be read"))?;
-    Ok((branch, url))
+    Ok(url_in(&out).ok_or_else(|| tr("Đã tạo PR nhưng không đọc được link", "The pull request was made, but its link could not be read"))?)
+}
+
+/// Why the host would not push a pending gate's new branch `name` from the folder, or none (`gate.push_edit`).
+pub fn check_branch(data: &Path, path: &str, base: &str, name: &str) -> Option<String> {
+    let g = match ready(data, path) {
+        Ok(g) => g,
+        Err(why) => return Some(why),
+    };
+    match g.git(path, &["rev-parse", "--show-toplevel"], READ_SECS) {
+        Ok(top) => branch_refusal(&g, &top, base, name),
+        Err(why) => Some(why),
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::process::Command;
-
-    fn run(dir: &Path, args: &[&str]) {
-        let ok = Command::new("git").current_dir(dir).args(args).output().unwrap().status.success();
-        assert!(ok, "git {args:?}");
-    }
-
-    /// A clone of a bare origin whose default branch is main, with one commit.
-    fn clone(name: &str) -> (PathBuf, String) {
-        let root = std::env::temp_dir().join(format!("iketerm-review-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let (bare, work) = (root.join("github.git"), root.join("work"));
-        fs::create_dir_all(&root).unwrap();
-        run(&root, &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
-        run(&root, &["clone", "-q", bare.to_str().unwrap(), work.to_str().unwrap()]);
-        run(&work, &["config", "user.name", "t"]);
-        run(&work, &["config", "user.email", "t@t.invalid"]);
-        run(&work, &["checkout", "-q", "-b", "main"]);
-        fs::write(work.join("a.txt"), "one\n").unwrap();
-        run(&work, &["add", "."]);
-        run(&work, &["commit", "-q", "-m", "first"]);
-        run(&work, &["push", "-q", "-u", "origin", "main"]);
-        run(&work, &["remote", "set-head", "origin", "main"]);
-        (root, work.to_str().unwrap().to_owned())
-    }
-
-    #[test]
-    fn a_branch_holds_its_commits_and_the_work_not_committed_against_origins_default() {
-        let (root, w) = clone("read");
-        let p = Path::new(&w);
-        // on the base's own branch, nothing changed
-        let r = read(&w, None).unwrap();
-        assert_eq!((r.branch.as_deref(), r.base.as_deref(), r.on_base, r.ahead, r.files.len()), (Some("main"), Some("origin/main"), true, 0, 0));
-        assert_eq!(r.blocked, None);
-        run(p, &["checkout", "-q", "-b", "fix"]);
-        fs::write(p.join("a.txt"), "one\ntwo\n").unwrap();
-        run(p, &["commit", "-q", "-am", "two"]);
-        fs::write(p.join("b.txt"), "new\n").unwrap();
-        fs::write(p.join("bin.dat"), [0u8, 1, 2]).unwrap();
-        let r = read(&w, None).unwrap();
-        assert_eq!((r.on_base, r.ahead), (false, 1));
-        let by = |n: &str| r.files.iter().find(|f| f.path == n).unwrap().clone();
-        assert_eq!((by("a.txt").status.as_str(), by("a.txt").added, by("a.txt").committed, by("a.txt").uncommitted), ("M", Some(1), true, false));
-        assert_eq!((by("b.txt").status.as_str(), by("b.txt").added, by("b.txt").committed, by("b.txt").uncommitted), ("?", Some(1), false, true));
-        assert_eq!(by("bin.dat").added, None);
-        // the stamp changes with the folder
-        fs::write(p.join("b.txt"), "new\nmore\n").unwrap();
-        assert_ne!(read(&w, None).unwrap().stamp, r.stamp);
-        // a task that ran in a subfolder reads the whole repo, its paths from the top
-        fs::create_dir_all(p.join("sub")).unwrap();
-        let sub = p.join("sub").to_str().unwrap().to_owned();
-        assert_eq!(read(&sub, None).unwrap().files.len(), 3);
-        assert!(file_diff(&sub, "origin/main", "a.txt").unwrap().contains("+two"));
-        // a nested repo is listed, with no counts, and fails nothing
-        run(p, &["init", "-q", "nested"]);
-        fs::write(p.join("nested/x"), "x\n").unwrap();
-        assert!(read(&w, None).unwrap().files.iter().any(|f| f.path.starts_with("nested") && f.added.is_none()));
-        fs::remove_dir_all(p.join("nested")).unwrap();
-        // a file's diff: committed and not
-        assert!(file_diff(&w, "origin/main", "a.txt").unwrap().contains("+two"));
-        assert!(file_diff(&w, "origin/main", "b.txt").unwrap().contains("+more"));
-        assert!(file_diff(&w, "origin/main", "../x").is_err());
-        assert!(file_diff(&w, "--output=x", "a.txt").is_err());
-        // no default branch on origin: the user picks one of its branches
-        run(p, &["remote", "set-head", "origin", "-d"]);
-        let r = read(&w, None).unwrap();
-        assert_eq!((r.base, r.bases, r.files.len()), (None, vec!["origin/main".to_owned()], 0));
-        assert_eq!(read(&w, Some("origin/main")).unwrap().ahead, 1);
-        assert!(read(&w, Some("origin/nope")).is_err());
-        // detached: no pull request
-        run(p, &["checkout", "-q", "--detach"]);
-        assert!(read(&w, Some("origin/main")).unwrap().blocked.is_some());
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_pull_request_is_made_from_what_was_reviewed_once_and_a_retry_gives_back_the_open_one() {
-        use std::os::unix::fs::PermissionsExt;
-        let (root, w) = clone("pr");
-        let p = Path::new(&w);
-        // a GitHub origin to read, the bare one to push to
-        let bare = root.join("github.git").to_str().unwrap().to_owned();
-        run(p, &["remote", "set-url", "origin", "https://github.com/o/r.git"]);
-        run(p, &["remote", "set-url", "--push", "origin", &bare]);
-        let stubs = root.join("bin");
-        fs::create_dir_all(&stubs).unwrap();
-        let log = root.join("gh.log");
-        let gh = format!(
-            "#!/bin/sh\necho \"$@\" >> {log}\nif [ \"$1 $2\" = \"pr list\" ]; then cat {open} 2>/dev/null; exit 0; fi\ncat > {body}\necho https://github.com/o/r/pull/7\n",
-            log = log.display(),
-            open = root.join("open").display(),
-            body = root.join("body").display()
-        );
-        fs::write(stubs.join("gh"), gh).unwrap();
-        fs::set_permissions(stubs.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
-        *FORGE_DIR.lock().unwrap() = Some(stubs.to_str().unwrap().to_owned());
-        // nothing to send: no branch is made
-        let clean: &'static str = Box::leak(read(&w, None).unwrap().stamp.into_boxed_str());
-        assert!(create_pr(&w, &PrAsk { stamp: clean, base: "origin/main", branch: Some("fix/x"), title: "t", body: "" }).is_err());
-        assert_eq!(git(&w, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "main");
-        fs::write(p.join("a.txt"), "one\ntwo\n").unwrap();
-        fs::write(p.join("c.txt"), "new\n").unwrap();
-        let r = read(&w, None).unwrap();
-        assert!(r.on_base);
-        // on origin's default branch with another base picked, a new branch is still needed: nothing goes to main
-        run(p, &["push", "-q", "origin", "main:develop"]);
-        run(p, &["fetch", "-q", &bare, "+refs/heads/*:refs/remotes/origin/*"]);
-        let r2 = read(&w, Some("origin/develop")).unwrap();
-        assert!(r2.on_base);
-        let s2: &'static str = Box::leak(r2.stamp.into_boxed_str());
-        assert!(create_pr(&w, &PrAsk { stamp: s2, base: "origin/develop", branch: None, title: "t", body: "" }).is_err());
-        assert_eq!(git(&w, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "main");
-        let ask = |stamp: &'static str, branch: Option<&'static str>| PrAsk { stamp, base: "origin/main", branch, title: "-Fix login", body: "Body\n" };
-        // a folder changed since the review is refused, as is a branch name read as an option
-        assert!(create_pr(&w, &ask("old", Some("fix/x"))).is_err());
-        assert_eq!(git(&w, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "main");
-        let stamp: &'static str = Box::leak(r.stamp.into_boxed_str());
-        assert!(create_pr(&w, &ask(stamp, Some("-x"))).is_err());
-        let (branch, url) = create_pr(&w, &ask(stamp, Some("fix/x"))).unwrap();
-        assert_eq!((branch.as_str(), url.as_str()), ("fix/x", "https://github.com/o/r/pull/7"));
-        // the folder stays on the new branch, everything committed and pushed
-        assert_eq!(git(&w, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "fix/x");
-        assert_eq!(git(&w, &["status", "--porcelain"]).unwrap(), "");
-        assert!(!git(&w, &["ls-remote", &bare, "fix/x"]).unwrap().is_empty());
-        assert_eq!(git(&w, &["log", "-1", "--format=%s"]).unwrap(), "-Fix login");
-        let calls = fs::read_to_string(&log).unwrap();
-        assert!(calls.contains("pr create --base=main --head=fix/x --title=-Fix login --body-file=-"), "{calls}");
-        assert_eq!(fs::read_to_string(root.join("body")).unwrap(), "Body\n");
-        // a retry finds the open one and makes no second
-        fs::write(root.join("open"), "https://github.com/o/r/pull/7\n").unwrap();
-        let stamp: &'static str = Box::leak(read(&w, None).unwrap().stamp.into_boxed_str());
-        assert_eq!(create_pr(&w, &ask(stamp, None)).unwrap().1, "https://github.com/o/r/pull/7");
-        assert_eq!(fs::read_to_string(&log).unwrap().matches("pr create").count(), 1);
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn the_forge_is_read_from_origins_host_only() {
-        let (root, w) = clone("forge");
-        let p = Path::new(&w);
-        for (url, want) in [
-            ("git@github.com:o/r.git", Some("github")),
-            ("https://gitlab.example.com/g/github-mirror.git", Some("gitlab")),
-            ("ssh://git@code.example.com/github/r.git", None),
-            ("https://user@github.com/o/r", Some("github")),
-        ] {
-            run(p, &["remote", "set-url", "origin", url]);
-            assert_eq!(forge(&w).as_deref(), want, "{url}");
-        }
-        let _ = fs::remove_dir_all(root);
-    }
-}
+pub(crate) mod tests;

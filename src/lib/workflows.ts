@@ -1,6 +1,7 @@
 // Workflows the ikeTerm host owns and runs (Phase 4, docs/p4-workflow-spec.md): their shapes on the page, what the Desktop sends the host
 // (its Framework, once; the arguments of a run), and what the page reads from a run. Pure code: src/lib/workflows.check.ts runs it under node.
 import type { Binding, Framework, FrameworkWorkflow, Role } from "./framework.ts";
+import { pushOpen } from "./pushGate.ts";
 import type { Gate, Limits, Permissions, StageState, StepState } from "./tasks.ts";
 
 export type RunState = "running" | "done" | "failed" | "cancelled";
@@ -108,6 +109,8 @@ export function hostImport(fw: Pick<Framework, "roles" | "workflows">) {
         steps: s.steps.map((p) => ({ id: p.id, role: p.role, task: p.task })),
         fixLoop: s.fixLoop ? { fixer: s.fixLoop.fixer, max: s.fixLoop.max } : null,
         gate: s.gate,
+        // the host refuses a field it does not know (an older one): send it only when on
+        ...(s.push ? { push: true } : {}),
       })),
     });
   return { roles: fw.roles.map(role), workflows: fw.workflows.map(workflow) };
@@ -274,16 +277,19 @@ export const resumable = (run: Pick<WorkflowRun, "state" | "settings" | "stages"
 export const currentStage = (run: Pick<WorkflowRun, "stages">): RunStage | null =>
   run.stages.find((s) => s.state === "pending" || s.state === "running") ?? null;
 
-/** What a run waits for from the user: a manual stage to be marked done, or a gate on a stage to be decided. */
-export type Waiting = { kind: "stage_done"; stage: string } | { kind: "gate"; stage: string; gate: string; label: string };
+/** What a run waits for from the user: a manual stage to be marked done, a gate on a stage to be decided, or a push gate (pending, blocked, pushing or failed). */
+export type Waiting = { kind: "stage_done"; stage: string } | { kind: "gate" | "push"; stage: string; gate: string; label: string };
 
 /** `gates` are the gates of the run's root Task (`gate_list`). Nothing is waited for once the run has ended. */
 export function waitingFor(run: WorkflowRun, gates: Gate[]): Waiting[] {
   if (run.state !== "running") return [];
   const out: Waiting[] = [];
-  for (const g of gates)
-    if (g.kind === "stage" && g.run === run.id && g.state === "pending" && g.stage)
-      out.push({ kind: "gate", stage: g.stage, gate: g.id, label: g.label ?? "" });
+  for (const g of gates) {
+    if (g.kind !== "stage" || g.run !== run.id || !g.stage) continue;
+    if (g.push) {
+      if (pushOpen(g)) out.push({ kind: "push", stage: g.stage, gate: g.id, label: g.label ?? "" });
+    } else if (g.state === "pending") out.push({ kind: "gate", stage: g.stage, gate: g.id, label: g.label ?? "" });
+  }
   for (const s of run.stages)
     if (s.manual && s.state === "running" && s.steps.some((p) => p.state !== "succeeded")) out.push({ kind: "stage_done", stage: s.id });
   return out;

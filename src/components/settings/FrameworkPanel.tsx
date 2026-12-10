@@ -604,11 +604,18 @@ function WorkflowEditor({
                 onMove={(d) => move(i, d)}
                 onDelete={() => setW({ ...w, stages: w.stages.filter((_, j) => j !== i) })}
               />
-              {s.gate.trim() !== "" && (
-                <div className="py-1.5 text-center">
-                  <Badge variant="waiting" className="border border-state-waiting/40">
-                    ⛨ {s.gate}
-                  </Badge>
+              {(s.gate.trim() !== "" || s.push) && (
+                <div className="flex flex-wrap justify-center gap-1.5 py-1.5">
+                  {s.gate.trim() !== "" && (
+                    <Badge variant="waiting" className="border border-state-waiting/40">
+                      ⛨ {s.gate}
+                    </Badge>
+                  )}
+                  {s.push && (
+                    <Badge variant="waiting" className="border border-state-waiting/40">
+                      ⛨ {tr("Push cần duyệt")}
+                    </Badge>
+                  )}
                 </div>
               )}
             </div>

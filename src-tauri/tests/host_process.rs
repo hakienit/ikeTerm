@@ -771,7 +771,7 @@ fn a_real_claude_runs_a_workflow_on_the_host_behind_a_real_ssh() {
     std::fs::write(work.join("notes.txt"), "alpha: 3\n").unwrap();
     let _ = c.request(Command::RoleSave(Role { id: "reader".into(), name: "Reader".into(), instruction: "You read files and report what is in them. You change nothing.".into(), outputs: "the number in the file".into(), ..Default::default() })).unwrap();
     let step = WorkflowStep { id: "read".into(), role: "reader".into(), task: "Read notes.txt in the current folder and say the number in it. Task: {{task}}".into() };
-    let stage = Stage { id: "s1".into(), name: "Read".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
+    let stage = Stage { id: "s1".into(), name: "Read".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
     let _ = c.request(Command::WorkflowSave(Workflow { id: "wf-remote".into(), name: "Remote".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
     let run: WorkflowRun = c
         .call::<WfRunOk>(Command::WfRunStart(WfRunStart {

@@ -3,6 +3,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MAX_FIX_ROUNDS, newId, unknownVars, type Role, type Stage, type Step } from "@/lib/framework";
@@ -10,7 +11,7 @@ import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
- * One stage of a workflow: its name, how its steps run, the steps, a fix loop and a gate. The form lists these one under
+ * One stage of a workflow: its name, how its steps run, the steps, a fix loop, a gate and a push. The form lists these one under
  * the other; the diagram opens one beside the canvas. Both edit the same stage, so a change shows in both.
  */
 export function StageEditor({
@@ -153,6 +154,13 @@ export function StageEditor({
           placeholder={tr("Duyệt kết quả")}
         />
       </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2">
+          <Switch size="sm" checked={s.push === true} onCheckedChange={(v) => onChange({ push: v })} />
+          {tr("Kết thúc bằng push (cần duyệt)")}
+        </label>
+        <span className="text-(length:--text-caption) text-muted-foreground">{tr("Host đẩy nhánh và mở PR sau khi bạn duyệt.")}</span>
+      </div>
     </Card>
   );
 }

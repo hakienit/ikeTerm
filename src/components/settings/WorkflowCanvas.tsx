@@ -155,14 +155,16 @@ export function WorkflowCanvas({ workflow: w, roles, onChange, selected, onSelec
     const chain = ["cap:start", "cap:pm", ...stages.map((s) => s.id), "cap:end"];
     const edges: Edge[] = chain.slice(1).map((target, i) => {
       const prev = stages.find((s) => s.id === chain[i]);
+      // the gate mark, and the push mark beside it: the edge out of a stage that ends in a push
+      const marks = [prev?.gate.trim() ? `⛨ ${prev.gate}` : "", prev?.push ? `⛨ ${tr("Push cần duyệt")}` : ""].filter(Boolean).join(" · ");
       return {
         id: `${chain[i]}->${target}`,
         source: chain[i],
         target,
-        label: prev?.gate.trim() ? `⛨ ${prev.gate}` : undefined,
+        label: marks ? marks : undefined,
         labelStyle: { fontSize: 11, fill: "var(--color-state-waiting)" },
         labelBgStyle: { fill: "var(--color-card)" },
-        style: { stroke: prev?.gate.trim() ? "var(--color-state-waiting)" : "var(--color-muted-foreground)" },
+        style: { stroke: marks ? "var(--color-state-waiting)" : "var(--color-muted-foreground)" },
         markerEnd: { type: MarkerType.ArrowClosed },
         selectable: false,
       };

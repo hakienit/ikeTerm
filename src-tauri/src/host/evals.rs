@@ -172,7 +172,7 @@ mod tests {
 
     /// A snapshot written from the real types, as the engine writes it.
     fn kept() -> HashMap<String, Kept> {
-        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![], fix_loop: Some(FixLoop { fixer: "dev".into(), max: 2 }), gate: String::new() };
+        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![], fix_loop: Some(FixLoop { fixer: "dev".into(), max: 2 }), gate: String::new(), push: false };
         let workflow = Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None };
         let roles = vec![Role { id: "dev".into(), name: "Developer".into(), ..Default::default() }, Role { id: "qa".into(), name: "QA".into(), ..Default::default() }];
         let snap = serde_json::to_string(&serde_json::json!({ "workflow": workflow, "roles": roles })).unwrap();

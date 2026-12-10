@@ -59,6 +59,7 @@ fn stage(id: &str, arrangement: Arrangement, steps: &[(&str, &str, &str)]) -> St
         steps: steps.iter().map(|(i, role, task)| WorkflowStep { id: (*i).into(), role: (*role).into(), task: (*task).into() }).collect(),
         fix_loop: None,
         gate: String::new(),
+        push: false,
     }
 }
 
@@ -393,13 +394,13 @@ fn the_grant_holds_for_every_step_and_its_after_result_gate_holds_the_stage_that
     assert_eq!(gate.kind, GateKind::AfterResult);
     std::thread::sleep(Duration::from_millis(150));
     assert!(step_of(&t, &r.id, "s2", "b").task.is_none(), "the next stage waits for the user to look at the result");
-    t.gate_decide(&GateDecide { id: gate.id, approve: true }, "desktop").unwrap();
+    t.gate_decide(&GateDecide { id: gate.id, approve: true, ..Default::default() }, "desktop").unwrap();
     wait_for("the run to end", || run_state(&t, &r.id) == WfState::Done);
     // a rejected result gate stops what waits for it
     let r = start();
     wait_for("a to succeed", || step_of(&t, &r.id, "s1", "a").state == StepState::Succeeded);
     let gate = open_gate(&t, &task_of(&t, &r.id, "s1", "a").id);
-    t.gate_decide(&GateDecide { id: gate.id, approve: false }, "desktop").unwrap();
+    t.gate_decide(&GateDecide { id: gate.id, approve: false, ..Default::default() }, "desktop").unwrap();
     wait_for("the run to fail", || run_state(&t, &r.id) == WfState::Failed);
     let got = t.wfrun_get(&r.id).unwrap();
     assert_eq!((got.stages[0].state, got.stages[1].state, got.stages[1].steps[0].state), (StepState::Succeeded, StepState::Skipped, StepState::Skipped));
@@ -752,13 +753,13 @@ fn a_stage_that_ends_in_a_gate_waits_for_the_desktop_and_a_rejected_gate_fails_t
     assert!(step_of(&t, &r.id, "s2", "b").task.is_none(), "the next stage does not start");
     assert_eq!(t.gate_list(&GateList { task: Some(r.task_id.clone()), ..Default::default() }).unwrap().len(), 1, "one gate, however many passes");
     // only the Desktop decides
-    assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true }, "hook").unwrap_err().code, ErrorCode::Forbidden);
-    t.gate_decide(&GateDecide { id: gate.id, approve: true }, "desktop").unwrap();
+    assert_eq!(t.gate_decide(&GateDecide { id: gate.id.clone(), approve: true, ..Default::default() }, "hook").unwrap_err().code, ErrorCode::Forbidden);
+    t.gate_decide(&GateDecide { id: gate.id, approve: true, ..Default::default() }, "desktop").unwrap();
     wait_for("the run to end", || run_state(&t, &r.id) == WfState::Done);
     // a rejected gate stops what waits for it
     let r = begin(&t, &d, "wf-sg");
     let gate = open_gate(&t, &r.task_id);
-    t.gate_decide(&GateDecide { id: gate.id, approve: false }, "desktop").unwrap();
+    t.gate_decide(&GateDecide { id: gate.id, approve: false, ..Default::default() }, "desktop").unwrap();
     wait_for("the run to fail", || run_state(&t, &r.id) == WfState::Failed);
     let got = t.wfrun_get(&r.id).unwrap();
     assert_eq!((got.stages[0].state, got.stages[0].note.as_deref(), got.stages[1].state), (StepState::Failed, Some("the user rejected the gate of the stage"), StepState::Skipped));
@@ -838,7 +839,7 @@ fn a_manual_stage_may_end_in_a_gate_and_the_stage_after_it_does_not_wait_for_a_r
     t.wfrun_stage_done(&WfStageDone { id: r.id.clone(), stage: "s1".into(), ok: true, note: None }, "desktop").unwrap();
     let gate = open_gate(&t, &r.task_id);
     assert_eq!(gate.kind, GateKind::Stage);
-    t.gate_decide(&GateDecide { id: gate.id, approve: true }, "desktop").unwrap();
+    t.gate_decide(&GateDecide { id: gate.id, approve: true, ..Default::default() }, "desktop").unwrap();
     wait_for("the run to end", || run_state(&t, &r.id) == WfState::Done);
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -1442,7 +1443,7 @@ fn a_run_that_goes_on_asks_again_the_gate_the_host_closed_and_the_users_no_stand
     assert_ne!(again.id, first.id);
     assert_eq!(t.get(&task_of(&t, &r.id, "s1", "a").id).unwrap().executions.len(), 1);
     // the user says no: that stands, and the run does not go on from it
-    t.gate_decide(&GateDecide { id: again.id.clone(), approve: false }, "desktop").unwrap();
+    t.gate_decide(&GateDecide { id: again.id.clone(), approve: false, ..Default::default() }, "desktop").unwrap();
     assert_eq!(ended(&t, &r.id).state, WfState::Failed);
     assert_eq!(t.wfrun_resume(&r.id, "desktop").unwrap_err().code, ErrorCode::InvalidArgs);
     let _ = std::fs::remove_dir_all(&d);
@@ -1579,10 +1580,10 @@ fn where_no_fence_holds_only_the_desktop_starts_work_and_a_phone_approval_leaves
     assert!(log.tail(0, 800).iter().any(|x| x["type"] == "unattended.refused"));
     assert!(t.wfrun_start_by(&a, &crate::host::store::Decider::desktop()).is_ok(), "by hand at the Desktop it starts");
     // approving from the phone is refused and the gate waits for the Desktop; rejecting still works
-    let approve = |by: &str| t.gate_decide_by(&GateDecide { id: gate.id.clone(), approve: true }, by);
+    let approve = |by: &str| t.gate_decide_by(&GateDecide { id: gate.id.clone(), approve: true, ..Default::default() }, by);
     assert_eq!(approve("phone:p").unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(t.store.gate_get(&gate.id).unwrap().unwrap().state, GateState::Pending);
-    assert!(t.gate_decide_by(&GateDecide { id: gate.id.clone(), approve: false }, "phone:p").is_ok(), "stop and reject work from the phone");
+    assert!(t.gate_decide_by(&GateDecide { id: gate.id.clone(), approve: false, ..Default::default() }, "phone:p").is_ok(), "stop and reject work from the phone");
     // the owner allows it: the same start is not refused
     set(true);
     assert!(t.refuse_unattended("discord", "run").is_ok());

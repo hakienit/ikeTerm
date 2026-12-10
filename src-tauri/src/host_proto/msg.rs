@@ -82,6 +82,12 @@ pub enum Command {
     /// Only a client that said `desktop` in its `hello` is heard.
     #[serde(rename = "gate.decide")]
     GateDecide(GateDecide),
+    /// A push gate's title, body and new branch name, changed while it is pending (IKE-273). The Desktop only.
+    #[serde(rename = "gate.push_edit")]
+    GatePushEdit(GatePushEdit),
+    /// A push gate's push again (approved, failed), or its content read again (pending): answered at once. The Desktop only.
+    #[serde(rename = "gate.push_retry")]
+    GatePushRetry(IdRef),
     /// Plans (Phase 3), under the cap "delegation". `plan.propose` runs an agent for the Task and answers with its Execution; the Plan
     /// is there when that Execution has succeeded.
     #[serde(rename = "plan.propose")]
@@ -624,6 +630,13 @@ pub struct ReviewPrCreate {
     pub title: String,
     #[serde(default)]
     pub body: String,
+    /// The HEAD of the review the user saw (`ReviewOk.head`); none from an older Desktop, which the stamp alone binds.
+    #[serde(default)]
+    pub head: Option<String>,
+    /// The push address the user saw (`ReviewOk.remote`). The host refuses the pull request when origin's push address is not this one,
+    /// and when it is missing (an older Desktop showed no address).
+    #[serde(default)]
+    pub remote: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -657,6 +670,12 @@ pub struct ReviewOk {
     pub forge: Option<String>,
     /// HEAD, the base and the folder's status, hashed: a pull request is made only from what was reviewed.
     pub stamp: String,
+    /// The full sha of HEAD the review read; empty when there is none (or from an older host).
+    #[serde(default)]
+    pub head: String,
+    /// origin's push address, redacted (no userinfo, no token): where "Tạo PR" pushes. None: no origin, or an older host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -782,10 +801,31 @@ pub struct GateList {
     pub limit: Option<u32>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+/// A decision. For a push gate an approval carries what the client showed (`head`, `stamp`, `text_hash`, all three or none): the host
+/// refuses it when the gate changed since.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct GateDecide {
     pub id: String,
     pub approve: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_hash: Option<String>,
+}
+
+/// The text of a pending push gate; `branch` only when the gate makes a new branch.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GatePushEdit {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub branch: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -982,7 +1022,7 @@ pub enum Event {
         kind: String,
         task: Box<Task>,
         execution: Option<Box<Execution>>,
-        /// For `gate.created` and `gate.decided`.
+        /// For `gate.created`, `gate.decided`, `gate.updated` and `gate.pushed`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gate: Option<Box<Gate>>,
         /// For the `plan.*` kinds: the Plan, without its steps (`plan.get` has them).

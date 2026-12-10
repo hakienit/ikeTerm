@@ -13,6 +13,7 @@ mod checks;
 #[cfg(feature = "gui")]
 mod commit;
 mod diff;
+pub mod hardened;
 #[cfg(feature = "gui")]
 mod history;
 #[cfg(feature = "gui")]

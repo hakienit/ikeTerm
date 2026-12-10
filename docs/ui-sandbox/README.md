@@ -557,3 +557,7 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## Update card and Settings update row (2026-12-10)
 
 `2026-12-10-update-card.html`: UPD-1 (IKE-296). The update offer leaves the top banner and becomes a card in the bottom-right corner with four states (a new version, downloading with percent and downloaded/total size, installing, error with retry), plus the Settings › About row with an Update button after "Kiểm tra cập nhật" that shows the same progress. "Để sau" hides the card until the next check (6 hours). Status: Draft, waiting for the PM's look.
+
+## Push gate dialog (2026-12-10)
+
+`2026-12-10-push-gate.html`: H2b T2 (IKE-273). The stage footer of a push gate (status plus the button "Xem và duyệt push") and the dialog: address, branch, base, head, commits, changed paths with the CI mark, editable title and body, and the states pending, CI, blocked (Kiểm tra lại), pushing, failed (Thử lại) and done (the link). Status: Draft; built in the app without waiting (owner rule).

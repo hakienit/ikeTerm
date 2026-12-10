@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Framework } from "@/lib/framework";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
+import { decideArgs, heldGates, mergeGates, upsertGate } from "@/lib/pushGate";
 import type { Gate, TaskEvent } from "@/lib/tasks";
 import {
   LOCAL_HOST,
@@ -60,14 +61,28 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
       (e) => setError(String(e)),
     );
   }, []);
+  // the pending gates, and the push gates approved with no link yet (pushing or failed, which the user may retry). 15 of them: a push gate can hold
+  // 16 KiB of text and 100 listed items, and the answer must fit one frame. A failed read keeps the last good push gates and says so (`gatesStale`).
+  const [stale, setStale] = useState<Record<string, boolean>>({});
   const loadGates = useCallback(
     (hostId: string) =>
-      void call<Gate[]>(hostId, "gate_list", { state: "pending" }).then(
-        (g) => setGatesBy((m) => ({ ...m, [hostId]: g })),
-        () => setGatesBy((m) => ({ ...m, [hostId]: [] })),
-      ),
+      void Promise.allSettled([
+        call<Gate[]>(hostId, "gate_list", { state: "pending" }),
+        call<Gate[]>(hostId, "gate_list", { state: "approved", limit: 15 }),
+      ]).then(([pending, approved]) => {
+        const failed = pending.status === "rejected" || approved.status === "rejected";
+        setStale((s) => (!!s[hostId] === failed ? s : { ...s, [hostId]: failed }));
+        setGatesBy((m) => {
+          const old = m[hostId] ?? [];
+          // a read that failed leaves what was known of its kind: push gates only for the pending one (a plain gate may be decided meanwhile)
+          const p = pending.status === "fulfilled" ? pending.value : old.filter((g) => g.push && g.state === "pending");
+          const a = approved.status === "fulfilled" ? approved.value : old.filter((g) => g.push && g.state === "approved");
+          return { ...m, [hostId]: mergeGates(old, heldGates(p, a)) };
+        });
+      }),
     [],
   );
+  const putGate = useCallback((hostId: string, g: Gate) => setGatesBy((m) => ({ ...m, [hostId]: upsertGate(m[hostId] ?? [], g) })), []);
   const loadRuns = useCallback(
     (hostId: string) =>
       void call<WorkflowRun[]>(hostId, "wfrun_list", {}).then(
@@ -171,6 +186,8 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
         setRunsBy((m) => applyHostRunEvent(m, hostId, ev));
         if (ev.run && picked.current?.hostId === hostId && picked.current.id === ev.run.id) loadDetail(picked.current);
       }
+      // a push gate changing (made, refreshed, decided, pushed) shows at once; the read that follows settles the rest
+      if (ev.kind.startsWith("gate.") && ev.gate?.push) putGate(hostId, ev.gate);
       if (ev.kind.startsWith("gate.") || ev.kind.startsWith("wfrun.")) loadGates(hostId);
     });
     const states = listen<ConnState & { hostId: string }>("host-state", (e) => {
@@ -186,7 +203,7 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
       void events.then((f) => f());
       void states.then((f) => f());
     };
-  }, [loadDetail, loadGates, loadHost]);
+  }, [loadDetail, loadGates, loadHost, putGate]);
 
   const select = (hostId: string | null, id?: string) => {
     const sel = hostId && id ? { hostId, id } : null;
@@ -227,6 +244,8 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     runs,
     /** The pending gates of one host: a gate's run id means a run of that host only. */
     gatesOf: (hostId: string) => gatesBy[hostId] ?? [],
+    /** The last read of a host's gates failed: what shows is the read before. */
+    gatesStale: (hostId: string) => stale[hostId] === true,
     selected,
     detail,
     error,
@@ -261,6 +280,43 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
     },
     stageDone: (run: HostRun, stage: string, ok: boolean, note = "") =>
       act(run.hostId, "wfrun_stage_done", { id: run.id, stage, ok, ...(note ? { note } : {}) }),
+    /** The gate `id` of a host, whether the host still lists it or it settled while the page was open (a done push). */
+    gateOf: (hostId: string, id: string) => gatesBy[hostId]?.find((g) => g.id === id) ?? null,
+    /**
+     * Decides a push gate with what its dialog showed (`decideArgs`). The answer is an error text or null: a refusal (the push changed, a
+     * CI push at a phone) is shown in the dialog, and the gate is read again so it shows the host's current content.
+     */
+    decidePush: async (hostId: string, gate: Gate, approve: boolean): Promise<string | null> => {
+      try {
+        await call(hostId, "gate_decide", decideArgs(gate, approve));
+        return null;
+      } catch (e) {
+        return String(e);
+      } finally {
+        loadGates(hostId);
+        if (picked.current) loadDetail(picked.current);
+      }
+    },
+    /** Saves the title, body and (for a new branch) the name on a pending push gate; the answer is the gate as it is now. */
+    pushEdit: async (hostId: string, id: string, title: string, body: string, branch?: string): Promise<{ gate: Gate | null; error: string | null }> => {
+      try {
+        const gate = await call<Gate>(hostId, "gate_push_edit", { id, title, body, ...(branch !== undefined ? { branch } : {}) });
+        putGate(hostId, gate);
+        return { gate, error: null };
+      } catch (e) {
+        return { gate: null, error: String(e) };
+      }
+    },
+    /** Retries a failed push, or checks a blocked gate again ("Kiểm tra lại"): the host answers at once and the result comes as an event. */
+    pushRetry: async (hostId: string, id: string): Promise<{ gate: Gate | null; error: string | null }> => {
+      try {
+        const gate = await call<Gate>(hostId, "gate_push_retry", { id });
+        putGate(hostId, gate);
+        return { gate, error: null };
+      } catch (e) {
+        return { gate: null, error: String(e) };
+      }
+    },
     decide: async (hostId: string, gate: string, approve: boolean) => {
       setError(null);
       try {

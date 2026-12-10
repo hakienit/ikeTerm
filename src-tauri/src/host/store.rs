@@ -262,7 +262,9 @@ CREATE TABLE phone_web (
 "ALTER TABLE executions ADD COLUMN fenced INTEGER;",
 // 26: the names (never the values) of the host's environment variables a run was not given (IKE-272): none for a run from before and for a
 // terminal session. A JSON list.
-"ALTER TABLE executions ADD COLUMN env_dropped TEXT;"];
+"ALTER TABLE executions ADD COLUMN env_dropped TEXT;",
+// 27: what a push gate shows and how its push went (IKE-273), the JSON of `PushGate`: none for every gate from before.
+"ALTER TABLE gates ADD COLUMN push TEXT;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -884,6 +886,19 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
+    /// Approves a pending push gate and writes its payload (`pushing`) in one change: a cancel in between cannot leave a rejected gate
+    /// "pushing". False when it is not pending.
+    pub fn gate_decide_push(&self, id: &str, state: GateState, by: &str, push: &PushGate) -> Result<bool, String> {
+        let j = push_json(push)?;
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE gates SET state = ?2, decided_at = ?3, decided_by = ?4, push = ?5 WHERE id = ?1 AND state = 'pending' AND push IS NOT NULL", params![id, state.as_str(), now_iso(), by, j])
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
+
     /// Decides a gate that is still pending; false when it is not (decided already, or not there). A decision is final.
     pub fn gate_decide(&self, id: &str, state: GateState, by: &str) -> Result<bool, String> {
         let n = self
@@ -1261,17 +1276,65 @@ impl Store {
         Ok(true)
     }
 
-    /// The gate that ends a stage of a run, made `pending` for the root Task of the run when there is none. True when this call made it.
-    pub fn gate_ensure_stage(&self, task_id: &str, run: &str, stage: &str, label: &str) -> Result<(Gate, bool), String> {
+    /// The gate that ends a stage of a run, made `pending` for the root Task of the run when there is none, with what a push gate shows. True
+    /// when this call made it.
+    pub fn gate_ensure_stage(&self, task_id: &str, run: &str, stage: &str, label: &str, push: Option<&PushGate>) -> Result<(Gate, bool), String> {
+        let push = push.map(push_json).transpose()?;
         let c = self.conn.lock().unwrap();
         let made = c
             .execute(
-                "INSERT OR IGNORE INTO gates (id, task_id, kind, state, created_at, run_id, run_stage, label) VALUES (?1, ?2, 'stage', 'pending', ?3, ?4, ?5, ?6)",
-                params![new_id("gt")?, task_id, now_iso(), run, stage, label],
+                "INSERT OR IGNORE INTO gates (id, task_id, kind, state, created_at, run_id, run_stage, label, push) VALUES (?1, ?2, 'stage', 'pending', ?3, ?4, ?5, ?6, ?7)",
+                params![new_id("gt")?, task_id, now_iso(), run, stage, label, push],
             )
             .map_err(db_err)?;
         let gate = c.query_row(&format!("{GATE_SELECT} WHERE kind = 'stage' AND run_id = ?1 AND run_stage = ?2"), params![run, stage], gate_row).map_err(db_err)?;
         Ok((gate, made > 0))
+    }
+
+    /// The gate of a stage of a run, if one was made.
+    pub fn gate_stage_get(&self, run: &str, stage: &str) -> Result<Option<Gate>, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(&format!("{GATE_SELECT} WHERE kind = 'stage' AND run_id = ?1 AND run_stage = ?2"), params![run, stage], gate_row).optional().map_err(db_err)
+    }
+
+    /// Writes what a push gate shows and how its push went, in any state. False when there is no such push gate.
+    pub fn gate_push_set(&self, id: &str, push: &PushGate) -> Result<bool, String> {
+        let j = push_json(push)?;
+        let n = self.conn.lock().unwrap().execute("UPDATE gates SET push = ?2 WHERE id = ?1 AND push IS NOT NULL", params![id, j]).map_err(db_err)?;
+        Ok(n > 0)
+    }
+
+    /// An approved push gate whose folder changed before its push: pending again, with the new content, undecided. False when it was not
+    /// approved (or not a push gate).
+    pub fn gate_push_reopen(&self, id: &str, push: &PushGate) -> Result<bool, String> {
+        let j = push_json(push)?;
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE gates SET state = 'pending', decided_at = NULL, decided_by = NULL, push = ?2 WHERE id = ?1 AND state = 'approved' AND push IS NOT NULL", params![id, j])
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
+
+    /// When the host starts: a push that was going when the host stopped is over. Its gate says so, and the Desktop can retry it.
+    pub fn gates_push_interrupted(&self) -> Result<usize, String> {
+        let rows: Vec<(String, String)> = {
+            let c = self.conn.lock().unwrap();
+            let mut st = c.prepare("SELECT id, push FROM gates WHERE push IS NOT NULL").map_err(db_err)?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
+            rows.collect::<Result<_, _>>().map_err(db_err)?
+        };
+        let mut n = 0;
+        for (id, j) in rows {
+            let Ok(mut p) = serde_json::from_str::<PushGate>(&j) else { continue };
+            if p.pushing {
+                p.pushing = false;
+                p.error = Some(crate::lang::tr("Host đã dừng giữa lúc push; thử lại", "The host stopped during the push; retry"));
+                n += usize::from(self.gate_push_set(&id, &p)?);
+            }
+        }
+        Ok(n)
     }
 
     /// A run has ended: the stage gates it left `pending` are over. They are rejected (by the host), so no screen waits for them.
@@ -1629,11 +1692,26 @@ impl Store {
     }
 
     /// Work going on in a folder or under it: a run not ended, or a Task running there. No pull request is made from under it (IKE-199).
-    pub fn busy_in(&self, cwd: &str) -> Result<usize, String> {
+    /// `except_run`: that run, its root Task and its Tasks do not count (a push gate's own run waits for it).
+    pub fn busy_in(&self, cwd: &str, except_run: Option<&str>) -> Result<usize, String> {
         let c = self.conn.lock().unwrap();
-        let q = "SELECT (SELECT COUNT(*) FROM wf_runs r JOIN tasks t ON t.id = r.task_id WHERE r.ended_at IS NULL AND (t.cwd = ?1 OR substr(t.cwd, 1, length(?1) + 1) = ?1 || '/'))
-                      + (SELECT COUNT(*) FROM tasks t WHERE t.observed = 'running' AND (t.cwd = ?1 OR substr(t.cwd, 1, length(?1) + 1) = ?1 || '/'))";
-        c.query_row(q, [cwd], |r| r.get(0)).map_err(db_err)
+        let q = "SELECT (SELECT COUNT(*) FROM wf_runs r JOIN tasks t ON t.id = r.task_id WHERE r.ended_at IS NULL AND (?2 IS NULL OR r.id <> ?2)
+                         AND (t.cwd = ?1 OR substr(t.cwd, 1, length(?1) + 1) = ?1 || '/'))
+                      + (SELECT COUNT(*) FROM tasks t WHERE t.observed = 'running'
+                         AND (?2 IS NULL OR (t.run_id IS NOT ?2 AND t.id NOT IN (SELECT task_id FROM wf_runs WHERE id = ?2)))
+                         AND (t.cwd = ?1 OR substr(t.cwd, 1, length(?1) + 1) = ?1 || '/'))";
+        c.query_row(q, params![cwd, except_run], |r| r.get(0)).map_err(db_err)
+    }
+
+    /// The folders of every run not ended and every Task running, but `except_run`'s (see `busy_in`).
+    pub fn busy_cwds(&self, except_run: Option<&str>) -> Result<Vec<String>, String> {
+        let c = self.conn.lock().unwrap();
+        let q = "SELECT t.cwd FROM wf_runs r JOIN tasks t ON t.id = r.task_id WHERE r.ended_at IS NULL AND (?1 IS NULL OR r.id <> ?1)
+                 UNION SELECT t.cwd FROM tasks t WHERE t.observed = 'running'
+                   AND (?1 IS NULL OR (t.run_id IS NOT ?1 AND t.id NOT IN (SELECT task_id FROM wf_runs WHERE id = ?1)))";
+        let mut st = c.prepare(q).map_err(db_err)?;
+        let rows = st.query_map(params![except_run], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
     /// The runs that have not ended in the folder `cwd`, whoever started them.
@@ -1780,7 +1858,7 @@ fn plan_row(r: &Row) -> rusqlite::Result<Plan> {
 }
 
 const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round, decided_by, origin FROM tasks";
-const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label FROM gates";
+const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label, push FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
     outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by, fenced, env_dropped FROM executions";
@@ -1825,6 +1903,10 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
     })
 }
 
+fn push_json(p: &PushGate) -> Result<String, String> {
+    serde_json::to_string(p).map_err(|e| format!("database: {e}"))
+}
+
 fn gate_row(r: &Row) -> rusqlite::Result<Gate> {
     Ok(Gate {
         id: r.get(0)?,
@@ -1838,6 +1920,8 @@ fn gate_row(r: &Row) -> rusqlite::Result<Gate> {
         run: r.get(8)?,
         stage: r.get(9)?,
         label: r.get(10)?,
+        // JSON that does not read is no payload: the gate is then a plain stage gate, never a panic
+        push: r.get::<_, Option<String>>(11)?.and_then(|j| serde_json::from_str(&j).ok()),
     })
 }
 
@@ -1909,11 +1993,11 @@ mod tests {
         let d = dir("busy");
         let s = Store::open(&d).unwrap();
         let t = s.task_create(&new_task("a"), &Decider::desktop()).unwrap();
-        assert_eq!(s.busy_in("/tmp/repo").unwrap(), 0);
+        assert_eq!(s.busy_in("/tmp/repo", None).unwrap(), 0);
         s.task_set(&t.id, None, Some(TaskObserved::Running)).unwrap();
-        assert_eq!((s.busy_in("/tmp/repo").unwrap(), s.busy_in("/tmp").unwrap(), s.busy_in("/tmp/re").unwrap()), (1, 1, 0));
+        assert_eq!((s.busy_in("/tmp/repo", None).unwrap(), s.busy_in("/tmp", None).unwrap(), s.busy_in("/tmp/re", None).unwrap()), (1, 1, 0));
         s.task_set(&t.id, None, Some(TaskObserved::Succeeded)).unwrap();
-        assert_eq!(s.busy_in("/tmp/repo").unwrap(), 0);
+        assert_eq!(s.busy_in("/tmp/repo", None).unwrap(), 0);
     }
 
     #[test]
@@ -2053,6 +2137,65 @@ mod tests {
         assert_eq!(s.execution_get(&run.id).unwrap().unwrap().env_dropped, Some(vec!["GH_TOKEN".to_string()]));
         s.execution_env_dropped_set(&run.id, &[]).unwrap();
         assert_eq!(s.execution_get(&run.id).unwrap().unwrap().env_dropped, Some(vec![]), "an empty list is a claim: nothing was left out");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_gate_from_before_the_push_column_reads_without_a_push_and_a_push_gate_keeps_its_payload() {
+        let d = dir("gate-push");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..26] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 26).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO gates (id, task_id, kind, state, created_at, run_id, run_stage, label) VALUES ('gt-old', 'tk-old', 'stage', 'pending', 'x', 'wr-old', 's1', 'Review')", []).unwrap();
+        }
+        let s = Store::open(&d).expect("the older database opens and is brought up to date");
+        let old = s.gate_get("gt-old").unwrap().unwrap();
+        assert_eq!((old.push, old.label.as_deref()), (None, Some("Review")), "a gate from before is a plain stage gate");
+        assert!(!s.gate_push_set("gt-old", &PushGate::default()).unwrap(), "a plain gate never becomes a push gate");
+        let root = s.task_create(&new_task("root"), &Decider::desktop()).unwrap();
+        let p = PushGate { branch: "fix/a".into(), head: "abc".into(), pushing: true, ..Default::default() };
+        let (g, made) = s.gate_ensure_stage(&root.id, "wr-1", "s1", "Push", Some(&p)).unwrap();
+        assert!(made);
+        assert_eq!(g.push.as_ref(), Some(&p));
+        // a payload that does not read is no payload, never a failure
+        s.conn.lock().unwrap().execute("UPDATE gates SET push = 'not json' WHERE id = 'gt-old'", []).unwrap();
+        assert_eq!(s.gate_get("gt-old").unwrap().unwrap().push, None);
+        // a push going when the host stopped is over at the next start
+        assert_eq!(s.gates_push_interrupted().unwrap(), 1);
+        let after = s.gate_stage_get("wr-1", "s1").unwrap().unwrap().push.unwrap();
+        assert!(!after.pushing && after.error.is_some());
+        // the decision and the payload in one change, only while pending
+        let (g2, _) = s.gate_ensure_stage(&root.id, "wr-2", "s2", "Push", Some(&p)).unwrap();
+        s.gates_settle_run("wr-2").unwrap();
+        assert!(!s.gate_decide_push(&g2.id, GateState::Approved, "desktop", &PushGate { pushing: true, ..Default::default() }).unwrap());
+        assert_eq!(s.gate_get(&g2.id).unwrap().unwrap().state, GateState::Rejected, "a settled gate stays settled: no push starts");
+        let (g3, _) = s.gate_ensure_stage(&root.id, "wr-2", "s3", "Push", Some(&p)).unwrap();
+        assert!(s.gate_decide_push(&g3.id, GateState::Approved, "desktop", &PushGate { pushing: true, ..Default::default() }).unwrap());
+        let decided = s.gate_get(&g3.id).unwrap().unwrap();
+        assert_eq!((decided.state, decided.push.map(|p| p.pushing)), (GateState::Approved, Some(true)));
+        // only an approved push gate is opened again
+        assert!(!s.gate_push_reopen(&g.id, &after).unwrap());
+        s.gate_decide(&g.id, GateState::Approved, "desktop").unwrap();
+        assert!(s.gate_push_reopen(&g.id, &PushGate { rev: 1, ..after }).unwrap());
+        let again = s.gate_get(&g.id).unwrap().unwrap();
+        assert_eq!((again.state, again.decided_by, again.push.map(|p| p.rev)), (GateState::Pending, None, Some(1)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_push_gates_own_run_and_its_tasks_do_not_make_the_folder_busy() {
+        let d = dir("busy-except");
+        let s = Store::open(&d).unwrap();
+        let (run, ids) = run_with_children(&s, "r", true);
+        s.task_set(&ids[1], None, Some(TaskObserved::Running)).unwrap();
+        let cwd = s.task_get(&run.task_id).unwrap().unwrap().cwd;
+        assert!(s.busy_in(&cwd, None).unwrap() > 0, "the run is going");
+        assert_eq!(s.busy_in(&cwd, Some(&run.id)).unwrap(), 0, "its own run does not count");
+        assert!(s.busy_in(&cwd, Some("wr-other")).unwrap() > 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2594,7 +2737,7 @@ mod tests {
         if !going {
             s.execution_update(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), ended_at: Some("2026-12-05T10:00:00Z".into()), ..Default::default() }).unwrap();
         }
-        s.gate_ensure_stage(&root.id, &run.id, "s1", "Review").unwrap();
+        s.gate_ensure_stage(&root.id, &run.id, "s1", "Review", None).unwrap();
         (run, vec![root.id, step.id, e.id])
     }
 
@@ -2656,12 +2799,12 @@ mod tests {
         let d = dir("wf-stage-gate");
         let s = Store::open(&d).unwrap();
         let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
-        let (g, made) = s.gate_ensure_stage(&root.id, "wr-1", "s1", "Review").unwrap();
+        let (g, made) = s.gate_ensure_stage(&root.id, "wr-1", "s1", "Review", None).unwrap();
         assert!(made && g.kind == GateKind::Stage && g.state == GateState::Pending);
         assert_eq!((g.task_id.as_str(), g.run.as_deref(), g.stage.as_deref(), g.label.as_deref()), (root.id.as_str(), Some("wr-1"), Some("s1"), Some("Review")));
-        let (again, made) = s.gate_ensure_stage(&root.id, "wr-1", "s1", "Review").unwrap();
+        let (again, made) = s.gate_ensure_stage(&root.id, "wr-1", "s1", "Review", None).unwrap();
         assert!(!made && again.id == g.id, "asking again finds the gate");
-        let (other, made) = s.gate_ensure_stage(&root.id, "wr-1", "s2", "Ship?").unwrap();
+        let (other, made) = s.gate_ensure_stage(&root.id, "wr-1", "s2", "Ship?", None).unwrap();
         assert!(made && other.id != g.id);
         assert_eq!(s.gates_list(Some(&root.id), None, 10).unwrap().len(), 2);
         // decided once, like any gate

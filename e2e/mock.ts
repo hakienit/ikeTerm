@@ -127,6 +127,10 @@ export type Fake = {
   wfRuns?: any[];
   /** What `gate_list` returns. */
   wfGates?: any[];
+  /** Makes `gate_list` fail with this message (the host cannot be read), until it is cleared. */
+  gateListError?: string;
+  /** Makes `gate_decide` refuse with this message (a push gate that changed: `InvalidArgs`). The call is still recorded. */
+  gateDecideError?: string;
   /** The host opens the local HTTP API (Phase 7): its tokens and the requests made through it. Absent: the host has no cap `api`. */
   api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
   /** The phone page (Phase 7, D1) as the host reports it. Absent: the host has no cap `phone.web`. A code is used by a phone at the second `phone_web_status` after `phone_web_pair`. */
@@ -1064,7 +1068,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return { ...state.review, base: a.base ?? state.review?.base ?? null };
       },
       host_review_diff: (a) => `diff --git a/${a.file} b/${a.file}\n@@ -1 +1,2 @@\n one\n+two\n`,
-      host_review_pr_create: () => {
+      host_review_pr_create: (a) => {
+        // like the host (IKE-273): the address the user saw must come back, or nothing is pushed
+        if (state.review?.remote && a.remote !== state.review.remote) throw "the push address changed; look again";
         if (state.reviewFail === "create") {
           state.reviewFail = null;
           state.review = { ...state.review, onBase: false, branch: "ikt/fix-login", stamp: "s2" };
@@ -1113,12 +1119,39 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return run;
       },
       wfrun_stage_done: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
-      gate_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.gates ?? []) : (state.wfGates ?? [])),
+      gate_list: (a) => {
+        if (state.gateListError) throw state.gateListError;
+        return handlers.gate_list_ok(a);
+      },
+      gate_list_ok: (a) =>
+        // like the host: a `state` filter and a `limit` are honoured (IKE-273 reads the pending and the approved gates apart)
+        (a.hostId ? (state.remote?.[a.hostId]?.gates ?? []) : (state.wfGates ?? []))
+          .filter((g: any) => !a.state || g.state === a.state)
+          .slice(0, a.limit ?? undefined),
       gate_decide: (a) => {
         // a gate belongs to one host: the one the page names must be the one that holds it
         const held = a.hostId ? state.remote?.[a.hostId]?.gates : state.wfGates;
         if (!(held ?? []).some((g: any) => g.id === a.id)) throw `no gate ${a.id} on ${a.hostId ?? "this machine"}`;
+        // the args are recorded exactly as the page sent them (`calls`); a refusal of a push that changed leaves the gate as it is
+        if (state.gateDecideError) throw state.gateDecideError;
         return { id: a.id };
+      },
+      // IKE-273: the Desktop saves the PR text (and the new branch name) of a pending push gate; the host raises `rev` and the text hash
+      gate_push_edit: (a) => {
+        const held = a.hostId ? state.remote?.[a.hostId]?.gates : state.wfGates;
+        const g = (held ?? []).find((x: any) => x.id === a.id);
+        if (!g?.push) throw `no push gate ${a.id}`;
+        const branch = g.push.newBranch && a.branch ? a.branch : g.push.branch;
+        const rev = g.push.rev + 1;
+        g.push = { ...g.push, title: a.title, body: a.body ?? "", branch, rev, textHash: `th-${rev}` };
+        return g;
+      },
+      // the host answers at once with the gate as it is; what the retry does arrives later as `gate.updated` / `gate.pushed`
+      gate_push_retry: (a) => {
+        const held = a.hostId ? state.remote?.[a.hostId]?.gates : state.wfGates;
+        const g = (held ?? []).find((x: any) => x.id === a.id);
+        if (!g?.push) throw `no push gate ${a.id}`;
+        return g;
       },
       pty_attach: () => ({ fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 }),
       pty_detach: () => null,
@@ -1230,6 +1263,55 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
     };
   }, fake);
+}
+
+/**
+ * A stage gate with a `push` payload (IKE-273, spec 8.2), pending by default, of run `wr-1`, stage `ship`.
+ * `push` overrides the payload, the rest overrides the gate. The address is already redacted, as the host sends it.
+ */
+export function stagePushGate(over: Record<string, any> = {}, push: Record<string, any> = {}) {
+  return {
+    id: "gt-1",
+    taskId: "tk-1",
+    kind: "stage",
+    state: "pending",
+    execution: null,
+    createdAt: "2026-12-10T10:00:00Z",
+    decidedAt: null,
+    decidedBy: null,
+    run: "wr-1",
+    stage: "ship",
+    label: "Push",
+    push: {
+      remote: "https://github.com/acme/app.git",
+      branch: "ikt/fix-login",
+      newBranch: false,
+      base: "origin/main",
+      head: "abc1234def5678abc1234def5678abc1234def56",
+      stamp: "stamp-1",
+      textHash: "th-0",
+      rev: 0,
+      commits: [
+        { hash: "abc1234", subject: "Fix the login redirect", author: "Ana" },
+        { hash: "bcd2345", subject: "Add a login test", author: "Ben" },
+        { hash: "cde3456", subject: "Rename the helper", author: "Ana" },
+      ],
+      total: 60,
+      paths: [
+        { path: ".github/workflows/ci.yml", committed: true, uncommitted: false, ci: true },
+        { path: "src/login.ts", committed: true, uncommitted: true, ci: false },
+      ],
+      pathsTotal: 75,
+      added: 12,
+      removed: 3,
+      ci: true,
+      title: "Fix login",
+      body: "The login page now redirects.",
+      pushing: false,
+      ...push,
+    },
+    ...over,
+  };
 }
 
 /** Calls made so far to `cmd`. */

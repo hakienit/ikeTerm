@@ -420,7 +420,7 @@ fn a_grant_and_the_gate_commands_have_their_wire_shape_and_an_older_task_reads_w
     assert_eq!(serde_json::from_value::<Task>(t).unwrap().grant, None);
     let list = Command::GateList(GateList { task: Some("tk-1".into()), state: Some(GateState::Pending), limit: None });
     assert_eq!(serde_json::to_value(&list).unwrap(), json!({ "cmd": "gate.list", "args": { "task": "tk-1", "state": "pending", "limit": null } }));
-    let decide = Command::GateDecide(GateDecide { id: "gt-1".into(), approve: false });
+    let decide = Command::GateDecide(GateDecide { id: "gt-1".into(), approve: false, ..Default::default() });
     assert_eq!(serde_json::to_value(&decide).unwrap(), json!({ "cmd": "gate.decide", "args": { "id": "gt-1", "approve": false } }));
     assert_eq!(serde_json::to_value(ErrorCode::GateRequired).unwrap(), "gate_required");
     assert_eq!(serde_json::to_value(ErrorCode::Forbidden).unwrap(), "forbidden");
@@ -643,7 +643,7 @@ fn the_stage_done_command_the_stage_gate_and_defects_left_have_their_wire_shape(
     assert!(matches!(c, Command::WfRunStageDone(WfStageDone { note: None, .. })));
     assert!(serde_json::from_value::<Command>(json!({ "cmd": "wfrun.stage_done", "args": { "id": "wr-1", "stage": "s2", "ok": true, "force": 1 } })).is_err());
     // a gate that ends a stage says which run and stage; one of a Task says nothing of them
-    let gate = Gate { id: "gt-1".into(), task_id: "tk-1".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: "t".into(), decided_at: None, decided_by: None, run: Some("wr-1".into()), stage: Some("s1".into()), label: Some("Review".into()) };
+    let gate = Gate { id: "gt-1".into(), task_id: "tk-1".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: "t".into(), decided_at: None, decided_by: None, run: Some("wr-1".into()), stage: Some("s1".into()), label: Some("Review".into()), push: None };
     let w = serde_json::to_value(&gate).unwrap();
     assert_eq!((w["kind"].as_str(), w["run"].as_str(), w["stage"].as_str(), w["label"].as_str()), (Some("stage"), Some("wr-1"), Some("s1"), Some("Review")));
     let plain = Gate { kind: GateKind::BeforeRun, run: None, stage: None, label: None, ..gate };
@@ -654,4 +654,68 @@ fn the_stage_done_command_the_stage_gate_and_defects_left_have_their_wire_shape(
     assert_eq!(serde_json::to_value(StepState::DefectsLeft).unwrap(), "defects_left");
     assert_eq!(serde_json::from_value::<RunLink>(json!({ "run": "r", "stage": "s", "step": "a" })).unwrap().round, 0);
     assert_eq!(serde_json::from_value::<RunStage>(json!({ "id": "s", "name": "S", "state": "defects_left", "steps": [] })).unwrap().round, 0);
+}
+
+/// IKE-273: a push gate's payload, the binding of a decision and the stage's `push` keep older peers reading what they read before.
+#[test]
+fn a_push_gate_and_its_commands_round_trip_and_what_is_off_has_no_key() {
+    let push = PushGate {
+        remote: "https://host/x.git".into(),
+        branch: "fix/a".into(),
+        new_branch: true,
+        base: "origin/main".into(),
+        head: "a".repeat(40),
+        stamp: "s".into(),
+        text_hash: "h".into(),
+        rev: 2,
+        commits: vec![PushCommit { hash: "abc1234".into(), subject: "Fix".into(), author: "t".into() }],
+        total: 1,
+        paths: vec![PushPath { path: ".github/workflows/x.yml".into(), committed: true, uncommitted: false, ci: true }],
+        paths_total: 1,
+        added: 3,
+        removed: 1,
+        ci: true,
+        title: "Fix".into(),
+        body: "Body".into(),
+        blocked: None,
+        pushing: false,
+        committed: None,
+        pushed: None,
+        url: Some("https://host/x/pull/1".into()),
+        error: None,
+    };
+    let w = serde_json::to_value(&push).unwrap();
+    assert_eq!((w["newBranch"].as_bool(), w["textHash"].as_str(), w["pathsTotal"].as_u64(), w["paths"][0]["uncommitted"].as_bool()), (Some(true), Some("h"), Some(1), Some(false)));
+    assert!(w.get("blocked").is_none() && w.get("committed").is_none() && w.get("error").is_none());
+    assert_eq!(serde_json::from_value::<PushGate>(w).unwrap(), push);
+    let gate = Gate { id: "gt-1".into(), task_id: "tk-1".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: "t".into(), decided_at: None, decided_by: None, run: Some("wr-1".into()), stage: Some("s1".into()), label: Some("Push".into()), push: Some(push) };
+    assert_eq!(serde_json::from_value::<Gate>(serde_json::to_value(&gate).unwrap()).unwrap(), gate);
+    // a decision without the binding is the decision of before, on the wire too
+    let plain = Command::GateDecide(GateDecide { id: "gt-1".into(), approve: true, ..Default::default() });
+    assert_eq!(serde_json::to_value(&plain).unwrap(), json!({ "cmd": "gate.decide", "args": { "id": "gt-1", "approve": true } }));
+    let bound: Command = serde_json::from_value(json!({ "cmd": "gate.decide", "args": { "id": "gt-1", "approve": true, "head": "a", "stamp": "s", "textHash": "h" } })).unwrap();
+    assert_eq!(bound, Command::GateDecide(GateDecide { id: "gt-1".into(), approve: true, head: Some("a".into()), stamp: Some("s".into()), text_hash: Some("h".into()) }));
+    let edit = req(1, Command::GatePushEdit(GatePushEdit { id: "gt-1".into(), title: "T".into(), body: "B".into(), branch: Some("fix/b".into()) }));
+    assert_eq!(wire(&edit)["cmd"], "gate.push_edit");
+    roundtrip(edit);
+    let retry = req(2, Command::GatePushRetry(IdRef { id: "gt-1".into() }));
+    assert_eq!(wire(&retry)["cmd"], "gate.push_retry");
+    roundtrip(retry);
+    let short: Command = serde_json::from_value(json!({ "cmd": "gate.push_edit", "args": { "id": "gt-1", "title": "T" } })).unwrap();
+    assert!(matches!(short, Command::GatePushEdit(GatePushEdit { ref body, branch: None, .. }) if body.is_empty()));
+    // a stage of before parses; one with push off writes no key; an unknown key is still refused
+    let stage: Stage = serde_json::from_value(json!({ "id": "s", "name": "S", "arrangement": "sequence", "mode": "auto", "steps": [] })).unwrap();
+    assert!(!stage.push);
+    assert!(serde_json::to_value(&stage).unwrap().get("push").is_none());
+    let on = Stage { push: true, ..stage };
+    assert_eq!(serde_json::to_value(&on).unwrap()["push"], true);
+    assert!(serde_json::from_value::<Stage>(json!({ "id": "s", "name": "S", "arrangement": "sequence", "mode": "auto", "steps": [], "pushIt": true })).is_err());
+    // a review and a pull request of an older peer read without a head
+    assert_eq!(serde_json::from_value::<ReviewOk>(json!({ "cwd": "/", "branch": null, "base": null, "bases": [], "onBase": false, "blocked": null, "ahead": 0, "files": [], "forge": null, "stamp": "" })).unwrap().head, "");
+    let pr: ReviewPrCreate = serde_json::from_value(json!({ "task": "tk", "stamp": "s", "base": "origin/main", "title": "T" })).unwrap();
+    assert_eq!((pr.head, pr.remote), (None, None));
+    // the push address the review shows, and none: no key
+    let r = ReviewOk { remote: Some("https://host/o/r.git".into()), ..Default::default() };
+    assert_eq!(serde_json::to_value(&r).unwrap()["remote"], "https://host/o/r.git");
+    assert!(serde_json::to_value(ReviewOk::default()).unwrap().get("remote").is_none());
 }

@@ -102,6 +102,10 @@ pub struct Stage {
     /// A label makes the stage end in a gate the user decides; empty means none.
     #[serde(default)]
     pub gate: String,
+    /// The stage ends in a push gate (IKE-273): the host pushes the folder's branch and opens a pull request once the user approves. A
+    /// label names that one gate. Off is no key, so a host of before reads the stage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

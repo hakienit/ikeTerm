@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Push gate dialog draft (H2b, IKE-273)</title>
+<style>
+  :root { --bg:#0e0e13; --card:#17171e; --line:#26263a; --text:#ececf1; --mut:#8a8aa3; --acc:#7c7cf5; --waiting:#f5a524; --busy:#3ecf8e; --error:#f87171; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font:13px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  .tabs button, .b { background:var(--bg); border:1px solid var(--line); color:var(--mut); padding:4px 11px; border-radius:8px; font:inherit; font-size:12px; cursor:pointer; }
+  .tabs button[aria-pressed="true"] { background:var(--card); color:var(--text); }
+  .b.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
+  .b:disabled { opacity:.45; cursor:not-allowed; }
+  .stage { margin:16px; max-width:420px; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+  .stage .foot { display:flex; align-items:center; gap:8px; padding:8px 10px; border-top:1px solid color-mix(in srgb,var(--waiting) 35%,transparent); background:color-mix(in srgb,var(--waiting) 8%,transparent); font-size:12px; border-radius:0 0 10px 10px; }
+  .dlg { margin:16px; max-width:760px; border:1px solid var(--line); border-radius:14px; background:var(--card); padding:16px; display:grid; gap:12px; }
+  h3 { margin:0; font-size:15px; } .mut { color:var(--mut); } .mono { font-family:ui-monospace,monospace; font-size:12px; }
+  .meta { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:12px; }
+  .note { border:1px solid; border-radius:8px; padding:8px 10px; font-size:12px; display:flex; gap:8px; align-items:center; }
+  .note.warn { border-color:color-mix(in srgb,var(--waiting) 45%,transparent); background:color-mix(in srgb,var(--waiting) 8%,transparent); }
+  .note.err { border-color:color-mix(in srgb,var(--error) 40%,transparent); background:color-mix(in srgb,var(--error) 8%,transparent); color:var(--error); }
+  .note.ok { border-color:color-mix(in srgb,var(--busy) 35%,transparent); background:color-mix(in srgb,var(--busy) 6%,transparent); }
+  ul.list { list-style:none; margin:0; padding:4px; border:1px solid var(--line); border-radius:8px; max-height:140px; overflow:auto; font-size:12px; }
+  ul.list li { display:flex; gap:8px; padding:2px 4px; } ul.list li span.g { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .badge { border-radius:999px; padding:0 6px; font-size:10px; background:color-mix(in srgb,var(--waiting) 15%,transparent); color:var(--waiting); }
+  input, textarea { width:100%; background:var(--bg); border:1px solid var(--line); border-radius:8px; color:var(--text); padding:6px 8px; font:inherit; }
+  label { display:grid; gap:4px; font-size:12px; }
+  .row { display:flex; gap:8px; justify-content:flex-end; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="tabs" id="tabs"></div>
+<div class="stage"><div style="padding:8px 10px"><b>Đẩy lên PR</b> <span class="mut">· chờ bạn</span></div>
+  <div class="foot"><span id="foot">Chờ duyệt push</span><span style="margin-left:auto"><button class="b">Xem và duyệt push</button></span></div></div>
+<div class="dlg" id="dlg">
+  <h3>Duyệt push</h3>
+  <p class="mut" style="margin:0" id="sub"></p>
+  <div class="note warn" id="n-ci" hidden>Push này đổi file chạy CI (.github/workflows/ci.yml). Chỉ duyệt được ở Desktop.</div>
+  <div class="note warn" id="n-blocked" hidden>origin có cấu hình lạ: core.worktree. <button class="b" style="margin-left:auto">Kiểm tra lại</button></div>
+  <div class="note err" id="n-fail" hidden>Host không push được: remote từ chối. <button class="b" style="margin-left:auto">Thử lại</button></div>
+  <div class="note ok" id="n-done" hidden>Đã push và mở PR. <button class="b" style="margin-left:auto">https://github.com/acme/app/pull/7</button></div>
+  <div class="meta"><span class="mut">Địa chỉ push</span><span class="mono">https://github.com/acme/app.git</span>
+    <span class="mut">Nhánh</span><span><span class="mono">ikt/doi-mau-nut</span> <span class="badge">mới</span></span>
+    <span class="mut">Nhánh gốc</span><span class="mono">origin/main</span><span class="mut">Commit đầu</span><span class="mono">a1b2c3d</span></div>
+  <div><div class="mut">Commit (2 trên 2)</div><ul class="list"><li><span class="mono">a1b2c3d</span><span class="g">Đổi màu nút</span><span class="mut">An</span></li><li><span class="mono">9f8e7d6</span><span class="g">Thêm test</span><span class="mut">An</span></li></ul></div>
+  <div><div class="mut">File đổi (2 trên 2) · +14 −3</div><ul class="list"><li><span class="g mono">.github/workflows/ci.yml</span><span class="badge">CI</span></li><li><span class="g mono">src/Button.tsx</span><span class="badge">chưa commit</span></li></ul></div>
+  <label>Tiêu đề<input value="Đổi màu nút"></label>
+  <label>Mô tả<textarea rows="3">Nút chính dùng màu của chủ đề.</textarea></label>
+  <div class="row"><button class="b">Đóng</button><button class="b">Từ chối</button><button class="b primary" id="ok">Duyệt push</button></div>
+</div>
+<script>
+const S = { pending:{foot:'Chờ duyệt push',show:[],ok:true}, ci:{foot:'Chờ duyệt push · có file CI',show:['n-ci'],ok:true}, blocked:{foot:'Bị chặn',show:['n-blocked'],ok:false},
+  pushing:{foot:'Đang push…',show:[],ok:false}, failed:{foot:'Push lỗi',show:['n-fail'],ok:false}, done:{foot:'Đã push',show:['n-done'],ok:false} };
+const tabs = document.getElementById('tabs');
+function pick(k){ const s=S[k]; document.getElementById('foot').textContent=s.foot;
+  for (const id of ['n-ci','n-blocked','n-fail','n-done']) document.getElementById(id).hidden=!s.show.includes(id);
+  document.getElementById('ok').disabled=!s.ok; document.getElementById('sub').textContent='Trạng thái: '+s.foot;
+  [...tabs.children].forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.k===k))); }
+for (const k in S){ const b=document.createElement('button'); b.dataset.k=k; b.textContent=k; b.onclick=()=>pick(k); tabs.append(b); }
+pick('pending');
+</script>
+</body>
+</html>

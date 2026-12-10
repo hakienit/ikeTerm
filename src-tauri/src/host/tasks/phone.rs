@@ -1632,7 +1632,7 @@ mod tests {
         crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(r.t.store.dir());
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
         let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
-        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
+        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         allow(&r);
         r.paired();
@@ -1660,7 +1660,7 @@ mod tests {
         let r = rig_in("unfenced", proposer("", json!([run])), crate::host::runtime::Registry::new());
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
         let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
-        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
+        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
         allow(&r);
@@ -1748,7 +1748,7 @@ mod tests {
         r.t.api_enable();
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
         let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
-        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
+        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
         let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "cwd": dir.to_string_lossy() });
         assert!(r.t.phone_propose(&json!([run]), &crate::host::store::DISCORD).remove(0).text.contains("```"));

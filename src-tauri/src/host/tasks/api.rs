@@ -748,6 +748,7 @@ mod tests {
             steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: r#"[{"event":"started"},{"event":"hang"}]"#.into() }],
             fix_loop: None,
             gate: String::new(),
+            push: false,
         };
         let wf = t.workflow_save(&Workflow { id: "wf-api".into(), name: "Flow".into(), description: String::new(), stages: vec![step("s1")], builtin: None }).unwrap();
         let run = token(&t, &["run"]);

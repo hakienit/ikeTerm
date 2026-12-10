@@ -98,27 +98,33 @@ fn real_review_pr_sandbox() {
     let readme = fs::read_to_string(dir.join("README.md")).unwrap();
     fs::write(dir.join("README.md"), format!("{readme}\nQA {stamp}\n")).unwrap();
 
-    let r = review::read(&p, None).unwrap();
+    let data = std::env::temp_dir().join(format!("iketerm-qa-pr-data-{stamp}"));
+    fs::create_dir_all(&data).unwrap();
+    let r = review::read(&data, &p, None).unwrap();
     assert_eq!((r.branch.as_deref(), r.base.as_deref(), r.on_base, r.forge.as_deref()), (Some("main"), Some("origin/main"), true, Some("github")));
     assert_eq!(r.files.len(), 2, "{:?}", r.files.iter().map(|f| &f.path).collect::<Vec<_>>());
     assert!(r.files.iter().all(|f| f.uncommitted && !f.committed));
     eprintln!("ok  review of main with two files not committed");
 
     let branch = format!("qa/{stamp}-pr");
-    let ask = |stamp| review::PrAsk { stamp, base: "origin/main", branch: Some(&branch), title: "QA: review and PR from ikeTerm", body: "Made by the P8 QA test; closed at its end." };
+    let shown = r.remote.clone().unwrap_or_default();
+    let ask = |stamp, head| review::PrAsk { stamp, head, base: "origin/main", branch: Some(&branch), title: "QA: review and PR from ikeTerm", body: "Made by the P8 QA test; closed at its end.", committed: None, pushed: None, remote: Some(&shown) };
     // a stamp of another review is refused before anything is done
-    assert!(review::create_pr(&p, &ask("stale")).is_err());
+    assert!(review::create_pr(&data, &p, &ask("stale", None)).is_err());
     assert_eq!(git(&p, &["symbolic-ref", "--short", "HEAD"]).unwrap().trim(), "main");
-    let (made, link) = review::create_pr(&p, &ask(&r.stamp)).unwrap();
+    let done = review::create_pr(&data, &p, &ask(&r.stamp, Some(&r.head))).unwrap();
+    let (made, link) = (done.branch, done.url);
     assert_eq!(made, branch);
     assert!(link.contains("/pull/"), "{link}");
     eprintln!("ok  pull request {link}");
 
     // asked again on the branch, nothing left to commit: the open one is given back, no second one is made
-    let again = review::read(&p, Some("origin/main")).unwrap();
+    let again = review::read(&data, &p, Some("origin/main")).unwrap();
     assert_eq!((again.branch.as_deref(), again.on_base, again.ahead), (Some(branch.as_str()), false, 1));
     assert!(again.files.iter().all(|f| f.committed && !f.uncommitted));
-    assert_eq!(review::create_pr(&p, &ask(&again.stamp)).unwrap().1, link);
+    let mut asked = ask(&again.stamp, Some(&again.head));
+    asked.branch = None;
+    assert_eq!(review::create_pr(&data, &p, &asked).unwrap().url, link);
     eprintln!("ok  asked again, the same pull request");
 
     let closed = Command::new("gh").current_dir(&dir).args(["pr", "close", &link, "--delete-branch"]).status().unwrap().success();

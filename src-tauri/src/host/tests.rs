@@ -1106,7 +1106,7 @@ mod service {
         let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": { "branch": "b1" } }).to_string();
         let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
         let step = |id: &str| WorkflowStep { id: id.into(), role: "dev".into(), task: script.clone() };
-        let stage = |id: &str, steps: Vec<WorkflowStep>| Stage { id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps, fix_loop: None, gate: String::new() };
+        let stage = |id: &str, steps: Vec<WorkflowStep>| Stage { id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps, fix_loop: None, gate: String::new(), push: false };
         let _: WorkflowOk = desktop.call(Command::WorkflowSave(Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage("s1", vec![step("a")]), stage("s2", vec![step("b")])], builtin: None })).unwrap();
         let start = WfRunStart { workflow: "wf-1".into(), task: "fix it".into(), ticket: "IKE-9".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
         // a client that is not the Desktop cannot start a run, and nothing is made
@@ -1119,7 +1119,7 @@ mod service {
         // what a task folder would push (IKE-199) is read from the Desktop only
         assert_eq!(code_of(hook.call::<ReviewOk>(Command::ReviewRead(ReviewRead { task: "t".into(), base: None }))), ErrorCode::Forbidden);
         assert_eq!(code_of(hook.call::<ReviewDiffOk>(Command::ReviewDiff(ReviewDiff { task: "t".into(), base: "origin/main".into(), file: "a".into() }))), ErrorCode::Forbidden);
-        let pr = ReviewPrCreate { task: "t".into(), stamp: "s".into(), base: "origin/main".into(), branch: None, title: "x".into(), body: String::new() };
+        let pr = ReviewPrCreate { task: "t".into(), stamp: "s".into(), base: "origin/main".into(), branch: None, head: None, remote: None, title: "x".into(), body: String::new() };
         assert_eq!(code_of(hook.call::<ReviewPrOk>(Command::ReviewPrCreate(pr))), ErrorCode::Forbidden);
         // nor make a Task, start one, or have a Plan proposed: work starts from the proven Desktop only, which the Task records (IKE-223)
         let new = NewTask { title: "x".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None };
@@ -1195,13 +1195,13 @@ mod service {
         assert_eq!(listed.gates.len(), 1);
         let gate = listed.gates[0].clone();
         // the helper that says `hook` cannot decide, and reads what it likes
-        match hook.call::<GateOk>(Command::GateDecide(GateDecide { id: gate.id.clone(), approve: true })) {
+        match hook.call::<GateOk>(Command::GateDecide(GateDecide { id: gate.id.clone(), approve: true, ..Default::default() })) {
             Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::Forbidden),
             other => panic!("{:?}", other.map(|_| ())),
         }
         let still: GateListOk = hook.call(Command::GateList(GateList::default())).unwrap();
         assert_eq!(still.gates[0].state, GateState::Pending);
-        let decided: GateOk = desktop.call(Command::GateDecide(GateDecide { id: gate.id.clone(), approve: true })).unwrap();
+        let decided: GateOk = desktop.call(Command::GateDecide(GateDecide { id: gate.id.clone(), approve: true, ..Default::default() })).unwrap();
         assert_eq!((decided.gate.state, decided.gate.decided_by.as_deref()), (GateState::Approved, Some("desktop")));
         let run: ExecutionOk = desktop.call(Command::ExecutionStart(start)).unwrap();
         assert_eq!(run.execution.runtime, "fake");

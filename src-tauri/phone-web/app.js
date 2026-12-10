@@ -162,8 +162,9 @@ function fill(list, items, line) {
   );
 }
 
-/** One thing to decide: its words, what it holds (scrolls when long), and the two buttons when this phone may decide. */
-function decidable(title, sub, detail, kind, id, may) {
+/** One thing to decide: its words, what it holds (scrolls when long), and the two buttons when this phone may decide. `extra.noApprove`
+ * says why only Reject is offered; `extra.bind` is what an approval sends back of what was shown (a push gate's head, stamp, text hash). */
+function decidable(title, sub, detail, kind, id, may, extra = {}) {
   const li = document.createElement("li");
   li.textContent = title;
   const small = document.createElement("small");
@@ -175,6 +176,11 @@ function decidable(title, sub, detail, kind, id, may) {
     pre.textContent = detail;
     li.append(pre);
   }
+  if (extra.noApprove) {
+    const note = document.createElement("small");
+    note.textContent = extra.noApprove;
+    li.append(note);
+  }
   if (may) {
     const row = document.createElement("div");
     row.className = "row";
@@ -182,11 +188,12 @@ function decidable(title, sub, detail, kind, id, may) {
       [true, "Duyệt"],
       [false, "Từ chối"],
     ]) {
+      if (approve && extra.noApprove) continue;
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = word;
       if (!approve) b.className = "reject";
-      b.addEventListener("click", () => ask({ kind, id, approve, title }));
+      b.addEventListener("click", () => ask({ kind, id, approve, title, bind: approve ? extra.bind : undefined }));
       row.append(b);
     }
     li.append(row);
@@ -211,7 +218,46 @@ function proposalLine(p, may) {
 const GATE = { before_run: "Duyệt trước khi chạy", after_result: "Xem kết quả", stage: "Duyệt chặng" };
 function gateLine(g, may) {
   const where = g.run ? "Lần chạy " + g.run + (g.stage ? " · " + g.stage : "") : "Task " + g.task;
+  if (g.push) {
+    const p = g.push;
+    const noApprove = p.blocked
+      ? "Chưa duyệt được: " + p.blocked
+      : p.ci
+        ? "Push này đổi file CI: chỉ duyệt được ở ikeTerm trên máy tính. Ở đây chỉ từ chối được."
+        : undefined;
+    return [
+      "Duyệt push: " + (g.title || g.task),
+      where,
+      pushDetail(p),
+      "gate",
+      g.id,
+      may,
+      { noApprove, bind: { head: p.head, stamp: p.stamp, textHash: p.textHash } },
+    ];
+  }
   return [(GATE[g.kind] ?? String(g.kind)) + ": " + (g.title || g.task), where, "", "gate", g.id, may];
+}
+
+/** All of what a push gate sends, as text: the page approves only what it shows. */
+function pushDetail(p) {
+  const lines = [
+    "Địa chỉ: " + p.remote,
+    "Nhánh: " + p.branch + (p.newBranch ? " (mới)" : ""),
+    "Vào nhánh: " + p.base,
+    "Commit đầu: " + String(p.head ?? "").slice(0, 7),
+    "",
+    "Commit (" + p.total + "):",
+  ];
+  for (const c of p.commits ?? []) lines.push("  " + c.hash + " " + c.subject + " · " + c.author);
+  if (p.total > (p.commits ?? []).length) lines.push("  … và " + (p.total - p.commits.length) + " commit nữa");
+  lines.push("", "File thay đổi (" + p.pathsTotal + ", +" + p.added + " −" + p.removed + "):");
+  for (const f of p.paths ?? []) {
+    const marks = [f.committed && "đã commit", f.uncommitted && "chưa commit", f.ci && "CI"].filter(Boolean).join(", ");
+    lines.push("  " + f.path + " (" + marks + ")");
+  }
+  if (p.pathsTotal > (p.paths ?? []).length) lines.push("  … và " + (p.pathsTotal - p.paths.length) + " file nữa");
+  lines.push("", "Tiêu đề PR: " + p.title, "Nội dung PR:", p.body || "(trống)");
+  return lines.join("\n");
 }
 
 const CANNOT = {
@@ -254,7 +300,7 @@ $("decide-form").addEventListener("submit", async (e) => {
   $("pin").value = "";
   const d = deciding;
   try {
-    const r = await api("POST", "/v1/decide", { kind: d.kind, id: d.id, approve: d.approve, pin });
+    const r = await api("POST", "/v1/decide", { kind: d.kind, id: d.id, approve: d.approve, pin, ...(d.bind ?? {}) });
     endAsk();
     $("decide-done").textContent = r.message;
     $("decide-done").className = r.state === "failed" ? "failed" : "";

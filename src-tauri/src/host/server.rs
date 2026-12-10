@@ -43,6 +43,16 @@ fn answer<T: Serialize>(id: u64, r: Result<T, ErrorBody>) -> Response {
 /// What a connection that asked `task.watch` is listed under in the set of what it attached to: not a valid session id.
 const WATCHING: &str = "\0task.watch";
 
+/// Answers `id` from a thread of its own (`f` gets the client's name). `None` when it runs; the answer to send now when no thread could be
+/// made (a failed spawn is an error the client sees, never a panic).
+fn off_thread(out: &mpsc::Sender<Frame>, id: u64, f: impl FnOnce(String) -> Response + Send + 'static, name: &str) -> Option<Response> {
+    let (out, name) = (out.clone(), name.to_string());
+    match std::thread::Builder::new().name("request".into()).spawn(move || drop(out.send(Frame::Res(f(name))))) {
+        Ok(_) => None,
+        Err(e) => Some(Response::from_error(id, ErrorBody { code: ErrorCode::Internal, message: crate::lang::tr(format!("Host không mở được luồng mới: {e}"), format!("The host could not start a thread: {e}")), host_proto: None })),
+    }
+}
+
 fn invalid(message: &str) -> ErrorBody {
     ErrorBody { code: ErrorCode::InvalidArgs, message: message.into(), host_proto: None }
 }
@@ -274,7 +284,29 @@ impl Server {
             Command::ExecutionCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_execution(&a.id)).map(|_| Empty {})),
             Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.refuse_step(&a.task)).and_then(|_| t.start(&a))).map(|execution| ExecutionOk { execution })),
             Command::GateList(a) => answer(id, self.tasks().and_then(|t| t.gate_list(&a)).map(|gates| GateListOk { gates })),
-            Command::GateDecide(a) => answer(id, self.tasks().and_then(|t| t.gate_decide(&a, name)).map(|gate| GateOk { gate })),
+            // a push gate's decision, edit and retry read the folder (IKE-273): off this connection's thread, as the review is. The Desktop is
+            // checked before a thread is made.
+            Command::GateDecide(a) => match self.tasks().cloned().and_then(|t| t.desktop_only(name).map(|_| t)) {
+                Err(e) => Response::from_error(id, e),
+                Ok(t) => match off_thread(out, id, move |name| answer(id, t.gate_decide(&a, &name).map(|gate| GateOk { gate })), name) {
+                    None => return,
+                    Some(r) => r,
+                },
+            },
+            Command::GatePushEdit(a) => match self.tasks().cloned().and_then(|t| t.desktop_only(name).map(|_| t)) {
+                Err(e) => Response::from_error(id, e),
+                Ok(t) => match off_thread(out, id, move |name| answer(id, t.gate_push_edit(&a, &name).map(|gate| GateOk { gate })), name) {
+                    None => return,
+                    Some(r) => r,
+                },
+            },
+            Command::GatePushRetry(a) => match self.tasks().cloned().and_then(|t| t.desktop_only(name).map(|_| t)) {
+                Err(e) => Response::from_error(id, e),
+                Ok(t) => match off_thread(out, id, move |name| answer(id, t.gate_push_retry(&a.id, &name).map(|gate| GateOk { gate })), name) {
+                    None => return,
+                    Some(r) => r,
+                },
+            },
             Command::PlanPropose(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.refuse_step(&a.task)).and_then(|_| t.propose_plan(&a))).map(|execution| ExecutionOk { execution })),
             Command::PlanGet(a) => answer(id, self.tasks().and_then(|t| t.plan_get(&a.id)).map(|plan| PlanOk { plan })),
             Command::PlanDecide(a) => answer(id, self.tasks().and_then(|t| t.decide_plan(&a, name)).map(|plan| PlanOk { plan })),

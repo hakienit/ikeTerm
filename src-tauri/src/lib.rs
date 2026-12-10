@@ -271,6 +271,8 @@ pub fn run() {
             pty_host::task_cancel,
             pty_host::gate_list,
             pty_host::gate_decide,
+            pty_host::gate_push_edit,
+            pty_host::gate_push_retry,
             pty_host::plan_propose,
             pty_host::plan_get,
             pty_host::plan_list,

@@ -406,6 +406,7 @@ pub(crate) mod tests {
                 steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "Do {{task}}".into() }],
                 fix_loop: Some(FixLoop { fixer: "dev".into(), max: 2 }),
                 gate: "Review".into(),
+                push: false,
             }],
             builtin: None,
         }

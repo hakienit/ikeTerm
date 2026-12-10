@@ -28,6 +28,10 @@ export type Review = {
   files: ReviewFile[];
   forge: "github" | "gitlab" | null;
   stamp: string;
+  /** The full sha of HEAD the host read (H2b): sent back so the host pushes what was shown. An older host sends none. */
+  head?: string;
+  /** The push address of origin, redacted by the host (H2b); an older host sends none. Sent back as shown, so the host can refuse a changed address. */
+  remote?: string;
 };
 
 /** A branch name from the title: lower case, words joined by dashes, under `ikt/`. */
@@ -110,7 +114,17 @@ export function TaskReviewDialog({
     setMaking(true);
     setError(null);
     try {
-      const args = { ...at, task: task.id, stamp: r.stamp, base: r.base, branch: r.onBase ? branch.trim() : null, title: title.trim(), body };
+      const args = {
+        ...at,
+        task: task.id,
+        stamp: r.stamp,
+        ...(r.head ? { head: r.head } : {}),
+        ...(r.remote ? { remote: r.remote } : {}),
+        base: r.base,
+        branch: r.onBase ? branch.trim() : null,
+        title: title.trim(),
+        body,
+      };
       setMade(await invoke<{ url: string; branch: string }>("host_review_pr_create", args));
       setAsking(false);
       // the files are committed now: the list says so
@@ -147,6 +161,11 @@ export function TaskReviewDialog({
                   })}
           </DialogDescription>
         </DialogHeader>
+        {r?.remote && (
+          <p className="break-all text-xs text-muted-foreground" data-testid="review-remote">
+            {tr("Địa chỉ push")}: <span className="font-mono text-foreground">{r.remote}</span>
+          </p>
+        )}
         {error && (
           <Alert variant="destructive">
             <AlertDescription className="break-words">{error}</AlertDescription>

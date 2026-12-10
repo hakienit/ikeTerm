@@ -174,7 +174,7 @@ pub struct Grant {
     pub gates: Vec<GateKind>,
 }
 
-/// A stop that needs the user: made by the host, decided only by the Desktop (`gate.decide`).
+/// A stop that needs the user: made by the host, decided by the Desktop or by a phone that gave the PIN (`gate.decide`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Gate {
@@ -186,7 +186,7 @@ pub struct Gate {
     pub execution: Option<String>,
     pub created_at: String,
     pub decided_at: Option<String>,
-    /// The client name the decision came from (`desktop`).
+    /// Who decided: `desktop`, `phone:<name>`, or `host` for a gate its run left pending.
     pub decided_by: Option<String>,
     /// For `stage`: the run, the stage it ends, and the label the workflow gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,6 +195,83 @@ pub struct Gate {
     pub stage: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// For a stage gate of a stage with `push` (IKE-273): what the host pushes and opens a pull request of once the gate is approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<PushGate>,
+}
+
+/// What a push gate shows before anything leaves the machine (docs/h2b-gated-push-spec.md section 8.2). Every list is capped, so a list of
+/// gates fits a frame. Nothing in it is a secret: the address has no userinfo and no token.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PushGate {
+    /// origin's push address, redacted; its fetch address has the same host.
+    pub remote: String,
+    /// The branch to push; when `new_branch`, the name the host makes.
+    pub branch: String,
+    /// The folder is on the base's or origin's default branch: the host makes `branch` there.
+    pub new_branch: bool,
+    /// `origin/<name>`.
+    pub base: String,
+    /// The full sha of HEAD when the gate was made or refreshed.
+    pub head: String,
+    /// The review's stamp (HEAD, base, status and the changed files' contents).
+    pub stamp: String,
+    /// sha256 hex of `"{title}\0{body}\0{branch}"`.
+    pub text_hash: String,
+    /// 0 when made; one more on every refresh or edit.
+    pub rev: u32,
+    /// Newest first, at most 50.
+    pub commits: Vec<PushCommit>,
+    /// The commits `base..HEAD`.
+    pub total: u32,
+    /// The changed paths, committed and not, at most 50, CI paths first.
+    pub paths: Vec<PushPath>,
+    pub paths_total: u32,
+    pub added: u32,
+    pub removed: u32,
+    /// Some changed path (of all of them, not only the 50) is one a CI system runs: approved at the Desktop only.
+    pub ci: bool,
+    /// One line, 1 to 200 bytes.
+    pub title: String,
+    /// At most 16 KiB.
+    pub body: String,
+    /// Why it cannot be approved now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+    #[serde(default)]
+    pub pushing: bool,
+    /// The sha of the host's own commit of the work that was not committed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed: Option<String>,
+    /// The sha origin accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pushed: Option<String>,
+    /// The pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Why the push failed, redacted, at most 2000 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PushCommit {
+    /// Short hash.
+    pub hash: String,
+    /// At most 200 bytes.
+    pub subject: String,
+    pub author: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PushPath {
+    pub path: String,
+    pub committed: bool,
+    pub uncommitted: bool,
+    pub ci: bool,
 }
 
 /// One piece of a Plan: a run of an agent that may start when every step in `depends_on` has succeeded. It has no grant of its own: a step

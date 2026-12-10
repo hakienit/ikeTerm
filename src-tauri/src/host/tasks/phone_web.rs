@@ -414,7 +414,10 @@ impl Tasks {
             // what it ended as: made ("approved"), "rejected", or approved but not made ("failed", the text says why)
             (text, self.store.api_request(id).ok().flatten().map(|r| r.state).unwrap_or_default())
         } else {
-            match self.gate_decide_by(&GateDecide { id: id.into(), approve }, &by) {
+            // what the page showed of a push gate binds the approval (IKE-273)
+            let shown = |k: &str| body[k].as_str().map(str::to_owned);
+            let a = GateDecide { id: id.into(), approve, head: shown("head"), stamp: shown("stamp"), text_hash: shown("textHash") };
+            match self.gate_decide_by(&a, &by) {
                 Ok(g) => (tr(if approve { "Đã duyệt gate." } else { "Đã từ chối gate." }, if approve { "Gate approved." } else { "Gate rejected." }).to_string(), g.state.as_str().to_string()),
                 Err(e) if e.code == ErrorCode::NotFound => return Err(missing()),
                 Err(e) if e.code == ErrorCode::Exists => return Err(decided(e.message)),
@@ -619,7 +622,12 @@ impl Tasks {
                     .map(|g| {
                         let title = self.task(&g.task_id).map(|t| t.title).unwrap_or_default();
                         let run = g.run.as_deref().and_then(|r| self.wfrun_get(r).ok()).map(|r| r.name);
-                        json!({ "id": g.id, "kind": g.kind, "task": g.task_id, "title": title, "run": run, "stage": g.label.as_ref().or(g.stage.as_ref()), "createdAt": g.created_at })
+                        let mut v = json!({ "id": g.id, "kind": g.kind, "task": g.task_id, "title": title, "run": run, "stage": g.label.as_ref().or(g.stage.as_ref()), "createdAt": g.created_at });
+                        // all of what a push gate sends, as the Desktop shows it: the page writes it as text
+                        if let Some(p) = &g.push {
+                            v["push"] = json!(p);
+                        }
+                        v
                     })
                     .collect();
                 Ok((
@@ -971,6 +979,55 @@ mod tests {
         assert_eq!((status, v["code"].as_str()), (409, Some("decided")));
         // an empty PIN takes it away
         assert!(!set(&t, PhoneWebSet { pin: Some(String::new()), ..Default::default() }).unwrap().pin_set);
+    }
+
+    /// IKE-273: the overview holds all of a push gate, and the phone's approval is bound to what it showed; a push that changes CI files is
+    /// the Desktop's to approve, and the phone may still reject it.
+    #[test]
+    fn a_phone_sees_the_whole_push_gate_and_its_approval_is_bound_to_what_it_showed() {
+        let (t, d, port) = on("push", json!({ "reply": "", "actions": [] }));
+        let host = format!("127.0.0.1:{port}");
+        let token = pair(&t, port, "Pixel");
+        set(&t, PhoneWebSet { pin: Some("482913".into()), ..Default::default() }).unwrap();
+        let task = t.create(&NewTask { title: "Ship it".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+        let p = PushGate {
+            remote: "https://host/o/r.git".into(),
+            branch: "fix/a".into(),
+            new_branch: true,
+            base: "origin/main".into(),
+            head: "h".repeat(40),
+            stamp: "s".into(),
+            text_hash: "x".into(),
+            rev: 1,
+            commits: vec![PushCommit { hash: "abc1234".into(), subject: "Fix".into(), author: "t".into() }],
+            total: 1,
+            paths: vec![PushPath { path: ".github/workflows/x.yml".into(), committed: false, uncommitted: true, ci: true }],
+            paths_total: 1,
+            ci: true,
+            title: "T".into(),
+            body: "Line one\nLine two".into(),
+            ..Default::default()
+        };
+        let run = t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &task.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }).unwrap();
+        let (g, _) = t.store.gate_ensure_stage(&task.id, &run.id, "s1", "Push", Some(&p)).unwrap();
+        let (status, body) = get(port, "/v1/overview", &token);
+        assert_eq!(status, 200, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["gates"][0]["push"], serde_json::to_value(&p).unwrap(), "every field the Desktop shows");
+        let bound = |stamp: &str| json!({ "kind": "gate", "id": g.id, "approve": true, "pin": "482913", "head": p.head, "stamp": stamp, "textHash": p.text_hash });
+        // a CI push is approved at the Desktop
+        assert_eq!(decide(port, &host, &token, bound("s")).0, 403);
+        let mut no_ci = p.clone();
+        no_ci.ci = false;
+        t.store.gate_push_set(&g.id, &no_ci).unwrap();
+        // what the page showed before the gate changed, or nothing at all on a gate that changed, is refused
+        assert_eq!(decide(port, &host, &token, bound("old")).0, 400);
+        assert_eq!(decide(port, &host, &token, json!({ "kind": "gate", "id": g.id, "approve": true, "pin": "482913" })).0, 400);
+        assert_eq!(decide(port, &host, &token, json!({ "kind": "gate", "id": g.id, "approve": true, "pin": "482913", "stamp": "s" })).0, 400, "some of the three");
+        assert_eq!(t.store.gate_get(&g.id).unwrap().unwrap().state, GateState::Pending);
+        let (status, v) = decide(port, &host, &token, json!({ "kind": "gate", "id": g.id, "approve": false, "pin": "482913" }));
+        assert_eq!((status, v["state"].as_str()), (200, Some("rejected")), "{v}");
+        assert_eq!(t.store.gate_get(&g.id).unwrap().unwrap().decided_by.as_deref(), Some("phone:Pixel"));
     }
 
     #[test]

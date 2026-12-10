@@ -677,8 +677,18 @@ impl LinkCore {
     }
 
     /// Only this link decides a gate: the host takes the decision from a client that said `desktop`.
-    pub fn gate_decide(&self, id: &str, approve: bool) -> Result<Gate, String> {
-        self.delegated()?.call::<GateOk>(Command::GateDecide(GateDecide { id: id.to_string(), approve })).map(|o| o.gate).map_err(failed)
+    /// A push gate's approval carries what the page showed (`head`, `stamp`, `text_hash`); the host reads the folder again before it
+    /// records it, each git command capped, so the answer is waited for longer than a plain call.
+    pub fn gate_decide(&self, a: GateDecide) -> Result<Gate, String> {
+        self.delegated()?.call_within::<GateOk>(Command::GateDecide(a), std::time::Duration::from_secs(300)).map(|o| o.gate).map_err(failed)
+    }
+
+    pub fn gate_push_edit(&self, a: GatePushEdit) -> Result<Gate, String> {
+        self.delegated()?.call_within::<GateOk>(Command::GatePushEdit(a), std::time::Duration::from_secs(120)).map(|o| o.gate).map_err(failed)
+    }
+
+    pub fn gate_push_retry(&self, id: String) -> Result<Gate, String> {
+        self.delegated()?.call_within::<GateOk>(Command::GatePushRetry(IdRef { id }), std::time::Duration::from_secs(120)).map(|o| o.gate).map_err(failed)
     }
 
     /// Asks an agent to propose a Plan for a Task. Answers with the run; the Plan arrives as `plan.proposed` and `plan_list` has it.
@@ -1157,8 +1167,20 @@ pub fn gate_list(link: State<HostLink>, host_id: Option<String>, task: Option<St
 
 /// The user's decision on a gate. The page calls this only from what the user clicked.
 #[tauri::command(async)]
-pub fn gate_decide(link: State<HostLink>, host_id: Option<String>, id: String, approve: bool) -> Result<Gate, String> {
-    link.core_for(host_id.as_deref())?.gate_decide(&id, approve)
+pub fn gate_decide(link: State<HostLink>, host_id: Option<String>, id: String, approve: bool, head: Option<String>, stamp: Option<String>, text_hash: Option<String>) -> Result<Gate, String> {
+    link.core_for(host_id.as_deref())?.gate_decide(GateDecide { id, approve, head, stamp, text_hash })
+}
+
+/// The title, body and new branch name of a pending push gate (IKE-273), from the Desktop's push dialog.
+#[tauri::command(async)]
+pub fn gate_push_edit(link: State<HostLink>, host_id: Option<String>, id: String, title: String, body: String, branch: Option<String>) -> Result<Gate, String> {
+    link.core_for(host_id.as_deref())?.gate_push_edit(GatePushEdit { id, title, body, branch })
+}
+
+/// A failed push again, or a pending push gate read again from its folder ("Kiểm tra lại").
+#[tauri::command(async)]
+pub fn gate_push_retry(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<Gate, String> {
+    link.core_for(host_id.as_deref())?.gate_push_retry(id)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1290,8 +1312,10 @@ pub fn host_review_pr_create(
     branch: Option<String>,
     title: String,
     body: String,
+    head: Option<String>,
+    remote: Option<String>,
 ) -> Result<ReviewPrOk, String> {
-    link.core_for(host_id.as_deref())?.review_pr_create(ReviewPrCreate { task, stamp, base, branch, title, body })
+    link.core_for(host_id.as_deref())?.review_pr_create(ReviewPrCreate { task, stamp, base, branch, title, body, head, remote })
 }
 
 #[tauri::command(async)]
@@ -1941,7 +1965,7 @@ mod tests {
         assert!(err.contains("gate"), "{err}");
         let gates = core.gate_list(GateList { task: Some(held.id.clone()), ..Default::default() }).unwrap();
         assert_eq!((gates.len(), gates[0].state), (1, GateState::Pending));
-        let decided = core.gate_decide(&gates[0].id, true).unwrap();
+        let decided = core.gate_decide(GateDecide { id: gates[0].id.clone(), approve: true, ..Default::default() }).unwrap();
         assert_eq!((decided.state, decided.decided_by.as_deref()), (GateState::Approved, Some("desktop")));
         core.execution_run(fake_run(&held.id, script)).unwrap();
         wait(20, "the held Task to succeed", || core.task_get(&held.id).map(|g| g.task.observed == TaskObserved::Succeeded).unwrap_or(false));
@@ -1977,7 +2001,7 @@ mod tests {
         let step = |id: &str, task: &str| WorkflowStep { id: id.into(), role: "dev".into(), task: task.into() };
         let answer = serde_json::json!({ "summary": "done", "findings": [], "trace": {} }).to_string();
         let script = serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string();
-        let stage = |id: &str, mode: StageMode, task: &str| Stage { id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode, steps: vec![step("a", task)], fix_loop: None, gate: String::new() };
+        let stage = |id: &str, mode: StageMode, task: &str| Stage { id: id.into(), name: id.into(), arrangement: Arrangement::Sequence, mode, steps: vec![step("a", task)], fix_loop: None, gate: String::new(), push: false };
         let wf = Workflow { id: "wf-1".into(), name: "Ship".into(), description: String::new(), stages: vec![stage("s1", StageMode::Auto, &script), stage("s2", StageMode::Manual, "by hand")], builtin: None };
         let counts = core.framework_import(FrameworkImport { roles: vec![role("dev")], workflows: vec![wf.clone()] }).unwrap();
         assert_eq!((counts.roles, counts.workflows), (1, 1));
@@ -2088,7 +2112,7 @@ mod tests {
         assert_eq!(core.task_list(TaskList::default()).unwrap().len(), 1, "no second Task was made");
         for r in [
             core.gate_list(GateList::default()).map(|_| ()),
-            core.gate_decide("gt-1", true).map(|_| ()),
+            core.gate_decide(GateDecide { id: "gt-1".into(), approve: true, ..Default::default() }).map(|_| ()),
             core.plan_propose(PlanPropose { task: plain.id.clone(), ..Default::default() }).map(|_| ()),
             core.plan_get("pl-1").map(|_| ()),
             core.plan_list(PlanList::default()).map(|_| ()),

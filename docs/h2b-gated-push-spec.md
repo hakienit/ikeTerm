@@ -84,7 +84,7 @@ IKE-273 items: (1) AC1, AC2; (2) AC5, AC13; (3) AC3; (4) AC14, AC15; (5) AC7, AC
 - AC16 (item 5, Q3): the phone page with the PIN approves a push gate with no CI path through `phone_web` exactly as the Desktop: `decided_by` and `push.done` say `phone:<name>`. The overview holds the whole payload (address, branch and whether it is new, base, short head, every subject up to 50 with the total, every changed path up to 50 with the total and its marks, full title and body, `blocked`), and the page shows it, the body as text it cannot edit. `gate.decide` from any client but the Desktop (`rule:<id>`, `extension:<id>`, `bot`, `discord`, `plan:<id>`, a run's hook) is refused and the gate stays pending. `gate.push_edit` and `gate.push_retry` are the Desktop's only. Check: Rust tests over each name, as `engine_tests.rs:1570` and `phone_web.rs:969`.
 - AC17: approval is bound to the folder: if the folder changed (a new commit or file) after the gate was made, the approval records nothing, pushes nothing and the gate stays pending with the new content (event `gate.updated`); if it changed after approval and before a retry (anything but the host's own commit of the listed work, with a clean folder), the retry pushes nothing and the gate is pending again with the new content. Check: Rust test, bare origin.
 - AC18 (manual, Windows and Linux): the same host push works with the user's own credential helper; Windows has no sandbox, so only the push path is checked. Not verified in the build.
-- AC19 (both paths): the shared push runs no hook of the folder (`checkout -b`, `commit`, `push` with `core.hooksPath` = an empty host folder and `--no-verify`), and refuses before any other git command, naming the key, when the folder's own config (scopes `local`, `worktree`) sets a key not on the allowlist of section 8.4: `core.worktree`, `include.path`, `credential.helper`, `commit.gpgsign`, `user.signingkey`, `remote.upstream.url`, a `*.gh-resolved` key and a `url.<x>.insteadof` each refuse. Check: Rust tests: a `pre-push` and a `post-checkout` hook that write a file do not run; a local `credential.helper` refuses with no push and no `gh` call; the same through `review.pr_create`.
+- AC19 (both paths): the shared push runs no hook of the folder (`checkout -b`, `commit`, `push` with `core.hooksPath` = an empty host folder and `--no-verify`), and refuses before any other git command, naming the key, when the folder's own config files (read with `--no-includes` from the host's own folder, and read again before `status`, `checkout`, `add`, `ls-remote`, `push` and `gh`/`glab`) set a key not on the allowlist of section 8.4: `core.worktree`, `include.path`, `credential.helper`, `commit.gpgsign`, `user.signingkey`, `url.<x>.insteadof`, a remote's `pushurl` and a remote named like an address each refuse; `remote.upstream.url`, `remote.origin.gh-resolved`, `core.hookspath` and `blame.*` do not. Check: Rust tests: a `pre-push` and a `post-checkout` hook that write a file do not run; a local `credential.helper` refuses with no push and no `gh` call; the same through `review.pr_create`.
 - AC20 (Q5): the PR title defaults to the root Task's title and the body to the stage's step answers (their summaries), or the Task's prompt when there are none, cut to 16 KiB; `gate.push_edit` changes them while the gate is pending; the phone approves the saved text. Check: Rust test and the e2e.
 - AC21 (M2, PM decision): a push whose changed paths include a CI path (section 8.5), among the first 50 or beyond, has `ci: true`; its approval by `phone:<name>` is refused (`Forbidden`, with a message that it is approved at the Desktop) and the gate stays pending; a rejection from the phone is recorded; the Desktop approves it. Check: Rust test with `.github/workflows/x.yml` changed.
 - AC22 (B4): an approval is bound to what the client showed. `gate.decide` on a push gate must carry all three of `head`, `stamp`, `textHash` equal to the gate's, or none; a mismatch or only some of them is refused (`InvalidArgs`), records nothing and leaves the gate pending with its current content; with none of the three it is accepted only when the gate's `rev` is 0 (never refreshed or edited since it was made). Check: Rust test `stale_phone_approval_after_update_is_refused` (the phone page approves with the values of an overview read before a `gate.push_edit`); e2e asserts the exact arguments of a push approval.
@@ -231,13 +231,33 @@ pub struct GatePushEdit { pub id: String, pub title: String, #[serde(default)] p
 
 ### 8.4 The folder's config allowlist and the pinned push
 
-**Allowlist, checked first.** The first git command in the folder is `git -C <folder> <hardened -c set> config --list --no-includes --show-scope --name-only`, with the hardened environment and a timeout. Every key of scope `local` or `worktree` must be one of: `core.repositoryformatversion`, `core.filemode`, `core.bare`, `core.logallrefupdates`, `core.ignorecase`, `core.precomposeunicode`, `core.symlinks`, `remote.origin.url`, `remote.origin.fetch`, `branch.<any>.remote`, `branch.<any>.merge`, `user.name`, `user.email`, `extensions.worktreeconfig`. Any other key refuses, naming it, with "push it by hand from Changes" (examples: `core.worktree` would make the host commit and push files outside the folder, such as `~/.ssh`; `include.path`, `credential.*`, `url.*`, `filter.*`, `commit.gpgsign`, `user.signingkey`, `remote.<other>.*`, `remote.origin.pushurl`, `*.gh-resolved`, a `<x>::` helper URL). The list is a `const` in `git/hardened.rs`. The global and system config stay as they are (`GIT_CONFIG_GLOBAL`/`SYSTEM` are not blanked): the user's credential helper lives there. The checks are on what the run can write, the folder's own config.
+**Allowlist, checked first (as built, `git/hardened.rs` `ALLOWED` and `allowed`).** The host finds the git folders itself (the first `.git` up from the folder, its `commondir`), without running git there, and reads each config file (`<common>/config`, `<gitdir>/config.worktree`, `<common>/config.worktree`) with `git config --file <f> --list --no-includes --name-only -z`, run from the host's own empty folder: git reads a repo's config with its includes as it starts, so an include of a pipe would hold any git run inside the repo. A config path that is not a plain file refuses. Then `git rev-parse --path-format=absolute --git-dir --git-common-dir` must name the same folders, else it refuses as `core.worktree / .git` (a `.git` file pointed elsewhere, `core.worktree`). Allowed keys:
+- `core.{repositoryformatversion, filemode, bare, logallrefupdates, ignorecase, precomposeunicode, symlinks, hookspath}` (`hookspath` is overridden by the host's own on every command);
+- `extensions.{worktreeconfig, refstorage, objectformat}`; `user.{name, email, username}`; `blame.*`;
+- `branch.<name>.*` except `pushremote`;
+- `remote.<name>.{url, fetch, gh-resolved, glab-resolved-head, glab-resolved-base}`, where `<name>` is letters, digits, `.`, `-`, `_` only: a remote named like an address would take that address over in `ls-remote` and `push`.
 
-**The hardened `-c` set** on every git command of the path: `-c core.hooksPath=<data>/no-hooks -c core.fsmonitor=false -c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always -c push.recurseSubmodules=no -c commit.gpgSign=false --no-optional-locks`, plus `-c core.sshCommand="ssh -o BatchMode=yes"` only when the user's global config has no `core.sshCommand`. `<data>/no-hooks` is an empty folder the host makes in its data folder (a run cannot write it).
+Any other key refuses, naming it, with "push it by hand from Changes, or remove that key". Why each kind is out: `core.worktree` would make the host commit and push files outside the folder (`~/.ssh`); `include.path`, `credential.*`, `url.*`, `filter.*`, `core.sshcommand`, a remote's `pushurl`, `receivepack`, `uploadpack`, `proxy`, `vcs`, `promisor`, `mirror`, `push`, and `extensions.partialclone` each run a program or move the login or the push; `commit.gpgsign`/`user.signingkey` are off by the fixed set. `remote.upstream.url` and `*.gh-resolved` are no longer refused (the first draft did; `gh` writes the second itself). Checked against the owner's 21 local repos: none is refused.
+
+**Rechecked.** The allowlist runs again (`Git::recheck`) just before `status`, `checkout -b`, `add`, `ls-remote`, `push` and `gh`/`glab`: a key written after the first check stops the push there. The global and system config stay as they are (`GIT_CONFIG_GLOBAL`/`SYSTEM` are not blanked): the user's credential helper lives there. The checks are on what the run can write, the folder's own config.
+
+**The hardened `-c` set** on every git command of the path: `-c core.hooksPath=<data>/no-hooks -c core.fsmonitor=false -c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always -c push.recurseSubmodules=no -c commit.gpgSign=false --no-optional-locks --no-replace-objects -c diff.ignoreSubmodules=dirty -c submodule.recurse=false` (never into a nested repo: its own config could run a filter), plus `-c core.sshCommand="ssh -o BatchMode=yes"` only when neither `GIT_SSH`/`GIT_SSH_COMMAND` nor any config scope names the user's own ssh command. `<data>/no-hooks` is an empty folder the host makes in its data folder (a run cannot write it).
 
 **The push.** `git <hardened> push --no-verify --porcelain <URL> <sha>:refs/heads/<b>`, with `--force-with-lease=refs/heads/<b>:` (create only: refused when `<b>` exists on origin). `<URL>` is origin's push address read again just before; it must equal the gate's `remote` once redacted, and be `https://`, `ssh://` or `user@host:`; anything else is `blocked`. `<sha>` is the approved head, or the host's commit of the listed work. The branch in the folder may hold later commits: they do not go.
 
-**LFS.** With hooks off, Git LFS uploads nothing. A tracked `.gitattributes` (`git ls-files -z -- ':(glob)**/.gitattributes'`, read as files) holding `filter=lfs` makes the gate `blocked` with "this repository uses Git LFS: push it from Changes". A local `filter.lfs.*` is refused by the allowlist.
+**LFS.** With hooks off, Git LFS uploads nothing. As built: `git check-attr -z --stdin filter` over the changed paths; any path with `filter` set (`lfs` or another, a new `.gitattributes` in the change included) makes the gate `blocked` ("push it from Changes"). A local `filter.lfs.*` is refused by the allowlist.
+
+### 8.7 As built (differences from 8.2 to 8.6)
+
+- **Address binding on both paths.** `ReviewOk.remote` holds origin's push address, redacted. `ReviewPrCreate.remote` sends it back; a missing or different one is refused ("update ikeTerm" / "look again"). An older Desktop cannot make a PR through a new host until it updates: on purpose.
+- **Nested repos.** A changed gitlink (mode 160000) between the merge base and the working tree makes the gate `blocked`.
+- **Paths on stdin.** `hash-object --stdin-paths`, `add --pathspec-from-file=- --pathspec-file-nul`, `check-attr --stdin`: no command-line limit (32K on Windows). A changed file whose name holds a line break makes the gate `blocked`.
+- **The stamp covers link targets** (`read_link` of each changed link): a link pointed elsewhere after the review is not pushed.
+- **One decision write.** `store.gate_decide_push` records the decision and `pushing` in one `UPDATE`.
+- **A gate of an ended run** is refused with `Exists` ("the run of this gate has ended").
+- **Retry record.** `push.done` and `push.failed` carry `retriedBy` when the push was a retry.
+- **`fetch::run_capped`.** stdin is written by its own thread; the output readers are waited for only until the deadline (2 s after the child exits), so a grandchild holding the pipe cannot hold the call.
+- **Old git.** `--path-format` needs git 2.31; an older git fails the folder check, and the host never pushes (blocked with git's message).
 
 ### 8.5 Forge and CI paths
 
@@ -272,6 +292,15 @@ AC owners: AC1, AC2 by T1a (Settings line T1a-ui, e2e T3); AC3-AC10, AC14-AC17, 
 
 ## 10. Risks and what is not guaranteed
 
+Known limits of the build (2026-12-10):
+- **Each branch is pushed once** by the host (create-only lease); later commits on it go from Changes.
+- **GitLab `include:`**: a CI file another CI file pulls in from elsewhere is not marked CI (by path only).
+- **git older than 2.31** never pushes from the host (`--path-format`).
+- **The hardened push never ran against a real remote** in the build: the tests rewrite origin's address to a bare repo through a test seam (`hardened::TEST_SEAM`) and use stub `gh`/`glab`. AC12 is the first real push.
+- **Windows and Linux were not run locally**; their CI runs the unit tests. AC18 is manual.
+- **Sandbox off, Windows, or `allow_unfenced` on**: a run can still push with the user's login.
+- **`gitlab.com` and plain-file tokens** stay readable or reachable by a fenced run until H2c (IKE-274).
+
 Not guaranteed by H2b:
 - **Unfenced runs.** With the sandbox off, on Windows (no sandbox), or with `allow_unfenced` on, a run is the user: it reads the keychain, `~/.git-credentials`, `~/.config/gh/hosts.yml`, and can push by itself. AC1's "no credential" holds for fenced runs only.
 - **Tokens in plain files and open domains.** `gitlab.com` stays reachable; a token in `~/.git-credentials`, in `hosts.yml` without a keyring, or in `~/.npmrc` (with `registry.npmjs.org` open) is readable by a fenced run until H2c (IKE-274). A user who adds `github.com` back gives a run that reach again (still without a token).
@@ -282,7 +311,7 @@ Not guaranteed by H2b:
 Risks:
 - **The run writes the folder the host pushes from.** The allowlist, hooks off, the fixed `-c` set, the pinned create-only push to the re-read address and the cleaned environment cover the known ways to run a program or move the login; the approver must still read the push address. A clean-clone push (8.1 option c) is the stronger answer.
 - **One push per branch.** The create-only rule means the host pushes a branch once; a second push stage on the same branch is refused (the user pushes later commits from Changes). This narrows Q1 in practice; the PM may want to hear it.
-- **False refusals.** Real repositories often hold other local keys (`pull.rebase`, `core.autocrlf` on Windows, `lfs.*`, editor keys under `branch.<x>.*`, `core.hookspath` set by hook managers, `remote.origin.gh-resolved` that `gh` itself writes when used by hand). Their push is refused, naming the key, on both paths; the user pushes from Changes or removes the key. The `const` is the knob.
+- **False refusals.** A repository may hold other local keys (`pull.rebase`, `core.autocrlf` on Windows, `lfs.*`); its push is refused, naming the key, on both paths. As built, `core.hookspath`, `blame.*`, `branch.<x>.*` and the forges' `*-resolved*` marks are allowed, and none of the owner's 21 repos is refused; the user pushes from Changes or removes the key. The `const` is the knob.
 - **The hand path changed** (PM decision): no hooks, no push to a branch already on origin, no LFS, exact forge host (GitHub Enterprise only when `gh` is logged in to it), no `-u` (the upstream is written as config instead).
 - **The phone approves from a smaller screen.** It shows the whole payload but cannot edit the text; CI pushes are the Desktop's; the PIN, the `lan` and lock rules, `refuse_unattended` and the binding of AC22 hold. An older Desktop approves a push gate only while `rev` is 0.
 - **Model text goes into a pull request.** The body defaults to the run's answer, which could hold something the run read. It is shown in full on both screens and editable at the Desktop. No secret scanner (out of scope).
@@ -291,3 +320,40 @@ Risks:
 - **The gate payload size:** every list is capped (50 commits, 50 paths, 16 KiB body), so 20 gates fit a 1 MiB frame.
 
 Security review: **required**, again on the build (T1a, T1b).
+
+## 11. Acceptance status (2026-12-10, after the build)
+
+"Met" names the test that covers the AC. The architect did not run them; their pass state is the EM's report of the build. Rust tests are in `src-tauri/src` (file shown once per AC); e2e in `e2e/push-gate.spec.ts` unless named.
+
+| AC | Status | Covered by |
+| --- | --- | --- |
+| AC1 | met | `runtime/claude/tests.rs` `a_headless_run_is_given_no_forge_login_when_gh_would_print_a_token`; `claude/interactive.rs` `an_interactive_run_is_given_no_forge_login_when_gh_would_print_a_token` |
+| AC2 | met | `sandbox.rs` `the_default_list_holds_no_forge_login_or_api_and_the_anonymous_downloads`, `a_list_saved_before_loses_the_two_names_once_and_says_so_and_a_readded_name_stays`; `e2e/app.spec.ts` "Settings > Agent: the names a host dropped…". The two real-sandbox tests now use `codeload.github.com` and are `#[ignore]` (not run) |
+| AC3 | met | `tasks/push_tests.rs` `a_push_stage_waits_at_a_gate_that_shows_what_will_go_and_the_desktop_approval_pushes_it`; `git/review/tests.rs` `a_branch_holds_its_commits_and_the_work_not_committed_against_origins_default` (origin `https://u:tok@host/o/r.git`) |
+| AC4 | met | `a_push_stage_waits_at_a_gate…`, `rejecting_a_push_gate_ends_the_stage_not_pushed_and_the_run_goes_on` |
+| AC5 | met | `allowlist_refuses_core_worktree_and_pushes_approved_sha_only`; `a_push_stage_waits_at_a_gate…` |
+| AC6 | met | `a_branch_the_host_would_push_to_is_refused_when_it_is_a_base_not_a_name_or_already_on_origin` |
+| AC7 | met | `a_push_stage_waits_at_a_gate…` (desktop); `phone_web.rs` `a_phone_sees_the_whole_push_gate_and_its_approval_is_bound_to_what_it_showed` (phone); `the_desktops_pull_request_goes_through_the_same_hardened_push_and_logs_who_asked` (`review.pr_created.by`) |
+| AC8 | met | `where_no_fence_holds_a_phone_cannot_approve_a_push_gate` |
+| AC9 | met | `a_push_that_fails_leaves_the_gate_approved_and_a_retry_finishes_it`; `a_push_that_fails_keeps_the_branch_local_and_a_retry_runs_only_what_is_left`; `a_retry_after_the_push_landed_makes_the_pull_request_even_if_the_folder_moved_on` |
+| AC10 | met | `a_folder_with_other_work_going_in_it_is_not_pushed`; `store.rs` `a_push_gates_own_run_and_its_tasks_do_not_make_the_folder_busy` |
+| AC11 | met | `src/lib/pushGate.check.ts`; e2e: the dialog, no inline Approve, pushing, rejected, failed/retry, host not connected, keyboard tests |
+| AC12 | manual | phase QA round; not run |
+| AC13 | manual | phase QA round; not run |
+| AC14 | met | `a_push_stage_waits_at_a_gate…`, `rejecting_a_push_gate…`, `a_push_stage_with_nothing_to_push_makes_no_gate` |
+| AC15 | met | existing `engine_tests.rs`; `host_proto/tests.rs` `a_push_gate_and_its_commands_round_trip_and_what_is_off_has_no_key`; `store.rs` `a_gate_from_before_the_push_column_reads_without_a_push_and_a_push_gate_keeps_its_payload`; e2e "a push gate offers the dialog and no inline Approve, while a plain stage gate keeps…" |
+| AC16 | met | `a_phone_sees_the_whole_push_gate…`; `host/tests.rs` `a_gate_is_decided_only_by_a_connection_that_said_desktop_and_the_push_carries_the_gate` |
+| AC17 | met | `a_folder_that_changed_since_the_gate_refreshes_it_and_the_approval_records_nothing`; `a_commit_with_a_path_the_stamp_did_not_cover_is_refused`; `a_link_pointed_elsewhere_after_the_review_is_not_pushed` |
+| AC18 | manual | Windows and Linux; not run |
+| AC19 | met | `hardened.rs` `the_allowlist_takes_what_real_repos_set_and_nothing_that_runs_a_program_or_moves_the_push`, `a_key_written_after_the_check_is_found_by_the_check_again`; `a_folder_whose_config_sets_a_key_off_the_allowlist_is_read_as_blocked_and_nothing_else`; `a_config_key_written_during_the_push_stops_the_pull_request`; `a_blocked_push_gate_clears_when_checked_again_and_its_push_runs_no_hook`; `the_desktops_pull_request_goes_through_the_same_hardened_push…` |
+| AC20 | met | `the_default_body_is_what_the_steps_said_else_the_tasks_words_cut_to_16_kib`; e2e "editing the title, the body and the new branch name then approving…" |
+| AC21 | met | `a_push_that_changes_ci_files_is_refused_from_the_phone_and_approved_at_the_desktop`; `ci_paths_are_marked_whatever_their_case_and_other_paths_are_not`; e2e CI mark tests |
+| AC22 | met | `stale_phone_approval_after_update_is_refused`; `a_phone_sees_the_whole_push_gate…`; e2e "approving a push gate sends the head, the stamp and the text hash…" |
+| AC23 | met | `a_clean_filter_of_the_folder_is_not_run_when_a_gate_is_built`; `a_filter_written_after_the_open_stops_the_push_before_add`; `a_nested_repo_with_a_clean_filter_is_not_entered_and_blocks_the_push` |
+| AC24 | met | `a_slow_git_holds_neither_another_runs_pass_nor_another_gate`; `an_include_of_a_pipe_is_refused_at_once` |
+| AC25 | met | `the_forge_is_the_exact_host_of_both_addresses_and_another_host_only_with_a_login`; `a_push_address_is_https_ssh_or_scp_and_its_host_and_repo_are_exact` |
+| AC26 | met (macOS) | `the_hosts_tools_get_no_variable_that_steers_git_and_never_wait_for_a_prompt`; `a_program_is_found_by_absolute_path_never_in_the_folder_or_a_relative_entry`; `fetch.rs` `a_grandchild_holding_the_pipe_does_not_hold_the_call`; `redact_takes_out_userinfo_and_query_tokens_and_leaves_scp_addresses`. Windows and Linux: CI only |
+| AC27 | met | `a_repository_that_uses_git_lfs_is_blocked`; `a_new_gitattributes_with_a_filter_in_the_change_blocks_the_push` |
+| AC28 | met | `a_blocked_push_gate_clears_when_checked_again_and_its_push_runs_no_hook`; e2e "a blocked push gate shows the reason with Approve off, and Kiểm tra lại…" |
+
+Also covered, beyond the ACs: `a_push_gate_of_a_run_that_ended_is_not_approved` (`Exists`), `work_in_a_linked_worktree_of_the_repo_holds_the_push`, `a_resumed_run_asks_again_at_a_push_gate_its_cancel_settled`, `a_replace_ref_does_not_change_what_a_gate_shows`, `a_file_git_converts_on_commit_is_pushed`; e2e "the review box shows the host's redacted push address and sends the same string back…".
