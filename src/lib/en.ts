@@ -2642,6 +2642,17 @@ export const en: Record<string, string> = {
   "Chỉ chạy khi có hàng rào": "Only run when fenced",
   "Cho chạy tự động khi không có hàng rào": "Allow unattended runs without a fence",
   "Chạy không có hàng rào": "Ran without a fence",
+  "Mô phỏng điện thoại": "Phone simulator",
+  "Thiết bị": "Device",
+  iPhone: "iPhone",
+  Android: "Android",
+  "Đóng mô phỏng điện thoại": "Close the phone simulator",
+  "Đổi độ rộng panel mô phỏng": "Resize the simulator panel",
+  "Đang đọc trạng thái trang điện thoại…": "Reading the phone page's state…",
+  "Trang điện thoại chưa chạy. Bật nó ở Cài đặt › Tích hợp › Phone, rồi mở lại mô phỏng.":
+    "The phone page is not running. Turn it on in Settings › Integrations › Phone, then open the simulator again.",
+  "Nhập mã ghép cặp app đang hiện (Cài đặt › Tích hợp › Phone). Đóng mô phỏng là thiết bị này mất; thu hồi nó ở đó nếu cần. Duyệt ở đây tính như duyệt từ điện thoại. Mô phỏng chỉ thử logic và giao diện, không thay cho máy thật hay mạng thật.":
+    "Type the pairing code the app shows (Settings › Integrations › Phone). Closing the simulator removes this device; revoke it there if needed. An approval here counts as one from a phone. The simulator tests logic and UI; it does not replace a real phone or a real network.",
   "Khi host không rào được lần chạy (sandbox tắt, Windows, hoặc Linux thiếu sandbox), host từ chối việc bạn không tự bấm trên máy tính: rule của monitor, duyệt từ điện thoại hoặc Discord, bot hỏi đáp. Bật mục này nếu bạn chấp nhận rủi ro đó.":
     "When the host cannot fence a run (sandbox off, Windows, or Linux without a sandbox), it refuses work you did not start by hand at the computer: monitor rules, approvals from the phone or Discord, and the bot's questions. Turn this on if you accept that risk.",
   "Host này chưa có lựa chọn này. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":

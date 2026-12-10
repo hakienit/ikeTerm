@@ -58,7 +58,7 @@ type Props = {
 };
 
 /** A native webview can only sit above the app's HTML, so it hides while a dialog or menu is open. */
-function useOverlayOpen() {
+export function useOverlayOpen() {
   const query = () => !!document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]');
   const [open, setOpen] = useState(query);
   useEffect(() => {

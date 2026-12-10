@@ -7,6 +7,7 @@ import {
   GitCompare,
   FileText,
   Globe,
+  Smartphone,
   Zap,
   History,
   LayoutDashboard,
@@ -62,6 +63,8 @@ type Props = {
   onToggleBot: () => void;
   browser: boolean;
   onToggleBrowser: () => void;
+  phoneSim: boolean;
+  onTogglePhoneSim: () => void;
   /** The Quick actions panel for the active tab. */
   quick: boolean;
   onToggleQuick: () => void;
@@ -102,6 +105,8 @@ export function TopBar({
   onToggleBot,
   browser,
   onToggleBrowser,
+  phoneSim,
+  onTogglePhoneSim,
   quick,
   onToggleQuick,
   preview,
@@ -253,6 +258,16 @@ export function TopBar({
             <Button variant="ghost" size="icon-sm" aria-pressed={browser} aria-label={tr("Trình duyệt")} title={tr("Trình duyệt")} onClick={onToggleBrowser}>
               <Globe />
             </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-pressed={phoneSim}
+              aria-label={tr("Mô phỏng điện thoại")}
+              title={tr("Mô phỏng điện thoại")}
+              onClick={onTogglePhoneSim}
+            >
+              <Smartphone />
+            </Button>
             <Button variant="ghost" size="icon-sm" aria-pressed={quick} aria-label={tr("Thao tác nhanh")} title={tr("Thao tác nhanh")} onClick={onToggleQuick}>
               <Zap />
             </Button>
@@ -319,6 +334,10 @@ export function TopBar({
                 <DropdownMenuItem onSelect={onToggleBrowser}>
                   <Globe />
                   {tr("Trình duyệt")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onTogglePhoneSim}>
+                  <Smartphone />
+                  {tr("Mô phỏng điện thoại")}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={onToggleQuick}>
                   <Zap />

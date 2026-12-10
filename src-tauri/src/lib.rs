@@ -9,6 +9,8 @@ mod agents;
 #[cfg(feature = "gui")]
 mod browser;
 #[cfg(feature = "gui")]
+mod phone_sim;
+#[cfg(feature = "gui")]
 mod claude;
 #[cfg(feature = "gui")]
 mod claude_admin;
@@ -450,6 +452,9 @@ pub fn run() {
             activity::session_activity,
             activity::listening_ports,
             browser::browser_show,
+            phone_sim::phone_sim_show,
+            phone_sim::phone_sim_hide,
+            phone_sim::phone_sim_close,
             browser::browser_navigate,
             browser::browser_url,
             browser::browser_bounds,

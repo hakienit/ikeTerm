@@ -2021,6 +2021,29 @@ mod tests {
     }
 
     #[test]
+    fn a_run_from_before_the_fence_column_reads_as_unknown_and_a_new_one_keeps_what_was_set() {
+        let d = dir("fenced");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", MIGRATIONS.len() - 1).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at) VALUES ('ex-old', 'tk-old', 1, 's', 'running', 'running', 'x')", []).unwrap();
+        }
+        let s = Store::open(&d).expect("the older database opens and is brought up to date");
+        let old = s.execution_get("ex-old").unwrap().unwrap();
+        assert_eq!(old.fenced, None, "a run from before says nothing about a fence");
+        let t = s.task_create(&new_task("t"), &Decider::desktop()).unwrap();
+        let run = s.execution_create_with(&t.id, "run:ex", "claude", RunMode::Headless, None).unwrap();
+        assert_eq!(s.execution_get(&run.id).unwrap().unwrap().fenced, None, "nothing is claimed until the host says");
+        s.execution_fenced_set(&run.id, false).unwrap();
+        assert_eq!(s.execution_get(&run.id).unwrap().unwrap().fenced, Some(false));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_run_of_a_runtime_keeps_its_session_cost_result_and_refused_tools_and_a_terminal_run_reads_as_before() {
         let d = dir("runtime");
         let s = Store::open(&d).unwrap();

@@ -6,6 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ConfirmHost, confirmDialog } from "@/components/ConfirmHost";
 import { BrowserPanel } from "@/components/BrowserPanel";
+import { PhoneSimPanel } from "@/components/PhoneSimPanel";
 import { QuickActionsPanel, type QuickRun } from "@/components/QuickActionsPanel";
 import { IS_DEV_APP } from "@/lib/dev";
 import { actionsFor, fill, modeOf } from "@/lib/quickActions";
@@ -1024,6 +1025,7 @@ export default function App() {
   const [monitorOpen, toggleMonitor] = useStoredToggle("iketerm.monitorOpen");
   // a link opened in ikeTerm's browser from a terminal opens the panel, and a file shown in ikePreview its own
   const [browserOpen, toggleBrowser] = useStoredToggle("iketerm.browserOpen", "iketerm:browse");
+  const [phoneSimOpen, togglePhoneSim] = useStoredToggle("iketerm.phoneSimOpen");
   const [quickOpen, toggleQuick] = useStoredToggle("iketerm.quickOpen");
   const [quickRecent, setQuickRecent] = useState<QuickRun[]>([]);
   const [previewOpen, togglePreview] = useStoredToggle("iketerm.previewOpen", "iketerm:preview");
@@ -1034,6 +1036,7 @@ export default function App() {
     { key: "monitor", name: "Monitor", open: monitorOpen, close: toggleMonitor },
     { key: "bot", name: "Bot", open: botOpen, close: toggleBot },
     { key: "browser", name: tr("Trình duyệt"), open: browserOpen && !settingsOpen, close: toggleBrowser },
+    { key: "phonesim", name: tr("Mô phỏng điện thoại"), open: phoneSimOpen && !settingsOpen, close: togglePhoneSim },
     { key: "preview", name: "ikePreview", open: previewOpen && !settingsOpen, close: togglePreview },
     { key: "quick", name: tr("Thao tác nhanh"), open: quickOpen && !settingsOpen, close: toggleQuick },
   ];
@@ -1337,6 +1340,8 @@ export default function App() {
               onToggleBot={toggleBot}
               browser={browserOpen}
               onToggleBrowser={toggleBrowser}
+              phoneSim={phoneSimOpen}
+              onTogglePhoneSim={togglePhoneSim}
               quick={quickOpen}
               onToggleQuick={toggleQuick}
               preview={previewOpen}
@@ -1575,6 +1580,7 @@ export default function App() {
               onSkill={() => active && setSkillDlg({ job: null, tab: active })}
             />
           )}
+          {phoneSimOpen && !settingsOpen && <PhoneSimPanel onClose={togglePhoneSim} />}
           {browserOpen && !settingsOpen && <BrowserPanel pids={shown.flatMap((t) => (t.pid ? [t.pid] : []))} onClose={toggleBrowser} />}
         </div>
         <JumpDialog
