@@ -646,7 +646,10 @@ mod service {
         wait_until(15, "the exit event", || matches!(c.recv_event(Duration::from_millis(100)), Ok(Event::Exit { code: Some(4), .. })));
         let list: ListOk = c.call(Command::List(Empty {})).unwrap();
         assert_eq!((list.sessions[0].observed, list.sessions[0].exit_code), (Observed::Exited, Some(4)));
-        let tail: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 50 })).unwrap();
+        // the exit is sent to the clients before it is written to the log (session.rs): the log line follows shortly
+        let tail = || -> EventsTailOk { c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 50 })).unwrap() };
+        wait_until(5, "session.exited in the log", || tail().events.iter().any(|e| e["type"] == "session.exited"));
+        let tail = tail();
         let kinds: Vec<&str> = tail.events.iter().filter_map(|e| e["type"].as_str()).collect();
         assert!(kinds.contains(&"host.started") && kinds.contains(&"session.exited"), "{kinds:?}");
         // the timeline's page (IKE-197): filtered by the start of the type and by words, on the host

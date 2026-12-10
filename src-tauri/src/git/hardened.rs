@@ -617,7 +617,9 @@ mod tests {
         let raw = std::env::join_paths([PathBuf::from("bin"), inside.clone(), outside.clone()]).unwrap();
         let kept = path_without(&raw, &root.join("repo"));
         assert_eq!(kept, vec![outside.clone()]);
-        assert_eq!(find_program("tool", &kept, &root.join("repo")).unwrap(), outside.join(name));
+        // Windows names the file with PATHEXT's spelling (`tool.EXE`); its file names do not differ by case
+        let found = find_program("tool", &kept, &root.join("repo")).unwrap();
+        assert!(found.to_string_lossy().eq_ignore_ascii_case(&outside.join(name).to_string_lossy()), "{found:?}");
         assert!(find_program("nope-not-here", &kept, &root.join("repo")).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }

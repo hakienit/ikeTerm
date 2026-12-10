@@ -291,7 +291,9 @@ pub fn branch_for(title: &str, fallback: &str) -> String {
 }
 
 /// Why the host does not push to `name`: not a branch name, origin's default or the base, or a branch origin has (as the last fetch knows).
-pub fn branch_refusal(g: &Git, top: &str, base: &str, name: &str) -> Option<String> {
+/// `at`: the commit the host would push as it is; origin's branch already there (an earlier push of it, which git 2.56 records in the
+/// remote-tracking ref) is no refusal: `ls-remote` then skips the push.
+pub fn branch_refusal(g: &Git, top: &str, base: &str, name: &str, at: Option<&str>) -> Option<String> {
     if name.is_empty() {
         return Some(tr("Cần tên nhánh", "A branch name is needed"));
     }
@@ -307,7 +309,9 @@ pub fn branch_refusal(g: &Git, top: &str, base: &str, name: &str) -> Option<Stri
     if [base.to_owned(), short(base), default.clone(), short(&default)].iter().any(|b| !b.is_empty() && b == name) {
         return Some(tr(format!("Host không bao giờ push vào {name}, nhánh gốc của origin"), format!("The host never pushes to {name}, a base branch of origin")));
     }
-    if g.git(top, &["rev-parse", "-q", "--verify", &format!("refs/remotes/origin/{name}")], READ_SECS).is_ok() {
+    if let Ok(there) = g.git(top, &["rev-parse", "-q", "--verify", &format!("refs/remotes/origin/{name}")], READ_SECS)
+        && Some(there.as_str()) != at
+    {
         return Some(tr(format!("Nhánh {name} đã có trên origin: push tay từ Changes"), format!("The branch {name} is already on origin: push it by hand from Changes")));
     }
     None
@@ -368,7 +372,8 @@ fn fill(p: &mut PushGate, data: &Path, path: &str, text: &PushText) -> Result<()
     if let Some(why) = r.blocked {
         return Err(why);
     }
-    if let Some(why) = branch_refusal(&g, top, &base, &p.branch) {
+    let clean = r.files.iter().all(|f| !f.uncommitted);
+    if let Some(why) = branch_refusal(&g, top, &base, &p.branch, clean.then_some(r.head.as_str())) {
         return Err(why);
     }
     if !hardened::remote_ok(&push) {
@@ -524,7 +529,9 @@ fn push_steps(data: &Path, path: &str, ask: &PrAsk, committed: &mut Option<Strin
         }
         b
     };
-    if let Some(why) = branch_refusal(&g, top, ask.base, &branch) {
+    // as it is: the approved head, or the host's own commit of it
+    let at = if ours { committed.as_deref() } else { clean.then_some(head.as_str()) };
+    if let Some(why) = branch_refusal(&g, top, ask.base, &branch, at) {
         return Err(why.into());
     }
     let (forge, repo) = forge(&g, top)?;
@@ -662,7 +669,7 @@ pub fn check_branch(data: &Path, path: &str, base: &str, name: &str) -> Option<S
         Err(why) => return Some(why),
     };
     match g.git(path, &["rev-parse", "--show-toplevel"], READ_SECS) {
-        Ok(top) => branch_refusal(&g, &top, base, name),
+        Ok(top) => branch_refusal(&g, &top, base, name, None),
         Err(why) => Some(why),
     }
 }

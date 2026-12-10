@@ -182,9 +182,13 @@ fn a_branch_the_host_would_push_to_is_refused_when_it_is_a_base_not_a_name_or_al
     let Opened::Ready(g) = hardened::open(&repo.data, &repo.work).unwrap() else { panic!("refused") };
     run(repo.path(), &["update-ref", "refs/remotes/origin/taken", "HEAD"]);
     for no in ["main", "origin/main", "", "-x", "a..b", "@{-1}", "a b", "taken", "x.lock"] {
-        assert!(branch_refusal(&g, &repo.work, "origin/main", no).is_some(), "{no:?}");
+        assert!(branch_refusal(&g, &repo.work, "origin/main", no, None).is_some(), "{no:?}");
     }
-    assert_eq!(branch_refusal(&g, &repo.work, "origin/main", "fix/ok"), None);
+    assert_eq!(branch_refusal(&g, &repo.work, "origin/main", "fix/ok", None), None);
+    // origin's branch at the very commit the host would push (an earlier push of it) is no refusal; at another commit it is
+    let head = out(repo.path(), &["rev-parse", "HEAD"]);
+    assert_eq!(branch_refusal(&g, &repo.work, "origin/main", "taken", Some(&head)), None);
+    assert!(branch_refusal(&g, &repo.work, "origin/main", "taken", Some(&"0".repeat(40))).is_some());
     assert!(branch_for("Flow wf: IKE-9 fix the login!", "wr-abc123def").starts_with("iketerm/flow-wf-ike-9-fix-the-login-123def"));
     assert_eq!(branch_for("Đ", ""), "iketerm/push");
 }
