@@ -2655,6 +2655,11 @@ export const en: Record<string, string> = {
   "Host sẽ từ chối mọi lần chạy tác tử cho tới khi có hàng rào.": "The host will refuse every agent run until it is fenced.",
   "Host sẽ từ chối lần chạy này": "The host will refuse this run",
   "Chỉ chạy khi có hàng rào": "Only run when fenced",
+  "Biến môi trường được truyền": "Environment variables passed",
+  "Một lần chạy tác tử bắt đầu từ môi trường rỗng và chỉ nhận PATH, HOME, ngôn ngữ, proxy và chứng chỉ mạng, đường dẫn toolchain, cùng các biến dưới đây (mỗi dòng một tên). Giá trị lấy từ môi trường của host, nên host mở từ Finder hay autostart có thể không có biến đó. Tên giống khoá bí mật (TOKEN, SECRET, KEY...) hoặc của dịch vụ (AWS_, GH_...) bị từ chối. Terminal không đổi.":
+    "An agent run starts from an empty environment and receives only PATH, HOME, the language, proxy and network certificates, toolchain paths, and the variables below (one name per line). Values come from the host's own environment, so a host started from Finder or at login may not have a variable. A name that looks like a secret (TOKEN, SECRET, KEY...) or belongs to a service (AWS_, GH_...) is refused. Terminals do not change.",
+  "Lưu biến": "Save variables",
+  "{n} biến môi trường của host không được truyền cho lần chạy này": "{n} environment variables of the host were not passed to this run",
   "Cho chạy tự động khi không có hàng rào": "Allow unattended runs without a fence",
   "Chạy không có hàng rào": "Ran without a fence",
   "Mô phỏng điện thoại": "Phone simulator",

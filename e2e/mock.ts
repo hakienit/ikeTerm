@@ -131,7 +131,14 @@ export type Fake = {
   api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
   /** The phone page (Phase 7, D1) as the host reports it. Absent: the host has no cap `phone.web`. A code is used by a phone at the second `phone_web_status` after `phone_web_pair`. */
   /** The fence of the runs (IKE-202) as `sandbox_get` tells it; absent: fenced, the default list; null: a host without the cap `sandbox`. */
-  sandbox?: { off?: boolean; domains?: string[]; missing?: string | null; onlyFenced?: boolean | null; allowUnfenced?: boolean } | null;
+  sandbox?: {
+    off?: boolean;
+    domains?: string[];
+    missing?: string | null;
+    onlyFenced?: boolean | null;
+    allowUnfenced?: boolean;
+    envExtra?: string[] | null;
+  } | null;
   /** The host's event log (IKE-197), any order; absent: empty; null: a host without the cap `events.page`. */
   notes?: any[] | null;
   loads?: Record<string, { headless: number; dirs?: string[] }>;
@@ -844,15 +851,21 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           missing: sb.missing ?? null,
           ...(sb.onlyFenced === null ? {} : { onlyFenced: !!sb.onlyFenced }),
           allowUnfenced: !!sb.allowUnfenced,
+          // envExtra null: a host before IKE-272, which does not have it
+          ...(sb.envExtra === null ? {} : { envExtra: sb.envExtra ?? [] }),
         };
       },
       sandbox_set: (a) => {
+        // the host refuses a name that looks like a secret (IKE-272)
+        const bad = (a.envExtra ?? []).find((n: string) => /TOKEN|SECRET|PASSW|_KEY$/i.test(n));
+        if (bad) throw `not added to the environment of a run: ${bad} (looks like a secret)`;
         state.sandbox = {
           ...(state.sandbox ?? {}),
           off: a.off,
           domains: a.domains,
           ...(state.sandbox?.onlyFenced === null ? {} : { onlyFenced: a.onlyFenced }),
           allowUnfenced: !!a.allowUnfenced,
+          ...(state.sandbox?.envExtra === null ? {} : { envExtra: a.envExtra ?? [] }),
         };
         return handlers.sandbox_get({});
       },

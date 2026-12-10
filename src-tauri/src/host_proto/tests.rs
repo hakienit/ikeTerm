@@ -29,6 +29,7 @@ fn every_command_has_the_wire_shape_of_the_spec_and_comes_back_equal() {
         cwd: Some("/r/app".into()),
         env: BTreeMap::from([("CLAUDE_CONFIG_DIR".to_string(), "/p".to_string())]),
         env_remove: vec!["ANTHROPIC_API_KEY".into()],
+        allow_env: None,
     };
     let cases = vec![
         (
@@ -380,6 +381,7 @@ fn a_task_and_its_execution_are_camel_case_on_the_wire() {
         run_phase: None,
         decided_by: None,
         fenced: None,
+        env_dropped: None,
     };
     let v = serde_json::to_value(&e).unwrap();
     assert_eq!((v["taskId"].as_str(), v["observed"].as_str(), v["claudeSession"].is_null()), (Some("tk-1"), Some("lost"), true));

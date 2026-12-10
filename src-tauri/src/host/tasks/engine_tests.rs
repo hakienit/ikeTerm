@@ -1564,7 +1564,7 @@ fn where_no_fence_holds_only_the_desktop_starts_work_and_a_phone_approval_leaves
     let (t, log, d) = rig("unfenced");
     let task = t.create(&NewTask { title: "T".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
     let (gate, _) = t.store.gate_ensure(&task.id, GateKind::BeforeRun, None).unwrap();
-    let set = |allow: bool| sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: allow }).unwrap();
+    let set = |allow: bool| sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: allow, env_extra: None }).unwrap();
     set(false);
     for by in ["discord", "rule:m", "phone:p", "extension:e", ""] {
         assert_eq!(t.refuse_unattended(by, "run").unwrap_err().code, ErrorCode::Forbidden, "{by:?}");

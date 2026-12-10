@@ -437,7 +437,7 @@ impl LinkCore {
     /// the id (the page was reloaded) is only attached to. Returns the process id.
     pub fn spawn(&self, id: &str, cols: u16, rows: u16, l: &Launch) -> Result<Option<u32>, String> {
         self.check()?;
-        let spawn = Spawn { session: id.to_string(), cols, rows, argv: l.argv.clone(), cwd: Some(l.cwd.to_string_lossy().into_owned()), env: l.env.clone(), env_remove: l.env_remove.clone() };
+        let spawn = Spawn { session: id.to_string(), cols, rows, argv: l.argv.clone(), cwd: Some(l.cwd.to_string_lossy().into_owned()), env: l.env.clone(), env_remove: l.env_remove.clone(), allow_env: None };
         let pid = match self.client.call::<SpawnOk>(Command::Spawn(spawn)) {
             Ok(ok) => ok.pid,
             Err(crate::host::client::ClientError::Failed(e)) if e.code == ErrorCode::Exists => {
@@ -1393,8 +1393,8 @@ pub fn sandbox_get(link: State<HostLink>, host_id: Option<String>) -> Result<Opt
     link.core_for(host_id.as_deref())?.sandbox_get()
 }
 #[tauri::command(async)]
-pub fn sandbox_set(link: State<HostLink>, host_id: Option<String>, off: bool, domains: Vec<String>, only_fenced: bool, allow_unfenced: Option<bool>) -> Result<SandboxState, String> {
-    link.core_for(host_id.as_deref())?.sandbox_set(SandboxSet { off, domains, only_fenced, allow_unfenced: allow_unfenced.unwrap_or(false) })
+pub fn sandbox_set(link: State<HostLink>, host_id: Option<String>, off: bool, domains: Vec<String>, only_fenced: bool, allow_unfenced: Option<bool>, env_extra: Option<Vec<String>>) -> Result<SandboxState, String> {
+    link.core_for(host_id.as_deref())?.sandbox_set(SandboxSet { off, domains, only_fenced, allow_unfenced: allow_unfenced.unwrap_or(false), env_extra })
 }
 #[tauri::command(async)]
 pub fn phone_web_status(link: State<HostLink>) -> Result<PhoneWebState, String> {

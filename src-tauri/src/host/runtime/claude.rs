@@ -140,6 +140,8 @@ pub struct CommandSpec {
     /// Set in the environment of the process, on top of the host's; and taken out of it.
     pub env: BTreeMap<String, String>,
     pub env_remove: Vec<String>,
+    /// Names of the host's variables the run is given beside the built-in list (`envallow`), from the Settings.
+    pub env_extra: Vec<String>,
     pub cwd: String,
     /// What goes to its stdin: the prompt.
     pub stdin: String,
@@ -281,7 +283,7 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         Some(notes) => format!("{}{NOTES_START}{notes}{NOTES_END}", req.prompt),
         None => req.prompt.clone(),
     };
-    Ok(CommandSpec { program: launcher.program.clone(), args, env, env_remove, cwd: req.cwd.clone(), stdin })
+    Ok(CommandSpec { program: launcher.program.clone(), args, env, env_remove, env_extra: vec![], cwd: req.cwd.clone(), stdin })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -529,9 +531,11 @@ fn reap_orphans(dir: &Path) {
     }
 }
 
-fn start_process(spec: &CommandSpec) -> std::io::Result<std::process::Child> {
+/// Starts the process with an empty environment, then the host's variables `envallow` lets through, then what the request sets (IKE-272).
+fn start_process(spec: &CommandSpec, host_env: Vec<(std::ffi::OsString, std::ffi::OsString)>) -> std::io::Result<std::process::Child> {
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args).current_dir(&spec.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.env_clear().envs(host_env);
     for k in &spec.env_remove {
         cmd.env_remove(k);
     }
@@ -765,6 +769,7 @@ impl RuntimeAdapter for ClaudeAdapter {
             },
         };
         let mut spec = build(&launcher, &req)?;
+        spec.env_extra = self.data_dir.as_deref().map(|d| sandbox::load(d).env_extra.unwrap_or_default()).unwrap_or_default();
         // fenced from the host's files (IKE-202): the last --settings, after anything of the request's
         if let Some(dir) = &self.data_dir {
             spec.args.extend(["--settings".into(), sandbox::settings(dir).to_string()]);
@@ -785,13 +790,18 @@ impl RuntimeAdapter for ClaudeAdapter {
         let (ready, started) = mpsc::channel::<Result<(), String>>();
         std::thread::Builder::new()
             .name(format!("claude-run-{execution}"))
-            .spawn(move || match start_process(&spec) {
+            .spawn(move || {
+                // `vars_os`, not `vars`: a name or a value that is not UTF-8 must not panic the host
+                let built = envallow::clean_env(std::env::vars_os(), &spec.env_extra, cfg!(windows));
+                match start_process(&spec, built.env) {
                 Ok(child) => {
                     let _ = ready.send(Ok(()));
+                    sink.event(RunEvent::EnvDropped { names: built.dropped });
                     run_process(spec, execution, max, timing, dir, sink, flag, child)
                 }
                 Err(e) => {
                     let _ = ready.send(Err(e.to_string()));
+                }
                 }
             })
             .map_err(|e| RuntimeError::Spawn(e.to_string()))?;
@@ -805,6 +815,7 @@ impl RuntimeAdapter for ClaudeAdapter {
 
 pub mod interactive;
 mod agentfile;
+pub mod envallow;
 pub mod sandbox;
 #[cfg(test)]
 mod tests;

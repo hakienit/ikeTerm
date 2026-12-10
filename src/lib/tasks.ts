@@ -132,6 +132,8 @@ export type Execution = {
   decidedBy?: string;
   /** Whether the host's fence held when the run started (IKE-271); none for a run from before and for a terminal session. */
   fenced?: boolean;
+  /** The names (never the values) of the host's environment variables the run was not given (IKE-272); none for a run from before. */
+  envDropped?: string[];
   startedAt: string;
   endedAt: string | null;
   exitCode: number | null;

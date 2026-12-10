@@ -37,7 +37,19 @@ const PROFILE_CONFIG: &[&str] = &["settings.json", "settings.local.json", ".clau
 
 /// The user's choice. A file that is missing or cannot be read is the default, fenced: never off by mistake.
 pub fn load(data: &Path) -> SandboxSet {
-    std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| SandboxSet { off: false, domains: DOMAINS.iter().map(|d| d.to_string()).collect(), only_fenced: false, allow_unfenced: false })
+    let mut s: SandboxSet = std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| SandboxSet {
+        off: false,
+        domains: DOMAINS.iter().map(|d| d.to_string()).collect(),
+        only_fenced: false,
+        allow_unfenced: false,
+        env_extra: None,
+    });
+    // the file can be edited by hand: a name that `set` would refuse is not honoured, and not given back to the Desktop to save again
+    let mut extra = s.env_extra.take().unwrap_or_default();
+    extra.retain(|n| super::envallow::denied(n).is_none());
+    extra.truncate(super::envallow::MAX_EXTRA);
+    s.env_extra = Some(extra);
+    s
 }
 
 pub fn state(data: &Path) -> SandboxState {
@@ -61,8 +73,26 @@ pub fn set(data: &Path, a: &SandboxSet) -> Result<SandboxState, String> {
     if domains.len() > 200 {
         return Err("at most 200 domains".into());
     }
+    // the variables a run is given beside the built-in list (IKE-272): each checked, none that looks like a secret
+    let mut env_extra: Vec<String> = vec![];
+    let wanted = match &a.env_extra {
+        Some(list) => list.clone(),
+        None => load(data).env_extra.unwrap_or_default(),
+    };
+    for n in &wanted {
+        let n = n.trim();
+        if let Some(why) = super::envallow::denied(n) {
+            return Err(crate::lang::tr(format!("Không thêm vào môi trường của lần chạy: {n} ({})", super::envallow::why_vi(why)), format!("not added to the environment of a run: {n} ({why})")));
+        }
+        if !env_extra.iter().any(|x| x == n) {
+            env_extra.push(n.to_string());
+        }
+    }
+    if env_extra.len() > super::envallow::MAX_EXTRA {
+        return Err(crate::lang::tr(format!("Tối đa {} biến", super::envallow::MAX_EXTRA), format!("at most {} variables", super::envallow::MAX_EXTRA)));
+    }
     let tmp = data.join(CONFIG_TMP);
-    let body = serde_json::to_vec(&SandboxSet { off: a.off, domains, only_fenced: a.only_fenced, allow_unfenced: a.allow_unfenced }).map_err(|e| e.to_string())?;
+    let body = serde_json::to_vec(&SandboxSet { off: a.off, domains, only_fenced: a.only_fenced, allow_unfenced: a.allow_unfenced, env_extra: Some(env_extra) }).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, data.join(CONFIG))).map_err(|e| format!("{CONFIG}: {e}"))?;
     Ok(state(data))
 }
@@ -96,7 +126,7 @@ pub fn unattended_refusal(s: &SandboxState, by: &str) -> Option<String> {
 /// For tests of what a rule, the phone or an extension starts: this machine may not fence a run (Windows CI), and these are not tests of that.
 #[cfg(test)]
 pub fn allow_unfenced_for_tests(data: &Path) {
-    set(data, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: true }).unwrap();
+    set(data, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: true, env_extra: None }).unwrap();
 }
 
 /// Why this machine cannot fence a run: Claude Code then runs it unfenced (`failIfUnavailable: false`). Found once, except what the user
@@ -143,13 +173,15 @@ fn find_missing() -> Option<&'static str> {
 
 /// What a run is given for GitHub, read outside the sandbox: on macOS the sandbox denies the keychain where `gh` keeps its token and where
 /// git's `osxkeychain` helper looks. `GH_TOKEN`, and git asking `gh` for HTTPS logins to github.com (after the helpers of the user's own
-/// config). Nothing when the sandbox is off, off macOS, when the host already has `GH_TOKEN` (the run inherits it), or when `gh` has no login.
+/// config). `gh` runs from the allowed environment, so a `GH_TOKEN` of the host does not come back through it. Nothing when the sandbox is off,
+/// off macOS, or when `gh` has no login.
 pub fn gh_env(data: &Path) -> Vec<(String, String)> {
-    if !cfg!(target_os = "macos") || load(data).off || std::env::var_os("GH_TOKEN").is_some() {
+    if !cfg!(target_os = "macos") || load(data).off {
         return vec![];
     }
     let mut cmd = std::process::Command::new("gh");
     cmd.args(["auth", "token"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    super::envallow::apply(&mut cmd, &[]);
     if let Some(p) = crate::pty::login_path() {
         cmd.env("PATH", p);
     }
@@ -158,10 +190,8 @@ pub fn gh_env(data: &Path) -> Vec<(String, String)> {
         return vec![];
     };
     let mut env = vec![("GH_TOKEN".to_string(), token)];
-    // a user's own GIT_CONFIG_COUNT is left as it is
-    if std::env::var_os("GIT_CONFIG_COUNT").is_none() {
-        env.extend([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "credential.https://github.com.helper"), ("GIT_CONFIG_VALUE_0", "!gh auth git-credential")].map(|(k, v)| (k.to_string(), v.to_string())));
-    }
+    // the host's own GIT_CONFIG_* never reach a run (IKE-272), so there is none to leave as it is
+    env.extend([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "credential.https://github.com.helper"), ("GIT_CONFIG_VALUE_0", "!gh auth git-credential")].map(|(k, v)| (k.to_string(), v.to_string())));
     env
 }
 
@@ -538,14 +568,14 @@ mod tests {
         assert!(!load(&d).off && load(&d).domains.len() == DOMAINS.len(), "no file: fenced, the default list");
         std::fs::write(d.join(CONFIG), "{not json").unwrap();
         assert!(!load(&d).off, "a damaged file is not off");
-        assert!(set(&d, &SandboxSet { off: false, domains: vec!["evil.com/x".into()], only_fenced: false, allow_unfenced: false }).is_err());
-        assert!(set(&d, &SandboxSet { off: false, domains: vec!["localhost".into()], only_fenced: false, allow_unfenced: false }).is_err());
-        let st = set(&d, &SandboxSet { off: false, domains: vec![" Example.COM. ".into(), "*.example.com".into(), "example.com".into()], only_fenced: true, allow_unfenced: false }).unwrap();
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["evil.com/x".into()], only_fenced: false, allow_unfenced: false, env_extra: None }).is_err());
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["localhost".into()], only_fenced: false, allow_unfenced: false, env_extra: None }).is_err());
+        let st = set(&d, &SandboxSet { off: false, domains: vec![" Example.COM. ".into(), "*.example.com".into(), "example.com".into()], only_fenced: true, allow_unfenced: false, env_extra: None }).unwrap();
         assert_eq!((st.set.domains.as_slice(), st.set.only_fenced, load(&d).only_fenced), (["example.com", "*.example.com"].map(String::from).as_slice(), true, true), "the switch is kept");
         assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!(["example.com", "*.example.com"]));
-        set(&d, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
+        set(&d, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
         assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!([]), "empty is no network, not the defaults");
-        set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
+        set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
         let v = settings(&d);
         assert!(v.get("sandbox").is_none() && v["permissions"]["deny"].is_array(), "off: no sandbox of the host, the tools' rules stay");
         // off leaves the argv's own sandbox as it was
@@ -567,7 +597,7 @@ mod tests {
 
     #[test]
     fn a_run_is_refused_only_when_the_user_wants_fenced_runs_and_it_would_not_be() {
-        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false }, defaults: vec![], missing: missing.map(String::from) };
+        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false, env_extra: None }, defaults: vec![], missing: missing.map(String::from) };
         assert_eq!(refusal(&state(false, true, None)), None, "fenced");
         assert_eq!(refusal(&state(true, false, Some("windows"))), None, "the user did not ask");
         assert!(refusal(&state(true, true, None)).is_some_and(|w| w.ends_with("the sandbox is off")));
@@ -577,7 +607,7 @@ mod tests {
 
     #[test]
     fn work_nobody_asked_for_by_hand_is_refused_where_a_run_cannot_be_fenced() {
-        let state = |off: bool, allow: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: allow }, defaults: vec![], missing: missing.map(String::from) };
+        let state = |off: bool, allow: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: allow, env_extra: None }, defaults: vec![], missing: missing.map(String::from) };
         for by in ["rule:m1", "discord", "phone:p", "bot", "extension:e", "", "Desktop", "desktop "] {
             assert_eq!(unattended_refusal(&state(false, false, None), by), None, "fenced: {by:?}");
             assert!(unattended_refusal(&state(true, false, None), by).is_some_and(|w| w.contains("the sandbox is off")), "off, also on macOS: {by:?}");
@@ -588,6 +618,28 @@ mod tests {
             assert_eq!(unattended_refusal(&fenced, "desktop"), None, "by hand at the Desktop always runs");
             assert_eq!(unattended_refusal(&fenced, "plan:pl-1"), None, "a step of a Plan the Desktop approved");
         }
+    }
+
+    #[test]
+    fn the_extra_variables_are_kept_without_repeats_and_a_secret_looking_name_is_refused() {
+        let d = std::env::temp_dir().join(format!("iksbx-extra-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let with = |names: &[&str]| SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: Some(names.iter().map(|n| n.to_string()).collect()) };
+        let st = set(&d, &with(&[" MY_PROXY_URL ", "JAVA_OPTS", "MY_PROXY_URL"])).unwrap();
+        assert_eq!(st.set.env_extra.as_deref(), Some(["MY_PROXY_URL".to_string(), "JAVA_OPTS".to_string()].as_slice()));
+        assert_eq!(load(&d).env_extra.unwrap(), ["MY_PROXY_URL", "JAVA_OPTS"], "it is what the file keeps");
+        for bad in ["DEPLOY_TOKEN", "AWS_REGION", "A=B", ""] {
+            assert!(set(&d, &with(&[bad])).is_err(), "{bad}");
+        }
+        assert_eq!(load(&d).env_extra.unwrap(), ["MY_PROXY_URL", "JAVA_OPTS"], "a refused save changes nothing");
+        // a request without the field (an older Desktop) keeps the saved list; a hand-edited secret-looking name is not honoured nor given back
+        set(&d, &SandboxSet { env_extra: None, only_fenced: true, ..with(&[]) }).unwrap();
+        assert_eq!(load(&d).env_extra.unwrap(), ["MY_PROXY_URL", "JAVA_OPTS"], "kept");
+        std::fs::write(d.join(CONFIG), r#"{"off":false,"domains":[],"envExtra":["OK_NAME","GH_TOKEN"]}"#).unwrap();
+        assert_eq!(load(&d).env_extra.unwrap(), ["OK_NAME"]);
+        let many: Vec<String> = (0..=super::super::envallow::MAX_EXTRA).map(|i| format!("V{i}")).collect();
+        assert!(set(&d, &SandboxSet { env_extra: Some(many), ..with(&[]) }).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

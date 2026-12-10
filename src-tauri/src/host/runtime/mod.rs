@@ -163,6 +163,8 @@ pub enum Outcome {
 pub enum RunEvent {
     /// The run is going. The runtime's session id (to resume from) and its version, when it says them.
     Started { runtime_session: Option<String>, version: Option<String> },
+    /// The names (never the values) of the host's environment variables the run was not given (IKE-272). Said once, after the process has started.
+    EnvDropped { names: Vec<String> },
     State(RunState),
     /// A tool call was refused because it was not allowed. The name only: the arguments may hold secrets.
     ToolDenied { tool: String },

@@ -672,7 +672,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await settings.getByRole("button", { name: "Lưu danh sách" }).click();
   await expect
     .poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args)
-    .toEqual({ off: false, domains: ["github.com", "pypi.org"], onlyFenced: false, allowUnfenced: false });
+    .toEqual({ off: false, domains: ["github.com", "pypi.org"], onlyFenced: false, allowUnfenced: false, envExtra: [] });
   // off is asked again, and a cancel keeps it on
   await on.click();
   await page.getByRole("dialog").getByRole("button", { name: "Hủy" }).click();
@@ -685,6 +685,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
     domains: ["github.com", "pypi.org"],
     onlyFenced: false,
     allowUnfenced: false,
+    envExtra: [],
   });
   await expect(settings.getByTestId("sandbox-unfenced")).toContainText("Sandbox đang tắt");
   await page.keyboard.press("Escape");
@@ -701,17 +702,59 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await expect(only).not.toBeChecked();
   await only.click();
   await expect(only).toBeChecked();
-  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"], onlyFenced: true, allowUnfenced: false });
+  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({
+    off: true,
+    domains: ["github.com", "pypi.org"],
+    onlyFenced: true,
+    allowUnfenced: false,
+    envExtra: [],
+  });
   await expect(settings.getByTestId("sandbox-unfenced")).toContainText("Host sẽ từ chối mọi lần chạy tác tử");
   // unattended runs without a fence are off by default and the switch sends the choice (IKE-271)
   const allow = settings.getByRole("switch", { name: "Cho chạy tự động khi không có hàng rào" });
   await expect(allow).not.toBeChecked();
   await allow.click();
   await expect(allow).toBeChecked();
-  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"], onlyFenced: true, allowUnfenced: true });
+  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({
+    off: true,
+    domains: ["github.com", "pypi.org"],
+    onlyFenced: true,
+    allowUnfenced: true,
+    envExtra: [],
+  });
   await page.keyboard.press("Escape");
   await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
   await expect(page.getByRole("dialog").getByTestId("sandbox-warning")).toContainText("Host sẽ từ chối lần chạy này");
+});
+
+test("Settings > Agent: extra environment variables for runs are saved by name, a secret-looking name is refused, and an older host has none", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  const list = settings.getByRole("textbox", { name: "Biến môi trường được truyền" });
+  const save = settings.getByRole("button", { name: "Lưu biến" });
+  await expect(list).toHaveValue("");
+  await expect(save).toBeDisabled();
+  await list.fill(" MY_PROXY_URL \n\nJAVA_OPTS\nMY_PROXY_URL");
+  await save.click();
+  await expect
+    .poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args)
+    .toEqual({ off: false, domains: ["github.com", "registry.npmjs.org"], onlyFenced: false, allowUnfenced: false, envExtra: ["MY_PROXY_URL", "JAVA_OPTS"] });
+  await expect(list).toHaveValue("MY_PROXY_URL\nJAVA_OPTS");
+  // the host's refusal is shown and nothing is saved
+  await list.fill("DEPLOY_TOKEN");
+  await save.click();
+  await expect(settings.getByRole("alert")).toContainText("looks like a secret");
+  // a host before IKE-272 has no such list
+  const old = await page.context().newPage();
+  await boot(old, { sandbox: { envExtra: null } } as any);
+  await old.getByRole("button", { name: "Cài đặt" }).click();
+  const oldSettings = old.getByRole("region", { name: "Cài đặt" });
+  await oldSettings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(oldSettings.getByRole("textbox", { name: "Biến môi trường được truyền" })).toBeDisabled();
 });
 
 test("Settings > Agent: a host before IKE-227 has no 'only fenced runs' switch to turn on", async ({ page }) => {
@@ -1153,7 +1196,11 @@ test("Agents, Task: the Tasks of this machine and of a remote host, apart, with 
         stages: [],
       },
     ],
-    executions: { "local/tk-1": [exec("tk-1", 1, { outcome: "succeeded", result: "All good here", decidedBy: "desktop" })] },
+    executions: {
+      "local/tk-1": [
+        exec("tk-1", 1, { outcome: "succeeded", result: "All good here", decidedBy: "desktop", envDropped: ["GH_TOKEN", "SSH_AUTH_SOCK"] } as any),
+      ],
+    },
     hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
     remote: {
       h1: {
@@ -1183,6 +1230,11 @@ test("Agents, Task: the Tasks of this machine and of a remote host, apart, with 
   await expect(view.getByTestId("task-exec-1")).toContainText("Lần 1 · xong");
   await expect(view.getByTestId("task-exec-1")).toContainText("All good here");
   await expect(view.getByTestId("task-exec-1")).toContainText("Duyệt bởi bạn, trên Desktop");
+  // the names of the host's variables the run was not given, never their values (IKE-272)
+  const dropped = view.getByTestId("task-exec-1-env-dropped");
+  await expect(dropped).toContainText("2 biến môi trường của host không được truyền");
+  await expect(dropped).toHaveAttribute("title", "GH_TOKEN\nSSH_AUTH_SOCK");
+  await expect(dropped).toHaveAttribute("aria-label", /GH_TOKEN, SSH_AUTH_SOCK/);
 
   // a remote host: its own list, asked by its id; the same task id is another Task there
   await page.getByRole("combobox", { name: "Host" }).click();

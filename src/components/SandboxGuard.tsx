@@ -13,7 +13,15 @@ import type { RemoteHost } from "@/lib/remoteHosts";
 
 /** How a host fences the runs it starts (IKE-202). `null` from `sandbox_get`: a host before it, which fences none. No `onlyFenced`: a host
  * before IKE-227, which cannot refuse a run. */
-export type SandboxState = { off: boolean; domains: string[]; defaults: string[]; missing?: string | null; onlyFenced?: boolean; allowUnfenced?: boolean };
+export type SandboxState = {
+  off: boolean;
+  domains: string[];
+  defaults: string[];
+  missing?: string | null;
+  onlyFenced?: boolean;
+  allowUnfenced?: boolean;
+  envExtra?: string[];
+};
 
 /** Where this Desktop stands with a host (IKE-203), as `desktop_status` says it. */
 export type DesktopStatus = {
@@ -118,6 +126,7 @@ export function SandboxCard() {
   const [hostId, setHostId] = useState(LOCAL_HOST);
   const [state, setState] = useState<SandboxState | null | undefined>(undefined);
   const [text, setText] = useState("");
+  const [envText, setEnvText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [desk, setDesk] = useState<DesktopStatus | null>(null);
@@ -162,18 +171,20 @@ export function SandboxCard() {
         if (!live) return;
         setState(s);
         setText(s?.domains.join("\n") ?? "");
+        setEnvText((s?.envExtra ?? []).join("\n"));
       },
       (e) => live && (setState(null), setError(String(e))),
     );
     return () => void (live = false);
   }, [hostId]);
-  async function save(off: boolean, domains: string[], onlyFenced: boolean, allowUnfenced: boolean) {
+  async function save(off: boolean, domains: string[], onlyFenced: boolean, allowUnfenced: boolean, envExtra: string[] | undefined = state?.envExtra) {
     setBusy(true);
     setError(null);
     try {
-      const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains, onlyFenced, allowUnfenced });
+      const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains, onlyFenced, allowUnfenced, envExtra });
       setState(s);
       setText(s.domains.join("\n"));
+      setEnvText((s.envExtra ?? []).join("\n"));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -197,6 +208,14 @@ export function SandboxCard() {
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean);
+  const envLines = [
+    ...new Set(
+      envText
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean),
+    ),
+  ];
   const why = state === undefined ? null : unfenced(state);
   return (
     <Card title={tr("Sandbox và Desktop")}>
@@ -287,6 +306,41 @@ export function SandboxCard() {
               </Button>
               <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setText(state.defaults.join("\n"))}>
                 {tr("Về mặc định")}
+              </Button>
+            </div>
+          </div>
+        </SettingRow>
+      )}
+      {state && (
+        <SettingRow
+          title={tr("Biến môi trường được truyền")}
+          description={
+            state.envExtra === undefined
+              ? tr("Host này chưa có lựa chọn này. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.")
+              : tr(
+                  "Một lần chạy tác tử bắt đầu từ môi trường rỗng và chỉ nhận PATH, HOME, ngôn ngữ, proxy và chứng chỉ mạng, đường dẫn toolchain, cùng các biến dưới đây (mỗi dòng một tên). Giá trị lấy từ môi trường của host, nên host mở từ Finder hay autostart có thể không có biến đó. Tên giống khoá bí mật (TOKEN, SECRET, KEY...) hoặc của dịch vụ (AWS_, GH_...) bị từ chối. Terminal không đổi.",
+                )
+          }
+          keywords="sandbox environment env biến môi trường secret"
+          stacked
+        >
+          <div className="flex flex-col gap-2">
+            <Textarea
+              aria-label={tr("Biến môi trường được truyền")}
+              rows={3}
+              className="font-mono text-xs"
+              disabled={state.envExtra === undefined}
+              value={envText}
+              onChange={(e) => setEnvText(e.target.value)}
+            />
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || state.envExtra === undefined || envLines.join("\n") === state.envExtra.join("\n")}
+                onClick={() => void save(state.off, state.domains, !!state.onlyFenced, !!state.allowUnfenced, envLines)}
+              >
+                {tr("Lưu biến")}
               </Button>
             </div>
           </div>

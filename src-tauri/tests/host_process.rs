@@ -71,7 +71,7 @@ fn spawn_ticker(c: &HostClient, session: &str) {
         ["sh", "-c", "i=0; while :; do echo tick $i; i=$((i+1)); sleep 0.2; done"].map(String::from).to_vec()
     };
     let r = c
-        .request(Command::Spawn(Spawn { session: session.into(), cols: 80, rows: 24, argv, cwd: None, env: Default::default(), env_remove: vec![] }))
+        .request(Command::Spawn(Spawn { session: session.into(), cols: 80, rows: 24, argv, cwd: None, env: Default::default(), env_remove: vec![], allow_env: None }))
         .unwrap();
     assert!(r.ok, "{r:?}");
 }

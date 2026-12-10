@@ -73,6 +73,14 @@ eq(
   ],
   "executions newest first, in a word",
 );
+// what the run was not given: the names, kept as the host said them; a run from before says nothing
+eq(
+  executionsOf([exec(1, {}), exec(2, { envDropped: ["GH_TOKEN"] } as Partial<Execution>), exec(3, { envDropped: [] } as Partial<Execution>)]).map(
+    (e) => e.envDropped,
+  ),
+  [[], ["GH_TOKEN"], undefined],
+  "env dropped names",
+);
 // a new Task: the words and the folder, trimmed, and nothing of this machine; a run headless, read-only by default, with a limit
 const n = newTaskArgs("  Fix it ", " do it\n", " /srv/app ", DEFAULT_RUN_SETTINGS);
 eq(n.create, { title: "Fix it", prompt: "do it", cwd: "/srv/app" }, "task_create args");

@@ -339,12 +339,10 @@ fn claude_once(dir: &std::path::Path, repos: &[String], input: &str) -> Result<V
     let mut cmd = Command::new(program);
     cmd.args(args);
     cmd.current_dir(cwd.as_deref().unwrap_or(dir)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for (k, _) in std::env::vars() {
-        // a session inside a session fails; the system account's ~/.claude is read; a key in the environment would bypass the login
-        if k == "CLAUDECODE" || k.starts_with("CLAUDE_CODE_") || k == "CLAUDE_CONFIG_DIR" || k == "ANTHROPIC_API_KEY" {
-            cmd.env_remove(k);
-        }
-    }
+    // the host's own variables are not inherited (IKE-272): the built-in list, nothing from the host's credentials. The bot reads files and runs
+    // nothing, so the extra names of the Settings are not given to it. No session inside a session, the system account's ~/.claude, no key
+    // that would bypass the login: none of those is on the list.
+    crate::host::runtime::claude::envallow::apply(&mut cmd, &[]);
     if let Some(p) = crate::pty::login_path() {
         cmd.env("PATH", p);
     }
@@ -1664,7 +1662,7 @@ mod tests {
         let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
-        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
+        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
         allow(&r);
         r.paired();
         r.say(USER, "ship it");
@@ -1686,7 +1684,7 @@ mod tests {
     #[test]
     fn where_no_fence_holds_the_bots_own_ask_is_refused_without_calling_claude() {
         let r = rig("unfenced-ask", |_| Ok("x".into()));
-        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
+        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
         // the real closure, not the test seam
         let ask = r.t.phone_world_real().2;
         assert!(ask("hello").unwrap_err().contains("does not start this without the Desktop"));

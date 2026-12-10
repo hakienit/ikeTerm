@@ -307,6 +307,10 @@ pub struct SandboxSet {
     /// ask for by hand (a rule, the phone, Discord, a plan, the bot's own ask) (IKE-271). Off: the host refuses it.
     #[serde(default)]
     pub allow_unfenced: bool,
+    /// Names of host environment variables, beside the built-in list, that a run is given (IKE-272). Never a name that looks like a secret.
+    /// None in a request keeps the saved list (an older Desktop does not send it); what is read back is always `Some`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_extra: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -394,6 +398,10 @@ pub struct Spawn {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub env_remove: Vec<String>,
+    /// Some: the session starts from an empty environment and gets the host's variables on the built-in list and these extra names, then
+    /// `env` (IKE-272). None: the host's whole environment, as a terminal tab has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_env: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

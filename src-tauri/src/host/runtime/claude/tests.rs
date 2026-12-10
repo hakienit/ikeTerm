@@ -104,7 +104,7 @@ fn a_plan_schema_reaches_an_npm_installed_claude_as_written() {
     let mut req = RunRequest::new("ex-argv", &d.to_string_lossy(), "p", RunMode::Headless);
     req.json_schema = Some(crate::host::plan::SCHEMA.into());
     let spec = build(&Launcher { program, lead: vec![] }, &req).unwrap();
-    let mut child = start_process(&spec).unwrap();
+    let mut child = start_process(&spec, envallow::clean_env(std::env::vars_os(), &[], cfg!(windows)).env).unwrap();
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
     let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
@@ -381,10 +381,15 @@ mod process {
     use super::*;
     use std::sync::Mutex;
 
+    /// The events of a run, and apart from them the names of the variables it was not given (`EnvDropped`).
     #[derive(Default)]
-    struct Collect(Mutex<Vec<RunEvent>>);
+    struct Collect(Mutex<Vec<RunEvent>>, Mutex<Option<Vec<String>>>);
     impl RunSink for Collect {
         fn event(&self, e: RunEvent) {
+            if let RunEvent::EnvDropped { names } = e {
+                *self.1.lock().unwrap() = Some(names);
+                return;
+            }
             self.0.lock().unwrap().push(e);
         }
     }
@@ -453,18 +458,39 @@ mod process {
         std::fs::create_dir_all(&data).unwrap();
         let script = format!(r#"touch "{d}/ran"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
         let adapter = || ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(data.clone());
-        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: true, allow_unfenced: false }).unwrap();
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: true, allow_unfenced: false, env_extra: None }).unwrap();
         for mode in [RunMode::Headless, RunMode::Interactive] {
             let (_, started) = run(adapter(), RunRequest::new("ex-p", &d.to_string_lossy(), "p", mode));
             assert!(matches!(&started, Err(RuntimeError::Unavailable(why)) if why.ends_with("the sandbox is off")), "{mode:?}: {:?}", started.err());
         }
         assert!(!d.join("ran").exists(), "claude was never started");
         // off, but the user did not ask: the run starts unfenced, as before
-        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
         let (sink, started) = run(adapter(), req_in(&d, "p"));
         assert!(started.is_ok());
         sink.wait(20);
         assert!(d.join("ran").exists());
+    }
+
+    /// The Settings list reaches the process of a run, and without it the variable is not there (IKE-272).
+    #[test]
+    fn a_name_on_the_settings_list_is_given_to_a_headless_run_and_nothing_else_is() {
+        let leaked = envallow::tests::leaked_name();
+        let d = dir("env-extra");
+        let data = d.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let script = format!(r#"env > "{d}/env"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
+        let adapter = || ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(data.clone());
+        let listing = || std::fs::read_to_string(d.join("env")).unwrap();
+        let (sink, started) = run(adapter(), req_in(&d, "p"));
+        assert!(started.is_ok());
+        sink.wait(20);
+        assert!(!envallow::tests::has_var(&listing(), &leaked), "{leaked} is not given by default");
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: Some(vec![leaked.clone()]) }).unwrap();
+        let (sink, started) = run(adapter(), req_in(&d, "p"));
+        assert!(started.is_ok());
+        sink.wait(20);
+        assert!(envallow::tests::has_var(&listing(), &leaked), "{leaked} is given once on the list");
     }
 
     #[test]
@@ -482,6 +508,10 @@ mod process {
         assert_eq!(std::fs::read_to_string(d.join("prompt")).unwrap(), "say pong, please", "the prompt reached stdin");
         assert!(!std::fs::read_to_string(d.join("args")).unwrap().contains("pong"), "and not the argument list");
         assert!(matches!(&events[0], RunEvent::Started { runtime_session: Some(s), .. } if s == "s-123"));
+        // the run says which of the host's variables it was not given, by name (IKE-272)
+        let dropped = sink.1.lock().unwrap().clone().expect("EnvDropped is said once the process has started");
+        assert!(!dropped.iter().any(|n| n == "PATH" || n == "HOME"), "what is on the list is given, not dropped");
+        assert!(dropped.windows(2).all(|w| w[0] < w[1]), "sorted, without repeats");
         assert!(events.contains(&RunEvent::Usage { cost_usd: 0.5, turns: 1 }));
         assert_eq!(events.last(), Some(&RunEvent::Finished { outcome: Outcome::Succeeded, result: Some("pong".into()), exit_code: Some(0) }));
         assert_eq!(events.iter().filter(|e| matches!(e, RunEvent::Finished { .. })).count(), 1);
@@ -618,6 +648,7 @@ mod process {
         assert!(matches!(started, Err(RuntimeError::Invalid(_))));
         std::thread::sleep(Duration::from_millis(100));
         assert!(sink.0.lock().unwrap().is_empty() && sink2.0.lock().unwrap().is_empty(), "a start that fails says nothing, whichever way it fails");
+        assert!(sink.1.lock().unwrap().is_none() && sink2.1.lock().unwrap().is_none(), "nor which variables a run was not given: it has none");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -684,7 +715,7 @@ fn real_claude_headless_haiku() {
     // the same command, run once by hand to keep what it prints
     let spec = build(&launcher, &req).unwrap();
     if let Ok(capture) = std::env::var("IKETERM_CLAUDE_CAPTURE") {
-        let mut child = start_process(&spec).unwrap();
+        let mut child = start_process(&spec, envallow::clean_env(std::env::vars_os(), &[], cfg!(windows)).env).unwrap();
         child.stdin.take().unwrap().write_all(spec.stdin.as_bytes()).unwrap();
         let mut out = String::new();
         child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
@@ -707,6 +738,9 @@ fn real_claude_headless_haiku() {
         std::thread::sleep(Duration::from_millis(250));
     };
     println!("{events:#?}");
+    // the names of the variables the run was not given are said once, apart from the run's own events (IKE-272)
+    assert!(events.iter().any(|e| matches!(e, RunEvent::EnvDropped { .. })));
+    let events: Vec<RunEvent> = events.into_iter().filter(|e| !matches!(e, RunEvent::EnvDropped { .. })).collect();
     assert!(matches!(&events[0], RunEvent::Started { runtime_session: Some(_), version: Some(_) }), "started with a session and a version: {:?}", events[0]);
     let Some(RunEvent::Finished { outcome, result, exit_code }) = events.last() else { panic!() };
     assert_eq!(*outcome, Outcome::Succeeded, "{events:?}");
@@ -856,4 +890,28 @@ fn a_run_with_mcp_servers_has_them_and_no_other() {
     assert!(a[i + 1].contains("x.example.com") && a.iter().any(|x| x == "--strict-mcp-config"));
     r.mcp_config = Some("not json".into());
     assert!(matches!(build(&launcher(), &r), Err(RuntimeError::Invalid(_))));
+}
+
+/// The process a run starts has an empty environment but the allowed variables and what the request set (IKE-272): a variable the host
+/// has, that is not on the list, is in the host and not in the child.
+#[test]
+fn a_started_process_does_not_inherit_the_environment_of_the_host() {
+    let leaked = envallow::tests::leaked_name();
+    assert!(std::env::var_os(&leaked).is_some());
+    #[cfg(unix)]
+    let (program, args) = (PathBuf::from("/usr/bin/env"), vec![]);
+    #[cfg(windows)]
+    let (program, args) = (PathBuf::from("cmd"), vec!["/C".to_string(), "set".to_string()]);
+    let mut env = BTreeMap::new();
+    env.insert("IKETERM_EXPLICIT".to_string(), "yes".to_string());
+    let spec = CommandSpec { program, args, env, env_remove: vec![], env_extra: vec![], cwd: std::env::temp_dir().to_string_lossy().into_owned(), stdin: String::new() };
+    let mut child = start_process(&spec, envallow::clean_env(std::env::vars_os(), &[], cfg!(windows)).env).unwrap();
+    drop(child.stdin.take());
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out).unwrap();
+    assert!(child.wait().unwrap().success());
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines.iter().any(|l| l.starts_with("IKETERM_EXPLICIT=yes")), "what the request set is there: {out}");
+    assert!(!envallow::tests::has_var(&out, &leaked), "{leaked} must not reach the child");
+    assert!(envallow::tests::has_var(&out, "path"), "PATH is on the list");
 }

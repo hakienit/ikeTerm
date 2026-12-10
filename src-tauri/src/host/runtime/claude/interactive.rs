@@ -147,6 +147,10 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
         None => std::env::current_exe().map_err(|e| RuntimeError::Spawn(format!("the hook program is not found: {e}")))?,
     };
     spawn.argv = with_hooks(&spawn.argv, &exe, &req.execution)?;
+    // an empty environment and the allowlist, as a headless run has (IKE-272); a terminal tab is not started here and keeps its own
+    let extra = adapter.data_dir.as_deref().map(|d| super::sandbox::load(d).env_extra.unwrap_or_default()).unwrap_or_default();
+    let dropped = super::envallow::clean_env(std::env::vars_os(), &extra, cfg!(windows)).dropped;
+    spawn.allow_env = Some(extra);
     if let Some(dir) = &adapter.data_dir {
         spawn.env.insert(HOST_DIR_ENV.into(), dir.to_string_lossy().into_owned());
         // fenced from the host's files (IKE-202); the hooks, which tell the host what the run does, run outside the sandbox
@@ -180,6 +184,8 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
     std::thread::Builder::new()
         .name(format!("claude-session-{execution}"))
         .spawn(move || {
+            // the session has started: the names of the host's variables it was not given
+            sink.event(RunEvent::EnvDropped { names: dropped });
             let (end, code) = loop {
                 match host.state(&session) {
                     Some((crate::host_proto::Observed::Exited, code)) => break (outcome(flag.load(Ordering::Relaxed), code), code),
@@ -298,11 +304,16 @@ mod tests {
         }
     }
 
+    /// The events of a run, and apart from them the names of the variables it was not given (`EnvDropped`).
     #[derive(Default)]
-    struct Collect(Mutex<Vec<RunEvent>>);
+    struct Collect(Mutex<Vec<RunEvent>>, Mutex<Option<Vec<String>>>);
 
     impl RunSink for Collect {
         fn event(&self, e: RunEvent) {
+            if let RunEvent::EnvDropped { names } = e {
+                *self.1.lock().unwrap() = Some(names);
+                return;
+            }
             self.0.lock().unwrap().push(e);
         }
     }
@@ -330,7 +341,7 @@ mod tests {
 
     fn request(session: &str) -> RunRequest {
         let mut r = RunRequest::new("ex-9", "/tmp", "", RunMode::Interactive);
-        r.interactive = Some(Spawn { session: session.into(), cols: 80, rows: 24, argv: args(&["claude"]), cwd: Some("/tmp".into()), env: Default::default(), env_remove: vec![] });
+        r.interactive = Some(Spawn { session: session.into(), cols: 80, rows: 24, argv: args(&["claude"]), cwd: Some("/tmp".into()), env: Default::default(), env_remove: vec![], allow_env: None });
         r
     }
 
@@ -353,6 +364,27 @@ mod tests {
         // fenced from the host's files (IKE-202)
         let set = settings_of(&spawned.argv);
         assert_eq!((set["sandbox"]["enabled"].as_bool(), set["sandbox"]["filesystem"]["denyRead"][0].as_str()), (Some(true), Some("/data")));
+    }
+
+    #[test]
+    fn an_interactive_run_starts_from_the_allowed_environment_and_says_what_it_was_not_given() {
+        let t = Arc::new(Terminals::default());
+        let a = adapter(&t);
+        let sink = Arc::new(Collect::default());
+        a.start(request("tab-1"), sink.clone()).unwrap();
+        // the session is asked to start from an empty environment (a terminal tab is not: its spawn has no such field)
+        assert_eq!(t.spawned.lock().unwrap()[0].allow_env, Some(vec![]));
+        let end = Instant::now() + Duration::from_secs(5);
+        while sink.1.lock().unwrap().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let dropped = sink.1.lock().unwrap().clone().expect("the names are said once the session has started");
+        assert!(!dropped.iter().any(|n| n == "PATH" || n == "HOME"));
+        // a session that could not start says nothing
+        let t = Arc::new(Terminals { refuse: true, ..Default::default() });
+        let sink = Arc::new(Collect::default());
+        assert!(adapter(&t).start(request("tab-2"), sink.clone()).is_err());
+        assert!(sink.1.lock().unwrap().is_none());
     }
 
     #[test]

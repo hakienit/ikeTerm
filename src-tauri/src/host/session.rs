@@ -78,6 +78,13 @@ impl Session {
         let argv = if a.argv.is_empty() { vec![crate::pty::default_shell()] } else { a.argv.clone() };
         let mut cmd = CommandBuilder::new(&argv[0]);
         cmd.args(&argv[1..]);
+        // a run of the host (IKE-272): an empty environment, then the host's variables on the allowlist, as a headless run has
+        if let Some(extra) = &a.allow_env {
+            cmd.env_clear();
+            for (k, v) in super::runtime::claude::envallow::clean_env(std::env::vars_os(), extra, cfg!(windows)).env {
+                cmd.env(k, v);
+            }
+        }
         if !a.env.contains_key("TERM") {
             cmd.env("TERM", "xterm-256color");
         }

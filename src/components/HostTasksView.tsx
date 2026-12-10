@@ -213,6 +213,19 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
                           {tr("Chạy không có hàng rào")}
                         </span>
                       )}
+                      {e.envDropped && e.envDropped.length > 0 && (
+                        <span
+                          className="text-muted-foreground"
+                          tabIndex={0}
+                          title={e.envDropped.join("\n")}
+                          aria-label={`${tr("{n} biến môi trường của host không được truyền cho lần chạy này", { n: e.envDropped.length })}: ${e.envDropped.join(", ")}`}
+                          data-testid={`task-exec-${e.attempt}-env-dropped`}
+                        >
+                          {tr("{n} biến môi trường của host không được truyền cho lần chạy này", {
+                            n: e.envDropped.length >= 100 ? "100+" : e.envDropped.length,
+                          })}
+                        </span>
+                      )}
                       {e.failure && <span className="text-state-error">{e.failure}</span>}
                       {e.result && <span className="whitespace-pre-wrap">{e.result}</span>}
                     </Card>

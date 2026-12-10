@@ -259,7 +259,10 @@ CREATE TABLE phone_web (
  );
  CREATE INDEX repo_notes_repo ON repo_notes(repo, updated_at);",
 // 25: whether a fence held for a run of a runtime when it started (IKE-271): none for a run from before and for a terminal session.
-"ALTER TABLE executions ADD COLUMN fenced INTEGER;"];
+"ALTER TABLE executions ADD COLUMN fenced INTEGER;",
+// 26: the names (never the values) of the host's environment variables a run was not given (IKE-272): none for a run from before and for a
+// terminal session. A JSON list.
+"ALTER TABLE executions ADD COLUMN env_dropped TEXT;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -763,6 +766,7 @@ impl Store {
             run_phase: None,
             decided_by: by.map(String::from),
             fenced: None,
+            env_dropped: None,
         };
         tx.execute(
             "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode, decided_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -1157,12 +1161,18 @@ impl Store {
         Ok(self.notes(None)?.into_iter().find(|n| n.id == id))
     }
 
-    /// The model a run asked for, written when it starts (`default` for none).
+    /// The names (never the values) of the host's variables a run was not given, written when it starts (IKE-272).
+    pub fn execution_env_dropped_set(&self, id: &str, names: &[String]) -> Result<(), String> {
+        let json = serde_json::to_string(names).map_err(|e| e.to_string())?;
+        self.conn.lock().unwrap().execute("UPDATE executions SET env_dropped = ?2 WHERE id = ?1", params![id, json]).map(|_| ()).map_err(db_err)
+    }
+
     /// Whether a fence held when the run started, as the host knew it then (IKE-271).
     pub fn execution_fenced_set(&self, id: &str, fenced: bool) -> Result<(), String> {
         self.conn.lock().unwrap().execute("UPDATE executions SET fenced = ?2 WHERE id = ?1", params![id, fenced]).map(|_| ()).map_err(db_err)
     }
 
+    /// The model a run asked for, written when it starts (`default` for none).
     pub fn execution_model_set(&self, id: &str, model: &str) -> Result<(), String> {
         self.conn.lock().unwrap().execute("UPDATE executions SET model = ?2 WHERE id = ?1", params![id, model]).map(|_| ()).map_err(db_err)
     }
@@ -1773,7 +1783,7 @@ const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observe
 const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
-    outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by, fenced FROM executions";
+    outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by, fenced, env_dropped FROM executions";
 
 /// The refused tool names as the column keeps them: a JSON list, at most `DENIED_MAX` names of `TOOL_NAME_MAX` bytes.
 fn denied_json(names: &[String]) -> String {
@@ -1857,6 +1867,7 @@ fn execution_row(r: &Row) -> rusqlite::Result<Execution> {
         run_phase: r.get::<_, Option<String>>(21)?.as_deref().and_then(RunPhase::parse),
         decided_by: r.get(22)?,
         fenced: r.get(23)?,
+        env_dropped: r.get::<_, Option<String>>(24)?.and_then(|j| serde_json::from_str(&j).ok()),
     })
 }
 
@@ -2021,14 +2032,39 @@ mod tests {
     }
 
     #[test]
+    fn a_run_from_before_the_dropped_variables_column_reads_as_unknown_and_a_new_one_keeps_the_names_set() {
+        let d = dir("env-dropped");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..25] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 25).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, fenced) VALUES ('ex-old', 'tk-old', 1, 's', 'running', 'running', 'x', 1)", []).unwrap();
+        }
+        let s = Store::open(&d).expect("the older database opens and is brought up to date");
+        let old = s.execution_get("ex-old").unwrap().unwrap();
+        assert_eq!((old.env_dropped, old.fenced), (None, Some(true)), "a run from before says nothing about variables and keeps what it had");
+        let t = s.task_create(&new_task("t"), &Decider::desktop()).unwrap();
+        let run = s.execution_create_with(&t.id, "run:ex", "claude", RunMode::Headless, None).unwrap();
+        assert_eq!(s.execution_get(&run.id).unwrap().unwrap().env_dropped, None, "nothing is claimed until the host says");
+        s.execution_env_dropped_set(&run.id, &["GH_TOKEN".to_string()]).unwrap();
+        assert_eq!(s.execution_get(&run.id).unwrap().unwrap().env_dropped, Some(vec!["GH_TOKEN".to_string()]));
+        s.execution_env_dropped_set(&run.id, &[]).unwrap();
+        assert_eq!(s.execution_get(&run.id).unwrap().unwrap().env_dropped, Some(vec![]), "an empty list is a claim: nothing was left out");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_run_from_before_the_fence_column_reads_as_unknown_and_a_new_one_keeps_what_was_set() {
         let d = dir("fenced");
         {
             let c = Connection::open(db_path(&d)).unwrap();
-            for step in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+            for step in &MIGRATIONS[..24] {
                 c.execute_batch(step).unwrap();
             }
-            c.pragma_update(None, "user_version", MIGRATIONS.len() - 1).unwrap();
+            c.pragma_update(None, "user_version", 24).unwrap();
             c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
             c.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at) VALUES ('ex-old', 'tk-old', 1, 's', 'running', 'running', 'x')", []).unwrap();
         }

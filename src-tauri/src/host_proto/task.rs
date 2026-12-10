@@ -334,6 +334,10 @@ pub struct Execution {
     /// Whether the host's fence held when this run started (IKE-271), as it knew it then. None for a run from before and for a terminal session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fenced: Option<bool>,
+    /// The names (never the values) of the host's environment variables this run was not given (IKE-272). None for a run from before and
+    /// for a terminal session; empty when nothing was left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_dropped: Option<Vec<String>>,
 }
 
 /// What `task.create` takes.

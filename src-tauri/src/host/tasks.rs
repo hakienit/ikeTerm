@@ -428,7 +428,7 @@ impl Tasks {
             let task = self.task(&task.id)?;
             self.announce("execution.started", &task, Some(&started));
             self.sync_task(&task.id)?;
-            let spawn = Spawn { session: session.to_string(), cols, rows, argv: a.argv.clone(), cwd: a.cwd.clone(), env: a.env.clone(), env_remove: a.env_remove.clone() };
+            let spawn = Spawn { session: session.to_string(), cols, rows, argv: a.argv.clone(), cwd: a.cwd.clone(), env: a.env.clone(), env_remove: a.env_remove.clone(), allow_env: None };
             self.host.spawn(&spawn).map(|_| ())
         };
         if let Err(failure) = spawn_it() {
@@ -490,7 +490,7 @@ impl Tasks {
         self.desktop_only(client)?;
         let state = super::runtime::claude::sandbox::set(self.store.dir(), a).map_err(|e| err(ErrorCode::InvalidArgs, e))?;
         // turning the fence off lets a run reach the host's files: the change is in the log (IKE-224)
-        let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains, "onlyFenced": state.set.only_fenced, "allowUnfenced": state.set.allow_unfenced }));
+        let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains, "onlyFenced": state.set.only_fenced, "allowUnfenced": state.set.allow_unfenced, "envExtra": state.set.env_extra.as_ref().map(Vec::len) }));
         Ok(state)
     }
 
@@ -688,7 +688,7 @@ impl Tasks {
             // a step of a workflow answers in a shape, and works with the tools its grant allows
             Purpose::Step => req.json_schema = Some(steprun::RESULT_SCHEMA.into()),
         }
-        req.interactive = terminal.map(|(session, cols, rows)| Spawn { session, cols, rows, argv: a.argv.clone(), cwd: Some(req.cwd.clone()), env: a.env.clone(), env_remove: a.env_remove.clone() });
+        req.interactive = terminal.map(|(session, cols, rows)| Spawn { session, cols, rows, argv: a.argv.clone(), cwd: Some(req.cwd.clone()), env: a.env.clone(), env_remove: a.env_remove.clone(), allow_env: None });
         self.host.run_started();
         if proposing {
             self.proposals.lock().unwrap().insert(e.id.clone());
@@ -819,6 +819,11 @@ impl Tasks {
             }
             RunEvent::Usage { cost_usd, turns } => (ExecutionPatch { cost_usd: Some(cost_usd), turns: Some(turns), ..Default::default() }, "execution.usage", None),
             RunEvent::Limit { kind, resets_at } => (ExecutionPatch { limit_kind: Some(kind), limit_resets_at: resets_at, ..Default::default() }, "execution.limit", None),
+            RunEvent::EnvDropped { names } => {
+                let _ = self.store.execution_env_dropped_set(id, &names);
+                let _ = self.log.append(Some(e.session.as_str()), "execution.env_dropped", json!({ "execution": id, "count": names.len() }));
+                return;
+            }
             RunEvent::Finished { .. } => return,
         };
         let _ = self.update_execution_with(id, &patch, kind, extra);
@@ -989,6 +994,22 @@ mod tests {
         (Tasks::new(Store::open(&d).unwrap(), log.clone(), host), log, d)
     }
 
+    #[test]
+    fn the_names_of_the_variables_a_run_was_not_given_are_kept_on_the_run_and_never_the_values() {
+        let (t, _log, d) = rig("env-dropped");
+        let task = t.create(&new_task("p")).unwrap();
+        let run = t.store.execution_create_with(&task.id, "", "claude", RunMode::Headless, Some("desktop")).unwrap();
+        assert_eq!(t.execution(&run.id).unwrap().env_dropped, None, "nothing is claimed until the runtime says");
+        t.run_event(&run.id, RunEvent::EnvDropped { names: vec!["AWS_SECRET_ACCESS_KEY".into(), "SSH_AUTH_SOCK".into()] });
+        let got = t.execution(&run.id).unwrap();
+        assert_eq!(got.env_dropped, Some(vec!["AWS_SECRET_ACCESS_KEY".to_string(), "SSH_AUTH_SOCK".to_string()]));
+        // an empty list is a claim too: nothing was left out
+        let again = t.store.execution_create_with(&task.id, "", "claude", RunMode::Headless, Some("desktop")).unwrap();
+        t.run_event(&again.id, RunEvent::EnvDropped { names: vec![] });
+        assert_eq!(t.execution(&again.id).unwrap().env_dropped, Some(vec![]));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn new_task(prompt: &str) -> NewTask {
         NewTask { title: "Fix the login".into(), prompt: prompt.into(), cwd: crate::host::grant::abs("/r/app"), repo: None, legacy: None, grant: None }
     }
@@ -1024,6 +1045,7 @@ mod tests {
             run_phase: None,
             decided_by: None,
             fenced: None,
+            env_dropped: None,
         }
     }
 
@@ -1859,7 +1881,7 @@ mod tests {
         fn where_no_fence_holds_a_plan_the_desktop_approved_still_runs_its_steps() {
             use crate::host_proto::msg::SandboxSet;
             let (t, _log, d) = rig("orch-unfenced");
-            crate::host::runtime::claude::sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
+            crate::host::runtime::claude::sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
             let root = root_task(&t, None);
             let plan = plan_of(&t, &root, &[("a", OK, &[], false)]);
             approve(&t, &plan, None);

@@ -23,7 +23,7 @@ fn host_with(ring: usize) -> (Host, Arc<Log>) {
 }
 
 fn spawn_args(session: &str, argv: &[String]) -> Spawn {
-    Spawn { session: session.into(), cols: 80, rows: 24, argv: argv.to_vec(), cwd: None, env: BTreeMap::new(), env_remove: vec![] }
+    Spawn { session: session.into(), cols: 80, rows: 24, argv: argv.to_vec(), cwd: None, env: BTreeMap::new(), env_remove: vec![], allow_env: None }
 }
 
 /// The same program for every system: what a test wants, spelled for the shell each one has.
@@ -69,6 +69,25 @@ fn info(h: &Host, session: &str) -> SessionInfo {
 
 fn code(r: Result<impl std::fmt::Debug, ErrorBody>) -> ErrorCode {
     r.unwrap_err().code
+}
+
+/// A session of a run of the host starts from the allowed environment, a terminal tab from the host's own (IKE-272).
+#[test]
+fn a_session_asked_for_the_allowed_environment_does_not_inherit_the_rest_of_the_hosts() {
+    use crate::host::runtime::claude::envallow::tests::{has_var, leaked_name};
+    let leaked = leaked_name();
+    let argv = on(&["env"], &["cmd", "/c", "set"]);
+    let (h, _) = host_with(RING_BYTES);
+    let run = |session: &str, allow: Option<Vec<String>>| {
+        h.spawn(&Spawn { allow_env: allow, ..spawn_args(session, &argv) }).unwrap();
+        wait_until(15, "the session to end", || info(&h, session).observed == Observed::Exited);
+        replay(&h, session, 0).1
+    };
+    let tab = run("tab", None);
+    assert!(has_var(&tab, &leaked), "a terminal tab has {leaked}");
+    let agent = run("agent", Some(vec![]));
+    assert!(has_var(&agent, "path"), "a run of the host has PATH: {agent}");
+    assert!(!has_var(&agent, &leaked), "a run of the host does not have {leaked}");
 }
 
 #[test]
@@ -1371,7 +1390,7 @@ mod service {
         let st: SandboxState = c.call(Command::SandboxGet(Empty {})).unwrap();
         assert!(!st.set.off && st.set.domains == st.defaults, "{st:?}");
         let other = HostClient::connect_as(&d, Duration::from_secs(15), "helper").unwrap();
-        let off = SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false };
+        let off = SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None };
         assert!(other.call::<SandboxState>(Command::SandboxSet(off.clone())).is_err());
         assert!(other.call::<SandboxState>(Command::SandboxGet(Empty {})).is_err());
         let st: SandboxState = c.call(Command::SandboxSet(off)).unwrap();

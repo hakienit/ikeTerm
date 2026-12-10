@@ -46,8 +46,26 @@ pub(crate) fn claude_base() -> Command {
     cmd
 }
 
+/// `claude` for something that answers a question (the ask box, the bot): an empty environment and the host's variables on the allowlist
+/// (IKE-272), as for a run of the host, then the login shell's PATH. The key stays only when the user chose to keep it.
+fn claude_asking(drop_api_key: bool) -> Command {
+    asking(Command::new(crate::platform::program("claude")), drop_api_key)
+}
+
+fn asking(mut cmd: Command, drop_api_key: bool) -> Command {
+    crate::platform::hide_window(&mut cmd);
+    crate::host::runtime::claude::envallow::apply(&mut cmd, &[]);
+    if let Some(path) = login_path() {
+        cmd.env("PATH", path);
+    }
+    if !drop_api_key && let Some(key) = std::env::var_os("ANTHROPIC_API_KEY") {
+        cmd.env("ANTHROPIC_API_KEY", key);
+    }
+    cmd
+}
+
 fn claude_command(model: Option<&str>, question: &str, drop_api_key: bool, cwd: Option<&str>) -> Command {
-    let mut cmd = claude_base();
+    let mut cmd = claude_asking(drop_api_key);
     if let Some(model) = model {
         cmd.args(["--model", model]);
     }
@@ -167,7 +185,7 @@ say that you made, started or ran anything.";
 /// `claude -p` for the bot: no tools, no MCP, no session file, the answer to the schema. The user's own settings are read, as for every run
 /// of the host (`--setting-sources user`): their login and route are there. Its folder is its own, so no project's settings are.
 fn bot_command(model: &str, drop_api_key: bool, dir: &std::path::Path, repos: &[String]) -> Command {
-    let mut cmd = claude_base();
+    let mut cmd = claude_asking(drop_api_key);
     // the read tools on the repos the app has open (IKE-258): Read, Grep, Glob, inside those folders only; no folder, no tools
     let base = ["--model", model, "-p", "--output-format", "json", "--json-schema", BOT_SCHEMA, "--tools", "", "--strict-mcp-config", "--setting-sources", "user", "--no-session-persistence", "--system-prompt", BOT_SYSTEM];
     let (args, cwd) = crate::host::botread::with_read_tools(&base, repos);
@@ -334,6 +352,24 @@ fn failure_message(stderr: &str, stdout: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ask_box_and_the_bot_start_from_the_allowed_environment() {
+        use crate::host::runtime::claude::envallow::tests::{has_var, leaked_name};
+        #[cfg(unix)]
+        let cmd = Command::new("/usr/bin/env");
+        #[cfg(windows)]
+        let cmd = {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "set"]);
+            c
+        };
+        let out = asking(cmd, true).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(has_var(&text, "path"), "PATH is given: {text}");
+        assert!(!has_var(&text, &leaked_name()), "a variable off the list is not");
+        assert!(!has_var(&text, "ANTHROPIC_API_KEY"), "the key is dropped when the user chose so");
+    }
 
     #[test]
     fn the_bot_runs_with_no_tools_no_settings_no_session_and_answers_to_its_schema() {
