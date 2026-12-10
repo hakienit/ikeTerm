@@ -391,6 +391,7 @@ pub fn go_cache(fenced: bool, execution: &str) -> Option<PathBuf> {
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("iketerm-go-{}-{n}-{name}", std::process::id()));
     // new and the user's own (0700 on unix): a folder already there, made by someone else in a shared /tmp, is not taken
+    #[allow(unused_mut)] // only the unix branch below changes it
     let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);

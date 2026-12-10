@@ -626,13 +626,30 @@ fn run_hook(env_dir: Option<&Path>, execution: &str, event: &str, input: &str) -
     (status.code(), begun.elapsed())
 }
 
-/// W4 (IKE-130): the hook program of a Claude in a terminal tells a real host what Claude does, and never holds Claude up. The shell stands
-/// for Claude: it ignores the `--settings` the adapter adds. Unix only (the arguments after `-Command` of a PowerShell are its command).
+/// W4 (IKE-130): the hook program of a Claude in a terminal tells a real host what Claude does, and never holds Claude up. A script named
+/// `claude` stands for Claude (an interactive run runs only `claude`, IKE-274): the host finds it on its PATH, with no login shell to ask,
+/// and it ignores the `--settings` the adapter adds. Unix only (the script is a shell script).
 #[cfg(unix)]
 #[test]
 fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
+    use std::os::unix::fs::PermissionsExt;
     let d = desktop_dir("hook");
-    let client = ensure_host(&d, Path::new(EXE)).unwrap();
+    let bin = d.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("claude"), "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    // started here, as `ensure_host` would, with that PATH and a SHELL that cannot run (so no login shell's PATH comes first)
+    let key = iketerm_lib::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+    iketerm_lib::host::desktops::register_first(&d, &key.public(), "test").unwrap();
+    let mut cmd = iketerm_lib::host::detach::host_command(Path::new(EXE), &d).unwrap();
+    cmd.env("SHELL", d.join("no-shell")).env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()));
+    iketerm_lib::host::detach::spawn_detached(cmd).unwrap();
+    let mut client = None;
+    wait_for(10, "the host to answer", || {
+        client = HostClient::connect(&d).ok();
+        client.is_some()
+    });
+    let client = client.unwrap();
     let pid = client.hello.pid;
     assert!(client.hello.runtimes.iter().any(|r| r == "claude"), "{:?}", client.hello.runtimes);
     let task: TaskOk = client.call(Command::TaskCreate(NewTask { title: "Hooked".into(), prompt: "unused".into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None })).unwrap();
@@ -643,7 +660,7 @@ fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
         session: Some("hooked".into()),
         cols: Some(80),
         rows: Some(24),
-        argv: ["sh", "-c", "sleep 60", "claude"].map(String::from).to_vec(),
+        argv: vec!["claude".into()],
         ..Default::default()
     };
     let started: ExecutionOk = client.call(Command::ExecutionStart(start)).unwrap();
