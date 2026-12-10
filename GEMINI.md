@@ -1,3 +1,3 @@
-# LES
+# ikeTerm
 
-@./LES-AGENT.md
+@./CLAUDE.md

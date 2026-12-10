@@ -1,0 +1,25 @@
+---
+name: release
+description: Publish an ikeTerm version (macOS, Windows, host binaries, latest.json) to the public releases repo with scripts/release.sh. Use only when the PM explicitly asks for a release.
+---
+
+# Release
+
+A release is public and cannot be taken back cleanly. Run it only when the PM asks in so many words. Version rule: `v0.0.N`, N from 1 to 99, until the official release. Never `0.1.0` or `1.0.0` unless the PM asks. The code repo `hakienit/ikeTerm` is private; installers and `latest.json` go to the public `hakienit/ikeTerm-releases`.
+
+## Before
+
+1. Phase QA round done (skill `acceptance-tests`, `real-app-check`); its ticket lists what is unverified. Ask the PM if any of that blocks.
+2. Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json` to the same `0.0.N`. Commit, push to `main` (skill `push-main`).
+3. The `ci` run of that exact commit has passed on all three platforms. The script takes `iketerm-host` for macOS, Linux and Windows from that run and refuses without it.
+4. Working tree clean. The signing key exists at `~/.tauri/iketerm.key` (or `TAURI_SIGNING_PRIVATE_KEY_PATH`). Never print it.
+
+## Run
+
+`bash scripts/release.sh` builds and signs macOS here, builds Windows by the `windows-build` workflow on the pushed commit, writes `latest.json` for the in-app updater, and creates the release. If only macOS was published, `bash scripts/release.sh --add-windows` adds Windows to the same version and commit. Run it in the background and read the result; it takes a long time.
+
+## After
+
+- Open `https://github.com/hakienit/ikeTerm-releases/releases/tag/vN` and check the files: dmg, `.app.tar.gz` and `.sig`, the Windows setup and `.sig`, `latest.json`, three `iketerm-host` files.
+- The installed app updates only through `latest.json`; say that the installed copy was not tested unless you did test it.
+- Comment on the release ticket with the version, the commit and what was not verified. Closing the ticket waits for the PM.
