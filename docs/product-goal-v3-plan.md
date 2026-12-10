@@ -1,0 +1,139 @@
+# Product Goal v3.0: draft plan
+
+Status: **draft for the owner, 2026-12-10. Plan-only. D1 to D5 decided on 2026-12-10: the recommendations below were accepted.** No source code has been changed. Nothing here is built until the decisions in section 3 are taken. Ticket: IKE-269.
+
+This page is the short version. The evidence is in the reports; this page does not copy their tables.
+
+| Report | File | Ticket |
+| --- | --- | --- |
+| The goal as written | `docs/product-goal-v3.0.md` | IKE-264 |
+| Discovery and gap analysis (487 requirement rows against the code) | `docs/product-goal-v3-discovery.md` | IKE-264 |
+| Security threat model | `docs/product-goal-v3-security.md` | IKE-267 |
+| Agents on boards: Jira, Multica, Linear, GitHub | `docs/competitors/2026-12-09-agents-on-boards.md` | IKE-261 |
+| Competitors by platform and goal (22 products) | `docs/competitors/2026-12-09-platform-and-goal.md` | IKE-263 |
+| Runtimes and protocols | `docs/competitors/2026-12-09-runtimes-and-protocols.md` | IKE-265 |
+| Discovery sweep (67 more products, shallow) | `docs/competitors/2026-12-09-discovery-sweep.md` | IKE-266 |
+| Deep dive of eight products from the sweep | `docs/competitors/2026-12-10-sweep-deep-dive.md` | IKE-268 |
+
+Rule for all competitor material: ideas and behaviour only. ikeTerm's screens, names and wording stay its own.
+
+## 1. Where ikeTerm stands
+
+- **Against v3.0:** 121 requirements done, 218 partial, 148 missing. The lower half of the stack is built (host that outlives the window, sessions, event log, orchestrator, workflow engine with gates, remote host over SSH, extensions, bots, fence). The upper half is thin: work items, agents as entities, Home, checks run by the system. v3.0's own phases P0, P1 and P6 are met or nearly met, so this is not a restart.
+- **Against the field:** the closest five are Multica, Orca, Kiro Crew, Anthropic's own Claude Code surfaces and BridgeMind. Most of the field supports many agent CLIs (6 to 44) against ikeTerm's one. The platform report also counts "runs on a schedule or event with the app closed" and "approval from phone or chat" as gaps, but it took ikeTerm's status from the older table in `docs/product-goal-v2.1.md`. The later check (`docs/goal-v2.1-check.md`, rows M8 and M9) and the code say both are built: monitor rules run on the host, and Discord and the phone page with a PIN exist. What is true is that they have not been run for real (QA rows 4 to 16), and M9 still lacks evaluation, memory and recovery. So these two are "built, unproven", not "missing". ikeTerm's own ground is local governance: no server, approval before work with a recorded decider, a workflow engine with parallel stages and gates, a terminal and a diff per task, a fence around runs.
+- **The original request, the Agents view:** it does not match the goal because there are two separate boards (cards are terminal tabs on one, tracker tickets on the other), no agent entity, no way to give a card to an agent or team, and board actions run in the Desktop, so they stop when the app closes. Section 2 puts this first.
+
+## 2. Phases
+
+Base: section 6.2 of the discovery report (phases V0 to V10, named with "V" so they are not confused with the delivered P0 to P9). Three corrections are made here.
+
+1. **A separate hardening track (H).** The discovery report's V0 is "no behaviour change", but the security report's first controls do change behaviour. They are kept apart so V0 stays safe to merge.
+2. **Some findings reverse earlier deliberate choices** (a GitHub token given to runs on macOS, unfenced runs allowed on Windows, tokens in a mode-600 file instead of the OS key store, `only_fenced` off by default). They are listed as decisions in section 3, not as bugs.
+3. **Any step that starts work with nobody watching** (V1 step 5, V4, V9) waits for decision D1 on machines without a fence.
+
+### 2.1 The Agents view against Multica: phases V1 and V2
+
+| Gap found in the Agents view | Where it is closed |
+| --- | --- |
+| Two boards, no work item of ikeTerm's own | V1: one thin work item (key, type, parent, status, priority, assignee, acceptance criteria, link to a tracker ticket) and one board over it |
+| Board actions and column auto-run execute in the Desktop | V1: board actions call the host engine; auto-run becomes a host rule with the existing approval, hourly cap and fence check |
+| No cost or pull request on a card | V1: a card shows the state of its newest run, a separate "needs you" mark, cost summed over runs, the pull request |
+| Host Tasks, Plans and workflow runs are on no board | V1: the work item's detail page lists its runs, plan, gates, events and diff |
+| No agent entity; a card cannot be given to an agent or team | V2: Role becomes a versioned Agent Definition with a permission ceiling and a budget; Teams; assignee = person, agent, team or workflow; an Agent Board |
+| No "who is doing what" | V2: Agent Board grouped by team, with what each runs now and its last result |
+
+Behaviours seen at competitors that fit these two phases, to be designed in ikeTerm's own way:
+
+- A column with a handler: entering it hands the item to an agent or a person; a person's column is the gate; moving back is the refusal (Multica, Jira).
+- Backlog as a parking place: assigning starts nothing until the item leaves backlog, with one confirmation (Multica).
+- Work status, review status and run status as three separate fields (Agent Teams AI, kandev). v3.0 section 5.5 asks for the same.
+- Steering while an agent is busy: add to the current run, queue, or stop and restart (Multica).
+- A typed activity stream and a step checklist per run (Linear).
+
+Later phases take: checks whose output feeds the retry, with loop caps (V4); a closed pull-request loop with a round cap (V4/V5); waiting runs that hold no slot and survive a host restart without sending a prompt twice (V3); delegation limits carved from the parent (V9).
+
+### 2.2 Order
+
+| Phase | Goal in one line | Size | Waits for |
+| --- | --- | --- | --- |
+| **H** Hardening | Close the weaknesses in today's code that autonomy would make worse (section 4) | M, in steps | D1 to D4 |
+| **V0** Contracts | Glossary, event ids, stable host and repository ids, state machines on paper, the Architecture Proposal ("P0 Technical Architecture v2"). No behaviour change | M | D5, D6, D8 |
+| **V1** Work item and one board | See 2.1 | L | V0, D5 |
+| **V2** Agent Definitions and Teams | See 2.1 | L | V1, D6 |
+| **V3** Home and Operations | Home screen, one operations view, a host-wide run queue | M | V1 |
+| **V4** Quality gates run by the system | The host runs typecheck, lint, test, build; completion needs them to pass | M | V1, D1 |
+| **V5** Workflow run canvas | The run drawn from real events; node input, output, duration; compare; retry policy; stage condition | M | D7 |
+| **V6** Internal Agent with tools | The bot reads host state through read tools and proposes plan, cancel, assign | M | V1, V2 |
+| **V7** Anywhere operations | Stop from bots; channel seam; Telegram if wanted | M | D3, D10 |
+| **V8** Multi-host control | Health per host, merged timeline, placement by rule, worktrees made on the host | L | V0, V3 |
+| **V9** Policies and delegation | Governance modes as policies; delegation during a run through a host tool | L | V2, V4, D1, D9 |
+| **V10** Extension integrity and runtime contract | Content hash and permission diff; adapter conformance test; a second runtime only if decided | M to L | D8 |
+
+V6, V7 and V8 are **provisional**: the discovery report mapped bots, framework, infrastructure and security with a lighter read than planned (two helper audits were cut off). Each is re-read at its start.
+
+Every phase keeps the existing rules: the app keeps working, one QA round at phase end, a ticket per step created before the work, the owner approves between phases.
+
+## 3. Decisions for the owner
+
+One list, merged from the discovery report (C1 to C14, questions 1 to 12) and the security report (questions 1 to 8). Ordered by what blocks H, V0 and V1. Recommendations are the reports'; where the two reports disagree it is said.
+
+| # | Decision | Options | Recommendation | Blocks |
+| --- | --- | --- | --- | --- |
+| D1 (decided) | **Machines that cannot fence a run** (Windows; Linux without bubblewrap). Today such runs start anyway and the agent can reach the host's own token and files. | (a) keep; (b) refuse runs the host starts by itself on such machines, opt-in per host; (c) refuse all host runs there | (b) | H, V1 step 5, V4, V9 |
+| D2 (decided) | **What a run may reach.** Today: the whole home folder for reading, the user's GitHub token on macOS, the host's environment. | (a) keep; (b) project and toolchains only, no credentials, push becomes a gated host operation, environment from an allowlist | (b); pushing from a run then changes: it becomes a host operation behind a gate | H |
+| D3 (decided) | **Approval from chat.** The two reports disagree. Discovery: keep Discord approval of the bot's own proposals and add stop. Security: chat may only ask and stop; approval only by PIN on the phone page or in the app, because the code arrives and is typed on the same channel. | (a) discovery; (b) security | (b) for anything that starts work; decide before V7 | H, V7 |
+| D4 (decided) | **Where tokens are kept.** macOS and Linux keep tracker and bot tokens in a mode-600 file that the fence hides; Windows uses the Credential Manager. | (a) keep; (b) OS key store everywhere | (b). This reverses IKE-204, which moved the tokens out of the macOS keychain into the file because a fenced run can read the login keychain through `security`. How a key store stays out of a run's reach is an open design question for H | H |
+| D5 (decided) | **How much of "comparable to Jira".** | (a) full: hierarchy, sprints, Gantt, calendar, custom types; (b) thin own work item with board, list, backlog, detail; (c) tracker tickets only | (b); Multica itself has no sprints or roadmaps | V0, V1 |
+| D6 | **Depth of the agent organization.** This also settles the rule of 2026-11-25 ("the Agents view follows each repo's own workflow, not a fixed pipeline"). | (a) departments, leads, full lifecycle; (b) Agent Definition + Team, an instance is a run, a repo's own agents stay bindable to a definition | (b); the 2026-11-25 rule is kept | V0, V2 |
+| D7 | **Workflow model.** | (a) new graph engine; (b) keep stages, add the run canvas, command steps, a condition, a retry policy | (b) | V4, V5 |
+| D8 | **Provider independence.** | (a) Claude only; (b) clean the contract and add a conformance test; (c) as (b), then one native Codex CLI adapter as proof; (d) API providers | (b) now. (c) needs the owner's yes and a ChatGPT/Codex login. See the note below the table | V0, V10 |
+| D9 | **Autonomy.** Does "every start traces to an approval" still bind, a policy being an approval given in advance? May an agent delegate during a run? What may never be pre-approved? | yes or no; never / later through a host tool | Yes, it binds. Delegation later, after V2. Never pre-approved: force-push, deploy, policy changes, extension install, secrets | V9 |
+| D10 | **Telegram.** | build in V7 / skip | Build only if used daily | V7 |
+| D11 | **Audit retention.** Events are deleted after 30 days or 200 MB. | (a) keep; (b) decisions (approvals, policy and safety changes) kept longer, apart from the event log | (b), one year | V0 |
+| D12 | **Extensions.** | (a) content hash and permission diff now, signatures later; (b) signatures now. Third-party code: WASM only | (a), WASM only | V10 |
+| D13 | **Release integrity.** The updater signing key has an empty password and sits in the home folder; CI actions are pinned by tag; no dependency audit; no OS code signing. | fix now / before wider distribution / later | Key password and pinned actions now; OS code signing before wider distribution | H |
+| D14 | **The open v2.1 real-use checks** (Discord bot, phone page on a phone, SSH to another machine, Linux fence). | before V1 / in parallel / drop | In parallel | none |
+| D15 | **Order.** Is V1 the first build phase after H and V0? | yes / another order | Yes: it is the largest gap and the one Multica is strongest at | all |
+
+Also open: which product the owner meant by Jira's "multi-protocol agent factory". No Atlassian product has that name; the nearest are AMP (Agentic Multiplayer Protocol, no public specification) and Factory's Droid agent inside Jira.
+
+**Note on D8.** Claude Code's documentation says `--bare` "will become the default for `-p` in a future release", and that in bare mode Claude Code "never reads OAuth credentials or the system keychain" (read on 2026-12-10: https://code.claude.com/docs/en/headless). ikeTerm's host runs and both bots call `claude -p` with the user's subscription login. When that default changes, those calls stop working with a subscription unless there is a way to opt out, which the page does not describe. This is a dependency to watch on every Claude Code update. It is a reason to keep the contract clean; it is not yet a reason to rush a second runtime.
+
+## 4. Hardening track (H): findings in today's code
+
+From the security report, section D3. "Checked" means the main session opened the cited file and the finding matches; the others rest on the agent's read.
+
+| # | Finding | Severity (agent) | Checked | Decision |
+| --- | --- | --- | --- | --- |
+| 1 | Runs are unfenced by default on Windows and on Linux without bubblewrap; such an agent can read the host token and approve its own gates | critical there | yes (`sandbox.rs` header, `load()`) | D1 |
+| 2 | A fenced run with Bash can read the whole home folder | high | partly (only the data folder and the macOS keychain folder are denied) | D2 |
+| 3 | macOS runs receive the user's own GitHub token | high | yes (`gh_env`) | D2 |
+| 4 | A run inherits the host's environment except for removed keys | high, conditional | yes (`start_process` removes listed keys, does not clear) | D2 |
+| 5 | A monitor rule starts a workflow from ticket text with nobody watching | high | partly (`rule_start` is called with the described text) | D1, D9 |
+| 6 | Tracker and bot tokens are in a mode-600 file on macOS and Linux | high | yes (`keychain.rs` header) | D4 |
+| 7 | The bot's read deny list is nine file-name patterns | high | yes (`botread.rs`) | D2 (a secret-content filter is a separate step) |
+| 8 | A Discord approval code arrives and is typed on the same channel | high | yes (`phone_decide`: the code is shown under the proposal and typed back in the chat; the run starts with the phone profile's permissions) | D3 |
+| 9 | A client holding only the host token can spawn an unfenced terminal and shut the host down; the hook uses the full host token | high | partly (`Command::Spawn` is served to a connected client; roles not traced) | none: role-scoped connections and a per-run hook credential |
+| 10 | Updater key without a password; CI actions pinned by tag; no dependency audit | high | yes for the key (`release.sh`) | D13 |
+
+Checked and not a finding: host runs pass `--setting-sources user` and `--strict-mcp-config` (`host/runtime/claude.rs:183`, `:244`), so a repository's own hooks and MCP servers do not load. The user's global hooks and MCP servers do, outside the fence (security report, A2.7).
+
+Items 1, 6 and 7 are documented limits (IKE-227, IKE-204), not unknown defects. Their weight rises with v3.0's autonomy.
+
+The security report also gives 15 baseline rules that every phase must meet (its section D1) and the controls per phase (D2). The discovery report's control columns for V0 to V2 were written before the security report existed; they are reconciled when the V0 tickets are written.
+
+## 5. Limits of the evidence
+
+- **Nothing was built or run.** "Done" in the discovery report means the code is there.
+- **The main session re-checked** only the lines named in section 4, the board path (`mirrorTask`, `deliver`, the auto-column reader in `src/App.tsx`), the step result schema, and the `--bare` text. Everything else rests on the agents' reads.
+- **Light areas:** discovery sections 3.9 to 3.12 and 3.14 (bots, framework, infrastructure, security).
+- **Competitor facts** were mostly read through page summaries. Open the URL before building on a claim. The sweep opened only 10 of its 67 products' own pages.
+- **BridgeMind and Grok Build:** their pages were read through a real browser after plain requests were refused (before the session's rule against that). Treat those facts as weak, and do not let them drive a decision.
+- **Not read at all:** Cursor's and Codex's hosted products in depth, Conductor, Devin, Replit, Vercel, Microsoft, Tencent; Product Hunt, Hacker News and Y Combinator launches; vendors' terms other than Anthropic's.
+- **Sizes** are judgments against past phases, not estimates from a design.
+
+## 6. What happens next
+
+1. D1 to D5 are decided (recommendations accepted). D6 to D15 are still open; D6 and D8 block the Architecture Proposal (V0-5).
+2. Tickets exist for H (IKE-271 to IKE-277) and V0-1 to V0-4 (IKE-278 to IKE-281), under the umbrella IKE-270. V0-5, V1 and V2 are not yet created: the Linear free issue limit was reached (see IKE-270).
+3. V0 produces the Architecture Proposal; the owner approves it before V1 starts.
