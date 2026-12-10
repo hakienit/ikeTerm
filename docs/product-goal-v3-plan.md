@@ -135,5 +135,5 @@ The security report also gives 15 baseline rules that every phase must meet (its
 ## 6. What happens next
 
 1. D1 to D5 are decided (recommendations accepted). D6 to D15 are still open; D6 and D8 block the Architecture Proposal (V0-5).
-2. Tickets exist for H (IKE-271 to IKE-277) and V0-1 to V0-4 (IKE-278 to IKE-281), under the umbrella IKE-270. V0-5, V1 and V2 are not yet created: the Linear free issue limit was reached (see IKE-270).
+2. Tickets exist for H (IKE-271 to IKE-277) and V0-1 to V0-4 (IKE-278 to IKE-281), under the umbrella IKE-270. V0-5 (IKE-286), V1 (IKE-287) and V2 (IKE-288) were created on 2026-12-10, after 214 old Done issues were archived to free Linear quota (backup: `docs/linear-archived-done.md`, digest IKE-289). IKE-286 is blocked by D6 and D8; V2 (IKE-288) waits on V1 and D6.
 3. V0 produces the Architecture Proposal; the owner approves it before V1 starts.
