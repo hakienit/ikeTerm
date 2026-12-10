@@ -331,6 +331,9 @@ pub struct Execution {
     /// Who decided this run starts (IKE-223): a step's run takes its Task's, any other run is the Desktop's. None for a run from before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided_by: Option<String>,
+    /// Whether the host's fence held when this run started (IKE-271), as it knew it then. None for a run from before and for a terminal session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fenced: Option<bool>,
 }
 
 /// What `task.create` takes.

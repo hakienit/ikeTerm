@@ -157,6 +157,12 @@ pub(super) fn unfenced_note(s: &SandboxState) -> Option<String> {
     };
     Some(if s.set.only_fenced {
         tr(format!("Cảnh báo: host sẽ từ chối lần chạy tác tử ({why}), vì nó chỉ chạy khi có hàng rào."), format!("Warning: the host will refuse agent runs ({why}): it only runs when fenced."))
+    } else if !s.set.allow_unfenced {
+        // IKE-271: the approval is refused, so the card says where it is done instead of offering it
+        tr(
+            format!("Cảnh báo: host không rào được lần chạy ({why}), nên nó không bắt đầu từ điện thoại. Duyệt trên máy tính (Agents › Task)."),
+            format!("Warning: the host cannot fence a run ({why}), so it does not start one from the phone. Approve it on the computer (Agents › Task)."),
+        )
     } else {
         tr(format!("Cảnh báo: host chạy tác tử không có hàng rào ({why}). Tác tử có thể tự duyệt bước của chính nó."), format!("Warning: the host runs agents unfenced ({why}). An agent can approve its own steps."))
     })
@@ -483,12 +489,17 @@ mod tests {
     /// A run to approve says the host is unfenced, or that it will refuse the run (IKE-228); a task, which runs nothing, does not.
     #[test]
     fn a_run_card_warns_when_the_host_is_unfenced_and_a_task_card_does_not() {
-        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false }, defaults: vec![], missing: missing.map(String::from) };
+        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: true }, defaults: vec![], missing: missing.map(String::from) };
         assert_eq!(unfenced_note(&state(false, true, None)), None, "fenced: nothing to say");
         let open = unfenced_note(&state(false, false, Some("windows"))).unwrap();
         assert!(open.contains("Windows") && open.contains("tự duyệt"), "{open}");
         let off = unfenced_note(&state(true, false, None)).unwrap();
         assert!(off.contains("sandbox đang tắt"), "{off}");
+        // unattended runs not allowed (IKE-271): the approval is refused, so the card says where to approve it
+        let mut held = state(true, false, None);
+        held.set.allow_unfenced = false;
+        let held = unfenced_note(&held).unwrap();
+        assert!(held.contains("máy tính") && !held.contains("tự duyệt"), "{held}");
         let refused = unfenced_note(&state(false, true, Some("bubblewrap"))).unwrap();
         assert!(refused.contains("từ chối") && refused.contains("bubblewrap"), "{refused}");
         let start = default_start();

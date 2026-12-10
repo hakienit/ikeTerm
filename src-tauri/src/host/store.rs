@@ -257,7 +257,9 @@ CREATE TABLE phone_web (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
  );
- CREATE INDEX repo_notes_repo ON repo_notes(repo, updated_at);"];
+ CREATE INDEX repo_notes_repo ON repo_notes(repo, updated_at);",
+// 25: whether a fence held for a run of a runtime when it started (IKE-271): none for a run from before and for a terminal session.
+"ALTER TABLE executions ADD COLUMN fenced INTEGER;"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -760,6 +762,7 @@ impl Store {
             limit_resets_at: None,
             run_phase: None,
             decided_by: by.map(String::from),
+            fenced: None,
         };
         tx.execute(
             "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode, decided_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -1155,6 +1158,11 @@ impl Store {
     }
 
     /// The model a run asked for, written when it starts (`default` for none).
+    /// Whether a fence held when the run started, as the host knew it then (IKE-271).
+    pub fn execution_fenced_set(&self, id: &str, fenced: bool) -> Result<(), String> {
+        self.conn.lock().unwrap().execute("UPDATE executions SET fenced = ?2 WHERE id = ?1", params![id, fenced]).map(|_| ()).map_err(db_err)
+    }
+
     pub fn execution_model_set(&self, id: &str, model: &str) -> Result<(), String> {
         self.conn.lock().unwrap().execute("UPDATE executions SET model = ?2 WHERE id = ?1", params![id, model]).map(|_| ()).map_err(db_err)
     }
@@ -1765,7 +1773,7 @@ const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observe
 const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
-    outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by FROM executions";
+    outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by, fenced FROM executions";
 
 /// The refused tool names as the column keeps them: a JSON list, at most `DENIED_MAX` names of `TOOL_NAME_MAX` bytes.
 fn denied_json(names: &[String]) -> String {
@@ -1848,6 +1856,7 @@ fn execution_row(r: &Row) -> rusqlite::Result<Execution> {
         limit_resets_at: r.get(20)?,
         run_phase: r.get::<_, Option<String>>(21)?.as_deref().and_then(RunPhase::parse),
         decided_by: r.get(22)?,
+        fenced: r.get(23)?,
     })
 }
 

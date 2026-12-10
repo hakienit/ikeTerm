@@ -130,6 +130,8 @@ export type Execution = {
   runPhase?: "running" | "waiting" | "idle" | null;
   /** Who decided this run starts (IKE-223); none for a run from before. */
   decidedBy?: string;
+  /** Whether the host's fence held when the run started (IKE-271); none for a run from before and for a terminal session. */
+  fenced?: boolean;
   startedAt: string;
   endedAt: string | null;
   exitCode: number | null;

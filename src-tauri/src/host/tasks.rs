@@ -660,6 +660,8 @@ impl Tasks {
         let offer = self.offer(a, runtime, mode, purpose, &effective, &e.id);
         // the model asked, for the Evaluations view (IKE-241)
         let _ = self.store.execution_model_set(&e.id, effective.model.as_deref().unwrap_or("default"));
+        // whether a fence held, as known now: the run list must not recompute it from the settings of later (IKE-271)
+        let _ = self.store.execution_fenced_set(&e.id, super::runtime::claude::sandbox::fences(&super::runtime::claude::sandbox::state(self.store.dir())));
         let Effective { permissions: perms, limits, model, cwd } = effective;
         let mut req = RunRequest::new(&e.id, &cwd, a.prompt.as_deref().unwrap_or(&task.prompt), mode);
         req.model = model;
@@ -1021,6 +1023,7 @@ mod tests {
             limit_resets_at: None,
             run_phase: None,
             decided_by: None,
+            fenced: None,
         }
     }
 

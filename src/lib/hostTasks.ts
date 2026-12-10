@@ -22,7 +22,7 @@ export const rootsOf = (runs: { taskId: string }[]): Set<string> => new Set(runs
 
 /** What the executions of a Task say in one word, the newest first. */
 /** `decidedBy`: who decided the run starts (IKE-223), none for a run from before. */
-export type ExecutionLine = { id: string; attempt: number; state: string; result: string | null; failure: string | null; decidedBy?: string };
+export type ExecutionLine = { id: string; attempt: number; state: string; result: string | null; failure: string | null; decidedBy?: string; fenced?: boolean };
 
 const OUTCOME: Record<string, string> = { succeeded: "xong", failed: "hỏng", cancelled: "đã hủy", limit_reached: "chạm giới hạn" };
 
@@ -45,6 +45,7 @@ export function executionsOf(executions: Execution[]): ExecutionLine[] {
       result: e.result ?? null,
       failure: e.failure ?? null,
       ...(e.decidedBy ? { decidedBy: e.decidedBy } : {}),
+      ...(e.fenced !== undefined ? { fenced: e.fenced } : {}),
     }));
 }
 

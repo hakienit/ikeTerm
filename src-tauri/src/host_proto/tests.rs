@@ -379,6 +379,7 @@ fn a_task_and_its_execution_are_camel_case_on_the_wire() {
         limit_resets_at: None,
         run_phase: None,
         decided_by: None,
+        fenced: None,
     };
     let v = serde_json::to_value(&e).unwrap();
     assert_eq!((v["taskId"].as_str(), v["observed"].as_str(), v["claudeSession"].is_null()), (Some("tk-1"), Some("lost"), true));

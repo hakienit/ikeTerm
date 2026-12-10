@@ -208,6 +208,11 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
                         {tr("Lần {n}", { n: e.attempt })} · {tr(e.state)}
                       </span>
                       {e.decidedBy && <span className="text-muted-foreground">{decidedText(e.decidedBy)}</span>}
+                      {e.fenced === false && (
+                        <span className="text-state-waiting" data-testid={`task-exec-${e.attempt}-unfenced`}>
+                          {tr("Chạy không có hàng rào")}
+                        </span>
+                      )}
                       {e.failure && <span className="text-state-error">{e.failure}</span>}
                       {e.result && <span className="whitespace-pre-wrap">{e.result}</span>}
                     </Card>
