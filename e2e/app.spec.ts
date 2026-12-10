@@ -312,7 +312,7 @@ test("Settings > Agent: Claude Code's version, default arguments and environment
   await settings.getByRole("button", { name: "Dò lại" }).click();
   await expect.poll(async () => (await callsTo(page, "claude_version")).length).toBeGreaterThan(1);
   await settings.getByLabel("Tham số mặc định").fill("--model claude-haiku-5-5");
-  const env = settings.getByLabel("Biến môi trường");
+  const env = settings.getByLabel("Biến môi trường", { exact: true });
   await env.fill("CLAUDE_CONFIG_DIR=/elsewhere");
   await expect(settings).toContainText("CLAUDE_CONFIG_DIR chưa được hỗ trợ");
   await expect(settings.getByRole("button", { name: "Lưu", exact: true })).toBeDisabled();

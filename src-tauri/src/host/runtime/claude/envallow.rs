@@ -200,7 +200,7 @@ pub(crate) mod tests {
         names.sort();
         names
             .into_iter()
-            .find(|k| !k.is_empty() && denied(k).is_none() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && clean_env([(k.into(), "x".into())], &[], cfg!(windows)).env.is_empty())
+            .find(|k| !k.is_empty() && denied(k).is_none() && std::env::var(k).is_ok_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || "/._-:".contains(c))) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && clean_env([(k.into(), "x".into())], &[], cfg!(windows)).env.is_empty())
             .expect("the test process has a variable that is not on the list")
     }
 

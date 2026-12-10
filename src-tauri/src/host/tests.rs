@@ -74,9 +74,11 @@ fn code(r: Result<impl std::fmt::Debug, ErrorBody>) -> ErrorCode {
 /// A session of a run of the host starts from the allowed environment, a terminal tab from the host's own (IKE-272).
 #[test]
 fn a_session_asked_for_the_allowed_environment_does_not_inherit_the_rest_of_the_hosts() {
-    use crate::host::runtime::claude::envallow::tests::{has_var, leaked_name};
+    use crate::host::runtime::claude::envallow::tests::leaked_name;
     let leaked = leaked_name();
-    let argv = on(&["env"], &["cmd", "/c", "set"]);
+    // one variable on one line: a whole listing through a small console is not read the same on every platform
+    let shown = format!("MARK[{}]", std::env::var(&leaked).unwrap());
+    let argv = on(&["sh", "-c", &format!("echo \"MARK[${leaked}]\"")], &["cmd", "/c", &format!("echo MARK[%{leaked}%]")]);
     let (h, _) = host_with(RING_BYTES);
     let run = |session: &str, allow: Option<Vec<String>>| {
         h.spawn(&Spawn { allow_env: allow, ..spawn_args(session, &argv) }).unwrap();
@@ -84,10 +86,9 @@ fn a_session_asked_for_the_allowed_environment_does_not_inherit_the_rest_of_the_
         replay(&h, session, 0).1
     };
     let tab = run("tab", None);
-    assert!(has_var(&tab, &leaked), "a terminal tab has {leaked}");
+    assert!(tab.contains(&shown), "a terminal tab has {leaked}: {tab}");
     let agent = run("agent", Some(vec![]));
-    assert!(has_var(&agent, "path"), "a run of the host has PATH: {agent}");
-    assert!(!has_var(&agent, &leaked), "a run of the host does not have {leaked}");
+    assert!(agent.contains("MARK[") && !agent.contains(&shown), "a run of the host does not have {leaked}: {agent}");
 }
 
 #[test]
