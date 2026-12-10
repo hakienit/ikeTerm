@@ -8,6 +8,7 @@ import { PickSelect } from "@/components/PickSelect";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { Card, SettingRow } from "@/components/settings/ui";
 import { tr } from "@/lib/i18n";
+import { folderLines, homeFence, sameFolders } from "@/lib/readFence";
 import { LOCAL_HOST } from "@/lib/workflows";
 import type { RemoteHost } from "@/lib/remoteHosts";
 
@@ -23,6 +24,14 @@ export type SandboxState = {
   envExtra?: string[];
   /** Names the host left out of the saved list, once (IKE-273): a run no longer reaches the forge. Absent when none. */
   dropped?: string[];
+  /** Folders a fenced run may read beside the built-in list (IKE-274). Absent: a host before it, which does not fence home. */
+  readExtra?: string[];
+  /** The host's built-in read list, relative to home. */
+  readBuiltin?: string[];
+  /** Saved entries the host ignored on load, once. */
+  readDropped?: string[];
+  /** Account settings files that loosen the fence, as `<file>: <key>`. */
+  widenedBy?: string[];
 };
 
 /** Where this Desktop stands with a host (IKE-203), as `desktop_status` says it. */
@@ -129,6 +138,7 @@ export function SandboxCard() {
   const [state, setState] = useState<SandboxState | null | undefined>(undefined);
   const [text, setText] = useState("");
   const [envText, setEnvText] = useState("");
+  const [readText, setReadText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [desk, setDesk] = useState<DesktopStatus | null>(null);
@@ -174,19 +184,28 @@ export function SandboxCard() {
         setState(s);
         setText(s?.domains.join("\n") ?? "");
         setEnvText((s?.envExtra ?? []).join("\n"));
+        setReadText((s?.readExtra ?? []).join("\n"));
       },
       (e) => live && (setState(null), setError(String(e))),
     );
     return () => void (live = false);
   }, [hostId]);
-  async function save(off: boolean, domains: string[], onlyFenced: boolean, allowUnfenced: boolean, envExtra: string[] | undefined = state?.envExtra) {
+  async function save(
+    off: boolean,
+    domains: string[],
+    onlyFenced: boolean,
+    allowUnfenced: boolean,
+    envExtra: string[] | undefined = state?.envExtra,
+    readExtra: string[] | undefined = state?.readExtra,
+  ) {
     setBusy(true);
     setError(null);
     try {
-      const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains, onlyFenced, allowUnfenced, envExtra });
+      const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains, onlyFenced, allowUnfenced, envExtra, readExtra });
       setState(s);
       setText(s.domains.join("\n"));
       setEnvText((s.envExtra ?? []).join("\n"));
+      setReadText((s.readExtra ?? []).join("\n"));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -218,7 +237,9 @@ export function SandboxCard() {
         .filter(Boolean),
     ),
   ];
+  const readLines = folderLines(readText);
   const why = state === undefined ? null : unfenced(state);
+  const fence = homeFence(!!why, state?.missing);
   return (
     <Card title={tr("Sandbox và Desktop")}>
       {hosts.length > 0 && (
@@ -350,6 +371,96 @@ export function SandboxCard() {
                 onClick={() => void save(state.off, state.domains, !!state.onlyFenced, !!state.allowUnfenced, envLines)}
               >
                 {tr("Lưu biến")}
+              </Button>
+            </div>
+          </div>
+        </SettingRow>
+      )}
+      {state && (
+        <SettingRow
+          title={tr("Thư mục run được đọc thêm")}
+          description={
+            state.readExtra === undefined
+              ? tr("Host này chưa giới hạn thư mục home. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.")
+              : tr(
+                  "Hàng rào giới hạn những gì Bash đọc được trong thư mục home của bạn: chỉ dự án, worktree, các thư mục có sẵn dưới đây và các thư mục bạn thêm (mỗi dòng một thư mục, đường dẫn tuyệt đối hoặc ~/..., chỉ đọc). Bản build cần thư mục khác sẽ lỗi với thông báo riêng của công cụ, thường là 'Operation not permitted' kèm đường dẫn: thêm thư mục đó vào đây. Thư mục bí mật (~/.ssh, ~/.aws...), dữ liệu ikeTerm và thư mục lần chạy ghi được bị từ chối. Bash không đọc được gì của thư mục tài khoản; alias và hàm shell không được nạp.",
+                )
+          }
+          keywords="sandbox read folder thư mục đọc home fence hàng rào"
+          stacked
+        >
+          <div className="flex flex-col gap-2">
+            {state.readExtra !== undefined && fence !== "fenced" && (
+              <p role="note" data-testid="sandbox-read-open" className="text-xs text-muted-foreground">
+                {tr("Không có hàng rào: chỉ công cụ Read và Edit của Claude bị chặn mở các tệp bí mật theo danh sách tên; Bash vẫn đọc được.")}
+                {fence === "windows" ? ` ${tr("Việc chặn công cụ Read trên Windows chưa được kiểm chứng.")}` : ""}
+              </p>
+            )}
+            {state.widenedBy && state.widenedBy.length > 0 ? (
+              <Alert variant="warning" data-testid="sandbox-read-widened">
+                <AlertDescription className="text-xs">
+                  {tr("Cài đặt của tài khoản nới hàng rào: {items}. Khi bật 'Chỉ chạy khi có hàng rào', lần chạy dùng tài khoản đó bị từ chối.", {
+                    items: state.widenedBy.join(", "),
+                  })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            {state.readDropped && state.readDropped.length > 0 ? (
+              <p role="note" data-testid="sandbox-read-dropped" className="text-xs text-muted-foreground">
+                {tr("Đã bỏ qua trong sandbox.json: {names}. Nhập lại và lưu nếu cần.", { names: state.readDropped.join(", ") })}
+              </p>
+            ) : null}
+            {state.readBuiltin && state.readBuiltin.length > 0 ? (
+              <div className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">{tr("Có sẵn, tính từ home (chỉ đọc):")}</span>
+                <ul
+                  tabIndex={0}
+                  aria-label={tr("Thư mục có sẵn được đọc")}
+                  data-testid="sandbox-read-builtin"
+                  className="max-h-28 overflow-auto rounded-md border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                >
+                  {state.readBuiltin.map((p) => (
+                    <li key={p} className="break-all">
+                      {p}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {state.readExtra !== undefined ? (
+              <div className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">{tr("Cần biết:")}</span>
+                <ul data-testid="sandbox-read-notes" className="list-disc pl-5 text-xs text-muted-foreground">
+                  <li>{tr("npm bỏ qua ~/.npmrc mà không báo lỗi: registry riêng của bạn không được dùng.")}</li>
+                  <li>{tr("Môi trường ảo Python gốc ở ~/.local chuyển sang Python của hệ thống.")}</li>
+                  <li>{tr("Chương trình trong PATH nằm dưới home mà không có trong danh sách sẽ không chạy (ví dụ ~/.docker/bin).")}</li>
+                  <li>
+                    {tr(
+                      "git trong lần chạy không áp dụng includeIf, alias và insteadOf của bạn, và commit không được ký (commit.gpgsign và user.signingkey bị bỏ).",
+                    )}
+                  </li>
+                  <li>{tr("Alias và hàm shell không được nạp.")}</li>
+                  <li>{tr("Lần chạy trong repo có thư mục git chung không tên .git (repo bare repo.git có worktree, --separate-git-dir) bị từ chối.")}</li>
+                  <li>{tr("Thư mục lần chạy nằm dưới gốc repo mất git và node_modules ở gốc.")}</li>
+                </ul>
+              </div>
+            ) : null}
+            <Textarea
+              aria-label={tr("Thư mục run được đọc thêm")}
+              rows={4}
+              className="font-mono text-xs"
+              disabled={state.readExtra === undefined}
+              value={readText}
+              onChange={(e) => setReadText(e.target.value)}
+            />
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || state.readExtra === undefined || sameFolders(readLines, state.readExtra)}
+                onClick={() => void save(state.off, state.domains, !!state.onlyFenced, !!state.allowUnfenced, state.envExtra, readLines)}
+              >
+                {tr("Lưu thư mục")}
               </Button>
             </div>
           </div>

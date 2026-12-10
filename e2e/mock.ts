@@ -142,6 +142,11 @@ export type Fake = {
     onlyFenced?: boolean | null;
     allowUnfenced?: boolean;
     envExtra?: string[] | null;
+    /** IKE-274: folders a fenced run may read, beside the built-in list. null: a host before IKE-274, which has none of the four fields. */
+    readExtra?: string[] | null;
+    readBuiltin?: string[];
+    readDropped?: string[];
+    widenedBy?: string[];
   } | null;
   /** The host's event log (IKE-197), any order; absent: empty; null: a host without the cap `events.page`. */
   notes?: any[] | null;
@@ -221,6 +226,26 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     let nextPid = 4000;
     // Shell tabs get their own range, so agent pids (4000, 4001, ...) stay tied to Claude tabs.
     let nextShellPid = 9000;
+    // IKE-274: a short built-in read list, and the host's folder check for a folder the user adds (a subset of the real one)
+    const READ_BUILTIN = [".cargo/bin", ".cargo/registry", ".rustup", ".nvm", ".npm/_cacache", "go/pkg/mod"];
+    const HOME = "/home/me";
+    const READ_SECRETS = [".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".npmrc", ".netrc", ".config/gh", ".tauri", ".zshrc"];
+    const READ_WRITES = [".npm/_cacache", ".cargo/registry", ".cargo/git", "iketerm/workspaces", "iketerm-dev/workspaces"];
+    const readRefusal = (raw: string): string | null => {
+      const p = raw.trim();
+      if (!p) return "empty";
+      if (p.length > 1024) return "too long";
+      if (p.split(/[\\/]/).includes("..")) return "has ..";
+      const abs = p.replace(/\/+$/, "");
+      if (p === "/" || p === "~" || p === "$HOME" || abs === HOME || HOME.startsWith(abs + "/")) return "the whole disk or home";
+      const rel = p
+        .replace(/^~\//, "")
+        .replace(HOME + "/", "")
+        .toLowerCase();
+      if (READ_SECRETS.some((s) => rel === s || rel.startsWith(s + "/") || s.startsWith(rel + "/"))) return "a secret folder";
+      if (READ_WRITES.some((w) => rel.startsWith(w + "/"))) return "a folder a run writes";
+      return null;
+    };
     const state: any = {
       presets: [
         { name: "Shell", command: [] },
@@ -858,12 +883,30 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           ...(sb.dropped?.length ? { dropped: sb.dropped } : {}),
           // envExtra null: a host before IKE-272, which does not have it
           ...(sb.envExtra === null ? {} : { envExtra: sb.envExtra ?? [] }),
+          // readExtra null: a host before IKE-274. The new fields are omitted when empty, like the host's
+          ...(sb.readExtra === null
+            ? {}
+            : {
+                readExtra: sb.readExtra ?? [],
+                ...((sb.readBuiltin ?? READ_BUILTIN).length ? { readBuiltin: sb.readBuiltin ?? READ_BUILTIN } : {}),
+                ...(sb.readDropped?.length ? { readDropped: sb.readDropped } : {}),
+                ...(sb.widenedBy?.length ? { widenedBy: sb.widenedBy } : {}),
+              }),
         };
       },
       sandbox_set: (a) => {
         // the host refuses a name that looks like a secret (IKE-272)
         const bad = (a.envExtra ?? []).find((n: string) => /TOKEN|SECRET|PASSW|_KEY$/i.test(n));
         if (bad) throw `not added to the environment of a run: ${bad} (looks like a secret)`;
+        // the host checks the folders a fenced run may read (IKE-274); a host before it ignores them; none keeps the saved list
+        const oldRead = state.sandbox?.readExtra === null;
+        if (!oldRead && a.readExtra != null) {
+          if (a.readExtra.length > 64) throw "at most 64 folders";
+          for (const e of a.readExtra as string[]) {
+            const why = readRefusal(e);
+            if (why) throw `not added to the folders a run reads: ${e.trim()} (${why})`;
+          }
+        }
         state.sandbox = {
           ...(state.sandbox ?? {}),
           off: a.off,
@@ -871,6 +914,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           ...(state.sandbox?.onlyFenced === null ? {} : { onlyFenced: a.onlyFenced }),
           allowUnfenced: !!a.allowUnfenced,
           ...(state.sandbox?.envExtra === null ? {} : { envExtra: a.envExtra ?? [] }),
+          ...(oldRead ? {} : { readExtra: a.readExtra ?? state.sandbox?.readExtra ?? [], readDropped: [] }),
         };
         return handlers.sandbox_get({});
       },

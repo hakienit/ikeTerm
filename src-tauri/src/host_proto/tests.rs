@@ -719,3 +719,21 @@ fn a_push_gate_and_its_commands_round_trip_and_what_is_off_has_no_key() {
     assert_eq!(serde_json::to_value(&r).unwrap()["remote"], "https://host/o/r.git");
     assert!(serde_json::to_value(ReviewOk::default()).unwrap().get("remote").is_none());
 }
+
+/// IKE-274: the read list travels as `readExtra` only when given; the host's lists are left out when empty, and an older payload parses.
+#[test]
+fn the_read_fence_fields_are_optional_on_the_wire_both_ways() {
+    use super::msg::{SandboxSet, SandboxState};
+    let set = SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None };
+    assert!(serde_json::to_value(&set).unwrap().get("readExtra").is_none(), "None keeps the saved list");
+    let with = SandboxSet { read_extra: Some(vec!["work/shared".into()]), ..set.clone() };
+    assert_eq!(serde_json::to_value(&with).unwrap()["readExtra"], json!(["work/shared"]));
+    roundtrip(req(1, Command::SandboxSet(with)));
+    let old: SandboxState = serde_json::from_value(json!({ "off": false, "domains": [], "defaults": [], "missing": null })).unwrap();
+    assert!(old.set.read_extra.is_none() && old.read_builtin.is_empty() && old.read_dropped.is_empty() && old.widened_by.is_empty());
+    let v = serde_json::to_value(&old).unwrap();
+    assert!(["readExtra", "readBuiltin", "readDropped", "widenedBy"].iter().all(|k| v.get(k).is_none()), "{v}");
+    let full = SandboxState { read_builtin: vec![".rustup".into()], read_dropped: vec!["(not text)".into()], widened_by: vec!["f: sandbox.enabled: false".into()], ..old };
+    let v = serde_json::to_value(&full).unwrap();
+    assert_eq!((v["readBuiltin"][0].as_str(), v["readDropped"][0].as_str(), v["widenedBy"][0].as_str()), (Some(".rustup"), Some("(not text)"), Some("f: sandbox.enabled: false")));
+}

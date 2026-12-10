@@ -755,11 +755,13 @@ impl RuntimeAdapter for ClaudeAdapter {
 
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
         // the user's choice (IKE-227): no run, headless or interactive, that would not be fenced
-        if let Some(why) = self.data_dir.as_deref().and_then(|d| sandbox::refusal(&sandbox::state(d))) {
+        // read once for this start (IKE-274): the refusal, the git variables and the fence come from the same reading
+        let fence = self.data_dir.as_deref().map(sandbox::run_state);
+        if let Some(why) = fence.as_ref().and_then(sandbox::refusal) {
             return Err(RuntimeError::Unavailable(why));
         }
         if req.mode == RunMode::Interactive {
-            return interactive::start(self, req, sink);
+            return interactive::start(self, req, sink, fence.as_ref());
         }
         let launcher = match &self.launcher {
             Some(l) => l.clone(),
@@ -770,9 +772,26 @@ impl RuntimeAdapter for ClaudeAdapter {
         };
         let mut spec = build(&launcher, &req)?;
         spec.env_extra = self.data_dir.as_deref().map(|d| sandbox::load(d).env_extra.unwrap_or_default()).unwrap_or_default();
-        // fenced from the host's files (IKE-202): the last --settings, after anything of the request's
-        if let Some(dir) = &self.data_dir {
-            spec.args.extend(["--settings".into(), sandbox::settings(dir).to_string()]);
+        // fenced from the host's files (IKE-202) and from the home folder (IKE-274): the last --settings, after anything of the request's
+        let mut go: Option<PathBuf> = None;
+        if let (Some(dir), Some(st)) = (&self.data_dir, &fence) {
+            sandbox::pin_home(&mut spec.env);
+            // git reads no global config inside the fence and takes the host's identity; the request's own values win
+            for (k, v) in sandbox::git_env(sandbox::fences(st), Path::new(&spec.cwd), req.git_common.as_deref().map(Path::new)) {
+                spec.env.entry(k).or_insert(v);
+            }
+            go = sandbox::go_cache(sandbox::fences(st), &req.execution);
+            if let Some(g) = &go {
+                spec.env.entry("GOCACHE".into()).or_insert_with(|| g.to_string_lossy().into_owned());
+            }
+            let mut run = sandbox::RunFolders::of(&spec.cwd, req.git_common.as_deref(), &spec.env);
+            run.go_cache = go.clone();
+            let guard = sandbox::settings(dir, &run, st).map_err(|e| {
+                drop_go(&go);
+                RuntimeError::Unavailable(e)
+            })?;
+            sandbox::log_skipped(&req.execution, &run, &guard);
+            spec.args.extend(["--settings".into(), guard.to_string()]);
             if cfg!(windows)
                 && let Some(runs) = &self.state_dir
             {
@@ -781,7 +800,7 @@ impl RuntimeAdapter for ClaudeAdapter {
         }
         let max = Duration::from_secs(req.limits.max_seconds.filter(|s| *s > 0).unwrap_or(DEFAULT_MAX_SECONDS));
         let cancelled = Arc::new(AtomicBool::new(false));
-        let (flag, dir, execution, timing) = (cancelled.clone(), self.state_dir.clone(), req.execution.clone(), self.timing);
+        let (flag, dir, execution, timing, go_left) = (cancelled.clone(), self.state_dir.clone(), req.execution.clone(), self.timing, go.clone());
         // The process is started on the thread that supervises it, not on the caller's: on Linux `PDEATHSIG` fires when the thread that started
         // the process ends, and the caller is a connection of a Desktop that may close while the run goes on.
         let (ready, started) = mpsc::channel::<Result<(), String>>();
@@ -794,9 +813,11 @@ impl RuntimeAdapter for ClaudeAdapter {
                 Ok(child) => {
                     let _ = ready.send(Ok(()));
                     sink.event(RunEvent::EnvDropped { names: built.dropped });
-                    run_process(spec, execution, max, timing, dir, sink, flag, child)
+                    run_process(spec, execution, max, timing, dir, sink, flag, child);
+                    drop_go(&go_left);
                 }
                 Err(e) => {
+                    drop_go(&go_left);
                     let _ = ready.send(Err(e.to_string()));
                 }
                 }
@@ -807,6 +828,13 @@ impl RuntimeAdapter for ClaudeAdapter {
             Ok(Err(e)) => Err(RuntimeError::Spawn(format!("claude could not be started: {e}"))),
             Err(_) => Err(RuntimeError::Spawn("claude could not be started".into())),
         }
+    }
+}
+
+/// The run's own Go build cache, gone with the run.
+fn drop_go(go: &Option<PathBuf>) {
+    if let Some(g) = go {
+        let _ = std::fs::remove_dir_all(g);
     }
 }
 

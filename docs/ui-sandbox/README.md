@@ -561,3 +561,5 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## Push gate dialog (2026-12-10)
 
 `2026-12-10-push-gate.html`: H2b T2 (IKE-273). The stage footer of a push gate (status plus the button "Xem và duyệt push") and the dialog: address, branch, base, head, commits, changed paths with the CI mark, editable title and body, and the states pending, CI, blocked (Kiểm tra lại), pushing, failed (Thử lại) and done (the link). Status: Draft; built in the app without waiting (owner rule).
+
+`2026-12-10-read-fence.html`: H2c T2 (IKE-274). The Settings › Agent row "Thư mục run được đọc thêm": folder box, "Lưu thư mục", the built-in list (read only), the host's refusal, the ignored-entries note, the account-widens-fence warning, the no-fence text (sandbox off, Windows with "chưa kiểm"), and an older host (box disabled). Status: Draft; built in the app without waiting (owner rule).

@@ -317,6 +317,10 @@ pub struct SandboxSet {
     /// None in a request keeps the saved list (an older Desktop does not send it); what is read back is always `Some`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env_extra: Option<Vec<String>>,
+    /// Folders, beside the built-in list, that a fenced run's Bash may read (IKE-274): absolute or relative to home. None in a request keeps
+    /// the saved list (an older Desktop does not send it); what is read back is always `Some`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_extra: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -333,6 +337,15 @@ pub struct SandboxState {
     /// back. Empty once the list is saved again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<String>,
+    /// The built-in read list of this host's OS, relative to home (IKE-274). Empty on a host before IKE-274 and on Windows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_builtin: Vec<String>,
+    /// What of `readExtra` in the saved file was ignored (wrong type, refused): the text, or `(not text)`. Empty once saved again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_dropped: Vec<String>,
+    /// Account settings files that widen the fence, as `<file>: <key>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub widened_by: Vec<String>,
 }
 
 /// The cap a host lists in `hello` when it handles the Task commands.

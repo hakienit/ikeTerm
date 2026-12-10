@@ -355,7 +355,7 @@ fn where_no_fence_holds_a_phone_cannot_approve_a_push_gate() {
     let (t, log) = rig(&repo);
     let task = t.create(&NewTask { title: "T".into(), prompt: "p".into(), cwd: repo.work.clone(), repo: None, legacy: None, grant: None }).unwrap();
     let (g, _) = t.store.gate_ensure_stage(&task.id, "wr-1", "s1", "Push", Some(&PushGate { head: "h".into(), stamp: "s".into(), text_hash: "x".into(), ..Default::default() })).unwrap();
-    crate::host::runtime::claude::sandbox::set(&repo.data, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
+    crate::host::runtime::claude::sandbox::set(&repo.data, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
     assert_eq!(t.gate_decide_by(&bound(&g), "phone:Pixel").unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(gate(&t, &g.id).state, GateState::Pending);
     assert!(!logged(&log, "unattended.refused").is_empty());

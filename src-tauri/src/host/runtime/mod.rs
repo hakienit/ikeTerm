@@ -111,6 +111,9 @@ pub struct RunRequest {
     pub append_system_prompt: Option<String>,
     /// The notes the user keeps for the run's repo (IKE-242). Private like the prompt: Claude gets them after the prompt, on stdin.
     pub notes: Option<String>,
+    /// The common git folder of a linked worktree, from the host's own record of the Task's repo (IKE-274): read by a fenced run. Set only by
+    /// the host, never from a field of the Desktop or a grant.
+    pub git_common: Option<String>,
 }
 
 impl RunRequest {
@@ -136,6 +139,7 @@ impl RunRequest {
             mcp_config: None,
             append_system_prompt: None,
             notes: None,
+            git_common: None,
         }
     }
 }

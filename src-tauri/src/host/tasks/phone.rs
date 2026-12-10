@@ -1662,7 +1662,7 @@ mod tests {
         let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
         r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
-        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
+        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
         allow(&r);
         r.paired();
         r.say(USER, "ship it");
@@ -1684,7 +1684,7 @@ mod tests {
     #[test]
     fn where_no_fence_holds_the_bots_own_ask_is_refused_without_calling_claude() {
         let r = rig("unfenced-ask", |_| Ok("x".into()));
-        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
+        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
         // the real closure, not the test seam
         let ask = r.t.phone_world_real().2;
         assert!(ask("hello").unwrap_err().contains("does not start this without the Desktop"));

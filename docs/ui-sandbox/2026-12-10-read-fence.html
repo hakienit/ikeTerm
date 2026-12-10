@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read fence setting draft (H2c, IKE-274)</title>
+<style>
+  :root { --bg:#0e0e13; --card:#17171e; --line:#26263a; --text:#ececf1; --mut:#8a8aa3; --acc:#7c7cf5; --waiting:#f5a524; --error:#f87171; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font:13px/1.5 ui-sans-serif,system-ui,sans-serif; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  button { background:var(--bg); border:1px solid var(--line); color:var(--mut); padding:4px 11px; border-radius:8px; font:inherit; font-size:12px; cursor:pointer; }
+  .tabs button[aria-pressed="true"] { background:var(--card); color:var(--text); }
+  button.save { background:var(--acc); border-color:var(--acc); color:#fff; } button:disabled { opacity:.45; cursor:not-allowed; }
+  .row { margin:16px; max-width:640px; border:1px solid var(--line); border-radius:10px; background:var(--card); padding:12px 16px; display:grid; gap:8px; }
+  h3 { margin:0; font-size:14px; } .mut { color:var(--mut); font-size:12px; } .mono { font-family:ui-monospace,monospace; font-size:12px; }
+  .note { border:1px solid color-mix(in srgb,var(--waiting) 45%,transparent); background:color-mix(in srgb,var(--waiting) 8%,transparent); border-radius:8px; padding:6px 10px; font-size:12px; }
+  ul { margin:0; padding:4px 8px; list-style:none; max-height:112px; overflow:auto; border:1px solid var(--line); border-radius:6px; color:var(--mut); }
+  textarea { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
+  .err { color:var(--error); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="tabs" id="tabs"></div>
+<div class="row">
+  <h3>Thư mục run được đọc thêm</h3>
+  <div class="mut" id="desc"></div>
+  <div class="mut" id="open" hidden></div>
+  <div class="note" id="widened" role="alert" hidden>Cài đặt của tài khoản nới hàng rào: settings.json: sandbox.filesystem.allowRead. Khi bật 'Chỉ chạy khi có hàng rào', lần chạy dùng tài khoản đó bị từ chối.</div>
+  <div class="mut" id="dropped" hidden>Đã bỏ qua trong sandbox.json: ~/.ssh, (not text). Nhập lại và lưu nếu cần.</div>
+  <div id="builtin"><div class="mut">Có sẵn, tính từ home (chỉ đọc):</div><ul tabindex="0" class="mono"><li>.cargo/bin</li><li>.cargo/registry</li><li>.rustup</li><li>.nvm</li><li>.npm/_cacache</li><li>go/pkg/mod</li><li>.local/bin</li></ul></div>
+  <textarea rows="4" class="mono" id="ta" aria-label="Thư mục run được đọc thêm">~/work/shared</textarea>
+  <div class="err" id="err" hidden>Không thêm vào danh sách thư mục được đọc: .ssh (thư mục bí mật)</div>
+  <div><button class="save" id="save">Lưu thư mục</button></div>
+</div>
+<script>
+const D='Hàng rào giới hạn những gì Bash đọc được trong thư mục home của bạn: chỉ dự án, worktree, một phần thư mục tài khoản, các thư mục có sẵn dưới đây và các thư mục bạn thêm (mỗi dòng một thư mục, đường dẫn tuyệt đối hoặc ~/..., chỉ đọc). Bản build cần thư mục khác sẽ lỗi với thông báo riêng của công cụ, thường là “Operation not permitted” kèm đường dẫn: thêm thư mục đó vào đây.';
+const OPEN='Không có hàng rào: chỉ công cụ Read và Edit của Claude bị chặn mở các tệp bí mật theo danh sách tên; Bash vẫn đọc được.';
+const S={fenced:{}, widened:{w:1}, dropped:{d:1}, refused:{e:1}, sandboxOff:{o:OPEN}, windows:{o:OPEN+' Việc chặn công cụ Read trên Windows chưa được kiểm chứng.'},
+ oldHost:{old:1}, loading:{load:1}};
+const g=id=>document.getElementById(id);
+function pick(k){const s=S[k];
+ g('desc').textContent=s.old?'Host này chưa giới hạn thư mục home. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.':D;
+ g('open').hidden=!s.o; g('open').textContent=s.o||''; g('widened').hidden=!s.w; g('dropped').hidden=!s.d; g('err').hidden=!s.e;
+ g('builtin').hidden=!!s.old; g('ta').disabled=!!(s.old||s.load); g('save').disabled=!!(s.old||s.load);
+ document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.k===k)));}
+for(const k in S){const b=document.createElement('button');b.dataset.k=k;b.textContent=k;b.onclick=()=>pick(k);g('tabs').append(b);}
+pick('fenced');
+</script>
+</body>
+</html>

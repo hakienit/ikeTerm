@@ -110,7 +110,9 @@ pub fn compose(task: &Task, g: &Grant, a: &ExecutionStart, runtime: &str, mode: 
     }
     if let Some(k) = a.env.keys().find(|k| {
         let k = k.to_ascii_uppercase();
-        k == "PATH" || k == "LD_PRELOAD" || k.starts_with("NODE_") || k.starts_with("DYLD_") || k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC")
+        // home and the config folders (IKE-274): Claude would load the user scope, hooks and MCP servers of a folder a run can write
+        let home = ["HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"].contains(&k.as_str());
+        home || k == "PATH" || k == "LD_PRELOAD" || k.starts_with("NODE_") || k.starts_with("DYLD_") || k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC")
     }) {
         return Err(format!("the variable {k} is outside a grant"));
     }
@@ -120,6 +122,22 @@ pub fn compose(task: &Task, g: &Grant, a: &ExecutionStart, runtime: &str, mode: 
     let limited = g.model.is_some() || !g.permission_modes.is_empty() || !g.allow.is_empty() || !g.deny.is_empty() || g.limits != LimitsArg::default();
     if mode == RunMode::Interactive && limited {
         return Err("an interactive run runs a command the host cannot limit: the grant limits the model, permissions or limits".into());
+    }
+    // IKE-274: the command of an interactive run under a grant names no permission of its own: a grant never allows bypassing them, and
+    // its permissions are the default ones (`permission_modes` empty)
+    if mode == RunMode::Interactive
+        && let Some(f) = a.argv.iter().enumerate().find_map(|(i, x)| {
+            let name = x.split('=').next().unwrap_or(x);
+            let own = ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode", "--allowedTools", "--allowed-tools"];
+            let settings = name == "--settings" && {
+                let raw = x.strip_prefix("--settings=").map(String::from).or_else(|| a.argv.get(i + 1).cloned()).unwrap_or_default();
+                // not JSON is refused later; a JSON naming permissions is refused here
+                serde_json::from_str::<serde_json::Value>(&raw).map_or(raw.contains("permissions"), |v| v.get("permissions").is_some())
+            };
+            (own.contains(&name) || settings).then(|| name.to_string())
+        })
+    {
+        return Err(format!("{f} is outside a grant: an interactive run under a grant keeps the default permissions"));
     }
     let asked = a.permissions.clone().unwrap_or_default();
     let mode_asked = asked.mode.clone().unwrap_or_else(|| "default".into());
@@ -291,12 +309,34 @@ mod tests {
     fn an_account_and_the_variables_that_change_what_runs_are_outside_a_grant() {
         let g = Grant::default();
         let with = |k: &str| ExecutionStart { env: [(k.to_string(), "x".to_string())].into(), ..start() };
-        for k in ["PATH", "path", "NODE_OPTIONS", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"] {
+        for k in ["PATH", "path", "NODE_OPTIONS", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "HOME", "home", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
             assert!(compose(&task(), &g, &with(k), "claude", RunMode::Headless).unwrap_err().contains("outside a grant"), "{k}");
         }
         assert!(compose(&task(), &g, &with("MY_FLAG"), "claude", RunMode::Headless).is_ok());
         let account = ExecutionStart { account: Some("work".into()), ..start() };
         assert!(compose(&task(), &g, &account, "claude", RunMode::Headless).unwrap_err().contains("account"));
+    }
+
+    /// IKE-274: under a grant, an interactive command names no permission of its own; without one (the Desktop by hand) it may.
+    #[test]
+    fn an_interactive_command_under_a_grant_names_no_permission_of_its_own() {
+        let open = Grant { modes: vec![RunMode::Interactive], ..Default::default() };
+        let mut t = task();
+        t.cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let task = || t.clone();
+        let with = |argv: &[&str]| ExecutionStart { argv: argv.iter().map(|x| x.to_string()).collect(), ..start() };
+        for argv in [
+            &["claude", "--dangerously-skip-permissions"][..],
+            &["claude", "--allow-dangerously-skip-permissions"],
+            &["claude", "--permission-mode", "bypassPermissions"],
+            &["claude", "--permission-mode=acceptEdits"],
+            &["claude", "--allowedTools", "Bash"],
+            &["claude", "--settings", r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#],
+            &["claude", r#"--settings={"permissions":{"allow":["Bash"]}}"#],
+        ] {
+            assert!(compose(&task(), &open, &with(argv), "claude", RunMode::Interactive).unwrap_err().contains("outside a grant"), "{argv:?}");
+        }
+        assert!(compose(&task(), &open, &with(&["claude", "--model", "x", "--settings", r#"{"model":"x"}"#]), "claude", RunMode::Interactive).is_ok());
     }
 
     #[test]

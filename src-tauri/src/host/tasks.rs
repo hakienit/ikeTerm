@@ -239,7 +239,7 @@ impl Tasks {
                 // whether a fence held for this run, as the host knew it at the start (IKE-271): the run list must not recompute it later.
                 // A terminal session is never fenced by the host, so it carries no such claim.
                 if e.runtime != "terminal" {
-                    data["fenced"] = json!(super::runtime::claude::sandbox::fences(&super::runtime::claude::sandbox::state(self.store.dir())));
+                    data["fenced"] = json!(super::runtime::claude::sandbox::fences(&super::runtime::claude::sandbox::run_state(self.store.dir())));
                 }
             }
             _ => {}
@@ -493,7 +493,7 @@ impl Tasks {
         self.desktop_only(client)?;
         let state = super::runtime::claude::sandbox::set(self.store.dir(), a).map_err(|e| err(ErrorCode::InvalidArgs, e))?;
         // turning the fence off lets a run reach the host's files: the change is in the log (IKE-224)
-        let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains, "onlyFenced": state.set.only_fenced, "allowUnfenced": state.set.allow_unfenced, "envExtra": state.set.env_extra.as_ref().map(Vec::len) }));
+        let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains, "onlyFenced": state.set.only_fenced, "allowUnfenced": state.set.allow_unfenced, "envExtra": state.set.env_extra.as_ref().map(Vec::len), "readExtra": state.set.read_extra.as_ref().map(Vec::len) }));
         Ok(state)
     }
 
@@ -673,7 +673,7 @@ impl Tasks {
         // the model asked, for the Evaluations view (IKE-241)
         let _ = self.store.execution_model_set(&e.id, effective.model.as_deref().unwrap_or("default"));
         // whether a fence held, as known now: the run list must not recompute it from the settings of later (IKE-271)
-        let _ = self.store.execution_fenced_set(&e.id, super::runtime::claude::sandbox::fences(&super::runtime::claude::sandbox::state(self.store.dir())));
+        let _ = self.store.execution_fenced_set(&e.id, super::runtime::claude::sandbox::fences(&super::runtime::claude::sandbox::run_state(self.store.dir())));
         let Effective { permissions: perms, limits, model, cwd } = effective;
         let mut req = RunRequest::new(&e.id, &cwd, a.prompt.as_deref().unwrap_or(&task.prompt), mode);
         req.model = model;
@@ -684,6 +684,8 @@ impl Tasks {
         req.account = a.account.clone();
         req.env = a.env.clone();
         req.env_remove = a.env_remove.clone();
+        // the common git folder a fenced run of a linked worktree reads, from the Task's repo as the repo itself lists it (IKE-274)
+        req.git_common = task.repo.as_deref().and_then(|r| super::runtime::claude::sandbox::recorded_git(r, &req.cwd));
         req.agent = a.agent.clone();
         req.mcp_config = a.mcp_config.clone();
         // every headless run reads the notes kept for its repo (IKE-242)
@@ -1895,7 +1897,7 @@ mod tests {
         fn where_no_fence_holds_a_plan_the_desktop_approved_still_runs_its_steps() {
             use crate::host_proto::msg::SandboxSet;
             let (t, _log, d) = rig("orch-unfenced");
-            crate::host::runtime::claude::sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
+            crate::host::runtime::claude::sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
             let root = root_task(&t, None);
             let plan = plan_of(&t, &root, &[("a", OK, &[], false)]);
             approve(&t, &plan, None);
@@ -2311,7 +2313,8 @@ mod tests {
             std::fs::create_dir_all(&d).unwrap();
             let log = EventLog::open(&d.join("events"), 1).unwrap();
             let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
-            let launcher = Launcher { program: "claude".into(), lead: vec![] };
+            // the host starts its own `claude` (IKE-274): here a shell that runs the test's script, given by the request's environment
+            let launcher = Launcher { program: "sh".into(), lead: vec!["-c".into(), "eval \"$IKT_TEST_SCRIPT\"".into(), "claude".into()] };
             let mut registry = Registry::new();
             registry.register(Arc::new(ClaudeAdapter::with_launcher(launcher, None).with_sessions(host.clone(), Some(d.clone()), Some("/bin/iketerm".into()))));
             (Tasks::with_registry(Store::open(&d).unwrap(), log, host, registry), d)
@@ -2325,7 +2328,8 @@ mod tests {
                 session: Some(session.into()),
                 cols: Some(80),
                 rows: Some(24),
-                argv: vec!["sh".into(), "-c".into(), script.into(), "claude".into()],
+                argv: vec!["claude".into()],
+                env: [("IKT_TEST_SCRIPT".to_string(), script.to_string())].into(),
                 ..Default::default()
             })
         }

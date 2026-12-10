@@ -6,7 +6,9 @@
 //! it and tells the host with `runtime.event` (see `crate::adapter_hook`). `hook` below turns the event into the phase of the run. The
 //! end of the run is the end of the session: exit code 0 is `succeeded`, anything else `failed`, a cancel `cancelled`.
 use super::*;
+use crate::host_proto::msg::SandboxState;
 use crate::host_proto::Spawn;
+use crate::lang::tr;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
@@ -39,13 +41,9 @@ pub fn with_hooks(argv: &[String], exe: &Path, execution: &str) -> Result<Vec<St
         .collect::<serde_json::Map<_, _>>()
         .into();
     let mut out = argv.to_vec();
-    let at = out.iter().position(|a| a == "--settings" || a.starts_with("--settings="));
     let mut settings = serde_json::json!({});
-    if let Some(i) = at {
-        let (inline, value) = match out[i].strip_prefix("--settings=") {
-            Some(v) => (true, v.to_string()),
-            None => (false, out.get(i + 1).cloned().unwrap_or_default()),
-        };
+    if out.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
+        let (i, inline, value) = super::sandbox::settings_at(&out).map_err(RuntimeError::Invalid)?;
         settings = match serde_json::from_str::<Value>(value.trim()) {
             Ok(v) if v.is_object() => v,
             _ => return Err(RuntimeError::Invalid("--settings holds a file or something that is not JSON: give it as a JSON object, so the hooks can be added".into())),
@@ -139,31 +137,184 @@ fn outcome(cancelled: bool, code: Option<i32>) -> Outcome {
 }
 
 /// Starts the session and follows it until it ends.
-pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+/// What an interactive run's command may hold after `claude` (IKE-274): an allowlist, so the host's fence is the one patched and nothing
+/// adds settings, folders, MCP servers, plugins, agents or a subcommand. The flags that take one value, the ones whose value may be left
+/// out, the ones that take several, and the ones that take none.
+const ONE_VALUE: &[&str] = &["--session-id", "--name", "--model", "--fallback-model", "--effort", "--permission-mode", "--append-system-prompt", "--settings"];
+const MAYBE_VALUE: &[&str] = &["--resume"];
+const VALUES: &[&str] = &["--allowed-tools", "--allowedTools", "--disallowed-tools", "--disallowedTools"];
+const NO_VALUE: &[&str] = &["--continue", "--fork-session", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--verbose"];
+/// The keys the command's own `--settings` may set, and of `permissions`; the host adds its hooks and fence after the check.
+const SETTINGS_KEYS: &[&str] = &["model", "permissions", "outputStyle", "alwaysThinkingEnabled"];
+const PERMISSION_KEYS: &[&str] = &["allow", "deny", "ask", "defaultMode"];
+
+/// The arguments after the program of an interactive run's command, checked; Err: why not, in the app's language. The program is `claude`
+/// as the Desktop builds it (on Windows behind `cmd.exe /d /c`); the host starts its own `claude` in its place.
+/// Returns the arguments without the command's own `--settings`, and its JSON: the host adds one `--settings` of its own, last, with it.
+fn claude_args(argv: &[String]) -> Result<(Vec<String>, Option<String>), String> {
+    let stem = |a: &str| a.rsplit(['/', '\\']).next().unwrap_or(a).split('.').next().unwrap_or("").to_ascii_lowercase();
+    let mut i = 0;
+    if argv.first().is_some_and(|a| stem(a) == "cmd") {
+        i = 1;
+        while argv.get(i).is_some_and(|a| a.len() == 2 && a.starts_with('/')) {
+            i += 1;
+        }
+    }
+    if argv.get(i).is_none_or(|p| stem(p) != "claude") {
+        return Err(tr("Lần chạy tương tác chỉ chạy lệnh claude", "an interactive run runs only the claude command"));
+    }
+    let args = &argv[i + 1..];
+    let no = |a: &str| {
+        let a: String = a.chars().take(64).collect();
+        tr(format!("Lần chạy tương tác không nhận {a}"), format!("an interactive run does not take {a}"))
+    };
+    let (mut j, mut settings, mut kept) = (0, None, vec![]);
+    while j < args.len() {
+        let from = j;
+        let (name, inline) = match args[j].split_once('=') {
+            Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
+            _ => (args[j].as_str(), None),
+        };
+        let value = |k: usize| args.get(k).filter(|v| !v.starts_with('-')).cloned();
+        let value = if NO_VALUE.contains(&name) && inline.is_none() {
+            j += 1;
+            None
+        } else if ONE_VALUE.contains(&name) {
+            // a value that looks like a flag is refused: `--name --settings={}` would hide a `--settings` from this check, not from claude
+            let v = inline.clone().or_else(|| args.get(j + 1).cloned()).filter(|v| !v.starts_with('-')).ok_or_else(|| no(name))?;
+            j += if inline.is_some() { 1 } else { 2 };
+            Some(v)
+        } else if MAYBE_VALUE.contains(&name) {
+            j += if inline.is_some() || value(j + 1).is_none() { 1 } else { 2 };
+            None
+        } else if VALUES.contains(&name) {
+            j += 1;
+            if inline.is_none() {
+                if value(j).is_none() {
+                    return Err(no(name));
+                }
+                while value(j).is_some() {
+                    j += 1;
+                }
+            }
+            None
+        } else {
+            return Err(no(name));
+        };
+        if name == "--settings" {
+            if settings.is_some() {
+                return Err(tr("Lần chạy tương tác chỉ nhận một --settings", "an interactive run takes one --settings"));
+            }
+            settings_ok(value.as_deref().unwrap_or(""))?;
+            settings = value;
+        } else {
+            kept.extend_from_slice(&args[from..j]);
+        }
+    }
+    Ok((kept, settings))
+}
+
+/// Whether cmd.exe reads the command line: it runs first (`pty_argv` puts it before a `claude.cmd`), or a batch file is in it.
+fn is_batch(argv: &[String]) -> bool {
+    let ext = |a: &str, e: &str| a.len() > e.len() && a.is_char_boundary(a.len() - e.len()) && a[a.len() - e.len()..].eq_ignore_ascii_case(e);
+    let stem = |a: &str| a.rsplit(['/', '\\']).next().unwrap_or(a).to_ascii_lowercase();
+    argv.first().is_some_and(|a| ["cmd", "cmd.exe"].contains(&stem(a).as_str())) || argv.iter().any(|a| ext(a, ".cmd") || ext(a, ".bat"))
+}
+
+/// A command cmd.exe reads holds none of what cmd.exe reads inside or around quotes (`"%^&|<>!`) nor a control character: the terminal
+/// quotes an argument for programs, not for cmd.exe, and `--name 'a" & calc & "'` would run a command. The settings are in a file by then.
+fn batch_safe(argv: &[String]) -> Result<(), String> {
+    let batch = is_batch(argv);
+    match argv.iter().find(|a| batch && a.chars().any(|c| "\"%^&|<>!".contains(c) || c.is_control())) {
+        None => Ok(()),
+        Some(a) => {
+            let a: String = a.chars().take(64).collect();
+            Err(tr(format!("Lần chạy tương tác qua claude.cmd không nhận ký tự \" % ^ & | < > ! trong: {a}"), format!("an interactive run through claude.cmd does not take \" % ^ & | < > ! in: {a}")))
+        }
+    }
+}
+
+/// The command's own `--settings`: a JSON object of `SETTINGS_KEYS` only; the first other key is named.
+fn settings_ok(raw: &str) -> Result<(), String> {
+    let v: Value = serde_json::from_str(raw.trim()).ok().filter(Value::is_object).ok_or_else(|| tr("--settings của lần chạy tương tác phải là một đối tượng JSON", "the --settings of an interactive run is a JSON object"))?;
+    let mut bad = v.as_object().into_iter().flatten().map(|(k, _)| k.clone()).filter(|k| !SETTINGS_KEYS.contains(&k.as_str())).collect::<Vec<_>>();
+    match &v["permissions"] {
+        Value::Null => {}
+        Value::Object(o) => bad.extend(o.keys().filter(|k| !PERMISSION_KEYS.contains(&k.as_str())).map(|k| format!("permissions.{k}"))),
+        _ => bad.push("permissions".into()),
+    }
+    match bad.first() {
+        None => Ok(()),
+        Some(k) => {
+            let k: String = k.chars().take(64).collect();
+            Err(tr(format!("--settings của lần chạy tương tác không được có {k}"), format!("the --settings of an interactive run may not set {k}")))
+        }
+    }
+}
+
+pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, fence: Option<&SandboxState>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
     let sessions = adapter.sessions.clone().ok_or_else(|| RuntimeError::Unavailable("this host has no terminals to run Claude in".into()))?;
     let mut spawn: Spawn = req.interactive.clone().ok_or_else(|| RuntimeError::Invalid("an interactive run needs the terminal to start".into()))?;
     let exe = match &adapter.hook_exe {
         Some(e) => e.clone(),
         None => std::env::current_exe().map_err(|e| RuntimeError::Spawn(format!("the hook program is not found: {e}")))?,
     };
-    spawn.argv = with_hooks(&spawn.argv, &exe, &req.execution)?;
+    // the host starts its own `claude`, with the checked arguments
+    let (args, own) = claude_args(&spawn.argv).map_err(RuntimeError::Invalid)?;
+    let launcher = match &adapter.launcher {
+        Some(l) => l.clone(),
+        None => Launcher { program: find_claude().ok_or_else(|| RuntimeError::Unavailable("claude is not installed, or not on the PATH of the user's login shell".into()))?, lead: vec![] },
+    };
+    let settings = ["--settings".to_string(), own.unwrap_or_else(|| "{}".into())];
+    let command: Vec<String> = std::iter::once(launcher.program.to_string_lossy().into_owned()).chain(launcher.lead).chain(args).chain(settings).collect();
+    spawn.argv = with_hooks(&crate::platform::pty_argv(&command), &exe, &req.execution)?;
     // an empty environment and the allowlist, as a headless run has (IKE-272); a terminal tab is not started here and keeps its own
-    let extra = adapter.data_dir.as_deref().map(|d| super::sandbox::load(d).env_extra.unwrap_or_default()).unwrap_or_default();
+    let extra = fence.and_then(|f| f.set.env_extra.clone()).unwrap_or_default();
     let dropped = super::envallow::clean_env(std::env::vars_os(), &extra, cfg!(windows)).dropped;
     spawn.allow_env = Some(extra);
-    if let Some(dir) = &adapter.data_dir {
+    if let Some(account) = &req.account {
+        plain(account, "the account folder", 4096)?;
+        spawn.env.entry("CLAUDE_CONFIG_DIR".into()).or_insert_with(|| account.clone());
+    }
+    let mut go: Option<PathBuf> = None;
+    if let (Some(dir), Some(st)) = (&adapter.data_dir, fence) {
         spawn.env.insert(HOST_DIR_ENV.into(), dir.to_string_lossy().into_owned());
-        // fenced from the host's files (IKE-202); the hooks, which tell the host what the run does, run outside the sandbox
-        super::sandbox::into_argv(&mut spawn.argv, &super::sandbox::settings(dir)).map_err(RuntimeError::Invalid)?;
+        super::sandbox::pin_home(&mut spawn.env);
+        // as a headless run (IKE-274): git without the global config, the host's identity, the Desktop's own values first
+        let cwd = spawn.cwd.clone().unwrap_or_else(|| req.cwd.clone());
+        for (k, v) in super::sandbox::git_env(super::sandbox::fences(st), Path::new(&cwd), req.git_common.as_deref().map(Path::new)) {
+            spawn.env.entry(k).or_insert(v);
+        }
+        // fenced from the host's files (IKE-202) and from home (IKE-274), for the account the session gets; the hooks, which tell the host
+        // what the run does, run outside the sandbox
+        go = super::sandbox::go_cache(super::sandbox::fences(st), &req.execution);
+        if let Some(g) = &go {
+            spawn.env.entry("GOCACHE".into()).or_insert_with(|| g.to_string_lossy().into_owned());
+        }
+        let mut run = super::sandbox::RunFolders::of(&cwd, req.git_common.as_deref(), &spawn.env);
+        run.go_cache = go.clone();
+        let guard = super::sandbox::settings(dir, &run, st).map_err(|e| {
+            super::drop_go(&go);
+            RuntimeError::Unavailable(e)
+        })?;
+        super::sandbox::log_skipped(&req.execution, &run, &guard);
+        super::sandbox::into_argv(&mut spawn.argv, &guard).map_err(|e| {
+            super::drop_go(&go);
+            RuntimeError::Invalid(e)
+        })?;
     }
     // Windows: the settings go by file, as for a headless run
     let spilled = adapter.state_dir.as_deref().filter(|_| cfg!(windows) && adapter.data_dir.is_some()).map(|runs| super::settings_path(runs, &req.execution));
     if let Some(f) = &spilled {
         super::sandbox::spill(&mut spawn.argv, f).map_err(RuntimeError::Spawn)?;
     }
-    if let Some(account) = &req.account {
-        plain(account, "the account folder", 4096)?;
-        spawn.env.entry("CLAUDE_CONFIG_DIR".into()).or_insert_with(|| account.clone());
+    // Windows: a `claude.cmd` reads its arguments through cmd.exe, whose quoting the terminal's does not follow
+    if let Err(why) = batch_safe(&spawn.argv) {
+        if let Some(f) = &spilled {
+            let _ = std::fs::remove_file(f);
+        }
+        super::drop_go(&go);
+        return Err(RuntimeError::Invalid(why));
     }
     let run = Arc::new(Run { sink: sink.clone(), phase: Mutex::new(None) });
     // Known before the session starts: a hook may come before `spawn` returns.
@@ -173,6 +324,7 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
         if let Some(f) = &spilled {
             let _ = std::fs::remove_file(f);
         }
+        super::drop_go(&go);
         return Err(RuntimeError::Spawn(format!("claude could not be started: {e}")));
     }
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -195,6 +347,7 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>) -
             if let Some(f) = &spilled {
                 let _ = std::fs::remove_file(f);
             }
+            super::drop_go(&go);
             sink.event(RunEvent::Finished { outcome: end, result: None, exit_code: code });
         })
         .map_err(|e| RuntimeError::Spawn(e.to_string()))?;
@@ -330,10 +483,19 @@ mod tests {
         }
     }
 
+    /// A data folder whose sandbox is off: these tests are not about the fence (that is `an_interactive_run_gets_the_fence_...`), and a
+    /// fenced run needs a home this machine may not have.
+    fn data_off() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ikint-off-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("sandbox.json"), r#"{"off":true,"domains":[]}"#).unwrap();
+        d
+    }
+
     fn adapter(t: &Arc<Terminals>) -> ClaudeAdapter {
         let launcher = Launcher { program: "claude".into(), lead: vec![] };
         let timing = Timing { exit_grace: Duration::from_millis(50), step: Duration::from_millis(20) };
-        ClaudeAdapter::with_launcher(launcher, None).with_timing(timing).with_sessions(t.clone(), Some("/data".into()), Some("/bin/iketerm".into()))
+        ClaudeAdapter::with_launcher(launcher, None).with_timing(timing).with_sessions(t.clone(), Some(data_off()), Some("/bin/iketerm".into()))
     }
 
     fn request(session: &str) -> RunRequest {
@@ -355,12 +517,12 @@ mod tests {
         a.start(req, Arc::new(Collect::default())).unwrap();
         let spawned = t.spawned.lock().unwrap()[0].clone();
         assert_eq!(spawned.session, "tab-1");
-        assert_eq!(spawned.env.get(HOST_DIR_ENV).map(String::as_str), Some("/data"));
+        assert_eq!(spawned.env.get(HOST_DIR_ENV), Some(&data_off().to_string_lossy().into_owned()));
         assert_eq!(spawned.env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/accounts/a"));
         assert!(settings_of(&spawned.argv)["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap().contains("--adapter-hook ex-9 Stop"));
-        // fenced from the host's files (IKE-202)
+        // the tools' rules of the host's files stay with the sandbox off (IKE-202); the fence itself is the test below
         let set = settings_of(&spawned.argv);
-        assert_eq!((set["sandbox"]["enabled"].as_bool(), set["sandbox"]["filesystem"]["denyRead"][0].as_str()), (Some(true), Some("/data")));
+        assert!(set.get("sandbox").is_none() && set["permissions"]["deny"].to_string().contains("host.json"), "{set}");
     }
 
     /// IKE-273: a session of a run is given no forge login, whatever `gh` on the machine would print.
@@ -394,6 +556,150 @@ mod tests {
         let sink = Arc::new(Collect::default());
         assert!(adapter(&t).start(request("tab-2"), sink.clone()).is_err());
         assert!(sink.1.lock().unwrap().is_none());
+    }
+
+    /// IKE-274 (AC11): a session's `--settings` hold the fence a headless run of the same folder and account gets, the layer B rules of
+    /// the account the session gets, and the same git variables.
+    #[test]
+    fn an_interactive_run_gets_the_fence_and_the_git_variables_of_a_headless_run() {
+        let d = std::env::temp_dir().join(format!("ikint-fence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("data")).unwrap();
+        std::fs::create_dir_all(d.join("work")).unwrap();
+        let d = std::fs::canonicalize(&d).unwrap();
+        let (data, work, acct) = (d.join("data"), d.join("work"), d.join("acct"));
+        let t = Arc::new(Terminals::default());
+        let launcher = Launcher { program: "claude".into(), lead: vec![] };
+        let a = ClaudeAdapter::with_launcher(launcher, None).with_sessions(t.clone(), Some(data.clone()), Some("/bin/iketerm".into()));
+        let mut req = request("tab-f");
+        req.account = Some(acct.to_string_lossy().into_owned());
+        let spawn = req.interactive.as_mut().unwrap();
+        spawn.cwd = Some(work.to_string_lossy().into_owned());
+        // AC18 (B2): a HOME the request sets does not reach the session
+        spawn.env.insert("HOME".into(), "/".into());
+        spawn.env.insert("XDG_CONFIG_HOME".into(), "/".into());
+        let started = a.start(req, Arc::new(Collect::default()));
+        let env: std::collections::BTreeMap<String, String> = [("CLAUDE_CONFIG_DIR".to_string(), acct.to_string_lossy().into_owned())].into();
+        let st = super::super::sandbox::run_state(&data);
+        // a home this machine's fence cannot take (none, or one the check refuses) refuses both alike
+        let mut of = super::super::sandbox::RunFolders::of(&work.to_string_lossy(), None, &env);
+        // the run's own Go cache is new each run: the one the session got
+        of.go_cache = t.spawned.lock().unwrap().first().and_then(|s| s.env.get("GOCACHE")).map(PathBuf::from);
+        let want = match super::super::sandbox::settings(&data, &of, &st) {
+            Ok(v) => v,
+            Err(e) => {
+                assert!(matches!(started, Err(RuntimeError::Unavailable(ref w)) if *w == e), "{e}");
+                let _ = std::fs::remove_dir_all(&d);
+                return;
+            }
+        };
+        assert!(started.is_ok());
+        let spawned = t.spawned.lock().unwrap()[0].clone();
+        let mut pinned = std::collections::BTreeMap::new();
+        super::super::sandbox::pin_home(&mut pinned);
+        assert_eq!(spawned.env.get("HOME"), pinned.get("HOME"), "the host's home, not the request's");
+        assert!(!spawned.env.contains_key("XDG_CONFIG_HOME"));
+        let got = settings_of(&spawned.argv);
+        assert_eq!(got["sandbox"], want["sandbox"]);
+        // a fenced run builds Go into its own cache (the session here never ends: removed by hand)
+        assert_eq!(spawned.env.get("GOCACHE"), of.go_cache.as_ref().map(|g| g.to_string_lossy().into_owned()).as_ref());
+        if let Some(g) = &of.go_cache {
+            let _ = std::fs::remove_dir_all(g);
+        }
+        let deny = got["permissions"]["deny"].as_array().unwrap();
+        assert!(want["permissions"]["deny"].as_array().unwrap().iter().all(|r| deny.contains(r)));
+        assert!(deny.iter().any(|r| r.as_str().is_some_and(|r| r.starts_with("Read(") && r.contains("acct/.credentials.json"))), "the session's account");
+        for (k, v) in super::super::sandbox::git_env(super::super::sandbox::fences(&st), &work, None) {
+            assert_eq!(spawned.env.get(&k), Some(&v), "{k}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-274 (review): a command for `claude.cmd` holds nothing cmd.exe would read as its own; other programs take any text.
+    #[test]
+    fn a_command_through_a_batch_file_holds_nothing_cmd_reads_as_its_own() {
+        for bad in ["a\" & calc & \"", "100%", "a^b", "a|b", "<x", "x>", "hi!", "a\nb", "a\u{7}"] {
+            for argv in [&["cmd.exe", "/d", "/c", "claude", "--name", bad][..], &[r"C:\Windows\System32\CMD.EXE", "/c", "x", "--name", bad], &[r"C:\npm\claude.CMD", "--name", bad], &["sh", "x.bat", bad]] {
+                assert!(batch_safe(&args(argv)).is_err_and(|e| e.contains("claude.cmd")), "{argv:?}");
+            }
+            assert!(batch_safe(&args(&["/usr/bin/claude", "--name", bad])).is_ok(), "no cmd.exe: {bad:?}");
+        }
+        assert!(batch_safe(&args(&["cmd.exe", "/d", "/c", r"C:\npm\claude.cmd", "--settings", r"C:\data\runs\ex-1.settings.json", "--name", "a b"])).is_ok());
+    }
+
+    /// IKE-274 (AC22, review): the command of an interactive run is `claude` with allowed flags only, and the host starts its own `claude`;
+    /// any other program, flag, subcommand or `--settings` key is refused, named; the host's own hooks and fence still go in.
+    #[test]
+    fn an_interactive_command_is_claude_with_allowed_flags_only() {
+        let refused: &[&[&str]] = &[
+            &["sh", "-c", "claude --add-dir /"],
+            &["claude", "--settings", "{}", "--settings", "{}"],
+            &["claude", "--settings={}", "--settings", "{}"],
+            &["claude", "--setting-sources", "project"],
+            &["claude", "--setting-sources=user"],
+            &["claude", "--add-dir", "/"],
+            &["claude", "--add-dir=/x"],
+            &["claude", "--mcp-config", "{}"],
+            &["claude", "--plugin-dir", "/p"],
+            &["claude", "--plugin-url", "https://x"],
+            &["claude", "--agents", "{}"],
+            &["claude", "mcp", "add", "x"],
+            &["claude", "--model"],
+            &["claude", "--allowedTools"],
+            &["claude", "--settings", r#"{"hooks":{}}"#],
+            &["claude", "--settings", r#"{"disableAllHooks":true}"#],
+            &["claude", "--settings", r#"{"apiKeyHelper":"x"}"#],
+            &["claude", r#"--settings={"env":{"HOME":"/"}}"#],
+            &["claude", "--settings", r#"{"permissions":{"additionalDirectories":["/"]}}"#],
+            &["claude", "--settings", r#"{"permissions":[]}"#],
+            &["claude", "--settings", "/a/file.json"],
+        ];
+        for argv in refused {
+            let t = Arc::new(Terminals::default());
+            let mut req = request("tab-s");
+            req.interactive.as_mut().unwrap().argv = args(argv);
+            assert!(matches!(adapter(&t).start(req, Arc::new(Collect::default())), Err(RuntimeError::Invalid(_))), "{argv:?}");
+            assert!(t.spawned.lock().unwrap().is_empty());
+        }
+        assert!(claude_args(&args(&["claude", "--plugin-url", "x"])).unwrap_err().contains("--plugin-url"), "the flag is named");
+        // a value that is a flag would hide a `--settings` from the check (and the host's fence would land in that value): refused
+        for hide in [&["claude", "--name", "--settings={}"][..], &["claude", "--name=--settings={}"], &["claude", "--model", "--settings", r#"{"hooks":{}}"#]] {
+            assert!(claude_args(&args(hide)).is_err(), "{hide:?}");
+        }
+        // the command's own `--settings`, either form, is taken out and given back once: the host adds it last, with its fence
+        for own in [&["claude", "--settings", r#"{"model":"m"}"#, "--name", "n"][..], &["claude", r#"--settings={"model":"m"}"#, "--name=n"]] {
+            let (rest, settings) = claude_args(&args(own)).unwrap();
+            assert_eq!((rest.iter().any(|a| a.starts_with("--settings")), settings.as_deref()), (false, Some(r#"{"model":"m"}"#)), "{own:?}");
+        }
+        let t = Arc::new(Terminals::default());
+        let mut req = request("tab-last");
+        req.interactive.as_mut().unwrap().argv = args(&["claude", "--name", "n", "--settings", r#"{"model":"m"}"#, "--continue"]);
+        adapter(&t).start(req, Arc::new(Collect::default())).unwrap();
+        let argv = t.spawned.lock().unwrap()[0].argv.clone();
+        assert_eq!(argv.iter().filter(|a| a.starts_with("--settings")).count(), 1, "{argv:?}");
+        assert_eq!(argv[argv.len() - 2], "--settings");
+        let v: Value = serde_json::from_str(&argv[argv.len() - 1]).unwrap();
+        assert!(v["model"] == "m" && v["hooks"]["Stop"].is_array() && v["permissions"]["deny"].is_array(), "{v}");
+        assert_eq!(&argv[1..4], &args(&["--name", "n", "--continue"])[..]);
+        assert!(claude_args(&args(&["claude", "--settings", r#"{"disableAllHooks":true}"#])).unwrap_err().contains("disableAllHooks"));
+        let ok: &[&[&str]] = &[
+            &["claude"],
+            &["/usr/local/bin/claude", "--model", "x", "--resume", "--continue"],
+            &["claude", "--resume", "abc", "--fork-session", "--name", "n", "--effort", "high", "--permission-mode=plan", "--verbose"],
+            &["claude", "--allowedTools", "Read", "Bash(git *)", "--disallowed-tools=Write", "--dangerously-skip-permissions"],
+            &["claude", "--settings", r#"{"model":"x","permissions":{"allow":["Read"],"defaultMode":"plan"},"outputStyle":"x","alwaysThinkingEnabled":true}"#],
+            &["cmd.exe", "/d", "/c", r"C:\npm\claude.cmd", "--continue"],
+        ];
+        for argv in ok {
+            assert!(claude_args(&args(argv)).is_ok(), "{argv:?}: {:?}", claude_args(&args(argv)));
+        }
+        // the program is the host's, whatever the command named
+        let t = Arc::new(Terminals::default());
+        let mut req = request("tab-p");
+        req.interactive.as_mut().unwrap().argv = args(&["/tmp/planted/claude", "--model", "x"]);
+        adapter(&t).start(req, Arc::new(Collect::default())).unwrap();
+        let argv = t.spawned.lock().unwrap()[0].argv.clone();
+        assert_eq!((argv[0].as_str(), &argv[1..3]), ("claude", &args(&["--model", "x"])[..]), "{argv:?}");
     }
 
     #[test]

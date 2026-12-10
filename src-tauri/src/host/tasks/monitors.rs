@@ -799,7 +799,7 @@ mod tests {
         assert_eq!(t2.rule_start(&now(), "x", ""), Some(Err("the rule is not approved for the monitor as it is".into())));
         t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap();
         // the sandbox turned off: nothing starts on its own
-        sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
+        sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
         assert_eq!(t2.rule_start(&now(), "x", ""), Some(Err("the sandbox is off or missing".into())));
         assert_eq!(t2.rule_start(&HostMonitor { rule: None, ..now() }, "x", ""), None, "no rule: the queue, as before");
         let _ = std::fs::remove_dir_all(&d);

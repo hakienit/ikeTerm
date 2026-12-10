@@ -2659,6 +2659,31 @@ export const en: Record<string, string> = {
   "Một lần chạy tác tử bắt đầu từ môi trường rỗng và chỉ nhận PATH, HOME, ngôn ngữ, proxy và chứng chỉ mạng, đường dẫn toolchain, cùng các biến dưới đây (mỗi dòng một tên). Giá trị lấy từ môi trường của host, nên host mở từ Finder hay autostart có thể không có biến đó. Tên giống khoá bí mật (TOKEN, SECRET, KEY...) hoặc của dịch vụ (AWS_, GH_...) bị từ chối. Terminal không đổi.":
     "An agent run starts from an empty environment and receives only PATH, HOME, the language, proxy and network certificates, toolchain paths, and the variables below (one name per line). Values come from the host's own environment, so a host started from Finder or at login may not have a variable. A name that looks like a secret (TOKEN, SECRET, KEY...) or belongs to a service (AWS_, GH_...) is refused. Terminals do not change.",
   "Lưu biến": "Save variables",
+  "Thư mục run được đọc thêm": "Extra folders a run may read",
+  "Host này chưa giới hạn thư mục home. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
+    "This host does not limit the home folder yet. Stop its terminals and open ikeTerm again to use the new host.",
+  "Hàng rào giới hạn những gì Bash đọc được trong thư mục home của bạn: chỉ dự án, worktree, các thư mục có sẵn dưới đây và các thư mục bạn thêm (mỗi dòng một thư mục, đường dẫn tuyệt đối hoặc ~/..., chỉ đọc). Bản build cần thư mục khác sẽ lỗi với thông báo riêng của công cụ, thường là 'Operation not permitted' kèm đường dẫn: thêm thư mục đó vào đây. Thư mục bí mật (~/.ssh, ~/.aws...), dữ liệu ikeTerm và thư mục lần chạy ghi được bị từ chối. Bash không đọc được gì của thư mục tài khoản; alias và hàm shell không được nạp.":
+    "The fence limits what Bash can read in your home folder: only the project, the worktree, the built-in folders below and the folders you add (one folder per line, an absolute path or ~/..., read only). A build that needs another folder fails with the tool's own error, usually 'Operation not permitted' with the path: add that folder here. Secret folders (~/.ssh, ~/.aws...), ikeTerm's data and the folders a run writes are refused. Bash reads nothing of the account folder; shell aliases and functions are not loaded.",
+  "Không có hàng rào: chỉ công cụ Read và Edit của Claude bị chặn mở các tệp bí mật theo danh sách tên; Bash vẫn đọc được.":
+    "No fence: only Claude's Read and Edit tools are kept from opening the secret files on the name list; Bash can still read them.",
+  "Việc chặn công cụ Read trên Windows chưa được kiểm chứng.": "Blocking the Read tool on Windows is not verified yet.",
+  "Cài đặt của tài khoản nới hàng rào: {items}. Khi bật 'Chỉ chạy khi có hàng rào', lần chạy dùng tài khoản đó bị từ chối.":
+    "An account setting loosens the fence: {items}. With 'Only run when fenced' on, a run under that account is refused.",
+  "Đã bỏ qua trong sandbox.json: {names}. Nhập lại và lưu nếu cần.": "Ignored in sandbox.json: {names}. Enter them again and save if needed.",
+  "Có sẵn, tính từ home (chỉ đọc):": "Built in, relative to home (read only):",
+  "Thư mục có sẵn được đọc": "Built-in readable folders",
+  "Lưu thư mục": "Save folders",
+  "Cần biết:": "Good to know:",
+  "npm bỏ qua ~/.npmrc mà không báo lỗi: registry riêng của bạn không được dùng.": "npm ignores ~/.npmrc without an error: your private registry is not used.",
+  "Môi trường ảo Python gốc ở ~/.local chuyển sang Python của hệ thống.": "A Python virtual environment rooted in ~/.local falls back to the system Python.",
+  "Chương trình trong PATH nằm dưới home mà không có trong danh sách sẽ không chạy (ví dụ ~/.docker/bin).":
+    "A program on PATH under home that is not on the list does not run (for example ~/.docker/bin).",
+  "git trong lần chạy không áp dụng includeIf, alias và insteadOf của bạn, và commit không được ký (commit.gpgsign và user.signingkey bị bỏ).":
+    "git in a run does not apply your includeIf, aliases or insteadOf rules, and commits are unsigned (commit.gpgsign and user.signingkey are dropped).",
+  "Alias và hàm shell không được nạp.": "Shell aliases and functions are not loaded.",
+  "Lần chạy trong repo có thư mục git chung không tên .git (repo bare repo.git có worktree, --separate-git-dir) bị từ chối.":
+    "A run in a repo whose common git folder is not named .git (a bare repo.git with worktrees, --separate-git-dir) is refused.",
+  "Thư mục lần chạy nằm dưới gốc repo mất git và node_modules ở gốc.": "A run folder below a repo's root loses git and a root node_modules.",
   "{n} biến môi trường của host không được truyền cho lần chạy này": "{n} environment variables of the host were not passed to this run",
   "Cho chạy tự động khi không có hàng rào": "Allow unattended runs without a fence",
   "Chạy không có hàng rào": "Ran without a fence",

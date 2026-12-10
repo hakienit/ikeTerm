@@ -474,18 +474,81 @@ mod process {
         std::fs::create_dir_all(&data).unwrap();
         let script = format!(r#"touch "{d}/ran"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
         let adapter = || ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(data.clone());
-        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: true, allow_unfenced: false, env_extra: None }).unwrap();
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: true, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
         for mode in [RunMode::Headless, RunMode::Interactive] {
             let (_, started) = run(adapter(), RunRequest::new("ex-p", &d.to_string_lossy(), "p", mode));
             assert!(matches!(&started, Err(RuntimeError::Unavailable(why)) if why.ends_with("the sandbox is off")), "{mode:?}: {:?}", started.err());
         }
         assert!(!d.join("ran").exists(), "claude was never started");
         // off, but the user did not ask: the run starts unfenced, as before
-        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
         let (sink, started) = run(adapter(), req_in(&d, "p"));
         assert!(started.is_ok());
         sink.wait(20);
         assert!(d.join("ran").exists());
+    }
+
+    /// IKE-274 (AC6, AC18): a fenced headless run's git reads no global config and carries the host's identity; the request's own value
+    /// wins. The child's home is the host's whatever the request said (B2). A run whose folder fails the fence's check is refused before
+    /// anything starts. Where this machine has no fence (CI's Windows and stock Linux legs) the git part checks only that nothing is added
+    /// but the request's own value; the home part holds everywhere.
+    #[test]
+    fn a_fenced_headless_run_gets_git_without_the_global_config_and_a_folder_that_fails_the_check_is_refused() {
+        let d = std::fs::canonicalize(dir("git-env")).unwrap();
+        let data = d.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let script = format!(r#"env > "{d}/env"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
+        let adapter = || ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(data.clone());
+        let mut req = req_in(&d, "p");
+        req.env.insert("GIT_AUTHOR_NAME".into(), "Asked Name".into());
+        req.env.insert("HOME".into(), "/".into());
+        req.env.insert("XDG_CONFIG_HOME".into(), d.to_string_lossy().into_owned());
+        req.env_remove.push("HOME".into());
+        let st = sandbox::run_state(&data);
+        let would = sandbox::settings(&data, &sandbox::RunFolders::of(&d.to_string_lossy(), None, &BTreeMap::new()), &st);
+        let (sink, started) = run(adapter(), req);
+        if let Err(e) = would {
+            // this machine's home is one the fence refuses (none, or the check fails): the run is refused alike, never started unfenced
+            assert!(matches!(&started, Err(RuntimeError::Unavailable(w)) if *w == e), "{e}");
+            return;
+        }
+        assert!(started.is_ok(), "{:?}", started.err());
+        sink.wait(20);
+        let out = std::fs::read_to_string(d.join("env")).unwrap();
+        let mut pinned = BTreeMap::new();
+        sandbox::pin_home(&mut pinned);
+        let home = out.lines().find_map(|l| l.strip_prefix("HOME="));
+        assert_eq!(home, pinned.get("HOME").map(String::as_str), "the child's home is the host's: {out}");
+        assert!(!out.lines().any(|l| l.starts_with("XDG_CONFIG_HOME=")), "{out}");
+        let fenced = sandbox::fences(&st);
+        let want = sandbox::git_env(fenced, &d, None);
+        assert_eq!(fenced, !want.is_empty());
+        for (k, v) in &want {
+            let v = if k == "GIT_AUTHOR_NAME" { "Asked Name" } else { v.as_str() };
+            assert!(out.lines().any(|l| l == format!("{k}={v}")), "{k}={v} in {out}");
+        }
+        assert!(out.lines().any(|l| l == "GIT_AUTHOR_NAME=Asked Name"), "the request's own value");
+        if !fenced {
+            assert!(!out.lines().any(|l| l.starts_with("GIT_CONFIG_GLOBAL=") || l.starts_with("GIT_COMMITTER_")), "unfenced: no git variable is added: {out}");
+        }
+        // Go builds into the run's own cache, gone once the run has ended
+        let go = out.lines().find_map(|l| l.strip_prefix("GOCACHE=")).map(PathBuf::from);
+        assert_eq!(go.is_some(), fenced && !cfg!(windows), "{out}");
+        if let Some(go) = go {
+            let end = Instant::now() + Duration::from_secs(5);
+            while go.exists() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(!go.exists(), "{go:?} is removed with the run");
+        }
+        if fenced {
+            assert!(out.lines().any(|l| l == "GIT_CONFIG_GLOBAL=/dev/null"));
+            let _ = std::fs::remove_file(d.join("env"));
+            let (_, started) = run(adapter(), RunRequest::new("ex-p", "/", "p", RunMode::Headless));
+            assert!(matches!(&started, Err(RuntimeError::Unavailable(why)) if why.contains('/')), "{:?}", started.err());
+            assert!(!d.join("env").exists(), "claude was never started");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The Settings list reaches the process of a run, and without it the variable is not there (IKE-272).
@@ -502,7 +565,7 @@ mod process {
         assert!(started.is_ok());
         sink.wait(20);
         assert!(!envallow::tests::has_var(&listing(), &leaked), "{leaked} is not given by default");
-        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: Some(vec![leaked.clone()]) }).unwrap();
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: Some(vec![leaked.clone()]), read_extra: None }).unwrap();
         let (sink, started) = run(adapter(), req_in(&d, "p"));
         assert!(started.is_ok());
         sink.wait(20);

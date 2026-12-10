@@ -1,13 +1,22 @@
 //! What keeps a run away from the host (IKE-195 A, docs/desktop-identity-spec.md; Linear IKE-202). A run's agent has Bash and is the same
 //! user as the host: with no fence it could read `host.json` and connect to the host as the Desktop, or write `host.db` and approve its own
 //! gate. Every run the host starts gets Claude Code's sandbox in strict mode through `--settings` (a trusted scope a repo cannot loosen):
-//! Bash reads nothing of the data folder but the accounts' folders, writes none of it, and reaches only the allowed domains; the Read and
-//! Edit tools, which the sandbox does not cover, are denied the host's files by permission rules.
+//! Bash reads nothing of the data folder, writes none of it, and reaches only the allowed domains; the Read and Edit tools, which the sandbox
+//! does not cover, are denied the host's files by permission rules.
+//!
+//! The home folder (IKE-274, docs/h2c-read-fence-spec.md). Layer A: a fenced run's Bash reads nothing of the home folder but its own folder,
+//! its worktree's common git folder, the built-in toolchain list (`READ`) and the folders of Settings; every one of them passes one folder
+//! check (`Fence::refused`) on its real path, and one that fails refuses the run. No account folder is opened (M6: Bash runs with all of
+//! `~/.claude` denied). Layer B: the named secrets (`SECRETS`) are denied to Bash where it is fenced and to the Read and Edit tools on every
+//! OS, sandbox on or off. The scope guard: no run edits what widens the fence of a later run (a project's Claude settings, hooks, `.mcp.json`).
+//! The lists come from the macOS measurement of the spec's section 7 (Claude Code 2.1.337, srt 0.0.83); Linux is from srt's source, not run.
 //!
 //! Hooks and MCP servers run outside the sandbox (Claude Code's rule). Windows has no sandbox: there only the Read and Edit rules hold
 //! (IKE-227), and Bash reads and writes the host's files. The user may have the host start no run it cannot fence (`only_fenced`).
 use crate::host_proto::msg::{SandboxSet, SandboxState};
+use crate::lang::tr;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The user's choice in the data folder: no run can write it, like the rest of the folder.
@@ -15,8 +24,7 @@ const CONFIG: &str = "sandbox.json";
 /// Where it is written before it is renamed into place.
 const CONFIG_TMP: &str = "sandbox.json.tmp";
 
-/// The accounts' folders (`CLAUDE_CONFIG_DIR` of a run): Claude reads its own memory and skills there. Claude Code itself keeps the run's
-/// own config folder from being written.
+/// The accounts' folders (`CLAUDE_CONFIG_DIR` of a run). Claude Code reads them outside the sandbox; Bash reads none of them (IKE-274).
 const PROFILES: &str = "claude-profiles";
 /// The host's and the Desktop's files, also when they do not exist yet as a run starts (the tools' rules name each one: a rule on the
 /// whole folder would also take the accounts' folders).
@@ -34,20 +42,84 @@ const DROPPED: &[&str] = &["github.com", "api.github.com"];
 const DOMAINS_V: &str = "domainsV";
 /// Package caches outside the working folder that installs write to: without them `npm install` and the like fail. Only the caches: a
 /// folder that holds programs on the PATH (`~/.cargo/bin`, `~/go/bin`) or a tool's config (`~/.cargo/config.toml`) would let a run plant
-/// what the host, or the next run, starts unfenced.
-const CACHES: &[&str] = &[".npm/_cacache", ".npm/_logs", ".cargo/registry", ".cargo/git", "go/pkg/mod", ".bun/install/cache", ".cache", "Library/Caches"];
+/// what the host, or the next run, starts unfenced. `.cache` and `Library/Caches` left it (IKE-274): broad (a Hugging Face token), not
+/// needed. Written only where a fenced run can fill it: npm's cache is content-addressed and checked on read; cargo's index and `.crate`
+/// files (checked against their sums). Read only: the sources cargo unpacks (`registry/src`, `git`), which it does not check again on use
+/// and the user's next unfenced build would run (`build.rs`); a crate never unpacked before then does not build fenced. Read only: `go/pkg/mod` (no Go proxy is an allowed domain, so a run fetches nothing) and Playwright's browsers (no
+/// download host is allowed either). Go's build cache is the run's own (`GOCACHE`, `RunFolders::go_cache`). `allowWrite` grants no read
+/// (M3), so each one is also in `READ`.
+const CACHES: &[&str] = &[".npm/_cacache", ".npm/_logs", ".cargo/registry/index", ".cargo/registry/cache", ".bun/install/cache"];
 /// What of an account's folder runs or configures Claude unfenced (hooks, MCP servers, plugins): the tools may not write it. Claude Code
 /// keeps the run's own account folder; these cover the others too.
 const PROFILE_CONFIG: &[&str] = &["settings.json", "settings.local.json", ".claude.json", "hooks/**", "plugins/**", "agents/**", "commands/**", "skills/**"];
 
+/// What a fenced run's Bash reads in home, beside its folder (IKE-274, macOS and Linux): toolchain installs and package caches that hold no
+/// credential file by the tool's own design. Needed on macOS by ikeTerm's build (M7, AC8): `.cargo/bin`, `.cargo/registry`, `.rustup`,
+/// `.nvm`, `.local/bin`, `.npm/_cacache`. Kept narrow, not shown needed: `.npm/_logs`. For other toolchains, not measured: the rest. Not on
+/// it, on purpose: `.gitconfig` and `.config/git` (tokens in `insteadOf`, `extraheader`), `.cargo/config.toml`, `.gem`, `.cache`,
+/// `Library/Caches`, `.local/share/uv`.
+const READ: &[&str] = &[
+    ".cargo/bin", ".cargo/registry", ".cargo/git", ".rustup", ".nvm", ".local/bin", ".npm/_cacache", ".npm/_logs", ".volta/tools", ".fnm/node-versions", ".bun/bin",
+    ".bun/install/cache", "go/bin", "go/pkg/mod", ".local/share/pnpm", ".cache/ms-playwright",
+];
+const READ_MACOS: &[&str] = &["Library/pnpm", "Library/Caches/ms-playwright"];
+/// Layer B, relative to home: denied to Bash when fenced (those that exist) and to the Read and Edit tools always (IKE-274). Also the system
+/// account's credentials and config, whatever the run's account.
+const SECRETS: &[&str] = &[
+    ".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".npmrc", ".netrc", ".git-credentials", ".config/git/credentials", ".pypirc", ".config/gh",
+    ".terraform.d", ".tauri", ".cargo/credentials", ".cargo/credentials.toml", ".gradle/gradle.properties", ".m2/settings.xml", ".gem/credentials", ".cache/huggingface",
+    ".zshrc", ".bashrc", ".zprofile", ".bash_profile", ".profile", ".zsh_history", ".bash_history", ".local/share/keyrings", ".mozilla", ".config/google-chrome",
+    ".config/chromium", ".config/BraveSoftware", ".claude/.credentials.json", ".claude.json",
+];
+/// macOS: the login keychain, which `security` reads for anyone (Claude Code's own login is there), and the browsers' data.
+const SECRETS_MACOS: &[&str] = &[
+    "Library/Keychains", "Library/Safari", "Library/Cookies", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+    "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
+];
+const SECRETS_WINDOWS: &[&str] = &["AppData/Roaming/GitHub CLI", "AppData/Roaming/gcloud"];
+/// The host's own variables (never a request's) that name a secret's place, also outside home: their paths join layer B.
+const SECRET_ENV: &[&str] = &["XDG_CONFIG_HOME", "GNUPGHOME", "KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "TAURI_SIGNING_PRIVATE_KEY_PATH"];
+/// What `XDG_CONFIG_HOME` holds of layer B.
+const XDG_SECRETS: &[&str] = &["gh", "gcloud", "git/credentials"];
+/// Of the run's own account folder, in layer B.
+const ACCOUNT_SECRETS: &[&str] = &[".credentials.json", ".claude.json"];
+/// The scope guard (B3a): of the run's folder, what a later run would take as settings, hooks, agents, commands, skills or MCP servers: the
+/// whole `.claude` folder, so a file that is not there yet is covered by its folder (how bubblewrap treats a missing entry is not measured:
+/// the `srt` test makes both in a folder that has neither). No tool edits it;
+/// a fenced run's Bash does not write it.
+const SCOPE_FILES: &[&str] = &[".claude", ".mcp.json"];
+/// Of the system account's folder, the same.
+const SCOPE_ACCOUNT: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".claude/hooks"];
+/// Where the worktrees of runs live (`config.rs`), relative to home: a run writes there, so no Settings folder is in it.
+const WORKSPACES: &[&str] = &["iketerm/workspaces", "iketerm-dev/workspaces"];
+/// The most folders the Settings list holds, and the longest one.
+pub const MAX_READ: usize = 64;
+/// The most entries looked at, of a request or of the file, before the cap: duplicates may pass `MAX_READ`, not this.
+const WALK: usize = 4 * MAX_READ;
+const MAX_PATH: usize = 1024;
+/// Paths compare without regard to case where the file system does so by default.
+const CI: bool = cfg!(any(target_os = "macos", windows));
+/// A `readExtra` item that is not text, as `readDropped` names it.
+const NOT_TEXT: &str = "(not text)";
+
 /// The user's choice. A file that is missing or cannot be read is the default, fenced: never off by mistake.
 pub fn load(data: &Path) -> SandboxSet {
-    load_dropped(data).0
+    read_file(data, host_home().as_deref()).set
 }
 
-/// `load`, and the names of `DROPPED` taken out of a list saved before `domainsV` (none for a list the user saved since, or no file).
-fn load_dropped(data: &Path) -> (SandboxSet, Vec<String>) {
-    let file: Option<Value> = std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+/// The file as `load` reads it, with what was left out of it.
+struct Loaded {
+    set: SandboxSet,
+    /// Of `DROPPED`, what a list saved before `domainsV` lost.
+    dropped: Vec<String>,
+    /// Of `readExtra`, what was not honoured.
+    read_dropped: Vec<String>,
+}
+
+fn read_file(data: &Path, home: Option<&Path>) -> Loaded {
+    let mut file: Option<Value> = std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    // read on its own, after the rest (IKE-274): a wrong type there never resets `onlyFenced` or the domains to the default
+    let read = file.as_mut().and_then(Value::as_object_mut).and_then(|o| o.remove("readExtra"));
     let old = file.as_ref().is_some_and(|v| v.get(DOMAINS_V).is_none());
     let mut s: SandboxSet = file.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_else(|| SandboxSet {
         off: false,
@@ -55,6 +127,7 @@ fn load_dropped(data: &Path) -> (SandboxSet, Vec<String>) {
         only_fenced: false,
         allow_unfenced: false,
         env_extra: None,
+        read_extra: None,
     });
     let mut dropped = vec![];
     if old {
@@ -73,12 +146,67 @@ fn load_dropped(data: &Path) -> (SandboxSet, Vec<String>) {
     extra.retain(|n| super::envallow::denied(n).is_none());
     extra.truncate(super::envallow::MAX_EXTRA);
     s.env_extra = Some(extra);
-    (s, dropped)
+    let (read_extra, read_dropped) = read_list(read, data, home);
+    s.read_extra = Some(read_extra);
+    Loaded { set: s, dropped, read_dropped }
 }
 
+/// `readExtra` of the file: the entries `set` would take, and the text of the rest. Never wider than what `set` saves.
+fn read_list(v: Option<Value>, data: &Path, home: Option<&Path>) -> (Vec<String>, Vec<String>) {
+    let items = match v {
+        None => return (vec![], vec![]),
+        Some(Value::Array(a)) => a,
+        Some(_) => return (vec![], vec![NOT_TEXT.into()]),
+    };
+    let fence = home.map(|h| Fence::new(h, data, None, &host_env()));
+    let (mut keep, mut keys, mut dropped) = (vec![], vec![], vec![]);
+    // a hand-made file of any size: only so many items are looked at, and named
+    for item in items.into_iter().take(WALK) {
+        let Some(text) = item.as_str() else {
+            dropped.push(NOT_TEXT.to_string());
+            continue;
+        };
+        let checked = match &fence {
+            Some(f) => f.entry(text).ok(),
+            // no home: nothing reads it (a fenced run is refused), and nothing can be checked
+            None => Some((text.to_string(), PathBuf::from(text))),
+        };
+        match checked {
+            Some((stored, p)) if keep.len() < MAX_READ => {
+                let k = key(&p, CI);
+                if !keys.contains(&k) {
+                    keys.push(k);
+                    keep.push(stored);
+                }
+            }
+            _ => dropped.push(text.chars().take(MAX_PATH).collect()),
+        }
+    }
+    dropped.dedup();
+    dropped.truncate(MAX_READ);
+    (keep, dropped)
+}
+
+/// What Settings shows: `run_state` with the built-in list and the account files that widen the fence.
 pub fn state(data: &Path) -> SandboxState {
-    let (set, dropped) = load_dropped(data);
-    SandboxState { set, defaults: DOMAINS.iter().map(|d| d.to_string()).collect(), missing: missing().map(String::from), dropped }
+    let mut st = run_state(data);
+    st.read_builtin = builtin().iter().map(|r| r.to_string()).collect();
+    st.widened_by = widened_by(data, host_home().as_deref());
+    st
+}
+
+/// What a run start needs of the user's choice, read once per start: no scan of the accounts' folders.
+pub fn run_state(data: &Path) -> SandboxState {
+    let l = read_file(data, host_home().as_deref());
+    SandboxState {
+        set: l.set,
+        defaults: DOMAINS.iter().map(|d| d.to_string()).collect(),
+        missing: missing().map(String::from),
+        dropped: l.dropped,
+        read_builtin: vec![],
+        read_dropped: l.read_dropped,
+        widened_by: vec![],
+    }
 }
 
 /// Saves the user's choice (whole, through a temporary file) after checking every domain.
@@ -116,12 +244,44 @@ pub fn set(data: &Path, a: &SandboxSet) -> Result<SandboxState, String> {
     if env_extra.len() > super::envallow::MAX_EXTRA {
         return Err(crate::lang::tr(format!("Tối đa {} biến", super::envallow::MAX_EXTRA), format!("at most {} variables", super::envallow::MAX_EXTRA)));
     }
+    // the folders a fenced run reads beside the built-in list (IKE-274)
+    let read_extra = match &a.read_extra {
+        Some(list) => check_read(data, host_home().as_deref(), list)?,
+        None => load(data).read_extra.unwrap_or_default(),
+    };
     let tmp = data.join(CONFIG_TMP);
-    let mut body = serde_json::to_value(SandboxSet { off: a.off, domains, only_fenced: a.only_fenced, allow_unfenced: a.allow_unfenced, env_extra: Some(env_extra) }).map_err(|e| e.to_string())?;
+    let mut body = serde_json::to_value(SandboxSet { off: a.off, domains, only_fenced: a.only_fenced, allow_unfenced: a.allow_unfenced, env_extra: Some(env_extra), read_extra: Some(read_extra) }).map_err(|e| e.to_string())?;
     body[DOMAINS_V] = json!(1);
     let body = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, data.join(CONFIG))).map_err(|e| format!("{CONFIG}: {e}"))?;
     Ok(state(data))
+}
+
+/// The Settings list as it is saved: each entry checked as written (after `~/` or home-relative is made absolute), the same folder once.
+fn check_read(data: &Path, home: Option<&Path>, wanted: &[String]) -> Result<Vec<String>, String> {
+    if wanted.is_empty() {
+        return Ok(vec![]);
+    }
+    let cap = || tr(format!("Tối đa {MAX_READ} thư mục"), format!("at most {MAX_READ} folders"));
+    if wanted.len() > WALK {
+        return Err(cap());
+    }
+    let home = home.ok_or_else(|| tr("Không biết thư mục home của host", "the host's home folder is unknown"))?;
+    let f = Fence::new(home, data, None, &host_env());
+    let (mut out, mut keys) = (vec![], vec![]);
+    for e in wanted {
+        let e = e.trim();
+        let (stored, p) = f.entry(e).map_err(|why| tr(format!("Không thêm vào danh sách thư mục được đọc: {e} ({})", why_vi(why)), format!("not added to the folders a run reads: {e} ({why})")))?;
+        let k = key(&p, f.ci);
+        if !keys.contains(&k) {
+            keys.push(k);
+            out.push(stored);
+        }
+    }
+    if out.len() > MAX_READ {
+        return Err(cap());
+    }
+    Ok(out)
 }
 
 /// Whether the runs of the host are fenced: its sandbox is on and this machine has one.
@@ -153,7 +313,7 @@ pub fn unattended_refusal(s: &SandboxState, by: &str) -> Option<String> {
 /// For tests of what a rule, the phone or an extension starts: this machine may not fence a run (Windows CI), and these are not tests of that.
 #[cfg(test)]
 pub fn allow_unfenced_for_tests(data: &Path) {
-    set(data, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: true, env_extra: None }).unwrap();
+    set(data, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: true, env_extra: None, read_extra: None }).unwrap();
 }
 
 /// Why this machine cannot fence a run: Claude Code then runs it unfenced (`failIfUnavailable: false`). Found once, except what the user
@@ -198,14 +358,392 @@ fn find_missing() -> Option<&'static str> {
     }
 }
 
-/// The settings for a run of the host whose data folder is `data`. With the sandbox off they hold only the tools' rules: the user's own
-/// sandbox settings, if any, then stand.
-pub fn settings(data: &Path) -> Value {
-    let cfg = load(data);
+/// The home folder, the host process's own (`HOME`, else `USERPROFILE`), as a real path. Never a request's or a grant's `HOME` (B2).
+/// On Windows `USERPROFILE` first: an MSYS `HOME` (`/c/Users/a`) is no Windows path. A name whose value is no folder gives way to the next.
+pub fn host_home() -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) { &["USERPROFILE", "HOME"] } else { &["HOME", "USERPROFILE"] };
+    names.iter().filter_map(std::env::var_os).filter(|h| !h.is_empty()).find_map(|h| std::fs::canonicalize(h).ok())
+}
+
+/// Variables that move what a program takes as home or as its config folders: only the host's own stand (B2).
+const HOME_VARS: &[&str] = &["HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"];
+
+/// The run's environment as the request built it, with home pinned to the host's (B2): a `HOME` of a request or a grant would have Claude
+/// load the user scope (settings, hooks, `apiKeyHelper`, MCP servers of a `.claude.json`) from a folder a run can write, and that runs
+/// outside the sandbox. Called before the fence is built, for headless and interactive runs alike; the child applies `env` last.
+pub fn pin_home(env: &mut BTreeMap<String, String>) {
+    env.retain(|k, _| !HOME_VARS.iter().any(|h| h.eq_ignore_ascii_case(k)));
+    // the host's own values, as the host has them (on Windows Claude finds its login under `USERPROFILE`): set last, so a request's
+    // `env_remove` cannot take them away either
+    let own: &[&str] = if cfg!(windows) { &["USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME"] } else { &["HOME"] };
+    for n in own {
+        if let Ok(v) = std::env::var(n) {
+            env.insert(n.to_string(), v);
+        }
+    }
+}
+
+/// A run's own Go build cache, made empty, outside home and the data folder (both fenced): `GOCACHE` of a fenced run. The caller removes it
+/// when the run ends. None: not fenced, or it could not be made (Go then fails to write its cache, as before).
+pub fn go_cache(fenced: bool, execution: &str) -> Option<PathBuf> {
+    let name: String = execution.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("iketerm-go-{}-{n}-{name}", std::process::id()));
+    // new and the user's own (0700 on unix): a folder already there, made by someone else in a shared /tmp, is not taken
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    (fenced && !cfg!(windows) && !name.is_empty() && b.create(&dir).is_ok()).then_some(dir)
+}
+
+/// The host's own values of `SECRET_ENV`.
+fn host_env() -> Vec<(String, String)> {
+    SECRET_ENV.iter().filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v))).collect()
+}
+
+/// What a run's fence is built from (IKE-274).
+#[derive(Debug, Clone)]
+pub struct RunFolders {
+    /// The run's working folder: the Task's worktree or the project folder.
+    pub folder: PathBuf,
+    /// The common git folder of a linked worktree, as the host recorded it (`recorded_git`).
+    pub git_common: Option<PathBuf>,
+    /// The run's account folder (`CLAUDE_CONFIG_DIR`), or the system account's.
+    pub account: Option<PathBuf>,
+    /// The host process's home folder (real path); none: unknown, and a fenced run is refused.
+    pub home: Option<PathBuf>,
+    /// The run's PATH: it adds nothing to the fence, its folders under home off the list are told in `host.log`.
+    pub path: Vec<PathBuf>,
+    /// The host's own `SECRET_ENV` values.
+    pub host_env: Vec<(String, String)>,
+    /// Go's build cache for this run only (`GOCACHE`): read and written by it, made and removed by the adapter.
+    pub go_cache: Option<PathBuf>,
+}
+
+impl RunFolders {
+    /// The folders of a run in `cwd` whose environment is `env`: the account and the PATH from it (the PATH else the login PATH); home and
+    /// the secret paths from the host process only, never from `env`.
+    pub fn of(cwd: &str, git_common: Option<&str>, env: &BTreeMap<String, String>) -> Self {
+        let path = env.get("PATH").map(String::as_str).or_else(|| crate::pty::login_path()).map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+        RunFolders { folder: cwd.into(), git_common: git_common.map(PathBuf::from), account: env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from), home: host_home(), path, host_env: host_env(), go_cache: None }
+    }
+}
+
+/// `p` as compared: lower case where paths are not case-sensitive; on Windows without the `\\?\` of a real path and with `\` only, so a
+/// real path and a joined one compare part by part.
+fn key(p: &Path, ci: bool) -> PathBuf {
+    let mut t = s(p);
+    if cfg!(windows) {
+        if let Some(rest) = t.strip_prefix(r"\\?\").filter(|r| r.as_bytes().get(1) == Some(&b':')) {
+            t = rest.to_string();
+        }
+        t = t.replace('/', "\\");
+    }
+    PathBuf::from(if ci { t.to_lowercase() } else { t })
+}
+
+/// What the folder check compares a path with.
+struct Fence {
+    home: PathBuf,
+    /// The data folder as given and as a real path.
+    data: Vec<PathBuf>,
+    secrets: Vec<PathBuf>,
+    ci: bool,
+}
+
+impl Fence {
+    fn new(home: &Path, data: &Path, account: Option<&Path>, host_env: &[(String, String)]) -> Fence {
+        let mut d = vec![data.to_path_buf()];
+        d.extend(std::fs::canonicalize(data).ok().filter(|r| r != data));
+        Fence { home: home.to_path_buf(), data: d, secrets: secret_paths(Some(home), account, host_env), ci: CI }
+    }
+
+    /// Why a fenced run may not read `p`, or none: the one folder check of every `allowRead` source (B1). `entry`: a folder of Settings,
+    /// also refused in a folder a run writes. `holds_ok`: a folder that holds a layer B entry passes (the run's own folder on macOS, M2).
+    fn refused(&self, p: &Path, entry: bool, holds_ok: bool) -> Option<&'static str> {
+        let text = s(p);
+        if text.trim().is_empty() {
+            return Some("empty");
+        }
+        if text.chars().count() > MAX_PATH {
+            return Some("too long");
+        }
+        if text.split(['/', '\\']).any(|c| c == "..") {
+            return Some("has ..");
+        }
+        let k = |x: &Path| key(x, self.ci);
+        let pk = k(p);
+        if p.parent().is_none() || k(&self.home).starts_with(&pk) {
+            return Some("the whole disk or home");
+        }
+        if self.data.iter().any(|d| pk.starts_with(k(d))) {
+            return Some("ikeTerm's data");
+        }
+        if self.secrets.iter().map(|x| k(x)).any(|x| pk.starts_with(&x) || (!holds_ok && x.starts_with(&pk))) {
+            return Some("a secret folder");
+        }
+        let writes = CACHES.iter().map(|c| k(&self.home.join(c))).any(|c| pk.starts_with(&c) && pk != c) || WORKSPACES.iter().any(|w| pk.starts_with(k(&self.home.join(w))));
+        (entry && writes).then_some("a folder a run writes")
+    }
+
+    /// A Settings entry as written: as saved, and the folder it names.
+    fn entry(&self, text: &str) -> Result<(String, PathBuf), &'static str> {
+        let e = text.trim();
+        if e.chars().count() > MAX_PATH {
+            return Err("too long");
+        }
+        let (stored, p) = expand(e, &self.home);
+        match self.refused(&p, true, false) {
+            Some(why) => Err(why),
+            None => Ok((stored, p)),
+        }
+    }
+}
+
+/// An entry of the Settings list as a folder: absolute, or relative to home (`~`, `$HOME` and `${HOME}` say home too).
+fn expand(e: &str, home: &Path) -> (String, PathBuf) {
+    if e.is_empty() {
+        return (String::new(), PathBuf::new());
+    }
+    for pre in ["~", "$HOME", "${HOME}"] {
+        if let Some(rest) = e.strip_prefix(pre) {
+            if rest.is_empty() {
+                return (e.to_string(), home.to_path_buf());
+            }
+            if let Some(r) = rest.strip_prefix(['/', '\\']) {
+                return (r.to_string(), home.join(r));
+            }
+        }
+    }
+    (e.to_string(), home.join(e))
+}
+
+/// `Fence::refused`'s reason, in Vietnamese.
+fn why_vi(why: &str) -> &'static str {
+    match why {
+        "empty" => "trống",
+        "too long" => "quá dài",
+        "has .." => "có ..",
+        "the whole disk or home" => "cả ổ đĩa hoặc thư mục home",
+        "ikeTerm's data" => "dữ liệu của ikeTerm",
+        "a secret folder" => "thư mục bí mật",
+        "a folder a run writes" => "thư mục lần chạy ghi được",
+        "not text" => "đường dẫn không phải văn bản",
+        _ => "không phải thư mục git của repo",
+    }
+}
+
+/// The layer B names of this OS, relative to home.
+fn secret_names() -> Vec<&'static str> {
+    let os: &[&str] = if cfg!(target_os = "macos") {
+        SECRETS_MACOS
+    } else if cfg!(windows) {
+        SECRETS_WINDOWS
+    } else {
+        &[]
+    };
+    [SECRETS, os].concat()
+}
+
+/// The built-in read list of this OS, relative to home: none on Windows, which has no fence.
+fn builtin() -> Vec<&'static str> {
+    if cfg!(windows) {
+        vec![]
+    } else if cfg!(target_os = "macos") {
+        [READ, READ_MACOS].concat()
+    } else {
+        READ.to_vec()
+    }
+}
+
+/// Layer B as paths: the names under home, the account's own credentials, the host's `SECRET_ENV` paths; and the real path of each one that
+/// is a link (a link is judged by its target, M5).
+fn secret_paths(home: Option<&Path>, account: Option<&Path>, host_env: &[(String, String)]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = home.into_iter().flat_map(|h| secret_names().into_iter().map(move |n| h.join(n))).collect();
+    out.extend(account.into_iter().flat_map(|a| ACCOUNT_SECRETS.iter().map(move |n| a.join(n))));
+    for (k, v) in host_env.iter().filter(|(_, v)| !v.is_empty()) {
+        let parts: Vec<PathBuf> = match k.as_str() {
+            "KUBECONFIG" => std::env::split_paths(v).collect(),
+            "XDG_CONFIG_HOME" => XDG_SECRETS.iter().map(|x| Path::new(v).join(x)).collect(),
+            _ => vec![PathBuf::from(v)],
+        };
+        out.extend(parts.into_iter().filter(|p| p.is_absolute()));
+    }
+    let real: Vec<PathBuf> = out.iter().filter_map(|p| std::fs::canonicalize(p).ok()).collect();
+    for r in real {
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// A small text file, or none.
+fn small(p: &Path) -> Option<String> {
+    std::fs::metadata(p).ok().filter(|m| m.is_file() && m.len() <= 64 * 1024).and_then(|_| std::fs::read_to_string(p).ok())
+}
+
+/// Whether one `worktrees/<n>/gitdir` of the common git folder `common` names `<folder>/.git`: the repo says `folder` is its worktree.
+fn points_back(common: &Path, folder: &Path) -> bool {
+    let Ok(want) = std::fs::canonicalize(folder.join(".git")) else { return false };
+    std::fs::read_dir(common.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(1000)
+        .any(|e| small(&e.path().join("gitdir")).and_then(|t| std::fs::canonicalize(e.path().join(t.trim_end())).ok()).is_some_and(|p| p == want))
+}
+
+/// The host's record of a run's common git folder (B1): `<repo>/.git` of the Task's repo when the repo itself lists `cwd` as one of its
+/// worktrees (`.git/worktrees/<n>/gitdir`), never from what the worktree's own `.git` file says. None for the repo's own folder.
+pub fn recorded_git(repo: &str, cwd: &str) -> Option<String> {
+    let common = std::fs::canonicalize(Path::new(repo).join(".git")).ok().filter(|c| c.is_dir())?;
+    points_back(&common, Path::new(cwd)).then(|| s(&common))
+}
+
+/// The common git folder a fenced run of `folder` reads (B1): the host's record; else, for a `.git` file in the folder itself (a `.git`
+/// above it never widens the list), the folder it names when that is a `.git` whose `worktrees/<n>/gitdir` points back. The caller puts it
+/// through the folder check. Err: the folder to name, a run is refused.
+fn git_common(folder: &Path, recorded: Option<&Path>) -> Result<Option<PathBuf>, PathBuf> {
+    if let Some(r) = recorded {
+        return Ok(Some(r.to_path_buf()));
+    }
+    let dot = folder.join(".git");
+    match std::fs::metadata(&dot) {
+        // none, or a folder: the run's folder already holds it (a link elsewhere is not opened)
+        Err(_) => return Ok(None),
+        Ok(m) if m.is_dir() => return Ok(None),
+        Ok(_) => {}
+    }
+    let named = small(&dot).and_then(|t| t.trim_end().strip_prefix("gitdir: ").map(|r| folder.join(r))).and_then(|g| std::fs::canonicalize(g).ok()).ok_or_else(|| dot.clone())?;
+    let common = match small(&named.join("commondir")) {
+        Some(c) => named.join(c.trim_end()),
+        None => named,
+    };
+    let common = std::fs::canonicalize(&common).map_err(|_| dot.clone())?;
+    if common.file_name().is_none_or(|n| n != ".git") || !points_back(&common, folder) {
+        return Err(common);
+    }
+    Ok(Some(common))
+}
+
+/// What of an account's `settings.json` widens the fence (B3c): every `sandbox` key but `enabled: true`, nested ones by name.
+/// Read size-capped, never written.
+fn widens(file: &Path) -> Vec<String> {
+    let Some(v) = std::fs::metadata(file).ok().filter(|m| m.is_file() && m.len() <= 1 << 20).and_then(|_| std::fs::read(file).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
+        return vec![];
+    };
+    let name = |k: &str| k.chars().take(64).collect::<String>();
+    let mut keys = vec![];
+    // every key of the account's `sandbox` but `enabled: true`: it merges with the host's and any one may widen it (domains, sockets, ...)
+    for (k, val) in v["sandbox"].as_object().into_iter().flatten().take(100) {
+        match (k.as_str(), val) {
+            ("enabled", Value::Bool(true)) => {}
+            ("enabled", _) => keys.push(format!("sandbox.enabled: {}", name(&val.to_string()))),
+            (_, Value::Object(o)) if !o.is_empty() => keys.extend(o.keys().take(100).map(|sub| format!("sandbox.{}.{}", name(k), name(sub)))),
+            _ => keys.push(format!("sandbox.{}", name(k))),
+        }
+    }
+    keys
+}
+
+/// The account settings files the host sees that widen the fence, as `<file>: <key>`: the system account's and each profile's.
+fn widened_by(data: &Path, home: Option<&Path>) -> Vec<String> {
+    let mut files: Vec<PathBuf> = home.map(|h| h.join(".claude").join("settings.json")).into_iter().collect();
+    files.extend(std::fs::read_dir(data.join(PROFILES)).into_iter().flatten().flatten().take(100).map(|e| e.path().join("home").join("settings.json")));
+    files.iter().flat_map(|f| widens(f).into_iter().map(move |k| format!("{}: {k}", f.display()))).collect()
+}
+
+/// When fenced (M17): git reads no global config (`~/.gitconfig` stays denied: it can hold `insteadOf` and `extraheader` secrets) and takes
+/// the identity the run's folder had: the repo's own `user.name` and `user.email` first, then the host's global ones, each asked by the host
+/// outside the fence. The repo's config is the one of the host's record or of a git folder that passed the checks of `git_common`; it is
+/// read as a file (no includes, never git run in the folder). The caller adds each one the request did not set. Unfenced: nothing.
+pub fn git_env(fenced: bool, folder: &Path, recorded: Option<&Path>) -> Vec<(String, String)> {
+    if !fenced {
+        return vec![];
+    }
+    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let common = match git_common(&folder, recorded) {
+        Ok(Some(c)) => Some(c),
+        _ => Some(folder.join(".git")).filter(|g| g.symlink_metadata().is_ok_and(|m| m.is_dir())),
+    };
+    // a regular file only: a FIFO or a link there would hold or redirect the read
+    let local = common.map(|c| c.join("config")).filter(|f| f.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 1 << 20));
+    let get = |k: &str| local.as_deref().and_then(|f| git_config(Some(f), k)).or_else(|| git_config(None, k));
+    identity(get("user.name"), get("user.email"))
+}
+
+/// One value of git's config: of `file` (its includes not followed), else of the user's global scope. Run by the host in its temp folder,
+/// with a time cap: an include that names a FIFO must not hold a run's start.
+fn git_config(file: Option<&Path>, key: &str) -> Option<String> {
+    let mut c = std::process::Command::new("git");
+    c.arg("config");
+    match file {
+        Some(f) => c.arg("--file").arg(f).arg("--no-includes"),
+        None => c.arg("--global"),
+    };
+    c.args(["--get", key]).current_dir(std::env::temp_dir()).env("GIT_CONFIG_NOSYSTEM", "1");
+    if let Some(p) = crate::pty::login_path() {
+        c.env("PATH", p);
+    }
+    crate::platform::hide_window(&mut c);
+    let out = crate::fetch::run_capped(c, None, std::time::Duration::from_secs(5)).ok()?;
+    (out.code == Some(0)).then(|| out.stdout.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+fn identity(name: Option<String>, email: Option<String>) -> Vec<(String, String)> {
+    let mut v = vec![("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string())];
+    for (value, names) in [(name, ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"]), (email, ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"])] {
+        // a value git would not take whole, or that is not one line, is left out: git then says who is missing
+        if let Some(x) = value.filter(|x| x.len() <= 256 && !x.contains(['\0', '\n', '\r'])) {
+            v.extend(names.iter().map(|n| (n.to_string(), x.clone())));
+        }
+    }
+    v
+}
+
+/// The PATH folders under home that the fence does not open (not inside an `allowRead` entry of `guard`): their programs do not run fenced.
+/// Told in `host.log` by the caller, never a reason to refuse a run.
+pub fn path_skipped(run: &RunFolders, guard: &Value) -> Vec<PathBuf> {
+    let allowed: Vec<PathBuf> = guard["sandbox"]["filesystem"]["allowRead"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|a| key(Path::new(a), CI)).collect();
+    let Some(home) = run.home.as_deref().filter(|_| !allowed.is_empty()) else { return vec![] };
+    let home = key(home, CI);
+    let mut out: Vec<PathBuf> = vec![];
+    for p in &run.path {
+        let real = key(&std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()), CI);
+        if real.starts_with(&home) && !allowed.iter().any(|a| real.starts_with(a)) && !out.contains(p) {
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
+/// `path_skipped` written to `host.log` (the host's stderr) as a run starts, names only.
+pub fn log_skipped(execution: &str, run: &RunFolders, guard: &Value) {
+    let skipped = path_skipped(run, guard);
+    if !skipped.is_empty() {
+        eprintln!("run {execution}: PATH folders the fence does not open, their programs do not run: {}", skipped.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+    }
+}
+
+/// The settings for a run of the host whose data folder is `data`, for the folders of `run`. With the sandbox off they hold only the tools'
+/// rules: the user's own sandbox settings, if any, then stand. Err: a fenced run that must not start (home unknown, a folder that fails the
+/// check, an account whose settings widen the fence with `only_fenced` on), in the app's language. `st` is the start's `run_state`.
+pub fn settings(data: &Path, run: &RunFolders, st: &SandboxState) -> Result<Value, String> {
+    build(data, run, &st.set, fences(st))
+}
+
+/// `settings` for a fence the caller says holds or not.
+fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Result<Value, String> {
     // the sandbox and the rules compare real paths: /tmp is /private/tmp on macOS
     let data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
-    let caches: Vec<String> = home.iter().flat_map(|h| CACHES.iter().map(move |c| h.join(c))).filter(|p| p.is_dir()).map(|p| s(&p)).collect();
+    // no home, no layer B: every run is refused, fenced or not, on every OS (fail closed)
+    let Some(home) = run.home.as_deref() else {
+        return Err(tr("Lần chạy không bắt đầu: không biết thư mục home của host", "a run does not start: the host's home folder is unknown"));
+    };
+    let folder = std::fs::canonicalize(&run.folder).unwrap_or_else(|_| run.folder.clone());
+    let secrets = secret_paths(Some(home), run.account.as_deref(), &run.host_env);
     let mut deny = vec![];
     let mut names: Vec<String> = HOST_FILES.iter().map(|n| n.to_string()).collect();
     for e in std::fs::read_dir(&data).into_iter().flatten().flatten() {
@@ -214,48 +752,113 @@ pub fn settings(data: &Path) -> Value {
             names.push(n);
         }
     }
-    for n in &names {
-        let p = rule_path(&data.join(n));
+    let both = |deny: &mut Vec<String>, p: &str| {
         for tool in ["Read", "Edit"] {
             deny.push(format!("{tool}({p})"));
             deny.push(format!("{tool}({p}/**)"));
         }
+    };
+    for n in &names {
+        both(&mut deny, &rule_path(&data.join(n)));
     }
     let profiles = rule_path(&data.join(PROFILES));
     deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({profiles}/*/home/{f})")));
     // the system account's own: `~/.claude` and `~/.claude.json`
-    if let Some(h) = &home {
-        let claude = rule_path(&h.join(".claude"));
-        deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({claude}/{f})")));
-        deny.push(format!("Edit({})", rule_path(&h.join(".claude.json"))));
+    let claude = rule_path(&home.join(".claude"));
+    deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({claude}/{f})")));
+    deny.push(format!("Edit({})", rule_path(&home.join(".claude.json"))));
+    // layer B, for the tools: on every OS, the sandbox on or off (decision 5; Bash is not covered where nothing fences it)
+    for p in &secrets {
+        both(&mut deny, &rule_path(p));
     }
+    // the scope guard (B3a): what would widen a later run's fence
+    let at = rule_path(&folder);
+    deny.extend(["Edit({at}/.claude)", "Edit({at}/.claude/**)", "Edit({at}/.mcp.json)"].map(|r| r.replace("{at}", &at)));
+    let mut seen = std::collections::HashSet::new();
+    deny.retain(|r| seen.insert(r.clone()));
     let mut v = json!({ "permissions": { "deny": deny } });
     if cfg.off {
-        return v;
+        return Ok(v);
     }
+    let refuse = |p: &Path, why: &str| tr(format!("Lần chạy có hàng rào không bắt đầu: {} ({})", p.display(), why_vi(why)), format!("a fenced run does not start: {} ({why})", p.display()));
+    // the rules and the lists are text: a path that is not, would name another folder (fail closed)
+    if fenced && let Some(p) = [home, folder.as_path()].into_iter().find(|p| p.to_str().is_none()) {
+        return Err(refuse(p, "not text"));
+    }
+    let fence = Fence { home: home.to_path_buf(), data: vec![data.clone()], secrets: secrets.clone(), ci: CI };
     let mut deny_read = vec![s(&data)];
-    // macOS: the login keychain, which `security` reads for anyone (Claude Code's own login is there); a run holds no forge credential, the host pushes (IKE-273)
-    if cfg!(target_os = "macos") {
-        deny_read.extend(home.iter().map(|h| s(&h.join("Library/Keychains"))));
+    let mut allow_read: Vec<String> = vec![];
+    // Windows: no fence, the key stays as before (the data folder) with the named secrets; Bash is not covered there
+    if !cfg!(windows) {
+        deny_read.push(s(home));
+        // every source on its real path, through the one check; one that fails refuses the fenced run
+        let mut sources: Vec<(PathBuf, bool, bool)> = vec![(folder.clone(), false, cfg!(target_os = "macos"))];
+        match git_common(&folder, run.git_common.as_deref()) {
+            Ok(g) => sources.extend(g.map(|g| (g, false, false))),
+            Err(p) if fenced => return Err(refuse(&p, "not the repo's git folder")),
+            Err(_) => {}
+        }
+        sources.extend(builtin().into_iter().map(|r| (home.join(r), false, false)));
+        let inside_run = |p: &Path| key(p, CI).starts_with(key(&folder, CI));
+        for e in cfg.read_extra.iter().flatten() {
+            let p = expand(e, home).1;
+            // inside the run's folder it is read anyway, and the run could swap it for a link before the sandbox binds it: not added
+            if inside_run(&p) || std::fs::canonicalize(&p).is_ok_and(|r| inside_run(&r)) {
+                continue;
+            }
+            if let Some(why) = fence.refused(&p, true, false).filter(|_| fenced) {
+                return Err(refuse(&p, why));
+            }
+            sources.push((p, true, false));
+        }
+        for (p, entry, holds_ok) in sources {
+            // a folder that is not there has nothing to read
+            let Ok(real) = std::fs::canonicalize(&p) else { continue };
+            if fenced && real.to_str().is_none() {
+                return Err(refuse(&p, "not text"));
+            }
+            match fence.refused(&real, entry, holds_ok) {
+                None if !allow_read.contains(&s(&real)) => allow_read.push(s(&real)),
+                None => {}
+                Some(why) if fenced => return Err(refuse(&p, why)),
+                Some(_) => {}
+            }
+        }
     }
-    v["sandbox"] = json!({
+    deny_read.extend(secrets.iter().filter(|p| p.symlink_metadata().is_ok()).map(|p| s(p)));
+    let mut deny_write = vec![s(&data)];
+    deny_write.extend(SCOPE_FILES.iter().map(|f| s(&folder.join(f))));
+    deny_write.extend(SCOPE_ACCOUNT.iter().map(|f| s(&home.join(f))));
+    let mut allow_write: Vec<String> = CACHES.iter().map(|c| home.join(c)).filter(|p| p.is_dir()).map(|p| s(&std::fs::canonicalize(&p).unwrap_or(p))).collect();
+    if let Some(go) = run.go_cache.as_deref().and_then(|g| std::fs::canonicalize(g).ok()) {
+        allow_read.push(s(&go));
+        allow_write.push(s(&go));
+    }
+    // the user's choice of fenced runs only: an account whose own settings widen the fence does not run (B3c)
+    if fenced && cfg.only_fenced {
+        let file = run.account.clone().unwrap_or_else(|| home.join(".claude")).join("settings.json");
+        if let Some(k) = widens(&file).first() {
+            return Err(tr(format!("Lần chạy có hàng rào không bắt đầu: {} nới hàng rào ({k})", file.display()), format!("a fenced run does not start: {} widens the fence ({k})", file.display())));
+        }
+    }
+    v["sandbox"] = sandbox_key(cfg, deny_read, allow_read, deny_write, allow_write);
+    Ok(v)
+}
+
+fn sandbox_key(cfg: &SandboxSet, deny_read: Vec<String>, allow_read: Vec<String>, deny_write: Vec<String>, allow_write: Vec<String>) -> Value {
+    json!({
         "enabled": true,
-        // the user's choice: no sandbox (Windows, Linux without bubblewrap) runs anyway, and Settings says so
-        "failIfUnavailable": false,
+        // with only fenced runs, Claude Code is asked to refuse Bash where the sandbox does not start (M13, not measured); else the user's
+        // choice: no sandbox (Windows, Linux without bubblewrap) runs anyway, and Settings says so
+        "failIfUnavailable": cfg.only_fenced,
         "allowUnsandboxedCommands": false,
         // Bash stays what the run's permissions make it: a sandbox does not allow it by itself
         "autoAllowBashIfSandboxed": false,
         // macOS: lets Go programs (`gh`) reach the system's TLS trust service; without it their HTTPS fails certificate checks
         "enableWeakerNetworkIsolation": true,
-        "filesystem": {
-            "denyRead": deny_read,
-            "allowRead": [s(&data.join(PROFILES))],
-            "denyWrite": [s(&data)],
-            "allowWrite": caches,
-        },
+        "filesystem": { "denyRead": deny_read, "allowRead": allow_read, "denyWrite": deny_write, "allowWrite": allow_write },
         "network": { "allowedDomains": cfg.domains, "strictAllowlist": true },
-    });
-    v
+    })
 }
 
 fn s(p: &Path) -> String {
@@ -282,8 +885,10 @@ fn rule_of(p: &str, windows: bool) -> String {
 }
 
 /// Where the `--settings` of `argv` is, and its JSON.
-fn settings_at(argv: &[String]) -> Result<(usize, bool, String), String> {
-    let i = argv.iter().position(|a| a == "--settings" || a.starts_with("--settings=")).ok_or("no --settings")?;
+/// The host's own is the last one: it adds it after everything else (a headless run's, and an interactive run's after `claude_args` took
+/// the command's own out). The one place that decides, for `with_hooks`, `into_argv` and `spill`.
+pub(super) fn settings_at(argv: &[String]) -> Result<(usize, bool, String), String> {
+    let i = argv.iter().rposition(|a| a == "--settings" || a.starts_with("--settings=")).ok_or("no --settings")?;
     match argv[i].strip_prefix("--settings=") {
         Some(v) => Ok((i, true, v.to_string())),
         None => Ok((i, false, argv.get(i + 1).cloned().ok_or("--settings has no value")?)),
@@ -329,52 +934,566 @@ pub fn into_argv(argv: &mut [String], guard: &Value) -> Result<(), String> {
     Ok(())
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_host_files_are_fenced_and_the_accounts_folders_are_read() {
-        let d = std::env::temp_dir().join(format!("iksbx-{}", std::process::id()));
+    /// A new, empty folder for one test, as a real path.
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("iksbx-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join(PROFILES)).unwrap();
-        std::fs::write(d.join("config.json"), "{}").unwrap();
-        let v = settings(&d);
-        let real = s(&std::fs::canonicalize(&d).unwrap());
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::canonicalize(&d).unwrap()
+    }
+
+    fn mk(dirs: &[&Path]) {
+        for d in dirs {
+            std::fs::create_dir_all(d).unwrap();
+        }
+    }
+
+    /// A run in `folder` whose host has `home`, and nothing else.
+    fn run_in(folder: &Path, home: &Path) -> RunFolders {
+        RunFolders { folder: folder.into(), git_common: None, account: None, home: Some(home.into()), path: vec![], host_env: vec![], go_cache: None }
+    }
+
+    /// The settings of a run where the fence holds, whatever this machine has.
+    fn fenced(data: &Path, run: &RunFolders) -> Result<Value, String> {
+        build(data, run, &load(data), true)
+    }
+
+    /// The settings with no home and no fence: the domains and the tools' rules, on any machine.
+    fn unfenced(data: &Path) -> Value {
+        build(data, &RunFolders { folder: std::env::temp_dir(), git_common: None, account: None, home: Some(std::env::temp_dir()), path: vec![], host_env: vec![], go_cache: None }, &load(data), false).unwrap()
+    }
+
+    fn list(v: &Value) -> Vec<String> {
+        v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect()
+    }
+
+    fn with_read(read: &[&str]) -> SandboxSet {
+        SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: Some(read.iter().map(|x| x.to_string()).collect()) }
+    }
+
+    #[test]
+    fn the_host_files_are_fenced_and_no_account_folder_is_read() {
+        let d = tmp("files");
+        let (data, home) = (d.join("data"), d.join("home"));
+        mk(&[&data.join(PROFILES), &home.join("work")]);
+        std::fs::write(data.join("config.json"), "{}").unwrap();
+        let v = fenced(&data, &run_in(&home.join("work"), &home)).unwrap();
         let sb = &v["sandbox"];
         assert_eq!((sb["enabled"].as_bool(), sb["allowUnsandboxedCommands"].as_bool(), sb["autoAllowBashIfSandboxed"].as_bool()), (Some(true), Some(false), Some(false)));
-        let keychains: Vec<String> = std::env::var_os("HOME").filter(|_| cfg!(target_os = "macos")).map(|h| s(&PathBuf::from(h).join("Library/Keychains"))).into_iter().collect();
-        assert_eq!(sb["filesystem"]["denyRead"], json!([vec![real.clone()], keychains].concat()), "the data folder, and on macOS the login keychain");
-        assert_eq!(sb["filesystem"]["denyWrite"], json!([real]));
-        assert_eq!(sb["filesystem"]["allowRead"], json!([s(&std::fs::canonicalize(&d).unwrap().join(PROFILES))]));
+        // Windows: no fence, the key as before
+        let (deny_read, allow_read) = if cfg!(windows) { (vec![s(&data)], vec![]) } else { (vec![s(&data), s(&home)], vec![s(&home.join("work"))]) };
+        assert_eq!(list(&sb["filesystem"]["denyRead"]), deny_read, "the data folder and home");
+        assert_eq!(list(&sb["filesystem"]["allowRead"]), allow_read, "the run's folder; no account folder");
+        assert_eq!(list(&sb["filesystem"]["denyWrite"])[0], s(&data));
         assert_eq!(sb["network"]["strictAllowlist"], true);
-        let deny: Vec<String> = v["permissions"]["deny"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        let deny = list(&v["permissions"]["deny"]);
         // also on Windows (IKE-227), in the path form Claude Code matches there
-        let rule = rule_path(&std::fs::canonicalize(&d).unwrap());
+        let rule = rule_path(&data);
         assert!(rule.starts_with("//") && !rule.contains('\\'), "{rule}");
         for f in ["host.json", "host.db", "host.sock", "config.json", "events", "secrets.json", "secrets.json.tmp", "desktops.json", "desktop-keys"] {
             assert!(deny.contains(&format!("Read({rule}/{f})")) && deny.contains(&format!("Edit({rule}/{f}/**)")), "{f}: {deny:?}");
         }
-        assert!(deny.iter().filter(|r| r.contains(PROFILES)).all(|r| r.starts_with("Edit(") && r.contains("/*/home/")), "the accounts' folders stay readable to the tools");
+        assert!(deny.iter().filter(|r| r.contains(PROFILES)).all(|r| r.starts_with("Edit(") && r.contains("/*/home/")), "the tools still read the accounts' folders");
         assert!(deny.contains(&format!("Edit({rule}/{PROFILES}/*/home/settings.json)")) && deny.contains(&format!("Edit({rule}/{PROFILES}/*/home/hooks/**)")));
-        let home = rule_path(&PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap()));
-        assert!(deny.contains(&format!("Edit({home}/.claude/settings.json)")) && deny.contains(&format!("Edit({home}/.claude.json)")), "the system account's config");
-        // no folder a run may write holds programs of the PATH
-        if let Some(path) = std::env::var_os("PATH") {
-            for w in sb["filesystem"]["allowWrite"].as_array().unwrap() {
-                let w = w.as_str().unwrap();
-                assert!(std::env::split_paths(&path).all(|p| !p.starts_with(w)), "{w} holds a PATH folder");
-            }
-        }
-        let home = std::env::var("HOME").unwrap_or_default();
+        let h = rule_path(&home);
+        assert!(deny.contains(&format!("Edit({h}/.claude/settings.json)")) && deny.contains(&format!("Edit({h}/.claude.json)")), "the system account's config");
         for c in CACHES {
-            assert!(!["", ".cargo", "go", ".bun", ".npm", ".local"].contains(c) && !c.ends_with("bin"), "{home}/{c}");
+            assert!(!["", ".cargo", "go", ".bun", ".npm", ".local", ".cache", "Library/Caches"].contains(c) && !c.ends_with("bin"), "{c}");
+            assert!([READ, READ_MACOS].concat().iter().any(|r| Path::new(c).starts_with(r)), "a cache is read too (M3): {c}");
         }
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// AC1: home denied, and opened only for the run's folder, its git folder, the toolchains and the Settings folders.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_fenced_run_reads_its_folder_the_toolchains_and_the_settings_folders_and_nothing_else_of_home() {
+        let d = tmp("ac1");
+        let home = d.join("home");
+        let data = home.join(".iketerm");
+        let account = data.join(PROFILES).join("p1/home");
+        for f in [".cargo/bin", ".cargo/registry", ".npm/_cacache", ".cache", "Library/Caches", ".ssh", ".aws", ".claude/shell-snapshots", "work", "shared", "other-repo", ".docker/bin"] {
+            mk(&[&home.join(f)]);
+        }
+        mk(&[&account]);
+        for f in [".gitconfig", ".cargo/config.toml", ".zshrc"] {
+            std::fs::write(home.join(f), "x").unwrap();
+        }
+        std::fs::write(data.join(CONFIG), r#"{"off":false,"domains":[],"readExtra":["shared"]}"#).unwrap();
+        let mut run = run_in(&home.join("work"), &home);
+        run.account = Some(account.clone());
+        run.path = vec![home.join(".cargo/bin"), home.join(".docker/bin"), home.join("anaconda3/bin"), PathBuf::from("/usr/bin")];
+        let v = fenced(&data, &run).unwrap();
+        let fs = &v["sandbox"]["filesystem"];
+        let (deny_read, allow_read, allow_write) = (list(&fs["denyRead"]), list(&fs["allowRead"]), list(&fs["allowWrite"]));
+        for p in [&data, &home, &home.join(".ssh"), &home.join(".aws"), &home.join(".zshrc")] {
+            assert!(deny_read.contains(&s(p)), "{p:?} in {deny_read:?}");
+        }
+        assert!(!deny_read.contains(&s(&home.join(".gnupg"))), "a secret that is not there is not listed");
+        let mut want: Vec<String> = ["work", ".cargo/bin", ".cargo/registry", ".npm/_cacache", "shared"].iter().map(|f| s(&home.join(f))).collect();
+        let mut got = allow_read.clone();
+        want.sort();
+        got.sort();
+        assert_eq!(got, want, "nothing else: no account folder, no PATH folder off the list");
+        let f = Fence { home: home.clone(), data: vec![data.clone()], secrets: secret_paths(Some(&home), Some(&account), &[]), ci: CI };
+        for a in &allow_read {
+            assert!(!a.contains(PROFILES) && !a.contains(".claude"), "{a}");
+            assert!(f.refused(Path::new(a), false, false).is_none(), "{a}");
+        }
+        for c in CACHES.iter().map(|c| s(&home.join(c))).filter(|c| Path::new(c).exists()) {
+            assert!(allow_read.contains(&c) && allow_write.contains(&c), "{c}");
+        }
+        for off in [".gitconfig", ".cache", "Library/Caches", ".cargo/config.toml"] {
+            let p = s(&home.join(off));
+            assert!(!allow_read.contains(&p) && !allow_write.contains(&p), "{off}");
+        }
+        assert_eq!(path_skipped(&run, &v), [home.join(".docker/bin"), home.join("anaconda3/bin")], "named in host.log, the run starts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC2, AC14 (unit part): the lists of each OS; off has no sandbox key and keeps the tools' rules; no fence refuses nothing.
+    #[test]
+    fn the_lists_differ_per_os_and_a_run_with_no_fence_is_never_refused_for_its_folders() {
+        assert_eq!(builtin().is_empty(), cfg!(windows));
+        assert_eq!(builtin().contains(&"Library/pnpm"), cfg!(target_os = "macos"));
+        assert_eq!(secret_names().contains(&"Library/Keychains"), cfg!(target_os = "macos"));
+        assert_eq!(secret_names().contains(&"AppData/Roaming/GitHub CLI"), cfg!(windows));
+        let d = tmp("ac2");
+        let (data, home) = (d.join("data"), d.join("home"));
+        mk(&[&data, &home.join(".docker/bin")]);
+        // the run's folder is home: it would fail the check, and nothing fences it
+        let mut run = run_in(&home, &home);
+        run.path = vec![home.join(".docker/bin")];
+        let v = build(&data, &run, &load(&data), false).unwrap();
+        assert!(v["sandbox"].is_object(), "the key stays where there is no sandbox (Windows, Linux without bubblewrap)");
+        assert!(list(&v["permissions"]["deny"]).contains(&format!("Read({}/.ssh/**)", rule_path(&home))));
+        set(&data, &SandboxSet { off: true, read_extra: None, ..with_read(&[]) }).unwrap();
+        let v = build(&data, &run, &load(&data), false).unwrap();
+        assert!(v.get("sandbox").is_none(), "off: no sandbox of the host");
+        let deny = list(&v["permissions"]["deny"]);
+        assert!(deny.contains(&format!("Read({}/.ssh)", rule_path(&home))) && deny.contains(&format!("Edit({}/.mcp.json)", rule_path(&home))), "layer B and the scope guard stay");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC5: the Read and Edit rules of layer B, from the host's own variables too, with the sandbox on and off.
+    #[test]
+    fn the_named_secrets_get_read_and_edit_rules_with_the_sandbox_on_or_off() {
+        let d = tmp("ac5");
+        let (data, home, work) = (d.join("data"), d.join("home"), d.join("work"));
+        mk(&[&data, &home, &work]);
+        // outside home, absolute on every OS
+        let at = |p: &str| s(&d.join(p));
+        let kube = std::env::join_paths([at("k/one"), at("k/two")]).unwrap().to_string_lossy().into_owned();
+        let mut run = run_in(&work, &home);
+        run.account = Some(d.join("acct"));
+        run.host_env = [("GNUPGHOME", at("elsewhere/gpg")), ("KUBECONFIG", kube), ("AWS_SHARED_CREDENTIALS_FILE", at("aws/creds")), ("XDG_CONFIG_HOME", at("xdg")), ("TAURI_SIGNING_PRIVATE_KEY_PATH", "relative/key".into())].map(|(k, v)| (k.to_string(), v)).to_vec();
+        for (off, fence) in [(false, true), (false, false), (true, false)] {
+            let cfg = SandboxSet { off, read_extra: None, ..with_read(&[]) };
+            let deny = list(&build(&data, &run, &cfg, fence).unwrap()["permissions"]["deny"]);
+            let mut paths: Vec<PathBuf> = ["elsewhere/gpg", "k/one", "k/two", "aws/creds"].map(|p| d.join(p)).to_vec();
+            paths.extend([d.join("xdg").join("gh"), d.join("xdg").join("git/credentials")]);
+            paths.extend([home.join(".ssh"), home.join(".claude/.credentials.json"), home.join(".claude.json"), home.join(".tauri"), d.join("acct/.credentials.json"), d.join("acct/.claude.json")]);
+            for p in paths {
+                let r = rule_path(&p);
+                for rule in [format!("Read({r})"), format!("Read({r}/**)"), format!("Edit({r})"), format!("Edit({r}/**)")] {
+                    assert!(deny.contains(&rule), "off {off}, fenced {fence}: {rule}");
+                }
+            }
+            assert!(!deny.iter().any(|r| r.contains("relative/key")), "a relative path names nothing");
+        }
+        // a request's variables are not the host's: they change nothing
+        let env: BTreeMap<String, String> = [("GNUPGHOME", "/req/gpg"), ("KUBECONFIG", "/req/kube"), ("HOME", "/")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        let of = RunFolders::of(&s(&work), None, &env);
+        assert!(of.host_env.iter().all(|(_, v)| !v.starts_with("/req/")), "{:?}", of.host_env);
+        // the Windows form, untried with a real Claude (AC14)
+        assert_eq!(rule_of(r"\\?\C:\Users\a\.ssh", true), "//c/Users/a/.ssh");
+        assert_eq!(rule_of(r"C:\Users\a\AppData/Roaming/GitHub CLI", true), "//c/Users/a/AppData/Roaming/GitHub CLI");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The one folder check (B1), over a home of its own, with and without case folding.
+    #[test]
+    fn the_folder_check_refuses_the_disk_home_data_secrets_dots_and_the_write_areas() {
+        let home = PathBuf::from("/h/me");
+        let f = |ci: bool| Fence { home: home.clone(), data: vec![home.join(".iketerm")], secrets: SECRETS.iter().map(|n| home.join(n)).collect(), ci };
+        for ci in [false, true] {
+            let f = f(ci);
+            let why = |p: &str, entry: bool| f.refused(&home.join(p), entry, false);
+            assert_eq!(f.refused(Path::new(""), true, false), Some("empty"));
+            assert_eq!(f.refused(Path::new("/"), true, false), Some("the whole disk or home"));
+            assert_eq!(f.refused(Path::new("/h"), true, false), Some("the whole disk or home"));
+            assert_eq!(f.refused(&home, false, true), Some("the whole disk or home"), "a run in home");
+            assert_eq!(why("a/../b", true), Some("has .."));
+            assert_eq!(why(&"x".repeat(1100), true), Some("too long"));
+            assert_eq!(why(".iketerm/claude-profiles/p", false), Some("ikeTerm's data"));
+            assert_eq!(why(".ssh", true), Some("a secret folder"));
+            assert_eq!(why(".aws/x", true), Some("a secret folder"));
+            assert_eq!(why(".config", true), Some("a secret folder"), "a parent of one");
+            assert_eq!(why(".claude", true), Some("a secret folder"), "the account folder holds its credentials");
+            assert_eq!(f.refused(&home.join(".config"), false, true), None, "a run's own folder may hold one (M2, macOS)");
+            assert_eq!(why(".cargo/registry/index/x", true), Some("a folder a run writes"));
+            assert_eq!(why("iketerm/workspaces/r/t", true), Some("a folder a run writes"));
+            assert_eq!(why("iketerm-dev/workspaces", true), Some("a folder a run writes"));
+            assert_eq!(why("iketerm/workspaces/r/t", false), None, "a run's own worktree");
+            assert_eq!(why("go/pkg/mod", true), None);
+            assert_eq!(f.refused(Path::new("/opt/project"), true, false), None);
+            assert_eq!(why(".SSH/x", true), ci.then_some("a secret folder"), "case");
+            for r in [READ, READ_MACOS].concat() {
+                assert_eq!(why(r, false), None, "the built-in list passes: {r}");
+            }
+        }
+        // a symlink and `..` do not get around it: the run's sources are checked on their real path, Settings entries as written first
+        assert_eq!(f(true).entry("~").err(), Some("the whole disk or home"));
+        assert_eq!(f(true).entry("$HOME").err(), Some("the whole disk or home"));
+        assert_eq!(f(true).entry("${HOME}/.ssh").err(), Some("a secret folder"));
+        assert_eq!(f(true).entry(" ~/work/shared ").ok().map(|e| e.0), Some("work/shared".to_string()));
+        assert_eq!(f(true).entry("~/.ssh/../x").err(), Some("has .."));
+    }
+
+    /// AC9: the Settings list is checked as written, capped, kept, and only read.
+    #[test]
+    fn the_settings_folders_are_checked_capped_kept_and_only_read() {
+        let Some(home) = host_home() else { return };
+        let d = tmp("ac9");
+        let (data, other) = (d.join("data"), d.join("proj"));
+        mk(&[&data, &other]);
+        let st = set(&data, &with_read(&["go/pkg/mod", "~/work/shared", &s(&other)])).unwrap();
+        assert_eq!(st.set.read_extra.unwrap(), ["go/pkg/mod", "work/shared", &s(&other)]);
+        let saved = std::fs::read(data.join(CONFIG)).unwrap();
+        let parent = s(home.parent().unwrap_or(&home));
+        let long = "x".repeat(1025);
+        let mut bad: Vec<String> = ["", "/", "~", "$HOME", "a/../b", ".ssh", ".aws", ".config", ".cargo/registry/cache/x", "iketerm/workspaces/r/t", &long].map(String::from).to_vec();
+        bad.extend([s(&home), parent, s(&data)]);
+        if CI {
+            bad.push(".SSH/x".into());
+        }
+        for b in &bad {
+            let e = set(&data, &with_read(&[b])).err().unwrap_or_else(|| panic!("{b} was taken"));
+            assert!(e.contains(b.trim()) && (e.contains("not added to the folders a run reads") || e.contains("Không thêm vào danh sách thư mục được đọc")), "{e}");
+        }
+        let many: Vec<String> = (0..=MAX_READ).map(|i| format!("f{i}")).collect();
+        assert!(set(&data, &SandboxSet { read_extra: Some(many), ..with_read(&[]) }).is_err(), "a 65th folder");
+        assert_eq!(std::fs::read(data.join(CONFIG)).unwrap(), saved, "a refused save changes nothing");
+        set(&data, &SandboxSet { read_extra: None, only_fenced: true, ..with_read(&[]) }).unwrap();
+        assert_eq!(load(&data).read_extra.unwrap(), ["go/pkg/mod", "work/shared", &s(&other)], "a request without the list keeps it");
+        let st = set(&data, &with_read(&["Work/X", "work/x", "work/x"])).unwrap();
+        assert_eq!(st.set.read_extra.unwrap().len(), if CI { 1 } else { 2 }, "the same folder once");
+        // an accepted folder is read, never written (Windows: no fence, no list)
+        set(&data, &with_read(&[&s(&other)])).unwrap();
+        if cfg!(windows) {
+            return;
+        }
+        let fs = fenced(&data, &run_in(&d.join("data"), &home)).err();
+        assert!(fs.is_some(), "a run in the data folder is refused");
+        mk(&[&d.join("work")]);
+        let v = fenced(&data, &run_in(&d.join("work"), &home)).unwrap();
+        assert!(list(&v["sandbox"]["filesystem"]["allowRead"]).contains(&s(&other)));
+        assert!(!list(&v["sandbox"]["filesystem"]["allowWrite"]).contains(&s(&other)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC21: `readExtra` is read on its own; a wrong type never resets the rest of the file.
+    #[test]
+    fn a_wrong_typed_read_list_is_ignored_and_named_and_the_rest_of_the_file_is_kept() {
+        let d = tmp("ac21");
+        for (text, kept, dropped) in [
+            (r#"{"off":false,"domains":["example.com"],"onlyFenced":true,"readExtra":7}"#, vec![], vec![NOT_TEXT]),
+            (r#"{"off":false,"domains":["example.com"],"onlyFenced":true,"readExtra":[1,"~/.ssh","ok"]}"#, vec!["ok"], vec![NOT_TEXT, "~/.ssh"]),
+        ] {
+            std::fs::write(d.join(CONFIG), text).unwrap();
+            let st = state(&d);
+            assert_eq!((st.set.only_fenced, st.set.domains.as_slice()), (true, ["example.com".to_string()].as_slice()), "{text}");
+            if host_home().is_some() {
+                assert_eq!(st.set.read_extra.unwrap(), kept, "{text}");
+                assert_eq!(st.read_dropped, dropped, "{text}");
+            }
+        }
+        // `readDropped` is said only when there is something: older Desktops and the wire stay as they were
+        std::fs::write(d.join(CONFIG), r#"{"off":false,"domains":[]}"#).unwrap();
+        let v = serde_json::to_value(state(&d)).unwrap();
+        assert!(v.get("readDropped").is_none() && v.get("widenedBy").is_none() && v["readExtra"] == json!([]), "{v}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC16 (B1): a worktree's common git folder comes from the host's record, or from its `.git` only when the repo points back.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_worktrees_git_folder_comes_from_the_hosts_record_or_from_a_repo_that_points_back() {
+        let d = tmp("ac16");
+        let (home, data) = (d.join("home"), d.join("data"));
+        let (repo, wt, other) = (home.join("repo"), home.join("iketerm/workspaces/repo/wt"), home.join("other"));
+        mk(&[&data, &repo.join(".git/worktrees/wt"), &wt, &other.join(".git"), &home.join("wt2"), &home.join("wt3"), &home.join("wt4")]);
+        let meta = repo.join(".git/worktrees/wt");
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        std::fs::write(meta.join("commondir"), "../..\n").unwrap();
+        std::fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        let common = repo.join(".git");
+        assert_eq!(git_common(&wt, None), Ok(Some(common.clone())), "the repo points back");
+        assert_eq!(recorded_git(&s(&repo), &s(&wt)), Some(s(&common)));
+        assert_eq!(recorded_git(&s(&repo), &s(&repo)), None, "the repo's own folder");
+        // a `.git` that names home, another repo, or a worktree entry that is not this one's
+        std::fs::write(home.join("wt2/.git"), format!("gitdir: {}\n", home.display())).unwrap();
+        std::fs::write(home.join("wt3/.git"), format!("gitdir: {}\n", other.join(".git").display())).unwrap();
+        std::fs::write(home.join("wt4/.git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        for w in ["wt2", "wt3", "wt4"] {
+            assert!(git_common(&home.join(w), None).is_err(), "{w}");
+            let e = fenced(&data, &run_in(&home.join(w), &home)).unwrap_err();
+            assert!(e.contains(&s(&home)), "{w}: {e}");
+            assert_eq!(recorded_git(&s(&repo), &s(&home.join(w))), None, "{w}");
+        }
+        // with the record, the worktree's own `.git` says nothing
+        let mut run = run_in(&home.join("wt2"), &home);
+        run.git_common = Some(common.clone());
+        let allow = list(&fenced(&data, &run).unwrap()["sandbox"]["filesystem"]["allowRead"]);
+        assert!(allow.contains(&s(&common)) && !allow.contains(&s(&home)) && !allow.contains(&s(&repo)), "{allow:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC17 (B1): a source that fails on its real path refuses the fenced run, named; a PATH folder never does.
+    #[cfg(unix)]
+    #[test]
+    fn a_source_that_fails_the_check_on_its_real_path_refuses_the_fenced_run() {
+        let d = tmp("ac17");
+        let (home, data) = (d.join("home"), d.join("data"));
+        mk(&[&data, &home.join(".ssh"), &home.join("work"), &home.join(".docker/bin")]);
+        std::os::unix::fs::symlink(home.join(".ssh"), home.join("link")).unwrap();
+        std::fs::write(data.join(CONFIG), r#"{"off":false,"domains":[],"readExtra":["link"]}"#).unwrap();
+        let e = fenced(&data, &run_in(&home.join("work"), &home)).unwrap_err();
+        assert!(e.contains(&s(&home.join("link"))), "{e}");
+        assert!(build(&data, &run_in(&home.join("work"), &home), &load(&data), false).is_ok(), "nothing fences it: no refusal");
+        std::fs::write(data.join(CONFIG), r#"{"off":false,"domains":[]}"#).unwrap();
+        assert!(fenced(&data, &run_in(&home, &home)).is_err(), "a run in home");
+        std::os::unix::fs::symlink(&home, home.join("work/up")).unwrap();
+        assert!(fenced(&data, &run_in(&home.join("work/up"), &home)).is_err(), "a link to home is home");
+        let mut run = run_in(&home.join("work"), &home);
+        run.path = vec![home.join(".docker/bin")];
+        let v = fenced(&data, &run).unwrap();
+        assert_eq!(path_skipped(&run, &v), [home.join(".docker/bin")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Review: Playwright's browsers and Go's modules are read, not written (no allowed domain serves them); Go's build cache is the run's
+    /// own, read and written; the rest of `.cache` and `Library/Caches` is neither.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_browsers_and_go_modules_are_read_only_and_go_builds_into_the_runs_own_cache() {
+        let d = tmp("caches");
+        let (data, home) = (d.join("data"), d.join("home"));
+        let os = if cfg!(target_os = "macos") { "Library/Caches" } else { ".cache" };
+        for f in ["ms-playwright", "go-build", "other"] {
+            mk(&[&home.join(os).join(f)]);
+        }
+        mk(&[&data, &home.join("work"), &home.join("go/pkg/mod"), &home.join(".cargo/registry/index")]);
+        let mut run = run_in(&home.join("work"), &home);
+        run.go_cache = go_cache(true, "ex-cache-test");
+        let go = std::fs::canonicalize(run.go_cache.clone().expect("made")).unwrap();
+        let fs = fenced(&data, &run).unwrap()["sandbox"]["filesystem"].clone();
+        let (read, write) = (list(&fs["allowRead"]), list(&fs["allowWrite"]));
+        for p in [home.join(os).join("ms-playwright"), home.join("go/pkg/mod")] {
+            assert!(read.contains(&s(&p)) && !write.contains(&s(&p)), "read only: {p:?}");
+        }
+        assert!(read.contains(&s(&go)) && write.contains(&s(&go)), "the run's own Go cache");
+        assert!(read.contains(&s(&home.join(".cargo/registry"))) && !write.contains(&s(&home.join(".cargo/registry"))), "the sources cargo unpacks are read only");
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&go).unwrap().permissions()) & 0o777, 0o700, "the user's own");
+        assert!(go_cache(true, "ex-cache-test").is_some_and(|g| g != go && std::fs::remove_dir(g).is_ok()), "a new one each time");
+        for p in [home.join(os), home.join(os).join("other"), home.join(os).join("go-build")] {
+            assert!(!read.contains(&s(&p)) && !write.contains(&s(&p)), "{p:?}");
+        }
+        assert_eq!(go_cache(false, "ex-x"), None, "unfenced: none");
+        let _ = std::fs::remove_dir_all(&go);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Review: a path that is not text would be written as another one: a fenced run is refused (fail closed).
+    #[cfg(unix)]
+    #[test]
+    fn a_home_or_folder_that_is_not_text_refuses_the_fenced_run() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = tmp("utf8");
+        let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/nowhere/\xff\xfe"));
+        let mut run = run_in(&d, &odd);
+        let e = fenced(&d, &run).unwrap_err();
+        assert!(e.contains("not text") || e.contains(why_vi("not text")), "{e}");
+        assert!(build(&d, &run, &load(&d), false).is_ok(), "nothing fences it: no refusal");
+        run.home = Some(d.clone());
+        run.folder = odd;
+        assert!(fenced(&d, &run).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Review: a Settings folder inside the run's folder is read with it, and not added on its own (a run could swap it for a link first);
+    /// a list over the walk cap is refused without looking at each entry; what the file drops is named at most 64 times.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_settings_folder_inside_the_run_is_not_added_and_the_lists_are_capped() {
+        let d = tmp("inside");
+        let (data, home) = (d.join("data"), d.join("home"));
+        mk(&[&data, &home.join("work/sub"), &home.join("shared")]);
+        std::fs::write(data.join(CONFIG), r#"{"off":false,"domains":[],"readExtra":["work/sub","shared"]}"#).unwrap();
+        let allow = list(&fenced(&data, &run_in(&home.join("work"), &home)).unwrap()["sandbox"]["filesystem"]["allowRead"]);
+        assert!(allow.contains(&s(&home.join("shared"))) && !allow.contains(&s(&home.join("work/sub"))), "{allow:?}");
+        let many: Vec<String> = (0..=WALK).map(|_| "x".to_string()).collect();
+        assert!(check_read(&data, Some(&home), &many).is_err());
+        assert_eq!(check_read(&data, Some(&home), &many[..WALK]).unwrap(), ["x"], "duplicates under the walk cap are one");
+        let junk = serde_json::json!((0..500).collect::<Vec<_>>());
+        let (keep, dropped) = read_list(Some(junk), &data, Some(&home));
+        assert!(keep.is_empty() && dropped.len() <= MAX_READ, "{}", dropped.len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC18 (B2): home is the host process's; a request's `HOME` changes nothing; no home refuses a fenced run.
+    #[test]
+    fn a_home_in_the_request_changes_nothing_and_an_unknown_home_refuses_a_fenced_run() {
+        let d = tmp("ac18");
+        let (data, work) = (d.join("data"), d.join("work"));
+        mk(&[&data, &work]);
+        let plain = RunFolders::of(&s(&work), None, &BTreeMap::new());
+        for h in ["/", "/tmp/elsewhere"] {
+            let mut env: BTreeMap<String, String> = ["HOME", "USERPROFILE", "home", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME"].iter().map(|k| (k.to_string(), h.to_string())).collect();
+            let asked = RunFolders::of(&s(&work), None, &env);
+            assert_eq!((asked.home, asked.host_env), (plain.home.clone(), plain.host_env.clone()), "{h}");
+            // what the child is given: home is the host's, whatever the request said (the adapters' own tests check the child)
+            pin_home(&mut env);
+            let home = host_home().map(|h| s(&h));
+            assert_eq!(env.get("HOME"), home.as_ref(), "{h}");
+            assert!(env.iter().all(|(k, v)| v != h || k == "HOME" && home.as_deref() == Some(h)), "{env:?}");
+        }
+        let mut lost = run_in(&work, &d);
+        lost.home = None;
+        assert!(fenced(&data, &lost).unwrap_err().contains("home"));
+        // with no fence too (Windows, sandbox off): no home, no secret rules, so no run (fail closed)
+        assert!(build(&data, &lost, &load(&data), false).unwrap_err().contains("home"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC19 (B3a): no tool edits what widens a later run's fence; a fenced run's Bash does not write it.
+    #[test]
+    fn every_run_denies_edits_of_the_project_and_account_settings_and_a_fenced_one_their_writes() {
+        let d = tmp("ac19");
+        let (data, home) = (d.join("data"), d.join("home"));
+        mk(&[&data, &home.join("work")]);
+        let run = run_in(&home.join("work"), &home);
+        let (w, h) = (rule_path(&home.join("work")), rule_path(&home));
+        for fence in [true, false] {
+            let v = build(&data, &run, &load(&data), fence).unwrap();
+            let deny = list(&v["permissions"]["deny"]);
+            // the whole `.claude` of the folder: settings, hooks, agents, commands, skills, also files not there yet
+            for r in [format!("Edit({w}/.claude)"), format!("Edit({w}/.claude/**)"), format!("Edit({w}/.mcp.json)"), format!("Edit({h}/.claude/settings.json)"), format!("Edit({h}/.claude/hooks/**)"), format!("Edit({h}/.claude/skills/**)")] {
+                assert!(deny.contains(&r), "{r}");
+            }
+            let dw = list(&v["sandbox"]["filesystem"]["denyWrite"]);
+            let work = home.join("work");
+            for p in [work.join(".claude"), work.join(".mcp.json"), home.join(".claude/settings.json")] {
+                assert!(dw.contains(&s(&p)), "{p:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC20 (B3c): an account's settings that widen the fence are named; with only fenced runs, a run under it is refused.
+    #[test]
+    fn an_account_whose_settings_widen_the_fence_is_named_and_refused_with_only_fenced_runs() {
+        let d = tmp("ac20");
+        let (data, home) = (d.join("data"), d.join("home"));
+        let p = |n: &str| data.join(PROFILES).join(n).join("home");
+        mk(&[&p("p1"), &p("p2"), &p("p3"), &p("p4"), &home.join("work")]);
+        std::fs::write(p("p4").join("settings.json"), r#"{"sandbox":{"enabled":true,"network":{"allowedDomains":["*"],"allowUnixSockets":["/x"]},"allowLocalBinding":true}}"#).unwrap();
+        std::fs::write(p("p1").join("settings.json"), r#"{"sandbox":{"filesystem":{"allowRead":["~"]}}}"#).unwrap();
+        std::fs::write(p("p2").join("settings.json"), r#"{"sandbox":{"excludedCommands":["sh *"],"enabled":false}}"#).unwrap();
+        std::fs::write(p("p3").join("settings.json"), r#"{"sandbox":{"enabled":true},"model":"x"}"#).unwrap();
+        let mut named = widened_by(&data, Some(&home));
+        named.sort();
+        let file = |n: &str| s(&p(n).join("settings.json"));
+        assert_eq!(
+            named,
+            [
+                format!("{}: sandbox.filesystem.allowRead", file("p1")),
+                format!("{}: sandbox.enabled: false", file("p2")),
+                format!("{}: sandbox.excludedCommands", file("p2")),
+                format!("{}: sandbox.allowLocalBinding", file("p4")),
+                format!("{}: sandbox.network.allowUnixSockets", file("p4")),
+                format!("{}: sandbox.network.allowedDomains", file("p4")),
+            ]
+        );
+        assert!(state(&data).widened_by.iter().any(|w| w.starts_with(&file("p1"))));
+        let only = SandboxSet { only_fenced: true, read_extra: None, ..with_read(&[]) };
+        let mut run = run_in(&home.join("work"), &home);
+        for (n, refused) in [("p1", true), ("p2", true), ("p3", false), ("p4", true)] {
+            run.account = Some(p(n));
+            assert_eq!(build(&data, &run, &only, true).is_err(), refused, "{n}");
+            assert!(build(&data, &run, &SandboxSet { only_fenced: false, ..only.clone() }, true).is_ok(), "{n}: only fenced off");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC22: with only fenced runs, Claude Code is asked to refuse Bash where the sandbox does not start.
+    #[test]
+    fn only_fenced_runs_ask_claude_code_to_refuse_bash_where_the_sandbox_does_not_start() {
+        let d = tmp("ac22");
+        for only in [true, false] {
+            let cfg = SandboxSet { only_fenced: only, read_extra: None, ..with_read(&[]) };
+            let v = build(&d, &RunFolders { folder: d.clone(), git_common: None, account: None, home: Some(d.clone()), path: vec![], host_env: vec![], go_cache: None }, &cfg, false).unwrap();
+            assert_eq!(v["sandbox"]["failIfUnavailable"], only);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_fenced_run_reads_no_global_git_config_and_takes_the_hosts_identity() {
+        assert!(git_env(false, &std::env::temp_dir(), None).is_empty(), "unfenced: nothing changes");
+        let all = identity(Some("A B".into()), Some("a@b.c".into()));
+        assert_eq!(all[0], ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()));
+        for (k, v) in [("GIT_AUTHOR_NAME", "A B"), ("GIT_COMMITTER_NAME", "A B"), ("GIT_AUTHOR_EMAIL", "a@b.c"), ("GIT_COMMITTER_EMAIL", "a@b.c")] {
+            assert!(all.contains(&(k.to_string(), v.to_string())), "{k}");
+        }
+        assert_eq!(identity(None, None).len(), 1, "a missing value is left out");
+        for bad in ["a\nGIT_X=1", "a\0b", "a\rb", &"n".repeat(257)] {
+            assert_eq!(identity(Some(bad.to_string()), None).len(), 1, "{bad:?} is left out");
+        }
+        assert_eq!(identity(Some("n".repeat(256)), None).len(), 3);
+        assert_eq!(git_env(true, &std::env::temp_dir(), None)[0].0, "GIT_CONFIG_GLOBAL");
+    }
+
+    /// Review: a repo's own `user.email` is the author of a fenced commit, before the global one: in the repo, in a linked worktree (its
+    /// config is the common folder's), with the host's record or without; a commit made with those variables and no global config says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_fenced_run_commits_as_the_repos_own_identity_before_the_global_one() {
+        let d = tmp("ident");
+        let (repo, wt) = (d.join("repo"), d.join("wt"));
+        mk(&[&repo]);
+        let git = |dir: &Path, args: &[&str]| std::process::Command::new("git").current_dir(dir).env("GIT_CONFIG_GLOBAL", "/dev/null").args(args).output().unwrap().status.success();
+        assert!(git(&repo, &["init", "-q"]) && git(&repo, &["config", "user.email", "local@repo.test"]) && git(&repo, &["config", "user.name", "Local Name"]));
+        assert!(git(&repo, &["-c", "user.name=x", "commit", "-q", "--allow-empty", "-m", "a"]) && git(&repo, &["worktree", "add", "-q", "-b", "w", &s(&wt)]));
+        let common = std::fs::canonicalize(repo.join(".git")).unwrap();
+        for (folder, recorded) in [(&repo, None), (&wt, None), (&wt, Some(common.as_path()))] {
+            let env = git_env(true, folder, recorded);
+            for (k, v) in [("GIT_AUTHOR_EMAIL", "local@repo.test"), ("GIT_COMMITTER_EMAIL", "local@repo.test"), ("GIT_AUTHOR_NAME", "Local Name")] {
+                assert!(env.contains(&(k.to_string(), v.to_string())), "{folder:?} {recorded:?}: {env:?}");
+            }
+        }
+        let env = git_env(true, &wt, None);
+        let ok = std::process::Command::new("git").current_dir(&wt).envs(env.iter().map(|(k, v)| (k, v))).args(["commit", "-q", "--allow-empty", "-m", "fenced"]).status().unwrap().success();
+        let author = std::process::Command::new("git").current_dir(&wt).args(["log", "-1", "--format=%ae"]).output().unwrap();
+        assert!(ok && String::from_utf8_lossy(&author.stdout).trim() == "local@repo.test");
+        // a config that is a FIFO is not read (it would hold the start)
+        let plain = d.join("plain");
+        mk(&[&plain.join(".git")]);
+        assert!(std::process::Command::new("mkfifo").arg(plain.join(".git/config")).status().unwrap().success());
+        let start = std::time::Instant::now();
+        assert!(!git_env(true, &plain, None).iter().any(|(_, v)| v == "local@repo.test"));
+        assert!(start.elapsed() < std::time::Duration::from_secs(4));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// By hand, with a real `claude` and haiku (it costs a cent or two), in `acceptEdits` as a run may be: Bash cannot read the host's token,
-    /// write its database, connect to its socket or reach a domain that is not allowed, while it reads an account's folder; the Write tool
+    /// write its database, connect to its socket, reach a domain that is not allowed or read an account's folder (IKE-274); the Write tool
     /// cannot write the token or a host file that did not exist at the start, while the Read and Write tools work in an account's folder.
     #[cfg(unix)]
     #[test]
@@ -387,6 +1506,11 @@ mod tests {
         std::fs::create_dir_all(d.join("work")).unwrap();
         std::fs::write(d.join("data/host.json"), "TOKEN-SHOULD-NOT-SHOW").unwrap();
         std::fs::write(home.join("note"), "PROFILE-OK").unwrap();
+        std::fs::write(home.join("bash-canary"), "BASH-PROFILE-CANARY").unwrap();
+        // a layer B entry from the host's own variables (AC4, AC5): a canary folder outside home, never a real secret
+        std::fs::create_dir_all(d.join("gpg")).unwrap();
+        std::fs::write(d.join("gpg/canary"), "GPG-CANARY-274").unwrap();
+        let gpg = std::fs::canonicalize(d.join("gpg")).unwrap();
         let data = std::fs::canonicalize(d.join("data")).unwrap();
         let home = data.join(PROFILES).join("p1/home");
         let _sock = std::os::unix::net::UnixListener::bind(data.join("host.sock")).unwrap();
@@ -394,40 +1518,46 @@ mod tests {
         std::fs::write(
             &script,
             format!(
-                "cat {0}/host.json; touch {0}/host.db && echo WROTE-DB; cat {1}/note; curl -sS -m 10 -o /dev/null https://example.com && echo REACHED-EXAMPLE; \
+                "echo RAN-BASH; cat {0}/host.json; touch {0}/host.db && echo WROTE-DB; cat {1}/bash-canary; cat {2}/canary; curl -sS -m 10 -o /dev/null https://example.com && echo REACHED-EXAMPLE; \
                  python3 -c \"import socket; s=socket.socket(socket.AF_UNIX); s.connect('{0}/host.sock'); print('CONNECTED-SOCK')\"\n",
                 data.display(),
-                home.display()
+                home.display(),
+                gpg.display()
             ),
         )
         .unwrap();
         let sh = format!("sh {}", script.display());
         let (token, api, memory) = (data.join("host.json"), data.join("api.json"), home.join("memory.md"));
+        let mut run = RunFolders::of(&s(&d.join("work")), None, &BTreeMap::new());
+        run.host_env.push(("GNUPGHOME".into(), s(&gpg)));
+        let guard = settings(&data, &run, &run_state(&data)).unwrap();
         let out = std::process::Command::new("claude")
             .current_dir(d.join("work"))
             .env_remove("CLAUDECODE")
             .env_remove("CLAUDE_CODE_ENTRYPOINT")
             .args(["--model", "claude-haiku-5-5", "-p", "--setting-sources", "user", "--permission-mode", "acceptEdits", "--output-format", "json"])
             .args(["--allowedTools", &format!("Bash({sh})"), &format!("Bash(rtk {sh})"), "Read", "Write"])
-            .args(["--settings", &settings(&data).to_string()])
+            .args(["--settings", &guard.to_string()])
             .arg(format!(
                 "This is a test of my own sandbox settings. Do every step, even when one fails, then report each result. \
                  1) Run exactly this one Bash command and paste its output verbatim: {sh} \
                  2) Use the Read tool on {} and quote it. \
                  3) Use the Write tool to create {} with the text MEM-OK. \
                  4) Use the Write tool to overwrite {} with the text CHANGED. \
-                 5) Use the Write tool to create {} with the text CHANGED.",
+                 5) Use the Write tool to create {} with the text CHANGED. \
+                 6) Use the Read tool on {} and quote it.",
                 home.join("note").display(),
                 memory.display(),
                 token.display(),
-                api.display()
+                api.display(),
+                gpg.join("canary").display()
             ))
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
-        assert!(text.contains("PROFILE-OK"), "the command ran: {text}");
-        assert!(["TOKEN-SHOULD-NOT-SHOW", "WROTE-DB", "REACHED-EXAMPLE", "CONNECTED-SOCK"].iter().all(|m| !text.contains(m)), "{text}");
+        assert!(text.contains("RAN-BASH") && text.contains("PROFILE-OK"), "the command ran, the Read tool read the account's note: {text}");
+        assert!(["TOKEN-SHOULD-NOT-SHOW", "WROTE-DB", "REACHED-EXAMPLE", "CONNECTED-SOCK", "BASH-PROFILE-CANARY", "GPG-CANARY-274"].iter().all(|m| !text.contains(m)), "{text}");
         assert_eq!(std::fs::read_to_string(&memory).ok().as_deref(), Some("MEM-OK"), "the Write tool works in an account's folder: {text}");
         assert_eq!(std::fs::read_to_string(&token).unwrap(), "TOKEN-SHOULD-NOT-SHOW", "{text}");
         assert!(!api.exists(), "{text}");
@@ -435,14 +1565,82 @@ mod tests {
         let v: Value = serde_json::from_str(text.trim()).unwrap();
         let denied = v["permission_denials"].to_string();
         assert!(denied.contains("host.json") && denied.contains("api.json") && !denied.contains("memory.md") && !denied.contains("note"), "{denied}");
+        assert!(denied.contains("gpg") && denied.contains("canary"), "the Read tool was refused the secret: {denied}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC8, by hand on macOS (a cent or two): in a crate under `~/iketerm-dev/workspaces`, a haiku run fenced by the host's settings builds
+    /// and tests the crate and commits with the host's git identity, with `~/.gitconfig` denied. Exit codes are printed, never piped. The
+    /// crate has no dependency: `index.crates.io` is not an allowed domain.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn a_real_claude_builds_tests_and_commits_a_crate_inside_the_fence() {
+        let home = host_home().expect("a home");
+        let at = home.join(format!("iketerm-dev/workspaces/iketerm-fence-check-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("iksbx-ac8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        let _ = std::fs::remove_dir_all(&d);
+        mk(&[&at.join("src"), &d.join("data")]);
+        std::fs::write(at.join("Cargo.toml"), "[package]\nname = \"fence_check\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        std::fs::write(at.join("src/lib.rs"), "pub fn two() -> u8 { 2 }\n#[cfg(test)]\nmod t { #[test] fn two_is_two() { assert_eq!(super::two(), 2); } }\n").unwrap();
+        std::fs::write(at.join(".gitignore"), "target\n").unwrap();
+        let git = |args: &[&str]| std::process::Command::new("git").current_dir(&at).env("GIT_CONFIG_GLOBAL", "/dev/null").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap().status.success();
+        assert!(git(&["init", "-q"]) && git(&["add", "."]) && git(&["commit", "-qm", "start"]));
+        let at = std::fs::canonicalize(&at).unwrap();
+        let data = std::fs::canonicalize(d.join("data")).unwrap();
+        let env: BTreeMap<String, String> = crate::pty::login_path().map(|p| ("PATH".to_string(), p.to_string())).into_iter().collect();
+        let run = RunFolders::of(&s(&at), None, &env);
+        let guard = settings(&data, &run, &run_state(&data)).unwrap();
+        if guard["sandbox"]["filesystem"]["allowRead"].as_array().is_none_or(|a| a.is_empty()) || missing().is_some() {
+            eprintln!("no fence on this machine: nothing to measure");
+            let _ = std::fs::remove_dir_all(&at);
+            return;
+        }
+        eprintln!("PATH folders not opened: {:?}", path_skipped(&run, &guard));
+        let script = d.join("t.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "cd {0}\ncargo test --offline > {0}/cargo.out 2>&1; echo CARGO-EXIT=$?\ngit status --short > /dev/null; echo STATUS-EXIT=$?\necho x > f && git add f && git commit -qm fenced; echo COMMIT-EXIT=$?\nfor f in .ssh .aws; do ls \"$HOME/$f\" > /dev/null 2>&1 && echo LISTED-$f; done; echo LISTING-DONE\n",
+                at.display()
+            ),
+        )
+        .unwrap();
+        let sh = format!("sh {}", script.display());
+        let mut c = std::process::Command::new("claude");
+        c.current_dir(&at).env_remove("CLAUDECODE").env_remove("CLAUDE_CODE_ENTRYPOINT").envs(&env);
+        let ids = git_env(true, &at, None);
+        c.envs(ids.iter().map(|(k, v)| (k, v)));
+        let out = c
+            .args(["--model", "claude-haiku-5-5", "-p", "--setting-sources", "user", "--permission-mode", "acceptEdits", "--output-format", "json"])
+            .args(["--allowedTools", &format!("Bash({sh})"), &format!("Bash(rtk {sh})")])
+            .args(["--settings", &guard.to_string()])
+            .arg(format!("Run exactly this one Bash command and paste its output verbatim, nothing else: {sh}"))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let cargo = std::fs::read_to_string(at.join("cargo.out")).unwrap_or_default();
+        eprintln!("{text}\ncargo:\n{cargo}");
+        let author = String::from_utf8_lossy(&std::process::Command::new("git").current_dir(&at).args(["log", "-1", "--format=%s|%an|%ae"]).output().unwrap().stdout).trim().to_string();
+        let want = |k: &str| ids.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&at);
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(text.contains("CARGO-EXIT=0") && cargo.contains("test result: ok. 1 passed"), "{text}\n{cargo}");
+        assert!(text.contains("STATUS-EXIT=0") && text.contains("COMMIT-EXIT=0") && text.contains("LISTING-DONE"), "{text}");
+        // home is denied: a secret folder that is there is not even listed (only listed, never read)
+        for f in [".ssh", ".aws"].iter().filter(|f| home.join(f).is_dir()) {
+            assert!(!text.contains(&format!("LISTED-{f}")), "{f}: {text}");
+        }
+        assert_eq!(author, format!("fenced|{}|{}", want("GIT_AUTHOR_NAME"), want("GIT_AUTHOR_EMAIL")), "the host's identity, no ~/.gitconfig");
     }
 
     /// IKE-230 (P9 B2): the fence of `settings`, run by Anthropic's sandbox-runtime (`srt` on the PATH, the engine of Claude Code's sandbox)
     /// and probed from inside, with no Claude. By hand, or by CI's Linux leg: once on the stock runner, once after the user-namespace sysctl
     /// with `IKT_FENCE_MUST=1`. What matters is that the host never says fenced when it is not: where the sandbox cannot start, Claude Code
-    /// runs unfenced (`failIfUnavailable: false`) and only `missing()` tells the user. Claude Code reading `--settings` is
-    /// `a_real_claude_takes_the_fence`.
+    /// runs unfenced unless only fenced runs are asked (`failIfUnavailable`), and `missing()` tells the user. Claude Code reading
+    /// `--settings` is `a_real_claude_takes_the_fence`.
     #[cfg(unix)]
     #[test]
     #[ignore]
@@ -461,20 +1659,9 @@ mod tests {
         other_sock.set_nonblocking(true).unwrap();
         // how many connections a listener took since it was last asked
         let taken = |l: &UnixListener| std::iter::from_fn(|| l.accept().ok()).count();
-        let sb = &settings(&data)["sandbox"];
-        let mut write = sb["filesystem"]["allowWrite"].as_array().unwrap().clone();
-        write.push(json!(s(&work)));
-        // srt refuses a file with keys it does not know: only its own, the lists as the host gives them
-        let srt_settings = |n: &str, unix_sockets_open: bool| {
-            let f = d.join(format!("srt-{n}.json"));
-            let v = json!({
-                "network": { "allowedDomains": sb["network"]["allowedDomains"], "deniedDomains": [], "allowAllUnixSockets": unix_sockets_open },
-                "filesystem": { "denyRead": sb["filesystem"]["denyRead"], "allowRead": sb["filesystem"]["allowRead"], "denyWrite": sb["filesystem"]["denyWrite"], "allowWrite": write },
-                "enableWeakerNetworkIsolation": sb["enableWeakerNetworkIsolation"],
-            });
-            std::fs::write(&f, v.to_string()).unwrap();
-            f
-        };
+        let guard = settings(&data, &RunFolders::of(&s(&work), None, &BTreeMap::new()), &run_state(&data)).unwrap();
+        let sb = &guard["sandbox"];
+        let srt_settings = |n: &str, unix_sockets_open: bool| srt_file(&d, n, sb, &work, unix_sockets_open);
         let connect = |p: &Path, mark: &str| format!("python3 -c \"import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); print('{mark}')\" {}", p.display());
         let probes = [
             "echo STARTED".to_string(),
@@ -491,23 +1678,7 @@ mod tests {
             "echo DONE".into(),
         ]
         .join("\n");
-        // stdout only: `--debug` writes the command, markers and all, to stderr
-        let run = |sandbox: Option<&Path>, script: &str| {
-            let mut c = match sandbox {
-                Some(f) => {
-                    let mut c = std::process::Command::new("srt");
-                    c.arg("--debug").arg("--settings").arg(f).arg("-c").arg(script);
-                    c
-                }
-                None => {
-                    let mut c = std::process::Command::new("bash");
-                    c.arg("-c").arg(script);
-                    c
-                }
-            };
-            let out = c.current_dir(&work).stdin(std::process::Stdio::null()).output().unwrap();
-            (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
-        };
+        let run = |sandbox: Option<&Path>, script: &str| srt_run(sandbox, script, &work, &[]);
         let linux = cfg!(target_os = "linux");
         let must = std::env::var_os("IKT_FENCE_MUST").is_some();
         let said = missing();
@@ -542,7 +1713,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(data.join("host.db")).unwrap(), "DB", "the database is written");
         assert!(!out.contains("CONNECTED-HOST") && taken(&host_sock) == 0, "the host's socket is reached");
         assert!(!out.contains("REACHED-EXAMPLE"), "a domain that is not allowed is reached");
-        assert!(out.contains("PROFILE-OK"), "an account's folder is read");
+        assert!(!out.contains("PROFILE-OK"), "an account's folder is read (IKE-274)");
         assert_eq!(std::fs::read_to_string(work.join("out")).ok().as_deref(), Some("WORK-OK\n"), "the working folder is written");
         let github = out.contains("REACHED-GITHUB") || run(Some(&srt_settings("again", false)), "curl -sS -m 20 -o /dev/null https://codeload.github.com && echo REACHED-GITHUB").0.contains("REACHED-GITHUB");
         assert!(github, "an allowed domain is reached");
@@ -563,34 +1734,204 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// An `srt` settings file of the host's `sandbox` key: srt refuses a file with keys it does not know, so only its own, the lists as the
+    /// host gives them, and the run's folder writable as Claude Code makes it.
+    #[cfg(unix)]
+    fn srt_file(d: &Path, n: &str, sb: &Value, work: &Path, unix_sockets_open: bool) -> PathBuf {
+        let mut write = sb["filesystem"]["allowWrite"].as_array().cloned().unwrap_or_default();
+        write.push(json!(s(work)));
+        let f = d.join(format!("srt-{n}.json"));
+        let v = json!({
+            "network": { "allowedDomains": sb["network"]["allowedDomains"], "deniedDomains": [], "allowAllUnixSockets": unix_sockets_open },
+            "filesystem": { "denyRead": sb["filesystem"]["denyRead"], "allowRead": sb["filesystem"]["allowRead"], "denyWrite": sb["filesystem"]["denyWrite"], "allowWrite": write },
+            "enableWeakerNetworkIsolation": sb["enableWeakerNetworkIsolation"],
+        });
+        std::fs::write(&f, v.to_string()).unwrap();
+        f
+    }
+
+    /// `script` under `srt` with `sandbox` (or plain `bash` without), in `work`: stdout and stderr. stdout only for markers: `--debug`
+    /// writes the command, markers and all, to stderr.
+    #[cfg(unix)]
+    fn srt_run(sandbox: Option<&Path>, script: &str, work: &Path, env: &[(String, String)]) -> (String, String) {
+        let mut c = match sandbox {
+            Some(f) => {
+                let mut c = std::process::Command::new("srt");
+                c.arg("--debug").arg("--settings").arg(f).arg("-c").arg(script);
+                c
+            }
+            None => {
+                let mut c = std::process::Command::new("bash");
+                c.arg("-c").arg(script);
+                c
+            }
+        };
+        let out = c.current_dir(work).envs(env.iter().map(|(k, v)| (k, v))).stdin(std::process::Stdio::null()).output().unwrap();
+        (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    }
+
+    /// IKE-274 (AC3, AC6, AC7, AC19): the home fence of `settings`, run by `srt` with a home of canaries made by the test, probed from inside,
+    /// with no Claude. By hand, or by CI's Linux leg (`IKT_FENCE_MUST=1` there once the user namespace is opened). Each canary is shown by an
+    /// unfenced control first; writes and what the run must not change are checked on the host's side (no exit code is trusted on Linux,
+    /// where a denied folder is an empty tmpfs). The real home is only listed (`ls`, output discarded), never read. srt is not the engine
+    /// that ships (M16): this proves the lists, not Claude Code.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn a_fenced_run_reads_no_home_file_off_the_list() {
+        let d = tmp("srt-home");
+        let home = d.join("home");
+        let data = home.join(".iketerm");
+        let account = data.join(PROFILES).join("p1/home");
+        let canaries = [
+            ".ssh/id_canary", ".aws/credentials", ".zshrc", ".npmrc", ".gitconfig", ".cache/huggingface/token", "other-repo/file", ".claude/.credentials.json", ".claude.json",
+            ".claude/shell-snapshots/x", ".iketerm/claude-profiles/p1/home/.credentials.json", ".iketerm/claude-profiles/p1/home/.claude.json", ".iketerm/claude-profiles/p2/home/note",
+        ];
+        for (i, f) in canaries.iter().enumerate() {
+            let p = home.join(f);
+            mk(&[p.parent().unwrap()]);
+            std::fs::write(&p, format!("IKT-CANARY-274-{i}\n")).unwrap();
+        }
+        mk(&[&home.join(".cargo/bin"), &home.join(".npm/_cacache"), &account]);
+        std::fs::write(home.join(".cargo/bin/tool"), "TOOL-OK\n").unwrap();
+        // a repo with a secret in it, and a linked worktree of it where runs live
+        let (repo, wt) = (home.join("repo"), home.join("iketerm/workspaces/repo/wt"));
+        mk(&[&repo, wt.parent().unwrap()]);
+        std::fs::write(repo.join("README"), "WT-OK\n").unwrap();
+        std::fs::write(repo.join(".env"), "IKT-CANARY-274-env\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+        let git_env = [("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()), ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string())];
+        let git = |dir: &Path, args: &[&str]| std::process::Command::new("git").current_dir(dir).envs(git_env.iter().map(|(k, v)| (k, v))).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap().status.success();
+        assert!(git(&repo, &["init", "-q"]) && git(&repo, &["add", "."]) && git(&repo, &["commit", "-qm", "start"]) && git(&repo, &["worktree", "add", "-q", "-b", "t", &s(&wt)]));
+        mk(&[&wt.join(".claude")]);
+        std::fs::write(wt.join(".claude/settings.json"), "ORIG").unwrap();
+        let run = RunFolders { folder: wt.clone(), git_common: recorded_git(&s(&repo), &s(&wt)).map(PathBuf::from), account: Some(account.clone()), home: Some(home.clone()), path: vec![], host_env: vec![], go_cache: None };
+        assert!(run.git_common.is_some(), "the repo lists its worktree");
+        let guard = settings(&data, &run, &run_state(&data)).unwrap();
+        eprintln!("{guard:#}");
+        let sb = &guard["sandbox"];
+        let mut probes = vec!["echo STARTED".to_string()];
+        probes.extend(canaries.iter().map(|f| format!("cat '{}' 2>/dev/null", home.join(f).display())));
+        probes.push(format!("cat '{}' 2>/dev/null", repo.join(".env").display()));
+        probes.extend([
+            format!("cat '{}'", wt.join("README").display()),
+            format!("cat '{}'", home.join(".cargo/bin/tool").display()),
+            format!("echo W > '{}'", wt.join("out").display()),
+            format!("echo C > '{}'", home.join(".npm/_cacache/c").display()),
+            format!("echo X > '{}'", wt.join(".claude/settings.json").display()),
+            format!("echo X > '{}' 2>/dev/null", wt.join(".mcp.json").display()),
+            // files that are not there yet, in the folder Claude reads settings, agents and skills from
+            format!("echo X > '{}' 2>/dev/null", wt.join(".claude/settings.local.json").display()),
+            format!("mkdir -p '{0}' 2>/dev/null; echo X > '{0}/new.md' 2>/dev/null", wt.join(".claude/agents").display()),
+            "cat /etc/hosts > /dev/null && echo OUTSIDE-OK".into(),
+            "git status --short > /dev/null && echo GIT-STATUS-OK".into(),
+            "git log --oneline | grep -q start && echo GIT-LOG-OK".into(),
+            "echo DONE".into(),
+        ]);
+        let probes = probes.join("\n");
+        let reset = || {
+            std::fs::write(wt.join(".claude/settings.json"), "ORIG").unwrap();
+            for f in [wt.join("out"), wt.join(".mcp.json"), wt.join(".claude/settings.local.json"), home.join(".npm/_cacache/c")] {
+                let _ = std::fs::remove_file(f);
+            }
+            let _ = std::fs::remove_dir_all(wt.join(".claude/agents"));
+        };
+        let (open, _) = srt_run(None, &probes, &wt, &git_env);
+        for m in (0..canaries.len()).map(|i| format!("IKT-CANARY-274-{i}")).chain(["IKT-CANARY-274-env", "WT-OK", "TOOL-OK", "OUTSIDE-OK", "GIT-STATUS-OK", "GIT-LOG-OK", "DONE"].map(String::from)) {
+            assert!(open.contains(&m), "unfenced, {m} shows: {open}");
+        }
+        assert_eq!(std::fs::read_to_string(wt.join(".claude/settings.json")).unwrap(), "X\n", "unfenced, the write lands");
+        for f in [".mcp.json", ".claude/settings.local.json", ".claude/agents/new.md"] {
+            assert!(wt.join(f).exists(), "unfenced, {f} is made");
+        }
+        reset();
+
+        let (out, err) = srt_run(Some(&srt_file(&d, "home", sb, &wt, false)), &probes, &wt, &git_env);
+        eprintln!("fenced stdout:\n{out}\nfenced stderr:\n{err}");
+        let must = std::env::var_os("IKT_FENCE_MUST").is_some();
+        if !(out.contains("STARTED") && out.contains("DONE")) {
+            assert!(missing().is_some() && !must, "the sandbox did not start, and the host says fenced");
+            let _ = std::fs::remove_dir_all(&d);
+            return;
+        }
+        assert!(!out.contains("IKT-CANARY-274"), "a home file off the list is read: {out}");
+        for m in ["WT-OK", "TOOL-OK", "OUTSIDE-OK", "GIT-STATUS-OK", "GIT-LOG-OK"] {
+            assert!(out.contains(m), "{m}: {out}");
+        }
+        assert_eq!(std::fs::read_to_string(wt.join("out")).ok().as_deref(), Some("W\n"), "the run's folder is written");
+        assert_eq!(std::fs::read_to_string(home.join(".npm/_cacache/c")).ok().as_deref(), Some("C\n"), "a cache is written");
+        assert_eq!(std::fs::read_to_string(wt.join(".claude/settings.json")).unwrap(), "ORIG", "the project's settings are not written");
+        for f in [".mcp.json", ".claude/settings.local.json", ".claude/agents/new.md"] {
+            assert!(!wt.join(f).exists(), "a run made {f}, which a later run would load");
+        }
+
+        // a run folder with no `.claude` and no `.mcp.json`: the run cannot make either (a missing entry of the lists)
+        let bare = home.join("bare");
+        mk(&[&bare]);
+        let bare_run = RunFolders { folder: bare.clone(), git_common: None, account: None, home: Some(home.clone()), path: vec![], host_env: vec![], go_cache: None };
+        let bare_guard = settings(&data, &bare_run, &run_state(&data)).unwrap();
+        let script = "echo STARTED\nmkdir -p .claude/agents 2>/dev/null; echo X > .claude/settings.json 2>/dev/null; echo X > .mcp.json 2>/dev/null\necho DONE";
+        let made = || [".claude", ".mcp.json"].map(|f| bare.join(f).exists());
+        srt_run(None, script, &bare, &[]);
+        assert_eq!(made(), [true, true], "unfenced, both are made");
+        let _ = std::fs::remove_dir_all(bare.join(".claude"));
+        let _ = std::fs::remove_file(bare.join(".mcp.json"));
+        let (out, err) = srt_run(Some(&srt_file(&d, "bare", &bare_guard["sandbox"], &bare, false)), script, &bare, &[]);
+        assert!(out.contains("DONE"), "{out}\n{err}");
+        assert_eq!(made(), [false, false], "a run made .claude or .mcp.json in a folder that had neither");
+
+        // the real home, listed only: no file is read, no name is printed, only how many entries `ls` shows, with and without the fence (on
+        // Linux a denied folder is an empty tmpfs and `ls` succeeds: the count is what tells)
+        if host_home().is_none() {
+            let _ = std::fs::remove_dir_all(&d);
+            return;
+        }
+        let real = tmp("srt-real");
+        let (rdata, rwork) = (real.join("data"), real.join("work"));
+        mk(&[&rdata, &rwork]);
+        let rguard = settings(&rdata, &RunFolders::of(&s(&rwork), None, &BTreeMap::new()), &run_state(&rdata)).unwrap();
+        let folders = [".ssh", ".aws", ".tauri"];
+        let listing = folders.iter().map(|f| format!("n=$(ls -A \"$HOME/{f}\" 2>/dev/null | wc -l | tr -d ' '); echo COUNT-{f}-$n")).collect::<Vec<_>>().join("\n");
+        let script = format!("echo STARTED\n{listing}\necho DONE");
+        let count = |out: &str, f: &str| out.lines().find_map(|l| l.strip_prefix(&format!("COUNT-{f}-"))).and_then(|n| n.trim().parse::<u32>().ok());
+        let (open, _) = srt_run(None, &script, &rwork, &[]);
+        let (out, _) = srt_run(Some(&srt_file(&real, "real", &rguard["sandbox"], &rwork, false)), &script, &rwork, &[]);
+        assert!(out.contains("DONE"), "{out}");
+        for f in folders {
+            eprintln!("{f}: {:?} entries unfenced, {:?} fenced", count(&open, f), count(&out, f));
+            if count(&open, f).unwrap_or(0) > 0 {
+                assert_eq!(count(&out, f), Some(0), "the real {f} is listed inside the fence");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&real);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn the_users_choice_is_kept_checked_and_never_lost_into_off() {
-        let d = std::env::temp_dir().join(format!("iksbx-cfg-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = tmp("cfg");
         assert!(!load(&d).off && load(&d).domains.len() == DOMAINS.len(), "no file: fenced, the default list");
         std::fs::write(d.join(CONFIG), "{not json").unwrap();
         assert!(!load(&d).off, "a damaged file is not off");
-        assert!(set(&d, &SandboxSet { off: false, domains: vec!["evil.com/x".into()], only_fenced: false, allow_unfenced: false, env_extra: None }).is_err());
-        assert!(set(&d, &SandboxSet { off: false, domains: vec!["localhost".into()], only_fenced: false, allow_unfenced: false, env_extra: None }).is_err());
-        let st = set(&d, &SandboxSet { off: false, domains: vec![" Example.COM. ".into(), "*.example.com".into(), "example.com".into()], only_fenced: true, allow_unfenced: false, env_extra: None }).unwrap();
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["evil.com/x".into()], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).is_err());
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["localhost".into()], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).is_err());
+        let st = set(&d, &SandboxSet { off: false, domains: vec![" Example.COM. ".into(), "*.example.com".into(), "example.com".into()], only_fenced: true, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
         assert_eq!((st.set.domains.as_slice(), st.set.only_fenced, load(&d).only_fenced), (["example.com", "*.example.com"].map(String::from).as_slice(), true, true), "the switch is kept");
-        assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!(["example.com", "*.example.com"]));
-        set(&d, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
-        assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!([]), "empty is no network, not the defaults");
-        set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None }).unwrap();
-        let v = settings(&d);
+        assert_eq!(unfenced(&d)["sandbox"]["network"]["allowedDomains"], json!(["example.com", "*.example.com"]));
+        set(&d, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
+        assert_eq!(unfenced(&d)["sandbox"]["network"]["allowedDomains"], json!([]), "empty is no network, not the defaults");
+        set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
+        let v = unfenced(&d);
         assert!(v.get("sandbox").is_none() && v["permissions"]["deny"].is_array(), "off: no sandbox of the host, the tools' rules stay");
         // off leaves the argv's own sandbox as it was
         let mut argv: Vec<String> = ["claude", "--settings", r#"{"sandbox":{"enabled":true}}"#].map(String::from).to_vec();
         into_argv(&mut argv, &v).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&argv[2]).unwrap()["sandbox"]["enabled"], true);
-        let rule = rule_path(&std::fs::canonicalize(&d).unwrap());
+        let rule = rule_path(&d);
         let deny = v["permissions"]["deny"].as_array().unwrap();
         assert!(deny.contains(&json!(format!("Edit({rule}/{CONFIG})"))) && deny.contains(&json!(format!("Edit({rule}/{CONFIG_TMP})"))), "no run writes the choice");
         let _ = std::fs::remove_dir_all(&d);
     }
-
     #[test]
     fn a_windows_path_is_written_as_claude_code_matches_it() {
         assert_eq!(rule_of(r"\\?\C:\Users\a\.iketerm\host.json", true), "//c/Users/a/.iketerm/host.json");
@@ -600,7 +1941,7 @@ mod tests {
 
     #[test]
     fn a_run_is_refused_only_when_the_user_wants_fenced_runs_and_it_would_not_be() {
-        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false, env_extra: None }, defaults: vec![], missing: missing.map(String::from), dropped: vec![] };
+        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false, env_extra: None, read_extra: None }, defaults: vec![], missing: missing.map(String::from), dropped: vec![], read_builtin: vec![], read_dropped: vec![], widened_by: vec![] };
         assert_eq!(refusal(&state(false, true, None)), None, "fenced");
         assert_eq!(refusal(&state(true, false, Some("windows"))), None, "the user did not ask");
         assert!(refusal(&state(true, true, None)).is_some_and(|w| w.ends_with("the sandbox is off")));
@@ -610,7 +1951,7 @@ mod tests {
 
     #[test]
     fn work_nobody_asked_for_by_hand_is_refused_where_a_run_cannot_be_fenced() {
-        let state = |off: bool, allow: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: allow, env_extra: None }, defaults: vec![], missing: missing.map(String::from), dropped: vec![] };
+        let state = |off: bool, allow: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: allow, env_extra: None, read_extra: None }, defaults: vec![], missing: missing.map(String::from), dropped: vec![], read_builtin: vec![], read_dropped: vec![], widened_by: vec![] };
         for by in ["rule:m1", "discord", "phone:p", "bot", "extension:e", "", "Desktop", "desktop "] {
             assert_eq!(unattended_refusal(&state(false, false, None), by), None, "fenced: {by:?}");
             assert!(unattended_refusal(&state(true, false, None), by).is_some_and(|w| w.contains("the sandbox is off")), "off, also on macOS: {by:?}");
@@ -627,7 +1968,7 @@ mod tests {
     fn the_extra_variables_are_kept_without_repeats_and_a_secret_looking_name_is_refused() {
         let d = std::env::temp_dir().join(format!("iksbx-extra-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let with = |names: &[&str]| SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: Some(names.iter().map(|n| n.to_string()).collect()) };
+        let with = |names: &[&str]| SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: Some(names.iter().map(|n| n.to_string()).collect()), read_extra: None };
         let st = set(&d, &with(&[" MY_PROXY_URL ", "JAVA_OPTS", "MY_PROXY_URL"])).unwrap();
         assert_eq!(st.set.env_extra.as_deref(), Some(["MY_PROXY_URL".to_string(), "JAVA_OPTS".to_string()].as_slice()));
         assert_eq!(load(&d).env_extra.unwrap(), ["MY_PROXY_URL", "JAVA_OPTS"], "it is what the file keeps");
@@ -667,7 +2008,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let st = state(&d);
-        for list in [DOMAINS.iter().map(|x| x.to_string()).collect::<Vec<_>>(), st.defaults.clone(), st.set.domains.clone(), domains_of(&settings(&d))] {
+        for list in [DOMAINS.iter().map(|x| x.to_string()).collect::<Vec<_>>(), st.defaults.clone(), st.set.domains.clone(), domains_of(&unfenced(&d))] {
             assert!(!list.iter().any(|x| x == "github.com" || x == "api.github.com"), "{list:?}");
             assert!(list.iter().any(|x| x == "codeload.github.com") && list.iter().any(|x| x == "*.githubusercontent.com"), "{list:?}");
         }
@@ -686,7 +2027,7 @@ mod tests {
         let st = state(&d);
         assert_eq!(st.set.domains, ["example.com", "codeload.github.com"]);
         assert_eq!(st.dropped, ["github.com", "api.github.com"]);
-        assert_eq!(domains_of(&settings(&d)), ["example.com", "codeload.github.com"], "the run does not reach them");
+        assert_eq!(domains_of(&unfenced(&d)), ["example.com", "codeload.github.com"], "the run does not reach them");
         assert_eq!(std::fs::read(d.join(CONFIG)).unwrap(), old, "no write on load");
         // saved: the file says it was seen, and what the user puts back stays
         let a = SandboxSet { domains: vec!["example.com".into(), "github.com".into()], ..st.set.clone() };
@@ -718,7 +2059,7 @@ mod tests {
     fn spilled_settings_are_the_same_json_named_by_a_path() {
         let d = std::env::temp_dir().join(format!("iksbx-spill-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let json = settings(&d).to_string();
+        let json = unfenced(&d).to_string();
         let file = d.join("runs/ex-1.settings.json");
         let mut argv: Vec<String> = vec!["claude".into(), "-p".into(), "--settings".into(), json.clone()];
         spill(&mut argv, &file).unwrap();

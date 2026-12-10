@@ -489,7 +489,7 @@ mod tests {
     /// A run to approve says the host is unfenced, or that it will refuse the run (IKE-228); a task, which runs nothing, does not.
     #[test]
     fn a_run_card_warns_when_the_host_is_unfenced_and_a_task_card_does_not() {
-        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: true, env_extra: None }, defaults: vec![], missing: missing.map(String::from), dropped: vec![] };
+        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: true, env_extra: None, read_extra: None }, defaults: vec![], missing: missing.map(String::from), dropped: vec![], read_builtin: vec![], read_dropped: vec![], widened_by: vec![] };
         assert_eq!(unfenced_note(&state(false, true, None)), None, "fenced: nothing to say");
         let open = unfenced_note(&state(false, false, Some("windows"))).unwrap();
         assert!(open.contains("Windows") && open.contains("tự duyệt"), "{open}");

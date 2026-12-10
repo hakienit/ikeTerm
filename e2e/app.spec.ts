@@ -672,7 +672,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await settings.getByRole("button", { name: "Lưu danh sách" }).click();
   await expect
     .poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args)
-    .toEqual({ off: false, domains: ["github.com", "pypi.org"], onlyFenced: false, allowUnfenced: false, envExtra: [] });
+    .toEqual({ off: false, domains: ["github.com", "pypi.org"], onlyFenced: false, allowUnfenced: false, envExtra: [], readExtra: [] });
   // off is asked again, and a cancel keeps it on
   await on.click();
   await page.getByRole("dialog").getByRole("button", { name: "Hủy" }).click();
@@ -686,6 +686,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
     onlyFenced: false,
     allowUnfenced: false,
     envExtra: [],
+    readExtra: [],
   });
   await expect(settings.getByTestId("sandbox-unfenced")).toContainText("Sandbox đang tắt");
   await page.keyboard.press("Escape");
@@ -708,6 +709,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
     onlyFenced: true,
     allowUnfenced: false,
     envExtra: [],
+    readExtra: [],
   });
   await expect(settings.getByTestId("sandbox-unfenced")).toContainText("Host sẽ từ chối mọi lần chạy tác tử");
   // unattended runs without a fence are off by default and the switch sends the choice (IKE-271)
@@ -721,6 +723,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
     onlyFenced: true,
     allowUnfenced: true,
     envExtra: [],
+    readExtra: [],
   });
   await page.keyboard.press("Escape");
   await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
@@ -748,6 +751,7 @@ test("Settings > Agent: extra environment variables for runs are saved by name, 
       onlyFenced: false,
       allowUnfenced: false,
       envExtra: ["MY_PROXY_URL", "JAVA_OPTS"],
+      readExtra: [],
     });
   await expect(list).toHaveValue("MY_PROXY_URL\nJAVA_OPTS");
   // the host's refusal is shown and nothing is saved
@@ -761,6 +765,172 @@ test("Settings > Agent: extra environment variables for runs are saved by name, 
   const oldSettings = old.getByRole("region", { name: "Cài đặt" });
   await oldSettings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
   await expect(oldSettings.getByRole("textbox", { name: "Biến môi trường được truyền" })).toBeDisabled();
+});
+
+const openAgentSettings = async (page: Page) => {
+  await page.getByRole("button", { name: "Cài đặt" }).click();
+  const settings = page.getByRole("region", { name: "Cài đặt" });
+  await settings.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
+  return settings;
+};
+
+test("Settings > Agent: the built-in list of folders a run reads is shown as text, not as a field to edit (IKE-274)", async ({ page }) => {
+  await boot(page);
+  const settings = await openAgentSettings(page);
+  const builtin = settings.getByTestId("sandbox-read-builtin");
+  await expect(builtin).toContainText(".cargo/bin");
+  await expect(builtin).toContainText("go/pkg/mod");
+  await expect(builtin.locator("textarea, input")).toHaveCount(0);
+  // the user's own list starts empty, and nothing warns when no file was ignored or widens the fence
+  await expect(settings.getByRole("textbox", { name: "Thư mục run được đọc thêm" })).toHaveValue("");
+  await expect(settings.getByTestId("sandbox-read-dropped")).toHaveCount(0);
+  await expect(settings.getByTestId("sandbox-read-widened")).toHaveCount(0);
+});
+
+test("Settings > Agent: folders a run may read are saved as written, a refused folder shows the host's error and saves nothing (IKE-274)", async ({ page }) => {
+  await boot(page);
+  const settings = await openAgentSettings(page);
+  const list = settings.getByRole("textbox", { name: "Thư mục run được đọc thêm" });
+  const save = settings.getByRole("button", { name: "Lưu thư mục" });
+  await list.fill(" go/pkg/mod \n\n~/work/shared");
+  await save.click();
+  await expect
+    .poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args)
+    .toEqual({
+      off: false,
+      domains: ["codeload.github.com", "registry.npmjs.org"],
+      onlyFenced: false,
+      allowUnfenced: false,
+      envExtra: [],
+      readExtra: ["go/pkg/mod", "~/work/shared"],
+    });
+  await expect(list).toHaveValue("go/pkg/mod\n~/work/shared");
+  // each refusal is the host's own text, with the folder named
+  for (const [entry, why] of [
+    ["/", "the whole disk or home"],
+    ["~", "the whole disk or home"],
+    ["a/../b", "has .."],
+    [".SSH/x", "a secret folder"],
+    [".cargo/registry/x", "a folder a run writes"],
+  ]) {
+    await list.fill(entry);
+    await save.click();
+    await expect(settings.getByRole("alert").filter({ hasText: `not added to the folders a run reads: ${entry} (${why})` })).toBeVisible();
+  }
+  // nothing of the refused saves reached the host's file: reopening Settings reads the first list back
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  const again = await openAgentSettings(page);
+  await expect(again.getByRole("textbox", { name: "Thư mục run được đọc thêm" })).toHaveValue("go/pkg/mod\n~/work/shared");
+});
+
+test("Settings > Agent: what the host ignored in sandbox.json and the account settings that widen the fence are shown, and are absent when there are none (IKE-274)", async ({
+  page,
+}) => {
+  await boot(page, {
+    sandbox: { readDropped: ["~/.ssh", "(not text)"], widenedBy: ["~/.claude/settings.json: sandbox.excludedCommands"] },
+  } as any);
+  const settings = await openAgentSettings(page);
+  const dropped = settings.getByTestId("sandbox-read-dropped");
+  await expect(dropped).toContainText("~/.ssh");
+  await expect(dropped).toContainText("(not text)");
+  const widened = settings.getByTestId("sandbox-read-widened");
+  await expect(widened).toHaveAttribute("role", "alert");
+  await expect(widened).toContainText("~/.claude/settings.json: sandbox.excludedCommands");
+  // saving the list again clears the ignored names (the host rewrites the file); the warning about the account stays
+  await settings.getByRole("textbox", { name: "Thư mục run được đọc thêm" }).fill("go/pkg/mod");
+  await settings.getByRole("button", { name: "Lưu thư mục" }).click();
+  await expect(settings.getByTestId("sandbox-read-dropped")).toHaveCount(0);
+  await expect(settings.getByTestId("sandbox-read-widened")).toBeVisible();
+});
+
+test("Settings > Agent: a host before IKE-274 has the folder box disabled and says it does not fence the home folder", async ({ page }) => {
+  await boot(page, { sandbox: { readExtra: null } } as any);
+  const settings = await openAgentSettings(page);
+  await expect(settings.getByRole("textbox", { name: "Thư mục run được đọc thêm" })).toBeDisabled();
+  await expect(settings.getByRole("button", { name: "Lưu thư mục" })).toBeDisabled();
+  await expect(settings.getByText("chưa giới hạn thư mục home", { exact: false })).toBeVisible();
+  await expect(settings.getByTestId("sandbox-read-builtin")).toHaveCount(0);
+});
+
+test("Settings > Agent: the notes of the folder fence list seven things to know (IKE-274)", async ({ page }) => {
+  await boot(page);
+  const settings = await openAgentSettings(page);
+  const notes = settings.getByTestId("sandbox-read-notes");
+  await expect(notes.getByRole("listitem")).toHaveCount(7);
+  await expect(notes).toContainText("includeIf");
+  await expect(notes).toContainText(".npmrc");
+});
+
+test("Settings > Agent: without a fence the folder box says only Read and Edit are blocked, Windows adds that it is unverified, and an older host has no such note (IKE-274)", async ({
+  page,
+}) => {
+  await boot(page, { sandbox: { missing: "windows" } } as any);
+  const settings = await openAgentSettings(page);
+  const open = settings.getByTestId("sandbox-read-open");
+  await expect(open).toContainText("Bash vẫn đọc được");
+  await expect(open).toContainText("chưa được kiểm chứng");
+  // sandbox off on another OS: the note, without the Windows sentence
+  const off = await page.context().newPage();
+  await boot(off, { sandbox: { off: true } } as any);
+  const offSettings = await openAgentSettings(off);
+  await expect(offSettings.getByTestId("sandbox-read-open")).toContainText("Bash vẫn đọc được");
+  await expect(offSettings.getByTestId("sandbox-read-open")).not.toContainText("chưa được kiểm chứng");
+  // fenced: no note
+  const fenced = await page.context().newPage();
+  await boot(fenced);
+  await expect((await openAgentSettings(fenced)).getByTestId("sandbox-read-open")).toHaveCount(0);
+  // a host before IKE-274 (readExtra null), even without a fence: no note
+  const old = await page.context().newPage();
+  await boot(old, { sandbox: { missing: "windows", readExtra: null } } as any);
+  await expect((await openAgentSettings(old)).getByTestId("sandbox-read-open")).toHaveCount(0);
+});
+
+test("Settings > Agent: the folder box and its save button are reached by Tab and Enter saves (IKE-274)", async ({ page }) => {
+  await boot(page);
+  const settings = await openAgentSettings(page);
+  const list = settings.getByRole("textbox", { name: "Thư mục run được đọc thêm" });
+  const save = settings.getByRole("button", { name: "Lưu thư mục" });
+  // from the built-in list (a focusable, read-only list) forward: the box comes before the button
+  await settings.getByTestId("sandbox-read-builtin").focus();
+  let reached = false;
+  for (let i = 0; i < 10 && !reached; i++) {
+    await page.keyboard.press("Tab");
+    reached = await list.evaluate((el) => el === document.activeElement);
+  }
+  expect(reached).toBe(true);
+  await page.keyboard.type("go/pkg/mod");
+  await page.keyboard.press("Tab");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args)
+    .toEqual({
+      off: false,
+      domains: ["codeload.github.com", "registry.npmjs.org"],
+      onlyFenced: false,
+      allowUnfenced: false,
+      envExtra: [],
+      readExtra: ["go/pkg/mod"],
+    });
+});
+
+test("Settings > Agent: saving the domains keeps the saved folder list of reads (none on the wire would keep it, so the box sends it back)", async ({
+  page,
+}) => {
+  await boot(page, { sandbox: { readExtra: ["go/pkg/mod"] } } as any);
+  const settings = await openAgentSettings(page);
+  const reads = settings.getByRole("textbox", { name: "Thư mục run được đọc thêm" });
+  await expect(reads).toHaveValue("go/pkg/mod");
+  await settings.getByRole("textbox", { name: "Domain được ra mạng" }).fill("github.com");
+  await settings.getByRole("button", { name: "Lưu danh sách" }).click();
+  await expect
+    .poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args)
+    .toEqual({ off: false, domains: ["github.com"], onlyFenced: false, allowUnfenced: false, envExtra: [], readExtra: ["go/pkg/mod"] });
+  await expect(reads).toHaveValue("go/pkg/mod");
+  // and the switch of the sandbox does the same
+  await settings.getByRole("switch", { name: "Chỉ chạy khi có hàng rào" }).click();
+  expect((await callsTo(page, "sandbox_set")).at(-1)!.args.readExtra).toEqual(["go/pkg/mod"]);
 });
 
 test("Settings > Agent: the names a host dropped from the saved domains once (IKE-273) are told, and nothing is said when none were dropped", async ({
