@@ -13,7 +13,7 @@ import type { RemoteHost } from "@/lib/remoteHosts";
 
 /** How a host fences the runs it starts (IKE-202). `null` from `sandbox_get`: a host before it, which fences none. No `onlyFenced`: a host
  * before IKE-227, which cannot refuse a run. */
-export type SandboxState = { off: boolean; domains: string[]; defaults: string[]; missing?: string | null; onlyFenced?: boolean };
+export type SandboxState = { off: boolean; domains: string[]; defaults: string[]; missing?: string | null; onlyFenced?: boolean; allowUnfenced?: boolean };
 
 /** Where this Desktop stands with a host (IKE-203), as `desktop_status` says it. */
 export type DesktopStatus = {
@@ -167,11 +167,11 @@ export function SandboxCard() {
     );
     return () => void (live = false);
   }, [hostId]);
-  async function save(off: boolean, domains: string[], onlyFenced: boolean) {
+  async function save(off: boolean, domains: string[], onlyFenced: boolean, allowUnfenced: boolean) {
     setBusy(true);
     setError(null);
     try {
-      const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains, onlyFenced });
+      const s = await invoke<SandboxState>("sandbox_set", { ...args(hostId), off, domains, onlyFenced, allowUnfenced });
       setState(s);
       setText(s.domains.join("\n"));
     } catch (e) {
@@ -191,7 +191,7 @@ export function SandboxCard() {
       }).catch(() => false);
       if (!ok) return;
     }
-    await save(!on, state.domains, !!state.onlyFenced);
+    await save(!on, state.domains, !!state.onlyFenced, !!state.allowUnfenced);
   }
   const lines = text
     .split("\n")
@@ -246,7 +246,24 @@ export function SandboxCard() {
             id="sandbox-only-fenced"
             checked={!!state.onlyFenced}
             disabled={busy || state.onlyFenced === undefined}
-            onCheckedChange={(on) => void save(state.off, state.domains, on)}
+            onCheckedChange={(on) => void save(state.off, state.domains, on, !!state.allowUnfenced)}
+          />
+        </SettingRow>
+      )}
+      {state && (
+        <SettingRow
+          title={tr("Cho chạy tự động khi không có hàng rào")}
+          description={tr(
+            "Khi host không rào được lần chạy (sandbox tắt, Windows, hoặc Linux thiếu sandbox), host từ chối việc bạn không tự bấm trên máy tính: rule của monitor, duyệt từ điện thoại hoặc Discord, bot hỏi đáp. Bật mục này nếu bạn chấp nhận rủi ro đó.",
+          )}
+          htmlFor="sandbox-allow-unfenced"
+          keywords="sandbox fence hàng rào unattended tự động monitor rule phone bot"
+        >
+          <Switch
+            id="sandbox-allow-unfenced"
+            checked={!!state.allowUnfenced}
+            disabled={busy || state.allowUnfenced === undefined}
+            onCheckedChange={(on) => void save(state.off, state.domains, !!state.onlyFenced, on)}
           />
         </SettingRow>
       )}
@@ -264,7 +281,7 @@ export function SandboxCard() {
                 type="button"
                 size="sm"
                 disabled={busy || lines.join("\n") === state.domains.join("\n")}
-                onClick={() => void save(state.off, lines, !!state.onlyFenced)}
+                onClick={() => void save(state.off, lines, !!state.onlyFenced, !!state.allowUnfenced)}
               >
                 {tr("Lưu danh sách")}
               </Button>

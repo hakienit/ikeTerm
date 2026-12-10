@@ -155,6 +155,7 @@ impl Tasks {
     /// has them. `by` is who decided: `desktop`, or the channel (`discord`) the user approved on, with a code the host checked; with the queue
     /// the run waited in, if it did. The run's Tasks are decided as the run is (IKE-223).
     pub(super) fn wfrun_start_by(&self, a: &WfRunStart, by: &Decider) -> Result<WorkflowRun, ErrorBody> {
+        self.refuse_unattended(&by.by, "workflow run")?;
         if self.host.is_stopping() {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }

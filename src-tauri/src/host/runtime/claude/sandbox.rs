@@ -37,7 +37,7 @@ const PROFILE_CONFIG: &[&str] = &["settings.json", "settings.local.json", ".clau
 
 /// The user's choice. A file that is missing or cannot be read is the default, fenced: never off by mistake.
 pub fn load(data: &Path) -> SandboxSet {
-    std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| SandboxSet { off: false, domains: DOMAINS.iter().map(|d| d.to_string()).collect(), only_fenced: false })
+    std::fs::read(data.join(CONFIG)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| SandboxSet { off: false, domains: DOMAINS.iter().map(|d| d.to_string()).collect(), only_fenced: false, allow_unfenced: false })
 }
 
 pub fn state(data: &Path) -> SandboxState {
@@ -62,7 +62,7 @@ pub fn set(data: &Path, a: &SandboxSet) -> Result<SandboxState, String> {
         return Err("at most 200 domains".into());
     }
     let tmp = data.join(CONFIG_TMP);
-    let body = serde_json::to_vec(&SandboxSet { off: a.off, domains, only_fenced: a.only_fenced }).map_err(|e| e.to_string())?;
+    let body = serde_json::to_vec(&SandboxSet { off: a.off, domains, only_fenced: a.only_fenced, allow_unfenced: a.allow_unfenced }).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, data.join(CONFIG))).map_err(|e| format!("{CONFIG}: {e}"))?;
     Ok(state(data))
 }
@@ -79,6 +79,24 @@ pub fn refusal(s: &SandboxState) -> Option<String> {
     }
     let why = if s.set.off { "the sandbox is off".to_string() } else { format!("this machine has no sandbox ({})", s.missing.as_deref().unwrap_or("os")) };
     Some(format!("the host only starts fenced runs (Settings › Agent), and {why}"))
+}
+
+/// Why work that nobody at the Desktop asked for by hand may not start (IKE-271): the host cannot fence a run (no sandbox on this machine, or
+/// it is off), the owner has not allowed that, and `by` is not exactly the Desktop. `by` is who decided, as the host recorded it from the
+/// path the start came in by (`desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>`, `bot`, ...): an empty or unknown one is refused.
+/// `plan:<id>` is a step of a Plan, and only the Desktop approves a Plan (`decide_plan`), so it counts as by hand.
+pub fn unattended_refusal(s: &SandboxState, by: &str) -> Option<String> {
+    if s.set.allow_unfenced || fences(s) || by == crate::host_proto::msg::CLIENT_DESKTOP || by.starts_with("plan:") {
+        return None;
+    }
+    let why = if s.set.off { "the sandbox is off".to_string() } else { format!("this machine has no sandbox ({})", s.missing.as_deref().unwrap_or("os")) };
+    Some(format!("the host does not start this without the Desktop ({why}): Settings › Agent can allow unattended runs without a fence"))
+}
+
+/// For tests of what a rule, the phone or an extension starts: this machine may not fence a run (Windows CI), and these are not tests of that.
+#[cfg(test)]
+pub fn allow_unfenced_for_tests(data: &Path) {
+    set(data, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: true }).unwrap();
 }
 
 /// Why this machine cannot fence a run: Claude Code then runs it unfenced (`failIfUnavailable: false`). Found once, except what the user
@@ -520,14 +538,14 @@ mod tests {
         assert!(!load(&d).off && load(&d).domains.len() == DOMAINS.len(), "no file: fenced, the default list");
         std::fs::write(d.join(CONFIG), "{not json").unwrap();
         assert!(!load(&d).off, "a damaged file is not off");
-        assert!(set(&d, &SandboxSet { off: false, domains: vec!["evil.com/x".into()], only_fenced: false }).is_err());
-        assert!(set(&d, &SandboxSet { off: false, domains: vec!["localhost".into()], only_fenced: false }).is_err());
-        let st = set(&d, &SandboxSet { off: false, domains: vec![" Example.COM. ".into(), "*.example.com".into(), "example.com".into()], only_fenced: true }).unwrap();
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["evil.com/x".into()], only_fenced: false, allow_unfenced: false }).is_err());
+        assert!(set(&d, &SandboxSet { off: false, domains: vec!["localhost".into()], only_fenced: false, allow_unfenced: false }).is_err());
+        let st = set(&d, &SandboxSet { off: false, domains: vec![" Example.COM. ".into(), "*.example.com".into(), "example.com".into()], only_fenced: true, allow_unfenced: false }).unwrap();
         assert_eq!((st.set.domains.as_slice(), st.set.only_fenced, load(&d).only_fenced), (["example.com", "*.example.com"].map(String::from).as_slice(), true, true), "the switch is kept");
         assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!(["example.com", "*.example.com"]));
-        set(&d, &SandboxSet { off: false, domains: vec![], only_fenced: false }).unwrap();
+        set(&d, &SandboxSet { off: false, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
         assert_eq!(settings(&d)["sandbox"]["network"]["allowedDomains"], json!([]), "empty is no network, not the defaults");
-        set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false }).unwrap();
+        set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
         let v = settings(&d);
         assert!(v.get("sandbox").is_none() && v["permissions"]["deny"].is_array(), "off: no sandbox of the host, the tools' rules stay");
         // off leaves the argv's own sandbox as it was
@@ -549,12 +567,38 @@ mod tests {
 
     #[test]
     fn a_run_is_refused_only_when_the_user_wants_fenced_runs_and_it_would_not_be() {
-        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced }, defaults: vec![], missing: missing.map(String::from) };
+        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false }, defaults: vec![], missing: missing.map(String::from) };
         assert_eq!(refusal(&state(false, true, None)), None, "fenced");
         assert_eq!(refusal(&state(true, false, Some("windows"))), None, "the user did not ask");
         assert!(refusal(&state(true, true, None)).is_some_and(|w| w.ends_with("the sandbox is off")));
         assert!(refusal(&state(false, true, Some("windows"))).is_some_and(|w| w.ends_with("this machine has no sandbox (windows)")));
         assert!(fences(&state(false, false, None)) && !fences(&state(true, false, None)) && !fences(&state(false, false, Some("bubblewrap"))));
+    }
+
+    #[test]
+    fn work_nobody_asked_for_by_hand_is_refused_where_a_run_cannot_be_fenced() {
+        let state = |off: bool, allow: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: allow }, defaults: vec![], missing: missing.map(String::from) };
+        for by in ["rule:m1", "discord", "phone:p", "bot", "extension:e", "", "Desktop", "desktop "] {
+            assert_eq!(unattended_refusal(&state(false, false, None), by), None, "fenced: {by:?}");
+            assert!(unattended_refusal(&state(true, false, None), by).is_some_and(|w| w.contains("the sandbox is off")), "off, also on macOS: {by:?}");
+            assert!(unattended_refusal(&state(false, false, Some("windows")), by).is_some_and(|w| w.contains("no sandbox (windows)")), "{by:?}");
+            assert_eq!(unattended_refusal(&state(true, true, Some("windows")), by), None, "the owner allowed it: {by:?}");
+        }
+        for fenced in [state(false, false, None), state(true, false, Some("windows")), state(false, false, Some("bubblewrap"))] {
+            assert_eq!(unattended_refusal(&fenced, "desktop"), None, "by hand at the Desktop always runs");
+            assert_eq!(unattended_refusal(&fenced, "plan:pl-1"), None, "a step of a Plan the Desktop approved");
+        }
+    }
+
+    #[test]
+    fn an_old_sandbox_file_keeps_its_choices_and_does_not_allow_unfenced_runs() {
+        let d = std::env::temp_dir().join(format!("iksbx-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(CONFIG), br#"{"off":true,"domains":["example.com"],"onlyFenced":true}"#).unwrap();
+        let s = load(&d);
+        assert_eq!((s.off, s.domains.as_slice(), s.only_fenced, s.allow_unfenced), (true, ["example.com".to_string()].as_slice(), true, false));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

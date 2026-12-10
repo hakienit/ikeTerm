@@ -2640,6 +2640,9 @@ export const en: Record<string, string> = {
   "Host sẽ từ chối mọi lần chạy tác tử cho tới khi có hàng rào.": "The host will refuse every agent run until it is fenced.",
   "Host sẽ từ chối lần chạy này": "The host will refuse this run",
   "Chỉ chạy khi có hàng rào": "Only run when fenced",
+  "Cho chạy tự động khi không có hàng rào": "Allow unattended runs without a fence",
+  "Khi host không rào được lần chạy (sandbox tắt, Windows, hoặc Linux thiếu sandbox), host từ chối việc bạn không tự bấm trên máy tính: rule của monitor, duyệt từ điện thoại hoặc Discord, bot hỏi đáp. Bật mục này nếu bạn chấp nhận rủi ro đó.":
+    "When the host cannot fence a run (sandbox off, Windows, or Linux without a sandbox), it refuses work you did not start by hand at the computer: monitor rules, approvals from the phone or Discord, and the bot's questions. Turn this on if you accept that risk.",
   "Host này chưa có lựa chọn này. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
     "This host does not have this option yet. Stop its terminals and open ikeTerm again to use the new host.",
   "Host không khởi động lần chạy tác tử nào mà nó không rào được: khi sandbox tắt, trên Windows, hoặc trên Linux khi sandbox không chạy được. Lần chạy đó báo lỗi kèm lý do. Terminal và tab Claude bạn tự mở không bị ảnh hưởng.":

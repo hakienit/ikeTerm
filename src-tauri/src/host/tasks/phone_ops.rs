@@ -407,6 +407,17 @@ impl Tasks {
                 _ => Err(already()),
             };
         }
+        // IKE-271: where no fence holds, approving a run here is refused before the request is consumed, so it waits for the Desktop
+        if r.kind != "task" {
+            // fixed words: Discord is another company's server, so the host's reason stays here
+            self.refuse_unattended(by, "phone approval").map_err(|_| {
+                tr(
+                    "Host không rào được lần chạy này, nên nó không bắt đầu từ điện thoại. Duyệt trên máy tính (Agents › Task).",
+                    "The host cannot fence this run, so it does not start it from the phone. Approve it on the computer (Agents › Task).",
+                )
+                .to_string()
+            })?;
+        }
         // one approval: the second finds it decided
         if !matches!(self.store.api_request_move(&r.id, "pending", "approved", None, None), Ok(true)) {
             return Err(already());
@@ -472,7 +483,7 @@ mod tests {
     /// A run to approve says the host is unfenced, or that it will refuse the run (IKE-228); a task, which runs nothing, does not.
     #[test]
     fn a_run_card_warns_when_the_host_is_unfenced_and_a_task_card_does_not() {
-        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced }, defaults: vec![], missing: missing.map(String::from) };
+        let state = |off: bool, only_fenced: bool, missing: Option<&str>| SandboxState { set: SandboxSet { off, domains: vec![], only_fenced, allow_unfenced: false }, defaults: vec![], missing: missing.map(String::from) };
         assert_eq!(unfenced_note(&state(false, true, None)), None, "fenced: nothing to say");
         let open = unfenced_note(&state(false, false, Some("windows"))).unwrap();
         assert!(open.contains("Windows") && open.contains("tự duyệt"), "{open}");

@@ -303,6 +303,10 @@ pub struct SandboxSet {
     /// The host starts no run it cannot fence (IKE-227): with the sandbox off, on Windows, on Linux without bubblewrap or socat.
     #[serde(default)]
     pub only_fenced: bool,
+    /// Where the host cannot fence a run (no sandbox on this machine, or the sandbox is off), it still starts work the Desktop did not
+    /// ask for by hand (a rule, the phone, Discord, a plan, the bot's own ask) (IKE-271). Off: the host refuses it.
+    #[serde(default)]
+    pub allow_unfenced: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

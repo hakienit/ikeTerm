@@ -453,14 +453,14 @@ mod process {
         std::fs::create_dir_all(&data).unwrap();
         let script = format!(r#"touch "{d}/ran"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
         let adapter = || ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(data.clone());
-        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: true }).unwrap();
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: true, allow_unfenced: false }).unwrap();
         for mode in [RunMode::Headless, RunMode::Interactive] {
             let (_, started) = run(adapter(), RunRequest::new("ex-p", &d.to_string_lossy(), "p", mode));
             assert!(matches!(&started, Err(RuntimeError::Unavailable(why)) if why.ends_with("the sandbox is off")), "{mode:?}: {:?}", started.err());
         }
         assert!(!d.join("ran").exists(), "claude was never started");
         // off, but the user did not ask: the run starts unfenced, as before
-        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false }).unwrap();
+        sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
         let (sink, started) = run(adapter(), req_in(&d, "p"));
         assert!(started.is_ok());
         sink.wait(20);

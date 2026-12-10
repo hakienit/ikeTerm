@@ -983,6 +983,7 @@ fn bundle(name: &str, role: &str) -> WorkflowBundle {
 #[test]
 fn an_extension_adds_workflows_and_roles_that_run_within_its_permissions_and_go_with_it() {
     let (t, _log, d) = rig("ext");
+    crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&d);
     let install = |version: &str, level: &str, commands: &[&str], name: &str| {
         t.extension_install(&ExtInstall { manifest: manifest("acme.release", version, level, commands, 1), bundles: vec![bundle(name, "ext-role")], source: "/src/acme".into(), module: None })
     };
@@ -1145,6 +1146,7 @@ fn a_reaction_writes_in_the_folder_of_its_own_runs_and_never_in_another_workflow
 fn a_reaction_makes_a_task_and_runs_its_own_workflow_once_and_never_reacts_to_the_run_it_started() {
     use base64::Engine as _;
     let (t, log, d) = rig("ext-actions");
+    crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&d);
     let module = super::reactions::wat_tests::module(&[
         r#"{"op":"task","title":"Follow up","prompt":"Check the release."}"#,
         r#"{"op":"run","workflow":"Acts","task":"again"}"#,
@@ -1551,5 +1553,38 @@ fn a_hosts_load_is_its_headless_runs_going_and_it_says_whether_a_folder_is_there
     assert_eq!(t.host_load(&HostLoadArgs { cwd: None }, "phone").unwrap_err().code, ErrorCode::Forbidden);
     t.cancel_task(&busy.id).unwrap();
     wait_for("the run to end", || load(None).headless == 0);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// IKE-271: where the host cannot fence a run, only the Desktop's own start works; a gate approved from the phone stays pending.
+#[test]
+fn where_no_fence_holds_only_the_desktop_starts_work_and_a_phone_approval_leaves_the_gate_pending() {
+    use crate::host::runtime::claude::sandbox;
+    use crate::host_proto::msg::SandboxSet;
+    let (t, log, d) = rig("unfenced");
+    let task = t.create(&NewTask { title: "T".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    let (gate, _) = t.store.gate_ensure(&task.id, GateKind::BeforeRun, None).unwrap();
+    let set = |allow: bool| sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: allow }).unwrap();
+    set(false);
+    for by in ["discord", "rule:m", "phone:p", "extension:e", ""] {
+        assert_eq!(t.refuse_unattended(by, "run").unwrap_err().code, ErrorCode::Forbidden, "{by:?}");
+    }
+    assert!(t.refuse_unattended("desktop", "run").is_ok());
+    // a workflow a rule or the phone would start is refused before anything is made, and the refusal is logged
+    save(&t, "wf-unfenced", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", &ok("done", json!([])))])]);
+    let a = WfRunStart { workflow: "wf-unfenced".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    let before = t.wfrun_list(&WfRunList::default()).unwrap().len();
+    assert_eq!(t.wfrun_start_by(&a, &crate::host::store::Decider::by("discord")).unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(t.wfrun_list(&WfRunList::default()).unwrap().len(), before, "nothing was made");
+    assert!(log.tail(0, 800).iter().any(|x| x["type"] == "unattended.refused"));
+    assert!(t.wfrun_start_by(&a, &crate::host::store::Decider::desktop()).is_ok(), "by hand at the Desktop it starts");
+    // approving from the phone is refused and the gate waits for the Desktop; rejecting still works
+    let approve = |by: &str| t.gate_decide_by(&GateDecide { id: gate.id.clone(), approve: true }, by);
+    assert_eq!(approve("phone:p").unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(t.store.gate_get(&gate.id).unwrap().unwrap().state, GateState::Pending);
+    assert!(t.gate_decide_by(&GateDecide { id: gate.id.clone(), approve: false }, "phone:p").is_ok(), "stop and reject work from the phone");
+    // the owner allows it: the same start is not refused
+    set(true);
+    assert!(t.refuse_unattended("discord", "run").is_ok());
     let _ = std::fs::remove_dir_all(&d);
 }

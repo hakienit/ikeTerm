@@ -1371,7 +1371,7 @@ mod service {
         let st: SandboxState = c.call(Command::SandboxGet(Empty {})).unwrap();
         assert!(!st.set.off && st.set.domains == st.defaults, "{st:?}");
         let other = HostClient::connect_as(&d, Duration::from_secs(15), "helper").unwrap();
-        let off = SandboxSet { off: true, domains: vec![], only_fenced: false };
+        let off = SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false };
         assert!(other.call::<SandboxState>(Command::SandboxSet(off.clone())).is_err());
         assert!(other.call::<SandboxState>(Command::SandboxGet(Empty {})).is_err());
         let st: SandboxState = c.call(Command::SandboxSet(off)).unwrap();

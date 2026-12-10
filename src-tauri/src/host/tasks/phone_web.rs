@@ -762,6 +762,7 @@ mod tests {
     /// A page that is on, with a Claude that says `reply` and proposes `actions`.
     fn on(name: &str, answer: Value) -> (Arc<Tasks>, std::path::PathBuf, u16) {
         let (t, dir) = tasks(name);
+        crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&dir);
         let ask: Ask = Arc::new(move |_: &str| Ok(answer.clone()));
         *t.phone_web.ask.lock().unwrap() = Some(ask);
         t.phone_web_enable_host();
@@ -999,7 +1000,7 @@ mod tests {
         assert_eq!((v["canDecide"].as_bool(), v["why"].as_str()), (Some(true), None));
         // the host's fence, as the page shows it above what waits (IKE-228)
         assert_eq!(v["unfenced"], json!(unfenced_note(&crate::host::runtime::claude::sandbox::state(t.store.dir()))));
-        crate::host::runtime::claude::sandbox::set(t.store.dir(), &SandboxSet { off: true, domains: vec![], only_fenced: false }).unwrap();
+        crate::host::runtime::claude::sandbox::set(t.store.dir(), &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
         let (_, body) = get(port, "/v1/overview", &mine);
         assert!(serde_json::from_str::<Value>(&body).unwrap()["unfenced"].as_str().is_some_and(|w| w.contains("sandbox đang tắt")), "{body}");
         let id = shown[0]["id"].as_str().unwrap().to_string();

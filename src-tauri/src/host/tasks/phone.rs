@@ -435,10 +435,21 @@ impl Tasks {
         if let Some(s) = self.phone.seam.lock().unwrap().as_ref() {
             return (s.base.clone(), Some(s.token.clone()), s.ask.clone());
         }
+        self.phone_world_real()
+    }
+
+    /// The real Discord, token and Claude (a test reads it to check what the real `ask` refuses).
+    pub(super) fn phone_world_real(&self) -> (String, Option<String>, Ask) {
         let dir = self.store.dir().join("phonebot");
         // the folders are read at each call: the app may change them while the bot runs
         let me = self.me.clone();
-        let ask: Ask = Arc::new(move |input: &str| claude_reply(&dir, &me.upgrade().map(|t| t.phone_profile().dirs).unwrap_or_default(), input));
+        let ask: Ask = Arc::new(move |input: &str| {
+            // IKE-271: where the host cannot fence a run, the bot does not call Claude either unless the owner allowed it; status and stop go on
+            if let Some(t) = me.upgrade() {
+                t.refuse_unattended("bot", "ask").map_err(|e| e.message)?;
+            }
+            claude_reply(&dir, &me.upgrade().map(|t| t.phone_profile().dirs).unwrap_or_default(), input)
+        });
         (API.to_string(), crate::keychain::get(self.store.dir(), TOKEN_NAME), ask)
     }
 
@@ -1620,6 +1631,7 @@ mod tests {
         let mut registry = crate::host::runtime::Registry::new();
         registry.register(Arc::new(Recorder(seen.clone())));
         let r = rig_in("run", proposer("", json!([run])), registry);
+        crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(r.t.store.dir());
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
         let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
@@ -1640,6 +1652,44 @@ mod tests {
         assert_eq!(got.permissions.deny, ["Bash", "Edit", "Write", "NotebookEdit"], "read only, as nobody chose otherwise");
         assert_eq!(got.limits.max_turns, Some(25));
         r.t.phone_stop();
+    }
+
+    #[test]
+    fn where_no_fence_holds_a_run_approved_on_the_phone_is_refused_and_the_proposal_still_waits() {
+        let dir = std::env::temp_dir().join(format!("iketerm-phone-unfenced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "ticket": "IKE-9", "cwd": dir.to_string_lossy() });
+        let r = rig_in("unfenced", proposer("", json!([run])), crate::host::runtime::Registry::new());
+        r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new() };
+        r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
+        allow(&r);
+        r.paired();
+        r.say(USER, "ship it");
+        r.wait("the card", |r| r.sent().len() == 4);
+        let code = code_of(&r);
+        r.say(USER, &format!("approve {code}"));
+        r.wait("told", |r| r.sent().len() == 5);
+        assert!(r.sent()[4].contains("không bắt đầu từ điện thoại") || r.sent()[4].contains("does not start it from the phone"), "{}", r.sent()[4]);
+        assert!(!r.sent()[4].contains("sandbox"), "the reason stays on the host");
+        assert!(r.t.wfrun_list(&WfRunList::default()).unwrap().is_empty());
+        assert_eq!(r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state, "pending", "it waits for the Desktop");
+        // stop and reject still work from the phone
+        r.say(USER, &format!("reject {code}"));
+        r.wait("rejected", |r| r.sent().len() == 6);
+        assert_eq!(r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state, "rejected");
+        r.t.phone_stop();
+    }
+
+    #[test]
+    fn where_no_fence_holds_the_bots_own_ask_is_refused_without_calling_claude() {
+        let r = rig("unfenced-ask", |_| Ok("x".into()));
+        crate::host::runtime::claude::sandbox::set(r.t.store.dir(), &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
+        // the real closure, not the test seam
+        let ask = r.t.phone_world_real().2;
+        assert!(ask("hello").unwrap_err().contains("does not start this without the Desktop"));
     }
 
     #[test]

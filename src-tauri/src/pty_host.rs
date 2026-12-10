@@ -1393,8 +1393,8 @@ pub fn sandbox_get(link: State<HostLink>, host_id: Option<String>) -> Result<Opt
     link.core_for(host_id.as_deref())?.sandbox_get()
 }
 #[tauri::command(async)]
-pub fn sandbox_set(link: State<HostLink>, host_id: Option<String>, off: bool, domains: Vec<String>, only_fenced: bool) -> Result<SandboxState, String> {
-    link.core_for(host_id.as_deref())?.sandbox_set(SandboxSet { off, domains, only_fenced })
+pub fn sandbox_set(link: State<HostLink>, host_id: Option<String>, off: bool, domains: Vec<String>, only_fenced: bool, allow_unfenced: Option<bool>) -> Result<SandboxState, String> {
+    link.core_for(host_id.as_deref())?.sandbox_set(SandboxSet { off, domains, only_fenced, allow_unfenced: allow_unfenced.unwrap_or(false) })
 }
 #[tauri::command(async)]
 pub fn phone_web_status(link: State<HostLink>) -> Result<PhoneWebState, String> {

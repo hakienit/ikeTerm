@@ -231,7 +231,14 @@ impl Tasks {
         // who decided the work, where it starts (IKE-223); the timeline shows it
         match (kind, execution) {
             ("task.created", _) => (data["decidedBy"], data["origin"]) = (json!(task.decided_by), json!(task.origin)),
-            ("execution.started", Some(e)) => (data["decidedBy"], data["origin"]) = (json!(e.decided_by), json!(task.origin)),
+            ("execution.started", Some(e)) => {
+                (data["decidedBy"], data["origin"]) = (json!(e.decided_by), json!(task.origin));
+                // whether a fence held for this run, as the host knew it at the start (IKE-271): the run list must not recompute it later.
+                // A terminal session is never fenced by the host, so it carries no such claim.
+                if e.runtime != "terminal" {
+                    data["fenced"] = json!(super::runtime::claude::sandbox::fences(&super::runtime::claude::sandbox::state(self.store.dir())));
+                }
+            }
             _ => {}
         }
         let _ = self.log.append(execution.map(|e| e.session.as_str()), kind, data);
@@ -483,8 +490,20 @@ impl Tasks {
         self.desktop_only(client)?;
         let state = super::runtime::claude::sandbox::set(self.store.dir(), a).map_err(|e| err(ErrorCode::InvalidArgs, e))?;
         // turning the fence off lets a run reach the host's files: the change is in the log (IKE-224)
-        let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains, "onlyFenced": state.set.only_fenced }));
+        let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains, "onlyFenced": state.set.only_fenced, "allowUnfenced": state.set.allow_unfenced }));
         Ok(state)
+    }
+
+    /// IKE-271: where the host cannot fence a run and the owner has not allowed it, work that `by` decided (not the Desktop by hand) is
+    /// refused, once, with an event. Called before anything is made or consumed, so what waits stays waiting for the Desktop.
+    pub(super) fn refuse_unattended(&self, by: &str, what: &str) -> Result<(), ErrorBody> {
+        match super::runtime::claude::sandbox::unattended_refusal(&super::runtime::claude::sandbox::state(self.store.dir()), by) {
+            None => Ok(()),
+            Some(why) => {
+                let _ = self.log.append(None, "unattended.refused", json!({ "by": by, "what": what }));
+                Err(err(ErrorCode::Forbidden, why))
+            }
+        }
     }
 
     pub fn gate_decide(&self, a: &GateDecide, client: &str) -> Result<Gate, ErrorBody> {
@@ -496,6 +515,10 @@ impl Tasks {
 
     /// The decision itself, written as `by`: the Desktop, or a phone that gave the PIN (`phone_web.rs`). Never reached by any other client.
     pub(super) fn gate_decide_by(&self, a: &GateDecide, by: &str) -> Result<Gate, ErrorBody> {
+        // approving from the phone starts work the Desktop did not ask for by hand; rejecting never does
+        if a.approve {
+            self.refuse_unattended(by, "gate")?;
+        }
         let gate = self.store.gate_get(&a.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no gate {}", a.id)))?;
         let state = if a.approve { GateState::Approved } else { GateState::Rejected };
         if !self.store.gate_decide(&gate.id, state, by).map_err(from_store)? {
@@ -596,6 +619,7 @@ impl Tasks {
         };
         let _one_at_a_time = self.starting.lock().unwrap();
         let task = self.startable(&a.task)?;
+        self.refuse_unattended(Self::run_decider(&task).unwrap_or(""), "run")?;
         let granted = self.admit(&task, a, runtime, mode)?;
         if let Some((session, _, _)) = &terminal
             && (self.host.is_running(session) || self.store.execution_open_on(session).map_err(from_store)?.is_some())
@@ -1826,6 +1850,19 @@ mod tests {
 
         fn child(t: &Tasks, plan: &str, key: &str) -> Task {
             t.task(&step(t, plan, key).task.expect("the step has a task")).unwrap()
+        }
+
+        #[test]
+        fn where_no_fence_holds_a_plan_the_desktop_approved_still_runs_its_steps() {
+            use crate::host_proto::msg::SandboxSet;
+            let (t, _log, d) = rig("orch-unfenced");
+            crate::host::runtime::claude::sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false }).unwrap();
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", OK, &[], false)]);
+            approve(&t, &plan, None);
+            wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
+            assert_eq!(child(&t, &plan.id, "a").decided_by.as_deref(), Some(format!("plan:{}", plan.id).as_str()));
+            let _ = std::fs::remove_dir_all(&d);
         }
 
         #[test]
