@@ -129,7 +129,7 @@ export type Fake = {
   api?: { tokens: any[]; requests: any[]; port?: number | null; approveError?: string };
   /** The phone page (Phase 7, D1) as the host reports it. Absent: the host has no cap `phone.web`. A code is used by a phone at the second `phone_web_status` after `phone_web_pair`. */
   /** The fence of the runs (IKE-202) as `sandbox_get` tells it; absent: fenced, the default list; null: a host without the cap `sandbox`. */
-  sandbox?: { off?: boolean; domains?: string[]; missing?: string | null; onlyFenced?: boolean | null } | null;
+  sandbox?: { off?: boolean; domains?: string[]; missing?: string | null; onlyFenced?: boolean | null; allowUnfenced?: boolean } | null;
   /** The host's event log (IKE-197), any order; absent: empty; null: a host without the cap `events.page`. */
   notes?: any[] | null;
   loads?: Record<string, { headless: number; dirs?: string[] }>;
@@ -841,6 +841,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           defaults,
           missing: sb.missing ?? null,
           ...(sb.onlyFenced === null ? {} : { onlyFenced: !!sb.onlyFenced }),
+          allowUnfenced: !!sb.allowUnfenced,
         };
       },
       sandbox_set: (a) => {
@@ -849,6 +850,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           off: a.off,
           domains: a.domains,
           ...(state.sandbox?.onlyFenced === null ? {} : { onlyFenced: a.onlyFenced }),
+          allowUnfenced: !!a.allowUnfenced,
         };
         return handlers.sandbox_get({});
       },

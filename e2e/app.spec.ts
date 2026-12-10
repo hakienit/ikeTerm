@@ -672,7 +672,7 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await settings.getByRole("button", { name: "Lưu danh sách" }).click();
   await expect
     .poll(async () => (await callsTo(page, "sandbox_set")).at(-1)?.args)
-    .toEqual({ off: false, domains: ["github.com", "pypi.org"], onlyFenced: false });
+    .toEqual({ off: false, domains: ["github.com", "pypi.org"], onlyFenced: false, allowUnfenced: false });
   // off is asked again, and a cancel keeps it on
   await on.click();
   await page.getByRole("dialog").getByRole("button", { name: "Hủy" }).click();
@@ -680,7 +680,12 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await on.click();
   await page.getByRole("dialog").getByRole("button", { name: "Tắt", exact: true }).click();
   await expect(on).not.toBeChecked();
-  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"], onlyFenced: false });
+  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({
+    off: true,
+    domains: ["github.com", "pypi.org"],
+    onlyFenced: false,
+    allowUnfenced: false,
+  });
   await expect(settings.getByTestId("sandbox-unfenced")).toContainText("Sandbox đang tắt");
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
@@ -696,8 +701,14 @@ test("Settings > Agent: the run sandbox is on by default, its domains are edited
   await expect(only).not.toBeChecked();
   await only.click();
   await expect(only).toBeChecked();
-  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"], onlyFenced: true });
+  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"], onlyFenced: true, allowUnfenced: false });
   await expect(settings.getByTestId("sandbox-unfenced")).toContainText("Host sẽ từ chối mọi lần chạy tác tử");
+  // unattended runs without a fence are off by default and the switch sends the choice (IKE-271)
+  const allow = settings.getByRole("switch", { name: "Cho chạy tự động khi không có hàng rào" });
+  await expect(allow).not.toBeChecked();
+  await allow.click();
+  await expect(allow).toBeChecked();
+  expect((await callsTo(page, "sandbox_set")).at(-1)!.args).toEqual({ off: true, domains: ["github.com", "pypi.org"], onlyFenced: true, allowUnfenced: true });
   await page.keyboard.press("Escape");
   await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
   await expect(page.getByRole("dialog").getByTestId("sandbox-warning")).toContainText("Host sẽ từ chối lần chạy này");
