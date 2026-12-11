@@ -43,6 +43,10 @@ export type DesktopStatus = {
   message?: string | null;
   keys: { publicKey: string; label: string; accepted: boolean; addedAt: string }[];
   me?: string | null;
+  /** The host enforces roles. Absent: a Rust side from before H5 never sends it, so nothing new shows. */
+  roles?: boolean;
+  hostPid?: number | null;
+  resetFiles?: string[];
 };
 
 /** Why this Desktop may not approve on a host, or null when it may. */
@@ -57,6 +61,33 @@ export function unaccepted(d: DesktopStatus | null): string | null {
     default:
       return null;
   }
+}
+
+const stopHost = (pid?: number | null) => (pid ? tr("dừng host (pid {pid})", { pid: String(pid) }) : tr("dừng host"));
+
+/** A host without roles (`roles === false`), whatever this Desktop's state but `trusted`: it is old, and ends by itself only after a quiet time. Null otherwise, also when an older Rust side sends no `roles`. */
+export function noRoles(d: DesktopStatus | null): string | null {
+  if (!d || d.state === "trusted" || d.roles !== false) return null;
+  return tr(
+    "Host này từ bản ikeTerm cũ, chưa có vai trò. Nó chỉ tự dừng sau 10 phút không có kết nối, terminal, lần chạy, trang điện thoại hay monitor nào, và không bao giờ nếu được mở bằng --resident; một ikeTerm đang kết nối giữ nó sống. Dừng các terminal và lần chạy của nó, rồi thoát ikeTerm và mở lại sau thời gian đó, hoặc {stop} rồi mở lại ikeTerm.",
+    { stop: stopHost(d.hostPid) },
+  );
+}
+
+/** After the cause of `unaccepted`: how to start again. Lists every file to remove. Nothing when the host gave none. */
+function Recover({ d }: { d: DesktopStatus }) {
+  const files = d.resetFiles ?? [];
+  if (!unaccepted(d) || files.length === 0) return null;
+  return (
+    <div className="mt-1 flex flex-col gap-1" data-testid="desktop-recover">
+      <span>{tr("Để khôi phục: {stop} khi không còn gì chạy trên nó, xóa các tệp sau, rồi mở lại ikeTerm.", { stop: stopHost(d.hostPid) })}</span>
+      {files.map((f) => (
+        <code key={f} className="break-all text-muted-foreground">
+          {f}
+        </code>
+      ))}
+    </div>
+  );
 }
 
 /** The start of a public key, to compare one Desktop's key with what another lists. */
@@ -96,7 +127,7 @@ const outcome = (s: SandboxState | null) =>
 /** Above a "start a run" form: says so when the chosen host runs its agents unfenced. Nothing while it reads, or when the host cannot be asked. */
 export function SandboxWarning({ hostId }: { hostId: string }) {
   const [why, setWhy] = useState<{ text: string; s: SandboxState | null } | null>(null);
-  const [notMe, setNotMe] = useState<string | null>(null);
+  const [notMe, setNotMe] = useState<DesktopStatus | null>(null);
   useEffect(() => {
     let live = true;
     setWhy(null);
@@ -109,7 +140,7 @@ export function SandboxWarning({ hostId }: { hostId: string }) {
       () => {},
     );
     invoke<DesktopStatus>("desktop_status", args(hostId)).then(
-      (d) => live && setNotMe(unaccepted(d)),
+      (d) => live && setNotMe(unaccepted(d) ? d : null),
       () => {},
     );
     return () => void (live = false);
@@ -127,7 +158,10 @@ export function SandboxWarning({ hostId }: { hostId: string }) {
       {notMe && (
         <Alert variant="warning" data-testid="desktop-unaccepted">
           <AlertTitle>{tr("Desktop này chưa duyệt được trên host này")}</AlertTitle>
-          <AlertDescription className="text-xs">{notMe}</AlertDescription>
+          <AlertDescription className="text-xs">
+            {unaccepted(notMe)}
+            <Recover d={notMe} />
+          </AlertDescription>
         </Alert>
       )}
     </>
@@ -565,7 +599,15 @@ export function SandboxCard() {
           <div className="flex flex-col gap-2" data-testid="desktop-keys">
             {unaccepted(desk) && (
               <Alert variant="warning" data-testid="desktop-unaccepted">
-                <AlertDescription className="text-xs">{unaccepted(desk)}</AlertDescription>
+                <AlertDescription className="text-xs">
+                  {unaccepted(desk)}
+                  <Recover d={desk} />
+                </AlertDescription>
+              </Alert>
+            )}
+            {noRoles(desk) && (
+              <Alert variant="warning" data-testid="desktop-no-roles">
+                <AlertDescription className="text-xs">{noRoles(desk)}</AlertDescription>
               </Alert>
             )}
             {desk.state === "trusted" && (

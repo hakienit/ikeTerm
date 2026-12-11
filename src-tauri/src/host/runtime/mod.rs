@@ -270,6 +270,10 @@ pub trait RuntimeAdapter: Send + Sync {
     fn hook(&self, _execution: &str, _event: &HookEvent) -> bool {
         false
     }
+    /// The execution whose hook credential this is (IKE-277); `None` when no run of this adapter holds it, or it holds none.
+    fn hook_owner(&self, _credential: &str) -> Option<String> {
+        None
+    }
 }
 
 /// The sink an adapter is given: it keeps the rule of one last `Finished` (see the module).
@@ -340,6 +344,11 @@ impl Registry {
     /// Hands a hook's event to the adapter of `kind`.
     pub fn hook(&self, kind: &str, execution: &str, event: &HookEvent) -> bool {
         self.adapters.get(kind).is_some_and(|a| a.hook(execution, event))
+    }
+
+    /// The execution a hook credential belongs to, over every adapter (IKE-277).
+    pub fn hook_owner(&self, credential: &str) -> Option<String> {
+        self.adapters.values().find_map(|a| a.hook_owner(credential))
     }
 
     pub fn caps(&self, kind: &str) -> Option<AdapterCaps> {

@@ -78,9 +78,9 @@ fn dir(name: &str) -> TestDir {
     TestDir(d)
 }
 
-/// `dir`, with the Desktop's key as the app makes it at its start: Tasks are made and started by a proven Desktop only (IKE-223). Not for the
-/// folder of a remote host: a key there would make that machine's own Desktop the host's first, and the one under test would wait.
-#[cfg(unix)]
+/// `dir`, with the Desktop's key as the app makes it at its start: Tasks, terminals and the end of a host are the proven Desktop's alone
+/// (IKE-223, IKE-277). Not for the folder of a remote host: a key there would make that machine's own Desktop the host's first, and the one
+/// under test would wait; a connection to such a folder from this side has no key, is read-only, and its host is ended by its pid.
 fn desktop_dir(name: &str) -> TestDir {
     let d = dir(name);
     iketerm_lib::host_proto::proof::DesktopKey::ensure(&d, "local").unwrap();
@@ -128,12 +128,26 @@ fn stop(d: &Path, c: &HostClient, pid: u32) {
     let _ = std::fs::remove_dir_all(d);
 }
 
+fn kill_pid(pid: u32) {
+    #[cfg(unix)]
+    let _ = Proc::new("kill").args(["-9", &pid.to_string()]).status();
+    #[cfg(windows)]
+    let _ = Proc::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).status();
+}
+
+/// Ends the host of a folder this side has no key for (a remote host's: IKE-277, a connection without a proven key may not send `shutdown`).
+fn stop_by_pid(d: &Path, pid: u32) {
+    kill_pid(pid);
+    wait_for(30, "the host process to end", || !alive(pid));
+    let _ = std::fs::remove_dir_all(d);
+}
+
 /// The host-only binary of Phase 5 (`iketerm-host`, no Tauri when built without `gui`): a client starts it the way it starts the app's, and it
 /// answers `hello` as a full host: Tasks, runtimes and workflows included.
 #[test]
 fn the_host_only_binary_is_started_by_a_client_and_answers_as_a_whole_host() {
     let exe = env!("CARGO_BIN_EXE_iketerm-host");
-    let d = dir("hostbin");
+    let d = desktop_dir("hostbin");
     let c = ensure_host(&d, Path::new(exe)).expect("iketerm-host starts and answers");
     assert_ne!(c.hello.pid, std::process::id(), "the host is its own process");
     for cap in [CAP_RUNTIME, CAP_TASKS, CAP_WORKFLOWS] {
@@ -166,20 +180,47 @@ fn the_proxy_joins_stdio_to_the_host_and_adds_the_token_itself() {
     write_frame(&mut input, &Frame::Req(Request { id: 2, cmd: Command::List(Empty {}) })).unwrap();
     let Some(Frame::Res(r)) = read_frame(&mut output).unwrap() else { panic!("no answer to the list") };
     assert!(r.ok && r.id == 2, "{r:?}");
+    // a Desktop that proves its key through the proxy is the Desktop of that host: its `spawn` goes through (IKE-277, AC22)
+    let (public_key, label) = {
+        let key = iketerm_lib::host_proto::proof::DesktopKey::ensure(d.as_path(), "ssh-test").unwrap();
+        (key.public(), key.sign(hello_ok.nonce.as_deref().expect("a nonce for a hello that said desktop")))
+    };
+    let prove = Command::DesktopProve(DesktopProve { public_key, signature: label, label: "test".into() });
+    write_frame(&mut input, &Frame::Req(Request { id: 3, cmd: prove })).unwrap();
+    let Some(Frame::Res(r)) = read_frame(&mut output).unwrap() else { panic!("no answer to the proof") };
+    assert!(r.ok && r.data.unwrap()["accepted"] == true, "the first key a host hears is accepted");
+    let spawn = Command::Spawn(Spawn { session: "via-proxy".into(), cols: 80, rows: 24, argv: if cfg!(windows) { vec!["cmd".into()] } else { vec!["sh".into()] }, cwd: None, env: Default::default(), env_remove: vec![], allow_env: None });
+    write_frame(&mut input, &Frame::Req(Request { id: 4, cmd: spawn.clone() })).unwrap();
+    let Some(Frame::Res(r)) = read_frame(&mut output).unwrap() else { panic!("no answer to the spawn") };
+    assert!(r.ok && r.id == 4, "{r:?}");
+    // a connection with no key of that host asks the same and is refused
+    let stranger = HostClient::connect(d.as_path()).unwrap();
+    assert!(
+        matches!(stranger.call::<SpawnOk>(spawn), Err(iketerm_lib::host::client::ClientError::Failed(e)) if e.code == ErrorCode::Forbidden),
+        "refused for its role, not for another reason"
+    );
     // the Desktop hangs up: the proxy ends, the host it started stays
     drop(input);
     assert!(p.wait().unwrap().success());
     let c = HostClient::connect(d.as_path()).expect("the host the proxy started is still there");
     let pid = c.hello.pid;
-    stop(&d, &c, pid);
+    stop_by_pid(&d, pid);
 }
 
 /// Phase 5: the Desktop's SSH transport, with `ssh` replaced by a loop-back (`sshCommand` runs `iketerm-host proxy` on this machine).
 fn loopback(d: &Path) -> iketerm_lib::host::remote::HostSpec {
     iketerm_lib::host::remote::HostSpec {
         ssh_command: Some(vec![env!("CARGO_BIN_EXE_iketerm-host").into(), "proxy".into(), "--data-dir".into(), d.to_string_lossy().into_owned()]),
+        proof_key: Some(remote_key(d)),
         ..Default::default()
     }
+}
+
+/// The key the Desktop under test keeps for a remote host: in the host's folder, as `ssh-test.key`, not `local.key`, so a connection made from
+/// this side with `HostClient::connect` (which looks for `local`) has no key. The host's list is empty: the first key it hears is accepted.
+fn remote_key(d: &Path) -> (PathBuf, String) {
+    iketerm_lib::host_proto::proof::DesktopKey::ensure(d, "ssh-test").unwrap();
+    (d.to_path_buf(), "ssh-test".into())
 }
 
 #[test]
@@ -195,7 +236,11 @@ fn a_client_reaches_a_host_through_the_ssh_transport_and_the_command_goes_throug
     // the connection is gone, the host stays
     let local = HostClient::connect(d.as_path()).expect("the host stays when the SSH connection ends");
     assert_eq!(local.hello.pid, pid);
-    stop(&d, &local, pid);
+    // a connection from this side that has no key is not the Desktop of that host: it reads, and opens nothing (IKE-277)
+    assert!(local.call::<ListOk>(Command::List(Empty {})).is_ok());
+    let spawn = Command::Spawn(Spawn { session: "nope".into(), cols: 80, rows: 24, argv: vec!["sh".into()], cwd: None, env: Default::default(), env_remove: vec![], allow_env: None });
+    assert!(matches!(local.call::<SpawnOk>(spawn), Err(iketerm_lib::host::client::ClientError::Failed(e)) if e.code == ErrorCode::Forbidden));
+    stop_by_pid(&d, pid);
 }
 
 #[test]
@@ -227,7 +272,7 @@ fn a_remote_connects_loses_the_host_and_connects_again() {
     remote.stop();
     let local = HostClient::connect(d.as_path()).unwrap();
     let pid = local.hello.pid;
-    stop(&d, &local, pid);
+    stop_by_pid(&d, pid);
 }
 
 /// Collects what the page would be sent, with the payload.
@@ -276,9 +321,7 @@ fn the_link_keeps_a_remote_host_next_to_this_one_and_tells_each_apart() {
 
     // the remote host ends: told as `lost` for that host only, then connected again to a new host
     let first = remote.host_pid();
-    let direct = HostClient::connect(dr.as_path()).unwrap();
-    direct.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })).unwrap();
-    drop(direct);
+    kill_pid(first);
     wait_for(30, "the loss and the return", || page.count("host-state", "r1", Some("lost")) >= 1 && page.count("host-state", "r1", Some("connected")) >= 2);
     assert_eq!(page.count("host-state", "local", None), 0, "this machine's host was not touched");
     assert_ne!(link.core_for(Some("r1")).unwrap().host_pid(), first);
@@ -293,7 +336,7 @@ fn the_link_keeps_a_remote_host_next_to_this_one_and_tells_each_apart() {
     assert!(!log.contains("proxy") && !log.contains(env!("CARGO_BIN_EXE_iketerm-host")) && !log.contains("--data-dir"), "no command line: {log}");
     let c = HostClient::connect(dr.as_path()).unwrap();
     let pid = c.hello.pid;
-    stop(&dr, &c, pid);
+    stop_by_pid(&dr, pid);
     let c = HostClient::connect(dl.as_path()).unwrap();
     let pid = c.hello.pid;
     stop(&dl, &c, pid);
@@ -306,6 +349,7 @@ fn slow_loopback(d: &Path, pidfile: &Path, delay: u32) -> iketerm_lib::host::rem
     let script = format!("echo $$ > '{}'; sleep {delay}; exec \"$@\"", pidfile.display());
     iketerm_lib::host::remote::HostSpec {
         ssh_command: Some(["sh", "-c", &script, "sh", env!("CARGO_BIN_EXE_iketerm-host"), "proxy", "--data-dir", &d.to_string_lossy()].map(String::from).to_vec()),
+        proof_key: Some(remote_key(d)),
         ..Default::default()
     }
 }
@@ -325,8 +369,8 @@ fn dropping_a_remote_client_ends_the_ssh_child_and_the_host_stays() {
     drop(c);
     wait_for(10, "the ssh child to end", || !alive(ssh));
     assert!(alive(host), "the host went on");
-    let local = HostClient::connect(d.as_path()).unwrap();
-    stop(&d, &local, host);
+    let _ = HostClient::connect(d.as_path()).unwrap();
+    stop_by_pid(&d, host);
 }
 
 /// A Remote stopped while it connects (the first ssh can take seconds) says nothing about that attempt and leaves no ssh behind.
@@ -350,7 +394,7 @@ fn a_remote_stopped_while_it_connects_says_nothing_and_leaves_no_ssh() {
     // the host the proxy started is still there: end it
     let local = HostClient::connect(d.as_path()).unwrap();
     let pid = local.hello.pid;
-    stop(&d, &local, pid);
+    stop_by_pid(&d, pid);
 }
 
 #[cfg(unix)]
@@ -374,7 +418,7 @@ fn a_key_that_ssh_refuses_ends_the_tries_with_what_ssh_said() {
 
 #[test]
 fn a_client_starts_a_host_process_that_keeps_a_session_after_the_client_is_gone() {
-    let d = dir("keep");
+    let d = desktop_dir("keep");
     let first = ensure_host(&d, Path::new(EXE)).expect("a host starts and answers");
     let host_pid = first.hello.pid;
     assert_ne!(host_pid, std::process::id(), "the host is its own process");
@@ -397,7 +441,7 @@ fn a_client_starts_a_host_process_that_keeps_a_session_after_the_client_is_gone(
 
 #[test]
 fn clients_starting_at_once_end_up_on_one_host_and_a_second_host_start_is_not_an_error() {
-    let d = dir("race");
+    let d = desktop_dir("race");
     // Each step is bounded, so that a hang (it was seen twice, once on macOS CI and once here, and not reproduced in 100 runs) says which step.
     let (tx, rx) = std::sync::mpsc::channel();
     for n in 0..3 {
@@ -433,7 +477,7 @@ fn clients_starting_at_once_end_up_on_one_host_and_a_second_host_start_is_not_an
 
 #[test]
 fn a_host_killed_by_hand_is_replaced_by_the_next_client() {
-    let d = dir("crash");
+    let d = desktop_dir("crash");
     let first = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = first.hello.pid;
     drop(first);
@@ -458,7 +502,7 @@ impl Emit for Page {
 
 #[test]
 fn when_the_host_process_dies_the_page_is_told_and_commands_fail_cleanly() {
-    let d = dir("lost");
+    let d = desktop_dir("lost");
     let client = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = client.hello.pid;
     let page = Arc::new(Page::default());
@@ -521,7 +565,7 @@ fn counter() -> Launch {
 
 #[test]
 fn the_app_closes_and_opens_again_and_finds_the_session_with_all_its_output_once() {
-    let d = dir("reopen");
+    let d = desktop_dir("reopen");
     let first = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = first.hello.pid;
     let page1 = Arc::new(Text::default());
@@ -554,7 +598,7 @@ fn the_app_closes_and_opens_again_and_finds_the_session_with_all_its_output_once
 
 #[test]
 fn a_session_that_ignores_hangup_is_stopped_all_the_same_and_the_log_says_so() {
-    let d = dir("force");
+    let d = desktop_dir("force");
     let client = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = client.hello.pid;
     let core = LinkCore::start(client, Arc::new(Text::default()), false);
@@ -573,7 +617,7 @@ fn a_session_that_ignores_hangup_is_stopped_all_the_same_and_the_log_says_so() {
 
 #[test]
 fn the_log_tells_the_life_of_the_host_and_its_session_in_order() {
-    let d = dir("life");
+    let d = desktop_dir("life");
     let client = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = client.hello.pid;
     let core = LinkCore::start(client, Arc::new(Text::default()), false);
@@ -633,15 +677,19 @@ fn real_old_host_with_nothing_running_is_replaced_and_one_with_a_session_is_kept
 
 
 /// Runs `iketerm --adapter-hook <execution> <event>` as Claude Code would: the hook's input on stdin, the folder of the host in the
-/// environment (`env_dir`; none given, the variable is not set). Returns its exit code and how long it took.
+/// environment (`env_dir`; none given, the variable is not set) and the credential of its run (IKE-277; none given, not set). Returns its exit
+/// code and how long it took.
 #[cfg(unix)]
-fn run_hook(env_dir: Option<&Path>, execution: &str, event: &str, input: &str) -> (Option<i32>, Duration) {
+fn run_hook(env_dir: Option<&Path>, credential: Option<&str>, execution: &str, event: &str, input: &str) -> (Option<i32>, Duration) {
     use std::io::Write;
     let mut cmd = Proc::new(EXE);
     cmd.args(["--adapter-hook", execution, event]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    cmd.env_remove("IKETERM_HOST_DIR");
+    cmd.env_remove("IKETERM_HOST_DIR").env_remove("IKETERM_HOOK_CREDENTIAL");
     if let Some(d) = env_dir {
         cmd.env("IKETERM_HOST_DIR", d);
+    }
+    if let Some(c) = credential {
+        cmd.env("IKETERM_HOOK_CREDENTIAL", c);
     }
     let begun = Instant::now();
     let mut child = cmd.spawn().unwrap();
@@ -660,7 +708,9 @@ fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
     let d = desktop_dir("hook");
     let bin = d.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("claude"), "#!/bin/sh\nexec sleep 60\n").unwrap();
+    // the script that stands for Claude keeps the credential the host gave its session, so the test can run the hook program as Claude would
+    let cred_file = d.join("credential.txt");
+    std::fs::write(bin.join("claude"), format!("#!/bin/sh\nprintf '%s' \"$IKETERM_HOOK_CREDENTIAL\" > '{}'\nexec sleep 60\n", cred_file.display())).unwrap();
     std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     // started here, as `ensure_host` would, with that PATH and a SHELL that cannot run (so no login shell's PATH comes first)
     let key = iketerm_lib::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
@@ -693,24 +743,29 @@ fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
     assert_eq!(now().observed, ExecutionObserved::Starting);
 
     // the hook's input holds a prompt: it must not reach the host
-    let (code, _) = run_hook(Some(&d), &id, "SessionStart", r#"{"hook_event_name":"SessionStart","session_id":"sid-hook","prompt":"SECRET-PROMPT"}"#);
+    wait_for(20, "Claude's session to start with its credential", || std::fs::read_to_string(&cred_file).is_ok_and(|c| c.len() >= 32));
+    let cred = std::fs::read_to_string(&cred_file).unwrap();
+    let cred = cred.as_str();
+    let (code, _) = run_hook(Some(&d), Some(cred), &id, "SessionStart", r#"{"hook_event_name":"SessionStart","session_id":"sid-hook","prompt":"SECRET-PROMPT"}"#);
     assert_eq!(code, Some(0));
     wait_for(20, "the run to be going", || now().observed == ExecutionObserved::Running);
     assert_eq!(now().runtime_session.as_deref(), Some("sid-hook"));
-    assert_eq!(run_hook(Some(&d), &id, "Notification", r#"{"notification_type":"permission_prompt","message":"SECRET-PROMPT"}"#).0, Some(0));
+    assert_eq!(run_hook(Some(&d), Some(cred), &id, "Notification", r#"{"notification_type":"permission_prompt","message":"SECRET-PROMPT"}"#).0, Some(0));
     wait_for(20, "the run to wait", || now().run_phase == Some(RunPhase::Waiting));
-    assert_eq!(run_hook(Some(&d), &id, "Stop", "{}").0, Some(0));
+    assert_eq!(run_hook(Some(&d), Some(cred), &id, "Stop", "{}").0, Some(0));
     wait_for(20, "the run to be idle", || now().run_phase == Some(RunPhase::Idle));
 
-    // whatever is wrong, the hook ends with 0 and quickly: no folder in the environment, a folder with no host, garbage on stdin
+    // whatever is wrong, the hook ends with 0 and quickly: no folder in the environment, a folder with no host, garbage on stdin, no credential
+    // (a run an older host started: the hook is silent), a wrong one
     let nowhere = d.join("no-host-here");
-    for (env_dir, input) in [(None, "{}"), (Some(nowhere.as_path()), "{}"), (Some(d.as_path()), "not json at all")] {
-        let (code, took) = run_hook(env_dir, &id, "Stop", input);
+    for (env_dir, credential, input) in [(None, Some(cred), "{}"), (Some(nowhere.as_path()), Some(cred), "{}"), (Some(d.as_path()), Some(cred), "not json at all"), (Some(d.as_path()), None, "{}"), (Some(d.as_path()), Some("0123456789abcdef0123456789abcdef"), "{}")] {
+        let (code, took) = run_hook(env_dir, credential, &id, "Stop", input);
         assert_eq!(code, Some(0));
         assert!(took < Duration::from_secs(10), "{took:?}");
     }
-    // a hook for a run that is not there changes nothing and fails nothing
-    assert_eq!(run_hook(Some(&d), "ex-nope", "Stop", "{}").0, Some(0));
+    // a hook for a run that is not there changes nothing and fails nothing; nor does the credential of this run for another one
+    assert_eq!(run_hook(Some(&d), Some(cred), "ex-nope", "Stop", "{}").0, Some(0));
+    assert_eq!(now().run_phase, Some(RunPhase::Idle), "nothing of the above moved the phase");
 
     let _: Empty = client.call(Command::ExecutionCancel(IdRef { id: id.clone() })).unwrap();
     wait_for(30, "the run to end", || now().observed == ExecutionObserved::Exited);
@@ -729,7 +784,10 @@ fn the_hook_program_tells_a_real_host_what_claude_does_and_never_fails() {
 #[test]
 #[ignore = "runs the real claude with the user's login (haiku, a few thousand tokens)"]
 fn real_claude_interactive_haiku() {
-    let d = desktop_dir("realclaude");
+    // not `desktop_dir`: that one gives the process a home with no login (the keychain guard), and this run needs the user's own Claude login
+    let d = TestDir(std::env::temp_dir().join(format!("ikp-realhaiku-{}", std::process::id() % 100000)));
+    let _ = std::fs::remove_dir_all(&d.0);
+    iketerm_lib::host_proto::proof::DesktopKey::ensure(&d, "local").unwrap();
     let client = ensure_host(&d, Path::new(EXE)).unwrap();
     let pid = client.hello.pid;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_string_lossy().into_owned();
@@ -741,7 +799,8 @@ fn real_claude_interactive_haiku() {
         session: Some("real-int".into()),
         cols: Some(100),
         rows: Some(30),
-        argv: ["claude", "--model", "claude-haiku-5-5", "--permission-mode", "default", "Reply with the single word pong. Do not use any tool."].map(String::from).to_vec(),
+        // no prompt in the command (an interactive run takes flags only, IKE-274): it is typed into the terminal once Claude has started
+        argv: ["claude", "--model", "claude-haiku-5-5", "--permission-mode", "default"].map(String::from).to_vec(),
         // as the Desktop starts a tab: not a Claude inside a Claude, and no API key
         env_remove: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_API_KEY"].map(String::from).to_vec(),
         ..Default::default()
@@ -761,6 +820,8 @@ fn real_claude_interactive_haiku() {
     wait_for(120, "SessionStart: the run going with Claude's own session id", || now().observed == ExecutionObserved::Running);
     println!("session id of Claude: {:?}", now().runtime_session);
     assert!(now().runtime_session.as_deref().is_some_and(|s| s.len() >= 8), "{:?}", now());
+    std::thread::sleep(Duration::from_secs(4));
+    let _: Empty = client.call(Command::Write(Write { session: "real-int".into(), data: "Reply with the single word pong. Do not use any tool.\r".into() })).unwrap();
     wait_for(180, "Stop: the run idle after the answer", || now().run_phase == Some(RunPhase::Idle));
     println!("events: {:#?}", phases());
     let _: Empty = client.call(Command::ExecutionCancel(IdRef { id })).unwrap();
@@ -792,7 +853,7 @@ fn a_real_ssh_reaches_the_host_and_the_host_stays() {
     drop(c);
     let local = HostClient::connect(d.as_path()).expect("the host stays after ssh ends");
     assert_eq!(local.hello.pid, pid);
-    stop(&d, &local, pid);
+    stop_by_pid(&d, pid);
 }
 
 /// By hand, never in CI (IKE-162): the same real `ssh` and `sshd` as above, and through them one real `claude` (haiku, one read-only step) in a
@@ -843,6 +904,6 @@ fn a_real_claude_runs_a_workflow_on_the_host_behind_a_real_ssh() {
     assert_eq!(got.state, RunState::Done, "{got:?}");
     let pid = c.hello.pid;
     drop(c);
-    let local = HostClient::connect(d.as_path()).unwrap();
-    stop(&d, &local, pid);
+    let _ = HostClient::connect(d.as_path()).unwrap();
+    stop_by_pid(&d, pid);
 }

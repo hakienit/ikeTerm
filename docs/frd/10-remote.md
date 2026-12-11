@@ -29,7 +29,7 @@ Ngoài phạm vi:
 
 ### FR-R1. Đường nối SSH
 
-- Desktop chạy `ssh … iketerm-host proxy` trên máy kia. Giao thức của host đi qua stdin và stdout của ssh. `proxy` đưa token của host vào lệnh `hello` trên máy đó.
+- Desktop chạy `ssh … iketerm-host proxy` trên máy kia. Giao thức của host đi qua stdin và stdout của ssh. `proxy` đưa token của host vào lệnh `hello` trên máy đó. Kết nối này chỉ có token nên chỉ đọc; chỉ Desktop đã chứng minh bằng khóa riêng cho host đó mới mở terminal hay việc (H5, IKE-277).
 - Lệnh ssh dùng `BatchMode=yes`: ssh không bao giờ hỏi gì. Khóa phải dùng được không cần nhập, qua ssh-agent hoặc tệp khóa.
 - ikeTerm không bao giờ nới việc kiểm khóa máy chủ. Khóa máy chủ chưa biết thì bị từ chối; người dùng chạy `ssh` một lần bằng tay.
 - Giá trị mà ssh có thể hiểu nhầm thành tùy chọn hay lệnh thứ hai bị từ chối.

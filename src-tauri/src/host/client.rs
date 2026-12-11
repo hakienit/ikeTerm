@@ -100,6 +100,13 @@ impl HostClient {
         Ok(c)
     }
 
+    /// The hook of an interactive run: says `hello` with the run's credential as the token (IKE-277). It never reads `host.json`, so it never
+    /// holds the host's token; the folder only tells it where the host's socket is.
+    pub fn connect_hook(dir: &Path, credential: &str, answer_within: Duration) -> Result<HostClient, ClientError> {
+        let stream = Arc::new(transport::connect(dir).map_err(|e| ClientError::NoHost(e.to_string()))?);
+        Self::over(Box::new(Shared(stream.clone())), Box::new(Shared(stream)), Box::new(()), credential.into(), answer_within, CLIENT_HOOK)
+    }
+
     /// Signs the nonce of the hello with `key`, when the host asks for a proof.
     pub fn prove(&mut self, key: &crate::host_proto::proof::DesktopKey) {
         let Some(nonce) = self.hello.nonce.clone().filter(|_| self.hello.caps.iter().any(|c| c == CAP_DESKTOP_PROOF)) else { return };

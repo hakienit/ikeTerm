@@ -97,7 +97,7 @@ Ngoài phạm vi:
 - Không thử lại.
 - AC:
   - Bước chỉ chạy sau các bước nó chờ, và Plan kết thúc `done`: `an_approved_plan_runs_its_steps_after_the_steps_they_wait_for_and_ends_done`.
-  - Bước lỗi làm Plan lỗi; mọi client hủy được Plan đang chạy: `a_failing_step_fails_the_plan_and_a_plan_can_be_cancelled_by_any_client_while_it_runs`.
+  - Bước lỗi làm Plan lỗi; chỉ Desktop đã chứng minh hủy được Plan đang chạy (H5, IKE-277): `a_failing_step_fails_the_plan_and_a_plan_is_cancelled_by_the_desktop_only_while_it_runs`.
   - Plan đang chạy khi host dừng được host sau cho kết thúc `failed`: `a_plan_that_was_running_when_the_host_stopped_is_failed_by_the_next_host`.
 
 ### FR-RT6. Lần chạy quy trình

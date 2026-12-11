@@ -16,6 +16,7 @@ pub mod monitor_parse;
 pub mod grant;
 pub mod plan;
 pub mod proxy;
+pub mod roles;
 pub mod remote;
 pub mod workflow;
 pub mod steprun;

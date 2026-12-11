@@ -112,7 +112,7 @@ pub fn compose(task: &Task, g: &Grant, a: &ExecutionStart, runtime: &str, mode: 
         let k = k.to_ascii_uppercase();
         // home and the config folders (IKE-274): Claude would load the user scope, hooks and MCP servers of a folder a run can write
         let home = ["HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"].contains(&k.as_str());
-        home || k == "PATH" || k == "LD_PRELOAD" || k.starts_with("NODE_") || k.starts_with("DYLD_") || k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC")
+        home || k == "PATH" || k == "LD_PRELOAD" || k.starts_with("NODE_") || k.starts_with("DYLD_") || k.starts_with("CLAUDE") || k.starts_with("ANTHROPIC") || k.starts_with("IKETERM_")
     }) {
         return Err(format!("the variable {k} is outside a grant"));
     }
@@ -309,7 +309,7 @@ mod tests {
     fn an_account_and_the_variables_that_change_what_runs_are_outside_a_grant() {
         let g = Grant::default();
         let with = |k: &str| ExecutionStart { env: [(k.to_string(), "x".to_string())].into(), ..start() };
-        for k in ["PATH", "path", "NODE_OPTIONS", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "HOME", "home", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
+        for k in ["PATH", "path", "NODE_OPTIONS", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "HOME", "home", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "IKETERM_HOOK_CREDENTIAL", "IKETERM_HOST_DIR", "iketerm_x"] {
             assert!(compose(&task(), &g, &with(k), "claude", RunMode::Headless).unwrap_err().contains("outside a grant"), "{k}");
         }
         assert!(compose(&task(), &g, &with("MY_FLAG"), "claude", RunMode::Headless).is_ok());

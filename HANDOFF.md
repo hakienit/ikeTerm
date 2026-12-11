@@ -61,6 +61,15 @@
 
 **ikeTerm Dev (2026-12-01):** bản riêng để code ikeTerm, không đụng bản release. `src-tauri/tauri.dev.conf.json` đổi tên "ikeTerm Dev", identifier `vn.ikeha.iketerm.dev`, tắt artifact updater. `npm run build:dev` dựng `src-tauri/target/debug/bundle/macos/ikeTerm Dev.app` (bản debug nên dữ liệu ở `~/.iketerm-dev`, tách khỏi `~/.iketerm`); `npm run dev:app` chạy `tauri dev` cùng cấu hình. Cờ `VITE_IKETERM_DEV=1` (`src/lib/dev.ts`, `IS_DEV_APP`): không kiểm cập nhật, mục Tài khoản chỉ nói dùng tài khoản hệ thống, `claudeAccountNow` luôn null. Rust: `account_add` và `device_import` từ chối khi identifier kết thúc `.dev` (`accounts::is_dev_app`). Đã dựng và mở thử với `HOME` riêng: chạy, ghi `.iketerm-dev`. Chưa có test e2e riêng cho nhánh dev (cờ đặt lúc build).
 
+## Mới nhất (2026-12-11): giai đoạn H (làm cứng) H2a đến H5 (IKE-271 đến IKE-277)
+
+H2a, H2b, H2c, H3 và H4 đã push, CI xanh cả ba nền tảng (H4 ở `e79eaec`). H5 (IKE-277: vai của kết nối host, credential riêng cho hook) đã build và soát, chưa commit tại thời điểm viết. Chi tiết: `docs/h2c-read-fence-spec.md`, `docs/h3-bot-approval-spec.md`, `docs/h4-key-store-spec.md`, `docs/h5-host-roles-spec.md`, và các `docs/h*-qa-steps.md` cho vòng QA cuối phase.
+
+- **Chưa đóng:** IKE-271 đến IKE-276 chờ lời của PM; IKE-272/273 chờ vòng QA push thật; IKE-299 (Linux Secret Service) mới chỉ có kế hoạch; H6 (IKE-290) chưa bắt đầu.
+- **Đừng chạy `npm run dev:relaunch` trước khi chép `~/.iketerm-dev/secrets.json` ra chỗ khác:** lần chạy đầu sẽ chuyển token thật vào keychain.
+- **H3:** từ bản sau 0.0.18 (0.0.19; H3 `de9b843` chưa nằm trong 0.0.18) duyệt bằng mã hay nút trên Discord không còn; duyệt ở tab Tình hình của trang điện thoại hoặc trong app.
+- **H5:** bản host cũ chưa có vai vẫn chạy, Cài đặt cảnh báo; hook của run do host cũ mở im lặng. Trên máy Desktop, tiến trình không bị hàng rào vẫn đọc được `desktop-keys/local.key`.
+
 ## Mới nhất (2026-12-10): ikeTerm có đội agent riêng, bỏ LES (IKE-294, đã push, CI xanh)
 
 Commit `4f60deb` trên `main`. Ghi chú: phần đầu file này dừng ở 2026-12-01; các việc từ 12-02 đến 12-10 (Product Goal v2/v3, P0 đến P9, IKE-269, IKE-271, IKE-291) nằm trong `docs/` và Linear, chưa tóm lại ở đây.

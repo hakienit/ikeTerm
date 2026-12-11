@@ -2733,6 +2733,12 @@ export const en: Record<string, string> = {
   "Desktop này không chứng minh được với host: {why}": "This Desktop could not prove itself to the host: {why}",
   "Desktop này chưa có khóa. Mở lại ikeTerm để tạo khóa.": "This Desktop has no key yet. Open ikeTerm again to make one.",
   "Desktop này chưa duyệt được trên host này": "This Desktop cannot approve on this host yet",
+  "dừng host (pid {pid})": "stop the host (pid {pid})",
+  "dừng host": "stop the host",
+  "Host này từ bản ikeTerm cũ, chưa có vai trò. Nó chỉ tự dừng sau 10 phút không có kết nối, terminal, lần chạy, trang điện thoại hay monitor nào, và không bao giờ nếu được mở bằng --resident; một ikeTerm đang kết nối giữ nó sống. Dừng các terminal và lần chạy của nó, rồi thoát ikeTerm và mở lại sau thời gian đó, hoặc {stop} rồi mở lại ikeTerm.":
+    "This host comes from an older ikeTerm and has no roles. It stops by itself only after 10 minutes with no connection, terminal, run, phone page or monitor, and never when it was started with --resident; a connected ikeTerm keeps it alive. Stop its terminals and runs, then quit ikeTerm and open it again after that time, or {stop} and open ikeTerm again.",
+  "Để khôi phục: {stop} khi không còn gì chạy trên nó, xóa các tệp sau, rồi mở lại ikeTerm.":
+    "To recover: {stop} when nothing runs on it, remove these files, then open ikeTerm again.",
   "Bỏ Desktop {name} khỏi host này? Lần kết nối sau của nó sẽ không duyệt được nữa, cho tới khi được nhận lại.":
     "Remove the Desktop {name} from this host? From its next connection it cannot approve, until it is accepted again.",
   "Bỏ Desktop": "Remove Desktop",

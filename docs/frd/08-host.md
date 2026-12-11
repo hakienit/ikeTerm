@@ -77,6 +77,32 @@ Ngoài phạm vi:
   - Desktop chỉ là Desktop khi đã ký; khóa thứ hai chờ khóa đầu chấp nhận. Rust: `a_desktop_is_the_desktop_only_once_it_signs_and_a_second_key_waits_for_the_first_to_accept_it`.
   - Khóa đầu được chấp nhận, khóa sau chờ; bằng chứng sai hay tệp hỏng không chấp nhận ai. Rust: `the_first_key_is_accepted_a_later_one_waits_and_a_bad_proof_or_file_accepts_nobody`.
 
+### FR-H3b. Vai của kết nối (H5, IKE-277)
+
+- Mỗi lệnh của host có một vai trong một `match` đầy đủ (`host/roles.rs`): thêm lệnh mà không gán vai thì không biên dịch được.
+- Ba vai:
+  - **Desktop đã chứng minh:** mọi lệnh. Chứng minh bị xóa khóa thì quyền mất ngay, kể cả đầu ra terminal và nội dung cổng push đang đẩy tới nó.
+  - **Chỉ token (không chứng minh):** chỉ đọc. `spawn`, `write`, `kill`, `attach`, `shutdown`, hủy việc, đọc log và `task.get` đều cần chứng minh. Mọi đường đẩy có cùng vai với đường kéo: `task.watch` bỏ phần `push` của cổng cho kết nối chưa chứng minh.
+  - **Hook của một lần chạy:** chỉ `runtime.event`, chỉ cho lần chạy của nó.
+- Hook không còn đọc `host.json` hay token đầy đủ. Mỗi lần chạy có một credential ngẫu nhiên 128 bit, đặt trong biến `IKETERM_HOOK_CREDENTIAL` của đúng lần chạy đó, chết khi lần chạy kết thúc hay host khởi động lại, không vào log, sự kiện, argv hay danh sách phiên. Một request không đặt được biến `IKETERM_*`.
+- Giao thức giữ `PROTO` 1; cap `roles` báo host có vai. Desktop mới với host cũ vẫn chạy và Cài đặt cảnh báo host chưa có vai; Desktop cũ (từ 0.0.15) chứng minh ngay sau `hello` nên không mất gì với host mới. Run do host cũ mở có hook im lặng.
+- Giới hạn: tiến trình không bị hàng rào trên máy của Desktop vẫn đọc được khóa Desktop (`desktop-keys/local.key`); H5 chặn thứ chỉ có token hay credential, không chặn tiến trình đó.
+- AC:
+  - Kết nối chỉ có token bị từ chối mọi lệnh của Desktop và host không đổi. Rust: `a_connection_with_only_the_token_is_refused_every_desktop_command_and_the_host_is_unchanged`.
+  - Desktop đã chứng minh giữ mọi lệnh và không được gửi sự kiện của hook. Rust: `a_proven_desktop_keeps_every_command_and_is_refused_the_hooks_event`.
+  - Hook có credential báo đúng lần chạy của nó và không làm được gì khác. Rust: `a_hook_with_the_credential_of_its_run_reports_that_run_and_nothing_else_is_open_to_it`.
+  - Credential hết hiệu lực khi lần chạy kết thúc, dù kết thúc cách nào, và sau khi host khởi động lại. Rust: `a_credential_is_refused_once_its_run_has_ended_however_it_ended_and_after_a_restart`.
+  - Credential đi tới tiến trình con của lần chạy thật, không bị request ghi đè. Rust: `an_interactive_run_through_the_real_launch_has_the_credential_in_its_child_and_a_headless_one_has_neither`.
+  - Desktop được nhận khi đang nối dùng được ngay; bị gỡ khóa thì mất quyền. Rust: `a_desktop_accepted_while_connected_works_at_once_and_one_removed_loses_its_rights_at_once`.
+  - Kết nối đang xem danh sách đúng lúc khóa của nó bị gỡ quay về chỉ đọc và không làm host treo. Rust: `a_connection_that_looks_at_the_list_while_its_key_is_being_removed_comes_back_as_a_reader`.
+  - Nội dung cổng push chỉ đẩy tới Desktop; Desktop bị gỡ khóa bị cắt khi không gửi thêm lệnh nào. Rust: `a_push_gates_text_is_pushed_to_the_desktop_only_and_a_removed_desktop_is_cut_off_with_no_command_of_its_own`.
+  - Hello giao thức khác không tắt host đang có monitor chạy. Rust: `a_hello_of_another_protocol_does_not_end_a_host_that_has_a_monitor_on_and_nothing_else_running`.
+  - Desktop cũ với host mới vẫn chạy. Rust: `an_old_desktop_against_a_new_host_keeps_working`.
+  - Desktop mới với host cũ vẫn chạy. Rust: `a_new_desktop_against_an_old_host_keeps_working`.
+  - Host mới trên thư mục do bản cũ để lại nhận Desktop của nó ngay. Rust: `a_new_host_over_the_folder_an_older_release_left_accepts_its_desktop_at_once`.
+  - Desktop có khóa hỏng hay host không giữ khóa thì chỉ đọc và host vẫn chạy. Rust: `a_desktop_with_a_damaged_key_or_one_the_host_does_not_hold_is_read_only_and_the_host_stays`.
+  - Trạng thái Desktop nói host có vai không, pid và các tệp khôi phục khóa. Rust: `the_status_of_a_desktop_says_if_the_host_has_roles_its_pid_and_the_files_that_recover_a_lost_key`.
+
 ### FR-H4. Nhật ký sự kiện
 
 - Nhật ký nằm ở `events/YYYY-MM-DD.jsonl`, mỗi ngày (giờ máy) một tệp, chỉ ghi thêm.

@@ -18,6 +18,15 @@ pub const HOOK_FLAG: &str = "--adapter-hook";
 pub const HOOK_EVENTS: [&str; 5] = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop"];
 /// The folder of the host, in the environment of the session: the hook finds the host there.
 pub const HOST_DIR_ENV: &str = "IKETERM_HOST_DIR";
+/// The credential of one interactive run (IKE-277): the only thing the hook shows the host. In the environment of the session only: never in
+/// an argument, a settings file, a log or an answer. A request cannot set it: the host sets it last.
+pub const HOOK_CREDENTIAL_ENV: &str = "IKETERM_HOOK_CREDENTIAL";
+
+/// Takes both variables of the hook out of `env`, whatever the case of their names (Windows has none): what a request put there is never the
+/// value the session gets.
+pub fn strip_own_env(env: &mut std::collections::BTreeMap<String, String>) {
+    env.retain(|k, _| !(k.eq_ignore_ascii_case(HOOK_CREDENTIAL_ENV) || k.eq_ignore_ascii_case(HOST_DIR_ENV)));
+}
 
 /// `word` as one word of the shell Claude runs a hook with. Unix: in single quotes, where nothing expands (a quote in it is closed, escaped
 /// and opened again). Windows: in double quotes, which a path cannot contain, and which `cmd` and a POSIX shell both read.
@@ -79,6 +88,10 @@ struct Run {
     sink: Arc<dyn RunSink>,
     /// The phase last told, so a hook that repeats it says nothing.
     phase: Mutex<Option<RunState>>,
+    /// The credential of the run (IKE-277), in memory only and alive as long as this entry of `Runs`. None: the run has no hook to trust.
+    credential: Option<String>,
+    /// Whether a runtime session id was told: the first one stays, a later `SessionStart` (a forged one too) does not replace it.
+    told: Mutex<bool>,
 }
 
 impl Run {
@@ -101,8 +114,15 @@ impl Runs {
         let Some(run) = self.0.lock().unwrap().get(execution).cloned() else { return false };
         match (e.event.as_str(), e.notification_type.as_deref()) {
             ("SessionStart", _) => {
-                *run.phase.lock().unwrap() = Some(RunState::Running);
-                run.sink.event(RunEvent::Started { runtime_session: e.session_id.clone(), version: None });
+                let mut told = run.told.lock().unwrap();
+                // the first id stays; and a repeat that tells nothing new (no id, already Running) is not logged
+                if *told || (e.session_id.is_none() && *run.phase.lock().unwrap() == Some(RunState::Running)) {
+                    run.phase(RunState::Running);
+                } else {
+                    *told = e.session_id.is_some();
+                    *run.phase.lock().unwrap() = Some(RunState::Running);
+                    run.sink.event(RunEvent::Started { runtime_session: e.session_id.clone(), version: None });
+                }
             }
             ("UserPromptSubmit", _) => run.phase(RunState::Running),
             ("PermissionRequest", _) | ("Notification", Some("permission_prompt")) => run.phase(RunState::Waiting),
@@ -110,6 +130,20 @@ impl Runs {
             _ => {}
         }
         true
+    }
+
+    /// The execution whose credential this is. Every run is compared, so the time says nothing about which one matched (IKE-277).
+    pub fn hook_owner(&self, credential: &str) -> Option<String> {
+        if credential.is_empty() {
+            return None;
+        }
+        let mut found = None;
+        for (execution, run) in self.0.lock().unwrap().iter() {
+            if run.credential.as_deref().is_some_and(|c| crate::host_proto::auth::token_eq(c, credential)) {
+                found = Some(execution.clone());
+            }
+        }
+        found
     }
 }
 
@@ -276,10 +310,17 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, f
         plain(account, "the account folder", 4096)?;
         spawn.env.entry("CLAUDE_CONFIG_DIR".into()).or_insert_with(|| account.clone());
     }
+    // a request never chooses the hook's variables (IKE-277): they are set below, last, or the session has none
+    strip_own_env(&mut spawn.env);
     let mut go: Option<PathBuf> = None;
+    let mut credential = None;
     if let (Some(dir), Some(st)) = (&adapter.data_dir, fence) {
-        spawn.env.insert(HOST_DIR_ENV.into(), dir.to_string_lossy().into_owned());
         super::sandbox::pin_home(&mut spawn.env);
+        // one per run, 128 bits from the operating system; `insert`, never `or_insert`, and after `pin_home`
+        let token = crate::host_proto::auth::new_token().map_err(|e| RuntimeError::Spawn(format!("no random credential for the hook: {e}")))?;
+        spawn.env.insert(HOST_DIR_ENV.into(), dir.to_string_lossy().into_owned());
+        spawn.env.insert(HOOK_CREDENTIAL_ENV.into(), token.clone());
+        credential = Some(token);
         // as a headless run (IKE-274): git without the global config, the host's identity, the Desktop's own values first
         let cwd = spawn.cwd.clone().unwrap_or_else(|| req.cwd.clone());
         for (k, v) in super::sandbox::git_env(super::sandbox::fences(st), Path::new(&cwd), req.git_common.as_deref().map(Path::new)) {
@@ -316,7 +357,7 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, f
         super::drop_go(&go);
         return Err(RuntimeError::Invalid(why));
     }
-    let run = Arc::new(Run { sink: sink.clone(), phase: Mutex::new(None) });
+    let run = Arc::new(Run { sink: sink.clone(), phase: Mutex::new(None), credential, told: Mutex::new(false) });
     // Known before the session starts: a hook may come before `spawn` returns.
     adapter.runs.0.lock().unwrap().insert(req.execution.clone(), run);
     if let Err(e) = sessions.spawn(&spawn) {
@@ -488,7 +529,14 @@ mod tests {
     fn data_off() -> PathBuf {
         let d = std::env::temp_dir().join(format!("ikint-off-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("sandbox.json"), r#"{"off":true,"domains":[]}"#).unwrap();
+        // written whole or not at all: tests run at once and read this file while another asks for the folder
+        let f = d.join("sandbox.json");
+        if !f.exists() {
+            let tmp = d.join(format!("sandbox.{:?}.tmp", std::thread::current().id()));
+            std::fs::write(&tmp, r#"{"off":true,"domains":[]}"#).unwrap();
+            let _ = std::fs::rename(&tmp, &f);
+            let _ = std::fs::remove_file(&tmp);
+        }
         d
     }
 
@@ -731,6 +779,116 @@ mod tests {
             ]
         );
         assert!(!a.hook("another", &hook("Stop", None)), "a hook of a run this adapter does not have is not taken");
+    }
+
+    fn credential_of(t: &Terminals, session: &str) -> String {
+        let spawned = t.spawned.lock().unwrap().iter().find(|s| s.session == session).cloned().expect("the session started");
+        spawned.env.get(HOOK_CREDENTIAL_ENV).cloned().expect("a credential in the environment of the session")
+    }
+
+    fn request_of(execution: &str, session: &str) -> RunRequest {
+        let mut r = request(session);
+        r.execution = execution.into();
+        r
+    }
+
+    /// IKE-277 (AC6, AC14): each run gets a credential of its own, at least 128 bits, in its environment only, and the host finds the run by it.
+    #[test]
+    fn each_interactive_run_gets_its_own_credential_in_its_environment_only() {
+        let t = Arc::new(Terminals::default());
+        let a = adapter(&t);
+        a.start(request_of("ex-a", "tab-a"), Arc::new(Collect::default())).unwrap();
+        a.start(request_of("ex-b", "tab-b"), Arc::new(Collect::default())).unwrap();
+        let (ca, cb) = (credential_of(&t, "tab-a"), credential_of(&t, "tab-b"));
+        assert!(ca.len() >= 32 && cb.len() >= 32 && ca.chars().all(|c| c.is_ascii_hexdigit()), "{ca}");
+        assert_ne!(ca, cb);
+        assert_eq!((a.hook_owner(&ca), a.hook_owner(&cb)), (Some("ex-a".into()), Some("ex-b".into())));
+        // no other value of a session's environment, argument or settings holds a credential that is not its own
+        for (session, own, other) in [("tab-a", &ca, &cb), ("tab-b", &cb, &ca)] {
+            let spawned = t.spawned.lock().unwrap().iter().find(|s| s.session == session).cloned().unwrap();
+            assert_eq!(spawned.env.values().filter(|v| v.contains(own.as_str())).count(), 1, "the credential is in one variable");
+            assert!(spawned.env.values().all(|v| !v.contains(other.as_str())));
+            assert!(spawned.argv.iter().all(|x| !x.contains(own.as_str()) && !x.contains(other.as_str())), "never in an argument or in --settings");
+            assert_eq!(spawned.env.get(HOST_DIR_ENV), Some(&data_off().to_string_lossy().into_owned()));
+        }
+        // a string that is not a credential finds no run, and the empty one never does
+        for wrong in ["", " ", "x", &ca[..ca.len() - 1], &format!("{ca}0")] {
+            assert_eq!(a.hook_owner(wrong), None, "{wrong:?}");
+        }
+    }
+
+    /// IKE-277 (AC10, unit part): a credential dies with its run, however the run ends or fails to start.
+    #[test]
+    fn a_credential_is_dead_once_its_run_has_ended_or_did_not_start() {
+        let t = Arc::new(Terminals::default());
+        let a = adapter(&t);
+        let sink = Arc::new(Collect::default());
+        a.start(request_of("ex-e", "tab-e"), sink.clone()).unwrap();
+        let credential = credential_of(&t, "tab-e");
+        assert_eq!(a.hook_owner(&credential), Some("ex-e".into()));
+        t.end("tab-e", Some(0));
+        sink.wait_finished();
+        assert_eq!(a.hook_owner(&credential), None);
+        let refused = Arc::new(Terminals { refuse: true, ..Default::default() });
+        let b = adapter(&refused);
+        assert!(b.start(request_of("ex-f", "tab-f"), Arc::new(Collect::default())).is_err());
+        assert!(refused.spawned.lock().unwrap().is_empty() && b.hook_owner("").is_none());
+    }
+
+    /// IKE-277 (AC16d): a request that names the hook's variables does not choose their values; without a data folder the session has neither.
+    #[test]
+    fn a_request_cannot_set_the_credential_or_the_host_folder_of_a_session() {
+        let t = Arc::new(Terminals::default());
+        let a = adapter(&t);
+        let mut req = request_of("ex-r", "tab-r");
+        let env = &mut req.interactive.as_mut().unwrap().env;
+        for k in [HOOK_CREDENTIAL_ENV, "iketerm_hook_credential", HOST_DIR_ENV, "iketerm_host_dir"] {
+            env.insert(k.into(), "FORGED".into());
+        }
+        a.start(req, Arc::new(Collect::default())).unwrap();
+        let spawned = t.spawned.lock().unwrap()[0].clone();
+        let credential = credential_of(&t, "tab-r");
+        assert_ne!(credential, "FORGED");
+        assert_eq!(spawned.env.get(HOST_DIR_ENV), Some(&data_off().to_string_lossy().into_owned()));
+        assert!(spawned.env.values().all(|v| v != "FORGED") && spawned.env.len() == spawned.env.keys().map(|k| k.to_ascii_lowercase()).collect::<std::collections::HashSet<_>>().len());
+        // no data folder: the host sets neither, and a forged value does not pass either
+        let t = Arc::new(Terminals::default());
+        let launcher = Launcher { program: "claude".into(), lead: vec![] };
+        let bare = ClaudeAdapter::with_launcher(launcher, None).with_sessions(t.clone(), None, Some("/bin/iketerm".into()));
+        let mut req = request_of("ex-s", "tab-s");
+        req.interactive.as_mut().unwrap().env.insert(HOOK_CREDENTIAL_ENV.into(), "FORGED".into());
+        bare.start(req, Arc::new(Collect::default())).unwrap();
+        let env = t.spawned.lock().unwrap()[0].env.clone();
+        assert!(!env.contains_key(HOOK_CREDENTIAL_ENV) && !env.contains_key(HOST_DIR_ENV), "{env:?}");
+        assert_eq!(bare.hook_owner("FORGED"), None);
+    }
+
+    /// IKE-277 (AC16e): a second `SessionStart` keeps the first session id and says nothing the phase already says.
+    #[test]
+    fn a_second_session_start_keeps_the_first_session_id_and_an_unchanged_phase_is_not_told() {
+        let t = Arc::new(Terminals::default());
+        let a = adapter(&t);
+        let sink = Arc::new(Collect::default());
+        a.start(request("tab-1"), sink.clone()).unwrap();
+        let start = |id: &str| HookEvent { event: "SessionStart".into(), session_id: Some(id.into()), notification_type: None };
+        assert!(a.hook("ex-9", &start("first")));
+        assert!(a.hook("ex-9", &start("forged")));
+        assert!(a.hook("ex-9", &hook("Stop", None)));
+        assert!(a.hook("ex-9", &start("forged-2")), "a later start sets Running again");
+        assert!(a.hook("ex-9", &start("forged-3")));
+        assert_eq!(
+            sink.all(),
+            [RunEvent::Started { runtime_session: Some("first".into()), version: None }, RunEvent::State(RunState::Idle), RunEvent::State(RunState::Running)]
+        );
+        // a start that names no session, told twice, is told once
+        let t = Arc::new(Terminals::default());
+        let a = adapter(&t);
+        let sink = Arc::new(Collect::default());
+        a.start(request("tab-2"), sink.clone()).unwrap();
+        let bare = HookEvent { event: "SessionStart".into(), session_id: None, notification_type: None };
+        a.hook("ex-9", &bare);
+        a.hook("ex-9", &bare);
+        assert_eq!(sink.all(), [RunEvent::Started { runtime_session: None, version: None }]);
     }
 
     #[test]

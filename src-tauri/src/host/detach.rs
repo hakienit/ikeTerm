@@ -1,5 +1,6 @@
 //! Starts the host as a process that outlives the one starting it. Proven on macOS, Linux and Windows by the W0 spike
 //! (`spikes/host-detach`, docs/p0-host-spec.md section 17).
+use super::runtime::claude::interactive::{HOOK_CREDENTIAL_ENV, HOST_DIR_ENV};
 use std::fs::OpenOptions;
 use std::io;
 use std::path::Path;
@@ -10,6 +11,8 @@ pub fn host_command(exe: &Path, dir: &Path) -> io::Result<Command> {
     std::fs::create_dir_all(dir)?;
     let log = OpenOptions::new().create(true).append(true).open(dir.join("host.log"))?;
     let mut cmd = Command::new(exe);
+    // a host started from inside a run must not pass the run's hook variables on to the terminals it opens (IKE-277)
+    cmd.env_remove(HOOK_CREDENTIAL_ENV).env_remove(HOST_DIR_ENV);
     cmd.arg("--host").arg("--data-dir").arg(dir).stdin(Stdio::null()).stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
     Ok(cmd)
 }
@@ -64,4 +67,24 @@ fn reap(mut child: std::process::Child) {
     std::thread::spawn(move || {
         let _ = child.wait();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// IKE-277 (AC16d): a host started from inside a run passes neither hook variable on.
+    #[test]
+    fn a_host_is_started_without_the_hook_variables_of_the_run_that_started_it() {
+        let dir = std::env::temp_dir().join(format!("ikdet-{}", std::process::id()));
+        let cmd = host_command(Path::new("/bin/iketerm"), &dir).unwrap();
+        let removed: Vec<_> = cmd.get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+        assert!(removed.contains(&"IKETERM_HOOK_CREDENTIAL".to_string()) && removed.contains(&"IKETERM_HOST_DIR".to_string()), "{removed:?}");
+        // a folder that cannot be made is an error, not a panic
+        let file = std::env::temp_dir().join(format!("ikdet-file-{}", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        assert!(host_command(Path::new("/bin/iketerm"), &file.join("sub")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&file);
+    }
 }

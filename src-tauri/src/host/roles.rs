@@ -1,0 +1,210 @@
+//! Who may send which command (IKE-277, docs/h5-host-roles-spec.md section 8). A connection has one role, which the host decides from what the
+//! connection showed, never from the `client` it says:
+//!
+//! - Desktop: it proved a key `desktops.json` accepts. Every command.
+//! - Hook of one run: its `hello` showed that run's credential. `runtime.event` of that run, nothing else.
+//! - Read-only: it showed the host token and nothing more (a Desktop that has not proved, or whose key waits, is one). The commands marked
+//!   `Need::Read`.
+//!
+//! `need` is one exhaustive `match`: a new `Command` has no role until someone writes its line, so it does not compile before that.
+use crate::host_proto::Command;
+
+/// What a command asks of the connection that sends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// A proven Desktop.
+    Desktop,
+    /// The hook of the run the command names.
+    Hook,
+    /// Any connection that passed `hello`, but a hook.
+    Read,
+}
+
+/// The role of a command. Read-only are the ones that move nothing and carry no user text beyond what the lists cut: `detach` (its own
+/// connection's attachment), `list`, `task.list`, `task.watch` (what is pushed follows its pull twin, see `server`), `plan.list`,
+/// `workflow.list`, `wfrun.list`. Everything else that is not the hook's `runtime.event` is the Desktop's.
+pub fn need(cmd: &Command) -> Need {
+    match cmd {
+        // the first frame, and the one command that changes who a connection is (the gate lets it through, `serve` answers it)
+        Command::Hello(_) | Command::DesktopProve(_) => Need::Read,
+        Command::Detach(_) | Command::List(_) | Command::TaskList(_) | Command::TaskWatch(_) | Command::PlanList(_) | Command::WorkflowList(_) | Command::WfRunList(_) => Need::Read,
+        Command::RuntimeEvent(_) => Need::Hook,
+        Command::Spawn(_)
+        | Command::Write(_)
+        | Command::Resize(_)
+        | Command::Attach(_)
+        | Command::Kill(_)
+        | Command::EventsTail(_)
+        | Command::EventsPage(_)
+        | Command::Shutdown(_)
+        | Command::TaskCreate(_)
+        | Command::TaskGet(_)
+        | Command::TaskCancel(_)
+        | Command::ExecutionStart(_)
+        | Command::ExecutionCancel(_)
+        | Command::GateList(_)
+        | Command::GateDecide(_)
+        | Command::GatePushEdit(_)
+        | Command::GatePushRetry(_)
+        | Command::PlanPropose(_)
+        | Command::PlanGet(_)
+        | Command::PlanDecide(_)
+        | Command::PlanCancel(_)
+        | Command::RoleSave(_)
+        | Command::RoleList(_)
+        | Command::RoleDelete(_)
+        | Command::WorkflowSave(_)
+        | Command::WorkflowGet(_)
+        | Command::WorkflowDelete(_)
+        | Command::WorkflowExport(_)
+        | Command::WorkflowImport(_)
+        | Command::ExtensionInstall(_)
+        | Command::ExtensionList(_)
+        | Command::ExtensionRemove(_)
+        | Command::ExtensionPanel(_)
+        | Command::FrameworkImport(_)
+        | Command::WfRunStart(_)
+        | Command::WfRunGet(_)
+        | Command::WfRunCancel(_)
+        | Command::WfRunResume(_)
+        | Command::WfRunStageDone(_)
+        | Command::WfRunDelete(_)
+        | Command::EvalStats(_)
+        | Command::NoteList(_)
+        | Command::NoteAdd(_)
+        | Command::NoteUpdate(_)
+        | Command::NoteDelete(_)
+        | Command::HostLoad(_)
+        | Command::ApiTokenCreate(_)
+        | Command::ApiTokenList(_)
+        | Command::ApiTokenRevoke(_)
+        | Command::ApiRequestList(_)
+        | Command::ApiRequestGet(_)
+        | Command::ApiRequestApprove(_)
+        | Command::ApiRequestReject(_)
+        | Command::PhoneStatus(_)
+        | Command::PhonePair(_)
+        | Command::PhoneEnable(_)
+        | Command::PhoneProfileGet(_)
+        | Command::PhoneProfileSet(_)
+        | Command::PhoneRevoke(_)
+        | Command::PhoneWebStatus(_)
+        | Command::PhoneWebEnable(_)
+        | Command::PhoneWebPair(_)
+        | Command::PhoneWebSet(_)
+        | Command::PhoneWebUnlock(_)
+        | Command::PhoneWebRevoke(_)
+        | Command::MonitorList(_)
+        | Command::MonitorSave(_)
+        | Command::MonitorDelete(_)
+        | Command::MonitorRun(_)
+        | Command::MonitorSecretSet(_)
+        | Command::MonitorRuleApprove(_)
+        | Command::MonitorTest(_)
+        | Command::MonitorWebhookSecret(_)
+        | Command::ReviewRead(_)
+        | Command::ReviewDiff(_)
+        | Command::ReviewPrCreate(_)
+        | Command::SandboxGet(_)
+        | Command::SandboxSet(_)
+        | Command::SecretStore(_)
+        | Command::DesktopKeys(_)
+        | Command::DesktopKeyAccept(_)
+        | Command::DesktopKeyRemove(_) => Need::Desktop,
+    }
+}
+
+/// What the host decided a connection is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Role {
+    Desktop,
+    /// The hook of this execution.
+    Hook(String),
+    /// Read-only; `unproven`: it said `desktop` and has not proved it (or its key waits, or was removed).
+    Read { unproven: bool },
+}
+
+/// A Desktop that said so and did not prove it is told the way out (`server` writes the same text over any `Forbidden` the Tasks give).
+pub const NOT_ACCEPTED: &str = "this Desktop is not accepted by this host yet: accept it in Settings › Agent of a Desktop the host knows";
+pub const HOOK_ONLY: &str = "a hook reports only the run it belongs to";
+const NEEDS_DESKTOP: &str = "this needs a proven Desktop";
+const NOT_A_DESKTOP_COMMAND: &str = "only the hook of a run sends runtime.event";
+
+/// Why `role` may not send `cmd`, or `None`. A hook's `runtime.event` is checked here for the run it names; that the run is still live is
+/// the server's (it asks the adapter on every event).
+pub fn refusal(role: &Role, cmd: &Command) -> Option<&'static str> {
+    match (role, need(cmd)) {
+        (Role::Hook(x), _) => match cmd {
+            Command::RuntimeEvent(a) if &a.execution == x => None,
+            _ => Some(HOOK_ONLY),
+        },
+        (Role::Desktop, Need::Hook) => Some(NOT_A_DESKTOP_COMMAND),
+        (Role::Desktop, _) => None,
+        (Role::Read { .. }, Need::Read) => None,
+        (Role::Read { .. }, Need::Hook) => Some(HOOK_ONLY),
+        (Role::Read { unproven: true }, Need::Desktop) => Some(NOT_ACCEPTED),
+        (Role::Read { unproven: false }, Need::Desktop) => Some(NEEDS_DESKTOP),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::Role;
+    use crate::host_proto::*;
+
+    fn cmd(json: serde_json::Value) -> Command {
+        serde_json::from_value(json).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn event(execution: &str) -> Command {
+        Command::RuntimeEvent(RuntimeEventArgs { execution: execution.into(), event: "Stop".into(), session_id: None, notification_type: None })
+    }
+
+    /// AC1: `need` has no `_` arm (a new command does not compile without a role); the read-only ones are exactly these.
+    #[test]
+    fn every_command_has_a_role_and_the_read_only_ones_are_the_ones_the_spec_lists() {
+        let read = [
+            cmd(serde_json::json!({ "cmd": "hello", "args": { "proto": 1, "token": "t", "client": "x", "version": "v" } })),
+            cmd(serde_json::json!({ "cmd": "detach", "args": { "session": "s" } })),
+            cmd(serde_json::json!({ "cmd": "list", "args": {} })),
+            cmd(serde_json::json!({ "cmd": "task.watch", "args": {} })),
+            cmd(serde_json::json!({ "cmd": "task.list", "args": {} })),
+            cmd(serde_json::json!({ "cmd": "plan.list", "args": {} })),
+            cmd(serde_json::json!({ "cmd": "workflow.list", "args": {} })),
+            cmd(serde_json::json!({ "cmd": "wfrun.list", "args": {} })),
+        ];
+        for c in &read {
+            assert_eq!(need(c), Need::Read, "{c:?}");
+        }
+        assert_eq!(need(&Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })), Need::Desktop);
+        assert_eq!(need(&Command::Kill(SessionRef { session: "s".into() })), Need::Desktop);
+        assert_eq!(need(&event("x")), Need::Hook);
+    }
+
+    #[test]
+    fn a_hook_may_send_the_event_of_its_own_run_and_nothing_else() {
+        let hook = Role::Hook("ex-1".into());
+        assert_eq!(refusal(&hook, &event("ex-1")), None);
+        assert!(refusal(&hook, &event("ex-2")).is_some(), "another run");
+        assert!(refusal(&hook, &Command::List(Empty {})).is_some(), "not even a read");
+        assert!(refusal(&hook, &Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).is_some());
+        assert!(refusal(&hook, &Command::Hello(Hello { proto: 1, token: "t".into(), client: "hook".into(), version: "v".into() })).is_some());
+    }
+
+    #[test]
+    fn a_read_only_connection_reads_and_the_desktop_does_the_rest_but_never_sends_the_hooks_event() {
+        let list = Command::List(Empty {});
+        let kill = Command::Kill(SessionRef { session: "s".into() });
+        for read in [Role::Read { unproven: false }, Role::Read { unproven: true }] {
+            assert_eq!(refusal(&read, &list), None);
+            assert!(refusal(&read, &kill).is_some());
+            assert!(refusal(&read, &event("ex-1")).is_some(), "an older hook (the host token) is read-only");
+        }
+        assert_eq!(refusal(&Role::Read { unproven: true }, &kill), Some(NOT_ACCEPTED));
+        assert_ne!(refusal(&Role::Read { unproven: false }, &kill), Some(NOT_ACCEPTED));
+        assert_eq!(refusal(&Role::Desktop, &kill), None);
+        assert_eq!(refusal(&Role::Desktop, &list), None);
+        assert!(refusal(&Role::Desktop, &event("ex-1")).is_some());
+    }
+}

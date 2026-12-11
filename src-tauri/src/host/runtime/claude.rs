@@ -753,6 +753,10 @@ impl RuntimeAdapter for ClaudeAdapter {
         self.runs.hook(execution, event)
     }
 
+    fn hook_owner(&self, credential: &str) -> Option<String> {
+        self.runs.hook_owner(credential)
+    }
+
     fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
         // the user's choice (IKE-227): no run, headless or interactive, that would not be fenced
         // read once for this start (IKE-274): the refusal, the git variables and the fence come from the same reading
@@ -771,6 +775,8 @@ impl RuntimeAdapter for ClaudeAdapter {
             },
         };
         let mut spec = build(&launcher, &req)?;
+        // a headless run has no hook: neither variable of an interactive run comes from a request (IKE-277)
+        interactive::strip_own_env(&mut spec.env);
         spec.env_extra = self.data_dir.as_deref().map(|d| sandbox::load(d).env_extra.unwrap_or_default()).unwrap_or_default();
         // fenced from the host's files (IKE-202) and from the home folder (IKE-274): the last --settings, after anything of the request's
         let mut go: Option<PathBuf> = None;

@@ -153,7 +153,19 @@ export type Fake = {
   loads?: Record<string, { headless: number; dirs?: string[] }>;
   timeline?: { seq: number; ts: string; day: string; session?: string | null; type: string; data: any }[] | null;
   /** Where this Desktop stands with the host (IKE-203); absent: accepted, the only key. */
-  desktop?: { state: string; message?: string | null; keys: { publicKey: string; label: string; accepted: boolean; addedAt: string }[]; me?: string | null };
+  desktop?: {
+    state: string;
+    message?: string | null;
+    keys: { publicKey: string; label: string; accepted: boolean; addedAt: string }[];
+    me?: string | null;
+    /** IKE-277 (H5): the host enforces roles. Absent: a Desktop from before H5 sends no such field. */
+    roles?: boolean;
+    /** The pid of this machine's host; the files to remove to recover (`failed`: desktops.json and desktop-keys/local.key; `nokey`, `waiting`: desktops.json). */
+    hostPid?: number | null;
+    resetFiles?: string[];
+  };
+  /** IKE-277 (H5, 8.6): `pty_spawn` is refused as a Desktop the host has not accepted is, with the text Rust gives (Vietnamese). */
+  spawnRefused?: boolean;
   /** What `tailscale_status` reads (D3); absent: not installed. */
   tailscale?: { installed: boolean; running: boolean | null; name: string | null; serves: boolean | null; funnelTo: number | null };
   /** A host whose build predates webhooks (IKE-200): it drops `webhook` on save. */
@@ -855,7 +867,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       usage_query: () => state.usage,
       ask_claude: () => state.askAnswer,
       cancel_claude: () => null,
-      pty_spawn: (a) => (a.command.length > 0 ? nextPid++ : nextShellPid++),
+      pty_spawn: (a) => {
+        if (state.spawnRefused) throw "Desktop này chưa được host nhận: xem Cài đặt › Agent, mục Desktop được nhận.";
+        return a.command.length > 0 ? nextPid++ : nextShellPid++;
+      },
       pty_write: () => null,
       save_clipboard_image: () => "/h/.iketerm/paste/clipboard-1.png",
       pty_resize: () => null,

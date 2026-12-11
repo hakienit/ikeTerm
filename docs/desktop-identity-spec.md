@@ -71,7 +71,8 @@ Làm A trước, vì chỉ A đóng được đường `host.db`. B để sau, k
 - **A2, tắt sandbox:** cho tắt bằng một công tắc trong Cài đặt, mặc định bật. Khi tắt, Cài đặt và hộp Chạy quy trình nói rõ cổng duyệt không chặn được tác tử.
 - **A2, Linux thiếu bubblewrap:** như Windows: vẫn chạy, có cảnh báo, kèm cách cài.
 - **B, khóa:** Desktop tạo khóa và đưa cho host qua stdin khi khởi động host; host chỉ lưu mã băm. Muốn đặt lại khóa thì bấm một nút trong Cài đặt, và chỉ Desktop đã xác thực mới bấm được. Mất khóa hoàn toàn thì người dùng tắt host và tự xóa tệp khóa. Spec phải ghi rõ rằng một tiến trình chạy ngoài sandbox cũng làm được việc xóa đó.
-- **Keychain (IKE-204, 2026-12-07):** chuyển token của ikeTerm (bot Discord, Monitor) ra khỏi Keychain, vào một tệp `600` trong thư mục dữ liệu. Windows giữ Credential Manager.
+- **Keychain (IKE-204, 2026-12-07; thay bởi IKE-276, 2026-12-11):** token của ikeTerm nằm trong keychain đăng nhập của macOS; Windows giữ Credential Manager, Linux giữ tệp 600 (xem `docs/h4-key-store-spec.md`). Bản IKE-204 từng chuyển token ra tệp `600`; IKE-276 đảo lại vì hàng rào đọc của H2c đã chặn `~/Library/Keychains`.
+- **Vai của kết nối (IKE-277, 2026-12-11):** Kết nối chỉ có token chỉ đọc; hook chỉ có credential của đúng lần chạy; Cài đặt báo host chưa có vai (xem `docs/h5-host-roles-spec.md`).
 - **B, kiểu chứng minh (2026-12-07):** chữ ký Ed25519. Khóa riêng của Desktop nằm trong thư mục dữ liệu, không trong Keychain. Host giữ khóa công khai, không phải mã băm. Xem mục 9.
 
 ## 7. A, phần host (IKE-202, 2026-12-07)
@@ -172,7 +173,7 @@ Người dùng chọn B đầy đủ, với chữ ký Ed25519 và một danh sá
   - trả lời `hello` mang một số ngẫu nhiên, mỗi kết nối một số, và chỉ được thử một lần;
   - Desktop ký một chuỗi cố định cộng với số đó, rồi gửi lệnh `desktop.prove` (sau một cap mới). Host cũ không có cap thì Desktop không gửi gì.
 - **Tên của kết nối:** chỉ `server.rs` quyết định.
-  - Kết nối khai `desktop` mà chưa chứng minh mang tên `desktop-unproven`. Nó vẫn làm được mọi việc không dành riêng cho Desktop, như terminal.
+  - Kết nối khai `desktop` mà chưa chứng minh mang tên `desktop-unproven`. Từ H5 (IKE-277) nó chỉ đọc: `spawn`, `write`, `attach`, `kill`, `shutdown` và các lệnh ghi đều cần chứng minh (docs/h5-host-roles-spec.md).
   - Giao diện nói rõ trạng thái này và cách xử lý, thay vì chỉ báo lỗi "Forbidden" khi bấm Duyệt.
   - Chứng minh xong thì tên thành `desktop`. Nhờ vậy mọi kiểm tra "chỉ Desktop" giữ nguyên.
 - **Nhận khóa:**

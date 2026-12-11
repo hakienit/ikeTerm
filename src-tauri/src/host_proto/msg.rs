@@ -420,6 +420,10 @@ pub const CAP_NOTES: &str = "notes";
 pub const CAP_HOST_LOAD: &str = "host.load";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
+/// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.
+pub const CAP_ROLES: &str = "roles";
+/// The `client` of a `hello` whose `token` is the credential of one interactive run (IKE-277).
+pub const CLIENT_HOOK: &str = "hook";
 /// What a connection that said `desktop` is called until it proves it: everything but what only the Desktop may do.
 pub const CLIENT_UNPROVEN: &str = "desktop-unproven";
 /// The `client` of a `hello` that may decide a Gate.

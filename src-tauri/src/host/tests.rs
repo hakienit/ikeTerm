@@ -996,7 +996,7 @@ mod service {
         assert_eq!(plan.state, PlanState::Proposed);
         // a client that is not the Desktop cannot approve, and the plan stays as it was
         assert_eq!(code_of(hook.call::<PlanOk>(approve(&plan.id))), ErrorCode::Forbidden);
-        assert_eq!(plan_now(&hook, &plan.id).state, PlanState::Proposed);
+        assert_eq!(plan_now(&desktop, &plan.id).state, PlanState::Proposed);
         let approved: PlanOk = desktop.call(approve(&plan.id)).unwrap();
         assert_eq!((approved.plan.state, approved.plan.decided_by.as_deref()), (PlanState::Approved, Some("desktop")));
         assert_eq!(code_of(desktop.call::<PlanOk>(approve(&plan.id))), ErrorCode::Exists);
@@ -1028,7 +1028,7 @@ mod service {
     }
 
     #[test]
-    fn a_failing_step_fails_the_plan_and_a_plan_can_be_cancelled_by_any_client_while_it_runs() {
+    fn a_failing_step_fails_the_plan_and_a_plan_is_cancelled_by_the_desktop_only_while_it_runs() {
         let d = dir("orch-fail");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
@@ -1039,12 +1039,13 @@ mod service {
         let failed = wait_value("the plan to fail", || Some(plan_now(&c, &bad.id)).filter(|p| p.state == PlanState::Failed));
         assert_eq!(failed.steps.iter().map(|s| s.state).collect::<Vec<_>>(), [StepState::Failed, StepState::Skipped]);
         assert!(failed.steps[1].task.is_none());
-        // a plan that runs a step that does not end is cancelled by a client that is not the Desktop, and the run is cancelled with it
+        // a plan that runs a step that does not end is cancelled by the Desktop (a connection with the token only may not: IKE-277), and the run with it
         let hung = proposed_plan(&c, "Hung", &[("a", STEP_HANG, &[]), ("b", STEP_OK, &["a"])]);
         let _: PlanOk = c.call(approve(&hung.id)).unwrap();
         let live = wait_value("a to run", || Some(plan_now(&c, &hung.id)).filter(|p| p.steps[0].state == StepState::Running));
         let a_task = live.steps[0].task.clone().unwrap();
-        let cancelled: PlanOk = hook.call(Command::PlanCancel(IdRef { id: hung.id.clone() })).unwrap();
+        assert_eq!(code_of(hook.call::<PlanOk>(Command::PlanCancel(IdRef { id: hung.id.clone() }))), ErrorCode::Forbidden);
+        let cancelled: PlanOk = c.call(Command::PlanCancel(IdRef { id: hung.id.clone() })).unwrap();
         assert_eq!(cancelled.plan.state, PlanState::Cancelled);
         let run = wait_value("the run to end", || {
             let g: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: a_task.clone() })).unwrap();
@@ -1164,7 +1165,7 @@ mod service {
         let started: WfRunOk = desktop.call(Command::WfRunStart(start)).unwrap();
         assert_eq!((started.run.state, started.run.decided_by.as_str()), (RunState::Running, "desktop"));
         let run = wait_value("the run to end", || {
-            let r = hook.call::<WfRunOk>(Command::WfRunGet(IdRef { id: started.run.id.clone() })).unwrap().run;
+            let r = desktop.call::<WfRunOk>(Command::WfRunGet(IdRef { id: started.run.id.clone() })).unwrap().run;
             (r.state != RunState::Running).then_some(r)
         });
         assert_eq!(run.state, RunState::Done, "{run:?}");
@@ -1177,11 +1178,13 @@ mod service {
         // a step and its run are decided as the run was
         assert_eq!((got.task.decided_by.as_deref(), got.executions[0].decided_by.as_deref()), (Some("desktop"), Some("desktop")));
         assert_eq!(code_of(desktop.call::<ExecutionOk>(Command::ExecutionStart(ExecutionStart { task: step_task, runtime: Some("fake".into()), ..Default::default() }))), ErrorCode::Forbidden);
-        // a list has the runs without their stages; any client may cancel, and an ended run stays as it ended
+        // a list has the runs without their stages (read-only); a cancel is the Desktop's (IKE-277), and an ended run stays as it ended
         let list: WfRunListOk = hook.call(Command::WfRunList(WfRunList { workflow: Some("wf-1".into()), ..Default::default() })).unwrap();
         assert_eq!((list.runs.len(), list.runs[0].stages.len()), (1, 0));
-        assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: run.id.clone() }))), ErrorCode::Exists);
-        assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunGet(IdRef { id: "wr-none".into() }))), ErrorCode::NotFound);
+        assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: run.id.clone() }))), ErrorCode::Forbidden);
+        assert_eq!(code_of(desktop.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: run.id.clone() }))), ErrorCode::Exists);
+        assert_eq!(code_of(hook.call::<WfRunOk>(Command::WfRunGet(IdRef { id: "wr-none".into() }))), ErrorCode::Forbidden, "by id is the Desktop's");
+        assert_eq!(code_of(desktop.call::<WfRunOk>(Command::WfRunGet(IdRef { id: "wr-none".into() }))), ErrorCode::NotFound);
         // the Desktop heard the run: started, its steps, and done, each with the run and no stages
         let mut heard: Vec<String> = vec![];
         while let Ok(Event::TaskEvent { kind, run, .. }) = desktop.recv_event(Duration::from_millis(300)) {
@@ -1229,7 +1232,8 @@ mod service {
             Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::Forbidden),
             other => panic!("{:?}", other.map(|_| ())),
         }
-        let still: GateListOk = hook.call(Command::GateList(GateList::default())).unwrap();
+        assert_eq!(code_of(hook.call::<GateListOk>(Command::GateList(GateList::default()))), ErrorCode::Forbidden, "the list carries a push gate's text: the Desktop's");
+        let still: GateListOk = desktop.call(Command::GateList(GateList::default())).unwrap();
         assert_eq!(still.gates[0].state, GateState::Pending);
         let decided: GateOk = desktop.call(Command::GateDecide(GateDecide { id: gate.id.clone(), approve: true, ..Default::default() })).unwrap();
         assert_eq!((decided.gate.state, decided.gate.decided_by.as_deref()), (GateState::Approved, Some("desktop")));
@@ -1485,7 +1489,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -1750,5 +1754,939 @@ mod service {
         let _: Empty = c.call(Command::ExecutionCancel(IdRef { id: exec_id })).unwrap();
         wait_until(10, "the run to end", || state_of(&c, &task_id).1.first().is_some_and(|r| r.1 == ExecutionObserved::Exited));
         open_until_down(&d, rt);
+    }
+    /// One command of every kind that is the Desktop's (`Need::Desktop`), with arguments that parse: none is meant to succeed, a refusal is
+    /// the point. A command that is added to the enum has no role until `roles::need` gives it one (it does not compile); this list only has to
+    /// hold the Desktop's: every row must parse and be `Need::Desktop`, and the tests that use it fail when one is refused with another reason.
+    fn desktop_commands(d: &std::path::Path) -> Vec<Command> {
+        let id = serde_json::json!({ "id": "x-1" });
+        let wf = serde_json::json!({ "id": "wf-x", "name": "n", "description": "", "stages": [] });
+        let hm = serde_json::json!({ "id": "m-x", "name": "n", "repo": "r", "on": false, "everySec": 600, "kind": "k", "tool": "t", "workflow": "w", "prompt": "p" });
+        let rows: Vec<(&str, serde_json::Value)> = vec![
+            ("spawn", serde_json::json!({ "session": "r1", "cols": 80, "rows": 24, "argv": ["sh", "-c", "sleep 60"] })),
+            ("write", serde_json::json!({ "session": "r1", "data": "id\r" })),
+            ("resize", serde_json::json!({ "session": "r1", "cols": 90, "rows": 30 })),
+            ("attach", serde_json::json!({ "session": "r1", "sinceSeq": 0, "answersQueries": false })),
+            ("kill", serde_json::json!({ "session": "r1" })),
+            ("events.tail", serde_json::json!({ "sinceSeq": 0, "limit": 10 })),
+            ("events.page", serde_json::json!({ "limit": 10 })),
+            ("shutdown", serde_json::json!({ "mode": "kill" })),
+            ("task.create", serde_json::json!({ "title": "t", "prompt": "p", "cwd": d.to_string_lossy() })),
+            ("task.get", id.clone()),
+            ("task.cancel", id.clone()),
+            ("execution.start", serde_json::json!({ "task": "x-1", "runtime": "fake" })),
+            ("execution.cancel", id.clone()),
+            ("gate.list", serde_json::json!({})),
+            ("gate.decide", serde_json::json!({ "id": "x-1", "approve": true })),
+            ("gate.push_edit", serde_json::json!({ "id": "x-1", "title": "t", "body": "b", "branch": "b" })),
+            ("gate.push_retry", id.clone()),
+            ("plan.propose", serde_json::json!({ "task": "x-1" })),
+            ("plan.get", id.clone()),
+            ("plan.decide", serde_json::json!({ "id": "x-1", "approve": true })),
+            ("plan.cancel", id.clone()),
+            ("role.save", serde_json::json!({ "id": "r", "name": "r", "instruction": "i" })),
+            ("role.list", serde_json::json!({})),
+            ("role.delete", id.clone()),
+            ("workflow.save", wf.clone()),
+            ("workflow.get", id.clone()),
+            ("workflow.delete", id.clone()),
+            ("workflow.export", id.clone()),
+            ("workflow.import", serde_json::json!({ "version": 2, "workflow": wf, "roles": [] })),
+            ("extension.install", serde_json::json!({ "manifest": { "schema": 1, "id": "e", "name": "e", "version": "1", "permissions": { "level": "none" } }, "source": "s" })),
+            ("extension.list", serde_json::json!({})),
+            ("extension.remove", id.clone()),
+            ("extension.panel", serde_json::json!({ "extension": "e", "panel": "p" })),
+            ("framework.import", serde_json::json!({})),
+            ("wfrun.start", serde_json::json!({ "workflow": "wf-x", "task": "t", "ticket": "", "cwd": d.to_string_lossy() })),
+            ("wfrun.get", id.clone()),
+            ("wfrun.cancel", id.clone()),
+            ("wfrun.resume", id.clone()),
+            ("wfrun.stage_done", serde_json::json!({ "id": "x-1", "stage": "s", "ok": true })),
+            ("WfRunDelete", id.clone()),
+            ("eval.stats", serde_json::json!({ "days": 7, "by": "workflow" })),
+            ("note.list", serde_json::json!({ "repo": "r" })),
+            ("note.add", serde_json::json!({ "repo": "r", "text": "t" })),
+            ("note.update", serde_json::json!({ "id": "x-1", "text": "t" })),
+            ("note.delete", id.clone()),
+            ("host.load", serde_json::json!({})),
+            ("api.token_create", serde_json::json!({ "name": "n", "scopes": ["read"] })),
+            ("api.token_list", serde_json::json!({})),
+            ("api.token_revoke", id.clone()),
+            ("api.request_list", serde_json::json!({})),
+            ("api.request_get", id.clone()),
+            ("api.request_approve", serde_json::json!({ "id": "x-1" })),
+            ("api.request_reject", id.clone()),
+            ("phone.status", serde_json::json!({})),
+            ("phone.pair", serde_json::json!({ "userId": "u" })),
+            ("phone.enable", serde_json::json!({ "enabled": true })),
+            ("phone.profile_get", serde_json::json!({})),
+            ("phone.profile_set", serde_json::json!({})),
+            ("phone.revoke", serde_json::json!({})),
+            ("phone_web.status", serde_json::json!({})),
+            ("phone_web.enable", serde_json::json!({ "enabled": true })),
+            ("phone_web.pair", serde_json::json!({})),
+            ("phone_web.set", serde_json::json!({})),
+            ("phone_web.unlock", serde_json::json!({})),
+            ("phone_web.revoke", serde_json::json!({ "device": "d" })),
+            ("monitor.list", serde_json::json!({})),
+            ("monitor.save", hm.clone()),
+            ("monitor.delete", id.clone()),
+            ("monitor.run", id.clone()),
+            ("monitor.secret_set", serde_json::json!({ "name": "n", "value": "v" })),
+            ("monitor.rule_approve", id.clone()),
+            ("monitor.test", hm),
+            ("monitor.webhook_secret", serde_json::json!({ "id": "x-1", "action": "show" })),
+            ("review.read", serde_json::json!({ "task": "x-1" })),
+            ("review.diff", serde_json::json!({ "task": "x-1", "base": "b", "file": "f" })),
+            ("review.pr_create", serde_json::json!({ "task": "x-1", "stamp": "s", "base": "b", "title": "t", "body": "" })),
+            ("sandbox.get", serde_json::json!({})),
+            ("sandbox.set", serde_json::json!({ "off": false, "domains": [], "onlyFenced": false })),
+            ("secrets.store", serde_json::json!({})),
+            ("desktop.keys", serde_json::json!({})),
+            ("desktop.key_accept", serde_json::json!({ "publicKey": "k" })),
+            ("desktop.key_remove", serde_json::json!({ "publicKey": "k" })),
+        ];
+        let mut bad = Vec::new();
+        let cmds: Vec<Command> = rows
+            .into_iter()
+            .filter_map(|(name, args)| match serde_json::from_value::<Command>(serde_json::json!({ "cmd": name, "args": args })) {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    bad.push(format!("{name}: {e}"));
+                    None
+                }
+            })
+            .collect();
+        assert!(bad.is_empty(), "arguments that do not parse: {bad:#?}");
+        assert!(cmds.iter().all(|c| super::super::roles::need(c) == super::super::roles::Need::Desktop), "every row is the Desktop's");
+        cmds
+    }
+
+
+    // -----------------------------------------------------------------------------------------------------------------------------
+    // Roles on the socket (IKE-277, docs/h5-host-roles-spec.md)
+
+    use super::super::roles::NOT_ACCEPTED;
+    use super::super::server::Server;
+    use interprocess::local_socket::traits::{Listener as _, Stream as _};
+    use std::sync::atomic::Ordering;
+    use super::super::runtime::claude::{ClaudeAdapter, Launcher};
+    use super::super::runtime::{Registry, SessionHost};
+
+    /// A connection written by hand, the way a client that is not the app would: frames of JSON, no `HostClient`.
+    struct Raw {
+        stream: interprocess::local_socket::Stream,
+        next: u64,
+    }
+
+    impl Raw {
+        /// Opens a connection and says `hello` as `client` with `token`; returns it with the host's answer.
+        fn open(d: &std::path::Path, client: &str, token: &str) -> (Raw, Response) {
+            Raw::open_proto(d, client, token, PROTO)
+        }
+
+        fn open_proto(d: &std::path::Path, client: &str, token: &str, proto: u32) -> (Raw, Response) {
+            let stream = super::super::transport::connect(d).unwrap();
+            let hello = Request { id: 1, cmd: Command::Hello(Hello { proto, token: token.into(), client: client.into(), version: "x".into() }) };
+            write_frame(&mut &stream, &Frame::Req(hello)).unwrap();
+            let Ok(Some(Frame::Res(r))) = read_frame(&mut &stream) else { panic!("no answer to the hello") };
+            (Raw { stream, next: 2 }, r)
+        }
+
+        fn send(&mut self, cmd: Command) -> Response {
+            let id = self.next;
+            self.next += 1;
+            write_frame(&mut &self.stream, &Frame::Req(Request { id, cmd })).unwrap();
+            self.read(id)
+        }
+
+        /// A frame of JSON text, as the bytes a client from an older release writes: the length, then the object.
+        fn send_json(&mut self, json: serde_json::Value) -> Response {
+            let id = self.next;
+            self.next += 1;
+            let mut body = json;
+            body["t"] = "req".into();
+            body["id"] = id.into();
+            let bytes = serde_json::to_vec(&body).unwrap();
+            std::io::Write::write_all(&mut &self.stream, &(bytes.len() as u32).to_be_bytes()).unwrap();
+            std::io::Write::write_all(&mut &self.stream, &bytes).unwrap();
+            self.read(id)
+        }
+
+        fn read(&mut self, id: u64) -> Response {
+            loop {
+                match read_frame(&mut &self.stream) {
+                    Ok(Some(Frame::Res(r))) if r.id == id => return r,
+                    Ok(Some(_)) => continue,
+                    other => panic!("no answer: {:?}", other.map(|_| ())),
+                }
+            }
+        }
+    }
+
+    fn refusal(r: &Response) -> (ErrorCode, String) {
+        let e = r.error.clone().unwrap_or_else(|| panic!("expected a refusal, got {r:?}"));
+        (e.code, e.message)
+    }
+
+    fn host_token(d: &std::path::Path) -> String {
+        read_host_info(d).unwrap().token
+    }
+
+    /// What the host holds that a refused command must not change, as the Desktop reads it.
+    fn standing(c: &HostClient) -> Vec<Value> {
+        let v = |r: Result<Response, ClientError>| serde_json::to_value(r.unwrap().data).unwrap();
+        vec![
+            v(c.request(Command::List(Empty {}))),
+            v(c.request(Command::TaskList(TaskList::default()))),
+            v(c.request(Command::GateList(GateList::default()))),
+            v(c.request(Command::PlanList(PlanList::default()))),
+            v(c.request(Command::RoleList(Empty {}))),
+            v(c.request(Command::WorkflowList(Empty {}))),
+            v(c.request(Command::WfRunList(WfRunList::default()))),
+            v(c.request(Command::MonitorList(Empty {}))),
+            v(c.request(Command::DesktopKeys(Empty {}))),
+            serde_json::json!(c.call::<EventsTailOk>(Command::EventsTail(EventsTail { since_seq: 0, limit: 1000 })).unwrap().events.len()),
+        ]
+    }
+
+    /// AC3, AC4, AC11, AC20: a connection that shows the host's token and nothing more, whatever it says it is, is refused every command
+    /// that needs the Desktop, one case per command, and nothing changes; it reads what is read-only.
+    #[test]
+    fn a_connection_with_only_the_token_is_refused_every_desktop_command_and_the_host_is_unchanged() {
+        let d = dir("roles-r");
+        let rt = running(&d, 60_000);
+        let desktop = HostClient::connect(&d).unwrap();
+        let before = standing(&desktop);
+        for client in ["desktop", "hook", "", "x"] {
+            let (mut raw, hello) = Raw::open(&d, client, &host_token(&d));
+            assert!(hello.ok, "{client:?}: {hello:?}");
+            for cmd in desktop_commands(&d) {
+                let name = format!("{client:?}: {cmd:?}");
+                let (code, message) = refusal(&raw.send(cmd));
+                assert_eq!(code, ErrorCode::Forbidden, "{name}");
+                assert_eq!(message == NOT_ACCEPTED, client == "desktop", "the Desktop that did not prove is told the way out, no one else: {name}: {message}");
+            }
+            // the hook's own command is the hook's alone
+            let event = Command::RuntimeEvent(RuntimeEventArgs { execution: "ex-1".into(), event: "Stop".into(), session_id: None, notification_type: None });
+            assert_eq!(refusal(&raw.send(event)).0, ErrorCode::Forbidden, "{client:?}");
+            // what is read-only works, and moves nothing
+            assert!(raw.send(Command::List(Empty {})).ok);
+            assert!(raw.send(Command::TaskList(TaskList::default())).ok);
+            assert!(raw.send(Command::PlanList(PlanList::default())).ok);
+            assert!(raw.send(Command::WorkflowList(Empty {})).ok);
+            assert!(raw.send(Command::WfRunList(WfRunList::default())).ok);
+            assert!(raw.send(Command::TaskWatch(Empty {})).ok);
+            let gone = raw.send(Command::Detach(SessionRef { session: "none".into() }));
+            assert_ne!(gone.error.map(|e| e.code), Some(ErrorCode::Forbidden), "detach is read-only");
+            // a connection that did not say desktop has no nonce: one proof, not heard
+            if client != "desktop" {
+                let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+                let prove = Command::DesktopProve(DesktopProve { public_key: key.public(), signature: key.sign("x"), label: "t".into() });
+                assert_eq!(refusal(&raw.send(prove)).0, ErrorCode::InvalidArgs, "{client:?}");
+            }
+        }
+        assert_eq!(standing(&desktop), before, "no session, task, gate, plan, run, monitor, role, workflow, key or log line from a refused command");
+        assert!(desktop.call::<ListOk>(Command::List(Empty {})).unwrap().sessions.is_empty());
+        // an older hook (the host's token, `hook`) is read-only too, and its failure is its own
+        let old_hook = HostClient::connect_as(&d, Duration::from_secs(5), "hook").unwrap();
+        let event = Command::RuntimeEvent(RuntimeEventArgs { execution: "ex-1".into(), event: "Stop".into(), session_id: None, notification_type: None });
+        assert_eq!(code_of(old_hook.call::<Empty>(event)), ErrorCode::Forbidden);
+        let _: Empty = desktop.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+    }
+
+    /// AC2: a proven Desktop calls one command of every group and gets what it got before; the hook's own command is refused to it.
+    #[test]
+    fn a_proven_desktop_keeps_every_command_and_is_refused_the_hooks_event() {
+        let d = dir("roles-d");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_ROLES));
+        spawn(&c, "keep", sleeper());
+        let _ = attach(&c, "keep", 0);
+        let _: Empty = c.call(Command::Resize(Resize { session: "keep".into(), cols: 100, rows: 30 })).unwrap();
+        let _: Empty = c.call(Command::Write(Write { session: "keep".into(), data: "x".into() })).unwrap();
+        let _: Empty = c.call(Command::Detach(SessionRef { session: "keep".into() })).unwrap();
+        assert_eq!(c.call::<ListOk>(Command::List(Empty {})).unwrap().sessions.len(), 1);
+        let _: EventsTailOk = c.call(Command::EventsTail(EventsTail { since_seq: 0, limit: 10 })).unwrap();
+        let _: EventsPageOk = c.call(Command::EventsPage(EventsPage { limit: 10, ..Default::default() })).unwrap();
+        assert_eq!(code_of(c.call::<TaskWithExecutions>(Command::TaskGet(IdRef { id: "none".into() }))), ErrorCode::NotFound);
+        assert_eq!(code_of(c.call::<Empty>(Command::TaskCancel(IdRef { id: "none".into() }))), ErrorCode::NotFound);
+        let _: Empty = c.call(Command::Kill(SessionRef { session: "keep".into() })).unwrap();
+        let event = Command::RuntimeEvent(RuntimeEventArgs { execution: "ex-1".into(), event: "Stop".into(), session_id: None, notification_type: None });
+        assert_eq!(code_of(c.call::<Empty>(event)), ErrorCode::Forbidden, "only the hook of a run sends it");
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+    }
+
+    /// The terminals of a rig, driven by hand, that remember what they were asked to start (the credential is in the environment of each).
+    #[derive(Default)]
+    struct Terms {
+        spawned: Mutex<Vec<Spawn>>,
+        table: Mutex<HashMap<String, (Observed, Option<i32>)>>,
+        refuse: std::sync::atomic::AtomicBool,
+    }
+
+    impl Terms {
+        fn end(&self, session: &str, code: Option<i32>) {
+            self.table.lock().unwrap().insert(session.into(), (Observed::Exited, code));
+        }
+
+        fn credential(&self, session: &str) -> String {
+            let spawned = self.spawned.lock().unwrap();
+            spawned.iter().rev().find(|s| s.session == session).and_then(|s| s.env.get("IKETERM_HOOK_CREDENTIAL").cloned()).expect("the session was asked to start with a credential")
+        }
+    }
+
+    impl SessionHost for Terms {
+        fn spawn(&self, spawn: &Spawn) -> Result<(), String> {
+            self.spawned.lock().unwrap().push(spawn.clone());
+            if self.refuse.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("no terminal".into());
+            }
+            self.table.lock().unwrap().insert(spawn.session.clone(), (Observed::Running, None));
+            Ok(())
+        }
+        fn kill(&self, session: &str) {
+            self.end(session, Some(143));
+        }
+        fn state(&self, session: &str) -> Option<(Observed, Option<i32>)> {
+            self.table.lock().unwrap().get(session).copied()
+        }
+    }
+
+    /// A host on a socket with the Claude adapter over `sessions`, run in this process: what a test of a hook needs, since no `claude` runs.
+    struct Rig {
+        d: std::path::PathBuf,
+        server: Arc<Server>,
+        accept: Option<std::thread::JoinHandle<()>>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Rig {
+        fn desktop(&self) -> HostClient {
+            HostClient::connect(&self.d).unwrap()
+        }
+
+        /// Ends the host and waits until its socket is free, so a host of the same folder can follow.
+        fn end(mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(a) = self.accept.take() {
+                let _ = a.join();
+            }
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn rig_over(d: std::path::PathBuf, host: Arc<Host>, sessions: Arc<dyn SessionHost>, launcher: Launcher) -> Rig {
+        use super::super::eventlog::EventLog;
+        use super::super::store::Store;
+        use super::super::tasks::Tasks;
+        std::fs::create_dir_all(&d).unwrap();
+        // the sandbox off: these tests are not about the fence, and a fenced run needs a home this machine may not have
+        std::fs::write(d.join("sandbox.json"), r#"{"off":true,"domains":[]}"#).unwrap();
+        let log = EventLog::open(&d.join("events"), std::process::id()).unwrap();
+        let mut registry = Registry::new();
+        registry.register(Arc::new(ClaudeAdapter::with_launcher(launcher, None).with_sessions(sessions, Some(d.clone()), Some("/bin/iketerm".into()))));
+        let tasks = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host.clone(), registry);
+        rig_serving(d, host, log, tasks)
+    }
+
+    /// A host on a socket in this process, over `tasks` (made by the test, which keeps its own handle on them).
+    fn rig_serving(d: std::path::PathBuf, host: Arc<Host>, log: Arc<super::super::eventlog::EventLog>, tasks: Arc<super::super::tasks::Tasks>) -> Rig {
+        let listener = super::super::transport::listen(&d).unwrap();
+        let token = crate::host_proto::auth::new_token().unwrap();
+        crate::host_proto::auth::write_host_info(&d, &HostInfo { proto: PROTO, pid: std::process::id(), token: token.clone(), started_at: "x".into(), version: "t".into() }).unwrap();
+        let server = Server::new(host, log, Ok(tasks), token, "t".into(), d.clone());
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (s, flag) = (server.clone(), stop.clone());
+        let accept = std::thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok(stream) => {
+                        let _ = stream.set_nonblocking(false);
+                        let s = s.clone();
+                        std::thread::spawn(move || s.serve(stream));
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
+        });
+        Rig { d, server, accept: Some(accept), stop }
+    }
+
+    fn rig(name: &str) -> (Rig, Arc<Terms>) {
+        let terms = Arc::new(Terms::default());
+        let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+        (rig_over(dir(name), host, terms.clone(), Launcher { program: "claude".into(), lead: vec![] }), terms)
+    }
+
+    /// A Task in the folder and an interactive run of it in `session`.
+    fn interactive_run(c: &HostClient, d: &std::path::Path, session: &str) -> Execution {
+        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "T".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None })).unwrap();
+        let start = ExecutionStart {
+            task: made.task.id,
+            runtime: Some("claude".into()),
+            mode: Some(RunMode::Interactive),
+            session: Some(session.into()),
+            cols: Some(80),
+            rows: Some(24),
+            argv: vec!["claude".into()],
+            cwd: Some(d.to_string_lossy().into()),
+            ..Default::default()
+        };
+        c.call::<ExecutionOk>(Command::ExecutionStart(start)).unwrap().execution
+    }
+
+    fn run_of(c: &HostClient, e: &Execution) -> Execution {
+        let got: TaskWithExecutions = c.call(Command::TaskGet(IdRef { id: e.task_id.clone() })).unwrap();
+        got.executions.into_iter().find(|x| x.id == e.id).unwrap()
+    }
+
+    fn event(execution: &str, name: &str, session: Option<&str>) -> Command {
+        Command::RuntimeEvent(RuntimeEventArgs { execution: execution.into(), event: name.into(), session_id: session.map(String::from), notification_type: None })
+    }
+
+    /// Everything that is on disk under `d`, as bytes.
+    fn files_under(d: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut todo = vec![d.to_path_buf()];
+        while let Some(p) = todo.pop() {
+            let Ok(rd) = std::fs::read_dir(&p) else { continue };
+            for f in rd.flatten() {
+                let path = f.path();
+                match f.file_type() {
+                    Ok(t) if t.is_dir() => todo.push(path),
+                    Ok(t) if t.is_file() => out.push((path.clone(), std::fs::read(&path).unwrap_or_default())),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    fn holds(haystack: &[u8], needle: &str) -> bool {
+        !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle.as_bytes())
+    }
+
+    /// AC6 to AC9, AC11, AC12, AC15, AC16 and the role of a hook (AC8): a credential belongs to one run, and a connection that shows it may
+    /// send `runtime.event` for that run and nothing else.
+    #[test]
+    fn a_hook_with_the_credential_of_its_run_reports_that_run_and_nothing_else_is_open_to_it() {
+        let (rig, terms) = rig("hook-role");
+        let c = rig.desktop();
+        let token = host_token(&rig.d);
+        let one = interactive_run(&c, &rig.d, "run-one");
+        let two = interactive_run(&c, &rig.d, "run-two");
+        let (c1, c2) = (terms.credential("run-one"), terms.credential("run-two"));
+        assert!(c1.len() >= 32 && c2.len() >= 32 && c1 != c2 && c1 != token && c2 != token, "128 bits, one per run, not the host's token");
+        // accepted, and what it tells moves the phase as before
+        let hook = HostClient::connect_hook(&rig.d, &c1, Duration::from_secs(5)).unwrap();
+        assert!(hook.hello.sessions.is_empty() && hook.hello.runtimes.is_empty() && hook.hello.nonce.is_none(), "a hook is told nothing of the host");
+        assert!(hook.hello.caps.iter().any(|x| x == CAP_ROLES));
+        let phase = |e: &Execution| run_of(&c, e).run_phase;
+        let tell = |name: &str, session: Option<&str>| hook.call::<Empty>(event(&one.id, name, session)).unwrap();
+        tell("SessionStart", Some("sid-1"));
+        wait_until(5, "the run to be running", || phase(&one) == Some(RunPhase::Running));
+        assert_eq!(run_of(&c, &one).runtime_session.as_deref(), Some("sid-1"));
+        tell("PermissionRequest", None);
+        wait_until(5, "waiting", || phase(&one) == Some(RunPhase::Waiting));
+        tell("Stop", None);
+        wait_until(5, "idle", || phase(&one) == Some(RunPhase::Idle));
+        tell("UserPromptSubmit", None);
+        wait_until(5, "running again", || phase(&one) == Some(RunPhase::Running));
+        // a forged second start does not replace the session id (AC16e)
+        tell("SessionStart", Some("forged"));
+        assert_eq!(run_of(&c, &one).runtime_session.as_deref(), Some("sid-1"));
+        // AC9: another run, a live one, an ended one and one that is not there, are refused and nothing moves
+        let (before_one, before_two) = (run_of(&c, &one), run_of(&c, &two));
+        for other in [two.id.as_str(), "ex-none"] {
+            assert_eq!(code_of(hook.call::<Empty>(event(other, "Stop", None))), ErrorCode::Forbidden, "{other}");
+        }
+        assert_eq!((run_of(&c, &one), run_of(&c, &two)), (before_one, before_two));
+        // AC8: nothing else, one case per command, among them the hello and the proof
+        let (mut raw, hello) = Raw::open(&rig.d, "hook", &c1);
+        assert!(hello.ok);
+        let spawned = terms.spawned.lock().unwrap().len();
+        for cmd in desktop_commands(&rig.d) {
+            let name = format!("{cmd:?}");
+            let (code, message) = refusal(&raw.send(cmd));
+            assert_eq!((code, message.as_str()), (ErrorCode::Forbidden, "a hook reports only the run it belongs to"), "{name}");
+        }
+        for cmd in [Command::List(Empty {}), Command::TaskList(TaskList::default()), Command::TaskWatch(Empty {}), Command::PlanList(PlanList::default()), Command::WorkflowList(Empty {}), Command::WfRunList(WfRunList::default()), Command::Detach(SessionRef { session: "x".into() })] {
+            assert_eq!(refusal(&raw.send(cmd)).0, ErrorCode::Forbidden, "not even a read");
+        }
+        let hello_again = Command::Hello(Hello { proto: PROTO, token: c1.clone(), client: "hook".into(), version: "x".into() });
+        assert_eq!(refusal(&raw.send(hello_again)).0, ErrorCode::Forbidden);
+        let key = crate::host_proto::proof::DesktopKey::load(&rig.d, "local").unwrap().unwrap();
+        let prove = Command::DesktopProve(DesktopProve { public_key: key.public(), signature: key.sign("x"), label: "t".into() });
+        assert_eq!(refusal(&raw.send(prove)).0, ErrorCode::Forbidden, "a hook never becomes the Desktop");
+        assert!(raw.send(event(&one.id, "Stop", None)).ok, "and it still reports its own run");
+        assert_eq!(terms.spawned.lock().unwrap().len(), spawned, "no session appeared");
+        assert!(c.call::<ListOk>(Command::List(Empty {})).is_ok(), "the host answers");
+        // AC11: the host's token is not a credential, and a credential is not the host's token
+        let (_, r) = Raw::open(&rig.d, "desktop", &c1);
+        assert_eq!(refusal(&r).0, ErrorCode::BadToken);
+        assert!(r.data.is_none(), "no nonce");
+        let (_, r) = Raw::open(&rig.d, "x", &c1);
+        assert_eq!(refusal(&r).0, ErrorCode::BadToken, "a credential is shown by a hook only");
+        let (mut as_hook, r) = Raw::open(&rig.d, "hook", &token);
+        assert!(r.ok);
+        assert_eq!(refusal(&as_hook.send(event(&one.id, "Stop", None))).0, ErrorCode::Forbidden, "the host's token under the name hook is read-only");
+        // AC12: a wrong credential says nothing about whether the run exists
+        let (_, wrong) = Raw::open(&rig.d, "hook", &"0".repeat(32));
+        let (_, other) = Raw::open(&rig.d, "hook", &format!("{}{}", &c1[..c1.len() - 1], if c1.ends_with('0') { '1' } else { '0' }));
+        assert_eq!(refusal(&wrong), refusal(&other));
+        // AC15, AC16: the value is nowhere the host writes or answers
+        let mut said = vec![format!("{:?}", c.hello), format!("{:?}", hook.hello), format!("{wrong:?}")];
+        said.push(serde_json::to_string(&c.call::<ListOk>(Command::List(Empty {})).unwrap()).unwrap());
+        for e in [&one, &two] {
+            said.push(serde_json::to_string(&c.call::<TaskWithExecutions>(Command::TaskGet(IdRef { id: e.task_id.clone() })).unwrap()).unwrap());
+        }
+        said.push(serde_json::to_string(&c.call::<EventsTailOk>(Command::EventsTail(EventsTail { since_seq: 0, limit: 1000 })).unwrap()).unwrap());
+        let argv: Vec<String> = terms.spawned.lock().unwrap().iter().flat_map(|s| s.argv.clone()).collect();
+        let files = files_under(&rig.d);
+        for secret in [&c1, &c2] {
+            assert!(said.iter().chain(argv.iter()).all(|t| !t.contains(secret.as_str())), "an answer, a log line or an argument holds a credential");
+            let found: Vec<_> = files.iter().filter(|(_, bytes)| holds(bytes, secret)).map(|(p, _)| p.clone()).collect();
+            assert!(found.is_empty(), "a file holds a credential: {found:?}");
+        }
+        assert!(said.iter().chain(argv.iter()).all(|t| !t.contains(&token)));
+        // a spawn is given its own credential and the other run's is not in it
+        for (session, own, other) in [("run-one", &c1, &c2), ("run-two", &c2, &c1)] {
+            let s = terms.spawned.lock().unwrap().iter().find(|s| s.session == session).cloned().unwrap();
+            assert!(s.env.values().filter(|v| *v == own).count() == 1 && s.env.values().all(|v| v != other && *v != token));
+        }
+        rig.end();
+    }
+
+    /// AC10: a credential dies with its run, however the run ends, and with the host.
+    #[test]
+    fn a_credential_is_refused_once_its_run_has_ended_however_it_ended_and_after_a_restart() {
+        let (rig, terms) = rig("hook-end");
+        let c = rig.desktop();
+        let gone = |cred: &str| refusal(&Raw::open(&rig.d, "hook", cred).1);
+        let mut credentials = Vec::new();
+        // succeeded, failed, cancelled
+        for (session, how) in [("e-ok", 0), ("e-bad", 2), ("e-cancel", -1)] {
+            let e = interactive_run(&c, &rig.d, session);
+            let cred = terms.credential(session);
+            let hook = HostClient::connect_hook(&rig.d, &cred, Duration::from_secs(5)).unwrap();
+            hook.call::<Empty>(event(&e.id, "SessionStart", Some("s"))).unwrap();
+            if how < 0 {
+                let _: Empty = c.call(Command::ExecutionCancel(IdRef { id: e.id.clone() })).unwrap();
+            } else {
+                terms.end(session, Some(how));
+            }
+            wait_until(10, "the run to end", || run_of(&c, &e).observed == ExecutionObserved::Exited);
+            assert_eq!(code_of(hook.call::<Empty>(event(&e.id, "Stop", None))), ErrorCode::Forbidden, "{session}: an open connection is refused at its next event");
+            assert_eq!(gone(&cred).0, ErrorCode::BadToken, "{session}");
+            credentials.push(cred);
+        }
+        // the session could not start
+        terms.refuse.store(true, Ordering::Relaxed);
+        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "T".into(), prompt: "p".into(), cwd: rig.d.to_string_lossy().into(), repo: None, legacy: None, grant: None })).unwrap();
+        let start = ExecutionStart { task: made.task.id, runtime: Some("claude".into()), mode: Some(RunMode::Interactive), session: Some("e-none".into()), cols: Some(80), rows: Some(24), argv: vec!["claude".into()], cwd: Some(rig.d.to_string_lossy().into()), ..Default::default() };
+        let _ = c.call::<ExecutionOk>(Command::ExecutionStart(start));
+        let refused = terms.credential("e-none");
+        assert_eq!(gone(&refused).0, ErrorCode::BadToken, "a session that did not start leaves no credential");
+        terms.refuse.store(false, Ordering::Relaxed);
+        // one run that goes on, then the host ends: after a restart in the same folder nothing from before is accepted
+        let live = interactive_run(&c, &rig.d, "e-live");
+        let live_cred = terms.credential("e-live");
+        assert!(Raw::open(&rig.d, "hook", &live_cred).1.ok);
+        let _ = live;
+        // the same folder; Windows keeps the pipe name of a folder while any connection to it is open, so there the next host has a folder of its own
+        let d = if cfg!(windows) { dir("hook-end2") } else { rig.d.clone() };
+        drop(c);
+        rig.end();
+        let again = rig_over(d.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), Arc::new(Terms::default()), Launcher { program: "claude".into(), lead: vec![] });
+        for cred in credentials.iter().chain([&refused, &live_cred]) {
+            assert_eq!(refusal(&Raw::open(&d, "hook", cred).1).0, ErrorCode::BadToken);
+        }
+        // the same text whether the run is gone, never was or is from a host before
+        let texts: std::collections::HashSet<String> = [&credentials[0], &live_cred, &"1".repeat(32)].iter().map(|c| refusal(&Raw::open(&d, "hook", c).1).1).collect();
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        again.end();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC16f: a stranger's hello does not end an idle host unless it showed the host's token, and a credential never does.
+    #[test]
+    fn a_hello_of_another_protocol_with_a_credential_does_not_end_the_host_and_one_with_the_token_still_does() {
+        let (rig, terms) = rig("hook-proto");
+        let c = rig.desktop();
+        let _ = interactive_run(&c, &rig.d, "p-1");
+        let cred = terms.credential("p-1");
+        let (_, r) = Raw::open_proto(&rig.d, "hook", &cred, PROTO + 1);
+        assert_eq!(refusal(&r).0, ErrorCode::ProtoMismatch);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(rig.server.shutdown.lock().unwrap().is_none(), "a credential never ends the host");
+        // the run holds the host (a run going), so the token's hello leaves it too; with nothing going the existing test says it ends
+        let (_, r) = Raw::open_proto(&rig.d, "desktop", &host_token(&rig.d), PROTO + 1);
+        assert_eq!(refusal(&r).0, ErrorCode::ProtoMismatch);
+        assert!(rig.server.shutdown.lock().unwrap().is_none(), "a run is going");
+        drop(c);
+        rig.end();
+    }
+
+    /// AC5: a waiting key, once accepted, is the Desktop at the next command; a key that is removed is not, at once: no command of its own is needed.
+    #[test]
+    fn a_desktop_accepted_while_connected_works_at_once_and_one_removed_loses_its_rights_at_once() {
+        use crate::host::client::Proof;
+        use crate::host_proto::proof::DesktopKey;
+        let d = dir("roles-key");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let other_dir = dir("roles-key2");
+        let other = DesktopKey::ensure(&other_dir, "local").unwrap();
+        let key = d.join("desktop-keys/local.key");
+        std::fs::rename(&key, key.with_extension("bak")).unwrap();
+        let mut second = HostClient::connect(&d).unwrap();
+        std::fs::rename(key.with_extension("bak"), &key).unwrap();
+        second.prove(&other);
+        assert_eq!(second.proof, Proof::Waiting);
+        let term = |c: &HostClient, s: &str| c.call::<SpawnOk>(Command::Spawn(spawn_args(s, &sleeper())));
+        assert!(matches!(term(&second, "w-1"), Err(ClientError::Failed(e)) if e.code == ErrorCode::Forbidden && e.message == NOT_ACCEPTED), "a waiting Desktop opens no terminal");
+        assert!(second.call::<ListOk>(Command::List(Empty {})).is_ok(), "it may look");
+        let _: DesktopKeysOk = c.call(Command::DesktopKeyAccept(DesktopKeyRef { public_key: other.public() })).unwrap();
+        assert!(term(&second, "w-2").is_ok(), "accepted: its next command works, with no reconnect");
+        let _: DesktopKeysOk = c.call(Command::DesktopKeyRemove(DesktopKeyRef { public_key: other.public() })).unwrap();
+        assert!(matches!(term(&second, "w-3"), Err(ClientError::Failed(e)) if e.code == ErrorCode::Forbidden), "removed: refused at the next command");
+        assert!(second.call::<ListOk>(Command::List(Empty {})).is_ok());
+        assert!(term(&c, "w-4").is_ok(), "the Desktop whose key stays is not touched");
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&other_dir);
+    }
+
+    /// AC18: a Desktop of a release from before roles, written from its handshake alone (one connection, `hello` as `desktop`, `desktop.prove`,
+    /// then everything on that connection, no knowledge of the new cap), is the Desktop on a new host and loses nothing.
+    #[test]
+    fn an_old_desktop_against_a_new_host_keeps_working() {
+        let d = dir("roles-old");
+        let rt = running(&d, 60_000);
+        let info = read_host_info(&d).unwrap();
+        let stream = super::super::transport::connect(&d).unwrap();
+        let mut raw = Raw { stream, next: 1 };
+        let hello = raw.send_json(serde_json::json!({ "cmd": "hello", "args": { "proto": 1, "token": info.token, "client": "desktop", "version": "0.0.15" } }));
+        assert!(hello.ok, "{hello:?}");
+        let data = hello.data.unwrap();
+        let nonce = data["nonce"].as_str().unwrap().to_string();
+        let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+        let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
+        assert_eq!(proof.data.unwrap()["accepted"], true);
+        let ok = |raw: &mut Raw, cmd: &str, args: serde_json::Value| -> serde_json::Value {
+            let r = raw.send_json(serde_json::json!({ "cmd": cmd, "args": args }));
+            assert!(r.ok, "{cmd}: {:?}", r.error);
+            r.data.unwrap_or_default()
+        };
+        let argv = serde_json::json!(on(&["sh", "-c", "sleep 60"], &["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 60"]));
+        let _ = ok(&mut raw, "spawn", serde_json::json!({ "session": "old-1", "cols": 80, "rows": 24, "argv": argv, "cwd": null, "env": {}, "envRemove": [] }));
+        let attached = ok(&mut raw, "attach", serde_json::json!({ "session": "old-1", "sinceSeq": 0, "answersQueries": false }));
+        assert_eq!(attached["truncated"], false);
+        let _ = ok(&mut raw, "write", serde_json::json!({ "session": "old-1", "data": "x" }));
+        let _ = ok(&mut raw, "resize", serde_json::json!({ "session": "old-1", "cols": 100, "rows": 30 }));
+        let list = ok(&mut raw, "list", serde_json::json!({}));
+        assert_eq!(list["sessions"][0]["session"], "old-1");
+        let _ = ok(&mut raw, "detach", serde_json::json!({ "session": "old-1" }));
+        let _ = ok(&mut raw, "kill", serde_json::json!({ "session": "old-1" }));
+        let tail = ok(&mut raw, "events.tail", serde_json::json!({ "sinceSeq": 0, "limit": 100 }));
+        assert!(tail["events"].as_array().is_some_and(|e| !e.is_empty()));
+        // a Task with a gate before its run: made, held, the gate listed and decided, the run started, then cancelled
+        let made = ok(&mut raw, "task.create", serde_json::json!({ "title": "Held", "prompt": r#"[{"event":"started"},{"event":"hang"}]"#, "cwd": d.to_string_lossy(), "grant": { "gates": ["before_run"] } }));
+        let task = made["task"]["id"].as_str().unwrap().to_string();
+        let refused = raw.send_json(serde_json::json!({ "cmd": "execution.start", "args": { "task": task, "runtime": "fake" } }));
+        assert_eq!(refusal(&refused).0, ErrorCode::GateRequired);
+        let gates = ok(&mut raw, "gate.list", serde_json::json!({ "task": task }));
+        let gate = gates["gates"][0]["id"].as_str().unwrap().to_string();
+        let decided = ok(&mut raw, "gate.decide", serde_json::json!({ "id": gate, "approve": true }));
+        assert_eq!(decided["gate"]["decidedBy"], "desktop");
+        let exec = ok(&mut raw, "execution.start", serde_json::json!({ "task": task, "runtime": "fake" }));
+        let exec = exec["execution"]["id"].as_str().unwrap().to_string();
+        let _ = ok(&mut raw, "execution.cancel", serde_json::json!({ "id": exec }));
+        let _ = ok(&mut raw, "task.cancel", serde_json::json!({ "id": task }));
+        let _ = ok(&mut raw, "shutdown", serde_json::json!({ "mode": "kill" }));
+        rt.wait();
+    }
+
+    /// AC23c: a new host over a folder an older release left (its `desktops.json`, `desktop-keys/local.key`, `host.db`) takes that Desktop as
+    /// the Desktop at once: no step, no file format changed.
+    #[test]
+    fn a_new_host_over_the_folder_an_older_release_left_accepts_its_desktop_at_once() {
+        use crate::host::client::Proof;
+        let d = dir("roles-upd");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert_eq!(c.proof, Proof::Accepted);
+        let _: TaskOk = c.call(Command::TaskCreate(NewTask { title: "kept".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None })).unwrap();
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        drop(c);
+        rt.wait();
+        // the files an older release writes are these three, byte for byte what the host just left
+        for f in ["desktops.json", "desktop-keys/local.key", "host.db"] {
+            assert!(d.join(f).exists(), "{f}");
+        }
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert_eq!(c.proof, Proof::Accepted, "the same key, the same list");
+        assert_eq!(c.call::<TaskListOk>(Command::TaskList(TaskList::default())).unwrap().tasks.len(), 1, "the database is read as before");
+        spawn(&c, "upd-1", sleeper());
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC23b: a Desktop that cannot prove itself to its own host (a damaged key, a key the list does not hold) is read-only: the host stays,
+    /// `ensure_host` hands back the client, and the cause is in its proof.
+    #[test]
+    fn a_desktop_with_a_damaged_key_or_one_the_host_does_not_hold_is_read_only_and_the_host_stays() {
+        use crate::host::client::{ensure_host, Proof};
+        let d = dir("roles-lost");
+        let rt = running(&d, 60_000);
+        let first = HostClient::connect(&d).unwrap();
+        assert_eq!(first.proof, Proof::Accepted);
+        let key = d.join("desktop-keys/local.key");
+        let saved = std::fs::read(&key).unwrap();
+        std::fs::write(&key, b"not a key").unwrap();
+        let exe = std::path::Path::new("/nonexistent/iketerm");
+        let broken = ensure_host(&d, exe).unwrap();
+        assert!(matches!(broken.proof, Proof::Failed(_)), "{:?}", broken.proof);
+        assert!(broken.call::<SpawnOk>(Command::Spawn(spawn_args("lost-1", &sleeper()))).is_err(), "read-only");
+        assert!(broken.call::<ListOk>(Command::List(Empty {})).is_ok());
+        // a key the host's list does not hold: another Desktop is first in it
+        let other_dir = dir("roles-lost2");
+        std::fs::write(&key, &saved).unwrap();
+        std::fs::remove_file(d.join("desktops.json")).unwrap();
+        let _ = std::fs::remove_dir_all(&other_dir);
+        let stranger = crate::host_proto::proof::DesktopKey::ensure(&other_dir, "x").unwrap();
+        std::fs::rename(&key, key.with_extension("bak")).unwrap();
+        let mut me = HostClient::connect(&d).unwrap();
+        std::fs::rename(key.with_extension("bak"), &key).unwrap();
+        me.prove(&stranger);
+        assert_eq!(me.proof, Proof::Accepted, "an empty list takes the first (A1.3, as before)");
+        let waiting = HostClient::connect(&d).unwrap();
+        assert!(matches!(waiting.proof, Proof::Waiting), "{:?}", waiting.proof);
+        assert!(waiting.call::<SpawnOk>(Command::Spawn(spawn_args("lost-2", &sleeper()))).is_err());
+        assert!(HostClient::connect(&d).is_ok(), "the host is still there, and nothing started a second one");
+        let _: Empty = me.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&other_dir);
+    }
+
+    /// AC16c, AC16d: an interactive run started through the real `Host::spawn` and `Session::launch` has the credential and the folder in the
+    /// environment of its child (and a request's own values of them are not what it gets); a headless run has neither.
+    #[cfg(unix)]
+    #[test]
+    fn an_interactive_run_through_the_real_launch_has_the_credential_in_its_child_and_a_headless_one_has_neither() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("roles-real");
+        std::fs::create_dir_all(&d).unwrap();
+        let (seen, seen_headless) = (d.join("seen-interactive.txt"), d.join("seen-headless.txt"));
+        let script = d.join("fake-claude.sh");
+        // prints its environment where the test says (the allowlist keeps a variable of the test out of the child), then stays or ends
+        std::fs::write(&script, format!("#!/bin/sh\nif [ \"$1\" = \"-p\" ]; then env > '{}'; exit 0; fi\nenv > '{}'\nsleep 30\n", seen_headless.display(), seen.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+        let rig = rig_over(d.clone(), host.clone(), host.clone(), Launcher { program: script.clone(), lead: vec![] });
+        let c = rig.desktop();
+        let forged = [("IKETERM_HOOK_CREDENTIAL".to_string(), "FORGED".to_string()), ("IKETERM_HOST_DIR".to_string(), "/forged".to_string())];
+        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "T".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None })).unwrap();
+        let mut start = ExecutionStart {
+            task: made.task.id.clone(),
+            runtime: Some("claude".into()),
+            mode: Some(RunMode::Interactive),
+            session: Some("real-1".into()),
+            cols: Some(80),
+            rows: Some(24),
+            argv: vec!["claude".into()],
+            cwd: Some(d.to_string_lossy().into()),
+            ..Default::default()
+        };
+        start.env = forged.iter().cloned().collect();
+        let e = c.call::<ExecutionOk>(Command::ExecutionStart(start)).unwrap().execution;
+        wait_until(20, "the child to print its environment", || std::fs::read_to_string(&seen).is_ok_and(|t| t.contains("IKETERM_HOST_DIR=")));
+        let env = std::fs::read_to_string(&seen).unwrap();
+        let value = |name: &str| env.lines().find_map(|l| l.strip_prefix(&format!("{name}="))).map(String::from);
+        let cred = value("IKETERM_HOOK_CREDENTIAL").expect("the credential survived the allowlist and the empty environment");
+        assert!(cred.len() >= 32 && cred != "FORGED", "the host's own value, not the request's: {cred}");
+        assert_eq!(value("IKETERM_HOST_DIR").as_deref(), Some(d.to_string_lossy().as_ref()));
+        assert!(Raw::open(&d, "hook", &cred).1.ok, "and it is the one the host knows");
+        // nothing the host tells holds a value of the child's environment
+        let said = [format!("{:?}", c.hello), serde_json::to_string(&c.call::<ListOk>(Command::List(Empty {})).unwrap()).unwrap(), serde_json::to_string(&c.call::<TaskWithExecutions>(Command::TaskGet(IdRef { id: e.task_id.clone() })).unwrap()).unwrap(), logged(&d)];
+        assert!(said.iter().all(|t| !t.contains(&cred)));
+        let _: Empty = c.call(Command::ExecutionCancel(IdRef { id: e.id.clone() })).unwrap();
+        // a headless run
+        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "H".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None })).unwrap();
+        let mut start = ExecutionStart { task: made.task.id, runtime: Some("claude".into()), ..Default::default() };
+        start.env = forged.iter().cloned().collect();
+        let _ = c.call::<ExecutionOk>(Command::ExecutionStart(start)).unwrap();
+        wait_until(20, "the headless child to print its environment", || std::fs::read_to_string(&seen_headless).is_ok_and(|t| t.contains("PATH=")));
+        let headless = std::fs::read_to_string(&seen_headless).unwrap();
+        assert!(!headless.contains("IKETERM_HOOK_CREDENTIAL") && !headless.contains("IKETERM_HOST_DIR") && !headless.contains("FORGED"), "{headless}");
+        drop(c);
+        host.stop_all(Duration::from_secs(5));
+        rig.end();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn said(summary: &str) -> String {
+        serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": serde_json::json!({ "summary": summary, "findings": [], "trace": {} }).to_string() }]).to_string()
+    }
+
+    fn start_push_run(tasks: &super::super::tasks::Tasks, repo: &crate::git::review::tests::Repo) -> WorkflowRun {
+        let stage = Stage {
+            id: "s1".into(),
+            name: "Stage s1".into(),
+            arrangement: Arrangement::Sequence,
+            mode: StageMode::Auto,
+            steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: said("Built it") }],
+            fix_loop: None,
+            gate: String::new(),
+            push: true,
+        };
+        tasks.workflow_save(&Workflow { id: "wf-push".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        let a = WfRunStart { workflow: "wf-push".into(), task: "Fix the login".into(), ticket: "IKE-9".into(), cwd: repo.work.clone(), runtime: Some("fake".into()), ..Default::default() };
+        tasks.wfrun_start(&a, CLIENT_DESKTOP).unwrap()
+    }
+
+    /// The next `gate.created` this client is pushed (what else comes is dropped), and how many terminal outputs came meanwhile.
+    fn next_gate(c: &HostClient) -> (Gate, Task, usize) {
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut outputs = 0;
+        while Instant::now() < end {
+            match c.recv_event(Duration::from_millis(100)) {
+                Ok(Event::TaskEvent { kind, gate: Some(g), task, .. }) if kind == "gate.created" => return (*g, *task, outputs),
+                Ok(Event::Output { .. }) => outputs += 1,
+                _ => {}
+            }
+        }
+        panic!("no gate was pushed");
+    }
+
+    /// IKE-277 (AC5, 8.2): what is pushed has the role of its pull twin. A push gate's text (title, body, commits) goes to the Desktop only;
+    /// a connection that has the token and nothing more is pushed the gate without it, and a Desktop whose key is removed is that connection
+    /// from the removal, with no command of its own: its next gate push has no push part and no terminal output reaches it any more.
+    #[cfg(unix)]
+    #[test]
+    fn a_push_gates_text_is_pushed_to_the_desktop_only_and_a_removed_desktop_is_cut_off_with_no_command_of_its_own() {
+        use crate::git::review::tests::{run, Repo};
+        use crate::host::client::Proof;
+        use crate::host_proto::proof::DesktopKey;
+        let repo = Repo::new("wsr");
+        repo.stub_gh();
+        let d = repo.data.clone();
+        DesktopKey::ensure(&d, "local").unwrap();
+        crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&d);
+        let p = repo.path();
+        run(p, &["checkout", "-q", "-b", "fix/x"]);
+        std::fs::write(p.join("a.txt"), "one\ntwo\n").unwrap();
+        run(p, &["commit", "-q", "-am", "two"]);
+        std::fs::write(p.join("c.txt"), "new\n").unwrap();
+        let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+        let log = super::super::eventlog::EventLog::open(&d.join("events"), 1).unwrap();
+        let tasks = super::super::tasks::Tasks::new(super::super::store::Store::open(&d).unwrap(), log.clone(), host.clone());
+        tasks.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() }).unwrap();
+        let rig = rig_serving(d.clone(), host.clone(), log, tasks.clone());
+        // the Desktop (the first key), a second Desktop that waits and is then accepted, and a connection that has the token and nothing more
+        let first = rig.desktop();
+        let other_dir = dir("wsr-key");
+        let other = DesktopKey::ensure(&other_dir, "local").unwrap();
+        let key = d.join("desktop-keys/local.key");
+        std::fs::rename(&key, key.with_extension("bak")).unwrap();
+        let mut second = HostClient::connect(&d).unwrap();
+        std::fs::rename(key.with_extension("bak"), &key).unwrap();
+        second.prove(&other);
+        assert_eq!(second.proof, Proof::Waiting);
+        let reader = HostClient::connect_as(&d, Duration::from_secs(5), "x").unwrap();
+        for c in [&first, &second, &reader] {
+            let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
+        }
+        let _: DesktopKeysOk = first.call(Command::DesktopKeyAccept(DesktopKeyRef { public_key: other.public() })).unwrap();
+        assert!(second.call::<ListOk>(Command::List(Empty {})).is_ok(), "its next command is the one that lets it in");
+        // a gate with a push part exists: the Desktops are pushed it whole, the token holder without its text
+        let run1 = start_push_run(&tasks, &repo);
+        let (whole, _, _) = next_gate(&first);
+        assert!(whole.push.as_ref().is_some_and(|x| x.branch == "fix/x"), "{whole:?}");
+        let (accepted, _, _) = next_gate(&second);
+        assert_eq!(accepted.push, whole.push, "a Desktop accepted while connected is pushed the text");
+        let (cut, task, _) = next_gate(&reader);
+        assert!(cut.push.is_none() && cut.id == whole.id && cut.kind == GateKind::Stage, "the gate comes, its text does not: {cut:?}");
+        assert!(task.prompt.is_empty(), "and no prompt");
+        // terminal output reaches the Desktop that attached
+        spawn(&second, "wsr-t", ticker());
+        let _ = attach(&second, "wsr-t", 0);
+        output_until(&second, "wsr-t", "tick");
+        // the first Desktop removes its key. Nothing is sent by `second` from here on until the checks are done.
+        let _: DesktopKeysOk = first.call(Command::DesktopKeyRemove(DesktopKeyRef { public_key: other.public() })).unwrap();
+        // what was already on its way is let through; after that, none
+        let settle = Instant::now() + Duration::from_millis(800);
+        while Instant::now() < settle {
+            let _ = second.recv_event(Duration::from_millis(50));
+        }
+        let _ = tasks.wfrun_cancel(&run1.id);
+        let _run2 = start_push_run(&tasks, &repo);
+        let (again, _, outputs) = next_gate(&second);
+        assert!(again.push.is_none(), "a removed Desktop is pushed no text, with no command of its own: {again:?}");
+        assert_eq!(outputs, 0, "no terminal output reaches it after the removal (a ticker prints five times a second)");
+        // the Desktop that kept its key is pushed the whole gate
+        let (kept, _, _) = next_gate(&first);
+        assert!(kept.push.is_some() && kept.id == again.id && kept.id != whole.id, "the Desktop that kept its key is pushed the same new gate whole: {kept:?}");
+        // and it is read-only now: it reads, and its terminal commands are refused
+        assert!(second.call::<ListOk>(Command::List(Empty {})).is_ok());
+        assert!(matches!(second.call::<SpawnOk>(Command::Spawn(spawn_args("wsr-2", &sleeper()))), Err(ClientError::Failed(e)) if e.code == ErrorCode::Forbidden));
+        drop((first, second, reader));
+        host.stop_all(Duration::from_secs(5));
+        rig.end();
+        let _ = std::fs::remove_dir_all(&other_dir);
+        let _ = std::fs::remove_dir_all(&repo.root);
+    }
+
+    /// AC16f: a hello of another protocol that shows the host's token ends an idle host, and not one that has a monitor on (nothing else runs).
+    #[cfg(unix)]
+    #[test]
+    fn a_hello_of_another_protocol_does_not_end_a_host_that_has_a_monitor_on_and_nothing_else_running() {
+        let d = dir("proto-mon");
+        let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+        let log = super::super::eventlog::EventLog::open(&d.join("events"), 1).unwrap();
+        std::fs::create_dir_all(&d).unwrap();
+        let tasks = super::super::tasks::Tasks::new(super::super::store::Store::open(&d).unwrap(), log.clone(), host.clone());
+        tasks.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        let stage = Stage { id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: said("x") }], fix_loop: None, gate: String::new(), push: false };
+        tasks.workflow_save(&Workflow { id: "wf-fix".into(), name: "Fix".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        let rig = rig_serving(d.clone(), host, log, tasks.clone());
+        let monitor = HostMonitor {
+            name: "Echo".into(),
+            repo: d.to_string_lossy().into(),
+            on: true,
+            every_sec: 3600,
+            kind: "custom".into(),
+            tool: "shell".into(),
+            requests: vec![MonitorRequest { argv: vec!["sh".into(), "-c".into(), "echo '[]'".into()], ..Default::default() }],
+            workflow: "wf-fix".into(),
+            prompt: "{{events}}".into(),
+            ..Default::default()
+        };
+        let saved = tasks.monitor_save(&monitor, CLIENT_DESKTOP).unwrap();
+        assert!(rig.server.phone_running(), "a monitor that is on keeps the host");
+        let token = host_token(&d);
+        let (_, r) = Raw::open_proto(&d, "desktop", &token, PROTO + 1);
+        assert_eq!(refusal(&r).0, ErrorCode::ProtoMismatch);
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(rig.server.shutdown.lock().unwrap().is_none(), "no session, no run, but a monitor: the host stays");
+        // the same hello, with the monitor off: it ends (what the existing test says of an idle host), so the test above is not vacuous
+        tasks.monitor_delete(&saved.id, CLIENT_DESKTOP).unwrap();
+        assert!(!rig.server.phone_running());
+        let (_, r) = Raw::open_proto(&d, "desktop", &token, PROTO + 1);
+        assert_eq!(refusal(&r).0, ErrorCode::ProtoMismatch);
+        wait_until(5, "the idle host to be told to end", || rig.server.shutdown.lock().unwrap().is_some());
+        rig.end();
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

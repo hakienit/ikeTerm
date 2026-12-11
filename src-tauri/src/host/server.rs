@@ -2,6 +2,7 @@
 //! A connection owns what it attached to: when it ends, the sessions are detached and keep running.
 use super::eventlog::EventLog;
 use super::store::Decider;
+use super::roles::{self, Role};
 use super::tasks::Tasks;
 use super::Host;
 use crate::host_proto::auth::check_hello;
@@ -21,7 +22,7 @@ pub struct Server {
     tasks: Result<Arc<Tasks>, String>,
     token: String,
     version: String,
-    conns: Mutex<Vec<(u64, mpsc::Sender<Frame>)>>,
+    conns: Mutex<Vec<Conn>>,
     next_client: AtomicU64,
     /// Connections past their `hello`.
     pub connected: AtomicUsize,
@@ -31,6 +32,51 @@ pub struct Server {
     dir: std::path::PathBuf,
     /// One change of that list at a time.
     desktops: Mutex<()>,
+    /// Counts the changes of that list (a key accepted or removed): a connection that proved a key looks again at the list when it moved, so a
+    /// Desktop removed loses its rights at its next command (IKE-277).
+    keys_gen: AtomicU64,
+}
+
+/// What the host keeps of an open connection, so a change of the Desktops' list reaches it at once (IKE-277).
+struct Conn {
+    id: u64,
+    tx: mpsc::Sender<Frame>,
+    /// Whether it is the Desktop now: read by what it pushes (the watch thread, the attach threads) for every event.
+    proven: Arc<AtomicBool>,
+    /// The key it proved and the host accepts.
+    key: Arc<Mutex<Option<String>>>,
+}
+
+/// Who a connection is, as far as the host has seen: its name (`desktop` only once it proved a key the host accepts), the key it proved,
+/// and a flag the watch thread reads to cut a push down to what a connection that is not the Desktop may see.
+struct Standing {
+    name: String,
+    /// The key this connection proved while it waited to be accepted: once a Desktop accepts it, the next command finds it so.
+    waiting: Option<String>,
+    /// The key this connection proved and the host accepted; if it is removed, the connection is `desktop-unproven` again.
+    proven_key: Arc<Mutex<Option<String>>>,
+    /// `keys_gen` when it last looked.
+    seen_gen: u64,
+    proven: Arc<AtomicBool>,
+    /// The execution and the credential of a hook connection.
+    hook: Option<(String, String)>,
+}
+
+impl Standing {
+    fn role(&self) -> Role {
+        match &self.hook {
+            Some((x, _)) => Role::Hook(x.clone()),
+            None if self.name == CLIENT_DESKTOP => Role::Desktop,
+            None => Role::Read { unproven: self.name == CLIENT_UNPROVEN },
+        }
+    }
+
+    fn promote(&mut self, key: String) {
+        self.name = CLIENT_DESKTOP.into();
+        *self.proven_key.lock().unwrap() = Some(key);
+        self.waiting = None;
+        self.proven.store(true, Ordering::SeqCst);
+    }
 }
 
 fn answer<T: Serialize>(id: u64, r: Result<T, ErrorBody>) -> Response {
@@ -84,6 +130,7 @@ impl Server {
             shutdown: Mutex::new(None),
             dir,
             desktops: Mutex::new(()),
+            keys_gen: AtomicU64::new(0),
         })
     }
 
@@ -130,6 +177,17 @@ impl Server {
         let _one = self.desktops.lock().unwrap();
         let label = super::desktops::load(&self.dir).ok().and_then(|l| l.into_iter().find(|k| k.public_key == key)).map(|k| k.label);
         let keys = f(&self.dir).map_err(|m| invalid(&m))?;
+        // after the file is written: whoever sees the new count reads the new list
+        self.keys_gen.fetch_add(1, Ordering::SeqCst);
+        // a Desktop whose key is no longer accepted is not the Desktop from this moment, on every connection that proved it, with no command of
+        // its own: what it pushes (gates, terminal output) is cut at the next event, and a terminal it attached to is let go there (IKE-277)
+        for c in self.conns.lock().unwrap().iter() {
+            let mut held = c.key.lock().unwrap();
+            if held.as_ref().is_some_and(|k| !keys.iter().any(|d| &d.public_key == k && d.accepted)) {
+                *held = None;
+                c.proven.store(false, Ordering::SeqCst);
+            }
+        }
         let _ = self.log.append(None, kind, json!({ "key": key_short(key), "label": label }));
         Ok(keys)
     }
@@ -140,8 +198,56 @@ impl Server {
 
     /// Sends an event to every connected client.
     pub fn broadcast(&self, event: Event) {
-        for (_, tx) in self.conns.lock().unwrap().iter() {
-            let _ = tx.send(Frame::Evt(event.clone()));
+        for c in self.conns.lock().unwrap().iter() {
+            let _ = c.tx.send(Frame::Evt(event.clone()));
+        }
+    }
+
+    /// What a `hello` showed: `Ok(None)` the host's token (read-only until it proves it is the Desktop), `Ok(Some(execution))` the live credential
+    /// of that execution, said by a `hook`. `Err`: the refusal, and whether the hello showed the host's token (only then may it end an idle
+    /// host of another protocol). A wrong credential and a wrong token are one answer, whether or not the execution exists (IKE-277).
+    fn shown(&self, h: &Hello) -> Result<Option<String>, (ErrorBody, bool)> {
+        match check_hello(h, &self.token) {
+            Ok(()) => Ok(None),
+            Err(e) if e.code != ErrorCode::BadToken || h.client != CLIENT_HOOK => Err((e, true)),
+            Err(e) => match self.tasks.as_ref().ok().and_then(|t| t.hook_owner(&h.token)) {
+                None => Err((e, false)),
+                Some(_) if h.proto != PROTO => Err((crate::host_proto::auth::proto_mismatch(h.proto), false)),
+                Some(x) => Ok(Some(x)),
+            },
+        }
+    }
+
+    /// Before each command: a key that waited and was accepted makes the connection the Desktop (as before); a key that was accepted and
+    /// is no longer (removed by a proven Desktop) makes it unproven again, at once, and its pushes too (IKE-277).
+    fn refresh(&self, st: &mut Standing) {
+        let generation = self.keys_gen.load(Ordering::SeqCst);
+        let accepted = |k: &str| super::desktops::load(&self.dir).ok().map(|l| l.iter().any(|d| d.public_key == k && d.accepted));
+        // a key removed by a Desktop already took this connection's flag (`desktops_change`): the name follows
+        if st.name == CLIENT_DESKTOP && !st.proven.load(Ordering::SeqCst) {
+            st.name = CLIENT_UNPROVEN.into();
+        }
+        // read into a local: a guard made in the `else if let` scrutinee would live through its block, which locks the same mutex again
+        let held = st.proven_key.lock().unwrap().clone();
+        if let Some(k) = st.waiting.clone() {
+            // under the lock of the list, so a removal that follows cannot slip between the check and the promotion
+            let _one = self.desktops.lock().unwrap();
+            if accepted(&k) == Some(true) {
+                st.seen_gen = generation;
+                st.promote(k);
+            }
+        } else if let Some(k) = held.filter(|_| generation != st.seen_gen) {
+            match accepted(&k) {
+                // the list cannot be read now: look again at the next command
+                None => return,
+                Some(true) => {}
+                Some(false) => {
+                    st.name = CLIENT_UNPROVEN.into();
+                    *st.proven_key.lock().unwrap() = None;
+                    st.proven.store(false, Ordering::SeqCst);
+                }
+            }
+            st.seen_gen = generation;
         }
     }
 
@@ -160,21 +266,21 @@ impl Server {
             }
         });
         // What the connection called itself in its `hello`: a gate is decided only by `desktop`, which a connection is only once it signed
-        // the nonce of its `hello` (IKE-203); until then it is `desktop-unproven`.
-        let mut name = String::new();
+        // the nonce of its `hello` (IKE-203); until then it is `desktop-unproven`. A hook is who it is by the credential of its run (IKE-277).
+        let mut st = Standing { name: String::new(), waiting: None, proven_key: Arc::default(), seen_gen: self.keys_gen.load(Ordering::SeqCst), proven: Arc::new(AtomicBool::new(false)), hook: None };
         let mut nonce: Option<String> = None;
-        // The key this connection proved while it waited to be accepted: once a Desktop accepts it, the next command finds it so.
-        let mut waiting: Option<String> = None;
         let hello = match read_frame(&mut &*stream) {
             Ok(Some(Frame::Req(Request { id, cmd: Command::Hello(h) }))) => Some((id, h)),
             _ => None,
         };
         let welcomed = match hello {
-            Some((id, h)) => match check_hello(&h, &self.token) {
-                Ok(()) => {
-                    name = h.client.clone();
-                    if name == CLIENT_DESKTOP {
-                        name = CLIENT_UNPROVEN.into();
+            Some((id, h)) => match self.shown(&h) {
+                Ok(owner) => {
+                    st.name = h.client.clone();
+                    if let Some(x) = &owner {
+                        st.hook = Some((x.clone(), h.token.clone()));
+                    } else if st.name == CLIENT_DESKTOP {
+                        st.name = CLIENT_UNPROVEN.into();
                         nonce = crate::host_proto::proof::new_nonce().ok();
                     }
                     let mut caps = vec![
@@ -191,10 +297,11 @@ impl Server {
                         CAP_DESKTOP_PROOF.to_string(),
                         CAP_EVENTS_PAGE.to_string(),
                         CAP_QUEUE.to_string(),
-            CAP_MONITORS.to_string(),
-            CAP_REVIEW.to_string(),
-            CAP_WEBHOOK.to_string(),
-            CAP_SECRETS.to_string(),
+                        CAP_MONITORS.to_string(),
+                        CAP_REVIEW.to_string(),
+                        CAP_WEBHOOK.to_string(),
+                        CAP_SECRETS.to_string(),
+                        CAP_ROLES.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -202,14 +309,17 @@ impl Server {
                         caps.push(CAP_PHONE_APPROVE.to_string());
                         caps.push(CAP_PHONE_WEB.to_string());
                     }
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions: self.host.list(), caps, runtimes: self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default(), nonce: nonce.clone() };
+                    // a hook is told nothing about the host's sessions or runtimes
+                    let (sessions, runtimes) = if owner.is_some() { (vec![], vec![]) } else { (self.host.list(), self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default()) };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions, caps, runtimes, nonce: nonce.clone() };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }
-                Err(e) => {
+                Err((e, showed_token)) => {
                     // A host of another protocol than the app that asks (the app was updated) with nothing to run has no use left: it ends, and
-                    // the app starts one of its own (`ensure_host`). With sessions it stays, as they are the user's.
-                    if e.code == ErrorCode::ProtoMismatch && !self.host.any_running() {
+                    // the app starts one of its own (`ensure_host`). With sessions, a phone page, a monitor or the bot it stays, as they are the
+                    // user's. Only a hello that showed the host's token does this: a credential never does (IKE-277).
+                    if showed_token && e.code == ErrorCode::ProtoMismatch && !self.host.any_running() && !self.phone_running() {
                         *self.shutdown.lock().unwrap() = Some(ShutdownMode::Graceful);
                     }
                     let _ = out.send(Frame::Res(Response::from_error(id, e)));
@@ -224,7 +334,7 @@ impl Server {
             let _ = writer.join();
             return;
         }
-        self.conns.lock().unwrap().push((client, out.clone()));
+        self.conns.lock().unwrap().push(Conn { id: client, tx: out.clone(), proven: st.proven.clone(), key: st.proven_key.clone() });
         self.connected.fetch_add(1, Ordering::Relaxed);
         let mut attached: HashSet<String> = HashSet::new();
         // Set when this connection ends, so what it started (the Task watcher) ends with it.
@@ -232,34 +342,53 @@ impl Server {
         // ponytail: a connection that never sends its hello holds a thread until the other side closes; the pipe is the user's own.
         while let Ok(Some(frame)) = read_frame(&mut &*stream) {
             match frame {
-                // the one command that changes who the connection is
-                Frame::Req(Request { id, cmd: Command::DesktopProve(p) }) => {
-                    let r = match nonce.take() {
-                        None => Err(invalid("one proof per connection, after a hello that said desktop")),
-                        Some(n) => {
-                            let _one = self.desktops.lock().unwrap();
-                            let known = super::desktops::load(&self.dir).is_ok_and(|l| l.iter().any(|k| k.public_key == p.public_key));
-                            let r = super::desktops::prove(&self.dir, &n, &p).map_err(|m| ErrorBody { code: ErrorCode::Forbidden, message: m, host_proto: None });
-                            // a Desktop the host had not seen: accepted as the first, or waiting for one to accept it (IKE-224)
-                            if let (false, Ok(accepted)) = (known, &r) {
-                                let _ = self.log.append(None, "desktop.key_added", json!({ "key": key_short(&p.public_key), "label": super::desktops::label(&p.label), "accepted": accepted }));
-                            }
-                            r
-                        }
-                    };
-                    match r {
-                        Ok(true) => name = CLIENT_DESKTOP.into(),
-                        Ok(false) => waiting = Some(p.public_key),
-                        Err(_) => {}
-                    }
-                    let _ = out.send(Frame::Res(answer(id, r.map(|accepted| DesktopProveOk { accepted }))));
-                }
                 Frame::Req(Request { id, cmd }) => {
-                    if waiting.as_ref().is_some_and(|k| super::desktops::load(&self.dir).is_ok_and(|l| l.iter().any(|d| &d.public_key == k && d.accepted))) {
-                        name = CLIENT_DESKTOP.into();
-                        waiting = None;
+                    self.refresh(&mut st);
+                    // the one gate: before every answer and every early return of `dispatch` (IKE-277)
+                    let role = st.role();
+                    let mut why = roles::refusal(&role, &cmd);
+                    if why.is_none()
+                        && let (Some((x, credential)), Command::RuntimeEvent(_)) = (&st.hook, &cmd)
+                    {
+                        // the run is still live: a credential dies with its execution, and is asked on every event
+                        if self.tasks.as_ref().ok().and_then(|t| t.hook_owner(credential)).as_deref() != Some(x.as_str()) {
+                            why = Some(roles::HOOK_ONLY);
+                        }
                     }
-                    self.dispatch((client, &name), &out, &mut attached, &closed, id, cmd)
+                    if let Some(message) = why {
+                        let _ = out.send(Frame::Res(Response::from_error(id, ErrorBody { code: ErrorCode::Forbidden, message: message.into(), host_proto: None })));
+                        continue;
+                    }
+                    match cmd {
+                        // the one command that changes who the connection is
+                        Command::DesktopProve(p) => {
+                            let generation = self.keys_gen.load(Ordering::SeqCst);
+                            let r = match nonce.take() {
+                                None => Err(invalid("one proof per connection, after a hello that said desktop")),
+                                Some(n) => {
+                                    let _one = self.desktops.lock().unwrap();
+                                    let known = super::desktops::load(&self.dir).is_ok_and(|l| l.iter().any(|k| k.public_key == p.public_key));
+                                    let r = super::desktops::prove(&self.dir, &n, &p).map_err(|m| ErrorBody { code: ErrorCode::Forbidden, message: m, host_proto: None });
+                                    // a Desktop the host had not seen: accepted as the first, or waiting for one to accept it (IKE-224)
+                                    if let (false, Ok(accepted)) = (known, &r) {
+                                        let _ = self.log.append(None, "desktop.key_added", json!({ "key": key_short(&p.public_key), "label": super::desktops::label(&p.label), "accepted": accepted }));
+                                    }
+                                    // under the same lock: a removal of this key cannot slip between the proof and the promotion
+                                    match &r {
+                                        Ok(true) => {
+                                            st.seen_gen = generation;
+                                            st.promote(p.public_key.clone());
+                                        }
+                                        Ok(false) => st.waiting = Some(p.public_key.clone()),
+                                        Err(_) => {}
+                                    }
+                                    r
+                                }
+                            };
+                            let _ = out.send(Frame::Res(answer(id, r.map(|accepted| DesktopProveOk { accepted }))));
+                        }
+                        cmd => self.dispatch((client, &st.name, &st.proven), &out, &mut attached, &closed, id, cmd),
+                    }
                 }
                 _ => break,
             }
@@ -268,13 +397,14 @@ impl Server {
         for session in attached {
             let _ = self.host.detach(&session, client);
         }
-        self.conns.lock().unwrap().retain(|(c, _)| *c != client);
+        self.conns.lock().unwrap().retain(|c| c.id != client);
         self.connected.fetch_sub(1, Ordering::Relaxed);
     }
 
-    /// `who` is the connection: its number, and the name it gave in its `hello`.
-    fn dispatch(&self, who: (u64, &str), out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
-        let (client, name) = who;
+    /// `who` is the connection: its number, its name (`desktop` only once proven), and whether it is the Desktop now, a flag the watch thread
+    /// reads for every push.
+    fn dispatch(&self, who: (u64, &str, &Arc<AtomicBool>), out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
+        let (client, name, proven) = who;
         let response = match cmd {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
             // what starts an agent's work is the proven Desktop's, and the Task records it (IKE-223)
@@ -428,9 +558,13 @@ impl Server {
                         let rx = tasks.watch();
                         let out = out.clone();
                         let closed = closed.clone();
+                        let proven = proven.clone();
                         std::thread::spawn(move || loop {
                             match rx.recv_timeout(Duration::from_millis(300)) {
-                                Ok(event) => {
+                                Ok(mut event) => {
+                                    // a push has the role of its pull twin: `gate.list` is the Desktop's, so a gate goes without its push part
+                                    // to a connection that is not the Desktop at this moment
+                                    cut_push(&mut event, proven.load(Ordering::SeqCst));
                                     if out.send(Frame::Evt(event)).is_err() {
                                         break;
                                     }
@@ -496,9 +630,15 @@ impl Server {
                         attached.insert(a.session.clone());
                         // The answer goes first, then the replay and what follows: the events already wait in `rx`.
                         let _ = out.send(Frame::Res(Response::ok(id, &ok)));
-                        let out = out.clone();
+                        let (out, proven, host, session) = (out.clone(), proven.clone(), self.host.clone(), a.session.clone());
                         std::thread::spawn(move || {
                             for event in rx {
+                                // terminal output is the Desktop's: once this connection is not (its key was removed), the session is let go at the
+                                // next event and nothing more is sent (IKE-277)
+                                if !proven.load(Ordering::SeqCst) {
+                                    let _ = host.detach(&session, client);
+                                    break;
+                                }
                                 if out.send(Frame::Evt(event)).is_err() {
                                     break;
                                 }
@@ -519,6 +659,16 @@ impl Server {
     }
 }
 
+/// A push has the role of its pull twin: `gate.list` is the Desktop's, so a gate goes without its push part (title, body, commits) to a
+/// connection that is not the Desktop at the moment of the push (IKE-277).
+fn cut_push(event: &mut Event, proven: bool) {
+    if let Event::TaskEvent { gate: Some(g), .. } = event
+        && !proven
+    {
+        g.push = None;
+    }
+}
+
 /// The start of a Desktop's public key, as the log names it: enough to tell two apart.
 fn key_short(key: &str) -> String {
     key.chars().take(12).collect()
@@ -527,6 +677,22 @@ fn key_short(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gate_is_pushed_without_its_push_part_to_a_connection_that_is_not_the_desktop() {
+        let task = || Box::new(serde_json::from_value::<Task>(serde_json::json!({ "id": "t", "title": "t", "prompt": "", "cwd": "/", "desired": "active", "observed": "new", "createdAt": "", "updatedAt": "" })).unwrap());
+        let gate = || Box::new(Gate { id: "g".into(), task_id: "t".into(), kind: GateKind::Stage, state: GateState::Pending, execution: None, created_at: String::new(), decided_at: None, decided_by: None, run: None, stage: None, label: None, push: Some(PushGate { remote: "r".into(), branch: "b".into(), ..Default::default() }) });
+        let event = || Event::TaskEvent { kind: "gate.created".into(), task: task(), execution: None, gate: Some(gate()), plan: None, run: None };
+        let mut seen = event();
+        cut_push(&mut seen, false);
+        assert!(matches!(&seen, Event::TaskEvent { gate: Some(g), .. } if g.push.is_none() && g.id == "g"), "the gate stays, its push part goes");
+        let mut desktop = event();
+        cut_push(&mut desktop, true);
+        assert!(matches!(&desktop, Event::TaskEvent { gate: Some(g), .. } if g.push.is_some()));
+        let mut other = Event::Host { state: HostState::Stopping };
+        cut_push(&mut other, false);
+        assert!(matches!(other, Event::Host { .. }), "what is not a gate is as it was");
+    }
 
     #[test]
     fn an_answer_too_large_for_a_frame_becomes_an_error_and_the_connection_goes_on() {
@@ -544,5 +710,31 @@ mod tests {
         let evt = Event::Output { session: "s".into(), seq: 0, end: 0, text: "x".repeat(MAX_FRAME + 10) };
         assert!(write_or_say_too_large(&mut none, Frame::Evt(evt)));
         assert!(none.is_empty());
+    }
+
+    /// IKE-277: a connection looks at the list while the removal of its key is half done (the file written and `keys_gen` bumped, its flag not
+    /// yet cleared): it comes back at once, as a reader, and the next removal is not left waiting on a lock it holds. A deadlock fails here.
+    #[test]
+    fn a_connection_that_looks_at_the_list_while_its_key_is_being_removed_comes_back_as_a_reader() {
+        use crate::host::{NoObserver, RING_BYTES};
+        let d = std::env::temp_dir().join(format!("iketerm-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let key = |k: &str| DesktopKeyInfo { public_key: k.into(), label: k.into(), accepted: true, added_at: "x".into() };
+        // the file has been written without K1
+        std::fs::write(d.join(super::super::desktops::LIST), serde_json::to_vec(&[key("K2")]).unwrap()).unwrap();
+        let log = EventLog::open(&d.join("events"), 1).unwrap();
+        let server = Server::new(Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), log, Err("no tasks".into()), "t".into(), "t".into(), d.clone());
+        server.keys_gen.fetch_add(1, Ordering::SeqCst);
+        let mut st = Standing { name: CLIENT_DESKTOP.into(), waiting: None, proven_key: Arc::new(Mutex::new(Some("K1".into()))), seen_gen: 0, proven: Arc::new(AtomicBool::new(true)), hook: None };
+        let (tx, rx) = mpsc::channel();
+        let s = server.clone();
+        std::thread::spawn(move || {
+            s.refresh(&mut st);
+            let _ = tx.send(st);
+        });
+        let st = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("refresh did not come back: it holds the key lock and asks for it again");
+        assert!(matches!(st.role(), Role::Read { unproven: true }) && !st.proven.load(Ordering::SeqCst) && st.proven_key.lock().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

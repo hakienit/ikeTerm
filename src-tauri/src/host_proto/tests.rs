@@ -226,6 +226,18 @@ fn tokens_are_random_hex_and_compared_without_leaking_length() {
     assert!(token_eq("", ""));
 }
 
+/// IKE-277: lengths are compared whole. Folded into a byte, a token and the same token padded with 256 NULs would look equal.
+#[test]
+fn a_token_and_the_same_token_padded_with_nul_bytes_to_a_length_256_longer_are_not_equal() {
+    let a = new_token().unwrap();
+    for pad in [1usize, 255, 256, 512] {
+        let padded = format!("{a}{}", "\0".repeat(pad));
+        assert!(!token_eq(&a, &padded), "{pad}");
+        assert!(!token_eq(&padded, &a), "{pad}");
+    }
+    assert!(!token_eq("", &"\0".repeat(256)));
+}
+
 #[test]
 fn hello_checks_the_token_before_the_protocol() {
     let hello = |token: &str, proto: u32| Hello { proto, token: token.into(), client: "desktop".into(), version: "0.0.7".into() };
@@ -757,4 +769,30 @@ fn the_secret_store_command_and_state_round_trip_and_leave_out_what_is_not_asked
     let locked = SecretStoreState { kind: "unavailable".into(), reason: Some("locked".into()), in_file: false, pending: 0 };
     assert_eq!(serde_json::from_value::<SecretStoreState>(serde_json::to_value(&locked).unwrap()).unwrap(), locked);
     assert!(serde_json::from_value::<SecretStoreArgs>(json!({ "inFile": "yes" })).is_err(), "a wrong type is an error, not a guess");
+}
+
+/// IKE-277 (AC17): the protocol number stays, the `hello` of today and the answer of a host from before roles are read as they were, and the
+/// two new words are the ones the spec names.
+#[test]
+fn roles_change_no_field_of_the_hello_and_a_host_without_the_cap_is_read_as_before() {
+    assert_eq!(PROTO, 1);
+    assert_eq!((CAP_ROLES, CLIENT_HOOK), ("roles", "hook"));
+    let today = json!({ "t": "req", "id": 1, "cmd": "hello", "args": { "proto": 1, "token": "t", "client": "desktop", "version": "0.0.18" } });
+    let bytes = serde_json::to_vec(&today).unwrap();
+    let mut r = FrameReader::new();
+    r.push(&(bytes.len() as u32).to_be_bytes());
+    r.push(&bytes);
+    let Some(Frame::Req(Request { cmd: Command::Hello(h), .. })) = r.next_frame().unwrap() else { panic!("not a hello") };
+    assert_eq!((h.proto, h.token.as_str(), h.client.as_str()), (1, "t", "desktop"));
+    // the answer of a host from before roles has no `roles` in its caps, and the new client reads it
+    let old = json!({ "proto": 1, "hostVersion": "0.0.18", "pid": 7, "sessions": [], "caps": ["tasks", "desktop.proof"], "runtimes": ["claude"], "nonce": "n" });
+    let ok: HelloOk = serde_json::from_value(old).unwrap();
+    assert!(!ok.caps.iter().any(|c| c == CAP_ROLES));
+    // a host that lists it round-trips, and a hook's own hello has the same four fields
+    let new = HelloOk { caps: vec![CAP_ROLES.into()], ..ok };
+    assert_eq!(serde_json::from_value::<HelloOk>(serde_json::to_value(&new).unwrap()).unwrap(), new);
+    let hook = serde_json::to_value(Hello { proto: PROTO, token: "cred".into(), client: CLIENT_HOOK.into(), version: "v".into() }).unwrap();
+    assert_eq!(hook.as_object().unwrap().len(), 4);
+    // an unknown cap from a newer host is ignored, not an error
+    assert!(serde_json::from_value::<HelloOk>(json!({ "proto": 1, "hostVersion": "x", "pid": 1, "sessions": [], "caps": ["roles", "from-the-future"] })).is_ok());
 }

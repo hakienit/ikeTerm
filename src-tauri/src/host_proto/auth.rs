@@ -12,7 +12,8 @@ pub fn new_token() -> Result<String, String> {
 /// Compares without stopping at the first difference, so the time taken says nothing about how much of a guess was right.
 pub fn token_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
-    let mut diff = (a.len() ^ b.len()) as u8;
+    // the lengths are compared whole: folded into a byte, two lengths that differ by a multiple of 256 would look equal
+    let mut diff = u8::from(a.len() != b.len());
     for i in 0..a.len().max(b.len()) {
         diff |= a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0);
     }
@@ -62,11 +63,12 @@ pub fn check_hello(hello: &Hello, host_token: &str) -> Result<(), ErrorBody> {
         return Err(ErrorBody { code: ErrorCode::BadToken, message: "the token is not the host's".into(), host_proto: None });
     }
     if hello.proto != PROTO {
-        return Err(ErrorBody {
-            code: ErrorCode::ProtoMismatch,
-            message: format!("the client speaks protocol {}, the host {PROTO}", hello.proto),
-            host_proto: Some(PROTO),
-        });
+        return Err(proto_mismatch(hello.proto));
     }
     Ok(())
+}
+
+/// The refusal of a `hello` of another protocol: one text, for the token's hello and the hook's.
+pub fn proto_mismatch(proto: u32) -> ErrorBody {
+    ErrorBody { code: ErrorCode::ProtoMismatch, message: format!("the client speaks protocol {proto}, the host {PROTO}"), host_proto: Some(PROTO) }
 }

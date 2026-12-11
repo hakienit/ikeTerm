@@ -1,6 +1,5 @@
 import { remote } from "webdriverio";
-import { spawn, type ChildProcess } from "child_process";
-import { connect } from "net";
+import { execFileSync, spawn, type ChildProcess } from "child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "fs";
 import { homedir, userInfo } from "os";
 import { join } from "path";
@@ -156,38 +155,58 @@ export function events(): { type: string; session: string | null; data: any }[] 
     .map((l) => JSON.parse(l));
 }
 
+/** Process groups of every descendant of `pid`, minus the host's own group and this harness's (never kill those). */
+function descendantGroups(pid: number): number[] {
+  if (process.platform === "win32") return [];
+  try {
+    const rows = execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8" })
+      .split("\n")
+      .map((l) => l.trim().split(/\s+/).map(Number))
+      .filter((r) => r.length === 3 && r.every(Number.isFinite));
+    const pgidOf = (p: number) => rows.find((r) => r[0] === p)?.[2];
+    const skip = new Set([pgidOf(pid), pgidOf(process.pid), 0, 1]);
+    const tree = new Set([pid]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [p, pp] of rows) if (tree.has(pp) && !tree.has(p)) grew = !!tree.add(p);
+    }
+    tree.delete(pid);
+    return [...new Set(rows.filter((r) => tree.has(r[0])).map((r) => r[2]))].filter((g) => !skip.has(g));
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Ends the host of `dir` and the terminals it runs, as the app's own "Stop all" does: by the host's own `shutdown` command (framed JSON over
- * its socket, with the token of host.json). A host killed from outside would leave its shells running. Windows (a named pipe) gets the plain kill.
+ * Ends the host of `dir` by its pid (host.json). It no longer sends the token `shutdown`: since H5 (IKE-277, AC23) a host refuses `shutdown`
+ * to a connection that has not proven itself as a Desktop, and this harness holds no Desktop key and signs nothing, so the command would
+ * be refused and every call would wait for its answer before the kill. The host's terminals end with it (their pty closes).
  */
 export async function stopHost(dir: string = dataDir) {
   // A mocha `afterEach` runs even when the `beforeEach` before it refused to go on: with the developer's own data it must do nothing.
   if (dir === dataDir && !dataIsSafeToWipe()) return;
-  let info: { pid: number; token: string };
+  let info: { pid: number };
   try {
     info = JSON.parse(readFileSync(join(dir, "host.json"), "utf8"));
   } catch {
     return;
   }
-  if (process.platform !== "win32") {
-    await new Promise<void>((done) => {
-      const frame = (o: object) => {
-        const body = Buffer.from(JSON.stringify(o));
-        const head = Buffer.alloc(4);
-        head.writeUInt32BE(body.length);
-        return Buffer.concat([head, body]);
-      };
-      const sock = connect(join(dir, "host.sock"));
-      sock.on("error", () => done());
-      sock.on("close", () => done());
-      sock.on("connect", () => {
-        sock.write(frame({ t: "req", id: 1, cmd: "hello", args: { proto: 1, token: info.token, client: "desktop", version: "e2e" } }));
-        sock.write(frame({ t: "req", id: 2, cmd: "shutdown", args: { mode: "kill" } }));
-      });
-      setTimeout(() => (sock.destroy(), done()), 15000);
-    });
+  // The host has no SIGTERM handler, so a headless `claude -p` run (its own process group) would outlive it and spend real tokens until it
+  // hits a broken pipe: find the host's descendants and their groups before the kill. macOS/Linux only (`ps`); on Windows this is a no-op.
+  const groups = descendantGroups(info.pid);
+  try {
+    process.kill(info.pid, "SIGTERM");
+  } catch {
+    return; // gone
   }
-  await until("the host to end", 20000, () => !alive(info.pid)).catch(() => {
+  for (const g of groups) {
+    try {
+      process.kill(-g, "SIGTERM");
+    } catch {
+      // gone
+    }
+  }
+  await until("the host to end", 5000, () => !alive(info.pid)).catch(() => {
     try {
       process.kill(info.pid, "SIGKILL");
     } catch {

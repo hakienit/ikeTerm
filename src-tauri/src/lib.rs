@@ -64,6 +64,15 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 #[cfg(feature = "gui")]
 use tauri::Emitter;
 
+/// A host started from inside a run (a `dev:relaunch` in an agent's terminal) has the run's hook variables: it forgets them at once, so
+/// no terminal it opens carries a credential or the folder of another host (IKE-277). Called first, before the host starts any thread.
+fn forget_hook_env() {
+    for name in [host::runtime::claude::interactive::HOOK_CREDENTIAL_ENV, host::runtime::claude::interactive::HOST_DIR_ENV] {
+        // SAFETY: the process has not started a thread of its own yet (`main` calls this before anything else runs).
+        unsafe { std::env::remove_var(name) };
+    }
+}
+
 /// What `iketerm-host` does (no GUI): `run [--data-dir <dir>] ...` is the host in this process, as `iketerm --host` is; `proxy` joins stdio to
 /// the host of this machine (started when none runs); `version` prints the version. Its exit code. The data folder is `--data-dir`, else `~/.iketerm`.
 pub fn host_cli(args: Vec<String>) -> i32 {
@@ -84,6 +93,7 @@ pub fn host_cli(args: Vec<String>) -> i32 {
                 rest.extend(["--data-dir".into(), d.to_string_lossy().into_owned()]);
             }
             // `iketerm-host` is a host for other machines too: it never opens the local API
+            forget_hook_env();
             host::run_cli(&rest, false)
         }
         Some("proxy") => match (dir(), std::env::current_exe()) {
@@ -110,6 +120,7 @@ pub fn host_cli(args: Vec<String>) -> i32 {
 pub fn cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--host") {
+        forget_hook_env();
         return Some(host::run_cli(&args[2..], true));
     }
     if args.get(1).map(String::as_str) == Some(host::tasks::voice::FLAG) {

@@ -576,6 +576,11 @@ impl Tasks {
         }
     }
 
+    /// The execution a hook credential belongs to while that run is live (IKE-277); `None` for anything else.
+    pub fn hook_owner(&self, credential: &str) -> Option<String> {
+        self.registry.hook_owner(credential)
+    }
+
     /// A hook of a runtime says what its run does (`runtime.event`). Told of a run that ended or never was, it changes nothing.
     pub fn runtime_event(&self, a: &RuntimeEventArgs) -> Result<(), ErrorBody> {
         let short = |s: &Option<String>, max: usize| s.as_ref().is_none_or(|s| s.len() <= max && !s.chars().any(|c| c.is_control()));

@@ -82,6 +82,25 @@ fn failed(e: crate::host::client::ClientError) -> String {
     }
 }
 
+/// The files whose removal lets a Desktop that cannot prove itself to its host of this machine start again (docs/desktop-identity-spec.md
+/// section 9): the list of Desktops, and for a key that is damaged also the key (a damaged key is never replaced). Empty when the state is
+/// not one of those.
+pub fn reset_files(dir: &std::path::Path, state: &str) -> Vec<String> {
+    let list = dir.join(crate::host::desktops::LIST);
+    let key = dir.join(crate::host_proto::proof::KEYS_DIR).join("local.key");
+    let files: Vec<&std::path::Path> = match state {
+        "waiting" | "nokey" => vec![&list],
+        "failed" => vec![&list, &key],
+        _ => vec![],
+    };
+    files.iter().map(|f| f.to_string_lossy().into_owned()).collect()
+}
+
+/// What a refused terminal command says (IKE-277, docs/h5-host-roles-spec.md 8.6).
+pub fn not_accepted_text() -> String {
+    crate::lang::tr("Desktop này chưa được host nhận: xem Cài đặt › Agent, mục Desktop được nhận.", "This Desktop is not accepted by the host yet: see Settings › Agent, Accepted Desktops.")
+}
+
 impl LinkCore {
     /// Takes the connection to this machine's host and starts reading what the host pushes.
     pub fn start(client: HostClient, emit: Arc<dyn Emit>, answers_queries: bool) -> Arc<LinkCore> {
@@ -191,7 +210,8 @@ impl LinkCore {
     }
 
     /// Where this Desktop stands with the host (IKE-203), and the host's list of Desktops when it is one of them.
-    pub fn desktop_status(&self) -> DesktopStatus {
+    /// `data_dir`: the data folder of this machine's host, to name the files that recover a Desktop that cannot prove itself.
+    pub fn desktop_status(&self, data_dir: Option<&std::path::Path>) -> DesktopStatus {
         use crate::host::client::Proof;
         let asks = self.client.hello.caps.iter().any(|c| c == CAP_DESKTOP_PROOF);
         let (state, message) = match &self.client.proof {
@@ -204,7 +224,11 @@ impl LinkCore {
             Proof::NotAsked => ("nokey", None),
         };
         let keys = if state == "accepted" { self.client.call::<DesktopKeysOk>(Command::DesktopKeys(Empty {})).map(|k| k.keys).unwrap_or_default() } else { vec![] };
-        DesktopStatus { state, message, keys, me: None }
+        let roles = self.client.hello.caps.iter().any(|c| c == CAP_ROLES);
+        let local = !self.remote();
+        let host_pid = local.then_some(self.client.hello.pid);
+        let reset_files = if local { data_dir.map(|d| reset_files(d, state)).unwrap_or_default() } else { vec![] };
+        DesktopStatus { state, message, keys, me: None, roles, host_pid, reset_files }
     }
     pub fn desktop_key_change(&self, public_key: String, accept: bool) -> Result<Vec<DesktopKeyInfo>, String> {
         let a = DesktopKeyRef { public_key };
@@ -437,6 +461,16 @@ impl LinkCore {
         self.queued()?.call::<ApiRequestOk>(Command::ApiRequestReject(IdRef { id: id.to_string() })).map(|o| o.request).map_err(failed)
     }
 
+    /// A terminal command the host refused to a Desktop it has not accepted (IKE-277): the way out, in the app's language, not the host's
+    /// English text. Every other error is `failed`'s.
+    fn terminal_failed(&self, e: crate::host::client::ClientError) -> String {
+        match &e {
+            // the host's own refusal, by its text: also a Desktop whose key was removed after it proved it (its client still says accepted)
+            crate::host::client::ClientError::Failed(b) if b.code == ErrorCode::Forbidden && (b.message == crate::host::roles::NOT_ACCEPTED || self.client.proof != crate::host::client::Proof::Accepted) => not_accepted_text(),
+            _ => failed(e),
+        }
+    }
+
     fn check(&self) -> Result<(), String> {
         if self.lost.load(Ordering::Relaxed) {
             Err("the host is not connected".into())
@@ -456,7 +490,7 @@ impl LinkCore {
                 let list: ListOk = self.client.call(Command::List(Empty {})).map_err(failed)?;
                 list.sessions.iter().find(|s| s.session == id).and_then(|s| s.pid)
             }
-            Err(e) => return Err(failed(e)),
+            Err(e) => return Err(self.terminal_failed(e)),
         };
         self.attach(id, 0)?;
         Ok(pid)
@@ -464,7 +498,7 @@ impl LinkCore {
 
     pub fn attach(&self, id: &str, since_seq: u64) -> Result<AttachOk, String> {
         self.check()?;
-        self.client.call(Command::Attach(Attach { session: id.to_string(), since_seq, answers_queries: self.answers_queries })).map_err(failed)
+        self.client.call(Command::Attach(Attach { session: id.to_string(), since_seq, answers_queries: self.answers_queries })).map_err(|e| self.terminal_failed(e))
     }
 
     pub fn detach(&self, id: &str) -> Result<(), String> {
@@ -474,12 +508,12 @@ impl LinkCore {
 
     pub fn write(&self, id: &str, data: &str) -> Result<(), String> {
         self.check()?;
-        self.client.call::<Empty>(Command::Write(Write { session: id.to_string(), data: data.to_string() })).map(|_| ()).map_err(failed)
+        self.client.call::<Empty>(Command::Write(Write { session: id.to_string(), data: data.to_string() })).map(|_| ()).map_err(|e| self.terminal_failed(e))
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
         self.check()?;
-        self.client.call::<Empty>(Command::Resize(Resize { session: id.to_string(), cols, rows })).map(|_| ()).map_err(failed)
+        self.client.call::<Empty>(Command::Resize(Resize { session: id.to_string(), cols, rows })).map(|_| ()).map_err(|e| self.terminal_failed(e))
     }
 
     /// The Task commands, or why this host has none.
@@ -1407,11 +1441,18 @@ pub struct DesktopStatus {
     keys: Vec<DesktopKeyInfo>,
     /// This Desktop's own key for the host, to mark it in the list.
     me: Option<String>,
+    /// The host enforces roles (its `hello` lists the cap `roles`): false for a host from before IKE-277.
+    roles: bool,
+    /// The process id of the host of this machine, to stop it by hand when a Desktop cannot prove itself; none for a remote host.
+    host_pid: Option<u32>,
+    /// Absolute paths to remove for that recovery; empty unless the host is this machine's and the state is `waiting`, `failed` or `nokey`.
+    reset_files: Vec<String>,
 }
 
 #[tauri::command(async)]
 pub fn desktop_status(app: AppHandle, link: State<HostLink>, host_id: Option<String>) -> Result<DesktopStatus, String> {
-    let mut st = link.core_for(host_id.as_deref())?.desktop_status();
+    let dir = crate::state::data_dir(&app).ok();
+    let mut st = link.core_for(host_id.as_deref())?.desktop_status(dir.as_deref());
     let id = host_id.filter(|h| !h.is_empty()).unwrap_or_else(|| LOCAL.to_string());
     st.me = crate::state::data_dir(&app).ok().and_then(|d| crate::host_proto::proof::DesktopKey::load(&d, &id).ok().flatten()).map(|k| k.public());
     Ok(st)
@@ -2267,6 +2308,149 @@ mod tests {
         let reason = link.connected().err().expect("no host, no connection");
         assert_eq!(Some(reason), link.down());
         assert!(page.has("host-down"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------------------
+    // Roles (IKE-277)
+
+    /// The Desktop's key of the folder as it is now, set aside: a client that connects meanwhile has none.
+    fn connect_keyless(d: &std::path::Path) -> HostClient {
+        let key = d.join(crate::host_proto::proof::KEYS_DIR).join("local.key");
+        std::fs::rename(&key, key.with_extension("bak")).unwrap();
+        let c = HostClient::connect(d).unwrap();
+        std::fs::rename(key.with_extension("bak"), &key).unwrap();
+        c
+    }
+
+    fn sleeper() -> Launch {
+        if cfg!(windows) { launch(&["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 60"]) } else { launch(&["sh", "-c", "sleep 60"]) }
+    }
+
+    /// AC24 (Rust side), AC23b: where this Desktop stands, with the host's pid and the files that recover a Desktop that cannot prove itself.
+    #[test]
+    fn the_status_of_a_desktop_says_if_the_host_has_roles_its_pid_and_the_files_that_recover_a_lost_key() {
+        let (d, rt, core, _page) = linked("roles-st");
+        let st = core.desktop_status(Some(&d));
+        assert_eq!((st.state, st.roles, st.host_pid, st.reset_files.is_empty()), ("accepted", true, Some(std::process::id()), true));
+        let wire = serde_json::to_value(&st).unwrap();
+        assert!(wire["roles"] == true && wire["hostPid"].is_u64() && wire["resetFiles"] == json!([]), "{wire}");
+        let list = d.join("desktops.json").to_string_lossy().into_owned();
+        let key = d.join("desktop-keys").join("local.key").to_string_lossy().into_owned();
+        // a key the host cannot read as one: failed, and both files named
+        let kf = d.join("desktop-keys").join("local.key");
+        let good = std::fs::read(&kf).unwrap();
+        std::fs::write(&kf, b"not a key").unwrap();
+        let broken = LinkCore::start(HostClient::connect(&d).unwrap(), Arc::new(Page::default()), false);
+        let st = broken.desktop_status(Some(&d));
+        assert_eq!((st.state, st.reset_files), ("failed", vec![list.clone(), key.clone()]));
+        // no key at all: not the Desktop, one file named
+        std::fs::remove_file(&kf).unwrap();
+        let nokey = LinkCore::start(HostClient::connect(&d).unwrap(), Arc::new(Page::default()), false);
+        assert_eq!((nokey.desktop_status(Some(&d)).state, nokey.desktop_status(Some(&d)).reset_files), ("nokey", vec![list.clone()]));
+        // another Desktop's key while this one is first: waiting
+        let other_dir = dir("roles-st2");
+        let other = crate::host_proto::proof::DesktopKey::ensure(&other_dir, "local").unwrap();
+        let mut stranger = HostClient::connect(&d).unwrap();
+        stranger.prove(&other);
+        let waiting = LinkCore::start(stranger, Arc::new(Page::default()), false);
+        let st = waiting.desktop_status(Some(&d));
+        assert_eq!((st.state, st.reset_files), ("waiting", vec![list.clone()]));
+        // a remote host has no pid and no file of this machine to name
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        let st = remote.desktop_status(Some(&d));
+        assert_eq!((st.host_pid, st.reset_files.is_empty()), (None, true));
+        assert!(reset_files(&d, "accepted").is_empty() && reset_files(&d, "trusted").is_empty());
+        std::fs::write(&kf, good).unwrap();
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&other_dir);
+    }
+
+    /// AC24: a terminal command the host refuses to a Desktop it has not accepted says, in the app's language, where to look: not the host's
+    /// English text and not "Forbidden". Any other error is the host's own.
+    #[test]
+    fn a_refused_terminal_says_to_look_in_settings_and_another_error_stays_the_hosts_own() {
+        let (d, rt, _core, _page) = linked("roles-tx");
+        let keyless = LinkCore::start(connect_keyless(&d), Arc::new(Page::default()), false);
+        let want = not_accepted_text();
+        assert!(want.contains("Cài đặt") || want.contains("Settings"), "{want}");
+        assert_eq!(keyless.spawn("tx-1", 80, 24, &sleeper()).unwrap_err(), want);
+        assert_eq!(keyless.attach("tx-1", 0).unwrap_err(), want);
+        assert_eq!(keyless.write("tx-1", "x").unwrap_err(), want);
+        assert_eq!(keyless.resize("tx-1", 90, 30).unwrap_err(), want);
+        assert!(keyless.detach("tx-1").is_err(), "detach is read-only: the host's own answer, not this text");
+        assert_ne!(keyless.detach("tx-1").unwrap_err(), want);
+        // a Desktop that is accepted gets the host's own error for a session that is not there
+        let ok = LinkCore::start(HostClient::connect(&d).unwrap(), Arc::new(Page::default()), false);
+        let e = ok.write("none", "x").unwrap_err();
+        assert_ne!(e, want);
+        // the host's refusal reaches a Desktop that proved its key and lost it afterwards: its client still says accepted, the text is still ours
+        let refused = |m: &str| crate::host::client::ClientError::Failed(ErrorBody { code: ErrorCode::Forbidden, message: m.into(), host_proto: None });
+        assert_eq!(ok.terminal_failed(refused(crate::host::roles::NOT_ACCEPTED)), want);
+        assert_ne!(ok.terminal_failed(refused("another reason")), want, "a Forbidden of another kind stays the host's own");
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC19: a host that lists no `roles` serves a new Desktop's terminal, task and shutdown commands as before, and the status says so.
+    #[test]
+    fn a_new_desktop_against_an_old_host_keeps_working() {
+        use crate::host_proto::proof::DesktopKey;
+        use interprocess::local_socket::traits::{Listener as _, Stream as _};
+        let d = dir("roles-oldhost");
+        let _ = std::fs::remove_dir_all(&d);
+        DesktopKey::ensure(&d, "local").unwrap();
+        let listener = crate::host::transport::listen(&d).unwrap();
+        crate::host_proto::auth::write_host_info(&d, &crate::host_proto::auth::HostInfo { proto: PROTO, pid: 4242, token: "t".repeat(32), started_at: "x".into(), version: "0.0.18".into() }).unwrap();
+        let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = heard.clone();
+        // the host of a release from before roles: it lists no `roles`, trusts a proof and serves every command
+        let old = std::thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(30);
+            let stream = loop {
+                match listener.accept() {
+                    Ok(s) => break s,
+                    Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+                    Err(_) => return,
+                }
+            };
+            let _ = stream.set_nonblocking(false);
+            while let Ok(Some(Frame::Req(Request { id, cmd }))) = read_frame(&mut &stream) {
+                let name = serde_json::to_value(&cmd).unwrap()["cmd"].as_str().unwrap_or("?").to_string();
+                log.lock().unwrap().push(name.clone());
+                let data = match cmd {
+                    Command::Hello(_) => json!({ "proto": PROTO, "hostVersion": "0.0.18", "pid": 4242, "sessions": [], "caps": ["tasks", "runtime", "desktop.proof"], "runtimes": [], "nonce": "n" }),
+                    Command::DesktopProve(_) => json!({ "accepted": true }),
+                    Command::Spawn(_) => json!({ "pid": 7 }),
+                    Command::Attach(_) => json!({ "fromSeq": 0, "truncated": false, "nextSeq": 0 }),
+                    Command::DesktopKeys(_) => json!({ "keys": [] }),
+                    _ => json!({}),
+                };
+                let stop = name == "shutdown";
+                let _ = write_frame(&mut &stream, &Frame::Res(Response { id, ok: true, data: Some(data), error: None }));
+                if stop {
+                    break;
+                }
+            }
+        });
+        let client = HostClient::connect(&d).unwrap();
+        assert!(!client.hello.caps.iter().any(|c| c == CAP_ROLES));
+        let core = LinkCore::start(client, Arc::new(Page::default()), false);
+        assert_eq!(core.spawn("old-1", 80, 24, &sleeper()).unwrap(), Some(7));
+        core.write("old-1", "x").unwrap();
+        core.resize("old-1", 90, 30).unwrap();
+        let st = core.desktop_status(Some(&d));
+        assert_eq!((st.state, st.roles, st.host_pid), ("accepted", false, Some(4242)));
+        let r = core.client.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })).unwrap();
+        assert!(r.ok);
+        old.join().unwrap();
+        let heard = heard.lock().unwrap().clone();
+        for name in ["hello", "desktop.prove", "spawn", "attach", "write", "resize", "shutdown"] {
+            assert!(heard.iter().any(|h| h == name), "{name} not sent: {heard:?}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }
