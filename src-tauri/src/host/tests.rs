@@ -579,20 +579,9 @@ mod service {
     }
 
     fn running(d: &std::path::Path, idle_ms: u64) -> HostRuntime {
-        let begin = || {
-            let mut o = HostOptions::new(d);
-            o.idle = Duration::from_millis(idle_ms);
-            start(o)
-        };
-        // On Windows the threads of a host that ended in this process may hold its files or pipe a moment longer than `wait` says (a real host is
-        // another process and lets go on exit): a start that is refused for access waits for that, up to 5 s.
-        let end = Instant::now() + Duration::from_secs(5);
-        loop {
-            match begin() {
-                Err(StartError::Io(m)) if cfg!(windows) && m.contains("os error 5") && Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
-                r => return r.unwrap(),
-            }
-        }
+        let mut o = HostOptions::new(d);
+        o.idle = Duration::from_millis(idle_ms);
+        start(o).unwrap()
     }
 
     /// IKE-276 AC23b: the host's own start sequence (`lifecycle::start`) makes no call to the key store when the folder has no `secrets.json`
@@ -2444,14 +2433,25 @@ mod service {
         for f in ["desktops.json", "desktop-keys/local.key", "host.db"] {
             assert!(d.join(f).exists(), "{f}");
         }
-        let rt = running(&d, 60_000);
-        let c = HostClient::connect(&d).unwrap();
+        // a folder the older release left: a fresh one holding those files and nothing else (on Windows a host that ended in this process may still
+        // hold its pipe or database, so the same folder is not started twice; a real host is another process)
+        let d2 = std::env::temp_dir().join(format!("ikh-roles-upd2-{}", std::process::id() % 100000));
+        let _ = std::fs::remove_dir_all(&d2);
+        std::fs::create_dir_all(d2.join("desktop-keys")).unwrap();
+        for f in ["desktops.json", "desktop-keys/local.key", "host.db", "host.db-wal", "host.db-shm"] {
+            if d.join(f).exists() {
+                std::fs::copy(d.join(f), d2.join(f)).unwrap();
+            }
+        }
+        let rt = running(&d2, 60_000);
+        let c = HostClient::connect(&d2).unwrap();
         assert_eq!(c.proof, Proof::Accepted, "the same key, the same list");
         assert_eq!(c.call::<TaskListOk>(Command::TaskList(TaskList::default())).unwrap().tasks.len(), 1, "the database is read as before");
         spawn(&c, "upd-1", sleeper());
         let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
     }
 
     /// AC23b: a Desktop that cannot prove itself to its own host (a damaged key, a key the list does not hold) is read-only: the host stays,
