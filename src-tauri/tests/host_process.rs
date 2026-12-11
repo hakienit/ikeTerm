@@ -926,3 +926,84 @@ fn a_real_claude_runs_a_workflow_on_the_host_behind_a_real_ssh() {
     let _ = HostClient::connect(d.as_path()).unwrap();
     stop_by_pid(&d, pid);
 }
+
+/// By hand, never in CI, macOS only (IKE-306): the audit chain key through the REAL login keychain. Every other test uses a stand-in store or a
+/// home with no login keychain, so this is the one that runs `/usr/bin/security` against the developer's own keychain. The host and its data
+/// folder are fresh and temporary (never `~/.iketerm` or `~/.iketerm-dev`); the one item it makes (service `ikeTerm-token`, account of
+/// `audit:<scope>` for that folder) is deleted at the end by exact service and account, also when an assertion fails. No other item is read,
+/// listed or touched, and the key value is never read, printed or compared: only `num, kind, keyed` of the table and the answers' status.
+/// `cargo test --manifest-path src-tauri/Cargo.toml --test host_process a_real_login_keychain -- --ignored --nocapture` (alone: the HOME must be real).
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "uses the real login keychain: makes and deletes one item of its own"]
+fn a_real_login_keychain_holds_the_audit_chain_key_of_a_fresh_data_folder() {
+    use iketerm_lib::host_proto::audit::{AuditListOk, AuditStatus, AuditVerifyOk};
+    use sha2::{Digest, Sha256};
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    // the real home: another test of this process may have set a temporary one
+    let home = std::fs::canonicalize(std::env::var_os("HOME").expect("HOME")).expect("HOME resolves");
+    let login = home.join("Library/Keychains/login.keychain-db");
+    assert!(login.is_file() && !home.starts_with(std::env::temp_dir()), "run this test alone, with the real HOME ({home:?} holds no login keychain)");
+    // a fresh data folder of its own; a short name (a socket path may not be long)
+    let path = std::env::temp_dir().join(format!("ikp-realkc-{}", std::process::id() % 100000));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    iketerm_lib::host_proto::proof::DesktopKey::ensure(&path, "local").unwrap();
+    // the item the host will make: service `ikeTerm-token`, account `<scope>-<first 32 hex of SHA-256 of the name>`, scope the first 16 hex of
+    // SHA-256 of the folder's real path (keychain/store.rs `account_of` and `scope`); the name is the audit's own
+    let real = std::fs::canonicalize(&path).unwrap();
+    let scope = hex(&Sha256::digest(real.as_os_str().as_encoded_bytes())[..8]);
+    let name = iketerm_lib::host::audit::chain_key_name(&path);
+    assert!(name.starts_with("audit:") && name == format!("audit:{scope}"), "the name of the key of this folder");
+    let account = format!("{scope}-{}", hex(&Sha256::digest(name.as_bytes())[..16]));
+    /// Deletes the item by its exact service and account, whatever the test did; the last thing to run (it is declared before the folder).
+    struct Item(String, PathBuf);
+    impl Drop for Item {
+        fn drop(&mut self) {
+            let _ = Proc::new("/usr/bin/security").args(["delete-generic-password", "-s", "ikeTerm-token", "-a", &self.0]).arg(&self.1).output();
+        }
+    }
+    let _item = Item(account, login);
+    let d = TestDir(path);
+    let exe = Path::new(env!("CARGO_BIN_EXE_iketerm-host"));
+    let new_item = |title: &str| ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None };
+    // what the table holds: number, kind, keyed, and nothing else
+    let table = |d: &Path| -> Vec<(i64, String, i64)> {
+        let db = rusqlite::Connection::open(d.join("host.db")).unwrap();
+        let mut q = db.prepare("SELECT num, kind, keyed FROM audit_log ORDER BY num").unwrap();
+        q.query_map([], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).unwrap().map(|x| x.unwrap()).collect()
+    };
+    let checked = |c: &HostClient, rows: u64| {
+        let v: AuditVerifyOk = c.call(Command::AuditVerify(Empty {})).expect("audit.verify");
+        assert_eq!((v.status, v.rows, v.first_bad), (AuditStatus::Ok, rows, None), "verify: status {:?}, why {:?}, ranges {:?}", v.status, v.why, v.ranges);
+        assert_eq!(v.flag.key_kind, "keychain");
+        assert!(!v.flag.reasons.iter().any(|r| r == "no_key_store"), "reasons {:?}", v.flag.reasons);
+        let l: AuditListOk = c.call(Command::AuditList(iketerm_lib::host_proto::audit::AuditList::default())).expect("audit.list");
+        assert_eq!(l.rows.len() as u64, rows);
+        assert_eq!(l.flag.key_kind, "keychain");
+        assert!(!l.flag.reasons.iter().any(|r| r == "no_key_store"), "reasons {:?}", l.flag.reasons);
+    };
+
+    // round one: a fresh host, one decision that needs the key
+    let c = ensure_host(&d, exe).expect("iketerm-host starts");
+    assert_eq!(c.proof, iketerm_lib::host::client::Proof::Accepted);
+    assert!(c.hello.caps.iter().any(|x| x == CAP_AUDIT), "the host lists the audit cap");
+    let made: ItemOk = c.call(Command::ItemCreate(new_item("real keychain smoke"))).expect("the decision is not refused");
+    assert_eq!(made.item.status, ItemStatus::Todo);
+    checked(&c, 2);
+    let first: Vec<(i64, String)> = table(&d).into_iter().map(|(n, k, keyed)| { assert_eq!(keyed, 1, "row {n} {k} is keyed"); (n, k) }).collect();
+    assert_eq!(first, [(1, "key.created".to_string()), (2, "item.created".to_string())]);
+
+    // round two: the host ends and a new one starts on the same folder: the key is read from the Keychain, not made again
+    let pid = c.hello.pid;
+    let _ = c.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill }));
+    drop(c);
+    wait_for(30, "the first host to end", || !alive(pid) && read_host_info(&d).is_none());
+    let c = ensure_host(&d, exe).expect("a second host starts on the same folder");
+    assert_ne!(c.hello.pid, pid);
+    checked(&c, 2);
+    c.call::<ItemOk>(Command::ItemCreate(new_item("real keychain smoke, again"))).expect("a decision after the restart is not refused");
+    checked(&c, 3);
+    let rows = table(&d);
+    assert_eq!(rows.iter().map(|r| (r.0, r.1.as_str(), r.2)).collect::<Vec<_>>(), [(1, "key.created", 1), (2, "item.created", 1), (3, "item.created", 1)], "no second key.created and no audit.restarted");
+}
