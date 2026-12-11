@@ -31,7 +31,8 @@ export function check(doc, files) {
   }
   const section = parts.join("\n");
   const has = (re, only) => [...files].some(([p, t]) => (!only || p === only) && re.test(t));
-  const declaring = (n) => [...files].filter(([, t]) => new RegExp(`\\b(struct|enum|type|interface|class|const)\\s+${n}\\b|^\\s*${n} \\{ [A-Z]\\w* = "`, "m").test(t));
+  const declaring = (n) =>
+    [...files].filter(([, t]) => new RegExp(`\\b(struct|enum|type|interface|class|const)\\s+${n}\\b|^\\s*${n} \\{ [A-Z]\\w* = "`, "m").test(t));
   const resolve = (f) => (/^src(-tauri)?\//.test(f) ? f : `src-tauri/src/${f}`);
   const bad = [];
   const quoted = (x) => new RegExp(`"${esc(x)}"`);
