@@ -5,6 +5,7 @@
 pub mod api;
 pub mod auth;
 pub mod frame;
+pub mod item;
 pub mod msg;
 pub mod phone;
 pub mod proof;
@@ -12,6 +13,7 @@ pub mod task;
 pub mod workflow;
 
 pub use api::*;
+pub use item::*;
 pub use frame::{encode, read_frame, split_output, write_frame, FrameError, FrameReader, MAX_FRAME, OUTPUT_CHUNK};
 pub use msg::*;
 pub use phone::*;

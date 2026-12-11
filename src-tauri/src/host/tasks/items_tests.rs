@@ -1,0 +1,945 @@
+//! Q1: the function-level tests of the guards of V1-1 (G0, G4, G5, G6), written from docs/v1-work-item-spec.md 4.5 and 8.5 to 8.7 and from
+//! V0-4 (table A, AC19 to AC22), not from the code of the guards. Every refusal asserts that the stored row is what it was: the row is read
+//! by a second SQLite connection of this file, so a test never leans on the read path of the module it checks.
+//!
+//! Two states the public API cannot reach are seeded in SQL (the columns are those of step 28, spec 8.2): a Lượt giao linked to a Việc that
+//! waits in Chờ xếp (a link is refused there, and a Việc never goes back), and a revision at the top of `u32`.
+use super::items::test_desktop;
+use super::*;
+use crate::host::{NoObserver, RING_BYTES};
+use crate::host_proto::RunState as WfState;
+use rusqlite::{Connection, params};
+use std::sync::{Barrier, mpsc};
+
+const HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
+const QUICK: &str = r#"[{"event":"started"},{"event":"finished","outcome":"succeeded"}]"#;
+const FAILS: &str = r#"[{"event":"started"},{"event":"finished","outcome":"failed","reason":"boom"}]"#;
+
+const ALL: [ItemStatus; 6] = [ItemStatus::Backlog, ItemStatus::Todo, ItemStatus::Doing, ItemStatus::Review, ItemStatus::Done, ItemStatus::Cancelled];
+
+/// A host on a temporary folder with the fake runtime, one accepted Desktop key, and one git folder for the repo of a Việc.
+struct Rig {
+    t: Arc<Tasks>,
+    log: Arc<EventLog>,
+    d: std::path::PathBuf,
+    repo: std::path::PathBuf,
+    desk: ItemDecider,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.t.cancel_all_runs();
+        let _ = std::fs::remove_dir_all(&self.d);
+    }
+}
+
+fn rig(name: &str) -> Rig {
+    rig_with(name, false)
+}
+
+/// `broken_log`: the folder of the event log is swapped for a file before anything is appended, so every append fails.
+fn rig_with(name: &str, broken_log: bool) -> Rig {
+    let d = std::env::temp_dir().join(format!("iketerm-items-q1-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let log = EventLog::open(&d.join("events"), 1).unwrap();
+    if broken_log {
+        std::fs::remove_dir_all(d.join("events")).unwrap();
+        std::fs::write(d.join("events"), b"not a folder").unwrap();
+        assert!(log.append(None, "probe", json!({})).is_err(), "the log was meant to be unwritable");
+    }
+    let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+    let t = Tasks::new(Store::open(&d).unwrap(), log.clone(), host);
+    let desk = test_desktop(&d);
+    let repo = d.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let made = std::process::Command::new("git").arg("init").arg("-q").current_dir(&repo).output().map(|o| o.status.success()).unwrap_or(false);
+    assert!(made, "git init");
+    Rig { t, log, d, repo, desk }
+}
+
+fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !f() {
+        assert!(Instant::now() < end, "gave up waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+// ---- the stored rows, read by this file's own connection ----
+
+fn db(r: &Rig) -> Connection {
+    let c = Connection::open(crate::host::store::db_path(&r.d)).unwrap();
+    c.busy_timeout(Duration::from_secs(10)).unwrap();
+    c
+}
+
+/// status, rev, decided_by, decider_id, decided_at
+type Row = (String, i64, String, String, String);
+
+fn stored(r: &Rig, id: &str) -> Row {
+    db(r).query_row("SELECT status, rev, decided_by, decider_id, decided_at FROM work_items WHERE id = ?1", params![id], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?))).unwrap()
+}
+
+fn linked(r: &Rig, task: &str) -> Option<String> {
+    db(r).query_row("SELECT work_item_id FROM tasks WHERE id = ?1", params![task], |x| x.get(0)).unwrap()
+}
+
+fn seed_link(r: &Rig, item: &str, task: &str) {
+    assert_eq!(db(r).execute("UPDATE tasks SET work_item_id = ?1 WHERE id = ?2", params![item, task]).unwrap(), 1);
+}
+
+fn seed_rev(r: &Rig, item: &str, rev: i64) {
+    assert_eq!(db(r).execute("UPDATE work_items SET rev = ?1 WHERE id = ?2", params![rev, item]).unwrap(), 1);
+}
+
+/// How many rows `tasks` and `executions` have.
+fn counts(r: &Rig) -> (i64, i64) {
+    let c = db(r);
+    let n = |table: &str| c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |x| x.get::<_, i64>(0)).unwrap();
+    (n("tasks"), n("executions"))
+}
+
+// ---- Việc, Lượt giao and the moves ----
+
+fn make(r: &Rig, status: Option<ItemStatus>, repo: bool) -> WorkItem {
+    let new = ItemCreate {
+        title: "Fix the login".into(),
+        item_type: ItemType::Task,
+        description: String::new(),
+        criteria: String::new(),
+        status,
+        parent: None,
+        priority: None,
+        labels: vec![],
+        assignee: None,
+        source: None,
+        repo: repo.then(|| r.repo.to_string_lossy().into_owned()),
+    };
+    r.t.item_create(&new, &r.desk).unwrap()
+}
+
+fn get(r: &Rig, id: &str) -> WorkItem {
+    r.t.item_get(id, &r.desk).unwrap()
+}
+
+fn mv(r: &Rig, it: &WorkItem, to: ItemTarget) -> Result<WorkItem, ErrorBody> {
+    r.t.item_move_by(&ItemMove { id: it.id.clone(), to, shown_status: it.status, shown_rev: it.rev }, &r.desk)
+}
+
+fn close(r: &Rig, it: &WorkItem) -> Result<WorkItem, ErrorBody> {
+    r.t.item_close_by(&it.id, &r.desk, it.status, it.rev)
+}
+
+/// A Việc with a repo, standing in `status`, reached by the moves of table A.
+fn at(r: &Rig, status: ItemStatus) -> WorkItem {
+    match status {
+        ItemStatus::Backlog => make(r, None, true),
+        ItemStatus::Todo => make(r, Some(ItemStatus::Todo), true),
+        ItemStatus::Doing => mv(r, &at(r, ItemStatus::Todo), ItemTarget::Doing).unwrap(),
+        ItemStatus::Review => mv(r, &at(r, ItemStatus::Doing), ItemTarget::Review).unwrap(),
+        ItemStatus::Done => close(r, &at(r, ItemStatus::Doing)).unwrap(),
+        ItemStatus::Cancelled => mv(r, &at(r, ItemStatus::Todo), ItemTarget::Cancelled).unwrap(),
+    }
+}
+
+fn root(r: &Rig, script: &str) -> Task {
+    r.t.create(&NewTask { title: "A run".into(), prompt: script.into(), cwd: r.repo.to_string_lossy().into_owned(), repo: None, legacy: None, grant: None }).unwrap()
+}
+
+fn link_ids(r: &Rig, item: &str, task: &str) -> Result<WorkItem, ErrorBody> {
+    r.t.item_link(&ItemLink { item: item.into(), task: task.into() }, &r.desk)
+}
+
+fn start(r: &Rig, task: &str) -> Result<Execution, ErrorBody> {
+    r.t.start(&ExecutionStart { task: task.into(), runtime: Some("fake".into()), ..Default::default() })
+}
+
+fn state(r: &Rig, task: &str) -> TaskObserved {
+    r.t.get(task).unwrap().task.observed
+}
+
+/// No lần chạy of the Task is going.
+fn settle(r: &Rig, task: &str) {
+    wait_for("the run to end", || r.t.get(task).unwrap().executions.iter().all(|e| !matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)));
+}
+
+/// The Task has a lần chạy that reads `running`.
+fn running(r: &Rig, task: &str) {
+    wait_for("the run to be running", || r.t.get(task).unwrap().executions.iter().any(|e| e.observed == ExecutionObserved::Running));
+}
+
+fn plan_for(r: &Rig, task: &str, steps: &[Step]) -> Plan {
+    r.t.store.plan_create(task, None, steps).unwrap()
+}
+
+fn approve(r: &Rig, plan: &Plan) -> Result<Plan, ErrorBody> {
+    r.t.decide_plan(&PlanDecide { id: plan.id.clone(), approve: true, runtime: Some("fake".into()), ..Default::default() }, "desktop")
+}
+
+/// A run of a one-step workflow whose step is `script`. Its root is the Lượt giao a Việc links to.
+fn flow_run(r: &Rig, id: &str, script: &str) -> WorkflowRun {
+    r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You code.".into(), ..Default::default() }).unwrap();
+    let stage = Stage {
+        id: "s1".into(),
+        name: "Stage s1".into(),
+        arrangement: Arrangement::Sequence,
+        mode: StageMode::Auto,
+        steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: script.into() }],
+        fix_loop: None,
+        gate: String::new(),
+        push: false,
+    };
+    r.t.workflow_save(&Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+    let a = WfRunStart { workflow: id.into(), task: "Ship the login fix".into(), cwd: r.repo.to_string_lossy().into_owned(), runtime: Some("fake".into()), ..Default::default() };
+    r.t.wfrun_start(&a, "desktop").unwrap()
+}
+
+fn failed_run(r: &Rig, id: &str) -> WorkflowRun {
+    let run = flow_run(r, id, FAILS);
+    wait_for("the run to fail", || r.t.wfrun_get(&run.id).unwrap().state == WfState::Failed);
+    r.t.wfrun_get(&run.id).unwrap()
+}
+
+fn run_step_task(r: &Rig, run: &str) -> String {
+    r.t.wfrun_get(run).unwrap().stages[0].steps[0].task.clone().expect("the step has a task")
+}
+
+fn is_changed(e: &ErrorBody) {
+    assert_eq!(e.code, ErrorCode::Exists, "{e:?}");
+    assert!(!e.message.contains("dừng Lượt giao trước"), "a stale request is not the going-run refusal: {e:?}");
+}
+
+fn is_going(e: &ErrorBody) {
+    assert_eq!(e.code, ErrorCode::Exists, "{e:?}");
+    assert!(e.message.contains("dừng Lượt giao trước"), "{e:?}");
+}
+
+/// Every `by` that is not the proven Desktop or a paired phone, as V0-4 AC19 lists them, plus spellings that are close to `desktop`.
+const NOT_DESKTOP: [&str; 19] = [
+    "rule:r-1",
+    "extension:ext-1",
+    "discord",
+    "api:tok-1",
+    "plan:pl-1",
+    "host",
+    "engine",
+    "orchestrator",
+    "monitor:m-1",
+    "reconcile",
+    "phone:Pixel 7",
+    "",
+    "Desktop",
+    "desktop ",
+    "DESKTOP",
+    "phone:",
+    "phone",
+    "hook",
+    "api",
+];
+
+// ---- G4: the one close function ----
+
+#[test]
+fn item_close_by_refuses_every_caller_but_the_desktop_and_a_paired_phone() {
+    let r = rig("close-by");
+    let it = at(&r, ItemStatus::Doing);
+    let before = stored(&r, &it.id);
+    let fp = r.desk.id().to_string();
+    let phone = r.t.store.phone_device_add("Pixel 7", "hash-a").unwrap();
+    // the eight classes of V0-4 AC19 and their neighbours, each with the Desktop's own fingerprint, its own name, nothing and a paired device id as `id`
+    for by in NOT_DESKTOP {
+        for id in [fp.as_str(), by, "", phone.id.as_str()] {
+            let e = r.t.item_close_by(&it.id, &ItemDecider::raw(by, id), it.status, it.rev).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Forbidden, "by {by:?} id {id:?}: {e:?}");
+            assert_eq!(stored(&r, &it.id), before, "by {by:?} id {id:?} changed the row");
+        }
+    }
+    // a name where the id belongs, an id that does not match `by`, a device that is not paired, the Desktop with an id that no accepted key has
+    let phone_by = format!("phone:{}", phone.id);
+    let ghost = "dev-000000000000";
+    let cases: Vec<(String, String)> = vec![
+        ("phone:Pixel 7".into(), phone.id.clone()),
+        ("phone:Pixel 7".into(), "Pixel 7".into()),
+        (phone_by.clone(), fp.clone()),
+        (phone_by.clone(), "dev-other".into()),
+        (format!("phone:{ghost}"), ghost.into()),
+        ("desktop".into(), phone.id.clone()),
+        ("desktop".into(), "ab".repeat(32)),
+        ("desktop".into(), String::new()),
+        (phone.id.clone(), phone.id.clone()),
+    ];
+    for (by, id) in &cases {
+        let e = r.t.item_close_by(&it.id, &ItemDecider::raw(by, id), it.status, it.rev).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Forbidden, "by {by:?} id {id:?}: {e:?}");
+        assert_eq!(stored(&r, &it.id), before, "by {by:?} id {id:?} changed the row");
+    }
+    // a paired phone closes, and the row says who
+    let done = r.t.item_close_by(&it.id, &ItemDecider::raw(&phone_by, &phone.id), it.status, it.rev).unwrap();
+    assert_eq!((done.status, done.rev, done.decided_by.as_str(), done.decider_id.as_str()), (ItemStatus::Done, it.rev + 1, phone_by.as_str(), phone.id.as_str()));
+    let row = stored(&r, &it.id);
+    assert_eq!((row.0.as_str(), row.2.as_str(), row.3.as_str()), ("done", phone_by.as_str(), phone.id.as_str()));
+    // the proven Desktop closes, and the row says which key
+    let second = at(&r, ItemStatus::Doing);
+    let done = close(&r, &second).unwrap();
+    assert_eq!((done.status, done.decided_by.as_str(), done.decider_id.as_str()), (ItemStatus::Done, "desktop", fp.as_str()));
+    // a device that is not paired any more is refused
+    let third = at(&r, ItemStatus::Doing);
+    assert!(r.t.store.phone_device_delete(&phone.id).unwrap());
+    let before = stored(&r, &third.id);
+    let e = r.t.item_close_by(&third.id, &ItemDecider::raw(&phone_by, &phone.id), third.status, third.rev).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden, "{e:?}");
+    assert_eq!(stored(&r, &third.id), before);
+}
+
+#[test]
+fn only_the_desktop_moves_a_viec() {
+    let r = rig("only-desktop");
+    let it = at(&r, ItemStatus::Todo);
+    let before = stored(&r, &it.id);
+    let phone = r.t.store.phone_device_add("Pixel 7", "hash-b").unwrap();
+    let phone_by = format!("phone:{}", phone.id);
+    let mut callers: Vec<(String, String)> = NOT_DESKTOP.iter().map(|b| (b.to_string(), r.desk.id().to_string())).collect();
+    // a paired phone may close (G4) and nothing else
+    callers.push((phone_by, phone.id.clone()));
+    callers.push(("desktop".into(), "ab".repeat(32)));
+    for (by, id) in &callers {
+        let d = ItemDecider::raw(by, id);
+        let e = r.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Doing, shown_status: it.status, shown_rev: it.rev }, &d).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Forbidden, "by {by:?}: {e:?}");
+        let e = r.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Cancelled, shown_status: it.status, shown_rev: it.rev }, &d).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Forbidden, "by {by:?}: {e:?}");
+        let e = r.t.item_block(&ItemBlock { id: it.id.clone(), blocked: true, reason: Some("waiting".into()) }, &d).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Forbidden, "by {by:?}: {e:?}");
+        assert_eq!(stored(&r, &it.id), before, "by {by:?} changed the row");
+        assert!(!get(&r, &it.id).blocked, "by {by:?} set the flag");
+    }
+    // the Desktop does
+    assert_eq!(mv(&r, &it, ItemTarget::Doing).unwrap().status, ItemStatus::Doing);
+}
+
+#[test]
+fn the_move_path_cannot_name_done_and_the_close_path_takes_no_decider_from_the_client() {
+    for to in ["done", "backlog", "Done", ""] {
+        let parsed = serde_json::from_value::<ItemMove>(json!({ "id": "wi-1", "to": to, "shownStatus": "doing", "shownRev": 1 }));
+        assert!(parsed.is_err(), "to {to:?} parsed");
+    }
+    assert!(serde_json::from_value::<ItemMove>(json!({ "id": "wi-1", "to": "todo", "shownStatus": "done", "shownRev": 1 })).is_ok());
+    assert!(serde_json::from_value::<ItemMove>(json!({ "id": "wi-1", "to": "cancelled", "shownStatus": "todo", "shownRev": 1 })).is_ok());
+    // a field the host does not know is refused, never dropped: a client cannot name who decides
+    assert!(serde_json::from_value::<ItemClose>(json!({ "id": "wi-1", "shownStatus": "doing", "shownRev": 1 })).is_ok());
+    assert!(serde_json::from_value::<ItemClose>(json!({ "id": "wi-1", "shownStatus": "doing", "shownRev": 1, "by": "phone:x" })).is_err());
+    assert!(serde_json::from_value::<ItemMove>(json!({ "id": "wi-1", "to": "todo", "shownStatus": "done", "shownRev": 1, "by": "desktop" })).is_err());
+}
+
+// ---- AC10: table A ----
+
+fn allowed(from: ItemStatus, to: ItemStatus) -> bool {
+    use ItemStatus::*;
+    matches!(
+        (from, to),
+        (Backlog, Todo)
+            | (Backlog, Cancelled)
+            | (Todo, Doing)
+            | (Todo, Cancelled)
+            | (Doing, Review)
+            | (Doing, Todo)
+            | (Doing, Done)
+            | (Doing, Cancelled)
+            | (Review, Doing)
+            | (Review, Todo)
+            | (Review, Done)
+            | (Review, Cancelled)
+            | (Done, Todo)
+            | (Cancelled, Todo)
+    )
+}
+
+#[test]
+fn the_moves_of_a_viec_are_exactly_the_rows_of_table_a() {
+    let r = rig("table-a");
+    let mut allowed_seen = 0;
+    for from in ALL {
+        for to in ALL {
+            let it = at(&r, from);
+            assert_eq!(it.status, from);
+            let before = stored(&r, &it.id);
+            let tried = match to {
+                ItemStatus::Done => Some(close(&r, &it)),
+                ItemStatus::Backlog => None,
+                ItemStatus::Todo => Some(mv(&r, &it, ItemTarget::Todo)),
+                ItemStatus::Doing => Some(mv(&r, &it, ItemTarget::Doing)),
+                ItemStatus::Review => Some(mv(&r, &it, ItemTarget::Review)),
+                ItemStatus::Cancelled => Some(mv(&r, &it, ItemTarget::Cancelled)),
+            };
+            match tried {
+                // no command carries Chờ xếp as a target: a move to it is refused by construction
+                None => assert!(!allowed(from, to), "{from:?} to {to:?}"),
+                Some(Ok(w)) => {
+                    assert!(allowed(from, to), "{from:?} to {to:?} was accepted");
+                    allowed_seen += 1;
+                    assert_eq!((w.status, w.rev), (to, it.rev + 1), "{from:?} to {to:?}");
+                    let row = stored(&r, &it.id);
+                    assert_eq!((row.0.as_str(), row.1), (match to { ItemStatus::Done => "done", ItemStatus::Todo => "todo", ItemStatus::Doing => "doing", ItemStatus::Review => "review", ItemStatus::Cancelled => "cancelled", ItemStatus::Backlog => "backlog" }, i64::from(it.rev) + 1));
+                }
+                Some(Err(e)) => {
+                    assert!(!allowed(from, to), "{from:?} to {to:?} was refused: {e:?}");
+                    assert_eq!(stored(&r, &it.id), before, "{from:?} to {to:?} wrote");
+                }
+            }
+        }
+    }
+    assert_eq!(allowed_seen, 14);
+}
+
+// ---- G5: compare-and-set ----
+
+#[test]
+fn a_request_made_before_a_reopen_is_refused_after_it() {
+    let r = rig("before-reopen");
+    let it = at(&r, ItemStatus::Doing);
+    // a phone page showed `doing` at this revision, and the owner then closed, reopened and moved the Việc on to `doing` again
+    let done = close(&r, &it).unwrap();
+    let reopened = mv(&r, &done, ItemTarget::Todo).unwrap();
+    let again = mv(&r, &reopened, ItemTarget::Doing).unwrap();
+    assert_eq!((again.status, again.rev), (ItemStatus::Doing, it.rev + 3));
+    let before = stored(&r, &it.id);
+    // the status matches the stored one; the revision does not
+    is_changed(&close(&r, &it).unwrap_err());
+    is_changed(&mv(&r, &it, ItemTarget::Review).unwrap_err());
+    is_changed(&mv(&r, &it, ItemTarget::Cancelled).unwrap_err());
+    assert_eq!(stored(&r, &it.id), before);
+    // a request made while it was `done` cannot reopen what was reopened and closed since
+    let closed_again = close(&r, &again).unwrap();
+    is_changed(&mv(&r, &done, ItemTarget::Todo).unwrap_err());
+    assert_eq!(get(&r, &it.id), closed_again);
+}
+
+#[test]
+fn the_same_request_sent_twice_writes_once() {
+    let r = rig("twice");
+    let it = at(&r, ItemStatus::Doing);
+    let first = close(&r, &it).unwrap();
+    let after_first = stored(&r, &it.id);
+    is_changed(&close(&r, &it).unwrap_err());
+    assert_eq!(stored(&r, &it.id), after_first, "the replay wrote");
+    assert_eq!(get(&r, &it.id), first);
+    assert_eq!(after_first.1, i64::from(it.rev) + 1);
+    // a move too
+    let todo = at(&r, ItemStatus::Todo);
+    let moved = mv(&r, &todo, ItemTarget::Doing).unwrap();
+    let after = stored(&r, &todo.id);
+    is_changed(&mv(&r, &todo, ItemTarget::Doing).unwrap_err());
+    assert_eq!((stored(&r, &todo.id), get(&r, &todo.id)), (after, moved));
+}
+
+#[test]
+fn a_request_with_a_stale_status_or_revision_writes_nothing() {
+    let r = rig("stale");
+    let it = at(&r, ItemStatus::Doing);
+    let before = stored(&r, &it.id);
+    let asks = [
+        (ItemStatus::Doing, it.rev + 1),
+        (ItemStatus::Doing, it.rev - 1),
+        (ItemStatus::Doing, 0),
+        (ItemStatus::Doing, u32::MAX),
+        (ItemStatus::Review, it.rev),
+        (ItemStatus::Todo, it.rev),
+        (ItemStatus::Done, it.rev),
+        (ItemStatus::Backlog, it.rev),
+        (ItemStatus::Cancelled, it.rev),
+    ];
+    for (shown, rev) in asks {
+        // nothing is written whatever the shown status is; the answer says "changed" where the shown status could have made the move at all
+        // (a pair that table A does not have is refused as that pair, which is also nothing written)
+        let closed = r.t.item_close_by(&it.id, &r.desk, shown, rev).unwrap_err();
+        let a = ItemMove { id: it.id.clone(), to: ItemTarget::Review, shown_status: shown, shown_rev: rev };
+        let review = r.t.item_move_by(&a, &r.desk).unwrap_err();
+        let a = ItemMove { id: it.id.clone(), to: ItemTarget::Cancelled, shown_status: shown, shown_rev: rev };
+        let cancelled = r.t.item_move_by(&a, &r.desk).unwrap_err();
+        for (e, to) in [(closed, ItemStatus::Done), (review, ItemStatus::Review), (cancelled, ItemStatus::Cancelled)] {
+            if allowed(shown, to) {
+                is_changed(&e);
+            }
+        }
+        assert_eq!(stored(&r, &it.id), before, "{shown:?} rev {rev} wrote");
+    }
+    // an id that is not there
+    let e = r.t.item_close_by("wi-000000000000", &r.desk, ItemStatus::Doing, 1).unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotFound, "{e:?}");
+}
+
+#[test]
+fn a_revision_at_the_top_of_u32_does_not_overflow_and_a_write_there_is_refused() {
+    let r = rig("rev-top");
+    let it = at(&r, ItemStatus::Doing);
+    // the last revision that can be written, then the top
+    seed_rev(&r, &it.id, i64::from(u32::MAX) - 1);
+    let near = get(&r, &it.id);
+    assert_eq!(near.rev, u32::MAX - 1);
+    let done = close(&r, &near).unwrap();
+    assert_eq!((done.status, done.rev), (ItemStatus::Done, u32::MAX));
+    let before = stored(&r, &it.id);
+    // at the top a write is refused as changed, and nothing wraps to 0
+    is_changed(&mv(&r, &done, ItemTarget::Todo).unwrap_err());
+    assert_eq!(stored(&r, &it.id), before);
+    let other = at(&r, ItemStatus::Doing);
+    seed_rev(&r, &other.id, i64::from(u32::MAX));
+    let top = get(&r, &other.id);
+    assert_eq!(top.rev, u32::MAX);
+    let before = stored(&r, &other.id);
+    is_changed(&close(&r, &top).unwrap_err());
+    is_changed(&mv(&r, &top, ItemTarget::Review).unwrap_err());
+    is_changed(&mv(&r, &top, ItemTarget::Cancelled).unwrap_err());
+    assert_eq!(stored(&r, &other.id), before);
+}
+
+#[test]
+fn two_racing_closes_have_one_winner() {
+    let r = rig("race-close");
+    for _ in 0..20 {
+        let it = at(&r, ItemStatus::Doing);
+        let gate = Barrier::new(2);
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| {
+                gate.wait();
+                close(&r, &it)
+            });
+            let b = s.spawn(|| {
+                gate.wait();
+                close(&r, &it)
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_eq!(a.is_ok() as u8 + b.is_ok() as u8, 1, "{a:?} {b:?}");
+        is_changed(&a.err().or(b.err()).unwrap());
+        let row = stored(&r, &it.id);
+        assert_eq!((row.0.as_str(), row.1), ("done", i64::from(it.rev) + 1));
+    }
+}
+
+/// Two moves take no start lock, so only the compare-and-set can separate them.
+#[test]
+fn two_racing_moves_have_one_winner_and_raise_the_revision_once() {
+    let r = rig("race-move");
+    for _ in 0..25 {
+        let it = at(&r, ItemStatus::Doing);
+        let gate = Barrier::new(2);
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| {
+                gate.wait();
+                mv(&r, &it, ItemTarget::Review)
+            });
+            let b = s.spawn(|| {
+                gate.wait();
+                mv(&r, &it, ItemTarget::Todo)
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_eq!(a.is_ok() as u8 + b.is_ok() as u8, 1, "{a:?} {b:?}");
+        let (won, lost) = if a.is_ok() { (a, b) } else { (b, a) };
+        is_changed(&lost.unwrap_err());
+        let won = won.unwrap();
+        let row = stored(&r, &it.id);
+        assert_eq!((row.0.as_str(), row.1), (if won.status == ItemStatus::Review { "review" } else { "todo" }, i64::from(it.rev) + 1));
+    }
+}
+
+// ---- the decider is written with the status ----
+
+#[test]
+fn a_status_write_leaves_the_decider_and_the_time_even_when_the_event_log_cannot_be_written() {
+    let r = rig_with("log-fails", true);
+    let it = at(&r, ItemStatus::Doing);
+    let done = close(&r, &it).unwrap();
+    assert_eq!((done.status, done.rev, done.decided_by.as_str(), done.decider_id.as_str()), (ItemStatus::Done, it.rev + 1, "desktop", r.desk.id()));
+    assert!(!done.decided_at.is_empty());
+    let row = stored(&r, &it.id);
+    assert_eq!((row.0.as_str(), row.2.as_str(), row.3.as_str()), ("done", "desktop", r.desk.id()));
+    assert_eq!(row.4, done.decided_at);
+    // the time of the decision and of the change come from one write
+    assert_eq!(get(&r, &it.id).updated_at, done.decided_at);
+    // a move too
+    let todo = at(&r, ItemStatus::Todo);
+    let moved = mv(&r, &todo, ItemTarget::Doing).unwrap();
+    let row = stored(&r, &todo.id);
+    assert_eq!((row.0.as_str(), row.1, row.2.as_str(), row.3.as_str(), row.4.as_str()), ("doing", i64::from(todo.rev) + 1, "desktop", r.desk.id(), moved.decided_at.as_str()));
+    assert!(r.log.append(None, "probe", json!({})).is_err(), "the log was writable after all");
+}
+
+#[test]
+fn a_refused_write_leaves_the_decider_and_the_time_of_the_last_write() {
+    let r = rig("decider-kept");
+    let it = at(&r, ItemStatus::Doing);
+    let before = stored(&r, &it.id);
+    is_changed(&r.t.item_close_by(&it.id, &r.desk, ItemStatus::Doing, it.rev + 7).unwrap_err());
+    let e = r.t.item_close_by(&it.id, &ItemDecider::raw("rule:r-1", r.desk.id()), it.status, it.rev).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    assert_eq!(stored(&r, &it.id), before);
+}
+
+// ---- A8 and A9 ----
+
+#[test]
+fn a_reopen_goes_to_chua_giao_raises_the_revision_and_is_the_desktops() {
+    let r = rig("reopen");
+    let phone = r.t.store.phone_device_add("Pixel 7", "hash-c").unwrap();
+    for from in [ItemStatus::Done, ItemStatus::Cancelled] {
+        let it = at(&r, from);
+        let before = stored(&r, &it.id);
+        let mut callers: Vec<(String, String)> = NOT_DESKTOP.iter().map(|b| (b.to_string(), r.desk.id().to_string())).collect();
+        callers.push((format!("phone:{}", phone.id), phone.id.clone()));
+        for (by, id) in &callers {
+            let a = ItemMove { id: it.id.clone(), to: ItemTarget::Todo, shown_status: it.status, shown_rev: it.rev };
+            let e = r.t.item_move_by(&a, &ItemDecider::raw(by, id)).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Forbidden, "by {by:?}: {e:?}");
+            assert_eq!(stored(&r, &it.id), before);
+        }
+        let reopened = mv(&r, &it, ItemTarget::Todo).unwrap();
+        assert_eq!((reopened.status, reopened.rev, reopened.decided_by.as_str(), reopened.decider_id.as_str()), (ItemStatus::Todo, it.rev + 1, "desktop", r.desk.id()), "from {from:?}");
+        // the same request twice writes once
+        is_changed(&mv(&r, &it, ItemTarget::Todo).unwrap_err());
+        assert_eq!(stored(&r, &it.id).1, i64::from(it.rev) + 1);
+    }
+}
+
+#[test]
+fn the_blocked_flag_changes_neither_status_nor_revision() {
+    let r = rig("blocked");
+    let it = at(&r, ItemStatus::Review);
+    let before = stored(&r, &it.id);
+    let flagged = r.t.item_block(&ItemBlock { id: it.id.clone(), blocked: true, reason: Some("waiting for the design".into()) }, &r.desk).unwrap();
+    assert!(flagged.blocked && flagged.blocked_reason.is_some());
+    assert_eq!((flagged.status, flagged.rev), (it.status, it.rev));
+    assert_eq!(stored(&r, &it.id), before);
+    // a flag without a reason writes nothing
+    let other = at(&r, ItemStatus::Todo);
+    let e = r.t.item_block(&ItemBlock { id: other.id.clone(), blocked: true, reason: None }, &r.desk).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert!(!get(&r, &other.id).blocked);
+    // a request made before the flag still holds: the revision did not move
+    let moved = mv(&r, &it, ItemTarget::Doing).unwrap();
+    let cleared = r.t.item_block(&ItemBlock { id: it.id.clone(), blocked: false, reason: None }, &r.desk).unwrap();
+    assert!(!cleared.blocked);
+    assert_eq!((cleared.status, cleared.rev), (moved.status, moved.rev));
+}
+
+// ---- G6: the going lần chạy, under the start lock ----
+
+#[test]
+fn a_close_or_cancel_is_refused_while_a_run_of_the_viec_is_going() {
+    let r = rig("going");
+    // a Lượt giao linked directly
+    let it = at(&r, ItemStatus::Doing);
+    let task = root(&r, HANG);
+    link_ids(&r, &it.id, &task.id).unwrap();
+    start(&r, &task.id).unwrap();
+    running(&r, &task.id);
+    let before = stored(&r, &it.id);
+    is_going(&close(&r, &it).unwrap_err());
+    is_going(&mv(&r, &it, ItemTarget::Cancelled).unwrap_err());
+    assert_eq!(stored(&r, &it.id), before);
+    // a move that is not a close or a cancel is not held by the run (G0: a status never stops a run, a run never holds a move)
+    let review = mv(&r, &it, ItemTarget::Review).unwrap();
+    assert_eq!(review.status, ItemStatus::Review);
+    assert_eq!(state(&r, &task.id), TaskObserved::Running);
+    r.t.cancel_task(&task.id).unwrap();
+    settle(&r, &task.id);
+    assert_eq!(close(&r, &review).unwrap().status, ItemStatus::Done);
+
+    // a step of a Plan whose root is linked
+    let it = at(&r, ItemStatus::Doing);
+    let root_task = root(&r, "Ship it");
+    link_ids(&r, &it.id, &root_task.id).unwrap();
+    let plan = plan_for(&r, &root_task.id, &[Step::new("a", "Step a", HANG, vec![], false)]);
+    approve(&r, &plan).unwrap();
+    wait_for("the step to run", || r.t.plan_get(&plan.id).unwrap().steps[0].state == StepState::Running);
+    let step_task = r.t.plan_get(&plan.id).unwrap().steps[0].task.clone().expect("the step has a task");
+    let before = stored(&r, &it.id);
+    is_going(&close(&r, &it).unwrap_err());
+    is_going(&mv(&r, &it, ItemTarget::Cancelled).unwrap_err());
+    assert_eq!(stored(&r, &it.id), before);
+    r.t.cancel_plan(&plan.id).unwrap();
+    settle(&r, &step_task);
+    assert_eq!(close(&r, &it).unwrap().status, ItemStatus::Done);
+
+    // a step of a run whose root is linked
+    let it = at(&r, ItemStatus::Doing);
+    let run = flow_run(&r, "wf-going", HANG);
+    link_ids(&r, &it.id, &run.task_id).unwrap();
+    wait_for("the step to run", || r.t.wfrun_get(&run.id).unwrap().stages[0].steps[0].state == StepState::Running);
+    let step_task = run_step_task(&r, &run.id);
+    let before = stored(&r, &it.id);
+    is_going(&close(&r, &it).unwrap_err());
+    is_going(&mv(&r, &it, ItemTarget::Cancelled).unwrap_err());
+    assert_eq!(stored(&r, &it.id), before);
+    r.t.wfrun_cancel(&run.id).unwrap();
+    settle(&r, &step_task);
+    assert_eq!(close(&r, &it).unwrap().status, ItemStatus::Done);
+}
+
+/// Holds the start lock, runs `act` on another thread, and reports whether `act` waited for the lock. While it is held a lần chạy is
+/// opened for `task`, as a start that got in first would have left it. Nothing is asserted while the lock is held: a failed assert there
+/// would poison it and hang the other thread.
+fn under_the_start_lock(r: &Rig, task: &Task, act: &(dyn Fn() -> Result<WorkItem, ErrorBody> + Sync)) -> (bool, bool, Result<WorkItem, ErrorBody>) {
+    let guard = r.t.starting.lock().unwrap_or_else(|e| e.into_inner());
+    let (tx, rx) = mpsc::channel();
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            let _ = tx.send(act());
+        });
+        let early = rx.recv_timeout(Duration::from_millis(300)).ok();
+        let waited = early.is_none();
+        let opened = waited && r.t.store.execution_create_with(&task.id, "", "fake", RunMode::Headless, None).is_ok();
+        drop(guard);
+        let result = match early {
+            Some(v) => v,
+            None => rx.recv_timeout(Duration::from_secs(60)).expect("the action did not finish once the lock was let go"),
+        };
+        (waited, opened, result)
+    })
+}
+
+#[test]
+fn a_close_and_a_cancel_wait_for_the_start_lock_and_then_see_the_run_that_got_in_first() {
+    for cancel in [false, true] {
+        let r = rig(&format!("lock-{cancel}"));
+        let it = at(&r, ItemStatus::Doing);
+        let task = root(&r, "[]");
+        link_ids(&r, &it.id, &task.id).unwrap();
+        let before = stored(&r, &it.id);
+        let act = || if cancel { mv(&r, &it, ItemTarget::Cancelled) } else { close(&r, &it) };
+        let (waited, opened, result) = under_the_start_lock(&r, &task, &act);
+        assert!(waited, "the {} did not wait for the start lock", if cancel { "cancel" } else { "close" });
+        assert!(opened, "the open run was not made");
+        is_going(&result.unwrap_err());
+        assert_eq!(stored(&r, &it.id), before);
+        // the run is lost at the next host start; the Việc then closes
+        assert_eq!(r.t.reconcile(), 1);
+        let done = act().unwrap();
+        assert_eq!(done.status, if cancel { ItemStatus::Cancelled } else { ItemStatus::Done });
+    }
+}
+
+#[test]
+fn a_close_racing_a_start_leaves_either_a_closed_viec_with_no_run_or_a_started_run_and_a_refused_close() {
+    let r = rig("race-start");
+    for _ in 0..25 {
+        let it = at(&r, ItemStatus::Doing);
+        let task = root(&r, HANG);
+        link_ids(&r, &it.id, &task.id).unwrap();
+        let gate = Barrier::new(2);
+        let (closed, started) = std::thread::scope(|s| {
+            let a = s.spawn(|| {
+                gate.wait();
+                close(&r, &it)
+            });
+            let b = s.spawn(|| {
+                gate.wait();
+                start(&r, &task.id)
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        let row = stored(&r, &it.id);
+        let runs = r.t.get(&task.id).unwrap().executions.len();
+        match (closed, started) {
+            (Ok(done), Err(e)) => {
+                assert_eq!((done.status, row.0.as_str(), runs), (ItemStatus::Done, "done", 0), "a closed Việc with a run");
+                assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+            }
+            (Err(e), Ok(_)) => {
+                is_going(&e);
+                assert_eq!((row.0.as_str(), row.1, runs), ("doing", i64::from(it.rev), 1), "a refused close that wrote, or a started run with none");
+                r.t.cancel_task(&task.id).unwrap();
+                settle(&r, &task.id);
+            }
+            (c, s) => panic!("close {c:?} and start {s:?}: exactly one must win"),
+        }
+    }
+}
+
+// ---- G6: the start refusals ----
+
+fn a_plan_step_is_refused(r: &Rig, root_task: &str) {
+    let plan = plan_for(r, root_task, &[Step::new("a", "Step a", QUICK, vec![], false)]);
+    let e = approve(r, &plan).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert_eq!(r.t.plan_get(&plan.id).unwrap().state, PlanState::Proposed, "the Plan moved");
+}
+
+fn every_start_is_refused(r: &Rig, it: &WorkItem, task: &Task, run: &WorkflowRun, said: &str) {
+    let before = (counts(r), format!("{:?}", r.t.get(&task.id).unwrap()), format!("{:?}", r.t.get(&run.task_id).unwrap()), stored(r, &it.id));
+    // execution.start, as an old or a new Desktop sends it: a runtime, and a terminal
+    let e = start(r, &task.id).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert!(said.is_empty() || e.message.contains(said), "{e:?}");
+    let terminal = ExecutionStart { task: task.id.clone(), session: Some("s-q1".into()), cols: Some(80), rows: Some(24), argv: vec!["sh".into()], ..Default::default() };
+    assert_eq!(r.t.start(&terminal).unwrap_err().code, ErrorCode::InvalidArgs);
+    // plan.propose
+    let e = r.t.propose_plan(&PlanPropose { task: task.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    // a Plan approved
+    a_plan_step_is_refused(r, &task.id);
+    // wfrun.resume of a run whose root is linked
+    let e = r.t.wfrun_resume(&run.id, "desktop").unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert!(said.is_empty() || e.message.contains(said), "{e:?}");
+    let after = (counts(r), format!("{:?}", r.t.get(&task.id).unwrap()), format!("{:?}", r.t.get(&run.task_id).unwrap()), stored(r, &it.id));
+    assert_eq!(before, after, "a refused start changed a row");
+    assert_eq!(r.t.wfrun_get(&run.id).unwrap().state, WfState::Failed, "the run moved");
+}
+
+#[test]
+fn every_start_path_is_refused_while_the_viec_waits_in_cho_xep() {
+    let r = rig("cho-xep");
+    let run = failed_run(&r, "wf-cho-xep");
+    let it = make(&r, None, true);
+    assert_eq!(it.status, ItemStatus::Backlog);
+    let task = root(&r, QUICK);
+    // a link is refused in Chờ xep, and a Việc never goes back to it: the link is seeded to reach the start check alone
+    seed_link(&r, &it.id, &task.id);
+    seed_link(&r, &it.id, &run.task_id);
+    every_start_is_refused(&r, &it, &task, &run, "Chờ xếp");
+    // out of Chờ xếp (A2), the same starts work
+    let todo = mv(&r, &it, ItemTarget::Todo).unwrap();
+    start(&r, &task.id).unwrap();
+    wait_for("the run to succeed", || state(&r, &task.id) == TaskObserved::Succeeded);
+    let plan = plan_for(&r, &task.id, &[Step::new("a", "Step a", QUICK, vec![], false)]);
+    approve(&r, &plan).unwrap();
+    wait_for("the Plan to end", || r.t.plan_get(&plan.id).unwrap().state == PlanState::Done);
+    r.t.wfrun_resume(&run.id, "desktop").unwrap();
+    wait_for("the run to end", || r.t.wfrun_get(&run.id).unwrap().state != WfState::Running);
+    assert_eq!(stored(&r, &todo.id).0, "todo");
+}
+
+#[test]
+fn a_start_is_refused_for_a_luot_giao_of_a_closed_viec_and_works_after_a_reopen() {
+    for end in [ItemStatus::Done, ItemStatus::Cancelled] {
+        let r = rig(&format!("closed-{end:?}"));
+        let run = failed_run(&r, "wf-closed");
+        let it = make(&r, Some(ItemStatus::Todo), true);
+        let task = root(&r, QUICK);
+        link_ids(&r, &it.id, &task.id).unwrap();
+        link_ids(&r, &it.id, &run.task_id).unwrap();
+        let doing = mv(&r, &it, ItemTarget::Doing).unwrap();
+        let ended = if end == ItemStatus::Done { close(&r, &doing).unwrap() } else { mv(&r, &doing, ItemTarget::Cancelled).unwrap() };
+        assert_eq!(ended.status, end);
+        every_start_is_refused(&r, &ended, &task, &run, "");
+        // a reopen (A8): the same starts work
+        let reopened = mv(&r, &ended, ItemTarget::Todo).unwrap();
+        assert_eq!(reopened.status, ItemStatus::Todo);
+        start(&r, &task.id).unwrap();
+        wait_for("the run to succeed", || state(&r, &task.id) == TaskObserved::Succeeded);
+        r.t.wfrun_resume(&run.id, "desktop").unwrap();
+        wait_for("the run to end", || r.t.wfrun_get(&run.id).unwrap().state != WfState::Running);
+    }
+}
+
+#[test]
+fn a_start_is_refused_for_a_luot_giao_of_a_viec_with_no_repo_and_a_going_run_goes_on() {
+    let r = rig("no-repo");
+    let run = failed_run(&r, "wf-no-repo");
+    let it = at(&r, ItemStatus::Todo);
+    let task = root(&r, QUICK);
+    let going = root(&r, HANG);
+    link_ids(&r, &it.id, &task.id).unwrap();
+    link_ids(&r, &it.id, &going.id).unwrap();
+    link_ids(&r, &it.id, &run.task_id).unwrap();
+    start(&r, &going.id).unwrap();
+    running(&r, &going.id);
+    // the repo is cleared after the link
+    r.t.item_edit(&ItemEdit { id: it.id.clone(), clear: vec!["repo".into()], ..Default::default() }, &r.desk).unwrap();
+    assert!(get(&r, &it.id).repo.is_none());
+    every_start_is_refused(&r, &get(&r, &it.id), &task, &run, "");
+    // a lần chạy that is going is never stopped by it (G0)
+    assert_eq!(state(&r, &going.id), TaskObserved::Running);
+    r.t.cancel_task(&going.id).unwrap();
+    settle(&r, &going.id);
+    // after the repo is set again, the start works
+    let path = r.repo.to_string_lossy().into_owned();
+    r.t.item_edit(&ItemEdit { id: it.id.clone(), repo: Some(path), ..Default::default() }, &r.desk).unwrap();
+    start(&r, &task.id).unwrap();
+    wait_for("the run to succeed", || state(&r, &task.id) == TaskObserved::Succeeded);
+}
+
+#[test]
+fn a_step_that_starts_after_the_close_is_refused_and_makes_no_run() {
+    let r = rig("step-after-close");
+    let it = at(&r, ItemStatus::Doing);
+    let root_task = root(&r, "Ship it");
+    link_ids(&r, &it.id, &root_task.id).unwrap();
+    // step b waits at its own gate once step a has ended: no lần chạy is going then
+    let steps = [Step::new("a", "Step a", QUICK, vec![], false), Step::new("b", "Step b", QUICK, vec!["a".into()], true)];
+    let plan = plan_for(&r, &root_task.id, &steps);
+    approve(&r, &plan).unwrap();
+    let b_task = || r.t.plan_get(&plan.id).unwrap().steps.into_iter().find(|s| s.key == "b").and_then(|s| s.task);
+    wait_for("step b to wait at its gate", || b_task().is_some_and(|t| !r.t.gate_list(&GateList { task: Some(t), ..Default::default() }).unwrap().is_empty()));
+    let b = b_task().unwrap();
+    let gate = r.t.gate_list(&GateList { task: Some(b.clone()), ..Default::default() }).unwrap().remove(0);
+    let closed = close(&r, &it).unwrap();
+    let before = (stored(&r, &it.id), counts(&r));
+    // approving the gate asks the step to start: the host refuses, whatever the gate call answers
+    let _ = r.t.gate_decide(&GateDecide { id: gate.id, approve: true, ..Default::default() }, "desktop");
+    wait_for("the Plan to stop", || !matches!(r.t.plan_get(&plan.id).unwrap().state, PlanState::Approved | PlanState::Running));
+    assert_ne!(r.t.plan_get(&plan.id).unwrap().state, PlanState::Done);
+    assert!(r.t.get(&b).unwrap().executions.is_empty(), "step b ran for a closed Việc");
+    assert_eq!((stored(&r, &it.id), counts(&r)), before);
+    assert_eq!(get(&r, &it.id), closed);
+}
+
+#[test]
+fn a_link_is_refused_in_cho_xep_xong_and_da_huy_and_writes_nothing() {
+    let r = rig("link-refused");
+    for status in [ItemStatus::Backlog, ItemStatus::Done, ItemStatus::Cancelled] {
+        let it = at(&r, status);
+        let before = stored(&r, &it.id);
+        let task = root(&r, QUICK);
+        let e = link_ids(&r, &it.id, &task.id).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgs, "{status:?}: {e:?}");
+        assert_eq!(linked(&r, &task.id), None, "{status:?}");
+        assert_eq!(stored(&r, &it.id), before);
+        let e = r.t.item_unlink(&ItemUnlink { task: task.id.clone() }, &r.desk).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotFound, "{status:?}: nothing was linked: {e:?}");
+    }
+    // in the other three statuses it works
+    for status in [ItemStatus::Todo, ItemStatus::Doing, ItemStatus::Review] {
+        let it = at(&r, status);
+        let task = root(&r, QUICK);
+        link_ids(&r, &it.id, &task.id).unwrap();
+        assert_eq!(linked(&r, &task.id).as_deref(), Some(it.id.as_str()), "{status:?}");
+    }
+}
+
+// ---- G0 ----
+
+#[test]
+fn a_failed_or_lost_run_leaves_the_viec_as_it_was_and_a_move_touches_no_run() {
+    let r = rig("g0");
+    let it = at(&r, ItemStatus::Doing);
+    let task = root(&r, FAILS);
+    let other = root(&r, QUICK);
+    link_ids(&r, &it.id, &task.id).unwrap();
+    link_ids(&r, &it.id, &other.id).unwrap();
+    let before = (get(&r, &it.id), stored(&r, &it.id));
+    // a lần chạy that fails, and the Lượt giao that follows it
+    start(&r, &task.id).unwrap();
+    wait_for("the run to fail", || state(&r, &task.id) == TaskObserved::Failed);
+    assert_eq!((get(&r, &it.id), stored(&r, &it.id)), before);
+    // a lần chạy left open by a host that died, lost at the next start
+    r.t.store.execution_create_with(&other.id, "", "fake", RunMode::Headless, None).unwrap();
+    assert_eq!(r.t.reconcile(), 1);
+    assert_eq!(state(&r, &other.id), TaskObserved::Failed);
+    assert_eq!(r.t.get(&other.id).unwrap().executions[0].observed, ExecutionObserved::Lost);
+    assert_eq!((get(&r, &it.id), stored(&r, &it.id)), before);
+    // a move of the Việc writes no row of `tasks` or `executions` and changes no lần chạy
+    let rows = (counts(&r), format!("{:?}", r.t.get(&task.id).unwrap()), format!("{:?}", r.t.get(&other.id).unwrap()));
+    let review = mv(&r, &before.0, ItemTarget::Review).unwrap();
+    let doing = mv(&r, &review, ItemTarget::Doing).unwrap();
+    let todo = mv(&r, &doing, ItemTarget::Todo).unwrap();
+    let doing = mv(&r, &todo, ItemTarget::Doing).unwrap();
+    let done = close(&r, &doing).unwrap();
+    let reopened = mv(&r, &done, ItemTarget::Todo).unwrap();
+    let cancelled = mv(&r, &reopened, ItemTarget::Cancelled).unwrap();
+    assert_eq!(cancelled.status, ItemStatus::Cancelled);
+    assert_eq!((counts(&r), format!("{:?}", r.t.get(&task.id).unwrap()), format!("{:?}", r.t.get(&other.id).unwrap())), rows);
+}

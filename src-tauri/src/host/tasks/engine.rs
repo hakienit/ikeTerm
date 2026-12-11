@@ -291,6 +291,8 @@ impl Tasks {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
         let run = self.wfrun_get(id)?;
+        // a resume is a start: refused whole when the Việc of the run's root is parked, closed or has no repo (V1-1, G6), not step by step
+        self.item_start_refusal(&run.task_id)?;
         if !matches!(run.state, WfState::Failed | WfState::Cancelled) {
             return Err(err(ErrorCode::Exists, format!("run {id} is {}: only a run that failed or was cancelled goes on", run.state.as_str())));
         }
@@ -919,6 +921,10 @@ impl Tasks {
     /// Makes and runs the Task of a step, or of the fixer (`FIXER`), for the round the stage is in. A Task made already is not made again.
     #[allow(clippy::too_many_arguments)]
     fn launch_task(&self, root: &Task, run: &WorkflowRun, ctx: &RunCtx, stage: &RunStage, step_id: &str, role_id: &str, task_text: &str, extra: &str) -> Launch {
+        // before a step's Task is made: a refused step makes no row of `tasks` or `executions` (G6)
+        if let Err(e) = self.item_start_refusal(&root.id) {
+            return Launch::Failed(cut_text(&e.message, NOTE_MAX));
+        }
         let round = stage.round;
         let child = match self.store.task_of_run_step(&run.id, &stage.id, step_id, round) {
             Ok(Some(t)) => t,

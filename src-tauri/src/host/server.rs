@@ -3,7 +3,7 @@
 use super::eventlog::EventLog;
 use super::store::Decider;
 use super::roles::{self, Role};
-use super::tasks::Tasks;
+use super::tasks::{ItemDecider, Tasks};
 use super::Host;
 use crate::host_proto::auth::check_hello;
 use crate::host_proto::*;
@@ -196,6 +196,13 @@ impl Server {
         self.tasks.as_ref().map_err(|why| invalid(&format!("this host has no tasks: {why}")))
     }
 
+    /// The decider of a Việc command: the Desktop, with the fingerprint of the key this connection proved and the host accepts. A connection that
+    /// proved none has none, and is refused. The one place that makes it (G4).
+    fn item_decider(key: &Arc<Mutex<Option<String>>>) -> Result<ItemDecider, ErrorBody> {
+        let key = key.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        key.map(|k| ItemDecider::from_proven_key(&k)).ok_or_else(|| ErrorBody { code: ErrorCode::Forbidden, message: crate::lang::tr("việc này cần một Desktop đã được chứng minh", "this needs a proven Desktop"), host_proto: None })
+    }
+
     /// Sends an event to every connected client.
     pub fn broadcast(&self, event: Event) {
         for c in self.conns.lock().unwrap().iter() {
@@ -302,6 +309,7 @@ impl Server {
                         CAP_WEBHOOK.to_string(),
                         CAP_SECRETS.to_string(),
                         CAP_ROLES.to_string(),
+                        CAP_WORK_ITEMS.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -387,7 +395,7 @@ impl Server {
                             };
                             let _ = out.send(Frame::Res(answer(id, r.map(|accepted| DesktopProveOk { accepted }))));
                         }
-                        cmd => self.dispatch((client, &st.name, &st.proven), &out, &mut attached, &closed, id, cmd),
+                        cmd => self.dispatch((client, &st.name, &st.proven, &st.proven_key), &out, &mut attached, &closed, id, cmd),
                     }
                 }
                 _ => break,
@@ -403,8 +411,8 @@ impl Server {
 
     /// `who` is the connection: its number, its name (`desktop` only once proven), and whether it is the Desktop now, a flag the watch thread
     /// reads for every push.
-    fn dispatch(&self, who: (u64, &str, &Arc<AtomicBool>), out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
-        let (client, name, proven) = who;
+    fn dispatch(&self, who: (u64, &str, &Arc<AtomicBool>, &Arc<Mutex<Option<String>>>), out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
+        let (client, name, proven, key) = who;
         let response = match cmd {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
             // what starts an agent's work is the proven Desktop's, and the Task records it (IKE-223)
@@ -546,6 +554,16 @@ impl Server {
             Command::DesktopKeys(_) => answer(id, self.desktops_read(name).map(|keys| DesktopKeysOk { keys })),
             Command::DesktopKeyAccept(a) => answer(id, self.desktops_change(name, "desktop.key_accepted", &a.public_key, |d| super::desktops::accept(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
             Command::DesktopKeyRemove(a) => answer(id, self.desktops_change(name, "desktop.key_removed", &a.public_key, |d| super::desktops::remove(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
+            // the Việc (IKE-305): the decider is the key this connection proved, which the host accepts now
+            Command::ItemCreate(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_create(&a, &d))).map(|item| ItemOk { item })),
+            Command::ItemGet(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_get(&a.id, &d))).map(|item| ItemOk { item })),
+            Command::ItemList(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_page(&a, &d))).map(|(items, next)| ItemListOk { items, next })),
+            Command::ItemEdit(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_edit(&a, &d))).map(|item| ItemOk { item })),
+            Command::ItemMove(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_move_by(&a, &d))).map(|item| ItemOk { item })),
+            Command::ItemClose(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_close_by(&a.id, &d, a.shown_status, a.shown_rev))).map(|item| ItemOk { item })),
+            Command::ItemBlock(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_block(&a, &d))).map(|item| ItemOk { item })),
+            Command::ItemLink(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_link(&a, &d))).map(|item| ItemOk { item })),
+            Command::ItemUnlink(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_unlink(&a, &d))).map(|_| Empty {})),
             Command::SandboxGet(_) => answer(id, self.tasks().and_then(|t| t.sandbox_get(name))),
             Command::SandboxSet(a) => answer(id, self.tasks().and_then(|t| t.sandbox_set(&a, name))),
             Command::SecretStore(a) => answer(id, self.tasks().and_then(|t| t.secret_store(&a, name))),
@@ -737,7 +755,7 @@ mod tests {
     fn ask(server: &Server, cmd: Command) -> serde_json::Value {
         let (tx, rx) = mpsc::channel();
         let (proven, closed) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
-        server.dispatch((1, CLIENT_DESKTOP, &proven), &tx, &mut HashSet::new(), &closed, 1, cmd);
+        server.dispatch((1, CLIENT_DESKTOP, &proven, &Arc::default()), &tx, &mut HashSet::new(), &closed, 1, cmd);
         let Ok(Frame::Res(r)) = rx.recv_timeout(Duration::from_secs(5)) else { panic!("no answer") };
         assert!(r.ok, "{:?}", r.error);
         r.data.unwrap()

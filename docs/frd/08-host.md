@@ -19,6 +19,7 @@ Trong phạm vi:
 - Nhật ký sự kiện.
 - Hàng rào (sandbox) của lần chạy.
 - Kho bí mật và thư mục dữ liệu.
+- Việc trên host: bản ghi, sáu trạng thái, người quyết định và các điều host từ chối (FR-H8).
 
 Ngoài phạm vi:
 
@@ -120,9 +121,9 @@ Ngoài phạm vi:
 - **Host id** (`hostUid`) là UUID v4 ngẫu nhiên của một thư mục dữ liệu, nằm trong tệp `host.uid`, tạo lúc host khởi động lần đầu và giữ qua các lần sau. Thư mục chép sang máy khác giữ id; thư mục bị xóa nhận id mới. Tên này khác `host` (pid) và `hostId` (id Desktop đặt cho host).
 - Host id nằm trong dòng nhật ký, `host.json` và câu trả lời `hello`. Nó là định danh, không phải bí mật: kết nối chỉ có token cũng thấy nó, nhưng không ai dùng nó để chứng minh gì. Không màn hình, trang điện thoại hay bot nào hiện nó.
 - Tệp `host.uid` có nhưng rỗng, cụt hay không phải id thì host tạo id mới và ghi một sự kiện `host.uid_renewed` với `data` rỗng; nội dung cũ của tệp không vào sự kiện.
-- `corr` và `cause` là tùy chọn: không có thì vắng khỏi dòng, không phải `null`. Host chưa điền chúng.
+- `corr` và `cause` là tùy chọn: không có thì vắng khỏi dòng, không phải `null`. Từ V1-1 host điền `corr` bằng id của Việc trên mọi sự kiện `item.*` và trên sự kiện `task.*`, `execution.*` của Lượt giao gắn với một Việc (mục FR-H8); Lượt giao không gắn thì dòng không có khóa `corr`. Sự kiện `gate.*`, `plan.*`, `wfrun.*` chưa có `corr` (V1-3). Host chưa điền `cause` (bước V1-8 là bước đầu tiên có).
 - Dòng cũ (không có `id` và `hostUid`) vẫn đọc nguyên như cũ; `events.tail` và `events.page` giữ mọi khóa cũ; tìm kiếm không khớp với `id` hay `hostUid`.
-- **Repo id** là hàm của host, chưa lộ ra đâu: URL của `origin` đã chuẩn hóa (cùng repo ở dạng `https`, `.git` hay `ssh` cho một id; chữ hoa của tên máy không đổi id; token trong URL không vào id). Không có `origin` thì là đường dẫn của worktree chính. Đọc id không chạy chương trình nào mà cấu hình repo chỉ tới.
+- **Repo id** là hàm của host. Từ V1-1 nó lộ ra ở một chỗ: nhãn `repoId` trên Việc, tính lúc đọc từ repo của Việc, không lưu, không bao giờ là phạm vi hay quyền (mục FR-H8). Cách tính: URL của `origin` đã chuẩn hóa (cùng repo ở dạng `https`, `.git` hay `ssh` cho một id; chữ hoa của tên máy không đổi id; token trong URL không vào id). Không có `origin` thì là đường dẫn của worktree chính. Đọc id không chạy chương trình nào mà cấu hình repo chỉ tới.
 - Giới hạn đã nhận: repo không có `origin` mà worktree chính bị chuyển hay đổi tên thì đổi id; hai bản clone của một `origin` trên một máy chung id.
 - AC:
   - Dòng mới thêm `id` và host id vào các trường cũ, không gì khác. Rust: `a_new_line_adds_an_id_and_the_host_id_to_the_old_fields_and_nothing_else`.
@@ -173,10 +174,99 @@ Ngoài phạm vi:
 ### FR-H7. Thư mục dữ liệu
 
 - Host giữ trong thư mục dữ liệu: `host.json`, `host.uid`, `host.lock`, `host.sock`, `host.log`, `host.db`, `events/`, `runs/`, `desktops.json`, `sandbox.json`, `secrets.json`, `api.json`, `skills/`.
-- `host.db` là SQLite, nguồn sự thật của task, lần chạy, plan, workflow, role, monitor và hàng chờ. Chỉ host mở nó.
+- `host.db` là SQLite, nguồn sự thật của task, lần chạy, plan, workflow, role, monitor, hàng chờ và Việc. Chỉ host mở nó.
 - AC:
   - Tệp cơ sở dữ liệu là riêng của người dùng. Rust: `the_database_file_is_private`.
-  - Cơ sở dữ liệu của host mới hơn bị từ chối và để nguyên. Rust: `a_database_of_a_newer_host_is_refused_and_left_alone`.
+  - Cơ sở dữ liệu của host mới hơn bị từ chối và để nguyên khi bước thừa không có bản ghi mức sàn (từ bước 28 trở đi, quy tắc mở ở FR-H8 cho phép mở khi mức sàn không cao hơn bản của host). Rust: `a_database_of_a_newer_host_is_refused_and_left_alone`.
+
+### FR-H8. Việc trên host (V1-1, IKE-305)
+
+Spec: `docs/v1-work-item-spec.md` mục 4 (hành vi, tiêu chí) và mục 8 (thiết kế). Bước này chỉ thêm bảng và lệnh trên host; chưa có màn hình nào của Desktop gọi tới.
+
+**Quy tắc mở kho (mức sàn).**
+
+- Từ bước 28 của kho, mỗi bước ghi phiên bản host thấp nhất còn được mở kho sau nó. Bước 28 ghi chính phiên bản phát hành nó (V1-1 không nâng mức sàn).
+- Host mở kho có nhiều bước hơn mình biết khi mức sàn mới nhất được ghi không cao hơn phiên bản của host: bảng nào host không biết thì để nguyên, phần còn lại chạy bình thường.
+- Host từ chối kho (và để nguyên) khi mức sàn cao hơn phiên bản của nó, hoặc khi một bước mới hơn không có bản ghi (thiếu bản ghi tính là "nâng"). Bước nào giữ trần, void, thu hồi hay công tắc dừng khẩn thì luôn nâng mức sàn (các bước sau).
+- Giới hạn đã nhận: host trước V1-1 vẫn từ chối kho có bước 28 (chỉ còn terminal, phần việc của agent tắt). Đây là bước lùi duy nhất mà đề xuất kiến trúc chấp nhận cho bản V1 đầu tiên.
+
+**Việc.**
+
+- Một Việc có: id (`wi-` và 12 ký tự hex), khóa `VIEC-<n>` từ bộ đếm của mỗi host (không quay lại, qua cả lần khởi động lại), loại (`epic`, `story`, `task`, `bug`, `research`), Việc cha, tiêu đề, mô tả, tiêu chí nghiệm thu, trạng thái, bản sửa (`rev`), độ ưu tiên, nhãn, người nhận (tên dạng chữ), liên kết nguồn, cờ "bị chặn" và lý do, repo, người quyết định lần ghi trạng thái cuối (`decided_by`, vân tay khóa hoặc id thiết bị điện thoại, giờ), giờ tạo và giờ đổi.
+- Sáu trạng thái: Chờ xếp, Chưa giao, Đang làm, Chờ duyệt, Xong, Đã hủy. Việc mới ở Chờ xếp, trừ khi Desktop xin Chưa giao. Không đường nào đi vào Chờ xếp.
+- Repo là tùy chọn khi tạo và Desktop đặt hay đổi sau; Việc không repo vẫn ở mọi trạng thái (D-V1-1). Đường trong một worktree liên kết được lưu thành đường của worktree chính, cùng nhãn `repoId`; đường không phải thư mục git bị từ chối. `repoId` chỉ là nhãn: không lệnh nào lấy nó làm phạm vi hay quyền.
+- Liên kết nguồn chỉ nhận `http` và `https`, được lưu không có `userinfo`, query và fragment. Việc không có chỗ giữ bí mật. Host không đưa tiêu đề hay mô tả của Việc vào prompt, sự kiện, dòng log hay thông báo lỗi; bộ tra liên kết chỉ trả id và trạng thái.
+
+**Lệnh (chỉ Desktop, năng lực `work_items`, `PROTO` vẫn là 1).**
+
+- `item.create`, `item.get`, `item.list`, `item.edit`, `item.move`, `item.close`, `item.block`, `item.link`, `item.unlink`. Cả chín nằm trong nhánh `Need::Desktop`; không lệnh nào cho vai chỉ đọc hay hook, vì đọc cũng mang chữ của người dùng. Mọi lệnh nhận chặt: khóa lạ trong tham số bị từ chối, không bị bỏ qua.
+- `item.move` mang A2, A3, A4, A5, A11, A7 và A8 của bảng A (spec trạng thái V0-4); đích của nó không có Xong. `item.close` mang A6 và là lệnh duy nhất ghi Xong.
+- Không có sự kiện đẩy mới: `item.*` chỉ vào nhật ký, nên Desktop cũ đang xem `task.watch` không gặp gì lạ. Không thêm mã lỗi: dùng `Forbidden` (người quyết bị từ chối), `Exists` ("Việc đã đổi, hãy xem lại", "dừng Lượt giao trước", "gỡ liên kết trước"), `InvalidArgs`, `NotFound`.
+
+**Chuyển trạng thái.**
+
+- Chỉ các hàng của bảng A mà một người gây ra: A1 tạo, A2 Chờ xếp sang Chưa giao, A3 Chưa giao sang Đang làm, A4 Đang làm sang Chờ duyệt, A5 Chờ duyệt về Đang làm hay Chưa giao, A11 Đang làm về Chưa giao, A6 sang Xong, A7 sang Đã hủy, A8 mở lại về Chưa giao, A9 cờ bị chặn. Mọi cặp khác bị từ chối và không ghi gì.
+- A10 (quy tắc tự chuyển) chưa có: lần chuyển có `by` là quy tắc, tiện ích, plan, chat, API token hay rỗng bị từ chối. Host cũng không tự đặt cờ bị chặn theo phụ thuộc.
+- Cờ bị chặn do Desktop đặt hay gỡ kèm lý do; nó không đổi trạng thái và không đổi `rev`.
+
+**Một hàm ghi Xong (G4).**
+
+- Một hàm của host ghi Xong và chỉ nhận `desktop` (kèm vân tay của khóa đã chứng minh kết nối) hoặc `phone:<id thiết bị>` (id host đặt lúc ghép đôi, của thiết bị đang được ghép). Mọi `by` khác bị từ chối, kể cả `phone:<tên>`. Ở V1-1 nó chỉ có một nơi gọi ngoài test: lệnh `item.close`; đường điện thoại là V1-6.
+- Không hàng đợi hay đề xuất nào được nêu Xong làm đích; V1-1 chưa có loại đề xuất nào cho Việc.
+
+**So sánh rồi ghi (G5).**
+
+- Mỗi lần ghi trạng thái mang trạng thái và `rev` mà client đã thấy. Chỉ khi chúng vẫn là giá trị đang lưu thì ghi, trong một câu lệnh; không thì từ chối với "Việc đã đổi, hãy xem lại" và không ghi gì. Mọi lần ghi, kể cả mở lại, tăng `rev` đúng một.
+- Người quyết định (`decided_by`, vân tay hay id thiết bị, giờ) được ghi cùng lần ghi trạng thái. Nhật ký lỗi hay mất cũng không làm mất chúng. Trạng thái không bao giờ dựng lại từ sự kiện `item.*`.
+- Vân tay là chuỗi băm của khóa công khai mà kết nối đã dùng để chứng minh (không phải bí mật), giống nhau sau mỗi lần khởi động lại host.
+
+**Điều host từ chối (G6).**
+
+- Một Lượt giao gốc gắn tối đa một Việc; bước của Plan hay của lần chạy quy trình tìm Việc qua Lượt giao gốc. Chỉ Lượt giao của host này mới gắn được.
+- Chuyển sang Xong hay Đã hủy bị từ chối với "dừng Lượt giao trước" khi một lần chạy (`starting` hay `running`) của Lượt giao thuộc Việc còn đang đi; kiểm tra và ghi nằm dưới cùng khóa với `cancel_task`.
+- L2 và L3 (bắt đầu lần chạy) bị từ chối với Lượt giao mà Việc đang ở Chờ xếp, Xong hay Đã hủy, kể cả khi bạn bấm tay, kể cả bước của Plan, bước của lần chạy quy trình vừa `wfrun.resume` và lệnh `execution.start` của Desktop cũ. Thông báo của Chờ xếp bảo chuyển Việc ra khỏi Chờ xếp trước; của Xong và Đã hủy bảo mở lại trước. Không lần chạy nào được tạo, không hàng `tasks` hay `executions` nào đổi. Quyết định này của PM, 2026-12-11 (D-V1-2).
+- Việc không có repo: host từ chối gắn Lượt giao vào nó, và từ chối mọi lần bắt đầu Lượt giao đã gắn mà repo sau đó bị xóa; thông báo bảo đặt repo trước (D-V1-1).
+- Lệnh `item.link` bị từ chối đúng ở các trạng thái mà lần bắt đầu bị từ chối (Chờ xếp, Xong, Đã hủy).
+- Các điều từ chối này chỉ chặn một lần bắt đầu; lần chạy đang đi không bao giờ bị dừng vì trạng thái hay repo của Việc (G0).
+
+**G0 cả hai chiều.** Lần chạy thất bại, lần chạy `lost` thấy lúc host khởi động, và Lượt giao theo sau không đổi trạng thái hay `rev` của Việc nào. Việc chuyển trạng thái không ghi hàng `tasks` hay `executions` và không bắt đầu, dừng hay đổi lần chạy nào.
+
+**Sự kiện.** Sau khi ghi kho, host ghi (như một thông báo) `item.created`, `item.edited`, `item.moved`, `item.cancelled`, `item.reopened`, `item.blocked`, `item.unblocked`, `item.linked`, `item.unlinked`, chỉ mang id, trạng thái và tên trường đã đổi, không bao giờ mang giá trị chữ. `corr` là id của Việc trên mọi sự kiện `item.*` và trên `task.*`, `execution.*` của Lượt giao gắn với Việc. Chưa có `cause`.
+
+**Cũ và mới cùng chạy.** Desktop cũ không gửi lệnh Việc nào và không đọc thêm khóa nào ở `task.list`, `task.watch`, `hello` (chỉ `hello` thêm năng lực `work_items`). Ngoại lệ duy nhất: lệnh bắt đầu của Desktop cũ bị từ chối cho Lượt giao mà Desktop mới đã gắn vào Việc đang ở Chờ xếp, Xong hay Đã hủy, bằng một mã lỗi có sẵn.
+
+- AC (mỗi dòng nêu tiêu chí AC của `docs/v1-work-item-spec.md` mục 4.5 và test thật của nó; `node scripts/frd.mjs --check` kiểm các tên):
+  - AC1: bước 28 chỉ thêm bảng và cột liên kết; mọi hàng của kho 27 bước giữ nguyên, `user_version` thành 28. Rust: `step_28_adds_the_work_items_and_keeps_every_row_of_a_store_of_27_steps`.
+  - AC2: mỗi bước từ 28 ghi mức sàn; bước 28 ghi phiên bản phát hành nó. Rust: `every_step_from_28_records_its_floor_and_step_28_records_28`.
+  - AC3: kho có bước lạ mà mức sàn host đạt được thì mở; host chạy Lượt giao, quy trình, monitor; bảng lạ nguyên vẹn. Rust: `a_store_with_an_unknown_step_whose_floor_the_host_meets_opens_and_the_unknown_table_is_left_as_it_was`.
+  - AC4: kho của host mới hơn bị từ chối và để nguyên; bước lạ nâng mức sàn, không có bản ghi hay bản ghi không đọc được cũng bị từ chối; mức sàn thấp về sau không xóa lần nâng trước. Rust: `a_database_of_a_newer_host_is_refused_and_left_alone`, `an_unknown_step_that_raises_the_floor_or_has_no_record_is_refused_and_left_alone`, `a_floor_record_that_cannot_be_read_refuses_the_store_and_leaves_it_alone`, `a_later_low_floor_does_not_undo_an_earlier_raise`.
+  - AC5: lùi một bản: host có bước 28 là cuối mở kho nhiều hơn một bước, trả lời `hello`, `task.list`, `wfrun.list`, host mới đọc được việc nó ghi, và kho do host biết ít bước hơn ghi mở lại được ở host mới, không đổi. Rust: `a_host_one_release_back_serves_a_store_of_one_more_step_and_the_newer_host_reads_its_work`, `a_store_written_by_a_host_that_knows_fewer_steps_opens_again_in_the_newer_host_unchanged`.
+  - AC6: host của bản trước V1-1 với kho bước 28 trên bản cài thật vẫn từ chối kho (chỉ còn terminal). Không có test Rust riêng cho bước này; kiểm tay ở vòng QA cuối pha (V1-9), còn đường mã đã có test từ chối `a_database_of_a_newer_host_is_refused_and_left_alone`.
+  - AC7: Việc mới có id `wi-`, khóa `VIEC-<n>`, trạng thái Chờ xếp (hay Chưa giao khi xin), `rev` 1; đầu vào sai bị từ chối `InvalidArgs` và không ghi gì, kể cả bộ đếm. Rust: `a_new_viec_gets_its_id_key_status_and_revision_and_bad_input_writes_nothing`.
+  - AC8: id và khóa không lặp qua 1000 lần tạo, một lần mở lại kho và 1000 lần tạo nữa. Rust: `ids_and_keys_never_repeat_across_a_store_reopen`.
+  - AC9: Việc cha phải có, không là chính Việc và không tạo vòng; cha bị từ chối thì không ghi gì. Rust: `a_parent_must_exist_and_make_no_cycle`.
+  - AC10: 36 cặp trạng thái qua `item.move`, `item.close`, hủy và mở lại đúng các hàng A2, A3, A4, A5, A11, A6, A7, A8; mỗi lần chuyển được phép tăng `rev` đúng một. Rust: `the_moves_of_a_viec_are_exactly_the_rows_of_table_a`.
+  - AC11: chỉ Desktop chuyển Việc; `by` là quy tắc, tiện ích, plan, chat, API token hay rỗng bị từ chối và không ghi gì; đích của `item.move` không có Xong. Rust: `only_the_desktop_moves_a_viec`, `the_move_path_cannot_name_done_and_the_close_path_takes_no_decider_from_the_client`.
+  - AC12: so sánh rồi ghi: yêu cầu có trước lần mở lại bị từ chối sau nó; cùng yêu cầu gửi hai lần chỉ ghi một lần; trạng thái hay `rev` cũ không ghi gì; hai lần đóng hay hai lần chuyển đua nhau chỉ một thắng; `rev` ở đỉnh `u32` không tràn. Rust: `a_request_made_before_a_reopen_is_refused_after_it`, `the_same_request_sent_twice_writes_once`, `a_request_with_a_stale_status_or_revision_writes_nothing`, `two_racing_closes_have_one_winner`, `two_racing_moves_have_one_winner_and_raise_the_revision_once`, `a_revision_at_the_top_of_u32_does_not_overflow_and_a_write_there_is_refused`.
+  - AC13: hàm ghi Xong từ chối tám loại người gọi, một id thiết bị chưa ghép và `phone:<tên>`, nhận Desktop và điện thoại đang ghép; quét mã nguồn thấy đúng một nơi gọi ngoài test và chỉ một chỗ ghi trạng thái. Rust: `item_close_by_refuses_every_caller_but_the_desktop_and_a_paired_phone`, `the_status_of_a_viec_is_written_only_where_g4_and_g5_allow`.
+  - AC14: đóng hay hủy bị từ chối với "dừng Lượt giao trước" khi một lần chạy còn đi (Lượt giao gắn trực tiếp, bước Plan, bước quy trình); đóng chạy đua với bắt đầu thì còn đúng một trong hai kết quả. Rust: `a_close_or_cancel_is_refused_while_a_run_of_the_viec_is_going`, `a_close_and_a_cancel_wait_for_the_start_lock_and_then_see_the_run_that_got_in_first`, `a_close_racing_a_start_leaves_either_a_closed_viec_with_no_run_or_a_started_run_and_a_refused_close`.
+  - AC15: L2 và L3 từ chối bắt đầu Lượt giao của Việc Xong hay Đã hủy, kể cả bước Plan bắt đầu sau lúc đóng và lần chạy quy trình `wfrun.resume`; mở lại thì bắt đầu được. Rust: `a_start_is_refused_for_a_luot_giao_of_a_closed_viec_and_works_after_a_reopen`, `a_step_that_starts_after_the_close_is_refused_and_makes_no_run`.
+  - AC16: mọi đường bắt đầu (tay, bước Plan, bước quy trình, `execution.start` của Desktop cũ) bị từ chối khi Việc ở Chờ xếp, không lần chạy hay hàng nào được tạo; sau A2 cùng lần bắt đầu chạy được (cả hai vế nằm trong một test). Rust: `every_start_path_is_refused_while_the_viec_waits_in_cho_xep`.
+  - AC17: G0: lần chạy thất bại hay `lost` không đổi trạng thái hay `rev` của Việc; việc chuyển Việc không đổi hàng `tasks` hay `executions` nào. Rust: `a_failed_or_lost_run_leaves_the_viec_as_it_was_and_a_move_touches_no_run`.
+  - AC18: người quyết ghi cùng trạng thái, kể cả khi nhật ký sự kiện lỗi hay mọi tệp nhật ký bị xóa. Rust: `the_decider_is_written_with_the_status_even_when_the_log_fails`, `a_status_write_leaves_the_decider_and_the_time_even_when_the_event_log_cannot_be_written`, `a_refused_write_leaves_the_decider_and_the_time_of_the_last_write`.
+  - AC19: vân tay ghi lại là của khóa đã chứng minh kết nối (hai khóa được nhận), không phải secret, giống nhau sau khi host khởi động lại. Rust: `a_close_records_the_fingerprint_of_the_key_that_proved_the_connection`.
+  - AC20: cờ bị chặn do Desktop đặt hay gỡ kèm lý do, không đổi trạng thái và `rev`. Rust: `the_blocked_flag_changes_neither_status_nor_revision`.
+  - AC21: mở lại (A8) đi từ Xong hay Đã hủy về Chưa giao, tăng `rev`, chỉ của Desktop. Rust: `a_reopen_goes_to_chua_giao_raises_the_revision_and_is_the_desktops`.
+  - AC22: Lượt giao gốc gắn tối đa một Việc, muốn gắn Việc khác thì gỡ trước; bước tìm Việc qua gốc; gắn bị từ chối với Việc ở Chờ xếp, Xong hay Đã hủy và không ghi gì. Rust: `a_root_luot_giao_links_to_one_viec_and_a_step_reaches_it_through_its_root`, `a_link_is_refused_for_a_viec_in_cho_xep_xong_or_da_huy`, `a_link_is_refused_in_cho_xep_xong_and_da_huy_and_writes_nothing`.
+  - AC23: `corr` là id Việc trên mọi sự kiện `item.*` và `task.*`, `execution.*` của Lượt giao gắn; Lượt giao không gắn không có khóa `corr`; không sự kiện nào mang tiêu đề, mô tả hay liên kết. Rust: `linked_task_execution_and_item_events_carry_the_viec_id_as_corr_and_unlinked_ones_none`.
+  - AC24: mỗi lệnh mới có một dòng vai, tất cả `Need::Desktop`, không lệnh nào chỉ đọc hay cho hook. Rust: `every_command_has_a_role_and_the_read_only_ones_are_the_ones_the_spec_lists`.
+  - AC25: `PROTO` vẫn là 1; chín lệnh có hình dạng trên dây và từ chối khóa lạ; Desktop cũ với host mới vẫn chạy (`caps` chỉ thêm `work_items`, khóa của `hello` và của Task không thêm); Desktop mới với host cũ vẫn chạy; lệnh bắt đầu của Desktop cũ bị từ chối cho Lượt giao gắn Việc đã đóng bằng một mã lỗi có sẵn. Rust: `the_nine_commands_of_the_viec_have_their_wire_shape_and_refuse_a_field_they_do_not_know`, `an_old_desktop_against_a_new_host_keeps_working`, `a_new_desktop_against_an_old_host_keeps_working`, `an_old_desktops_start_is_refused_for_a_luot_giao_linked_to_a_closed_viec`.
+  - AC26: liên kết nguồn có `userinfo`, query hay fragment được lưu không có chúng; `javascript:` bị từ chối; canary không ở byte nào của kho, sự kiện, thông báo lỗi. Rust: `a_source_link_is_stored_without_userinfo_query_or_fragment_and_the_canary_is_nowhere`.
+  - AC27: không module nào dựng prompt đọc tiêu đề hay mô tả của Việc (quét mã nguồn). Rust: `no_module_that_builds_a_prompt_reads_a_viec`.
+  - AC28: không giao diện: thay đổi không chạm tệp nào dưới `src/`. Không có test Rust; kiểm bằng `git diff --stat` và `npx tsc --noEmit` không đổi.
+  - AC29: `docs/guide/02-kien-truc.md` có từ của Việc và các loại sự kiện `item.*` trong từ vựng và bảng sự kiện, mỗi mục trích một tên có trong code. Không có test Rust; việc của EM, kiểm bằng `node scripts/glossary.check.mjs`.
+  - AC30: hai lệnh clippy của V1-1 thoát 0 trên ba nền tảng. Không có test Rust; kiểm bằng hai lệnh `cargo clippy` của spec mục 4.5 và các chặng CI.
+  - AC31: repo của Việc: (a) không repo vẫn hợp lệ, đặt repo không tăng `rev`; (b) đường trong worktree liên kết lưu thành worktree chính, đường không phải git bị từ chối; (c) repo id không cho quyền; (d) gắn vào Việc không repo bị từ chối; (e) bắt đầu bị từ chối sau khi xóa repo, lần chạy đang đi vẫn đi; (f) đặt repo xong thì gắn và bắt đầu được. Rust: `a_viec_may_have_no_repo_and_setting_one_raises_no_revision`, `a_worktree_path_stores_the_main_worktree_and_a_non_git_path_is_refused`, `a_repo_id_gives_no_right`, `a_link_to_a_viec_with_no_repo_is_refused`, `a_start_is_refused_after_the_repo_was_cleared_and_a_going_run_goes_on`, `after_the_repo_is_set_the_link_and_the_start_work`, `a_start_is_refused_for_a_luot_giao_of_a_viec_with_no_repo_and_a_going_run_goes_on`.
 
 ## Giới hạn
 

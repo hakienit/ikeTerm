@@ -1,5 +1,5 @@
-//! The id of a repository (V0-3, IKE-280): the same for every worktree of one repo. It is a host function with no caller yet: it is not
-//! a field of `Task`, not in `hello`, not in an event, and the digest it returns never reaches a log, the wire or the UI in V0.
+//! The id of a repository (V0-3, IKE-280): the same for every worktree of one repo. Since V1-1 (IKE-305) it is answered on a Việc, computed
+//! on each read and never stored; it is not a field of `Task`, not in `hello`, and not in an event. It is a label: no right comes from it.
 //!
 //! The id is the SHA-256 digest of the normalised `origin` URL; with no `origin` it is the digest of the path of the common git folder
 //! (the main worktree's `.git`). It is computed each time and never stored. It reads the repo's `config` file as text and runs no git
@@ -31,6 +31,18 @@ pub fn repo_id(folder: &Path) -> Option<String> {
         None => format!("path\0{}", path_key(&common)),
     };
     Some(format!("{:x}", Sha256::digest(key.as_bytes()))[..32].to_string())
+}
+
+/// The main worktree of the repo that `folder` is in (IKE-305): found without running git, as `repo_id` does, so a hostile config cannot make it
+/// run anything. The parent of the common git folder when that is named `.git` (a linked worktree gives the main one), else the top folder.
+/// Canonical, with the Windows `\\?\` prefix gone; `None` for a folder outside any repo, or one whose path is not text. Two worktrees of one
+/// repo give one path. The `gitdir:` of a `.git` file is trusted (a known gap, IKE-303): the path is a label and grants nothing.
+pub fn main_worktree(folder: &Path) -> Option<String> {
+    let folder = std::fs::canonicalize(folder).ok()?;
+    let (top, common) = repo_dirs(&folder)?;
+    let main = if common.file_name().is_some_and(|n| n == ".git") { common.parent().map(Path::to_path_buf).unwrap_or(top) } else { top };
+    let text = main.to_str()?;
+    Some(if cfg!(windows) { strip_verbatim(text) } else { text.to_string() })
 }
 
 /// The canonical path as text: the Windows `\\?\` prefix gone, and lowercase where the file system ignores case (macOS and Windows).
@@ -476,6 +488,27 @@ mod tests {
         let c = t.repo("c", "");
         mkfifo(&c.join(".git").join("commondir"));
         assert_eq!(repo_id(&c), None, "a pipe as commondir");
+    }
+
+    #[test]
+    fn two_worktrees_of_one_repo_give_the_one_main_worktree_and_a_folder_outside_a_repo_gives_none() {
+        let t = Tmp::new("main-wt");
+        let main = t.0.join("main");
+        std::fs::create_dir_all(main.join("sub")).unwrap();
+        git(&main, &["init", "-q"]);
+        git(&main, &["commit", "--allow-empty", "-qm", "x"]);
+        let linked = t.0.join("linked");
+        git(&main, &["worktree", "add", "-q", linked.to_str().unwrap()]);
+        let want = std::fs::canonicalize(&main).unwrap();
+        let want = if cfg!(windows) { strip_verbatim(&want.to_string_lossy()) } else { want.to_string_lossy().into_owned() };
+        assert_eq!(main_worktree(&main).as_deref(), Some(want.as_str()));
+        assert_eq!(main_worktree(&main.join("sub")).as_deref(), Some(want.as_str()), "a folder inside the repo");
+        assert_eq!(main_worktree(&linked).as_deref(), Some(want.as_str()), "a linked worktree gives the main one");
+        assert_eq!(repo_id(&main), repo_id(&linked));
+        let plain = t.0.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(main_worktree(&plain), None, "not a git folder");
+        assert_eq!(main_worktree(&t.0.join("missing")), None, "not a folder");
     }
 
     #[test]

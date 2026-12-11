@@ -12,6 +12,10 @@ use super::steprun;
 mod api;
 mod engine;
 mod evals;
+mod items;
+pub use items::ItemDecider;
+#[cfg(test)]
+mod items_tests;
 #[cfg(test)]
 mod engine_tests;
 mod monitors;
@@ -250,7 +254,9 @@ impl Tasks {
             }
             _ => {}
         }
-        let _ = self.log.append(execution.map(|e| e.session.as_str()), kind, data);
+        // a Lượt giao of a Việc: its events carry the Việc id as `corr` (V1-1); an unlinked one has no `corr` key
+        let corr = self.store.item_of_task(&task.id).ok().flatten();
+        let _ = self.log.append_linked(execution.map(|e| e.session.as_str()), kind, data, corr.as_deref(), None);
         // Without the prompt: it can be large, and a push goes to every watcher; `task.get` has it.
         let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))), gate: None, plan: None, run: None };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
@@ -406,6 +412,8 @@ impl Tasks {
         if task.desired == TaskDesired::Cancelled {
             return Err(err(ErrorCode::InvalidArgs, format!("task {} is cancelled", task.id)));
         }
+        // the Việc of the Lượt giao (through its root for a step): parked, closed or with no repo, the start is refused here, under the lock (G6)
+        self.item_start_refusal(&task.id)?;
         if self.store.executions_of(&task.id).map_err(from_store)?.iter().any(|e| matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)) {
             return Err(err(ErrorCode::Exists, format!("task {} is already running", task.id)));
         }
@@ -846,7 +854,8 @@ impl Tasks {
             RunEvent::Limit { kind, resets_at } => (ExecutionPatch { limit_kind: Some(kind), limit_resets_at: resets_at, ..Default::default() }, "execution.limit", None),
             RunEvent::EnvDropped { names } => {
                 let _ = self.store.execution_env_dropped_set(id, &names);
-                let _ = self.log.append(Some(e.session.as_str()), "execution.env_dropped", json!({ "execution": id, "count": names.len() }));
+                let corr = self.store.item_of_task(&e.task_id).ok().flatten();
+                let _ = self.log.append_linked(Some(e.session.as_str()), "execution.env_dropped", json!({ "execution": id, "count": names.len() }), corr.as_deref(), None);
                 return;
             }
             RunEvent::Finished { .. } => return,

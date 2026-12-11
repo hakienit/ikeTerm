@@ -1791,7 +1791,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2687,6 +2687,16 @@ mod service {
         assert_eq!(keys, ["caps", "hostUid", "hostVersion", "nonce", "pid", "proto", "runtimes", "sessions"]);
         assert_eq!((data["proto"].clone(), data["pid"].clone(), data["sessions"].clone()), (serde_json::json!(1), serde_json::json!(std::process::id()), serde_json::json!([])));
         assert_eq!(data["hostUid"], uid_file(&d).as_str());
+        // the caps are the ones of before and the new one (IKE-305); an older Desktop ignores a cap it does not know
+        let mut caps: Vec<String> = data["caps"].as_array().unwrap().iter().filter_map(|c| c.as_str().map(String::from)).collect();
+        caps.sort();
+        let mut before: Vec<&str> = vec!["tasks", "runtime", "delegation", "workflows", "extensions", "sandbox", "wfrun.resume", "eval.stats", "notes", "host.load", "desktop.proof", "events.page", "queue", "monitors", "review", "webhook", "secrets", "roles"];
+        if caps.iter().any(|c| c == "api") {
+            before.extend(["api", "phone", "phone.approve", "phone.web"]);
+        }
+        before.push(CAP_WORK_ITEMS);
+        before.sort();
+        assert_eq!(caps, before, "the exact caps list: the old ones and `work_items`");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -2718,6 +2728,33 @@ mod service {
         // a Task with a gate before its run: made, held, the gate listed and decided, the run started, then cancelled
         let made = ok(&mut raw, "task.create", serde_json::json!({ "title": "Held", "prompt": r#"[{"event":"started"},{"event":"hang"}]"#, "cwd": d.to_string_lossy(), "grant": { "gates": ["before_run"] } }));
         let task = made["task"]["id"].as_str().unwrap().to_string();
+        // a Task has the keys it had before the Việc (IKE-305): none was added to the answers of `task.create` and `task.list` nor to a push
+        let keys_of = |v: &serde_json::Value| -> Vec<String> {
+            let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        const TASK_KEYS: [&str; 12] = ["createdAt", "cwd", "decidedBy", "desired", "grant", "id", "legacy", "observed", "prompt", "repo", "title", "updatedAt"];
+        assert_eq!(keys_of(&made["task"]), TASK_KEYS, "task.create");
+        let listed = ok(&mut raw, "task.list", serde_json::json!({}));
+        let list_keys = keys_of(&listed["tasks"][0]);
+        let without_grant: Vec<&str> = TASK_KEYS.iter().copied().filter(|k| *k != "grant").collect();
+        assert_eq!(list_keys, without_grant, "task.list: the same keys but the grant, which a list leaves out");
+        let watcher = crate::host::client::HostClient::connect(&d).unwrap();
+        let _: Empty = watcher.call(Command::TaskWatch(Empty {})).unwrap();
+        let pushed = watcher.call::<TaskOk>(Command::TaskCreate(NewTask { title: "pushed".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None })).unwrap().task.id;
+        let end = Instant::now() + Duration::from_secs(10);
+        let push = loop {
+            assert!(Instant::now() < end, "no push of the new Task");
+            if let Ok(Event::TaskEvent { kind, task, .. }) = watcher.recv_event(Duration::from_millis(200))
+                && kind == "task.created"
+                && task.id == pushed
+            {
+                break serde_json::to_value(&*task).unwrap();
+            }
+        };
+        assert_eq!(keys_of(&push), list_keys, "task.watch pushes a Task with the keys of the list");
+        drop(watcher);
         let refused = raw.send_json(serde_json::json!({ "cmd": "execution.start", "args": { "task": task, "runtime": "fake" } }));
         assert_eq!(refusal(&refused).0, ErrorCode::GateRequired);
         let gates = ok(&mut raw, "gate.list", serde_json::json!({ "task": task }));
@@ -2735,6 +2772,170 @@ mod service {
         assert!(after.iter().all(|e| e.get("corr").is_none() && e.get("cause").is_none()));
         let _ = ok(&mut raw, "shutdown", serde_json::json!({ "mode": "kill" }));
         rt.wait();
+    }
+
+    /// A host with the real steps (the release back) over a store a host one step ahead made and left a Lượt giao in: it answers `hello`,
+    /// `task.list` and `wfrun.list`, makes a Việc and a Lượt giao and runs it. Returns the folder the next host takes over, the two Task ids and
+    /// the id of the Việc.
+    fn host_one_release_back_works_on_a_store_of_one_more_step(name: &str) -> (std::path::PathBuf, String, String, String) {
+        use super::super::store::{Decider, Store};
+        let d = dir(name);
+        let theirs = {
+            let s = Store::open_steps(&d, &super::super::store::steps_one_ahead()).unwrap();
+            s.task_create(&NewTask { title: "theirs".into(), prompt: "p".into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap().id
+        };
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).expect("the host opens a store of one more step that records a low floor");
+        assert_eq!(c.hello.proto, PROTO);
+        let listed: TaskListOk = c.call(Command::TaskList(TaskList::default())).unwrap();
+        assert!(listed.tasks.iter().any(|t| t.id == theirs), "the Lượt giao the newer host made is listed");
+        assert!(c.call::<WfRunListOk>(Command::WfRunList(WfRunList::default())).unwrap().runs.is_empty());
+        let mine = make_task(&c, "mine");
+        let viec: ItemOk = c
+            .call(Command::ItemCreate(ItemCreate { title: "mine".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }))
+            .unwrap();
+        start_run(&c, &mine.id, "back-1", exits_with(0)).unwrap();
+        wait_until(20, "the run to end", || state_of(&c, &mine.id).1.first().is_some_and(|e| e.1 == ExecutionObserved::Exited));
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        drop(c);
+        rt.wait();
+        let next = successor(&d, &format!("{name}2"));
+        let _ = std::fs::remove_dir_all(&d);
+        (next, theirs, mine.id, viec.item.id)
+    }
+
+    /// AC5: rollback by one release.
+    #[test]
+    fn a_host_one_release_back_serves_a_store_of_one_more_step_and_the_newer_host_reads_its_work() {
+        use super::super::store::Store;
+        let (d, theirs, mine, viec) = host_one_release_back_works_on_a_store_of_one_more_step("floor-back");
+        let s = Store::open_steps(&d, &super::super::store::steps_one_ahead()).expect("the newer host opens what the older one worked on");
+        assert_eq!(s.task_get(&theirs).unwrap().unwrap().title, "theirs");
+        assert_eq!(s.task_get(&mine).unwrap().unwrap().title, "mine", "the Lượt giao the older host made is read back");
+        assert_eq!(s.executions_of(&mine).unwrap().len(), 1, "and its run");
+        assert_eq!(s.item_get(&viec).unwrap().map(|i| i.title), Some("mine".to_string()), "and its Việc");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC5 (round trip): the older host never sets `user_version` to its own count and runs no step again.
+    #[test]
+    fn a_store_written_by_a_host_that_knows_fewer_steps_opens_again_in_the_newer_host_unchanged() {
+        use super::super::store::Store;
+        let (d, theirs, mine, viec) = host_one_release_back_works_on_a_store_of_one_more_step("floor-trip");
+        let ahead = super::super::store::steps_one_ahead().len() as i64;
+        let version = |d: &std::path::Path| -> i64 { rusqlite::Connection::open(d.join("host.db")).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap() };
+        assert_eq!(version(&d), ahead, "after the older host ran, the store is still at the newer count");
+        let s = Store::open_steps(&d, &super::super::store::steps_one_ahead()).unwrap();
+        assert!(s.task_get(&theirs).unwrap().is_some() && s.task_get(&mine).unwrap().is_some());
+        assert!(s.item_get(&viec).unwrap().is_some(), "the Việc the older host made is intact");
+        drop(s);
+        assert_eq!(version(&d), ahead);
+        let marker: i64 = rusqlite::Connection::open(d.join("host.db")).unwrap().query_row("SELECT COUNT(*) FROM extra_things", [], |r| r.get(0)).unwrap();
+        assert_eq!(marker, 1, "step 29 ran once, and not again");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The Desktop's commands of a Việc as a client sends them: made in Chưa giao, moved to Đang làm, closed.
+    fn viec_closed_by(c: &HostClient, title: &str) -> WorkItem {
+        let created: ItemOk = c
+            .call(Command::ItemCreate(ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }))
+            .unwrap();
+        let doing: ItemOk = c.call(Command::ItemMove(ItemMove { id: created.item.id.clone(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: created.item.rev })).unwrap();
+        c.call::<ItemOk>(Command::ItemClose(ItemClose { id: created.item.id, shown_status: ItemStatus::Doing, shown_rev: doing.item.rev })).unwrap().item
+    }
+
+    /// AC19: the fingerprint names the key that proved the connection, the same after a host restart, and is a digest of a public key.
+    #[test]
+    fn a_close_records_the_fingerprint_of_the_key_that_proved_the_connection() {
+        use crate::host::client::Proof;
+        use crate::host_proto::proof::DesktopKey;
+        use sha2::{Digest, Sha256};
+        let fp = |public: &str| format!("{:x}", Sha256::digest(public.as_bytes()));
+        let d = dir("fp");
+        let rt = running(&d, 60_000);
+        let a = HostClient::connect(&d).unwrap();
+        assert_eq!(a.proof, Proof::Accepted);
+        let a_public = DesktopKey::load(&d, "local").unwrap().unwrap().public();
+        // a Desktop with another key (a dev build's): it proves, waits, and the first accepts it
+        let other_dir = dir("fp-other");
+        let other = DesktopKey::ensure(&other_dir, "local").unwrap();
+        let key = d.join("desktop-keys/local.key");
+        std::fs::rename(&key, key.with_extension("bak")).unwrap();
+        let mut b = HostClient::connect(&d).unwrap();
+        std::fs::rename(key.with_extension("bak"), &key).unwrap();
+        b.prove(&other);
+        assert_eq!(b.proof, Proof::Waiting);
+        let _: DesktopKeysOk = a.call(Command::DesktopKeyAccept(DesktopKeyRef { public_key: other.public() })).unwrap();
+        let by_a = viec_closed_by(&a, "closed by A");
+        let by_b = viec_closed_by(&b, "closed by B");
+        assert_eq!((by_a.decided_by.as_str(), by_a.decider_id.as_str()), ("desktop", fp(&a_public).as_str()));
+        assert_eq!((by_b.decided_by.as_str(), by_b.decider_id.as_str()), ("desktop", fp(&other.public()).as_str()), "B's fingerprint, not A's");
+        assert_ne!(by_a.decider_id, by_b.decider_id);
+        assert_eq!(by_b.decider_id.len(), 64, "a digest, not a key");
+        assert!(!by_b.decider_id.contains(&other.public()) && !logged(&d).contains(&other.public()), "the key itself is in no field and no event");
+        // a host that starts again over what this one left: the stored value is the same, and the same key gives the same value
+        drop((a, b));
+        rt.stop();
+        rt.wait();
+        let d2 = successor(&d, "fp2");
+        for f in ["desktops.json", "desktop-keys/local.key"] {
+            std::fs::create_dir_all(d2.join("desktop-keys")).unwrap();
+            std::fs::copy(d.join(f), d2.join(f)).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&d);
+        let rt = running(&d2, 60_000);
+        let a2 = HostClient::connect(&d2).unwrap();
+        assert_eq!(a2.call::<ItemOk>(Command::ItemGet(ItemGet { id: by_a.id.clone() })).unwrap().item.decider_id, by_a.decider_id, "kept as it was written");
+        assert_eq!(viec_closed_by(&a2, "closed by A after a restart").decider_id, by_a.decider_id, "the same key, the same value");
+        let _ = a2.call::<Empty>(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill }));
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d2);
+        let _ = std::fs::remove_dir_all(&other_dir);
+    }
+
+    /// AC25 d: the one command whose meaning changes for an old Desktop: `execution.start` of a Lượt giao that a new Desktop linked to a closed
+    /// Việc is refused, with an existing code, and made nothing; after a reopen it works.
+    #[test]
+    fn an_old_desktops_start_is_refused_for_a_luot_giao_linked_to_a_closed_viec() {
+        let d = dir("roles-closed");
+        let rt = running(&d, 60_000);
+        let info = read_host_info(&d).unwrap();
+        let stream = super::super::transport::connect(&d).unwrap();
+        let mut raw = Raw { stream, next: 1 };
+        let hello = raw.send_json(serde_json::json!({ "cmd": "hello", "args": { "proto": 1, "token": info.token, "client": "desktop", "version": "0.0.15" } }));
+        assert!(hello.ok);
+        let nonce = hello.data.unwrap()["nonce"].as_str().unwrap().to_string();
+        let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+        let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "t" } }));
+        assert_eq!(proof.data.unwrap()["accepted"], true);
+        let ok = |raw: &mut Raw, cmd: &str, args: serde_json::Value| -> serde_json::Value {
+            let r = raw.send_json(serde_json::json!({ "cmd": cmd, "args": args }));
+            assert!(r.ok, "{cmd}: {:?}", r.error);
+            r.data.unwrap_or_default()
+        };
+        let repo = d.join("r");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git").join("config"), "").unwrap();
+        let item = ok(&mut raw, "item.create", serde_json::json!({ "title": "T", "type": "task", "status": "todo", "repo": repo.to_string_lossy() }))["item"].clone();
+        let (item_id, rev) = (item["id"].as_str().unwrap().to_string(), item["rev"].as_u64().unwrap());
+        let task = ok(&mut raw, "task.create", serde_json::json!({ "title": "Held", "prompt": r#"[{"event":"started"},{"event":"hang"}]"#, "cwd": d.to_string_lossy() }))["task"]["id"].as_str().unwrap().to_string();
+        let _ = ok(&mut raw, "item.link", serde_json::json!({ "item": item_id, "task": task }));
+        let _ = ok(&mut raw, "item.move", serde_json::json!({ "id": item_id, "to": "doing", "shownStatus": "todo", "shownRev": rev }));
+        let closed = ok(&mut raw, "item.close", serde_json::json!({ "id": item_id, "shownStatus": "doing", "shownRev": rev + 1 }));
+        assert_eq!(closed["item"]["status"], "done");
+        // an older Desktop starts it: refused with a code it knows, and no run was made
+        let refused = raw.send_json(serde_json::json!({ "cmd": "execution.start", "args": { "task": task, "runtime": "fake" } }));
+        assert_eq!(refusal(&refused).0, ErrorCode::InvalidArgs);
+        let got = ok(&mut raw, "task.get", serde_json::json!({ "id": task }));
+        assert_eq!(got["executions"].as_array().map(|e| e.len()), Some(0), "no run was made");
+        // reopened (A8), it starts
+        let _ = ok(&mut raw, "item.move", serde_json::json!({ "id": item_id, "to": "todo", "shownStatus": "done", "shownRev": rev + 2 }));
+        let exec = ok(&mut raw, "execution.start", serde_json::json!({ "task": task, "runtime": "fake" }));
+        let _ = ok(&mut raw, "execution.cancel", serde_json::json!({ "id": exec["execution"]["id"] }));
+        let _ = ok(&mut raw, "shutdown", serde_json::json!({ "mode": "kill" }));
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// AC23c: a new host over a folder an older release left (its `desktops.json`, `desktop-keys/local.key`, `host.db`) takes that Desktop as

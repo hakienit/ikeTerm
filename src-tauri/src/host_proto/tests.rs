@@ -849,3 +849,62 @@ fn roles_change_no_field_of_the_hello_and_a_host_without_the_cap_is_read_as_befo
     // an unknown cap from a newer host is ignored, not an error
     assert!(serde_json::from_value::<HelloOk>(json!({ "proto": 1, "hostVersion": "x", "pid": 1, "sessions": [], "caps": ["roles", "from-the-future"] })).is_ok());
 }
+
+/// IKE-305: the nine commands of the Việc have the wire shape of the spec and come back equal; every args type refuses a field it does not
+/// know; the target of a move has no `done`; `PROTO` stays 1.
+#[test]
+fn the_nine_commands_of_the_viec_have_their_wire_shape_and_refuse_a_field_they_do_not_know() {
+    assert_eq!(PROTO, 1);
+    assert_eq!(CAP_WORK_ITEMS, "work_items");
+    let item = WorkItem {
+        id: "wi-0123456789ab".into(),
+        key: "VIEC-1".into(),
+        item_type: ItemType::Bug,
+        parent: None,
+        title: "t".into(),
+        description: String::new(),
+        criteria: String::new(),
+        status: ItemStatus::Backlog,
+        rev: 1,
+        priority: 0,
+        labels: vec!["a".into()],
+        assignee: None,
+        source: Some(ItemSource { tracker: "jira".into(), key: "K-1".into(), url: Some("https://h/o".into()) }),
+        blocked: false,
+        blocked_reason: None,
+        repo: Some("/r".into()),
+        repo_id: Some("0".repeat(32)),
+        decided_by: "desktop".into(),
+        decider_id: "f".repeat(64),
+        decided_at: "x".into(),
+        created_at: "x".into(),
+        updated_at: "x".into(),
+    };
+    let back: WorkItem = serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
+    assert_eq!(back, item);
+    let v = serde_json::to_value(&item).unwrap();
+    assert_eq!((v["type"].as_str(), v["blockedReason"].is_null(), v["repoId"].as_str().map(str::len), v["decidedBy"].as_str()), (Some("bug"), true, Some(32), Some("desktop")));
+    let cases = [
+        json!({ "cmd": "item.create", "args": { "title": "x", "type": "story", "status": "todo", "labels": ["a"], "repo": "/r" } }),
+        json!({ "cmd": "item.get", "args": { "id": "wi-1" } }),
+        json!({ "cmd": "item.list", "args": { "status": "doing", "limit": 10 } }),
+        json!({ "cmd": "item.edit", "args": { "id": "wi-1", "title": "y", "clear": ["repo"] } }),
+        json!({ "cmd": "item.move", "args": { "id": "wi-1", "to": "doing", "shownStatus": "todo", "shownRev": 3 } }),
+        json!({ "cmd": "item.close", "args": { "id": "wi-1", "shownStatus": "review", "shownRev": 4 } }),
+        json!({ "cmd": "item.block", "args": { "id": "wi-1", "blocked": true, "reason": "waits" } }),
+        json!({ "cmd": "item.link", "args": { "item": "wi-1", "task": "tk-1" } }),
+        json!({ "cmd": "item.unlink", "args": { "task": "tk-1" } }),
+    ];
+    for c in &cases {
+        let cmd: Command = serde_json::from_value(c.clone()).unwrap_or_else(|e| panic!("{c}: {e}"));
+        assert_eq!(&serde_json::to_value(&cmd).unwrap()["cmd"], &c["cmd"]);
+        roundtrip(req(1, cmd));
+        // a field a newer Desktop adds is refused by this host, not dropped
+        let mut with_extra = c.clone();
+        with_extra["args"]["repoId"] = json!("x");
+        assert!(serde_json::from_value::<Command>(with_extra).is_err(), "{c}");
+    }
+    assert!(serde_json::from_value::<Command>(json!({ "cmd": "item.move", "args": { "id": "x", "to": "done", "shownStatus": "doing", "shownRev": 1 } })).is_err(), "the move path has no Xong");
+    assert!(serde_json::from_value::<Command>(json!({ "cmd": "item.create", "args": { "title": "x", "type": "saga" } })).is_err(), "a type outside the list");
+    assert_eq!(ItemStatus::from(ItemTarget::Cancelled), ItemStatus::Cancelled);
+}

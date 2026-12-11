@@ -1,0 +1,1352 @@
+//! The Việc on the host (IKE-305, docs/v1-work-item-spec.md section 8.5): its commands, who may write its status, and the checks that keep a
+//! start of work from a Việc that is parked, closed or without a repo.
+//!
+//! Three rules hold here and are held by scan tests:
+//! - G4: `item_close_by` is the one function that passes `Done` to the status write, and it accepts only the Desktop (with the fingerprint of the
+//!   key that proved the connection) or a paired phone. It has one non-test caller, the `item.close` arm of `server.rs`.
+//! - G5: the status is written by `Store::item_status_write` only, with the decider in the same statement.
+//! - G6: a move to Xong or Đã hủy waits while a lần chạy of the Việc is going; a start of a Lượt giao of a Việc in Chờ xếp, Xong or Đã hủy, or
+//!   with no repo, is refused (`item_start_refusal`, called from `startable` and the early checks of the steps).
+//!
+//! A Việc's text (title, description, criteria, labels, assignee, reason, source) is data: it reaches no event, log line, error or prompt.
+use super::*;
+use crate::host::store::{ItemChange, Linked, NewItem, StatusWrite};
+use crate::lang::tr;
+use std::path::Path;
+
+/// Who asks for a change of a Việc, as the host knows it from the connection and never from what the client says. The fields are private:
+/// the only way to make a Desktop is `from_proven_key` (one non-test caller, in `server.rs`), so no other host code can build one.
+pub struct ItemDecider {
+    by: String,
+    id: String,
+}
+
+impl ItemDecider {
+    /// The Desktop, with the fingerprint of the key its connection proved.
+    pub(in crate::host) fn from_proven_key(public_key: &str) -> ItemDecider {
+        ItemDecider { by: CLIENT_DESKTOP.into(), id: fingerprint(public_key) }
+    }
+
+    /// Any decider, to test the refusals.
+    #[cfg(test)]
+    pub(in crate::host) fn raw(by: &str, id: &str) -> ItemDecider {
+        ItemDecider { by: by.into(), id: id.into() }
+    }
+
+    pub fn by(&self) -> &str {
+        &self.by
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// The fingerprint of a Desktop key: the SHA-256 of its public key as text, 64 lowercase hex. A digest of a public key is not a secret, and it
+/// is the same at every host start.
+fn fingerprint(public_key: &str) -> String {
+    super::api::sha256_hex(public_key)
+}
+
+/// A Desktop key that is accepted now, made in `dir` for a test: the decider of what a proven connection would send.
+#[cfg(test)]
+pub(super) fn test_desktop(dir: &Path) -> ItemDecider {
+    let key = crate::host_proto::proof::DesktopKey::ensure(dir, "local").unwrap();
+    crate::host::desktops::register_first(dir, &key.public(), "test").unwrap();
+    ItemDecider::from_proven_key(&key.public())
+}
+
+const TITLE_MAX: usize = 200;
+const TEXT_MAX: usize = 16 * 1024;
+const LABELS_MAX: usize = 20;
+const LABEL_MAX: usize = 40;
+const ASSIGNEE_MAX: usize = 80;
+const REASON_MAX: usize = 200;
+const TRACKER_MAX: usize = 32;
+const KEY_MAX: usize = 64;
+const URL_MAX: usize = 512;
+const ID_MAX: usize = 64;
+
+fn invalid(vi: &str, en: &str) -> ErrorBody {
+    err(ErrorCode::InvalidArgs, tr(vi, en))
+}
+
+fn changed() -> ErrorBody {
+    err(ErrorCode::Exists, tr("Việc đã đổi; hãy xem lại", "the Việc changed; look again"))
+}
+
+fn not_allowed() -> ErrorBody {
+    invalid("Việc không đi từ trạng thái này sang trạng thái kia được", "a Việc cannot move from this status to that one")
+}
+
+/// The event kind of a move, or `None` for a pair that is not a row of table A of V0-4 that a person causes: A2, A3, A4, A5, A11, A6 (the close
+/// only), A7 and A8. Of the 36 pairs of statuses, 14 are moves.
+fn move_kind(from: ItemStatus, to: ItemStatus) -> Option<&'static str> {
+    use ItemStatus::*;
+    match (from, to) {
+        (Backlog, Todo) | (Todo, Doing) | (Doing, Review) | (Review, Doing) | (Review, Todo) | (Doing, Todo) | (Doing, Done) | (Review, Done) => Some("item.moved"),
+        (Backlog | Todo | Doing | Review, Cancelled) => Some("item.cancelled"),
+        (Done | Cancelled, Todo) => Some("item.reopened"),
+        _ => None,
+    }
+}
+
+/// A line of plain text: no control character, 1 to `max` characters once trimmed.
+fn line(s: &str, max: usize, vi: &str, en: &str) -> Result<String, ErrorBody> {
+    let t = s.trim();
+    if t.is_empty() || t.chars().count() > max || t.chars().any(char::is_control) {
+        return Err(invalid(vi, en));
+    }
+    Ok(t.to_string())
+}
+
+/// A long text: up to 16 KiB, a line break and a tab allowed, no other control character.
+fn text(s: &str, vi: &str, en: &str) -> Result<String, ErrorBody> {
+    if s.len() > TEXT_MAX || s.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+        return Err(invalid(vi, en));
+    }
+    Ok(s.to_string())
+}
+
+fn title(s: &str) -> Result<String, ErrorBody> {
+    line(s, TITLE_MAX, "tiêu đề của Việc dài 1 đến 200 ký tự, không có ký tự điều khiển", "the title of a Việc is 1 to 200 characters with no control character")
+}
+
+fn priority(p: u8) -> Result<u8, ErrorBody> {
+    if p > 4 {
+        return Err(invalid("độ ưu tiên là từ 0 đến 4", "priority is 0 to 4"));
+    }
+    Ok(p)
+}
+
+fn labels(l: &[String]) -> Result<Vec<String>, ErrorBody> {
+    if l.len() > LABELS_MAX {
+        return Err(invalid("một Việc có tối đa 20 nhãn", "a Việc has at most 20 labels"));
+    }
+    l.iter().map(|x| line(x, LABEL_MAX, "mỗi nhãn dài 1 đến 40 ký tự", "each label is 1 to 40 characters")).collect()
+}
+
+fn id_ok(id: &str) -> Result<(), ErrorBody> {
+    if id.is_empty() || id.len() > ID_MAX {
+        return Err(invalid("mã không hợp lệ", "not a valid id"));
+    }
+    Ok(())
+}
+
+/// A source: a tracker (one plain word), a key and an optional link cleaned by `clean_url`. A link that cannot be cleaned is refused as a whole;
+/// no error text holds it.
+fn source(s: &ItemSource) -> Result<ItemSource, ErrorBody> {
+    let tracker_ok = !s.tracker.is_empty() && s.tracker.chars().count() <= TRACKER_MAX && s.tracker.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    let key_ok = !s.key.is_empty() && s.key.chars().count() <= KEY_MAX && !s.key.chars().any(|c| c.is_control() || c.is_whitespace());
+    if !tracker_ok || !key_ok {
+        return Err(invalid("nguồn gồm một từ tên tracker và một khóa không có khoảng trắng", "a source is one plain word for the tracker and a key with no space"));
+    }
+    let url = match &s.url {
+        None => None,
+        Some(u) => Some(clean_url(u).ok_or_else(|| invalid("liên kết nguồn không dùng được: chỉ nhận http hoặc https, hãy bỏ dấu @, phần sau ? hoặc #, và các ký tự lạ rồi thử lại", "the source link cannot be used: only http or https; remove any @, the part after ? or #, and unusual characters, then try again"))?),
+    };
+    Ok(ItemSource { tracker: s.tracker.clone(), key: s.key.clone(), url })
+}
+
+/// A link to a ticket without anything that could be a secret: `http` or `https` only. A link whose text before the last `@` (after `://`)
+/// holds a `/`, `?`, `#` or `\` is refused whole: that `@` is in the path, the query or the fragment, and what follows it would pass for a host.
+/// Otherwise everything up to that last `@` is userinfo and is dropped; then the query and the fragment are cut; the host is what comes before
+/// the first `/`, a port is digits, and the path is plain URL text (ASCII, no quote, bracket, bar, brace, backslash or caret). `None` for anything else.
+fn clean_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    if url.is_empty() || url.len() > URL_MAX || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    // userinfo holds none of `/ ? # \`: refused whole, before anything is cut (see above)
+    let rest = match rest.rfind('@') {
+        Some(i) if rest[..i].contains(['/', '?', '#', '\\']) => return None,
+        Some(i) => &rest[i + 1..],
+        None => rest,
+    };
+    let rest = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    let (host, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+    let (name, port) = if host.starts_with('[') {
+        let end = host.find(']')?;
+        let (n, r) = host.split_at(end + 1);
+        if !n[1..end].chars().all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.')) || n.len() == 2 {
+            return None;
+        }
+        (n, if r.is_empty() { None } else { Some(r.strip_prefix(':')?) })
+    } else {
+        match host.rsplit_once(':') {
+            Some((n, p)) => (n, Some(p)),
+            None => (host, None),
+        }
+    };
+    let name_ok = host.starts_with('[') || (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')));
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()));
+    // what is kept after the host is plain URL text (RFC 3986: unreserved, sub-delims, `%`, `:`, `/`): no quote, angle bracket, backtick, bar,
+    // brace, backslash, caret, and no character outside ASCII (zero-width, bidi override, look-alikes)
+    let path_ok = path.chars().all(|c| c.is_ascii_alphanumeric() || "-._~!$&'()*+,;=%:/".contains(c));
+    (name_ok && port_ok && path_ok).then(|| format!("{scheme}://{host}{path}"))
+}
+
+/// A repo: an absolute folder inside a git repository, stored as the main worktree's path (two worktrees of one repo give one path).
+fn repo(path: &str) -> Result<String, ErrorBody> {
+    let p = Path::new(path);
+    if path.is_empty() || path.len() > crate::host::store::PATH_MAX || path.chars().any(char::is_control) || !p.is_absolute() {
+        return Err(invalid("repo là đường dẫn tuyệt đối của một thư mục", "a repo is the absolute path of a folder"));
+    }
+    crate::host::repoid::main_worktree(p).ok_or_else(|| invalid("thư mục này không nằm trong một repo git", "this folder is not inside a git repo"))
+}
+
+fn without_text(mut i: WorkItem) -> WorkItem {
+    i.description = String::new();
+    i.criteria = String::new();
+    i
+}
+
+/// The repo id, computed on read from the repo (a few file reads): never inside the store, which holds its mutex while it works, and never
+/// while the start lock is held.
+fn labelled(mut i: WorkItem) -> WorkItem {
+    i.repo_id = i.repo.as_deref().and_then(|p| crate::host::repoid::repo_id(Path::new(p)));
+    i
+}
+
+/// A page of a list is held to what one answer can always carry (a frame is at most 1 MiB; a repo path is up to 4096 bytes and labels about 3 KB).
+const PAGE_BYTES: usize = 512 * 1024;
+
+/// The rows of a page up to `max` bytes as they go on the wire (at least one), and the id to ask `before` from when the page was cut.
+fn cut_page(items: Vec<WorkItem>, max: usize) -> (Vec<WorkItem>, Option<String>) {
+    let (mut used, mut out) = (0usize, Vec::with_capacity(items.len()));
+    for i in items {
+        let size = serde_json::to_vec(&i).map_or(0, |v| v.len());
+        if !out.is_empty() && used + size > max {
+            return (out.clone(), out.last().map(|l: &WorkItem| l.id.clone()));
+        }
+        used += size;
+        out.push(i);
+    }
+    (out, None)
+}
+
+impl Tasks {
+    /// Who may change a Việc. The Desktop passes only when its id is the fingerprint of a key `desktops.json` lists as accepted now (a key
+    /// removed since the connection proved it loses its right at the next command); `phone:<id>` passes only where `phone` is true, and only
+    /// when `<id>` is the id in `by` and is a device paired now. Everything else is refused: a rule, an extension, a plan, the chat, an API
+    /// token, the engine, the orchestrator, a monitor, the host itself, `phone:<name>` and an empty `by`.
+    fn item_check(&self, by: &ItemDecider, phone: bool) -> Result<(), ErrorBody> {
+        let refuse = || err(ErrorCode::Forbidden, tr("chỉ Desktop đã được chấp nhận mới được thay đổi Việc", "only an accepted Desktop may change a Việc"));
+        if by.by == CLIENT_DESKTOP {
+            let accepted = crate::host::desktops::load(self.store.dir()).is_ok_and(|l| l.iter().any(|k| k.accepted && fingerprint(&k.public_key) == by.id));
+            return if accepted { Ok(()) } else { Err(refuse()) };
+        }
+        if phone
+            && let Some(device) = by.by.strip_prefix("phone:")
+            && !device.is_empty()
+            && device == by.id
+            && self.store.item_device_paired(device).map_err(from_store)?
+        {
+            return Ok(());
+        }
+        Err(refuse())
+    }
+
+    /// The event of a Việc, written after the store as a notice. It holds ids and statuses, never a text of the Việc; `corr` is the Việc id.
+    fn item_event(&self, kind: &str, item: &str, data: Value) {
+        let _ = self.log.append_linked(None, kind, data, Some(item), None);
+    }
+
+    fn item_moved(&self, kind: &str, from: ItemStatus, item: &WorkItem) {
+        let mut data = json!({ "item": item.id, "from": from, "rev": item.rev, "decidedBy": item.decided_by });
+        if kind == "item.moved" {
+            data["to"] = json!(item.status);
+        }
+        self.item_event(kind, &item.id, data);
+    }
+
+    pub fn item_create(&self, a: &ItemCreate, by: &ItemDecider) -> Result<WorkItem, ErrorBody> {
+        self.item_check(by, false)?;
+        let status = match a.status {
+            None | Some(ItemStatus::Backlog) => ItemStatus::Backlog,
+            Some(ItemStatus::Todo) => ItemStatus::Todo,
+            Some(_) => return Err(invalid("một Việc mới ở Chờ xếp hoặc Chưa giao", "a new Việc is in Chờ xếp or Chưa giao")),
+        };
+        if let Some(p) = &a.parent {
+            id_ok(p)?;
+        }
+        let new = NewItem {
+            title: title(&a.title)?,
+            item_type: a.item_type,
+            description: text(&a.description, "mô tả quá dài hoặc có ký tự điều khiển", "the description is too long or has a control character")?,
+            criteria: text(&a.criteria, "tiêu chí quá dài hoặc có ký tự điều khiển", "the criteria are too long or have a control character")?,
+            status,
+            parent: a.parent.clone(),
+            priority: priority(a.priority.unwrap_or(0))?,
+            labels: labels(&a.labels)?,
+            assignee: a.assignee.as_deref().map(|x| line(x, ASSIGNEE_MAX, "người nhận dài 1 đến 80 ký tự", "the assignee is 1 to 80 characters")).transpose()?,
+            source: a.source.as_ref().map(source).transpose()?,
+            repo: a.repo.as_deref().map(repo).transpose()?,
+        };
+        let item = labelled(self.store.item_create(&new, by.by(), by.id()).map_err(from_store)?);
+        self.item_event("item.created", &item.id, json!({ "item": item.id, "status": item.status, "rev": item.rev, "decidedBy": item.decided_by }));
+        Ok(item)
+    }
+
+    pub fn item_get(&self, id: &str, by: &ItemDecider) -> Result<WorkItem, ErrorBody> {
+        self.item_check(by, false)?;
+        id_ok(id)?;
+        self.store.item_get(id).map_err(from_store)?.map(labelled).ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))
+    }
+
+    /// A page of Việc, newest change first, without the description and the criteria (one answer is one frame; `item.get` has them). The limit
+    /// is 50 when absent, at least 1 and at most 200; a page that would pass 512 KiB is cut, and the id to ask `before` from is given.
+    pub fn item_page(&self, a: &ItemList, by: &ItemDecider) -> Result<(Vec<WorkItem>, Option<String>), ErrorBody> {
+        self.item_check(by, false)?;
+        let items = self.store.item_list(a.status, a.parent.as_deref(), a.limit.unwrap_or(50).clamp(1, 200), a.before.as_deref()).map_err(from_store)?;
+        let (items, next) = cut_page(items.into_iter().map(without_text).map(labelled).collect(), PAGE_BYTES);
+        Ok((items, next))
+    }
+
+    /// `item_page` without the cursor.
+    #[cfg(test)]
+    pub fn item_list(&self, a: &ItemList, by: &ItemDecider) -> Result<Vec<WorkItem>, ErrorBody> {
+        self.item_page(a, by).map(|p| p.0)
+    }
+
+    /// What an edit asks, checked, and the names of the fields it changes (never their values).
+    fn edit_change(a: &ItemEdit) -> Result<(ItemChange, Vec<&'static str>), ErrorBody> {
+        let mut ch = ItemChange::default();
+        let mut fields: Vec<&'static str> = Vec::new();
+        let (mut parent, mut assignee, mut source_, mut repo_) = (false, false, false, false);
+        for name in &a.clear {
+            match name.as_str() {
+                "parent" if a.parent.is_none() => (parent, ch.parent) = (true, Some(None)),
+                "assignee" if a.assignee.is_none() => (assignee, ch.assignee) = (true, Some(None)),
+                "source" if a.source.is_none() => (source_, ch.source) = (true, Some(None)),
+                "repo" if a.repo.is_none() => (repo_, ch.repo) = (true, Some(None)),
+                _ => return Err(invalid("chỉ xóa được parent, assignee, source hoặc repo, và không cùng lúc đặt giá trị", "only parent, assignee, source or repo can be cleared, and not while setting it")),
+            }
+        }
+        if let Some(t) = &a.title {
+            ch.title = Some(title(t)?);
+            fields.push("title");
+        }
+        if let Some(t) = a.item_type {
+            ch.item_type = Some(t);
+            fields.push("type");
+        }
+        if let Some(t) = &a.description {
+            ch.description = Some(text(t, "mô tả quá dài hoặc có ký tự điều khiển", "the description is too long or has a control character")?);
+            fields.push("description");
+        }
+        if let Some(t) = &a.criteria {
+            ch.criteria = Some(text(t, "tiêu chí quá dài hoặc có ký tự điều khiển", "the criteria are too long or have a control character")?);
+            fields.push("criteria");
+        }
+        if let Some(p) = &a.parent {
+            id_ok(p)?;
+            ch.parent = Some(Some(p.clone()));
+            parent = true;
+        }
+        if let Some(p) = a.priority {
+            ch.priority = Some(priority(p)?);
+            fields.push("priority");
+        }
+        if let Some(l) = &a.labels {
+            ch.labels = Some(labels(l)?);
+            fields.push("labels");
+        }
+        if let Some(x) = &a.assignee {
+            ch.assignee = Some(Some(line(x, ASSIGNEE_MAX, "người nhận dài 1 đến 80 ký tự", "the assignee is 1 to 80 characters")?));
+            assignee = true;
+        }
+        if let Some(s) = &a.source {
+            ch.source = Some(Some(source(s)?));
+            source_ = true;
+        }
+        if let Some(r) = &a.repo {
+            ch.repo = Some(Some(repo(r)?));
+            repo_ = true;
+        }
+        for (touched, name) in [(parent, "parent"), (assignee, "assignee"), (source_, "source"), (repo_, "repo")] {
+            if touched {
+                fields.push(name);
+            }
+        }
+        Ok((ch, fields))
+    }
+
+    /// Changes the fields given. Never the status or the revision. It takes the start lock for its check and its write, so a change of the repo
+    /// cannot slip between the G6 check of a start and the lần chạy that start makes.
+    pub fn item_edit(&self, a: &ItemEdit, by: &ItemDecider) -> Result<WorkItem, ErrorBody> {
+        self.item_check(by, false)?;
+        id_ok(&a.id)?;
+        let (ch, fields) = Self::edit_change(a)?;
+        let item = self.under_start_lock(by, false, || self.store.item_edit(&a.id, &ch).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))))?;
+        let item = labelled(item);
+        if !fields.is_empty() {
+            self.item_event("item.edited", &item.id, json!({ "item": item.id, "fields": fields }));
+        }
+        Ok(item)
+    }
+
+    /// Runs `f` under the start lock, with the decider checked AGAIN once the lock is held: a start holds that lock across its spawn, so a Desktop
+    /// key removed while this waited must not write.
+    fn under_start_lock<T>(&self, by: &ItemDecider, phone: bool, f: impl FnOnce() -> Result<T, ErrorBody>) -> Result<T, ErrorBody> {
+        let _start_lock = self.starting.lock().unwrap_or_else(|e| e.into_inner());
+        self.item_check(by, phone)?;
+        f()
+    }
+
+    /// Runs `write` (the one status write) under the start lock that `cancel_task` takes. A move to Xong or Đã hủy first checks that no lần chạy of
+    /// the Việc is going (G6 1): none can start in between, as every start passes `startable` under the same lock.
+    fn item_written(&self, id: &str, by: &ItemDecider, phone: bool, stops_work: bool, write: impl FnOnce() -> Result<StatusWrite, String>) -> Result<WorkItem, ErrorBody> {
+        self.under_start_lock(by, phone, || {
+            if stops_work && self.store.item_going(id).map_err(from_store)? {
+                return Err(err(ErrorCode::Exists, tr("dừng Lượt giao trước", "stop the run of the Lượt giao first")));
+            }
+            match write().map_err(from_store)? {
+                StatusWrite::Written(item) => Ok(*item),
+                StatusWrite::Changed => Err(changed()),
+                StatusWrite::Missing => Err(err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))),
+            }
+        })
+    }
+
+    /// G4: the one function that writes Xong. It accepts the Desktop and a paired phone, and refuses every other decider.
+    pub fn item_close_by(&self, id: &str, by: &ItemDecider, shown: ItemStatus, rev: u32) -> Result<WorkItem, ErrorBody> {
+        self.item_check(by, true)?;
+        id_ok(id)?;
+        let kind = move_kind(shown, ItemStatus::Done).ok_or_else(not_allowed)?;
+        let item = labelled(self.item_written(id, by, true, true, || self.store.item_status_write(id, shown, rev, ItemStatus::Done, by.by(), by.id()))?);
+        self.item_moved(kind, shown, &item);
+        Ok(item)
+    }
+
+    /// A move that is not the close: its target has no Xong, so this path cannot write it. The Desktop only (A10 does not exist).
+    pub fn item_move_by(&self, a: &ItemMove, by: &ItemDecider) -> Result<WorkItem, ErrorBody> {
+        self.item_check(by, false)?;
+        id_ok(&a.id)?;
+        let to = ItemStatus::from(a.to);
+        let kind = move_kind(a.shown_status, to).ok_or_else(not_allowed)?;
+        let item = labelled(self.item_written(&a.id, by, false, to == ItemStatus::Cancelled, || self.store.item_status_write(&a.id, a.shown_status, a.shown_rev, to, by.by(), by.id()))?);
+        self.item_moved(kind, a.shown_status, &item);
+        Ok(item)
+    }
+
+    /// The blocked flag (A9), set and cleared by the Desktop: no revision and no status change, and the host sets it by no rule.
+    pub fn item_block(&self, a: &ItemBlock, by: &ItemDecider) -> Result<WorkItem, ErrorBody> {
+        self.item_check(by, false)?;
+        id_ok(&a.id)?;
+        let reason = match (a.blocked, a.reason.as_deref()) {
+            (true, Some(r)) => Some(line(r, REASON_MAX, "lý do dài 1 đến 200 ký tự", "the reason is 1 to 200 characters")?),
+            (true, None) => return Err(invalid("cần một lý do để đánh dấu bị chặn", "a reason is needed to mark a Việc blocked")),
+            (false, _) => None,
+        };
+        let item = self.store.item_block(&a.id, a.blocked, reason.as_deref()).map_err(from_store)?.map(labelled).ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))?;
+        self.item_event(if a.blocked { "item.blocked" } else { "item.unblocked" }, &item.id, json!({ "item": item.id }));
+        Ok(item)
+    }
+
+    /// Links a root Lượt giao of this host to a Việc, under the start lock: the lock keeps a link from slipping a going lần chạy under a close
+    /// that has just checked. Refused in exactly the statuses where a start is refused, and for a Việc with no repo.
+    pub fn item_link(&self, a: &ItemLink, by: &ItemDecider) -> Result<WorkItem, ErrorBody> {
+        self.item_check(by, false)?;
+        id_ok(&a.item)?;
+        id_ok(&a.task)?;
+        let linked = self.under_start_lock(by, false, || self.store.item_link(&a.item, &a.task).map_err(from_store))?;
+        match linked {
+            Linked::Done(item) => {
+                self.item_event("item.linked", &item.id, json!({ "item": item.id, "task": a.task }));
+                Ok(labelled(*item))
+            }
+            Linked::NoTask => Err(err(ErrorCode::NotFound, tr("không có Lượt giao này", "no such Lượt giao"))),
+            Linked::NotRoot => Err(invalid("chỉ Lượt giao gốc mới nối được với Việc, không phải một bước của kế hoạch hay quy trình", "only a root Lượt giao links to a Việc, not a step of a plan or a run")),
+            Linked::Taken => Err(err(ErrorCode::Exists, tr("Lượt giao này đã nối với một Việc: gỡ nối trước", "this Lượt giao is linked to a Việc: unlink it first"))),
+            Linked::NoItem => Err(err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))),
+            Linked::NoRepo => Err(invalid("Việc này chưa có repo: đặt repo trước", "this Việc has no repo: set the repo first")),
+            Linked::Status(s) => Err(Self::item_status_refusal(s)),
+        }
+    }
+
+    pub fn item_unlink(&self, a: &ItemUnlink, by: &ItemDecider) -> Result<(), ErrorBody> {
+        self.item_check(by, false)?;
+        id_ok(&a.task)?;
+        let item = self.store.item_unlink(&a.task).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, tr("Lượt giao này không nối với Việc nào", "this Lượt giao is not linked to a Việc")))?;
+        self.item_event("item.unlinked", &item, json!({ "item": item, "task": a.task }));
+        Ok(())
+    }
+
+    /// Why a start is refused for a Việc in this status; the status is one of Chờ xếp, Xong and Đã hủy.
+    fn item_status_refusal(s: ItemStatus) -> ErrorBody {
+        match s {
+            ItemStatus::Backlog => invalid("Việc này đang ở Chờ xếp: chuyển sang Chưa giao trước", "this Việc is waiting in Chờ xếp: move it to Chưa giao first"),
+            _ => invalid("Việc này đã đóng: mở lại trước", "this Việc is closed: reopen it first"),
+        }
+    }
+
+    /// G6 (2) and (3): a start of the Lượt giao `task_id` is refused when its Việc (its own link, else its root's) is in Chờ xếp, Xong or Đã hủy,
+    /// or has no repo. It answers an error code and a fixed message, never a text of the Việc. It stops no lần chạy that is going (G0), and it
+    /// never takes the start lock: `startable` calls it with the lock held, and the early checks of the steps are answers without it.
+    pub(super) fn item_start_refusal(&self, task_id: &str) -> Result<(), ErrorBody> {
+        let Some(gate) = self.store.item_gate_of_task(task_id).map_err(from_store)? else { return Ok(()) };
+        if matches!(gate.status, ItemStatus::Backlog | ItemStatus::Done | ItemStatus::Cancelled) {
+            return Err(Self::item_status_refusal(gate.status));
+        }
+        if !gate.has_repo {
+            return Err(invalid("Việc này chưa có repo: đặt repo trước", "this Việc has no repo: set the repo first"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::eventlog::Limits;
+    use crate::host::store::{NewRun, RunStageSeed, Store};
+    use crate::host::{NoObserver, RING_BYTES};
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicBool;
+
+    struct Rig {
+        t: Arc<Tasks>,
+        log: Arc<EventLog>,
+        d: PathBuf,
+        by: ItemDecider,
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("iketerm-items-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn rig(name: &str) -> Rig {
+        let d = folder(name);
+        let log = EventLog::open(&d.join("events"), 1).unwrap();
+        let t = Tasks::new(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        let by = test_desktop(&d);
+        Rig { t, log, d, by }
+    }
+
+    /// A folder that is a git repo for the host (`.git/config`, no git run): its main worktree's path as the host stores it.
+    fn repo(d: &Path, name: &str) -> String {
+        std::fs::create_dir_all(d.join(name).join(".git")).unwrap();
+        std::fs::write(d.join(name).join(".git").join("config"), "").unwrap();
+        crate::host::repoid::main_worktree(&d.join(name)).unwrap()
+    }
+
+    fn new_item(title: &str) -> ItemCreate {
+        ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }
+    }
+
+    fn made(r: &Rig, a: ItemCreate) -> WorkItem {
+        r.t.item_create(&a, &r.by).unwrap()
+    }
+
+    fn items(r: &Rig) -> usize {
+        r.t.store.item_list(None, None, 200, None).unwrap().len()
+    }
+
+    fn code(r: Result<impl std::fmt::Debug, ErrorBody>) -> ErrorCode {
+        r.unwrap_err().code
+    }
+
+    fn task(r: &Rig, title: &str, prompt: &str) -> Task {
+        r.t.create(&NewTask { title: title.into(), prompt: prompt.into(), cwd: r.d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap()
+    }
+
+    fn move_to(r: &Rig, i: &WorkItem, to: ItemTarget) -> WorkItem {
+        r.t.item_move_by(&ItemMove { id: i.id.clone(), to, shown_status: i.status, shown_rev: i.rev }, &r.by).unwrap()
+    }
+
+    fn events(d: &Path) -> Vec<Value> {
+        let mut all = vec![];
+        for f in std::fs::read_dir(d.join("events")).unwrap().flatten() {
+            if let Ok(text) = std::fs::read_to_string(f.path()) {
+                all.extend(text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()));
+            }
+        }
+        all.sort_by_key(|v| v["seq"].as_u64());
+        all
+    }
+
+    fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !f() {
+            assert!(Instant::now() < end, "gave up waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    const HANG: &str = r#"[{"event":"started"},{"event":"hang"}]"#;
+
+    #[test]
+    fn a_new_viec_gets_its_id_key_status_and_revision_and_bad_input_writes_nothing() {
+        let r = rig("create");
+        let a = made(&r, new_item("First"));
+        assert!(a.id.starts_with("wi-") && a.id.len() == 15 && a.id[3..].chars().all(|c| c.is_ascii_hexdigit()), "{}", a.id);
+        assert_eq!((a.key.as_str(), a.status, a.rev, a.item_type, a.decided_by.as_str()), ("VIEC-1", ItemStatus::Backlog, 1, ItemType::Task, "desktop"));
+        let b = made(&r, ItemCreate { status: Some(ItemStatus::Todo), item_type: ItemType::Bug, ..new_item("Second") });
+        assert_eq!((b.key.as_str(), b.status, b.item_type), ("VIEC-2", ItemStatus::Todo, ItemType::Bug));
+        assert_ne!(a.id, b.id);
+        // what is refused writes nothing, not even the counter
+        let long = "x".repeat(TEXT_MAX + 1);
+        let bad = [
+            ItemCreate { title: "  ".into(), ..new_item("") },
+            new_item(&"t".repeat(TITLE_MAX + 1)),
+            new_item("a\u{7}b"),
+            ItemCreate { status: Some(ItemStatus::Doing), ..new_item("s") },
+            ItemCreate { status: Some(ItemStatus::Done), ..new_item("s") },
+            ItemCreate { status: Some(ItemStatus::Cancelled), ..new_item("s") },
+            ItemCreate { description: long.clone(), ..new_item("d") },
+            ItemCreate { criteria: long, ..new_item("c") },
+            ItemCreate { priority: Some(5), ..new_item("p") },
+            ItemCreate { labels: vec!["l".into(); LABELS_MAX + 1], ..new_item("l") },
+            ItemCreate { labels: vec!["l".repeat(LABEL_MAX + 1)], ..new_item("l") },
+            ItemCreate { assignee: Some("a".repeat(ASSIGNEE_MAX + 1)), ..new_item("a") },
+            ItemCreate { parent: Some("wi-nothere0000".into()), ..new_item("p") },
+            ItemCreate { repo: Some("relative/path".into()), ..new_item("r") },
+            ItemCreate { source: Some(ItemSource { tracker: "jira".into(), key: "K 1".into(), url: None }), ..new_item("s") },
+            ItemCreate { source: Some(ItemSource { tracker: "jira".into(), key: "K-1".into(), url: Some("javascript:alert(1)".into()) }), ..new_item("s") },
+        ];
+        for (n, a) in bad.iter().enumerate() {
+            assert_eq!(code(r.t.item_create(a, &r.by)), ErrorCode::InvalidArgs, "case {n}");
+        }
+        assert_eq!(items(&r), 2);
+        assert_eq!(made(&r, new_item("Third")).key, "VIEC-3", "a refused create did not use a number");
+        // a type outside the list never reaches the host: it does not parse
+        assert!(serde_json::from_value::<ItemCreate>(json!({ "title": "x", "type": "saga" })).is_err());
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn ids_and_keys_never_repeat_across_a_store_reopen() {
+        let r = rig("repeat");
+        let (mut ids, mut keys) = (HashSet::new(), HashSet::new());
+        for n in 0..1000 {
+            let i = made(&r, new_item(&format!("a{n}")));
+            assert!(ids.insert(i.id) && keys.insert(i.key));
+        }
+        // a host restart: the store and the Tasks over it are made again
+        let (d, log) = (r.d.clone(), r.log.clone());
+        drop(r);
+        let t = Tasks::new(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        let r = Rig { t, log, by: test_desktop(&d), d };
+        for n in 0..1000 {
+            let i = made(&r, new_item(&format!("b{n}")));
+            assert!(ids.insert(i.id) && keys.insert(i.key), "repeated at {n}");
+        }
+        assert!(keys.contains("VIEC-1") && keys.contains("VIEC-2000"));
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_parent_must_exist_and_make_no_cycle() {
+        let r = rig("parent");
+        let a = made(&r, new_item("A"));
+        let b = made(&r, ItemCreate { parent: Some(a.id.clone()), ..new_item("B") });
+        let c = made(&r, ItemCreate { parent: Some(b.id.clone()), ..new_item("C") });
+        assert_eq!(c.parent.as_deref(), Some(b.id.as_str()));
+        let before = items(&r);
+        assert_eq!(code(r.t.item_create(&ItemCreate { parent: Some("wi-ghost0000000".into()), ..new_item("X") }, &r.by)), ErrorCode::InvalidArgs);
+        assert_eq!(items(&r), before);
+        // A below C would close the chain; A below itself is the same
+        for parent in [c.id.clone(), a.id.clone(), b.id.clone()] {
+            let e = r.t.item_edit(&ItemEdit { id: a.id.clone(), parent: Some(parent), ..Default::default() }, &r.by);
+            assert_eq!(code(e), ErrorCode::InvalidArgs);
+        }
+        assert_eq!(r.t.item_get(&a.id, &r.by).unwrap().parent, None, "a refused parent wrote nothing");
+        let moved = r.t.item_edit(&ItemEdit { id: c.id.clone(), parent: Some(a.id.clone()), ..Default::default() }, &r.by).unwrap();
+        assert_eq!(moved.parent.as_deref(), Some(a.id.as_str()));
+        let cleared = r.t.item_edit(&ItemEdit { id: c.id.clone(), clear: vec!["parent".into()], ..Default::default() }, &r.by).unwrap();
+        assert_eq!(cleared.parent, None);
+        assert_eq!(code(r.t.item_edit(&ItemEdit { id: c.id.clone(), clear: vec!["title".into()], ..Default::default() }, &r.by)), ErrorCode::InvalidArgs, "a title cannot be cleared");
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn the_decider_is_written_with_the_status_even_when_the_log_fails() {
+        use chrono::TimeZone;
+        let d = folder("decider");
+        let late = Arc::new(AtomicBool::new(false));
+        let flag = late.clone();
+        let clock = Box::new(move || chrono::Local.with_ymd_and_hms(2026, 12, if flag.load(std::sync::atomic::Ordering::SeqCst) { 12 } else { 10 }, 12, 0, 0).unwrap());
+        let log = EventLog::open_with(&d.join("events"), 1, Limits::default(), clock).unwrap();
+        let t = Tasks::new(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        let by = test_desktop(&d);
+        let key = crate::host_proto::proof::DesktopKey::ensure(&d, "local").unwrap().public();
+        let created = t.item_create(&ItemCreate { status: Some(ItemStatus::Todo), ..new_item("W") }, &by).unwrap();
+        assert_eq!((created.decided_by.as_str(), created.decider_id.as_str()), ("desktop", fingerprint(&key).as_str()), "the first status write (A1) holds the decider too");
+        assert!(!created.decided_at.is_empty());
+        // the log fails from here on: the file of the next day is a folder
+        std::fs::create_dir_all(d.join("events").join("2026-12-12.jsonl")).unwrap();
+        late.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(log.append(None, "probe", json!({})).is_err(), "the log is made to fail");
+        let doing = t.item_move_by(&ItemMove { id: created.id.clone(), to: ItemTarget::Doing, shown_status: created.status, shown_rev: created.rev }, &by).unwrap();
+        let closed = t.item_close_by(&created.id, &by, doing.status, doing.rev).unwrap();
+        assert_eq!((closed.status, closed.rev), (ItemStatus::Done, 3));
+        assert_eq!((closed.decided_by.as_str(), closed.decider_id.as_str()), ("desktop", fingerprint(&key).as_str()));
+        assert!(!log.tail(0, 100).iter().any(|e| e["type"] == "item.moved"), "no event of the failed log");
+        // every file of the log deleted: the status is still there, with its decider
+        drop((t, log));
+        let _ = std::fs::remove_dir_all(d.join("events"));
+        let s = Store::open(&d).unwrap();
+        let got = s.item_get(&created.id).unwrap().unwrap();
+        assert_eq!((got.status, got.rev, got.decided_by.as_str(), got.decider_id.as_str(), got.decided_at.is_empty()), (ItemStatus::Done, 3, "desktop", fingerprint(&key).as_str(), false));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_root_luot_giao_links_to_one_viec_and_a_step_reaches_it_through_its_root() {
+        use crate::host::workflow::tests::{flow, role};
+        let r = rig("link");
+        let repo = repo(&r.d, "r");
+        let a = made(&r, ItemCreate { status: Some(ItemStatus::Todo), repo: Some(repo.clone()), ..new_item("A") });
+        let b = made(&r, ItemCreate { status: Some(ItemStatus::Todo), repo: Some(repo), ..new_item("B") });
+        let root = task(&r, "root", "p");
+        assert_eq!(r.t.store.item_of_task(&root.id).unwrap(), None);
+        let linked = r.t.item_link(&ItemLink { item: a.id.clone(), task: root.id.clone() }, &r.by).unwrap();
+        assert_eq!(linked.id, a.id);
+        assert_eq!(r.t.store.item_of_task(&root.id).unwrap().as_deref(), Some(a.id.as_str()));
+        // at most one Việc; another needs an unlink first
+        assert_eq!(code(r.t.item_link(&ItemLink { item: b.id.clone(), task: root.id.clone() }, &r.by)), ErrorCode::Exists);
+        // a step of a Plan and a step of a run reach the Việc through their root
+        let plan = r.t.store.plan_create(&root.id, None, &[Step::new("a", "t", "p", vec![], false)]).unwrap();
+        let by = Decider::by("plan:x");
+        let new = NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None };
+        let plan_step = r.t.store.task_create_for(&new, Some(&PlanLink { plan: plan.id.clone(), step: "a".into() }), None, &by).unwrap();
+        assert_eq!(r.t.store.item_of_task(&plan_step.id).unwrap().as_deref(), Some(a.id.as_str()));
+        r.t.store.wf_apply(&[role("dev")], &[flow()]).unwrap();
+        let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
+        let run = r.t.store.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
+        let run_step = r.t.store.task_create_for(&new, None, Some(&RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 }), &by).unwrap();
+        assert_eq!(r.t.store.item_of_task(&run_step.id).unwrap().as_deref(), Some(a.id.as_str()));
+        // a step is no root; a Lượt giao this host does not hold (one of a remote host) is not found
+        assert_eq!(code(r.t.item_link(&ItemLink { item: b.id.clone(), task: plan_step.id.clone() }, &r.by)), ErrorCode::InvalidArgs);
+        assert_eq!(code(r.t.item_link(&ItemLink { item: b.id.clone(), task: "tk-remote0000".into() }, &r.by)), ErrorCode::NotFound);
+        // unlink, and the other Việc takes it
+        r.t.item_unlink(&ItemUnlink { task: root.id.clone() }, &r.by).unwrap();
+        assert_eq!(r.t.store.item_of_task(&plan_step.id).unwrap(), None, "the step follows its root");
+        assert_eq!(code(r.t.item_unlink(&ItemUnlink { task: root.id.clone() }, &r.by)), ErrorCode::NotFound, "not linked any more");
+        assert_eq!(r.t.item_link(&ItemLink { item: b.id.clone(), task: root.id.clone() }, &r.by).unwrap().id, b.id);
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_link_is_refused_for_a_viec_in_cho_xep_xong_or_da_huy() {
+        let r = rig("link-status");
+        let repo = repo(&r.d, "r");
+        let root = task(&r, "root", "p");
+        let link = |i: &WorkItem| r.t.item_link(&ItemLink { item: i.id.clone(), task: root.id.clone() }, &r.by);
+        let a = made(&r, ItemCreate { repo: Some(repo), ..new_item("A") });
+        assert_eq!(code(link(&a)), ErrorCode::InvalidArgs, "Chờ xếp");
+        assert_eq!(r.t.store.item_of_task(&root.id).unwrap(), None, "nothing was written");
+        let a = move_to(&r, &a, ItemTarget::Todo);
+        let a = move_to(&r, &a, ItemTarget::Doing);
+        let done = r.t.item_close_by(&a.id, &r.by, a.status, a.rev).unwrap();
+        assert_eq!(code(link(&done)), ErrorCode::InvalidArgs, "Xong");
+        let reopened = move_to(&r, &done, ItemTarget::Todo);
+        let cancelled = move_to(&r, &reopened, ItemTarget::Cancelled);
+        assert_eq!(code(link(&cancelled)), ErrorCode::InvalidArgs, "Đã hủy");
+        let again = move_to(&r, &cancelled, ItemTarget::Todo);
+        assert!(link(&again).is_ok(), "after a reopen the link works");
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn linked_task_execution_and_item_events_carry_the_viec_id_as_corr_and_unlinked_ones_none() {
+        let r = rig("corr");
+        let repo = repo(&r.d, "r");
+        let a = made(&r, ItemCreate { status: Some(ItemStatus::Todo), repo: Some(repo), description: "DESC-CANARY".into(), criteria: "CRIT-CANARY".into(), assignee: Some("ASSIGNEE-CANARY".into()), labels: vec!["LABEL-CANARY".into()], source: Some(ItemSource { tracker: "jira".into(), key: "KEY-CANARY".into(), url: Some("https://h/o/URL-CANARY".into()) }), ..new_item("TITLE-CANARY") });
+        let linked_task = task(&r, "Linked work", "p");
+        let plain_task = task(&r, "Plain work", "p");
+        r.t.item_link(&ItemLink { item: a.id.clone(), task: linked_task.id.clone() }, &r.by).unwrap();
+        let a = move_to(&r, &a, ItemTarget::Doing);
+        r.t.item_block(&ItemBlock { id: a.id.clone(), blocked: true, reason: Some("REASON-CANARY".into()) }, &r.by).unwrap();
+        r.t.item_block(&ItemBlock { id: a.id.clone(), blocked: false, reason: None }, &r.by).unwrap();
+        r.t.item_edit(&ItemEdit { id: a.id.clone(), title: Some("TITLE-2-CANARY".into()), ..Default::default() }, &r.by).unwrap();
+        for t in [&linked_task, &plain_task] {
+            let e = run_of(&r, &t.id);
+            r.t.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Running), ..Default::default() }, "execution.running").unwrap();
+            r.t.run_event(&e.id, RunEvent::EnvDropped { names: vec!["X".into()] });
+            r.t.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), exit_code: Some(0), ..Default::default() }, "execution.exited").unwrap();
+        }
+        r.t.cancel_task(&linked_task.id).unwrap();
+        r.t.cancel_task(&plain_task.id).unwrap();
+        r.t.item_unlink(&ItemUnlink { task: linked_task.id.clone() }, &r.by).unwrap();
+        let all = events(&r.d);
+        let kinds = |of: &str| -> Vec<(String, Option<String>)> {
+            all.iter().filter(|e| e["data"]["task"] == of).map(|e| (e["type"].as_str().unwrap_or("").to_string(), e["corr"].as_str().map(String::from))).collect()
+        };
+        let linked = kinds(&linked_task.id);
+        for want in ["task.updated", "execution.running", "execution.exited", "task.cancelled"] {
+            assert!(linked.iter().any(|(k, c)| k == want && c.as_deref() == Some(a.id.as_str())), "{want} of the linked Lượt giao carries corr: {linked:?}");
+        }
+        assert!(linked.iter().any(|(k, c)| k == "task.created" && c.is_none()), "made before the link: no corr");
+        assert!(all.iter().any(|e| e["type"] == "execution.env_dropped" && e["corr"] == a.id.as_str()), "the env_dropped line of the linked one");
+        let plain = kinds(&plain_task.id);
+        assert!(plain.len() >= 4 && plain.iter().all(|(_, c)| c.is_none()), "an unlinked Lượt giao's events have no corr: {plain:?}");
+        assert!(all.iter().filter(|e| e["type"] == "execution.env_dropped").all(|e| e["corr"] == a.id.as_str() || e.get("corr").is_none()));
+        let items: Vec<&Value> = all.iter().filter(|e| e["type"].as_str().is_some_and(|k| k.starts_with("item."))).collect();
+        let item_kinds: Vec<&str> = items.iter().filter_map(|e| e["type"].as_str()).collect();
+        assert_eq!(item_kinds, ["item.created", "item.linked", "item.moved", "item.blocked", "item.unblocked", "item.edited", "item.unlinked"]);
+        assert!(items.iter().all(|e| e["corr"] == a.id.as_str()), "every item.* event has the Việc id as corr");
+        // no event holds a title, a description, criteria, a label, an assignee, a reason or a link of the Việc
+        let text: String = all.iter().map(|e| e.to_string()).collect();
+        assert!(!text.contains("CANARY"), "a text of the Việc is in an event");
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    fn run_of(r: &Rig, task: &str) -> Execution {
+        r.t.store.execution_create(task, "", None).unwrap()
+    }
+
+    #[test]
+    fn a_source_link_is_stored_without_userinfo_query_or_fragment_and_the_canary_is_nowhere() {
+        let r = rig("canary");
+        let mut said = String::new();
+        let mut stored = String::new();
+        for (url, want) in [
+            ("https://user:CANARY@h/o/r/issues/1", "https://h/o/r/issues/1"),
+            ("https://h/o/r/issues/1?access_token=CANARY#CANARY", "https://h/o/r/issues/1"),
+            ("https://user:pa%40CANARY@h/o/r/issues/1", "https://h/o/r/issues/1"),
+            ("HTTPS://h/o/r/issues/1", "https://h/o/r/issues/1"),
+            ("https://h:8443/o/r/issues/1#frag", "https://h:8443/o/r/issues/1"),
+            ("https://user:CANARY@[::1]:8443/o/r", "https://[::1]:8443/o/r"),
+        ] {
+            let i = made(&r, ItemCreate { source: Some(ItemSource { tracker: "jira".into(), key: "K-1".into(), url: Some(url.into()) }), ..new_item("S") });
+            stored.push_str(&serde_json::to_string(&i).unwrap());
+            assert_eq!(i.source.unwrap().url.as_deref(), Some(want), "{url}");
+        }
+        assert!(!stored.contains("CANARY"), "an answer holds the canary");
+        let nul = "https://h/o\u{0}/CANARY";
+        let long = format!("https://h/{}CANARY", "a".repeat(4096));
+        for url in [
+            "javascript:alert(1)//CANARY",
+            "ftp://h/CANARY",
+            "git+ssh://user:CANARY@h/o/r",
+            "https://h:CANARY/x",
+            "//h/CANARY",
+            "https://[CANARY]/x",
+            "https://h/CANARY with space",
+            "https://h/o/r?x=a@CANARY",
+            "https://h/o/r#a@CANARY",
+            "https://user:CAN/ARY@h/o/r",
+            // the `@` is in the query, the fragment or after a backslash, or userinfo holds `#` or `?`: refused, never read as a host
+            "https://h/p@CANARY",
+            "https://h/\"><CANARY>",
+            "https://h/\u{202E}gpj.exe",
+            "https://h/\u{200B}CANARY",
+            "https://h/\u{43E}CANARY",
+            "https://h/o|x",
+            "https://h/{x}",
+            "https://h/a^b",
+            "https://h/a`b",
+            "https://h/a\\b",
+            "https://h?x=a@CANARY",
+            "https://h#a@CANARY",
+            "https://h\\x@CANARY",
+            "https://h?e=me@corp.com/&token=SECRET",
+            "https://u:CANARY#CANARY@h/o/r/issues/1",
+            "https://u:1234#5678@h/",
+            "https://h/o/r/issues/1?x=a%40b@CANARY",
+            "https://h/o\n/CANARY",
+            nul,
+            long.as_str(),
+        ] {
+            let e = r.t.item_create(&ItemCreate { source: Some(ItemSource { tracker: "jira".into(), key: "K-1".into(), url: Some(url.into()) }), ..new_item("S") }, &r.by);
+            let e = e.err().unwrap_or_else(|| panic!("{} was kept", url.chars().take(30).collect::<String>()));
+            assert_eq!(e.code, ErrorCode::InvalidArgs);
+            said.push_str(&format!("{:?} {}", e.code, e.message));
+        }
+        // a legal link that is refused says why and what to do, and never echoes the link
+        let e = r.t.item_create(&ItemCreate { source: Some(ItemSource { tracker: "jira".into(), key: "K-1".into(), url: Some("https://medium.com/@u".into()) }), ..new_item("S") }, &r.by).unwrap_err();
+        assert!(e.message.contains('@') && e.message.contains('?') && !e.message.contains("medium"), "{}", e.message);
+        // an edit of the link is cleaned too
+        let one = made(&r, new_item("E"));
+        let edited = r.t.item_edit(&ItemEdit { id: one.id.clone(), source: Some(ItemSource { tracker: "jira".into(), key: "K-2".into(), url: Some("https://x:CANARY@h/p?q=CANARY".into()) }), ..Default::default() }, &r.by).unwrap();
+        assert_eq!(edited.source.unwrap().url.as_deref(), Some("https://h/p"));
+        assert!(!said.contains("CANARY") && !said.contains("SECRET"), "no error text holds the canary: {said}");
+        let mut files: Vec<PathBuf> = ["host.db", "host.db-wal", "host.db-shm"].iter().map(|f| r.d.join(f)).collect();
+        files.extend(std::fs::read_dir(r.d.join("events")).unwrap().flatten().map(|f| f.path()));
+        let _ = r.log.append(None, "probe", json!({}));
+        for f in files {
+            let bytes = std::fs::read(&f).unwrap_or_default();
+            assert!(!bytes.windows(6).any(|w| w == b"CANARY" || w == b"SECRET"), "the canary is in {}", f.display());
+        }
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_decider_that_is_not_an_accepted_desktop_is_refused_and_writes_nothing() {
+        let r = rig("decider-refused");
+        let i = made(&r, ItemCreate { status: Some(ItemStatus::Todo), ..new_item("A") });
+        let i = move_to(&r, &i, ItemTarget::Doing);
+        let key = crate::host_proto::proof::DesktopKey::ensure(&r.d, "local").unwrap().public();
+        let stranger_dir = folder("decider-stranger");
+        let stranger = crate::host_proto::proof::DesktopKey::ensure(&stranger_dir, "local").unwrap().public();
+        let refused = [
+            ItemDecider::raw("rule:r1", "r1"),
+            ItemDecider::raw("engine", "engine"),
+            ItemDecider::raw("phone:Ann", "Ann"),
+            ItemDecider::raw("phone:dev-not-paired", "dev-not-paired"),
+            ItemDecider::raw("", ""),
+            ItemDecider::raw("desktop", "not-a-fingerprint"),
+            ItemDecider::raw("desktop", &fingerprint(&stranger)),
+            ItemDecider::from_proven_key(&stranger),
+        ];
+        for by in &refused {
+            assert_eq!(code(r.t.item_close_by(&i.id, by, i.status, i.rev)), ErrorCode::Forbidden, "{} {}", by.by(), by.id());
+            assert_eq!(code(r.t.item_move_by(&ItemMove { id: i.id.clone(), to: ItemTarget::Review, shown_status: i.status, shown_rev: i.rev }, by)), ErrorCode::Forbidden);
+        }
+        assert_eq!(r.t.item_get(&i.id, &r.by).unwrap(), i, "nothing was written");
+        assert_eq!(r.t.item_close_by(&i.id, &ItemDecider::raw("desktop", &fingerprint(&key)), i.status, i.rev).unwrap().status, ItemStatus::Done);
+        let _ = std::fs::remove_dir_all(&stranger_dir);
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    /// A Desktop key removed after the connection proved it, while a write waits for the start lock (a start holds it across its spawn): the
+    /// check made again once the lock is held refuses it, for the close, the move, the edit and the link, and nothing is written.
+    #[test]
+    fn a_desktop_key_removed_while_a_write_waits_for_the_start_lock_is_refused_and_writes_nothing() {
+        use crate::host_proto::proof::{new_nonce, DesktopKey};
+        let r = rig("key-removed");
+        let repo = repo(&r.d, "r");
+        let i = made(&r, ItemCreate { status: Some(ItemStatus::Todo), repo: Some(repo), ..new_item("A") });
+        let i = move_to(&r, &i, ItemTarget::Doing);
+        let t = task(&r, "t", "p");
+        // a second Desktop is accepted, then the first one is removed
+        let other_dir = folder("key-removed-other");
+        let other = DesktopKey::ensure(&other_dir, "local").unwrap();
+        let nonce = new_nonce().unwrap();
+        let proof = DesktopProve { public_key: other.public(), signature: other.sign(&nonce), label: "other".into() };
+        assert_eq!(crate::host::desktops::prove(&r.d, &nonce, &proof), Ok(false), "it waits");
+        crate::host::desktops::accept(&r.d, &other.public()).unwrap();
+        let first = DesktopKey::ensure(&r.d, "local").unwrap().public();
+        let first_by = ItemDecider::from_proven_key(&first);
+        assert!(r.t.item_check(&first_by, true).is_ok(), "accepted: the first check passes");
+        crate::host::desktops::remove(&r.d, &first).unwrap();
+        // the first check of a command has passed already; what is left is the check under the lock
+        assert_eq!(code(r.t.item_written(&i.id, &first_by, true, true, || r.t.store.item_status_write(&i.id, i.status, i.rev, ItemStatus::Done, first_by.by(), first_by.id()))), ErrorCode::Forbidden);
+        assert_eq!(code(r.t.under_start_lock(&first_by, false, || Ok(()))), ErrorCode::Forbidden);
+        for refused in [
+            code(r.t.item_close_by(&i.id, &first_by, i.status, i.rev)),
+            code(r.t.item_move_by(&ItemMove { id: i.id.clone(), to: ItemTarget::Review, shown_status: i.status, shown_rev: i.rev }, &first_by)),
+            code(r.t.item_edit(&ItemEdit { id: i.id.clone(), title: Some("x".into()), ..Default::default() }, &first_by)),
+            code(r.t.item_link(&ItemLink { item: i.id.clone(), task: t.id.clone() }, &first_by)),
+        ] {
+            assert_eq!(refused, ErrorCode::Forbidden);
+        }
+        let second = ItemDecider::from_proven_key(&other.public());
+        assert_eq!(r.t.item_get(&i.id, &second).unwrap(), i, "nothing was written");
+        assert_eq!(r.t.store.item_of_task(&t.id).unwrap(), None);
+        assert_eq!(r.t.item_close_by(&i.id, &second, i.status, i.rev).unwrap().status, ItemStatus::Done, "the Desktop that stays still closes");
+        let _ = std::fs::remove_dir_all(&other_dir);
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_list_filters_by_status_and_parent_pages_by_before_and_holds_its_limit_and_cuts_the_texts() {
+        let r = rig("list");
+        let list = |a: ItemList| r.t.item_list(&a, &r.by).unwrap();
+        let ids = |v: &[WorkItem]| v.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        let parent = made(&r, ItemCreate { description: "D".into(), criteria: "C".into(), ..new_item("p0") });
+        let mut made_ids = vec![parent.id.clone()];
+        for n in 1..5 {
+            let status = if n % 2 == 0 { Some(ItemStatus::Todo) } else { None };
+            let parent = (n >= 3).then(|| parent.id.clone());
+            made_ids.push(made(&r, ItemCreate { status, parent, description: "D".into(), criteria: "C".into(), ..new_item(&format!("p{n}")) }).id);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let all = list(ItemList::default());
+        assert_eq!(all.len(), 5);
+        assert!(all.iter().all(|i| i.description.is_empty() && i.criteria.is_empty()), "a list cuts the description and the criteria");
+        assert_eq!(r.t.item_get(&parent.id, &r.by).unwrap().description, "D", "item.get has them");
+        // a page of two, then the next after the last id, to the end, each Việc once
+        let first = list(ItemList { limit: Some(2), ..Default::default() });
+        let second = list(ItemList { limit: Some(2), before: first.last().map(|i| i.id.clone()), ..Default::default() });
+        let third = list(ItemList { limit: Some(2), before: second.last().map(|i| i.id.clone()), ..Default::default() });
+        assert_eq!((first.len(), second.len(), third.len()), (2, 2, 1));
+        let mut paged: Vec<String> = [first, second, third].iter().flat_map(|p| ids(p)).collect();
+        assert_eq!(paged, ids(&all), "the pages put together are the list, newest change first");
+        paged.sort();
+        paged.dedup();
+        assert_eq!(paged.len(), 5);
+        assert_eq!(code(r.t.item_list(&ItemList { before: Some("wi-ghost0000000".into()), ..Default::default() }, &r.by)), ErrorCode::InvalidArgs);
+        // the filters
+        assert_eq!(list(ItemList { status: Some(ItemStatus::Todo), ..Default::default() }).len(), 2);
+        assert_eq!(list(ItemList { status: Some(ItemStatus::Backlog), ..Default::default() }).len(), 3);
+        assert_eq!(list(ItemList { status: Some(ItemStatus::Done), ..Default::default() }).len(), 0);
+        let kids = list(ItemList { parent: Some(parent.id.clone()), ..Default::default() });
+        assert_eq!(kids.len(), 2);
+        assert!(kids.iter().all(|i| i.parent.as_deref() == Some(parent.id.as_str())));
+        assert_eq!(list(ItemList { parent: Some(parent.id.clone()), status: Some(ItemStatus::Todo), ..Default::default() }).len(), 1, "both filters");
+        // the limit: 0 is 1, 999 is 200, none is 50
+        assert_eq!(list(ItemList { limit: Some(0), ..Default::default() }).len(), 1);
+        assert_eq!(list(ItemList { limit: Some(999), ..Default::default() }).len(), 5);
+        for n in 0..60 {
+            made(&r, new_item(&format!("more{n}")));
+        }
+        assert_eq!(list(ItemList::default()).len(), 50, "50 when none is given");
+        assert_eq!(list(ItemList { limit: Some(999), ..Default::default() }).len(), 65);
+        for n in 0..140 {
+            made(&r, new_item(&format!("most{n}")));
+        }
+        assert_eq!(list(ItemList { limit: Some(999), ..Default::default() }).len(), 200, "at most 200");
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_page_that_would_pass_the_frame_is_cut_and_says_where_to_go_on() {
+        let r = rig("page-cut");
+        let big = ItemCreate { labels: vec!["l".repeat(LABEL_MAX); LABELS_MAX], ..new_item("big") };
+        for _ in 0..6 {
+            made(&r, big.clone());
+        }
+        let all = r.t.item_page(&ItemList::default(), &r.by).unwrap();
+        assert_eq!((all.0.len(), all.1), (6, None), "a small page is whole");
+        let one = serde_json::to_vec(&all.0[0]).unwrap().len();
+        let (kept, next) = cut_page(all.0.clone(), one * 2 + one / 2);
+        assert_eq!(kept.len(), 2, "rows are added until the next would pass the budget");
+        assert_eq!(next.as_deref(), kept.last().map(|i| i.id.as_str()), "the next page goes on after the last row kept");
+        let (kept, next) = cut_page(all.0.clone(), 1);
+        assert_eq!((kept.len(), next.is_some()), (1, true), "one row at least, so a page always moves on");
+        let more = r.t.item_page(&ItemList { before: next, ..Default::default() }, &r.by).unwrap();
+        assert_eq!(more.0.len(), 5);
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn labels_that_do_not_read_are_kept_by_an_edit_of_another_field() {
+        let r = rig("labels-raw");
+        let i = made(&r, ItemCreate { labels: vec!["a".into()], ..new_item("L") });
+        rusqlite::Connection::open(crate::host::store::db_path(&r.d)).unwrap().execute("UPDATE work_items SET labels = 'not json' WHERE id = ?1", [&i.id]).unwrap();
+        assert_eq!(r.t.item_edit(&ItemEdit { id: i.id.clone(), title: Some("T".into()), ..Default::default() }, &r.by).unwrap().labels, Vec::<String>::new());
+        let raw: String = rusqlite::Connection::open(crate::host::store::db_path(&r.d)).unwrap().query_row("SELECT labels FROM work_items WHERE id = ?1", [&i.id], |x| x.get(0)).unwrap();
+        assert_eq!(raw, "not json", "the edit did not write the labels back as []");
+        r.t.item_edit(&ItemEdit { id: i.id.clone(), labels: Some(vec!["b".into()]), ..Default::default() }, &r.by).unwrap();
+        assert_eq!(r.t.item_get(&i.id, &r.by).unwrap().labels, ["b"], "an edit that sets them writes them");
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_viec_may_have_no_repo_and_setting_one_raises_no_revision() {
+        let r = rig("repo-a");
+        for status in [None, Some(ItemStatus::Todo)] {
+            let i = made(&r, ItemCreate { status, ..new_item("no repo") });
+            assert_eq!(i.repo, None);
+            let repo = repo(&r.d, "r");
+            let set = r.t.item_edit(&ItemEdit { id: i.id.clone(), repo: Some(repo.clone()), ..Default::default() }, &r.by).unwrap();
+            assert_eq!((set.repo.as_deref(), set.rev, set.status), (Some(repo.as_str()), i.rev, i.status), "no status revision");
+            let cleared = r.t.item_edit(&ItemEdit { id: i.id.clone(), clear: vec!["repo".into()], ..Default::default() }, &r.by).unwrap();
+            assert_eq!((cleared.repo, cleared.rev), (None, i.rev));
+        }
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_worktree_path_stores_the_main_worktree_and_a_non_git_path_is_refused() {
+        let r = rig("repo-b");
+        let main = r.d.join("main");
+        std::fs::create_dir_all(main.join(".git").join("worktrees").join("linked")).unwrap();
+        std::fs::write(main.join(".git").join("config"), "[remote \"origin\"]\n\turl = https://h/o/r\n").unwrap();
+        std::fs::write(main.join(".git").join("worktrees").join("linked").join("commondir"), "../..\n").unwrap();
+        let linked = r.d.join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(linked.join(".git"), format!("gitdir: {}\n", main.join(".git").join("worktrees").join("linked").display())).unwrap();
+        let want = crate::host::repoid::main_worktree(&main).unwrap();
+        let a = made(&r, ItemCreate { repo: Some(main.to_string_lossy().into()), ..new_item("A") });
+        let b = made(&r, ItemCreate { repo: Some(linked.to_string_lossy().into()), ..new_item("B") });
+        assert_eq!((a.repo.as_deref(), b.repo.as_deref()), (Some(want.as_str()), Some(want.as_str())), "two worktrees, one path");
+        assert!(a.repo_id.is_some() && a.repo_id == b.repo_id, "the repo id is the label of the one repo");
+        let before = items(&r);
+        let plain = r.d.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(code(r.t.item_create(&ItemCreate { repo: Some(plain.to_string_lossy().into()), ..new_item("C") }, &r.by)), ErrorCode::InvalidArgs);
+        assert_eq!(code(r.t.item_edit(&ItemEdit { id: a.id.clone(), repo: Some(plain.to_string_lossy().into()), ..Default::default() }, &r.by)), ErrorCode::InvalidArgs);
+        assert_eq!((items(&r), r.t.item_get(&a.id, &r.by).unwrap().repo.as_deref()), (before, Some(want.as_str())), "nothing was written");
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_repo_id_gives_no_right() {
+        let r = rig("repo-c");
+        let (x, y) = (repo(&r.d, "x"), repo(&r.d, "y"));
+        for p in [&x, &y] {
+            std::fs::write(Path::new(p).join(".git").join("config"), "[remote \"origin\"]\n\turl = https://h/o/same\n").unwrap();
+        }
+        let a = made(&r, ItemCreate { status: Some(ItemStatus::Todo), repo: Some(x.clone()), ..new_item("A") });
+        let b = made(&r, ItemCreate { status: Some(ItemStatus::Todo), repo: Some(y.clone()), ..new_item("B") });
+        assert!(a.repo_id.is_some() && a.repo_id == b.repo_id, "two folders of one origin have one repo id");
+        assert_eq!((a.repo.as_deref(), b.repo.as_deref()), (Some(x.as_str()), Some(y.as_str())), "each keeps its own path");
+        let (ta, tb) = (task(&r, "ta", HANG), task(&r, "tb", HANG));
+        r.t.item_link(&ItemLink { item: a.id.clone(), task: ta.id.clone() }, &r.by).unwrap();
+        r.t.item_link(&ItemLink { item: b.id.clone(), task: tb.id.clone() }, &r.by).unwrap();
+        // A loses its folder: the id it shares with B gives it nothing, while B, with its own folder, still starts
+        let a = r.t.item_edit(&ItemEdit { id: a.id.clone(), clear: vec!["repo".into()], ..Default::default() }, &r.by).unwrap();
+        assert_eq!(a.repo_id, None, "the label follows the folder");
+        let start = |t: &Task| r.t.start(&ExecutionStart { task: t.id.clone(), runtime: Some("fake".into()), ..Default::default() });
+        assert_eq!(start(&ta).unwrap_err().code, ErrorCode::InvalidArgs, "no folder, no start, whatever the repo id of another Việc");
+        assert_eq!(r.t.get(&ta.id).unwrap().executions.len(), 0);
+        let run = start(&tb).unwrap();
+        wait_for("the run to go", || r.t.get(&tb.id).unwrap().executions[0].observed == ExecutionObserved::Running);
+        r.t.cancel_execution(&run.id).unwrap();
+        wait_for("the run to end", || r.t.get(&tb.id).unwrap().executions[0].observed == ExecutionObserved::Exited);
+        assert_eq!(r.t.item_get(&b.id, &r.by).unwrap().repo.as_deref(), Some(y.as_str()), "B's folder is as it was");
+        // no command takes a repo id: it is not a field of any of them
+        for j in [json!({ "title": "x", "type": "task", "repoId": "r" }), json!({ "id": "x", "repoId": "r" })] {
+            assert!(serde_json::from_value::<ItemCreate>(j.clone()).is_err() && serde_json::from_value::<ItemEdit>(j).is_err());
+        }
+        assert!(serde_json::from_value::<ItemList>(json!({ "repoId": "r" })).is_err());
+        assert!(serde_json::from_value::<ItemLink>(json!({ "item": "a", "task": "b", "repoId": "r" })).is_err());
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_link_to_a_viec_with_no_repo_is_refused() {
+        let r = rig("repo-d");
+        let i = made(&r, ItemCreate { status: Some(ItemStatus::Todo), ..new_item("no repo") });
+        let t = task(&r, "t", "p");
+        let e = r.t.item_link(&ItemLink { item: i.id.clone(), task: t.id.clone() }, &r.by).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgs);
+        assert!(e.message.contains("repo"), "{}", e.message);
+        assert_eq!(r.t.store.item_of_task(&t.id).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_start_is_refused_after_the_repo_was_cleared_and_a_going_run_goes_on() {
+        let r = rig("repo-e");
+        let repo = repo(&r.d, "r");
+        let i = made(&r, ItemCreate { status: Some(ItemStatus::Todo), repo: Some(repo), ..new_item("A") });
+        let t = task(&r, "t", HANG);
+        r.t.item_link(&ItemLink { item: i.id.clone(), task: t.id.clone() }, &r.by).unwrap();
+        let run = r.t.start(&ExecutionStart { task: t.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap();
+        wait_for("the run to go", || r.t.get(&t.id).unwrap().executions[0].observed == ExecutionObserved::Running);
+        r.t.item_edit(&ItemEdit { id: i.id.clone(), clear: vec!["repo".into()], ..Default::default() }, &r.by).unwrap();
+        assert_eq!(r.t.get(&t.id).unwrap().executions[0].observed, ExecutionObserved::Running, "a run that is going goes on (G0)");
+        r.t.cancel_execution(&run.id).unwrap();
+        wait_for("the run to end", || r.t.get(&t.id).unwrap().executions[0].observed == ExecutionObserved::Exited);
+        let e = r.t.start(&ExecutionStart { task: t.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap_err();
+        assert!(e.code == ErrorCode::InvalidArgs && e.message.contains("repo"), "{e:?}");
+        assert_eq!(r.t.get(&t.id).unwrap().executions.len(), 1, "no run was made");
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn after_the_repo_is_set_the_link_and_the_start_work() {
+        let r = rig("repo-f");
+        let i = made(&r, ItemCreate { status: Some(ItemStatus::Todo), ..new_item("A") });
+        let t = task(&r, "t", HANG);
+        let link = ItemLink { item: i.id.clone(), task: t.id.clone() };
+        assert_eq!(code(r.t.item_link(&link, &r.by)), ErrorCode::InvalidArgs);
+        let repo = repo(&r.d, "r");
+        r.t.item_edit(&ItemEdit { id: i.id.clone(), repo: Some(repo), ..Default::default() }, &r.by).unwrap();
+        r.t.item_link(&link, &r.by).unwrap();
+        let run = r.t.start(&ExecutionStart { task: t.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap();
+        wait_for("the run to go", || r.t.get(&t.id).unwrap().executions[0].observed == ExecutionObserved::Running);
+        r.t.cancel_execution(&run.id).unwrap();
+        wait_for("the run to end", || r.t.get(&t.id).unwrap().executions[0].observed == ExecutionObserved::Exited);
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    // ---- the scans (AC13 d and AC27): the source of the crate, read as text ----
+
+    /// Every `.rs` file of the crate with its path under `src/`, but the files of tests.
+    fn sources() -> Vec<(String, String)> {
+        fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, root, out);
+                    continue;
+                }
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                if !name.ends_with(".rs") || name == "tests.rs" || name.ends_with("_tests.rs") {
+                    continue;
+                }
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+                out.push((rel, std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut out = vec![];
+        walk(&root, &root, &mut out);
+        out
+    }
+
+    /// The source with the inside of every comment, string and char literal blanked (line breaks kept), so a brace in one is not counted.
+    fn masked(src: &str) -> String {
+        let c: Vec<char> = src.chars().collect();
+        let blank = |ch: char| if ch == '\n' { '\n' } else { ' ' };
+        let (mut out, mut i) = (String::with_capacity(src.len()), 0);
+        while i < c.len() {
+            if c[i] == '/' && c.get(i + 1) == Some(&'/') {
+                while i < c.len() && c[i] != '\n' {
+                    out.push(' ');
+                    i += 1;
+                }
+                continue;
+            }
+            if c[i] == 'r' && (i == 0 || !(c[i - 1].is_alphanumeric() || c[i - 1] == '_')) {
+                let hashes = c[i + 1..].iter().take_while(|x| **x == '#').count();
+                if c.get(i + 1 + hashes) == Some(&'"') {
+                    // r#"..."#: to the closing quote followed by as many hashes
+                    let close: Vec<char> = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
+                    out.extend(std::iter::repeat_n(' ', hashes + 2));
+                    i += hashes + 2;
+                    while i < c.len() && !c[i..].starts_with(&close) {
+                        out.push(blank(c[i]));
+                        i += 1;
+                    }
+                    let end = (i + close.len()).min(c.len());
+                    out.extend(std::iter::repeat_n(' ', end - i));
+                    i = end;
+                    continue;
+                }
+            }
+            if c[i] == '"' {
+                out.push(' ');
+                i += 1;
+                while i < c.len() && c[i] != '"' {
+                    if c[i] == '\\' {
+                        out.push(' ');
+                        i += 1;
+                    }
+                    if i < c.len() {
+                        out.push(blank(c[i]));
+                        i += 1;
+                    }
+                }
+                if i < c.len() {
+                    out.push(' ');
+                    i += 1;
+                }
+                continue;
+            }
+            if c[i] == '\'' {
+                // a char literal ('x' or an escape); a lifetime is left as it is
+                let end = if c.get(i + 1) == Some(&'\\') { c[i + 2..].iter().take(12).position(|x| *x == '\'').map(|p| i + 3 + p) } else if c.get(i + 2) == Some(&'\'') { Some(i + 3) } else { None };
+                if let Some(end) = end {
+                    out.extend(std::iter::repeat_n(' ', end - i));
+                    i = end;
+                    continue;
+                }
+            }
+            out.push(c[i]);
+            i += 1;
+        }
+        out
+    }
+
+    /// The text of a file without its test items: every item under `#[cfg(test)]` is removed (a `mod tests { ... }` by brace count, a `mod x;`
+    /// or a `use` by its `;`), never the rest of the file at the first one (that would drop real code), and without comment lines.
+    fn without_tests(src: &str) -> String {
+        let lines: Vec<&str> = src.lines().collect();
+        let mask = masked(src);
+        let code: Vec<&str> = mask.lines().collect();
+        let (mut out, mut i) = (String::new(), 0);
+        while i < lines.len() {
+            if lines[i].trim_start().starts_with("#[cfg(test)]") || lines[i].trim_start().starts_with("#[cfg(all(test") {
+                let mut j = i + 1;
+                while j < lines.len() && (lines[j].trim_start().starts_with("#[") || lines[j].trim_start().starts_with("//")) {
+                    j += 1;
+                }
+                let (mut depth, mut opened) = (0i32, false);
+                while j < lines.len() {
+                    let mut ended = false;
+                    for ch in code[j].chars() {
+                        match ch {
+                            '{' => (depth, opened) = (depth + 1, true),
+                            '}' => depth -= 1,
+                            ';' if !opened => ended = true,
+                            _ => {}
+                        }
+                    }
+                    j += 1;
+                    if ended || (opened && depth <= 0) {
+                        break;
+                    }
+                }
+                i = j;
+                continue;
+            }
+            if !lines[i].trim_start().starts_with("//") {
+                out.push_str(lines[i]);
+                out.push('\n');
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn prod_sources() -> Vec<(String, String)> {
+        sources()
+            .into_iter()
+            .map(|(p, s)| {
+                let cut = without_tests(&s);
+                assert!(!cut.contains("#[test]") && !cut.contains("mod tests"), "{p}: a test is left after the cut");
+                (p, cut)
+            })
+            .collect()
+    }
+
+    /// The files that hold `pat` as a call (a definition `fn name(` is not one) and how often.
+    fn calls(files: &[(String, String)], name: &str) -> Vec<(String, usize)> {
+        let pat = format!("{name}(");
+        files
+            .iter()
+            .filter_map(|(p, s)| {
+                let n = s.matches(&pat).count() - s.matches(&format!("fn {pat}")).count();
+                (n > 0).then(|| (p.clone(), n))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_status_of_a_viec_is_written_only_where_g4_and_g5_allow() {
+        let files = prod_sources();
+        assert!(files.iter().any(|(p, s)| p == "host/tasks/items.rs" && s.contains("pub fn item_close_by")), "the cut kept the real code");
+        assert_eq!(calls(&files, "item_close_by"), [("host/server.rs".to_string(), 1)], "the close has one caller outside tests: the item.close arm");
+        assert_eq!(calls(&files, "item_status_write"), [("host/tasks/items.rs".to_string(), 2)], "the status write has two callers, the close and the move");
+        assert_eq!(calls(&files, "ItemDecider::from_proven_key"), [("host/server.rs".to_string(), 1)], "one place makes the Desktop's decider");
+        let items = &files.iter().find(|(p, _)| p == "host/tasks/items.rs").unwrap().1;
+        let close = items.split("pub fn item_close_by").nth(1).unwrap().split("pub fn item_move_by").next().unwrap();
+        let rest = items.replace(close, "");
+        let named_done = |s: &str| s.lines().filter(|l| l.contains("item_status_write(") && !l.contains("fn item_status_write(") && l.contains("ItemStatus::Done")).count();
+        assert_eq!((named_done(close), named_done(&rest)), (1, 0), "only the close passes Xong to the status write");
+        assert!(close.contains("item_status_write("), "and that call is in the close");
+        // a write of a Việc is in the Việc's store file, its table is made by step 28 only
+        for pat in ["INSERT INTO work_items", "UPDATE work_items", "DELETE FROM work_items", "SET work_item_id"] {
+            let at: Vec<&str> = files.iter().filter(|(_, s)| s.contains(pat)).map(|(p, _)| p.as_str()).collect();
+            // V1 has no delete of a Việc: the pattern is held for the day one exists
+            assert_eq!(at, if pat.starts_with("DELETE") { vec![] } else { vec!["host/store/items.rs"] }, "{pat}");
+        }
+        let made: Vec<&str> = files.iter().filter(|(_, s)| s.contains("CREATE TABLE work_items")).map(|(p, _)| p.as_str()).collect();
+        assert_eq!(made, ["host/store.rs"]);
+        assert_eq!(files.iter().find(|(p, _)| p == "host/store.rs").unwrap().1.matches("CREATE TABLE work_items").count(), 1);
+    }
+
+    #[test]
+    fn no_module_that_builds_a_prompt_reads_a_viec() {
+        let words = ["WorkItem", "item_get(", "item_list(", "work_items", ".criteria"];
+        let mut checked = 0;
+        for (p, s) in prod_sources() {
+            if !(p == "host/steprun.rs" || p.starts_with("host/runtime/") || ["host/tasks/engine.rs", "host/tasks/orchestrator.rs", "host/tasks/subtask.rs", "host/tasks.rs"].contains(&p.as_str())) {
+                continue;
+            }
+            checked += 1;
+            for w in words {
+                assert!(!s.contains(w), "{p} reads a Việc: {w}");
+            }
+        }
+        assert!(checked >= 6, "the files of the prompts were found ({checked})");
+        // what they may do: ask the one start check, which answers a code and a fixed message
+        assert!(prod_sources().iter().any(|(p, s)| p == "host/tasks/engine.rs" && s.contains("item_start_refusal(")));
+    }
+}

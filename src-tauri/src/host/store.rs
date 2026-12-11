@@ -7,8 +7,28 @@ use crate::host_proto::*;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+mod items;
+pub(in crate::host) use items::{ItemChange, Linked, NewItem, StatusWrite};
 
 /// Numbered steps, run in order inside one transaction each. Never edit a step that shipped: add one. `user_version` is the number done.
+///
+/// The floor (from step 28, docs/v1-work-item-spec.md 8.2). Each step from 28 writes its own row `(step, floor)` in `store_floor`, in its own
+/// SQL: `floor` is the lowest number of steps (`MIGRATIONS.len()`) a host must know to open the store after that step. A step that raises the
+/// floor writes its own number; a step that does not writes the previous row's value, so floors never go down. A host that knows fewer steps
+/// than the store has done opens it only when every unknown step has a record and the highest of them is at most the number it knows
+/// (`open_steps`). That rule is frozen once step 28 ships: a later release cannot change how an older host reads the records.
+///
+/// What a later step may do WITHOUT raising the floor: add a table, add a nullable column or one with a default, add an index on a new table.
+/// It MUST raise the floor when it does any of these:
+/// - a foreign key into an old table (an older host deletes Tasks with foreign keys on);
+/// - a whole-row replace (`INSERT OR REPLACE`) of an old table: none is left from step 28 on (`phone_bot` and `phone_profile` use `ON CONFLICT DO
+///   UPDATE`), so a later column on them survives; a new one must not bring one back.
+/// - a trigger, a `CHECK`, or a `UNIQUE` or index change on an old table (like step 10's index swap);
+/// - a change of meaning of an old column, or a new value written into an old text column (an older host cannot parse it: a new value
+///   written into an old text column raises the floor);
+/// - any table or column that a start refusal, a decider check or a link guard reads (an older host would ignore it and, after a rollback,
+///   start work the newer host would refuse), including the inputs of such a guard;
+/// - a ceiling, a void, a revocation or a kill-switch state.
 const MIGRATIONS: &[&str] = &["
     CREATE TABLE tasks (
         id TEXT PRIMARY KEY,
@@ -264,7 +284,40 @@ CREATE TABLE phone_web (
 // terminal session. A JSON list.
 "ALTER TABLE executions ADD COLUMN env_dropped TEXT;",
 // 27: what a push gate shows and how its push went (IKE-273), the JSON of `PushGate`: none for every gate from before.
-"ALTER TABLE gates ADD COLUMN push TEXT;"];
+"ALTER TABLE gates ADD COLUMN push TEXT;",
+// 28: the Việc on the host (IKE-305) and the floor record (the comment above). Tables and one nullable link column only; no foreign key, so an
+// older host that deletes Tasks is not stopped by a Việc. Every Lượt giao from before has no Việc.
+"CREATE TABLE store_floor (step INTEGER PRIMARY KEY, floor INTEGER NOT NULL);
+ CREATE TABLE work_items (
+    id TEXT PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    type TEXT NOT NULL,
+    parent_id TEXT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    criteria TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 0,
+    labels TEXT NOT NULL DEFAULT '[]',
+    assignee TEXT,
+    source_tracker TEXT, source_key TEXT, source_url TEXT,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    blocked_reason TEXT,
+    repo TEXT,
+    decided_by TEXT NOT NULL,
+    decider_id TEXT NOT NULL,
+    decided_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ CREATE INDEX work_items_parent ON work_items(parent_id) WHERE parent_id IS NOT NULL;
+ CREATE INDEX work_items_status ON work_items(status, updated_at);
+ CREATE TABLE work_item_counter (id INTEGER PRIMARY KEY CHECK (id = 1), next INTEGER NOT NULL);
+ INSERT INTO work_item_counter VALUES (1, 1);
+ ALTER TABLE tasks ADD COLUMN work_item_id TEXT;
+ CREATE INDEX tasks_work_item ON tasks(work_item_id) WHERE work_item_id IS NOT NULL;
+ INSERT INTO store_floor VALUES (28, 28);"];
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.
@@ -559,9 +612,46 @@ pub struct PhoneRow {
     pub enabled: bool,
 }
 
+/// The steps of a host one release ahead of this build: the real ones and one more that adds a table with one row, a nullable column on
+/// `tasks` and a floor record that this build meets (the count of its own steps). The step text is leaked: tests only.
+#[cfg(test)]
+pub(crate) fn steps_one_ahead() -> Vec<&'static str> {
+    let n = MIGRATIONS.len();
+    let sql = format!("CREATE TABLE extra_things (v TEXT); INSERT INTO extra_things VALUES ('made'); ALTER TABLE tasks ADD COLUMN extra_note TEXT; INSERT INTO store_floor VALUES ({}, {n});", n + 1);
+    let mut steps = MIGRATIONS.to_vec();
+    steps.push(Box::leak(sql.into_boxed_str()));
+    steps
+}
+
+/// A store with `done` steps done, opened by a host that knows `known` < `done`: the records of the steps it does not know must all be there
+/// (rows with `known < step <= done`, no more and no fewer, so a stray row beyond `done` makes up for nothing), and the highest floor among them
+/// must be at most `known`. Anything else, including a table or a value that cannot be read (a floor that is not an integer is no record),
+/// is a refusal and nothing is written.
+fn floor_allows(conn: &Connection, done: usize, known: usize) -> Result<(), String> {
+    let refused = |why: &str| format!("host.db is version {done}, newer than this host knows ({known}): {why}; update ikeTerm");
+    let (lo, hi) = (i64::try_from(known).unwrap_or(i64::MAX), i64::try_from(done).unwrap_or(i64::MAX));
+    let (count, highest): (i64, Option<i64>) = conn
+        .query_row("SELECT COUNT(*), MAX(floor) FROM store_floor WHERE step > ?1 AND step <= ?2 AND typeof(floor) = 'integer'", params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|_| refused("its floor record cannot be read"))?;
+    if count != hi - lo {
+        return Err(refused("a newer step has no floor record"));
+    }
+    match highest {
+        Some(f) if f <= lo => Ok(()),
+        Some(f) => Err(refused(&format!("it needs a host that knows {f} steps"))),
+        None => Err(refused("a newer step has no floor record")),
+    }
+}
+
 impl Store {
-    /// Opens `host.db` in `dir`, creating it and bringing it up to date. A database made by a newer host is refused, not touched.
+    /// Opens `host.db` in `dir`, creating it and bringing it up to date. A database made by a newer host is refused, not touched, unless the floor it records is one this host meets (see above `MIGRATIONS`).
     pub fn open(dir: &Path) -> Result<Store, String> {
+        Store::open_steps(dir, MIGRATIONS)
+    }
+
+    /// `open` over a given step list (the tests build a host that knows more or fewer steps). The rule for a store with more steps done than
+    /// `steps` has is in the comment above `MIGRATIONS`; it is frozen once step 28 ships.
+    pub(crate) fn open_steps(dir: &Path, steps: &[&str]) -> Result<Store, String> {
         let path = db_path(dir);
         // The file is made before SQLite opens it, so that it is private from the first byte.
         {
@@ -575,10 +665,11 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
         conn.pragma_update(None, "foreign_keys", true).map_err(db_err)?;
         let done: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(db_err)?;
-        if done > MIGRATIONS.len() {
-            return Err(format!("host.db is version {done}, newer than this host knows ({}); update ikeTerm", MIGRATIONS.len()));
+        let known = steps.len();
+        if done > known {
+            floor_allows(&conn, done, known)?;
         }
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(done) {
+        for (i, sql) in steps.iter().enumerate().skip(done) {
             let tx = conn.transaction().map_err(db_err)?;
             tx.execute_batch(sql).map_err(db_err)?;
             tx.pragma_update(None, "user_version", i + 1).map_err(db_err)?;
@@ -1452,7 +1543,7 @@ impl Store {
     /// Pairs: the one row is replaced.
     pub fn phone_put(&self, row: &PhoneRow) -> Result<(), String> {
         let c = self.conn.lock().unwrap();
-        c.execute("INSERT OR REPLACE INTO phone_bot (id, user_id, channel_id, last_id, enabled) VALUES (1, ?1, ?2, ?3, ?4)", rusqlite::params![row.user_id, row.channel_id, row.last_id, row.enabled]).map(|_| ()).map_err(db_err)
+        c.execute("INSERT INTO phone_bot (id, user_id, channel_id, last_id, enabled) VALUES (1, ?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET user_id = ?1, channel_id = ?2, last_id = ?3, enabled = ?4", rusqlite::params![row.user_id, row.channel_id, row.last_id, row.enabled]).map(|_| ()).map_err(db_err)
     }
 
     /// The newest message read: a restart does not read it again.
@@ -1474,7 +1565,7 @@ impl Store {
 
     pub fn phone_profile_put(&self, body: &str) -> Result<(), String> {
         let c = self.conn.lock().unwrap();
-        c.execute("INSERT OR REPLACE INTO phone_profile (id, body) VALUES (1, ?1)", [body]).map(|_| ()).map_err(db_err)
+        c.execute("INSERT INTO phone_profile (id, body) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET body = ?1", [body]).map(|_| ()).map_err(db_err)
     }
 
     /// A proposal of the phone bot, waiting for the user: a request of the pseudo token `phone-bot`, with the `code` that approves it on the
@@ -2365,6 +2456,177 @@ mod tests {
         let c = Connection::open(db_path(&d)).unwrap();
         let v: usize = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v, MIGRATIONS.len() + 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// What a refusal must leave alone: `user_version`, every schema object with its SQL, and the floor records as text.
+    fn kept(d: &Path) -> (i64, Vec<String>) {
+        let c = Connection::open(db_path(d)).unwrap();
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let mut rows: Vec<String> = c.prepare("SELECT name || '|' || COALESCE(sql, '') FROM sqlite_master ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        if let Ok(mut q) = c.prepare("SELECT step || '=' || CAST(floor AS TEXT) FROM store_floor ORDER BY step") {
+            rows.extend(q.query_map([], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()));
+        }
+        (v, rows)
+    }
+
+    /// A store of this build's steps left as a newer host would leave it: `done` steps done and these floor records (step, floor).
+    fn left_by_a_newer_host(d: &Path, done: usize, floors: &[(i64, i64)]) {
+        drop(Store::open(d).unwrap());
+        let c = Connection::open(db_path(d)).unwrap();
+        for (step, floor) in floors {
+            c.execute("INSERT INTO store_floor VALUES (?1, ?2)", params![step, floor]).unwrap();
+        }
+        c.pragma_update(None, "user_version", done).unwrap();
+    }
+
+    fn is_refused_and_left_alone(d: &Path, what: &str) {
+        let before = kept(d);
+        let err = Store::open(d).err().unwrap_or_else(|| panic!("{what}: opened"));
+        assert!(err.contains("newer"), "{what}: {err}");
+        assert_eq!(kept(d), before, "{what}: touched");
+    }
+
+    #[test]
+    fn step_28_adds_the_work_items_and_keeps_every_row_of_a_store_of_27_steps() {
+        let d = dir("step28");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..27] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 27).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, fenced) VALUES ('ex-old', 'tk-old', 1, 's', 'running', 'running', 'x', 1)", []).unwrap();
+            c.execute("INSERT INTO gates (id, task_id, kind, state, created_at, run_id, run_stage, label) VALUES ('gt-old', 'tk-old', 'stage', 'pending', 'x', 'wr-old', 's1', 'Review')", []).unwrap();
+            c.execute("INSERT INTO host_monitors (id, body, created_at) VALUES ('mon-old', '{}', 'x')", []).unwrap();
+            c.execute("INSERT INTO repo_notes (id, repo, text, source, created_at, updated_at) VALUES ('rn-old', '/r', 'note', 'desktop', 'x', 'x')", []).unwrap();
+        }
+        let s = Store::open(&d).expect("the store of 27 steps opens and is brought up to date");
+        assert_eq!(s.task_get("tk-old").unwrap().unwrap().title, "t", "what was there stays");
+        drop(s);
+        let c = Connection::open(db_path(&d)).unwrap();
+        let text = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        let n = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(n("PRAGMA user_version"), MIGRATIONS.len() as i64);
+        assert_eq!(text("SELECT title || '|' || prompt || '|' || cwd || '|' || observed FROM tasks WHERE id = 'tk-old'"), "t|p|/|new");
+        assert_eq!(c.query_row("SELECT work_item_id FROM tasks WHERE id = 'tk-old'", [], |r| r.get::<_, Option<String>>(0)).unwrap(), None, "no old Lượt giao belongs to a Việc");
+        assert_eq!(text("SELECT session || '|' || fenced FROM executions WHERE id = 'ex-old'"), "s|1");
+        assert_eq!(text("SELECT label FROM gates WHERE id = 'gt-old'"), "Review");
+        assert_eq!(text("SELECT body FROM host_monitors WHERE id = 'mon-old'"), "{}");
+        assert_eq!(text("SELECT text FROM repo_notes WHERE id = 'rn-old'"), "note");
+        assert_eq!(n("SELECT COUNT(*) FROM work_items"), 0);
+        assert_eq!(text("SELECT id || '|' || next FROM work_item_counter"), "1|1");
+        assert_eq!(text("SELECT step || '|' || floor FROM store_floor WHERE step = 28"), "28|28");
+        for index in ["work_items_parent", "work_items_status", "tasks_work_item"] {
+            assert_eq!(n(&format!("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = '{index}'")), 1, "{index}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn every_step_from_28_records_its_floor_and_step_28_records_28() {
+        let d = dir("floor-records");
+        drop(Store::open(&d).unwrap());
+        let c = Connection::open(db_path(&d)).unwrap();
+        let rows: Vec<(usize, usize)> = c.prepare("SELECT step, floor FROM store_floor ORDER BY step").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(rows.len(), MIGRATIONS.len() - 27, "one record per step from 28, no gap");
+        assert_eq!(rows[0], (28, 28), "step 28 records the number of steps that ships it");
+        let mut before = 28;
+        for (i, (step, floor)) in rows.iter().enumerate() {
+            assert_eq!(*step, 28 + i);
+            assert!(*floor >= before && floor <= step, "step {step}: floor {floor} never goes down and never passes the step");
+            before = *floor;
+        }
+        drop(c);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_store_with_an_unknown_step_whose_floor_the_host_meets_opens_and_the_unknown_table_is_left_as_it_was() {
+        use crate::host::workflow::tests::{flow, role};
+        let d = dir("floor-meets");
+        drop(Store::open_steps(&d, &steps_one_ahead()).unwrap());
+        let before = kept(&d);
+        assert_eq!(before.0, MIGRATIONS.len() as i64 + 1);
+        let extra = |d: &Path| -> Vec<String> {
+            let c = Connection::open(db_path(d)).unwrap();
+            c.prepare("SELECT v FROM extra_things").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+        };
+        let s = Store::open(&d).expect("the floor is met by a host that knows its own steps");
+        // a Lượt giao made, run and read; a workflow saved and a run of it started; a monitor saved and listed
+        let t = s.task_create(&new_task("works"), &Decider::desktop()).unwrap();
+        let e = s.execution_create(&t.id, "s1", None).unwrap();
+        assert_eq!(s.executions_of(&t.id).unwrap()[0].id, e.id);
+        assert_eq!(s.task_list(None, 10, None).unwrap().len(), 1);
+        s.wf_apply(&[role("dev")], &[flow()]).unwrap();
+        let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &t.id, ticket: "IKE-9", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
+        assert_eq!(s.wfruns_list(None, None, 10).unwrap()[0].id, run.id);
+        let monitor = HostMonitor { id: "mon-1".into(), created_at: "x".into(), ..Default::default() };
+        s.monitor_put(&monitor, true).unwrap();
+        assert_eq!(s.monitors().unwrap().len(), 1);
+        drop(s);
+        assert_eq!(extra(&d), ["made"], "the unknown table has its row, once");
+        // the unknown table and every schema object are as they were; the unknown column on `tasks` is still there and still empty
+        let after = kept(&d);
+        assert_eq!(after, before, "user_version, every schema object and the floor records are as they were");
+        let c = Connection::open(db_path(&d)).unwrap();
+        assert_eq!(c.query_row::<Option<String>, _, _>("SELECT extra_note FROM tasks", [], |r| r.get(0)).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_unknown_step_that_raises_the_floor_or_has_no_record_is_refused_and_left_alone() {
+        let known = MIGRATIONS.len();
+        let (n1, n2, n3) = (known + 1, known + 2, known + 3);
+        // floors are numbers of steps: one above what the host knows is refused, exactly what it knows is met
+        let case = |what: &str, done: usize, floors: &[(usize, usize)], opens: bool| {
+            let d = dir("floor-cases");
+            let floors: Vec<(i64, i64)> = floors.iter().map(|&(a, b)| (a as i64, b as i64)).collect();
+            left_by_a_newer_host(&d, done, &floors);
+            if opens {
+                let before = kept(&d);
+                drop(Store::open(&d).unwrap_or_else(|e| panic!("{what}: {e}")));
+                assert_eq!(kept(&d), before, "{what}: opened and left as it was");
+            } else {
+                is_refused_and_left_alone(&d, what);
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        };
+        case("the floor is above what the host knows", n1, &[(n1, known + 1)], false);
+        case("the newer step has no record", n1, &[], false);
+        case("one of two newer steps has no record", n2, &[(n1, known)], false);
+        case("a record of step n+2 stands in for the missing n+1", n1, &[(n2, known)], false);
+        case("a record beyond the done steps makes up for nothing", n2, &[(n1, known), (n3, known)], false);
+        case("every unknown step has a record at the floor", n2, &[(n1, known), (n2, known)], true);
+    }
+
+    #[test]
+    fn a_floor_record_that_cannot_be_read_refuses_the_store_and_leaves_it_alone() {
+        let n1 = MIGRATIONS.len() + 1;
+        let d = dir("floor-unreadable");
+        left_by_a_newer_host(&d, n1, &[(n1 as i64, MIGRATIONS.len() as i64)]);
+        Connection::open(db_path(&d)).unwrap().execute("UPDATE store_floor SET floor = 'abc' WHERE step = ?1", [n1 as i64]).unwrap();
+        is_refused_and_left_alone(&d, "a floor that is not a number");
+        Connection::open(db_path(&d)).unwrap().execute("UPDATE store_floor SET floor = 1.5 WHERE step = ?1", [n1 as i64]).unwrap();
+        is_refused_and_left_alone(&d, "a floor that is not an integer");
+        Connection::open(db_path(&d)).unwrap().execute_batch("DROP TABLE store_floor;").unwrap();
+        is_refused_and_left_alone(&d, "no floor table");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_later_low_floor_does_not_undo_an_earlier_raise() {
+        let known = MIGRATIONS.len() as i64;
+        let n1 = known + 1;
+        let d = dir("floor-low-after-high");
+        left_by_a_newer_host(&d, n1 as usize + 1, &[(n1, known + 1), (n1 + 1, known)]);
+        is_refused_and_left_alone(&d, "the first unknown step raised the floor and the next wrote a low record");
+        let _ = std::fs::remove_dir_all(&d);
+        let d = dir("floor-high-after-low");
+        left_by_a_newer_host(&d, n1 as usize + 1, &[(n1, known), (n1 + 1, known + 1)]);
+        is_refused_and_left_alone(&d, "the second unknown step raised the floor");
         let _ = std::fs::remove_dir_all(&d);
     }
 

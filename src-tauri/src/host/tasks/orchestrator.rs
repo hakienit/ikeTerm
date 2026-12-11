@@ -105,6 +105,8 @@ impl Tasks {
         if self.host.is_stopping() {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
+        // approving starts the steps: refused while the Việc of the root is parked, closed or has no repo (V1-1, G6)
+        self.item_start_refusal(&root.id)?;
         let cwd = match &a.placement {
             None => None,
             Some(p) => {
@@ -334,6 +336,10 @@ impl Tasks {
 
     /// Starts a step: makes its Task (once), holds it at its own gate if it has one, and runs it.
     fn launch(&self, plan: &Plan, root: &Task, ctx: &PlanRun, step: &Step) -> Launch {
+        // before a step's Task is made: a refused step makes no row of `tasks` or `executions` (G6)
+        if let Err(e) = self.item_start_refusal(&root.id) {
+            return Launch::Failed(crate::host::runtime::cut_text(&e.message, 300));
+        }
         let mut fresh = false;
         let child = match self.store.task_of_step(&plan.id, &step.key) {
             Ok(Some(t)) => t,

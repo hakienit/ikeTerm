@@ -22,7 +22,7 @@ pub enum Need {
 
 /// The role of a command. Read-only are the ones that move nothing and carry no user text beyond what the lists cut: `detach` (its own
 /// connection's attachment), `list`, `task.list`, `task.watch` (what is pushed follows its pull twin, see `server`), `plan.list`,
-/// `workflow.list`, `wfrun.list`. Everything else that is not the hook's `runtime.event` is the Desktop's.
+/// `workflow.list`, `wfrun.list`. The `item.*` commands are the Desktop's, reads too: they carry the user's text. Everything else that is not the hook's `runtime.event` is the Desktop's.
 pub fn need(cmd: &Command) -> Need {
     match cmd {
         // the first frame, and the one command that changes who a connection is (the gate lets it through, `serve` answers it)
@@ -110,7 +110,16 @@ pub fn need(cmd: &Command) -> Need {
         | Command::SecretStore(_)
         | Command::DesktopKeys(_)
         | Command::DesktopKeyAccept(_)
-        | Command::DesktopKeyRemove(_) => Need::Desktop,
+        | Command::DesktopKeyRemove(_)
+        | Command::ItemCreate(_)
+        | Command::ItemGet(_)
+        | Command::ItemList(_)
+        | Command::ItemEdit(_)
+        | Command::ItemMove(_)
+        | Command::ItemClose(_)
+        | Command::ItemBlock(_)
+        | Command::ItemLink(_)
+        | Command::ItemUnlink(_) => Need::Desktop,
     }
 }
 
@@ -176,6 +185,26 @@ mod tests {
         ];
         for c in &read {
             assert_eq!(need(c), Need::Read, "{c:?}");
+        }
+        // IKE-305: the nine commands of the Việc are the Desktop's, the reads too (they carry the user's text); a hook, an unproven Desktop and a
+        // read-only connection get none of them
+        let items = [
+            serde_json::json!({ "cmd": "item.create", "args": { "title": "x", "type": "task" } }),
+            serde_json::json!({ "cmd": "item.get", "args": { "id": "x" } }),
+            serde_json::json!({ "cmd": "item.list", "args": {} }),
+            serde_json::json!({ "cmd": "item.edit", "args": { "id": "x" } }),
+            serde_json::json!({ "cmd": "item.move", "args": { "id": "x", "to": "doing", "shownStatus": "todo", "shownRev": 1 } }),
+            serde_json::json!({ "cmd": "item.close", "args": { "id": "x", "shownStatus": "doing", "shownRev": 1 } }),
+            serde_json::json!({ "cmd": "item.block", "args": { "id": "x", "blocked": false } }),
+            serde_json::json!({ "cmd": "item.link", "args": { "item": "x", "task": "y" } }),
+            serde_json::json!({ "cmd": "item.unlink", "args": { "task": "y" } }),
+        ];
+        for c in items.iter().map(|j| cmd(j.clone())) {
+            assert_eq!(need(&c), Need::Desktop, "{c:?}");
+            assert_eq!(refusal(&Role::Desktop, &c), None);
+            assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));
+            assert_eq!(refusal(&Role::Read { unproven: false }, &c), Some(NEEDS_DESKTOP));
+            assert_eq!(refusal(&Role::Hook("ex-1".into()), &c), Some(HOOK_ONLY));
         }
         assert_eq!(need(&Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })), Need::Desktop);
         assert_eq!(need(&Command::Kill(SessionRef { session: "s".into() })), Need::Desktop);

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
+use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
 use super::workflow::{EvalStatsArgs, ExtInstall, HostLoadArgs, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
@@ -262,6 +263,27 @@ pub enum Command {
     DesktopKeyAccept(DesktopKeyRef),
     #[serde(rename = "desktop.key_remove")]
     DesktopKeyRemove(DesktopKeyRef),
+    // The Việc (IKE-305, cap "work_items"), the Desktop only: a piece of work that Lượt giao may be linked to.
+    #[serde(rename = "item.create")]
+    ItemCreate(ItemCreate),
+    #[serde(rename = "item.get")]
+    ItemGet(ItemGet),
+    #[serde(rename = "item.list")]
+    ItemList(ItemList),
+    #[serde(rename = "item.edit")]
+    ItemEdit(ItemEdit),
+    /// Every move but the close: the target has no `done`.
+    #[serde(rename = "item.move")]
+    ItemMove(ItemMove),
+    /// The one command that may write Xong.
+    #[serde(rename = "item.close")]
+    ItemClose(ItemClose),
+    #[serde(rename = "item.block")]
+    ItemBlock(ItemBlock),
+    #[serde(rename = "item.link")]
+    ItemLink(ItemLink),
+    #[serde(rename = "item.unlink")]
+    ItemUnlink(ItemUnlink),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -418,6 +440,8 @@ pub const CAP_EVAL_STATS: &str = "eval.stats";
 pub const CAP_NOTES: &str = "notes";
 /// `host.load` (IKE-243): the headless runs going on a host, for the Desktop to pick the least busy one.
 pub const CAP_HOST_LOAD: &str = "host.load";
+/// `item.*` (IKE-305): the Việc on the host, from a proven Desktop only.
+pub const CAP_WORK_ITEMS: &str = "work_items";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.
