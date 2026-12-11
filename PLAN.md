@@ -368,6 +368,14 @@ macOS build xong 2026-10-15 theo yêu cầu "làm tiếp phase mới". Windows c
   - Thêm id cho dòng cũ lúc đọc: mỗi lần đọc ra một id khác.
   
   Chi tiết: `docs/v0-2-ids-spec.md` mục 9 và 10.
+- Máy trạng thái của Việc, Lượt giao và agent (2026-12-11, IKE-281, quyết định của PM). Chi tiết và bảng: `docs/v0-4-state-machines-spec.md`.
+  - Quyết định của PM:
+    - Việc có sáu trạng thái: Chờ xếp, Chưa giao, Đang làm, Chờ duyệt, Xong, Đã hủy. "Mở lại" là hành động của người dùng, không phải trạng thái.
+    - Việc được chuyển sang Xong bởi Desktop đã chứng minh khóa và bởi điện thoại đã ghép cặp (không theo đề xuất "chỉ Desktop").
+    - Một lần chạy hỏng không đổi trạng thái Việc, chỉ hiện dấu "cần bạn". Quy tắc tự chuyển là tùy chọn, để sau.
+    - "Bị chặn" là một cờ kèm lý do, không phải trạng thái.
+  - Mặc định của EM và bảo mật, chưa hỏi PM: agent có hai thứ (khai báo và suy ra); không chuyển Việc sang Xong hoặc Đã hủy khi còn lần chạy; điện thoại chỉ được chốt Xong (Đã hủy và Mở lại thuộc Desktop); điện thoại cần PIN và được chốt từ Đang làm; một Xong do điện thoại chốt chưa được coi là duyệt cho quy tắc hay workflow sau này, trừ khi `decided_by = desktop`.
+  - Quy tắc giữ cho V1 trở đi: chỉ một hàm của host được ghi `done`, so sánh-và-ghi theo trạng thái và số phiên bản đã thấy, ghi ai chốt (id thiết bị hoặc vân tay khóa) trong cùng giao dịch; host từ chối chốt khi còn lần chạy, dưới khóa khởi chạy. Đây là việc của V1, không phải của V0.
 - Usage hiển thị theo token, không hiển thị tiền. Quota (đã dùng và còn lại, cửa sổ 5 giờ và 7 ngày) hiển thị trong dialog "Tài khoản & quota" theo quyết định 2026-11-16. Nguồn: endpoint usage của Anthropic với OAuth token của từng tài khoản, đúng cách Orca làm. Endpoint không có trong tài liệu công khai: nếu lỗi hoặc đổi, dialog báo "không lấy được quota" và không ảnh hưởng phần còn lại. Mỗi tài khoản được gọi tối đa một lần mỗi 5 phút, chỉ khi dialog mở. Footer không hiện quota.
 - Tracking dùng polling, không dùng file watcher.
 - PATH của tab lấy từ login shell (`zsh -ilc`), lấy một lần. App mở từ Finder không có PATH của nvm, nên `claude` không tìm thấy nếu không làm vậy.
