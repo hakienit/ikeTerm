@@ -48,6 +48,12 @@ Nút Terminal | Agents trên thanh trên mở trang Agents.
 - Task là việc giao cho host. Một task chạy một workflow; cổng duyệt giữa các chặng chờ bạn quyết định.
 - Dòng thời gian của host liệt kê mọi sự kiện, kèm chi phí theo ngày.
 
+Từ ngữ (bảng đầy đủ ở phần "Từ vựng" của trang Kiến trúc):
+
+- **Việc** là đơn vị việc bạn theo dõi, hôm nay là phiếu và thẻ trên board. **Lượt giao** là một lần giao việc cho agent, trong một thư mục, với một trần quyền; giao diện hôm nay còn ghi nó là "Task".
+- Một lượt giao gồm các **lần chạy**, đánh số lần 1, 2, 3. Terminal do host giữ là **phiên terminal**; cuộc trò chuyện Claude là **phiên Claude**.
+- **Đội** (nhóm agent) và **Giao lại** (agent giao việc cho agent khác) chưa có trong app; chúng đến ở các phase sau.
+
 Xem FRD Agents và FRD Runtime và điều phối.
 
 ## Framework: workflow, role, cổng duyệt

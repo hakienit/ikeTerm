@@ -63,7 +63,7 @@
 
 ## Mới nhất (2026-12-11): giai đoạn H (làm cứng) H2a đến H5 (IKE-271 đến IKE-277)
 
-H2a, H2b, H2c, H3 và H4 đã push, CI xanh cả ba nền tảng (H4 ở `e79eaec`). H5 (IKE-277: vai của kết nối host, credential riêng cho hook) đã build và soát, chưa commit tại thời điểm viết. Chi tiết: `docs/h2c-read-fence-spec.md`, `docs/h3-bot-approval-spec.md`, `docs/h4-key-store-spec.md`, `docs/h5-host-roles-spec.md`, và các `docs/h*-qa-steps.md` cho vòng QA cuối phase.
+H2a, H2b, H2c, H3 và H4 đã push, CI xanh cả ba nền tảng (H4 ở `e79eaec`). H5 (IKE-277: vai của kết nối host, credential riêng cho hook) đã push (`943fcbf`, CI xanh ở `89270be`); H6 (IKE-290) đã build, chờ owner tạo environment `release` trên GitHub rồi mới commit. Chi tiết: `docs/h2c-read-fence-spec.md`, `docs/h3-bot-approval-spec.md`, `docs/h4-key-store-spec.md`, `docs/h5-host-roles-spec.md`, và các `docs/h*-qa-steps.md` cho vòng QA cuối phase.
 
 - **Chưa đóng:** IKE-271 đến IKE-276 chờ lời của PM; IKE-272/273 chờ vòng QA push thật; IKE-299 (Linux Secret Service) mới chỉ có kế hoạch; H6 (IKE-290) chưa bắt đầu.
 - **Đừng chạy `npm run dev:relaunch` trước khi chép `~/.iketerm-dev/secrets.json` ra chỗ khác:** lần chạy đầu sẽ chuyển token thật vào keychain.

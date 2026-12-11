@@ -78,6 +78,50 @@ Một Desktop nói chuyện được với nhiều host: host của máy này, v
 4. Cổng duyệt giữa hai chặng chờ người dùng: Desktop gửi `gate.decide`, hoặc người dùng duyệt trên trang điện thoại.
 5. Mọi bước ghi vào `host.db` và nhật ký. Trang Agents đọc chúng để vẽ flow và dòng thời gian.
 
+## Từ vựng
+
+Mỗi từ dưới đây có một nghĩa, kèm tên trong code mà nó chỉ tới. Cột "Khớp với code hôm nay" ghi "chưa có" khi code chưa có thứ đó. Chữ ở cột cuối do chủ sản phẩm chốt ngày 2026-12-11. Chữ trên UI chỉ đổi ở phase dựng thứ đó: Việc ở V1, Đội ở V2, Giao lại ở V9.
+
+Tên lệnh, sự kiện, trường, cap và bảng không đổi, kể cả khi chữ ở đây gọi khác: `task.*` là tên wire của execution (lượt giao), `execution.*` là tên wire của attempt (lần chạy), và `PROTO` vẫn là 1.
+
+Cách viết: kiểu Rust và TypeScript là `Tên` kèm tệp; các thứ khác có tiền tố: `table:` trước tên bảng, `wire:` trước tên lệnh, `event:` trước tên sự kiện, `cap:` trước tên cap. Đường dẫn Rust tính từ `src-tauri/src/`. `node scripts/glossary.check.mjs` (trong `npm run check`) báo lỗi khi một tên không còn trong code.
+
+### Bảng từ
+
+| Từ | Tên v3.0 | Nghĩa | Khớp với code hôm nay | Chữ trên UI hôm nay | Chữ chốt |
+| -- | -------- | ----- | --------------------- | ------------------- | -------- |
+| **work item** | Task | Đơn vị việc người dùng theo dõi: có tiêu đề, trạng thái, việc cha (nếu có), người nhận và tiêu chí nghiệm thu; một hay nhiều execution làm nó. | **Chưa có.** Gần nhất, không cùng một thứ: `Ticket` (`src/lib/tickets.ts`) và `Card` (`src/lib/taskBoard.ts`), cả hai ở Desktop. Không có bảng, không có tên wire. | "Việc" (board phiếu và thẻ) | **Việc** |
+| **execution** | Execution | Một phần việc giao cho agent: mục tiêu, thư mục, trần quyền, và các lần chạy nó. | `Task` (`host_proto/task.rs`); `table:tasks`; `wire:task.create`, `wire:task.get`, `wire:task.list`, `wire:task.cancel`, `wire:task.watch`; `event:task.created`, `event:task.updated`; `cap:tasks`; trường `Execution.task_id`, `WorkflowRun.task_id`, `Plan.task_id`. | "Task" | **Lượt giao** (UI vẫn ghi "Task" cho tới khi V1 dựng Việc) |
+| **attempt** | Execution Attempt | Một lần chạy của một execution, đánh số 1, 2, 3; là cả hàng `Execution` hôm nay, không chỉ trường `Execution.attempt`. | `Execution` (`host_proto/task.rs`); `table:executions`; `wire:execution.start`, `wire:execution.cancel`; `event:execution.started`, `event:execution.running`, `event:execution.exited`, `event:execution.lost`. | "lần chạy" | **lần chạy**, hiện kèm số (lần 1, 2, 3) |
+| **session** | Runtime Session | Một terminal (PTY và tiến trình con) do host giữ, sống lâu hơn cửa sổ; một attempt chạy trên một session, và runtime (Claude) giữ id riêng của nó cho `--resume`. | `Session` (`host/session.rs`); `SessionInfo` (`host_proto/msg.rs`); `Execution.session`; `Execution.runtime_session`; `Execution.claude_session` (cũ hơn); `event:session.spawned`, `event:session.exited`. Không có bảng. | "phiên" (hôm nay) | **phiên terminal**; cuộc trò chuyện Claude là **phiên Claude**; phiên `--bg` là **phiên nền** |
+| **agent definition** | Agent Definition | Mô tả có tên, dùng lại được, của một agent: chỉ dẫn, model, effort, skill, đầu vào, đầu ra và khi nào được báo là xong. | `Role` (`host_proto/workflow.rs`); `table:wf_roles`; `wire:role.save`, `wire:role.list`, `wire:role.delete`; bản TypeScript `Role` (`src/lib/framework.ts`). Mới có một phần các trường của v3.0 mục 6.2. | "Role" | **Role** (giữ; tài liệu viết "agent definition" cho cùng thứ cho tới khi V2 thêm trường, lúc đó có thể xem lại) |
+| **team** | Team | Nhóm agent definition có tên, có một lead. | **Chưa có.** Tập role của một workflow là nhóm duy nhất hôm nay; chữ "team" trong `host_proto/workflow.rs` và `src/lib/framework.ts` chỉ là chú thích, không phải kiểu. | không có | **Đội** |
+| **delegation** | Delegation | Một agent giao một phần việc của nó cho agent khác, trong giới hạn agent cha đặt: phạm vi, cap, ngân sách, hạn, quy tắc xong. | **Chưa có** bản ghi riêng. Ba dạng một phần: bước của plan (`Step`, `PlanLink`, trong `host_proto/task.rs`); bước của workflow (`RunLink`); việc con do agent đề xuất (`host/tasks/subtask.rs`, trường `Task.origin`). `cap:delegation` phủ cổng duyệt và plan: xem bảng xung đột. | "Task con"; "Plan" | **Giao lại** |
+| **host** | Host (và Daemon: cùng một thứ ở đây) | Tiến trình `iketerm-host` của một thư mục dữ liệu, trên máy này hoặc máy khác, chạy terminal và attempt khi cửa sổ đóng. | `HostInfo` (`host_proto/auth.rs`); `RemoteHost` (`remote_hosts.rs`); `HostStatus` (`src/types.ts`); `HostRuntime` (`host/lifecycle.rs`); `Hello` (`host_proto/msg.rs`), `wire:hello`. Không có bảng. | "Host", "Host từ xa" | **Host** (giữ) |
+| workflow run (từ phụ) | Workflow Execution | Một lần chạy của một workflow: các chặng, bước và cổng duyệt; nó giữ một execution làm gốc. | `WorkflowRun` (`host_proto/workflow.rs`); `table:wf_runs`, `table:wf_run_stages`, `table:wf_run_steps`; `wire:wfrun.start`; `RunLink`. | "Quy trình {id}", "lần chạy quy trình" | **lần chạy quy trình** (giữ) |
+| run (từ phụ) | không có | Không phải từ được định nghĩa. Ở đây "run" chỉ là động từ hoặc một phần của "workflow run"; danh từ cho một đơn vị việc của agent là **attempt**. | `RunMode`, `RunState`, `RunOutcome`, `RunPhase`, `RunStage`, `RunStep`, `RunTrace` đặt tên cho các phần của một attempt hay của một workflow run, và giữ tên. | "lần chạy" | **lần chạy** chỉ cho attempt; workflow run là "lần chạy quy trình" |
+| task (từ phụ) | không có | Viết hoa "Task" chỉ cho `Task` của host; Task của v3.0 luôn là "work item". | xem bảng xung đột | "Task", "Việc" | work item là **Việc**, `Task` của host là **Lượt giao** |
+
+### Bảng xung đột
+
+Một từ đang chỉ nhiều thứ trong code hay UI hôm nay. Cột cuối ghi nghĩa duy nhất glossary giữ.
+
+| Từ | Nghĩa hôm nay | Bằng chứng | Quy tắc |
+| -- | ------------- | ---------- | ------- |
+| Task | (1) `Task` của host, v3.0 gọi là Execution | `Task` (`host_proto/task.rs`); UI "Task" ở `src/components/AgentsBoard.tsx` | tài liệu tiếng Anh viết "execution", tiếng Việt viết "lượt giao"; tên Rust vẫn là `Task` |
+| Task | (2) Task của v3.0, tức work item | `docs/product-goal-v3.0.md` mục 13.1; không có trong code | tiếng Anh viết "work item", tiếng Việt viết "Việc" |
+| Task | (3) UI tiếng Anh dịch "Việc" (phiếu hoặc thẻ) thành "Task" | `src/lib/en.ts` | "Việc" là chữ của work item; bản dịch "Task" cho "Việc" sửa khi V1 dựng work item |
+| Task | (4) văn bản người dùng gõ, `{{task}}` trong bước workflow | `src/lib/stageScript.ts` | "văn bản của bước"; không đổi |
+| Task | (5) lệnh nền của Claude, `BackgroundTask` (UI "Tác vụ nền") | `BackgroundTask` (`src/types.ts`); `src/components/TasksPanel.tsx` | không bao giờ gọi là "task": gọi "lệnh nền" |
+| Task | (6) công cụ `Task` của Claude Code, một lệnh gọi mở subagent | `src/lib/chatMessages.check.ts` | không phải chữ của ikeTerm; viết "Task tool" |
+| Run, "lần chạy" | một attempt (`Execution`) và một workflow run (`WorkflowRun`); `docs/guide/02-kien-truc.md` ở trên gọi cả hai là "lần chạy" | `src/components/HostTasksView.tsx`; `src/lib/en.ts` | "lần chạy", kèm số, là attempt; "lần chạy quy trình" là workflow run |
+| Session ("phiên" hôm nay) | (1) `Session`, một PTY của host; (2) cuộc trò chuyện Claude, có id (`AgentInfo.sessionId`, `PastSession`, `Execution.claude_session`); (3) `SavedSession`, bố cục tab đã lưu; (4) phiên `--bg` của Claude, `BackgroundSession` (UI "Phiên nền", hôm nay) | `Session` (`host/session.rs`); `AgentInfo` (`src/types.ts`); `PastSession` (`src/types.ts`); `SavedSession` (`src/lib/session.ts`); `BackgroundSession` (`src/types.ts`) | "session" chỉ nghĩa (1), viết **phiên terminal**; (2) là "runtime session", **phiên Claude**; (3) là "saved layout"; (4) là "background session", **phiên nền**. Văn bản và chữ UI mới không viết "phiên" đứng một mình |
+| Agent | (1) một Claude đang chạy trong tab (`AgentInfo`, UI "Agent cần bạn"); (2) tệp `.claude/agents` của repo (UI "Agent của repo"); (3) một `Role`; (4) một subagent (`Subagent`) | `AgentInfo` (`src/types.ts`); `Subagent` (`src/types.ts`); `src/lib/en.ts` | "agent" đứng một mình được dùng trong văn xuôi; một định nghĩa là "agent definition"; một agent đang chạy là "agent session", hoặc "agent instance" khi nó có (còn mở, D3) |
+| Role | (1) `Role` của workflow, tức cả Agent Definition của v3.0; (2) ở v3.0 mục 6.2, "Role" chỉ là một trường của Agent Definition; (3) vai của một cột board (UI "Vai trò"); (4) kiểu của chính host, có chạy thường trực hay không (UI "chưa có vai trò") | `Role` (`host_proto/workflow.rs`); `src/lib/en.ts` | "Role" là agent definition của hôm nay cho tới V2; (3) là "vai của cột"; (4) là "chế độ host" trong văn xuôi |
+| Team | (1) nhóm agent của v3.0; (2) chú thích gọi tập role của workflow là "team" (`host_proto/workflow.rs`, `src/lib/framework.ts`); (3) "team" của một issue ở tracker (`src/lib/linear.ts`); (4) đội phát triển của `.claude/agents` và CLAUDE.md | như đã nêu | "team", tức **Đội**, chỉ nghĩa (1); (3) là "team của tracker"; (4) là "đội dev" |
+| Delegation | (1) `cap:delegation` và chú thích "The delegation contract" trên `Grant` (`host_proto/task.rs`): trần quyền chủ sản phẩm cho một lần chạy, cộng plan và cổng duyệt; (2) v3.0 mục 7.3: agent giao việc cho agent khác | `Grant` (`host_proto/task.rs`); `Hello` (`host_proto/msg.rs`) | "delegation", tức **Giao lại**, chỉ nghĩa (2). Nghĩa (1) là "grant" trong văn xuôi; cap vẫn tên `delegation` trên wire |
+| Host | (1) tiến trình; (2) máy nó chạy trên; (3) `EventLog.host`, số tiến trình ghi là `host` trong phong bì sự kiện; (4) `Placement.host` (`local` hoặc một tên) | `EventLog` (`host/eventlog.rs`); `Placement` (`host_proto/task.rs`) | "host" chỉ nghĩa (1); (2) là "máy"; (3) là "pid của host", V0-3 thêm id host ổn định |
+
 ## Kiểm một thay đổi
 
 - Kiểu TypeScript: `npx tsc --noEmit`.
