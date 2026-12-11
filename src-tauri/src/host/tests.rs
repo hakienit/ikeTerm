@@ -579,9 +579,20 @@ mod service {
     }
 
     fn running(d: &std::path::Path, idle_ms: u64) -> HostRuntime {
-        let mut o = HostOptions::new(d);
-        o.idle = Duration::from_millis(idle_ms);
-        start(o).unwrap()
+        let begin = || {
+            let mut o = HostOptions::new(d);
+            o.idle = Duration::from_millis(idle_ms);
+            start(o)
+        };
+        // On Windows the threads of a host that ended in this process may hold its files or pipe a moment longer than `wait` says (a real host is
+        // another process and lets go on exit): a start that is refused for access waits for that, up to 5 s.
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            match begin() {
+                Err(StartError::Io(m)) if cfg!(windows) && m.contains("os error 5") && Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+                r => return r.unwrap(),
+            }
+        }
     }
 
     /// IKE-276 AC23b: the host's own start sequence (`lifecycle::start`) makes no call to the key store when the folder has no `secrets.json`
