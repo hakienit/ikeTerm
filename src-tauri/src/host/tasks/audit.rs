@@ -1182,7 +1182,7 @@ mod tests {
 
     #[test]
     fn a_readable_key_that_is_not_the_newest_rows_key_is_never_renewed_from() {
-        // a renewal whose key was never saved (the crash between its row and the save), then the owner's Keychain brings back the older key
+        // a renewal whose key was never saved (its row was committed first), then the owner's Keychain brings back the older key
         let r = rig("restored-key");
         let a = made(&r);
         let name = au::chain_key_name(&r.d.0);
@@ -1190,12 +1190,12 @@ mod tests {
         r.mem.remove(&name);
         let r = restart(r);
         r.mem.fail_sets(true);
-        let a = move_to(&r, &a, ItemTarget::Doing).unwrap();
+        move_to(&r, &a, ItemTarget::Doing).unwrap_err();
         r.mem.fail_sets(false);
         r.mem.put(&name, &older);
         let r = restart(r);
         let n = rows(&r).len();
-        move_to(&r, &a, ItemTarget::Review).unwrap();
+        move_to(&r, &a, ItemTarget::Doing).unwrap();
         let all = rows(&r);
         assert_eq!(all.len(), n + 1, "one row: the decision's own, no renewal and no restart row");
         assert!(all.last().unwrap().keyed);
@@ -1204,25 +1204,33 @@ mod tests {
     }
 
     #[test]
-    fn a_renewal_whose_key_could_not_be_saved_leaves_an_orphan_segment_the_next_renewal_names() {
+    fn a_renewal_whose_key_could_not_be_saved_signs_nothing_and_the_next_renewal_names_the_orphan() {
         let r = rig("orphan");
         let a = made(&r);
         let name = au::chain_key_name(&r.d.0);
         r.mem.remove(&name);
         let r = restart(r);
         r.mem.fail_sets(true);
-        // the row is committed first and the decision goes on keyed with the key in memory
-        let a = move_to(&r, &a, ItemTarget::Doing).unwrap();
-        assert_eq!(kinds(&r), ["key.created", "item.created", "key.renewed", "item.moved"]);
-        assert!(r.mem.value(&name).is_none(), "the key was not saved");
-        let v = verdict(&r);
-        assert_eq!((v.status, v.first_bad), (AuditStatus::CannotVerify, None), "{v:?}");
-        let a = move_to(&r, &a, ItemTarget::Review).unwrap();
-        assert_eq!(rows(&r).len(), 5, "no second renewal in the same process");
+        // the renewal row is committed first, the save fails: the decision is refused and the key is not kept
+        let e = move_to(&r, &a, ItemTarget::Doing).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::Forbidden, Refusal::Locked.text().as_str()));
+        assert_eq!(kinds(&r), ["key.created", "item.created", "key.renewed"]);
         let orphan = rows(&r)[2].key_id.clone().unwrap();
-        // a restart: the item is still missing, the next renewal names the orphan
+        // a stop is written unchained, and no further call is made
+        let calls = r.mem.calls().len();
+        r.t.item_block(&ItemBlock { id: a.id.clone(), blocked: true, reason: Some("r".into()) }, &by(&r)).unwrap();
+        assert!(!rows(&r).last().unwrap().keyed);
+        move_to(&r, &a, ItemTarget::Doing).unwrap_err();
+        assert_eq!(r.mem.calls().len(), calls, "the mark stands");
+        // a prune during the failure does not key a checkpoint with the unsaved key
+        let before = rows(&r);
+        assert!(matches!(r.t.audit_prune(SystemTime::now() + Duration::from_secs(800 * 86_400)).unwrap(), Some(Pruned::Refused(_))));
+        assert_eq!(rows(&r), before);
+        assert_eq!(rows(&r).iter().filter(|x| x.keyed && x.key_id.as_deref() == Some(orphan.as_str())).count(), 1, "only the renewal row itself is under the unsaved key");
+        assert!(r.mem.value(&name).is_none());
+        // the store saves again and "Thử lại" is pressed: one renewal, naming the orphan
         r.mem.fail_sets(false);
-        let r = restart(r);
+        r.t.audit_retry_for_tests();
         move_to(&r, &a, ItemTarget::Doing).unwrap();
         let all = rows(&r);
         let second = all.iter().filter(|x| x.kind == "key.renewed").nth(1).expect("a second renewal");
@@ -1230,14 +1238,24 @@ mod tests {
         assert!(r.mem.value(&name).is_some(), "and this time the key is saved");
         let v = verdict(&r);
         assert_eq!((v.status, v.first_bad), (AuditStatus::CannotVerify, None), "{v:?}");
-        assert!(why(&v).iter().all(|x| x.2 == "key_lost"), "{:?}", why(&v));
-        // one more restart: the saved key is readable and the table checks
+        assert!(why(&v).iter().all(|x| x.2 == "key_lost" || x.2 == "unchained_tail" || x.2 == "unvouched"), "{:?}", why(&v));
+        // a restart reads the saved key and renews nothing more
         let r = restart(r);
-        assert_eq!(verdict(&r).status, AuditStatus::CannotVerify);
         let b = r.t.store.item_get(&a.id).unwrap().unwrap();
         move_to(&r, &b, ItemTarget::Review).unwrap();
-        assert_eq!(kinds(&r).iter().filter(|k| *k == "key.renewed").count(), 2, "no third renewal");
-        assert!(rows(&r).last().unwrap().keyed);
+        assert_eq!(kinds(&r).iter().filter(|k| *k == "key.renewed").count(), 2);
+    }
+
+    #[test]
+    fn verify_calls_a_key_lost_only_after_two_reads() {
+        let r = rig("two-reads");
+        made(&r);
+        r.mem.remove(&au::chain_key_name(&r.d.0));
+        let r = restart(r);
+        let n = r.mem.calls().len();
+        let v = verdict(&r);
+        assert_eq!((v.status, why(&v)), (AuditStatus::CannotVerify, vec![(1, 2, "key_lost")]));
+        assert_eq!(r.mem.calls().len(), n + 2, "two reads");
     }
 
     #[test]

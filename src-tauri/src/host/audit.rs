@@ -744,9 +744,10 @@ impl Keeper {
     /// - First key: saved and read back, then its `key.created` row (a crash between leaves a key and no keyed row, which the next call answers
     ///   with `audit.restarted`).
     /// - Renewal: its `key.renewed` row (signed with the new key, outcome the key id of the newest keyed row) is committed first, in one
-    ///   transaction with the `audit.unvouched` rows that follow it, and only then is the key saved. If the save fails the key stays in memory for
-    ///   this process and the mark is set; the row is then an orphan segment, which the next renewal names. A key that is readable but not the
-    ///   newest row's is never renewed from (`signer`), so a table writer cannot make the host adopt a segment it forged.
+    ///   transaction with the `audit.unvouched` rows that follow it, and only then is the key saved. If the save fails the key is dropped, not
+    ///   cached, and the answer is unusable with the Unavailable mark: the row is an orphan segment of one row, which the next renewal (after
+    ///   "Thử lại" or a restart) names. A key that is readable but not the newest row's is never renewed from (`signer`), so a table writer cannot
+    ///   make the host adopt a segment it forged.
     fn make_key(&self, source: &KeySource, st: &mut KState, store: &Store, class: Class, kind: &str, outcome: Option<String>) -> Result<(Signer, Vec<Head>), SignerErr> {
         let mut b = [0u8; 32];
         getrandom::fill(&mut b).map_err(|e| SignerErr::Store(format!("host.db: no random key: {e}")))?;
@@ -756,10 +757,13 @@ impl Keeper {
         let mut heads = Vec::new();
         if kind == "key.renewed" {
             self.key_row(store, &s, kind, outcome.as_deref(), &mut heads)?;
-            st.key = Some(k.clone());
             if source.set(&self.dir, &self.name, &k.to_hex()).is_err() {
                 st.mark = Some((Cause::Unavailable, self.epoch()));
+                // the orphan row's head is logged by the stop-class `Signer`'s caller; a refused decision has no caller to log it, and a head
+                // that is not logged only weakens the tail check by one line
+                return self.unusable(source, class, Refusal::Locked).map(|(s, _)| (s, heads));
             }
+            st.key = Some(k);
             return Ok((s, heads));
         }
         // `set` saves, reads back and compares (`chain_key_set`): a value that did not come back is an error of the key store
@@ -814,7 +818,11 @@ impl Keeper {
                     KeyState::Unavailable
                 }
             },
-            Ok(None) => KeyState::Lost,
+            // lost only when a second answer agrees (9.5 rule 8), as `signer` asks before it renews
+            Ok(None) => match source.get(&self.dir, &self.name) {
+                Ok(None) => KeyState::Lost,
+                _ => KeyState::Unavailable,
+            },
             Err(e) => {
                 // `Other` from a read is an item that is not a key: marked like the damaged key `signer` finds
                 st.mark = Some((e.cause, epoch));
