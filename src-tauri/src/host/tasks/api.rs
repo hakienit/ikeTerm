@@ -485,6 +485,11 @@ impl Tasks {
         if r.kind == "run" && a.run.is_none() {
             return Err(err(ErrorCode::InvalidArgs, "a run is approved with how it runs (permissions, limits, model)"));
         }
+        // a request that will start a run waits when the record's key cannot be used (docs/v1-2-audit-spec.md 9.3): this is asked before the
+        // request is consumed, never for the kinds that write no audited row
+        if !matches!(r.kind.as_str(), "task" | "subtask" | "note") {
+            self.audit_signer(crate::host::audit::Class::Refused)?;
+        }
         if !self.store.api_request_move(&r.id, "pending", "approved", None, None).map_err(from_store)? {
             return Err(err(ErrorCode::Exists, format!("request {} is decided already", r.id)));
         }
@@ -732,6 +737,40 @@ mod tests {
         let r = t2.store.api_request(&keep).unwrap().unwrap();
         assert_eq!((r.state.as_str(), r.reason.is_some()), ("failed", true));
         assert_eq!(t2.store.api_request(&id).unwrap().unwrap().state, "approved", "one that was made stays approved");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-306 (AC12): with the key store locked, approving a request that starts a run is refused with the fixed text, before the request is
+    /// consumed: it keeps waiting, and no run or Lượt giao is made. It goes through once the key is back.
+    #[test]
+    fn a_run_request_keeps_waiting_while_the_key_store_is_locked() {
+        use crate::host::audit::{KeyMode, KeySource, MemKeys, NewRow, Refusal, Signer};
+        let (t, _, d) = rig("locked-run");
+        t.api_enable();
+        t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        let stage = Stage { id: "s1".into(), name: "s1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+        let wf = t.workflow_save(&Workflow { id: "wf-api".into(), name: "Flow".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        let run = token(&t, &["run"]);
+        let cwd = d.to_string_lossy().to_string();
+        let (st, body) = call(port(&t), "POST", "/v1/runs", Some(&run), Some(json!({ "workflow": wf.id, "task": "ship it", "ticket": "IKE-1", "cwd": cwd })));
+        assert_eq!(st, 202);
+        let id = body["request"]["id"].as_str().unwrap().to_string();
+        let mem = MemKeys::new();
+        t.audit_source_for_tests(KeySource::Mem(mem.clone()));
+        t.store.audit_write(&NewRow::of_audit("key.created", Some("keychain"), None), &Signer::test()).unwrap();
+        mem.put(&crate::host::audit::chain_key_name(&d), &"11".repeat(32));
+        mem.answer(KeyMode::Locked);
+        let how = WfRunStart { runtime: Some("fake".into()), ..Default::default() };
+        let tasks = t.list(&TaskList::default()).unwrap().len();
+        let e = t.api_request_approve(&ApiRequestApprove { id: id.clone(), run: Some(how.clone()) }, CLIENT_DESKTOP).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::Forbidden, Refusal::Locked.text().as_str()));
+        assert_eq!(t.store.api_request(&id).unwrap().unwrap().state, "pending", "it keeps waiting: not consumed, not failed");
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty() && t.list(&TaskList::default()).unwrap().len() == tasks, "no run and no Lượt giao");
+        mem.answer(KeyMode::Usable);
+        t.audit_retry_for_tests();
+        let done = t.api_request_approve(&ApiRequestApprove { id: id.clone(), run: Some(how) }, CLIENT_DESKTOP).unwrap();
+        assert_eq!(done.state, "approved");
+        assert_eq!(t.wfrun_list(&WfRunList::default()).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 

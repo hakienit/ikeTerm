@@ -18,6 +18,8 @@ pub use items::ItemDecider;
 #[cfg(test)]
 mod items_tests;
 #[cfg(test)]
+mod audit_tests;
+#[cfg(test)]
 mod engine_tests;
 mod monitors;
 mod orchestrator;
@@ -540,15 +542,19 @@ impl Tasks {
         if a.approve {
             self.refuse_unattended(by, "gate")?;
         }
+        // The record's key, before any lock of the decision (docs/v1-2-audit-spec.md 9.9): an approval is refused while the record cannot be kept,
+        // a "no" is always written.
+        let s = self.audit_signer(if a.approve { crate::host::audit::Class::Refused } else { crate::host::audit::Class::Stop })?;
         let gate = self.store.gate_get(&a.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, format!("no gate {}", a.id)))?;
         // a push gate's approval is bound to what was shown and to the folder, and starts the push (IKE-273)
         if gate.push.is_some() {
-            return self.push_decide(a, by);
+            return self.push_decide(a, by, &s);
         }
         let state = if a.approve { GateState::Approved } else { GateState::Rejected };
-        if !self.store.gate_decide(&gate.id, state, by).map_err(from_store)? {
+        if !self.store.gate_decide(&gate.id, state, by, &s).map_err(from_store)? {
             return Err(err(ErrorCode::Exists, format!("gate {} is decided already", gate.id)));
         }
+        self.audit_flush(&s);
         let gate = self.store.gate_get(&gate.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::Internal, "host.db: the gate is gone"))?;
         let task = self.task(&gate.task_id)?;
         self.announce_gate("gate.decided", &task, &gate);

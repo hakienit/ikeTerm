@@ -8,33 +8,65 @@ use rusqlite::Transaction;
 const COLUMNS: &str = "num, id, at, host_uid, kind, actor, decider_id, target_kind, target_id, item_id, task_id, execution_id, from_state, to_state, rev_before, rev_after, \
     outcome, keyed, key_id, cp_first, cp_last, cp_count, cp_link, prev, link";
 
+/// What a text column that holds anything else (a blob, a number, bytes that are no UTF-8) reads as: a value no row was ever written with, so the row
+/// no longer matches its link. A table that was edited by hand with the wrong type of value is then `broken` at that row, never an error of the reader.
+const WRONG_TYPE: &str = "\u{0}wrong type";
+
+fn txt(r: &rusqlite::Row, i: usize) -> rusqlite::Result<String> {
+    Ok(otxt(r, i)?.unwrap_or_else(|| WRONG_TYPE.to_string()))
+}
+
+fn otxt(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Option<String>> {
+    use rusqlite::types::ValueRef;
+    Ok(match r.get_ref(i)? {
+        ValueRef::Null => None,
+        ValueRef::Text(t) => Some(std::str::from_utf8(t).map_or_else(|_| WRONG_TYPE.to_string(), String::from)),
+        _ => Some(WRONG_TYPE.to_string()),
+    })
+}
+
+fn oint(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Option<i64>> {
+    use rusqlite::types::ValueRef;
+    Ok(match r.get_ref(i)? {
+        ValueRef::Null => None,
+        ValueRef::Integer(n) => Some(n),
+        _ => Some(i64::MIN),
+    })
+}
+
 fn read(r: &rusqlite::Row) -> rusqlite::Result<au::Row> {
+    // `keyed` is 0 or 1; anything else reads as unchained with a key id no row has, which is `broken` (the table's CHECK is what keeps it so)
+    let (keyed, wrong) = match oint(r, 17)? {
+        Some(1) => (true, false),
+        Some(0) => (false, false),
+        _ => (false, true),
+    };
     Ok(au::Row {
-        num: r.get(0)?,
-        id: r.get(1)?,
-        at: r.get(2)?,
-        host_uid: r.get(3)?,
-        kind: r.get(4)?,
-        actor: r.get(5)?,
-        decider_id: r.get(6)?,
-        target_kind: r.get(7)?,
-        target_id: r.get(8)?,
-        item_id: r.get(9)?,
-        task_id: r.get(10)?,
-        execution_id: r.get(11)?,
-        from_state: r.get(12)?,
-        to_state: r.get(13)?,
-        rev_before: r.get(14)?,
-        rev_after: r.get(15)?,
-        outcome: r.get(16)?,
-        keyed: r.get::<_, i64>(17)? == 1,
-        key_id: r.get(18)?,
-        cp_first: r.get(19)?,
-        cp_last: r.get(20)?,
-        cp_count: r.get(21)?,
-        cp_link: r.get(22)?,
-        prev: r.get(23)?,
-        link: r.get(24)?,
+        num: oint(r, 0)?.unwrap_or_default(),
+        id: txt(r, 1)?,
+        at: txt(r, 2)?,
+        host_uid: txt(r, 3)?,
+        kind: txt(r, 4)?,
+        actor: txt(r, 5)?,
+        decider_id: otxt(r, 6)?,
+        target_kind: txt(r, 7)?,
+        target_id: txt(r, 8)?,
+        item_id: otxt(r, 9)?,
+        task_id: otxt(r, 10)?,
+        execution_id: otxt(r, 11)?,
+        from_state: otxt(r, 12)?,
+        to_state: otxt(r, 13)?,
+        rev_before: oint(r, 14)?,
+        rev_after: oint(r, 15)?,
+        outcome: otxt(r, 16)?,
+        keyed,
+        key_id: if wrong { Some(WRONG_TYPE.to_string()) } else { otxt(r, 18)? },
+        cp_first: oint(r, 19)?,
+        cp_last: oint(r, 20)?,
+        cp_count: oint(r, 21)?,
+        cp_link: otxt(r, 22)?,
+        prev: txt(r, 23)?,
+        link: txt(r, 24)?,
     })
 }
 
@@ -107,7 +139,7 @@ fn vouch(tx: &Transaction, s: &Signer) -> Result<Vec<(i64, i64)>, String> {
         let mut q = tx
             .prepare("SELECT num, link FROM audit_log WHERE keyed = 0 AND num > (SELECT COALESCE(MAX(num), 0) FROM audit_log WHERE keyed = 1) ORDER BY num")
             .map_err(db_err)?;
-        q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?
+        q.query_map([], |r| Ok((oint(r, 0)?.unwrap_or_default(), txt(r, 1)?))).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?
     };
     let top: i64 = tx.query_row("SELECT COALESCE(MAX(num), 0) FROM audit_log", [], |r| r.get(0)).map_err(db_err)?;
     let strangers: Vec<i64> = tail.iter().filter(|(n, l)| written.get(n) != Some(l)).map(|(n, _)| *n).collect();
@@ -123,7 +155,7 @@ fn vouch(tx: &Transaction, s: &Signer) -> Result<Vec<(i64, i64)>, String> {
 
 fn insert(tx: &Transaction, n: &NewRow, s: &Signer) -> Result<(), String> {
     let (max, last): (i64, Option<String>) =
-        tx.query_row("SELECT COALESCE(MAX(num), 0), (SELECT link FROM audit_log ORDER BY num DESC LIMIT 1) FROM audit_log", [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
+        tx.query_row("SELECT COALESCE(MAX(num), 0), (SELECT link FROM audit_log ORDER BY num DESC LIMIT 1) FROM audit_log", [], |r| Ok((r.get(0)?, otxt(r, 1)?))).map_err(db_err)?;
     let opt = |v: &Option<String>| v.as_deref().map(au::clip);
     let (cp_first, cp_last, cp_count, cp_link) = match &n.cp {
         Some((a, b, c, l)) => (Some(*a), Some(*b), Some(*c), Some(l.clone()).filter(|l| !l.is_empty())),
@@ -195,7 +227,7 @@ impl Store {
     /// The route (`to_state`) the newest key row names; none when no key row is left.
     pub fn audit_last_key_route(&self) -> Result<Option<String>, String> {
         let c = self.conn.lock().unwrap();
-        Ok(c.query_row("SELECT to_state FROM audit_log WHERE keyed = 1 AND kind IN ('key.created', 'key.renewed', 'audit.restarted') ORDER BY num DESC LIMIT 1", [], |r| r.get::<_, Option<String>>(0))
+        Ok(c.query_row("SELECT to_state FROM audit_log WHERE keyed = 1 AND kind IN ('key.created', 'key.renewed', 'audit.restarted') ORDER BY num DESC LIMIT 1", [], |r| otxt(r, 0))
             .optional()
             .map_err(db_err)?
             .flatten())
@@ -204,7 +236,7 @@ impl Store {
     /// The key id of the newest keyed row.
     pub fn audit_newest_keyed_key_id(&self) -> Result<Option<String>, String> {
         let c = self.conn.lock().unwrap();
-        Ok(c.query_row("SELECT key_id FROM audit_log WHERE keyed = 1 ORDER BY num DESC LIMIT 1", [], |r| r.get::<_, Option<String>>(0)).optional().map_err(db_err)?.flatten())
+        Ok(c.query_row("SELECT key_id FROM audit_log WHERE keyed = 1 ORDER BY num DESC LIMIT 1", [], |r| otxt(r, 0)).optional().map_err(db_err)?.flatten())
     }
 
     /// One audit row of the audit's own (a key row), in a transaction of its own.
@@ -213,6 +245,29 @@ impl Store {
         let tx = c.transaction().map_err(db_err)?;
         append(&tx, n, s)?;
         commit(tx, s)
+    }
+
+    /// Whether the newest row is an unchained one written with no key store (the "no key store" mark): what the answers' flag reads, with no key-store call.
+    pub fn audit_newest_marked(&self) -> Result<bool, String> {
+        let c = self.conn.lock().unwrap();
+        let marked: Option<bool> = c
+            .query_row("SELECT keyed = 0 AND key_id IS ?1 FROM audit_log ORDER BY num DESC LIMIT 1", [NONE], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?;
+        Ok(marked.unwrap_or(false))
+    }
+
+    /// A page of rows for the reader (9.6), newest first: the rows numbered below `before`, optionally of one Việc, one target or one kind, at most
+    /// `limit`. A read; it changes no byte of the table.
+    pub fn audit_page(&self, before: Option<u64>, item: Option<&str>, target: Option<&str>, kind: Option<&str>, limit: usize) -> Result<Vec<au::Row>, String> {
+        let c = self.conn.lock().unwrap();
+        let before = before.map(|b| i64::try_from(b).unwrap_or(i64::MAX));
+        let mut q = c
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM audit_log WHERE (?1 IS NULL OR num < ?1) AND (?2 IS NULL OR item_id = ?2) AND (?3 IS NULL OR target_id = ?3) AND (?4 IS NULL OR kind = ?4) ORDER BY num DESC LIMIT ?5"
+            ))
+            .map_err(db_err)?;
+        q.query_map(params![before, item, target, kind, limit as i64], read).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)
     }
 
     /// Every row, in number order, for verify.

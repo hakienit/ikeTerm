@@ -548,7 +548,7 @@ fn a_push_gate_of_a_run_that_ended_is_not_approved() {
     fs_write(repo.path(), "c.txt", "new\n");
     let r = begin(&t, &repo, vec![stage("s1", "built", true)]);
     let g = the_gate(&t, &r);
-    t.store.gate_decide(&g.id, GateState::Approved, CLIENT_DESKTOP).unwrap();
+    t.store.gate_decide(&g.id, GateState::Approved, CLIENT_DESKTOP, &crate::host::audit::Signer::test()).unwrap();
     t.wfrun_cancel(&r.id).unwrap();
     assert!(t.store.gate_push_reopen(&g.id, g.push.as_ref().unwrap()).unwrap());
     assert_eq!(t.gate_decide_by(&bound(&g), "phone:Pixel").unwrap_err().code, ErrorCode::Exists);

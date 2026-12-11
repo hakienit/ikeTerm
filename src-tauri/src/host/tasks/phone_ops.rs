@@ -686,7 +686,7 @@ impl Tasks {
         };
         let Some((n, kind, id, line)) = found else { return stale() };
         let ended = match kind {
-            StopKind::Run => match self.wfrun_cancel(&id) {
+            StopKind::Run => match self.wfrun_cancel_by(&id, "discord") {
                 Ok(_) => false,
                 Err(e) if matches!(e.code, ErrorCode::Exists | ErrorCode::NotFound) => true,
                 Err(_) => return tr("Không dừng được; xem trong ikeTerm.", "It could not be stopped; look in ikeTerm."),
@@ -747,6 +747,9 @@ impl Tasks {
                 )
                 .to_string()
             })?;
+            // the record's key, after the fence check and before the request is consumed (docs/v1-2-audit-spec.md 9.3): while it cannot be kept
+            // the request keeps waiting, for the Desktop or for the key. Fixed words, never the key store's.
+            self.audit_signer(crate::host::audit::Class::Refused).map_err(|e| e.message)?;
         }
         // one approval: the second finds it decided
         if !matches!(self.store.api_request_move(&r.id, "pending", "approved", None, None), Ok(true)) {

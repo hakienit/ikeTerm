@@ -1056,7 +1056,7 @@ mod tests {
             body: "Line one\nLine two".into(),
             ..Default::default()
         };
-        let run = t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &task.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }).unwrap();
+        let run = t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &task.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap();
         let (g, _) = t.store.gate_ensure_stage(&task.id, &run.id, "s1", "Push", Some(&p)).unwrap();
         let (status, body) = get(port, "/v1/overview", &token);
         assert_eq!(status, 200, "{body}");

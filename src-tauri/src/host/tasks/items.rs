@@ -748,7 +748,7 @@ mod tests {
         assert_eq!(r.t.store.item_of_task(&plan_step.id).unwrap().as_deref(), Some(a.id.as_str()));
         r.t.store.wf_apply(&[role("dev")], &[flow()]).unwrap();
         let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
-        let run = r.t.store.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
+        let run = r.t.store.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &crate::host::audit::Signer::test()).unwrap();
         let run_step = r.t.store.task_create_for(&new, None, Some(&RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 }), &by).unwrap();
         assert_eq!(r.t.store.item_of_task(&run_step.id).unwrap().as_deref(), Some(a.id.as_str()));
         // a step is no root; a Lượt giao this host does not hold (one of a remote host) is not found

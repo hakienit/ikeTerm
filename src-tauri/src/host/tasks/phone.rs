@@ -1755,6 +1755,46 @@ mod tests {
         r.t.phone_stop();
     }
 
+    /// IKE-306 (AC12): with the key store locked a run approved on the phone is refused with the fixed text before the proposal is consumed (after
+    /// the fence check): it still waits, and no run is made. Once the key is back it starts, and its row names the actor `phone`, not the device.
+    #[test]
+    fn a_run_approved_on_the_phone_waits_while_the_key_store_is_locked() {
+        use crate::host::audit::{KeyMode, KeySource, MemKeys, NewRow, Refusal, Signer};
+        let dir = std::env::temp_dir().join(format!("iketerm-phone-run-locked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "ticket": "IKE-9", "cwd": dir.to_string_lossy() });
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = crate::host::runtime::Registry::new();
+        registry.register(Arc::new(Recorder(seen.clone())));
+        let r = rig_in("run-locked", proposer("", json!([run])), registry);
+        crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(r.t.store.dir());
+        r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
+        r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        allow(&r);
+        r.paired();
+        let mem = MemKeys::new();
+        r.t.audit_source_for_tests(KeySource::Mem(mem.clone()));
+        r.t.store.audit_write(&NewRow::of_audit("key.created", Some("keychain"), None), &Signer::test()).unwrap();
+        mem.put(&crate::host::audit::chain_key_name(&r.dir), &"11".repeat(32));
+        mem.answer(KeyMode::Locked);
+        r.say(USER, "ship it");
+        r.wait("the card", |r| r.sent().len() == 4);
+        let code = code_of(&r);
+        let said = approve(&r, &code);
+        assert_eq!(said, Refusal::Locked.text(), "the fixed words, never the key store's");
+        assert_eq!(r.t.store.phone_proposal_by_code(&code).unwrap().unwrap().state, "pending", "it still waits");
+        assert!(r.t.wfrun_list(&WfRunList::default()).unwrap().is_empty() && seen.lock().unwrap().is_empty());
+        mem.answer(KeyMode::Usable);
+        r.t.audit_retry_for_tests();
+        approve(&r, &code);
+        r.wait("started", |r| !r.t.wfrun_list(&WfRunList::default()).unwrap().is_empty());
+        let started = r.t.store.audit_rows().unwrap().into_iter().find(|x| x.kind == "wfrun.started").expect("the start is recorded");
+        assert_eq!((started.actor.as_str(), started.decider_id.as_deref()), ("phone", None));
+        r.t.phone_stop();
+    }
+
     #[test]
     fn where_no_fence_holds_a_run_approved_on_the_phone_is_refused_and_the_proposal_still_waits() {
         let dir = std::env::temp_dir().join(format!("iketerm-phone-unfenced-{}", std::process::id()));
@@ -2519,7 +2559,7 @@ mod tests {
     fn stopping_a_run_rejects_its_waiting_gate_as_the_host() {
         let (r, dir) = hold_rig("gate");
         let task = r.t.create(&NewTask { title: "Ship it".into(), prompt: "p".into(), cwd: dir.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
-        let run = r.t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-ship", name: "Ship", snapshot: "{}", task_id: &task.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }).unwrap();
+        let run = r.t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-ship", name: "Ship", snapshot: "{}", task_id: &task.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap();
         let (gate, _) = r.t.store.gate_ensure_stage(&task.id, &run.id, "s1", "Push", None).unwrap();
         std::fs::write(dir.join("work.txt"), "kept").unwrap();
         let list = command(&r, "dừng");

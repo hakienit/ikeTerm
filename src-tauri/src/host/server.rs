@@ -213,6 +213,15 @@ impl Server {
         }
     }
 
+    /// A Plan, run or audit command that may wait on the record's key (up to 5 seconds): answered off this connection's thread, so a terminal's
+    /// input on the same connection is never held; the Desktop is checked before the thread is made.
+    fn desk_off<T: Serialize + Send + 'static>(&self, out: &mpsc::Sender<Frame>, id: u64, name: &str, f: impl FnOnce(&Tasks, &str) -> Result<T, ErrorBody> + Send + 'static) -> Option<Response> {
+        match self.tasks().cloned().and_then(|t| t.desktop_only(name).map(|_| t)) {
+            Err(e) => Some(Response::from_error(id, e)),
+            Ok(t) => off_thread(out, id, move |who| answer(id, f(&t, &who)), name),
+        }
+    }
+
     /// Sends an event to every connected client.
     pub fn broadcast(&self, event: Event) {
         for c in self.conns.lock().unwrap().iter() {
@@ -320,6 +329,7 @@ impl Server {
                         CAP_SECRETS.to_string(),
                         CAP_ROLES.to_string(),
                         CAP_WORK_ITEMS.to_string(),
+                        CAP_AUDIT.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -458,8 +468,14 @@ impl Server {
             },
             Command::PlanPropose(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.refuse_step(&a.task)).and_then(|_| t.propose_plan(&a))).map(|execution| ExecutionOk { execution })),
             Command::PlanGet(a) => answer(id, self.tasks().and_then(|t| t.plan_get(&a.id)).map(|plan| PlanOk { plan })),
-            Command::PlanDecide(a) => answer(id, self.tasks().and_then(|t| t.decide_plan(&a, name)).map(|plan| PlanOk { plan })),
-            Command::PlanCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_plan(&a.id)).map(|plan| PlanOk { plan })),
+            Command::PlanDecide(a) => match self.desk_off(out, id, name, move |t, who| t.decide_plan(&a, who).map(|plan| PlanOk { plan })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::PlanCancel(a) => match self.desk_off(out, id, name, move |t, who| t.cancel_plan_by(&a.id, who).map(|plan| PlanOk { plan })) {
+                None => return,
+                Some(r) => r,
+            },
             Command::PlanList(a) => answer(id, self.tasks().and_then(|t| t.plan_list(&a)).map(|plans| PlanListOk { plans })),
             Command::RoleSave(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.role_save(&a))).map(|role| RoleOk { role })),
             Command::RoleList(_) => answer(id, self.tasks().and_then(|t| t.role_list()).map(|roles| RoleListOk { roles })),
@@ -485,25 +501,44 @@ impl Server {
             },
             Command::ExtensionRemove(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.extension_remove(&a.id))).map(|_| Empty {})),
             Command::FrameworkImport(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.framework_import(&a)))),
-            Command::WfRunStart(a) => answer(id, self.tasks().and_then(|t| t.wfrun_start(&a, name)).map(|run| WfRunOk { run })),
+            Command::WfRunStart(a) => match self.desk_off(out, id, name, move |t, who| t.wfrun_start(&a, who).map(|run| WfRunOk { run })) {
+                None => return,
+                Some(r) => r,
+            },
             Command::WfRunGet(a) => answer(id, self.tasks().and_then(|t| t.wfrun_get(&a.id)).map(|run| WfRunOk { run })),
             Command::WfRunList(a) => answer(id, self.tasks().and_then(|t| t.wfrun_list(&a)).map(|runs| WfRunListOk { runs })),
-            Command::WfRunDelete(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.wfrun_delete(&a.id))).map(|_| Empty {})),
-            Command::WfRunCancel(a) => answer(id, self.tasks().and_then(|t| t.wfrun_cancel(&a.id)).map(|run| WfRunOk { run })),
+            Command::WfRunDelete(a) => match self.desk_off(out, id, name, move |t, who| t.wfrun_delete_by(&a.id, who).map(|_| Empty {})) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::WfRunCancel(a) => match self.desk_off(out, id, name, move |t, who| t.wfrun_cancel_by(&a.id, who).map(|run| WfRunOk { run })) {
+                None => return,
+                Some(r) => r,
+            },
             Command::NoteList(a) => answer(id, self.tasks().and_then(|t| t.note_list(&a, name))),
             Command::NoteAdd(a) => answer(id, self.tasks().and_then(|t| t.note_add(&a, name)).map(|note| NoteOk { note })),
             Command::NoteUpdate(a) => answer(id, self.tasks().and_then(|t| t.note_update(&a, name)).map(|note| NoteOk { note })),
             Command::NoteDelete(a) => answer(id, self.tasks().and_then(|t| t.note_delete(&a.id, name)).map(|()| Empty {})),
             Command::HostLoad(a) => answer(id, self.tasks().and_then(|t| t.host_load(&a, name))),
             Command::EvalStats(a) => answer(id, self.tasks().and_then(|t| t.eval_stats(&a, name))),
-            Command::WfRunResume(a) => answer(id, self.tasks().and_then(|t| t.wfrun_resume(&a.id, name)).map(|run| WfRunOk { run })),
-            Command::WfRunStageDone(a) => answer(id, self.tasks().and_then(|t| t.wfrun_stage_done(&a, name)).map(|run| WfRunOk { run })),
+            Command::WfRunResume(a) => match self.desk_off(out, id, name, move |t, who| t.wfrun_resume(&a.id, who).map(|run| WfRunOk { run })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::WfRunStageDone(a) => match self.desk_off(out, id, name, move |t, who| t.wfrun_stage_done(&a, who).map(|run| WfRunOk { run })) {
+                None => return,
+                Some(r) => r,
+            },
             Command::ApiTokenCreate(a) => answer(id, self.tasks().and_then(|t| t.api_token_create(&a, name))),
             Command::ApiTokenList(_) => answer(id, self.tasks().and_then(|t| t.api_token_list(name))),
             Command::ApiTokenRevoke(a) => answer(id, self.tasks().and_then(|t| t.api_token_revoke(&a.id, name)).map(|_| Empty {})),
             Command::ApiRequestList(a) => answer(id, self.tasks().and_then(|t| t.api_request_list(&a, name)).map(|requests| ApiRequestListOk { requests })),
             Command::ApiRequestGet(a) => answer(id, self.tasks().and_then(|t| t.api_request_get(&a.id, name)).map(|request| ApiRequestOk { request })),
-            Command::ApiRequestApprove(a) => answer(id, self.tasks().and_then(|t| t.api_request_approve(&a, name)).map(|request| ApiRequestOk { request })),
+            // a request that starts a run waits on the record's key first (up to 5 seconds): off this connection's thread
+            Command::ApiRequestApprove(a) => match self.desk_off(out, id, name, move |t, who| t.api_request_approve(&a, who).map(|request| ApiRequestOk { request })) {
+                None => return,
+                Some(r) => r,
+            },
             Command::MonitorList(_) => answer(id, self.tasks().and_then(|t| t.monitor_list(name)).map(|monitors| HostMonitorsOk { monitors })),
             Command::MonitorSave(a) => answer(id, self.tasks().and_then(|t| t.monitor_save(&a, name)).map(|monitor| HostMonitorOk { monitor })),
             Command::MonitorDelete(a) => answer(id, self.tasks().and_then(|t| t.monitor_delete(&a.id, name)).map(|_| Empty {})),
@@ -592,6 +627,15 @@ impl Server {
                 Some(r) => r,
             },
             Command::ItemUnlink(a) => match self.item_off(out, id, key, name, move |t, d| t.item_unlink(&a, d).map(|_| Empty {})) {
+                None => return,
+                Some(r) => r,
+            },
+            // the audit record (IKE-306, cap "audit"): verify reads the event log and may wait on the key store, so both are off this thread
+            Command::AuditList(a) => match self.desk_off(out, id, name, move |t, who| t.audit_list(&a, who)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::AuditVerify(_) => match self.desk_off(out, id, name, move |t, who| t.audit_verify(who)) {
                 None => return,
                 Some(r) => r,
             },

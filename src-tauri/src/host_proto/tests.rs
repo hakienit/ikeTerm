@@ -850,6 +850,27 @@ fn roles_change_no_field_of_the_hello_and_a_host_without_the_cap_is_read_as_befo
     assert!(serde_json::from_value::<HelloOk>(json!({ "proto": 1, "hostVersion": "x", "pid": 1, "sessions": [], "caps": ["roles", "from-the-future"] })).is_ok());
 }
 
+/// IKE-306: the two reader commands of the audit record have the wire shape of the spec and come back equal; `audit.list` refuses a field it does
+/// not know; the cap is `audit`; `PROTO` stays 1 and no existing type gained a field.
+#[test]
+fn the_two_commands_of_the_audit_record_have_their_wire_shape_and_refuse_a_field_they_do_not_know() {
+    assert_eq!(PROTO, 1);
+    assert_eq!(CAP_AUDIT, "audit");
+    let cases = [
+        json!({ "cmd": "audit.list", "args": { "limit": 20, "before": 9, "item": "wi-1", "target": "gt-1", "kind": "gate.decided" } }),
+        json!({ "cmd": "audit.list", "args": {} }),
+        json!({ "cmd": "audit.verify", "args": {} }),
+    ];
+    for c in &cases {
+        let cmd: Command = serde_json::from_value(c.clone()).unwrap_or_else(|e| panic!("{c}: {e}"));
+        assert_eq!(&serde_json::to_value(&cmd).unwrap()["cmd"], &c["cmd"]);
+        roundtrip(req(1, cmd));
+    }
+    let mut extra = cases[0].clone();
+    extra["args"]["key"] = json!("x");
+    assert!(serde_json::from_value::<Command>(extra).is_err(), "a field the host does not know is refused, not dropped");
+}
+
 /// IKE-305: the nine commands of the Việc have the wire shape of the spec and come back equal; every args type refuses a field it does not
 /// know; the target of a move has no `done`; `PROTO` stays 1.
 #[test]

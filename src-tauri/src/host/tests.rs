@@ -1791,7 +1791,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2687,7 +2687,7 @@ mod service {
         assert_eq!(keys, ["caps", "hostUid", "hostVersion", "nonce", "pid", "proto", "runtimes", "sessions"]);
         assert_eq!((data["proto"].clone(), data["pid"].clone(), data["sessions"].clone()), (serde_json::json!(1), serde_json::json!(std::process::id()), serde_json::json!([])));
         assert_eq!(data["hostUid"], uid_file(&d).as_str());
-        // the caps are the ones of before and the new one (IKE-305); an older Desktop ignores a cap it does not know
+        // the caps are the ones of before and the new ones (IKE-305, IKE-306); an older Desktop ignores a cap it does not know
         let mut caps: Vec<String> = data["caps"].as_array().unwrap().iter().filter_map(|c| c.as_str().map(String::from)).collect();
         caps.sort();
         let mut before: Vec<&str> = vec!["tasks", "runtime", "delegation", "workflows", "extensions", "sandbox", "wfrun.resume", "eval.stats", "notes", "host.load", "desktop.proof", "events.page", "queue", "monitors", "review", "webhook", "secrets", "roles"];
@@ -2695,8 +2695,9 @@ mod service {
             before.extend(["api", "phone", "phone.approve", "phone.web"]);
         }
         before.push(CAP_WORK_ITEMS);
+        before.push(CAP_AUDIT);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones and `work_items`");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items` and `audit`");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -3222,6 +3223,92 @@ mod service {
         let (_, r) = Raw::open_proto(&d, "desktop", &token, PROTO + 1);
         assert_eq!(refusal(&r).0, ErrorCode::ProtoMismatch);
         wait_until(5, "the idle host to be told to end", || rig.server.shutdown.lock().unwrap().is_some());
+        rig.end();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A host on a socket over `tasks` whose key store is the stand-in `keys`; the Desktop proves its key on a raw connection, as an older release did.
+    fn raw_desktop_over_a_stand_in_key_store(name: &str, keys: &Arc<crate::host::audit::MemKeys>) -> (Rig, Arc<super::super::tasks::Tasks>, Raw) {
+        use super::super::eventlog::EventLog;
+        use super::super::store::Store;
+        let d = dir(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("sandbox.json"), r#"{"off":true,"domains":[]}"#).unwrap();
+        let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+        let log = EventLog::open(&d.join("events"), std::process::id()).unwrap();
+        let tasks = super::super::tasks::Tasks::new(Store::open(&d).unwrap(), log.clone(), host.clone());
+        tasks.audit_source_for_tests(crate::host::audit::KeySource::Mem(keys.clone()));
+        let rig = rig_serving(d.clone(), host, log, tasks.clone());
+        let (mut raw, hello) = Raw::open(&d, "desktop", &host_token(&d));
+        let nonce = hello.data.unwrap()["nonce"].as_str().unwrap().to_string();
+        let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+        let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
+        assert_eq!(proof.data.unwrap()["accepted"], true);
+        (rig, tasks, raw)
+    }
+
+    fn held_gate(tasks: &super::super::tasks::Tasks, d: &std::path::Path) -> String {
+        let t = tasks.create(&NewTask { title: "Held".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+        super::super::store::Store::open(d).unwrap().gate_ensure(&t.id, GateKind::BeforeRun, None).unwrap().0.id
+    }
+
+    /// AC30 (IKE-306), the locked half: with a usable key an old Desktop's gate approval works (the test above); with a locked key store it is
+    /// refused with the existing code `forbidden` and the fixed text, and a rejection is still written, unchained.
+    #[test]
+    fn an_old_desktops_gate_approval_is_refused_with_the_existing_code_while_the_key_store_is_locked_and_a_no_is_written() {
+        let keys = crate::host::audit::MemKeys::new();
+        keys.answer(crate::host::audit::KeyMode::Locked);
+        let (rig, tasks, mut raw) = raw_desktop_over_a_stand_in_key_store("roles-old-lock", &keys);
+        let d = rig.d.clone();
+        let (yes, no) = (held_gate(&tasks, &d), held_gate(&tasks, &d));
+        let refused = raw.send_json(serde_json::json!({ "cmd": "gate.decide", "args": { "id": yes, "approve": true } }));
+        let (code, message) = refusal(&refused);
+        assert_eq!(code, ErrorCode::Forbidden);
+        let locked_vi = "Keychain đang khóa nên chưa ghi được dấu vết; quyết định này bị từ chối. Mở khóa máy Mac rồi bấm Thử lại trong Cài đặt.";
+        let locked_en = "The Keychain is locked, so the decision cannot be recorded and is refused. Unlock the Mac, then press Thử lại in Settings.";
+        assert!(message == locked_vi || message == locked_en, "{message}");
+        assert_eq!(super::super::store::Store::open(&d).unwrap().gate_get(&yes).unwrap().unwrap().state, GateState::Pending, "nothing is approved");
+        let said_no = raw.send_json(serde_json::json!({ "cmd": "gate.decide", "args": { "id": no, "approve": false } }));
+        assert!(said_no.ok, "{said_no:?}");
+        let rows: Vec<(String, i64, Option<String>)> = rusqlite::Connection::open(d.join("host.db"))
+            .unwrap()
+            .prepare("SELECT kind, keyed, key_id FROM audit_log ORDER BY num")
+            .unwrap()
+            .query_map([], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect();
+        assert_eq!(rows, vec![("gate.decided".to_string(), 0, None)], "one unchained row, for the no");
+        rig.end();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC34 (IKE-306): while an audited command waits on the key store, a terminal write on the same connection is answered at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_write_is_answered_while_an_audited_command_waits_on_the_key_store() {
+        let keys = crate::host::audit::MemKeys::new();
+        keys.hang_for(Duration::from_secs(3));
+        keys.answer(crate::host::audit::KeyMode::Hang);
+        let (rig, tasks, mut raw) = raw_desktop_over_a_stand_in_key_store("roles-old-hang", &keys);
+        let d = rig.d.clone();
+        let gate = held_gate(&tasks, &d);
+        let spawned = raw.send_json(serde_json::json!({ "cmd": "spawn", "args": { "session": "hang-1", "cols": 80, "rows": 24, "argv": ["sh", "-c", "sleep 60"], "cwd": null, "env": {}, "envRemove": [] } }));
+        assert!(spawned.ok, "{spawned:?}");
+        // the approval first, then the write, on the one connection; the answer to the write must not wait for the key store
+        let (gate_id, write_id) = (raw.next, raw.next + 1);
+        raw.next += 2;
+        let started = Instant::now();
+        write_frame(&mut &raw.stream, &Frame::Req(Request { id: gate_id, cmd: Command::GateDecide(GateDecide { id: gate.clone(), approve: true, ..Default::default() }) })).unwrap();
+        write_frame(&mut &raw.stream, &Frame::Req(Request { id: write_id, cmd: Command::Write(Write { session: "hang-1".into(), data: "x".into() }) })).unwrap();
+        let wrote = raw.read(write_id);
+        let waited = started.elapsed();
+        assert!(wrote.ok, "{wrote:?}");
+        assert!(waited < Duration::from_millis(1500), "the write waited {waited:?} behind the audited command");
+        let decided = raw.read(gate_id);
+        assert!(started.elapsed() >= Duration::from_millis(2500), "the key store did hang for the approval");
+        assert_eq!(refusal(&decided).0, ErrorCode::Forbidden);
+        let _ = raw.send_json(serde_json::json!({ "cmd": "kill", "args": { "session": "hang-1" } }));
         rig.end();
         let _ = std::fs::remove_dir_all(&d);
     }

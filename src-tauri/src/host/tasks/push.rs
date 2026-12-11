@@ -98,7 +98,7 @@ impl Tasks {
 
     /// The decision on a push gate (from `gate_decide_by`, which checked `refuse_unattended` for an approval). See the module. The folder is
     /// read without the lock (one slow folder must not hold every gate); what was read is written only if the gate did not change meanwhile.
-    pub(super) fn push_decide(&self, a: &GateDecide, by: &str) -> Result<Gate, ErrorBody> {
+    pub(super) fn push_decide(&self, a: &GateDecide, by: &str, s: &crate::host::audit::Signer) -> Result<Gate, ErrorBody> {
         let (gate, mut p) = self.push_gate(&a.id)?;
         if gate.state != GateState::Pending {
             return Err(decided(&gate.id));
@@ -137,14 +137,16 @@ impl Tasks {
             }
             // pushing, with the decision, in one change
             (p.pushing, p.error) = (true, None);
-            if !self.store.gate_decide_push(&gate.id, GateState::Approved, by, &p).map_err(from_store)? {
+            if !self.store.gate_decide_push(&gate.id, GateState::Approved, by, &p, s).map_err(from_store)? {
                 return Err(decided(&gate.id));
             }
+            self.audit_flush(s);
         } else {
             let _one = self.push.lock.lock().unwrap_or_else(|e| e.into_inner());
-            if !self.store.gate_decide(&gate.id, GateState::Rejected, by).map_err(from_store)? {
+            if !self.store.gate_decide(&gate.id, GateState::Rejected, by, s).map_err(from_store)? {
                 return Err(decided(&gate.id));
             }
+            self.audit_flush(s);
         }
         let gate = self.store.gate_get(&gate.id).map_err(from_store)?.ok_or_else(|| err(ErrorCode::Internal, "host.db: the gate is gone"))?;
         self.announce_gate("gate.decided", &task, &gate);

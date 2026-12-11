@@ -867,6 +867,11 @@ fn a_real_claude_runs_a_workflow_on_the_host_behind_a_real_ssh() {
     use iketerm_lib::host::remote;
     let mut cmd: Vec<String> = serde_json::from_str(&std::env::var("QA_SSH").expect("QA_SSH")).unwrap();
     let d = dir("realclaude");
+    // IKE-306 (AC9b): the remote host runs under the sshd login, so the temporary HOME of `dir` does not reach it, and a real `claude` needs the
+    // real login. The audit chain is kept off the real login keychain another way: the data folder holds the file switch (macOS: no chain
+    // route; Windows and Linux have none anyway). The start is then recorded unchained and marked "no key store", and no keychain item is made.
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("secrets.mode"), "file\n").unwrap();
     cmd.push(format!("{} proxy --data-dir {}", env!("CARGO_BIN_EXE_iketerm-host"), d.display()));
     let c = remote::connect(&remote::HostSpec { ssh_command: Some(cmd), ..Default::default() }, Duration::from_secs(30)).expect("host through ssh");
     assert!(c.hello.runtimes.iter().any(|r| r == "claude"), "the host found no claude: {:?}", c.hello.runtimes);
@@ -904,6 +909,18 @@ fn a_real_claude_runs_a_workflow_on_the_host_behind_a_real_ssh() {
         println!("{}: {:?} note {:?}", p.id, p.state, p.note);
     }
     assert_eq!(got.state, RunState::Done, "{got:?}");
+    // the start was not refused for want of a key, and its row is unchained and marked: no key row, no key made, nothing in a key store
+    let db = rusqlite::Connection::open_with_flags(d.join("host.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let audit: Vec<(String, i64, Option<String>)> = db
+        .prepare("SELECT kind, keyed, key_id FROM audit_log ORDER BY num")
+        .unwrap()
+        .query_map([], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))
+        .unwrap()
+        .map(|x| x.unwrap())
+        .collect();
+    assert_eq!(audit.first().map(|a| a.0.as_str()), Some("wfrun.started"), "{audit:?}");
+    assert!(audit.iter().all(|(k, keyed, key)| *keyed == 0 && key.as_deref() == Some("none") && !k.starts_with("key.")), "every row unchained and marked `none`, no key row: {audit:?}");
+    assert!(!d.join("secrets.json").exists(), "no chain key in a file");
     let pid = c.hello.pid;
     drop(c);
     let _ = HostClient::connect(d.as_path()).unwrap();

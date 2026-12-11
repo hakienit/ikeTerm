@@ -1062,6 +1062,80 @@ pub fn flag(st: &SandboxState, windows: bool, key_kind: &str) -> AuditFlag {
     AuditFlag { tamper_evident: reasons.is_empty(), reasons, key_kind: key_kind.into() }
 }
 
+/// What the scan tests of the crate read (AC6, AC11c, AC25): the code that ships, every `.rs` file but the test files, with comment lines and
+/// the bodies of inline test modules cut. A `mod x;` declaration cuts nothing: the first version cut a file at the first `#[cfg(test)] mod` of any
+/// kind and so never read most of `host/tasks.rs`.
+#[cfg(test)]
+pub(crate) mod scan {
+    use std::path::Path;
+
+    /// `src` without its inline test modules (`#[cfg(test)]` then `mod name {` up to the `}` that closes it at column 0).
+    pub fn production(src: &str) -> String {
+        let lines: Vec<&str> = src.lines().collect();
+        let (mut out, mut i) = (String::new(), 0);
+        while i < lines.len() {
+            let inline = lines[i].trim() == "#[cfg(test)]"
+                && lines.get(i + 1).is_some_and(|n| {
+                    let n = n.trim_start();
+                    let n = n.strip_prefix("pub(crate) ").or_else(|| n.strip_prefix("pub ")).unwrap_or(n);
+                    n.starts_with("mod ") && n.trim_end().ends_with('{')
+                });
+            if inline {
+                i += 2;
+                while i < lines.len() && lines[i] != "}" {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            out.push_str(lines[i]);
+            out.push('\n');
+            i += 1;
+        }
+        out
+    }
+
+    /// Every production file of the crate as `(path under src, text)`.
+    pub fn production_all() -> Vec<(String, String)> {
+        fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, root, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+                    if rel.ends_with("tests.rs") || rel.ends_with("_tests.rs") || rel.contains("/tests/") || rel.contains("testdata") {
+                        continue;
+                    }
+                    let text: String = std::fs::read_to_string(&p).unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| format!("{l}\n")).collect();
+                    out.push((rel, production(&text)));
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut out = vec![];
+        walk(&root, &root, &mut out);
+        out
+    }
+
+    /// What breaks the rule of the audit table in `files`: one `INSERT` (in `host/store/audit.rs`), one `DELETE`, no `UPDATE`, no other statement.
+    /// The statements are put together here, so this file holds none of them as text for another scan to count.
+    pub fn table_problems(files: &[(String, String)]) -> Vec<String> {
+        let t = "audit_log";
+        let at = |pat: &str| -> Vec<String> { files.iter().flat_map(|(p, s)| s.matches(pat).map(move |_| p.clone())).collect() };
+        let mut bad = vec![];
+        for (pat, only) in [(format!("INTO {t}"), Some("host/store/audit.rs")), (format!("DELETE FROM {t}"), Some("host/store/audit.rs")), (format!("UPDATE {t}"), None), (format!("ALTER TABLE {t}"), None), (format!("DROP TABLE {t}"), None)] {
+            let found = at(&pat);
+            let want: Vec<String> = only.map(String::from).into_iter().collect();
+            // the one statement is made once, from a format string over the column list: its text is `INTO audit_log (`
+            if found != want {
+                bad.push(format!("{pat}: found in {found:?}, expected {want:?}"));
+            }
+        }
+        bad
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1314,34 +1388,12 @@ mod tests {
         assert!(v.contains("Keychain Access") && e.contains("Keychain Access") && !v.contains("Thử lại") && !e.contains("Thử lại"), "the way out is the Keychain Access app");
     }
 
-    /// The non-comment source of the crate: every `.rs` file but the tests of the crate.
-    fn sources() -> Vec<(String, String)> {
-        fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
-            for e in std::fs::read_dir(dir).unwrap().flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    walk(&p, root, out);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
-                    let text: String = std::fs::read_to_string(&p).unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| format!("{l}\n")).collect();
-                    out.push((rel, text));
-                }
-            }
-        }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut out = vec![];
-        walk(&root, &root, &mut out);
-        out
-    }
-
-    fn production(src: &str) -> &str {
-        src.split("#[cfg(test)]\nmod ").next().unwrap_or(src)
-    }
+    use super::scan::{production_all as sources, table_problems};
 
     #[test]
     fn only_the_audit_module_calls_chain_key() {
         for name in ["chain_key_get(", "chain_key_set("] {
-            let at: Vec<String> = sources().into_iter().filter(|(p, s)| production(s).contains(name) && !p.starts_with("keychain")).map(|(p, _)| p).collect();
+            let at: Vec<String> = sources().into_iter().filter(|(p, s)| s.contains(name) && !p.starts_with("keychain")).map(|(p, _)| p).collect();
             assert_eq!(at, ["host/audit.rs"], "{name}");
         }
     }
@@ -1349,17 +1401,23 @@ mod tests {
     /// The statements on the audit table in the code that ships: one insert, one delete, no update, no other way to change a row.
     #[test]
     fn the_audit_table_has_one_insert_one_delete_and_no_update() {
-        let prod: Vec<(String, String)> = sources()
-            .into_iter()
-            .filter(|(p, _)| !p.ends_with("tests.rs") && !p.contains("/tests/") && !p.contains("testdata"))
-            .map(|(p, s)| (p, production(&s).to_string()))
-            .collect();
-        let at = |pat: &str| -> Vec<String> { prod.iter().flat_map(|(p, s)| s.matches(pat).map(move |_| p.clone())).collect() };
-        assert_eq!(at("INTO audit_log"), ["host/store/audit.rs"], "the one insert (an INSERT OR REPLACE is an insert too)");
-        assert_eq!(at("DELETE FROM audit_log"), ["host/store/audit.rs"], "the prune's one delete");
-        for pat in ["UPDATE audit_log", "ALTER TABLE audit_log", "DROP TABLE audit_log", "DELETE FROM audit_log_"] {
-            assert!(at(pat).is_empty(), "{pat}: {:?}", at(pat));
-        }
+        assert_eq!(table_problems(&sources()), Vec::<String>::new());
+    }
+
+    /// The scan reads a file past a `mod x;` line: a statement planted after one is seen (the first version cut the file at such a line and never read
+    /// the rest of `host/tasks.rs`), and the body of an inline test block is not.
+    #[test]
+    fn the_scans_read_past_a_declared_test_module_and_skip_an_inline_one() {
+        use super::scan::production;
+        let planted = "#[cfg(test)]\nmod items_tests;\n#[cfg(test)]\nmod audit_tests;\nfn evil(c: &Connection) {\n    c.execute(\"INSERT INTO audit_log (num) VALUES (1)\", []);\n    chain_key_get(d, n);\n}\n";
+        let mut all = sources();
+        all.push(("host/tasks.rs".into(), production(planted)));
+        let bad = table_problems(&all);
+        assert!(bad.iter().any(|b| b.contains("INTO audit_log")), "{bad:?}");
+        assert!(production(planted).contains("chain_key_get("), "the code after `mod x;` is kept");
+        let inline = "fn real() {}\n#[cfg(test)]\nmod tests {\n    fn t() { \"INSERT INTO audit_log\"; }\n}\nfn after() { \"kept\"; }\n";
+        let kept = production(inline);
+        assert!(!kept.contains("audit_log") && kept.contains("real()") && kept.contains("after()"), "{kept}");
     }
 
     #[test]

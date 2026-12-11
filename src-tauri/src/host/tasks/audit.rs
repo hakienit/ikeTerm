@@ -7,10 +7,43 @@
 use super::*;
 use crate::host::audit::{self as au, Class, Head, KeyState, Signer, SignerErr, Verdict};
 use crate::host::store::Pruned;
+use crate::host_proto::audit::{AuditEntry, AuditFlag, AuditList, AuditListOk, AuditVerifyOk};
 use std::time::SystemTime;
 
 /// The days a decision is kept (D11).
 const KEEP_DAYS: u64 = 365;
+
+/// What one page of `audit.list` holds at most, in bytes (as the Việc's page does).
+const AUDIT_PAGE_BYTES: usize = 512 * 1024;
+
+/// A row as the reader gives it: every stored field but the links and the key id.
+fn entry(r: &au::Row) -> AuditEntry {
+    let n = |v: Option<i64>| v.and_then(|v| u64::try_from(v).ok());
+    let rev = |v: Option<i64>| v.and_then(|v| u32::try_from(v).ok());
+    AuditEntry {
+        num: n(Some(r.num)).unwrap_or_default(),
+        id: r.id.clone(),
+        at: r.at.clone(),
+        host_uid: r.host_uid.clone(),
+        kind: r.kind.clone(),
+        actor: r.actor.clone(),
+        decider_id: r.decider_id.clone(),
+        target_kind: r.target_kind.clone(),
+        target_id: r.target_id.clone(),
+        item: r.item_id.clone(),
+        task: r.task_id.clone(),
+        execution: r.execution_id.clone(),
+        from: r.from_state.clone(),
+        to: r.to_state.clone(),
+        rev_before: rev(r.rev_before),
+        rev_after: rev(r.rev_after),
+        outcome: r.outcome.clone(),
+        keyed: r.keyed,
+        cp_first: n(r.cp_first),
+        cp_last: n(r.cp_last),
+        cp_count: n(r.cp_count),
+    }
+}
 
 impl Tasks {
     /// The `Signer` of an audited decision of `class` (see `Keeper::signer`). A refusal is `Forbidden` with a fixed text that names the cause and
@@ -73,6 +106,41 @@ impl Tasks {
                 Ok(Some(done))
             }
         }
+    }
+
+    /// The tamper-evidence flag of the answers (9.6), made with no key-store call: the fence as it stands, the OS, and the key kind the `Keeper`
+    /// knows.
+    fn audit_flag(&self) -> Result<AuditFlag, ErrorBody> {
+        let keyed = self.store.audit_has_keyed().map_err(from_store)?;
+        let marked = self.store.audit_newest_marked().map_err(from_store)?;
+        Ok(au::flag(&crate::host::runtime::claude::sandbox::state(self.store.dir()), cfg!(windows), self.audit.key_kind(keyed, marked)))
+    }
+
+    /// `audit.verify`: the Desktop only. Walks the chain and writes nothing; no link, key or text is in the answer (AC26).
+    pub fn audit_verify(&self, client: &str) -> Result<AuditVerifyOk, ErrorBody> {
+        self.desktop_only(client)?;
+        let v = self.audit_verdict()?;
+        let flag = self.audit_flag()?;
+        Ok(AuditVerifyOk { status: v.status, rows: v.rows, unchained: v.unchained, first_bad: v.first_bad, why: v.why.map(String::from), ranges: v.ranges, limits: vec!["tail_30_days".into()], flag })
+    }
+
+    /// `audit.list`: the Desktop only. A page of rows by number, newest first (50 by default, at most 200), held to 512 KiB with the cut of the
+    /// Việc's page. The entries carry no link, no key id and no text: no column of the table holds a text of a Việc.
+    pub fn audit_list(&self, a: &AuditList, client: &str) -> Result<AuditListOk, ErrorBody> {
+        self.audit_list_within(a, client, AUDIT_PAGE_BYTES)
+    }
+
+    /// `audit_list` with the size a page is held to as a parameter (the tests make a page that is cut).
+    fn audit_list_within(&self, a: &AuditList, client: &str, max_bytes: usize) -> Result<AuditListOk, ErrorBody> {
+        self.desktop_only(client)?;
+        let limit = a.limit.unwrap_or(50).clamp(1, 200) as usize;
+        let mut rows = self.store.audit_page(a.before, a.item.as_deref(), a.target.as_deref(), a.kind.as_deref(), limit + 1).map_err(from_store)?;
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        let (rows, cut) = super::items::cut_page(rows.iter().map(entry).collect::<Vec<_>>(), max_bytes);
+        // the page goes on after the last row it holds, when an older row matches or the page was cut
+        let next = (more || cut).then(|| rows.last().map(|r| r.num)).flatten();
+        Ok(AuditListOk { rows, next, flag: self.audit_flag()? })
     }
 
     /// Swaps the key source of this host (tests: a stand-in on every OS).
@@ -1471,5 +1539,483 @@ mod tests {
         assert_eq!(verdict(&r).status, AuditStatus::CannotVerify);
         assert_eq!(move_to(&r, &a, ItemTarget::Doing).unwrap_err().message, Refusal::Damaged.text());
         assert_eq!(fk.calls(), n + 1);
+    }
+
+    // ---- R1b: group B (gate, Plan, run), the reader ----
+
+    fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !f() {
+            assert!(Instant::now() < end, "gave up waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn root(r: &Rig) -> Task {
+        r.t.create(&NewTask { title: "T".into(), prompt: "p".into(), cwd: r.d.0.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap()
+    }
+
+    fn gate_of(r: &Rig) -> Gate {
+        r.t.store.gate_ensure(&root(r).id, GateKind::BeforeRun, None).unwrap().0
+    }
+
+    fn plan_of(r: &Rig, title: &str) -> Plan {
+        const OK: &str = r#"[{"event":"started"},{"event":"finished","outcome":"succeeded"}]"#;
+        r.t.store.plan_create(&root(r).id, None, &[Step::new("a", title, OK, vec![], false)]).unwrap()
+    }
+
+    /// A workflow of two manual stages: a run of it waits for the Desktop twice and starts no agent.
+    fn flow(r: &Rig, name: &str) {
+        r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "do".into(), ..Default::default() }).unwrap();
+        let manual = |id: &str| Stage {
+            id: id.into(),
+            name: id.into(),
+            arrangement: Arrangement::Sequence,
+            mode: StageMode::Manual,
+            steps: vec![WorkflowStep { id: "m".into(), role: "dev".into(), task: "by hand".into() }],
+            fix_loop: None,
+            gate: String::new(),
+            push: false,
+        };
+        r.t.workflow_save(&Workflow { id: "wf-b".into(), name: name.into(), description: String::new(), stages: vec![manual("s1"), manual("s2")], builtin: None }).unwrap();
+    }
+
+    fn begin(r: &Rig, task: &str, ticket: &str) -> WorkflowRun {
+        r.t.wfrun_start(&WfRunStart { workflow: "wf-b".into(), task: task.into(), ticket: ticket.into(), cwd: r.d.0.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap()
+    }
+
+    fn waiting(r: &Rig, run: &str, stage: usize) {
+        wait_for("the manual stage", || r.t.wfrun_get(run).unwrap().stages[stage].state == StepState::Running);
+    }
+
+    fn done(run: &str, stage: &str, ok: bool) -> WfStageDone {
+        WfStageDone { id: run.into(), stage: stage.into(), ok, note: None }
+    }
+
+    fn ask(g: &Gate, approve: bool) -> GateDecide {
+        GateDecide { id: g.id.clone(), approve, ..Default::default() }
+    }
+
+    fn plan_ask(p: &Plan, approve: bool) -> PlanDecide {
+        PlanDecide { id: p.id.clone(), approve, runtime: Some("fake".into()), ..Default::default() }
+    }
+
+    /// What a gate, Plan or run decision changes, as the store holds it.
+    const STATE_B: &[&str] = &[
+        "SELECT id, state, decided_by, decided_at FROM gates ORDER BY id",
+        "SELECT id, state, decided_by, decided_at FROM plans ORDER BY id",
+        "SELECT id, state, ended_at, decided_by FROM wf_runs ORDER BY id",
+        "SELECT run_id, stage, state, note FROM wf_run_stages ORDER BY run_id, stage",
+        "SELECT run_id, stage, step, state, note FROM wf_run_steps ORDER BY run_id, stage, step",
+        "SELECT * FROM audit_log ORDER BY num",
+        "SELECT id, desired FROM tasks ORDER BY id",
+    ];
+
+    fn dump(r: &Rig, queries: &[&str]) -> String {
+        let c = sql(r);
+        queries
+            .iter()
+            .map(|q| {
+                let mut s = c.prepare(q).unwrap();
+                let n = s.column_count();
+                s.query_map([], |row| Ok((0..n).map(|i| format!("{:?}", row.get::<_, Sql>(i).unwrap())).collect::<Vec<_>>().join(","))).unwrap().map(|x| x.unwrap()).collect::<Vec<_>>().join(";")
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    fn decided(r: &Rig) -> Vec<Row> {
+        rows(r).into_iter().filter(|x| ["gate.", "plan.", "wfrun."].iter().any(|p| x.kind.starts_with(p))).collect()
+    }
+
+    #[test]
+    fn every_audited_group_b_kind_writes_one_row_with_its_fields() {
+        let r = rig("group-b");
+        flow(&r, "Flow");
+        let a = r.t.item_create(&ItemCreate { repo: Some(repo(&r, "r")), ..new_item("A") }, &by(&r)).unwrap();
+        let a = move_to(&r, &a, ItemTarget::Doing).unwrap();
+        let linked = root(&r);
+        r.t.item_link(&ItemLink { item: a.id.clone(), task: linked.id.clone() }, &by(&r)).unwrap();
+        let g1 = r.t.store.gate_ensure(&linked.id, GateKind::BeforeRun, None).unwrap().0;
+        let (g2, g3) = (gate_of(&r), gate_of(&r));
+        r.t.gate_decide(&ask(&g1, true), "desktop").unwrap();
+        r.t.gate_decide(&ask(&g2, false), "desktop").unwrap();
+        r.t.gate_decide_by(&ask(&g3, false), "phone:Ike's iPhone").unwrap();
+        let (p1, p2, p3) = (plan_of(&r, "a"), plan_of(&r, "b"), plan_of(&r, "c"));
+        r.t.decide_plan(&plan_ask(&p1, true), "desktop").unwrap();
+        r.t.decide_plan(&plan_ask(&p2, false), "desktop").unwrap();
+        r.t.cancel_plan_by(&p3.id, "desktop").unwrap();
+        let run = begin(&r, "job", "IKE-9");
+        waiting(&r, &run.id, 0);
+        // a push gate approved (its own transaction writes `pushing`) and one rejected
+        let push_gate = |stage: &str| r.t.store.gate_ensure_stage(&run.task_id, &run.id, stage, "Push", Some(&PushGate::default())).unwrap().0;
+        let (pg1, pg2) = (push_gate("s1"), push_gate("s2"));
+        let s = r.t.audit_signer(Class::Refused).unwrap();
+        assert!(r.t.store.gate_decide_push(&pg1.id, GateState::Approved, "desktop", &PushGate { pushing: true, ..Default::default() }, &s).unwrap());
+        r.t.audit_flush(&s);
+        assert!(r.t.store.gate_get(&pg1.id).unwrap().unwrap().push.unwrap().pushing, "the approval and `pushing` were written together");
+        r.t.gate_decide(&ask(&pg2, false), "desktop").unwrap();
+        r.t.wfrun_stage_done(&done(&run.id, "s1", true), "desktop").unwrap();
+        waiting(&r, &run.id, 1);
+        r.t.wfrun_stage_done(&done(&run.id, "s2", false), "desktop").unwrap();
+        r.t.wfrun_resume(&run.id, "desktop").unwrap();
+        r.t.wfrun_cancel_by(&run.id, "desktop").unwrap();
+        r.t.wfrun_delete_by(&run.id, "desktop").unwrap();
+        let d = decided(&r);
+        assert_eq!(
+            d.iter().map(|x| x.kind.as_str()).collect::<Vec<_>>(),
+            ["gate.decided", "gate.decided", "gate.decided", "plan.approved", "plan.rejected", "plan.cancelled", "wfrun.started", "gate.decided", "gate.decided", "wfrun.stage_done", "wfrun.stage_done", "wfrun.resumed", "wfrun.cancelled", "wfrun.deleted"],
+            "one row per decision, in order"
+        );
+        for x in &d {
+            assert!(x.keyed && x.key_id.is_some() && x.decider_id.is_none(), "{}: keyed, and the decider id of group B is not recorded", x.kind);
+            assert_eq!(x.host_uid, r.t.log.host_uid());
+        }
+        assert_eq!(d.iter().map(|x| x.actor.as_str()).collect::<Vec<_>>(), ["desktop", "desktop", "phone", "desktop", "desktop", "desktop", "desktop", "desktop", "desktop", "desktop", "desktop", "desktop", "desktop", "desktop"], "a device name is not a row's to hold");
+        fn state(x: &Row) -> (Option<&str>, Option<&str>, Option<&str>) {
+            (x.from_state.as_deref(), x.to_state.as_deref(), x.outcome.as_deref())
+        }
+        // gates: the Việc of the Lượt giao, the Lượt giao, and the outcome
+        assert_eq!((d[0].target_kind.as_str(), d[0].target_id.as_str(), d[0].item_id.as_deref(), d[0].task_id.as_deref()), ("gate", g1.id.as_str(), Some(a.id.as_str()), Some(linked.id.as_str())));
+        assert_eq!(state(&d[0]), (Some("pending"), Some("approved"), Some("approved")));
+        assert_eq!((state(&d[1]), d[1].item_id.as_deref()), ((Some("pending"), Some("rejected"), Some("rejected")), None));
+        assert_eq!(state(&d[2]), (Some("pending"), Some("rejected"), Some("rejected")));
+        assert!(d[0].execution_id.is_none(), "a before_run gate has no Execution");
+        // Plans
+        assert_eq!((d[3].target_kind.as_str(), d[3].target_id.as_str(), state(&d[3])), ("plan", p1.id.as_str(), (Some("proposed"), Some("approved"), None)));
+        assert_eq!((state(&d[4]), d[4].task_id.as_deref()), ((Some("proposed"), Some("cancelled"), None), Some(p2.task_id.as_str())));
+        assert_eq!(state(&d[5]), (Some("proposed"), Some("cancelled"), None));
+        // the run
+        assert_eq!((d[6].target_kind.as_str(), d[6].target_id.as_str(), d[6].task_id.as_deref(), state(&d[6])), ("run", run.id.as_str(), Some(run.task_id.as_str()), (None, Some("running"), None)));
+        // the push gates: the approval and the `pushing` write are one transaction with the row
+        assert_eq!((d[7].target_id.as_str(), d[7].task_id.as_deref(), state(&d[7])), (pg1.id.as_str(), Some(run.task_id.as_str()), (Some("pending"), Some("approved"), Some("approved"))));
+        assert_eq!((d[8].target_id.as_str(), state(&d[8])), (pg2.id.as_str(), (Some("pending"), Some("rejected"), Some("rejected"))));
+        assert_eq!(state(&d[9]), (Some("running"), Some("succeeded"), Some("succeeded")));
+        assert_eq!(state(&d[10]), (Some("running"), Some("failed"), Some("failed")));
+        assert_eq!(state(&d[11]), (Some("failed"), Some("running"), None));
+        assert_eq!(state(&d[12]), (Some("running"), Some("cancelled"), None));
+        assert_eq!((state(&d[13]), d[13].task_id.as_deref()), ((Some("cancelled"), None, None), Some(run.task_id.as_str())));
+        assert_eq!(verdict(&r).status, AuditStatus::Ok);
+    }
+
+    #[test]
+    fn a_failed_audit_insert_writes_no_group_b_decision() {
+        let r = rig("b-fail");
+        flow(&r, "Flow");
+        made(&r); // the key and its row exist before the insert is made to fail
+        let (g, p) = (gate_of(&r), plan_of(&r, "a"));
+        let fail = |name: &str, op: &dyn Fn() -> Result<(), ErrorBody>| {
+            let before = dump(&r, STATE_B);
+            r.t.store.fail_audit_for_tests(true);
+            let e = op().expect_err(name);
+            r.t.store.fail_audit_for_tests(false);
+            assert_eq!(e.code, ErrorCode::Internal, "{name}");
+            assert_eq!(dump(&r, STATE_B), before, "{name}: the decision was not written");
+        };
+        fail("gate approve", &|| r.t.gate_decide(&ask(&g, true), "desktop").map(|_| ()));
+        fail("gate reject", &|| r.t.gate_decide(&ask(&g, false), "desktop").map(|_| ()));
+        fail("plan approve", &|| r.t.decide_plan(&plan_ask(&p, true), "desktop").map(|_| ()));
+        assert!(r.t.plan_runs.lock().unwrap().is_empty(), "the settings of a Plan that was not approved are not kept in memory");
+        fail("plan reject", &|| r.t.decide_plan(&plan_ask(&p, false), "desktop").map(|_| ()));
+        fail("plan cancel", &|| r.t.cancel_plan_by(&p.id, "desktop").map(|_| ()));
+        // W1: the root Lượt giao is made first and cancelled, as on every late refusal of a start; no run, no row
+        let tasks = |r: &Rig| dump(r, &["SELECT COUNT(*) FROM tasks"]);
+        let (before, n) = (dump(&r, &STATE_B[..6]), tasks(&r));
+        r.t.store.fail_audit_for_tests(true);
+        let e = r.t.wfrun_start(&WfRunStart { workflow: "wf-b".into(), task: "job".into(), cwd: r.d.0.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap_err();
+        r.t.store.fail_audit_for_tests(false);
+        assert_eq!(e.code, ErrorCode::Internal);
+        assert_eq!(dump(&r, &STATE_B[..6]), before, "no run, no stage, no row");
+        assert_ne!(tasks(&r), n, "the root was made");
+        let c = sql(&r);
+        let live: i64 = c.query_row("SELECT COUNT(*) FROM tasks WHERE title LIKE 'Flow:%' AND desired != 'cancelled'", [], |x| x.get(0)).unwrap();
+        assert_eq!(live, 0, "and left cancelled");
+        let run = begin(&r, "job", "");
+        waiting(&r, &run.id, 0);
+        // a push gate: a failed audit insert leaves it pending and not pushing, for the approval (the separate transaction that writes `pushing`) and the "no"
+        let pg = r.t.store.gate_ensure_stage(&run.task_id, &run.id, "s1", "Push", Some(&PushGate::default())).unwrap().0;
+        let still = || {
+            let g = r.t.store.gate_get(&pg.id).unwrap().unwrap();
+            (g.state, g.decided_by, g.push.map(|p| p.pushing))
+        };
+        let untouched = still();
+        assert_eq!(untouched, (GateState::Pending, None, Some(false)));
+        fail("push approve", &|| {
+            let s = r.t.audit_signer(Class::Refused)?;
+            r.t.store.gate_decide_push(&pg.id, GateState::Approved, "desktop", &PushGate { pushing: true, ..Default::default() }, &s).map(|_| ()).map_err(from_store)
+        });
+        assert_eq!(still(), untouched, "not approved and not pushing");
+        fail("push reject", &|| r.t.gate_decide(&ask(&pg, false), "desktop").map(|_| ()));
+        assert_eq!(still(), untouched);
+        fail("stage done", &|| r.t.wfrun_stage_done(&done(&run.id, "s1", true), "desktop").map(|_| ()));
+        fail("stage failed", &|| r.t.wfrun_stage_done(&done(&run.id, "s1", false), "desktop").map(|_| ()));
+        r.t.wfrun_stage_done(&done(&run.id, "s1", false), "desktop").unwrap();
+        fail("resume", &|| r.t.wfrun_resume(&run.id, "desktop").map(|_| ()));
+        r.t.wfrun_resume(&run.id, "desktop").unwrap();
+        waiting(&r, &run.id, 0);
+        fail("cancel", &|| r.t.wfrun_cancel_by(&run.id, "desktop").map(|_| ()));
+        r.t.wfrun_cancel_by(&run.id, "desktop").unwrap();
+        fail("delete", &|| r.t.wfrun_delete_by(&run.id, "desktop"));
+        // and each works once the audit can write
+        r.t.gate_decide(&ask(&g, true), "desktop").unwrap();
+        r.t.wfrun_delete_by(&run.id, "desktop").unwrap();
+    }
+
+    #[test]
+    fn a_failed_event_log_keeps_a_group_b_decision_and_its_row() {
+        let r = rig("b-fail-log");
+        // before anything is appended: the folder of the log becomes a file, so every append fails
+        std::fs::remove_dir_all(r.d.0.join("events")).unwrap();
+        std::fs::write(r.d.0.join("events"), b"not a folder").unwrap();
+        assert!(r.t.log.append(None, "probe", json!({})).is_err(), "the log is made to fail");
+        made(&r);
+        let g = gate_of(&r);
+        r.t.gate_decide(&ask(&g, true), "desktop").unwrap();
+        assert_eq!(r.t.store.gate_get(&g.id).unwrap().unwrap().state, GateState::Approved);
+        assert_eq!(decided(&r).len(), 1, "the row is there too");
+        assert_eq!(verdict(&r).status, AuditStatus::Ok);
+    }
+
+    #[test]
+    fn locked_group_b_approvals_are_refused_with_the_fixed_text_and_stops_are_written_unchained() {
+        let r = rig("b-locked");
+        flow(&r, "Flow");
+        let k = crate::host::audit::Signer::test();
+        r.t.store.audit_write(&NewRow::of_audit("key.created", Some("keychain"), None), &k).unwrap();
+        let (g1, g2, p1, p2, p3) = (gate_of(&r), gate_of(&r), plan_of(&r, "a"), plan_of(&r, "b"), plan_of(&r, "c"));
+        let mk = |t: &Task| r.t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-b", name: "Flow", snapshot: "{}", task_id: &t.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &k).unwrap();
+        let (going, failed, ended) = (mk(&root(&r)), mk(&root(&r)), mk(&root(&r)));
+        r.t.store.wfrun_move(&failed.id, &[crate::host_proto::RunState::Running], crate::host_proto::RunState::Failed).unwrap();
+        r.t.store.wfrun_cancel(&ended.id, "desktop", &k).unwrap();
+        r.mem.answer(KeyMode::Locked);
+        let text = Refusal::Locked.text();
+        let refused = |e: ErrorBody| assert_eq!((e.code, e.message.as_str()), (ErrorCode::Forbidden, text.as_str()));
+        let before = dump(&r, STATE_B);
+        refused(r.t.gate_decide(&ask(&g1, true), "desktop").unwrap_err());
+        refused(r.t.decide_plan(&plan_ask(&p1, true), "desktop").unwrap_err());
+        refused(r.t.wfrun_start(&WfRunStart { workflow: "wf-b".into(), task: "job".into(), cwd: r.d.0.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, "desktop").unwrap_err());
+        refused(r.t.wfrun_resume(&failed.id, "desktop").unwrap_err());
+        refused(r.t.wfrun_delete_by(&ended.id, "desktop").unwrap_err());
+        refused(r.t.wfrun_stage_done(&done(&going.id, "s1", true), "desktop").unwrap_err());
+        assert_eq!(dump(&r, STATE_B), before, "nothing was written, and no Lượt giao and no run was made by the refused start");
+        // a "no" is always written
+        r.t.gate_decide(&ask(&g2, false), "desktop").unwrap();
+        r.t.decide_plan(&plan_ask(&p2, false), "desktop").unwrap();
+        r.t.cancel_plan_by(&p3.id, "desktop").unwrap();
+        r.t.wfrun_cancel_by(&going.id, "desktop").unwrap();
+        let stops: Vec<Row> = rows(&r).into_iter().filter(|x| !x.keyed).collect();
+        assert_eq!(stops.iter().map(|x| x.kind.as_str()).collect::<Vec<_>>(), ["gate.decided", "plan.rejected", "plan.cancelled", "wfrun.cancelled"]);
+        assert!(stops.iter().all(|x| x.key_id.is_none()), "unchained, not marked: the key store exists");
+        assert_eq!(r.mem.calls().len(), 1, "one call, then the mark");
+        assert_eq!(verdict(&r).status, AuditStatus::CannotVerify);
+        // the newest row is an unchained stop with no mark: both answers still work, with no key-store call
+        let list = r.t.audit_list(&AuditList::default(), "desktop").unwrap();
+        assert_eq!((list.rows[0].kind.as_str(), list.rows[0].keyed, list.flag.key_kind.as_str()), ("wfrun.cancelled", false, "keychain"));
+        let v = r.t.audit_verify("desktop").unwrap();
+        assert_eq!(v.status, AuditStatus::CannotVerify);
+        assert_eq!(r.mem.calls().len(), 1, "the reader asks nothing more");
+    }
+
+    #[test]
+    fn a_rule_start_is_recorded_as_the_rule_and_refused_while_the_key_is_locked() {
+        let r = rig("b-rule");
+        flow(&r, "Flow");
+        crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(r.t.store.dir());
+        let cwd: String = r.d.0.to_string_lossy().into();
+        let start = || WfRunStart { workflow: "wf-b".into(), task: "job".into(), cwd: cwd.clone(), runtime: Some("fake".into()), ..Default::default() };
+        let run = r.t.wfrun_start_by(&start(), &Decider::by("rule:r1")).unwrap();
+        let started = rows(&r).into_iter().find(|x| x.kind == "wfrun.started").unwrap();
+        assert_eq!((started.actor.as_str(), started.target_id.as_str(), started.decider_id.as_deref()), ("rule:r1", run.id.as_str(), None), "a run started by a rule is audited like one started by hand");
+        // locked: the rule's start is refused, and nothing is made (AC12 g)
+        r.mem.answer(KeyMode::Locked);
+        let r = restart(r);
+        r.mem.answer(KeyMode::Locked);
+        let before = dump(&r, STATE_B);
+        let e = r.t.wfrun_start_by(&start(), &Decider::by("rule:r1")).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::Forbidden, Refusal::Locked.text().as_str()));
+        assert_eq!(dump(&r, STATE_B), before, "no Lượt giao and no run was started");
+    }
+
+    #[test]
+    fn a_failed_manual_stage_under_a_locked_key_writes_its_unchained_row_and_ends_the_run() {
+        let r = rig("b-stage-stop");
+        flow(&r, "Flow");
+        let run = begin(&r, "job", "");
+        waiting(&r, &run.id, 0);
+        // a restart loses how a run goes in memory; the new host is given it back, so the Desktop's "failed" can go through
+        let ctx = r.t.wf_runs.lock().unwrap().get(&run.id).cloned().expect("the run's context");
+        let r = restart(r);
+        r.t.wf_runs.lock().unwrap().insert(run.id.clone(), ctx);
+        r.mem.answer(KeyMode::Locked);
+        assert_eq!(r.t.wfrun_stage_done(&done(&run.id, "s1", true), "desktop").unwrap_err().message, Refusal::Locked.text());
+        let got = r.t.wfrun_stage_done(&done(&run.id, "s1", false), "desktop").unwrap();
+        assert_eq!(got.state, crate::host_proto::RunState::Failed);
+        let last = rows(&r).into_iter().rfind(|x| x.kind == "wfrun.stage_done").unwrap();
+        assert_eq!((last.keyed, last.key_id.as_deref(), last.outcome.as_deref()), (false, None, Some("failed")), "a stop: unchained, not marked");
+    }
+
+    #[test]
+    fn no_text_of_a_run_a_plan_or_a_gate_reaches_the_audit_table_the_answers_or_the_head_lines() {
+        let r = rig("b-canary");
+        flow(&r, "CANARY-flow");
+        r.t.store.gate_ensure(&root(&r).id, GateKind::BeforeRun, None).unwrap();
+        let g = gate_of(&r);
+        r.t.gate_decide(&ask(&g, true), "desktop").unwrap();
+        let p = plan_of(&r, "CANARY-step");
+        r.t.decide_plan(&plan_ask(&p, true), "desktop").unwrap();
+        let run = begin(&r, "CANARY-task", "CANARY-ticket");
+        waiting(&r, &run.id, 0);
+        r.t.wfrun_stage_done(&WfStageDone { id: run.id.clone(), stage: "s1".into(), ok: false, note: Some("CANARY-note".into()) }, "desktop").unwrap();
+        r.t.wfrun_cancel_by(&run.id, "desktop").ok();
+        r.t.wfrun_delete_by(&run.id, "desktop").unwrap();
+        let list = serde_json::to_string(&r.t.audit_list(&AuditList { limit: Some(200), ..Default::default() }, "desktop").unwrap()).unwrap();
+        let verify = serde_json::to_string(&r.t.audit_verify("desktop").unwrap()).unwrap();
+        let heads: String = events(&r).iter().filter(|e| e["type"] == "audit.head").map(|e| e.to_string()).collect();
+        let table: String = dump(&r, &["SELECT * FROM audit_log"]);
+        for (what, text) in [("the table", table), ("the list", list), ("the verify", verify), ("the heads", heads)] {
+            assert!(!text.contains("CANARY"), "{what} holds a text of a run, a Plan or a gate");
+        }
+        assert!(decided(&r).len() >= 5);
+    }
+
+    #[test]
+    fn the_answers_carry_the_flag_and_no_link_key_or_text() {
+        let r = rig("b-answers");
+        let a = made(&r);
+        move_to(&r, &a, ItemTarget::Doing).unwrap();
+        let key = r.mem.value(&au::chain_key_name(&r.d.0)).unwrap();
+        let list = r.t.audit_list(&AuditList::default(), "desktop").unwrap();
+        let v = r.t.audit_verify("desktop").unwrap();
+        assert_eq!(v.status, AuditStatus::Ok);
+        for flag in [&list.flag, &v.flag] {
+            assert_eq!(flag.key_kind, "keychain");
+            assert_eq!(flag.tamper_evident, flag.reasons.is_empty());
+        }
+        let list_json = serde_json::to_value(&list).unwrap();
+        let verify_json = serde_json::to_value(&v).unwrap();
+        for k in ["flag", "rows"] {
+            assert!(list_json.get(k).is_some(), "{k}");
+        }
+        assert!(verify_json["flag"]["tamperEvident"].is_boolean() && verify_json["flag"]["reasons"].is_array() && verify_json["limits"] == json!(["tail_30_days"]));
+        let keys: Vec<&String> = list_json["rows"][0].as_object().unwrap().keys().collect();
+        assert!(!keys.iter().any(|k| ["link", "prev", "keyId", "key_id"].contains(&k.as_str())), "no link and no key id: {keys:?}");
+        let text = format!("{list_json}{verify_json}");
+        assert!(!text.contains(&key));
+        for x in rows(&r) {
+            assert!(!text.contains(&x.link) && !text.contains(&x.prev) || x.prev.chars().all(|c| c == '0'), "no link in an answer");
+        }
+        // the Desktop only
+        for who in ["hook", "", "phone:x", "Desktop"] {
+            assert_eq!(r.t.audit_list(&AuditList::default(), who).unwrap_err().code, ErrorCode::Forbidden, "{who:?}");
+            assert_eq!(r.t.audit_verify(who).unwrap_err().code, ErrorCode::Forbidden, "{who:?}");
+        }
+    }
+
+    #[test]
+    fn list_and_verify_change_no_byte_of_the_audit_table() {
+        let r = rig("b-readonly");
+        run_all(&r);
+        let before = dump(&r, &["SELECT * FROM audit_log ORDER BY num"]);
+        r.t.audit_list(&AuditList::default(), "desktop").unwrap();
+        r.t.audit_verify("desktop").unwrap();
+        assert_eq!(dump(&r, &["SELECT * FROM audit_log ORDER BY num"]), before);
+    }
+
+    #[test]
+    fn list_pages_250_rows_by_100_newest_first_clamped_and_filtered() {
+        let r = rig("b-pages");
+        let a = made(&r);
+        let by = by(&r);
+        for i in 0..248 {
+            r.t.item_block(&ItemBlock { id: a.id.clone(), blocked: i % 2 == 0, reason: Some("r".into()) }, &by).unwrap();
+        }
+        assert_eq!(rows(&r).len(), 250, "key.created, item.created and 248 blocks");
+        let mut nums: Vec<u64> = vec![];
+        let mut before = None;
+        let mut pages = 0;
+        loop {
+            let page = r.t.audit_list(&AuditList { limit: Some(100), before, ..Default::default() }, "desktop").unwrap();
+            pages += 1;
+            assert!(page.rows.windows(2).all(|w| w[0].num > w[1].num), "newest first");
+            nums.extend(page.rows.iter().map(|x| x.num));
+            match page.next {
+                Some(n) => {
+                    assert_eq!(Some(n), page.rows.last().map(|x| x.num), "the page goes on after its last row");
+                    before = Some(n);
+                }
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3);
+        assert_eq!(nums, (1..=250u64).rev().collect::<Vec<_>>(), "every row once");
+        assert_eq!(r.t.audit_list(&AuditList { limit: Some(1000), ..Default::default() }, "desktop").unwrap().rows.len(), 200, "a limit above the cap is the cap");
+        assert_eq!(r.t.audit_list(&AuditList::default(), "desktop").unwrap().rows.len(), 50, "50 without a limit");
+        assert_eq!(r.t.audit_list(&AuditList { limit: Some(0), ..Default::default() }, "desktop").unwrap().rows.len(), 1, "and at least one");
+        let of_item = r.t.audit_list(&AuditList { item: Some(a.id.clone()), limit: Some(200), ..Default::default() }, "desktop").unwrap();
+        assert!(of_item.rows.len() == 200 && of_item.rows.iter().all(|x| x.item.as_deref() == Some(a.id.as_str())), "only that Việc's rows, not the key's");
+        let created = r.t.audit_list(&AuditList { kind: Some("item.created".into()), ..Default::default() }, "desktop").unwrap();
+        assert_eq!((created.rows.len(), created.next), (1, None));
+        let one = r.t.audit_list(&AuditList { target: Some(a.id.clone()), kind: Some("item.created".into()), ..Default::default() }, "desktop").unwrap();
+        assert_eq!(one.rows[0].target_id, a.id);
+    }
+
+    #[test]
+    fn a_page_that_is_cut_goes_on_after_its_last_kept_row_and_one_row_over_the_cap_still_advances() {
+        let r = rig("b-cut");
+        let a = made(&r);
+        for i in 0..5 {
+            r.t.item_block(&ItemBlock { id: a.id.clone(), blocked: i % 2 == 0, reason: Some("r".into()) }, &by(&r)).unwrap();
+        }
+        let total = rows(&r).len() as u64;
+        let one = serde_json::to_vec(&entry(rows(&r).last().unwrap())).unwrap().len();
+        // room for two rows and a half: two are kept, the page was cut, and it goes on after the second
+        let cut = r.t.audit_list_within(&AuditList { limit: Some(10), ..Default::default() }, "desktop", one * 2 + one / 2).unwrap();
+        assert_eq!(cut.rows.iter().map(|x| x.num).collect::<Vec<_>>(), [total, total - 1]);
+        assert_eq!(cut.next, Some(total - 1), "next is the last row kept, not the last row read");
+        // the rest follows from there, with nothing lost or read twice
+        let mut nums: Vec<u64> = cut.rows.iter().map(|x| x.num).collect();
+        let mut next = cut.next;
+        while let Some(n) = next {
+            let p = r.t.audit_list_within(&AuditList { limit: Some(10), before: Some(n), ..Default::default() }, "desktop", one * 2 + one / 2).unwrap();
+            nums.extend(p.rows.iter().map(|x| x.num));
+            next = p.next;
+        }
+        assert_eq!(nums, (1..=total).rev().collect::<Vec<_>>());
+        // a cap smaller than one row: the page holds that row and still advances
+        let tiny = r.t.audit_list_within(&AuditList { limit: Some(10), ..Default::default() }, "desktop", 1).unwrap();
+        assert_eq!((tiny.rows.len(), tiny.next), (1, Some(total)));
+        let after = r.t.audit_list_within(&AuditList { limit: Some(10), before: tiny.next, ..Default::default() }, "desktop", 1).unwrap();
+        assert_eq!(after.rows[0].num, total - 1, "it moved on");
+        // a page that is not cut and has no older row has no next
+        assert_eq!(r.t.audit_list(&AuditList { limit: Some(200), ..Default::default() }, "desktop").unwrap().next, None);
+    }
+
+    /// A table edited by hand with a value of the wrong type (a blob where text is read, a text where a number is read) is `broken` at that row,
+    /// never an error of the reader: for every column the verify path reads, the lowest bad row is reported and the list still answers.
+    #[test]
+    fn a_wrong_type_in_any_column_is_broken_at_its_row_never_an_error() {
+        let r = rig("b-types");
+        let a = made(&r);
+        move_to(&r, &a, ItemTarget::Doing).unwrap();
+        r.t.item_block(&ItemBlock { id: a.id.clone(), blocked: true, reason: Some("r".into()) }, &by(&r)).unwrap();
+        assert_eq!(verdict(&r).status, AuditStatus::Ok);
+        let text = ["id", "at", "host_uid", "kind", "actor", "decider_id", "target_kind", "target_id", "item_id", "task_id", "execution_id", "from_state", "to_state", "outcome", "key_id", "cp_link", "prev", "link"];
+        let int = ["rev_before", "rev_after", "keyed", "cp_first", "cp_last", "cp_count"];
+        let c = sql(&r);
+        c.execute_batch("PRAGMA ignore_check_constraints = ON").unwrap();
+        for (col, bad) in text.iter().map(|c| (*c, Sql::Blob(vec![0x41, 0xff]))).chain(int.iter().map(|c| (*c, Sql::Text("x".into())))) {
+            let orig: Sql = c.query_row(&format!("SELECT {col} FROM audit_log WHERE num = 2"), [], |x| x.get(0)).unwrap();
+            c.execute(&format!("UPDATE audit_log SET {col} = ?1 WHERE num = 2"), [&bad]).unwrap();
+            let v = r.t.audit_verdict().unwrap_or_else(|e| panic!("{col}: the reader failed: {e:?}"));
+            assert_eq!((v.status, v.first_bad), (AuditStatus::Broken, Some(2)), "{col}");
+            r.t.audit_list(&AuditList::default(), "desktop").unwrap_or_else(|e| panic!("{col}: the list failed: {e:?}"));
+            r.t.audit_verify("desktop").unwrap_or_else(|e| panic!("{col}: the answer failed: {e:?}"));
+            c.execute(&format!("UPDATE audit_log SET {col} = ?1 WHERE num = 2"), [&orig]).unwrap();
+            assert_eq!(verdict(&r).status, AuditStatus::Ok, "{col}: put back");
+        }
+        // the same on the newest row, which the next decision chains onto: the decision still works and the chain stays broken there
+        c.execute("UPDATE audit_log SET link = x'41' WHERE num = (SELECT MAX(num) FROM audit_log)", []).unwrap();
+        assert_eq!(r.t.item_block(&ItemBlock { id: a.id.clone(), blocked: false, reason: None }, &by(&r)).map(|_| ()), Ok(()));
+        assert_eq!(verdict(&r).status, AuditStatus::Broken);
     }
 }

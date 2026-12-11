@@ -308,6 +308,12 @@ impl Tasks {
     }
 
     fn monitor_run_with(&self, id: &str, fresh: bool) {
+        // The record's key before `busy` is held (docs/v1-2-audit-spec.md 9.9): a monitor with an approved rule may start a run, and a wait of up to
+        // 5 seconds on the key store must not hold every monitor and webhook pass. The answer is dropped: the start that follows finds the key in
+        // memory, or the mark that says it cannot be used, and says so by itself.
+        if self.store.monitors().ok().is_some_and(|l| l.iter().any(|(m, _)| m.id == id && m.rule.is_some() && m.rule_hash.is_some())) {
+            drop(self.audit_signer(crate::host::audit::Class::Refused));
+        }
         let _one = self.monitors.busy.lock().unwrap();
         let Some((m, snapshot)) = self.store.monitors().ok().and_then(|l| l.into_iter().find(|(m, _)| m.id == id)) else { return };
         let (m, snapshot) = (&m, snapshot.as_deref());

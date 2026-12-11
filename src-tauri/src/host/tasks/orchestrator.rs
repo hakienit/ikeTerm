@@ -14,6 +14,7 @@
 //!
 //! Lock order: `sched` is taken before `starting`, always.
 use super::*;
+use crate::host::audit::Class;
 use std::collections::BTreeMap;
 
 /// How the steps of a Plan run, as the user's decision gave it. Kept in memory: the environment may hold secrets, and a host that restarts
@@ -84,6 +85,8 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "a plan is decided by the Desktop"));
         }
+        // The record's key, before `sched` (docs/v1-2-audit-spec.md 9.9): approving is refused while the record cannot be kept, a "no" never is.
+        let s = self.audit_signer(if a.approve { Class::Refused } else { Class::Stop })?;
         // One decision at a time, and not while a pass runs: two clients that approve at once must not swap the options of the one that wins.
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         let plan = self.plan_get(&a.id)?;
@@ -92,9 +95,10 @@ impl Tasks {
         }
         let root = self.task(&plan.task_id)?;
         if !a.approve {
-            if !self.store.plan_decide(&plan.id, PlanState::Cancelled, client).map_err(from_store)? {
+            if !self.store.plan_decide(&plan.id, PlanState::Cancelled, client, &s).map_err(from_store)? {
                 return Err(err(ErrorCode::Exists, format!("plan {} is decided already", plan.id)));
             }
+            self.audit_flush(&s);
             for s in &plan.steps {
                 let _ = self.store.step_set(&plan.id, &s.key, StepState::Cancelled, None);
             }
@@ -144,24 +148,42 @@ impl Tasks {
         }
         // In memory before the Plan is approved: a pass that runs the moment it is approved must find it.
         self.plan_runs.lock().unwrap().insert(plan.id.clone(), ctx);
-        if !self.store.plan_decide(&plan.id, PlanState::Approved, client).map_err(from_store)? {
-            self.plan_runs.lock().unwrap().remove(&plan.id);
-            return Err(err(ErrorCode::Exists, format!("plan {} is decided already", plan.id)));
+        // an `Err` (a failed audit insert too) and `Ok(false)` leave nothing approved, so the settings do not stay in memory
+        match self.store.plan_decide(&plan.id, PlanState::Approved, client, &s) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.plan_runs.lock().unwrap().remove(&plan.id);
+                return Err(err(ErrorCode::Exists, format!("plan {} is decided already", plan.id)));
+            }
+            Err(e) => {
+                self.plan_runs.lock().unwrap().remove(&plan.id);
+                return Err(from_store(e));
+            }
         }
+        self.audit_flush(&s);
         let plan = self.plan_get(&plan.id)?;
         self.announce_plan("plan.approved", &root, &plan, None);
         self.kick(&plan.id);
         Ok(plan)
     }
 
-    /// Stops a Plan (any client may, as any may cancel a Task): its steps that have not started will not, and the runs that are going are
-    /// cancelled. A Plan that has ended stays as it ended.
+    /// The Desktop cancels a Plan (the tests' short way).
+    #[cfg(test)]
     pub fn cancel_plan(&self, id: &str) -> Result<Plan, ErrorBody> {
+        self.cancel_plan_by(id, CLIENT_DESKTOP)
+    }
+
+    /// Stops a Plan (the Desktop's command on the wire, `roles.rs`): its steps that have not started will not, and the runs that are going are
+    /// cancelled. A Plan that has ended stays as it ended.
+    pub fn cancel_plan_by(&self, id: &str, by: &str) -> Result<Plan, ErrorBody> {
+        // a stop is written even with the key unusable (unchained); the key is asked before `sched`
+        let s = self.audit_signer(Class::Stop)?;
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         let plan = self.plan_get(id)?;
-        if !self.store.plan_move(id, &[PlanState::Proposed, PlanState::Approved, PlanState::Running], PlanState::Cancelled).map_err(from_store)? {
+        if !self.store.plan_cancel(id, by, &s).map_err(from_store)? {
             return Err(err(ErrorCode::Exists, format!("plan {id} has ended already ({})", plan.state.as_str())));
         }
+        self.audit_flush(&s);
         self.plan_runs.lock().unwrap().remove(id);
         for s in plan.steps.iter().filter(|s| !done(s.state)) {
             // a step whose Task has ended already stays as it ended

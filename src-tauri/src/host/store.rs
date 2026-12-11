@@ -11,6 +11,8 @@ mod audit;
 mod items;
 pub(in crate::host) use items::{ItemChange, Linked, NewItem, StatusWrite};
 pub use audit::Pruned;
+use crate::host::audit::{NewRow, Signer};
+use audit::{append, commit};
 
 /// Numbered steps, run in order inside one transaction each. Never edit a step that shipped: add one. `user_version` is the number done.
 ///
@@ -513,6 +515,29 @@ fn delete_run(tx: &rusqlite::Transaction, id: &str) -> Result<bool, String> {
         tx.execute("DELETE FROM tasks WHERE id = ?1", [t]).map_err(db_err)?;
     }
     Ok(true)
+}
+
+/// The audit row of a decision of group B (docs/v1-2-audit-spec.md 9.2), made inside the decision's transaction: ids and the closed lists only,
+/// never a title, a note or a path. `item_id` is the Việc of the Task, by the same SQL as `item_of_task`.
+fn b_row(tx: &Connection, kind: &str, by: &str, target_kind: &str, target: &str, task: Option<&str>) -> Result<NewRow, String> {
+    let item_id = match task {
+        Some(t) => items::item_of_task_in(tx, t)?,
+        None => None,
+    };
+    Ok(NewRow { task_id: task.map(String::from), item_id, ..NewRow::new(kind, &crate::host::audit::actor(by), None, target_kind, target) })
+}
+
+/// The row of a gate decided (GT2, GT3): the outcome is the state it went to.
+fn gate_audit(tx: &rusqlite::Transaction, id: &str, state: GateState, by: &str, s: &Signer) -> Result<(), String> {
+    let (task, execution): (String, Option<String>) = tx.query_row("SELECT task_id, execution_id FROM gates WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
+    let row = NewRow {
+        execution_id: execution,
+        from_state: Some("pending".into()),
+        to_state: Some(state.as_str().into()),
+        outcome: Some(state.as_str().into()),
+        ..b_row(tx, "gate.decided", by, "gate", id, Some(&task))?
+    };
+    append(tx, &row, s)
 }
 
 fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
@@ -1021,25 +1046,29 @@ impl Store {
 
     /// Approves a pending push gate and writes its payload (`pushing`) in one change: a cancel in between cannot leave a rejected gate
     /// "pushing". False when it is not pending.
-    pub fn gate_decide_push(&self, id: &str, state: GateState, by: &str, push: &PushGate) -> Result<bool, String> {
+    pub fn gate_decide_push(&self, id: &str, state: GateState, by: &str, push: &PushGate, s: &Signer) -> Result<bool, String> {
         let j = push_json(push)?;
-        let n = self
-            .conn
-            .lock()
-            .unwrap()
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let n = tx
             .execute("UPDATE gates SET state = ?2, decided_at = ?3, decided_by = ?4, push = ?5 WHERE id = ?1 AND state = 'pending' AND push IS NOT NULL", params![id, state.as_str(), now_iso(), by, j])
             .map_err(db_err)?;
+        if n > 0 {
+            gate_audit(&tx, id, state, by, s)?;
+        }
+        commit(tx, s)?;
         Ok(n > 0)
     }
 
     /// Decides a gate that is still pending; false when it is not (decided already, or not there). A decision is final.
-    pub fn gate_decide(&self, id: &str, state: GateState, by: &str) -> Result<bool, String> {
-        let n = self
-            .conn
-            .lock()
-            .unwrap()
-            .execute("UPDATE gates SET state = ?2, decided_at = ?3, decided_by = ?4 WHERE id = ?1 AND state = 'pending'", params![id, state.as_str(), now_iso(), by])
-            .map_err(db_err)?;
+    pub fn gate_decide(&self, id: &str, state: GateState, by: &str, s: &Signer) -> Result<bool, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let n = tx.execute("UPDATE gates SET state = ?2, decided_at = ?3, decided_by = ?4 WHERE id = ?1 AND state = 'pending'", params![id, state.as_str(), now_iso(), by]).map_err(db_err)?;
+        if n > 0 {
+            gate_audit(&tx, id, state, by, s)?;
+        }
+        commit(tx, s)?;
         Ok(n > 0)
     }
 
@@ -1107,27 +1136,53 @@ impl Store {
 
     /// The user decides a Plan that is still `proposed`: one conditional write, so two clients deciding at once cannot both win. False when
     /// it is not `proposed` (decided already, or not there).
-    pub fn plan_decide(&self, id: &str, to: PlanState, by: &str) -> Result<bool, String> {
+    pub fn plan_decide(&self, id: &str, to: PlanState, by: &str, s: &Signer) -> Result<bool, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let n = tx.execute("UPDATE plans SET state = ?2, decided_at = ?3, decided_by = ?4 WHERE id = ?1 AND state = 'proposed'", params![id, to.as_str(), now_iso(), by]).map_err(db_err)?;
+        if n > 0 {
+            // P2 approves; P3 is the Desktop's "no", which ends the Plan `cancelled`
+            let kind = if to == PlanState::Approved { "plan.approved" } else { "plan.rejected" };
+            let task: String = tx.query_row("SELECT task_id FROM plans WHERE id = ?1", [id], |r| r.get(0)).map_err(db_err)?;
+            append(&tx, &NewRow { from_state: Some("proposed".into()), to_state: Some(to.as_str().into()), ..b_row(&tx, kind, by, "plan", id, Some(&task))? }, s)?;
+        }
+        commit(tx, s)?;
+        Ok(n > 0)
+    }
+
+    /// The user cancels a Plan that has not ended (P7): `proposed`, `approved` or `running` to `cancelled`, with its row. False when it has ended
+    /// (it stays as it ended) or is not there. The host's own moves of a Plan (P4 to P6, P8) stay in `plan_move`.
+    pub fn plan_cancel(&self, id: &str, by: &str, s: &Signer) -> Result<bool, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let was: Option<(String, String)> = tx.query_row("SELECT state, task_id FROM plans WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?;
+        let n = tx.execute("UPDATE plans SET state = 'cancelled' WHERE id = ?1 AND state IN ('proposed', 'approved', 'running')", [id]).map_err(db_err)?;
+        if n > 0 {
+            let (state, task) = was.ok_or("host.db: the Plan just cancelled is not there")?;
+            append(&tx, &NewRow { from_state: Some(state), to_state: Some("cancelled".into()), ..b_row(&tx, "plan.cancelled", by, "plan", id, Some(&task))? }, s)?;
+        }
+        commit(tx, s)?;
+        Ok(n > 0)
+    }
+
+    /// Moves a Plan to `to` when it is in one of the states `from`; false when it is not (a Plan that ended stays as it ended). These are the host's
+    /// own moves (P4 to P6, P8). What a person decides is refused here, in the statement: nothing leaves `proposed` (P2, P3: `plan_decide`) and
+    /// nothing is cancelled (P7: `plan_cancel`), so no decision is written without its audit row.
+    pub fn plan_move(&self, id: &str, from: &[PlanState], to: PlanState) -> Result<bool, String> {
+        let list = from.iter().map(|s| format!("'{}'", s.as_str())).collect::<Vec<_>>().join(",");
         let n = self
             .conn
             .lock()
             .unwrap()
-            .execute("UPDATE plans SET state = ?2, decided_at = ?3, decided_by = ?4 WHERE id = ?1 AND state = 'proposed'", params![id, to.as_str(), now_iso(), by])
+            .execute(&format!("UPDATE plans SET state = ?2 WHERE id = ?1 AND state IN ({list}) AND state != 'proposed' AND ?2 NOT IN ('approved', 'cancelled')"), params![id, to.as_str()])
             .map_err(db_err)?;
-        Ok(n > 0)
-    }
-
-    /// Moves a Plan to `to` when it is in one of the states `from`; false when it is not (a Plan that ended stays as it ended).
-    pub fn plan_move(&self, id: &str, from: &[PlanState], to: PlanState) -> Result<bool, String> {
-        let list = from.iter().map(|s| format!("'{}'", s.as_str())).collect::<Vec<_>>().join(",");
-        let n = self.conn.lock().unwrap().execute(&format!("UPDATE plans SET state = ?2 WHERE id = ?1 AND state IN ({list})"), params![id, to.as_str()]).map_err(db_err)?;
         Ok(n > 0)
     }
 
     // Runs of a workflow (Phase 4, W2).
 
     /// Keeps a run with its stages and steps, all `pending`, together or not at all.
-    pub fn wfrun_create(&self, n: &NewRun) -> Result<WorkflowRun, String> {
+    pub fn wfrun_create(&self, n: &NewRun, s: &Signer) -> Result<WorkflowRun, String> {
         let id = new_id("wr")?;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
@@ -1144,7 +1199,8 @@ impl Store {
                 tx.execute("INSERT INTO wf_run_steps (run_id, stage, step, ord, role, state) VALUES (?1, ?2, ?3, ?4, ?5, 'pending')", params![id, st.id, step, j as i64, role]).map_err(db_err)?;
             }
         }
-        tx.commit().map_err(db_err)?;
+        append(&tx, &NewRow { to_state: Some("running".into()), ..b_row(&tx, "wfrun.started", n.decided_by, "run", &id, Some(n.task_id))? }, s)?;
+        commit(tx, s)?;
         Ok(wfrun_load(&c, &id)?.expect("the run was just kept"))
     }
 
@@ -1170,23 +1226,58 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
-    /// Moves a run from one of the states given to `to`, once: false when it was in none of them. An end is stamped.
+    /// Moves a run from one of the states given to `to`, once: false when it was in none of them. An end is stamped. These are the host's own ends
+    /// (W2, W3). What a person decides is refused here, in the statement: nothing goes to `running` (W5: `wfrun_resume`) and nothing is cancelled
+    /// (W4: `wfrun_cancel`), so no decision is written without its audit row.
     pub fn wfrun_move(&self, id: &str, from: &[RunState], to: RunState) -> Result<bool, String> {
         let list = from.iter().map(|s| format!("'{}'", s.as_str())).collect::<Vec<_>>().join(",");
         let ended = (to != RunState::Running).then(now_iso);
-        let n = self.conn.lock().unwrap().execute(&format!("UPDATE wf_runs SET state = ?2, ended_at = COALESCE(?3, ended_at) WHERE id = ?1 AND state IN ({list})"), params![id, to.as_str(), ended]).map_err(db_err)?;
+        let n = self.conn.lock().unwrap().execute(&format!("UPDATE wf_runs SET state = ?2, ended_at = COALESCE(?3, ended_at) WHERE id = ?1 AND state IN ({list}) AND ?2 NOT IN ('running', 'cancelled')"), params![id, to.as_str(), ended]).map_err(db_err)?;
         Ok(n > 0)
     }
 
     /// Deletes one run that has ended, and everything that belongs only to it: its stages and steps, its root Task and the Tasks of its
     /// steps, with their Executions, gates and Plans. false: there is no such run. An error: the run is going, or an Execution of it has not
     /// ended (a cancelled run's process may still be going away), and nothing is deleted.
-    pub fn wfrun_delete(&self, id: &str) -> Result<bool, String> {
+    pub fn wfrun_delete(&self, id: &str, by: &str, s: &Signer) -> Result<bool, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
+        // the row is made first: the Việc of the run is found through the root Task, which the delete takes away
+        let was: Option<(String, String)> = tx.query_row("SELECT state, task_id FROM wf_runs WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?;
+        let row = was.map(|(state, task)| Ok::<_, String>(NewRow { from_state: Some(state), ..b_row(&tx, "wfrun.deleted", by, "run", id, Some(&task))? })).transpose()?;
         let done = delete_run(&tx, id)?;
-        tx.commit().map_err(db_err)?;
+        if let (true, Some(row)) = (done, &row) {
+            append(&tx, row, s)?;
+        }
+        commit(tx, s)?;
         Ok(done)
+    }
+
+    /// The user cancels a run that is going (W4): `running` to `cancelled`, stamped, with its row. False when it was not `running`. The host's own
+    /// moves of a run (W2, W3) stay in `wfrun_move`.
+    pub fn wfrun_cancel(&self, id: &str, by: &str, s: &Signer) -> Result<bool, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let n = tx.execute("UPDATE wf_runs SET state = 'cancelled', ended_at = COALESCE(ended_at, ?2) WHERE id = ?1 AND state = 'running'", params![id, now_iso()]).map_err(db_err)?;
+        if n > 0 {
+            let task: String = tx.query_row("SELECT task_id FROM wf_runs WHERE id = ?1", [id], |r| r.get(0)).map_err(db_err)?;
+            append(&tx, &NewRow { from_state: Some("running".into()), to_state: Some("cancelled".into()), ..b_row(&tx, "wfrun.cancelled", by, "run", id, Some(&task))? }, s)?;
+        }
+        commit(tx, s)?;
+        Ok(n > 0)
+    }
+
+    /// The Desktop says a manual stage of a run is done or failed (S8): every step of the stage is set to `state` with `note`, in one transaction
+    /// with the row. The stage's own state, and the run's end after a failure, are the host's consequence and are written after (`wfstage_set`,
+    /// `wfrun_move`).
+    pub fn wfstage_end(&self, run: &str, stage: &str, state: StepState, note: Option<&str>, by: &str, s: &Signer) -> Result<(), String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        tx.execute("UPDATE wf_run_steps SET state = ?3, note = COALESCE(?4, note) WHERE run_id = ?1 AND stage = ?2", params![run, stage, state.as_str(), note]).map_err(db_err)?;
+        let task: String = tx.query_row("SELECT task_id FROM wf_runs WHERE id = ?1", [run], |r| r.get(0)).map_err(db_err)?;
+        let outcome = if state == StepState::Succeeded { "succeeded" } else { "failed" };
+        append(&tx, &NewRow { from_state: Some("running".into()), to_state: Some(state.as_str().into()), outcome: Some(outcome.into()), ..b_row(&tx, "wfrun.stage_done", by, "run", run, Some(&task))? }, s)?;
+        commit(tx, s)
     }
 
     /// Deletes the ended runs past the newest `keep` ended ones (a run that is going is never counted and never touched). A run that cannot be
@@ -1393,10 +1484,11 @@ impl Store {
     /// A run that ended goes on (`wfrun.resume`, IKE-233), together or not at all: it is `running` again with no end; the `stages` given are
     /// `pending` with no note, and so are their steps that did not succeed; the stage gates the host closed when the run ended are deleted,
     /// so they are asked again (those the user decided stay). False: the run was in none of the states `from`, and nothing changed.
-    pub fn wfrun_resume(&self, id: &str, from: &[RunState], stages: &[String]) -> Result<bool, String> {
+    pub fn wfrun_resume(&self, id: &str, from: &[RunState], stages: &[String], by: &str, s: &Signer) -> Result<bool, String> {
         let list = from.iter().map(|s| format!("'{}'", s.as_str())).collect::<Vec<_>>().join(",");
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
+        let was: Option<(String, String)> = tx.query_row("SELECT state, task_id FROM wf_runs WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?;
         if tx.execute(&format!("UPDATE wf_runs SET state = 'running', ended_at = NULL WHERE id = ?1 AND state IN ({list})"), [id]).map_err(db_err)? == 0 {
             return Ok(false);
         }
@@ -1405,7 +1497,9 @@ impl Store {
             tx.execute("UPDATE wf_run_steps SET state = 'pending', note = NULL WHERE run_id = ?1 AND stage = ?2 AND state != 'succeeded'", params![id, st]).map_err(db_err)?;
         }
         tx.execute("DELETE FROM gates WHERE kind = 'stage' AND run_id = ?1 AND state = 'rejected' AND decided_by = 'host'", [id]).map_err(db_err)?;
-        tx.commit().map_err(db_err)?;
+        let (state, task) = was.ok_or("host.db: the run just resumed is not there")?;
+        append(&tx, &NewRow { from_state: Some(state), to_state: Some("running".into()), ..b_row(&tx, "wfrun.resumed", by, "run", id, Some(&task))? }, s)?;
+        commit(tx, s)?;
         Ok(true)
     }
 
@@ -2103,6 +2197,179 @@ mod tests {
         NewTask { title: title.into(), prompt: "do it".into(), cwd: "/tmp/repo".into(), repo: None, legacy: None, grant: None }
     }
 
+    /// The name of the function a source line declares, if it declares one.
+    fn fn_name(line: &str) -> Option<String> {
+        let mut t = line.trim_start();
+        if let Some(r) = t.strip_prefix("pub") {
+            t = r;
+            if t.starts_with('(') {
+                t = &t[t.find(')')? + 1..];
+            }
+            t = t.trim_start();
+        }
+        for q in ["const ", "async ", "unsafe "] {
+            t = t.strip_prefix(q).unwrap_or(t);
+        }
+        let t = t.strip_prefix("fn ")?;
+        Some(t.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect())
+    }
+
+    /// Writers that change a row a person decides (a Việc's status, a gate, a Plan, a run) and are no decision, each with the V0-4 row that makes it
+    /// kind O or the reason it is not one: `(file, function, reason)`. A new writer fails the scan until it is audited or named here.
+    const NOT_DECISIONS: &[(&str, &str, &str)] = &[
+        ("host/store.rs", "plan_create", "P1: the host's agent proposes a Plan"),
+        ("host/store.rs", "plan_move", "P4 to P6 and P8: the host moves a Plan as its steps go (it refuses an approval and a cancel in SQL)"),
+        ("host/store.rs", "gate_ensure", "GT1: the host makes the gate"),
+        ("host/store.rs", "gate_ensure_stage", "GT1: the host makes the gate of a stage"),
+        ("host/store.rs", "gate_push_set", "what a push gate shows and how its push went: no state"),
+        ("host/store.rs", "gate_push_reopen", "GT5: the host opens a push gate again when the folder changed"),
+        ("host/store.rs", "gates_settle_run", "GT4: the host closes the stage gates of a run that ended"),
+        ("host/store.rs", "wfrun_move", "W2 and W3: the host ends a run (it refuses a resume and a cancel in SQL; the Desktop's W3 is the S8 row)"),
+        ("host/store.rs", "wfrun_trace_set", "what a run shows: no state"),
+        ("host/store.rs", "wfstage_set", "the engine's and the host's own moves of a stage; the Desktop's S8 is `wfstage_end`"),
+        ("host/store.rs", "wfstep_set", "the engine's and the host's own moves of a step; the Desktop's S8 is `wfstage_end`"),
+        ("host/store.rs", "wfstage_next_round", "the fix loop of a stage goes on: the engine's"),
+        ("host/store.rs", "delete_run", "W6 body, built on a table name (`format!`): the audited `wfrun_delete` and the host's retention `wfruns_prune` (kind O) share it"),
+    ];
+
+    /// The writers that make their audit row in the same transaction: `(file, function)`.
+    const AUDITED: &[(&str, &str)] = &[
+        ("host/store.rs", "gate_decide"),
+        ("host/store.rs", "gate_decide_push"),
+        ("host/store.rs", "plan_decide"),
+        ("host/store.rs", "plan_cancel"),
+        ("host/store.rs", "wfrun_create"),
+        ("host/store.rs", "wfrun_cancel"),
+        ("host/store.rs", "wfrun_resume"),
+        ("host/store.rs", "wfstage_end"),
+        ("host/store/items.rs", "item_create"),
+        ("host/store/items.rs", "item_status_write"),
+    ];
+
+    /// What the scan of AC6 finds in `files` (production text, see `audit::scan`): the statements it does not allow, and the `(file, function)` pairs
+    /// that did hold a statement. Case does not matter, and a table named by `format!` (`UPDATE {t}`) counts as any table.
+    fn kind_d_scan(files: &[(String, String)]) -> (Vec<String>, Vec<(String, String)>) {
+        const KIND_D: &[&str] = &[
+            "update gates", "into gates", "delete from gates", "update plans", "into plans", "delete from plans", "update wf_runs", "into wf_runs", "delete from wf_runs",
+            "update work_items set status", "into work_items", "update wf_run_steps", "update wf_run_stages", "into wf_run_steps", "into wf_run_stages", "delete from wf_run_steps",
+            "delete from wf_run_stages",
+        ];
+        let (mut bad, mut seen) = (vec![], vec![]);
+        for (path, text) in files {
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                let low = line.to_lowercase();
+                // a table named by `format!` (`UPDATE {t} SET`, `DELETE FROM {t}`, `INSERT INTO {t}`) counts as any table
+                let built = (low.contains("update {") && low.contains(" set ")) || low.contains("delete from {") || (low.contains("insert") && low.contains("into {"));
+                let Some(pat) = KIND_D.iter().find(|p| low.contains(**p)).copied().or(built.then_some("a statement on a table built by format!")) else { continue };
+                let Some(from) = (0..=i).rev().find(|j| fn_name(lines[*j]).is_some()) else {
+                    bad.push(format!("{path}: `{pat}` outside a function"));
+                    continue;
+                };
+                let name = fn_name(lines[from]).unwrap_or_default();
+                let key = (path.clone(), name.clone());
+                if NOT_DECISIONS.iter().any(|(f, n, _)| *f == path && *n == name) {
+                    seen.push(key);
+                } else if AUDITED.iter().any(|(f, n)| *f == path && *n == name) {
+                    let indent = lines[from].len() - lines[from].trim_start().len();
+                    let end = (from + 1..lines.len()).find(|j| fn_name(lines[*j]).is_some() && lines[*j].len() - lines[*j].trim_start().len() <= indent).unwrap_or(lines.len());
+                    let body = lines[from..end].join("\n");
+                    if !(body.contains("append(&tx") || body.contains("gate_audit(&tx")) {
+                        bad.push(format!("{path}: `{name}` writes `{pat}` and no audit row"));
+                    }
+                    seen.push(key);
+                } else {
+                    bad.push(format!("{path}: `{name}` writes `{pat}` and is neither audited nor on the list of what is no decision"));
+                }
+            }
+        }
+        (bad, seen)
+    }
+
+    /// AC6 and AC25 (IKE-306): no statement of the code that ships writes a row a person decides outside a function that writes its audit row in the
+    /// same transaction, except the writers named in `NOT_DECISIONS`. The audit table's own rule is `audit::tests`'s, over the same sources.
+    #[test]
+    fn one_writer_holds_every_kind_d_statement_and_the_audit_table() {
+        let (bad, seen) = kind_d_scan(&crate::host::audit::scan::production_all());
+        assert!(bad.is_empty(), "{bad:#?}");
+        for (f, n, _) in NOT_DECISIONS {
+            assert!(seen.iter().any(|(a, b)| a == f && b == n), "the allow-list names `{n}`, which writes no such statement now: remove it");
+        }
+        for (f, n) in AUDITED {
+            assert!(seen.iter().any(|(a, b)| a == f && b == n), "`{n}` is no longer a writer");
+        }
+        // W6: `delete_run` is shared with the retention prune, so its audited caller is checked by what it does
+        let store = crate::host::audit::scan::production_all().into_iter().find(|(p, _)| p == "host/store.rs").unwrap().1;
+        let at = store.find("pub fn wfrun_delete(").expect("wfrun_delete");
+        let body = &store[at + 10..];
+        let body = &body[..body.find("\n    pub fn ").unwrap_or(body.len())];
+        assert!(body.contains("delete_run(&tx") && body.contains("append(&tx"), "wfrun_delete deletes and audits in one transaction");
+    }
+
+    /// The mutation proof of the scan: a statement planted after a `mod x;` line (where the first version stopped reading), in any case, or on a
+    /// table named by `format!`, is found; one in an allowed writer is not; a test block is not read.
+    #[test]
+    fn the_scan_of_kind_d_statements_finds_a_planted_writer() {
+        use crate::host::audit::scan::production;
+        let planted = "#[cfg(test)]\nmod items_tests;\nimpl Tasks {\n    fn evil(&self) {\n        c.execute(\"UpDaTe GATES SET state = 'approved'\", []);\n        c.execute(&format!(\"DELETE FROM {t}\"), []);\n    }\n}\n";
+        let (bad, _) = kind_d_scan(&[("host/tasks.rs".to_string(), production(planted))]);
+        assert_eq!(bad.len(), 2, "{bad:?}");
+        // the same text in a file and function the list names is allowed; in another file it is not (the list is keyed by file)
+        let ok = "    pub fn plan_move(&self) {\n        c.execute(\"UPDATE plans SET state = 1\", []);\n    }\n";
+        assert!(kind_d_scan(&[("host/store.rs".to_string(), ok.to_string())]).0.is_empty());
+        assert_eq!(kind_d_scan(&[("host/tasks.rs".to_string(), ok.to_string())]).0.len(), 1);
+        // an audited writer with no audit row is found
+        let naked = "    pub fn gate_decide(&self) {\n        c.execute(\"UPDATE gates SET state = 1\", []);\n    }\n";
+        assert_eq!(kind_d_scan(&[("host/store.rs".to_string(), naked.to_string())]).0.len(), 1);
+        let inline = "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn t() { \"UPDATE gates SET x\"; }\n}\n";
+        assert!(kind_d_scan(&[("host/tasks.rs".to_string(), production(inline))]).0.is_empty());
+    }
+
+    /// The host's general movers cannot write a decision: `plan_move` and `wfrun_move` refuse, in SQL, what a person decides (an approval, a cancel,
+    /// a resume), and nothing changes when they refuse.
+    #[test]
+    fn the_hosts_movers_refuse_what_a_person_decides() {
+        let d = dir("movers");
+        let s = Store::open(&d).unwrap();
+        let root = s.task_create(&new_task("root"), &Decider::desktop()).unwrap();
+        let p = s.plan_create(&root.id, None, &[Step::new("a", "t", "p", vec![], false)]).unwrap();
+        assert!(!s.plan_move(&p.id, &[PlanState::Proposed], PlanState::Approved).unwrap(), "no approval by the host's mover");
+        assert!(!s.plan_move(&p.id, &[PlanState::Proposed], PlanState::Running).unwrap(), "nothing leaves proposed by it");
+        assert!(!s.plan_move(&p.id, &[PlanState::Proposed], PlanState::Cancelled).unwrap(), "no cancel by it");
+        assert_eq!(s.plan_get(&p.id).unwrap().unwrap().state, PlanState::Proposed);
+        s.plan_decide(&p.id, PlanState::Approved, "desktop", &Signer::test()).unwrap();
+        assert!(!s.plan_move(&p.id, &[PlanState::Approved], PlanState::Cancelled).unwrap(), "P7 is `plan_cancel`");
+        assert_eq!(s.plan_get(&p.id).unwrap().unwrap().state, PlanState::Approved);
+        assert!(s.plan_move(&p.id, &[PlanState::Approved], PlanState::Running).unwrap(), "the host's own move still works");
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &Signer::test()).unwrap();
+        assert!(!s.wfrun_move(&run.id, &[RunState::Running], RunState::Cancelled).unwrap(), "W4 is `wfrun_cancel`");
+        assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().state, RunState::Running);
+        assert!(s.wfrun_move(&run.id, &[RunState::Running], RunState::Failed).unwrap());
+        assert!(!s.wfrun_move(&run.id, &[RunState::Failed], RunState::Running).unwrap(), "W5 is `wfrun_resume`");
+        assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().state, RunState::Failed);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// S8: the steps of the stage and the row go together; a manual stage reported failed is a stop (unchained with the key unusable), one reported
+    /// done is not.
+    #[test]
+    fn a_stage_ended_by_hand_writes_its_steps_and_its_row_together() {
+        let d = dir("stage-end");
+        let s = Store::open(&d).unwrap();
+        let root = s.task_create(&new_task("root"), &Decider::desktop()).unwrap();
+        let stages = vec![RunStageSeed { id: "s1".into(), name: "S1".into(), manual: true, steps: vec![("m".into(), "dev".into())] }];
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &Signer::test()).unwrap();
+        let unchained = Signer::test_unchained();
+        assert!(s.wfstage_end(&run.id, "s1", StepState::Succeeded, Some("ok"), "desktop", &unchained).unwrap_err().starts_with("host.db"), "done is not a stop");
+        assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().stages[0].steps[0].state, StepState::Pending, "refused whole: the step is as it was");
+        s.wfstage_end(&run.id, "s1", StepState::Failed, Some("no"), "desktop", &unchained).unwrap();
+        assert_eq!(s.wfrun_get(&run.id).unwrap().unwrap().stages[0].steps[0].state, StepState::Failed);
+        let rows = s.audit_rows().unwrap();
+        let last = rows.last().unwrap();
+        assert_eq!((last.kind.as_str(), last.keyed, last.outcome.as_deref(), last.to_state.as_deref(), last.target_id.as_str()), ("wfrun.stage_done", false, Some("failed"), Some("failed"), run.id.as_str()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn the_evaluations_read_only_headless_runs_that_started_in_the_range() {
         let d = dir("evals");
@@ -2304,15 +2571,15 @@ mod tests {
         // the decision and the payload in one change, only while pending
         let (g2, _) = s.gate_ensure_stage(&root.id, "wr-2", "s2", "Push", Some(&p)).unwrap();
         s.gates_settle_run("wr-2").unwrap();
-        assert!(!s.gate_decide_push(&g2.id, GateState::Approved, "desktop", &PushGate { pushing: true, ..Default::default() }).unwrap());
+        assert!(!s.gate_decide_push(&g2.id, GateState::Approved, "desktop", &PushGate { pushing: true, ..Default::default() }, &Signer::test()).unwrap());
         assert_eq!(s.gate_get(&g2.id).unwrap().unwrap().state, GateState::Rejected, "a settled gate stays settled: no push starts");
         let (g3, _) = s.gate_ensure_stage(&root.id, "wr-2", "s3", "Push", Some(&p)).unwrap();
-        assert!(s.gate_decide_push(&g3.id, GateState::Approved, "desktop", &PushGate { pushing: true, ..Default::default() }).unwrap());
+        assert!(s.gate_decide_push(&g3.id, GateState::Approved, "desktop", &PushGate { pushing: true, ..Default::default() }, &Signer::test()).unwrap());
         let decided = s.gate_get(&g3.id).unwrap().unwrap();
         assert_eq!((decided.state, decided.push.map(|p| p.pushing)), (GateState::Approved, Some(true)));
         // only an approved push gate is opened again
         assert!(!s.gate_push_reopen(&g.id, &after).unwrap());
-        s.gate_decide(&g.id, GateState::Approved, "desktop").unwrap();
+        s.gate_decide(&g.id, GateState::Approved, "desktop", &Signer::test()).unwrap();
         assert!(s.gate_push_reopen(&g.id, &PushGate { rev: 1, ..after }).unwrap());
         let again = s.gate_get(&g.id).unwrap().unwrap();
         assert_eq!((again.state, again.decided_by, again.push.map(|p| p.rev)), (GateState::Pending, None, Some(1)));
@@ -2603,7 +2870,7 @@ mod tests {
         assert_eq!(s.task_list(None, 10, None).unwrap().len(), 1);
         s.wf_apply(&[role("dev")], &[flow()]).unwrap();
         let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
-        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &t.id, ticket: "IKE-9", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &t.id, ticket: "IKE-9", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &Signer::test()).unwrap();
         assert_eq!(s.wfruns_list(None, None, 10).unwrap()[0].id, run.id);
         let monitor = HostMonitor { id: "mon-1".into(), created_at: "x".into(), ..Default::default() };
         s.monitor_put(&monitor, true).unwrap();
@@ -2777,8 +3044,8 @@ mod tests {
         let s = Store::open(&d).unwrap();
         let root = s.task_create(&new_task("root"), &Decider::desktop()).unwrap();
         let p = s.plan_create(&root.id, None, &[step("a", &[], false), step("b", &["a"], false)]).unwrap();
-        assert!(s.plan_decide(&p.id, PlanState::Approved, "desktop").unwrap());
-        assert!(!s.plan_decide(&p.id, PlanState::Cancelled, "desktop").unwrap(), "a decision is final");
+        assert!(s.plan_decide(&p.id, PlanState::Approved, "desktop", &Signer::test()).unwrap());
+        assert!(!s.plan_decide(&p.id, PlanState::Cancelled, "desktop", &Signer::test()).unwrap(), "a decision is final");
         let got = s.plan_get(&p.id).unwrap().unwrap();
         assert_eq!((got.state, got.decided_by.as_deref(), got.decided_at.is_some()), (PlanState::Approved, Some("desktop"), true));
         assert_eq!(s.plans_open().unwrap(), std::slice::from_ref(&p.id));
@@ -2843,11 +3110,11 @@ mod tests {
         let (a1b, m1b) = s.gate_ensure(&t.id, GateKind::AfterResult, Some("ex-1")).unwrap();
         assert!(m1 && m2 && !m1b && a1.id != a2.id && a1.id == a1b.id);
         assert!(s.gate_ensure("tk-none", GateKind::BeforeRun, None).is_err(), "a gate needs its Task");
-        assert!(s.gate_decide(&g.id, GateState::Approved, "desktop").unwrap());
-        assert!(!s.gate_decide(&g.id, GateState::Rejected, "desktop").unwrap(), "final");
+        assert!(s.gate_decide(&g.id, GateState::Approved, "desktop", &Signer::test()).unwrap());
+        assert!(!s.gate_decide(&g.id, GateState::Rejected, "desktop", &Signer::test()).unwrap(), "final");
         let got = s.gate_get(&g.id).unwrap().unwrap();
         assert_eq!((got.state, got.decided_by.as_deref()), (GateState::Approved, Some("desktop")));
-        assert!(!s.gate_decide("gt-none", GateState::Approved, "desktop").unwrap());
+        assert!(!s.gate_decide("gt-none", GateState::Approved, "desktop", &Signer::test()).unwrap());
         assert_eq!(s.gates_list(Some(&t.id), Some(GateState::Pending), 10).unwrap().len(), 2);
         assert_eq!(s.gates_list(None, None, 10).unwrap().len(), 3);
         let _ = std::fs::remove_dir_all(&d);
@@ -2924,7 +3191,7 @@ mod tests {
         let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let seed = |id: &str, name: &str, manual: bool, steps: &[(&str, &str)]| RunStageSeed { id: id.into(), name: name.into(), manual, steps: steps.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
         let stages = vec![seed("s1", "Build", false, &[("a", "dev"), ("b", "qa")]), seed("s2", "Ship", true, &[("c", "dev")])];
-        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "IKE-9", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &Signer::test()).unwrap();
         assert_eq!((run.state, run.ticket.as_str(), run.stages.len(), run.stages[0].steps.len()), (RunState::Running, "IKE-9", 2, 2));
         assert!(run.stages.iter().all(|st| st.state == StepState::Pending && st.steps.iter().all(|p| p.state == StepState::Pending && p.task.is_none())));
         assert_eq!(run.stages.iter().map(|st| st.manual).collect::<Vec<_>>(), [false, true]);
@@ -2950,7 +3217,7 @@ mod tests {
         assert!(!s.wfrun_move(&run.id, &[RunState::Running], RunState::Done).unwrap(), "an ended run does not move again");
         let ended = s.wfrun_get(&run.id).unwrap().unwrap();
         assert!(ended.state == RunState::Failed && ended.ended_at.is_some());
-        let second = s.wfrun_create(&NewRun { workflow_id: "wf-2", name: "Other", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }).unwrap();
+        let second = s.wfrun_create(&NewRun { workflow_id: "wf-2", name: "Other", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &Signer::test()).unwrap();
         let all = s.wfruns_list(None, None, 10).unwrap();
         assert_eq!((all.iter().map(|r| r.id.clone()).collect::<Vec<_>>(), all[0].stages.len()), (vec![second.id.clone(), run.id.clone()], 0));
         assert_eq!(s.wfruns_list(Some("wf-1"), None, 10).unwrap().len(), 1);
@@ -2988,7 +3255,7 @@ mod tests {
         let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let seed = |id: &str, name: &str, steps: &[(&str, &str)]| RunStageSeed { id: id.into(), name: name.into(), manual: false, steps: steps.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
         let stages = vec![seed("s1", "Build", &[("a", "dev")]), seed("s2", "Ship", &[("c", "dev")])];
-        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &Signer::test()).unwrap();
         let new = NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None };
         let link = |step: &str, round: u32| RunLink { run: run.id.clone(), stage: "s1".into(), step: step.into(), round };
         let first = s.task_create_for(&new, None, Some(&link("a", 0)), &Decider::desktop()).unwrap();
@@ -3015,7 +3282,7 @@ mod tests {
         let s = Store::open(&d).unwrap();
         let root = s.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
-        let made = |settings: &str| s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings, stages: &stages }).unwrap();
+        let made = |settings: &str| s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings, stages: &stages }, &Signer::test()).unwrap();
         let kept = RunSettings { permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec![], deny: vec!["Bash".into()] }), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), model: Some("haiku".into()), effort: Some("low".into()), ..Default::default() };
         let run = made(&serde_json::to_string(&kept).unwrap());
         assert_eq!(run.settings, Some(kept.clone()));
@@ -3035,7 +3302,7 @@ mod tests {
         let task = |t: &str| s.task_create(&NewTask { title: t.into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
         let root = task(&format!("root {name}"));
         let stages = vec![RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
-        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name, snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }).unwrap();
+        let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name, snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &Signer::test()).unwrap();
         let step = s.task_create_for(&NewTask { title: "step".into(), prompt: "p".into(), cwd: "/".into(), repo: None, legacy: None, grant: None }, None, Some(&RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 }), &Decider::desktop()).unwrap();
         let e = s.execution_create_with(&step.id, &format!("sess-{name}"), "claude", RunMode::Headless, None).unwrap();
         if !going {
@@ -3052,11 +3319,11 @@ mod tests {
         let (run, ids) = run_with_children(&s, "one", false);
         let (other, other_ids) = run_with_children(&s, "two", false);
         // going: refused, nothing deleted
-        assert!(s.wfrun_delete(&run.id).unwrap_err().contains("is going"));
+        assert!(s.wfrun_delete(&run.id, "desktop", &Signer::test()).unwrap_err().contains("is going"));
         assert!(s.wfrun_get(&run.id).unwrap().is_some() && s.task_get(&ids[0]).unwrap().is_some());
         s.wfrun_move(&run.id, &[RunState::Running], RunState::Done).unwrap();
-        assert!(!s.wfrun_delete("wr-nope").unwrap(), "no such run");
-        assert!(s.wfrun_delete(&run.id).unwrap());
+        assert!(!s.wfrun_delete("wr-nope", "desktop", &Signer::test()).unwrap(), "no such run");
+        assert!(s.wfrun_delete(&run.id, "desktop", &Signer::test()).unwrap());
         assert!(s.wfrun_get(&run.id).unwrap().is_none());
         assert!(s.task_get(&ids[0]).unwrap().is_none() && s.task_get(&ids[1]).unwrap().is_none(), "the root and the step Tasks go");
         assert!(s.execution_get(&ids[2]).unwrap().is_none());
@@ -3072,12 +3339,12 @@ mod tests {
         let d = dir("wf-delete-going");
         let s = Store::open(&d).unwrap();
         let (run, ids) = run_with_children(&s, "busy", true);
-        s.wfrun_move(&run.id, &[RunState::Running], RunState::Cancelled).unwrap();
-        assert!(s.wfrun_delete(&run.id).unwrap_err().contains("has not ended"));
+        s.wfrun_cancel(&run.id, "desktop", &Signer::test()).unwrap();
+        assert!(s.wfrun_delete(&run.id, "desktop", &Signer::test()).unwrap_err().contains("has not ended"));
         assert_eq!(s.wfruns_prune(0).unwrap(), 0, "a prune leaves it for next time");
         assert!(s.wfrun_get(&run.id).unwrap().is_some() && s.execution_get(&ids[2]).unwrap().is_some(), "all of it is still there");
         s.execution_update(&ids[2], &ExecutionPatch { observed: Some(ExecutionObserved::Exited), ended_at: Some("2026-12-05T10:00:00Z".into()), ..Default::default() }).unwrap();
-        assert!(s.wfrun_delete(&run.id).unwrap());
+        assert!(s.wfrun_delete(&run.id, "desktop", &Signer::test()).unwrap());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3112,7 +3379,7 @@ mod tests {
         assert!(made && other.id != g.id);
         assert_eq!(s.gates_list(Some(&root.id), None, 10).unwrap().len(), 2);
         // decided once, like any gate
-        assert!(s.gate_decide(&g.id, GateState::Approved, "desktop").unwrap() && !s.gate_decide(&g.id, GateState::Rejected, "desktop").unwrap());
+        assert!(s.gate_decide(&g.id, GateState::Approved, "desktop", &Signer::test()).unwrap() && !s.gate_decide(&g.id, GateState::Rejected, "desktop", &Signer::test()).unwrap());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -19,6 +19,7 @@
 //!
 //! Lock order: `sched` is taken before `starting`, always (the Plan engine's rule).
 use super::*;
+use crate::host::audit::Class;
 use crate::host::runtime::cut_text;
 use crate::host::steprun::{self, StepResult};
 use crate::host::workflow::{self as wf};
@@ -155,7 +156,19 @@ impl Tasks {
     /// has them. `by` is who decided: `desktop`, or the channel (`discord`) the user approved on, with a code the host checked; with the queue
     /// the run waited in, if it did. The run's Tasks are decided as the run is (IKE-223).
     pub(super) fn wfrun_start_by(&self, a: &WfRunStart, by: &Decider) -> Result<WorkflowRun, ErrorBody> {
+        self.wfrun_start_with(a, by, None)
+    }
+
+    /// `wfrun_start_by` with the record's `Signer` already taken by a caller that holds a lock of its own (the extension's `started_by`): the key
+    /// store is then not asked again under that lock.
+    pub(super) fn wfrun_start_with(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>) -> Result<WorkflowRun, ErrorBody> {
         self.refuse_unattended(&by.by, "workflow run")?;
+        // The record's key, after the fence check and before anything is made (docs/v1-2-audit-spec.md 9.9): a start is refused while the record
+        // cannot be kept, so no root Lượt giao and no run is made then.
+        let signer = match signer {
+            Some(s) => s,
+            None => self.audit_signer(Class::Refused)?,
+        };
         if self.host.is_stopping() {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
@@ -207,13 +220,14 @@ impl Tasks {
             unkept: !a.env.is_empty() || !a.env_remove.is_empty() || a.account.is_some(),
         };
         let settings = serde_json::to_string(&settings).unwrap_or_default();
-        let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }) {
+        let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }, &signer) {
             Ok(r) => r,
             Err(e) => {
                 let _ = self.cancel_task(&root.id);
                 return Err(from_store(e));
             }
         };
+        self.audit_flush(&signer);
         // In memory before the first pass: a pass that runs the moment the run starts must find it.
         self.wf_runs.lock().unwrap().insert(run.id.clone(), ctx);
         self.announce_run("wfrun.started", &root, &run, None);
@@ -286,6 +300,8 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "a run goes on from the Desktop"));
         }
+        // the record's key before `sched` (9.9): a resume is a start, refused while the record cannot be kept
+        let signer = self.audit_signer(Class::Refused)?;
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         if self.host.is_stopping() {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
@@ -351,9 +367,10 @@ impl Tasks {
             }
         }
         let stages: Vec<String> = run.stages[si..].iter().map(|st| st.id.clone()).collect();
-        if !self.store.wfrun_resume(id, &[WfState::Failed, WfState::Cancelled], &stages).map_err(from_store)? {
+        if !self.store.wfrun_resume(id, &[WfState::Failed, WfState::Cancelled], &stages, client, &signer).map_err(from_store)? {
             return Err(err(ErrorCode::Exists, format!("run {id} is going already")));
         }
+        self.audit_flush(&signer);
         // a step the cancel stopped is the user's work again
         for t in retry.iter().filter(|t| t.desired == TaskDesired::Cancelled) {
             let observed = observe(TaskDesired::Active, &self.store.executions_of(&t.id).unwrap_or_default());
@@ -382,14 +399,17 @@ impl Tasks {
         self.store.wfruns_list(q.workflow.as_deref(), q.state, q.limit.unwrap_or(50)).map_err(from_store)
     }
 
-    /// Stops a run (any client may, as any may cancel a Task): the steps that have not started will not, and the runs that are going are
-    /// cancelled. A run that has ended stays as it ended.
-    pub fn wfrun_cancel(&self, id: &str) -> Result<WorkflowRun, ErrorBody> {
+    /// Stops a run (from the Desktop on the wire, `roles.rs`; the chat's "stop" too): the steps that have not started will not, and the runs that
+    /// are going are cancelled. A run that has ended stays as it ended.
+    pub fn wfrun_cancel_by(&self, id: &str, by: &str) -> Result<WorkflowRun, ErrorBody> {
+        // a stop is written even with the key unusable (unchained); the key is asked before `sched` (9.9)
+        let s = self.audit_signer(Class::Stop)?;
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         let run = self.wfrun_get(id)?;
-        if !self.store.wfrun_move(id, &[WfState::Running], WfState::Cancelled).map_err(from_store)? {
+        if !self.store.wfrun_cancel(id, by, &s).map_err(from_store)? {
             return Err(err(ErrorCode::Exists, format!("run {id} has ended already ({})", run.state.as_str())));
         }
+        self.audit_flush(&s);
         self.wf_runs.lock().unwrap().remove(id);
         let _ = self.store.gates_settle_run(id);
         for st in &run.stages {
@@ -427,6 +447,18 @@ impl Tasks {
         Ok(run)
     }
 
+    /// The Desktop's delete (the tests' short way).
+    #[cfg(test)]
+    pub fn wfrun_delete(&self, id: &str) -> Result<(), ErrorBody> {
+        self.wfrun_delete_by(id, CLIENT_DESKTOP)
+    }
+
+    /// The Desktop's cancel (the tests' short way).
+    #[cfg(test)]
+    pub fn wfrun_cancel(&self, id: &str) -> Result<WorkflowRun, ErrorBody> {
+        self.wfrun_cancel_by(id, CLIENT_DESKTOP)
+    }
+
     /// Asks for a pass over the run, on a thread of its own (see the module).
     pub(super) fn kick_run(&self, run: &str) {
         let Some(me) = self.me.upgrade() else { return };
@@ -436,15 +468,19 @@ impl Tasks {
 
     /// Deletes a run that has ended, with its Tasks, Executions and gates (the Desktop only: it is the user's decision). A run that is going is
     /// cancelled first, not deleted.
-    pub fn wfrun_delete(&self, id: &str) -> Result<(), ErrorBody> {
+    pub fn wfrun_delete_by(&self, id: &str, by: &str) -> Result<(), ErrorBody> {
+        // deleting stays refused while the record cannot be kept (the EM's default: only a stop is let through); the key is asked before `sched`
+        let s = self.audit_signer(Class::Refused)?;
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
-        match self.store.wfrun_delete(id) {
+        match self.store.wfrun_delete(id, by, &s) {
             Ok(true) => {
+                self.audit_flush(&s);
                 let _ = self.log.append(None, "wfrun.deleted", json!({ "run": id }));
                 Ok(())
             }
             Ok(false) => Err(err(ErrorCode::NotFound, format!("no run {id}"))),
-            Err(e) => Err(err(ErrorCode::InvalidArgs, e)),
+            // a run that is going or has an Execution still ending is an input the store refuses; its own failure (an audit insert too) is internal
+            Err(e) => Err(from_store(e)),
         }
     }
 
@@ -780,6 +816,8 @@ impl Tasks {
         if note.is_some_and(|n| n.len() > max || n.chars().any(|c| c.is_control() && !(lines && matches!(c, '\n' | '\t')))) {
             return Err(bad(if a.ok { format!("the note is text of up to {HAND_NOTE_MAX} bytes") } else { format!("the note is one line of up to {NOTE_MAX} bytes") }));
         }
+        // the record's key before `sched` (9.9): a stage reported done is refused while the record cannot be kept, one reported failed is not
+        let s = self.audit_signer(if a.ok { Class::Refused } else { Class::Stop })?;
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         let run = self.wfrun_get(&a.id)?;
         if run.state != WfState::Running {
@@ -795,8 +833,11 @@ impl Tasks {
         }
         let root = self.task(&run.task_id)?;
         let (state, why) = if a.ok { (StepState::Succeeded, note.unwrap_or(BY_HAND)) } else { (StepState::Failed, "the user said the stage failed") };
+        // every step of the stage, with the row of the decision, in one transaction; `set_at` then only announces
+        self.store.wfstage_end(&run.id, &a.stage, state, Some(why), client, &s).map_err(from_store)?;
+        self.audit_flush(&s);
         for p in &run.stages[si].steps {
-            self.set_at(&root, &run, &a.stage, Some(&p.id), state, Some(why));
+            self.announce_run("wfrun.step", &root, &run, Some((&a.stage, Some(&p.id), state)));
         }
         if a.ok {
             self.kick_run(&run.id);

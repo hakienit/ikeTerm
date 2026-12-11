@@ -119,7 +119,9 @@ pub fn need(cmd: &Command) -> Need {
         | Command::ItemClose(_)
         | Command::ItemBlock(_)
         | Command::ItemLink(_)
-        | Command::ItemUnlink(_) => Need::Desktop,
+        | Command::ItemUnlink(_)
+        | Command::AuditList(_)
+        | Command::AuditVerify(_) => Need::Desktop,
     }
 }
 
@@ -199,7 +201,9 @@ mod tests {
             serde_json::json!({ "cmd": "item.link", "args": { "item": "x", "task": "y" } }),
             serde_json::json!({ "cmd": "item.unlink", "args": { "task": "y" } }),
         ];
-        for c in items.iter().map(|j| cmd(j.clone())) {
+        // IKE-306: the two commands of the audit record are the Desktop's too, and no other role reads a row
+        let audit = [serde_json::json!({ "cmd": "audit.list", "args": {} }), serde_json::json!({ "cmd": "audit.verify", "args": {} })];
+        for c in items.iter().chain(audit.iter()).map(|j| cmd(j.clone())) {
             assert_eq!(need(&c), Need::Desktop, "{c:?}");
             assert_eq!(refusal(&Role::Desktop, &c), None);
             assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));
@@ -209,6 +213,20 @@ mod tests {
         assert_eq!(need(&Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })), Need::Desktop);
         assert_eq!(need(&Command::Kill(SessionRef { session: "s".into() })), Need::Desktop);
         assert_eq!(need(&event("x")), Need::Hook);
+    }
+
+    /// AC24 (IKE-306): `audit.list` and `audit.verify` are the proven Desktop's alone: a hook, an unproven Desktop and a read-only connection
+    /// (a token-only client, a connection of an API token or a paired phone is never more than that) get neither, and neither is `Need::Read`.
+    #[test]
+    fn the_audit_commands_are_the_desktops_only() {
+        for c in [cmd(serde_json::json!({ "cmd": "audit.list", "args": { "limit": 5 } })), cmd(serde_json::json!({ "cmd": "audit.verify", "args": {} }))] {
+            assert_eq!(need(&c), Need::Desktop, "{c:?}");
+            assert_ne!(need(&c), Need::Read);
+            assert_eq!(refusal(&Role::Desktop, &c), None);
+            assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));
+            assert_eq!(refusal(&Role::Read { unproven: false }, &c), Some(NEEDS_DESKTOP));
+            assert_eq!(refusal(&Role::Hook("ex-1".into()), &c), Some(HOOK_ONLY));
+        }
     }
 
     #[test]

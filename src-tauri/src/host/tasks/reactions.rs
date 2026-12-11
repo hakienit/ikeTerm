@@ -476,13 +476,16 @@ impl Tasks {
             .find(|id| *id == named || self.store.wf_workflows().ok().into_iter().flatten().any(|w| &w.id == *id && w.name == named))
             .ok_or("workflow is the name of one of the extension's own")?
             .clone();
+        // the record's key before the hour's slot is counted and before `started_by` is held (docs/v1-2-audit-spec.md 9.9): a locked Keychain
+        // neither uses up an extension's runs of the hour nor holds the reactor for the key store's wait
+        let signer = self.audit_signer(crate::host::audit::Class::Refused).map_err(|e| e.message)?;
         self.within_hour(&ext.id, RUNS_PER_HOUR, "runs")?;
         let a = WfRunStart { workflow, task: req["task"].as_str().unwrap_or_default().into(), cwd: dir.to_string_lossy().into_owned(), ..start };
         // held while it starts: its first event is queued before `wfrun_start` returns, and a panel's button runs this off the thread
         // that hears events, which waits here for the mark (nothing `wfrun_start` does takes this lock)
         let mut by = self.reactor.started_by.lock().unwrap();
         // the user approved `actions: run` at install; who started this run is the extension, not the Desktop (IKE-194)
-        let run = self.wfrun_start_by(&a, &Decider::by(format!("extension:{}", ext.id))).map_err(|e| e.message)?;
+        let run = self.wfrun_start_with(&a, &Decider::by(format!("extension:{}", ext.id)), Some(signer)).map_err(|e| e.message)?;
         by.insert(run.id.clone(), ext.id.clone());
         drop(by);
         let _ = self.log.append(None, "ext.run", json!({ "extension": ext.id, "run": run.id }));
@@ -560,6 +563,45 @@ fn public(ip: std::net::IpAddr) -> bool {
 
 fn cut(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
+}
+
+/// IKE-306: the record's key and the extension's run.
+#[cfg(test)]
+mod audit_key_tests {
+    use super::*;
+    use crate::host::audit::{KeyMode, KeySource, MemKeys, NewRow, Refusal, Signer};
+    use crate::host::eventlog::EventLog;
+    use crate::host::store::Store;
+    use crate::host::{Host, NoObserver, RING_BYTES};
+    use std::sync::Arc;
+
+    /// With the key store locked an extension's run is refused with the fixed words, before the hour's slot is counted (a locked Keychain does
+    /// not use up the extension's runs) and with `started_by` free: the key was asked outside that lock and the signer goes into the start.
+    #[test]
+    fn a_locked_key_store_refuses_an_extension_run_before_its_hour_is_counted() {
+        let d = std::env::temp_dir().join(format!("iketerm-react-locked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let log = EventLog::open(&d.join("events"), 1).unwrap();
+        let t = Tasks::new(Store::open(&d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        let mem = MemKeys::new();
+        t.audit_source_for_tests(KeySource::Mem(mem.clone()));
+        t.store.audit_write(&NewRow::of_audit("key.created", Some("keychain"), None), &Signer::test()).unwrap();
+        mem.answer(KeyMode::Locked);
+        let ext: Extension = serde_json::from_value(json!({
+            "id": "ext-1", "name": "E", "version": "1", "description": "", "source": "", "workflows": ["wf-x"], "roles": [],
+            "permissions": { "level": "run", "actions": ["run"] }, "installedAt": "x"
+        }))
+        .unwrap();
+        let ask = || t.reaction_run(&ext, &json!({ "workflow": "wf-x", "task": "t" }), &d, Some(WfRunStart::default()));
+        for _ in 0..3 {
+            assert_eq!(ask().unwrap_err(), Refusal::Locked.text(), "the fixed words, never the key store's");
+        }
+        assert!(t.reactor.starts.lock().unwrap().get("ext-1").is_none_or(|v| v.is_empty()), "no slot of the hour was used");
+        assert!(t.reactor.started_by.try_lock().is_ok(), "and the reactor is free");
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 #[cfg(test)]

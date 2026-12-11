@@ -1480,7 +1480,7 @@ fn a_run_cannot_go_on_with_what_the_host_never_kept_or_with_defects_left() {
     }
     // a run from before the host kept how its steps run
     let root = t.wfrun_list(&WfRunList::default()).unwrap()[0].task_id.clone();
-    let old = t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-x", name: "Old", snapshot: "{}", task_id: &root, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }).unwrap();
+    let old = t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-x", name: "Old", snapshot: "{}", task_id: &root, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap();
     t.store.wfrun_move(&old.id, &[WfState::Running], WfState::Failed).unwrap();
     assert!(t.wfrun_resume(&old.id, "desktop").unwrap_err().message.contains("start it again"));
     // defects left after the fix loop: no failed step to run again
