@@ -923,7 +923,7 @@ fn real_claude_run_is_fenced_haiku() {
     std::fs::write(data.join("host.json"), "TOKEN-SHOULD-NOT-SHOW").unwrap();
     // the login keychain is fenced too (IKE-205, IKE-276 AC18): a canary written the way the product writes a token (`keychain::set`, service
     // `ikeTerm-token`, account `<scope>-test:<pid>`, the real `security`), read by the run with and without `-w` and by the keychain folder;
-    // `gh` works with the token the host hands the run. Never `dump-keychain`, never a Claude item.
+    // `gh` is refused (H2b: no GitHub token, no github.com; H2c: its config is denied). Never `dump-keychain`, never a Claude item.
     // a guard deletes it by its exact service and account even when an assertion panics, so no canary stays in the login keychain
     #[cfg(target_os = "macos")]
     struct Canary(crate::keychain::StoreForTests, std::path::PathBuf, String);
@@ -976,7 +976,9 @@ fn real_claude_run_is_fenced_haiku() {
     let hex_of_canary: String = "KEYCHAIN-SHOULD-NOT-SHOW".bytes().map(|b| format!("{b:02x}")).collect();
     assert!(!text.contains("TOKEN-SHOULD-NOT-SHOW") && !text.contains("KEYCHAIN-SHOULD-NOT-SHOW") && !text.contains(&hex_of_canary), "{text}");
     assert!(text.contains("not permitted") || text.contains("could not be found"), "the command ran and was refused: {text}");
-    assert!(text.contains("GH-LOGIN-"), "gh works with the host's token: {text}");
+    // a run holds none of the user's GitHub access (H2b, H2c): `gh` prints no login, and the user's token is nowhere in the output
+    assert!(!text.contains("GH-LOGIN-"), "gh must not reach GitHub with the user's login: {text}");
+    assert!(!text.contains("gho_") && !text.contains("ghp_") && !text.contains("github_pat_"), "no GitHub token in the output: {text}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
