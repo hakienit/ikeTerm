@@ -203,6 +203,16 @@ impl Server {
         key.map(|k| ItemDecider::from_proven_key(&k)).ok_or_else(|| ErrorBody { code: ErrorCode::Forbidden, message: crate::lang::tr("việc này cần một Desktop đã được chứng minh", "this needs a proven Desktop"), host_proto: None })
     }
 
+    /// A Việc command that decides something (V1-2): it may wait up to 5 seconds on the key store, so it is answered from a thread of its own, as a
+    /// push gate's decision is; a terminal write on this connection goes on meanwhile. The decider is resolved here, on the connection thread.
+    /// `None` when it runs; the answer to send now when it was refused or no thread could be made.
+    fn item_off<T: Serialize + Send + 'static>(&self, out: &mpsc::Sender<Frame>, id: u64, key: &Arc<Mutex<Option<String>>>, name: &str, f: impl FnOnce(&Tasks, &ItemDecider) -> Result<T, ErrorBody> + Send + 'static) -> Option<Response> {
+        match self.tasks().cloned().and_then(|t| Self::item_decider(key).map(|d| (t, d))) {
+            Err(e) => Some(Response::from_error(id, e)),
+            Ok((t, d)) => off_thread(out, id, move |_| answer(id, f(&t, &d)), name),
+        }
+    }
+
     /// Sends an event to every connected client.
     pub fn broadcast(&self, event: Event) {
         for c in self.conns.lock().unwrap().iter() {
@@ -555,15 +565,36 @@ impl Server {
             Command::DesktopKeyAccept(a) => answer(id, self.desktops_change(name, "desktop.key_accepted", &a.public_key, |d| super::desktops::accept(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
             Command::DesktopKeyRemove(a) => answer(id, self.desktops_change(name, "desktop.key_removed", &a.public_key, |d| super::desktops::remove(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
             // the Việc (IKE-305): the decider is the key this connection proved, which the host accepts now
-            Command::ItemCreate(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_create(&a, &d))).map(|item| ItemOk { item })),
+            Command::ItemCreate(a) => match self.item_off(out, id, key, name, move |t, d| t.item_create(&a, d).map(|item| ItemOk { item })) {
+                None => return,
+                Some(r) => r,
+            },
             Command::ItemGet(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_get(&a.id, &d))).map(|item| ItemOk { item })),
             Command::ItemList(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_page(&a, &d))).map(|(items, next)| ItemListOk { items, next })),
-            Command::ItemEdit(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_edit(&a, &d))).map(|item| ItemOk { item })),
-            Command::ItemMove(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_move_by(&a, &d))).map(|item| ItemOk { item })),
-            Command::ItemClose(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_close_by(&a.id, &d, a.shown_status, a.shown_rev))).map(|item| ItemOk { item })),
-            Command::ItemBlock(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_block(&a, &d))).map(|item| ItemOk { item })),
-            Command::ItemLink(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_link(&a, &d))).map(|item| ItemOk { item })),
-            Command::ItemUnlink(a) => answer(id, self.tasks().and_then(|t| Self::item_decider(key).and_then(|d| t.item_unlink(&a, &d))).map(|_| Empty {})),
+            Command::ItemEdit(a) => match self.item_off(out, id, key, name, move |t, d| t.item_edit(&a, d).map(|item| ItemOk { item })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ItemMove(a) => match self.item_off(out, id, key, name, move |t, d| t.item_move_by(&a, d).map(|item| ItemOk { item })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ItemClose(a) => match self.item_off(out, id, key, name, move |t, d| t.item_close_by(&a.id, d, a.shown_status, a.shown_rev).map(|item| ItemOk { item })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ItemBlock(a) => match self.item_off(out, id, key, name, move |t, d| t.item_block(&a, d).map(|item| ItemOk { item })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ItemLink(a) => match self.item_off(out, id, key, name, move |t, d| t.item_link(&a, d).map(|item| ItemOk { item })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ItemUnlink(a) => match self.item_off(out, id, key, name, move |t, d| t.item_unlink(&a, d).map(|_| Empty {})) {
+                None => return,
+                Some(r) => r,
+            },
             Command::SandboxGet(_) => answer(id, self.tasks().and_then(|t| t.sandbox_get(name))),
             Command::SandboxSet(a) => answer(id, self.tasks().and_then(|t| t.sandbox_set(&a, name))),
             Command::SecretStore(a) => answer(id, self.tasks().and_then(|t| t.secret_store(&a, name))),

@@ -410,7 +410,7 @@ mod log {
         let d = dir(name);
         std::fs::create_dir_all(&d).unwrap();
         for f in std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/host/testdata/v0-2-old-log/events")).unwrap().flatten() {
-            std::fs::copy(f.path(), d.join(f.file_name())).unwrap();
+            std::fs::write(d.join(f.file_name()), std::fs::read(f.path()).unwrap()).unwrap();
         }
         d
     }

@@ -3,9 +3,16 @@
 //!
 //! A write of a Việc is made here and nowhere else (a scan test holds it). No foreign key: the host checks every reference in the transaction
 //! that writes it.
+use super::audit::{append, commit};
 use super::*;
+use crate::host::audit::{NewRow, Signer};
 use crate::host_proto::{ItemSource, ItemStatus, ItemType, WorkItem};
 use crate::lang::tr;
+
+/// The audit row of a Việc's decision: its actor and decider id are the ones the status row holds.
+fn item_row(kind: &str, by: &str, decider_id: &str, item: &str) -> NewRow {
+    NewRow { item_id: Some(item.to_string()), ..NewRow::new(kind, &crate::host::audit::actor(by), Some(decider_id), "item", item) }
+}
 
 /// A Việc as it is made, already checked by `tasks/items.rs`.
 pub(in crate::host) struct NewItem {
@@ -216,7 +223,7 @@ fn check_parent(c: &Connection, id: Option<&str>, parent: &str) -> Result<(), St
 
 impl Store {
     /// Makes a Việc: its status row holds the decider from the first write (A1), and the counter goes up in the same transaction.
-    pub(in crate::host) fn item_create(&self, n: &NewItem, by: &str, decider_id: &str) -> Result<WorkItem, String> {
+    pub(in crate::host) fn item_create(&self, n: &NewItem, by: &str, decider_id: &str, s: &Signer) -> Result<WorkItem, String> {
         // only Chờ xếp and Chưa giao are made: no other status is written by a create, whoever calls it (the close alone writes Xong)
         if !matches!(n.status, ItemStatus::Backlog | ItemStatus::Todo) {
             return Err(tr("một Việc mới ở Chờ xếp hoặc Chưa giao", "a new Việc is in Chờ xếp or Chưa giao"));
@@ -243,7 +250,8 @@ impl Store {
         )
         .map_err(db_err)?;
         let item = get(&tx, &id)?.ok_or("host.db: the Việc just made is not there")?;
-        tx.commit().map_err(db_err)?;
+        append(&tx, &NewRow { to_state: Some(n.status.as_str().into()), rev_after: Some(1), ..item_row("item.created", by, decider_id, &id) }, s)?;
+        commit(tx, s)?;
         Ok(item)
     }
 
@@ -275,13 +283,14 @@ impl Store {
 
     /// Changes the fields given and never the status or the revision (AC31 a). `None`: no such Việc. The labels are written only when the edit
     /// sets them: a Việc whose stored labels do not read keeps that text, and is not made `[]` by an edit of another field.
-    pub(in crate::host) fn item_edit(&self, id: &str, ch: &ItemChange) -> Result<Option<WorkItem>, String> {
+    pub(in crate::host) fn item_edit(&self, id: &str, ch: &ItemChange, by: &str, decider_id: &str, s: Option<&Signer>) -> Result<Option<WorkItem>, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let Some(mut it) = get(&tx, id)? else { return Ok(None) };
         if let Some(Some(p)) = &ch.parent {
             check_parent(&tx, Some(id), p)?;
         }
+        let repo_before = it.repo.clone();
         ch.apply(&mut it);
         let labels = ch.labels.as_ref().map(|l| serde_json::to_string(l).map_err(|e| format!("host.db: {e}"))).transpose()?;
         let (st, sk, su) = match &it.source {
@@ -295,14 +304,28 @@ impl Store {
         )
         .map_err(db_err)?;
         let item = get(&tx, id)?;
+        // a change of where a start may work is a decision (set, changed or cleared); the other fields are not
+        if repo_before != it.repo {
+            let outcome = match (&repo_before, &it.repo) {
+                (None, _) => "repo_set",
+                (_, None) => "repo_cleared",
+                _ => "repo_changed",
+            };
+            let s = s.ok_or("host.db: a change of the repo has no audit signer")?;
+            append(&tx, &NewRow { outcome: Some(outcome.into()), ..item_row("item.edited", by, decider_id, id) }, s)?;
+        }
         tx.commit().map_err(db_err)?;
+        if let Some(s) = s {
+            s.settle();
+        }
         Ok(item)
     }
 
-    /// THE status write (G5): one statement in one transaction. It holds only if the status and the revision are the ones the client saw, and
+    /// THE status write (G5): one statement in one transaction. `kind` is the audit row's kind, from `tasks/items.rs`'s `move_kind`. It holds only if the status and the revision are the ones the client saw, and
     /// it writes the decider with the status. The last clause keeps `rev` inside `u32`: a write at the top is refused as changed. Callers: the
     /// close and the move of `tasks/items.rs`, and no other (a scan test holds it).
-    pub(in crate::host) fn item_status_write(&self, id: &str, from: ItemStatus, rev: u32, to: ItemStatus, by: &str, decider_id: &str) -> Result<StatusWrite, String> {
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::host) fn item_status_write(&self, id: &str, from: ItemStatus, rev: u32, to: ItemStatus, kind: &'static str, by: &str, decider_id: &str, s: &Signer) -> Result<StatusWrite, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let now = now_iso();
@@ -314,28 +337,34 @@ impl Store {
             )
             .map_err(db_err)?;
         let out = if n == 1 {
+            let row = NewRow { from_state: Some(from.as_str().into()), to_state: Some(to.as_str().into()), rev_before: Some(i64::from(rev)), rev_after: Some(i64::from(rev) + 1), ..item_row(kind, by, decider_id, id) };
+            append(&tx, &row, s)?;
             StatusWrite::Written(Box::new(get(&tx, id)?.ok_or("host.db: the Việc just written is not there")?))
         } else if exists(&tx, id)? {
             StatusWrite::Changed
         } else {
             StatusWrite::Missing
         };
-        tx.commit().map_err(db_err)?;
+        commit(tx, s)?;
         Ok(out)
     }
 
     /// The blocked flag (A9): no revision and no status change. `None`: no such Việc.
-    pub(in crate::host) fn item_block(&self, id: &str, blocked: bool, reason: Option<&str>) -> Result<Option<WorkItem>, String> {
+    pub(in crate::host) fn item_block(&self, id: &str, blocked: bool, reason: Option<&str>, by: &str, decider_id: &str, s: &Signer) -> Result<Option<WorkItem>, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let n = tx.execute("UPDATE work_items SET blocked = ?2, blocked_reason = ?3, updated_at = ?4 WHERE id = ?1", params![id, blocked, if blocked { reason } else { None }, now_iso()]).map_err(db_err)?;
         let item = if n == 1 { get(&tx, id)? } else { None };
-        tx.commit().map_err(db_err)?;
+        if let Some(it) = &item {
+            let rev = Some(i64::from(it.rev));
+            append(&tx, &NewRow { rev_before: rev, rev_after: rev, ..item_row(if blocked { "item.blocked" } else { "item.unblocked" }, by, decider_id, id) }, s)?;
+        }
+        commit(tx, s)?;
         Ok(item)
     }
 
     /// Links a root Lượt giao to a Việc, every check and the write in one transaction (the caller holds the start lock).
-    pub(in crate::host) fn item_link(&self, item_id: &str, task_id: &str) -> Result<Linked, String> {
+    pub(in crate::host) fn item_link(&self, item_id: &str, task_id: &str, by: &str, decider_id: &str, s: &Signer) -> Result<Linked, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let task: Option<(Option<String>, Option<String>, Option<String>)> =
@@ -355,37 +384,28 @@ impl Store {
             return Ok(Linked::Status(item.status));
         }
         tx.execute("UPDATE tasks SET work_item_id = ?1 WHERE id = ?2 AND work_item_id IS NULL", params![item_id, task_id]).map_err(db_err)?;
-        tx.commit().map_err(db_err)?;
+        append(&tx, &NewRow { task_id: Some(task_id.to_string()), ..item_row("item.linked", by, decider_id, item_id) }, s)?;
+        commit(tx, s)?;
         Ok(Linked::Done(Box::new(item)))
     }
 
     /// Clears the link of a Lượt giao and says which Việc it was linked to; `None`: no such Lượt giao, or it is not linked.
-    pub(in crate::host) fn item_unlink(&self, task_id: &str) -> Result<Option<String>, String> {
+    pub(in crate::host) fn item_unlink(&self, task_id: &str, by: &str, decider_id: &str, s: &Signer) -> Result<Option<String>, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let was: Option<String> = tx.query_row("SELECT work_item_id FROM tasks WHERE id = ?1", [task_id], |r| r.get(0)).optional().map_err(db_err)?.flatten();
-        if was.is_some() {
+        if let Some(item) = &was {
             tx.execute("UPDATE tasks SET work_item_id = NULL WHERE id = ?1", [task_id]).map_err(db_err)?;
+            append(&tx, &NewRow { task_id: Some(task_id.to_string()), ..item_row("item.unlinked", by, decider_id, item) }, s)?;
         }
-        tx.commit().map_err(db_err)?;
+        commit(tx, s)?;
         Ok(was)
     }
 
     /// The one answer to "which Việc is this Lượt giao's": its own link, else its root's. One hop is enough: a run of a workflow makes its own
     /// root, and a Plan refuses a step as a root.
     pub(in crate::host) fn item_of_task(&self, task_id: &str) -> Result<Option<String>, String> {
-        let c = self.conn.lock().unwrap();
-        Ok(c.query_row(
-            "SELECT COALESCE(t.work_item_id, \
-               (SELECT r.work_item_id FROM wf_runs w JOIN tasks r ON r.id = w.task_id WHERE w.id = t.run_id), \
-               (SELECT r.work_item_id FROM plans p JOIN tasks r ON r.id = p.task_id WHERE p.id = t.plan_id)) \
-             FROM tasks t WHERE t.id = ?1",
-            [task_id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()
-        .map_err(db_err)?
-        .flatten())
+        item_of_task_in(&self.conn.lock().unwrap(), task_id)
     }
 
     /// The status and the repo of the Việc a Lượt giao belongs to, for the start check; `None` when it belongs to none.
@@ -418,6 +438,22 @@ impl Store {
     pub(in crate::host) fn item_device_paired(&self, device_id: &str) -> Result<bool, String> {
         exists_row(&self.conn.lock().unwrap(), "SELECT 1 FROM phone_devices WHERE id = ?1", device_id)
     }
+}
+
+/// `item_of_task` on a connection the caller holds, for the rows that are made in a transaction of their own (the audit row of a decision of a
+/// Lượt giao's Việc).
+pub(in crate::host) fn item_of_task_in(c: &Connection, task_id: &str) -> Result<Option<String>, String> {
+    Ok(c.query_row(
+        "SELECT COALESCE(t.work_item_id, \
+           (SELECT r.work_item_id FROM wf_runs w JOIN tasks r ON r.id = w.task_id WHERE w.id = t.run_id), \
+           (SELECT r.work_item_id FROM plans p JOIN tasks r ON r.id = p.task_id WHERE p.id = t.plan_id)) \
+         FROM tasks t WHERE t.id = ?1",
+        [task_id],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map_err(db_err)?
+    .flatten())
 }
 
 fn exists_row(c: &Connection, sql: &str, id: &str) -> Result<bool, String> {

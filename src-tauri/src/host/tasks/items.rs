@@ -10,8 +10,10 @@
 //!
 //! A Việc's text (title, description, criteria, labels, assignee, reason, source) is data: it reaches no event, log line, error or prompt.
 use super::*;
+use crate::host::audit::Class;
 use crate::host::store::{ItemChange, Linked, NewItem, StatusWrite};
 use crate::lang::tr;
+use serde::Serialize;
 use std::path::Path;
 
 /// Who asks for a change of a Việc, as the host knows it from the connection and never from what the client says. The fields are private:
@@ -216,18 +218,19 @@ fn labelled(mut i: WorkItem) -> WorkItem {
 /// A page of a list is held to what one answer can always carry (a frame is at most 1 MiB; a repo path is up to 4096 bytes and labels about 3 KB).
 const PAGE_BYTES: usize = 512 * 1024;
 
-/// The rows of a page up to `max` bytes as they go on the wire (at least one), and the id to ask `before` from when the page was cut.
-fn cut_page(items: Vec<WorkItem>, max: usize) -> (Vec<WorkItem>, Option<String>) {
+/// The rows of a page up to `max` bytes as they go on the wire (at least one), and whether the page was cut: the next page then goes on after
+/// the last row kept.
+pub(super) fn cut_page<T: Serialize>(items: Vec<T>, max: usize) -> (Vec<T>, bool) {
     let (mut used, mut out) = (0usize, Vec::with_capacity(items.len()));
     for i in items {
         let size = serde_json::to_vec(&i).map_or(0, |v| v.len());
         if !out.is_empty() && used + size > max {
-            return (out.clone(), out.last().map(|l: &WorkItem| l.id.clone()));
+            return (out, true);
         }
         used += size;
         out.push(i);
     }
-    (out, None)
+    (out, false)
 }
 
 impl Tasks {
@@ -288,7 +291,11 @@ impl Tasks {
             source: a.source.as_ref().map(source).transpose()?,
             repo: a.repo.as_deref().map(repo).transpose()?,
         };
-        let item = labelled(self.store.item_create(&new, by.by(), by.id()).map_err(from_store)?);
+        let s = self.audit_signer(Class::Refused)?;
+        // the key store may have waited: a Desktop key removed meanwhile writes nothing
+        self.item_check(by, false)?;
+        let item = labelled(self.store.item_create(&new, by.by(), by.id(), &s).map_err(from_store)?);
+        self.audit_flush(&s);
         self.item_event("item.created", &item.id, json!({ "item": item.id, "status": item.status, "rev": item.rev, "decidedBy": item.decided_by }));
         Ok(item)
     }
@@ -304,7 +311,8 @@ impl Tasks {
     pub fn item_page(&self, a: &ItemList, by: &ItemDecider) -> Result<(Vec<WorkItem>, Option<String>), ErrorBody> {
         self.item_check(by, false)?;
         let items = self.store.item_list(a.status, a.parent.as_deref(), a.limit.unwrap_or(50).clamp(1, 200), a.before.as_deref()).map_err(from_store)?;
-        let (items, next) = cut_page(items.into_iter().map(without_text).map(labelled).collect(), PAGE_BYTES);
+        let (items, cut) = cut_page(items.into_iter().map(without_text).map(labelled).collect(), PAGE_BYTES);
+        let next = if cut { items.last().map(|l| l.id.clone()) } else { None };
         Ok((items, next))
     }
 
@@ -383,7 +391,12 @@ impl Tasks {
         self.item_check(by, false)?;
         id_ok(&a.id)?;
         let (ch, fields) = Self::edit_change(a)?;
-        let item = self.under_start_lock(by, false, || self.store.item_edit(&a.id, &ch).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))))?;
+        // only an edit that sets or clears the repo is a decision (A change of where a start may work), so only it needs the key
+        let s = if ch.repo.is_some() { Some(self.audit_signer(Class::Refused)?) } else { None };
+        let item = self.under_start_lock(by, false, || self.store.item_edit(&a.id, &ch, by.by(), by.id(), s.as_ref()).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))))?;
+        if let Some(s) = &s {
+            self.audit_flush(s);
+        }
         let item = labelled(item);
         if !fields.is_empty() {
             self.item_event("item.edited", &item.id, json!({ "item": item.id, "fields": fields }));
@@ -419,7 +432,9 @@ impl Tasks {
         self.item_check(by, true)?;
         id_ok(id)?;
         let kind = move_kind(shown, ItemStatus::Done).ok_or_else(not_allowed)?;
-        let item = labelled(self.item_written(id, by, true, true, || self.store.item_status_write(id, shown, rev, ItemStatus::Done, by.by(), by.id()))?);
+        let s = self.audit_signer(Class::Refused)?;
+        let item = labelled(self.item_written(id, by, true, true, || self.store.item_status_write(id, shown, rev, ItemStatus::Done, kind, by.by(), by.id(), &s))?);
+        self.audit_flush(&s);
         self.item_moved(kind, shown, &item);
         Ok(item)
     }
@@ -430,7 +445,9 @@ impl Tasks {
         id_ok(&a.id)?;
         let to = ItemStatus::from(a.to);
         let kind = move_kind(a.shown_status, to).ok_or_else(not_allowed)?;
-        let item = labelled(self.item_written(&a.id, by, false, to == ItemStatus::Cancelled, || self.store.item_status_write(&a.id, a.shown_status, a.shown_rev, to, by.by(), by.id()))?);
+        let s = self.audit_signer(if to == ItemStatus::Cancelled { Class::Stop } else { Class::Refused })?;
+        let item = labelled(self.item_written(&a.id, by, false, to == ItemStatus::Cancelled, || self.store.item_status_write(&a.id, a.shown_status, a.shown_rev, to, kind, by.by(), by.id(), &s))?);
+        self.audit_flush(&s);
         self.item_moved(kind, a.shown_status, &item);
         Ok(item)
     }
@@ -444,7 +461,10 @@ impl Tasks {
             (true, None) => return Err(invalid("cần một lý do để đánh dấu bị chặn", "a reason is needed to mark a Việc blocked")),
             (false, _) => None,
         };
-        let item = self.store.item_block(&a.id, a.blocked, reason.as_deref()).map_err(from_store)?.map(labelled).ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))?;
+        let s = self.audit_signer(Class::Stop)?;
+        self.item_check(by, false)?;
+        let item = self.store.item_block(&a.id, a.blocked, reason.as_deref(), by.by(), by.id(), &s).map_err(from_store)?.map(labelled).ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))?;
+        self.audit_flush(&s);
         self.item_event(if a.blocked { "item.blocked" } else { "item.unblocked" }, &item.id, json!({ "item": item.id }));
         Ok(item)
     }
@@ -455,9 +475,11 @@ impl Tasks {
         self.item_check(by, false)?;
         id_ok(&a.item)?;
         id_ok(&a.task)?;
-        let linked = self.under_start_lock(by, false, || self.store.item_link(&a.item, &a.task).map_err(from_store))?;
+        let s = self.audit_signer(Class::Refused)?;
+        let linked = self.under_start_lock(by, false, || self.store.item_link(&a.item, &a.task, by.by(), by.id(), &s).map_err(from_store))?;
         match linked {
             Linked::Done(item) => {
+                self.audit_flush(&s);
                 self.item_event("item.linked", &item.id, json!({ "item": item.id, "task": a.task }));
                 Ok(labelled(*item))
             }
@@ -473,7 +495,10 @@ impl Tasks {
     pub fn item_unlink(&self, a: &ItemUnlink, by: &ItemDecider) -> Result<(), ErrorBody> {
         self.item_check(by, false)?;
         id_ok(&a.task)?;
-        let item = self.store.item_unlink(&a.task).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, tr("Lượt giao này không nối với Việc nào", "this Lượt giao is not linked to a Việc")))?;
+        let s = self.audit_signer(Class::Stop)?;
+        self.item_check(by, false)?;
+        let item = self.store.item_unlink(&a.task, by.by(), by.id(), &s).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, tr("Lượt giao này không nối với Việc nào", "this Lượt giao is not linked to a Việc")))?;
+        self.audit_flush(&s);
         self.item_event("item.unlinked", &item, json!({ "item": item, "task": a.task }));
         Ok(())
     }
@@ -932,7 +957,7 @@ mod tests {
         assert!(r.t.item_check(&first_by, true).is_ok(), "accepted: the first check passes");
         crate::host::desktops::remove(&r.d, &first).unwrap();
         // the first check of a command has passed already; what is left is the check under the lock
-        assert_eq!(code(r.t.item_written(&i.id, &first_by, true, true, || r.t.store.item_status_write(&i.id, i.status, i.rev, ItemStatus::Done, first_by.by(), first_by.id()))), ErrorCode::Forbidden);
+        assert_eq!(code(r.t.item_written(&i.id, &first_by, true, true, || r.t.store.item_status_write(&i.id, i.status, i.rev, ItemStatus::Done, "item.moved", first_by.by(), first_by.id(), &crate::host::audit::Signer::test()))), ErrorCode::Forbidden);
         assert_eq!(code(r.t.under_start_lock(&first_by, false, || Ok(()))), ErrorCode::Forbidden);
         for refused in [
             code(r.t.item_close_by(&i.id, &first_by, i.status, i.rev)),
@@ -1011,11 +1036,11 @@ mod tests {
         let all = r.t.item_page(&ItemList::default(), &r.by).unwrap();
         assert_eq!((all.0.len(), all.1), (6, None), "a small page is whole");
         let one = serde_json::to_vec(&all.0[0]).unwrap().len();
-        let (kept, next) = cut_page(all.0.clone(), one * 2 + one / 2);
-        assert_eq!(kept.len(), 2, "rows are added until the next would pass the budget");
-        assert_eq!(next.as_deref(), kept.last().map(|i| i.id.as_str()), "the next page goes on after the last row kept");
-        let (kept, next) = cut_page(all.0.clone(), 1);
-        assert_eq!((kept.len(), next.is_some()), (1, true), "one row at least, so a page always moves on");
+        let (kept, cut) = cut_page(all.0.clone(), one * 2 + one / 2);
+        assert_eq!((kept.len(), cut), (2, true), "rows are added until the next would pass the budget");
+        let (kept, cut) = cut_page(all.0.clone(), 1);
+        assert_eq!((kept.len(), cut), (1, true), "one row at least, so a page always moves on");
+        let next = kept.last().map(|i| i.id.clone());
         let more = r.t.item_page(&ItemList { before: next, ..Default::default() }, &r.by).unwrap();
         assert_eq!(more.0.len(), 5);
         let _ = std::fs::remove_dir_all(&r.d);

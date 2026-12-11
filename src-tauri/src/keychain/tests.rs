@@ -941,3 +941,56 @@ fn real_login_keychain_round_trip_migration_and_legacy_on_a_test_name() {
     assert_eq!(before, (tool(&["list-keychains"]), tool(&["default-keychain"])), "no keychain was added or made the default");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn the_reserved_name_is_refused_by_get_set_and_delete_in_any_case_and_never_reaches_the_store() {
+    let d = std::env::temp_dir().join(format!("ikkc-reserved-{}", std::process::id()));
+    for name in ["audit:0123456789abcdef", " Audit:x ", "AUDIT:"] {
+        assert!(reserved(name), "{name}");
+        assert!(get(&d, name).is_err() && set(&d, name, "v").is_err() && delete(&d, name).is_err(), "{name}");
+        assert_eq!(set_typed(&d, name, "v").unwrap_err().cause, Cause::Other, "{name}");
+    }
+    assert!(!reserved("audits:x") && !reserved("jira:audit:x") && !reserved("aud"));
+    assert!(!d.exists(), "nothing was written");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_chain_key_is_read_and_written_straight_in_the_key_store_with_no_file_and_no_move() {
+    let r = rig("chain");
+    let name = "audit:0123456789abcdef";
+    assert_eq!(r.store.chain_get(&r.dir, name), Ok(None), "exit 44 is no key yet");
+    r.store.chain_set(&r.dir, name, "ab".repeat(32).as_str()).unwrap();
+    assert_eq!(r.kept(name).as_deref(), Some("ab".repeat(32).as_str()));
+    assert_eq!(r.other().chain_get(&r.dir, name).unwrap().as_deref(), Some("ab".repeat(32).as_str()));
+    assert!(!r.dir.join(FILE).exists(), "never a file");
+    assert!(!super::store::movable(name, "v"), "migrate never moves it");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_chain_key_call_on_a_locked_exit_37_or_silent_store_is_unavailable_and_on_no_keychain_is_absent_with_no_call() {
+    let r = rig("chain-locked");
+    let name = "audit:0123456789abcdef";
+    // a read-back that differs from what was saved is an error: the audit relies on `chain_set` for the compare
+    r.fake.mode(Mode::WrongValue);
+    assert!(r.store.chain_set(&r.dir, name, "ab").is_err(), "a value that did not come back is not saved");
+    r.fake.mode(Mode::Normal);
+    r.fake.mode(Mode::Locked);
+    assert_eq!(r.store.chain_get(&r.dir, name).unwrap_err().cause, Cause::Unavailable);
+    assert_eq!(r.store.chain_set(&r.dir, name, "ab").unwrap_err().cause, Cause::Unavailable);
+    assert!(r.fake.item(STORE_SERVICE, &r.acct(name)).is_none());
+    // exit 37 is what a token read takes for "no key store" (a remote Mac over SSH): for the chain key it is unavailable, never absent, so a host that cannot ask refuses
+    r.fake.mode(Mode::Absent);
+    assert_eq!(r.store.chain_get(&r.dir, name).unwrap_err().cause, Cause::Unavailable, "exit 37");
+    assert_eq!(r.store.chain_set(&r.dir, name, "ab").unwrap_err().cause, Cause::Unavailable, "exit 37");
+    // the bound ends a call that does not answer: unavailable too
+    r.fake.mode(Mode::Hang);
+    assert_eq!(r.store.chain_get(&r.dir, name).unwrap_err().cause, Cause::Unavailable, "no answer");
+    r.fake.mode(Mode::Locked);
+    let n = rig("chain-none");
+    std::fs::remove_file(&n.fake.login).unwrap();
+    assert_eq!(n.store.chain_get(&n.dir, name).unwrap_err().cause, Cause::Absent);
+    assert_eq!(n.store.chain_set(&n.dir, name, "ab").unwrap_err().cause, Cause::Absent);
+    assert_eq!(n.fake.count(), 0);
+}

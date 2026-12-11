@@ -57,6 +57,95 @@ pub fn absent_text() -> String {
     tr("Không có kho khóa, chưa lưu token.", "No key store on this machine; the token was not saved.")
 }
 
+/// Names that start with this are ikeTerm's own (the audit chain key): no command reads, sets, deletes or lists them, and `migrate` never
+/// moves one out of the file.
+pub const AUDIT_PREFIX: &str = "audit:";
+
+/// A name only the host uses itself: trimmed, starts with `audit:` in any ASCII case.
+pub fn reserved(name: &str) -> bool {
+    let n = name.trim();
+    n.len() >= AUDIT_PREFIX.len() && n.as_bytes()[..AUDIT_PREFIX.len()].eq_ignore_ascii_case(AUDIT_PREFIX.as_bytes())
+}
+
+fn reserved_text() -> String {
+    tr("tên này dành riêng cho ikeTerm", "this name is reserved for ikeTerm")
+}
+
+/// How many times "Thử lại" was pressed in this process: a mark an older epoch left is void (the audit's `Keeper` keeps its own mark). Under
+/// `cfg(test)` each test thread has its own count, so one test's press never voids the mark of another test running beside it.
+#[cfg(not(test))]
+static RETRY_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+thread_local! {
+    static RETRY_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub fn retry_epoch() -> u64 {
+    #[cfg(not(test))]
+    return RETRY_EPOCH.load(std::sync::atomic::Ordering::SeqCst);
+    #[cfg(test)]
+    RETRY_EPOCH.with(std::cell::Cell::get)
+}
+
+/// One more press of "Thử lại", for the epoch only (`retry` also asks the key store again).
+pub(crate) fn bump_retry_epoch() {
+    #[cfg(not(test))]
+    RETRY_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(test)]
+    RETRY_EPOCH.with(|c| c.set(c.get() + 1));
+}
+
+/// Where the audit chain key lives for this data folder, with no key-store call: `keychain` on macOS with the file switch off, `none`
+/// otherwise (the switch on, Windows, Linux: only macOS keys the chain).
+pub fn route_kind(dir: &Path) -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        if mode_file(dir) { "none" } else { "keychain" }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dir;
+        "none"
+    }
+}
+
+/// `route_kind` without the switch: what key rows name, so the switch never changes it.
+pub fn chain_route() -> &'static str {
+    if cfg!(target_os = "macos") { "keychain" } else { "none" }
+}
+
+/// The audit chain key, read by its own route: the login keychain through `security` only, no file, no cache, no migration. `Absent` only
+/// when there is no login keychain (and on every other OS, with no call); every other failure is `Unavailable`. Only `host/audit.rs` calls it.
+pub(crate) fn chain_key_get(dir: &Path, name: &str) -> Result<Option<String>, KErr> {
+    #[cfg(target_os = "macos")]
+    {
+        STORE.chain_get(dir, name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (dir, name);
+        Err(chain_absent())
+    }
+}
+
+/// The write of `chain_key_get`'s route, read back before it answers.
+pub(crate) fn chain_key_set(dir: &Path, name: &str, value: &str) -> Result<(), KErr> {
+    #[cfg(target_os = "macos")]
+    {
+        STORE.chain_set(dir, name, value)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (dir, name, value);
+        Err(chain_absent())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn chain_absent() -> KErr {
+    KErr { cause: Cause::Absent, msg: absent_text() }
+}
+
 /// The saved tokens. Err: the file is there and cannot be read, so it must not be written over.
 #[cfg(not(windows))]
 fn all(dir: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -127,6 +216,9 @@ static STORE: std::sync::LazyLock<store::Store> = std::sync::LazyLock::new(store
 
 /// A saved token of the data folder `dir`. Err: the key store is unavailable, with the cause (a token that is not saved is `Ok(None)`).
 pub fn get(dir: &Path, name: &str) -> Result<Option<String>, String> {
+    if reserved(name) {
+        return Err(reserved_text());
+    }
     #[cfg(windows)]
     {
         let _ = dir;
@@ -142,6 +234,9 @@ pub fn set(dir: &Path, name: &str, value: &str) -> Result<(), String> {
 
 /// `set` with the cause kept apart from its text, for the host's error codes.
 pub fn set_typed(dir: &Path, name: &str, value: &str) -> Result<(), KErr> {
+    if reserved(name) {
+        return Err(KErr { cause: Cause::Other, msg: reserved_text() });
+    }
     #[cfg(windows)]
     {
         let _ = dir;
@@ -152,6 +247,9 @@ pub fn set_typed(dir: &Path, name: &str, value: &str) -> Result<(), KErr> {
 }
 
 pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
+    if reserved(name) {
+        return Err(reserved_text());
+    }
     #[cfg(windows)]
     {
         let _ = dir;
@@ -216,6 +314,7 @@ pub fn set_in_file(dir: &Path, on: bool) -> Result<(), String> {
 
 /// Ask the key store again after it was unavailable (D-H4-5).
 pub fn retry() {
+    bump_retry_epoch();
     #[cfg(not(windows))]
     STORE.retry();
 }
@@ -242,6 +341,104 @@ pub(crate) fn fake_calls_for(dir: &Path) -> usize {
     match STORE.runner() {
         store::Runner::Fake(f) => f.calls().iter().filter(|c| c.account.starts_with(&scope)).count(),
         store::Runner::Real => 0,
+    }
+}
+
+/// What the stand-in recorded for the data folder `dir`, as `(operation, service, account)`: the key tests read the calls of the audit key.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn fake_records_for(dir: &Path) -> Vec<(String, String, String)> {
+    let scope = store::scope(dir);
+    match STORE.runner() {
+        store::Runner::Fake(f) => f.calls().iter().filter(|c| c.account.starts_with(&scope)).map(|c| (c.op.clone(), c.service.clone(), c.account.clone())).collect(),
+        store::Runner::Real => vec![],
+    }
+}
+
+/// A key store of its own over a stand-in of its own, with the real `keychain/store.rs` code, so a test can make it answer locked, absent or
+/// not at all without touching the process-wide one the other tests share (macOS: the only OS whose route reaches that code).
+#[cfg(all(test, target_os = "macos"))]
+pub struct FakeKeys {
+    store: store::Store,
+    fake: std::sync::Arc<fake::Fake>,
+}
+
+#[cfg(all(test, target_os = "macos"))]
+impl FakeKeys {
+    pub fn new(tag: &str) -> std::sync::Arc<FakeKeys> {
+        let fake = fake::Fake::new(tag);
+        std::sync::Arc::new(FakeKeys { store: store::Store::with(store::Runner::Fake(fake.clone()), true, false, std::time::Duration::from_millis(150)), fake })
+    }
+
+    pub fn get(&self, dir: &Path, name: &str) -> Result<Option<String>, KErr> {
+        self.store.chain_get(dir, name)
+    }
+
+    pub fn set(&self, dir: &Path, name: &str, value: &str) -> Result<(), KErr> {
+        self.store.chain_set(dir, name, value)
+    }
+
+    /// What the host's start and a read of its state do to `secrets.json` (the move into the key store), and a token by its name.
+    pub fn migrate(&self, dir: &Path) {
+        let _ = self.store.start(dir);
+        let _ = self.store.state(dir);
+    }
+
+    pub fn token(&self, dir: &Path, name: &str) -> Option<String> {
+        self.store.get(dir, name).ok().flatten()
+    }
+
+    pub fn normal(&self) {
+        self.fake.mode(fake::Mode::Normal);
+    }
+
+    /// "Thử lại": what `retry` does to the process-wide store, here to this one (and the epoch of this test thread).
+    pub fn retry(&self) {
+        bump_retry_epoch();
+        self.store.retry();
+    }
+
+    /// `security` answers 36.
+    pub fn locked(&self) {
+        self.fake.mode(fake::Mode::Locked);
+    }
+
+    /// `security` answers 37.
+    pub fn exit_37(&self) {
+        self.fake.mode(fake::Mode::Absent);
+    }
+
+    /// `security` does not answer within the bound.
+    pub fn hang(&self) {
+        self.fake.mode(fake::Mode::Hang);
+    }
+
+    /// The login keychain file is there or not.
+    pub fn login(&self, there: bool) {
+        if there {
+            let _ = std::fs::write(&self.fake.login, b"");
+        } else {
+            let _ = std::fs::remove_file(&self.fake.login);
+        }
+    }
+
+    /// How many calls of `security` were made.
+    pub fn calls(&self) -> usize {
+        self.fake.count()
+    }
+
+    /// Every call as `(operation, service, account)`.
+    pub fn records(&self) -> Vec<(String, String, String)> {
+        self.fake.calls().iter().map(|c| (c.op.clone(), c.service.clone(), c.account.clone())).collect()
+    }
+
+    /// Puts an item as damage would leave it: `raw` is what the key store answers, not hex of anything.
+    pub fn put_raw(&self, dir: &Path, name: &str, raw: &str) {
+        self.fake.put(STORE_SERVICE, &store::account(dir, name), raw);
+    }
+
+    /// What the stand-in holds under the account of `name` for `dir`, as the text that was saved.
+    pub fn kept(&self, dir: &Path, name: &str) -> Option<String> {
+        self.fake.item(STORE_SERVICE, &store::account(dir, name)).and_then(|h| security::unhex(&h))
     }
 }
 

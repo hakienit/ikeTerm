@@ -7,8 +7,10 @@ use crate::host_proto::*;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+mod audit;
 mod items;
 pub(in crate::host) use items::{ItemChange, Linked, NewItem, StatusWrite};
+pub use audit::Pruned;
 
 /// Numbered steps, run in order inside one transaction each. Never edit a step that shipped: add one. `user_version` is the number done.
 ///
@@ -16,7 +18,8 @@ pub(in crate::host) use items::{ItemChange, Linked, NewItem, StatusWrite};
 /// SQL: `floor` is the lowest number of steps (`MIGRATIONS.len()`) a host must know to open the store after that step. A step that raises the
 /// floor writes its own number; a step that does not writes the previous row's value, so floors never go down. A host that knows fewer steps
 /// than the store has done opens it only when every unknown step has a record and the highest of them is at most the number it knows
-/// (`open_steps`). That rule is frozen once step 28 ships: a later release cannot change how an older host reads the records.
+/// (`open_steps`). That rule is frozen once step 28 ships: a later release cannot change how an older host reads the records. Step 29 (the
+/// audit table) is the first step that raises the floor, to 29.
 ///
 /// What a later step may do WITHOUT raising the floor: add a table, add a nullable column or one with a default, add an index on a new table.
 /// It MUST raise the floor when it does any of these:
@@ -317,7 +320,46 @@ CREATE TABLE phone_web (
  INSERT INTO work_item_counter VALUES (1, 1);
  ALTER TABLE tasks ADD COLUMN work_item_id TEXT;
  CREATE INDEX tasks_work_item ON tasks(work_item_id) WHERE work_item_id IS NOT NULL;
- INSERT INTO store_floor VALUES (28, 28);"];
+ INSERT INTO store_floor VALUES (28, 28);",
+// 29: the audit record (IKE-306, docs/v1-2-audit-spec.md 9.7). One new table and its indexes. It RAISES the floor to 29: with the refusal of a
+// decision while the key store is unusable the audit is a guard an older host would ignore, and an older host would write approvals that leave no
+// row. The first real raise of the floor.
+"CREATE TABLE audit_log (
+    num INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    at TEXT NOT NULL,
+    host_uid TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    decider_id TEXT,
+    target_kind TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    item_id TEXT,
+    task_id TEXT,
+    execution_id TEXT,
+    from_state TEXT,
+    to_state TEXT,
+    rev_before INTEGER,
+    rev_after INTEGER,
+    outcome TEXT,
+    keyed INTEGER NOT NULL CHECK (keyed IN (0, 1)),
+    key_id TEXT,
+    cp_first INTEGER,
+    cp_last INTEGER,
+    cp_count INTEGER,
+    cp_link TEXT,
+    prev TEXT NOT NULL,
+    link TEXT NOT NULL
+ );
+ CREATE INDEX audit_log_item ON audit_log(item_id, num) WHERE item_id IS NOT NULL;
+ CREATE INDEX audit_log_target ON audit_log(target_id, num);
+ INSERT INTO store_floor VALUES (29, 29);"];
+
+/// The steps, for the tests that open a store as a host of fewer steps would (docs/v1-2-audit-spec.md 9.7).
+#[cfg(test)]
+pub(crate) fn migrations() -> &'static [&'static str] {
+    MIGRATIONS
+}
 
 const TITLE_MAX: usize = 200;
 /// The prompt is held to what one reply can always carry: a frame is at most 1 MiB, and JSON writes a control byte as six characters.

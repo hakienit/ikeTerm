@@ -145,7 +145,7 @@ fn real_path(dir: &Path) -> std::path::PathBuf {
 /// A file entry the store can take: a name it keeps, a value that is not empty and fits in one `security -i` line. The rest stay in the file for
 /// good (read from it, never counted as waiting to move: "Thử lại" cannot move them).
 pub fn movable(name: &str, value: &str) -> bool {
-    security::name_ok(name) && !value.is_empty() && value.len() <= MAX_TOKEN
+    !super::reserved(name) && security::name_ok(name) && !value.is_empty() && value.len() <= MAX_TOKEN
 }
 
 fn file_sig(dir: &Path) -> Option<(std::time::SystemTime, u64)> {
@@ -546,6 +546,34 @@ impl Store {
     pub fn forget(&self, dir: &Path, name: &str) {
         let scope = scope(dir);
         self.lock().cache.remove(&(scope, name.to_string()));
+    }
+
+    /// The audit chain key (9.4 of docs/v1-2-audit-spec.md): `find` straight to the key store, never the file, the cache, the legacy item or
+    /// the switch. `Absent` only when there is no login keychain; locked, cancelled, no answer, a failed start of `security` and exit 37
+    /// (which a token read takes for "no key store") are all `Unavailable`. Exit 44 is `Ok(None)`.
+    #[cfg(target_os = "macos")]
+    pub fn chain_get(&self, dir: &Path, name: &str) -> Result<Option<String>, KErr> {
+        if self.login().is_none() {
+            return Err(KErr::absent());
+        }
+        let scope = scope(dir);
+        let mut i = self.lock();
+        match self.find(&mut i, &scope, name)? {
+            Got::Done(out) => security::unhex(out.trim_end_matches('\n')).map(Some).ok_or_else(|| KErr::other(damaged_text())),
+            Got::NotFound => Ok(None),
+            Got::Absent | Got::Locked => Err(KErr::locked()),
+        }
+    }
+
+    /// `store_value` (write, then read back and compare) for the chain key, with the same rule for `Absent`.
+    #[cfg(target_os = "macos")]
+    pub fn chain_set(&self, dir: &Path, name: &str, value: &str) -> Result<(), KErr> {
+        if self.login().is_none() {
+            return Err(KErr::absent());
+        }
+        let scope = scope(dir);
+        let mut i = self.lock();
+        self.store_value(&mut i, &scope, name, value).map_err(|e| if e.cause == Cause::Absent { KErr::locked() } else { e })
     }
 
     /// Asks again: the mark, the cache and the legacy lookups are cleared, so the next call asks and migrates.
