@@ -65,10 +65,12 @@
 
 H2a, H2b, H2c, H3 và H4 đã push, CI xanh cả ba nền tảng (H4 ở `e79eaec`). H5 (IKE-277: vai của kết nối host, credential riêng cho hook) đã push (`943fcbf`, CI xanh ở `89270be`); H6 (IKE-290) đã build, chờ owner tạo environment `release` trên GitHub rồi mới commit. Chi tiết: `docs/h2c-read-fence-spec.md`, `docs/h3-bot-approval-spec.md`, `docs/h4-key-store-spec.md`, `docs/h5-host-roles-spec.md`, và các `docs/h*-qa-steps.md` cho vòng QA cuối phase.
 
-- **Chưa đóng:** IKE-271 đến IKE-276 chờ lời của PM; IKE-272/273 chờ vòng QA push thật; IKE-299 (Linux Secret Service) mới chỉ có kế hoạch; H6 (IKE-290) chưa bắt đầu.
+- **Chưa đóng:** IKE-271 đến IKE-276 chờ lời của PM; IKE-272/273 chờ vòng QA push thật; IKE-299 (Linux Secret Service) mới chỉ có kế hoạch; H6 (IKE-290) đã build nhưng chưa commit (chờ environment `release`).
 - **Đừng chạy `npm run dev:relaunch` trước khi chép `~/.iketerm-dev/secrets.json` ra chỗ khác:** lần chạy đầu sẽ chuyển token thật vào keychain.
 - **H3:** từ bản sau 0.0.18 (0.0.19; H3 `de9b843` chưa nằm trong 0.0.18) duyệt bằng mã hay nút trên Discord không còn; duyệt ở tab Tình hình của trang điện thoại hoặc trong app.
 - **H5:** bản host cũ chưa có vai vẫn chạy, Cài đặt cảnh báo; hook của run do host cũ mở im lặng. Trên máy Desktop, tiến trình không bị hàng rào vẫn đọc được `desktop-keys/local.key`.
+
+**Phase V0 (hợp đồng, chưa đổi hành vi):** V0-1 (IKE-278, từ vựng: Việc, Lượt giao, lần chạy...; `docs/guide/02-kien-truc.md`, `scripts/glossary.check.mjs`), V0-2 và V0-3 (IKE-279, IKE-280: id cho từng dòng sự kiện, id ổn định của host trong `host.uid`, id repo `host/repoid.rs`; CI xanh ở `4f565e9`), V0-4 (IKE-281, máy trạng thái của Việc, Lượt giao và agent: `docs/v0-4-state-machines-spec.md`, ở review). V0-5 (IKE-286): `docs/v3-architecture-proposal.md` đã viết, bản nháp; chờ lý do của D6, D7, D9 và lời duyệt của owner trước khi V1 bắt đầu, rồi mới chép các dòng quyết định vào `PLAN.md`. Id repo chỉ là nhãn, không bao giờ là phạm vi quyền (IKE-303: `git_dirs` theo `gitdir` ra ngoài repo).
 
 ## Mới nhất (2026-12-10): ikeTerm có đội agent riêng, bỏ LES (IKE-294, đã push, CI xanh)
 
