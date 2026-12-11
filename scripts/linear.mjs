@@ -5,7 +5,6 @@
 //   node scripts/linear.mjs show IKE-NNN
 // The key is read from the macOS Keychain item the app keeps (service "ikeTerm monitor", account "linear:api"), else from LINEAR_API_KEY,
 // else from ~/.zshrc. It is never printed.
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 
@@ -25,17 +24,6 @@ const LABEL = {
 };
 
 function key() {
-  if (process.platform === "darwin") {
-    try {
-      const k = execFileSync("security", ["find-generic-password", "-s", "ikeTerm monitor", "-a", "linear:api", "-w"], {
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 10000,
-      })
-        .toString()
-        .trim();
-      if (k) return k;
-    } catch {}
-  }
   if (process.env.LINEAR_API_KEY) return process.env.LINEAR_API_KEY;
   try {
     const m = readFileSync(`${homedir()}/.zshrc`, "utf8").match(/^(?:export\s+)?LINEAR_API_KEY=["']?([^"'\s]+)/m);

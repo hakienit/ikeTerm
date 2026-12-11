@@ -305,6 +305,7 @@ pub fn run() {
             pty_host::events_page,
             pty_host::sandbox_get,
             pty_host::sandbox_set,
+            pty_host::secret_store,
             pty_host::phone_web_status,
             pty_host::phone_web_enable,
             pty_host::phone_web_pair,

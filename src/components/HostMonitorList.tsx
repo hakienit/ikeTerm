@@ -110,10 +110,10 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
               {m.webhook && (
                 <Badge variant={m.webhookSecret && !m.webhookError ? "outline" : "waiting"} title={m.webhookError ?? undefined}>
                   <Webhook />
-                  {!m.webhookSecret
-                    ? tr("Webhook chưa có secret")
-                    : m.webhookError
-                      ? tr("Webhook không nghe được")
+                  {m.webhookError
+                    ? tr("Webhook không nghe được")
+                    : !m.webhookSecret
+                      ? tr("Webhook chưa có secret")
                       : m.webhookAt
                         ? tr("Webhook lúc {time}", { time: when(m.webhookAt) })
                         : tr("Webhook {source}", { source: m.webhook === "github" ? "GitHub" : "Linear" })}

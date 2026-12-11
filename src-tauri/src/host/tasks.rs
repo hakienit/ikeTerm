@@ -140,6 +140,12 @@ impl Observer for Hooks {
     }
 }
 
+/// A token that could not be kept: no key store and no switch is `Forbidden`; anything else says its cause (IKE-276), never "Internal" alone.
+fn secret_err(e: crate::keychain::KErr) -> ErrorBody {
+    let code = if e.cause == crate::keychain::Cause::Absent { ErrorCode::Forbidden } else { ErrorCode::Internal };
+    err(code, e.msg)
+}
+
 fn err(code: ErrorCode, message: impl Into<String>) -> ErrorBody {
     ErrorBody { code, message: message.into(), host_proto: None }
 }

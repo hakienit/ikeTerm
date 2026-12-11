@@ -11,6 +11,7 @@ import { confirmDialog } from "@/components/ConfirmHost";
 import type { Tailscale } from "@/components/settings/integrations/PhoneWeb";
 import { hostArgs, WEBHOOK_PORT, WEBHOOK_PUBLIC, type HostMonitors } from "@/lib/hostMonitors";
 import { tr } from "@/lib/i18n";
+import { savedText } from "@/lib/secretStore";
 import { toast } from "@/lib/toast";
 import { LOCAL_HOST } from "@/lib/workflows";
 
@@ -103,7 +104,7 @@ export function WebhookDialog({ hm }: { hm: HostMonitors }) {
                 : tr("Host {host} chưa nghe webhook.", { host: row!.hostName })}
           </li>
           <li className={m.webhookSecret ? undefined : "text-state-waiting"}>
-            {m.webhookSecret ? tr("Đã có secret.") : tr("Chưa có secret: mọi webhook đều bị từ chối.")}
+            {savedText(m.webhookSecret, m.webhookError, tr("Đã có secret."), tr("Chưa có secret: mọi webhook đều bị từ chối."))}
           </li>
           <li>{m.webhookAt ? tr("Lần nhận cuối: {time}.", { time: new Date(m.webhookAt).toLocaleString() }) : tr("Chưa nhận webhook nào.")}</li>
           {!!m.webhookRefused && <li>{tr("Đã từ chối {count} lần từ khi host chạy (chữ ký sai hoặc chưa có secret).", { count: m.webhookRefused })}</li>}

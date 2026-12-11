@@ -106,14 +106,18 @@ Ngoài phạm vi:
 
 ### FR-H6. Kho bí mật
 
-- Token của tracker, token bot và secret webhook nằm trong kho bí mật của host.
-- macOS và Linux: `secrets.json` trong thư mục dữ liệu, mode 600. Mỗi lần sửa, host khóa tệp, ghi cả tệp qua tệp tạm, rồi đổi tên. Tệp hỏng thì không bị ghi đè.
-- Windows: Credential Manager.
-- Token của bản cũ trong Keychain macOS được chuyển sang tệp ở lần đọc đầu.
-- Hàng rào chặn mọi lần chạy đọc tệp này.
+- Token của tracker, token bot và secret webhook nằm trong kho bí mật của host (IKE-276, spec `docs/h4-key-store-spec.md`).
+- macOS: login keychain, một item `ikeTerm-token` cho mỗi token, chỉ ghi và đọc bằng `/usr/bin/security -i` (giá trị mã hex đi qua stdin, không qua dòng lệnh). Mỗi lần gọi `security` có timeout 5 giây. Hàng rào chặn mọi lần chạy đọc `~/Library/Keychains`.
+- Windows: Credential Manager, không đổi.
+- Linux: `secrets.json` trong thư mục dữ liệu, mode 600, như trước; Secret Service là việc sau (IKE-299).
+- Host không có kho (hoặc keychain bị khóa, không ai mở khóa được): token chỉ được giữ ở `secrets.json` khi người dùng bật công tắc "giữ token ở tệp" cho host đó (mặc định tắt). Không bao giờ tự ghi ra tệp.
+- Token cũ trong `secrets.json` hoặc trong item `ikeTerm monitor` được chuyển sang kho mới: ghi, đọc lại, rồi mới xóa khỏi nguồn. Khi hai nơi khác nhau, giá trị trong tệp thắng. Tệp hỏng thì không bị sửa.
+- Lệnh host `secrets.store` (chỉ Desktop, năng lực `secrets`): trả trạng thái kho (`keychain`, `credman`, `file`, `unavailable`, `absent`), `retry` thử lại sau khi khóa, `inFile` bật hoặc tắt công tắc tệp.
 - AC:
-  - Token nằm trong thư mục dữ liệu và chỉ chủ của nó đọc được. Rust: `a_token_is_kept_in_the_data_folder_only_by_its_owner`.
-  - Nhiều lần ghi cùng lúc không mất gì; tệp hỏng không bị ghi đè. Rust: `writers_at_once_lose_nothing_and_a_damaged_file_is_not_written_over`.
+  - Trên Linux, token nằm trong thư mục dữ liệu, mode 600, không có công tắc. Rust: `on_linux_the_file_is_kept_as_before_with_mode_600_and_no_switch_and_no_call`.
+  - Nhiều lần ghi cùng lúc không mất gì. Rust: `writers_at_once_lose_nothing_on_the_file_route`.
+  - Tệp hỏng giữ nguyên từng byte và trạng thái nói không đọc được. Rust: `a_damaged_file_stays_byte_for_byte_and_the_state_says_it_cannot_be_read`.
+  - Host không có kho từ chối ghi cho đến khi chủ bật công tắc tệp. Rust: `a_host_with_no_store_refuses_a_save_until_its_owner_switches_it_to_a_file`.
   - Credential Manager ghi, đọc, thay và xóa token. Rust: `a_token_is_kept_read_replaced_and_removed_in_the_credential_manager`.
 
 ### FR-H7. Thư mục dữ liệu

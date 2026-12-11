@@ -1,17 +1,61 @@
-//! Saved secrets (the monitors' tokens, the phone bot's). macOS and Linux: `secrets.json` in the data folder, mode 600, which the sandbox of
-//! every run fences off (IKE-204: a fenced run reads the login keychain through `security`). Windows: the Credential Manager, as there is no
-//! sandbox there. Used by the app and by the host (the bot's token, read with the app closed), so it is in both builds.
+//! Saved secrets (the monitors' tokens, the phone bot's, the webhook secrets). Used by the app and by the host (the bot's token is read with
+//! the app closed), so it is in both builds.
+//!
+//! - macOS (IKE-276): the login keychain, generic-password items written and read by `/usr/bin/security` only (`keychain/security.rs`; the
+//!   value is hex on the stdin of `security -i`, never on a command line). The barrier against a fenced run is `Library/Keychains` in the run's
+//!   `denyRead` (IKE-205). `secrets.json` of the release before is moved in with a read-back (`keychain/store.rs`). Where there is no key
+//!   store, or it is locked with nobody to unlock it, the owner may switch the host to keep its tokens in the mode-600 file (`secrets.mode`).
+//! - Linux: `secrets.json` in the data folder, mode 600, which the sandbox of every run fences off (no key store yet, D-H4-3).
+//! - Windows: the Credential Manager, as there is no sandbox there.
 #[cfg(not(windows))]
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Keychain service of every saved token. The account is the token's name, such as `jira:vinova.atlassian.net`.
+use crate::host_proto::msg::SecretStoreState;
+use crate::lang::tr;
+
+#[cfg(not(windows))]
+mod security;
+#[cfg(not(windows))]
+mod store;
+#[cfg(all(test, not(windows)))]
+mod fake;
+
+/// The service of the release before IKE-276 (a macOS item moved out of, now only named to move it) and the Windows target prefix.
 pub const SERVICE: &str = "ikeTerm monitor";
+/// The macOS service of this release's items: no space and no quote, so `security -i` cannot split it.
+#[cfg(not(windows))]
+pub const STORE_SERVICE: &str = "ikeTerm-token";
 /// The file of the tokens in the data folder, where it is written before it is renamed into place, and the lock the app and the host
-/// take to change it (both migrate tokens out of the keychain at the first start after an update).
+/// take to change it (both migrate tokens out of it at the first start after an update).
 pub const FILE: &str = "secrets.json";
 pub const FILE_TMP: &str = "secrets.json.tmp";
 pub const FILE_LOCK: &str = "secrets.lock";
+/// The per-host switch "keep tokens in a file" (D-H4-1): present with `file` in it when on.
+pub const FILE_MODE: &str = "secrets.mode";
+
+/// Why a store call failed, for the host to answer with the right code. The text is in the app language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(windows, allow(dead_code))]
+pub enum Cause {
+    /// No key store on this machine and the switch is off.
+    Absent,
+    /// Locked, a prompt cancelled, or no answer in 5 seconds.
+    Unavailable,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct KErr {
+    pub cause: Cause,
+    pub msg: String,
+}
+
+/// The refusal of a save where there is no key store and the switch is off (D-H4-1).
+#[cfg_attr(windows, allow(dead_code))]
+pub fn absent_text() -> String {
+    tr("Không có kho khóa, chưa lưu token.", "No key store on this machine; the token was not saved.")
+}
 
 /// The saved tokens. Err: the file is there and cannot be read, so it must not be written over.
 #[cfg(not(windows))]
@@ -23,76 +67,87 @@ fn all(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     }
 }
 
-/// Changes the saved tokens under the lock, whole, through a temporary file of mode 600.
+/// `secrets.json` is there (one `stat`, no call to the key store).
 #[cfg(not(windows))]
-fn change(dir: &Path, f: impl FnOnce(&mut BTreeMap<String, String>)) -> Result<(), String> {
-    use std::io::Write;
+fn file_present(dir: &Path) -> bool {
+    dir.join(FILE).symlink_metadata().is_ok()
+}
+
+/// The owner turned this host's switch on.
+#[cfg(not(windows))]
+fn mode_file(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join(FILE_MODE)).is_ok_and(|s| s.trim() == "file")
+}
+
+/// How many tokens `secrets.json` still holds (0 when it is not there or cannot be read).
+#[cfg(not(windows))]
+fn pending(dir: &Path) -> u32 {
+    all(dir).map(|m| m.len() as u32).unwrap_or(0)
+}
+
+/// Runs `f` under `secrets.lock`, which the app and the host both take. `f` must not take it again: a second lock in one process waits for
+/// the first.
+#[cfg(not(windows))]
+fn locked<T>(dir: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
     use std::os::unix::fs::OpenOptionsExt;
     let e = |e: std::io::Error| e.to_string();
     std::fs::create_dir_all(dir).map_err(e)?;
     let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(dir.join(FILE_LOCK)).map_err(e)?;
     lock.lock().map_err(e)?;
-    let mut map = all(dir)?;
-    f(&mut map);
+    Ok(f())
+}
+
+/// Writes the whole map through a temporary file of mode 600 and renames it into place: before or after, never half. Under the lock.
+#[cfg(not(windows))]
+fn write_map(dir: &Path, map: &BTreeMap<String, String>) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let e = |e: std::io::Error| e.to_string();
     let tmp = dir.join(FILE_TMP);
     let _ = std::fs::remove_file(&tmp);
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(e)?;
-    file.write_all(&serde_json::to_vec(&map).map_err(|x| x.to_string())?).and_then(|_| file.sync_all()).map_err(e)?;
+    file.write_all(&serde_json::to_vec(map).map_err(|x| x.to_string())?).and_then(|_| file.sync_all()).map_err(e)?;
     std::fs::rename(&tmp, dir.join(FILE)).map_err(e)
 }
 
-/// The token of the release before, in the macOS login keychain, taken out of it the first time it is asked for: the item goes only once
-/// the file is read back with it.
+/// Changes the saved tokens under the lock, whole.
 #[cfg(not(windows))]
-fn from_keychain(dir: &Path, name: &str) -> Option<String> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    let out = std::process::Command::new("security").args(["find-generic-password", "-s", SERVICE, "-a", name, "-w"]).output().ok()?;
-    let value = out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string())?;
-    let kept = set(dir, name, &value).is_ok() && all(dir).is_ok_and(|m| m.get(name) == Some(&value));
-    // a debug build (its own data folder, tests) copies and leaves the item: the installed app still finds it
-    if kept && !cfg!(debug_assertions) {
-        let _ = std::process::Command::new("security").args(["delete-generic-password", "-s", SERVICE, "-a", name]).output();
-    }
-    Some(value)
+fn change(dir: &Path, f: impl FnOnce(&mut BTreeMap<String, String>)) -> Result<(), String> {
+    locked(dir, || {
+        let mut map = all(dir)?;
+        f(&mut map);
+        write_map(dir, &map)
+    })?
 }
 
-/// A saved token of the data folder `dir`.
-pub fn get(dir: &Path, name: &str) -> Option<String> {
+/// One per process: its cache, its "unavailable" mark and its migration.
+#[cfg(not(windows))]
+static STORE: std::sync::LazyLock<store::Store> = std::sync::LazyLock::new(store::Store::standard);
+
+/// A saved token of the data folder `dir`. Err: the key store is unavailable, with the cause (a token that is not saved is `Ok(None)`).
+pub fn get(dir: &Path, name: &str) -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
         let _ = dir;
-        wincred::read(name)
+        Ok(wincred::read(name))
     }
     #[cfg(not(windows))]
-    match all(dir) {
-        Ok(mut m) => m.remove(name).or_else(|| from_keychain(dir, name)),
-        Err(_) => None,
-    }
-}
-
-/// A token saved by this release only, never looked for in the old keychain: cheap enough to ask on every poll and every request.
-pub fn saved(dir: &Path, name: &str) -> Option<String> {
-    #[cfg(windows)]
-    {
-        let _ = dir;
-        wincred::read(name)
-    }
-    #[cfg(not(windows))]
-    all(dir).ok()?.remove(name)
+    STORE.get(dir, name).map_err(|e| e.msg)
 }
 
 pub fn set(dir: &Path, name: &str, value: &str) -> Result<(), String> {
+    set_typed(dir, name, value).map_err(|e| e.msg)
+}
+
+/// `set` with the cause kept apart from its text, for the host's error codes.
+pub fn set_typed(dir: &Path, name: &str, value: &str) -> Result<(), KErr> {
     #[cfg(windows)]
     {
         let _ = dir;
-        wincred::write(name, value).then_some(()).ok_or_else(|| "the Credential Manager did not save it".to_string())
+        wincred::write(name, value).then_some(()).ok_or_else(|| KErr { cause: Cause::Other, msg: tr("Không lưu được token.", "Could not save the token.") })
     }
     #[cfg(not(windows))]
-    change(dir, |m| {
-        m.insert(name.to_string(), value.to_string());
-    })
+    STORE.set(dir, name, value)
 }
 
 pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
@@ -103,51 +158,85 @@ pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
         Ok(())
     }
     #[cfg(not(windows))]
+    STORE.delete(dir, name).map_err(|e| e.msg)
+}
+
+/// Where this host keeps its tokens. Moves what `secrets.json` holds first (macOS) and asks the key store once.
+pub fn state(dir: &Path) -> SecretStoreState {
+    #[cfg(windows)]
     {
-        if cfg!(target_os = "macos") && !cfg!(debug_assertions) {
-            let _ = std::process::Command::new("security").args(["delete-generic-password", "-s", SERVICE, "-a", name]).output();
-        }
-        change(dir, |m| {
-            m.remove(name);
-        })
+        let _ = dir;
+        SecretStoreState { kind: "credman".into(), reason: None, in_file: false, pending: 0 }
+    }
+    #[cfg(not(windows))]
+    STORE.state(dir)
+}
+
+/// The host's start: moves `secrets.json` into the key store when there is one, and makes no call otherwise. Counts only, or none.
+pub fn start(dir: &Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        None
+    }
+    #[cfg(not(windows))]
+    STORE.start(dir)
+}
+
+/// What `get`, `set` and `state` moved out of `secrets.json` since the last call, as counts for the host's log. None when nothing moved.
+pub fn take_note() -> Option<String> {
+    #[cfg(windows)]
+    {
+        None
+    }
+    #[cfg(not(windows))]
+    STORE.take_note()
+}
+
+/// The per-host switch. Err: the cause, for `InvalidArgs`.
+pub fn set_in_file(dir: &Path, on: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        if on { Err(tr("Windows dùng Credential Manager, không có công tắc.", "Windows uses the Credential Manager; there is no switch.")) } else { Ok(()) }
+    }
+    #[cfg(not(windows))]
+    STORE.set_in_file(dir, on).map_err(|e| e.msg)
+}
+
+/// Ask the key store again after it was unavailable (D-H4-5).
+pub fn retry() {
+    #[cfg(not(windows))]
+    STORE.retry();
+}
+
+/// The account an item of `name` has in the data folder `dir`, for the test that reads an item by hand.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn store_account(dir: &Path, name: &str) -> String {
+    store::account(dir, name)
+}
+
+/// A store on the real login keychain, for the `#[ignore]` tests that opt in by name (the default store under `cfg(test)` is the stand-in).
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) type StoreForTests = store::Store;
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn real_store_for_tests() -> store::Store {
+    store::Store::with(store::Runner::Real, true, false, security::BOUND)
+}
+
+/// How many calls the stand-in made for the data folder `dir` (its items carry the folder's scope): a host started on an empty folder makes none.
+#[cfg(all(test, not(windows)))]
+pub(crate) fn fake_calls_for(dir: &Path) -> usize {
+    let scope = store::scope(dir);
+    match STORE.runner() {
+        store::Runner::Fake(f) => f.calls().iter().filter(|c| c.account.starts_with(&scope)).count(),
+        store::Runner::Real => 0,
     }
 }
 
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_token_is_kept_in_the_data_folder_only_by_its_owner() {
-        use std::os::unix::fs::PermissionsExt;
-        let d = std::env::temp_dir().join(format!("ikkc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        let name = format!("test:{}", std::process::id());
-        assert_eq!(get(&d, &name), None);
-        set(&d, &name, "s3cret").unwrap();
-        set(&d, "other", "x").unwrap();
-        assert_eq!(get(&d, &name).as_deref(), Some("s3cret"));
-        assert_eq!(std::fs::metadata(d.join(FILE)).unwrap().permissions().mode() & 0o777, 0o600);
-        assert!(!d.join(FILE_TMP).exists());
-        delete(&d, &name).unwrap();
-        assert_eq!((get(&d, &name), get(&d, "other").as_deref()), (None, Some("x")));
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn writers_at_once_lose_nothing_and_a_damaged_file_is_not_written_over() {
-        let d = std::env::temp_dir().join(format!("ikkc-many-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        let threads: Vec<_> = (0..8).map(|i| { let d = d.clone(); std::thread::spawn(move || set(&d, &format!("t{i}"), "v").unwrap()) }).collect();
-        threads.into_iter().for_each(|t| t.join().unwrap());
-        assert_eq!(all(&d).unwrap().len(), 8);
-        std::fs::write(d.join(FILE), "{broken").unwrap();
-        assert!(set(&d, "x", "y").is_err() && delete(&d, "t1").is_err());
-        assert_eq!(std::fs::read_to_string(d.join(FILE)).unwrap(), "{broken");
-        assert_eq!(get(&d, "t1"), None);
-        let _ = std::fs::remove_dir_all(&d);
-    }
-}
+#[cfg(all(test, not(windows)))]
+mod tests;
 
 /// The Credential Manager through the same calls as the file (gap 3d, IKE-229): a name of this run only, removed at the end.
 #[cfg(all(test, windows))]
@@ -158,14 +247,16 @@ mod wincred_tests {
     fn a_token_is_kept_read_replaced_and_removed_in_the_credential_manager() {
         let d = std::env::temp_dir().join(format!("ikkc-win-{}", std::process::id()));
         let name = format!("test:{}", std::process::id());
-        assert_eq!(get(&d, &name), None);
+        assert_eq!(get(&d, &name), Ok(None));
         set(&d, &name, "s3cret").unwrap();
-        assert_eq!((get(&d, &name).as_deref(), saved(&d, &name).as_deref()), (Some("s3cret"), Some("s3cret")));
+        assert_eq!(get(&d, &name), Ok(Some("s3cret".to_string())));
         set(&d, &name, "änother").unwrap();
-        assert_eq!(get(&d, &name).as_deref(), Some("änother"), "replaced, and not ASCII only");
+        assert_eq!(get(&d, &name), Ok(Some("änother".to_string())), "replaced, and not ASCII only");
         assert!(!d.join(FILE).exists(), "nothing in the data folder");
+        assert_eq!((state(&d).kind.as_str(), start(&d)), ("credman", None), "no migration, no file");
+        assert!(set_in_file(&d, true).is_err() && set_in_file(&d, false).is_ok());
         delete(&d, &name).unwrap();
-        assert_eq!(get(&d, &name), None);
+        assert_eq!(get(&d, &name), Ok(None));
         delete(&d, &name).unwrap();
     }
 }

@@ -8,6 +8,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { RunSettingsFields } from "@/components/RunSettingsFields";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { tr } from "@/lib/i18n";
+import { savedText } from "@/lib/secretStore";
+import { useSecretStore } from "@/lib/useSecretStore";
+import { SecretStoreRow } from "../SecretStoreRow";
 import { DEFAULT_RUN_SETTINGS, settingsArgs, settingsErrors, settingsOf, type RunSettings } from "@/lib/workflows";
 import { Card, SettingRow } from "../ui";
 
@@ -32,9 +35,10 @@ const NO_VOICE: Voice = { whisper: "", model: "", language: "auto", ffmpeg: "" }
 
 /**
  * Settings › Integrations › Phone bot (Phase 7, C1): ask the bot from a Discord DM on a phone. The bot runs in this machine's host, so it
- * answers with the window closed. The token goes to the Keychain and is never shown again.
+ * answers with the window closed. The token goes to the key store and is never shown again.
  */
 export function Phone() {
+  const secrets = useSecretStore();
   const [state, setState] = useState<PhoneState | null>(null);
   /** Why this host has no phone bot (it is not the host of this machine, or an older one): the form is not offered. */
   const [unavailable, setUnavailable] = useState<string | null>(null);
@@ -154,17 +158,19 @@ export function Phone() {
       </SettingRow>
       {!off && state && (
         <>
+          <SecretStoreRow store={secrets} />
           <SettingRow
             htmlFor="set-phone-token"
             title={tr("Token bot")}
-            description={
-              state.token
-                ? tr("Đã lưu. Nhập token mới để thay.")
-                : tr(
-                    "Tạo bot ở Discord Developer Portal, chép token của bot. ikeTerm lưu nó trong thư mục dữ liệu, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại.",
-                  )
-            }
-            keywords="phone bot discord token keychain"
+            description={savedText(
+              state.token,
+              state.error,
+              tr("Đã lưu. Nhập token mới để thay."),
+              tr(
+                "Tạo bot ở Discord Developer Portal, chép token của bot. ikeTerm lưu nó ở nơi ghi trong mục Nơi lưu token, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại.",
+              ),
+            )}
+            keywords="phone bot discord token kho khóa keychain"
           >
             <div className="flex items-center gap-2">
               <Input

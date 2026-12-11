@@ -249,6 +249,9 @@ pub enum Command {
     SandboxGet(Empty),
     #[serde(rename = "sandbox.set")]
     SandboxSet(SandboxSet),
+    /// Where this host keeps its tokens, and the two things the owner may do about it (cap "secrets", IKE-276), the Desktop only.
+    #[serde(rename = "secrets.store")]
+    SecretStore(SecretStoreArgs),
     /// The Desktop signs the nonce of `HelloOk` (cap "desktop.proof"). Once per connection.
     #[serde(rename = "desktop.prove")]
     DesktopProve(DesktopProve),
@@ -323,6 +326,33 @@ pub struct SandboxSet {
     pub read_extra: Option<Vec<String>>,
 }
 
+/// `secrets.store` (IKE-276).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretStoreArgs {
+    /// Ask the key store again after it was unavailable, and move what is left in `secrets.json`.
+    #[serde(default)]
+    pub retry: bool,
+    /// Turn the per-host "keep tokens in a file" switch on or off. None keeps it. On is refused where the key store works.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_file: Option<bool>,
+}
+
+/// Where a host keeps its tokens. Never a name or a value.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretStoreState {
+    /// `keychain` | `credman` | `file` | `unavailable` | `absent`.
+    pub kind: String,
+    /// `locked` (unavailable, a 5 s timeout included); `linux` | `switch` | `legacy` | `unreadable` (file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The per-host switch.
+    pub in_file: bool,
+    /// Tokens still in `secrets.json`, waiting to move.
+    pub pending: u32,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SandboxState {
@@ -378,6 +408,8 @@ pub const CAP_PHONE_WEB: &str = "phone.web";
 pub const CAP_EVENTS_PAGE: &str = "events.page";
 /// `sandbox.*` (IKE-202). A host without it fences no run.
 pub const CAP_SANDBOX: &str = "sandbox";
+/// `secrets.store` (IKE-276): where the host keeps its tokens. A host without it is of a release that keeps them in a file.
+pub const CAP_SECRETS: &str = "secrets";
 /// `wfrun.resume` (IKE-233): a run that failed or was cancelled goes on from its failed step.
 pub const CAP_WFRUN_RESUME: &str = "wfrun.resume";
 /// `eval.stats` (IKE-241): figures of the runs a host keeps.

@@ -228,6 +228,18 @@ impl LinkCore {
         }
         client.call::<SandboxState>(Command::SandboxGet(Empty {})).map(Some).map_err(failed)
     }
+    /// Where the host keeps its tokens (IKE-276). None: a host of a release before it, which keeps them in a file. `retry` also clears this
+    /// app process's own mark, which is the same store as the host's on this machine.
+    pub fn secret_store(&self, a: SecretStoreArgs) -> Result<Option<SecretStoreState>, String> {
+        if a.retry {
+            crate::keychain::retry();
+        }
+        let client = self.tasks()?;
+        if !client.hello.caps.iter().any(|c| c == CAP_SECRETS) {
+            return Ok(None);
+        }
+        client.call::<SecretStoreState>(Command::SecretStore(a)).map(Some).map_err(failed)
+    }
     pub fn sandbox_set(&self, a: SandboxSet) -> Result<SandboxState, String> {
         let client = self.tasks()?;
         if !client.hello.caps.iter().any(|c| c == CAP_SANDBOX) {
@@ -347,7 +359,7 @@ impl LinkCore {
         if !self.remote() {
             return Ok(());
         }
-        let value = crate::keychain::get(dir, name).ok_or_else(|| crate::lang::tr(format!("Máy này chưa lưu token {name}"), format!("this machine has no token {name}")))?;
+        let value = crate::keychain::get(dir, name)?.ok_or_else(|| crate::lang::tr(format!("Máy này chưa lưu token {name}"), format!("this machine has no token {name}")))?;
         client.call::<Empty>(Command::MonitorSecretSet(MonitorSecret { name: name.to_string(), value })).map(|_| ()).map_err(failed)
     }
     fn apied(&self) -> Result<&HostClient, String> {
@@ -1415,6 +1427,11 @@ pub fn events_page(link: State<HostLink>, host_id: Option<String>, page: EventsP
 #[tauri::command(async)]
 pub fn sandbox_get(link: State<HostLink>, host_id: Option<String>) -> Result<Option<SandboxState>, String> {
     link.core_for(host_id.as_deref())?.sandbox_get()
+}
+/// Where this host keeps its tokens, and the two asks: `retry` (after "unavailable") and `in_file` (the per-host switch). None: an old host.
+#[tauri::command(async)]
+pub fn secret_store(link: State<HostLink>, host_id: Option<String>, retry: Option<bool>, in_file: Option<bool>) -> Result<Option<SecretStoreState>, String> {
+    link.core_for(host_id.as_deref())?.secret_store(SecretStoreArgs { retry: retry.unwrap_or(false), in_file })
 }
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]

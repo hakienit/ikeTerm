@@ -584,6 +584,33 @@ mod service {
         start(o).unwrap()
     }
 
+    /// IKE-276 AC23b: the host's own start sequence (`lifecycle::start`) makes no call to the key store when the folder has no `secrets.json`
+    /// and nobody asks, so a host that starts in a test, a CI runner or a fresh install never raises a keychain prompt. With a file it moves
+    /// the tokens in (macOS), through the same one call.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_host_started_on_an_empty_folder_makes_no_call_to_the_key_store_and_one_with_a_file_moves_it() {
+        let d = dir("keystart");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_SECRETS));
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(crate::keychain::fake_calls_for(&d), 0, "no file and no request: no call, and the stand-in's log has no line");
+        let _ = c.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill }));
+        rt.wait();
+        let d2 = dir("keystart2");
+        std::fs::create_dir_all(&d2).unwrap();
+        std::fs::write(d2.join(crate::keychain::FILE), r#"{"linear:api":"L"}"#).unwrap();
+        let rt = running(&d2, 60_000);
+        let c = HostClient::connect(&d2).unwrap();
+        assert_eq!(d2.join(crate::keychain::FILE).exists(), !cfg!(target_os = "macos"), "macOS moved it at the start; Linux keeps its file");
+        assert_eq!(crate::keychain::fake_calls_for(&d2) > 0, cfg!(target_os = "macos"));
+        let _ = c.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill }));
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
+    }
+
     /// A folder for a host that takes over from one that ended: the database and the event log it left, in a folder of another name.
     /// Not the same folder: the client of the first host is still open in this process, and Windows keeps the pipe name of a host while
     /// any connection to it is open, so a second host of the same folder cannot listen (a separate Desktop process closes its end).
@@ -1458,7 +1485,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");

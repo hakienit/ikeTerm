@@ -176,6 +176,17 @@ mod tests {
         assert!(fill_secret("{{secret}}", Some("a\nurl = \"evil\"")).is_err());
     }
 
+    /// IKE-276 AC25: a token with a quote, a backslash or a line break is refused, and one with a space, a dash or non-ASCII is kept.
+    #[test]
+    fn a_secret_with_a_quote_a_backslash_or_a_line_break_is_refused_and_non_ascii_is_kept() {
+        for bad in ["", "a\"b", "a\\b", "a\nb", "a\rb"] {
+            assert!(!safe_secret(bad), "{bad:?}");
+        }
+        for good in ["plain", "with space -A -T x", "änother", "日本 token", "tok\u{e9}n-\u{1f511}"] {
+            assert!(safe_secret(good), "{good:?}");
+        }
+    }
+
     #[test]
     fn a_slow_command_is_killed_and_output_is_kept() {
         if cfg!(windows) {

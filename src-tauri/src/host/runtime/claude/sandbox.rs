@@ -31,7 +31,7 @@ const PROFILES: &str = "claude-profiles";
 // ponytail: a file the host starts writing later must be added here; what exists at a run's start is covered anyway
 const HOST_FILES: &[&str] = &[
     "host.json", "host.db", "host.db-wal", "host.db-shm", "host.db-journal", "host.sock", "host.lock", "host.log", "events", "runs", "api.json", "voice", "config.json",
-    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR,
+    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::keychain::FILE_MODE, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR,
 ];
 /// Where Bash may reach (the user's choice, docs/desktop-identity-spec.md section 6).
 pub const DOMAINS: &[&str] = &["codeload.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "gitlab.com"];
@@ -514,7 +514,10 @@ impl Fence {
         if self.data.iter().any(|d| pk.starts_with(k(d))) {
             return Some("ikeTerm's data");
         }
-        if self.secrets.iter().map(|x| k(x)).any(|x| pk.starts_with(&x) || (!holds_ok && x.starts_with(&pk))) {
+        // `holds_ok` lets a run's folder hold a layer B entry (M2), but never the keychain folder: a run that may read `~/Library` reads the
+        // login keychain file, which is the only barrier between a run and every token ikeTerm keeps there (IKE-276, AC19)
+        let keychains = k(&self.home.join("Library/Keychains"));
+        if self.secrets.iter().map(|x| k(x)).any(|x| pk.starts_with(&x) || ((!holds_ok || x == keychains) && x.starts_with(&pk))) {
             return Some("a secret folder");
         }
         let writes = CACHES.iter().map(|c| k(&self.home.join(c))).any(|c| pk.starts_with(&c) && pk != c) || WORKSPACES.iter().any(|w| pk.starts_with(k(&self.home.join(w))));
@@ -1035,7 +1038,7 @@ mod tests {
         // also on Windows (IKE-227), in the path form Claude Code matches there
         let rule = rule_path(&data);
         assert!(rule.starts_with("//") && !rule.contains('\\'), "{rule}");
-        for f in ["host.json", "host.db", "host.sock", "config.json", "events", "secrets.json", "secrets.json.tmp", "desktops.json", "desktop-keys"] {
+        for f in ["host.json", "host.db", "host.sock", "config.json", "events", "secrets.json", "secrets.json.tmp", "secrets.lock", "secrets.mode", "desktops.json", "desktop-keys"] {
             assert!(deny.contains(&format!("Read({rule}/{f})")) && deny.contains(&format!("Edit({rule}/{f}/**)")), "{f}: {deny:?}");
         }
         assert!(deny.iter().filter(|r| r.contains(PROFILES)).all(|r| r.starts_with("Edit(") && r.contains("/*/home/")), "the tools still read the accounts' folders");
@@ -1094,6 +1097,55 @@ mod tests {
         }
         assert_eq!(path_skipped(&run, &v), [home.join(".docker/bin"), home.join("anaconda3/bin")], "named in host.log, the run starts");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-276 AC19, AC19b (macOS): tokens sit in the login keychain, and the run's deny of `Library/Keychains` is the only barrier. Through
+    /// `build()`, in a home that HAS the folder (`build` lists only paths that exist): a normal run, an interactive run's argv, and a run whose
+    /// folder is `~/Library`, which is refused. This shows what ikeTerm hands to Claude Code, not what the sandbox enforces (H2c M16).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_keychain_folder_stays_denied_for_every_run() {
+        let d = tmp("keychains");
+        let (data, home) = (d.join("data"), d.join("home"));
+        mk(&[&data, &home.join("work"), &home.join("Library/Keychains"), &home.join("Library/Application Support/x")]);
+        let kc = s(&std::fs::canonicalize(home.join("Library/Keychains")).unwrap());
+        let held = |v: &Value| {
+            let sb = &v["sandbox"];
+            let deny = list(&sb["filesystem"]["denyRead"]);
+            assert!(deny.contains(&kc), "Library/Keychains is its own entry: {deny:?}");
+            for a in list(&sb["filesystem"]["allowRead"]) {
+                let (a, k) = (Path::new(&a), Path::new(&kc));
+                assert!(!(a == k || a.starts_with(k) || k.starts_with(a)), "allowRead {a:?} equals, holds or lies in the keychain folder");
+            }
+            assert!(sb.get("allowAppleEvents").is_none() && sb.get("allowMachLookup").is_none() && sb["filesystem"].get("allowMachLookup").is_none(), "no Apple events, no Mach lookup");
+            assert_eq!(sb["allowUnsandboxedCommands"], false);
+            assert!(!v.to_string().contains("allowAppleEvents") && !v.to_string().contains("allowMachLookup"));
+        };
+        // a normal run
+        let normal = fenced(&data, &run_in(&home.join("work"), &home)).unwrap();
+        held(&normal);
+        // an interactive run: the same guard goes into the argv's own settings, which try to widen it
+        let mut argv: Vec<String> = ["claude", "--settings", r#"{"sandbox":{"allowAppleEvents":true,"filesystem":{"allowRead":["~/Library"]}}}"#].map(String::from).to_vec();
+        into_argv(&mut argv, &normal).unwrap();
+        let v: Value = serde_json::from_str(&argv[2]).unwrap();
+        held(&v);
+        // a run whose folder holds the keychain folder is refused (M4), also when the folder has a layer B entry inside
+        for folder in [home.join("Library"), home.clone()] {
+            let e = fenced(&data, &run_in(&folder, &home)).unwrap_err();
+            assert!(e.contains(why_vi("a secret folder")) || e.contains("whole disk") || e.contains(why_vi("the whole disk or home")), "{folder:?}: {e}");
+        }
+        let e = fenced(&data, &run_in(&home.join("Library"), &home)).unwrap_err();
+        assert!(e.contains(why_vi("a secret folder")) || e.contains("a secret folder"), "{e}");
+        // a folder of Library that does not hold the keychains still runs
+        assert!(fenced(&data, &run_in(&home.join("Library/Application Support/x"), &home)).is_ok());
+        // Settings entries that would reopen it
+        for entry in ["Library", "Library/Keychains", "Library/Keychains/x", "~/Library", "./Library/Keychains"] {
+            let e = build(&data, &run_in(&home.join("work"), &home), &with_read(&[entry]), true);
+            assert!(e.is_err(), "{entry} must be refused");
+        }
+        // a run with no fence asked for is not refused for its folder, and still never allows the keychain folder
+        let loose = build(&data, &run_in(&home.join("Library"), &home), &load(&data), false).unwrap();
+        held(&loose);
     }
 
     /// AC2, AC14 (unit part): the lists of each OS; off has no sandbox key and keeps the tools' rules; no fence refuses nothing.

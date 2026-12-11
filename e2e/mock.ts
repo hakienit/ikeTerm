@@ -202,12 +202,32 @@ export type Fake = {
   execFail?: Record<string, string>;
   /** Names of the secrets saved in the keychain: `secret_exists` answers from this list, `secret_set` and `secret_delete` change it. */
   secrets?: string[];
+  /**
+   * IKE-276 (H4): where each host keeps its tokens, as `secret_store` answers, by host id ("local" is this machine). A host not named here
+   * has a working key store (`keychain`); null: a host without the cap `secrets`. `retryTo` is what the state becomes after "Thử lại" (`retry: true`).
+   * `secret_store` with `inFile: true` is refused when the store works, like the host; `secret_set` follows the state, so `absent` with the switch off
+   * and `unavailable` reject with their cause.
+   */
+  secretStore?: Record<string, SecretStoreFake | null>;
+  /** Makes `secret_set` reject with this text, whatever the store says (a read-back that differs, a store that went away). */
+  secretSetError?: string;
+  /** Makes `host_monitor_secret_push` reject with this text (a host with no key store and the switch off: `Forbidden`). */
+  hostSecretPushError?: string;
   /** What `monitors_load` returns. */
   monitorsJson?: string | null;
   /** Browser tab id -> the URL its webview shows, for `browser_url`. */
   browserUrls?: Record<string, string>;
   /** [tab id, URL] of the browser page open when the app last died: what `browser_last_crash` answers. */
   browserCrash?: [string, string] | null;
+};
+
+/** `secret_store`'s state (spec H4 10.4) and what "Thử lại" turns it into. */
+export type SecretStoreFake = {
+  kind: "keychain" | "credman" | "file" | "unavailable" | "absent";
+  reason?: "locked" | "linux" | "switch" | "legacy" | "unreadable";
+  inFile?: boolean;
+  pending?: number;
+  retryTo?: Omit<SecretStoreFake, "retryTo">;
 };
 
 export type Call = { cmd: string; args: Record<string, any> };
@@ -754,7 +774,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           hostMon(a).find((m: any) => m.id === a.id),
           { ruleHash: "approved", ruleOn: true },
         ),
-      host_monitor_secret_push: () => null,
+      host_monitor_secret_push: () => {
+        if (state.hostSecretPushError) throw state.hostSecretPushError;
+        return null;
+      },
       // a secret made on the host is given back once; one given is kept and not said back
       host_monitor_webhook_secret: (a) => {
         hostMon(a).find((m: any) => m.id === a.id).webhookSecret = true;
@@ -793,8 +816,30 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           { host: "gitlab.example.com", user: "ike", error: null },
         ],
       }),
+      // never rejects: true only when a value is found, also when the store is unavailable (spec H4 10.4)
       secret_exists: (a) => (state.secrets ?? []).includes(a.name),
+      // IKE-276: the answer of this host's store; `hostId` absent is this machine
+      secret_store: (a) => {
+        const all = (state.secretStore ??= {});
+        const key = a.hostId ?? "local";
+        if (all[key] === null) return null;
+        const cur = (all[key] ??= { kind: "keychain" });
+        if (a.retry && cur.retryTo) all[key] = { ...cur.retryTo };
+        const now = all[key]!;
+        if (a.inFile === true) {
+          if (!["absent", "unavailable", "file"].includes(now.kind) || now.reason === "linux") throw "InvalidArgs: the key store works, the switch stays off";
+          Object.assign(now, { kind: "file", reason: "switch", inFile: true });
+        } else if (a.inFile === false && now.inFile) {
+          Object.assign(now, { kind: "absent", reason: undefined, inFile: false });
+        }
+        const { kind, reason, inFile, pending } = now;
+        return { kind, ...(reason ? { reason } : {}), inFile: !!inFile, pending: pending ?? 0 };
+      },
       secret_set: (a) => {
+        const here = state.secretStore?.local;
+        if (state.secretSetError) throw state.secretSetError;
+        if (here?.kind === "absent" && !here.inFile) throw "Không có kho khóa, chưa lưu token.";
+        if (here?.kind === "unavailable") throw "Kho khóa đang khóa, chưa lưu token.";
         state.secrets = [...(state.secrets ?? []).filter((n) => n !== a.name), a.name];
         return null;
       },

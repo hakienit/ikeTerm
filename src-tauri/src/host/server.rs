@@ -194,6 +194,7 @@ impl Server {
             CAP_MONITORS.to_string(),
             CAP_REVIEW.to_string(),
             CAP_WEBHOOK.to_string(),
+            CAP_SECRETS.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -417,6 +418,7 @@ impl Server {
             Command::DesktopKeyRemove(a) => answer(id, self.desktops_change(name, "desktop.key_removed", &a.public_key, |d| super::desktops::remove(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
             Command::SandboxGet(_) => answer(id, self.tasks().and_then(|t| t.sandbox_get(name))),
             Command::SandboxSet(a) => answer(id, self.tasks().and_then(|t| t.sandbox_set(&a, name))),
+            Command::SecretStore(a) => answer(id, self.tasks().and_then(|t| t.secret_store(&a, name))),
             Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),
             Command::TaskWatch(_) => match self.tasks() {

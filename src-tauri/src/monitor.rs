@@ -14,26 +14,31 @@ use crate::state::{data_dir, write_atomic};
 #[tauri::command(async)]
 pub fn monitor_exec(app: AppHandle, cwd: Option<String>, argv: Vec<String>, stdin: Option<String>, secret: Option<String>, timeout_secs: Option<u64>) -> Result<ExecOutput, String> {
     let token = match secret {
-        Some(name) => crate::keychain::get(&data_dir(&app)?, &name),
+        Some(name) => crate::keychain::get(&data_dir(&app)?, &name)?,
         None => None,
     };
     exec(cwd, argv, stdin, token, timeout_secs)
 }
 
-/// Saves a token in the data folder (macOS, Linux) or the Credential Manager (Windows). It never goes on a command line.
+/// Saves a token in the key store (macOS), the data folder (Linux, or a macOS host switched to a file) or the Credential Manager (Windows).
+/// It never goes on a command line. The error is the cause, in the app language, and never holds the token.
 #[tauri::command(async)]
 pub fn secret_set(app: AppHandle, name: String, value: String) -> Result<(), String> {
     if !safe_secret(&value) || !safe_secret(&name) {
         return Err(tr("Token có ký tự không hợp lệ.", "The token has characters that are not allowed."));
     }
+    // the same cap as the host's `monitor.secret_set`; the key store keeps less (its own message says how much)
+    if value.len() > 8192 {
+        return Err(tr("Token dài quá 8192 byte.", "The token is longer than 8192 bytes."));
+    }
     let dir = data_dir(&app)?;
-    crate::keychain::set(&dir, &name, &value).map_err(|_| tr("Không lưu được token.", "Could not save the token."))
+    crate::keychain::set(&dir, &name, &value)
 }
 
 /// Whether a token with this name is saved. The token itself never leaves Rust.
 #[tauri::command(async)]
 pub fn secret_exists(app: AppHandle, name: String) -> bool {
-    data_dir(&app).is_ok_and(|d| crate::keychain::get(&d, &name).is_some())
+    data_dir(&app).is_ok_and(|d| crate::keychain::get(&d, &name).ok().flatten().is_some())
 }
 
 #[tauri::command(async)]

@@ -43,8 +43,6 @@ export const en: Record<string, string> = {
   "Todo → In Progress, In Review → Done…": "Todo → In Progress, In Review → Done…",
   "Linear từ chối: {detail}": "Linear refused: {detail}",
   "Đã lưu. Nhập key mới để thay.": "Saved. Enter a new key to replace it.",
-  "Tạo ở Linear › Settings › Account › Security & access › Personal API keys. ikeTerm lưu nó trong thư mục dữ liệu, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại key.":
-    "Create one in Linear › Settings › Account › Security & access › Personal API keys. ikeTerm keeps it in its data folder, which sandboxed agents cannot read, and never shows the key again.",
   "Gọi viewer để kiểm tra key. Chỉ đọc issue giao cho bạn.": "Calls viewer to check the key. Only reads the issues assigned to you.",
   "Xóa key": "Remove key",
   "Tải lại cửa sổ": "Reload the window",
@@ -833,8 +831,6 @@ export const en: Record<string, string> = {
   "Username hoặc email, cách nhau bằng dấu phẩy.": "Usernames or emails, separated by commas.",
   "Monitor này nghe trạng thái tab trong app, không có lệnh để chạy thử.": "This monitor listens to tab states in the app; there is no command to try.",
   "Đã lưu. Nhập token mới để thay.": "Saved. Enter a new token to replace it.",
-  "Lưu trong thư mục dữ liệu của ikeTerm, nơi tác tử chạy trong sandbox không đọc được (Windows: Credential Manager). ikeTerm không hiện lại token.":
-    "Kept in ikeTerm's data folder, which sandboxed agents cannot read (Windows: the Credential Manager). ikeTerm never shows the token again.",
   "Kết nối được tổ chức {name}.": "Connected to organization {name}.",
   "Sentry từ chối: {detail}": "Sentry refused: {detail}",
   "sentry.io hoặc server Sentry tự host.": "sentry.io or your own Sentry server.",
@@ -2564,8 +2560,6 @@ export const en: Record<string, string> = {
   "Thu hồi tài khoản?": "Revoke the account?",
   "Token bot": "Bot token",
   "Tài khoản đã gắn": "Paired account",
-  "Tạo bot ở Discord Developer Portal, chép token của bot. ikeTerm lưu nó trong thư mục dữ liệu, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại.":
-    "Create a bot in the Discord Developer Portal and copy its token. ikeTerm keeps it in its data folder, which sandboxed agents cannot read, and never shows it again.",
   "Xóa token": "Delete the token",
   "Đang nghe.": "Listening.",
   "Bot chỉ đề xuất việc trong những thư mục này, một đường dẫn mỗi dòng; để trống thì không duyệt được gì từ điện thoại. Điện thoại không có hộp chọn quyền: mọi lần chạy quy trình duyệt trên điện thoại chạy theo mức dưới đây.":
@@ -2980,4 +2974,34 @@ export const en: Record<string, string> = {
   "Nội dung đã đổi trên host. Xem lại trước khi duyệt.": "The content changed on the host. Look again before approving.",
   "Gate không còn.": "The gate is gone.",
   "Chưa đọc được gate mới nhất; đây là lần đọc trước.": "Could not read the latest gates; this is the previous read.",
+  "Tạo ở Linear › Settings › Account › Security & access › Personal API keys. ikeTerm lưu nó ở nơi ghi trong mục Nơi lưu token, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại key.":
+    "Create one in Linear › Settings › Account › Security & access › Personal API keys. ikeTerm keeps it where the Token storage row says, out of reach of sandboxed agents, and never shows the key again.",
+  "Lưu ở nơi ghi trong mục Nơi lưu token, nơi tác tử chạy trong sandbox không đọc được. ikeTerm không hiện lại token.":
+    "Kept where the Token storage row says, out of reach of sandboxed agents. ikeTerm never shows the token again.",
+  "Tạo bot ở Discord Developer Portal, chép token của bot. ikeTerm lưu nó ở nơi ghi trong mục Nơi lưu token, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại.":
+    "Create a bot in the Discord Developer Portal and copy its token. ikeTerm keeps it where the Token storage row says, out of reach of sandboxed agents, and never shows it again.",
+  "Nơi lưu token": "Token storage",
+  "Đang kiểm tra nơi lưu token…": "Checking where tokens are kept…",
+  "Chưa hỏi được host về nơi lưu token: {why}": "Could not ask the host where tokens are kept: {why}",
+  "Host này là bản cũ: khởi động lại host sau khi cập nhật để dùng token.": "This host is from an older release: restart it after the update to use tokens.",
+  "Token của máy này nằm trong kho khóa của hệ thống.": "Tokens on this machine are in the system key store.",
+  "Còn {n} token chưa chuyển khỏi tệp cũ; bấm Thử lại hoặc khởi động lại.": "{n} tokens are still in the old file; press Retry or restart.",
+  "Token nằm trong Credential Manager của Windows.": "Tokens are in the Windows Credential Manager.",
+  "Không có kho khóa, chưa lưu token.": "No key store on this machine; the token was not saved.",
+  "Kho khóa đang khóa hoặc lời hỏi đã bị hủy. Mở khóa rồi bấm Thử lại. Nếu còn một hộp thoại mở khóa của hệ thống trên màn hình, đó là do ikeTerm hỏi kho khóa (app và host mỗi bên tối đa một lần); bấm Hủy hoặc mở khóa đều được.":
+    "The key store is locked, or its prompt was cancelled. Unlock it, then press Retry. If a system unlock dialog is still on screen, ikeTerm caused it by asking the key store (the app and the host at most once each); you can cancel it or unlock.",
+  "Token nằm trong tệp trên máy này (chỉ chủ máy đọc được). Linux chưa dùng kho khóa.":
+    "Tokens are in a file on this machine (readable by its owner only). Linux does not use a key store yet.",
+  "Không có kho khóa: host vẫn đọc tệp secrets.json cũ và không xóa nó.":
+    "No key store: the host still reads the old secrets.json file and does not delete it.",
+  "Tệp secrets.json hỏng, không đọc được; ikeTerm không sửa nó.": "The secrets.json file is damaged and cannot be read; ikeTerm does not change it.",
+  "Token nằm trong tệp trên máy này, không có kho khóa (đã bật).": "Tokens are in a file on this machine, with no key store (switched on).",
+  "Khi lần chạy không có hàng rào, Bash của nó đọc được token của host (xem Cài đặt › Agent).":
+    "When a run has no fence, its Bash can read the host's tokens (see Settings › Agent).",
+  "Lần chạy không có hàng rào: Bash của lần chạy đọc được token của host này.": "A run without a fence: its Bash can read this host's tokens.",
+  "Giữ token trong tệp trên máy này": "Keep tokens in a file on this machine",
+  "Mặc định tắt: kho khóa của hệ thống an toàn hơn một tệp. Bật khi host không dùng được kho khóa.":
+    "Off by default: the system key store is safer than a file. Turn it on when the host cannot use a key store.",
+  "Token sẽ nằm trong một tệp trên máy này, kém an toàn hơn kho khóa: chương trình nào chạy dưới tài khoản của bạn cũng đọc được, và tệp có trong bản sao lưu. Lần chạy có hàng rào vẫn không đọc được.":
+    "Tokens will be kept in a file on this machine, which is less safe than the key store: any program running under your account can read it, and the file is in backups. A fenced run still cannot read it.",
 };

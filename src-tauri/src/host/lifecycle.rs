@@ -97,6 +97,10 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
             // No session survived the last host: the Executions it left open are lost.
             tasks.reconcile();
             tasks.api_reconcile();
+            // IKE-276: tokens of a `secrets.json` move into the key store (macOS); no file and no request, no call to the store
+            if let Some(counts) = crate::keychain::start(&dir) {
+                let _ = log.append(None, "host.secrets_moved", json!({ "counts": counts }));
+            }
             tasks.monitors_start();
             if opts.api {
                 tasks.api_enable();

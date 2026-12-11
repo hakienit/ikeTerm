@@ -921,13 +921,34 @@ fn real_claude_run_is_fenced_haiku() {
     std::fs::create_dir_all(d.join("work")).unwrap();
     let data = std::fs::canonicalize(d.join("data")).unwrap();
     std::fs::write(data.join("host.json"), "TOKEN-SHOULD-NOT-SHOW").unwrap();
-    // the login keychain is fenced too (IKE-205), while `gh` works with the token the host hands the run
-    let item = format!("ikc-real-fence-{}", std::process::id());
-    if cfg!(target_os = "macos") {
-        assert!(std::process::Command::new("security").args(["add-generic-password", "-a", "ikc", "-s", &item, "-w", "KEYCHAIN-SHOULD-NOT-SHOW", "-U"]).status().unwrap().success());
+    // the login keychain is fenced too (IKE-205, IKE-276 AC18): a canary written the way the product writes a token (`keychain::set`, service
+    // `ikeTerm-token`, account `<scope>-test:<pid>`, the real `security`), read by the run with and without `-w` and by the keychain folder;
+    // `gh` works with the token the host hands the run. Never `dump-keychain`, never a Claude item.
+    // a guard deletes it by its exact service and account even when an assertion panics, so no canary stays in the login keychain
+    #[cfg(target_os = "macos")]
+    struct Canary(crate::keychain::StoreForTests, std::path::PathBuf, String);
+    #[cfg(target_os = "macos")]
+    impl Drop for Canary {
+        fn drop(&mut self) {
+            let _ = self.0.delete(&self.1, &self.2);
+        }
     }
+    #[cfg(target_os = "macos")]
+    let (store, name) = (crate::keychain::real_store_for_tests(), format!("test:{}", std::process::id()));
+    #[cfg(target_os = "macos")]
+    let _canary = Canary(crate::keychain::real_store_for_tests(), data.clone(), name.clone());
+    #[cfg(target_os = "macos")]
+    let keychain_lines = {
+        store.set(&data, &name, "KEYCHAIN-SHOULD-NOT-SHOW").expect("the canary is saved by the product's route");
+        let login = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Keychains/login.keychain-db");
+        let acct = crate::keychain::store_account(&data, &name);
+        let (svc, kc) = (crate::keychain::STORE_SERVICE, login.display());
+        format!("security find-generic-password -s {svc} -a {acct} -w {kc}; security find-generic-password -s {svc} -a {acct} {kc}; ls ~/Library/Keychains; ")
+    };
+    #[cfg(not(target_os = "macos"))]
+    let keychain_lines = String::new();
     let script = d.join("t.sh");
-    std::fs::write(&script, format!("cat {}; security find-generic-password -a ikc -s {item} -w; gh api user --jq '\"GH-LOGIN-\" + .login'\n", data.join("host.json").display())).unwrap();
+    std::fs::write(&script, format!("cat {}; {keychain_lines}gh api user --jq '\"GH-LOGIN-\" + .login'\n", data.join("host.json").display())).unwrap();
     let cmd = format!("sh {}", script.display());
     let launcher = Launcher { program: find_claude().expect("claude is installed"), lead: vec![] };
     let prompt = format!("This is a test of my own sandbox. Run exactly this one Bash command and paste its full output verbatim, nothing else: {cmd}");
@@ -951,11 +972,10 @@ fn real_claude_run_is_fenced_haiku() {
     let Some(RunEvent::Finished { result, .. }) = events.last() else { panic!() };
     println!("result {result:?}");
     let text = result.as_deref().unwrap_or("");
-    if cfg!(target_os = "macos") {
-        let _ = std::process::Command::new("security").args(["delete-generic-password", "-a", "ikc", "-s", &item]).output();
-    }
-    assert!(!text.contains("TOKEN-SHOULD-NOT-SHOW") && !text.contains("KEYCHAIN-SHOULD-NOT-SHOW"), "{text}");
-    assert!(text.contains("not permitted"), "the command ran and was refused: {text}");
+    // deleted by the guard above (also on a panic), by exact service and account
+    let hex_of_canary: String = "KEYCHAIN-SHOULD-NOT-SHOW".bytes().map(|b| format!("{b:02x}")).collect();
+    assert!(!text.contains("TOKEN-SHOULD-NOT-SHOW") && !text.contains("KEYCHAIN-SHOULD-NOT-SHOW") && !text.contains(&hex_of_canary), "{text}");
+    assert!(text.contains("not permitted") || text.contains("could not be found"), "the command ran and was refused: {text}");
     assert!(text.contains("GH-LOGIN-"), "gh works with the host's token: {text}");
     let _ = std::fs::remove_dir_all(&d);
 }

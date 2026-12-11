@@ -455,7 +455,7 @@ impl Tasks {
             }
             claude_reply(&dir, &me.upgrade().map(|t| t.phone_profile().dirs).unwrap_or_default(), input)
         });
-        (API.to_string(), crate::keychain::get(self.store.dir(), TOKEN_NAME), ask)
+        (API.to_string(), crate::keychain::get(self.store.dir(), TOKEN_NAME).ok().flatten(), ask)
     }
 
     fn phone_decoder(&self) -> voice::Decode {
@@ -509,14 +509,16 @@ impl Tasks {
     fn phone_state(&self) -> Result<PhoneState, ErrorBody> {
         let row = self.store.phone_get().map_err(from_store)?;
         let code = self.phone.pairing.lock().unwrap().as_ref().filter(|p| p.expires > Instant::now()).map(|p| p.code.clone());
+        // a store that cannot answer is not "no token": the cause goes in `error`, and `token` stays what the world says
+        let (token, down) = (self.phone_world().1.is_some(), crate::keychain::get(self.store.dir(), TOKEN_NAME).err());
         Ok(PhoneState {
-            token: self.phone_world().1.is_some(),
+            token,
             paired: row.is_some(),
             user_id: row.as_ref().map(|r| r.user_id.clone()),
             enabled: row.as_ref().is_some_and(|r| r.enabled),
             running: self.phone_running(),
             pairing_code: code,
-            error: self.phone.error.lock().unwrap().clone().or_else(|| self.phone.answer_error.lock().unwrap().clone()).or_else(|| self.phone.buttons_off.lock().unwrap().clone()),
+            error: self.phone.error.lock().unwrap().clone().or(down).or_else(|| self.phone.answer_error.lock().unwrap().clone()).or_else(|| self.phone.buttons_off.lock().unwrap().clone()),
             voice: true,
         })
     }
@@ -752,7 +754,9 @@ fn phone_thread(me: Weak<Tasks>, stop: Arc<AtomicBool>) {
     };
     let (base, token, ask) = t.phone_world();
     let Some(token) = token else {
-        *t.phone.error.lock().unwrap() = Some(tr("Chưa lưu token bot.", "No bot token is saved.").to_string());
+        // a store that is locked says so, instead of "not saved" (IKE-276)
+        let why = crate::keychain::get(t.store.dir(), TOKEN_NAME).err().unwrap_or_else(|| tr("Chưa lưu token bot.", "No bot token is saved.").to_string());
+        *t.phone.error.lock().unwrap() = Some(why);
         stop.store(true, Ordering::Relaxed);
         return;
     };

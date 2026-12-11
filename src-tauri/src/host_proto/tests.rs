@@ -737,3 +737,24 @@ fn the_read_fence_fields_are_optional_on_the_wire_both_ways() {
     let v = serde_json::to_value(&full).unwrap();
     assert_eq!((v["readBuiltin"][0].as_str(), v["readDropped"][0].as_str(), v["widenedBy"][0].as_str()), (Some(".rustup"), Some("(not text)"), Some("f: sandbox.enabled: false")));
 }
+
+/// IKE-276: `secrets.store` carries its two optional asks, and a state travels without a reason when it has none.
+#[test]
+fn the_secret_store_command_and_state_round_trip_and_leave_out_what_is_not_asked() {
+    use super::msg::{SecretStoreArgs, SecretStoreState, CAP_SECRETS};
+    assert_eq!(CAP_SECRETS, "secrets");
+    let ask = SecretStoreArgs { retry: true, in_file: Some(true) };
+    roundtrip(req(1, Command::SecretStore(ask)));
+    roundtrip(req(2, Command::SecretStore(SecretStoreArgs::default())));
+    let v = wire(&req(3, Command::SecretStore(SecretStoreArgs::default())));
+    assert_eq!(v["cmd"], "secrets.store");
+    assert!(!v.to_string().contains("inFile"), "None keeps the switch: {v}");
+    // an older Desktop sends nothing at all
+    let none: SecretStoreArgs = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(none, SecretStoreArgs::default());
+    let st = SecretStoreState { kind: "keychain".into(), reason: None, in_file: false, pending: 2 };
+    assert_eq!(serde_json::to_value(&st).unwrap(), json!({ "kind": "keychain", "inFile": false, "pending": 2 }));
+    let locked = SecretStoreState { kind: "unavailable".into(), reason: Some("locked".into()), in_file: false, pending: 0 };
+    assert_eq!(serde_json::from_value::<SecretStoreState>(serde_json::to_value(&locked).unwrap()).unwrap(), locked);
+    assert!(serde_json::from_value::<SecretStoreArgs>(json!({ "inFile": "yes" })).is_err(), "a wrong type is an error, not a guess");
+}

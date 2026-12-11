@@ -19,6 +19,15 @@ use std::time::{Duration, Instant};
 /// The port, fixed: the Funnel route points at it, so another one would break it without a word. Tests take a free one.
 #[cfg(not(test))]
 const PORT: u16 = 47824;
+/// A monitor's `webhook_secret` and `webhook_error` as the host shows them: a store that cannot answer leaves the flag as it was (it is not
+/// "no secret") and puts its cause before any other error (IKE-276, AC15).
+fn shown_secret(got: Result<Option<String>, String>, was: bool, error: Option<String>) -> (bool, Option<String>) {
+    match got {
+        Ok(s) => (s.is_some(), error),
+        Err(why) => (was, Some(error.map_or(why.clone(), |e| format!("{why} {e}")))),
+    }
+}
+
 #[cfg(test)]
 const PORT: u16 = 0;
 /// A webhook is signed whole, so it is read whole: GitHub's issue and pull request events are far below this.
@@ -127,11 +136,16 @@ impl Tasks {
         let refused = || (401, json!({ "error": "refused" }));
         let Some(id) = path.strip_prefix("/webhook/").filter(|id| method == "POST" && !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) else {
             hooks.refused.fetch_add(1, Ordering::Relaxed);
-            self.webhook_refused_note(None);
+            self.webhook_refused_note(None, None);
             return fail(404, "not found");
         };
         let m = self.store.monitors().ok().and_then(|l| l.into_iter().map(|(m, _)| m).find(|m| m.id == id));
-        let secret = m.as_ref().and_then(|_| crate::keychain::saved(self.store.dir(), &secret_name(id)));
+        // a store that cannot answer is not "no secret": the refusal says why in the log, and the monitor shows the cause (IKE-276, AC15)
+        let (secret, down) = match m.as_ref().map(|_| crate::keychain::get(self.store.dir(), &secret_name(id))) {
+            Some(Ok(s)) => (s, None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
         let ok = match (m.as_ref().and_then(|m| m.webhook.as_deref()), secret) {
             (Some("github"), Some(k)) => hub.is_some_and(|sig| sig.starts_with("sha256=") && signed(&k, body, sig)),
             (Some("linear"), Some(k)) => linear.is_some_and(|sig| signed(&k, body, sig)),
@@ -142,7 +156,7 @@ impl Tasks {
                 Some(_) => hooks.seen.lock().unwrap().entry(id.to_string()).or_default().1 += 1,
                 None => drop(hooks.refused.fetch_add(1, Ordering::Relaxed)),
             }
-            self.webhook_refused_note(Some(id));
+            self.webhook_refused_note(Some(id), down.as_deref());
             return refused();
         };
         hooks.seen.lock().unwrap().entry(m.id.clone()).or_default().0 = Some(now_iso());
@@ -157,13 +171,18 @@ impl Tasks {
     /// fetch gives one more run.
     /// A refused webhook in the log: the first of a minute at once, with the monitor it named; the rest of that minute as one count
     /// (`webhook_refused_flush`, or the next refusal after the minute).
-    fn webhook_refused_note(&self, monitor: Option<&str>) {
+    fn webhook_refused_note(&self, monitor: Option<&str>, why: Option<&str>) {
         let mut b = self.monitors.hooks.burst.lock().unwrap();
         if b.0.is_some_and(|at| at.elapsed() < REFUSED_EVERY) {
             b.1 += 1;
             return;
         }
-        let _ = self.log.append(None, "webhook.refused", json!({ "monitor": monitor, "count": 1 + b.1 }));
+        let mut data = json!({ "monitor": monitor, "count": 1 + b.1 });
+        // a store that could not answer is why, not a wrong signature (IKE-276); the cause is text of ours, never a value
+        if let Some(w) = why {
+            data["why"] = json!(w);
+        }
+        let _ = self.log.append(None, "webhook.refused", data);
         *b = (Some(Instant::now()), 0);
     }
 
@@ -210,7 +229,8 @@ impl Tasks {
             Some(Err(e)) => (None, Some(e)),
             None => (None, None),
         };
-        let secret = crate::keychain::saved(self.store.dir(), &secret_name(&m.id)).is_some();
+        // a store that cannot answer leaves `webhook_secret` as it was and says why in `webhook_error`: "not saved" would be a guess
+        let (secret, error) = shown_secret(crate::keychain::get(self.store.dir(), &secret_name(&m.id)), m.webhook_secret, error);
         HostMonitor { webhook_secret: secret, webhook_port: port, webhook_error: error, webhook_at: at, webhook_refused: refused, ..m }
     }
 
@@ -232,7 +252,7 @@ impl Tasks {
                 (v.clone(), Some(v))
             }
         };
-        crate::keychain::set(self.store.dir(), &secret_name(&a.id), &value).map_err(|_| super::err(ErrorCode::Internal, "the secret could not be kept"))?;
+        crate::keychain::set_typed(self.store.dir(), &secret_name(&a.id), &value).map_err(super::secret_err)?;
         let _ = self.log.append(None, "monitor.webhook_secret", json!({ "monitor": a.id, "made": made.is_some() }));
         Ok(MonitorWebhookSecretOk { made })
     }
@@ -252,5 +272,14 @@ mod tests {
         assert!(!signed("It's a Secret to Everybody", b"Hello, World!", ""));
         // Linear signs the same way, without the prefix
         assert!(signed("It's a Secret to Everybody", b"Hello, World!", &sig["sha256=".len()..]));
+    }
+
+    /// IKE-276 AC15: a store that cannot answer is shown with its cause and is not shown as "no secret".
+    #[test]
+    fn a_store_that_cannot_answer_is_shown_with_its_cause_and_not_as_no_secret() {
+        assert_eq!(shown_secret(Ok(Some("k".into())), false, None), (true, None));
+        assert_eq!(shown_secret(Ok(None), true, Some("port".into())), (false, Some("port".into())));
+        assert_eq!(shown_secret(Err("locked".into()), true, None), (true, Some("locked".into())), "the flag stays as it was");
+        assert_eq!(shown_secret(Err("locked".into()), false, Some("port busy".into())), (false, Some("locked port busy".into())));
     }
 }

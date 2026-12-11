@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { type LoadedConfig } from "@/types";
 import { linearError, linearSecret, linearViewerRequest, parseLinearViewer } from "@/lib/linear";
 import { linearKeyChanged } from "@/lib/useLinearKey";
+import { useSecretStore } from "@/lib/useSecretStore";
+import { SecretStoreRow } from "./SecretStoreRow";
 import { jiraSecret, sentrySecret, type JiraConfig, type SentryConfig } from "@/lib/monitor";
 import { Segmented } from "@/components/ui/segmented";
 import { SettingRow, Card, Query } from "./ui";
@@ -70,15 +72,16 @@ const SOON: [string, string][] = [
   ["Slack", "Tin nhắc tới bạn trong các kênh đã chọn."],
 ];
 
-/** The Linear API key (a personal key from Linear › Settings › API): it goes straight to the keychain and is tried with one `viewer` call. */
-function LinearSettings() {
+/** The Linear API key (a personal key from Linear › Settings › API): it goes straight to the key store and is tried with one `viewer` call. */
+/** `locked`: the key store is unavailable, so "not saved" is not known; the key is read again when it opens. */
+function LinearSettings({ locked }: { locked: boolean }) {
   const [key, setKey] = useState("");
   const [saved, setSaved] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
     invoke<boolean>("secret_exists", { name: linearSecret }).then(setSaved, () => setSaved(false));
-  }, []);
+  }, [locked]);
   async function save() {
     setBusy(true);
     setMessage(null);
@@ -115,7 +118,7 @@ function LinearSettings() {
     }
   }
   return (
-    <Card title="Linear" status={<TrackerState on={saved} />}>
+    <Card title="Linear" status={<TrackerState on={locked ? null : saved} />}>
       <SettingRow
         htmlFor="set-linear-key"
         title="API key"
@@ -123,10 +126,10 @@ function LinearSettings() {
           saved
             ? tr("Đã lưu. Nhập key mới để thay.")
             : tr(
-                "Tạo ở Linear › Settings › Account › Security & access › Personal API keys. ikeTerm lưu nó trong thư mục dữ liệu, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại key.",
+                "Tạo ở Linear › Settings › Account › Security & access › Personal API keys. ikeTerm lưu nó ở nơi ghi trong mục Nơi lưu token, nơi tác tử chạy trong sandbox không đọc được, và không hiện lại key.",
               )
         }
-        keywords="linear api key token keychain"
+        keywords="linear api key token kho khóa keychain"
       >
         <Input
           id="set-linear-key"
@@ -159,7 +162,7 @@ function LinearSettings() {
   );
 }
 
-/** Jira site and token for monitors, and whether glab and gh are signed in. The token goes straight to the keychain. */
+/** Jira site and token for monitors, and whether glab and gh are signed in. The token goes straight to the key store. */
 export function Integrations({
   config,
   onSaved,
@@ -172,6 +175,8 @@ export function Integrations({
   onStatusWrites: (on: boolean) => void;
 }) {
   const query = useContext(Query);
+  const secrets = useSecretStore();
+  const locked = secrets.state?.kind === "unavailable";
   const [tab, setTab] = useState<"tracker" | "plugin" | "marketplace" | "mcp" | "extension" | "api" | "phone">("tracker");
   const [jira, setJira] = useState<JiraConfig>(config.jira ?? { host: "", flavor: "cloud", email: "" });
   const [token, setToken] = useState("");
@@ -184,13 +189,15 @@ export function Integrations({
     .replace(/^https?:\/\//, "")
     .replace(/\/+$/, "");
   useEffect(() => {
-    if (config.jira?.host) invoke<boolean>("secret_exists", { name: jiraSecret(config.jira.host) }).then(setSaved, () => setSaved(false));
     for (const t of ["glab", "gh"])
       invoke<ToolStatus>("tool_status", { tool: t }).then(
         (s) => setTools((x) => ({ ...x, [t]: s })),
         () => {},
       );
   }, []);
+  useEffect(() => {
+    if (config.jira?.host) invoke<boolean>("secret_exists", { name: jiraSecret(config.jira.host) }).then(setSaved, () => setSaved(false));
+  }, [locked]);
   async function save() {
     setBusy(true);
     setMessage(null);
@@ -256,7 +263,10 @@ export function Integrations({
       )}
       {(query || tab === "tracker") && (
         <>
-          <Card title="Jira" status={<TrackerState on={!config.jira?.host ? false : saved} />}>
+          <Card title={tr("Nơi lưu token")}>
+            <SecretStoreRow store={secrets} />
+          </Card>
+          <Card title="Jira" status={<TrackerState on={!config.jira?.host ? false : locked ? null : saved} />}>
             <SettingRow
               title={tr("Loại")}
               description={tr("Jira Cloud dùng email và API token. Jira Server hoặc Data Center dùng Personal Access Token.")}
@@ -298,11 +308,9 @@ export function Integrations({
               description={
                 saved
                   ? tr("Đã lưu. Nhập token mới để thay.")
-                  : tr(
-                      "Lưu trong thư mục dữ liệu của ikeTerm, nơi tác tử chạy trong sandbox không đọc được (Windows: Credential Manager). ikeTerm không hiện lại token.",
-                    )
+                  : tr("Lưu ở nơi ghi trong mục Nơi lưu token, nơi tác tử chạy trong sandbox không đọc được. ikeTerm không hiện lại token.")
               }
-              keywords="jira token api pat keychain"
+              keywords="jira token api pat kho khóa keychain"
             >
               <Input
                 id="set-jira-token"
@@ -321,8 +329,8 @@ export function Integrations({
               </Button>
             </SettingRow>
           </Card>
-          <LinearSettings />
-          <SentrySettings config={config} onSaved={onSaved} />
+          <LinearSettings locked={locked} />
+          <SentrySettings config={config} onSaved={onSaved} locked={locked} />
           <GitLabSettings status={tools.glab} onStatus={(s) => setTools((x) => ({ ...x, glab: s }))} />
           <Card title={tr("Ghi lên tracker")}>
             <SettingRow
@@ -446,8 +454,8 @@ function GitLabSettings({ status, onStatus }: { status: ToolStatus | null; onSta
   );
 }
 
-/** Sentry server, organization and auth token for error monitors. The token goes straight to the keychain. */
-function SentrySettings({ config, onSaved }: { config: LoadedConfig; onSaved: (config: LoadedConfig) => void }) {
+/** Sentry server, organization and auth token for error monitors. The token goes straight to the key store. */
+function SentrySettings({ config, onSaved, locked }: { config: LoadedConfig; onSaved: (config: LoadedConfig) => void; locked: boolean }) {
   const [sentry, setSentry] = useState<SentryConfig>(config.sentry ?? { host: "sentry.io", org: "" });
   const [token, setToken] = useState("");
   const [saved, setSaved] = useState(false);
@@ -459,7 +467,7 @@ function SentrySettings({ config, onSaved }: { config: LoadedConfig; onSaved: (c
     .replace(/\/+$/, "");
   useEffect(() => {
     if (config.sentry?.host) invoke<boolean>("secret_exists", { name: sentrySecret(config.sentry.host) }).then(setSaved, () => {});
-  }, []);
+  }, [locked]);
   async function save() {
     setBusy(true);
     setMessage(null);
@@ -492,7 +500,7 @@ function SentrySettings({ config, onSaved }: { config: LoadedConfig; onSaved: (c
     }
   }
   return (
-    <Card title="Sentry" status={<TrackerState on={saved && !!config.sentry?.org} />}>
+    <Card title="Sentry" status={<TrackerState on={locked ? null : saved && !!config.sentry?.org} />}>
       <SettingRow htmlFor="set-sentry-host" title="Host" description={tr("sentry.io hoặc server Sentry tự host.")} keywords="sentry host">
         <Input id="set-sentry-host" className="w-72" value={sentry.host} onChange={(e) => setSentry({ ...sentry, host: e.target.value })} />
       </SettingRow>

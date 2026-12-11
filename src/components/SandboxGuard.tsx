@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -7,8 +7,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { PickSelect } from "@/components/PickSelect";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { Card, SettingRow } from "@/components/settings/ui";
+import { SecretStoreRow } from "@/components/settings/SecretStoreRow";
 import { tr } from "@/lib/i18n";
 import { folderLines, homeFence, sameFolders } from "@/lib/readFence";
+import { showSwitch, tokensReadable } from "@/lib/secretStore";
+import { useSecretStore, type SecretStore } from "@/lib/useSecretStore";
 import { LOCAL_HOST } from "@/lib/workflows";
 import type { RemoteHost } from "@/lib/remoteHosts";
 
@@ -131,6 +134,73 @@ export function SandboxWarning({ hostId }: { hostId: string }) {
   );
 }
 
+/** Settings › Agent, per host: where the tokens are, the lock and file messages, and the switch that keeps new tokens in a file (IKE-276).
+ * The switch is off by default; turning it on first shows what is given up. */
+function SecretStoreSection({ hostId, store, why, widenedBy }: { hostId: string; store: SecretStore; why: string | null; widenedBy?: string[] }) {
+  const [ask, setAsk] = useState(false);
+  const switchRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => setAsk(false), [hostId]);
+  const s = store.state ?? null;
+  const closeAsk = () => {
+    setAsk(false);
+    switchRef.current?.focus();
+  };
+  return (
+    <>
+      <SecretStoreRow store={store} fenceHint={false}>
+        {tokensReadable(why, widenedBy) && (
+          <span data-testid="secret-store-unfenced">{tr("Lần chạy không có hàng rào: Bash của lần chạy đọc được token của host này.")}</span>
+        )}
+      </SecretStoreRow>
+      {s && showSwitch(s) && (
+        <SettingRow
+          title={tr("Giữ token trong tệp trên máy này")}
+          description={tr("Mặc định tắt: kho khóa của hệ thống an toàn hơn một tệp. Bật khi host không dùng được kho khóa.")}
+          htmlFor="secret-store-file"
+          keywords="token secret tệp file kho khóa key store"
+        >
+          <Switch
+            id="secret-store-file"
+            ref={switchRef}
+            data-testid="secret-store-file"
+            checked={s.inFile}
+            disabled={store.busy}
+            onCheckedChange={(on) => (on ? setAsk(true) : void store.setInFile(false))}
+          />
+        </SettingRow>
+      )}
+      {s && showSwitch(s) && ask && (
+        <div className="px-4 py-3">
+          <Alert variant="warning" data-testid="secret-store-file-warning" onKeyDown={(e) => e.key === "Escape" && closeAsk()}>
+            <AlertDescription className="flex flex-col gap-2 text-xs">
+              <span>
+                {tr(
+                  "Token sẽ nằm trong một tệp trên máy này, kém an toàn hơn kho khóa: chương trình nào chạy dưới tài khoản của bạn cũng đọc được, và tệp có trong bản sao lưu. Lần chạy có hàng rào vẫn không đọc được.",
+                )}
+              </span>
+              <span className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  data-testid="secret-store-file-confirm"
+                  disabled={store.busy}
+                  onClick={() => void store.setInFile(true).then(closeAsk)}
+                >
+                  {tr("Bật")}
+                </Button>
+                <Button type="button" size="sm" variant="outline" data-testid="secret-store-file-cancel" autoFocus onClick={closeAsk}>
+                  {tr("Hủy")}
+                </Button>
+              </span>
+            </AlertDescription>
+          </Alert>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** Settings › Agent: the fence of the runs, per host. Turning it off is asked again; the domains are one per line. */
 export function SandboxCard() {
   const [hosts, setHosts] = useState<RemoteHost[]>([]);
@@ -142,6 +212,7 @@ export function SandboxCard() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [desk, setDesk] = useState<DesktopStatus | null>(null);
+  const secrets = useSecretStore(hostId);
   useEffect(() => {
     let live = true;
     setDesk(null);
@@ -481,6 +552,7 @@ export function SandboxCard() {
           </div>
         </SettingRow>
       )}
+      <SecretStoreSection hostId={hostId} store={secrets} why={why} widenedBy={state?.widenedBy} />
       {desk && (
         <SettingRow
           title={tr("Desktop được nhận")}

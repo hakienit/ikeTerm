@@ -157,7 +157,7 @@ fn fetch(dir: &Path, m: &HostMonitor, secs: u64) -> Result<Vec<String>, String> 
     for r in &m.requests {
         // a token that is not here fails the fetch, before a command runs without it
         let token = match r.secret.as_deref() {
-            Some(n) => Some(crate::keychain::get(dir, n).ok_or_else(|| tr(format!("Host này chưa có token {n}"), format!("token {n} is not on this host")))?),
+            Some(n) => Some(crate::keychain::get(dir, n)?.ok_or_else(|| tr(format!("Host này chưa có token {n}"), format!("token {n} is not on this host")))?),
             None => None,
         };
         let out = crate::fetch::exec(Some(m.repo.clone()), r.argv.clone(), r.stdin.clone(), token, Some(secs))?;
@@ -175,7 +175,7 @@ fn fetch(dir: &Path, m: &HostMonitor, secs: u64) -> Result<Vec<String>, String> 
 
 /// Why a run failed, with every token of the monitor replaced first and then cut: a token cut in half would be left in part.
 fn unsecret(dir: &Path, m: &HostMonitor, why: &str) -> String {
-    let tokens = m.requests.iter().filter_map(|r| r.secret.as_deref()).filter_map(|n| crate::keychain::get(dir, n)).filter(|t| !t.is_empty());
+    let tokens = m.requests.iter().filter_map(|r| r.secret.as_deref()).filter_map(|n| crate::keychain::get(dir, n).ok().flatten()).filter(|t| !t.is_empty());
     let why = tokens.fold(why.to_string(), |w, t| w.replace(&t, "***"));
     cut(&why, 300).to_string()
 }
@@ -277,6 +277,7 @@ impl Tasks {
                     }
                 }
                 t.webhook_refused_flush();
+                t.log_secret_moves();
                 drop(t);
                 std::thread::sleep(TICK);
             }
@@ -527,9 +528,34 @@ impl Tasks {
         if !crate::fetch::known_secret(&s.name) || !crate::fetch::safe_secret(&s.value) || s.value.len() > 8192 {
             return Err(bad("the token or its name has characters that are not allowed"));
         }
-        crate::keychain::set(self.store.dir(), &s.name, &s.value).map_err(|_| err(ErrorCode::Internal, "the token could not be kept"))?;
+        let kept = crate::keychain::set_typed(self.store.dir(), &s.name, &s.value).map_err(super::secret_err);
+        self.log_secret_moves();
+        kept?;
         let _ = self.log.append(None, "monitor.secret_set", json!({ "name": s.name }));
         Ok(())
+    }
+
+    /// Tokens a `get`, a `set` or a `state` moved from `secrets.json` into the key store since the last time: counts only, no name, no value.
+    pub(super) fn log_secret_moves(&self) {
+        if let Some(counts) = crate::keychain::take_note() {
+            let _ = self.log.append(None, "host.secrets_moved", json!({ "counts": counts }));
+        }
+    }
+
+    /// Where this host keeps its tokens (cap "secrets", IKE-276), with the two things the owner may do about it: ask the store again, and
+    /// switch this host to a file. From a proven Desktop only: the switch lowers the protection of every token of the host.
+    pub fn secret_store(&self, a: &SecretStoreArgs, client: &str) -> Result<SecretStoreState, ErrorBody> {
+        self.desktop_only(client)?;
+        let dir = self.store.dir();
+        if a.retry {
+            crate::keychain::retry();
+        }
+        if let Some(on) = a.in_file {
+            crate::keychain::set_in_file(dir, on).map_err(|e| err(ErrorCode::InvalidArgs, e))?;
+        }
+        let st = crate::keychain::state(dir);
+        self.log_secret_moves();
+        Ok(st)
     }
 }
 
@@ -550,6 +576,27 @@ mod tests {
     }
     fn echo(s: &str) -> Vec<String> {
         node("process.stdout.write(process.argv[1])", &[s])
+    }
+
+    /// IKE-276 AC13: a token that could not be kept says why; no key store and no switch is `Forbidden`, never "Internal" with no cause. And
+    /// `secrets.store` is the Desktop's: another client is refused, and the switch is refused where there is nothing to switch.
+    #[test]
+    fn a_token_that_cannot_be_kept_says_why_and_the_store_command_is_the_desktops() {
+        use crate::keychain::{absent_text, Cause, KErr};
+        let a = super::super::secret_err(KErr { cause: Cause::Absent, msg: absent_text() });
+        assert_eq!((a.code, a.message), (ErrorCode::Forbidden, absent_text()));
+        let u = super::super::secret_err(KErr { cause: Cause::Unavailable, msg: "locked".into() });
+        assert_eq!((u.code, u.message.as_str()), (ErrorCode::Internal, "locked"));
+        let (t, _log, d) = rig("secret-store");
+        let ask = SecretStoreArgs::default();
+        assert_eq!(t.secret_store(&ask, "hook").unwrap_err().code, ErrorCode::Forbidden, "not the Desktop");
+        let st = t.secret_store(&ask, CLIENT_DESKTOP).unwrap();
+        assert!(["keychain", "file", "credman"].contains(&st.kind.as_str()), "{st:?}");
+        // a working store (macOS) or a Linux file refuses the switch, with the cause
+        let on = SecretStoreArgs { retry: true, in_file: Some(true) };
+        assert_eq!(t.secret_store(&on, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
+        assert!(!d.join(crate::keychain::FILE_MODE).exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
@@ -952,7 +999,7 @@ mod tests {
         wait("woken and run", &|| count("monitor.woken") == woken + 1 && count("monitor.ran") == 2);
         // deleting the monitor takes its secret and what the host kept of it
         t.monitor_delete(&saved.id, CLIENT_DESKTOP).unwrap();
-        assert!(crate::keychain::get(t.store.dir(), &super::super::webhook::secret_name(&saved.id)).is_none());
+        assert!(crate::keychain::get(t.store.dir(), &super::super::webhook::secret_name(&saved.id)) == Ok(None));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 // Linear through its GraphQL API with a personal API key: the request builders and the readers of the answers. The key sits in
-// the keychain under `linearSecret`; the app only ever sends it as the Authorization header of a curl config on stdin. Issue
+// the key store under `linearSecret`; the app only ever sends it as the Authorization header of a curl config on stdin. Issue
 // text is written by other people: it is data. Pure code, no Tauri: src/lib/linear.check.ts runs it under node.
 import type { Request } from "./monitor.ts";
 
