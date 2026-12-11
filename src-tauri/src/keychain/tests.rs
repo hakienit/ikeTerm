@@ -209,6 +209,21 @@ fn a_fresh_read_sees_a_token_the_other_process_saved_behind_the_cached_none() {
     assert_eq!(r.fake.count(), n);
 }
 
+/// One store serves two folders in a test run (production has one): a file that changes in B must not empty what was remembered for A.
+#[test]
+fn a_file_changing_in_one_folder_does_not_empty_the_answers_remembered_for_another() {
+    let r = rig("two-dirs");
+    let b = r.fake.dir.join("data-b");
+    std::fs::create_dir_all(&b).unwrap();
+    assert_eq!(r.store.get(&r.dir, "discord:bot"), Ok(None));
+    let calls = r.fake.count();
+    std::fs::write(b.join(FILE), br#"{"discord:bot":"x"}"#).unwrap();
+    assert!(r.store.get(&b, "discord:bot").is_ok());
+    let after = r.fake.count();
+    assert_eq!(r.store.get(&r.dir, "discord:bot"), Ok(None));
+    assert_eq!(r.fake.count(), after, "A answers from its own cache, no store call (before B: {calls})");
+}
+
 /// One folder, one scope: a folder that cannot be made or resolved is its real parent plus its name, not the path as written.
 #[test]
 fn a_folder_that_cannot_be_resolved_has_the_scope_of_its_real_parent_and_name() {

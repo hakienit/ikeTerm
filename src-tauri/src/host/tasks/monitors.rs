@@ -616,7 +616,8 @@ mod tests {
         let st = t.secret_store(&ask, CLIENT_DESKTOP).unwrap();
         assert!(["keychain", "file", "credman"].contains(&st.kind.as_str()), "{st:?}");
         // a working store (macOS) or a Linux file refuses the switch, with the cause
-        let on = SecretStoreArgs { retry: true, in_file: Some(true) };
+        // no `retry`: it clears the answers every parallel test remembers in the process-wide store
+        let on = SecretStoreArgs { retry: false, in_file: Some(true) };
         assert_eq!(t.secret_store(&on, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
         assert!(!d.join(crate::keychain::FILE_MODE).exists());
         let _ = std::fs::remove_dir_all(&d);

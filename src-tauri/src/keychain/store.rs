@@ -68,11 +68,11 @@ struct Inner {
     /// Moves made by a pass since the last note was taken, and what a pass left in the file.
     unlogged: Report,
     left: u32,
-    /// The file as the cache was filled under: a different one empties the cache (a file the owner or an old host wrote is looked at at once).
-    seen: Option<(std::time::SystemTime, u64)>,
+    /// Per folder: the file as the cache was filled under: a different one empties that folder's cache (a file the owner or an old host wrote is looked at at once).
+    seen: HashMap<String, Option<(std::time::SystemTime, u64)>>,
     /// The file as it was after a pass that left entries in it: not tried again until the file changes or `retry` (a poll must not add, read
     /// back and delete the same entry again and again).
-    stuck: Option<(std::time::SystemTime, u64)>,
+    stuck: HashMap<String, (std::time::SystemTime, u64)>,
 }
 
 pub struct Store {
@@ -292,7 +292,7 @@ impl Store {
     /// wins over a different one in the store (M2). A file that cannot be read stays as it is. Stops at once when the store is `unavailable`
     /// or absent, leaving the rest in the file.
     fn migrate(&self, i: &mut Inner, dir: &Path, scope: &str) {
-        if i.unavailable || all(dir).is_err() || (i.stuck.is_some() && i.stuck == file_sig(dir)) {
+        if i.unavailable || all(dir).is_err() || i.stuck.get(scope).is_some_and(|s| Some(*s) == file_sig(dir)) {
             return;
         }
         let r = locked(dir, || {
@@ -334,20 +334,23 @@ impl Store {
             rep
         });
         if let Ok(rep) = r {
-            i.stuck = if rep.kept > 0 { file_sig(dir) } else { None };
+            match file_sig(dir).filter(|_| rep.kept > 0) {
+                Some(sig) => i.stuck.insert(scope.to_string(), sig),
+                None => i.stuck.remove(scope),
+            };
             i.unlogged = Report { moved: i.unlogged.moved + rep.moved, differed: i.unlogged.differed + rep.differed, left: 0, kept: 0 };
             i.left = rep.left;
         }
-        i.seen = file_sig(dir);
+        i.seen.insert(scope.to_string(), file_sig(dir));
     }
 
     /// Before a read or a write: a file that is not the one the cache was filled under empties it, and a file that is there is moved in
     /// (a pass that left entries is not repeated until the file changes, or `retry`).
     fn sync(&self, i: &mut Inner, dir: &Path, scope: &str) {
         let sig = file_sig(dir);
-        if sig != i.seen {
-            i.cache.clear();
-            i.seen = sig;
+        if sig != i.seen.get(scope).copied().flatten() {
+            i.cache.retain(|(s, _), _| s != scope);
+            i.seen.insert(scope.to_string(), sig);
         }
         if file_present(dir) {
             self.migrate(i, dir, scope);
@@ -552,6 +555,6 @@ impl Store {
         i.cache.clear();
         i.legacy.clear();
         i.kind = None;
-        i.stuck = None;
+        i.stuck.clear();
     }
 }
