@@ -523,12 +523,14 @@ pub struct MemKeys {
     hang: Mutex<std::time::Duration>,
     /// Every write fails (a key store that reads but cannot save).
     fail_set: std::sync::atomic::AtomicBool,
+    /// Every write fails with an error that is not "locked" (the key store's own, unnamed failure).
+    fail_set_other: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(test)]
 impl MemKeys {
     pub fn new() -> Arc<MemKeys> {
-        Arc::new(MemKeys { items: Mutex::default(), mode: Mutex::new(KeyMode::Usable), calls: Mutex::default(), hang: Mutex::new(std::time::Duration::from_secs(5)), fail_set: Default::default() })
+        Arc::new(MemKeys { items: Mutex::default(), mode: Mutex::new(KeyMode::Usable), calls: Mutex::default(), hang: Mutex::new(std::time::Duration::from_secs(5)), fail_set: Default::default(), fail_set_other: Default::default() })
     }
 
     pub fn answer(&self, m: KeyMode) {
@@ -537,6 +539,10 @@ impl MemKeys {
 
     pub fn fail_sets(&self, on: bool) {
         self.fail_set.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn fail_sets_other(&self, on: bool) {
+        self.fail_set_other.store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn hang_for(&self, d: std::time::Duration) {
@@ -592,6 +598,9 @@ impl MemKeys {
     /// Like the real route, a write is followed by its read-back (recorded as a call of its own).
     fn set(&self, name: &str, value: &str) -> Result<(), KErr> {
         self.answer_for("set", name)?;
+        if self.fail_set_other.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(KErr { cause: Cause::Other, msg: "broken".into() });
+        }
         if self.fail_set.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(KErr { cause: Cause::Unavailable, msg: "locked".into() });
         }
@@ -686,7 +695,8 @@ impl Keeper {
                 // A readable key is never renewed from. If its id is not the newest keyed row's, the table was edited or restored from an older
                 // copy: verify reports `key_id` as broken, and nothing here hides that by signing a `key.renewed` row.
                 if !keyed {
-                    self.key_row(store, &s, "audit.restarted", None, &mut heads)?;
+                    // a row that cannot be written is marked like a key store that cannot answer: no lookup is repeated until "Thử lại"
+                    self.key_row(store, &s, "audit.restarted", None, &mut heads).inspect_err(|_| st.mark = Some((Cause::Unavailable, epoch)))?;
                 }
                 st.key = Some(k);
                 Ok((s, heads))
@@ -696,7 +706,11 @@ impl Keeper {
                 // lost: a second answer must agree, and the route the key rows name must be this one
                 match source.get(&self.dir, &self.name) {
                     Ok(None) => {}
-                    Ok(Some(_)) => return self.unusable(&source, class, Refusal::Locked),
+                    Ok(Some(_)) => {
+                        // the two answers disagree: marked, so the next decision does not ask again
+                        st.mark = Some((Cause::Unavailable, epoch));
+                        return self.unusable(&source, class, Refusal::Locked);
+                    }
                     Err(e) => return self.failed(&source, &mut st, class, keyed, e, true),
                 }
                 // 9.4 step 6: the route check compares the newest key row that is still in the table; a prune that removed every key row leaves
@@ -728,7 +742,11 @@ impl Keeper {
                 st.mark = Some((Cause::Other, self.epoch()));
                 self.unusable(source, class, Refusal::Damaged)
             }
-            Cause::Other => self.unusable(source, class, Refusal::Locked),
+            Cause::Other => {
+                // a first key that could not be saved: unavailable until "Thử lại", not asked again on every decision
+                st.mark = Some((Cause::Unavailable, self.epoch()));
+                self.unusable(source, class, Refusal::Locked)
+            }
         }
     }
 
@@ -756,7 +774,7 @@ impl Keeper {
         let s = self.signer_with(source, Some(k.clone()), false);
         let mut heads = Vec::new();
         if kind == "key.renewed" {
-            self.key_row(store, &s, kind, outcome.as_deref(), &mut heads)?;
+            self.key_row(store, &s, kind, outcome.as_deref(), &mut heads).inspect_err(|_| st.mark = Some((Cause::Unavailable, self.epoch())))?;
             if source.set(&self.dir, &self.name, &k.to_hex()).is_err() {
                 st.mark = Some((Cause::Unavailable, self.epoch()));
                 // the orphan row's head is logged by the stop-class `Signer`'s caller; a refused decision has no caller to log it, and a head
@@ -770,7 +788,7 @@ impl Keeper {
         if let Err(e) = source.set(&self.dir, &self.name, &k.to_hex()) {
             return self.failed(source, st, class, false, e, false);
         }
-        self.key_row(store, &s, kind, outcome.as_deref(), &mut heads)?;
+        self.key_row(store, &s, kind, outcome.as_deref(), &mut heads).inspect_err(|_| st.mark = Some((Cause::Unavailable, self.epoch())))?;
         st.key = Some(k);
         Ok((s, heads))
     }

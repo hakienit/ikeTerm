@@ -1816,6 +1816,22 @@ mod tests {
         assert_eq!(r.mem.calls().len(), 1, "the reader asks nothing more");
     }
 
+    /// A first key that cannot be saved (the key store's own, unnamed failure) sets the mark: the next decision asks nothing, and "Thử lại" lets it ask again.
+    #[test]
+    fn a_first_key_that_could_not_be_saved_sets_the_mark_and_the_next_decision_makes_no_call() {
+        let r = rig("b-save-other");
+        r.mem.fail_sets_other(true);
+        let e = r.t.audit_signer(Class::Refused).err().expect("refused");
+        assert_eq!(e.message, Refusal::Locked.text());
+        let calls = r.mem.calls().len();
+        assert!(calls >= 1);
+        for _ in 0..3 {
+            assert_eq!(r.t.audit_signer(Class::Refused).err().expect("refused").message, Refusal::Locked.text());
+        }
+        assert_eq!(r.mem.calls().len(), calls, "the mark kept the answer: no further call");
+        assert!(rows(&r).is_empty(), "no key row was written for a key that was not kept");
+    }
+
     #[test]
     fn a_rule_start_is_recorded_as_the_rule_and_refused_while_the_key_is_locked() {
         let r = rig("b-rule");

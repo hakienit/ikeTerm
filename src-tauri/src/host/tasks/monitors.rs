@@ -308,12 +308,6 @@ impl Tasks {
     }
 
     fn monitor_run_with(&self, id: &str, fresh: bool) {
-        // The record's key before `busy` is held (docs/v1-2-audit-spec.md 9.9): a monitor with an approved rule may start a run, and a wait of up to
-        // 5 seconds on the key store must not hold every monitor and webhook pass. The answer is dropped: the start that follows finds the key in
-        // memory, or the mark that says it cannot be used, and says so by itself.
-        if self.store.monitors().ok().is_some_and(|l| l.iter().any(|(m, _)| m.id == id && m.rule.is_some() && m.rule_hash.is_some())) {
-            drop(self.audit_signer(crate::host::audit::Class::Refused));
-        }
         let _one = self.monitors.busy.lock().unwrap();
         let Some((m, snapshot)) = self.store.monitors().ok().and_then(|l| l.into_iter().find(|(m, _)| m.id == id)) else { return };
         let (m, snapshot) = (&m, snapshot.as_deref());
@@ -416,7 +410,11 @@ impl Tasks {
                 return Err("a run still works in the folder".into());
             }
             let start = WfRunStart { workflow: m.workflow.clone(), task: task.into(), ticket: ticket.into(), cwd: m.repo.clone(), permissions: rule.permissions.clone(), limits: rule.limits.clone(), model: rule.model.clone(), effort: rule.effort.clone(), ..Default::default() };
-            self.wfrun_start_by(&start, &Decider::by(by)).map(|r| r.id).map_err(|e| format!("the run did not start: {}", e.message))
+            // The record's key only now that a run will start (docs/v1-2-audit-spec.md 3.4: no key before an audited write). The lookup is cached
+            // by the key store's mark, so a failure is not asked again on the next pass; a first lookup can wait up to 5 s under `busy`.
+            // ponytail: `busy` is held for that one lookup; the pass could release it around the start if a slow key store shows up in practice
+            let signer = self.audit_signer(crate::host::audit::Class::Refused).map_err(|e| format!("the run did not start: {}", e.message))?;
+            self.wfrun_start_with(&start, &Decider::by(by), Some(signer)).map(|r| r.id).map_err(|e| format!("the run did not start: {}", e.message))
         })())
     }
 
@@ -890,6 +888,22 @@ mod tests {
         assert_eq!(t.rule_start(&other, "x", ""), Some(Err("a run still works in the folder".into())));
         t.wfrun_cancel(&runs[0].id).unwrap();
         wait("the first ended", &|| t.store.runs_going_in(&now().repo).unwrap() == 0);
+        // IKE-306: a host whose key store is locked asks it only when a run is about to start, once (the mark keeps the answer), and starts nothing
+        {
+            use crate::host::audit::{KeyMode, KeySource, MemKeys, Refusal};
+            let mem = MemKeys::new();
+            let t3 = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host(), registry());
+            t3.audit_source_for_tests(KeySource::Mem(mem.clone()));
+            mem.answer(KeyMode::Locked);
+            assert!(t3.rule_start(&HostMonitor { rule_hash: None, ..now() }, "x", "").unwrap().is_err());
+            assert!(mem.calls().is_empty(), "a rule that does not hold never asks for the key");
+            for _ in 0..3 {
+                let why = t3.rule_start(&now(), "x", "").unwrap().unwrap_err();
+                assert!(why.contains(&Refusal::Locked.text()), "{why}");
+            }
+            assert_eq!(mem.calls().len(), 1, "one call, then the mark: a failed lookup is not asked again by the next pass");
+            assert_eq!(t3.wfrun_list(&WfRunList::default()).unwrap().len(), runs.len(), "no run was made");
+        }
         assert!(matches!(t.rule_start(&now(), "x", ""), Some(Ok(_))));
         // the host ends with it going: the next host ends it, and the folder is free again
         let t2 = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host(), registry());

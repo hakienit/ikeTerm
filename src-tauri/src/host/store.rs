@@ -2244,6 +2244,10 @@ mod tests {
         ("host/store.rs", "wfstage_end"),
         ("host/store/items.rs", "item_create"),
         ("host/store/items.rs", "item_status_write"),
+        ("host/store/items.rs", "item_edit"),
+        ("host/store/items.rs", "item_block"),
+        ("host/store/items.rs", "item_link"),
+        ("host/store/items.rs", "item_unlink"),
     ];
 
     /// What the scan of AC6 finds in `files` (production text, see `audit::scan`): the statements it does not allow, and the `(file, function)` pairs
@@ -2251,7 +2255,7 @@ mod tests {
     fn kind_d_scan(files: &[(String, String)]) -> (Vec<String>, Vec<(String, String)>) {
         const KIND_D: &[&str] = &[
             "update gates", "into gates", "delete from gates", "update plans", "into plans", "delete from plans", "update wf_runs", "into wf_runs", "delete from wf_runs",
-            "update work_items set status", "into work_items", "update wf_run_steps", "update wf_run_stages", "into wf_run_steps", "into wf_run_stages", "delete from wf_run_steps",
+            "update work_items", "delete from work_items", "set work_item_id", "into work_items", "update wf_run_steps", "update wf_run_stages", "into wf_run_steps", "into wf_run_stages", "delete from wf_run_steps",
             "delete from wf_run_stages",
         ];
         let (mut bad, mut seen) = (vec![], vec![]);
@@ -2298,8 +2302,18 @@ mod tests {
         for (f, n) in AUDITED {
             assert!(seen.iter().any(|(a, b)| a == f && b == n), "`{n}` is no longer a writer");
         }
-        // W6: `delete_run` is shared with the retention prune, so its audited caller is checked by what it does
-        let store = crate::host::audit::scan::production_all().into_iter().find(|(p, _)| p == "host/store.rs").unwrap().1;
+        // W6: `delete_run` is shared with the retention prune: its callers, in all of the code that ships, are those two and no other
+        let all = crate::host::audit::scan::production_all();
+        let mut callers = vec![];
+        for (path, text) in &all {
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, _) in lines.iter().enumerate().filter(|(_, l)| l.contains("delete_run(") && fn_name(l).as_deref() != Some("delete_run")) {
+                callers.push(format!("{path}:{}", (0..=i).rev().find_map(|j| fn_name(lines[j])).unwrap_or_default()));
+            }
+        }
+        callers.sort();
+        assert_eq!(callers, ["host/store.rs:wfrun_delete", "host/store.rs:wfruns_prune"], "a new caller of `delete_run` is an unaudited delete of a run");
+        let store = all.into_iter().find(|(p, _)| p == "host/store.rs").unwrap().1;
         let at = store.find("pub fn wfrun_delete(").expect("wfrun_delete");
         let body = &store[at + 10..];
         let body = &body[..body.find("\n    pub fn ").unwrap_or(body.len())];
