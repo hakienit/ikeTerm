@@ -2536,10 +2536,12 @@ mod service {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[cfg(unix)]
     fn said(summary: &str) -> String {
         serde_json::json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": serde_json::json!({ "summary": summary, "findings": [], "trace": {} }).to_string() }]).to_string()
     }
 
+    #[cfg(unix)]
     fn start_push_run(tasks: &super::super::tasks::Tasks, repo: &crate::git::review::tests::Repo) -> WorkflowRun {
         let stage = Stage {
             id: "s1".into(),
@@ -2556,6 +2558,7 @@ mod service {
         tasks.wfrun_start(&a, CLIENT_DESKTOP).unwrap()
     }
 
+    #[cfg(unix)]
     /// The next `gate.created` this client is pushed (what else comes is dropped), and how many terminal outputs came meanwhile.
     fn next_gate(c: &HostClient) -> (Gate, Task, usize) {
         let end = Instant::now() + Duration::from_secs(60);
