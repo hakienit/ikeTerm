@@ -1,0 +1,6 @@
+{"v":1,"seq":8,"ts":"2026-12-10T09:00:00.000Z","host":4202,"session":null,"type":"host.started","data":{"pid":4202,"version":"0.0.15","reconciled":0}}
+{"v":1,"seq":9,"ts":"2026-12-10T09:00:05.100Z","host":4202,"session":"tab-2","type":"session.spawned","data":{"argv0":"claude","cwd":"/r/web"}}
+{"v":1,"seq":10,"ts":"2026-12-10T09:30:00.200Z","host":4202,"session":null,"type":"execution.usage","data":{"task":"tk-2","execution":{"id":"ex-2","costUsd":0.1}}}
+{"v":1,"seq":11,"ts":"2026-12-10T09:31:00.300Z","host":4202,"session":null,"type":"execution.exited","data":{"task":"tk-2","execution":{"id":"ex-2","costUsd":0.4,"outcome":"ok"}}}
+{"v":1,"seq":12,"ts":"2026-12-10T09:32:00.400Z","host":4202,"session":"tab-2","type":"agent.status","data":{"status":"idle"}}
+{"v":1,"seq":13,"ts":"2026-12-10T10:00:00.000Z","host":4202,"sess

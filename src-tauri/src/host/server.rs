@@ -311,7 +311,7 @@ impl Server {
                     }
                     // a hook is told nothing about the host's sessions or runtimes
                     let (sessions, runtimes) = if owner.is_some() { (vec![], vec![]) } else { (self.host.list(), self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default()) };
-                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions, caps, runtimes, nonce: nonce.clone() };
+                    let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions, caps, runtimes, nonce: nonce.clone(), host_uid: owner.is_none().then(|| self.log.host_uid().to_string()) };
                     let _ = out.send(Frame::Res(Response::ok(id, &ok)));
                     true
                 }
@@ -609,7 +609,11 @@ impl Server {
                         return false;
                     }
                     let mut text = String::new();
-                    values(v, &mut text);
+                    // the ids of the line are not searched (they are in no old line, and a search is for what a reader sees); `data` is
+                    match v {
+                        serde_json::Value::Object(m) => m.iter().filter(|(k, _)| !super::eventlog::UNSEARCHED.contains(&k.as_str())).for_each(|(_, x)| values(x, &mut text)),
+                        _ => values(v, &mut text),
+                    }
                     search.is_empty() || text.contains(&search)
                 };
                 let (events, days, head) = self.log.page(a.after, a.before, a.limit.clamp(1, 1000), keep);
@@ -710,6 +714,84 @@ mod tests {
         let evt = Event::Output { session: "s".into(), seq: 0, end: 0, text: "x".repeat(MAX_FRAME + 10) };
         assert!(write_or_say_too_large(&mut none, Frame::Evt(evt)));
         assert!(none.is_empty());
+    }
+
+    /// A `Server` built straight over a copy of the old-shape log of `testdata/v0-2-old-log` (two day files, the newest ending in a line cut
+    /// by a crash; no `lifecycle::start`, which appends `host.started`), and its folder. `tag` keeps tests that run together apart.
+    fn over_old_log(tag: &str) -> (Arc<Server>, std::path::PathBuf) {
+        use crate::host::{NoObserver, RING_BYTES};
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/host/testdata/v0-2-old-log/events");
+        let d = std::env::temp_dir().join(format!("iketerm-oldlog-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("events")).unwrap();
+        for e in std::fs::read_dir(&src).unwrap().flatten() {
+            std::fs::copy(e.path(), d.join("events").join(e.file_name())).unwrap();
+        }
+        // the clock is the day of the newest file: with the real one the 30 days of retention would delete the fixture
+        use chrono::TimeZone;
+        let log = EventLog::open_with(&d.join("events"), 1, crate::host::eventlog::Limits::default(), Box::new(|| chrono::Local.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap())).unwrap();
+        (Server::new(Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), log, Err("no tasks".into()), "t".into(), "t".into(), d.clone()), d)
+    }
+
+    /// One command to a server as the proven Desktop, and the data of its answer.
+    fn ask(server: &Server, cmd: Command) -> serde_json::Value {
+        let (tx, rx) = mpsc::channel();
+        let (proven, closed) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        server.dispatch((1, CLIENT_DESKTOP, &proven), &tx, &mut HashSet::new(), &closed, 1, cmd);
+        let Ok(Frame::Res(r)) = rx.recv_timeout(Duration::from_secs(5)) else { panic!("no answer") };
+        assert!(r.ok, "{:?}", r.error);
+        r.data.unwrap()
+    }
+
+    fn page(after: Option<u64>, before: Option<u64>, limit: u32, kinds: &[&str], search: &str) -> Command {
+        Command::EventsPage(EventsPage { after, before, limit, kinds: kinds.iter().map(|k| k.to_string()).collect(), search: search.into() })
+    }
+
+    /// The answers of `events.tail` and `events.page` to a fixed set of requests, by request name.
+    fn old_log_answers() -> serde_json::Value {
+        let (server, d) = over_old_log("answers");
+        let out = serde_json::json!({
+            "tail_all": ask(&server, Command::EventsTail(EventsTail { since_seq: 0, limit: 100 })),
+            "tail_since_3_limit_2": ask(&server, Command::EventsTail(EventsTail { since_seq: 3, limit: 2 })),
+            "tail_past_the_end": ask(&server, Command::EventsTail(EventsTail { since_seq: 12, limit: 100 })),
+            "page_newest": ask(&server, page(None, None, 50, &[], "")),
+            "page_before_9_limit_3": ask(&server, page(None, Some(9), 3, &[], "")),
+            "page_after_2_limit_4": ask(&server, page(Some(2), None, 4, &[], "")),
+            "page_kinds_execution": ask(&server, page(None, None, 50, &["execution."], "")),
+            "page_search_ex_2": ask(&server, page(None, None, 50, &[], "ex-2")),
+            "page_search_pid": ask(&server, page(None, None, 50, &[], "4202")),
+            "page_search_none": ask(&server, page(None, None, 50, &[], "no-such-text")),
+        });
+        let _ = std::fs::remove_dir_all(&d);
+        out
+    }
+
+    /// AC5a: on a log of old lines only, `events.tail` and `events.page` answer what the code before V0-2 answered (the stored file was made
+    /// by that code), whole.
+    #[test]
+    fn events_tail_and_page_over_an_old_log_answer_what_the_code_before_ids_answered() {
+        let now = old_log_answers();
+        let stored = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/host/testdata/v0-2-old-log/answers.json");
+        let then: serde_json::Value = serde_json::from_slice(&std::fs::read(&stored).unwrap()).unwrap();
+        assert_eq!(now, then);
+    }
+
+    /// AC5c: `events.page` `search` looks at what it looked at before: the ids of a line (`id`, `hostUid`, `corr`, `cause`) are not searched, so
+    /// a search for the text of one returns no line; an id inside `data` (`execution.id`) and the old fields (`host`, the pid) still match.
+    #[test]
+    fn a_search_does_not_look_at_the_ids_of_a_line_but_still_finds_the_text_of_the_old_fields() {
+        let (server, d) = over_old_log("search");
+        let cause = crate::host_proto::auth::new_uuid().unwrap();
+        server.log.append_linked(Some("tab-9"), "execution.started", serde_json::json!({ "task": "tk-9", "execution": { "id": "ex-nested-9" } }), Some("needle-corr"), Some(&cause)).unwrap();
+        let line = server.log.tail(12, 10).remove(0);
+        let found = |text: &str| ask(&server, page(None, None, 50, &[], text))["events"].as_array().unwrap().iter().map(|e| e["seq"].as_u64().unwrap()).collect::<Vec<_>>();
+        for id in [line["id"].as_str().unwrap(), server.log.host_uid(), "needle-corr", &cause, &line["id"].as_str().unwrap()[..13]] {
+            assert!(found(id).is_empty(), "{id} is an id of the line: not searched");
+        }
+        assert_eq!(found("ex-nested-9"), [13], "an id inside data is still searched");
+        assert_eq!(found("tab-9"), [13], "the session still matches");
+        assert_eq!(found("4202"), [8, 9, 10, 11, 12], "host, the pid of the old lines, still matches and the new line (pid 1) does not");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// IKE-277: a connection looks at the list while the removal of its key is half done (the file written and `keys_gen` bumped, its flag not

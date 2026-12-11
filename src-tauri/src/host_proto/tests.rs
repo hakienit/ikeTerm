@@ -261,7 +261,7 @@ fn a_whole_handshake_over_the_wire() {
     write_frame(&mut to_host, &req(1, Command::Hello(hello))).unwrap();
     let Some(Frame::Req(Request { id, cmd: Command::Hello(h) })) = read_frame(&mut std::io::Cursor::new(to_host)).unwrap() else { panic!("not a hello") };
     let answer = match check_hello(&h, "tok") {
-        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None }),
+        Ok(()) => Response::ok(id, &HelloOk { proto: PROTO, host_version: "0.0.7".into(), pid: 7, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None, host_uid: None }),
         Err(e) => Response::from_error(id, e),
     };
     let mut to_client = Vec::new();
@@ -272,13 +272,31 @@ fn a_whole_handshake_over_the_wire() {
     assert_eq!((ok.proto, ok.pid), (PROTO, 7));
 }
 
+/// A link planted at `host.json.tmp` is replaced, not written through: its target keeps its content.
+#[cfg(unix)]
+#[test]
+fn host_json_is_not_written_through_a_link_planted_at_its_temporary_name() {
+    let dir = std::env::temp_dir().join(format!("iketerm-hostproto-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let victim = dir.join("victim");
+    std::fs::write(&victim, "KEEP").unwrap();
+    std::os::unix::fs::symlink(&victim, dir.join("host.json.tmp")).unwrap();
+    let info = HostInfo { proto: PROTO, pid: 1, token: new_token().unwrap(), started_at: "x".into(), version: "0.0.1".into(), host_uid: None };
+    write_host_info(&dir, &info).unwrap();
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "KEEP");
+    assert_eq!(read_host_info(&dir), Some(info));
+    assert!(!dir.join("host.json.tmp").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn host_json_is_written_whole_read_back_and_private() {
     let dir = std::env::temp_dir().join(format!("iketerm-hostproto-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     assert_eq!(read_host_info(&dir), None, "no file, no host");
-    let info = HostInfo { proto: PROTO, pid: 4242, token: new_token().unwrap(), started_at: "2026-12-02T09:00:00Z".into(), version: "0.0.7".into() };
+    let info = HostInfo { proto: PROTO, pid: 4242, token: new_token().unwrap(), started_at: "2026-12-02T09:00:00Z".into(), version: "0.0.7".into(), host_uid: None };
     write_host_info(&dir, &info).unwrap();
     assert_eq!(read_host_info(&dir), Some(info.clone()));
     assert!(!dir.join("host.json.tmp").exists(), "the temporary file is gone");
@@ -295,6 +313,41 @@ fn host_json_is_written_whole_read_back_and_private() {
     std::fs::write(host_info_path(&dir), b"{").unwrap();
     assert_eq!(read_host_info(&dir), None);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// AC12a, AC12c: `host.json` and `HelloOk` carry the host id when there is one; an older `host.json` and an older `HelloOk` (none) read as none.
+#[test]
+fn the_host_id_is_in_host_json_and_hello_ok_and_an_older_one_without_it_still_reads() {
+    let dir = std::env::temp_dir().join(format!("iketerm-hostuid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let uid = new_uuid().unwrap();
+    let info = HostInfo { proto: PROTO, pid: 1, token: new_token().unwrap(), started_at: "2026-12-11T09:00:00Z".into(), version: "0.0.19".into(), host_uid: Some(uid.clone()) };
+    write_host_info(&dir, &info).unwrap();
+    let text = std::fs::read_to_string(host_info_path(&dir)).unwrap();
+    assert!(text.contains(&format!("\"hostUid\":\"{uid}\"")), "{text}");
+    assert_eq!(read_host_info(&dir), Some(info));
+    // a host.json of a release before the id
+    std::fs::write(host_info_path(&dir), br#"{"proto":1,"pid":4242,"token":"t","startedAt":"x","version":"0.0.18"}"#).unwrap();
+    assert_eq!(read_host_info(&dir).map(|i| (i.pid, i.host_uid)), Some((4242, None)));
+    std::fs::remove_dir_all(&dir).unwrap();
+    // the answer of an older host reads in the new type, and a new one without an id writes no key
+    let old: HelloOk = serde_json::from_value(serde_json::json!({ "proto": 1, "hostVersion": "0.0.18", "pid": 7, "sessions": [] })).unwrap();
+    assert_eq!(old.host_uid, None);
+    assert!(serde_json::to_value(&old).unwrap().get("hostUid").is_none());
+    let new: HelloOk = serde_json::from_value(serde_json::json!({ "proto": 1, "hostVersion": "0.0.19", "pid": 7, "sessions": [], "hostUid": uid })).unwrap();
+    assert_eq!(new.host_uid.as_deref(), Some(uid.as_str()));
+}
+
+/// The id is a version 4 UUID in the form `is_uuid` accepts; what is not that form is refused.
+#[test]
+fn a_new_uuid_is_version_4_lowercase_and_is_uuid_refuses_anything_else() {
+    let a = new_uuid().unwrap();
+    assert!(is_uuid(&a) && a.as_bytes()[14] == b'4' && matches!(a.as_bytes()[19], b'8' | b'9' | b'a' | b'b'), "{a}");
+    assert_ne!(a, new_uuid().unwrap());
+    for bad in ["", "x", &a.to_uppercase(), &a[..35], &format!("{a}0"), &a.replace('-', "_"), "0123456789abcdef0123456789abcdef0123", &format!("{}g", &a[..35]), &format!(" {}", &a[..35])] {
+        assert!(!is_uuid(bad), "{bad:?}");
+    }
 }
 
 fn sample_task() -> Task {
@@ -455,7 +508,7 @@ fn a_task_event_is_pushed_with_its_kind_and_the_execution_it_is_about() {
 fn a_hello_answer_from_before_caps_reads_as_no_caps_and_a_new_one_lists_them() {
     let old = json!({ "proto": 1, "hostVersion": "0.0.9", "pid": 9, "sessions": [] });
     assert!(serde_json::from_value::<HelloOk>(old).unwrap().caps.is_empty());
-    let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()], runtimes: vec![], nonce: None };
+    let new = HelloOk { proto: PROTO, host_version: "0.0.10".into(), pid: 9, sessions: vec![], caps: vec![CAP_TASKS.into()], runtimes: vec![], nonce: None, host_uid: None };
     assert_eq!(serde_json::to_value(&new).unwrap()["caps"], json!(["tasks"]));
 }
 

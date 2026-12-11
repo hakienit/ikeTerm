@@ -1,0 +1,488 @@
+//! The id of a repository (V0-3, IKE-280): the same for every worktree of one repo. It is a host function with no caller yet: it is not
+//! a field of `Task`, not in `hello`, not in an event, and the digest it returns never reaches a log, the wire or the UI in V0.
+//!
+//! The id is the SHA-256 digest of the normalised `origin` URL; with no `origin` it is the digest of the path of the common git folder
+//! (the main worktree's `.git`). It is computed each time and never stored. It reads the repo's `config` file as text and runs no git
+//! and no program, so a hostile config (`core.fsmonitor`, an include whose path is a pipe) cannot make the read run or wait.
+//! A URL may hold a token: the user, password, query and fragment are dropped before the digest, and the URL itself is never returned,
+//! logged or put in an error (this module returns no error text at all).
+
+use crate::git::hardened::{read_regular, repo_dirs};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+/// A config file larger than this is not read: its repo gets the id of its path.
+const CONFIG_CAP: u64 = 64 * 1024;
+
+/// 32 lowercase hex characters, the same for every worktree of one repo; `None` for a folder outside any repo (not an error), or one
+/// whose `.git` cannot be read as a plain file or folder.
+///
+/// It is an identifier of owner-written, copy-able text, not a proof of anything: the scheme, port, user and `.git` are dropped, and any
+/// repo can set its `origin` to another's URL and so claim the same id. No consumer may grant a right or a scope on it.
+pub fn repo_id(folder: &Path) -> Option<String> {
+    // canonical first: the search for `.git` walks the names of `folder.ancestors()`, so a link to a subfolder would miss the repo
+    let folder = std::fs::canonicalize(folder).ok()?;
+    let (_, common) = repo_dirs(&folder)?;
+    let remote = read_regular(&common.join("config"), CONFIG_CAP, true)
+        .and_then(|b| origin_url(&String::from_utf8_lossy(&b)))
+        .and_then(|u| normalize_remote(&u));
+    let key = match remote {
+        Some(n) => format!("remote\0{n}"),
+        None => format!("path\0{}", path_key(&common)),
+    };
+    Some(format!("{:x}", Sha256::digest(key.as_bytes()))[..32].to_string())
+}
+
+/// The canonical path as text: the Windows `\\?\` prefix gone, and lowercase where the file system ignores case (macOS and Windows).
+/// ponytail: on a case-sensitive APFS volume two folders that differ only in case get one id.
+fn path_key(canonical: &Path) -> String {
+    let s = canonical.to_string_lossy();
+    let s = if cfg!(windows) { strip_verbatim(&s) } else { s.into_owned() };
+    if cfg!(any(target_os = "macos", windows)) { s.to_lowercase() } else { s }
+}
+
+/// `\\?\UNC\srv\share` is `\\srv\share`, `\\?\C:\x` is `C:\x`: one spelling for the same folder.
+fn strip_verbatim(s: &str) -> String {
+    if let Some(r) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{r}")
+    } else if let Some(r) = s.strip_prefix(r"\\?\") {
+        r.to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// The first `url` of the section `[remote "origin"]` (name in any case, subsection exact) or of the old `[remote.origin]`, as written
+/// (token and all: private). Not followed: `include`, `includeIf`, continuation lines, `url.*.insteadOf`, `pushurl`.
+/// ponytail: an `origin` set only in an included file gives the path id.
+fn origin_url(config: &str) -> Option<String> {
+    let mut in_origin = false;
+    for raw in config.lines() {
+        let mut line = raw.trim();
+        if line.starts_with('[') {
+            let end = header_end(line)?;
+            in_origin = is_origin(&line[1..end]);
+            line = line[end + 1..].trim();
+        }
+        if !in_origin || line.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        if key.trim().eq_ignore_ascii_case("url") {
+            return config_value(value);
+        }
+    }
+    None
+}
+
+/// The index of the `]` that closes a section header, outside quotes.
+fn header_end(line: &str) -> Option<usize> {
+    let (mut quoted, mut escaped) = (false, false);
+    for (i, c) in line.char_indices().skip(1) {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ']' if !quoted => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether the inside of a header names the remote `origin`.
+fn is_origin(inner: &str) -> bool {
+    let Some((name, rest)) = inner.split_once('"') else { return inner.eq_ignore_ascii_case("remote.origin") };
+    let Some(sub) = rest.trim_end().strip_suffix('"') else { return false };
+    let mut out = String::new();
+    let mut chars = sub.chars();
+    while let Some(c) = chars.next() {
+        out.push(if c == '\\' { chars.next().unwrap_or('\\') } else { c });
+    }
+    name.trim().eq_ignore_ascii_case("remote") && out == "origin"
+}
+
+/// A value as git reads it on one line: trimmed, an unquoted `#` or `;` starts a comment, quotes removed, `\"` and `\\` unescaped.
+/// Any other escape makes the value unusable (`None`).
+fn config_value(raw: &str) -> Option<String> {
+    let (mut out, mut quoted) = (String::new(), false);
+    let mut chars = raw.trim().chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '#' | ';' if !quoted => break,
+            '\\' => match chars.next()? {
+                e @ ('"' | '\\') => out.push(e),
+                _ => return None,
+            },
+            _ => out.push(c),
+        }
+    }
+    Some(out.trim().to_string())
+}
+
+/// `host/path` of a remote URL, or `None` when it is not a remote (a local path, `file:`). The scheme, user, password, port, query
+/// and fragment are dropped; the host is lowercase; `.git` and the slashes around the path are dropped; the path keeps its case.
+fn normalize_remote(url: &str) -> Option<String> {
+    let url = url.trim();
+    if url.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let (host, path) = if let Some((scheme, rest)) = url.split_once("://") {
+        let ok = scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+        if !ok || scheme.eq_ignore_ascii_case("file") {
+            return None;
+        }
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        // the user and password end at the last `@` of the authority; only then is the host taken
+        let auth = &rest[..end];
+        let hostport = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
+        let host = if hostport.starts_with('[') {
+            hostport.find(']').map_or(hostport, |i| &hostport[..=i])
+        } else {
+            hostport.split(':').next().unwrap_or("")
+        };
+        (host, &rest[end..])
+    } else {
+        // scp form `[user[:password]@]host:path`: the user ends at the last `@` before the first `/`
+        let head = url.find('/').unwrap_or(url.len());
+        let start = url[..head].rfind('@').map_or(0, |i| i + 1);
+        let (host, path) = url[start..].split_once(':')?;
+        // `C:\x` and `C:/x` are Windows paths: one letter and no user in front. `git@h:o/r` has a user, so `h` is a host.
+        let drive = start == 0 && host.len() == 1 && host.bytes().all(|b| b.is_ascii_alphabetic());
+        if drive || host.contains(['/', '\\']) {
+            return None;
+        }
+        (host, path)
+    };
+    // The user and password end at the last `@` of what comes before the first `/`. An `@` left after that means a raw `/` inside the
+    // secret ended it early, and part of the secret is in `host` or `path`: no key, so no part of it reaches the digest.
+    if host.contains('@') || path.contains('@') {
+        return None;
+    }
+    let path = path.split(['?', '#']).next().unwrap_or("").trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path).trim_matches('/');
+    if host.is_empty() || path.is_empty() {
+        return None;
+    }
+    Some(format!("{}/{path}", host.to_lowercase()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A folder of its own that is removed at the end.
+    struct Tmp(PathBuf);
+    impl Tmp {
+        fn new(name: &str) -> Tmp {
+            let d = std::env::temp_dir().join(format!("ikh-repoid-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Tmp(d)
+        }
+        /// A folder holding `.git/config` with `config` in it: all `repo_id` reads of a repo.
+        fn repo(&self, name: &str, config: &str) -> PathBuf {
+            let r = self.0.join(name);
+            std::fs::create_dir_all(r.join(".git")).unwrap();
+            std::fs::write(r.join(".git").join("config"), config).unwrap();
+            r
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn origin(url: &str) -> String {
+        format!("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn urls_of_one_repo_in_every_form_give_one_key_and_a_secret_never_enters_it() {
+        for u in [
+            "https://h/o/r",
+            "https://h/o/r.git",
+            "https://H/o/r/",
+            "http://h/o/r",
+            "ssh://git@h/o/r.git",
+            "ssh://git@h:2222/o/r",
+            "ssh://user@h/o/r",
+            "git@h:o/r.git",
+            "https://user:CANARY@h/o/r",
+            "https://user:pa%40ss@h/o/r",
+            "git+ssh://user:pw@h/o/r",
+            "ssh://user:pw@h:22/o/r",
+            "https://CANARY@h/o/r",
+            "user:CANARY@h:o/r",
+            "CANARY@h:o/r",
+            "https://h/o/r?access_token=CANARY",
+            "https://h/o/r#CANARY",
+            "  https://h/o/r.git\n",
+        ] {
+            let k = normalize_remote(u).unwrap_or_default();
+            assert_eq!(k, "h/o/r", "{u}");
+            assert!(!k.contains("CANARY"));
+        }
+        assert_eq!(normalize_remote("https://h/O/r").as_deref(), Some("h/O/r"), "the path keeps its case");
+        assert_eq!(normalize_remote("https://h/o/other").as_deref(), Some("h/o/other"));
+        assert_eq!(normalize_remote("ssh://git@[::1]:22/o/r").as_deref(), Some("[::1]/o/r"));
+        assert_eq!(normalize_remote("https://user:pw@[::1]:8443/o/r").as_deref(), Some("[::1]/o/r"));
+        // a raw `/` inside a secret ends the user early: the URL is no key, and no part of the secret is in a key
+        for u in ["https://user:CAN/ARY@h/o/r", "user:CAN/ARY@h:o/r", "https://user:CAN?ARY@h/o/r", "https://user:CAN#ARY@h/o/r", "ssh://git@h/o/r@x"] {
+            assert_eq!(normalize_remote(u), None, "{u}");
+        }
+    }
+
+    /// A secret with a `/` in it gives the path id, the same as the repo with no remote; nothing of it is in the id.
+    #[test]
+    fn a_secret_with_a_slash_in_a_url_gives_the_path_id() {
+        let t = Tmp::new("slash");
+        let plain = repo_id(&t.repo("r", &origin("https://h/o/r"))).unwrap();
+        for u in ["https://user:CAN/ARY@h/o/r", "user:CAN/ARY@h:o/r"] {
+            let id = repo_id(&t.repo("r", &origin(u))).unwrap();
+            let no_remote = repo_id(&t.repo("r", "")).unwrap();
+            assert_ne!(id, plain, "{u}");
+            assert_eq!(id, no_remote, "{u}");
+            assert!(!id.contains("CAN") && !id.contains("ARY"));
+        }
+    }
+
+    #[test]
+    fn a_url_that_is_not_a_remote_has_no_key() {
+        for u in ["", "  ", "/srv/r.git", "file:///srv/r", "FILE:///srv/r", "C:\\r", "C:/r", "../r", "r", "https://", "https://h", "https://h/", "git@h:", "git@h:.git", "h:o/r", "ht tp://h/o/r", "1ab://h/o/r", "\\\\?\\C:\\r", "https://h/o/r\u{0}x"] {
+            assert_eq!(normalize_remote(u), None, "{u:?}");
+        }
+    }
+
+    #[test]
+    fn the_origin_url_is_read_from_the_config_text_and_nothing_else_is_followed() {
+        let o = |c: &str| origin_url(c);
+        assert_eq!(o(&origin("https://h/o/r")).as_deref(), Some("https://h/o/r"));
+        assert_eq!(o("[REMOTE \"origin\"]\nURL=https://h/o/r\n").as_deref(), Some("https://h/o/r"));
+        assert_eq!(o("[remote.origin]\n\turl = https://h/o/r\n").as_deref(), Some("https://h/o/r"));
+        assert_eq!(o("[remote \"origin\"] url = https://h/o/r\n").as_deref(), Some("https://h/o/r"), "a key on the header line");
+        assert_eq!(o("[remote \"origin\"]\n\turl = \"https://h/o/r\" # mine\n").as_deref(), Some("https://h/o/r"));
+        assert_eq!(o("[remote \"origin\"]\n\turl = https://h/o/r ; x\n\turl = https://h/other\n").as_deref(), Some("https://h/o/r"), "the first url");
+        assert_eq!(o("[remote \"upstream\"]\n\turl = https://h/o/r\n"), None, "another remote is not origin");
+        assert_eq!(o("[remote \"Origin\"]\n\turl = https://h/o/r\n"), None, "the subsection is exact");
+        assert_eq!(o("[remote \"origin\"]\n\tpushurl = https://h/o/r\n"), None);
+        assert_eq!(o("[include]\n\tpath = /etc/more\n[includeIf \"gitdir:/\"]\n\tpath = /etc/more\n"), None, "includes are not followed");
+        assert_eq!(o("[remote \"origin\"]\n\turl = a\\xb\n"), None, "a bad escape is no value");
+        assert_eq!(o("[remote \"origin\n\turl = https://h/o/r\n"), None, "a header that never closes");
+        assert_eq!(o("[core]\n\turl = https://h/o/r\n"), None, "url of another section");
+    }
+
+    #[test]
+    fn two_spellings_of_one_path_give_one_id_and_the_id_is_stable() {
+        let t = Tmp::new("spell");
+        let r = t.repo("r", "");
+        let id = repo_id(&r).unwrap();
+        assert_eq!(id.len(), 32);
+        assert!(id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        assert_eq!(repo_id(&r).as_deref(), Some(id.as_str()), "the same between calls");
+        assert_eq!(repo_id(&r.join("")).as_deref(), Some(id.as_str()));
+        assert_eq!(repo_id(&PathBuf::from(format!("{}{}", r.display(), std::path::MAIN_SEPARATOR))).as_deref(), Some(id.as_str()), "a trailing separator");
+        std::fs::create_dir_all(r.join("a").join("b")).unwrap();
+        assert_eq!(repo_id(&r.join("a").join("b")).as_deref(), Some(id.as_str()), "a subfolder");
+        assert_eq!(repo_id(&r.join("a").join("..")).as_deref(), Some(id.as_str()), "a dot-dot");
+        assert_eq!(repo_id(&r.join("a").join("..").join("a").join("b")).as_deref(), Some(id.as_str()));
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            let upper = PathBuf::from(r.to_string_lossy().to_uppercase());
+            assert_eq!(repo_id(&upper).as_deref(), Some(id.as_str()), "another letter case on a file system that ignores it");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_repo_or_to_its_subfolder_gives_the_id_of_the_repo() {
+        let t = Tmp::new("link");
+        let r = t.repo("r", &origin("https://h/o/r"));
+        std::fs::create_dir_all(r.join("sub")).unwrap();
+        let id = repo_id(&r).unwrap();
+        std::os::unix::fs::symlink(&r, t.0.join("to-repo")).unwrap();
+        std::os::unix::fs::symlink(r.join("sub"), t.0.join("to-sub")).unwrap();
+        assert_eq!(repo_id(&t.0.join("to-repo")), Some(id.clone()));
+        assert_eq!(repo_id(&t.0.join("to-sub")), Some(id.clone()));
+        // a `.git` that is itself a link to a git folder
+        let real = t.0.join("real-git");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("config"), origin("https://h/o/r")).unwrap();
+        std::fs::create_dir_all(t.0.join("l")).unwrap();
+        std::os::unix::fs::symlink(&real, t.0.join("l").join(".git")).unwrap();
+        assert_eq!(repo_id(&t.0.join("l")), Some(id.clone()), "same origin, same id");
+        // a `config` that is a link is followed (`read_regular(.., true)`: a linked worktree or a dotfile manager may link it), and a link
+        // to a pipe does not hold the read
+        let c = t.repo("c", "");
+        let target = t.0.join("config-target");
+        std::fs::write(&target, origin("https://h/o/r")).unwrap();
+        std::fs::remove_file(c.join(".git").join("config")).unwrap();
+        std::os::unix::fs::symlink(&target, c.join(".git").join("config")).unwrap();
+        assert_eq!(repo_id(&c), Some(id), "a linked config is read");
+        let fifo = std::ffi::CString::new(t.0.join("config-pipe").to_string_lossy().as_bytes()).unwrap();
+        // SAFETY: `fifo` is a valid NUL-terminated path for the whole call.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        std::fs::remove_file(c.join(".git").join("config")).unwrap();
+        std::os::unix::fs::symlink(t.0.join("config-pipe"), c.join(".git").join("config")).unwrap();
+        assert!(repo_id(&c).is_some(), "a link to a pipe: the path id, no wait");
+    }
+
+    #[test]
+    fn a_worktree_made_or_moved_by_git_and_its_subfolder_share_the_id_of_the_main_worktree() {
+        let t = Tmp::new("wt");
+        for (name, remote) in [("with", true), ("without", false)] {
+            let main = t.0.join(name);
+            std::fs::create_dir_all(&main).unwrap();
+            git(&main, &["init", "-q"]);
+            if remote {
+                git(&main, &["remote", "add", "origin", "https://user:CANARY@h/o/r.git"]);
+            }
+            git(&main, &["commit", "-q", "--allow-empty", "-m", "a"]);
+            let id = repo_id(&main).unwrap();
+            let wt = t.0.join(format!("{name}-wt"));
+            git(&main, &["worktree", "add", "-q", "-b", "w", &wt.to_string_lossy()]);
+            std::fs::create_dir_all(wt.join("sub")).unwrap();
+            assert_eq!(repo_id(&wt), Some(id.clone()), "{name}: linked worktree");
+            assert_eq!(repo_id(&wt.join("sub")), Some(id.clone()), "{name}: its subfolder");
+            let moved = t.0.join(format!("{name}-moved"));
+            git(&main, &["worktree", "move", &wt.to_string_lossy(), &moved.to_string_lossy()]);
+            assert_eq!(repo_id(&moved), Some(id.clone()), "{name}: after git worktree move");
+            git(&main, &["checkout", "-q", "-b", "other"]);
+            git(&main, &["commit", "-q", "--allow-empty", "-m", "b"]);
+            assert_eq!(repo_id(&main), Some(id), "{name}: after a commit and a branch");
+            if remote {
+                assert_eq!(repo_id(&main), repo_id(&t.repo("plain", &origin("https://h/o/r"))), "the secret is not in the id");
+            }
+        }
+    }
+
+    #[test]
+    fn repos_differ_by_remote_or_by_path_and_a_folder_outside_a_repo_has_no_id() {
+        let t = Tmp::new("differ");
+        let a = repo_id(&t.repo("a", &origin("https://h/o/a"))).unwrap();
+        let b = repo_id(&t.repo("b", &origin("https://h/o/b"))).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(a, repo_id(&t.repo("a2", &origin("git@H:o/a.git"))).unwrap(), "two clones of one origin");
+        assert_ne!(repo_id(&t.repo("n1", "")), repo_id(&t.repo("n2", "")), "no remote: different paths");
+        assert_ne!(repo_id(&t.repo("n1", "")), Some(a), "the path id is no remote id");
+        let out = t.0.join("plain");
+        std::fs::create_dir_all(&out).unwrap();
+        assert_eq!(repo_id(&out), None);
+        assert_eq!(repo_id(&t.0.join("missing")), None);
+    }
+
+    #[test]
+    fn only_origin_counts_and_a_repo_without_it_takes_the_id_of_its_path() {
+        let t = Tmp::new("origin");
+        let both = |up: &str| format!("{}[remote \"upstream\"]\n\turl = {up}\n", origin("https://h/o/r"));
+        let one = repo_id(&t.repo("x", &both("https://h/up/1"))).unwrap();
+        assert_eq!(repo_id(&t.repo("x", &both("https://h/up/2"))), Some(one.clone()), "upstream changes nothing");
+        assert_eq!(Some(one), repo_id(&t.repo("y", &origin("https://h/o/r"))));
+        let only_up = "[remote \"upstream\"]\n\turl = https://h/up/1\n";
+        let up = repo_id(&t.repo("u", only_up)).unwrap();
+        assert_eq!(repo_id(&t.repo("u", &format!("{only_up}[remote \"other\"]\n\turl = https://h/z\n"))), Some(up.clone()), "the path decides");
+        assert_ne!(repo_id(&t.repo("u2", only_up)), Some(up.clone()), "another path, another id");
+        // moving the main worktree changes the id of a repo with no origin
+        std::fs::rename(t.0.join("u"), t.0.join("moved")).unwrap();
+        assert_ne!(repo_id(&t.0.join("moved")), Some(up));
+        // origin that is a local path: the path id
+        assert_ne!(repo_id(&t.repo("l1", &origin("/srv/r.git"))), repo_id(&t.repo("l2", &origin("/srv/r.git"))));
+    }
+
+    #[test]
+    fn reading_the_id_runs_no_program_named_by_the_config() {
+        let t = Tmp::new("fsm");
+        let marker = t.0.join("marker");
+        let script = t.0.join("hook.sh");
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let cfg = format!("[core]\n\tfsmonitor = {}\n\thooksPath = {}\n[credential]\n\thelper = {}\n{}", script.display(), t.0.display(), script.display(), origin("https://h/o/r"));
+        let r = t.repo("r", &cfg);
+        assert!(repo_id(&r).is_some());
+        assert!(!marker.exists(), "nothing was run");
+    }
+
+    #[test]
+    fn a_hostile_config_is_read_as_text_only() {
+        let t = Tmp::new("hostile");
+        let plain = repo_id(&t.repo("plain", &origin("https://h/o/r"))).unwrap();
+        // insteadOf is not applied
+        let rewritten = format!("[url \"https://evil/\"]\n\tinsteadOf = https://h/\n{}", origin("https://h/o/r"));
+        assert_eq!(repo_id(&t.repo("rw", &rewritten)), Some(plain.clone()));
+        // an include is not followed: an origin that only an included file sets is not seen
+        let inc = t.0.join("inc.cfg");
+        std::fs::write(&inc, origin("https://h/o/r")).unwrap();
+        let included = repo_id(&t.repo("inc", &format!("[include]\n\tpath = {}\n[includeIf \"gitdir:/\"]\n\tpath = {}\n", inc.display(), inc.display()))).unwrap();
+        assert_ne!(included, plain, "the include was not followed");
+        // huge and binary files: no panic, the path id
+        let huge = repo_id(&t.repo("huge", &format!("{}{}", " ".repeat(70 * 1024), origin("https://h/o/r")))).unwrap();
+        assert_ne!(huge, plain);
+        let bin = t.repo("bin", "");
+        std::fs::write(bin.join(".git").join("config"), [0u8, 159, 146, 150, b'\n', 255, 0, b'[', b'r', 0xc3]).unwrap();
+        assert!(repo_id(&bin).is_some());
+        // a `.git` file naming another repo's common folder takes that repo's id
+        let other = t.repo("other", &origin("https://h/o/other"));
+        let pointing = t.0.join("pointing");
+        std::fs::create_dir_all(&pointing).unwrap();
+        std::fs::write(pointing.join(".git"), format!("gitdir: {}\n", other.join(".git").display())).unwrap();
+        assert_eq!(repo_id(&pointing), repo_id(&other));
+        // a `.git` file that is not a pointer, or points nowhere: no id, no panic
+        std::fs::write(pointing.join(".git"), "garbage").unwrap();
+        assert_eq!(repo_id(&pointing), None);
+        std::fs::write(pointing.join(".git"), "gitdir: /no/such/place\n").unwrap();
+        assert_eq!(repo_id(&pointing), None);
+        let big = t.0.join("big");
+        std::fs::create_dir_all(&big).unwrap();
+        std::fs::write(big.join(".git"), "x".repeat(70 * 1024)).unwrap();
+        assert_eq!(repo_id(&big), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_a_git_file_or_a_config_does_not_hold_the_read() {
+        let t = Tmp::new("fifo");
+        let mkfifo = |p: &Path| {
+            let c = std::ffi::CString::new(p.to_string_lossy().as_bytes()).unwrap();
+            // SAFETY: `c` is a valid NUL-terminated path for the whole call.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        };
+        let a = t.0.join("a");
+        std::fs::create_dir_all(&a).unwrap();
+        mkfifo(&a.join(".git"));
+        assert_eq!(repo_id(&a), None, "a pipe as .git");
+        let b = t.repo("b", "");
+        std::fs::remove_file(b.join(".git").join("config")).unwrap();
+        mkfifo(&b.join(".git").join("config"));
+        assert!(repo_id(&b).is_some(), "a pipe as config: the path id");
+        let c = t.repo("c", "");
+        mkfifo(&c.join(".git").join("commondir"));
+        assert_eq!(repo_id(&c), None, "a pipe as commondir");
+    }
+
+    #[test]
+    fn the_windows_verbatim_prefix_is_removed_from_a_path_key() {
+        assert_eq!(strip_verbatim(r"\\?\UNC\srv\share\r"), r"\\srv\share\r");
+        assert_eq!(strip_verbatim(r"\\?\C:\Users\x"), r"C:\Users\x");
+        assert_eq!(strip_verbatim(r"C:\Users\x"), r"C:\Users\x");
+        assert_eq!(strip_verbatim("/srv/r"), "/srv/r");
+    }
+}

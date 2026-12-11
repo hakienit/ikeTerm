@@ -339,6 +339,35 @@ macOS build xong 2026-10-15 theo yêu cầu "làm tiếp phase mới". Windows c
   - Nút "Đặt lại khóa Desktop": thêm một cửa vào host, cùng mức tin với "ai nối trước được nhận".
   
   Sự kiện đẩy theo cùng vai với lệnh đọc tương ứng: `task.watch` cắt phần đẩy code của cổng cho kết nối chưa chứng minh. Khóa bị bỏ thì kết nối đang mở mất quyền Desktop ngay ở lệnh sau. Giới hạn: trên chính máy của Desktop, và trên Windows với mọi lần chạy, một tiến trình không có hàng rào đọc được tệp khóa `desktop-keys/local.key` và chứng minh được là Desktop, nên H5 không chặn nó; H5 chặn hook, token bị chép, tiến trình trên host SSH và Desktop đang chờ. Còn lại, cần vé riêng: `hello` vẫn trả `sessions` kèm `argv` và `cwd` cho mọi kết nối có token (mặc định của EM, chưa phải lời PM); chỗ đặt khóa Desktop. Chi tiết: `docs/h5-host-roles-spec.md`.
+- Khóa ký bản cập nhật có mật khẩu, action của CI ghim theo commit (2026-12-11, IKE-290, quyết định của PM). Giữ nguyên khóa cũ và mã hóa lại bằng mật khẩu, nên public key trong app không đổi và app đã cài vẫn cập nhật được. Các bản sao khóa chưa có mật khẩu tìm thấy trên máy của chủ repo bị xóa khi xong. Script release đọc mật khẩu từ login keychain bằng `security` (dịch vụ `ikeTerm-updater-key`), cùng quy tắc với H4: không lên dòng lệnh, không in, không ghi log. Hai secret của bản build Windows (khóa và mật khẩu) nằm trong environment `release` của GitHub, chỉ mở cho nhánh `main` và cần chủ repo duyệt mỗi lần chạy. Chủ repo tự tạo environment và nhập giá trị trên trang web GitHub; EM không thấy và không gửi giá trị. Secret khóa cũ ở mức repo bị xóa. Mật khẩu bảo vệ các bản sao khóa nằm yên (bản sao lưu, Time Machine, giá trị secret cũ). Nó không chặn agent: lần chạy không có hàng rào vẫn đọc được mục keychain qua `/usr/bin/security`. Action ghim theo hash được cập nhật bằng tay lúc release, không dùng Dependabot. Audit (`cargo audit`, `npm audit --omit=dev`) chỉ báo trong summary của job, không làm job đỏ (mặc định của EM). Phương án đã cân nhắc và bỏ:
+  - Khóa mới, đổi theo hai bản release: app bỏ lỡ bản đầu sẽ không nhận được bản sau.
+  - Mật khẩu trong biến môi trường của shell: nằm dạng chữ thường trong tệp profile.
+  - Dependabot: mở PR, trong khi chủ repo commit thẳng trên `main`.
+  
+  Giới hạn: xóa không phải thu hồi. Bản sao ở nơi khác vẫn ký được cho tới khi đổi khóa. Khóa và mật khẩu nằm trong môi trường của cả cây tiến trình build (vé sau). Chi tiết: `docs/h6-release-integrity-spec.md`.
+- Id của sự kiện, id ổn định của host và id của repo (2026-12-11, IKE-279 và IKE-280).
+  - Quyết định của PM:
+    - Id host và id của từng sự kiện là UUID v4 ngẫu nhiên.
+    - Thư mục chép sang máy khác giữ id; V8 xử lý chuyện trùng.
+    - Id repo là URL `origin` đã chuẩn hóa. Không có `origin` thì dùng đường dẫn worktree chính. Id được tính mỗi lần, không lưu. Repo không có `origin` mà dời worktree chính thì id đổi.
+    - `corr` và `cause` chỉ được định nghĩa, chưa sự kiện nào điền.
+  - Mặc định của EM: chưa hiện id ở UI, trang điện thoại hay bot; id repo chưa lên dây.
+  - Thiết kế của architect:
+    - Mỗi dòng log có thêm `id` và `hostUid`. `host` vẫn là pid, `v` vẫn là 1. Dòng cũ được đọc nguyên trạng, không thêm id.
+    - Id host nằm trong tệp riêng `host.uid`, vì `host.json` bị xóa mỗi lần host chạy và dừng. Id có trong `host.json` và trong `hello` của mọi kết nối trừ hook.
+    - Id repo là 32 ký tự đầu của SHA-256 của URL đã chuẩn hóa: đã bỏ user, token, port, query và `.git`, tên máy viết thường. Không có `origin` thì băm đường dẫn thư mục git chung, nên mọi worktree của repo có chung một id.
+    - Host đọc tệp config, không chạy git.
+    - `PROTO` giữ 1, không thêm cap.
+  
+  Phương án đã cân nhắc và bỏ:
+  - Id sự kiện `<id host>:<seq>`: trùng khi log bị xóa và `seq` về 1.
+  - Id host lưu trong `host.db`: không có khi database không mở được.
+  - Id host sinh từ máy: lộ thông tin máy cho người chỉ có token.
+  - Đọc `origin` bằng git: git đọc include của repo lúc khởi động và có thể treo luồng của host.
+  - Dùng chuỗi URL hoặc đường dẫn làm id: mang tên người dùng hoặc tên repo riêng đi theo id.
+  - Thêm id cho dòng cũ lúc đọc: mỗi lần đọc ra một id khác.
+  
+  Chi tiết: `docs/v0-2-ids-spec.md` mục 9 và 10.
 - Usage hiển thị theo token, không hiển thị tiền. Quota (đã dùng và còn lại, cửa sổ 5 giờ và 7 ngày) hiển thị trong dialog "Tài khoản & quota" theo quyết định 2026-11-16. Nguồn: endpoint usage của Anthropic với OAuth token của từng tài khoản, đúng cách Orca làm. Endpoint không có trong tài liệu công khai: nếu lỗi hoặc đổi, dialog báo "không lấy được quota" và không ảnh hưởng phần còn lại. Mỗi tài khoản được gọi tối đa một lần mỗi 5 phút, chỉ khi dialog mở. Footer không hiện quota.
 - Tracking dùng polling, không dùng file watcher.
 - PATH của tab lấy từ login shell (`zsh -ilc`), lấy một lần. App mở từ Finder không có PATH của nvm, nên `claude` không tìm thấy nếu không làm vậy.

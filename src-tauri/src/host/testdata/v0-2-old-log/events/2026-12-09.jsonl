@@ -1,0 +1,7 @@
+{"v":1,"seq":1,"ts":"2026-12-09T08:00:00.000Z","host":4101,"session":null,"type":"host.started","data":{"pid":4101,"version":"0.0.15","reconciled":0}}
+{"v":1,"seq":2,"ts":"2026-12-09T08:00:05.100Z","host":4101,"session":"tab-1","type":"session.spawned","data":{"argv0":"claude","cwd":"/r/app"}}
+{"v":1,"seq":3,"ts":"2026-12-09T08:01:00.200Z","host":4101,"session":"tab-1","type":"agent.status","data":{"status":"working"}}
+{"v":1,"seq":4,"ts":"2026-12-09T08:02:00.300Z","host":4101,"session":null,"type":"task.created","data":{"task":"tk-1","title":"Fix login","execution":{"id":"ex-1","state":"queued"}}}
+{"v":1,"seq":5,"ts":"2026-12-09T08:03:00.400Z","host":4101,"session":null,"type":"execution.exited","data":{"task":"tk-1","execution":{"id":"ex-1","costUsd":0.25,"outcome":"ok"}}}
+{"v":1,"seq":6,"ts":"2026-12-09T08:04:00.500Z","host":4101,"session":"tab-1","type":"session.exited","data":{"code":0}}
+{"v":1,"seq":7,"ts":"2026-12-09T08:05:00.600Z","host":4101,"session":null,"type":"host.stopped","data":{}}

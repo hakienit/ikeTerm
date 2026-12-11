@@ -106,13 +106,37 @@ Ngoài phạm vi:
 ### FR-H4. Nhật ký sự kiện
 
 - Nhật ký nằm ở `events/YYYY-MM-DD.jsonl`, mỗi ngày (giờ máy) một tệp, chỉ ghi thêm.
-- Mỗi dòng là `{ v, seq, ts, host, session, type, data }`. `seq` tăng liên tục qua các tệp và các lần khởi động. `ts` là giờ UTC.
+- Mỗi dòng là `{ v, id, seq, ts, host, hostUid, session, type, data }`, thêm `corr` và `cause` khi có. `seq` tăng liên tục qua các tệp và các lần khởi động. `ts` là giờ UTC. `host` vẫn là pid, một số; `id` và `hostUid` là phần mục FR-H4b nói.
 - Host ghi cơ sở dữ liệu trước, rồi ghi nhật ký.
 - Nhật ký không bao giờ chứa nội dung terminal, biến môi trường, token hay dòng lệnh đầy đủ.
 - Host đẩy nhật ký xuống đĩa mỗi giây. Mỗi ngày host xóa phần cũ: giữ 30 ngày và tối đa 200 MB.
 - AC:
   - Session kết thúc được ghi với mã thoát. Rust: `a_session_that_ends_is_recorded_with_its_exit_code_and_its_output`.
   - Lần chạy ghi cách nó được mở, không có bí mật. Rust: `a_run_reports_how_it_was_started_and_nothing_secret`.
+
+### FR-H4b. Id của sự kiện, host id và repo id (V0-2, IKE-279, IKE-280)
+
+- Mỗi dòng nhật ký mới có `id`: UUID v4 ngẫu nhiên, không lặp qua một nhật ký, một thư mục mở lại hay hai host. Không có `id` thì dòng là dòng cũ.
+- **Host id** (`hostUid`) là UUID v4 ngẫu nhiên của một thư mục dữ liệu, nằm trong tệp `host.uid`, tạo lúc host khởi động lần đầu và giữ qua các lần sau. Thư mục chép sang máy khác giữ id; thư mục bị xóa nhận id mới. Tên này khác `host` (pid) và `hostId` (id Desktop đặt cho host).
+- Host id nằm trong dòng nhật ký, `host.json` và câu trả lời `hello`. Nó là định danh, không phải bí mật: kết nối chỉ có token cũng thấy nó, nhưng không ai dùng nó để chứng minh gì. Không màn hình, trang điện thoại hay bot nào hiện nó.
+- Tệp `host.uid` có nhưng rỗng, cụt hay không phải id thì host tạo id mới và ghi một sự kiện `host.uid_renewed` với `data` rỗng; nội dung cũ của tệp không vào sự kiện.
+- `corr` và `cause` là tùy chọn: không có thì vắng khỏi dòng, không phải `null`. Host chưa điền chúng.
+- Dòng cũ (không có `id` và `hostUid`) vẫn đọc nguyên như cũ; `events.tail` và `events.page` giữ mọi khóa cũ; tìm kiếm không khớp với `id` hay `hostUid`.
+- **Repo id** là hàm của host, chưa lộ ra đâu: URL của `origin` đã chuẩn hóa (cùng repo ở dạng `https`, `.git` hay `ssh` cho một id; chữ hoa của tên máy không đổi id; token trong URL không vào id). Không có `origin` thì là đường dẫn của worktree chính. Đọc id không chạy chương trình nào mà cấu hình repo chỉ tới.
+- Giới hạn đã nhận: repo không có `origin` mà worktree chính bị chuyển hay đổi tên thì đổi id; hai bản clone của một `origin` trên một máy chung id.
+- AC:
+  - Dòng mới thêm `id` và host id vào các trường cũ, không gì khác. Rust: `a_new_line_adds_an_id_and_the_host_id_to_the_old_fields_and_nothing_else`.
+  - Id sự kiện không lặp qua một nhật ký, thư mục mở lại hay host thứ hai. Rust: `event_ids_do_not_repeat_through_one_log_a_reopened_folder_or_a_second_host`.
+  - `corr` và `cause` được giữ khi hợp lệ và vắng khi không. Rust: `corr_and_cause_are_kept_when_valid_and_are_absent_otherwise`.
+  - Nhật ký cũ không có id vẫn đọc được và dòng mới nối tiếp sau nó. Rust: `an_old_log_without_ids_still_reads_and_a_new_line_goes_on_after_it`.
+  - Tìm kiếm không nhìn vào id nhưng vẫn thấy chữ của các trường cũ. Rust: `a_search_does_not_look_at_the_ids_of_a_line_but_still_finds_the_text_of_the_old_fields`.
+  - Host id làm một lần, giữ lại, và làm lại khi tệp không phải id. Rust: `the_host_id_is_made_once_kept_and_made_again_over_a_file_that_is_not_an_id`.
+  - Host id ngẫu nhiên theo thư mục, có trong `hello`, và không phải credential. Rust: `the_host_id_is_random_per_folder_answered_in_hello_and_is_no_credential`.
+  - Host id có trong `host.json` và `hello`; bản cũ không có vẫn đọc được. Rust: `the_host_id_is_in_host_json_and_hello_ok_and_an_older_one_without_it_still_reads`.
+  - Tệp id hỏng cho id mới và một sự kiện không mang gì từ tệp. Rust: `a_host_over_a_damaged_id_file_starts_with_a_new_id_and_one_event_that_carries_nothing_from_the_file`.
+  - Mọi dạng URL của một repo cho một id, và bí mật trong URL không vào id. Rust: `urls_of_one_repo_in_every_form_give_one_key_and_a_secret_never_enters_it`.
+  - Chỉ `origin` được tính; repo không có nó lấy id từ đường dẫn. Rust: `only_origin_counts_and_a_repo_without_it_takes_the_id_of_its_path`.
+  - Đọc id không chạy chương trình nào cấu hình chỉ tới. Rust: `reading_the_id_runs_no_program_named_by_the_config`.
 
 ### FR-H5. Hàng rào của lần chạy
 
@@ -148,7 +172,7 @@ Ngoài phạm vi:
 
 ### FR-H7. Thư mục dữ liệu
 
-- Host giữ trong thư mục dữ liệu: `host.json`, `host.lock`, `host.sock`, `host.log`, `host.db`, `events/`, `runs/`, `desktops.json`, `sandbox.json`, `secrets.json`, `api.json`, `skills/`.
+- Host giữ trong thư mục dữ liệu: `host.json`, `host.uid`, `host.lock`, `host.sock`, `host.log`, `host.db`, `events/`, `runs/`, `desktops.json`, `sandbox.json`, `secrets.json`, `api.json`, `skills/`.
 - `host.db` là SQLite, nguồn sự thật của task, lần chạy, plan, workflow, role, monitor và hàng chờ. Chỉ host mở nó.
 - AC:
   - Tệp cơ sở dữ liệu là riêng của người dùng. Rust: `the_database_file_is_private`.

@@ -7,7 +7,7 @@ use super::store::Store;
 use super::tasks::{Hooks, Tasks};
 use super::time::now_iso;
 use super::{transport, Host, RING_BYTES};
-use crate::host_proto::auth::{host_info_path, new_token, write_host_info, HostInfo};
+use crate::host_proto::auth::{host_info_path, is_uuid, new_token, new_uuid, write_host_info, HostInfo};
 use crate::host_proto::*;
 use interprocess::local_socket::traits::{Listener as _, Stream as _};
 use serde_json::json;
@@ -47,6 +47,86 @@ impl From<std::io::Error> for StartError {
     }
 }
 
+/// The host's stable id (V0-3): a UUID and a newline, kept in the data folder because `host.json` is deleted at every start and stop. It is
+/// random and derived from nothing: an identifier, no credential. The fence lists both names (`sandbox.rs`).
+pub const UID_FILE: &str = "host.uid";
+/// Where the id is written before it is renamed into place.
+pub const UID_TMP: &str = "host.uid.tmp";
+
+/// What `host.uid` holds.
+enum Found {
+    Missing,
+    /// There, but not an id: empty, cut, too large, a link, a pipe, a folder.
+    Damaged,
+    Id(String),
+}
+
+/// Reads the file without following a link and without waiting on a pipe. Only a file that opens and holds no id is `Damaged`: any other
+/// failure to read it (permission denied, a sharing violation, a transient IO error) is an error, so a good id is never replaced.
+fn read_host_uid(path: &Path) -> std::io::Result<Found> {
+    use std::io::Read;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Found::Missing),
+        Err(e) => return Err(e),
+    };
+    if !meta.is_file() {
+        return Ok(Found::Damaged);
+    }
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let f = o.open(path)?;
+    let m = f.metadata()?;
+    if !m.is_file() || m.len() > 64 {
+        return Ok(Found::Damaged);
+    }
+    let mut buf = Vec::new();
+    f.take(64).read_to_end(&mut buf)?;
+    Ok(match String::from_utf8(buf) {
+        Ok(t) if is_uuid(t.trim()) => Found::Id(t.trim().to_string()),
+        _ => Found::Damaged,
+    })
+}
+
+/// The host id of `dir`, and whether it was made again over a file that was there but not an id. A missing file (a first start, or a
+/// deleted folder) makes an id and is not "renewed". A file that cannot be read fails the start and is not replaced. The id is written
+/// through a temporary file made new (`create_new`), so a link planted at either name is never written through and a crash leaves the
+/// file whole or absent.
+fn load_host_uid(dir: &Path) -> std::io::Result<(String, bool)> {
+    let renewed = match read_host_uid(&dir.join(UID_FILE))? {
+        Found::Id(id) => return Ok((id, false)),
+        Found::Missing => false,
+        Found::Damaged => true,
+    };
+    let id = new_uuid().map_err(std::io::Error::other)?;
+    write_host_uid(dir, &id)?;
+    Ok((id, renewed))
+}
+
+/// ponytail: on Windows the file takes the access rights of the data folder (in the user's profile), as `host.json` does; no `0600` there.
+fn write_host_uid(dir: &Path, id: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = dir.join(UID_TMP);
+    let _ = std::fs::remove_file(&tmp);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(&tmp)?;
+    f.write_all(format!("{id}\n").as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, dir.join(UID_FILE))
+}
+
 /// A host that is running in this process.
 pub struct HostRuntime {
     server: Arc<Server>,
@@ -83,12 +163,18 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     }
     let _ = std::fs::remove_file(host_info_path(&dir));
     let pid = std::process::id();
-    let log = EventLog::open(&dir.join("events"), pid)?;
+    // before the first log line, and without the database: the id is a file of its own
+    let (host_uid, renewed) = load_host_uid(&dir)?;
+    let log = EventLog::open_for(&dir.join("events"), pid, &host_uid)?;
+    if renewed {
+        // what the file held is never copied into the event
+        let _ = log.append(None, "host.uid_renewed", json!({}));
+    }
     let hooks = Hooks::new(log.clone());
     let host = Arc::new(Host::new(hooks.clone(), opts.ring_cap));
     let listener = transport::listen(&dir)?;
     let token = new_token().map_err(StartError::Io)?;
-    write_host_info(&dir, &HostInfo { proto: PROTO, pid, token: token.clone(), started_at: now_iso(), version: opts.version.clone() })?;
+    write_host_info(&dir, &HostInfo { proto: PROTO, pid, token: token.clone(), started_at: now_iso(), version: opts.version.clone(), host_uid: Some(host_uid) })?;
     // The database may not open (a newer host made it, the file is damaged): the host then runs terminals without Tasks.
     let tasks = match Store::open(&dir) {
         Ok(store) => {
@@ -217,5 +303,110 @@ pub fn run_cli(args: &[String], api: bool) -> i32 {
             eprintln!("host: cannot start: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ikh-uid-{name}-{}", std::process::id() % 100000));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn on_disk(d: &Path) -> String {
+        std::fs::read_to_string(d.join(UID_FILE)).unwrap()
+    }
+
+    /// AC11, AC15, AC16: a missing file makes an id and is not "renewed"; a good file is read back as it is; a file that is there and is not
+    /// an id (empty, cut, text, upper case, too large) is replaced, and says so. Whatever the file held is not in the new id.
+    #[test]
+    fn the_host_id_is_made_once_kept_and_made_again_over_a_file_that_is_not_an_id() {
+        let d = folder("load");
+        let (first, renewed) = load_host_uid(&d).unwrap();
+        assert!(is_uuid(&first) && !renewed, "a first start: made, not renewed");
+        assert_eq!(on_disk(&d), format!("{first}\n"));
+        assert!(!d.join(UID_TMP).exists());
+        assert_eq!(load_host_uid(&d).unwrap(), (first.clone(), false), "the same id at the next start");
+        std::fs::write(d.join(UID_FILE), format!("  {first}\r\n")).unwrap();
+        assert_eq!(load_host_uid(&d).unwrap(), (first.clone(), false), "white space around it is not part of it");
+        for bad in ["", "\n", "0123abcd-", "SECRET-CANARY not an id", &first.to_uppercase(), &first[..20], &"a".repeat(5000)] {
+            std::fs::write(d.join(UID_FILE), bad).unwrap();
+            let (id, renewed) = load_host_uid(&d).unwrap();
+            assert!(renewed && is_uuid(&id) && id != first, "{bad:.20?}");
+            assert_eq!(on_disk(&d), format!("{id}\n"), "the file is whole and holds the new id");
+        }
+        // the folder deleted (the e2e reset): a new id, and no event to say so
+        std::fs::remove_dir_all(&d).unwrap();
+        std::fs::create_dir_all(&d).unwrap();
+        let (again, renewed) = load_host_uid(&d).unwrap();
+        assert!(!renewed && again != first);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Security: a link planted at the id's name or at its temporary name is never written through, and a pipe never holds the start.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_a_pipe_at_the_name_of_the_host_id_is_replaced_and_never_followed() {
+        let d = folder("link");
+        let target = d.join("victim");
+        std::fs::write(&target, "keep me").unwrap();
+        std::os::unix::fs::symlink(&target, d.join(UID_FILE)).unwrap();
+        std::os::unix::fs::symlink(&target, d.join(UID_TMP)).unwrap();
+        let (id, renewed) = load_host_uid(&d).unwrap();
+        assert!(renewed && is_uuid(&id));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep me", "nothing was written through either link");
+        assert!(!std::fs::symlink_metadata(d.join(UID_FILE)).unwrap().file_type().is_symlink(), "the link itself was replaced");
+        assert_eq!(on_disk(&d), format!("{id}\n"));
+        // a link to a file that holds an id is not read either
+        std::fs::remove_file(d.join(UID_FILE)).unwrap();
+        std::fs::write(&target, format!("{id}\n")).unwrap();
+        std::os::unix::fs::symlink(&target, d.join(UID_FILE)).unwrap();
+        let (other, renewed) = load_host_uid(&d).unwrap();
+        assert!(renewed && other != id);
+        // a pipe: the start does not wait for a writer
+        std::fs::remove_file(d.join(UID_FILE)).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(d.join(UID_FILE)).status().unwrap().success());
+        let (piped, renewed) = load_host_uid(&d).unwrap();
+        assert!(renewed && is_uuid(&piped));
+        // the file is mine alone
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(d.join(UID_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The error case: a folder where the file should be cannot be replaced by a file, so the start fails with an error and does not panic.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_in_the_place_of_the_host_id_file_is_an_error_not_a_panic() {
+        let d = folder("dir");
+        std::fs::create_dir(d.join(UID_FILE)).unwrap();
+        assert!(load_host_uid(&d).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A file that cannot be read is an error and the good id stays: it is not a damaged file.
+    #[cfg(unix)]
+    #[test]
+    fn a_host_id_file_that_cannot_be_read_fails_the_start_and_keeps_its_id() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: `geteuid` takes no argument and cannot fail.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root reads a mode 000 file
+        }
+        let d = folder("noread");
+        let (id, _) = load_host_uid(&d).unwrap();
+        let f = d.join(UID_FILE);
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let r = load_host_uid(&d);
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(r.is_err(), "no new id over a file that was not read");
+        assert_eq!(on_disk(&d), format!("{id}\n"), "the good id is still there");
+        assert!(!d.join(UID_TMP).exists());
+        assert_eq!(load_host_uid(&d).unwrap(), (id, false));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

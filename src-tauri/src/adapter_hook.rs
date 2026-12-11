@@ -94,7 +94,7 @@ mod tests {
                     let data = match r.cmd {
                         Command::Hello(h) => {
                             hellos.lock().unwrap().push((h.client, h.token));
-                            serde_json::to_value(HelloOk { proto: PROTO, host_version: "t".into(), pid: 1, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None }).unwrap()
+                            serde_json::to_value(HelloOk { proto: PROTO, host_version: "t".into(), pid: 1, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None, host_uid: None }).unwrap()
                         }
                         Command::RuntimeEvent(a) => {
                             events.lock().unwrap().push(a);

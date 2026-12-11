@@ -327,6 +327,148 @@ mod log {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// AC1, AC7: a new line is the old fields with the same values, plus the line's id and the host's stable id, and nothing else: no key
+    /// appears in `data`, and `host` is still the pid, a number.
+    #[test]
+    fn a_new_line_adds_an_id_and_the_host_id_to_the_old_fields_and_nothing_else() {
+        use crate::host_proto::auth::is_uuid;
+        let (d, now) = (dir("newline"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        log.append(Some("tab-1"), "session.spawned", json!({ "argv0": "claude", "cwd": "/r/app" })).unwrap();
+        log.append(None, "host.started", json!({})).unwrap();
+        let l = lines(&d, "2026-12-02");
+        let mut keys: Vec<&str> = l[0].as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        keys.sort();
+        assert_eq!(keys, ["data", "host", "hostUid", "id", "seq", "session", "ts", "type", "v"], "no corr and no cause: absent, not null");
+        assert_eq!((l[0]["v"].clone(), l[0]["seq"].clone(), l[0]["host"].clone(), l[0]["session"].clone(), l[0]["type"].clone()), (json!(1), json!(1), json!(77), json!("tab-1"), json!("session.spawned")));
+        assert!(l[0]["host"].is_u64(), "the pid, as a number");
+        assert_eq!(l[0]["data"], json!({ "argv0": "claude", "cwd": "/r/app" }));
+        assert!(is_uuid(l[0]["id"].as_str().unwrap()) && is_uuid(l[0]["hostUid"].as_str().unwrap()));
+        assert_eq!(l[0]["hostUid"].as_str(), Some(log.host_uid()));
+        assert_eq!(l[0]["hostUid"], l[1]["hostUid"], "one host id for the whole log");
+        assert_ne!(l[0]["id"], l[1]["id"]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// AC2: 10 000 events through one log, 10 000 through the same folder opened again (the `seq` goes on, the ids do not repeat) and 10 000
+    /// through a second log with another host id: no id twice.
+    #[test]
+    fn event_ids_do_not_repeat_through_one_log_a_reopened_folder_or_a_second_host() {
+        let (d, now) = (dir("uniq"), clock(at(2026, 12, 2)));
+        let mut seen = std::collections::HashSet::new();
+        let run = |log: &Arc<EventLog>, d: &std::path::Path| -> Vec<String> {
+            for _ in 0..10_000 {
+                log.append(None, "x", json!({})).unwrap();
+            }
+            let all: Vec<Value> = std::fs::read_dir(d).unwrap().flatten().flat_map(|f| std::fs::read_to_string(f.path()).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect::<Vec<Value>>()).collect();
+            all.iter().map(|v| v["id"].as_str().unwrap().to_string()).collect()
+        };
+        let first = open(&d, Limits::default(), &now);
+        seen.extend(run(&first, &d));
+        assert_eq!(seen.len(), 10_000);
+        let again = open(&d, Limits::default(), &now);
+        seen.extend(run(&again, &d));
+        assert_eq!(seen.len(), 20_000, "a folder opened again: new ids, the old ones kept");
+        let d2 = dir("uniq2");
+        let second = EventLog::open_with_uid(&d2, 78, &crate::host_proto::auth::new_uuid().unwrap(), Limits::default(), Box::new(Local::now)).unwrap();
+        assert_ne!(first.host_uid(), second.host_uid());
+        seen.extend(run(&second, &d2));
+        assert_eq!(seen.len(), 30_000, "a second host: no id of the first");
+        std::fs::remove_dir_all(&d).unwrap();
+        std::fs::remove_dir_all(&d2).unwrap();
+    }
+
+    /// AC3, security note 4: `corr` and `cause` are optional. Given and valid, both are kept and read back; absent or not valid, the key is
+    /// not in the line (not `null`) and nothing of the bad value is written. No event the host writes fills them (V0).
+    #[test]
+    fn corr_and_cause_are_kept_when_valid_and_are_absent_otherwise() {
+        let (d, now) = (dir("corr"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        let cause = crate::host_proto::auth::new_uuid().unwrap();
+        log.append_linked(None, "a", json!({}), Some("task-1.run:2_x"), Some(&cause)).unwrap();
+        log.append(None, "b", json!({})).unwrap();
+        let long = "x".repeat(65);
+        for (corr, cause) in [(Some(""), Some("")), (Some("a b"), Some("not-a-uuid")), (Some("a/b"), Some("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA")), (Some("é"), None), (Some(long.as_str()), Some("../../etc"))] {
+            log.append_linked(None, "c", json!({}), corr, cause).unwrap();
+        }
+        let l = lines(&d, "2026-12-02");
+        assert_eq!((l[0]["corr"].as_str(), l[0]["cause"].as_str()), (Some("task-1.run:2_x"), Some(cause.as_str())));
+        for v in &l[1..] {
+            let o = v.as_object().unwrap();
+            assert!(!o.contains_key("corr") && !o.contains_key("cause"), "{v}");
+        }
+        let read = log.tail(0, 100);
+        assert_eq!(read[0]["cause"], json!(cause), "read back");
+        let max = "y".repeat(64);
+        log.append_linked(None, "d", json!({}), Some(&max), None).unwrap();
+        assert_eq!(lines(&d, "2026-12-02").last().unwrap()["corr"], json!(max), "64 characters are kept");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A copy of the committed old-shape log (`testdata/v0-2-old-log`, lines from before ids) in a folder of this test.
+    fn old_fixture(name: &str) -> std::path::PathBuf {
+        let d = dir(name);
+        std::fs::create_dir_all(&d).unwrap();
+        for f in std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/host/testdata/v0-2-old-log/events")).unwrap().flatten() {
+            std::fs::copy(f.path(), d.join(f.file_name())).unwrap();
+        }
+        d
+    }
+
+    /// AC4: a log of old lines (two day files, the newest ending in a line a crash cut) is read as it is: each old line comes back as the JSON
+    /// it was, with no id added; the next `seq` is the old last plus one; a file of old and new lines in turn reads whole; `reconcile` still
+    /// finds the session that never ended.
+    #[test]
+    fn an_old_log_without_ids_still_reads_and_a_new_line_goes_on_after_it() {
+        let d = old_fixture("oldlog");
+        let whole = |f: &str| -> Vec<Value> { std::fs::read_to_string(d.join(f)).unwrap().lines().filter_map(|l| serde_json::from_str(l).ok()).collect() };
+        let old: Vec<Value> = [whole("2026-12-09.jsonl"), whole("2026-12-10.jsonl")].concat();
+        assert_eq!(old.len(), 12, "the cut line is not a line");
+        let now = clock(at(2026, 12, 10));
+        let log = open(&d, Limits::default(), &now);
+        assert_eq!(log.tail(0, 100), old, "each old line is the value it was");
+        assert!(log.tail(0, 100).iter().all(|v| v.get("id").is_none() && v.get("hostUid").is_none()));
+        let (page, days, head) = log.page(None, None, 100, |_| true);
+        assert_eq!((page.len(), head, days.len()), (12, 12, 2));
+        assert!(page.iter().all(|v| v.get("id").is_none()), "a page adds the day and no id");
+        assert_eq!(log.append(Some("tab-2"), "session.exited", json!({ "code": 0 })).unwrap(), 13, "the old last plus one");
+        let last = std::fs::read_to_string(d.join("2026-12-10.jsonl")).unwrap();
+        let rows: Vec<&str> = last.lines().collect();
+        assert!(rows[5].ends_with("\"sess") && serde_json::from_str::<Value>(rows[6]).is_ok(), "the cut line is closed, the new line is whole on its own line");
+        let mixed = log.tail(0, 100);
+        assert_eq!(mixed.len(), 13);
+        assert_eq!(mixed[12]["seq"], 13);
+        assert!(mixed[12]["id"].is_string() && mixed[11].get("id").is_none());
+        // tab-1 ended on the first day; tab-2 was spawned and ended above, so nothing is open now
+        assert!(log.reconcile().is_empty());
+        let d2 = old_fixture("oldlog2");
+        let reopened = open(&d2, Limits::default(), &now);
+        assert_eq!(reopened.reconcile(), ["tab-2"], "the session the old host left open");
+        std::fs::remove_dir_all(&d).unwrap();
+        std::fs::remove_dir_all(&d2).unwrap();
+    }
+
+    /// AC5b: on new lines every old key has its old value and the new keys are extra; the tail and the page carry them whole.
+    #[test]
+    fn the_tail_and_the_page_of_new_lines_keep_every_old_key_and_add_the_ids() {
+        let (d, now) = (dir("newkeys"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        log.append(Some("tab-1"), "session.spawned", json!({ "argv0": "claude" })).unwrap();
+        log.append(None, "execution.exited", json!({ "execution": { "id": "ex-1", "costUsd": 0.5 } })).unwrap();
+        let (page, days, head) = log.page(None, None, 10, |_| true);
+        assert_eq!((head, days[0].1, days[0].2), (2, 0.5, 1), "the cost of the day is as it was");
+        for v in log.tail(0, 10).iter().chain(page.iter()) {
+            for k in ["v", "seq", "ts", "host", "session", "type", "data"] {
+                assert!(v.get(k).is_some(), "{k}");
+            }
+            assert_eq!(v["host"], 77);
+            assert!(v["id"].is_string() && v["hostUid"].is_string());
+        }
+        assert_eq!(page[0]["day"], "2026-12-02");
+        assert_eq!(log.tail(0, 10)[1]["data"], json!({ "execution": { "id": "ex-1", "costUsd": 0.5 } }));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn a_page_is_the_newest_events_below_a_seq_or_the_oldest_above_one_and_each_day_has_the_cost_of_its_ended_runs() {
         let (d, now) = (dir("page"), clock(at(2026, 12, 2)));
@@ -582,6 +724,166 @@ mod service {
         let mut o = HostOptions::new(d);
         o.idle = Duration::from_millis(idle_ms);
         start(o).unwrap()
+    }
+
+    /// The events of a host's folder, oldest `seq` first.
+    fn events_of(d: &std::path::Path) -> Vec<Value> {
+        let mut all: Vec<Value> = logged(d).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        all.sort_by_key(|v| v["seq"].as_u64());
+        all
+    }
+
+    fn uid_file(d: &std::path::Path) -> String {
+        std::fs::read_to_string(d.join(super::super::lifecycle::UID_FILE)).unwrap().trim().to_string()
+    }
+
+    fn stop(rt: HostRuntime) {
+        rt.stop();
+        rt.wait();
+    }
+
+    /// A folder that holds `host.uid` and nothing else of `from`'s: a host that restarts in a folder is started on a copy, because on Windows a
+    /// host that ended in this process may still hold a file (a real host is another process).
+    fn copy_of_the_id(from: &std::path::Path, name: &str) -> std::path::PathBuf {
+        let to = dir(name);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(from.join(super::super::lifecycle::UID_FILE), to.join(super::super::lifecycle::UID_FILE)).unwrap();
+        to
+    }
+
+    /// AC11a, AC11b, AC16: a host in an empty folder has an id before its first log line, in `host.json`, and writes no event about it; the id
+    /// is the same at the next start (`host.json` was removed in between and written again); a deleted folder gives another id.
+    #[test]
+    fn a_host_has_its_id_before_its_first_line_and_keeps_it_across_a_restart_and_a_copy_but_not_a_deleted_folder() {
+        let d = dir("uid-a");
+        let rt = running(&d, 60_000);
+        let uid = uid_file(&d);
+        assert!(crate::host_proto::auth::is_uuid(&uid));
+        assert_eq!(read_host_info(&d).unwrap().host_uid.as_deref(), Some(uid.as_str()));
+        let lines = events_of(&d);
+        assert!(lines.iter().all(|v| v["hostUid"] == uid.as_str()), "every line has it, the first too");
+        assert!(lines.iter().all(|v| v["type"] != "host.uid_renewed"), "made, not renewed: no event");
+        assert!(!d.join("host.uid.tmp").exists());
+        stop(rt);
+        assert!(!host_info_path(&d).exists(), "host.json goes when the host ends: it cannot be where the id is kept");
+        // the next start, over a copy of what the folder kept
+        let d2 = copy_of_the_id(&d, "uid-b");
+        let rt = running(&d2, 60_000);
+        assert_eq!(read_host_info(&d2).unwrap().host_uid.as_deref(), Some(uid.as_str()), "the same id, host.json written again");
+        assert!(events_of(&d2).iter().all(|v| v["hostUid"] == uid.as_str()));
+        assert_eq!(HostClient::connect(&d2).unwrap().hello.host_uid.as_deref(), Some(uid.as_str()));
+        stop(rt);
+        // the folder deleted, as the e2e reset does: a new id
+        let d3 = dir("uid-c");
+        let rt = running(&d3, 60_000);
+        assert_ne!(uid_file(&d3), uid);
+        stop(rt);
+        for x in [&d, &d2, &d3] {
+            let _ = std::fs::remove_dir_all(x);
+        }
+    }
+
+    /// AC11c: with `host.db` unable to open the host still runs, and its first line and the next start have the id.
+    #[test]
+    fn a_host_whose_database_does_not_open_still_has_its_id_in_its_first_line_and_after_a_restart() {
+        let d = dir("uid-db");
+        std::fs::create_dir_all(d.join("host.db")).unwrap();
+        let rt = running(&d, 60_000);
+        let uid = uid_file(&d);
+        let lines = events_of(&d);
+        assert!(lines.iter().any(|v| v["type"] == "host.db_failed"), "the database did not open");
+        assert!(!lines.is_empty() && lines.iter().all(|v| v["hostUid"] == uid.as_str()));
+        stop(rt);
+        let d2 = copy_of_the_id(&d, "uid-db2");
+        std::fs::create_dir_all(d2.join("host.db")).unwrap();
+        let rt = running(&d2, 60_000);
+        assert_eq!(uid_file(&d2), uid);
+        assert!(events_of(&d2).iter().any(|v| v["type"] == "host.db_failed" && v["hostUid"] == uid.as_str()));
+        stop(rt);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
+    }
+
+    /// AC11d: two hosts started at once in one folder: one runs, the other ends with `AlreadyRunning`, and the folder has one id.
+    #[test]
+    fn two_hosts_started_at_once_in_one_folder_leave_one_host_and_one_id() {
+        let d = dir("uid-two");
+        std::fs::create_dir_all(&d).unwrap();
+        let go = Arc::new(std::sync::Barrier::new(2));
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let (d, go) = (d.clone(), go.clone());
+                std::thread::spawn(move || {
+                    let mut o = HostOptions::new(&d);
+                    o.idle = Duration::from_millis(60_000);
+                    go.wait();
+                    start(o)
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|r| matches!(r, Err(StartError::AlreadyRunning))).count(), 1);
+        let mut up: Vec<HostRuntime> = results.into_iter().flatten().collect();
+        assert_eq!(up.len(), 1, "one host runs");
+        let uid = uid_file(&d);
+        assert_eq!(read_host_info(&d).unwrap().host_uid.as_deref(), Some(uid.as_str()));
+        assert!(!d.join("host.uid.tmp").exists());
+        stop(up.remove(0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC15: a file that is there and is not an id (here with text in it): the host starts, makes another id, writes one event that says so,
+    /// and the event holds nothing of what the file held.
+    #[test]
+    fn a_host_over_a_damaged_id_file_starts_with_a_new_id_and_one_event_that_carries_nothing_from_the_file() {
+        let d = dir("uid-bad");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("host.uid"), "CANARY-NOT-AN-ID").unwrap();
+        let rt = running(&d, 60_000);
+        let uid = uid_file(&d);
+        assert!(crate::host_proto::auth::is_uuid(&uid));
+        let renewed: Vec<Value> = events_of(&d).into_iter().filter(|v| v["type"] == "host.uid_renewed").collect();
+        assert_eq!(renewed.len(), 1);
+        assert_eq!((renewed[0]["data"].clone(), renewed[0]["hostUid"].clone()), (serde_json::json!({}), serde_json::json!(uid)));
+        assert!(!logged(&d).contains("CANARY"));
+        assert_eq!(events_of(&d)[0]["type"], "host.uid_renewed", "before any other event");
+        stop(rt);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC13a, AC13b, AC13c, AC12b: two hosts in two folders named like the installed app's and the debug build's have different ids; the
+    /// `hello` of a Desktop and of a connection that holds only the token both answer the id, and the only new key is that one; the id sent as
+    /// a token is refused. (An older Desktop's `hello` is in `an_old_desktop_against_a_new_host_keeps_working`.)
+    #[test]
+    fn the_host_id_is_random_per_folder_answered_in_hello_and_is_no_credential() {
+        let (a, b) = (dir("uid-iketerm"), dir("uid-iketerm-dev"));
+        let (rt_a, rt_b) = (running(&a, 60_000), running(&b, 60_000));
+        let (ua, ub) = (uid_file(&a), uid_file(&b));
+        assert_ne!(ua, ub, "an id belongs to a folder, and to nothing of the user or the machine");
+        let token = read_host_info(&a).unwrap().token;
+        assert_ne!(ua, token);
+        let keys = |r: &Response| -> Vec<String> {
+            let mut k: Vec<String> = r.data.as_ref().unwrap().as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        let (_desktop, d_hello) = Raw::open(&a, "desktop", &token);
+        let (_helper, h_hello) = Raw::open(&a, "helper", &token);
+        for r in [&d_hello, &h_hello] {
+            assert!(r.ok, "{r:?}");
+            assert_eq!(r.data.as_ref().unwrap()["hostUid"], ua.as_str());
+        }
+        // the token-only answer is the old one and the id, nothing else
+        assert_eq!(keys(&h_hello), ["caps", "hostUid", "hostVersion", "pid", "proto", "runtimes", "sessions"]);
+        assert_eq!(keys(&d_hello), ["caps", "hostUid", "hostVersion", "nonce", "pid", "proto", "runtimes", "sessions"]);
+        let (_, as_token) = Raw::open(&a, "desktop", &ua);
+        assert_eq!(refusal(&as_token).0, ErrorCode::BadToken, "the id is no credential");
+        let (_, as_token) = Raw::open(&a, "helper", &ub);
+        assert_eq!(refusal(&as_token).0, ErrorCode::BadToken);
+        stop(rt_a);
+        stop(rt_b);
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
     }
 
     /// IKE-276 AC23b: the host's own start sequence (`lifecycle::start`) makes no call to the key store when the folder has no `secrets.json`
@@ -1627,7 +1929,7 @@ mod service {
         std::fs::create_dir_all(&d).unwrap();
         // a listener that nobody serves: the connection is taken, the hello is never read
         let _listener = super::super::transport::listen(&d).unwrap();
-        crate::host_proto::auth::write_host_info(&d, &HostInfo { proto: PROTO, pid: std::process::id(), token: "t".repeat(32), started_at: "x".into(), version: "x".into() }).unwrap();
+        crate::host_proto::auth::write_host_info(&d, &HostInfo { proto: PROTO, pid: std::process::id(), token: "t".repeat(32), started_at: "x".into(), version: "x".into(), host_uid: None }).unwrap();
         let started = Instant::now();
         match HostClient::connect_within(&d, Duration::from_millis(800)) {
             Err(ClientError::Io(m)) => assert!(m.contains("in time"), "{m}"),
@@ -2102,7 +2404,7 @@ mod service {
     fn rig_serving(d: std::path::PathBuf, host: Arc<Host>, log: Arc<super::super::eventlog::EventLog>, tasks: Arc<super::super::tasks::Tasks>) -> Rig {
         let listener = super::super::transport::listen(&d).unwrap();
         let token = crate::host_proto::auth::new_token().unwrap();
-        crate::host_proto::auth::write_host_info(&d, &HostInfo { proto: PROTO, pid: std::process::id(), token: token.clone(), started_at: "x".into(), version: "t".into() }).unwrap();
+        crate::host_proto::auth::write_host_info(&d, &HostInfo { proto: PROTO, pid: std::process::id(), token: token.clone(), started_at: "x".into(), version: "t".into(), host_uid: None }).unwrap();
         let server = Server::new(host, log, Ok(tasks), token, "t".into(), d.clone());
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (s, flag) = (server.clone(), stop.clone());
@@ -2189,6 +2491,7 @@ mod service {
         // accepted, and what it tells moves the phase as before
         let hook = HostClient::connect_hook(&rig.d, &c1, Duration::from_secs(5)).unwrap();
         assert!(hook.hello.sessions.is_empty() && hook.hello.runtimes.is_empty() && hook.hello.nonce.is_none(), "a hook is told nothing of the host");
+        assert!(hook.hello.host_uid.is_none() && c.hello.host_uid.is_some(), "a hook is told no host id; the Desktop is");
         assert!(hook.hello.caps.iter().any(|x| x == CAP_ROLES));
         let phase = |e: &Execution| run_of(&c, e).run_phase;
         let tell = |name: &str, session: Option<&str>| hook.call::<Empty>(event(&one.id, name, session)).unwrap();
@@ -2378,6 +2681,12 @@ mod service {
         let hello = raw.send_json(serde_json::json!({ "cmd": "hello", "args": { "proto": 1, "token": info.token, "client": "desktop", "version": "0.0.15" } }));
         assert!(hello.ok, "{hello:?}");
         let data = hello.data.unwrap();
+        // what the answer was, with its old values, and the host id beside it (AC18: an older Desktop ignores the key it does not know)
+        let mut keys: Vec<&str> = data.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        keys.sort();
+        assert_eq!(keys, ["caps", "hostUid", "hostVersion", "nonce", "pid", "proto", "runtimes", "sessions"]);
+        assert_eq!((data["proto"].clone(), data["pid"].clone(), data["sessions"].clone()), (serde_json::json!(1), serde_json::json!(std::process::id()), serde_json::json!([])));
+        assert_eq!(data["hostUid"], uid_file(&d).as_str());
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -2399,6 +2708,13 @@ mod service {
         let _ = ok(&mut raw, "kill", serde_json::json!({ "session": "old-1" }));
         let tail = ok(&mut raw, "events.tail", serde_json::json!({ "sinceSeq": 0, "limit": 100 }));
         assert!(tail["events"].as_array().is_some_and(|e| !e.is_empty()));
+        // every line has the old keys and the two ids; no event of the host or of a session carries `corr` or `cause` (V0)
+        for e in tail["events"].as_array().unwrap() {
+            for k in ["v", "seq", "ts", "host", "session", "type", "data", "id", "hostUid"] {
+                assert!(e.get(k).is_some(), "{k} in {e}");
+            }
+            assert!(e["host"].is_u64() && e.get("corr").is_none() && e.get("cause").is_none(), "{e}");
+        }
         // a Task with a gate before its run: made, held, the gate listed and decided, the run started, then cancelled
         let made = ok(&mut raw, "task.create", serde_json::json!({ "title": "Held", "prompt": r#"[{"event":"started"},{"event":"hang"}]"#, "cwd": d.to_string_lossy(), "grant": { "gates": ["before_run"] } }));
         let task = made["task"]["id"].as_str().unwrap().to_string();
@@ -2412,6 +2728,11 @@ mod service {
         let exec = exec["execution"]["id"].as_str().unwrap().to_string();
         let _ = ok(&mut raw, "execution.cancel", serde_json::json!({ "id": exec }));
         let _ = ok(&mut raw, "task.cancel", serde_json::json!({ "id": task }));
+        // the events of the Task and of its run, now in the log, carry neither
+        let after = ok(&mut raw, "events.tail", serde_json::json!({ "sinceSeq": 0, "limit": 1000 }));
+        let after = after["events"].as_array().unwrap();
+        assert!(after.iter().any(|e| e["type"].as_str().is_some_and(|k| k.starts_with("task.") || k.starts_with("execution."))));
+        assert!(after.iter().all(|e| e.get("corr").is_none() && e.get("cause").is_none()));
         let _ = ok(&mut raw, "shutdown", serde_json::json!({ "mode": "kill" }));
         rt.wait();
     }

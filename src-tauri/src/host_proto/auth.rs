@@ -9,6 +9,21 @@ pub fn new_token() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// A random (version 4) UUID from the operating system: lowercase, 8-4-4-4-12. The host's id and the id of each event of its log.
+pub fn new_uuid() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| e.to_string())?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    Ok(format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
+}
+
+/// Whether `s` is written as `new_uuid` writes it: 36 characters, hyphens at 8, 13, 18 and 23, the rest lowercase hex.
+pub fn is_uuid(s: &str) -> bool {
+    s.len() == 36 && s.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { matches!(c, b'0'..=b'9' | b'a'..=b'f') })
+}
+
 /// Compares without stopping at the first difference, so the time taken says nothing about how much of a guess was right.
 pub fn token_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -29,6 +44,10 @@ pub struct HostInfo {
     pub token: String,
     pub started_at: String,
     pub version: String,
+    /// The host's stable id (`host.uid` of the data folder): the same at every start in that folder. An identifier, not a credential. An
+    /// older `host.json` has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_uid: Option<String>,
 }
 
 pub fn host_info_path(dir: &Path) -> PathBuf {
@@ -38,17 +57,22 @@ pub fn host_info_path(dir: &Path) -> PathBuf {
 /// Writes `host.json` through a temporary file and a rename, so a reader never sees half of it. On Unix the file is `0600`. On
 /// Windows it takes the access rights of the data folder, which sits in the user's own profile.
 pub fn write_host_info(dir: &Path, info: &HostInfo) -> std::io::Result<()> {
+    use std::io::Write;
     let tmp = dir.join("host.json.tmp");
     let text = serde_json::to_vec(info).map_err(std::io::Error::other)?;
+    // The tmp name is removed and made new (`create_new` does not follow a link), so a link planted there is never written through.
+    let _ = std::fs::remove_file(&tmp);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-        f.write_all(&text)?;
+        o.mode(0o600);
     }
-    #[cfg(not(unix))]
-    std::fs::write(&tmp, &text)?;
+    let mut f = o.open(&tmp)?;
+    f.write_all(&text)?;
+    f.sync_all()?;
+    drop(f);
     std::fs::rename(&tmp, host_info_path(dir))
 }
 

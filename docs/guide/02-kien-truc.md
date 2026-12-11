@@ -98,6 +98,8 @@ Cách viết: kiểu Rust và TypeScript là `Tên` kèm tệp; các thứ khác
 | **team** | Team | Nhóm agent definition có tên, có một lead. | **Chưa có.** Tập role của một workflow là nhóm duy nhất hôm nay; chữ "team" trong `host_proto/workflow.rs` và `src/lib/framework.ts` chỉ là chú thích, không phải kiểu. | không có | **Đội** |
 | **delegation** | Delegation | Một agent giao một phần việc của nó cho agent khác, trong giới hạn agent cha đặt: phạm vi, cap, ngân sách, hạn, quy tắc xong. | **Chưa có** bản ghi riêng. Ba dạng một phần: bước của plan (`Step`, `PlanLink`, trong `host_proto/task.rs`); bước của workflow (`RunLink`); việc con do agent đề xuất (`host/tasks/subtask.rs`, trường `Task.origin`). `cap:delegation` phủ cổng duyệt và plan: xem bảng xung đột. | "Task con"; "Plan" | **Giao lại** |
 | **host** | Host (và Daemon: cùng một thứ ở đây) | Tiến trình `iketerm-host` của một thư mục dữ liệu, trên máy này hoặc máy khác, chạy terminal và attempt khi cửa sổ đóng. | `HostInfo` (`host_proto/auth.rs`); `RemoteHost` (`remote_hosts.rs`); `HostStatus` (`src/types.ts`); `HostRuntime` (`host/lifecycle.rs`); `Hello` (`host_proto/msg.rs`), `wire:hello`. Không có bảng. | "Host", "Host từ xa" | **Host** (giữ) |
+| **host id (ổn định)** | không có | Id của một host, tạo một lần cho mỗi thư mục dữ liệu, giữ qua các lần khởi động. Chỉ để nhận ra host trong nhật ký; không phải bí mật và không hiện trên UI. | `host_uid` ở `HostInfo.host_uid` (`host_proto/auth.rs`), `EventLog.host_uid` (`host/eventlog.rs`); tên trong `host.json` và dòng nhật ký là `field:hostUid`; tệp `host.uid` (`UID_FILE` trong `host/lifecycle.rs`); `Hello.host_uid` (`host_proto/msg.rs`). Không có bảng. | không có | **host id**; viết `host_uid`, không viết `host` hay `hostId` (xem bảng xung đột) |
+| **repo id** | không có | Id ổn định của một repo: URL của `origin` đã chuẩn hóa; không có `origin` thì đường dẫn của worktree chính. Tính mỗi lần cần, không lưu. Chưa hiện ở đâu. | `fn:repo_id` (`host/repoid.rs`). Không có bảng, không có trường, không có lệnh wire. | "repo" | **repo id** (UI vẫn gọi là "repo") |
 | workflow run (từ phụ) | Workflow Execution | Một lần chạy của một workflow: các chặng, bước và cổng duyệt; nó giữ một execution làm gốc. | `WorkflowRun` (`host_proto/workflow.rs`); `table:wf_runs`, `table:wf_run_stages`, `table:wf_run_steps`; `wire:wfrun.start`; `RunLink`. | "Quy trình {id}", "lần chạy quy trình" | **lần chạy quy trình** (giữ) |
 | run (từ phụ) | không có | Không phải từ được định nghĩa. Ở đây "run" chỉ là động từ hoặc một phần của "workflow run"; danh từ cho một đơn vị việc của agent là **attempt**. | `RunMode`, `RunState`, `RunOutcome`, `RunPhase`, `RunStage`, `RunStep`, `RunTrace` đặt tên cho các phần của một attempt hay của một workflow run, và giữ tên. | "lần chạy" | **lần chạy** chỉ cho attempt; workflow run là "lần chạy quy trình" |
 | task (từ phụ) | không có | Viết hoa "Task" chỉ cho `Task` của host; Task của v3.0 luôn là "work item". | xem bảng xung đột | "Task", "Việc" | work item là **Việc**, `Task` của host là **Lượt giao** |
@@ -120,7 +122,42 @@ Một từ đang chỉ nhiều thứ trong code hay UI hôm nay. Cột cuối gh
 | Role | (1) `Role` của workflow, tức cả Agent Definition của v3.0; (2) ở v3.0 mục 6.2, "Role" chỉ là một trường của Agent Definition; (3) vai của một cột board (UI "Vai trò"); (4) kiểu của chính host, có chạy thường trực hay không (UI "chưa có vai trò") | `Role` (`host_proto/workflow.rs`); `src/lib/en.ts` | "Role" là agent definition của hôm nay cho tới V2; (3) là "vai của cột"; (4) là "chế độ host" trong văn xuôi |
 | Team | (1) nhóm agent của v3.0; (2) chú thích gọi tập role của workflow là "team" (`host_proto/workflow.rs`, `src/lib/framework.ts`); (3) "team" của một issue ở tracker (`src/lib/linear.ts`); (4) đội phát triển của `.claude/agents` và CLAUDE.md | như đã nêu | "team", tức **Đội**, chỉ nghĩa (1); (3) là "team của tracker"; (4) là "đội dev" |
 | Delegation | (1) `cap:delegation` và chú thích "The delegation contract" trên `Grant` (`host_proto/task.rs`): trần quyền chủ sản phẩm cho một lần chạy, cộng plan và cổng duyệt; (2) v3.0 mục 7.3: agent giao việc cho agent khác | `Grant` (`host_proto/task.rs`); `Hello` (`host_proto/msg.rs`) | "delegation", tức **Giao lại**, chỉ nghĩa (2). Nghĩa (1) là "grant" trong văn xuôi; cap vẫn tên `delegation` trên wire |
-| Host | (1) tiến trình; (2) máy nó chạy trên; (3) `EventLog.host`, số tiến trình ghi là `host` trong phong bì sự kiện; (4) `Placement.host` (`local` hoặc một tên) | `EventLog` (`host/eventlog.rs`); `Placement` (`host_proto/task.rs`) | "host" chỉ nghĩa (1); (2) là "máy"; (3) là "pid của host", V0-3 thêm id host ổn định |
+| Host | (1) tiến trình; (2) máy nó chạy trên; (3) `EventLog.host`, số tiến trình ghi là `host` trong phong bì sự kiện; (4) `Placement.host` (`local` hoặc một tên); (5) id Desktop tự đặt cho một host (`RemoteHost.id`, `hostId` ở sự kiện `task-event` và `host-lost`); (6) id ổn định của host, `host_uid` | `EventLog` (`host/eventlog.rs`); `Placement` (`host_proto/task.rs`); `RemoteHost.id` (`remote_hosts.rs`); `HostInfo.host_uid` (`host_proto/auth.rs`) | "host" chỉ nghĩa (1); (2) là "máy"; (3) là "pid của host"; (5) là "id host của Desktop", và nó **không phải** host id ổn định; (6) là **host id**, viết `host_uid`, không viết `host` hay `hostId` |
+
+## Sự kiện của host
+
+Bảng này đặt 17 tên sự kiện của `docs/product-goal-v3.0.md` mục 13.2 cạnh các kind mà host ghi vào nhật ký hôm nay (khảo sát: `docs/product-goal-v3-discovery.md` mục 4.3). Cột giữa dùng cách viết `event:` của mục trên, nên `node scripts/glossary.check.mjs` báo lỗi khi một kind không còn trong code. Kind dựng từ tham số (`wfrun.<trạng thái>`, `plan.<trạng thái>`) được kiểm ở chỗ dựng; `event:monitor.*` là cả họ. Tên v3.0 chưa phải tên wire: tên hôm nay không đổi.
+
+Mỗi dòng nhật ký mới là `{ v, id, seq, ts, host, hostUid, session, type, data }`, thêm `corr` và `cause` khi có (host chưa điền hai trường này). `id` là id của dòng; `hostUid` là host id ổn định; `host` vẫn là pid, một số. Dòng cũ không có `id` và `hostUid`, và vẫn đọc được. Nhật ký không chứa nội dung terminal.
+
+| Tên v3.0 | Kind host ghi hôm nay | Ghi chú |
+| -------- | --------------------- | ------- |
+| `task.created` | `event:task.created` | Là Lượt giao được tạo, không phải Việc. |
+| `task.assigned` | chưa có | Chưa có người nhận. |
+| `task.started` | `event:task.updated` | Một kind cho mọi đổi trạng thái. |
+| `agent.spawned` | chưa có | `event:agent.status` là trạng thái một phiên Claude trong terminal, không phải danh tính agent. |
+| `agent.delegated` | `event:subtask.proposed`, `event:plan.step` | Một đề xuất và một bước, chưa phải Giao lại có agent cha và con. |
+| `execution.dispatched` | chưa có | Host tự bắt đầu lần chạy; không có bước giao riêng. |
+| `execution.started` | `event:execution.started`, `event:execution.running` | |
+| `execution.output` | chưa có, cố ý | Nhật ký không bao giờ chứa output; output nằm ở bộ đệm của phiên terminal. |
+| `execution.waiting` | `event:execution.state` | Với giai đoạn `waiting`; chỉ lần chạy có terminal hoặc hook báo. |
+| `execution.failed` | `event:execution.exited`, `event:execution.lost` | Một kind kết thúc, kết quả nằm trong `data`. |
+| `execution.completed` | `event:execution.exited` | Như trên. |
+| `workflow.node.started` | `event:wfrun.step` | Một kind, trạng thái nằm trong `data`. |
+| `workflow.node.completed` | `event:wfrun.step` | Như trên. |
+| `host.connected` | `event:host.started`, `event:client.attached` | |
+| `host.disconnected` | `event:host.stopping`, `event:host.stopped`, `event:client.detached` | |
+| `approval.requested` | `event:gate.created`, `event:api.requested`, `event:monitor.proposed`, `event:phone.proposed`, `event:plan.proposed`, `event:subtask.proposed`, `event:note.proposed` | Bảy kind, chưa có kind chung. |
+| `approval.granted` | `event:gate.decided`, `event:api.approved`, `event:plan.approved`, `event:phone.decided`, `event:phone.web_decided`, `event:monitor.rule_approved` | Như trên. |
+
+Kind host ghi mà v3.0 không liệt kê:
+
+- `event:host.uid_renewed`: host làm lại host id vì tệp `host.uid` có nhưng rỗng, cụt hay không phải id. `data` luôn là `{}`; nội dung tệp không vào sự kiện.
+- `event:sandbox.set`, `event:desktop.key_added`, `event:desktop.key_accepted`, `event:desktop.key_removed`.
+- `event:execution.tool_denied`, `event:execution.usage`, `event:execution.limit`.
+- `event:wfrun.resumed`, `event:wfrun.round`, `event:state.reconciled`, `event:review.pr_created`.
+- `event:session.spawned`, `event:session.exited`.
+- Cả họ: `event:monitor.*`, `event:webhook.*`, `event:phone.*`, `event:ext.*`, `event:note.*`.
 
 ## Kiểm một thay đổi
 

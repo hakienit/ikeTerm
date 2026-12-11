@@ -2404,7 +2404,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         DesktopKey::ensure(&d, "local").unwrap();
         let listener = crate::host::transport::listen(&d).unwrap();
-        crate::host_proto::auth::write_host_info(&d, &crate::host_proto::auth::HostInfo { proto: PROTO, pid: 4242, token: "t".repeat(32), started_at: "x".into(), version: "0.0.18".into() }).unwrap();
+        crate::host_proto::auth::write_host_info(&d, &crate::host_proto::auth::HostInfo { proto: PROTO, pid: 4242, token: "t".repeat(32), started_at: "x".into(), version: "0.0.18".into(), host_uid: None }).unwrap();
         let heard: Arc<Mutex<Vec<String>>> = Arc::default();
         let log = heard.clone();
         // the host of a release from before roles: it lists no `roles`, trusts a proof and serves every command
@@ -2438,6 +2438,7 @@ mod tests {
         });
         let client = HostClient::connect(&d).unwrap();
         assert!(!client.hello.caps.iter().any(|c| c == CAP_ROLES));
+        assert!(client.hello.host_uid.is_none(), "a host before V0-3 sends no host id: read as none, no error");
         let core = LinkCore::start(client, Arc::new(Page::default()), false);
         assert_eq!(core.spawn("old-1", 80, 24, &sleeper()).unwrap(), Some(7));
         core.write("old-1", "x").unwrap();

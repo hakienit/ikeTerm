@@ -1145,6 +1145,10 @@ pub struct HelloOk {
     /// For a `hello` that said `desktop`, from a host with the cap "desktop.proof": what `desktop.prove` signs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
+    /// The host's stable id (V0-3): none from a host before it, and none in the answer to a hook. An identifier, not a credential: no
+    /// `CAP_`, a client finds it by its presence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_uid: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

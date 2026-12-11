@@ -1,10 +1,13 @@
 //! The host's event log: append-only JSON lines, one file per local day (`events/YYYY-MM-DD.jsonl`).
 //! Docs/p0-host-spec.md section 8 and Linear IKE-90.
 //!
-//! A line is `{ "v": 1, "seq", "ts" (UTC), "host", "session", "type", "data" }`. `seq` runs on across files and restarts. What the
+//! A line is `{ "v": 1, "id", "seq", "ts" (UTC), "host", "hostUid", "session", "type", "data" }`, and `corr` and `cause` when given. `id`
+//! is a UUID of the line, `hostUid` the host's stable id (`lifecycle.rs`), `host` the pid of the host process, a number. A line written
+//! before `id` and `hostUid` existed has neither and is read as it is. `seq` runs on across files and restarts. What the
 //! log holds is the life of hosts and sessions and the status of agents; never the contents of a terminal, an environment
 //! variable, a token or a full command line.
 use super::Observer;
+use crate::host_proto::auth::{is_uuid, new_uuid};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
@@ -38,6 +41,8 @@ struct State {
 pub struct EventLog {
     dir: PathBuf,
     host: u32,
+    /// The host's stable id, written into every line.
+    host_uid: String,
     limits: Limits,
     clock: Clock,
     state: Mutex<State>,
@@ -61,6 +66,14 @@ fn files(dir: &Path) -> Vec<(NaiveDate, PathBuf)> {
     all.sort();
     all
 }
+
+/// A `corr` is kept when it is 1 to 64 characters of letters, digits and `-_.:`.
+fn is_corr(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b':'))
+}
+
+/// The top-level keys of a line that `events.page` `search` does not look into: ids, which are random and mean nothing to a reader.
+pub const UNSEARCHED: [&str; 4] = ["id", "hostUid", "corr", "cause"];
 
 fn parse(line: &str) -> Option<Value> {
     let v: Value = serde_json::from_str(line).ok()?;
@@ -88,8 +101,14 @@ fn last_seq(dir: &Path) -> u64 {
 
 impl EventLog {
     /// Opens the log in `dir` for host process `host`, and starts the thread that syncs it to disk every second and prunes it daily.
+    /// The host id is a new one: this is for what is not a host (tests); a host opens through `open_for` with the id of its folder.
     pub fn open(dir: &Path, host: u32) -> std::io::Result<Arc<EventLog>> {
-        let log = Self::open_with(dir, host, Limits::default(), Box::new(Local::now))?;
+        Self::open_for(dir, host, &new_uuid().map_err(std::io::Error::other)?)
+    }
+
+    /// `open` for a host whose stable id is `host_uid`.
+    pub fn open_for(dir: &Path, host: u32, host_uid: &str) -> std::io::Result<Arc<EventLog>> {
+        let log = Self::open_with_uid(dir, host, host_uid, Limits::default(), Box::new(Local::now))?;
         let l = log.clone();
         std::thread::spawn(move || {
             let mut since_sync = 0;
@@ -108,10 +127,16 @@ impl EventLog {
 
     /// The same without the thread, with the limits and the clock given. Tests use it.
     pub fn open_with(dir: &Path, host: u32, limits: Limits, clock: Clock) -> std::io::Result<Arc<EventLog>> {
+        Self::open_with_uid(dir, host, &new_uuid().map_err(std::io::Error::other)?, limits, clock)
+    }
+
+    /// `open_with` for a host whose stable id is `host_uid`.
+    pub fn open_with_uid(dir: &Path, host: u32, host_uid: &str, limits: Limits, clock: Clock) -> std::io::Result<Arc<EventLog>> {
         std::fs::create_dir_all(dir)?;
         let log = Arc::new(EventLog {
             dir: dir.to_path_buf(),
             host,
+            host_uid: host_uid.to_string(),
             limits,
             clock,
             state: Mutex::new(State { day: None, file: None, next_seq: last_seq(dir) + 1, dirty: false, pruned_on: None }),
@@ -120,6 +145,11 @@ impl EventLog {
         });
         log.prune_once_a_day();
         Ok(log)
+    }
+
+    /// The host's stable id.
+    pub fn host_uid(&self) -> &str {
+        &self.host_uid
     }
 
     pub fn lost(&self) -> u64 {
@@ -144,6 +174,14 @@ impl EventLog {
 
     /// Adds one event and returns its `seq`.
     pub fn append(&self, session: Option<&str>, kind: &str, data: Value) -> std::io::Result<u64> {
+        self.append_linked(session, kind, data, None, None)
+    }
+
+    /// `append` with the optional `corr` (an opaque correlation string) and `cause` (the `id` of the event that led to this one). They are
+    /// defined here and filled by nothing in V0 (D-V02-4). A `corr` that is empty, over 64 characters or holds a character outside
+    /// letters, digits and `-_.:`, and a `cause` that is not a UUID, are dropped: the key is then absent, as it is when none is given.
+    pub fn append_linked(&self, session: Option<&str>, kind: &str, data: Value, corr: Option<&str>, cause: Option<&str>) -> std::io::Result<u64> {
+        let id = new_uuid().map_err(std::io::Error::other)?;
         let now = (self.clock)();
         let day = now.date_naive();
         let mut st = self.state.lock().unwrap();
@@ -152,7 +190,13 @@ impl EventLog {
             st.day = Some(day);
         }
         let seq = st.next_seq;
-        let line = json!({ "v": 1, "seq": seq, "ts": now.with_timezone(&Utc).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(), "host": self.host, "session": session, "type": kind, "data": data });
+        let mut line = json!({ "v": 1, "id": id, "seq": seq, "ts": now.with_timezone(&Utc).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(), "host": self.host, "hostUid": self.host_uid, "session": session, "type": kind, "data": data });
+        if let Some(c) = corr.filter(|c| is_corr(c)) {
+            line["corr"] = Value::String(c.to_string());
+        }
+        if let Some(c) = cause.filter(|c| is_uuid(c)) {
+            line["cause"] = Value::String(c.to_string());
+        }
         let mut bytes = serde_json::to_vec(&line)?;
         bytes.push(b'\n');
         // One write per line, so a crash leaves at most one cut line, at the end.

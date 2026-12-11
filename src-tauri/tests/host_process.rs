@@ -479,7 +479,8 @@ fn clients_starting_at_once_end_up_on_one_host_and_a_second_host_start_is_not_an
 fn a_host_killed_by_hand_is_replaced_by_the_next_client() {
     let d = desktop_dir("crash");
     let first = ensure_host(&d, Path::new(EXE)).unwrap();
-    let pid = first.hello.pid;
+    let (pid, uid) = (first.hello.pid, first.hello.host_uid.clone());
+    assert!(uid.is_some(), "a host says its stable id");
     drop(first);
     #[cfg(unix)]
     Proc::new("kill").args(["-9", &pid.to_string()]).status().unwrap();
@@ -489,6 +490,7 @@ fn a_host_killed_by_hand_is_replaced_by_the_next_client() {
     assert!(host_info_path(&d).exists(), "it left its host.json behind");
     let next = ensure_host(&d, Path::new(EXE)).expect("a new host takes over the folder");
     assert_ne!(next.hello.pid, pid);
+    assert_eq!(next.hello.host_uid, uid, "another process, the same folder: the same host id (AC11b)");
     stop(&d, &next, next.hello.pid);
 }
 

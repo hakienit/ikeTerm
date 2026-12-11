@@ -1,0 +1,734 @@
+{
+  "page_after_2_limit_4": {
+    "days": [
+      {
+        "costUsd": 0.4,
+        "day": "2026-12-10",
+        "runs": 1
+      },
+      {
+        "costUsd": 0.25,
+        "day": "2026-12-09",
+        "runs": 1
+      }
+    ],
+    "events": [
+      {
+        "data": {
+          "status": "working"
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 3,
+        "session": "tab-1",
+        "ts": "2026-12-09T08:01:00.200Z",
+        "type": "agent.status",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "id": "ex-1",
+            "state": "queued"
+          },
+          "task": "tk-1",
+          "title": "Fix login"
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 4,
+        "session": null,
+        "ts": "2026-12-09T08:02:00.300Z",
+        "type": "task.created",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.25,
+            "id": "ex-1",
+            "outcome": "ok"
+          },
+          "task": "tk-1"
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 5,
+        "session": null,
+        "ts": "2026-12-09T08:03:00.400Z",
+        "type": "execution.exited",
+        "v": 1
+      },
+      {
+        "data": {
+          "code": 0
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 6,
+        "session": "tab-1",
+        "ts": "2026-12-09T08:04:00.500Z",
+        "type": "session.exited",
+        "v": 1
+      }
+    ],
+    "head": 12
+  },
+  "page_before_9_limit_3": {
+    "days": [
+      {
+        "costUsd": 0.4,
+        "day": "2026-12-10",
+        "runs": 1
+      },
+      {
+        "costUsd": 0.25,
+        "day": "2026-12-09",
+        "runs": 1
+      }
+    ],
+    "events": [
+      {
+        "data": {
+          "code": 0
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 6,
+        "session": "tab-1",
+        "ts": "2026-12-09T08:04:00.500Z",
+        "type": "session.exited",
+        "v": 1
+      },
+      {
+        "data": {},
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 7,
+        "session": null,
+        "ts": "2026-12-09T08:05:00.600Z",
+        "type": "host.stopped",
+        "v": 1
+      },
+      {
+        "data": {
+          "pid": 4202,
+          "reconciled": 0,
+          "version": "0.0.15"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 8,
+        "session": null,
+        "ts": "2026-12-10T09:00:00.000Z",
+        "type": "host.started",
+        "v": 1
+      }
+    ],
+    "head": 12
+  },
+  "page_kinds_execution": {
+    "days": [
+      {
+        "costUsd": 0.4,
+        "day": "2026-12-10",
+        "runs": 1
+      },
+      {
+        "costUsd": 0.25,
+        "day": "2026-12-09",
+        "runs": 1
+      }
+    ],
+    "events": [
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.25,
+            "id": "ex-1",
+            "outcome": "ok"
+          },
+          "task": "tk-1"
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 5,
+        "session": null,
+        "ts": "2026-12-09T08:03:00.400Z",
+        "type": "execution.exited",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.1,
+            "id": "ex-2"
+          },
+          "task": "tk-2"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 10,
+        "session": null,
+        "ts": "2026-12-10T09:30:00.200Z",
+        "type": "execution.usage",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.4,
+            "id": "ex-2",
+            "outcome": "ok"
+          },
+          "task": "tk-2"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 11,
+        "session": null,
+        "ts": "2026-12-10T09:31:00.300Z",
+        "type": "execution.exited",
+        "v": 1
+      }
+    ],
+    "head": 12
+  },
+  "page_newest": {
+    "days": [
+      {
+        "costUsd": 0.4,
+        "day": "2026-12-10",
+        "runs": 1
+      },
+      {
+        "costUsd": 0.25,
+        "day": "2026-12-09",
+        "runs": 1
+      }
+    ],
+    "events": [
+      {
+        "data": {
+          "pid": 4101,
+          "reconciled": 0,
+          "version": "0.0.15"
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 1,
+        "session": null,
+        "ts": "2026-12-09T08:00:00.000Z",
+        "type": "host.started",
+        "v": 1
+      },
+      {
+        "data": {
+          "argv0": "claude",
+          "cwd": "/r/app"
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 2,
+        "session": "tab-1",
+        "ts": "2026-12-09T08:00:05.100Z",
+        "type": "session.spawned",
+        "v": 1
+      },
+      {
+        "data": {
+          "status": "working"
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 3,
+        "session": "tab-1",
+        "ts": "2026-12-09T08:01:00.200Z",
+        "type": "agent.status",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "id": "ex-1",
+            "state": "queued"
+          },
+          "task": "tk-1",
+          "title": "Fix login"
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 4,
+        "session": null,
+        "ts": "2026-12-09T08:02:00.300Z",
+        "type": "task.created",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.25,
+            "id": "ex-1",
+            "outcome": "ok"
+          },
+          "task": "tk-1"
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 5,
+        "session": null,
+        "ts": "2026-12-09T08:03:00.400Z",
+        "type": "execution.exited",
+        "v": 1
+      },
+      {
+        "data": {
+          "code": 0
+        },
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 6,
+        "session": "tab-1",
+        "ts": "2026-12-09T08:04:00.500Z",
+        "type": "session.exited",
+        "v": 1
+      },
+      {
+        "data": {},
+        "day": "2026-12-09",
+        "host": 4101,
+        "seq": 7,
+        "session": null,
+        "ts": "2026-12-09T08:05:00.600Z",
+        "type": "host.stopped",
+        "v": 1
+      },
+      {
+        "data": {
+          "pid": 4202,
+          "reconciled": 0,
+          "version": "0.0.15"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 8,
+        "session": null,
+        "ts": "2026-12-10T09:00:00.000Z",
+        "type": "host.started",
+        "v": 1
+      },
+      {
+        "data": {
+          "argv0": "claude",
+          "cwd": "/r/web"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 9,
+        "session": "tab-2",
+        "ts": "2026-12-10T09:00:05.100Z",
+        "type": "session.spawned",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.1,
+            "id": "ex-2"
+          },
+          "task": "tk-2"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 10,
+        "session": null,
+        "ts": "2026-12-10T09:30:00.200Z",
+        "type": "execution.usage",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.4,
+            "id": "ex-2",
+            "outcome": "ok"
+          },
+          "task": "tk-2"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 11,
+        "session": null,
+        "ts": "2026-12-10T09:31:00.300Z",
+        "type": "execution.exited",
+        "v": 1
+      },
+      {
+        "data": {
+          "status": "idle"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 12,
+        "session": "tab-2",
+        "ts": "2026-12-10T09:32:00.400Z",
+        "type": "agent.status",
+        "v": 1
+      }
+    ],
+    "head": 12
+  },
+  "page_search_ex_2": {
+    "days": [
+      {
+        "costUsd": 0.4,
+        "day": "2026-12-10",
+        "runs": 1
+      },
+      {
+        "costUsd": 0.25,
+        "day": "2026-12-09",
+        "runs": 1
+      }
+    ],
+    "events": [
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.1,
+            "id": "ex-2"
+          },
+          "task": "tk-2"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 10,
+        "session": null,
+        "ts": "2026-12-10T09:30:00.200Z",
+        "type": "execution.usage",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.4,
+            "id": "ex-2",
+            "outcome": "ok"
+          },
+          "task": "tk-2"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 11,
+        "session": null,
+        "ts": "2026-12-10T09:31:00.300Z",
+        "type": "execution.exited",
+        "v": 1
+      }
+    ],
+    "head": 12
+  },
+  "page_search_none": {
+    "days": [
+      {
+        "costUsd": 0.4,
+        "day": "2026-12-10",
+        "runs": 1
+      },
+      {
+        "costUsd": 0.25,
+        "day": "2026-12-09",
+        "runs": 1
+      }
+    ],
+    "events": [],
+    "head": 12
+  },
+  "page_search_pid": {
+    "days": [
+      {
+        "costUsd": 0.4,
+        "day": "2026-12-10",
+        "runs": 1
+      },
+      {
+        "costUsd": 0.25,
+        "day": "2026-12-09",
+        "runs": 1
+      }
+    ],
+    "events": [
+      {
+        "data": {
+          "pid": 4202,
+          "reconciled": 0,
+          "version": "0.0.15"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 8,
+        "session": null,
+        "ts": "2026-12-10T09:00:00.000Z",
+        "type": "host.started",
+        "v": 1
+      },
+      {
+        "data": {
+          "argv0": "claude",
+          "cwd": "/r/web"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 9,
+        "session": "tab-2",
+        "ts": "2026-12-10T09:00:05.100Z",
+        "type": "session.spawned",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.1,
+            "id": "ex-2"
+          },
+          "task": "tk-2"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 10,
+        "session": null,
+        "ts": "2026-12-10T09:30:00.200Z",
+        "type": "execution.usage",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.4,
+            "id": "ex-2",
+            "outcome": "ok"
+          },
+          "task": "tk-2"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 11,
+        "session": null,
+        "ts": "2026-12-10T09:31:00.300Z",
+        "type": "execution.exited",
+        "v": 1
+      },
+      {
+        "data": {
+          "status": "idle"
+        },
+        "day": "2026-12-10",
+        "host": 4202,
+        "seq": 12,
+        "session": "tab-2",
+        "ts": "2026-12-10T09:32:00.400Z",
+        "type": "agent.status",
+        "v": 1
+      }
+    ],
+    "head": 12
+  },
+  "tail_all": {
+    "events": [
+      {
+        "data": {
+          "pid": 4101,
+          "reconciled": 0,
+          "version": "0.0.15"
+        },
+        "host": 4101,
+        "seq": 1,
+        "session": null,
+        "ts": "2026-12-09T08:00:00.000Z",
+        "type": "host.started",
+        "v": 1
+      },
+      {
+        "data": {
+          "argv0": "claude",
+          "cwd": "/r/app"
+        },
+        "host": 4101,
+        "seq": 2,
+        "session": "tab-1",
+        "ts": "2026-12-09T08:00:05.100Z",
+        "type": "session.spawned",
+        "v": 1
+      },
+      {
+        "data": {
+          "status": "working"
+        },
+        "host": 4101,
+        "seq": 3,
+        "session": "tab-1",
+        "ts": "2026-12-09T08:01:00.200Z",
+        "type": "agent.status",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "id": "ex-1",
+            "state": "queued"
+          },
+          "task": "tk-1",
+          "title": "Fix login"
+        },
+        "host": 4101,
+        "seq": 4,
+        "session": null,
+        "ts": "2026-12-09T08:02:00.300Z",
+        "type": "task.created",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.25,
+            "id": "ex-1",
+            "outcome": "ok"
+          },
+          "task": "tk-1"
+        },
+        "host": 4101,
+        "seq": 5,
+        "session": null,
+        "ts": "2026-12-09T08:03:00.400Z",
+        "type": "execution.exited",
+        "v": 1
+      },
+      {
+        "data": {
+          "code": 0
+        },
+        "host": 4101,
+        "seq": 6,
+        "session": "tab-1",
+        "ts": "2026-12-09T08:04:00.500Z",
+        "type": "session.exited",
+        "v": 1
+      },
+      {
+        "data": {},
+        "host": 4101,
+        "seq": 7,
+        "session": null,
+        "ts": "2026-12-09T08:05:00.600Z",
+        "type": "host.stopped",
+        "v": 1
+      },
+      {
+        "data": {
+          "pid": 4202,
+          "reconciled": 0,
+          "version": "0.0.15"
+        },
+        "host": 4202,
+        "seq": 8,
+        "session": null,
+        "ts": "2026-12-10T09:00:00.000Z",
+        "type": "host.started",
+        "v": 1
+      },
+      {
+        "data": {
+          "argv0": "claude",
+          "cwd": "/r/web"
+        },
+        "host": 4202,
+        "seq": 9,
+        "session": "tab-2",
+        "ts": "2026-12-10T09:00:05.100Z",
+        "type": "session.spawned",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.1,
+            "id": "ex-2"
+          },
+          "task": "tk-2"
+        },
+        "host": 4202,
+        "seq": 10,
+        "session": null,
+        "ts": "2026-12-10T09:30:00.200Z",
+        "type": "execution.usage",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.4,
+            "id": "ex-2",
+            "outcome": "ok"
+          },
+          "task": "tk-2"
+        },
+        "host": 4202,
+        "seq": 11,
+        "session": null,
+        "ts": "2026-12-10T09:31:00.300Z",
+        "type": "execution.exited",
+        "v": 1
+      },
+      {
+        "data": {
+          "status": "idle"
+        },
+        "host": 4202,
+        "seq": 12,
+        "session": "tab-2",
+        "ts": "2026-12-10T09:32:00.400Z",
+        "type": "agent.status",
+        "v": 1
+      }
+    ]
+  },
+  "tail_past_the_end": {
+    "events": []
+  },
+  "tail_since_3_limit_2": {
+    "events": [
+      {
+        "data": {
+          "execution": {
+            "id": "ex-1",
+            "state": "queued"
+          },
+          "task": "tk-1",
+          "title": "Fix login"
+        },
+        "host": 4101,
+        "seq": 4,
+        "session": null,
+        "ts": "2026-12-09T08:02:00.300Z",
+        "type": "task.created",
+        "v": 1
+      },
+      {
+        "data": {
+          "execution": {
+            "costUsd": 0.25,
+            "id": "ex-1",
+            "outcome": "ok"
+          },
+          "task": "tk-1"
+        },
+        "host": 4101,
+        "seq": 5,
+        "session": null,
+        "ts": "2026-12-09T08:03:00.400Z",
+        "type": "execution.exited",
+        "v": 1
+      }
+    ]
+  }
+}

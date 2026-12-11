@@ -24,6 +24,7 @@ pub mod subtasks;
 pub mod replay;
 pub mod runtime;
 pub use lifecycle::run_cli;
+pub mod repoid;
 pub mod ring;
 pub mod store;
 pub mod tasks;

@@ -686,7 +686,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       remote_host_delete: (a) => (state.hosts = (state.hosts ??= []).filter((h: { id: string }) => h.id !== a.id)),
       remote_host_probe: (a) =>
-        state.probes?.[a.host.destination] ?? { ok: true, kind: "ok", message: "", hostVersion: "0.0.12", proto: 1, runtimes: ["claude"], caps: ["tasks"] },
+        state.probes?.[a.host.destination] ?? {
+          ok: true,
+          kind: "ok",
+          message: "",
+          hostVersion: "0.0.12",
+          proto: 1,
+          runtimes: ["claude"],
+          caps: ["tasks"],
+        },
       claude_accounts: () => state.accounts ?? [{ id: "system", source: "system", configDir: "/Users/me/.claude", email: "me@work.example", active: true }],
       file_diff: (a) => state.diffs[a.file] ?? "",
       worktree_files: () => state.files ?? [...new Set([...state.changes.map((c: any) => c.path), ...Object.keys(state.sources ?? {})])],
@@ -995,7 +1003,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           const ended = all.filter((e) => e.day === day && e.type === "execution.exited" && typeof e.data?.execution?.costUsd === "number");
           return { day, costUsd: ended.reduce((n, e) => n + e.data.execution.costUsd, 0), runs: ended.length };
         });
-        return { events, days, head: all.at(-1)?.seq ?? 0 };
+        // V0-2 (IKE-279): the host adds `id` and `hostUid` to each event; the Desktop reads neither, so the mock adds them to every event
+        const withIds = events.map((e: any) => ({
+          id: `00000000-0000-4000-8000-${String(e.seq).padStart(12, "0")}`,
+          hostUid: "00000000-0000-4000-8000-0000000000aa",
+          ...e,
+        }));
+        return { events: withIds, days, head: all.at(-1)?.seq ?? 0 };
       },
       desktop_status: () => {
         state.desktop ??= { state: "accepted", keys: [{ publicKey: "me", label: "Mac", accepted: true, addedAt: "2026-12-07T00:00:00Z" }], me: "me" };
