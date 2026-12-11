@@ -386,7 +386,8 @@ const FLOW_IDS = {
   "FR-H5",
   "FR-H6",
   "FR-H7",
-  "FR-H8"
+  "FR-H8",
+  "FR-H9"
  ],
  "frd/09-runtime": [
   "FR-RT1",
