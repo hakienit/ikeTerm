@@ -255,7 +255,7 @@ The rule "no exit from a terminal state" therefore has these exceptions, and onl
 | Id | From | Event (draft name) | Guard | Who | Kind | Effect |
 | -- | ---- | ------------------ | ----- | --- | ---- | ------ |
 | A1 | (none) | `item.created` | a title; a proposer's Việc is a proposal a person approves | Desktop (D-V04-7: the phone is open to the move to Xong only; a proposed Việc is approved at the Desktop) | D | `backlog` or `todo` |
-| A2 | `backlog` | `item.moved` | a person; plan 2.1 says an assigned agent starts nothing while the Việc is in `backlog` and that leaving it asks once: **V1 decides** whether L2 and L3 refuse a start for a `backlog` Việc (V0 only forbids it for `done` and `cancelled`, G6) | Desktop | D | `todo` |
+| A2 | `backlog` | `item.moved` | a person; plan 2.1 says an assigned agent starts nothing while the Việc is in `backlog` and that leaving it asks once: **the PM decided 2026-12-11 (V1 spec D-V1-2): the host refuses every start of a Lượt giao for a `backlog` Việc**, so L2 and L3 also refuse it (G6 adds `backlog` to `done` and `cancelled`) | Desktop | D | `todo` |
 | A3 | `todo` | `item.moved` | no guard from any Lượt giao or lần chạy; if the move hands the Việc to an agent, that is L2 by its own guard and its own decider | Desktop; rule | D | `doing` |
 | A4 | `doing` | `item.moved` | none from any execution state (v3.0 5.5: a Việc may be in progress while its lần chạy waits for approval) | Desktop; rule | D | `review` |
 | A5 | `review` | `item.moved` | same; compare-and-set (G5) | Desktop; rule | D | `doing`, or `todo` |
