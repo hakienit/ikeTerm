@@ -79,10 +79,11 @@ fn mode_file(dir: &Path) -> bool {
     std::fs::read_to_string(dir.join(FILE_MODE)).is_ok_and(|s| s.trim() == "file")
 }
 
-/// How many tokens `secrets.json` still holds (0 when it is not there or cannot be read).
+/// How many tokens `secrets.json` holds that can still move into the key store (0 when it is not there or cannot be read). An empty value,
+/// a name the store refuses and a value too long for one line stay in the file for good and are not counted: "Thử lại" cannot move them.
 #[cfg(not(windows))]
 fn pending(dir: &Path) -> u32 {
-    all(dir).map(|m| m.len() as u32).unwrap_or(0)
+    all(dir).map(|m| m.iter().filter(|(n, v)| store::movable(n, v)).count() as u32).unwrap_or(0)
 }
 
 /// Runs `f` under `secrets.lock`, which the app and the host both take. `f` must not take it again: a second lock in one process waits for
@@ -183,6 +184,15 @@ pub fn start(dir: &Path) -> Option<String> {
     STORE.start(dir)
 }
 
+/// Forgets this process's 30-second memory of one token, so the next `get` reads the key store. Call it where a stale answer is wrong: the
+/// bot starts, a monitor runs for the first time or by hand. Polling goes on using the memory.
+pub fn forget(dir: &Path, name: &str) {
+    #[cfg(windows)]
+    let _ = (dir, name);
+    #[cfg(not(windows))]
+    STORE.forget(dir, name);
+}
+
 /// What `get`, `set` and `state` moved out of `secrets.json` since the last call, as counts for the host's log. None when nothing moved.
 pub fn take_note() -> Option<String> {
     #[cfg(windows)]
@@ -232,6 +242,15 @@ pub(crate) fn fake_calls_for(dir: &Path) -> usize {
     match STORE.runner() {
         store::Runner::Fake(f) => f.calls().iter().filter(|c| c.account.starts_with(&scope)).count(),
         store::Runner::Real => 0,
+    }
+}
+
+/// A second view of the stand-in the process-wide store uses: what the other process (the app, beside the host) is, in a test.
+#[cfg(all(test, not(windows)))]
+pub(crate) fn other_process_for_tests() -> store::Store {
+    match STORE.runner() {
+        store::Runner::Fake(f) => store::Store::with(store::Runner::Fake(f.clone()), cfg!(target_os = "macos"), false, std::time::Duration::from_millis(300)),
+        store::Runner::Real => unreachable!("under cfg(test) the process-wide store is the stand-in"),
     }
 }
 

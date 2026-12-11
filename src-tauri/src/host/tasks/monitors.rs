@@ -151,10 +151,20 @@ fn fenced(text: &str, max: usize) -> String {
     }
 }
 
+/// A secret that was to be removed: a store that cannot answer is an error that says so (`Internal`, with the cause), not a silent success.
+fn secret_removed(r: Result<(), String>) -> Result<(), ErrorBody> {
+    r.map_err(|why| err(ErrorCode::Internal, why))
+}
+
 /// The outputs of a monitor's fetch, or why it failed, which may hold a token: `unsecret` it before it is kept or logged.
-fn fetch(dir: &Path, m: &HostMonitor, secs: u64) -> Result<Vec<String>, String> {
+/// `fresh`: the tokens are read from the store, not from this process's 30 seconds of memory (a first run, a run by hand, a test: the app
+/// process may have saved the token a moment ago). A scheduled poll keeps the memory.
+fn fetch(dir: &Path, m: &HostMonitor, secs: u64, fresh: bool) -> Result<Vec<String>, String> {
     let mut outputs = vec![];
     for r in &m.requests {
+        if let Some(n) = r.secret.as_deref().filter(|_| fresh) {
+            crate::keychain::forget(dir, n);
+        }
         // a token that is not here fails the fetch, before a command runs without it
         let token = match r.secret.as_deref() {
             Some(n) => Some(crate::keychain::get(dir, n)?.ok_or_else(|| tr(format!("Host này chưa có token {n}"), format!("token {n} is not on this host")))?),
@@ -273,7 +283,8 @@ impl Tasks {
                 let now = Local::now();
                 for (m, _) in t.store.monitors().unwrap_or_default() {
                     if m.on && (t.webhook_woke(&m.id) || due(&m, now)) {
-                        t.monitor_run_now(&m.id);
+                        // its first run reads the tokens afresh: a token the app saved a moment ago is not behind the 30 seconds
+                        t.monitor_run_with(&m.id, m.last_run.is_none());
                     }
                 }
                 t.webhook_refused_flush();
@@ -291,13 +302,18 @@ impl Tasks {
 
     /// One run: fetch, read, compare with what the last run saw, keep what this one saw, then propose each change the user asked for.
     /// The snapshot is kept before anything is proposed: a run that is repeated proposes nothing twice.
+    #[cfg(test)]
     fn monitor_run_now(&self, id: &str) {
+        self.monitor_run_with(id, false);
+    }
+
+    fn monitor_run_with(&self, id: &str, fresh: bool) {
         let _one = self.monitors.busy.lock().unwrap();
         let Some((m, snapshot)) = self.store.monitors().ok().and_then(|l| l.into_iter().find(|(m, _)| m.id == id)) else { return };
         let (m, snapshot) = (&m, snapshot.as_deref());
         let at = now_iso();
         let k = kind_of(m);
-        let seen = fetch(self.store.dir(), m, FETCH_SECS).and_then(|outputs| {
+        let seen = fetch(self.store.dir(), m, FETCH_SECS, fresh).and_then(|outputs| {
             let items = k.items(&outputs)?;
             Ok((outputs, items))
         });
@@ -407,7 +423,7 @@ impl Tasks {
         check_fetch(m)?;
         // the Desktop waits 20 s for an answer
         let secs = (TEST_SECS / m.requests.len().max(1) as u64).max(1);
-        let outputs = fetch(self.store.dir(), m, secs).map_err(|why| bad(unsecret(self.store.dir(), m, &why)))?;
+        let outputs = fetch(self.store.dir(), m, secs, true).map_err(|why| bad(unsecret(self.store.dir(), m, &why)))?;
         if m.kind == "cron" {
             let out = outputs.join("\n").trim().to_string();
             return Ok(if out.is_empty() { vec![] } else { vec![Item { id: "output".into(), title: cut(&out, 300).into(), ..Default::default() }] });
@@ -481,11 +497,12 @@ impl Tasks {
         // what the rule was approved on is the host's: a save never brings its own
         let (rule_hash, rule_content) = (old.and_then(|o| o.rule_hash.clone()), old.and_then(|o| o.rule_content.clone()));
         let saved = HostMonitor { id, name: name.into(), created_at, last_run: old.and_then(|o| o.last_run.clone()), last_error: old.and_then(|o| o.last_error.clone()), rule_hash, rule_content, rule_on: false, rule_void: None, webhook_secret: false, webhook_port: None, webhook_error: None, webhook_at: None, webhook_refused: 0, ..m.clone() };
-        self.store.monitor_put(&saved, fresh).map_err(from_store)?;
-        // one source's secret never signs for another: a changed or dropped source asks for a new one
+        // one source's secret never signs for another: a changed or dropped source asks for a new one. It goes first, and a store that cannot
+        // answer refuses the save: else the old secret would outlive the change and sign for the new source (IKE-276)
         if old.is_some_and(|o| o.webhook.is_some() && o.webhook != saved.webhook) {
-            let _ = crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(&saved.id));
+            secret_removed(crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(&saved.id)))?;
         }
+        self.store.monitor_put(&saved, fresh).map_err(from_store)?;
         let _ = self.log.append(None, "monitor.saved", json!({ "monitor": saved.id, "on": saved.on, "kind": saved.kind, "tool": saved.tool, "baseline": fresh, "ruleOn": self.rule_on(&saved) }));
         if saved.webhook.is_some() {
             self.webhook_listen();
@@ -497,10 +514,16 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(forbidden());
         }
+        let Some((m, _)) = self.store.monitors().map_err(from_store)?.into_iter().find(|(m, _)| m.id == id) else {
+            return Err(err(ErrorCode::NotFound, format!("no monitor {id}")));
+        };
+        // the webhook secret goes first, and a store that cannot answer refuses the delete: else the secret would outlive its monitor
+        if m.webhook.is_some() {
+            secret_removed(crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(id)))?;
+        }
         if !self.store.monitor_delete(id).map_err(from_store)? {
             return Err(err(ErrorCode::NotFound, format!("no monitor {id}")));
         }
-        let _ = crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(id));
         self.webhook_forget(id);
         let _ = self.log.append(None, "monitor.deleted", json!({ "monitor": id }));
         Ok(())
@@ -516,7 +539,7 @@ impl Tasks {
         }
         let Some(me) = self.me.upgrade() else { return Ok(()) };
         let id = id.to_string();
-        std::thread::spawn(move || me.monitor_run_now(&id));
+        std::thread::spawn(move || me.monitor_run_with(&id, true));
         Ok(())
     }
 
@@ -597,6 +620,32 @@ mod tests {
         assert_eq!(t.secret_store(&on, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
         assert!(!d.join(crate::keychain::FILE_MODE).exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-276: a monitor's first run, a run by hand and a test read the token afresh; a scheduled poll keeps the 30 seconds. The app saves
+    /// the token (another process) after the host's poll remembered "not saved".
+    #[cfg(not(windows))]
+    #[test]
+    fn a_monitor_that_starts_reads_the_token_the_app_just_saved_and_a_poll_may_not_yet() {
+        let (_t, _log, d) = rig("fresh-token");
+        let name = format!("jira:fresh{}", std::process::id());
+        let m = HostMonitor { id: "hm-f".into(), repo: d.to_string_lossy().into(), kind: "custom".into(), tool: "shell".into(), requests: vec![MonitorRequest { argv: echo("[]"), stdin: Some("{{secret}}".into()), secret: Some(name.clone()) }], ..Default::default() };
+        assert!(fetch(&d, &m, FETCH_SECS, false).is_err(), "a poll: no token yet, remembered as none");
+        let app = crate::keychain::other_process_for_tests();
+        app.set(&d, &name, "just-saved").unwrap();
+        if cfg!(target_os = "macos") {
+            assert!(fetch(&d, &m, FETCH_SECS, false).is_err(), "inside the 30 seconds a poll may still say so");
+        }
+        assert!(fetch(&d, &m, FETCH_SECS, true).is_ok(), "the first run reads afresh");
+        app.delete(&d, &name).unwrap();
+    }
+
+    /// IKE-276: a store that cannot answer refuses to leave a webhook secret behind (the save and the delete of its monitor say why).
+    #[test]
+    fn a_secret_that_could_not_be_removed_refuses_with_the_cause() {
+        let e = secret_removed(Err("The key store is locked".into())).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::Internal, "The key store is locked"));
+        assert!(secret_removed(Ok(())).is_ok());
     }
 
     fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
@@ -1033,7 +1082,7 @@ mod tests {
         assert_eq!((seen.len(), seen[0].title.as_str()), (1, "Alpha"));
         assert_eq!(t.monitor_test(&m, "hook").unwrap_err().code, ErrorCode::Forbidden);
         assert!(t.store.monitors().unwrap().is_empty());
-        let why = unsecret(&d, &m, &fetch(&d, &m, FETCH_SECS).unwrap_err());
+        let why = unsecret(&d, &m, &fetch(&d, &m, FETCH_SECS, false).unwrap_err());
         assert_eq!(why, "node exit 1: token ***", "the token reached the command and not the error");
         // a token across the cut is replaced before the cut
         let long = format!("{}s3cr3t{}", "x".repeat(297), "y".repeat(50));

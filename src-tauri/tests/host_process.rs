@@ -49,7 +49,30 @@ impl Drop for TestDir {
     }
 }
 
+/// IKE-276: the hosts these tests start are the real binary, which uses the real `/usr/bin/security`. Each test process gets a home with no
+/// `Library/Keychains/login.keychain-db`, so the host finds no login keychain, counts the key store as absent and makes no call to it:
+/// nothing a test does can reach the owner's keychain or raise its dialog. Set once, before the first host of the process starts (every
+/// test builds its folder through `dir` first, so none runs earlier), and checked here.
+fn without_login_keychain() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let home = std::env::temp_dir().join(format!("ikp-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        // SAFETY: the first thing every test does; the others wait for this closure at the same `Once`
+        unsafe {
+            std::env::set_var("HOME", &home);
+            std::env::set_var("USERPROFILE", &home);
+        }
+    });
+    for var in ["HOME", "USERPROFILE"] {
+        let home = PathBuf::from(std::env::var_os(var).expect("the home is set"));
+        assert!(home.starts_with(std::env::temp_dir()) && !home.join("Library/Keychains/login.keychain-db").exists(), "{var} must not hold a login keychain: {home:?}");
+    }
+}
+
 fn dir(name: &str) -> TestDir {
+    without_login_keychain();
     let d = std::env::temp_dir().join(format!("ikp-{name}-{}", std::process::id() % 100000));
     let _ = std::fs::remove_dir_all(&d);
     TestDir(d)
@@ -334,6 +357,7 @@ fn a_remote_stopped_while_it_connects_says_nothing_and_leaves_no_ssh() {
 #[test]
 fn a_key_that_ssh_refuses_ends_the_tries_with_what_ssh_said() {
     use iketerm_lib::host::remote::{HostSpec, Remote, RemoteEvent};
+    without_login_keychain();
     let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
     let s = seen.clone();
     let _remote = Remote::start(

@@ -531,6 +531,8 @@ impl Tasks {
         if !(17..=20).contains(&user_id.len()) || !user_id.bytes().all(|b| b.is_ascii_digit()) {
             return Err(err(ErrorCode::InvalidArgs, "a Discord user id is 17 to 20 digits (Discord › Settings › Advanced › Developer Mode, then Copy User ID)"));
         }
+        // read afresh: the token may have been saved by the app a moment ago, behind this process's 30 seconds
+        crate::keychain::forget(self.store.dir(), TOKEN_NAME);
         let (base, token, _) = self.phone_world();
         let token = token.ok_or_else(|| err(ErrorCode::InvalidArgs, "save the bot token first"))?;
         // three calls, and the app waits 20 s for the answer
@@ -752,6 +754,8 @@ fn phone_thread(me: Weak<Tasks>, stop: Arc<AtomicBool>) {
         stop.store(true, Ordering::Relaxed);
         return;
     };
+    // the bot starts with the token as it is now, not as Settings' polling saw it up to 30 seconds ago (the app may just have saved or replaced it)
+    crate::keychain::forget(t.store.dir(), TOKEN_NAME);
     let (base, token, ask) = t.phone_world();
     let Some(token) = token else {
         // a store that is locked says so, instead of "not saved" (IKE-276)
@@ -953,6 +957,35 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::atomic::AtomicUsize;
+
+    /// IKE-276: the bot starts with the token as the store has it now. Settings' polling left the old answer in this process's 30 seconds, and
+    /// the app (the other process) removed the token: the bot says so and does not start with the stale one. Only macOS keeps tokens in the
+    /// store, so only there is there a second process to be stale against.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_bot_starts_with_the_token_the_store_has_now_and_not_the_one_polling_remembered() {
+        let d = std::env::temp_dir().join(format!("ikp-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let log = EventLog::open(&d.join("events"), 1).unwrap();
+        let t = Tasks::new(Store::open(&d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        t.store.phone_put(&crate::host::store::PhoneRow { user_id: "1".into(), channel_id: "900".into(), last_id: None, enabled: false }).unwrap();
+        t.phone_enable_host();
+        let app = crate::keychain::other_process_for_tests();
+        app.set(&d, TOKEN_NAME, "stale-token").unwrap();
+        assert!(t.phone_state().unwrap().token, "Settings polls: the host remembers the token");
+        app.delete(&d, TOKEN_NAME).unwrap();
+        assert!(t.phone_state().unwrap().token, "inside the 30 seconds the poll still says so");
+        // the app toggles the bot at once: the start reads afresh, finds no token, and says so
+        t.phone_enable(true, crate::host_proto::CLIENT_DESKTOP).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while t.phone_running() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!t.phone_running(), "the bot did not start with the stale token");
+        assert_eq!(t.phone_state().unwrap().error, Some(tr("Chưa lưu token bot.", "No bot token is saved.")), "it says there is no token, and did not try Discord with the old one");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn the_arguments_reach_an_npm_installed_claude_as_written() {

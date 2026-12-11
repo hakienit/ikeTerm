@@ -39,7 +39,10 @@ enum Kind {
 pub struct Report {
     pub moved: u32,
     pub differed: u32,
+    /// Entries left in the file that can move.
     pub left: u32,
+    /// Entries left in the file, whatever they are.
+    pub kept: u32,
 }
 
 enum Got {
@@ -125,8 +128,24 @@ pub fn account(dir: &Path, name: &str) -> String {
 /// character reaches a `security` line.
 pub fn scope(dir: &Path) -> String {
     let _ = std::fs::create_dir_all(dir);
-    let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    security::hex(&Sha256::digest(real.as_os_str().as_encoded_bytes())[..8])
+    security::hex(&Sha256::digest(real_path(dir).as_os_str().as_encoded_bytes())[..8])
+}
+
+/// The folder's real path. A folder that cannot be made or resolved (its parent is a file, no right) is its real parent plus its own name, so
+/// `p` and a link to `p` still have one scope; only a path with no resolvable part at all is taken as written.
+fn real_path(dir: &Path) -> std::path::PathBuf {
+    std::fs::canonicalize(dir)
+        .or_else(|e| match (dir.parent().filter(|p| !p.as_os_str().is_empty()), dir.file_name()) {
+            (Some(parent), Some(name)) => std::fs::canonicalize(parent).map(|p| p.join(name)),
+            _ => Err(e),
+        })
+        .unwrap_or_else(|_| dir.to_path_buf())
+}
+
+/// A file entry the store can take: a name it keeps, a value that is not empty and fits in one `security -i` line. The rest stay in the file for
+/// good (read from it, never counted as waiting to move: "Thử lại" cannot move them).
+pub fn movable(name: &str, value: &str) -> bool {
+    security::name_ok(name) && !value.is_empty() && value.len() <= MAX_TOKEN
 }
 
 fn file_sig(dir: &Path) -> Option<(std::time::SystemTime, u64)> {
@@ -281,7 +300,7 @@ impl Store {
             let mut keep = map.clone();
             let mut rep = Report::default();
             for (name, fv) in &map {
-                if !security::name_ok(name) || fv.is_empty() {
+                if !movable(name, fv) {
                     continue;
                 }
                 let found = match self.find(i, scope, name) {
@@ -302,20 +321,21 @@ impl Store {
                 keep.remove(name);
                 rep.moved += 1;
             }
-            rep.left = keep.len() as u32;
+            rep.left = keep.iter().filter(|(n, v)| movable(n, v)).count() as u32;
+            rep.kept = keep.len() as u32;
             if keep.len() != map.len() {
                 if keep.is_empty() {
                     let _ = std::fs::remove_file(dir.join(FILE));
                     let _ = std::fs::remove_file(dir.join(FILE_TMP));
                 } else if write_map(dir, &keep).is_err() {
-                    rep.left = map.len() as u32;
+                    rep.left = map.iter().filter(|(n, v)| movable(n, v)).count() as u32;
                 }
             }
             rep
         });
         if let Ok(rep) = r {
-            i.stuck = if rep.left > 0 { file_sig(dir) } else { None };
-            i.unlogged = Report { moved: i.unlogged.moved + rep.moved, differed: i.unlogged.differed + rep.differed, left: 0 };
+            i.stuck = if rep.kept > 0 { file_sig(dir) } else { None };
+            i.unlogged = Report { moved: i.unlogged.moved + rep.moved, differed: i.unlogged.differed + rep.differed, left: 0, kept: 0 };
             i.left = rep.left;
         }
         i.seen = file_sig(dir);
@@ -515,6 +535,14 @@ impl Store {
         use std::os::unix::fs::OpenOptionsExt;
         let _ = std::fs::create_dir_all(dir);
         std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).and_then(|mut f| f.write_all(b"file\n")).map_err(|e| KErr::other(e.to_string()))
+    }
+
+    /// Drops what this process remembers of one token, so the next `get` reads the store: used where a stale answer would be wrong (the bot
+    /// starts, a monitor runs for the first time or by hand), because the app process may have saved the token a moment ago. Polling keeps the
+    /// 30 seconds.
+    pub fn forget(&self, dir: &Path, name: &str) {
+        let scope = scope(dir);
+        self.lock().cache.remove(&(scope, name.to_string()));
     }
 
     /// Asks again: the mark, the cache and the legacy lookups are cleared, so the next call asks and migrates.

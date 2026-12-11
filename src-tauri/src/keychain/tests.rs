@@ -176,6 +176,55 @@ fn a_token_whose_line_would_be_cut_by_the_tool_is_refused_and_the_largest_one_is
     r.file(&[("linear:api", &"T".repeat(3000))]);
     assert_eq!(r.store.get(&r.dir, "linear:api"), Ok(Some("T".repeat(3000))));
     assert!(r.dir.join(FILE).exists() && r.fake.items().is_empty());
+    // an empty value, a name the store refuses and a value too long: kept in the file, none of them pending, and no call was made for them
+    let r = rig("unmovable");
+    r.file(&[("linear:api", ""), ("jira:a\tb", "v"), ("sentry:big.example.net", &"T".repeat(MAX_TOKEN + 1)), ("discord:bot", "D")]);
+    assert_eq!(r.store.state(&r.dir).pending, 0, "only what can move would count, and it moved");
+    assert_eq!(r.kept("discord:bot").as_deref(), Some("D"));
+    assert_eq!(all(&r.dir).unwrap().len(), 3, "the three that cannot move stay");
+    assert!(r.fake.calls().iter().all(|c| c.account == account(&r.dir, "discord:bot") || c.account == account(&r.dir, "store-probe")), "{:?}", r.fake.calls());
+    r.store.retry();
+    assert_eq!(r.store.state(&r.dir).pending, 0);
+    assert!(super::store::movable("a", "b") && !super::store::movable("a", "") && !super::store::movable("", "b") && !super::store::movable("a", &"T".repeat(MAX_TOKEN + 1)));
+}
+
+/// Settings polls leave a "not saved" in the host's 30 seconds; the app saves the token; the bot or a monitor that starts then reads the
+/// store afresh and sees the new value at once, while polling keeps the memory.
+#[test]
+fn a_fresh_read_sees_a_token_the_other_process_saved_behind_the_cached_none() {
+    let r = rig("forget");
+    let (host, app) = (r.other(), &r.store);
+    assert_eq!(host.get(&r.dir, "discord:bot"), Ok(None), "a poll of Settings: cached none");
+    app.set(&r.dir, "discord:bot", "first").unwrap();
+    assert_eq!(host.get(&r.dir, "discord:bot"), Ok(None), "polling keeps the 30 seconds");
+    host.forget(&r.dir, "discord:bot");
+    assert_eq!(host.get(&r.dir, "discord:bot"), Ok(Some("first".into())), "the bot starts with the new token at once");
+    app.set(&r.dir, "discord:bot", "second").unwrap();
+    assert_eq!(host.get(&r.dir, "discord:bot"), Ok(Some("first".into())));
+    host.forget(&r.dir, "discord:bot");
+    assert_eq!(host.get(&r.dir, "discord:bot"), Ok(Some("second".into())), "a replaced token starts the bot with the new one");
+    let n = r.fake.count();
+    host.forget(&r.dir, "other:name");
+    assert_eq!(host.get(&r.dir, "discord:bot"), Ok(Some("second".into())), "forgetting one name leaves the others cached");
+    assert_eq!(r.fake.count(), n);
+}
+
+/// One folder, one scope: a folder that cannot be made or resolved is its real parent plus its name, not the path as written.
+#[test]
+fn a_folder_that_cannot_be_resolved_has_the_scope_of_its_real_parent_and_name() {
+    let r = rig("scope-parent");
+    let p = r.dir.join("p");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(p.join("f"), "x").unwrap();
+    let link = r.dir.join("l");
+    std::os::unix::fs::symlink(&p, &link).unwrap();
+    // `p/f/x` cannot be made (its parent is a file) and cannot be resolved
+    let (a, b) = (p.join("f/x"), link.join("f/x"));
+    assert!(std::fs::canonicalize(&a).is_err());
+    assert_eq!(scope(&a), scope(&b), "the same folder through a link has one scope");
+    assert_ne!(scope(&a), scope(&p.join("f/y")));
+    assert_eq!(scope(&p), scope(&link));
+    assert_eq!(scope(&link.join("later")), scope(&p.join("later")), "a folder not made yet has the scope it has once it is made");
 }
 
 #[test]
@@ -776,7 +825,11 @@ fn a_file_name_the_store_cannot_name_stays_in_the_file_and_is_read_from_it() {
     assert_eq!(r.store.get(&r.dir, "jira:odd\tname"), Ok(Some("OLD".into())));
     assert_eq!(r.store.get(&r.dir, "linear:api"), Ok(Some("L".into())));
     assert_eq!(all(&r.dir).unwrap().keys().collect::<Vec<_>>(), ["jira:odd\tname"]);
-    assert_eq!(r.store.state(&r.dir).pending, 1);
+    // it can never move, so it is not "waiting to move": "Thử lại" could not succeed. The state is the plain key store, the entry is still read
+    let st = r.store.state(&r.dir);
+    assert_eq!((st.kind.as_str(), st.pending), ("keychain", 0));
+    r.store.retry();
+    assert_eq!(r.store.get(&r.dir, "jira:odd\tname"), Ok(Some("OLD".into())));
 }
 
 /// A store found working by the switch's own probe is not `unavailable` any more.
