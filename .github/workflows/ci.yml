@@ -13,7 +13,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35 # a hung test must not hold a runner for hours; the macOS e2e alone takes about 20 minutes (IKE-206)
+    timeout-minutes: 45 # a hung test must not hold a runner for hours; the macOS e2e alone takes about 20 minutes (IKE-206); the macOS job took 34.5 minutes at f9e53df (clippy 3, cargo test 8, e2e 22) and hit 35 in the cache save (IKE-308, IKE-309)
     steps:
       # Git on the Windows runner turns LF into CRLF on checkout; the git tests compare file contents byte for byte.
       - name: Keep line endings as committed
