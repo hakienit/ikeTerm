@@ -52,7 +52,7 @@ jobs:
           fi
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-        timeout-minutes: 10
+        timeout-minutes: 20 # the Windows leg took 7 minutes at 1d662bd and passed 10 at 8f99cea (IKE-308: more host tests, each Việc is an fsync there)
       # IKE-230 (P9 B2): the run fence on Linux, run by Anthropic's sandbox-runtime (the engine of Claude Code's sandbox) and probed from
       # inside. After `cargo test`, so the other tests see the runner as it is. First on the stock runner: the host must not say fenced
       # where the fence does not hold. Then with user namespaces as bubblewrap needs them: the fence must hold.
