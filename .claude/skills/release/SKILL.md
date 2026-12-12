@@ -12,7 +12,8 @@ A release is public and cannot be taken back cleanly. Run it only when the PM as
 1. Phase QA round done (skill `acceptance-tests`, `real-app-check`); its ticket lists what is unverified. Ask the PM if any of that blocks.
 2. Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json` to the same `0.0.N`. Commit, push to `main` (skill `push-main`).
 3. The `ci` run of that exact commit has passed on all three platforms. The script takes `iketerm-host` for macOS, Linux and Windows from that run and refuses without it.
-4. Working tree clean. The signing key exists at `~/.tauri/iketerm.key` (or `TAURI_SIGNING_PRIVATE_KEY_PATH`). Never print it.
+4. Store steps ship together: `node scripts/release-steps.check.mjs` must print `ok` (no release holds store step 29 without step 30; the PM's rule of 2026-12-12, floor 30). Run it before `release.sh`; it fails until V1-3 lands.
+5. Working tree clean. The signing key exists at `~/.tauri/iketerm.key` (or `TAURI_SIGNING_PRIVATE_KEY_PATH`). Never print it.
 
 ## Run
 

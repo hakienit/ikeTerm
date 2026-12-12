@@ -76,7 +76,7 @@ Size letters as the plan uses them (S one ticket, M 3 to 6, L one phase). Nine s
 
 **V1-2.** May change: `host/store.rs` (step 29, the audit table), the key store use of `keychain.rs`, `src-tauri/src/monitor.rs` (the Tauri `secret_*` name check for the reserved `audit:` key name), the decision paths of gates, Plans and workflow runs in `src-tauri/src/host/tasks/`, the daily prune of the host, one Desktop-only reader command, the sandbox's list of fenced files (`HOST_FILES`, if the key store file needs it). May not change: the event log's retention (30 days, 200 MB); any decision's behaviour, except the one PM decision of 2026-12-11 (extended 2026-12-12: a host with NO key store records unchained rows marked `key_id=none` and refuses nothing; the refusal applies only to a key store that exists and is locked or unavailable): while the audit key is unusable, a decision that approves, opens, closes or links is refused and a stop-class decision (cancel, reject, block, unblock, unlink) still runs, with an unchained row. The step also writes the newest row's count and link to the event log (detects a cut-off tail for 30 days). Full list in `docs/v1-2-audit-spec.md`. Controls (security D2 row P0): the audit write joins the status transaction (G5) and every audit row names the decider; the chain is keyed with a key in the OS key store, not in a host file; a checkpoint row carries the link of the last removed row when the daily prune drops rows older than a year; no wire command edits or deletes an audit row; the reader is Desktop-only; on a host that cannot fence a run the audit is marked not tamper-evident beside the audit view. Tests it owns: V0-4 AC22 (second half: the log made to fail, the audit row and the status row both exist); an edited audit row is detected; deleting every event-log file deletes no audit row; a fenced run cannot read the chain key, on each OS (**manual** on Windows: it never fences, the test says "not tamper-evident" instead). Step 29 **raises the store floor to 29** (PM decision 2026-12-11): a host of V1-1 refuses the store and runs terminals only, so no decision is ever made without an audit row (D6). It wires V1-1's transitions, including link and unlink; rows before V1-2 are not back-filled, and **no Desktop code calls a Việc command until V1-2 is merged**, so no real Việc is made unaudited.
 
-**V1-3.** May change: the host's read side for a Việc (Desktop-only commands; never `Need::Read`), and the Tauri forwarding layer (`pty_host.rs`) for every Việc command and read, so that V1-4 touches `src/` only. May not change: any answer of `task.list`, `task.watch`, `hello`. Controls: the "cần bạn" mark is **read** from the newest Lượt giao, its gates and Plans and is never stored or written as a status (G0); the cost is the sum of the `cost_usd` of every lần chạy of the Việc's chain; the detail's runs, Plan, gates and events are those whose root is the Việc's Lượt giao (the events by their `corr`), and its diff is the one the existing `review.read` and `review.diff` give for the folder of the newest Lượt giao. Tests it owns: the mark is true for a pending gate, a failed Lượt giao and a waiting lần chạy and false otherwise, with no change to any status or revision; the cost equals the sum; an unlinked Lượt giao appears on no Việc. Also decides, with the architect, whether `corr` is extended to `gate.*`, `plan.*` and `wfrun.*` events of a linked chain (V1-1 fills `task.*` and `execution.*` only).
+**V1-3.** May change: the host's read side for a Việc (Desktop-only commands; never `Need::Read`), and the Tauri forwarding layer (`pty_host.rs`, `lib.rs`) for every Việc command and read and the audit reader, so that V1-4 touches `src/` only; the new `Command` variants and cap in `host_proto` and `roles.rs`; `corr` callers in the event log; `host/store.rs` (**step 30, which raises the floor to 30: a host of V1-2 refuses the store**, per PM 2026-12-12); the end write of a lần chạy (`execution_update`); the link and unlink in `host/store/items.rs`; run deletion in `host/store.rs` (`delete_run` deletes the same rows and copies one pull request address to the Việc); `host/tasks/review.rs` and `push.rs` (the pull request address, cleaned); the existing tests that build a 29-step store. May not change: any answer of `task.list`, `task.watch`, `hello` (the one change of `review.pr_create`'s `url`, cleaned and possibly empty, is named in `docs/v1-3-read-model-spec.md` 3.5). Controls: the "cần bạn" mark is **read** from the newest Lượt giao, its gates and Plans and is never stored or written as a status (G0); the cost is the sum of the Việc's per-lần-chạy cost records (PM 2026-12-12: the Việc **keeps** its cost when a run is pruned, and unlinking a Lượt giao takes its counted cost off); the detail's runs, Plan, gates and events are those whose root is the Việc's Lượt giao (the events by their `corr`), and its diff is the one the existing `review.read` and `review.diff` give for the folder of the newest Lượt giao. Tests it owns: the mark is true for a pending gate, a failed Lượt giao and a waiting lần chạy and false otherwise, with no change to any status or revision; the cost equals the sum; an unlinked Lượt giao appears on no Việc. Also decides, with the architect, whether `corr` is extended to `gate.*`, `plan.*` and `wfrun.*` events of a linked chain (V1-1 fills `task.*` and `execution.*` only).
 
 **V1-4.** May change: `src/` (board, list, backlog, detail, import) and `e2e/`; no file under `src-tauri/` (the forwarding is V1-3's), so it may run beside V1-6 and V1-7. May not change: the board of tabs and the board of tickets for a host **without** the cap (they stay as they are, with their own timer); host code. A new Desktop never runs its own timer and the host rule for one repo together. Controls: a Việc's text renders as text, never as markup (security D2 row P2); the Desktop sends the host a tracker ticket's key, title and link only, never its body or a token. Tests it owns: the import and the link; a card with the mark and a cost; backlog and list views; a host without the cap shows the old boards; `npx tsc --noEmit` and one Playwright spec at a time.
 
@@ -218,7 +218,7 @@ Checks are Rust tests named by the engineer (`cargo test --manifest-path src-tau
 - **D3. Statuses on the board:** a repo's columns map to the six statuses by their `role` (extended from four to six values); Chờ xếp shows in the list and backlog view and as a column the owner may turn on; Đã hủy sits behind a filter. V1-4 confirms it with the owner on the sandbox draft.
 - **D4. Double start during the move** (proposal risk table): a column rule arms for a repo only after the Desktop that converted the columns confirms it stopped its own timer, the confirmation is part of the rule's approval, and a new Desktop runs its timer only when the host lacks the cap. An older Desktop that connects later cannot be seen by the host; the owner is told this once in the confirmation. V1-8 fixes the wording and tests.
 - **D5. Kill switch reach:** both a host command-line command (proof: the host token, as `host.json` readers already have) and the phone page (device token and PIN); the proposal left the choice to V1.
-- **D6. The audit step raises the floor to 29** (V1-2; PM decision 2026-12-11, reversing the first reading): an older host that opened the store would decide without an audit row and break the chain; reasons (1) to (3) of section 3.9 of `docs/v1-2-audit-spec.md`. No release holds step 28 yet, so nobody is cut off. The open rule is proven in V1 by the fixture of AC3 and AC5; the first real raise is V1-2.
+- **D6. The audit step raises the floor to 29** (V1-2; PM decision 2026-12-11, reversing the first reading): an older host that opened the store would decide without an audit row and break the chain; reasons (1) to (3) of section 3.9 of `docs/v1-2-audit-spec.md`. No release holds step 28 yet, so nobody is cut off. The open rule is proven in V1 by the fixture of AC3 and AC5; the first real raise is V1-2 (29), then V1-3 (30); no release may hold V1-2 without V1-3 (`docs/v1-3-read-model-spec.md` 3.13, enforced by `scripts/release.sh`).
 - **D7. `corr` is extended** to `gate.*`, `plan.*` and `wfrun.*` events of a linked chain in V1-3, not in V1-1.
 - **D8. A new Việc starts in Chờ xếp** unless the client says Chưa giao.
 - **D9. A column rule's start uses the approved folder** and is refused while another run works in it (the monitor rule's behaviour, `monitors.rs:408-411`); a worktree per run waits for V8.
@@ -339,8 +339,8 @@ INSERT INTO store_floor VALUES (28, 28);
 | Command | Args | Answer |
 | ------- | ---- | ------ |
 | `item.create` | `ItemCreate` | `ItemOk { item }` |
-| `item.get` | `IdRef` | `ItemOk { item }` |
-| `item.list` | `ItemList` | `ItemListOk { items }` (description and criteria empty, like `without_prompt`, `tasks.rs:155`) |
+| `item.get` | `ItemGet { id }` (as built: its own `deny_unknown_fields` type, not `IdRef`) | `ItemOk { item }` |
+| `item.list` | `ItemList` | `ItemListOk { items, next }` (description and criteria empty, like `without_prompt`, `tasks.rs:155`; as built, `Tasks::item_page` holds a page to 512 KiB with `cut_page` and, when it cut, `next` is the id to ask `before`; `next` is left out of the JSON when none) |
 | `item.edit` | `ItemEdit` | `ItemOk { item }` |
 | `item.move` | `ItemMove` | `ItemOk { item }` |
 | `item.close` | `ItemClose` | `ItemOk { item }` |
@@ -351,8 +351,9 @@ INSERT INTO store_floor VALUES (28, 28);
 - **Two status commands, not four (architect):** `item.move` carries A2, A3, A4, A5, A11, A7 and A8; `item.close` carries A6 only. The target of `item.move` is the type `ItemTarget`, which has no `done`, so the move path cannot write Xong by construction (G4). Dropped: one `item.move` with any status (Xong would reach the move path), and separate `cancel` and `reopen` commands (three commands with one body).
 - **Every new args type is `deny_unknown_fields` (architect):** a field a newer Desktop adds is refused by an older host, not ignored, so a guard field is never silently dropped (exception 1 of the proposal's rule, `v3-architecture-proposal.md:463`). A new field later goes behind a new command or cap. Dropped: lenient args (exception 3: a dropped narrowing field).
 - No field is added to `Task`, `Execution`, `Grant`, `Role`, `WfRunStart` or any `deny_unknown_fields` type; no variant to `ErrorCode`, `Event` or any enum an old Desktop reads. The three new enums appear only in the answers of the new commands, which only a client with the cap sends.
-- **No push (architect):** `item.*` goes to the event log only. Dropped: a new `Event` variant, which an old Desktop watching `task.watch` cannot parse (exception 2). V1-3 decides a push for clients with the cap.
+- **No push (architect):** `item.*` goes to the event log only. Dropped: a new `Event` variant, which an old Desktop watching `task.watch` cannot parse (exception 2). V1-3 decides a push for clients with the cap (decided in V1-3: none, polling only; `docs/v1-3-read-model-spec.md` Q4 a).
 - `PROTO` stays 1.
+- **As built (IKE-305, IKE-306):** `item.get` and `item.list` are answered on the connection's thread; the seven writes go through `item_off` (`server.rs:209`, off that thread, since V1-2's key-store wait). `repoId` is filled by `labelled` in `tasks/items.rs`, **outside the store mutex** (the store answers `repo_id: None`, `store/items.rs` `cook`): `repo_id` reads files. V1-2 added the cap `audit` beside `work_items`.
 
 **Error codes** (existing only): `Forbidden` for a refused decider; `Exists` for "the Việc changed; look again" (G5), "dừng Lượt giao trước" (G6 1) and "unlink first"; `InvalidArgs` for bad input, a start refused by G6 (2) or (3) (the same code as a cancelled Task, `tasks.rs:407`) and a link to a Việc with no repo; `NotFound` for an unknown id. Messages through `crate::lang::tr`.
 
@@ -441,7 +442,7 @@ text_enum!(ItemTarget { Todo = "todo", Doing = "doing", Review = "review", Cance
 text_enum!(ItemType { Epic = "epic", Story = "story", Task = "task", Bug = "bug", Research = "research" });
 pub const CAP_WORK_ITEMS: &str = "work_items"; // in msg.rs beside the other caps
 
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]   // as built: deny_unknown_fields here too
 pub struct ItemSource { pub tracker: String, pub key: String, #[serde(default)] pub url: Option<String> }
 
 #[serde(rename_all = "camelCase")]
@@ -469,8 +470,9 @@ pub struct ItemClose { pub id: String, pub shown_status: ItemStatus, pub shown_r
 pub struct ItemBlock { pub id: String, pub blocked: bool, #[serde(default)] pub reason: Option<String> }
 pub struct ItemLink { pub item: String, pub task: String }
 pub struct ItemUnlink { pub task: String }
+pub struct ItemGet { pub id: String }                       // as built: the args of item.get
 pub struct ItemOk { pub item: WorkItem }
-pub struct ItemListOk { pub items: Vec<WorkItem> }
+pub struct ItemListOk { pub items: Vec<WorkItem>, #[serde(default, skip_serializing_if = "Option::is_none")] pub next: Option<String> } // as built
 
 // host/tasks/items.rs
 pub struct ItemDecider { by: String, id: String }          // private: desktop + fingerprint | phone:<device id> + device id
@@ -486,17 +488,25 @@ pub fn main_worktree(folder: &Path) -> Option<String>;
 pub fn item_close_by(&self, id: &str, by: &ItemDecider, shown: ItemStatus, rev: u32) -> Result<WorkItem, ErrorBody>; // G4
 pub fn item_move_by(&self, a: &ItemMove, by: &ItemDecider) -> Result<WorkItem, ErrorBody>;
 pub(super) fn item_start_refusal(&self, task_id: &str) -> Result<(), ErrorBody>;                                // G6 2, 3; never locks
-// host/store/items.rs (on Store)
-pub(in crate::host) fn item_status_write(&self, id: &str, from: ItemStatus, rev: u32, to: ItemStatus, by: &str, decider_id: &str) -> Result<StatusWrite, String>; // G5
+// as built (IKE-305, IKE-306): the list, the page cut and the repo label
+pub fn item_page(&self, a: &ItemList, by: &ItemDecider) -> Result<(Vec<WorkItem>, Option<String>), ErrorBody>; // limit 50 default, clamp 1..=200; cut at 512 KiB; Some(last id) when cut
+pub(super) fn cut_page<T: Serialize>(items: Vec<T>, max: usize) -> (Vec<T>, bool);                               // at least one row; true when cut (also used by audit.list)
+fn labelled(i: WorkItem) -> WorkItem;                                                                            // repo_id = repoid::repo_id(repo), outside the store mutex
+// host/store/items.rs (on Store), as built: the audit Signer of V1-2 joins every writer's transaction
+pub(in crate::host) fn item_status_write(&self, id: &str, from: ItemStatus, rev: u32, to: ItemStatus, kind: &'static str, by: &str, decider_id: &str, s: &Signer) -> Result<StatusWrite, String>; // G5
 pub(in crate::host) fn item_of_task(&self, task_id: &str) -> Result<Option<String>, String>;
+pub(in crate::host) fn item_of_task_in(c: &Connection, task_id: &str) -> Result<Option<String>, String>; // free fn, for the audit row inside a transaction
+pub(in crate::host) fn item_gate_of_task(&self, task_id: &str) -> Result<Option<ItemGate>, String>;      // status and has_repo, for item_start_refusal
 pub(in crate::host) fn item_going(&self, item_id: &str) -> Result<bool, String>;
+pub(in crate::host) fn item_device_paired(&self, device_id: &str) -> Result<bool, String>;
+pub(in crate::host) fn item_list(&self, status: Option<ItemStatus>, parent: Option<&str>, limit: u32, before: Option<&str>) -> Result<Vec<WorkItem>, String>; // repo_id None
 ```
 
 **Deciders in tests.** The refused deciders of V0-4 AC19 (`rule:<id>`, `extension:<id>`, `discord`, `api:<token>`, `plan:<id>`, a host-internal caller as `engine`, `orchestrator`, `monitor:<id>`, `host`, `phone:<name>`, and empty) and the phone cases are built with `ItemDecider::raw` (`#[cfg(test)]`). The Desktop is built with `test_desktop` (8.8). Q1 uses no other builder.
 
 **No dead code.** R1 keeps both clippy lines (8.9) free of dead-code warnings: the phone branch of the decider check is a match arm of the one helper, used by `item_close_by`; `raw` and `test_desktop` are `#[cfg(test)]`; `fingerprint` is used by `from_proven_key` and the decider check.
 
-**No TypeScript type in V1-1.** Step 5 of the skill `host-store-step` asks for the TypeScript type in the same ticket; AC28 forbids any file under `src/`, and no Desktop code reads a Việc until V1-3 adds the forwarding. The type ships with V1-3.
+**No TypeScript type in V1-1.** Step 5 of the skill `host-store-step` asks for the TypeScript type in the same ticket; AC28 forbids any file under `src/`, and no Desktop code reads a Việc until V1-3 adds the forwarding. The type ships with V1-4; V1-3 forwards the commands and has no TypeScript type (`docs/v1-3-read-model-spec.md` section 7 and 9.3).
 
 ### 8.8 Tests
 
@@ -604,8 +614,8 @@ frontend-engineer, qa-engineer: none (V1-1 has no UI and no e2e flow).
 - What a step may do without raising the floor, and what always raises it, guard inputs included (8.2).
 - A link of a Lượt giao to a Việc is refused in Chờ xếp, Xong and Đã hủy, as a start is (EM decision).
 - The repo of a Việc is stored as a path; its repo id is computed on read, never stored (D-V02-3 kept).
-- `item.*` events are logged, not pushed, until V1-3; `cause` is first filled in V1-8.
+- `item.*` events are logged, not pushed, in V1-3 as well (poll only, at most every 5 s while the board shows: EM default, 2026-12-12); `cause` is first filled in V1-8. V1-3 records a Việc's cost per lần chạy (step 30); a run's deletion never takes it.
 
 ### 8.12 Out of scope of this design
 
-Everything in 4.6; a push of `item.*`; a TypeScript type (V1-3); an event for "the store was opened by an older host" (add it when V1-9 needs to see it); a check that a linked Lượt giao's folder is inside the Việc's repo (V1-5); a lifecycle change.
+Everything in 4.6; a push of `item.*`; a TypeScript type (V1-4: V1-3 forwards the commands and has no TypeScript type); an event for "the store was opened by an older host" (add it when V1-9 needs to see it); a check that a linked Lượt giao's folder is inside the Việc's repo (V1-5); a lifecycle change.
