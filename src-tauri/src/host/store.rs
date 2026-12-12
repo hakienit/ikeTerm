@@ -8,8 +8,9 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 mod audit;
+mod item_view;
 mod items;
-pub(in crate::host) use items::{ItemChange, Linked, NewItem, StatusWrite};
+pub(in crate::host) use items::{clean_url, ItemChange, Linked, NewItem, StatusWrite};
 pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
 use audit::{append, commit};
@@ -21,7 +22,8 @@ use audit::{append, commit};
 /// floor writes its own number; a step that does not writes the previous row's value, so floors never go down. A host that knows fewer steps
 /// than the store has done opens it only when every unknown step has a record and the highest of them is at most the number it knows
 /// (`open_steps`). That rule is frozen once step 28 ships: a later release cannot change how an older host reads the records. Step 29 (the
-/// audit table) is the first step that raises the floor, to 29.
+/// audit table) is the first step that raises the floor, to 29. Step 30 (the cost record of a Việc) raises it to 30: an older host would end and
+/// prune runs without their cost rows. No release holds step 29 without step 30 (`scripts/release.sh` refuses it).
 ///
 /// What a later step may do WITHOUT raising the floor: add a table, add a nullable column or one with a default, add an index on a new table.
 /// It MUST raise the floor when it does any of these:
@@ -355,7 +357,56 @@ CREATE TABLE phone_web (
  );
  CREATE INDEX audit_log_item ON audit_log(item_id, num) WHERE item_id IS NOT NULL;
  CREATE INDEX audit_log_target ON audit_log(target_id, num);
- INSERT INTO store_floor VALUES (29, 29);"];
+ INSERT INTO store_floor VALUES (29, 29);",
+// 30: the cost of a Việc and its pull request (IKE-308, docs/v1-3-read-model-spec.md 9.2). `item_costs` has one row per lần chạy that ended, with no
+// foreign key: the row outlives its lần chạy, its Lượt giao and its run, so a deleted run never takes a Việc's cost. `root` is the root Lượt giao
+// the lần chạy was counted under (the run's, the Plan's, else the Task itself) and never changes: a link or an unlink moves only the rows of the
+// Task it names. The pull request address is
+// kept on the Lượt giao (`tasks.pr_*`) and, when a run is deleted, on the Việc (`work_items.pr_*`). It RAISES the floor to 30: an older host
+// would end and prune lần chạy with no cost row, and this host would then show the smaller total as the true cost. The amounts are clamped in SQL
+// (a runtime's `total_cost_usd` is not checked: only 0 to 10000 counts, so a sum is always finite). The back-fill copies `item_of_task_in`'s
+// expression, because a shipped step is frozen text; it must give the rows `COUNT_ENDED` gives.
+"CREATE TABLE item_costs (
+    execution_id TEXT PRIMARY KEY,
+    item_id TEXT,
+    root TEXT NOT NULL,
+    usd REAL NOT NULL,
+    costed INTEGER NOT NULL
+ );
+ CREATE INDEX item_costs_item ON item_costs(item_id) WHERE item_id IS NOT NULL;
+ ALTER TABLE tasks ADD COLUMN pr_url TEXT;
+ ALTER TABLE tasks ADD COLUMN pr_at TEXT;
+ ALTER TABLE work_items ADD COLUMN pr_url TEXT;
+ ALTER TABLE work_items ADD COLUMN pr_at TEXT;
+ INSERT INTO item_costs (execution_id, item_id, root, usd, costed)
+ SELECT e.id,
+        COALESCE(t.work_item_id,
+          (SELECT r.work_item_id FROM wf_runs w JOIN tasks r ON r.id = w.task_id WHERE w.id = t.run_id),
+          (SELECT r.work_item_id FROM plans p JOIN tasks r ON r.id = p.task_id WHERE p.id = t.plan_id)),
+        COALESCE((SELECT w.task_id FROM wf_runs w WHERE w.id = t.run_id), (SELECT p.task_id FROM plans p WHERE p.id = t.plan_id), t.id),
+        CASE WHEN e.cost_usd >= 0 AND e.cost_usd <= 10000 THEN e.cost_usd ELSE 0 END,
+        e.cost_usd IS NOT NULL
+   FROM executions e JOIN tasks t ON t.id = e.task_id
+  WHERE e.observed IN ('exited', 'lost');
+ INSERT INTO store_floor VALUES (30, 30);"];
+
+/// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
+/// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
+const COUNT_ENDED: &str = "INSERT INTO item_costs (execution_id, item_id, root, usd, costed)
+    SELECT e.id,
+           COALESCE(t.work_item_id,
+             (SELECT r.work_item_id FROM wf_runs w JOIN tasks r ON r.id = w.task_id WHERE w.id = t.run_id),
+             (SELECT r.work_item_id FROM plans p JOIN tasks r ON r.id = p.task_id WHERE p.id = t.plan_id)),
+           COALESCE((SELECT w.task_id FROM wf_runs w WHERE w.id = t.run_id), (SELECT p.task_id FROM plans p WHERE p.id = t.plan_id), t.id),
+           CASE WHEN e.cost_usd >= 0 AND e.cost_usd <= 10000 THEN e.cost_usd ELSE 0 END,
+           e.cost_usd IS NOT NULL
+      FROM executions e JOIN tasks t ON t.id = e.task_id
+     WHERE e.id = ?1 AND e.observed IN ('exited', 'lost')
+    ON CONFLICT(execution_id) DO NOTHING";
+
+/// Data folders whose cost record is made to fail, by the real path of their `host.db` (tests only).
+#[cfg(test)]
+static FAILING_COUNT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The steps, for the tests that open a store as a host of fewer steps would (docs/v1-2-audit-spec.md 9.7).
 #[cfg(test)]
@@ -493,6 +544,7 @@ fn delete_run(tx: &rusqlite::Transaction, id: &str) -> Result<bool, String> {
         let rows = st.query_map([id], |r| r.get(0)).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)?
     };
+    let root_id = root.clone();
     tasks.push(root);
     for t in &tasks {
         let going: i64 = tx.query_row("SELECT COUNT(*) FROM executions WHERE task_id = ?1 AND observed IN ('starting', 'running')", [t], |r| r.get(0)).map_err(db_err)?;
@@ -500,6 +552,9 @@ fn delete_run(tx: &rusqlite::Transaction, id: &str) -> Result<bool, String> {
             return Err(format!("run {id} still has an Execution that has not ended"));
         }
     }
+    // the one thing a deletion keeps (IKE-308): the newest pull request address of the chain, on the Việc it is linked to now. The cost needs
+    // nothing: `item_costs` is not touched here.
+    items::item_pr_keep_in(tx, &root_id, &tasks)?;
     for t in &tasks {
         tx.execute("DELETE FROM executions WHERE task_id = ?1", [t]).map_err(db_err)?;
         tx.execute("DELETE FROM gates WHERE task_id = ?1", [t]).map_err(db_err)?;
@@ -971,11 +1026,14 @@ impl Store {
     }
 
     /// Applies the patch; false when there is no such Execution.
+    ///
+    /// One transaction: when the patch ends the lần chạy (`exited` or `lost`) its cost record is made with the same write, so a host stopped in
+    /// the middle has both or neither (`COUNT_ENDED`). A record that cannot be written fails the end: the lần chạy stays as it was and `reconcile`
+    /// ends it as `lost` at the next start.
     pub fn execution_update(&self, id: &str, p: &ExecutionPatch) -> Result<bool, String> {
-        let n = self
-            .conn
-            .lock()
-            .unwrap()
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        let n = tx
             .execute(
                 "UPDATE executions SET desired = COALESCE(?2, desired), observed = COALESCE(?3, observed),
                  claude_session = COALESCE(?4, claude_session), ended_at = COALESCE(?5, ended_at), exit_code = COALESCE(?6, exit_code),
@@ -1006,7 +1064,26 @@ impl Store {
                 ],
             )
             .map_err(db_err)?;
+        if n > 0 && matches!(p.observed, Some(ExecutionObserved::Exited | ExecutionObserved::Lost)) {
+            #[cfg(test)]
+            if tx.path().is_some_and(|d| FAILING_COUNT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|f| *f == audit::real(Path::new(d)))) {
+                return Err("host.db: the cost record was made to fail".into());
+            }
+            tx.execute(COUNT_ENDED, [id]).map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
         Ok(n > 0)
+    }
+
+    /// Makes the cost record of every lần chạy of this data folder fail from now on, or stops (tests only; the folder's own `host.db` is the key).
+    #[cfg(test)]
+    pub fn fail_count_for_tests(&self, on: bool) {
+        let p = audit::real(&db_path(&self.dir));
+        let mut f = FAILING_COUNT.lock().unwrap_or_else(|e| e.into_inner());
+        f.retain(|x| *x != p);
+        if on {
+            f.push(p);
+        }
     }
 
     /// The gate of `kind` for the Task (for `after_result`, for the Execution), made `pending` when there is none. The bool is true when
@@ -2230,6 +2307,7 @@ mod tests {
         ("host/store.rs", "wfstep_set", "the engine's and the host's own moves of a step; the Desktop's S8 is `wfstage_end`"),
         ("host/store.rs", "wfstage_next_round", "the fix loop of a stage goes on: the engine's"),
         ("host/store.rs", "delete_run", "W6 body, built on a table name (`format!`): the audited `wfrun_delete` and the host's retention `wfruns_prune` (kind O) share it"),
+        ("host/store/items.rs", "item_pr_keep_in", "D-H (IKE-308): the pull request address a deleted run leaves on its Việc; written only from `delete_run`, no status, revision or decider"),
     ];
 
     /// The writers that make their audit row in the same transaction: `(file, function)`.

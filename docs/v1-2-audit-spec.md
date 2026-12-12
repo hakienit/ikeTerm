@@ -485,7 +485,7 @@ A new table and indexes on it only; no old table, column, trigger or row is touc
 | AC | Test |
 | -- | ---- |
 | 1 | `step_29_adds_the_audit_table_and_keeps_every_older_row` |
-| 2 | `a_28_step_host_refuses_a_29_step_store_and_leaves_its_bytes`, `a_step_29_without_a_floor_record_is_refused_too`, `a_29_step_host_opens_a_30_step_store_that_keeps_floor_29` |
+| 2 | `a_28_step_host_refuses_a_29_step_store_and_leaves_its_bytes`, `a_step_29_without_a_floor_record_is_refused_too`, `a_30_step_host_opens_a_31_step_store_that_keeps_floor_30` |
 | 3 | `deleting_the_event_log_leaves_every_row_and_verify_ok` |
 | 4 | `every_audited_kind_writes_one_row_with_its_fields` (table-driven over 9.2's kinds; group A checked against the status row's `decided_by`/`decider_id` or the `ItemDecider`; group B actor `desktop`, `rule:<id>`, `phone`) |
 | 5 | `a_failed_audit_insert_writes_no_decision_of_any_kind` (W1 per Q-A1), `a_failed_event_log_keeps_the_decision_and_its_row`. As built: `Store::fail_audit_for_tests(on)` is keyed by the store's db path (canonical, a process-wide list in `store/audit.rs:75`), so a test that fails its own store's appends never fails another test's store running in a parallel thread |

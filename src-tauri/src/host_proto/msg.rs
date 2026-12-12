@@ -3,7 +3,7 @@ use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::audit::AuditList;
-use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
+use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemEvents, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
 use super::workflow::{EvalStatsArgs, ExtInstall, HostLoadArgs, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
@@ -285,6 +285,13 @@ pub enum Command {
     ItemLink(ItemLink),
     #[serde(rename = "item.unlink")]
     ItemUnlink(ItemUnlink),
+    // The read model of a Việc (IKE-308, cap "item.view"), the Desktop only: a page of cards, one detail, and the events of one Việc.
+    #[serde(rename = "item.board")]
+    ItemBoard(ItemList),
+    #[serde(rename = "item.detail")]
+    ItemDetail(ItemGet),
+    #[serde(rename = "item.events")]
+    ItemEvents(ItemEvents),
     // The audit record (IKE-306, cap "audit"), the Desktop only: a page of decisions, and a check that the chain holds.
     #[serde(rename = "audit.list")]
     AuditList(AuditList),
@@ -450,6 +457,8 @@ pub const CAP_HOST_LOAD: &str = "host.load";
 pub const CAP_WORK_ITEMS: &str = "work_items";
 /// `audit.*` (IKE-306): the record of decisions on the host, read by a proven Desktop only.
 pub const CAP_AUDIT: &str = "audit";
+/// `item.board`, `item.detail` and `item.events` (IKE-308): the read model of a Việc, read by a proven Desktop only.
+pub const CAP_ITEM_VIEW: &str = "item.view";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.

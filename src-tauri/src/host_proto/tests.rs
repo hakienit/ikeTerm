@@ -929,3 +929,124 @@ fn the_nine_commands_of_the_viec_have_their_wire_shape_and_refuse_a_field_they_d
     assert!(serde_json::from_value::<Command>(json!({ "cmd": "item.create", "args": { "title": "x", "type": "saga" } })).is_err(), "a type outside the list");
     assert_eq!(ItemStatus::from(ItemTarget::Cancelled), ItemStatus::Cancelled);
 }
+
+/// IKE-308: the three reads of the read model have the wire shape of the spec and come back equal; `item.events` refuses a field it does not know;
+/// the cap is `item.view`; `PROTO` stays 1; the answers carry camelCase keys, and a cost without `prunedUsd` leaves the key out.
+#[test]
+fn the_three_reads_of_the_read_model_have_their_wire_shape_and_their_answers_come_back_equal() {
+    assert_eq!(PROTO, 1);
+    assert_eq!(CAP_ITEM_VIEW, "item.view");
+    let cases = [
+        json!({ "cmd": "item.board", "args": {} }),
+        json!({ "cmd": "item.board", "args": { "status": "doing", "parent": "wi-1", "limit": 20, "before": "wi-2" } }),
+        json!({ "cmd": "item.detail", "args": { "id": "wi-1" } }),
+        json!({ "cmd": "item.events", "args": { "item": "wi-1", "limit": 50, "before": 9 } }),
+        json!({ "cmd": "item.events", "args": { "item": "wi-1" } }),
+    ];
+    for c in &cases {
+        let cmd: Command = serde_json::from_value(c.clone()).unwrap_or_else(|e| panic!("{c}: {e}"));
+        assert_eq!(&serde_json::to_value(&cmd).unwrap()["cmd"], &c["cmd"]);
+        roundtrip(req(1, cmd));
+    }
+    for bad in [json!({ "cmd": "item.events", "args": { "item": "wi-1", "key": "x" } }), json!({ "cmd": "item.detail", "args": { "id": "wi-1", "x": 1 } }), json!({ "cmd": "item.events", "args": {} })] {
+        assert!(serde_json::from_value::<Command>(bad.clone()).is_err(), "{bad}");
+    }
+    let item = WorkItem {
+        id: "wi-1".into(),
+        key: "VIEC-1".into(),
+        item_type: ItemType::Task,
+        parent: None,
+        title: "t".into(),
+        description: String::new(),
+        criteria: String::new(),
+        status: ItemStatus::Doing,
+        rev: 2,
+        priority: 0,
+        labels: vec![],
+        assignee: None,
+        source: None,
+        blocked: false,
+        blocked_reason: None,
+        repo: None,
+        repo_id: None,
+        decided_by: "desktop".into(),
+        decider_id: "f".repeat(64),
+        decided_at: "x".into(),
+        created_at: "x".into(),
+        updated_at: "x".into(),
+    };
+    let card = ItemCard {
+        item,
+        newest: Some(ItemNewest {
+            task: "tk-1".into(),
+            state: TaskObserved::Failed,
+            created_at: "x".into(),
+            execution: Some(ItemRunBrief { id: "ex-1".into(), attempt: 1, observed: ExecutionObserved::Exited, outcome: Some(RunOutcome::Failed), run_phase: None, failure: Some("boom".into()), started_at: "x".into(), ended_at: None }),
+            run: Some(ItemWfBrief { id: "wr-1".into(), state: RunState::Running }),
+        }),
+        linked: 1,
+        needs_you: true,
+        why: vec![ItemNeed::GatePending, ItemNeed::PlanProposed, ItemNeed::Failed, ItemNeed::Waiting],
+        cost: ItemCost { usd: 1.5, runs: 2, costed: 1, pruned: 0, pruned_usd: None },
+        pr: Some("https://h/o/r/pull/1".into()),
+    };
+    let wire = serde_json::to_value(&card).unwrap();
+    assert_eq!(wire["needsYou"], true);
+    assert_eq!(wire["why"], json!(["gate_pending", "plan_proposed", "failed", "waiting"]));
+    assert!(wire["cost"].get("prunedUsd").is_none(), "a cost with no pruned amount leaves the key out");
+    assert_eq!((wire["newest"]["execution"]["runPhase"].clone(), wire["newest"]["state"].clone()), (json!(null), json!("failed")));
+    let board = ItemBoardOk { cards: vec![card.clone()], next: None };
+    assert!(serde_json::to_value(&board).unwrap().get("next").is_none());
+    assert_eq!(serde_json::from_value::<ItemBoardOk>(serde_json::to_value(&board).unwrap()).unwrap(), board);
+    let detail = ItemDetailOk {
+        card: ItemCard { cost: ItemCost { pruned_usd: Some(0.25), ..card.cost.clone() }, ..card },
+        tasks: vec![ChainTask { id: "tk-1".into(), title: "t".into(), desired: TaskDesired::Active, state: TaskObserved::Running, created_at: "x".into(), updated_at: "x".into() }],
+        runs: vec![ChainRun {
+            id: "ex-1".into(),
+            task: "tk-1".into(),
+            attempt: 1,
+            desired: ExecutionDesired::Running,
+            observed: ExecutionObserved::Running,
+            outcome: None,
+            run_phase: Some(RunPhase::Waiting),
+            mode: RunMode::Headless,
+            runtime: "claude".into(),
+            started_at: "x".into(),
+            ended_at: None,
+            exit_code: None,
+            cost_usd: Some(0.5),
+            turns: Some(3),
+            failure: None,
+            limit_kind: None,
+            limit_resets_at: None,
+        }],
+        plans: vec![ChainPlan { id: "pl-1".into(), task: "tk-1".into(), state: PlanState::Proposed, created_at: "x".into(), steps: vec![ChainStep { key: "a".into(), title: "A".into(), state: StepState::Pending, gate: true, task: None }], steps_cut: false }],
+        gates: vec![ChainGate {
+            id: "gt-1".into(),
+            task: "tk-1".into(),
+            kind: GateKind::Stage,
+            state: GateState::Pending,
+            execution: None,
+            created_at: "x".into(),
+            decided_at: None,
+            decided_by: None,
+            run: Some("wr-1".into()),
+            stage: Some("s1".into()),
+            label: Some("Push".into()),
+            push: Some(ChainPush { branch: "b".into(), url: None, pushing: false, blocked: Some("why".into()), error: None }),
+        }],
+        wfruns: vec![ChainWfRun { id: "wr-1".into(), name: "Ship".into(), state: RunState::Running, task: "tk-1".into(), started_at: "x".into(), ended_at: None, stages: vec![ChainStage { id: "s1".into(), state: StepState::Running }] }],
+        prs: vec![ItemPr { task: None, url: "https://h/o/r/pull/1".into(), at: None }],
+        diff_task: Some("tk-1".into()),
+        cut: vec!["runs".into()],
+    };
+    let wire = serde_json::to_value(&detail).unwrap();
+    assert_eq!(wire["card"]["cost"]["prunedUsd"], 0.25);
+    assert_eq!((wire["diffTask"].clone(), wire["plans"][0]["stepsCut"].clone(), wire["gates"][0]["push"]["blocked"].clone()), (json!("tk-1"), json!(false), json!("why")));
+    assert_eq!(serde_json::from_value::<ItemDetailOk>(wire).unwrap(), detail);
+    let events = ItemEventsOk { events: vec![json!({ "seq": 7, "corr": "wi-1" })], next: Some(7) };
+    assert_eq!(serde_json::from_value::<ItemEventsOk>(serde_json::to_value(&events).unwrap()).unwrap(), events);
+    assert!(serde_json::to_value(ItemEventsOk { events: vec![], next: None }).unwrap().get("next").is_none());
+    // an answer of a newer host that holds a word this one does not know is an error, not a guess
+    assert!(serde_json::from_value::<ItemNeed>(json!("sleepy")).is_err());
+}

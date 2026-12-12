@@ -47,6 +47,9 @@ struct Conn {
     key: Arc<Mutex<Option<String>>>,
 }
 
+/// The connection a command comes from: its number, its name, the proven flag, the key it proved with, and the events-read flag.
+type Who<'a> = (u64, &'a str, &'a Arc<AtomicBool>, &'a Arc<Mutex<Option<String>>>, &'a Arc<AtomicBool>);
+
 /// Who a connection is, as far as the host has seen: its name (`desktop` only once it proved a key the host accepts), the key it proved,
 /// and a flag the watch thread reads to cut a push down to what a connection that is not the Desktop may see.
 struct Standing {
@@ -60,6 +63,8 @@ struct Standing {
     proven: Arc<AtomicBool>,
     /// The execution and the credential of a hook connection.
     hook: Option<(String, String)>,
+    /// An `item.events` read of this connection is running (IKE-308): one at a time, so a poll cannot pile reads of the log up.
+    events: Arc<AtomicBool>,
 }
 
 impl Standing {
@@ -76,6 +81,15 @@ impl Standing {
         *self.proven_key.lock().unwrap() = Some(key);
         self.waiting = None;
         self.proven.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The flag of a running events read; clears it when dropped.
+struct EventsBusy(Arc<AtomicBool>);
+
+impl Drop for EventsBusy {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -293,7 +307,7 @@ impl Server {
         });
         // What the connection called itself in its `hello`: a gate is decided only by `desktop`, which a connection is only once it signed
         // the nonce of its `hello` (IKE-203); until then it is `desktop-unproven`. A hook is who it is by the credential of its run (IKE-277).
-        let mut st = Standing { name: String::new(), waiting: None, proven_key: Arc::default(), seen_gen: self.keys_gen.load(Ordering::SeqCst), proven: Arc::new(AtomicBool::new(false)), hook: None };
+        let mut st = Standing { name: String::new(), waiting: None, proven_key: Arc::default(), seen_gen: self.keys_gen.load(Ordering::SeqCst), proven: Arc::new(AtomicBool::new(false)), hook: None, events: Arc::default() };
         let mut nonce: Option<String> = None;
         let hello = match read_frame(&mut &*stream) {
             Ok(Some(Frame::Req(Request { id, cmd: Command::Hello(h) }))) => Some((id, h)),
@@ -330,6 +344,7 @@ impl Server {
                         CAP_ROLES.to_string(),
                         CAP_WORK_ITEMS.to_string(),
                         CAP_AUDIT.to_string(),
+                        CAP_ITEM_VIEW.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -415,7 +430,7 @@ impl Server {
                             };
                             let _ = out.send(Frame::Res(answer(id, r.map(|accepted| DesktopProveOk { accepted }))));
                         }
-                        cmd => self.dispatch((client, &st.name, &st.proven, &st.proven_key), &out, &mut attached, &closed, id, cmd),
+                        cmd => self.dispatch((client, &st.name, &st.proven, &st.proven_key, &st.events), &out, &mut attached, &closed, id, cmd),
                     }
                 }
                 _ => break,
@@ -431,8 +446,8 @@ impl Server {
 
     /// `who` is the connection: its number, its name (`desktop` only once proven), and whether it is the Desktop now, a flag the watch thread
     /// reads for every push.
-    fn dispatch(&self, who: (u64, &str, &Arc<AtomicBool>, &Arc<Mutex<Option<String>>>), out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
-        let (client, name, proven, key) = who;
+    fn dispatch(&self, who: Who, out: &mpsc::Sender<Frame>, attached: &mut HashSet<String>, closed: &Arc<AtomicBool>, id: u64, cmd: Command) {
+        let (client, name, proven, key, events) = who;
         let response = match cmd {
             Command::Hello(_) => Response::from_error(id, invalid("hello is the first command, and only once")),
             // what starts an agent's work is the proven Desktop's, and the Task records it (IKE-223)
@@ -630,6 +645,31 @@ impl Server {
                 None => return,
                 Some(r) => r,
             },
+            // the read model of a Việc (IKE-308, cap "item.view"): off this thread, so a poll never delays typing on the connection
+            Command::ItemBoard(a) => match self.item_off(out, id, key, name, move |t, d| t.item_board(&a, d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ItemDetail(a) => match self.item_off(out, id, key, name, move |t, d| t.item_detail(&a.id, d)) {
+                None => return,
+                Some(r) => r,
+            },
+            // one events read of this connection at a time: it reads the log. The guard goes into the closure, so whatever ends the closure (an answer,
+            // a refusal before the thread, a thread that could not start, a panic) clears the flag
+            Command::ItemEvents(a) => {
+                if events.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                    Response::from_error(id, invalid(&crate::lang::tr("một lần đọc sự kiện đang chạy; thử lại sau", "an events read is already running; try again")))
+                } else {
+                    let busy = EventsBusy(events.clone());
+                    match self.item_off(out, id, key, name, move |t, d| {
+                        let _busy = busy;
+                        t.item_events(&a, d)
+                    }) {
+                        None => return,
+                        Some(r) => r,
+                    }
+                }
+            }
             // the audit record (IKE-306, cap "audit"): verify reads the event log and may wait on the key store, so both are off this thread
             Command::AuditList(a) => match self.desk_off(out, id, name, move |t, who| t.audit_list(&a, who)) {
                 None => return,
@@ -830,7 +870,7 @@ mod tests {
     fn ask(server: &Server, cmd: Command) -> serde_json::Value {
         let (tx, rx) = mpsc::channel();
         let (proven, closed) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
-        server.dispatch((1, CLIENT_DESKTOP, &proven, &Arc::default()), &tx, &mut HashSet::new(), &closed, 1, cmd);
+        server.dispatch((1, CLIENT_DESKTOP, &proven, &Arc::default(), &Arc::default()), &tx, &mut HashSet::new(), &closed, 1, cmd);
         let Ok(Frame::Res(r)) = rx.recv_timeout(Duration::from_secs(5)) else { panic!("no answer") };
         assert!(r.ok, "{:?}", r.error);
         r.data.unwrap()
@@ -901,7 +941,7 @@ mod tests {
         let log = EventLog::open(&d.join("events"), 1).unwrap();
         let server = Server::new(Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), log, Err("no tasks".into()), "t".into(), "t".into(), d.clone());
         server.keys_gen.fetch_add(1, Ordering::SeqCst);
-        let mut st = Standing { name: CLIENT_DESKTOP.into(), waiting: None, proven_key: Arc::new(Mutex::new(Some("K1".into()))), seen_gen: 0, proven: Arc::new(AtomicBool::new(true)), hook: None };
+        let mut st = Standing { name: CLIENT_DESKTOP.into(), waiting: None, proven_key: Arc::new(Mutex::new(Some("K1".into()))), seen_gen: 0, proven: Arc::new(AtomicBool::new(true)), hook: None, events: Arc::default() };
         let (tx, rx) = mpsc::channel();
         let s = server.clone();
         std::thread::spawn(move || {

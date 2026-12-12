@@ -472,10 +472,12 @@ impl Tasks {
         // deleting stays refused while the record cannot be kept (the EM's default: only a stop is let through); the key is asked before `sched`
         let s = self.audit_signer(Class::Refused)?;
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        // the Việc is read before the delete: the run's root is gone after it, and so is the link
+        let corr = self.store.wfrun_get(id).ok().flatten().and_then(|r| self.corr_of(&r.task_id));
         match self.store.wfrun_delete(id, by, &s) {
             Ok(true) => {
                 self.audit_flush(&s);
-                let _ = self.log.append(None, "wfrun.deleted", json!({ "run": id }));
+                let _ = self.log.append_linked(None, "wfrun.deleted", json!({ "run": id }), corr.as_deref(), None);
                 Ok(())
             }
             Ok(false) => Err(err(ErrorCode::NotFound, format!("no run {id}"))),
@@ -758,11 +760,13 @@ impl Tasks {
         if def.push {
             let note = match self.store.gate_stage_get(&run.id, &sid) {
                 Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
-                Ok(Some(gate)) => match (gate.state, gate.push.and_then(|p| p.url)) {
+                // a push is done when its commit is on origin and nothing is going or wrong (`push_done_now`), whether or not its address cleaned
+                Ok(Some(gate)) => match (gate.state, gate.push.filter(push::push_done_now)) {
                     (GateState::Pending, _) | (GateState::Approved, None) => return Flow::Wait,
                     // not pushing is a normal end: the run goes on
                     (GateState::Rejected, _) => push::NOT_PUSHED.to_string(),
-                    (GateState::Approved, Some(url)) => url,
+                    // the note is the address, else the pushed commit
+                    (GateState::Approved, Some(p)) => p.url.or(p.pushed).unwrap_or_default(),
                 },
                 Ok(None) if self.push_nothing(&run.id, &sid) => push::NOTHING_TO_PUSH.to_string(),
                 Ok(None) => {
@@ -974,7 +978,7 @@ impl Tasks {
                 let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
                 let (skills, missing) = steprun::read_skills(role.skills.as_deref().unwrap_or(&[]), self.store.dir(), home.as_deref());
                 if !missing.is_empty() {
-                    let _ = self.log.append(None, "wfrun.skills_missing", json!({ "run": run.id, "stage": stage.id, "step": step_id, "round": round, "skills": missing }));
+                    let _ = self.log.append_linked(None, "wfrun.skills_missing", json!({ "run": run.id, "stage": stage.id, "step": step_id, "round": round, "skills": missing }), self.corr_of(&root.id).as_deref(), None);
                 }
                 let prompt = steprun::step_prompt(role, &skills, task_text, extra);
                 // The Grant of the root Task, less its `before_run` gate: starting the run took that gate's place.
@@ -1054,7 +1058,7 @@ impl Tasks {
             }
             data["at"] = json!(state);
         }
-        let _ = self.log.append(None, kind, data.clone());
+        let _ = self.log.append_linked(None, kind, data.clone(), self.corr_of(&task.id).as_deref(), None);
         // read again: the progress of the run after this change, not before it. No stages and no trace: the trace holds what the agents wrote
         // (a report, branch names), and `wfrun.get` has it
         let summary = WorkflowRun { stages: vec![], trace: Default::default(), ..self.store.wfrun_get(&run.id).ok().flatten().unwrap_or_else(|| run.clone()) };
@@ -1064,5 +1068,78 @@ impl Tasks {
         data["kind"] = json!(kind);
         data["workflow"] = json!(run.workflow_id);
         self.reaction(data);
+    }
+}
+
+#[cfg(test)]
+mod push_done_tests {
+    use super::*;
+    use crate::host::audit::Signer;
+    use crate::host::eventlog::EventLog;
+    use crate::host::store::{NewRun, RunStageSeed, Store};
+    use crate::host::{NoObserver, RING_BYTES};
+
+    /// A run with one stage that ends in a push gate, approved, and the gate's state: the root and the run.
+    fn rig(name: &str) -> (Arc<Tasks>, Task, WorkflowRun, Gate, std::path::PathBuf) {
+        let d = std::env::temp_dir().join(format!("iketerm-pushdone-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let log = EventLog::open(&d.join("events"), 1).unwrap();
+        let t = Tasks::new(Store::open(&d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        let root = t.create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: "/tmp/r".into(), repo: None, legacy: None, grant: None }).unwrap();
+        let stages = [RunStageSeed { id: "s1".into(), name: "Ship".into(), manual: false, steps: vec![] }];
+        let run = t.store.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &Signer::test()).unwrap();
+        let (gate, _) = t.store.gate_ensure_stage(&root.id, &run.id, "s1", "Push", Some(&PushGate { branch: "fix/x".into(), pushing: true, ..Default::default() })).unwrap();
+        let p = PushGate { branch: "fix/x".into(), pushing: true, ..Default::default() };
+        assert!(t.store.gate_decide_push(&gate.id, GateState::Approved, "desktop", &p, &Signer::test()).unwrap());
+        (t, root, run, gate, d)
+    }
+
+    fn set(t: &Tasks, gate: &Gate, f: impl Fn(&mut PushGate)) {
+        let mut p = t.store.gate_get(&gate.id).unwrap().unwrap().push.unwrap();
+        f(&mut p);
+        assert!(t.store.gate_push_set(&gate.id, &p).unwrap());
+    }
+
+    fn stage_def() -> Stage {
+        Stage { id: "s1".into(), name: "Ship".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![], fix_loop: None, gate: String::new(), push: true }
+    }
+
+    fn finish(t: &Tasks, root: &Task, run: &WorkflowRun) -> Flow {
+        let mut stages = t.store.wfrun_get(&run.id).unwrap().unwrap().stages;
+        t.finish_stage(root, run, &mut stages, 0, &stage_def(), &mut RunTrace::default(), &[])
+    }
+
+    fn note(t: &Tasks, run: &WorkflowRun) -> Option<String> {
+        t.store.wfrun_get(&run.id).unwrap().unwrap().stages[0].note.clone()
+    }
+
+    /// AC13f: a push whose pull request address did not clean (the gate holds none) is done all the same: the stage ends, with the pushed commit
+    /// as its note, and a retry makes no second pull request.
+    #[test]
+    fn a_push_whose_address_does_not_clean_is_still_done() {
+        let (t, root, run, gate, d) = rig("done");
+        // going: the stage waits; failed (the commit is on origin, the pull request was not made): it waits
+        set(&t, &gate, |p| p.pushed = Some("abc1234".into()));
+        assert!(matches!(finish(&t, &root, &run), Flow::Wait), "pushing");
+        set(&t, &gate, |p| (p.pushing, p.error) = (false, Some("no forge".into())));
+        assert!(matches!(finish(&t, &root, &run), Flow::Wait), "failed");
+        // done, with no address
+        set(&t, &gate, |p| p.error = None);
+        let p = t.store.gate_get(&gate.id).unwrap().unwrap().push.unwrap();
+        assert!(p.url.is_none() && push::push_done_now(&p));
+        assert!(matches!(finish(&t, &root, &run), Flow::Next), "the run goes on");
+        assert_eq!(note(&t, &run).as_deref(), Some("abc1234"), "the note is the pushed commit");
+        // done, with its address: the note is the address
+        set(&t, &gate, |p| p.url = Some("https://h/o/r/pull/1".into()));
+        assert!(matches!(finish(&t, &root, &run), Flow::Next));
+        assert_eq!(note(&t, &run).as_deref(), Some("https://h/o/r/pull/1"));
+        // the retry answers a done gate with nothing to retry and changes nothing: no push is started, so no second pull request
+        set(&t, &gate, |p| p.url = None);
+        let before = t.store.gate_get(&gate.id).unwrap().unwrap();
+        let e = t.gate_push_retry(&gate.id, CLIENT_DESKTOP).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgs, "{}", e.message);
+        assert_eq!(t.store.gate_get(&gate.id).unwrap().unwrap(), before, "the gate is as it was: not pushing again");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

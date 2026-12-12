@@ -13,12 +13,17 @@ mod api;
 mod audit;
 mod engine;
 mod evals;
+mod item_view;
+#[cfg(test)]
+pub(in crate::host) use item_view::hold::events_in;
 mod items;
 pub use items::ItemDecider;
 #[cfg(test)]
 mod items_tests;
 #[cfg(test)]
 mod audit_tests;
+#[cfg(test)]
+mod item_view_tests;
 #[cfg(test)]
 mod engine_tests;
 mod monitors;
@@ -227,6 +232,13 @@ impl Tasks {
         rx
     }
 
+    /// The Việc a Lượt giao belongs to, which is the `corr` of its events (V1-1, and since IKE-308 of its gates, Plans and runs too); none for a
+    /// Lượt giao that is not linked. It takes the store's mutex, which is not re-entrant: call it where the store's mutex is not held (an `announce_*`
+    /// never is: the mutex lives inside `Store`'s methods).
+    pub(super) fn corr_of(&self, task: &str) -> Option<String> {
+        self.store.item_of_task(task).ok().flatten()
+    }
+
     /// Log and push one change. The log entry holds ids, states and the title, never the prompt.
     fn announce(&self, kind: &str, task: &Task, execution: Option<&Execution>) {
         self.announce_with(kind, task, execution, None);
@@ -261,7 +273,7 @@ impl Tasks {
             _ => {}
         }
         // a Lượt giao of a Việc: its events carry the Việc id as `corr` (V1-1); an unlinked one has no `corr` key
-        let corr = self.store.item_of_task(&task.id).ok().flatten();
+        let corr = self.corr_of(&task.id);
         let _ = self.log.append_linked(execution.map(|e| e.session.as_str()), kind, data, corr.as_deref(), None);
         // Without the prompt: it can be large, and a push goes to every watcher; `task.get` has it.
         let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: execution.cloned().map(|e| Box::new(without_result(e))), gate: None, plan: None, run: None };
@@ -576,7 +588,7 @@ impl Tasks {
             data["gate"]["run"] = json!(gate.run);
             data["push"] = json!({ "branch": p.branch, "head": p.head, "remote": p.remote, "ci": p.ci, "rev": p.rev });
         }
-        let _ = self.log.append(None, kind, data);
+        let _ = self.log.append_linked(None, kind, data, self.corr_of(&task.id).as_deref(), None);
         let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: Some(Box::new(gate.clone())), plan: None, run: None };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
     }
@@ -864,7 +876,7 @@ impl Tasks {
             RunEvent::Limit { kind, resets_at } => (ExecutionPatch { limit_kind: Some(kind), limit_resets_at: resets_at, ..Default::default() }, "execution.limit", None),
             RunEvent::EnvDropped { names } => {
                 let _ = self.store.execution_env_dropped_set(id, &names);
-                let corr = self.store.item_of_task(&e.task_id).ok().flatten();
+                let corr = self.corr_of(&e.task_id);
                 let _ = self.log.append_linked(Some(e.session.as_str()), "execution.env_dropped", json!({ "execution": id, "count": names.len() }), corr.as_deref(), None);
                 return;
             }

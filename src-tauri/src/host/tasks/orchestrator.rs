@@ -480,7 +480,7 @@ impl Tasks {
             data["step"] = json!(key);
             data["stepState"] = json!(state);
         }
-        let _ = self.log.append(None, kind, data);
+        let _ = self.log.append_linked(None, kind, data, self.corr_of(&task.id).as_deref(), None);
         let summary = Plan { steps: vec![], ..plan.clone() };
         let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: None, plan: Some(Box::new(summary)), run: None };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());

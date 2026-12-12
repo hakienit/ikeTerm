@@ -1,7 +1,7 @@
 //! The Việc on the host (IKE-305, docs/v1-work-item-spec.md section 8.3 and 8.7): a piece of work with a status of its own, which Lượt giao
 //! may be linked to. These types appear only in the new `item.*` commands and their answers, which only a client with the cap
 //! `work_items` sends. Every args type refuses a field it does not know, so a guard field of a newer Desktop is never silently dropped.
-use super::task::text_enum;
+use super::task::{text_enum, ExecutionDesired, ExecutionObserved, GateKind, GateState, PlanState, RunMode, RunOutcome, RunPhase, RunState, StepState, TaskDesired, TaskObserved};
 use serde::{Deserialize, Serialize};
 
 text_enum!(
@@ -199,4 +199,226 @@ pub struct ItemListOk {
     /// Set when the page was cut to fit one answer: ask the next page `before` this id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+}
+
+// ---- the read model of a Việc (IKE-308, docs/v1-3-read-model-spec.md 9.3): three Desktop-only reads under the cap `item.view`. Every type is an
+// allow-list: none holds a prompt, a grant, a result, a session, an environment value, a step prompt, a push title or body, a commit or a path.
+
+text_enum!(
+    /// Why a Việc needs the owner now (computed on read, never stored): a pending gate, a Plan awaiting approval, a failed newest Lượt giao, a
+    /// lần chạy waiting for a person.
+    ItemNeed { GatePending = "gate_pending", PlanProposed = "plan_proposed", Failed = "failed", Waiting = "waiting" }
+);
+
+/// A page of the lines of the event log whose `corr` is the Việc id, newest first. `limit` is 50 when absent, 1 to 200; `before` is the `seq`
+/// of the oldest line of the page before.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ItemEvents {
+    pub item: String,
+    #[serde(default)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    pub before: Option<u64>,
+}
+
+/// What a Việc cost, as the sum of its cost records and the lần chạy still going. `pruned`: recorded lần chạy no longer in the chain.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemCost {
+    pub usd: f64,
+    pub runs: u32,
+    pub costed: u32,
+    pub pruned: u32,
+    /// The part of `usd` that belongs to `pruned`; set in the detail only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pruned_usd: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemRunBrief {
+    pub id: String,
+    pub attempt: u32,
+    pub observed: ExecutionObserved,
+    pub outcome: Option<RunOutcome>,
+    pub run_phase: Option<RunPhase>,
+    pub failure: Option<String>,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemWfBrief {
+    pub id: String,
+    pub state: RunState,
+}
+
+/// The newest linked root Lượt giao of a Việc: its effective state, its newest lần chạy and, when it roots a lần chạy quy trình, that run.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemNewest {
+    pub task: String,
+    pub state: TaskObserved,
+    pub created_at: String,
+    pub execution: Option<ItemRunBrief>,
+    pub run: Option<ItemWfBrief>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemCard {
+    pub item: WorkItem,
+    pub newest: Option<ItemNewest>,
+    pub linked: u32,
+    pub needs_you: bool,
+    pub why: Vec<ItemNeed>,
+    pub cost: ItemCost,
+    pub pr: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemBoardOk {
+    pub cards: Vec<ItemCard>,
+    /// Set when the page was cut to fit one answer: ask the next page `before` this id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainTask {
+    pub id: String,
+    pub title: String,
+    pub desired: TaskDesired,
+    pub state: TaskObserved,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// A lần chạy of the chain. `cost_usd` is what this Việc counts for it: the amount in its cost record once ended, its cost so far while it goes.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainRun {
+    pub id: String,
+    pub task: String,
+    pub attempt: u32,
+    pub desired: ExecutionDesired,
+    pub observed: ExecutionObserved,
+    pub outcome: Option<RunOutcome>,
+    pub run_phase: Option<RunPhase>,
+    pub mode: RunMode,
+    pub runtime: String,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    pub exit_code: Option<i32>,
+    pub cost_usd: Option<f64>,
+    pub turns: Option<u32>,
+    pub failure: Option<String>,
+    pub limit_kind: Option<String>,
+    pub limit_resets_at: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainStep {
+    pub key: String,
+    pub title: String,
+    pub state: StepState,
+    pub gate: bool,
+    pub task: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainPlan {
+    pub id: String,
+    pub task: String,
+    pub state: PlanState,
+    pub created_at: String,
+    pub steps: Vec<ChainStep>,
+    pub steps_cut: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainPush {
+    pub branch: String,
+    pub url: Option<String>,
+    pub pushing: bool,
+    pub blocked: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainGate {
+    pub id: String,
+    pub task: String,
+    pub kind: GateKind,
+    pub state: GateState,
+    pub execution: Option<String>,
+    pub created_at: String,
+    pub decided_at: Option<String>,
+    pub decided_by: Option<String>,
+    pub run: Option<String>,
+    pub stage: Option<String>,
+    pub label: Option<String>,
+    pub push: Option<ChainPush>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainStage {
+    pub id: String,
+    pub state: StepState,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainWfRun {
+    pub id: String,
+    pub name: String,
+    pub state: RunState,
+    pub task: String,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    pub stages: Vec<ChainStage>,
+}
+
+/// A pull request address of the chain. `task` none: the address kept on the Việc from a Lượt giao that was deleted with its run.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemPr {
+    pub task: Option<String>,
+    pub url: String,
+    pub at: Option<String>,
+}
+
+/// The detail of one Việc. `card.item` is the Việc as `item.get` gives it (description and criteria included); `card.cost.pruned_usd` is set.
+/// `cut` names the lists that a cap or the frame cut (`tasks`, `runs`, `plans`, `gates`, `wfruns`, `prs`). `diff_task` is the Lượt giao whose
+/// folder the Desktop passes to `review.read` and `review.diff`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemDetailOk {
+    pub card: ItemCard,
+    pub tasks: Vec<ChainTask>,
+    pub runs: Vec<ChainRun>,
+    pub plans: Vec<ChainPlan>,
+    pub gates: Vec<ChainGate>,
+    pub wfruns: Vec<ChainWfRun>,
+    pub prs: Vec<ItemPr>,
+    pub diff_task: Option<String>,
+    pub cut: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemEventsOk {
+    pub events: Vec<serde_json::Value>,
+    /// Set when more lines remain or the page was cut: ask the next page `before` this `seq`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
 }

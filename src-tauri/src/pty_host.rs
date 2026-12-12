@@ -82,6 +82,47 @@ fn failed(e: crate::host::client::ClientError) -> String {
     }
 }
 
+/// An error of one of the 14 Việc commands, as the page gets it (IKE-308, docs/v1-3-read-model-spec.md 9.6): the code beside the message, so the
+/// page tells "the Việc changed" from "refused" without matching on text. `code` is the host's `ErrorCode` in its wire form (`exists`, `forbidden`,
+/// `invalid_args`, `not_found`, `internal`, ...), or one of the Desktop's own: `host_too_old` (the host lacks the cap), `not_local` (a remote host
+/// was named), `no_host` (no host, or the link is lost), `proto_mismatch`. `failed()` stays as it is for every other command: their callers expect text.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HostError {
+    pub code: String,
+    pub message: String,
+}
+
+fn code_of(c: ErrorCode) -> String {
+    serde_json::to_value(c).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "internal".into())
+}
+
+fn host_error(code: &str, message: String) -> HostError {
+    HostError { code: code.into(), message }
+}
+
+/// `failed` that keeps the host's code. A host of another protocol keeps the explanation `failed` gives.
+fn coded(e: crate::host::client::ClientError) -> HostError {
+    use crate::host::client::ClientError::*;
+    match e {
+        NoHost(m) | Io(m) => host_error("no_host", m),
+        Rejected(b) if b.code == ErrorCode::ProtoMismatch => HostError { code: code_of(b.code), message: failed(Rejected(b)) },
+        Rejected(b) | Failed(b) => HostError { code: code_of(b.code), message: b.message },
+    }
+}
+
+fn not_local() -> HostError {
+    host_error("not_local", crate::lang::tr("Việc chỉ có trên host của máy này", "Việc are kept by this machine's host only"))
+}
+
+/// A call that names a host other than this machine's sends no frame and never makes a link to that host.
+fn local_only(host_id: Option<&str>) -> Result<(), HostError> {
+    match host_id {
+        None | Some("") | Some(LOCAL) => Ok(()),
+        Some(_) => Err(not_local()),
+    }
+}
+
 /// The files whose removal lets a Desktop that cannot prove itself to its host of this machine start again (docs/desktop-identity-spec.md
 /// section 9): the list of Desktops, and for a key that is damaged also the key (a damaged key is never replaced). Empty when the state is
 /// not one of those.
@@ -469,6 +510,94 @@ impl LinkCore {
             crate::host::client::ClientError::Failed(b) if b.code == ErrorCode::Forbidden && (b.message == crate::host::roles::NOT_ACCEPTED || self.client.proof != crate::host::client::Proof::Accepted) => not_accepted_text(),
             _ => failed(e),
         }
+    }
+
+    /// The Việc commands and the audit reads (IKE-308): this machine's host only, the cap first, then one call with the arguments untouched. The
+    /// host takes the decider from the key this connection proved, so none is sent. A host without the cap gets no frame.
+    fn viec<T: serde::de::DeserializeOwned>(&self, cap: &str, cmd: Command) -> Result<T, HostError> {
+        self.viec_ready(cap)?;
+        self.client.call::<T>(cmd).map_err(coded)
+    }
+
+    /// `viec` for the reads of the read model: a host without the cap `item.view` answers "absent" (`None`), as `events_page` does, so the page can
+    /// fall back to `item.list` and `item.get`.
+    fn view<T: serde::de::DeserializeOwned>(&self, cmd: Command) -> Result<Option<T>, HostError> {
+        self.viec_local()?;
+        if !self.client.hello.caps.iter().any(|c| c == CAP_ITEM_VIEW) {
+            return Ok(None);
+        }
+        self.client.call::<T>(cmd).map(Some).map_err(coded)
+    }
+
+    /// The link is up and the host is this machine's.
+    fn viec_local(&self) -> Result<(), HostError> {
+        self.check().map_err(|m| host_error("no_host", m))?;
+        if self.remote() {
+            return Err(not_local());
+        }
+        Ok(())
+    }
+
+    fn viec_ready(&self, cap: &str) -> Result<(), HostError> {
+        self.viec_local()?;
+        if !self.client.hello.caps.iter().any(|c| c == cap) {
+            return Err(host_error(
+                "host_too_old",
+                if cap == CAP_AUDIT {
+                    crate::lang::tr(
+                        "host này chưa có bản ghi quyết định; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                        "this host has no record of decisions yet; stop the terminals and open ikeTerm again to run a new host",
+                    )
+                } else {
+                    crate::lang::tr("host này chưa có Việc; dừng các terminal rồi mở lại ikeTerm để chạy host mới", "this host has no Việc yet; stop the terminals and open ikeTerm again to run a new host")
+                },
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn item_create(&self, a: ItemCreate) -> Result<ItemOk, HostError> {
+        self.viec(CAP_WORK_ITEMS, Command::ItemCreate(a))
+    }
+    pub fn item_get(&self, a: ItemGet) -> Result<ItemOk, HostError> {
+        self.viec(CAP_WORK_ITEMS, Command::ItemGet(a))
+    }
+    pub fn item_list(&self, a: ItemList) -> Result<ItemListOk, HostError> {
+        self.viec(CAP_WORK_ITEMS, Command::ItemList(a))
+    }
+    pub fn item_edit(&self, a: ItemEdit) -> Result<ItemOk, HostError> {
+        self.viec(CAP_WORK_ITEMS, Command::ItemEdit(a))
+    }
+    pub fn item_move(&self, a: ItemMove) -> Result<ItemOk, HostError> {
+        self.viec(CAP_WORK_ITEMS, Command::ItemMove(a))
+    }
+    pub fn item_close(&self, a: ItemClose) -> Result<ItemOk, HostError> {
+        self.viec(CAP_WORK_ITEMS, Command::ItemClose(a))
+    }
+    pub fn item_block(&self, a: ItemBlock) -> Result<ItemOk, HostError> {
+        self.viec(CAP_WORK_ITEMS, Command::ItemBlock(a))
+    }
+    pub fn item_link(&self, a: ItemLink) -> Result<ItemOk, HostError> {
+        self.viec(CAP_WORK_ITEMS, Command::ItemLink(a))
+    }
+    /// The host answers `{}`, which does not decode as `()`: it is read as `Empty`, and the page gets nothing.
+    pub fn item_unlink(&self, a: ItemUnlink) -> Result<(), HostError> {
+        self.viec::<Empty>(CAP_WORK_ITEMS, Command::ItemUnlink(a)).map(|_| ())
+    }
+    pub fn item_board(&self, a: ItemList) -> Result<Option<ItemBoardOk>, HostError> {
+        self.view(Command::ItemBoard(a))
+    }
+    pub fn item_detail(&self, a: ItemGet) -> Result<Option<ItemDetailOk>, HostError> {
+        self.view(Command::ItemDetail(a))
+    }
+    pub fn item_events(&self, a: ItemEvents) -> Result<Option<ItemEventsOk>, HostError> {
+        self.view(Command::ItemEvents(a))
+    }
+    pub fn audit_list(&self, a: crate::host_proto::audit::AuditList) -> Result<crate::host_proto::audit::AuditListOk, HostError> {
+        self.viec(CAP_AUDIT, Command::AuditList(a))
+    }
+    pub fn audit_verify(&self) -> Result<crate::host_proto::audit::AuditVerifyOk, HostError> {
+        self.viec(CAP_AUDIT, Command::AuditVerify(Empty {}))
     }
 
     fn check(&self) -> Result<(), String> {
@@ -1802,6 +1931,72 @@ pub fn quit_app(app: AppHandle, link: State<HostLink>, keep: bool) {
     app.exit(0);
 }
 
+// ---- the Việc and the audit record (IKE-308): typed commands, this machine's host only. The first line of each is `local`, which refuses a named
+// remote host before any link is made to it (D-J); the page calls `invoke("host_item_move", { hostId, args: { id, to, shownStatus, shownRev } })`.
+
+fn local(link: &HostLink, host_id: Option<&str>) -> Result<Arc<LinkCore>, HostError> {
+    local_only(host_id)?;
+    link.core_for(None).map_err(|m| host_error("no_host", m))
+}
+
+#[tauri::command(async)]
+pub fn host_item_create(link: State<HostLink>, host_id: Option<String>, args: ItemCreate) -> Result<ItemOk, HostError> {
+    local(&link, host_id.as_deref())?.item_create(args)
+}
+#[tauri::command(async)]
+pub fn host_item_get(link: State<HostLink>, host_id: Option<String>, args: ItemGet) -> Result<ItemOk, HostError> {
+    local(&link, host_id.as_deref())?.item_get(args)
+}
+#[tauri::command(async)]
+pub fn host_item_list(link: State<HostLink>, host_id: Option<String>, args: ItemList) -> Result<ItemListOk, HostError> {
+    local(&link, host_id.as_deref())?.item_list(args)
+}
+#[tauri::command(async)]
+pub fn host_item_edit(link: State<HostLink>, host_id: Option<String>, args: ItemEdit) -> Result<ItemOk, HostError> {
+    local(&link, host_id.as_deref())?.item_edit(args)
+}
+#[tauri::command(async)]
+pub fn host_item_move(link: State<HostLink>, host_id: Option<String>, args: ItemMove) -> Result<ItemOk, HostError> {
+    local(&link, host_id.as_deref())?.item_move(args)
+}
+#[tauri::command(async)]
+pub fn host_item_close(link: State<HostLink>, host_id: Option<String>, args: ItemClose) -> Result<ItemOk, HostError> {
+    local(&link, host_id.as_deref())?.item_close(args)
+}
+#[tauri::command(async)]
+pub fn host_item_block(link: State<HostLink>, host_id: Option<String>, args: ItemBlock) -> Result<ItemOk, HostError> {
+    local(&link, host_id.as_deref())?.item_block(args)
+}
+#[tauri::command(async)]
+pub fn host_item_link(link: State<HostLink>, host_id: Option<String>, args: ItemLink) -> Result<ItemOk, HostError> {
+    local(&link, host_id.as_deref())?.item_link(args)
+}
+#[tauri::command(async)]
+pub fn host_item_unlink(link: State<HostLink>, host_id: Option<String>, args: ItemUnlink) -> Result<(), HostError> {
+    local(&link, host_id.as_deref())?.item_unlink(args)
+}
+/// `None`: a host before the read model, which has no cap `item.view` (the page falls back to `host_item_list` and `host_item_get`).
+#[tauri::command(async)]
+pub fn host_item_board(link: State<HostLink>, host_id: Option<String>, args: ItemList) -> Result<Option<ItemBoardOk>, HostError> {
+    local(&link, host_id.as_deref())?.item_board(args)
+}
+#[tauri::command(async)]
+pub fn host_item_detail(link: State<HostLink>, host_id: Option<String>, args: ItemGet) -> Result<Option<ItemDetailOk>, HostError> {
+    local(&link, host_id.as_deref())?.item_detail(args)
+}
+#[tauri::command(async)]
+pub fn host_item_events(link: State<HostLink>, host_id: Option<String>, args: ItemEvents) -> Result<Option<ItemEventsOk>, HostError> {
+    local(&link, host_id.as_deref())?.item_events(args)
+}
+#[tauri::command(async)]
+pub fn host_audit_list(link: State<HostLink>, host_id: Option<String>, args: crate::host_proto::audit::AuditList) -> Result<crate::host_proto::audit::AuditListOk, HostError> {
+    local(&link, host_id.as_deref())?.audit_list(args)
+}
+#[tauri::command(async)]
+pub fn host_audit_verify(link: State<HostLink>, host_id: Option<String>) -> Result<crate::host_proto::audit::AuditVerifyOk, HostError> {
+    local(&link, host_id.as_deref())?.audit_verify()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2453,5 +2648,294 @@ mod tests {
             assert!(heard.iter().any(|h| h == name), "{name} not sent: {heard:?}");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+    // ---- the Việc commands through the link (IKE-308) ----
+
+    /// A host that lists `caps`, answers each command with `answer(wire name, args)` and records every command it is sent as `{ cmd, args }`.
+    /// It is the host of a release with those caps: it knows nothing else.
+    fn fake_host(name: &str, caps: &[&str], answer: impl Fn(&str, &Value) -> Result<Value, ErrorBody> + Send + 'static) -> (std::path::PathBuf, Arc<Mutex<Vec<Value>>>) {
+        use interprocess::local_socket::traits::{Listener as _, Stream as _};
+        let d = dir(name);
+        let listener = crate::host::transport::listen(&d).unwrap();
+        crate::host_proto::auth::write_host_info(&d, &crate::host_proto::auth::HostInfo { proto: PROTO, pid: 4242, token: "t".repeat(32), started_at: "x".into(), version: "0.0.30".into(), host_uid: None }).unwrap();
+        let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let log = heard.clone();
+        let mut caps: Vec<String> = caps.iter().map(|c| c.to_string()).collect();
+        caps.push(CAP_DESKTOP_PROOF.into());
+        std::thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(30);
+            let stream = loop {
+                match listener.accept() {
+                    Ok(s) => break s,
+                    Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+                    Err(_) => return,
+                }
+            };
+            let _ = stream.set_nonblocking(false);
+            while let Ok(Some(Frame::Req(Request { id, cmd }))) = read_frame(&mut &stream) {
+                let wire = serde_json::to_value(&cmd).unwrap();
+                let name = wire["cmd"].as_str().unwrap_or("?").to_string();
+                log.lock().unwrap().push(wire.clone());
+                let res = match cmd {
+                    Command::Hello(_) => Ok(json!({ "proto": PROTO, "hostVersion": "0.0.30", "pid": 4242, "sessions": [], "caps": caps, "runtimes": [], "nonce": "n" })),
+                    Command::DesktopProve(_) => Ok(json!({ "accepted": true })),
+                    _ => answer(&name, &wire["args"]),
+                };
+                let frame = match res {
+                    Ok(data) => Response { id, ok: true, data: Some(data), error: None },
+                    Err(e) => Response::from_error(id, e),
+                };
+                if write_frame(&mut &stream, &Frame::Res(frame)).is_err() {
+                    break;
+                }
+            }
+        });
+        (d, heard)
+    }
+
+    fn a_viec() -> WorkItem {
+        WorkItem {
+            id: "wi-0123456789ab".into(),
+            key: "VIEC-1".into(),
+            item_type: ItemType::Task,
+            parent: None,
+            title: "t".into(),
+            description: String::new(),
+            criteria: String::new(),
+            status: ItemStatus::Todo,
+            rev: 1,
+            priority: 0,
+            labels: vec![],
+            assignee: None,
+            source: None,
+            blocked: false,
+            blocked_reason: None,
+            repo: None,
+            repo_id: None,
+            decided_by: "desktop".into(),
+            decider_id: "f".repeat(64),
+            decided_at: "x".into(),
+            created_at: "x".into(),
+            updated_at: "x".into(),
+        }
+    }
+
+    fn audit_flag() -> crate::host_proto::audit::AuditFlag {
+        crate::host_proto::audit::AuditFlag { tamper_evident: true, reasons: vec![], key_kind: "keychain".into() }
+    }
+
+    /// What a host of this step answers, by wire name (the `{}` of `item.unlink` included).
+    fn viec_answers(name: &str, _args: &Value) -> Result<Value, ErrorBody> {
+        let item = serde_json::to_value(a_viec()).unwrap();
+        let card = ItemCard { item: a_viec(), newest: None, linked: 0, needs_you: false, why: vec![], cost: ItemCost::default(), pr: None };
+        Ok(match name {
+            "item.create" | "item.get" | "item.edit" | "item.move" | "item.close" | "item.block" | "item.link" => json!({ "item": item }),
+            "item.list" => json!({ "items": [item] }),
+            "item.board" => json!({ "cards": [card] }),
+            "item.detail" => serde_json::to_value(ItemDetailOk { card, tasks: vec![], runs: vec![], plans: vec![], gates: vec![], wfruns: vec![], prs: vec![], diff_task: None, cut: vec![] }).unwrap(),
+            "item.events" => json!({ "events": [{ "seq": 3 }], "next": 3 }),
+            "audit.list" => serde_json::to_value(crate::host_proto::audit::AuditListOk { rows: vec![], next: Some(4), flag: audit_flag() }).unwrap(),
+            "audit.verify" => serde_json::to_value(crate::host_proto::audit::AuditVerifyOk { status: crate::host_proto::audit::AuditStatus::Ok, rows: 1, unchained: 0, first_bad: None, why: None, ranges: vec![], limits: vec![], flag: audit_flag() }).unwrap(),
+            _ => json!({}),
+        })
+    }
+
+    const VIEC_CAPS: [&str; 3] = [CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW];
+
+    fn linked_to(d: &std::path::Path) -> Arc<LinkCore> {
+        LinkCore::start(HostClient::connect(d).unwrap(), Arc::new(Page::default()), false)
+    }
+
+    /// AC28: each of the 14 commands goes out once, under its wire name, with its arguments as they were given (`shownStatus` and `shownRev`
+    /// included; `audit.list` with all five), nothing is sent before it and no decider with it; the answer is decoded, and the unlink's `{}` is `()`.
+    #[test]
+    fn each_viec_command_is_forwarded_once_untouched_under_its_name() {
+        let (d, heard) = fake_host("v-fwd", &VIEC_CAPS, viec_answers);
+        let core = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        let mut n = 0;
+        let mut sent = |name: &str, args: Value| {
+            n += 1;
+            let h = heard.lock().unwrap();
+            assert_eq!(h.len(), base + n, "one frame for each call, and none read before a write: {h:?}");
+            assert_eq!(h[base + n - 1], json!({ "cmd": name, "args": args }), "{name}");
+            assert!(!h[base + n - 1].to_string().contains("\"decide"), "{name}: the layer sends no decider key");
+        };
+        let create = ItemCreate { title: "t".into(), item_type: ItemType::Bug, description: "d".into(), criteria: "c".into(), status: Some(ItemStatus::Todo), parent: Some("wi-p".into()), priority: Some(2), labels: vec!["a".into()], assignee: Some("x".into()), source: None, repo: Some("/r".into()) };
+        assert_eq!(core.item_create(create.clone()).unwrap().item.id, "wi-0123456789ab");
+        sent("item.create", serde_json::to_value(&create).unwrap());
+        core.item_get(ItemGet { id: "wi-1".into() }).unwrap();
+        sent("item.get", json!({ "id": "wi-1" }));
+        assert_eq!(core.item_list(ItemList { status: Some(ItemStatus::Doing), parent: Some("wi-p".into()), limit: Some(20), before: Some("wi-9".into()) }).unwrap().items.len(), 1);
+        sent("item.list", json!({ "status": "doing", "parent": "wi-p", "limit": 20, "before": "wi-9" }));
+        let edit = ItemEdit { id: "wi-1".into(), title: Some("n".into()), clear: vec!["repo".into()], ..Default::default() };
+        core.item_edit(edit.clone()).unwrap();
+        sent("item.edit", serde_json::to_value(&edit).unwrap());
+        core.item_move(ItemMove { id: "wi-1".into(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: 3 }).unwrap();
+        sent("item.move", json!({ "id": "wi-1", "to": "doing", "shownStatus": "todo", "shownRev": 3 }));
+        core.item_close(ItemClose { id: "wi-1".into(), shown_status: ItemStatus::Doing, shown_rev: 4 }).unwrap();
+        sent("item.close", json!({ "id": "wi-1", "shownStatus": "doing", "shownRev": 4 }));
+        core.item_block(ItemBlock { id: "wi-1".into(), blocked: true, reason: Some("why".into()) }).unwrap();
+        sent("item.block", json!({ "id": "wi-1", "blocked": true, "reason": "why" }));
+        core.item_link(ItemLink { item: "wi-1".into(), task: "tk-1".into() }).unwrap();
+        sent("item.link", json!({ "item": "wi-1", "task": "tk-1" }));
+        core.item_unlink(ItemUnlink { task: "tk-1".into() }).expect("the host's `{}` is read as nothing, not as an error");
+        sent("item.unlink", json!({ "task": "tk-1" }));
+        let ask = ItemList { limit: Some(5), ..Default::default() };
+        assert_eq!(core.item_board(ask.clone()).unwrap().map(|b| b.cards.len()), Some(1));
+        sent("item.board", serde_json::to_value(&ask).unwrap());
+        assert!(core.item_detail(ItemGet { id: "wi-1".into() }).unwrap().is_some());
+        sent("item.detail", json!({ "id": "wi-1" }));
+        assert_eq!(core.item_events(ItemEvents { item: "wi-1".into(), limit: Some(10), before: Some(8) }).unwrap().and_then(|e| e.next), Some(3));
+        sent("item.events", json!({ "item": "wi-1", "limit": 10, "before": 8 }));
+        let a = crate::host_proto::audit::AuditList { limit: Some(20), before: Some(9), item: Some("wi-1".into()), target: Some("gt-1".into()), kind: Some("gate.decided".into()) };
+        assert_eq!(core.audit_list(a).unwrap().next, Some(4));
+        sent("audit.list", json!({ "limit": 20, "before": 9, "item": "wi-1", "target": "gt-1", "kind": "gate.decided" }));
+        assert_eq!(core.audit_verify().unwrap().rows, 1);
+        sent("audit.verify", json!({}));
+        assert_eq!(n, 14, "the 14 commands");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC29 (a host with none of the caps): a write or an audit read fails with a message in the app's language and the code `host_too_old`, the
+    /// three reads answer "absent", and the host saw no frame but the handshake.
+    #[test]
+    fn without_the_cap_writes_fail_and_reads_are_absent_and_no_frame_is_sent() {
+        let (d, heard) = fake_host("v-nocap", &[], viec_answers);
+        let core = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        let old = |e: HostError| {
+            assert_eq!(e.code, "host_too_old");
+            assert!(e.message.contains("Việc") || e.message.contains("quyết định") || e.message.contains("decisions"), "{}", e.message);
+        };
+        old(core.item_create(ItemCreate { title: "t".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }).unwrap_err());
+        old(core.item_get(ItemGet { id: "x".into() }).unwrap_err());
+        old(core.item_list(ItemList::default()).unwrap_err());
+        old(core.item_edit(ItemEdit::default()).unwrap_err());
+        old(core.item_move(ItemMove { id: "x".into(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: 1 }).unwrap_err());
+        old(core.item_close(ItemClose { id: "x".into(), shown_status: ItemStatus::Doing, shown_rev: 1 }).unwrap_err());
+        old(core.item_block(ItemBlock { id: "x".into(), blocked: false, reason: None }).unwrap_err());
+        old(core.item_link(ItemLink { item: "x".into(), task: "y".into() }).unwrap_err());
+        old(core.item_unlink(ItemUnlink { task: "y".into() }).unwrap_err());
+        old(core.audit_list(Default::default()).unwrap_err());
+        old(core.audit_verify().unwrap_err());
+        assert_eq!(core.item_board(ItemList::default()).unwrap(), None);
+        assert_eq!(core.item_detail(ItemGet { id: "x".into() }).unwrap(), None);
+        assert_eq!(core.item_events(ItemEvents { item: "x".into(), limit: None, before: None }).unwrap(), None);
+        assert_eq!(heard.lock().unwrap().len(), base, "no frame was sent");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC35 (the Desktop's side): against a host of V1-2 (`work_items` and `audit`, no `item.view`), the Việc commands work, the three reads answer
+    /// "absent" with no frame sent, and the audit reads work.
+    #[test]
+    fn a_new_desktop_against_an_old_host_that_has_the_viec_but_no_read_model_keeps_working() {
+        let (d, heard) = fake_host("v-v12", &[CAP_WORK_ITEMS, CAP_AUDIT], viec_answers);
+        let core = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        assert_eq!(core.item_get(ItemGet { id: "wi-1".into() }).unwrap().item.key, "VIEC-1");
+        assert_eq!(core.item_list(ItemList::default()).unwrap().items.len(), 1);
+        assert_eq!(core.audit_verify().unwrap().rows, 1);
+        assert_eq!(core.item_board(ItemList::default()).unwrap(), None);
+        assert_eq!(core.item_detail(ItemGet { id: "wi-1".into() }).unwrap(), None);
+        assert_eq!(core.item_events(ItemEvents { item: "wi-1".into(), limit: None, before: None }).unwrap(), None);
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard[base..].iter().map(|h| h["cmd"].as_str().unwrap()).collect::<Vec<_>>(), ["item.get", "item.list", "audit.verify"], "no read frame went out");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC30: the host's `exists`, `forbidden`, `invalid_args` and `not_found` reach the page as four different codes, each with the host's message;
+    /// a lost link and a host of another protocol have codes of their own.
+    #[test]
+    fn the_hosts_error_codes_reach_the_page_apart() {
+        let (d, _heard) = fake_host("v-codes", &VIEC_CAPS, |name, args| {
+            let id = args["id"].as_str().unwrap_or("");
+            let (code, message) = match (name, id) {
+                ("item.get", "a") => (ErrorCode::Exists, "the Việc changed; look again"),
+                ("item.get", "b") => (ErrorCode::Forbidden, "only an accepted Desktop may change a Việc"),
+                ("item.get", "c") => (ErrorCode::InvalidArgs, "not a valid id"),
+                ("item.get", "d") => (ErrorCode::NotFound, "no such Việc"),
+                _ => return viec_answers(name, args),
+            };
+            Err(ErrorBody { code, message: message.into(), host_proto: None })
+        });
+        let core = linked_to(&d);
+        let got: Vec<(String, String)> = ["a", "b", "c", "d"].iter().map(|id| core.item_get(ItemGet { id: (*id).into() }).unwrap_err()).map(|e| (e.code, e.message)).collect();
+        assert_eq!(
+            got,
+            [("exists", "the Việc changed; look again"), ("forbidden", "only an accepted Desktop may change a Việc"), ("invalid_args", "not a valid id"), ("not_found", "no such Việc")].map(|(c, m)| (c.to_string(), m.to_string()))
+        );
+        let wire = serde_json::to_value(core.item_get(ItemGet { id: "a".into() }).unwrap_err()).unwrap();
+        assert_eq!(wire, json!({ "code": "exists", "message": "the Việc changed; look again" }), "what the page gets");
+        // the other errors
+        assert_eq!(coded(crate::host::client::ClientError::NoHost("no host here".into())), HostError { code: "no_host".into(), message: "no host here".into() });
+        assert_eq!(coded(crate::host::client::ClientError::Io("broken".into())).code, "no_host");
+        let mismatch = coded(crate::host::client::ClientError::Rejected(ErrorBody { code: ErrorCode::ProtoMismatch, message: "x".into(), host_proto: Some(1) }));
+        assert!(mismatch.code == "proto_mismatch" && (mismatch.message.contains("(giao thức 1)") || mismatch.message.contains("(protocol 1)")), "{mismatch:?}");
+        core.mark_lost();
+        assert_eq!(core.item_get(ItemGet { id: "a".into() }).unwrap_err().code, "no_host", "a lost link");
+        assert_eq!(core.item_board(ItemList::default()).unwrap_err().code, "no_host");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC31: a call that names a host other than this machine's sends no frame and makes no link; none of the 14 commands is without that check.
+    #[test]
+    fn a_remote_host_is_refused_before_any_link() {
+        for named in [Some("host-2"), Some("remote"), Some(" ")] {
+            let e = local_only(named).unwrap_err();
+            assert_eq!(e.code, "not_local");
+            assert!(e.message.contains("máy này") || e.message.contains("this machine"), "{}", e.message);
+        }
+        assert!(local_only(None).is_ok() && local_only(Some("")).is_ok() && local_only(Some(LOCAL)).is_ok());
+        // a link that is a remote host's refuses too, even when the host lists every cap, and sends nothing
+        let (d, heard) = fake_host("v-remote", &[CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW], viec_answers);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        let base = heard.lock().unwrap().len();
+        assert_eq!(remote.item_get(ItemGet { id: "x".into() }).unwrap_err().code, "not_local");
+        assert_eq!(remote.item_board(ItemList::default()).unwrap_err().code, "not_local");
+        assert_eq!(remote.audit_verify().unwrap_err().code, "not_local");
+        assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+        // the first statement of each Tauri command is `local`, which is `local_only` before `core_for`
+        let src = include_str!("pty_host.rs").replace("\r\n", "\n");
+        let src = src.as_str();
+        let helper = &src[src.find("fn local(link: &HostLink").unwrap()..];
+        let helper = &helper[..helper.find("\n}\n").unwrap()];
+        assert!(helper.find("local_only(").unwrap() < helper.find("core_for(").unwrap(), "{helper}");
+        for name in VIEC_COMMANDS {
+            let from = src.find(&format!("pub fn {name}(")).unwrap_or_else(|| panic!("no command {name}"));
+            let body = &src[from..];
+            let body = &body[body.find('{').unwrap() + 1..body.find("\n}\n").unwrap()];
+            assert!(body.trim_start().starts_with("local(&link, host_id.as_deref())?"), "{name} does not check the host first: {body}");
+        }
+    }
+
+    const VIEC_COMMANDS: [&str; 14] = [
+        "host_item_create",
+        "host_item_get",
+        "host_item_list",
+        "host_item_edit",
+        "host_item_move",
+        "host_item_close",
+        "host_item_block",
+        "host_item_link",
+        "host_item_unlink",
+        "host_item_board",
+        "host_item_detail",
+        "host_item_events",
+        "host_audit_list",
+        "host_audit_verify",
+    ];
+
+    /// AC32: every forwarded command is a Tauri command, registered in the handler list of `lib.rs`.
+    #[test]
+    fn every_viec_command_is_registered() {
+        let lib = include_str!("lib.rs");
+        let this = include_str!("pty_host.rs").replace("\r\n", "\n");
+        for name in VIEC_COMMANDS {
+            assert!(lib.contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
+            assert!(this.contains(&format!("#[tauri::command(async)]\npub fn {name}(")), "{name} is not a Tauri command");
+        }
+        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 14);
     }
 }

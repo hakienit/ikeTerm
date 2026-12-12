@@ -11,7 +11,7 @@
 //! A Việc's text (title, description, criteria, labels, assignee, reason, source) is data: it reaches no event, log line, error or prompt.
 use super::*;
 use crate::host::audit::Class;
-use crate::host::store::{ItemChange, Linked, NewItem, StatusWrite};
+use crate::host::store::{clean_url, ItemChange, Linked, NewItem, StatusWrite};
 use crate::lang::tr;
 use serde::Serialize;
 use std::path::Path;
@@ -66,7 +66,6 @@ const ASSIGNEE_MAX: usize = 80;
 const REASON_MAX: usize = 200;
 const TRACKER_MAX: usize = 32;
 const KEY_MAX: usize = 64;
-const URL_MAX: usize = 512;
 const ID_MAX: usize = 64;
 
 fn invalid(vi: &str, en: &str) -> ErrorBody {
@@ -128,7 +127,7 @@ fn labels(l: &[String]) -> Result<Vec<String>, ErrorBody> {
     l.iter().map(|x| line(x, LABEL_MAX, "mỗi nhãn dài 1 đến 40 ký tự", "each label is 1 to 40 characters")).collect()
 }
 
-fn id_ok(id: &str) -> Result<(), ErrorBody> {
+pub(super) fn id_ok(id: &str) -> Result<(), ErrorBody> {
     if id.is_empty() || id.len() > ID_MAX {
         return Err(invalid("mã không hợp lệ", "not a valid id"));
     }
@@ -148,49 +147,6 @@ fn source(s: &ItemSource) -> Result<ItemSource, ErrorBody> {
         Some(u) => Some(clean_url(u).ok_or_else(|| invalid("liên kết nguồn không dùng được: chỉ nhận http hoặc https, hãy bỏ dấu @, phần sau ? hoặc #, và các ký tự lạ rồi thử lại", "the source link cannot be used: only http or https; remove any @, the part after ? or #, and unusual characters, then try again"))?),
     };
     Ok(ItemSource { tracker: s.tracker.clone(), key: s.key.clone(), url })
-}
-
-/// A link to a ticket without anything that could be a secret: `http` or `https` only. A link whose text before the last `@` (after `://`)
-/// holds a `/`, `?`, `#` or `\` is refused whole: that `@` is in the path, the query or the fragment, and what follows it would pass for a host.
-/// Otherwise everything up to that last `@` is userinfo and is dropped; then the query and the fragment are cut; the host is what comes before
-/// the first `/`, a port is digits, and the path is plain URL text (ASCII, no quote, bracket, bar, brace, backslash or caret). `None` for anything else.
-fn clean_url(url: &str) -> Option<String> {
-    let url = url.trim();
-    if url.is_empty() || url.len() > URL_MAX || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return None;
-    }
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return None;
-    }
-    // userinfo holds none of `/ ? # \`: refused whole, before anything is cut (see above)
-    let rest = match rest.rfind('@') {
-        Some(i) if rest[..i].contains(['/', '?', '#', '\\']) => return None,
-        Some(i) => &rest[i + 1..],
-        None => rest,
-    };
-    let rest = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
-    let (host, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
-    let (name, port) = if host.starts_with('[') {
-        let end = host.find(']')?;
-        let (n, r) = host.split_at(end + 1);
-        if !n[1..end].chars().all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.')) || n.len() == 2 {
-            return None;
-        }
-        (n, if r.is_empty() { None } else { Some(r.strip_prefix(':')?) })
-    } else {
-        match host.rsplit_once(':') {
-            Some((n, p)) => (n, Some(p)),
-            None => (host, None),
-        }
-    };
-    let name_ok = host.starts_with('[') || (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')));
-    let port_ok = port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()));
-    // what is kept after the host is plain URL text (RFC 3986: unreserved, sub-delims, `%`, `:`, `/`): no quote, angle bracket, backtick, bar,
-    // brace, backslash, caret, and no character outside ASCII (zero-width, bidi override, look-alikes)
-    let path_ok = path.chars().all(|c| c.is_ascii_alphanumeric() || "-._~!$&'()*+,;=%:/".contains(c));
-    (name_ok && port_ok && path_ok).then(|| format!("{scheme}://{host}{path}"))
 }
 
 /// A repo: an absolute folder inside a git repository, stored as the main worktree's path (two worktrees of one repo give one path).
@@ -215,15 +171,29 @@ fn labelled(mut i: WorkItem) -> WorkItem {
     i
 }
 
+/// `labelled` for a page, whatever shape its Việc sit in (a list, a card): one `repo_id` is read for each distinct repo of the page, not one for
+/// each Việc. Never inside the store's mutex.
+pub(super) fn label_each<'a>(items: impl Iterator<Item = &'a mut WorkItem>) {
+    let mut seen: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    for i in items {
+        i.repo_id = i.repo.as_ref().and_then(|p| seen.entry(p.clone()).or_insert_with(|| crate::host::repoid::repo_id(Path::new(p))).clone());
+    }
+}
+
 /// A page of a list is held to what one answer can always carry (a frame is at most 1 MiB; a repo path is up to 4096 bytes and labels about 3 KB).
-const PAGE_BYTES: usize = 512 * 1024;
+pub(super) const PAGE_BYTES: usize = 512 * 1024;
+
+/// What the JSON around a list of rows takes: the two brackets of the array and the object that holds it (`{"cards":[...],"next":"..."}`).
+const WRAP_BYTES: usize = 2 + 126;
 
 /// The rows of a page up to `max` bytes as they go on the wire (at least one), and whether the page was cut: the next page then goes on after
-/// the last row kept.
+/// the last row kept. The array counts as it is written: each row and its comma (one more than the commas, to be safe) and a 128-byte allowance
+/// for the wrapper. So the rows and their separators stay within `max`, and the answer does too, except one row alone that is over, or a wrapper
+/// with a long field (an audit page's `flag`, the Response envelope) that may pass by a little: the 1 MiB frame still holds.
 pub(super) fn cut_page<T: Serialize>(items: Vec<T>, max: usize) -> (Vec<T>, bool) {
-    let (mut used, mut out) = (0usize, Vec::with_capacity(items.len()));
+    let (mut used, mut out) = (WRAP_BYTES, Vec::with_capacity(items.len()));
     for i in items {
-        let size = serde_json::to_vec(&i).map_or(0, |v| v.len());
+        let size = serde_json::to_vec(&i).map_or(0, |v| v.len()) + 1;
         if !out.is_empty() && used + size > max {
             return (out, true);
         }
@@ -238,7 +208,7 @@ impl Tasks {
     /// removed since the connection proved it loses its right at the next command); `phone:<id>` passes only where `phone` is true, and only
     /// when `<id>` is the id in `by` and is a device paired now. Everything else is refused: a rule, an extension, a plan, the chat, an API
     /// token, the engine, the orchestrator, a monitor, the host itself, `phone:<name>` and an empty `by`.
-    fn item_check(&self, by: &ItemDecider, phone: bool) -> Result<(), ErrorBody> {
+    pub(super) fn item_check(&self, by: &ItemDecider, phone: bool) -> Result<(), ErrorBody> {
         let refuse = || err(ErrorCode::Forbidden, tr("chỉ Desktop đã được chấp nhận mới được thay đổi Việc", "only an accepted Desktop may change a Việc"));
         if by.by == CLIENT_DESKTOP {
             let accepted = crate::host::desktops::load(self.store.dir()).is_ok_and(|l| l.iter().any(|k| k.accepted && fingerprint(&k.public_key) == by.id));
@@ -311,7 +281,9 @@ impl Tasks {
     pub fn item_page(&self, a: &ItemList, by: &ItemDecider) -> Result<(Vec<WorkItem>, Option<String>), ErrorBody> {
         self.item_check(by, false)?;
         let items = self.store.item_list(a.status, a.parent.as_deref(), a.limit.unwrap_or(50).clamp(1, 200), a.before.as_deref()).map_err(from_store)?;
-        let (items, cut) = cut_page(items.into_iter().map(without_text).map(labelled).collect(), PAGE_BYTES);
+        let mut items: Vec<WorkItem> = items.into_iter().map(without_text).collect();
+        label_each(items.iter_mut());
+        let (items, cut) = cut_page(items, PAGE_BYTES);
         let next = if cut { items.last().map(|l| l.id.clone()) } else { None };
         Ok((items, next))
     }
@@ -827,6 +799,217 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r.d);
     }
 
+    /// AC18 (IKE-308, V1-1 D7): the events of the families `gate.*`, `plan.*` and `wfrun.*` of a linked chain carry the Việc id as `corr`, as `task.*`
+    /// and `execution.*` do; the same lines of an unlinked chain have no `corr` key; the lines written before the link have none. `wfrun.deleted` is
+    /// written after the run's Tasks are gone and still has it. The named exception is `wfrun.pruned`: a count over many runs, no chain.
+    #[test]
+    fn gate_plan_and_run_events_of_a_linked_chain_carry_the_viec_as_corr() {
+        let r = rig("corr-families");
+        let repo = repo(&r.d, "r");
+        let a = made(&r, ItemCreate { status: Some(ItemStatus::Todo), repo: Some(repo), ..new_item("A") });
+        let key = crate::host::audit::Signer::test();
+        let stages = [RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
+        // one chain of each kind: a gate, a Plan and a run, on a root; the first before the link, so its first lines have no `corr`
+        let chain = |title: &str| -> (Task, Gate, Plan, WorkflowRun) {
+            let t = task(&r, title, "p");
+            let g = r.t.store.gate_ensure(&t.id, GateKind::BeforeRun, None).unwrap().0;
+            let p = r.t.store.plan_create(&t.id, None, &[Step::new("s", "S", "p", vec![], false)]).unwrap();
+            let run = r.t.store.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &t.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &key).unwrap();
+            (t, g, p, run)
+        };
+        let (linked, lg, lp, lrun) = chain("linked");
+        let (plain, pg, pp, prun) = chain("plain");
+        r.t.announce_gate("gate.created", &linked, &lg);
+        r.t.announce_gate("gate.created", &plain, &pg);
+        r.t.item_link(&ItemLink { item: a.id.clone(), task: linked.id.clone() }, &r.by).unwrap();
+        for (t, g, p, run) in [(&linked, &lg, &lp, &lrun), (&plain, &pg, &pp, &prun)] {
+            r.t.gate_decide(&GateDecide { id: g.id.clone(), approve: true, ..Default::default() }, "desktop").unwrap();
+            r.t.announce_plan("plan.proposed", t, p, None);
+            r.t.decide_plan(&PlanDecide { id: p.id.clone(), approve: false, ..Default::default() }, "desktop").unwrap();
+            r.t.announce_run("wfrun.started", t, run, None);
+            r.t.wfrun_cancel_by(&run.id, "desktop").unwrap();
+            r.t.wfrun_delete_by(&run.id, "desktop").unwrap();
+        }
+        let all = events(&r.d);
+        let family = |e: &Value| e["type"].as_str().is_some_and(|k| ["gate.", "plan.", "wfrun."].iter().any(|p| k.starts_with(p)));
+        let by_task = |t: &Task, run: &str, plan: &str, gate: &str| -> Vec<(String, Option<String>)> {
+            all.iter()
+                .filter(|e| family(e) && (e["data"]["task"] == t.id.as_str() || e["data"]["run"] == run || e["data"]["plan"] == plan || e["data"]["gate"]["id"] == gate))
+                .map(|e| (e["type"].as_str().unwrap().to_string(), e["corr"].as_str().map(String::from)))
+                .collect()
+        };
+        let mine = by_task(&linked, &lrun.id, &lp.id, &lg.id);
+        for want in ["gate.decided", "plan.proposed", "plan.rejected", "wfrun.started", "wfrun.cancelled", "wfrun.deleted"] {
+            assert!(mine.iter().any(|(k, c)| k == want && c.as_deref() == Some(a.id.as_str())), "{want} of the linked chain carries corr: {mine:?}");
+        }
+        assert!(mine.iter().any(|(k, c)| k == "gate.created" && c.is_none()), "written before the link: no corr");
+        assert!(mine.iter().filter(|(k, _)| k != "gate.created").all(|(_, c)| c.as_deref() == Some(a.id.as_str())), "no other line of the chain is without it: {mine:?}");
+        let theirs = by_task(&plain, &prun.id, &pp.id, &pg.id);
+        assert!(theirs.len() >= 6 && theirs.iter().all(|(_, c)| c.is_none()), "an unlinked chain's lines have no corr key: {theirs:?}");
+        assert!(all.iter().filter(|e| family(e) && e["type"] != "wfrun.pruned").all(|e| e.get("corr").is_none() || e["corr"] == a.id.as_str()));
+        // no line gained a field: the keys of a gate line are those of before
+        let gate_line = all.iter().find(|e| e["type"] == "gate.decided" && e["corr"] == a.id.as_str()).unwrap();
+        let mut keys: Vec<&str> = gate_line.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["corr", "data", "host", "hostUid", "id", "seq", "session", "ts", "type", "v"]);
+    }
+
+    /// AC18 (the rest of the chain): a step of a Plan and a step of a run reach their Việc through the root, so their gate and Plan lines carry it
+    /// too; a push gate's `gate.pushed` and the `gate.push_failed_build` of the thread that builds it do as well. The unlinked step's lines do not.
+    #[test]
+    fn the_steps_and_the_push_gate_of_a_linked_chain_carry_the_viec_as_corr() {
+        let r = rig("corr-steps");
+        let repo = repo(&r.d, "r");
+        let a = made(&r, ItemCreate { status: Some(ItemStatus::Todo), repo: Some(repo), ..new_item("A") });
+        let key = crate::host::audit::Signer::test();
+        let stages = [RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
+        let root = task(&r, "root", "p");
+        let alone = task(&r, "alone", "p");
+        let plan = r.t.store.plan_create(&root.id, None, &[Step::new("s", "S", "p", vec![], false)]).unwrap();
+        let run = r.t.store.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &key).unwrap();
+        let alone_plan = r.t.store.plan_create(&alone.id, None, &[Step::new("s", "S", "p", vec![], false)]).unwrap();
+        r.t.item_link(&ItemLink { item: a.id.clone(), task: root.id.clone() }, &r.by).unwrap();
+        // a step of the Plan, a step of the run and a step of the other Plan, made as the host makes them
+        let db = rusqlite::Connection::open(crate::host::store::db_path(&r.d)).unwrap();
+        let step = |id: &str, col: &str, owner: &str| {
+            db.execute(&format!("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, {col}) VALUES (?1, ?1, 'p', '/tmp', 'active', 'new', '2026-12-12T10:00:00Z', '2026-12-12T10:00:00Z', ?2)"), rusqlite::params![id, owner]).unwrap();
+            r.t.store.task_get(id).unwrap().unwrap()
+        };
+        let (plan_step, run_step, alone_step) = (step("tk-planstep", "plan_id", &plan.id), step("tk-runstep", "run_id", &run.id), step("tk-alonestep", "plan_id", &alone_plan.id));
+        let mut gates = vec![];
+        for t in [&plan_step, &run_step, &alone_step] {
+            let g = r.t.store.gate_ensure(&t.id, GateKind::BeforeRun, None).unwrap().0;
+            r.t.gate_decide(&GateDecide { id: g.id.clone(), approve: true, ..Default::default() }, "desktop").unwrap();
+            let p = r.t.store.plan_create(&t.id, None, &[Step::new("s", "S", "p", vec![], false)]).unwrap();
+            r.t.announce_plan("plan.proposed", t, &p, None);
+            r.t.decide_plan(&PlanDecide { id: p.id.clone(), approve: false, ..Default::default() }, "desktop").unwrap();
+            gates.push((t.id.clone(), g.id));
+        }
+        // the push gate of a stage of the run, then its `gate.pushed`
+        let push = r.t.store.gate_ensure_stage(&root.id, &run.id, "s1", "Push", Some(&PushGate { branch: "b".into(), ..Default::default() })).unwrap().0;
+        r.t.announce_gate("gate.pushed", &root, &push);
+        // a push gate that cannot be built: the thread that builds it writes its failure under the Việc
+        db.execute_batch("CREATE TRIGGER no_more_gates BEFORE INSERT ON gates BEGIN SELECT RAISE(ABORT, 'no'); END;").unwrap();
+        r.t.push_build_later(&root, &run.id, "s2", "Push 2", "body".into());
+        let end = Instant::now() + Duration::from_secs(20);
+        while !events(&r.d).iter().any(|e| e["type"] == "gate.push_failed_build") && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let all = events(&r.d);
+        let corr_of_line = |kind: &str, key: &str, id: &str| -> Vec<Option<String>> { all.iter().filter(|e| e["type"] == kind && (e["data"][key] == id || e["data"][key]["id"] == id)).map(|e| e["corr"].as_str().map(String::from)).collect() };
+        let mine = Some(a.id.clone());
+        for (t, g) in &gates[..2] {
+            assert_eq!(corr_of_line("gate.decided", "gate", g), std::slice::from_ref(&mine), "the gate of {t}");
+        }
+        assert_eq!(corr_of_line("gate.decided", "gate", &gates[2].1), [None], "the unlinked step's gate has no corr");
+        let plan_lines: Vec<(String, Option<String>)> = all.iter().filter(|e| e["type"].as_str().is_some_and(|k| k.starts_with("plan."))).map(|e| (e["data"]["task"].as_str().unwrap_or("").to_string(), e["corr"].as_str().map(String::from))).collect();
+        for t in [&plan_step, &run_step] {
+            assert!(plan_lines.iter().any(|(task, _)| *task == t.id), "the Plan of {} was announced", t.id);
+        }
+        assert!(plan_lines.iter().all(|(task, c)| (*task == alone_step.id) == c.is_none()), "a Plan line has the Việc exactly when its step is linked: {plan_lines:?}");
+        let pushed: Vec<_> = all.iter().filter(|e| e["type"] == "gate.pushed").map(|e| e["corr"].as_str().map(String::from)).collect();
+        assert_eq!(pushed, std::slice::from_ref(&mine), "gate.pushed");
+        let failed: Vec<_> = all.iter().filter(|e| e["type"] == "gate.push_failed_build").map(|e| e["corr"].as_str().map(String::from)).collect();
+        assert_eq!(failed, [mine], "gate.push_failed_build: the thread's line is under the Việc");
+    }
+
+    /// What breaks the rule of the test below in `files` (`(path under src, text)`).
+    fn corr_problems(files: &[(String, String)]) -> Vec<String> {
+        let mut bad = vec![];
+        for (path, raw) in files {
+            let text = raw.replace("\r\n", "\n");
+            // (a) a literal name of the three families, on a call that writes (this line or the one before)
+            for family in ["\"gate.", "\"plan.", "\"wfrun."] {
+                for (i, _) in text.match_indices(family) {
+                    let name = text[i + 1..].split('"').next().unwrap_or("");
+                    let from = text[..i].rfind('\n').map_or(0, |n| text[..n].rfind('\n').map_or(0, |m| m + 1));
+                    let before = &text[from..i];
+                    if name == "wfrun.pruned" || !(before.contains(".append(") || before.contains("append_linked(") || before.contains("logged(")) {
+                        continue;
+                    }
+                    let stmt = text[i..].split(';').next().unwrap_or("").trim_end().trim_end_matches(')');
+                    if !before.contains("append_linked(") || stmt.ends_with("None, None") {
+                        bad.push(format!("{path}: {name} is written without the Việc"));
+                    }
+                }
+            }
+            // (b) a name that is not a literal: an `append_linked` must have a corr; a plain `append` is for the files that carry no such family
+            for call in [".append(", ".append_linked("] {
+                for (i, _) in text.match_indices(call) {
+                    let args = &text[i + call.len()..];
+                    let mut depth = 0;
+                    let mut comma = None;
+                    for (k, ch) in args.char_indices() {
+                        match ch {
+                            '(' | '[' | '{' => depth += 1,
+                            ')' | ']' | '}' if depth == 0 => break,
+                            ')' | ']' | '}' => depth -= 1,
+                            ',' if depth == 0 => {
+                                comma = Some(k);
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    // no comma: not a call that names a line (`OpenOptions::append(true)`); a literal name is read by (a)
+                    let Some(k) = comma else { continue };
+                    if args[k + 1..].trim_start().starts_with('"') {
+                        continue;
+                    }
+                    let stmt = args.split(';').next().unwrap_or("").trim_end().trim_end_matches(')');
+                    let plain_ok = ["host/server.rs", "host/eventlog.rs", "host/tasks/workflows.rs"].contains(&path.as_str());
+                    if (call == ".append(" && !plain_ok) || (call == ".append_linked(" && stmt.ends_with("None, None")) {
+                        bad.push(format!("{path}: a line named by a variable is written without the Việc"));
+                    }
+                }
+            }
+        }
+        bad
+    }
+
+    /// The scan can fail: each way of writing such a line without the Việc is found, and the right ways are not.
+    #[test]
+    fn the_corr_scan_finds_each_way_to_write_a_line_without_the_viec() {
+        let file = |path: &str, text: &str| vec![(path.to_string(), text.to_string())];
+        for wrong in [
+            "let _ = self.log.append(None, \"gate.made\", json!({}));",
+            "self.logged(\"plan.made\", json!({}));",
+            "let _ = self.log.append_linked(None, \"wfrun.made\", json!({}), None, None);",
+            "let _ = self.log.append_linked(\n    None, \"wfrun.made\", json!({}), None, None);",
+            "let _ = self.log.append(None, kind, data);",
+            "let _ = self.log.append_linked(None, kind, data, None, None);",
+        ] {
+            assert_eq!(corr_problems(&file("host/tasks/engine.rs", wrong)).len(), 1, "{wrong}");
+        }
+        for right in [
+            "let _ = self.log.append_linked(None, \"gate.made\", json!({}), self.corr_of(&t.id).as_deref(), None);",
+            "let _ = self.log.append(None, \"wfrun.pruned\", json!({ \"count\": n }));",
+            "let _ = self.log.append(None, \"role.saved\", json!({}));",
+            "let _ = self.log.append_linked(None, kind, data, corr.as_deref(), None);",
+            "let f = OpenOptions::new().append(true).open(p);",
+        ] {
+            assert!(corr_problems(&file("host/tasks/engine.rs", right)).is_empty(), "{right}");
+        }
+        assert!(corr_problems(&file("host/tasks/workflows.rs", "let _ = self.log.append(None, kind, data);")).is_empty(), "the library's own lines");
+    }
+
+    /// The writers of the three families all give the line the Việc: no production call writes a line of `gate.*`, `plan.*` or `wfrun.*` with a plain
+    /// `append`, through the `logged` helper, or with an `append_linked` whose corr is `None`, except the named `wfrun.pruned` (a count over many
+    /// runs, no chain); and a name that is a variable (`kind`) is written by a plain `append` only in the files that never carry those families.
+    /// The writers that a test cannot drive (`wfrun.skills_missing` needs a skill file, `gate.push_failed_build` a failed build) are held here.
+    #[test]
+    fn every_writer_of_a_gate_plan_or_run_line_gives_it_the_viec_as_corr() {
+        let files = crate::host::audit::scan::production_all();
+        let bad = corr_problems(&files);
+        assert!(bad.is_empty(), "{bad:#?}");
+        for (path, name) in [("host/tasks.rs", "fn announce_gate("), ("host/tasks/orchestrator.rs", "fn announce_plan("), ("host/tasks/engine.rs", "fn announce_run(")] {
+            let text = files.iter().find(|(p, _)| p == path).unwrap().1.replace("\r\n", "\n");
+            let body = &text[text.find(name).unwrap()..];
+            let body = &body[..body.find("\n    }\n").unwrap()];
+            assert!(body.contains("append_linked(") && body.contains("corr_of("), "{name} gives its line the Việc");
+        }
+    }
+
     fn run_of(r: &Rig, task: &str) -> Execution {
         r.t.store.execution_create(task, "", None).unwrap()
     }
@@ -1044,6 +1227,21 @@ mod tests {
         let more = r.t.item_page(&ItemList { before: next, ..Default::default() }, &r.by).unwrap();
         assert_eq!(more.0.len(), 5);
         let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    /// A page is counted as the array is written, commas and brackets included: rows whose sizes add up to just under the budget, but whose
+    /// array is over it, are cut. (The old sum of the sizes alone kept them all.)
+    #[test]
+    fn a_page_counts_its_commas_and_brackets_and_not_only_the_sizes_of_its_rows() {
+        let rows: Vec<String> = vec!["x".repeat(98); 10]; // each is 100 bytes as JSON
+        let max = 1000 + 2; // the sizes sum to exactly 1000; the array is 1000 + 9 + 2 bytes
+        let wire = serde_json::to_vec(&rows).unwrap().len();
+        assert!(wire > max - 1 && 10 * 100 < max, "the fixture: sum of sizes under the budget, array over it ({wire})");
+        let (kept, cut) = cut_page(rows.clone(), max);
+        assert!(cut && kept.len() < 10, "the page is cut: {}", kept.len());
+        assert!(serde_json::to_vec(&kept).unwrap().len() <= max, "and what is kept fits");
+        let (kept, cut) = cut_page(vec!["y".repeat(5000)], 10);
+        assert_eq!((kept.len(), cut), (1, false), "one row alone passes, however big");
     }
 
     #[test]

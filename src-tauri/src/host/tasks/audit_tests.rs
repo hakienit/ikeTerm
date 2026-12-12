@@ -1775,9 +1775,9 @@ fn sha_of(d: &std::path::Path) -> String {
 #[test]
 fn a_28_step_host_refuses_a_29_step_store_and_leaves_its_bytes() {
     let d = folder("ac2a");
-    drop(Store::open(&d).unwrap());
     let m = crate::host::store::migrations();
-    assert_eq!(m.len(), 29, "step 29 is the audit step");
+    assert!(m[28].contains("CREATE TABLE audit_log") && m[28].contains("INSERT INTO store_floor VALUES (29, 29);"), "step 29 is the audit step");
+    drop(Store::open_steps(&d, &m[..29]).unwrap());
     let before = sha_of(&d);
     let e = Store::open_steps(&d, &m[..28]).err().expect("refused");
     assert!(e.contains("needs a host that knows 29 steps"), "{e}");
@@ -1803,13 +1803,13 @@ fn a_step_29_without_a_floor_record_is_refused_too() {
 }
 
 #[test]
-fn a_29_step_host_opens_a_30_step_store_that_keeps_floor_29() {
+fn a_30_step_host_opens_a_31_step_store_that_keeps_floor_30() {
     let d = folder("ac2c");
     drop(Store::open_steps(&d, &crate::host::store::steps_one_ahead()).unwrap());
-    let s = Store::open(&d).expect("floor 29 is met by a host that knows 29");
+    let s = Store::open(&d).expect("floor 30 is met by a host that knows 30");
     drop(s);
     let version: i64 = rusqlite::Connection::open(crate::host::store::db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |x| x.get(0)).unwrap();
-    assert_eq!(version, 30, "it runs no step and leaves user_version");
+    assert_eq!(version, 31, "it runs no step and leaves user_version");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -1834,7 +1834,7 @@ fn step_29_adds_the_audit_table_and_keeps_every_older_row() {
     let before = snapshot(&d);
     let v28: i64 = Connection::open(crate::host::store::db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |x| x.get(0)).unwrap();
     assert_eq!(v28, 28);
-    let s = Store::open(&d).unwrap();
+    let s = Store::open_steps(&d, &m[..29]).unwrap();
     assert_eq!(s.task_get(&made.id).unwrap().unwrap().title, "kept");
     drop(s);
     let c = Connection::open(crate::host::store::db_path(&d)).unwrap();

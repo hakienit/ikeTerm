@@ -88,3 +88,5 @@ path = "src/bin/iketerm-host.rs"
 
 [dev-dependencies]
 wat = "1.264.0"
+# only to count the statements of a read in a test (IKE-308, AC25): the feature is not in a release build
+rusqlite = { version = "0.37", features = ["bundled", "trace"] }

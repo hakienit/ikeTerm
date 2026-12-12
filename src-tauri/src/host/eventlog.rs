@@ -282,6 +282,38 @@ impl EventLog {
         (found, days, head)
     }
 
+    /// The lines whose `corr` is exactly `corr` (IKE-308), newest first, with `seq` below `before`, at most `limit + 1` of them: the one past
+    /// `limit` tells the caller that more remain. The files are read newest first and so are their lines; a raw line that does not hold the quoted
+    /// id is skipped before it is parsed, so the cost is a substring search for most of the log. Day totals are not made, and no lock of the log is
+    /// held while files are read. A `corr` that the log would not have written finds nothing. `since` is the time (ISO, UTC) the thing named by
+    /// `corr` was made: no line older than it can carry its id, so a file of a day more than one day before it (the local day may differ from the
+    /// UTC one) is not opened. A `since` that is not a date reads every file.
+    pub fn page_of(&self, corr: &str, before: Option<u64>, limit: u32, since: Option<&str>) -> Vec<Value> {
+        if !is_corr(corr) {
+            return vec![];
+        }
+        let floor = since.and_then(|s| s.get(..10)).and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).and_then(|d| d.pred_opt());
+        let (before, want, needle) = (before.unwrap_or(u64::MAX), limit as usize + 1, format!("\"{corr}\""));
+        let mut found = Vec::new();
+        for (day, path) in files(&self.dir).into_iter().rev() {
+            if floor.is_some_and(|f| day < f) {
+                break;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            for line in text.lines().rev().filter(|l| l.contains(&needle)) {
+                let Some(v) = parse(line) else { continue };
+                if v["corr"].as_str() != Some(corr) || v["seq"].as_u64().is_none_or(|s| s >= before) {
+                    continue;
+                }
+                found.push(v);
+                if found.len() >= want {
+                    return found;
+                }
+            }
+        }
+        found
+    }
+
     /// Closes the books on sessions an earlier host left open: one that was spawned and never exited or reconciled died with its host.
     /// Writes `state.reconciled` for each and returns their ids. Only the last 20 000 events are read. ponytail: a session older than
     /// that is missed; add a persistent open-sessions list if a host ever lives that long under heavy `agent.status` traffic.

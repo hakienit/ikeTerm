@@ -327,6 +327,7 @@ const NO_UI = [
   ["frd/08-host", "FR-H7", "the data folder is a set of files; Settings, About names where it is (settings.about)"],
   ["frd/08-host", "FR-H8", "the Việc lives on the host in V1-1 with no screen: the Desktop reads it from V1-3 and V1-4 draws the board, so its frames come with those steps"],
   ["frd/08-host", "FR-H9", "the audit record lives on the host in V1-2 with no screen: the Desktop reads it from V1-3 and V1-4 draws the audit view, so its frames come with those steps"],
+  ["frd/08-host", "FR-H10", "the host read model of a Việc (card, detail, events by corr) and the Tauri forwarding live on the host in V1-3 with no screen: V1-4 draws the board and the detail, so their frames come with that step"],
   ["frd/09-runtime", "FR-RT2", "the adapter contract and its events are inside the host, no screen"],
   ["frd/09-runtime", "FR-RT6", "a workflow run and its stages: agents.run.failed; the Run workflow dialog of a host: agents.host.least-busy"],
   ["frd/09-runtime", "FR-RT9", "execution.start and execution.cancel are host commands; the Run and Cancel buttons are in runtime.plan.proposed and runtime.plan.running"],

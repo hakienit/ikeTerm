@@ -120,6 +120,9 @@ pub fn need(cmd: &Command) -> Need {
         | Command::ItemBlock(_)
         | Command::ItemLink(_)
         | Command::ItemUnlink(_)
+        | Command::ItemBoard(_)
+        | Command::ItemDetail(_)
+        | Command::ItemEvents(_)
         | Command::AuditList(_)
         | Command::AuditVerify(_) => Need::Desktop,
     }
@@ -203,7 +206,14 @@ mod tests {
         ];
         // IKE-306: the two commands of the audit record are the Desktop's too, and no other role reads a row
         let audit = [serde_json::json!({ "cmd": "audit.list", "args": {} }), serde_json::json!({ "cmd": "audit.verify", "args": {} })];
-        for c in items.iter().chain(audit.iter()).map(|j| cmd(j.clone())) {
+        // IKE-308 (AC22): the three reads of the read model are the Desktop's too, never `Need::Read`
+        let view = [
+            serde_json::json!({ "cmd": "item.board", "args": {} }),
+            serde_json::json!({ "cmd": "item.detail", "args": { "id": "x" } }),
+            serde_json::json!({ "cmd": "item.events", "args": { "item": "x" } }),
+        ];
+        for c in items.iter().chain(audit.iter()).chain(view.iter()).map(|j| cmd(j.clone())) {
+            assert_ne!(need(&c), Need::Read, "{c:?}");
             assert_eq!(need(&c), Need::Desktop, "{c:?}");
             assert_eq!(refusal(&Role::Desktop, &c), None);
             assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));

@@ -75,7 +75,7 @@ fn read(r: &rusqlite::Row) -> rusqlite::Result<au::Row> {
 static FAILING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 #[cfg(test)]
-fn real(p: &Path) -> PathBuf {
+pub(super) fn real(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
@@ -362,7 +362,7 @@ mod tests {
             c.pragma_update(None, "user_version", 28).unwrap();
             c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
         }
-        let s = Store::open(&d).unwrap();
+        let s = Store::open_steps(&d, &migrations()[..29]).unwrap();
         assert_eq!(s.task_get("tk-old").unwrap().unwrap().title, "t", "what was there stays");
         assert!(s.audit_rows().unwrap().is_empty());
         drop(s);
@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn a_28_step_host_refuses_a_29_step_store_and_leaves_its_bytes() {
         let d = dir("refuse28");
-        drop(Store::open(&d).unwrap());
+        drop(Store::open_steps(&d, &migrations()[..29]).unwrap());
         let before = bytes(&d);
         let err = Store::open_steps(&d, &migrations()[..28]).err().expect("a host that knows 28 steps refuses");
         assert!(err.contains("needs a host that knows 29 steps"), "{err}");
@@ -405,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn a_29_step_host_opens_a_30_step_store_that_keeps_floor_29() {
+    fn a_30_step_host_opens_a_31_step_store_that_keeps_floor_30() {
         let d = dir("ahead");
         drop(Store::open_steps(&d, &steps_one_ahead()).unwrap());
         assert!(Store::open(&d).is_ok());

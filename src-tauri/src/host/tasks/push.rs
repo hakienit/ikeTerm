@@ -12,6 +12,7 @@
 use super::*;
 use crate::git::review::{self, PrAsk, PushText};
 use crate::host::runtime::cut_text;
+use crate::host::store::clean_url;
 use crate::lang::tr;
 
 /// The notes of a push stage that pushed nothing.
@@ -80,7 +81,7 @@ impl Tasks {
                         }
                         Err(e) => {
                             // no pass is asked for: it would build again and fail again
-                            let _ = me.log.append(None, "gate.push_failed_build", json!({ "run": key.0, "stage": key.1, "error": cut_text(&e, 300) }));
+                            let _ = me.log.append_linked(None, "gate.push_failed_build", json!({ "run": key.0, "stage": key.1, "error": cut_text(&e, 300) }), me.corr_of(&root.id).as_deref(), None);
                             kick = false;
                         }
                     }
@@ -225,7 +226,7 @@ impl Tasks {
         }
     }
 
-    fn push_done(&self, task: &Task, gate: &Gate, by: &str, retried_by: Option<&str>, result: Result<review::PrDone, review::PrFail>) {
+    pub(super) fn push_done(&self, task: &Task, gate: &Gate, by: &str, retried_by: Option<&str>, result: Result<review::PrDone, review::PrFail>) {
         let reopen = matches!(&result, Err(f) if f.changed && f.pushed.is_none());
         // read off the lock: one slow folder must not hold every gate
         let fresh = match (reopen, self.store.gate_get(&gate.id)) {
@@ -242,8 +243,15 @@ impl Tasks {
         }
         match result {
             Ok(done) => {
-                (p.url, p.pushed, p.committed, p.error) = (Some(done.url.clone()), done.pushed.clone(), done.committed.or(p.committed), None);
-                data["url"] = json!(done.url);
+                // the forge's address is cleaned, as a source link is: the gate shows it to every watcher, the log keeps it; one that cannot be
+                // cleaned is kept nowhere (the pull request exists at the forge) and the line has no `url`
+                let url = clean_url(&done.url);
+                (p.url, p.pushed, p.committed, p.error) = (url.clone(), done.pushed.clone(), done.committed.or(p.committed), None);
+                if let Some(u) = &url {
+                    data["url"] = json!(u);
+                } else {
+                    let _ = self.log.append(None, "push.url_not_kept", json!({ "task": task.id, "gate": now.id }));
+                }
                 data["sha"] = json!(done.pushed);
                 let _ = self.log.append(None, "push.done", data);
             }
@@ -334,12 +342,12 @@ impl Tasks {
         let (gate, p) = self.push_gate(id)?;
         let task = self.task(&gate.task_id)?;
         match gate.state {
-            GateState::Approved if p.url.is_none() && !p.pushing => {
+            GateState::Approved if !push_done_now(&p) && !p.pushing => {
                 self.push_run_going(&gate)?;
                 self.push_not_busy(&task, &gate)?;
                 let _one = self.push.lock.lock().unwrap_or_else(|e| e.into_inner());
                 let (now, mut p) = self.push_gate(id)?;
-                if now.state != GateState::Approved || p.url.is_some() || p.pushing {
+                if now.state != GateState::Approved || push_done_now(&p) || p.pushing {
                     return Ok(now);
                 }
                 (p.pushing, p.error) = (true, None);
@@ -368,6 +376,13 @@ impl Tasks {
             _ => Err(bad(tr(format!("Gate {} không có gì để thử lại", gate.id), format!("Gate {} has nothing to retry", gate.id)))),
         }
     }
+}
+
+/// Whether a push gate's push is done: its commit is on origin, nothing is going and nothing failed. The host's only test of it: the address
+/// is not (it may not clean, and then the gate holds none, yet the pull request is made). The engine ends the stage on it and a retry
+/// answers such a gate as it is, never making a second pull request.
+pub(super) fn push_done_now(p: &PushGate) -> bool {
+    p.pushed.is_some() && !p.pushing && p.error.is_none()
 }
 
 fn decided(id: &str) -> ErrorBody {

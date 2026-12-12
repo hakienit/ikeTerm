@@ -1791,7 +1791,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2696,8 +2696,9 @@ mod service {
         }
         before.push(CAP_WORK_ITEMS);
         before.push(CAP_AUDIT);
+        before.push(CAP_ITEM_VIEW);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items` and `audit`");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit` and `item.view`");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -2844,6 +2845,119 @@ mod service {
             .unwrap();
         let doing: ItemOk = c.call(Command::ItemMove(ItemMove { id: created.item.id.clone(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: created.item.rev })).unwrap();
         c.call::<ItemOk>(Command::ItemClose(ItemClose { id: created.item.id, shown_status: ItemStatus::Doing, shown_rev: doing.item.rev })).unwrap().item
+    }
+
+    /// A Việc made through a connection (IKE-308 tests).
+    fn viec_on(c: &HostClient, title: &str) -> WorkItem {
+        c.call::<ItemOk>(Command::ItemCreate(ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None })).unwrap().item
+    }
+
+    fn events_of_viec(c: &HostClient, item: &str) -> Result<ItemEventsOk, ClientError> {
+        c.call::<ItemEventsOk>(Command::ItemEvents(ItemEvents { item: item.into(), limit: None, before: None }))
+    }
+
+    /// AC21 (a): a terminal command of a connection is answered at once while an events read of the same connection runs: the read is off the
+    /// connection's thread. The read is held at a test hook, so nothing here is a sleep.
+    #[test]
+    fn a_terminal_write_is_answered_while_an_events_read_runs() {
+        let d = dir("evt-term");
+        let rt = running(&d, 60_000);
+        let c = Arc::new(HostClient::connect(&d).unwrap());
+        let item = viec_on(&c, "Events");
+        let held = super::super::tasks::events_in(&d);
+        let reader = {
+            let (c, id) = (c.clone(), item.id.clone());
+            std::thread::spawn(move || events_of_viec(&c, &id))
+        };
+        held.wait_started(1);
+        let spawn = Spawn { session: "ev-1".into(), cols: 80, rows: 24, argv: sleeper(), cwd: None, env: Default::default(), env_remove: vec![], allow_env: None };
+        c.call::<SpawnOk>(Command::Spawn(spawn)).expect("a terminal starts while the read waits");
+        c.call::<Empty>(Command::Write(Write { session: "ev-1".into(), data: "x".into() })).expect("a write is answered while the read waits");
+        assert!(!reader.is_finished(), "the read is still waiting at the hook");
+        held.release();
+        assert!(reader.join().unwrap().is_ok(), "and ends with its answer");
+        let _: Empty = c.call(Command::Kill(SessionRef { session: "ev-1".into() })).unwrap_or(Empty {});
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        drop(held);
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC21 (b): one events read of a connection at a time: a second one while the first runs is refused with `invalid_args` and a fixed message, is
+    /// answered after the first ended, and another connection is not refused because of it. The board and the detail are not limited.
+    #[test]
+    fn a_second_events_read_on_one_connection_is_refused_while_one_runs() {
+        let d = dir("evt-two");
+        let rt = running(&d, 60_000);
+        let c = Arc::new(HostClient::connect(&d).unwrap());
+        let other = Arc::new(HostClient::connect(&d).unwrap());
+        let item = viec_on(&c, "Events");
+        let held = super::super::tasks::events_in(&d);
+        let first = {
+            let (c, id) = (c.clone(), item.id.clone());
+            std::thread::spawn(move || events_of_viec(&c, &id))
+        };
+        held.wait_started(1);
+        match events_of_viec(&c, &item.id) {
+            Err(ClientError::Failed(e)) => assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}"),
+            other => panic!("a second read on the connection was not refused: {other:?}"),
+        }
+        assert!(c.call::<ItemBoardOk>(Command::ItemBoard(ItemList::default())).is_ok() && c.call::<ItemDetailOk>(Command::ItemDetail(ItemGet { id: item.id.clone() })).is_ok(), "the board and the detail are not limited");
+        // another connection reads: it gets to the hook, so it was not refused
+        let second = {
+            let (o, id) = (other.clone(), item.id.clone());
+            std::thread::spawn(move || events_of_viec(&o, &id))
+        };
+        held.wait_started(2);
+        held.release();
+        assert!(first.join().unwrap().is_ok() && second.join().unwrap().is_ok());
+        assert!(events_of_viec(&c, &item.id).is_ok(), "after the first ended, the next one is answered");
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        drop(held);
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC35 (the host's side): the new reads answer on the wire with the three keys of the spec, an old Desktop's `item.get` and `item.list` keep
+    /// their keys (the read model added no field to a Việc), and a connection that is not the Desktop is refused the three reads.
+    #[test]
+    fn the_read_model_answers_on_the_wire_and_adds_no_field_to_the_viec() {
+        let d = dir("view-wire");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_ITEM_VIEW));
+        let item = viec_on(&c, "Wire");
+        let keys = |v: &serde_json::Value| -> Vec<String> {
+            let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        let board = c.request(Command::ItemBoard(ItemList::default())).unwrap();
+        let board = board.data.unwrap();
+        assert_eq!(keys(&board["cards"][0]), ["cost", "item", "linked", "needsYou", "newest", "pr", "why"]);
+        assert_eq!(board["cards"][0]["item"]["description"], "", "a card has no text of the Việc");
+        let detail = c.request(Command::ItemDetail(ItemGet { id: item.id.clone() })).unwrap().data.unwrap();
+        assert_eq!(keys(&detail), ["card", "cut", "diffTask", "gates", "plans", "prs", "runs", "tasks", "wfruns"]);
+        let events = c.request(Command::ItemEvents(ItemEvents { item: item.id.clone(), limit: Some(5), before: None })).unwrap().data.unwrap();
+        assert!(events["events"].as_array().is_some_and(|e| !e.is_empty() && e.iter().all(|l| l["corr"] == item.id.as_str())));
+        // a Việc as an old Desktop reads it: the keys of before
+        let get = c.request(Command::ItemGet(ItemGet { id: item.id.clone() })).unwrap().data.unwrap();
+        assert_eq!(keys(&get["item"]), ["assignee", "blocked", "blockedReason", "createdAt", "criteria", "decidedAt", "decidedBy", "deciderId", "description", "id", "key", "labels", "parent", "priority", "repo", "repoId", "rev", "source", "status", "title", "type", "updatedAt"]);
+        let list = c.request(Command::ItemList(ItemList::default())).unwrap().data.unwrap();
+        assert_eq!(keys(&list["items"][0]), keys(&get["item"]));
+        // a connection with only the token is read-only: the three reads are refused to it
+        let info = read_host_info(&d).unwrap();
+        let stream = super::super::transport::connect(&d).unwrap();
+        let mut raw = Raw { stream, next: 1 };
+        let hello = raw.send_json(serde_json::json!({ "cmd": "hello", "args": { "proto": 1, "token": info.token, "client": "tool", "version": "x" } }));
+        assert!(hello.ok, "{hello:?}");
+        for (cmd, args) in [("item.board", serde_json::json!({})), ("item.detail", serde_json::json!({ "id": item.id })), ("item.events", serde_json::json!({ "item": item.id }))] {
+            let r = raw.send_json(serde_json::json!({ "cmd": cmd, "args": args }));
+            assert_eq!(refusal(&r).0, ErrorCode::Forbidden, "{cmd}");
+        }
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// AC19: the fingerprint names the key that proved the connection, the same after a host restart, and is a digest of a public key.
