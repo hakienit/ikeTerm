@@ -176,6 +176,9 @@ function ViecCard({
   );
 }
 
+/** The card the board holds now for the dialog's Việc (a write is followed by a read), else the one the dialog was opened with. */
+const liveCard = (cards: ItemCard[], seed: ItemCard): ItemCard => cards.find((c) => c.item.id === seed.item.id) ?? seed;
+
 function Toggle({ on, onChange, name }: { on: boolean; onChange: (v: boolean) => void; name: string }) {
   return (
     <label className="flex items-center gap-1.5 text-xs">
@@ -393,7 +396,9 @@ export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }
           returnTo={dlg.back}
         />
       )}
-      {dlg?.d.kind === "give" && <ViecGive card={dlg.d.card} off={off} onClose={() => setDlg(null)} after={(id) => board.afterWrite(id)} returnTo={dlg.back} />}
+      {dlg?.d.kind === "give" && (
+        <ViecGive card={liveCard(board.cards, dlg.d.card)} off={off} onClose={() => setDlg(null)} after={(id) => board.afterWrite(id)} returnTo={dlg.back} />
+      )}
       {dlg?.d.kind === "detail" && (
         <ViecDetail
           seed={dlg.d.card}

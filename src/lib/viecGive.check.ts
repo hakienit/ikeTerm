@@ -12,6 +12,10 @@ import {
   canStartWorkflow,
   cleanText,
   giveDefaults,
+  giveFlows,
+  giveGoing,
+  newestKey,
+  giveRoute,
   giveLevel,
   giveText,
   giveWorktreeName,
@@ -22,6 +26,7 @@ import {
   reusableWorktree,
   settingsToKeep,
   routeAArgs,
+  routeBArgs,
   runLeftOpen,
 } from "./viecGive.ts";
 import { ITEM_STATUSES, type ItemCard, type ItemNewest, type ItemStatus } from "./viec.ts";
@@ -289,6 +294,13 @@ eq([run.task, run.runtime, run.mode, run.model], ["tk-9", "claude", "headless", 
 ok(!("hostId" in run) && !("env" in run) && !("account" in run) && !("grant" in run), "no host, env, account or grant");
 ok(!("hostId" in ra.create) && !("grant" in ra.create), "task_create has no host or grant");
 
+// ---- AC13: the call of route B ----
+const rb = routeBArgs({ id: "wi-12", key: "VIEC-12" }, "wf-feature", "  text \n", " /r/app/wt ", set).start as Record<string, unknown>;
+eq([rb.workflow, rb.task, rb.ticket, rb.item, rb.cwd, rb.model], ["wf-feature", "text", "VIEC-12", "wi-12", "/r/app/wt", "sonnet"], "wfrun_start args");
+eq(Object.keys(routeBArgs({ id: "wi-12", key: "VIEC-12" }, "wf", "t", "/r", DEFAULT_RUN_SETTINGS)), ["start"], "only start");
+ok(!("hostId" in rb) && !("env" in rb) && !("account" in rb) && !("grant" in rb) && !("agents" in rb), "no host, env, account, grant or agents");
+ok(!("effort" in routeBArgs({ id: "wi-12", key: "VIEC-12" }, "wf", "t", "/r", DEFAULT_RUN_SETTINGS).start), "an empty setting is not sent");
+
 // ---- AC41: the level the dialog opens at ----
 const lv = (level: string, source: unknown = null) =>
   giveLevel({ ...DEFAULT_RUN_SETTINGS, level: level as RunSettings["level"], commands: "Bash(npm test)" }, { source: source as null }).level;
@@ -347,5 +359,37 @@ eq(
   [true, false, false, false],
   "canStartWorkflow",
 );
+
+// ---- the route rule ----
+const wfs = [{ id: "wf-1" }, { id: "wf-2" }, { id: "wf-ext", extension: "e" }, { id: "none" }];
+const remembered = { "/r/a": "wf-1" };
+eq(giveRoute(null, remembered, "/r/a", wfs, true), "wf-1", "the remembered workflow holds");
+eq(giveRoute(null, remembered, "/r/a", wfs, false), "none", "no cap, a remembered workflow: none");
+eq(giveRoute("wf-2", remembered, "/r/a", wfs, true), "wf-2", "a pick wins over the remembered one");
+eq(giveRoute("none", remembered, "/r/a", wfs, true), "none", "a pick of none wins over the remembered one");
+eq(giveRoute("wf-9", remembered, "/r/a", wfs, true), "none", "a pick that is not listed");
+eq(giveRoute("wf-2", remembered, "/r/a", wfs, false), "none", "a pick with no cap");
+eq(giveRoute(null, remembered, "/r/a", null, true), "none", "list not read");
+eq(giveRoute("wf-ext", {}, "/r/a", wfs, true), "none", "an extension's workflow is not listed");
+eq(giveRoute("none", {}, "/r/a", wfs, true), "none", "none is no workflow");
+eq(giveRoute(null, { "/r/a": "wf-ext" }, "/r/a", wfs, true), "none", "a remembered extension workflow");
+eq(giveRoute(null, remembered, "/r/b", wfs, true), "none", "another repo has none");
+eq(giveRoute(null, remembered, null, wfs, true), "none", "no repo");
+eq(
+  giveFlows(wfs).map((w) => w.id),
+  ["wf-1", "wf-2"],
+  "giveFlows",
+);
+
+// ---- the fresh newest ----
+const runNow: ItemNewest = { task: "t", state: "running", createdAt: "", execution: null, run: { id: "r", state: "running" } };
+const runDone: ItemNewest = { ...runNow, state: "succeeded", run: { id: "r", state: "done" } };
+eq(giveGoing(null, null), false, "nothing read: not going");
+eq(giveGoing(runNow, null), true, "the board's copy going");
+eq(giveGoing(runDone, { newest: runNow, base: newestKey(runDone) }), true, "a fresh read of a run going holds over a board copy that says not going");
+eq(giveGoing(runNow, { newest: runDone, base: newestKey(runNow) }), true, "a fresh read of a run ended never overrides a board copy that says going");
+eq(giveGoing(runDone, { newest: runDone, base: newestKey(runDone) }), false, "both say not going");
+eq(giveGoing(runDone, { newest: runNow, base: newestKey(runNow) }), false, "a board copy that changed since the read decides");
+eq(giveGoing(null, { newest: runNow, base: newestKey(null) }), true, "a Việc with no Lượt giao on the board, a run going fresh");
 
 console.log("viecGive.check: ok");

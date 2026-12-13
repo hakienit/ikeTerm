@@ -1,6 +1,6 @@
 // The give dialog of a Việc (docs/v1-5-board-actions-spec.md 3.2, 12.3): it reads the whole Việc when it opens (the board card holds no description or
-// criteria), shows everything that will be sent, and gives it as one Lượt giao: task_create, item_link, execution_run, then the move to Đang làm. Opened from the
-// card menu and from the detail page. Every text from the host or from the Việc is a JSX text child, never markup or a link.
+// criteria), shows everything that will be sent, and gives it as one Lượt giao (task_create, item_link, execution_run) or as a workflow run of the host
+// (one wfrun_start that carries the Việc's id), then the move to Đang làm. Opened from the card menu and from the detail page. Every text from the host or from the Việc is a JSX text child, never markup or a link.
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -14,24 +14,34 @@ import { SandboxWarning } from "@/components/SandboxGuard";
 import { focusBack } from "@/components/viec/ViecDialogs";
 import { tr } from "@/lib/i18n";
 import type { Task } from "@/lib/tasks";
-import { itemGet, itemLink, itemMove } from "@/lib/useViec";
+import { itemDetail, itemGet, itemLink, itemMove, replaceOnDemand } from "@/lib/useViec";
 import { asHostError, canLinkTo, type ItemCard, type WorkItem } from "@/lib/viec";
 import type { MadeWorktree } from "@/lib/viecGive";
 import {
   KEY_RE,
   ROUTE_A_MAX,
+  ROUTE_B_MAX,
+  canStartWorkflow,
   cleanText,
   giveLevel,
+  giveFlows,
+  giveRoute,
+  giveGoing,
+  newestKey,
+  type FreshNewest,
   giveText,
   giveWorktreeName,
+  parseGivePrefs,
+  rememberGive,
   reusableWorktree,
   routeAArgs,
+  routeBArgs,
   setGiveTranslator,
   settingsToKeep,
 } from "@/lib/viecGive";
-import { LOCAL_HOST, RUN_SETTINGS_KEY, parseRunSettings, settingsErrors, type RunSettings } from "@/lib/workflows";
+import { LOCAL_HOST, RUN_SETTINGS_KEY, parseRunSettings, settingsErrors, type RunSettings, type WorkflowSummary } from "@/lib/workflows";
 import { basename } from "@/lib/worktrees";
-import type { Branches, Worktree } from "@/types";
+import type { Branches, HostStatus, Worktree } from "@/types";
 
 setGiveTranslator(tr);
 
@@ -41,6 +51,16 @@ const makeNonce = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (
 const saved = (): string | null => {
   try {
     return localStorage.getItem(RUN_SETTINGS_KEY);
+  } catch {
+    return null;
+  }
+};
+
+/** Where the workflow last given to is kept, per repo. */
+const GIVE_KEY = "iketerm.viecGive";
+const savedGive = (): string | null => {
+  try {
+    return localStorage.getItem(GIVE_KEY);
   } catch {
     return null;
   }
@@ -73,6 +93,23 @@ export function ViecGive({
   const [busy, setBusy] = useState(false);
   const [gave, setGave] = useState(false);
   const [nonce] = useState(makeNonce);
+  /** The host's status (the cap `itemStart`): undefined until it answers, null when it could not be read. */
+  const [hs, setHs] = useState<HostStatus | null | undefined>(undefined);
+  /** The workflows of this machine's host that can be given to (none of an extension); null until read, empty when it could not be read. */
+  const [flows, setFlows] = useState<WorkflowSummary[] | null>(null);
+  const [flowsError, setFlowsError] = useState(false);
+  /** The Việc's newest Lượt giao as this dialog read it itself (the board's copy of a card on a "Cũ hơn" page is never read again); null until a read answered. */
+  const [fresh, setFresh] = useState<FreshNewest | null>(null);
+  /** A read of the Việc failed (when the dialog opened, or after a start that may have made a run): Giao stays off until a read answers. */
+  const [unread, setUnread] = useState(false);
+  /** The number of the latest read: an older answer is dropped. */
+  const readSeq = useRef(0);
+  const [reading, setReading] = useState(false);
+  const newestNow = useRef(card.newest);
+  newestNow.current = card.newest;
+  /** What the owner picked as the route; null while nothing was picked (the default of the repo then holds). */
+  const [pick, setPick] = useState<string | null>(null);
+  const [prefs] = useState(() => parseGivePrefs(savedGive()));
   const flight = useRef(false);
   /** The settings as the owner saved them, before the cap of the level. */
   const savedSet = useRef<RunSettings | null>(null);
@@ -101,11 +138,72 @@ export function ViecGive({
     };
   }, [card.item.id]);
 
-  const text = useMemo(() => (item ? giveText(item, note, ROUTE_A_MAX, nonce, "none") : ""), [item, note, nonce]);
+  useEffect(() => {
+    let live = true;
+    invoke<HostStatus>("host_status").then(
+      (s) => live && setHs(s),
+      () => live && setHs(null),
+    );
+    invoke<WorkflowSummary[]>("workflow_list").then(
+      (w) => live && setFlows(giveFlows(w)),
+      () => live && (setFlows([]), setFlowsError(true)),
+    );
+    void readFresh().then((ok) => !ok && setUnread(true));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  /**
+   * One read of this Việc's card of its own (not the board's shared one): its newest Lượt giao is kept with the key of the board's copy at send time, and the
+   * board's copy on a "Cũ hơn" page is replaced. Only the latest read counts; an older one answers true and changes nothing (the latest decides `unread`).
+   */
+  async function readFresh(): Promise<boolean> {
+    const seq = ++readSeq.current;
+    const base = newestKey(newestNow.current);
+    setReading(true);
+    try {
+      const d = await itemDetail({ id: card.item.id });
+      if (seq !== readSeq.current) return true;
+      if (!d) return false;
+      setFresh({ newest: d.card.newest, base });
+      replaceOnDemand(d.card);
+      setUnread(false);
+      return true;
+    } catch {
+      return seq !== readSeq.current;
+    } finally {
+      if (seq === readSeq.current) setReading(false);
+    }
+  }
+
+  const cap = canStartWorkflow(hs ?? null);
+  const route = giveRoute(pick, prefs, item?.repo ?? null, flows, cap);
+  const byWorkflow = route !== "none";
+  const text = useMemo(
+    () => (item ? giveText(item, note, byWorkflow ? ROUTE_B_MAX : ROUTE_A_MAX, nonce, byWorkflow ? "workflow" : "none") : ""),
+    [item, note, nonce, byWorkflow],
+  );
   const problems = set ? settingsErrors(set) : {};
   const stale = item !== null && !canLinkTo(item);
   const shown = item ?? card.item;
-  const can = !off && !busy && !gave && item !== null && set !== null && !stale && Object.keys(problems).length === 0;
+  // a Việc whose newest run is going is not given a second time (D6), a workflow run linked to it included. The board's copy follows the polls (not for a card
+  // on a "Cũ hơn" page), so the dialog also reads the Việc itself; this also holds after a start whose answer was lost
+  const going = giveGoing(card.newest, fresh);
+  // the route is known (both reads settled) before Giao is on
+  const can =
+    !off &&
+    !busy &&
+    !gave &&
+    !going &&
+    !unread &&
+    fresh !== null &&
+    hs !== undefined &&
+    flows !== null &&
+    item !== null &&
+    set !== null &&
+    !stale &&
+    Object.keys(problems).length === 0;
 
   async function give() {
     if (flight.current || !can || !item || !set) return;
@@ -133,38 +231,62 @@ export function ViecGive({
           return refuse(asHostError(e).message);
         }
       }
-      const a = routeAArgs(item, text, cwd, set);
-      let id: string;
-      try {
-        id = (await invoke<Task>("task_create", a.create)).id;
-      } catch (e) {
-        return refuse(asHostError(e).message);
-      }
-      // which call failed decides what is undone; the words of the host decide nothing
-      const undo = async (why: unknown) => {
-        const words = [asHostError(why).message];
+      if (byWorkflow) {
+        // one call: the host checks the Việc, makes the run and links its root in that command; a refusal made nothing, so nothing is undone
         try {
-          await invoke("task_cancel", { id });
+          await invoke("wfrun_start", routeBArgs(item, route, text, cwd, set));
         } catch (e) {
-          words.push(asHostError(e).message);
+          // the host made nothing, or its answer was lost and it made and linked the run: read the Việc before Giao can be pressed again (a read that fails keeps it off)
+          if (!(await readFresh())) setUnread(true);
+          after();
+          return refuse(asHostError(e).message);
         }
-        refuse(...words);
-        after();
-      };
-      try {
-        await itemLink({ item: item.id, task: id });
-      } catch (e) {
-        // the Việc may have changed since the dialog read it: read it again, so that Giao turns off when it can no longer be given
-        await itemGet({ id: item.id }).then(
-          ({ item: now }) => setItem(now),
-          () => undefined,
-        );
-        return await undo(e);
+      } else {
+        const a = routeAArgs(item, text, cwd, set);
+        let id: string;
+        try {
+          id = (await invoke<Task>("task_create", a.create)).id;
+        } catch (e) {
+          return refuse(asHostError(e).message);
+        }
+        // which call failed decides what is undone; the words of the host decide nothing
+        const undo = async (why: unknown) => {
+          const words = [asHostError(why).message];
+          let cancelFailed = false;
+          try {
+            await invoke("task_cancel", { id });
+          } catch (e) {
+            cancelFailed = true;
+            words.push(asHostError(e).message);
+          }
+          // a Lượt giao that could not be cancelled may still go: read the Việc before Giao can be pressed again
+          if (cancelFailed && !(await readFresh())) setUnread(true);
+          refuse(...words);
+          after();
+        };
+        try {
+          await itemLink({ item: item.id, task: id });
+        } catch (e) {
+          // the Việc may have changed since the dialog read it: read it again, so that Giao turns off when it can no longer be given
+          await itemGet({ id: item.id }).then(
+            ({ item: now }) => setItem(now),
+            () => undefined,
+          );
+          return await undo(e);
+        }
+        try {
+          await invoke("execution_run", a.run(id));
+        } catch (e) {
+          return await undo(e);
+        }
       }
-      try {
-        await invoke("execution_run", a.run(id));
-      } catch (e) {
-        return await undo(e);
+      // what worked is remembered for this repo: the workflow given to, or "no workflow" when the owner picked it; a route that fell back to none is not a choice
+      if (byWorkflow || pick === "none") {
+        try {
+          localStorage.setItem(GIVE_KEY, JSON.stringify(rememberGive(parseGivePrefs(savedGive()), repo, byWorkflow ? route : null)));
+        } catch {
+          // only a convenience
+        }
       }
       let moved = false;
       let warn: string | null = null;
@@ -173,7 +295,9 @@ export function ViecGive({
           await itemMove({ id: item.id, to: "doing", shownStatus: item.status, shownRev: item.rev });
           moved = true;
         } catch (e) {
-          warn = tr("Đã tạo và chạy Lượt giao, nhưng chưa chuyển được Việc sang Đang làm: {message}", { message: asHostError(e).message });
+          warn = byWorkflow
+            ? tr("Đã bắt đầu quy trình, nhưng chưa chuyển được Việc sang Đang làm: {message}", { message: asHostError(e).message })
+            : tr("Đã tạo và chạy Lượt giao, nhưng chưa chuyển được Việc sang Đang làm: {message}", { message: asHostError(e).message });
         }
       }
       // what the owner changed in this dialog is kept for the next one; a give at the capped level writes nothing
@@ -185,7 +309,10 @@ export function ViecGive({
           // only a convenience
         }
       }
-      after(moved ? item.id : undefined);
+      // a give that moved nothing leaves the board's copy as it was: read the Việc so that the card says the run is going. When that read fails the board's copy
+      // is stale, so the Việc's id is passed and its copy on a "Cũ hơn" page is dropped (the first pages follow their own poll)
+      const unseen = !moved && !(await readFresh());
+      after(moved || unseen ? item.id : undefined);
       if (warn) {
         setGave(true);
         setErrors([warn]);
@@ -201,7 +328,11 @@ export function ViecGive({
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" data-testid="viec-give-dialog" {...focusBack(returnTo)}>
         <DialogHeader>
           <DialogTitle>{tr("Giao Việc cho agent")}</DialogTitle>
-          <DialogDescription>{tr("Việc chạy thành một Lượt giao trên host, nên vẫn chạy khi bạn đóng ikeTerm.")}</DialogDescription>
+          <DialogDescription>
+            {byWorkflow
+              ? tr("Việc chạy thành một lần chạy quy trình trên host, nên vẫn chạy khi bạn đóng ikeTerm.")
+              : tr("Việc chạy thành một Lượt giao trên host, nên vẫn chạy khi bạn đóng ikeTerm.")}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-0.5 text-xs">
@@ -219,6 +350,21 @@ export function ViecGive({
         {off && (
           <Alert variant="warning">
             <AlertDescription>{tr("Host chưa sẵn sàng. Chưa giao được cho tới khi host trả lời.")}</AlertDescription>
+          </Alert>
+        )}
+        {going && (
+          <Alert variant="warning" data-testid="viec-give-going">
+            <AlertDescription>{tr("Việc này đang có lần chạy đang diễn ra: chưa giao thêm được cho tới khi nó xong.")}</AlertDescription>
+          </Alert>
+        )}
+        {unread && (
+          <Alert variant="warning" data-testid="viec-give-unread">
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+              <span>{tr("Không đọc được trạng thái Việc: bấm Đọc lại trước khi giao lại")}</span>
+              <Button size="xs" variant="outline" disabled={busy || reading} onClick={() => void readFresh().then((ok) => !ok && setUnread(true))}>
+                {tr("Đọc lại")}
+              </Button>
+            </AlertDescription>
           </Alert>
         )}
         {stale && (
@@ -239,9 +385,47 @@ export function ViecGive({
         )}
         <SandboxWarning hostId={LOCAL_HOST} />
 
-        <p className="text-xs" data-testid="viec-give-route-fixed">
-          {tr("Cách chạy: Không dùng quy trình (một Lượt giao)")}
-        </p>
+        <div className="grid gap-1.5 text-sm">
+          <span className="font-semibold">{tr("Cách chạy")}</span>
+          <RadioGroup value={route} onValueChange={setPick} aria-label={tr("Cách chạy")} className="gap-1.5" data-testid="viec-give-route">
+            <RadioCard>
+              <RadioGroupItem value="none" className="mt-1" data-testid="viec-give-route-none" disabled={busy || gave} />
+              <span>
+                <span className="font-semibold">{tr("Không dùng quy trình")}</span>
+                <br />
+                <span className="text-xs text-muted-foreground">{tr("Một Lượt giao chạy ngay trong thư mục đã chọn.")}</span>
+              </span>
+            </RadioCard>
+            {(flows ?? []).map((w) => (
+              <RadioCard key={w.id}>
+                <RadioGroupItem value={w.id} className="mt-1" data-testid={`viec-give-route-${w.id}`} disabled={busy || gave || !cap} />
+                <span className="min-w-0 break-words">
+                  <span className="font-semibold">{w.name}</span>
+                  <br />
+                  <span className="text-xs text-muted-foreground">{tr("{stages} giai đoạn, {steps} bước", { stages: w.stages, steps: w.steps })}</span>
+                </span>
+              </RadioCard>
+            ))}
+          </RadioGroup>
+          {flows === null && <p className="text-xs text-muted-foreground">{tr("Đang đọc danh sách quy trình…")}</p>}
+          {flowsError && (
+            <p className="text-xs text-muted-foreground" data-testid="viec-give-flows-error">
+              {tr("Không đọc được danh sách quy trình")}
+            </p>
+          )}
+          {!off && hs === null && (
+            <p className="text-xs text-muted-foreground" data-testid="viec-give-status-error">
+              {tr("Không đọc được trạng thái host")}
+            </p>
+          )}
+          {!off && hs?.mode === "host" && !cap && flows !== null && flows.length > 0 && (
+            <p className="text-xs text-state-waiting" data-testid="viec-give-no-cap">
+              {tr(
+                "Host đang chạy là bản cũ, chưa giao được Việc cho quy trình. Thoát ikeTerm và đợi host cũ tự dừng (khoảng 10 phút khi không còn terminal, lần chạy hay kết nối nào), rồi mở lại.",
+              )}
+            </p>
+          )}
+        </div>
 
         <div className="grid gap-1.5 text-sm">
           <span className="font-semibold">{tr("Thư mục chạy")}</span>
@@ -280,7 +464,7 @@ export function ViecGive({
           !errors.length && <p className="text-xs text-muted-foreground">{tr("Đang đọc…")}</p>
         ) : (
           <>
-            <RunSettingsFields set={set} change={(p) => setSet((x) => (x ? { ...x, ...p } : x))} errors={problems} task />
+            <RunSettingsFields set={set} change={(p) => setSet((x) => (x ? { ...x, ...p } : x))} errors={problems} task={!byWorkflow} />
             <label className="grid gap-1.5 text-sm">
               <span className="font-semibold">{tr("Lời nhắn của bạn (tùy chọn)")}</span>
               <Textarea rows={2} value={note} data-testid="viec-give-note" disabled={busy || gave} onChange={(e) => setNote(e.target.value)} />

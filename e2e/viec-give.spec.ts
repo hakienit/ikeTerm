@@ -1,16 +1,14 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
 import { callsTo, installTauri, setFake, setViec, type Call, type Fake } from "./mock";
 
 // V1-5 / IKE-311: giving a Việc from the board or the detail page (docs/v1-5-board-actions-spec.md, sections 5 to 8, 12.3 and 12.6 Q1/Q2).
 // Written from the acceptance criteria and the test ids of 12.3 before the dialog exists, so every test here fails until it lands. Ids relied on:
-//   viec-give (card menu entry), viec-detail-give, viec-give-dialog, viec-give-key, viec-give-title, viec-give-repo, viec-give-route-fixed (F1 only),
-//   viec-give-route and viec-give-route-<value> (F2), viec-give-no-cap (F2), viec-give-folder (+ options with value worktree or repo), viec-give-no-setup,
+//   viec-give (card menu entry), viec-detail-give, viec-give-dialog, viec-give-key, viec-give-title, viec-give-repo, viec-give-route and viec-give-route-<value> (F2; `none` or a workflow id),
+//   viec-give-route-fixed (F1 only, gone: asserted absent), viec-give-no-cap (F2), viec-give-folder (+ options with value worktree or repo), viec-give-no-setup,
 //   viec-give-note, viec-give-text, viec-give-confirm, viec-give-error, viec-run-left-open; the level radios of RunSettingsFields ("Chỉ đọc", "Cho sửa tệp",
 //   "Cho chạy lệnh"); the unfenced warning `sandbox-warning`. Everything else (the words of the folder options, of the refusals the page adds) is not in
 //   the contract: tests that need it match the host's own words or the test ids only.
-// Route A (one Lượt giao, F1) tests run when the build lands. Route B (a workflow run, F2/Q2) tests are `test.fixme` until `HostStatus.itemStart` exists
-// in src/types.ts (the probe `F2` below).
+// Route A (one Lượt giao, F1) and route B (a workflow run, F2/Q2) both run: F2 has landed (`HostStatus.itemStart`).
 
 const T0 = "2026-12-13T09:00:00Z";
 const REPO = "/r/app";
@@ -147,6 +145,17 @@ async function give(page: Page) {
 /** Changes what the host holds of a Việc while the dialog is open. */
 const mutate = (page: Page, id: string, patch: Record<string, unknown>) =>
   page.evaluate(([i, p]) => Object.assign((window as any).__fake.state.viec.cards.find((c: any) => c.item.id === i).item, p), [id, patch] as const);
+const routeOpt = (d: Locator, value: string) => d.getByTestId(`viec-give-route-${value}`);
+/** Changes what the host holds of a Việc's card (not the Việc itself: `newest`, `linked`) while the dialog is open. */
+const mutateCard = (page: Page, id: string, patch: Record<string, unknown>) =>
+  page.evaluate(
+    ([i, p]) =>
+      Object.assign(
+        (window as any).__fake.state.viec.cards.find((c: any) => c.item.id === i),
+        p,
+      ),
+    [id, patch] as const,
+  );
 const folderOpt = (d: Locator, value: string) =>
   d
     .getByTestId(`viec-give-folder-${value}`)
@@ -261,8 +270,10 @@ test("the give dialog shows everything that will be sent", async ({ page }) => {
   await expect(d.getByTestId("viec-give-key")).toContainText("VIEC-21");
   await expect(d.getByTestId("viec-give-title")).toContainText("Sửa lỗi đăng nhập");
   await expect(d.getByTestId("viec-give-repo")).toContainText(REPO);
-  // F1: one fixed route, no choice
-  await expect(d.getByTestId("viec-give-route-fixed")).toContainText("Không dùng quy trình");
+  // F2: the route choice; this host lists no workflow, so "Không dùng quy trình" is the one choice and is on
+  await expect(d.getByTestId("viec-give-route-fixed")).toHaveCount(0);
+  await expect(d.getByTestId("viec-give-route")).toContainText("Không dùng quy trình");
+  await expect(routeOpt(d, "none")).toHaveAttribute("aria-checked", "true");
   // the folder: a new worktree is chosen at open, with the line that the post-create command is not run; the repo folder has no such line
   await expect(d.getByTestId("viec-give-folder")).toBeVisible();
   await expect(d.getByTestId("viec-give-no-setup")).toBeVisible();
@@ -960,20 +971,14 @@ for (const status of ["todo", "doing"] as const) {
   });
 }
 
-// ---------- Route B (Q2): written now, run after F2 ----------
+// ---------- Route B (Q2) ----------
 
-// `HostStatus.itemStart` exists once F2 has landed (spec 12.1). Until then the Route B tests are `test.fixme`.
-const F2 = readFileSync("src/types.ts", "utf8").includes("itemStart");
 const WF = { id: "wf-feature", name: "Tính năng", description: "", stages: 2, steps: 3, builtin: false };
 const WF_EXT = { id: "wf-ext", name: "Của tiện ích", description: "", stages: 1, steps: 1, builtin: false, extension: "ext-1" };
 const HOST_B = { hostWorkflows: true, hostItemStart: true, wfWorkflows: [WF, WF_EXT] };
-const routeOpt = (d: Locator, value: string) => d.getByTestId(`viec-give-route-${value}`);
+const WF_NONE = { id: "none", name: "Quy trình tên none", description: "", stages: 1, steps: 1, builtin: false };
 
 test.describe("route B: a workflow run (F2)", () => {
-  test.beforeEach(() => {
-    test.fixme(!F2, "F2 has not landed: HostStatus.itemStart is not in src/types.ts");
-  });
-
   test("the give dialog offers the host's workflows", async ({ page }) => {
     test.setTimeout(60_000);
     await openGive(page, {
@@ -1127,5 +1132,426 @@ test.describe("route B: a workflow run (F2)", () => {
     await give(page);
     await expect(errorOf(page)).toContainText("host đang dừng, không nhận việc mới", { timeout: 10000 });
     expect(await calls(page, /^(host_item_move|task_cancel|wfrun_cancel)$/)).toEqual([]);
+  });
+
+  test("after a refused workflow start the dialog does not read the Việc again, Giao stays on and a retry starts again in the same worktree", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await openGive(page, { cards: [viec(21, "todo")], fake: { ...HOST_B, wfrunError: "host từ chối quy trình" } });
+    const d = await openFromMenu(page, "VIEC-21");
+    await routeOpt(d, "wf-feature").click();
+    const reads = (await calls(page, /^host_item_get$/)).length;
+    await settled(page);
+    const since = (await board(page)).length;
+    await give(page);
+    await expect(errorOf(page)).toContainText("host từ chối quy trình", { timeout: 10000 });
+    // the board is read again at once (after() with no id), though the refusal wrote nothing; it shows no run, so Giao stays on
+    await expect.poll(async () => (await board(page)).length, { timeout: 3500 }).toBeGreaterThan(since);
+    await expect(dlg(page).getByTestId("viec-give-going")).toHaveCount(0);
+    // the refusal made nothing on the host: no re-read of the Việc, Giao stays on, the worktree it made is named
+    await expect(confirm(page)).toBeEnabled();
+    await expect(routeOpt(dlg(page), "wf-feature")).toHaveAttribute("aria-checked", "true");
+    await expect(errorOf(page)).toContainText("/w/app/viec-21-");
+    await page.waitForTimeout(500);
+    expect((await calls(page, /^host_item_get$/)).length).toBe(reads);
+    // the host takes the next start: a second wfrun_start, in the worktree of the first press, and no worktree of a second one
+    await setFake(page, { wfrunError: undefined } as any);
+    await give(page);
+    await expect.poll(async () => (await callsTo(page, "wfrun_start")).length).toBe(2);
+    await expect(dlg(page)).toHaveCount(0, { timeout: 10000 });
+    expect((await callsTo(page, "worktree_add")).length).toBe(1);
+    const starts = (await callsTo(page, "wfrun_start")).map((c) => c.args.start);
+    expect(starts[0].cwd).toBe(starts[1].cwd);
+    expect(starts[0].cwd).toMatch(/^\/w\/app\/viec-21-/);
+    expect(starts[1]).toMatchObject({ workflow: "wf-feature", ticket: "VIEC-21", item: "wi-21" });
+    // route B never makes a Lượt giao of its own, nor links, nor starts a lần chạy, in either press
+    expect(await calls(page, /^(task_create|host_item_link|execution_run|task_cancel|wfrun_cancel)$/)).toEqual([]);
+    await expect.poll(async () => (await calls(page, /^host_item_move$/)).length).toBe(1);
+  });
+
+  test("a remembered workflow the host has no cap for opens as no workflow and sends no workflow start", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openGive(page, {
+      cards: [viec(21, "todo")],
+      fake: { ...HOST_B, hostItemStart: false },
+      seed: { "iketerm.viecGive": JSON.stringify({ [REPO]: "wf-feature" }) },
+    });
+    const d = await openFromMenu(page, "VIEC-21");
+    await expect(routeOpt(d, "none")).toHaveAttribute("aria-checked", "true");
+    await expect(routeOpt(d, "wf-feature")).toBeDisabled();
+    await expect(routeOpt(d, "wf-feature")).toHaveAttribute("aria-checked", "false");
+    // the text is the one of route A (the fixed instruction is in it)
+    await expect(d.getByTestId("viec-give-text")).toContainText(INSTRUCTION);
+    await give(page);
+    await expect.poll(() => names(page, GIVE)).toEqual(["worktree_add", "task_create", "host_item_link", "execution_run"]);
+    expect(await calls(page, /^wfrun_start$/)).toEqual([]);
+  });
+
+  test("a workflow of an extension is not listed and not preselected, and one with the id none is hidden", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openGive(page, {
+      cards: [viec(21, "todo"), viec(22, "todo", { repo: "/r/other", repoId: "/r/other" })],
+      fake: { ...HOST_B, wfWorkflows: [WF, WF_EXT, WF_NONE] },
+      seed: { "iketerm.viecGive": JSON.stringify({ [REPO]: "wf-ext", "/r/other": "none" }) },
+    });
+    // a remembered extension workflow: not offered, so the choice is none
+    let d = await openFromMenu(page, "VIEC-21");
+    await expect(routeOpt(d, "wf-ext")).toHaveCount(0);
+    await expect(d.getByTestId("viec-give-route")).not.toContainText("Của tiện ích");
+    await expect(routeOpt(d, "wf-feature")).toBeVisible();
+    await expect(routeOpt(d, "none")).toHaveAttribute("aria-checked", "true");
+    // a workflow whose id is `none` is not a second "none": one option of that id, the fixed one, and the workflow's name is not shown
+    await expect(routeOpt(d, "none")).toHaveCount(1);
+    await expect(d.getByTestId("viec-give-route")).not.toContainText(WF_NONE.name);
+    await expect(d.getByTestId("viec-give-route").getByRole("radio")).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    // a remembered `none` is no workflow too
+    d = await openFromMenu(page, "VIEC-22");
+    await expect(routeOpt(d, "none")).toHaveAttribute("aria-checked", "true");
+    expect(await calls(page, STARTS)).toEqual([]);
+  });
+
+  test("Giao stays off until the host status and the workflow list have answered, then the remembered workflow is the route", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openGive(page, {
+      cards: [viec(21, "todo")],
+      fake: { ...HOST_B, wfListDelayMs: 2500 },
+      seed: { "iketerm.viecGive": JSON.stringify({ [REPO]: "wf-feature" }) },
+    });
+    await openFromMenu(page, "VIEC-21", false);
+    // the Việc has been read (the text is built from it), the list has not: Giao is off, and a click sends nothing
+    await expect(dlg(page).getByTestId("viec-give-text")).toContainText("Mô tả 21", { timeout: 10000 });
+    await expect(confirm(page)).toBeDisabled();
+    await confirm(page).click({ force: true });
+    expect(await calls(page, STARTS)).toEqual([]);
+    // the list answers: the remembered workflow is chosen, Giao is on, and it starts the workflow, not one Lượt giao
+    await expect(confirm(page)).toBeEnabled({ timeout: 10000 });
+    await expect(routeOpt(dlg(page), "wf-feature")).toHaveAttribute("aria-checked", "true");
+    await give(page);
+    await expect.poll(async () => (await callsTo(page, "wfrun_start")).length).toBe(1);
+    expect((await callsTo(page, "wfrun_start"))[0].args.start).toMatchObject({ workflow: "wf-feature", item: "wi-21" });
+    expect(await calls(page, /^(task_create|host_item_link|execution_run)$/)).toEqual([]);
+  });
+
+  test("a give that fell back to no workflow keeps the remembered entry, and the owner's own pick of none removes it", async ({ page }) => {
+    test.setTimeout(90_000);
+    const prefs = { [REPO]: "wf-feature", "/r/other": "wf-feature" };
+    await openGive(page, {
+      cards: [viec(21, "todo"), viec(22, "todo"), viec(23, "todo")],
+      fake: { ...HOST_B, hostItemStart: false },
+      seed: { "iketerm.viecGive": JSON.stringify(prefs) },
+    });
+    const prefsNow = async () => JSON.parse((await stored(page, "iketerm.viecGive")) ?? "null");
+    // a host without the cap: route A, the entry survives
+    await openFromMenu(page, "VIEC-21");
+    await expect(routeOpt(dlg(page), "none")).toHaveAttribute("aria-checked", "true");
+    await give(page);
+    await expect.poll(async () => (await callsTo(page, "execution_run")).length).toBe(1);
+    await expect(dlg(page)).toHaveCount(0, { timeout: 10000 });
+    expect(await prefsNow()).toEqual(prefs);
+    // a host with the cap whose list is refused: route A, the entry survives
+    await setFake(page, { hostItemStart: true, wfListError: "không đọc được danh sách quy trình" } as any);
+    await openFromMenu(page, "VIEC-22");
+    await expect(routeOpt(dlg(page), "none")).toHaveAttribute("aria-checked", "true");
+    await give(page);
+    await expect.poll(async () => (await callsTo(page, "execution_run")).length).toBe(2);
+    await expect(dlg(page)).toHaveCount(0, { timeout: 10000 });
+    expect(await prefsNow()).toEqual(prefs);
+    expect(await calls(page, /^wfrun_start$/)).toEqual([]);
+    // the owner picks "Không dùng quy trình" himself over the remembered workflow: the repo's entry goes, the other repo's stays
+    await setFake(page, { wfListError: undefined } as any);
+    const d = await openFromMenu(page, "VIEC-23");
+    await expect(routeOpt(d, "wf-feature")).toHaveAttribute("aria-checked", "true");
+    await routeOpt(d, "none").click();
+    await give(page);
+    await expect.poll(async () => (await callsTo(page, "execution_run")).length).toBe(3);
+    await expect(dlg(page)).toHaveCount(0, { timeout: 10000 });
+    expect(await prefsNow()).toEqual({ "/r/other": "wf-feature" });
+  });
+
+  test("a lost answer of the workflow start turns Giao off once the board shows the run going, and no second start goes out", async ({ page }) => {
+    test.setTimeout(60_000);
+    // the host made and linked the run, then the answer was lost: the Desktop sees a refusal
+    await openGive(page, { cards: [viec(21, "todo")], fake: { ...HOST_B, wfrunError: "kết nối bị ngắt", wfrunLost: true } });
+    const d = await openFromMenu(page, "VIEC-21");
+    await routeOpt(d, "wf-feature").click();
+    await expect(d.getByTestId("viec-give-going")).toHaveCount(0);
+    await give(page);
+    await expect(errorOf(page)).toContainText("kết nối bị ngắt", { timeout: 10000 });
+    // the board is read again, its card has a run going: the dialog says so and Giao is off
+    await expect(dlg(page).getByTestId("viec-give-going")).toBeVisible({ timeout: 6000 });
+    await expect(confirm(page)).toBeDisabled();
+    await confirm(page).click({ force: true });
+    await page.waitForTimeout(500);
+    expect((await callsTo(page, "wfrun_start")).length).toBe(1);
+    expect(await calls(page, /^(task_create|host_item_link|execution_run|task_cancel|wfrun_cancel)$/)).toEqual([]);
+  });
+
+  test("the dialog follows the live card: Giao turns off while the newest run is going and on again when it has ended", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openGive(page, { cards: [viec(21, "todo")], fake: HOST_B });
+    await openFromMenu(page, "VIEC-21");
+    await expect(dlg(page).getByTestId("viec-give-going")).toHaveCount(0);
+    // the host's next read: a workflow run is going on this Việc
+    await mutateCard(page, "wi-21", { newest: newestRun("running") });
+    await expect(dlg(page).getByTestId("viec-give-going")).toBeVisible({ timeout: 15000 });
+    await expect(confirm(page)).toBeDisabled();
+    // it ended: the warning goes and Giao is on again
+    await mutateCard(page, "wi-21", { newest: newestRun("done") });
+    await expect(dlg(page).getByTestId("viec-give-going")).toHaveCount(0, { timeout: 15000 });
+    await expect(confirm(page)).toBeEnabled();
+    // a lần chạy of a Lượt giao that is going counts too
+    await mutateCard(page, "wi-21", { newest: newestExec("running") });
+    await expect(dlg(page).getByTestId("viec-give-going")).toBeVisible({ timeout: 15000 });
+    await expect(confirm(page)).toBeDisabled();
+    expect(await calls(page, STARTS)).toEqual([]);
+  });
+
+  test("the old-host message is shown only when the host status says a host without the cap, not when there is no host", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openGive(page, { cards: [viec(21, "todo"), viec(22, "todo")], fake: { ...HOST_B, hostItemStart: false } });
+    let d = await openFromMenu(page, "VIEC-21");
+    await expect(d.getByTestId("viec-give-no-cap")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dlg(page)).toHaveCount(0);
+    // the status says "down": no cap either, but the old-host words would be false
+    await setFake(page, { hostDown: "host chưa chạy" } as any);
+    d = await openFromMenu(page, "VIEC-22");
+    await expect(d.getByTestId("viec-give-no-cap")).toHaveCount(0);
+    await expect(routeOpt(d, "wf-feature")).toBeDisabled();
+    await expect(d.getByText("Host đang chạy là bản cũ")).toHaveCount(0);
+  });
+
+  test("on route B the words after a refused move and under the title say a workflow, not a Lượt giao", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openGive(page, { cards: [viec(21, "todo")], fake: HOST_B, viec: { fail: { host_item_move: { code: "exists", message: MOVED } } } });
+    const d = await openFromMenu(page, "VIEC-21");
+    // route A: the description speaks of a Lượt giao; route B: of a workflow run
+    await expect(d).toHaveAccessibleDescription(/Lượt giao/);
+    await routeOpt(d, "wf-feature").click();
+    await expect(d).not.toHaveAccessibleDescription(/Lượt giao/);
+    await expect(d).toHaveAccessibleDescription(/quy trình/);
+    await give(page);
+    await expect.poll(async () => (await callsTo(page, "wfrun_start")).length).toBe(1);
+    await expect.poll(async () => (await calls(page, /^host_item_move$/)).length).toBe(1);
+    await expect(errorOf(page)).toContainText(MOVED, { timeout: 10000 });
+    await expect(errorOf(page)).toContainText("quy trình");
+    await expect(errorOf(page)).not.toContainText("Lượt giao");
+    await expect(confirm(page)).toBeDisabled();
+    expect(await calls(page, /^(task_create|host_item_link|execution_run|task_cancel|wfrun_cancel)$/)).toEqual([]);
+  });
+
+  /** Seven Việc of `status` in `REPO` (VIEC-1..7), pages cut after 2: a cycle reads three pages, so VIEC-7 is beyond the board's pages and "Cũ hơn" of the status reads it on demand. */
+  async function onDemand(page: Page, status: "todo" | "doing", over: Record<string, unknown> = {}) {
+    const cards = [1, 2, 3, 4, 5, 6, 7].map((i) => viec(i, status));
+    await openGive(page, { cards, fake: HOST_B, viec: { cut: 2 }, ...over });
+    await expect(cardEl(page, "wi-1")).toBeVisible({ timeout: 15000 });
+    await settled(page);
+    await expect(cardEl(page, "wi-6")).toBeVisible();
+    await expect(cardEl(page, "wi-7")).toHaveCount(0);
+    // the board's "Cũ hơn" of an open status opens its list; the list's own "Cũ hơn" reads the next page, which no cycle reads again
+    const capped = view(page).getByTestId(`viec-capped-${status}`);
+    await capped.getByRole("button", { name: "Cũ hơn" }).click();
+    await view(page).getByTestId(`viec-capped-${status}`).getByRole("button", { name: "Cũ hơn" }).click();
+    await expect(cardEl(page, "wi-7")).toBeVisible({ timeout: 15000 });
+  }
+  const offersGive = async (page: Page, key: string) => {
+    await trigger(page, key).click();
+    await expect(page.getByRole("menuitem", { name: "Mở chi tiết" })).toBeVisible();
+    const n = await page.getByTestId("viec-give").count();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    return n === 1;
+  };
+
+  test("a lost answer on a card of a Cũ hơn page turns Giao off from a fresh read and replaces the board's copy", async ({ page }) => {
+    test.setTimeout(120_000);
+    await onDemand(page, "todo", { fake: { ...HOST_B, wfrunError: "kết nối bị ngắt", wfrunLost: true } });
+    // the page copy holds no run: the menu offers Giao
+    expect(await offersGive(page, "VIEC-7")).toBe(true);
+    const d = await openFromMenu(page, "VIEC-7");
+    await routeOpt(d, "wf-feature").click();
+    await give(page);
+    await expect(errorOf(page)).toContainText("kết nối bị ngắt", { timeout: 10000 });
+    // the host made and linked the run: a fresh read of the Việc (not the board's page) says so, Giao is off, a forced click sends nothing
+    await expect(dlg(page).getByTestId("viec-give-going")).toBeVisible({ timeout: 10000 });
+    await expect(confirm(page)).toBeDisabled();
+    await confirm(page).click({ force: true });
+    await page.waitForTimeout(500);
+    expect((await callsTo(page, "wfrun_start")).length).toBe(1);
+    await expect(dlg(page).getByTestId("viec-give-unread")).toHaveCount(0);
+    // the board's copy of the card on that page was replaced by the fresh one (no cycle reads that page again): the menu no longer offers Giao
+    await page.keyboard.press("Escape");
+    await expect(dlg(page)).toHaveCount(0);
+    expect(await offersGive(page, "VIEC-7")).toBe(false);
+  });
+
+  test("a start refused and a fresh read that fails too keeps Giao off with a button to read again", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openGive(page, { cards: [viec(21, "todo")], fake: { ...HOST_B, wfrunError: "host từ chối quy trình" } });
+    const d = await openFromMenu(page, "VIEC-21");
+    await routeOpt(d, "wf-feature").click();
+    await expect(d.getByTestId("viec-give-unread")).toHaveCount(0);
+    // from here the host answers no read of the Việc
+    await setViec(page, { failAlways: { host_item_detail: { code: "internal", message: "không đọc được" } } });
+    await give(page);
+    await expect(errorOf(page)).toContainText("host từ chối quy trình", { timeout: 10000 });
+    await expect(dlg(page).getByTestId("viec-give-unread")).toBeVisible({ timeout: 10000 });
+    await expect(confirm(page)).toBeDisabled();
+    await confirm(page).click({ force: true });
+    await page.waitForTimeout(400);
+    expect((await callsTo(page, "wfrun_start")).length).toBe(1);
+    // "Đọc lại" while the read still fails: nothing changes
+    const read = dlg(page).getByTestId("viec-give-unread").getByRole("button", { name: "Đọc lại" });
+    await read.click();
+    await expect(dlg(page).getByTestId("viec-give-unread")).toBeVisible();
+    await expect(confirm(page)).toBeDisabled();
+    // the host answers, and no run is going: the warning goes, Giao is on, and the retry starts again
+    await setViec(page, { failAlways: {} });
+    await setFake(page, { wfrunError: undefined } as any);
+    await read.click();
+    await expect(dlg(page).getByTestId("viec-give-unread")).toHaveCount(0, { timeout: 10000 });
+    await expect(confirm(page)).toBeEnabled();
+    await give(page);
+    await expect.poll(async () => (await callsTo(page, "wfrun_start")).length).toBe(2);
+    await expect(dlg(page)).toHaveCount(0, { timeout: 10000 });
+  });
+
+  test("a give that moves nothing on a card of a Cũ hơn page leaves the board's card showing the new run and no Giao", async ({ page }) => {
+    test.setTimeout(120_000);
+    await onDemand(page, "doing");
+    expect(await offersGive(page, "VIEC-7")).toBe(true);
+    const d = await openFromMenu(page, "VIEC-7");
+    await routeOpt(d, "wf-feature").click();
+    await give(page);
+    await expect.poll(async () => (await callsTo(page, "wfrun_start")).length).toBe(1);
+    await expect(dlg(page)).toHaveCount(0, { timeout: 10000 });
+    // a Việc already in Đang làm is not moved: the card on the page is the fresh one, with the run
+    expect(await calls(page, /^host_item_move$/)).toEqual([]);
+    await expect(cardEl(page, "wi-7").getByTestId("viec-newest")).not.toContainText("Chưa có Lượt giao", { timeout: 5000 });
+    expect(await offersGive(page, "VIEC-7")).toBe(false);
+  });
+
+  test("a refused workflow list and a refused host status are said in the dialog", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openGive(page, { cards: [viec(21, "todo"), viec(22, "todo")], fake: HOST_B });
+    await setFake(page, { wfListError: "không đọc được danh sách quy trình" } as any);
+    let d = await openFromMenu(page, "VIEC-21");
+    await expect(d.getByTestId("viec-give-flows-error")).toBeVisible();
+    await expect(d.getByTestId("viec-give-status-error")).toHaveCount(0);
+    // route A still works: no workflow to choose, one Lượt giao
+    await expect(routeOpt(d, "none")).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect(dlg(page)).toHaveCount(0);
+    // the host ready, its status refused: the status line, no old-host line, Giao off for the workflow only (route A works)
+    await setFake(page, { wfListError: undefined, hostStatusError: "host không trả lời trạng thái" } as any);
+    d = await openFromMenu(page, "VIEC-22");
+    await expect(d.getByTestId("viec-give-status-error")).toBeVisible();
+    await expect(d.getByTestId("viec-give-flows-error")).toHaveCount(0);
+    await expect(d.getByTestId("viec-give-no-cap")).toHaveCount(0);
+    await expect(routeOpt(d, "wf-feature")).toBeDisabled();
+  });
+
+  const DETAIL_DOWN = { failAlways: { host_item_detail: { code: "internal", message: "không đọc được" } } };
+
+  test("Giao waits for the dialog's own read of the Việc: off while it is slow, then on", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openGive(page, { cards: [viec(21, "todo")], fake: HOST_B, viec: { detailDelayMs: 2500 } });
+    await openFromMenu(page, "VIEC-21", false);
+    // the Việc, the status and the list have answered (the text is built, the route is known); the fresh read has not
+    await expect(dlg(page).getByTestId("viec-give-text")).toContainText("Mô tả 21", { timeout: 10000 });
+    await expect(routeOpt(dlg(page), "wf-feature")).toBeEnabled();
+    await expect(confirm(page)).toBeDisabled();
+    await confirm(page).click({ force: true });
+    expect(await calls(page, STARTS)).toEqual([]);
+    await expect(confirm(page)).toBeEnabled({ timeout: 10000 });
+    await expect(dlg(page).getByTestId("viec-give-unread")).toHaveCount(0);
+  });
+
+  test("an open read that fails keeps Giao off, also at the next open, until Đọc lại is answered", async ({ page }) => {
+    test.setTimeout(90_000);
+    await openGive(page, { cards: [viec(21, "todo")], fake: HOST_B, viec: DETAIL_DOWN });
+    await openFromMenu(page, "VIEC-21", false);
+    await expect(dlg(page).getByTestId("viec-give-unread")).toBeVisible({ timeout: 10000 });
+    await expect(dlg(page).getByTestId("viec-give-unread")).toContainText("bấm Đọc lại trước khi giao lại");
+    await expect(confirm(page)).toBeDisabled();
+    await confirm(page).click({ force: true });
+    // Escape, and open again from the card: the card the board holds is stale, it does not turn Giao on
+    await page.keyboard.press("Escape");
+    await expect(dlg(page)).toHaveCount(0);
+    await openFromMenu(page, "VIEC-21", false);
+    await expect(dlg(page).getByTestId("viec-give-unread")).toBeVisible({ timeout: 10000 });
+    await expect(confirm(page)).toBeDisabled();
+    await page.waitForTimeout(500);
+    await expect(confirm(page)).toBeDisabled();
+    // the host answers: "Đọc lại" turns the warning off and Giao on
+    await setViec(page, { failAlways: {} });
+    await dlg(page).getByTestId("viec-give-unread").getByRole("button", { name: "Đọc lại" }).click();
+    await expect(dlg(page).getByTestId("viec-give-unread")).toHaveCount(0, { timeout: 10000 });
+    await expect(confirm(page)).toBeEnabled();
+    expect(await calls(page, STARTS)).toEqual([]);
+  });
+
+  test("a lost workflow start whose fresh read fails too keeps Giao off at the next open of a card on a Cũ hơn page", async ({ page }) => {
+    test.setTimeout(120_000);
+    await onDemand(page, "todo", { fake: { ...HOST_B, wfrunError: "kết nối bị ngắt", wfrunLost: true } });
+    const d = await openFromMenu(page, "VIEC-7");
+    await routeOpt(d, "wf-feature").click();
+    // from here no read of the Việc is answered; the start is made by the host and its answer is lost
+    await setViec(page, DETAIL_DOWN);
+    await give(page);
+    await expect(errorOf(page)).toContainText("kết nối bị ngắt", { timeout: 10000 });
+    await expect(dlg(page).getByTestId("viec-give-unread")).toBeVisible({ timeout: 10000 });
+    await expect(confirm(page)).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dlg(page)).toHaveCount(0);
+    // the board's copy of that card was never read again: it still holds no run, and the menu still offers Giao; the dialog does not trust it
+    await openFromMenu(page, "VIEC-7", false);
+    await expect(dlg(page).getByTestId("viec-give-unread")).toBeVisible({ timeout: 10000 });
+    await expect(confirm(page)).toBeDisabled();
+    await confirm(page).click({ force: true });
+    await page.waitForTimeout(500);
+    expect((await callsTo(page, "wfrun_start")).length).toBe(1);
+    // the host answers: the read shows the run going, so Giao stays off
+    await setViec(page, { failAlways: {} });
+    await dlg(page).getByTestId("viec-give-unread").getByRole("button", { name: "Đọc lại" }).click();
+    await expect(dlg(page).getByTestId("viec-give-going")).toBeVisible({ timeout: 10000 });
+    await expect(dlg(page).getByTestId("viec-give-unread")).toHaveCount(0);
+    await expect(confirm(page)).toBeDisabled();
+    expect((await callsTo(page, "wfrun_start")).length).toBe(1);
+  });
+
+  test("route A: a lost start whose cancel is refused too reads the Việc again and turns Giao off on a Cũ hơn page", async ({ page }) => {
+    test.setTimeout(120_000);
+    await onDemand(page, "todo", { fake: { ...HOST_B, runError: "kết nối bị ngắt", runLost: true, cancelError: "không dừng được Lượt giao" } });
+    expect(await offersGive(page, "VIEC-7")).toBe(true);
+    await openFromMenu(page, "VIEC-7");
+    await give(page);
+    await expect(errorOf(page)).toContainText("không dừng được Lượt giao", { timeout: 10000 });
+    expect((await callsTo(page, "task_cancel")).length).toBe(1);
+    // the Lượt giao runs although the answer was lost and the cancel refused: the fresh read says so, Giao is off, a forced click makes no second Lượt giao
+    await expect(dlg(page).getByTestId("viec-give-going")).toBeVisible({ timeout: 10000 });
+    await expect(confirm(page)).toBeDisabled();
+    await confirm(page).click({ force: true });
+    await page.waitForTimeout(500);
+    expect((await callsTo(page, "task_create")).length).toBe(1);
+    await page.keyboard.press("Escape");
+    await expect(dlg(page)).toHaveCount(0);
+    expect(await offersGive(page, "VIEC-7")).toBe(false);
+  });
+
+  test("route A: a lost start whose cancel is refused and whose fresh read fails says the Việc is unread and keeps Giao off", async ({ page }) => {
+    test.setTimeout(120_000);
+    await onDemand(page, "todo", { fake: { ...HOST_B, runError: "kết nối bị ngắt", runLost: true, cancelError: "không dừng được Lượt giao" } });
+    await openFromMenu(page, "VIEC-7");
+    await setViec(page, DETAIL_DOWN);
+    await give(page);
+    await expect(errorOf(page)).toContainText("không dừng được Lượt giao", { timeout: 10000 });
+    await expect(dlg(page).getByTestId("viec-give-unread")).toBeVisible({ timeout: 10000 });
+    await expect(confirm(page)).toBeDisabled();
+    await confirm(page).click({ force: true });
+    await page.waitForTimeout(500);
+    expect((await callsTo(page, "task_create")).length).toBe(1);
   });
 });

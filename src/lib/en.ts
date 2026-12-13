@@ -3150,7 +3150,22 @@ export const en: Record<string, string> = {
     "The Task runs as an agent task on the host, so it keeps running when you close ikeTerm.",
   "Host chưa sẵn sàng. Chưa giao được cho tới khi host trả lời.": "The host is not ready. Nothing can be given until the host answers.",
   "Việc này không còn giao được: trạng thái hoặc repo đã đổi.": "This Task can no longer be given: its status or repo changed.",
-  "Cách chạy: Không dùng quy trình (một Lượt giao)": "How it runs: no workflow (one agent task)",
+  "Cách chạy": "How it runs",
+  "Không dùng quy trình": "No workflow",
+  "Một Lượt giao chạy ngay trong thư mục đã chọn.": "One agent task that runs at once in the folder you chose.",
+  "{stages} giai đoạn, {steps} bước": "{stages} stages, {steps} steps",
+  "Đang đọc danh sách quy trình…": "Reading the list of workflows…",
+  "Không đọc được trạng thái Việc: bấm Đọc lại trước khi giao lại": "The Task's state could not be read: press Read again before giving again",
+  "Không đọc được danh sách quy trình": "The list of workflows could not be read",
+  "Không đọc được trạng thái host": "The host's state could not be read",
+  "Việc chạy thành một lần chạy quy trình trên host, nên vẫn chạy khi bạn đóng ikeTerm.":
+    "The Task runs as a workflow run on the host, so it keeps running when you close ikeTerm.",
+  "Đã bắt đầu quy trình, nhưng chưa chuyển được Việc sang Đang làm: {message}":
+    "The workflow was started, but the Task could not be moved to In progress: {message}",
+  "Việc này đang có lần chạy đang diễn ra: chưa giao thêm được cho tới khi nó xong.":
+    "This Task has a run going: it cannot be given again until that run ends.",
+  "Host đang chạy là bản cũ, chưa giao được Việc cho quy trình. Thoát ikeTerm và đợi host cũ tự dừng (khoảng 10 phút khi không còn terminal, lần chạy hay kết nối nào), rồi mở lại.":
+    "The running host is an older one and cannot give a Task to a workflow yet. Quit ikeTerm and wait until the old host ends (about 10 minutes with no terminal, run or connection), then open it again.",
   "Thư mục chạy": "Folder to run in",
   "Worktree mới của repo": "A new worktree of the repo",
   "Tên theo mã Việc và giờ giao; thư mục của repo không bị đụng tới.": "Named from the Task key and the time of the give; the repo's own folder is left alone.",

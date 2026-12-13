@@ -119,6 +119,7 @@ export type HostStatus = {
   /** The host understands Tasks. */ tasks: boolean;
   /** The host holds Grants, Gates and Plans: a Task is made with a grant only when this is true (`taskArgs`). */ delegation: boolean;
   /** The host holds roles, workflows and their runs (Phase 4). */ workflows: boolean;
+  /** The host lists the cap `wfrun.item`: a workflow run can start for a Việc and link it (absent on an older host). */ itemStart?: boolean;
   sessions: HostSession[];
 };
 

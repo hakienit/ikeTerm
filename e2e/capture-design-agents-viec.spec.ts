@@ -51,7 +51,7 @@ const card = (id: string, status: string, over: Record<string, unknown> = {}, ex
 });
 
 /** The app on the Agents view, Việc board layout, with the loose session and the GitHub issue of the shared scene. */
-async function open(page: Page, viec: NonNullable<Fake["viec"]>, remembered = false) {
+async function open(page: Page, viec: NonNullable<Fake["viec"]>, remembered = false, extra: Record<string, unknown> = {}) {
   await page.addInitScript((seen) => {
     localStorage.setItem("iketerm.agentsLayout", "tasks");
     localStorage.setItem("iketerm.tasksLayout", "board");
@@ -59,7 +59,7 @@ async function open(page: Page, viec: NonNullable<Fake["viec"]>, remembered = fa
   }, remembered);
   // a background session in a folder of its own, linked to no Việc: it shows under "loose sessions"
   const background = [{ sessionId: "bg9", id: "9a8b7c6d", pid: null, cwd: "/w/other", name: "Nightly audit", status: "busy" }];
-  await bootApp(page, { ...FAKE, jobs: null, background, viec } as Fake);
+  await bootApp(page, { ...FAKE, jobs: null, background, viec, ...extra } as Fake);
   await page
     .getByRole("group", { name: t("Chế độ xem") })
     .getByRole("button", { name: "Agents" })
@@ -284,24 +284,36 @@ test("agents.viec.not-ready", async ({ page }) => {
 
 test("agents.viec.give", async ({ page }) => {
   // a Chưa giao Việc with a repo; the board pages its description and criteria empty, `host_item_get` answers them
-  await open(page, {
-    cards: [
-      card("wi-g", "todo", {
-        title: "Fix the date filter",
-        repo: "/r/app",
-        repoId: "/r/app",
-        description: "The filter is off by one day in UTC+7.",
-        criteria: "A test fails before the fix and passes after.",
-        rev: 7,
-      }),
-    ],
-    hostRules: true,
-  });
+  await open(
+    page,
+    {
+      cards: [
+        card("wi-g", "todo", {
+          title: "Fix the date filter",
+          repo: "/r/app",
+          repoId: "/r/app",
+          description: "The filter is off by one day in UTC+7.",
+          criteria: "A test fails before the fix and passes after.",
+          rev: 7,
+        }),
+      ],
+      hostRules: true,
+    },
+    false,
+    // the host has the cap `wfrun.item` and lists one workflow: the dialog offers the route choice
+    {
+      hostWorkflows: true,
+      hostItemStart: true,
+      wfWorkflows: [{ id: "wf-feature", name: "Feature to MR", description: "", stages: 2, steps: 3, builtin: false }],
+    },
+  );
   await page.getByRole("button", { name: t("Thao tác của {key}", { key: "VIEC-G" }), exact: true }).click();
   await page.getByTestId("viec-give").click();
   const dialog = page.getByTestId("viec-give-dialog");
   await expect(dialog).toBeVisible();
-  // the read of host_item_get has answered: the text holds the description and the button is on
+  // the route choice lists the workflow and "Không dùng quy trình" is chosen; the read of host_item_get has answered: the text holds the description and the button is on
+  await expect(dialog.getByTestId("viec-give-route-wf-feature")).toBeVisible({ timeout: 10000 });
+  await expect(dialog.getByTestId("viec-give-route-none")).toHaveAttribute("aria-checked", "true");
   await expect(dialog.getByTestId("viec-give-text")).toContainText("The filter is off by one day in UTC+7.", { timeout: 10000 });
   await expect(dialog.getByTestId("viec-give-confirm")).toBeEnabled({ timeout: 10000 });
   await page.waitForTimeout(600);

@@ -5,7 +5,7 @@ import { rerunArgs } from "./hostTasks.ts";
 import { stripTag } from "./monitor.ts";
 import { taskArgs } from "./tasks.ts";
 import type { ItemNewest, ItemCard, WorkItem } from "./viec.ts";
-import type { RunSettings } from "./workflows.ts";
+import { settingsArgs, type RunSettings } from "./workflows.ts";
 
 /** Vietnamese text with `{name}` filled in; the dialog swaps in the app's translator so the text follows the app language (as `monitor.ts` does). */
 let tr = (key: string, params?: Record<string, string | number>) => (params ? key.replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? "")) : key);
@@ -33,6 +33,17 @@ export function canGive(card: ItemCard, ready: boolean): { ok: true } | { ok: fa
   if (isGoing(card.newest)) return { ok: false, why: "going" };
   return ready ? { ok: true } : { ok: false, why: "not_ready" };
 }
+
+/** The newest Lượt giao as a dialog read it fresh, with the key of the board's `newest` at the moment the read was sent: it counts only while the board's copy is unchanged. */
+export type FreshNewest = { newest: ItemNewest | null; base: string };
+export const newestKey = (n: ItemNewest | null): string => JSON.stringify(n);
+/**
+ * Whether the Việc is going: the board's copy says so, or a fresh read made against the board's present copy says so. A fresh "not going" never overrides a
+ * board copy that says going (the safe side: that copy clears at the next poll, or at the next open of the dialog); a board copy that changed since the read
+ * is newer and the fresh read is ignored.
+ */
+export const giveGoing = (card: ItemNewest | null, fresh: FreshNewest | null): boolean =>
+  isGoing(card) || (fresh !== null && fresh.base === newestKey(card) && isGoing(fresh.newest));
 
 /** A Việc that is closed while a lần chạy quy trình of it still runs (the PM's accepted limit of AC27): the detail says so. */
 export const runLeftOpen = (card: ItemCard): boolean =>
@@ -213,6 +224,24 @@ export function rememberGive(prefs: GivePrefs, repo: string, workflow: string | 
   }
   return next;
 }
+/** The workflows a Việc can be given to: those of an extension (their permissions limit is not copied here) and one named like the "no workflow" value are left out. */
+export const giveFlows = <T extends { id: string; extension?: string }>(all: T[]): T[] => all.filter((w) => !w.extension && w.id !== "none");
+/**
+ * The route of a give: "none" (one Lượt giao) or the id of a workflow that is listed. The owner's pick wins over the remembered one; with no pick the repo's
+ * remembered workflow holds when it is still listed. Never a workflow while the host cannot start it for a Việc (`cap`) or while the list is not read (null).
+ */
+export function giveRoute(
+  pick: string | null,
+  prefs: GivePrefs,
+  repo: string | null,
+  flows: { id: string; extension?: string }[] | null,
+  cap: boolean,
+): string {
+  if (!cap || flows === null) return "none";
+  const ids = giveFlows(flows).map((w) => w.id);
+  const wanted = pick ?? (repo ? giveDefaults(prefs, repo, ids) : null) ?? "none";
+  return ids.includes(wanted) ? wanted : "none";
+}
 /** The workflow choice is on only for a host that said it can start a run for a Việc (`itemStart`). Unknown, absent or a status not read yet: off. */
 export const canStartWorkflow = (s: { itemStart?: boolean } | null): boolean => s?.itemStart === true;
 
@@ -227,4 +256,15 @@ export function routeAArgs(item: Pick<WorkItem, "key" | "repo">, text: string, c
     create: taskArgs({ title: item.key, prompt: text.trim(), cwd: cwd.trim(), repo: item.repo ?? undefined }, { delegation: false }),
     run: (task: string) => rerunArgs(task, set),
   };
+}
+
+// ---- the call of route B (a workflow of the host) ----
+
+/**
+ * `wfrun_start` for a Việc: the key is the ticket (the run's title is never built from the Việc's text) and the Việc's id goes in `item`, so the host checks and
+ * links it in the same command. No agents, no env, no account, no Grant, no host id. Settings left empty are not sent.
+ */
+export function routeBArgs(item: Pick<WorkItem, "id" | "key">, workflow: string, text: string, cwd: string, set: RunSettings) {
+  const start = { workflow, task: text.trim(), ticket: item.key, item: item.id, cwd: cwd.trim(), ...settingsArgs(set) };
+  return { start: Object.fromEntries(Object.entries(start).filter(([, v]) => v !== undefined)) };
 }

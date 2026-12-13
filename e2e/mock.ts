@@ -37,6 +37,16 @@ export type Fake = {
   runError?: string;
   /** V1-5: why `wfrun_start` refuses (a plain string, as the host's start commands reject). */
   wfrunError?: string;
+  /** V1-5: with `runError`, `execution_run` does its work (the lần chạy starts) and then rejects: the answer was lost on the way. */
+  runLost?: boolean;
+  /** V1-5: with `wfrunError`, `wfrun_start` does its work (the run is made and linked) and then rejects: the answer was lost on the way. */
+  wfrunLost?: boolean;
+  /** V1-5: why `host_status` refuses (a plain string); the board's own reads are not touched. */
+  hostStatusError?: string;
+  /** V1-5: `workflow_list` answers this many milliseconds late. */
+  wfListDelayMs?: number;
+  /** V1-5: why `workflow_list` refuses (a plain string). */
+  wfListError?: string;
   /** V1-5: why `task_cancel` refuses. */
   cancelError?: string;
   /** V1-5: why `worktree_add` refuses. */
@@ -1150,16 +1160,19 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       save_clipboard_image: () => "/h/.iketerm/paste/clipboard-1.png",
       pty_resize: () => null,
       pty_kill: () => null,
-      host_status: () => ({
-        mode: state.hostDown ? "down" : "host",
-        pid: state.hostDown ? null : 4242,
-        lost: false,
-        reason: state.hostDown ?? null,
-        workflows: state.hostWorkflows ?? false,
-        itemStart: !!state.hostItemStart,
-        api: !!state.api,
-        sessions: state.hostSessions ?? [],
-      }),
+      host_status: () => {
+        if (state.hostStatusError) throw state.hostStatusError;
+        return {
+          mode: state.hostDown ? "down" : "host",
+          pid: state.hostDown ? null : 4242,
+          lost: false,
+          reason: state.hostDown ?? null,
+          workflows: state.hostWorkflows ?? false,
+          itemStart: !!state.hostItemStart,
+          api: !!state.api,
+          sessions: state.hostSessions ?? [],
+        };
+      },
       bot_ask: () => {
         if (typeof state.botAnswer === "string") throw state.botAnswer;
         return state.botAnswer ?? { reply: "", actions: [] };
@@ -1421,7 +1434,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       host_connect: (a) => state.hostConn?.[a.hostId] ?? { state: "connected" },
       host_disconnect: () => null,
-      workflow_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.workflows ?? []) : (state.wfWorkflows ?? [])),
+      workflow_list: async (a) => {
+        if (state.wfListDelayMs) await new Promise((r) => setTimeout(r, state.wfListDelayMs));
+        if (state.wfListError) throw state.wfListError;
+        return a.hostId ? (state.remote?.[a.hostId]?.workflows ?? []) : (state.wfWorkflows ?? []);
+      },
       framework_import: (a) => {
         const into = a.hostId ? ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }) : state;
         // like the host: an extension's workflows stay, and do not count as the user's own
@@ -1472,7 +1489,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       wfrun_get: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
       wfrun_start: (a) => {
-        if (state.wfrunError) throw state.wfrunError;
+        if (state.wfrunError && !state.wfrunLost) throw state.wfrunError;
         // V1-5: a start that carries a Việc id is checked as the host does (when `viec.hostRules`), makes a root Lượt giao of its own and links it
         const item = a.start.item as string | undefined;
         const n = (state.wfrunSeq = (state.wfrunSeq ?? 0) + 1);
@@ -1510,6 +1527,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           c.newest = { task: run.taskId, state: "running", createdAt: run.createdAt, execution: null, run: { id: run.id, state: "running" } };
           (state.viec.linkOf ??= {})[run.taskId] = item;
         }
+        if (state.wfrunLost) throw state.wfrunError ?? "connection lost";
         return run;
       },
       wfrun_delete: (a) => {
@@ -1591,7 +1609,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return task;
       },
       execution_run: (a) => {
-        if (state.runError) throw state.runError;
+        if (state.runError && !state.runLost) throw state.runError;
         const n = (state.execSeq = (state.execSeq ?? 0) + 1);
         const id = `ex-${n}`;
         // V1-5: the card of the Việc this Lượt giao is linked to says it is starting
@@ -1605,6 +1623,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
             run: null,
           };
         }
+        if (state.runLost) throw state.runError ?? "connection lost";
         return { id };
       },
       task_cancel: (a) => {

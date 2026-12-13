@@ -138,6 +138,16 @@ export function dropWritten(od: OnDemand, id: string): OnDemand {
   return out;
 }
 
+/** `card` in place of its copy on the on-demand pages (a fresh read of one Việc); a Việc on no on-demand page changes nothing. */
+export function replaceCard(od: OnDemand, card: ItemCard): OnDemand {
+  const out: OnDemand = {};
+  for (const s of ITEM_STATUSES) {
+    const p = od[s];
+    if (p) out[s] = { ...p, cards: p.cards.map((c) => (c.item.id === card.item.id ? card : c)) };
+  }
+  return out;
+}
+
 /** The on-demand pages of `status` are dropped when the cursor of the status's first page (`firstLast`) is not the one they were read after. */
 export function dropIfMoved(od: OnDemand, status: ItemStatus, firstLast: string | null): OnDemand {
   const p = od[status];

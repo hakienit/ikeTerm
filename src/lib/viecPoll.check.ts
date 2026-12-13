@@ -12,6 +12,7 @@ import {
   cycleStatuses,
   dropIfMoved,
   dropWritten,
+  replaceCard,
   mergeCycle,
   pollEvents,
   readStatus,
@@ -224,6 +225,14 @@ const rejects = async (p: Promise<unknown>, what: string) => {
     );
     eq(ids(mergeCycle([{ cards: [mk("a")] }], dropWritten(od, "x"))), ["a", "y"], "a written Việc leaves the on-demand pages");
     eq(dropWritten({}, "x"), {}, "nothing to drop");
+    const fresh = mk("x", "done", "fresh copy");
+    eq(
+      replaceCard(od, fresh).done?.cards.map((c) => `${c.item.id}:${c.item.title}`),
+      ["x:fresh copy", "y:y"],
+      "a fresh read replaces the on-demand copy in place",
+    );
+    eq(replaceCard(od, mk("zzz")).done?.cards.length, 2, "a Việc on no on-demand page changes nothing");
+    eq(replaceCard({}, fresh), {}, "no pages, nothing to replace");
     eq(Object.keys(dropWritten(od, "zzz")), ["done"], "another id changes nothing");
   }
   {

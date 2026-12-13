@@ -45,6 +45,7 @@ import {
   dropIfMoved,
   dropWritten,
   mergeCycle,
+  replaceCard,
   olderRequest,
   olderStale,
   runCycle,
@@ -334,6 +335,12 @@ function afterWrite(id?: string) {
   if (id) od = dropWritten(od, id);
   publish();
   poller?.kick();
+}
+/** A fresh copy of one Việc (read by a dialog) replaces its copy on the on-demand pages, which no cycle reads again; the first pages follow their own cycle. */
+export function replaceOnDemand(card: ItemCard) {
+  if (!ITEM_STATUSES.some((s) => od[s]?.cards.some((c) => c.item.id === card.item.id))) return;
+  od = replaceCard(od, card);
+  publish();
 }
 /** "Tải lại bảng Việc": the on-demand pages are dropped and every page is read again. */
 function reload() {
