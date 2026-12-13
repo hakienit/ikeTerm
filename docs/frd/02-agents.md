@@ -399,6 +399,42 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Hộp xác nhận cho thấy đúng việc sẽ làm. Tắt công tắc thì chỉ đổi cột trong ikeTerm và báo rõ.
 - Test e2e: `a column that sets a status asks first, does exactly that once on confirmation, and a refusal leaves the card where it was`; `with writing to the tracker off, a column that sets a status only moves the card in ikeTerm and says so`
 
+**T13. Bảng Việc của host**
+
+- Khi: Pane Việc, chế độ Bảng, khi host có Việc
+- Kết quả: Host có Việc thì bảng Việc thay bảng ticket: cột Chưa giao, Đang làm, Chờ duyệt, Xong dùng chung cho mọi repo, cột Chờ xếp bật tắt được, Việc đã hủy nằm sau bộ lọc Đã hủy. Phiên chưa gắn việc và nút Cần bạn chuyển sang bảng này. Thẻ hiện repo, chi phí, Lượt giao mới nhất và link pull request khi có. Dấu Cần bạn không đổi cột của thẻ. Chưa kéo thả: thả thẻ vào cột chưa chạy gì và chưa ghi trạng thái lên tracker (chờ V1-5 và V1-8).
+- Test e2e: `each Việc sits in the column of its status`; `the Việc board takes the ticket board's place and keeps the loose sessions`; `the cần bạn mark is shown on the card and never moves it`
+
+**T14. Danh sách, Chờ xếp và Cũ hơn**
+
+- Khi: Nút Danh sách, cột Chờ xếp, nút Cũ hơn
+- Kết quả: Danh sách liệt kê Việc theo trạng thái. Chờ xếp chỉ đọc khi cột hay danh sách của nó đang hiện. Xong và Đã hủy đọc khi bạn mở, mỗi trang 200 thẻ, Cũ hơn đọc trang kế; một trạng thái dài hơn các trang vẫn tới được từng trang một. Thẻ đã tải bằng Cũ hơn ở lại cho tới khi bạn tải lại bảng.
+- Test e2e: `the list and the backlog show the Việc of their status`; `a status longer than the board's pages is reachable page by page from its list`
+
+**T15. Trang chi tiết của một Việc**
+
+- Khi: Bấm một thẻ Việc
+- Kết quả: Hộp chi tiết cho thấy các trường, chi phí, mọi Lượt giao (mỗi Lượt giao có Bỏ nối), lần chạy, Plan, gate, dòng thời gian của Việc và nhật ký kiểm toán. Danh sách bị cắt thì nói rõ. Lần chạy không có chi phí thì không hiện số 0. Quyết định trước khi nối được đọc theo id của gate, Plan hay lần chạy. Host không có kiểm toán chống sửa thì trang nói vậy. Bấm một Lượt giao mở hộp xem thay đổi của nó.
+- Test e2e: `the detail shows the chain of the Việc and names a cut list`; `the detail reads the audit trail by Việc and shows when it is not tamper-evident`; `the detail opens the review of the Lượt giao it points to`
+
+**T16. Tạo, sửa, chuyển và chặn Việc**
+
+- Khi: Nút Việc mới, menu thẻ, trang chi tiết
+- Kết quả: Việc mới gửi host đúng những gì bạn điền. Sửa chỉ gửi trường đã đổi, bấm Lưu khi không đổi gì thì không gọi host. Chuyển và đóng gửi trạng thái và bản sửa trang đang hiện; bản của host khác thì host từ chối và thẻ ở lại, trang hiện lời của host. Một Việc bị chặn hiện lý do và giữ trạng thái.
+- Test e2e: `a new Việc is created with only what the owner filled`; `an edit sends only what changed`; `a move and a close send the status and revision the page showed`
+
+**T17. Nhập ticket thành Việc và nối Lượt giao**
+
+- Khi: Nút Nhập thành Việc… trong chi tiết ticket; Nối vào Việc…
+- Kết quả: Bạn chọn từng ticket (hoặc vài ticket) để nhập; Desktop chỉ gửi host mã, tiêu đề và link đã làm sạch. Thẻ đã giao từ trước nối với Việc khớp. Không tự nhập hàng loạt. Ticket đã nhập không nhập hai lần. Nối một Lượt giao vào Việc từ cả hai phía và bỏ nối ở trang chi tiết; host chỉ cho nối khi Việc có repo và ở Chưa giao, Đang làm hoặc Chờ duyệt.
+- Test e2e: `an imported ticket sends the host only its key, title and link`; `a ticket already imported is not imported twice`; `a Lượt giao is linked from both sides and unlinked from the detail`
+
+**T18. Host chưa có Việc hoặc chưa sẵn sàng**
+
+- Khi: Mở pane Việc khi host cũ, đang bật lại, hoặc đã nhớ host có Việc
+- Kết quả: Host không có khả năng Việc (đọc trả null hoặc ghi báo host cũ) thì bảng ticket cũ giữ nguyên, không có màn Việc. Đã từng thấy Việc ở lần chạy trước mà host chưa trả lời thì hiện màn Việc ở trạng thái chưa sẵn sàng, mọi thao tác ghi tắt, không bao giờ quay về bảng cũ. Lỗi nội bộ của host không bật lại bảng cũ. Vòng đọc hỏng giữa chừng giữ các thẻ đã có.
+- Test e2e: `a host without the Việc caps keeps the old boards and shows no Việc screen`; `while the host is not ready the Việc board says so and sends no write`; `a Desktop that remembers a host with Việc shows the Việc screen as not ready, never the old board`
+
 ### FR-Q. Chất lượng và trace
 
 **Q1. Cửa sổ và repo**
