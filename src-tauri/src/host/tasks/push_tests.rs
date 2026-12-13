@@ -476,6 +476,61 @@ fn work_in_a_linked_worktree_of_the_repo_holds_the_push() {
     t.cancel_task(&again.id).unwrap();
 }
 
+/// IKE-303: a linked worktree whose pointers do not hold (moved by hand: its back-reference names the old place) is no longer known as one
+/// of the repo, and the push still waits while a run goes in it: the check fails closed.
+#[cfg(unix)]
+#[test]
+fn work_in_a_worktree_with_a_stale_pointer_still_holds_the_push() {
+    let repo = Repo::new("gate-stale-worktree");
+    repo.stub_gh();
+    let (t, _) = rig(&repo);
+    let p = repo.path();
+    let wt = repo.root.join("wt");
+    run(p, &["worktree", "add", "-q", "-b", "other", wt.to_str().unwrap()]);
+    std::fs::write(p.join(".git/worktrees/wt/gitdir"), format!("{}\n", repo.root.join("moved/.git").display())).unwrap();
+    assert!(crate::git::hardened::repo_dirs(&wt).is_none(), "the stale worktree is refused");
+    run(p, &["checkout", "-q", "-b", "fix/w"]);
+    fs_write(p, "c.txt", "new\n");
+    let r = begin(&t, &repo, vec![stage("s1", "built", true)]);
+    let g = the_gate(&t, &r);
+    let busy = t.create(&NewTask { title: "Busy".into(), prompt: r#"[{"event":"started"},{"event":"hang"}]"#.into(), cwd: wt.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    t.start(&ExecutionStart { task: busy.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap();
+    wait_for("the other task to run", || t.task(&busy.id).unwrap().observed == TaskObserved::Running);
+    let e = t.gate_decide(&bound(&g), CLIENT_DESKTOP).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs);
+    assert!(e.message.contains(wt.to_str().unwrap()), "the message names the folder: {}", e.message);
+    // the phone is not given another Task's folder
+    let e = t.gate_decide_by(&bound(&g), "phone:Pixel").unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs);
+    assert!(!e.message.contains(wt.to_str().unwrap()) && !e.message.contains(&repo.root.to_string_lossy().into_owned()), "no path to the phone: {}", e.message);
+    assert_eq!(gate(&t, &g.id).state, GateState::Pending);
+    t.cancel_task(&busy.id).unwrap();
+}
+
+/// IKE-303: a folder whose `.git` the host refuses and that the repo does not name (a `--separate-git-dir` repo of another project) does
+/// not hold the push.
+#[cfg(unix)]
+#[test]
+fn work_in_an_unrelated_folder_with_a_refused_git_does_not_hold_the_push() {
+    let repo = Repo::new("gate-unrelated");
+    repo.stub_gh();
+    let (t, _) = rig(&repo);
+    let p = repo.path();
+    let other = repo.root.join("other");
+    run(&repo.root, &["init", "-q", "--separate-git-dir", repo.root.join("other.git").to_str().unwrap(), other.to_str().unwrap()]);
+    assert!(crate::git::hardened::repo_dirs(&other).is_none(), "the separate-git-dir repo is refused");
+    run(p, &["checkout", "-q", "-b", "fix/w"]);
+    fs_write(p, "c.txt", "new\n");
+    let r = begin(&t, &repo, vec![stage("s1", "built", true)]);
+    let g = the_gate(&t, &r);
+    let busy = t.create(&NewTask { title: "Busy".into(), prompt: r#"[{"event":"started"},{"event":"hang"}]"#.into(), cwd: other.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    t.start(&ExecutionStart { task: busy.id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap();
+    wait_for("the other task to run", || t.task(&busy.id).unwrap().observed == TaskObserved::Running);
+    t.gate_decide(&bound(&g), CLIENT_DESKTOP).unwrap();
+    pushed_or_failed(&t, &g.id);
+    t.cancel_task(&busy.id).unwrap();
+}
+
 /// A run cancelled while its push gate waited leaves the gate settled by the host; the run that goes on asks again (a new pending gate),
 /// never ends "not pushed" on the host's settling.
 #[cfg(unix)]

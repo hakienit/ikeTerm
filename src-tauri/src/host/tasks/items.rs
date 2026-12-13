@@ -1275,12 +1275,14 @@ mod tests {
     #[test]
     fn a_worktree_path_stores_the_main_worktree_and_a_non_git_path_is_refused() {
         let r = rig("repo-b");
-        let main = r.d.join("main");
+        let main = std::fs::canonicalize(&r.d).unwrap().join("main");
         std::fs::create_dir_all(main.join(".git").join("worktrees").join("linked")).unwrap();
         std::fs::write(main.join(".git").join("config"), "[remote \"origin\"]\n\turl = https://h/o/r\n").unwrap();
         std::fs::write(main.join(".git").join("worktrees").join("linked").join("commondir"), "../..\n").unwrap();
-        let linked = r.d.join("linked");
+        let linked = main.parent().unwrap().join("linked");
         std::fs::create_dir_all(&linked).unwrap();
+        // git's back-reference: the folder of the worktree names its `.git` file (IKE-303)
+        std::fs::write(main.join(".git").join("worktrees").join("linked").join("gitdir"), format!("{}\n", linked.join(".git").display())).unwrap();
         std::fs::write(linked.join(".git"), format!("gitdir: {}\n", main.join(".git").join("worktrees").join("linked").display())).unwrap();
         let want = crate::host::repoid::main_worktree(&main).unwrap();
         let a = made(&r, ItemCreate { repo: Some(main.to_string_lossy().into()), ..new_item("A") });

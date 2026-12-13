@@ -36,7 +36,7 @@ pub fn repo_id(folder: &Path) -> Option<String> {
 /// The main worktree of the repo that `folder` is in (IKE-305): found without running git, as `repo_id` does, so a hostile config cannot make it
 /// run anything. The parent of the common git folder when that is named `.git` (a linked worktree gives the main one), else the top folder.
 /// Canonical, with the Windows `\\?\` prefix gone; `None` for a folder outside any repo, or one whose path is not text. Two worktrees of one
-/// repo give one path. The `gitdir:` of a `.git` file is trusted (a known gap, IKE-303): the path is a label and grants nothing.
+/// repo give one path. A `.git` file is followed only when the folder it names is local and points back (IKE-303); else the folder is outside any repo.
 pub fn main_worktree(folder: &Path) -> Option<String> {
     let folder = std::fs::canonicalize(folder).ok()?;
     let (top, common) = repo_dirs(&folder)?;
@@ -331,13 +331,13 @@ mod tests {
         std::os::unix::fs::symlink(r.join("sub"), t.0.join("to-sub")).unwrap();
         assert_eq!(repo_id(&t.0.join("to-repo")), Some(id.clone()));
         assert_eq!(repo_id(&t.0.join("to-sub")), Some(id.clone()));
-        // a `.git` that is itself a link to a git folder
+        // a `.git` that is itself a link is not followed (IKE-303): git never writes one, and where it leads is not the repo's own folder
         let real = t.0.join("real-git");
         std::fs::create_dir_all(&real).unwrap();
         std::fs::write(real.join("config"), origin("https://h/o/r")).unwrap();
         std::fs::create_dir_all(t.0.join("l")).unwrap();
         std::os::unix::fs::symlink(&real, t.0.join("l").join(".git")).unwrap();
-        assert_eq!(repo_id(&t.0.join("l")), Some(id.clone()), "same origin, same id");
+        assert_eq!(repo_id(&t.0.join("l")), None, "a `.git` link is refused");
         // a `config` that is a link is followed (`read_regular(.., true)`: a linked worktree or a dotfile manager may link it), and a link
         // to a pipe does not hold the read
         let c = t.repo("c", "");
@@ -451,12 +451,13 @@ mod tests {
         let bin = t.repo("bin", "");
         std::fs::write(bin.join(".git").join("config"), [0u8, 159, 146, 150, b'\n', 255, 0, b'[', b'r', 0xc3]).unwrap();
         assert!(repo_id(&bin).is_some());
-        // a `.git` file naming another repo's common folder takes that repo's id
+        // a `.git` file naming another repo's folder does not take that repo's id (IKE-303): that repo does not point back
         let other = t.repo("other", &origin("https://h/o/other"));
         let pointing = t.0.join("pointing");
         std::fs::create_dir_all(&pointing).unwrap();
         std::fs::write(pointing.join(".git"), format!("gitdir: {}\n", other.join(".git").display())).unwrap();
-        assert_eq!(repo_id(&pointing), repo_id(&other));
+        assert_eq!(repo_id(&pointing), None);
+        assert_eq!(main_worktree(&pointing), None);
         // a `.git` file that is not a pointer, or points nowhere: no id, no panic
         std::fs::write(pointing.join(".git"), "garbage").unwrap();
         assert_eq!(repo_id(&pointing), None);

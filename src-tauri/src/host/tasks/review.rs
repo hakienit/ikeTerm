@@ -26,8 +26,11 @@ impl Tasks {
         self.desktop_only(client)?;
         let task = self.task(&a.task)?;
         let top = review::top(self.store.dir(), &task.cwd).map_err(|e| err(ErrorCode::InvalidArgs, e))?;
-        if self.folder_busy(&task.cwd, Some(&top), None)? {
-            return Err(err(ErrorCode::InvalidArgs, crate::lang::tr("Thư mục còn việc đang chạy; chờ xong rồi tạo PR", "Work is still going on in the folder; create the PR when it ends")));
+        if let Some(at) = self.folder_busy(&task.cwd, Some(&top), None)? {
+            return Err(err(
+                ErrorCode::InvalidArgs,
+                crate::lang::tr(format!("Thư mục còn việc đang chạy ({at}); chờ xong rồi tạo PR"), format!("Work is still going on in the folder ({at}); create the PR when it ends")),
+            ));
         }
         let ask = review::PrAsk {
             stamp: &a.stamp,
@@ -63,22 +66,28 @@ impl Tasks {
         ReviewPrOk { branch: done.branch, url: url.unwrap_or_default() }
     }
 
-    /// Whether other work goes on where a push from `cwd` would take it from: a run not ended or a Task running in the folder, in the repo's
-    /// top (`top`, or found from `cwd`), or in any folder that shares its git folder (a linked worktree shares the config and the refs).
+    /// The folder where other work goes on, where a push from `cwd` would take it from, or none: a run not ended or a Task running in the
+    /// folder, in the repo's top (`top`, or found from `cwd`), or in any folder that shares its git folder (a linked worktree shares the config
+    /// and the refs). A folder whose `.git` the host refuses (`repo_dirs` none: a worktree moved by hand, a stale pointer) counts when its
+    /// `.git` may be of this repo (`may_belong_to`), so the check does not fail open; one that cannot be of it does not.
     /// `except_run`: that run, its root Task and its Tasks do not count.
-    pub(super) fn folder_busy(&self, cwd: &str, top: Option<&str>, except_run: Option<&str>) -> Result<bool, ErrorBody> {
+    pub(super) fn folder_busy(&self, cwd: &str, top: Option<&str>, except_run: Option<&str>) -> Result<Option<String>, ErrorBody> {
         let dirs = crate::git::hardened::repo_dirs(std::path::Path::new(cwd));
         let top = top.map(str::to_owned).or_else(|| dirs.as_ref().map(|(t, _)| t.to_string_lossy().into_owned()));
-        let mut n = self.store.busy_in(cwd, except_run).map_err(from_store)?;
-        if let Some(t) = &top {
-            n += self.store.busy_in(t, except_run).map_err(from_store)?;
+        if self.store.busy_in(cwd, except_run).map_err(from_store)? > 0 {
+            return Ok(Some(cwd.to_owned()));
         }
-        if n > 0 {
-            return Ok(true);
+        if let Some(t) = top
+            && self.store.busy_in(&t, except_run).map_err(from_store)? > 0
+        {
+            return Ok(Some(t));
         }
-        let Some((_, common)) = dirs else { return Ok(false) };
+        let Some((_, common)) = dirs else { return Ok(None) };
         let others = self.store.busy_cwds(except_run).map_err(from_store)?;
-        Ok(others.iter().any(|c| crate::git::hardened::repo_dirs(std::path::Path::new(c)).is_some_and(|(_, other)| other == common)))
+        Ok(others.into_iter().find(|c| match crate::git::hardened::repo_dirs(std::path::Path::new(c)) {
+            Some((_, other)) => other == common,
+            None => crate::git::hardened::may_belong_to(std::path::Path::new(c), &common),
+        }))
     }
 }
 

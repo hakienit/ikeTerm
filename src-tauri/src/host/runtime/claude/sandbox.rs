@@ -620,20 +620,23 @@ fn secret_paths(home: Option<&Path>, account: Option<&Path>, host_env: &[(String
     out
 }
 
-/// A small text file, or none.
-fn small(p: &Path) -> Option<String> {
-    std::fs::metadata(p).ok().filter(|m| m.is_file() && m.len() <= 64 * 1024).and_then(|_| std::fs::read_to_string(p).ok())
-}
-
 /// Whether one `worktrees/<n>/gitdir` of the common git folder `common` names `<folder>/.git`: the repo says `folder` is its worktree.
+/// `<folder>/.git` must itself be a plain entry, not a link (a link would stand for another worktree's file), and the repo's files are read
+/// as plain files: git never writes them as links. A back-reference is the repo's text (IKE-303): a UNC or device path is not opened, since
+/// `canonicalize` would reach out to it.
 fn points_back(common: &Path, folder: &Path) -> bool {
-    let Ok(want) = std::fs::canonicalize(folder.join(".git")) else { return false };
-    std::fs::read_dir(common.join("worktrees"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .take(1000)
-        .any(|e| small(&e.path().join("gitdir")).and_then(|t| std::fs::canonicalize(e.path().join(t.trim_end())).ok()).is_some_and(|p| p == want))
+    let Ok(folder) = std::fs::canonicalize(folder) else { return false };
+    let want = folder.join(".git");
+    if !std::fs::symlink_metadata(&want).is_ok_and(|m| !m.file_type().is_symlink()) {
+        return false;
+    }
+    std::fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten().take(1000).any(|e| {
+        crate::git::hardened::read_regular(&e.path().join("gitdir"), 64 * 1024, false)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .filter(|t| crate::git::hardened::is_local_path(crate::git::hardened::line(t)))
+            .and_then(|t| std::fs::canonicalize(e.path().join(crate::git::hardened::line(&t))).ok())
+            .is_some_and(|p| p == want)
+    })
 }
 
 /// The host's record of a run's common git folder (B1): `<repo>/.git` of the Task's repo when the repo itself lists `cwd` as one of its
@@ -651,17 +654,17 @@ fn git_common(folder: &Path, recorded: Option<&Path>) -> Result<Option<PathBuf>,
         return Ok(Some(r.to_path_buf()));
     }
     let dot = folder.join(".git");
-    match std::fs::metadata(&dot) {
-        // none, or a folder: the run's folder already holds it (a link elsewhere is not opened)
+    match std::fs::symlink_metadata(&dot) {
+        // none, or a folder: the run's folder already holds it
         Err(_) => return Ok(None),
         Ok(m) if m.is_dir() => return Ok(None),
+        // a link refuses a fenced run, on purpose (IKE-303): git never writes one, and a run could point its own at another worktree's file or
+        // folder to get that repo into its reads
+        Ok(m) if m.file_type().is_symlink() => return Err(dot),
         Ok(_) => {}
     }
-    let named = small(&dot).and_then(|t| t.trim_end().strip_prefix("gitdir: ").map(|r| folder.join(r))).and_then(|g| std::fs::canonicalize(g).ok()).ok_or_else(|| dot.clone())?;
-    let common = match small(&named.join("commondir")) {
-        Some(c) => named.join(c.trim_end()),
-        None => named,
-    };
+    // the one reading of a worktree's pointers: local, no link below the user's own path, and the folder named points back
+    let (_, _, common) = crate::git::hardened::git_dirs(folder).map_err(|_| dot.clone())?;
     let common = std::fs::canonicalize(&common).map_err(|_| dot.clone())?;
     if common.file_name().is_none_or(|n| n != ".git") || !points_back(&common, folder) {
         return Err(common);
@@ -1309,6 +1312,65 @@ mod tests {
         std::fs::write(d.join(CONFIG), r#"{"off":false,"domains":[]}"#).unwrap();
         let v = serde_json::to_value(state(&d)).unwrap();
         assert!(v.get("readDropped").is_none() && v.get("widenedBy").is_none() && v["readExtra"] == json!([]), "{v}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-303: a back-reference or a `gitdir:` written as a UNC or device path is not looked at (on Windows that opens an SMB connection).
+    /// On Unix `\\evil\share\x` is only a name: links of that name lead to the good targets, so only the check of the text refuses them.
+    #[cfg(not(windows))]
+    #[test]
+    #[allow(clippy::join_absolute_paths)] // the name starts with a backslash on purpose: on Unix it is a plain name
+    fn a_unc_shaped_pointer_in_a_repos_text_is_not_followed() {
+        let d = tmp("unc303");
+        let (home, data) = (d.join("home"), d.join("data"));
+        let (repo, wt) = (home.join("repo"), home.join("wt"));
+        let meta = repo.join(".git/worktrees/wt");
+        mk(&[&data, &meta, &wt]);
+        let name = r"\\evil\share\x";
+        std::fs::write(wt.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+        std::fs::write(meta.join("commondir"), "../..\n").unwrap();
+        std::fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        assert_eq!(recorded_git(&s(&repo), &s(&wt)), Some(s(&repo.join(".git"))), "a back-reference that holds");
+        assert!(git_common(&wt, None).is_ok());
+        // the back-reference names a link that leads to the right file, by a UNC-shaped name
+        std::fs::remove_file(meta.join("gitdir")).unwrap();
+        std::os::unix::fs::symlink(wt.join(".git"), meta.join(name)).unwrap();
+        std::fs::write(meta.join("gitdir"), format!("{name}\n")).unwrap();
+        assert_eq!(recorded_git(&s(&repo), &s(&wt)), None);
+        // the same for the `gitdir:` of the worktree's own file
+        std::fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        std::os::unix::fs::symlink(&meta, wt.join(name)).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {name}\n")).unwrap();
+        assert!(git_common(&wt, None).is_err());
+        // and for a `commondir` that is UNC-shaped and links to the real store
+        std::fs::write(wt.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+        std::fs::write(meta.join("commondir"), format!("{name}\n")).unwrap();
+        std::fs::remove_file(meta.join(name)).unwrap();
+        std::os::unix::fs::symlink(repo.join(".git"), meta.join(name)).unwrap();
+        std::fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        assert!(git_common(&wt, None).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-303: a fenced run can replace its own `.git` with a link to another worktree's `.git` file, which holds a pointer that checks out
+    /// (the back-reference names the file the link leads to). A link is refused, by `git_common` and by the host's record alike.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_dot_git_that_is_a_link_to_another_worktrees_file_is_refused() {
+        let d = tmp("link303");
+        let (home, data) = (d.join("home"), d.join("data"));
+        let (repo, wt, evil) = (home.join("repo"), home.join("wt"), home.join("evil"));
+        let meta = repo.join(".git/worktrees/wt");
+        mk(&[&data, &meta, &wt, &evil]);
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        std::fs::write(meta.join("commondir"), "../..\n").unwrap();
+        std::fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        assert!(git_common(&wt, None).is_ok());
+        std::os::unix::fs::symlink(wt.join(".git"), evil.join(".git")).unwrap();
+        assert_eq!(git_common(&evil, None), Err(evil.join(".git")));
+        assert_eq!(recorded_git(&s(&repo), &s(&evil)), None);
+        let e = fenced(&data, &run_in(&evil, &home)).unwrap_err();
+        assert!(e.contains(&s(&evil.join(".git"))), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

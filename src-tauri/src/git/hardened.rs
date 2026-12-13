@@ -248,12 +248,13 @@ pub fn read_regular(p: &Path, max: u64, follow: bool) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-/// A small file read whole, or none when it is not there; an error when it is there but is not a plain small file.
-fn small_file(p: &Path) -> Result<Option<String>, String> {
+/// A small file read whole, or none when it is not there; an error when it is there but is not a plain small file. `follow`: a link is read
+/// through (the pointer files git writes are never links: they are read with `false`).
+fn small_file(p: &Path, follow: bool) -> Result<Option<String>, String> {
     if std::fs::symlink_metadata(p).is_err() {
         return Ok(None);
     }
-    read_regular(p, 64 * 1024, true)
+    read_regular(p, 64 * 1024, follow)
         .map(|b| Some(String::from_utf8_lossy(&b).into_owned()))
         .ok_or_else(|| tr(format!("{} không phải file thường", p.display()), format!("{} is not a plain file", p.display())))
 }
@@ -265,23 +266,221 @@ pub fn repo_dirs(folder: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((std::fs::canonicalize(top).ok()?, std::fs::canonicalize(common).ok()?))
 }
 
+/// Whether `s`, a path written in a repo's own files (`gitdir:`, `commondir`, `gitdir`), names a local plain path: never `\\server\share`,
+/// `//server/share`, a device (`\\.\`) or an NT namespace (`\??\`), and of the `\\?\` forms only `\\?\C:\...`. A UNC path opens an SMB
+/// connection when it is merely looked at (it may leak the user's NTLM hash), so this runs before any file call on the text, on every
+/// platform (a pure function: a repo cloned on macOS may be opened on Windows, and the tests run on all three with Windows spellings).
+pub fn is_local_path(s: &str) -> bool {
+    let s = s.trim_start();
+    let b = s.as_bytes();
+    let sep = |i: usize| matches!(b.get(i), Some(b'\\' | b'/'));
+    if sep(0) && sep(1) {
+        return s.strip_prefix(r"\\?\").is_some_and(|r| {
+            let r = r.as_bytes();
+            r.len() >= 2 && r[0].is_ascii_alphabetic() && r[1] == b':' && r.get(2).is_none_or(|c| matches!(c, b'\\' | b'/'))
+        });
+    }
+    !s.starts_with(r"\??\")
+}
+
+/// A line of a git pointer file as git reads it: only the line end is dropped (a trailing space is part of the name).
+pub(crate) fn line(s: &str) -> &str {
+    s.trim_end_matches(['\r', '\n'])
+}
+
+/// Whether no component of `p` below the part it shares with one of `trusted` is a link (a symlink or, on Windows, a reparse point).
+/// `p` is walked as the file system would walk it. The shared part is the user's own path (`/var` is a link on macOS) and is not asked;
+/// what a repo's text adds to it is. A `..` that would step back into that shared part is taken on the canonical form of the folder
+/// walked so far, since the user's own spelling may hold a link and its lexical parent is then another folder.
+fn no_link_below(trusted: &[&Path], p: &Path) -> bool {
+    let comps: Vec<_> = p.components().collect();
+    let n = trusted.iter().map(|t| t.components().zip(&comps).take_while(|(a, b)| a == *b).count()).max().unwrap_or(0);
+    let mut at: PathBuf = comps[..n].iter().collect();
+    for c in &comps[n..] {
+        match c {
+            std::path::Component::ParentDir => {
+                if at.components().count() <= n + 1 {
+                    let Ok(real) = std::fs::canonicalize(&at) else { return false };
+                    at = real;
+                }
+                at.pop();
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(x) => {
+                at.push(x);
+                if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return false;
+                }
+            }
+            other => at.push(other),
+        }
+    }
+    true
+}
+
+/// `text` (a path from a repo's own file, its line end dropped) taken from `base`, canonical: none when it is not a local plain path (checked
+/// before any file call), has a link below the parts shared with `base` or `top` (`no_link_below`, also before any file call on it), does not
+/// exist, or its canonical form is not local either. `top` is the worktree folder the pointers came from: its own spelling is trusted.
+/// ponytail: the walk is a check and then a use (a race with a writer of the repo's folder is not closed, as with any path check); a link
+/// swapped in between is still followed by `canonicalize`, and a leak of that kind (a share opened) is possible there. Closing it needs a
+/// handle-based open, left until it is seen.
+fn local_path(base: &Path, text: &str, top: &Path) -> Option<PathBuf> {
+    let text = line(text);
+    if !is_local_path(text) {
+        return None;
+    }
+    let (base_real, top_real) = (std::fs::canonicalize(base).ok()?, std::fs::canonicalize(top).ok()?);
+    let joined = base_real.join(text);
+    if !no_link_below(&[&base_real, base, top, &top_real], &joined) {
+        return None;
+    }
+    let real = std::fs::canonicalize(&joined).ok()?;
+    is_local_path(&real.to_string_lossy()).then_some(real)
+}
+
+/// The value of `core.worktree` in the `config` of a git folder (last one wins), or none. A quoted or escaped value is not read.
+fn core_worktree(gitdir: &Path) -> Option<String> {
+    let text = small_file(&gitdir.join("config"), false).ok()??;
+    let (mut in_core, mut found) = (false, None);
+    for line in text.lines().map(str::trim) {
+        if let Some(h) = line.strip_prefix('[') {
+            in_core = h.split(']').next().is_some_and(|n| n.trim().eq_ignore_ascii_case("core"));
+        } else if let Some((k, v)) = line.split_once('=').filter(|_| in_core)
+            && k.trim().eq_ignore_ascii_case("worktree")
+        {
+            found = Some(v.trim().to_owned());
+        }
+    }
+    found.filter(|v| !v.contains(['"', '\\']))
+}
+
+/// Why `pointed` gave none: `Repair` when the folder named has a `commondir` and does not name `dot` back (a worktree moved by hand), else
+/// `Other` (the shape is not one that is verified).
+enum Unverified {
+    Repair,
+    Other,
+}
+
+/// The git folder and the common one that the `.git` file `dot` of the worktree `top` names (`rel` is its `gitdir:`), only when the folder
+/// named points back, as git writes it. Every path is checked local, link-free below the user's own and canonical (`local_path`). Two shapes:
+/// - A linked worktree: `<main>/.git/worktrees/<name>` holds a `gitdir` file naming `dot`, and its `commondir` names the folder that holds
+///   `worktrees/`.
+/// - A submodule: `<super>/.git/modules/<name>` has no `commondir`, and the `core.worktree` of its config names `top`.
+///
+/// Anything else is refused: another repo, a pointer outside, a `commondir` that leaves the store, and a repo made with
+/// `--separate-git-dir`. That last one worked before IKE-303 (the host could push from it and review it); the PM decided to give it up:
+/// git writes no `core.worktree` for it and nothing else in the folder names the worktree, so the pointer cannot be verified.
+/// The paths returned are the joined ones, in the spelling git gets (no Windows `\\?\` in what `git --file` reads), each checked to be
+/// the very folder that was verified.
+fn pointed(top: &Path, dot: &Path, rel: &str) -> Result<(PathBuf, PathBuf), Unverified> {
+    use Unverified::{Other, Repair};
+    let real = local_path(top, rel, top).ok_or(Other)?;
+    let gitdir = top.join(line(rel));
+    let (common_text, common) = match small_file(&real.join("commondir"), false).map_err(|_| Other)? {
+        Some(c) => {
+            let common = local_path(&real, &c, top).ok_or(Other)?;
+            let store = real.parent().ok_or(Other)?;
+            if store.file_name().is_none_or(|n| n != "worktrees") || store.parent() != Some(common.as_path()) {
+                return Err(Other);
+            }
+            let back = small_file(&real.join("gitdir"), false).ok().flatten().and_then(|t| local_path(&real, &t, top));
+            if back.is_none() || back != std::fs::canonicalize(dot).ok() {
+                return Err(Repair);
+            }
+            (Some(c), common)
+        }
+        None => {
+            let wt = core_worktree(&real).and_then(|w| local_path(&real, &w, top)).ok_or(Other)?;
+            if Some(wt) != std::fs::canonicalize(top).ok() {
+                return Err(Other);
+            }
+            (None, real.clone())
+        }
+    };
+    let common_joined = common_text.map_or_else(|| gitdir.clone(), |c| gitdir.join(line(&c)));
+    let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok().as_deref() == Some(b);
+    if same(&gitdir, &real) && same(&common_joined, &common) {
+        Ok((gitdir, common_joined))
+    } else {
+        Err(Other)
+    }
+}
+
+/// Whether a folder whose `.git` `git_dirs` refuses may still belong to the repo whose common git folder is `common` (canonical): the
+/// question of a check that must not fail open (`folder_busy`). Yes when its `.git` is a link or a folder holding a `commondir` (nothing says
+/// where it leads), when its `gitdir:` names a path under `common`, or when a `common/worktrees/*/gitdir` names it. The pointer files are read
+/// as plain files and their text is only joined and compared by spelling (`lexical`), never opened; a text that is not a local path does not
+/// count. git writes real paths there; a spelling through a link of the user's own is not matched (a known limit).
+pub fn may_belong_to(folder: &Path, common: &Path) -> bool {
+    let Some(top) = folder.ancestors().find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok()) else { return false };
+    let dot = top.join(".git");
+    let Ok(meta) = std::fs::symlink_metadata(&dot) else { return false };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    if meta.is_dir() {
+        return std::fs::symlink_metadata(dot.join("commondir")).is_ok();
+    }
+    let Ok(top) = std::fs::canonicalize(top) else { return true };
+    let text = |p: &Path| read_regular(p, 64 * 1024, false).map(|b| String::from_utf8_lossy(&b).into_owned());
+    if let Some(t) = text(&dot)
+        && let Some(rel) = line(&t).strip_prefix("gitdir: ")
+        && is_local_path(rel)
+        && lexical(&top, rel).starts_with(common)
+    {
+        return true;
+    }
+    let want = top.join(".git");
+    std::fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten().take(1000).any(|e| {
+        text(&e.path().join("gitdir")).is_some_and(|t| is_local_path(line(&t)) && lexical(&e.path(), line(&t)) == want)
+    })
+}
+
+/// `text` joined to `base` with `.` and `..` taken out by name only: no file is touched.
+fn lexical(base: &Path, text: &str) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in base.join(text).components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// The top of the worktree, its git folder and the common one, found as git finds them (the first `.git` up from the folder), without
-/// running git there.
-fn git_dirs(folder: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+/// running git there. A `.git` file is someone else's text (IKE-303): what it names is followed only when it is local and points back
+/// (`pointed`), else the folder is not a repo here, as when there is no `.git`. A `.git` that is a link is refused (git never writes one), and a
+/// `.git` folder holding a `commondir` is refused the same way.
+/// Accepted limits: a linked worktree or a submodule on a mapped network drive is refused on Windows (its canonical form is `\\?\UNC\...`); a
+/// link that a writer swaps in between the check and the use is followed (`local_path`).
+pub(crate) fn git_dirs(folder: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    let not_repo = |why_vi: &str, why_en: &str| tr(format!("{} không phải repo git: {why_vi}", folder.display()), format!("{} is not a git repo: {why_en}", folder.display()));
     for top in folder.ancestors() {
         let dot = top.join(".git");
-        let Ok(meta) = std::fs::metadata(&dot) else { continue };
-        let gitdir = if meta.is_dir() {
-            dot
-        } else {
-            let text = small_file(&dot)?.unwrap_or_default();
-            let rel = text.trim_end().strip_prefix("gitdir: ").ok_or_else(|| tr(format!("{} không đọc được", dot.display()), format!("{} cannot be read", dot.display())))?;
-            top.join(rel)
-        };
-        let common = match small_file(&gitdir.join("commondir"))? {
-            Some(c) => gitdir.join(c.trim_end()),
-            None => gitdir.clone(),
-        };
+        let Ok(meta) = std::fs::symlink_metadata(&dot) else { continue };
+        if meta.file_type().is_symlink() {
+            return Err(not_repo(".git là một liên kết", ".git is a link"));
+        }
+        if meta.is_dir() {
+            // a repo's own folder is its common one: a `commondir` in it would take git elsewhere
+            if std::fs::symlink_metadata(dot.join("commondir")).is_ok() {
+                return Err(not_repo("thư mục .git có commondir", ".git holds a commondir"));
+            }
+            return Ok((top.to_path_buf(), dot.clone(), dot));
+        }
+        let text = small_file(&dot, false)?.unwrap_or_default();
+        let rel = line(&text).strip_prefix("gitdir: ").ok_or_else(|| tr(format!("{} không đọc được", dot.display()), format!("{} cannot be read", dot.display())))?;
+        let (gitdir, common) = pointed(top, &dot, rel).map_err(|why| match why {
+            Unverified::Repair => not_repo(
+                "thư mục git của nó không trỏ về thư mục này (worktree đã bị dời tay: chạy `git worktree repair`)",
+                "its git folder does not name this folder (a worktree moved by hand: run `git worktree repair`)",
+            ),
+            Unverified::Other => not_repo("thư mục git của nó không xác nhận được thư mục này", "its git folder does not confirm this folder"),
+        })?;
         return Ok((top.to_path_buf(), gitdir, common));
     }
     Err(tr(format!("{} không phải repo git", folder.display()), format!("{} is not a git repo", folder.display())))
@@ -490,7 +689,7 @@ mod tests {
         assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         let t = std::time::Instant::now();
         assert_eq!(read_regular(&fifo, 1000, true), None);
-        assert!(small_file(&fifo).is_err());
+        assert!(small_file(&fifo, true).is_err());
         assert!(t.elapsed() < Duration::from_secs(2));
         std::fs::write(dir.join("a"), "abc").unwrap();
         std::os::unix::fs::symlink(dir.join("a"), dir.join("l")).unwrap();
@@ -621,6 +820,340 @@ mod tests {
         let found = find_program("tool", &kept, &root.join("repo")).unwrap();
         assert!(found.to_string_lossy().eq_ignore_ascii_case(&outside.join(name).to_string_lossy()), "{found:?}");
         assert!(find_program("nope-not-here", &kept, &root.join("repo")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ---- IKE-303 (H2d): a `.git` file and a `commondir` are someone else's text ----
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("iketerm-hardened-ptr-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn put(p: &Path, text: &str) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    /// A main repo `main` and a linked worktree `wt` as git writes them (`gitdir` back-reference and `commondir`).
+    fn linked(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let (main, wt) = (root.join("main"), root.join("wt"));
+        let admin = main.join(".git/worktrees/wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        put(&admin.join("commondir"), "../..\n");
+        put(&admin.join("gitdir"), &format!("{}\n", wt.join(".git").display()));
+        put(&wt.join(".git"), &format!("gitdir: {}\n", admin.display()));
+        (main, wt, admin)
+    }
+
+    #[test]
+    fn only_a_local_plain_path_passes_whatever_the_platform() {
+        for ok in ["/srv/r/.git", "../x/.git", "C:/Users/x/.git", r"C:\Users\x\.git", r"\\?\C:\Users\x", r"\\?\c:", "rel/dir", "", "/", r"\x"] {
+            assert!(is_local_path(ok), "{ok}");
+        }
+        for bad in [
+            r"\\evil\share", "//evil/share", r"\/evil/share", r"/\evil\share", r"\\evil", "//evil", r"\\?\UNC\evil\share", r"\\?\unc\evil\share", r"\\.\pipe\x",
+            r"\\.\C:\x", r"\\?\GLOBALROOT\Device\x", r"\\?\Volume{1}\x", r"\\?\C", r"\??\UNC\evil\share", r"  \\evil\share", "//?/UNC/evil/share", "//./pipe/x",
+        ] {
+            assert!(!is_local_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_gitdir_that_points_to_a_repo_outside_is_not_followed() {
+        let root = scratch("outside");
+        let other = root.join("other");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        let a = root.join("a");
+        put(&a.join(".git"), &format!("gitdir: {}\n", other.join(".git").display()));
+        assert!(git_dirs(&a).is_err());
+        assert_eq!(repo_dirs(&a), None);
+        // relative, too
+        put(&a.join(".git"), "gitdir: ../other/.git\n");
+        assert!(git_dirs(&a).is_err());
+        // a plain repo still opens
+        std::fs::create_dir_all(a.join("sub")).unwrap();
+        std::fs::remove_file(a.join(".git")).unwrap();
+        std::fs::create_dir_all(a.join(".git")).unwrap();
+        assert!(git_dirs(&a.join("sub")).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_gitdir_or_commondir_that_is_a_unc_or_device_path_is_refused() {
+        let root = scratch("unc");
+        let a = root.join("a");
+        for bad in [r"\\evil\share\x", "//evil/share/x", r"\\?\UNC\evil\share\x", r"\\.\pipe\x", r"\\?\GLOBALROOT\x"] {
+            put(&a.join(".git"), &format!("gitdir: {bad}\n"));
+            assert!(git_dirs(&a).is_err(), "{bad}");
+            assert_eq!(repo_dirs(&a), None, "{bad}");
+            let (_, wt, admin) = linked(&root);
+            put(&admin.join("commondir"), &format!("{bad}\n"));
+            assert!(git_dirs(&wt).is_err(), "commondir {bad}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_linked_worktree_opens_and_its_common_folder_is_the_mains_git_folder() {
+        let root = scratch("linked");
+        let (main, wt, admin) = linked(&root);
+        let (top, gitdir, common) = git_dirs(&wt).unwrap();
+        assert_eq!((top, gitdir), (wt.clone(), admin.clone()));
+        assert_eq!(std::fs::canonicalize(common).unwrap(), std::fs::canonicalize(main.join(".git")).unwrap());
+        std::fs::create_dir_all(main.join(".git")).unwrap();
+        let (t, c) = repo_dirs(&wt).unwrap();
+        assert_eq!((t, c), (std::fs::canonicalize(&wt).unwrap(), std::fs::canonicalize(main.join(".git")).unwrap()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_worktree_whose_folder_does_not_name_it_back_or_whose_commondir_leaves_the_store_is_refused() {
+        let root = scratch("backref");
+        let (_, wt, admin) = linked(&root);
+        assert!(git_dirs(&wt).is_ok());
+        // no `gitdir` file in the target
+        let back = std::fs::read_to_string(admin.join("gitdir")).unwrap();
+        std::fs::remove_file(admin.join("gitdir")).unwrap();
+        assert!(git_dirs(&wt).is_err(), "no back-reference");
+        // a back-reference to another worktree
+        put(&admin.join("gitdir"), &format!("{}\n", root.join("elsewhere/.git").display()));
+        assert!(git_dirs(&wt).is_err(), "back-reference to another folder");
+        put(&admin.join("gitdir"), &back);
+        assert!(git_dirs(&wt).is_ok());
+        // a commondir that is not the folder holding `worktrees/`
+        let other = root.join("other");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        put(&admin.join("commondir"), &format!("{}\n", other.join(".git").display()));
+        assert!(git_dirs(&wt).is_err(), "commondir outside");
+        put(&admin.join("commondir"), "..\n");
+        assert!(git_dirs(&wt).is_err(), "commondir is the store");
+        // a target that is not under `worktrees/`
+        put(&admin.join("commondir"), "../..\n");
+        let moved = root.join("main/.git/other/wt");
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::rename(&admin, &moved).unwrap();
+        put(&wt.join(".git"), &format!("gitdir: {}\n", moved.display()));
+        assert!(git_dirs(&wt).is_err(), "not in worktrees/");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_git_folder_that_holds_a_commondir_is_refused() {
+        let root = scratch("dotdir");
+        let a = root.join("a");
+        put(&a.join(".git/commondir"), "../elsewhere\n");
+        assert!(git_dirs(&a).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_submodule_opens_when_its_git_folder_names_the_worktree_and_not_otherwise() {
+        let root = scratch("submodule");
+        let sup = root.join("super");
+        let sub = sup.join("libs/sub");
+        let modules = sup.join(".git/modules/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        put(&modules.join("config"), "[core]\n\trepositoryformatversion = 0\n\tworktree = ../../../libs/sub\n");
+        put(&sub.join(".git"), "gitdir: ../../.git/modules/sub\n");
+        let (top, gitdir, common) = git_dirs(&sub).unwrap();
+        assert_eq!(top, sub);
+        assert_eq!(std::fs::canonicalize(gitdir).unwrap(), std::fs::canonicalize(&modules).unwrap());
+        assert_eq!(std::fs::canonicalize(common).unwrap(), std::fs::canonicalize(&modules).unwrap());
+        assert!(repo_dirs(&sub).is_some());
+        // the folder names another worktree: refused
+        put(&modules.join("config"), "[core]\n\tworktree = ../../../libs/other\n");
+        assert!(git_dirs(&sub).is_err());
+        // names no worktree at all
+        put(&modules.join("config"), "[core]\n\tbare = false\n");
+        assert!(git_dirs(&sub).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dot_git_that_is_a_link_or_a_pointer_file_that_is_a_link_is_refused() {
+        let root = scratch("links");
+        // a `.git` folder that is a link to a repo
+        let real = root.join("real");
+        std::fs::create_dir_all(real.join(".git")).unwrap();
+        let a = root.join("a");
+        std::fs::create_dir_all(&a).unwrap();
+        std::os::unix::fs::symlink(real.join(".git"), a.join(".git")).unwrap();
+        let e = git_dirs(&a).unwrap_err();
+        assert!(e.contains("liên kết") || e.contains("is a link"), "{e}");
+        assert_eq!(repo_dirs(&a), None);
+        // a `.git` file that is a link to a good pointer file: the back-reference would hold through `canonicalize`
+        let (_, wt, admin) = linked(&root);
+        assert!(git_dirs(&wt).is_ok());
+        std::fs::rename(wt.join(".git"), wt.join("pointer")).unwrap();
+        std::os::unix::fs::symlink(wt.join("pointer"), wt.join(".git")).unwrap();
+        assert!(git_dirs(&wt).is_err(), ".git file as a link");
+        std::fs::remove_file(wt.join(".git")).unwrap();
+        std::fs::rename(wt.join("pointer"), wt.join(".git")).unwrap();
+        assert!(git_dirs(&wt).is_ok());
+        // the files of the pointer are read as plain files too
+        for f in ["gitdir", "commondir"] {
+            let text = std::fs::read_to_string(admin.join(f)).unwrap();
+            std::fs::rename(admin.join(f), admin.join("copy")).unwrap();
+            std::os::unix::fs::symlink(admin.join("copy"), admin.join(f)).unwrap();
+            assert!(git_dirs(&wt).is_err(), "{f} as a link");
+            std::fs::remove_file(admin.join(f)).unwrap();
+            std::fs::remove_file(admin.join("copy")).unwrap();
+            put(&admin.join(f), &text);
+        }
+        assert!(git_dirs(&wt).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pointer_that_goes_through_a_link_below_the_users_own_path_is_refused() {
+        let root = scratch("walk");
+        let (main, wt, admin) = linked(&root);
+        std::os::unix::fs::symlink(&main, root.join("alias")).unwrap();
+        // the same folders, spelled through a link the repo's text names
+        put(&wt.join(".git"), &format!("gitdir: {}\n", root.join("alias/.git/worktrees/wt").display()));
+        assert!(git_dirs(&wt).is_err());
+        put(&wt.join(".git"), &format!("gitdir: {}\n", admin.display()));
+        assert!(git_dirs(&wt).is_ok());
+        put(&wt.join(".git"), "gitdir: ../alias/.git/worktrees/wt\n");
+        assert!(git_dirs(&wt).is_err(), "relative");
+        // a link in the user's own path (the folder is opened through it) is not asked
+        let via = root.join("via");
+        std::os::unix::fs::symlink(&wt, &via).unwrap();
+        put(&wt.join(".git"), &format!("gitdir: {}\n", admin.display()));
+        assert!(git_dirs(&via).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// On Unix a folder may be named `\\evil\share\x`: it is real, local and points back, so only the check of the text refuses it.
+    #[cfg(unix)]
+    #[test]
+    #[allow(clippy::join_absolute_paths)] // the name starts with a backslash on purpose: on Unix it is a plain name
+    fn a_folder_named_like_a_unc_path_that_otherwise_holds_is_refused_by_its_name() {
+        let root = scratch("uncname");
+        let top = root.join("worktrees");
+        let name = r"\\evil\share\x";
+        let admin = top.join(name);
+        put(&admin.join("commondir"), "../..\n");
+        put(&admin.join("gitdir"), &format!("{}\n", top.join(".git").display()));
+        put(&top.join(".git"), &format!("gitdir: {name}\n"));
+        assert!(!is_local_path(name));
+        assert!(std::fs::canonicalize(top.join(name)).is_ok(), "the folder is there, local");
+        assert!(git_dirs(&top).is_err());
+        assert_eq!(repo_dirs(&top), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// git 2.48 writes relative pointers (`worktree.useRelativePaths`).
+    #[test]
+    fn a_linked_worktree_with_relative_pointers_opens() {
+        let root = scratch("relative");
+        let (main, wt, admin) = linked(&root);
+        put(&wt.join(".git"), "gitdir: ../main/.git/worktrees/wt\n");
+        put(&admin.join("gitdir"), "../../../../wt/.git\n");
+        let (top, gitdir, common) = git_dirs(&wt).unwrap();
+        assert_eq!(top, wt);
+        assert_eq!(std::fs::canonicalize(gitdir).unwrap(), std::fs::canonicalize(&admin).unwrap());
+        assert_eq!(std::fs::canonicalize(common).unwrap(), std::fs::canonicalize(main.join(".git")).unwrap());
+        // a relative back-reference that names another folder
+        put(&admin.join("gitdir"), "../../../../other/.git\n");
+        assert!(git_dirs(&wt).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_moved_worktree_is_refused_with_the_way_to_repair_it() {
+        let root = scratch("moved");
+        let (_, wt, _) = linked(&root);
+        let moved = root.join("moved");
+        std::fs::rename(&wt, &moved).unwrap();
+        let e = git_dirs(&moved).unwrap_err();
+        assert!(e.contains("git worktree repair"), "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A repo made with `--separate-git-dir` has a `.git` file and no `commondir`, and git writes no `core.worktree`: nothing names the
+    /// worktree, so it cannot be verified and is refused. It worked before IKE-303; the PM decided to give it up.
+    #[test]
+    fn a_repo_made_with_a_separate_git_dir_is_refused() {
+        let root = scratch("separate");
+        let (wt, sep) = (root.join("wt"), root.join("sep.git"));
+        let made = Command::new("git").args(["init", "-q", "--separate-git-dir"]).arg(&sep).arg(&wt).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        assert!(wt.join(".git").is_file());
+        let e = git_dirs(&wt).unwrap_err();
+        assert!(!e.contains("git worktree repair") && e.contains("git"), "a neutral text, no repair hint: {e}");
+        assert_eq!(repo_dirs(&wt), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// git drops the line end only: a trailing space is part of the name, and a name that is not there is refused.
+    #[test]
+    fn a_pointer_with_a_trailing_space_names_another_folder_and_a_crlf_line_end_does_not() {
+        let root = scratch("space");
+        let (_, wt, admin) = linked(&root);
+        put(&wt.join(".git"), &format!("gitdir: {} \n", admin.display()));
+        assert!(git_dirs(&wt).is_err(), "gitdir with a trailing space");
+        put(&wt.join(".git"), &format!("gitdir: {}\r\n", admin.display()));
+        put(&admin.join("commondir"), "../..\r\n");
+        put(&admin.join("gitdir"), &format!("{}\r\n", wt.join(".git").display()));
+        assert!(git_dirs(&wt).is_ok(), "CRLF");
+        put(&admin.join("commondir"), "../.. \n");
+        assert!(git_dirs(&wt).is_err(), "commondir with a trailing space");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A `..` that steps back into the user's own path is taken on the canonical folder, not on the spelling that holds a link.
+    #[cfg(unix)]
+    #[test]
+    fn a_step_back_out_of_a_linked_spelling_of_the_users_own_path_checks_the_real_parent() {
+        let root = scratch("dotdot");
+        let root = std::fs::canonicalize(&root).unwrap();
+        std::fs::create_dir_all(root.join("real/x")).unwrap();
+        std::os::unix::fs::symlink(root.join("real/x"), root.join("lnk")).unwrap();
+        let lnk = root.join("lnk");
+        // `lnk/..` is `real`: its `secret` is a link, `root/secret` is a plain folder (the lexical parent)
+        std::fs::create_dir_all(root.join("secret")).unwrap();
+        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("real/secret")).unwrap();
+        assert!(!no_link_below(&[&lnk], &lnk.join("../secret")));
+        std::fs::remove_file(root.join("real/secret")).unwrap();
+        std::fs::create_dir_all(root.join("real/secret")).unwrap();
+        assert!(no_link_below(&[&lnk], &lnk.join("../secret")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_folder_belongs_to_a_repo_only_when_its_text_or_the_repo_names_it() {
+        let root = std::fs::canonicalize(scratch("belongs")).unwrap();
+        let (main, wt, admin) = linked(&root);
+        let common = std::fs::canonicalize(main.join(".git")).unwrap();
+        let wt_real = std::fs::canonicalize(&wt).unwrap();
+        assert!(!may_belong_to(&root.join("none"), &common), "no .git at all");
+        // a moved worktree: its `gitdir:` names a path under the repo's git folder
+        std::fs::write(admin.join("gitdir"), "/gone/.git\n").unwrap();
+        assert!(git_dirs(&wt).is_err() && may_belong_to(&wt, &common));
+        // the repo names the folder, whatever the folder's own text says
+        std::fs::write(admin.join("gitdir"), format!("{}\n", wt_real.join(".git").display())).unwrap();
+        put(&wt.join(".git"), "gitdir: /elsewhere/x\n");
+        assert!(may_belong_to(&wt, &common));
+        // nothing names it: a separate git folder of another repo
+        std::fs::remove_dir_all(&admin).unwrap();
+        assert!(!may_belong_to(&wt, &common));
+        // a link, or a `.git` folder with a `commondir`: nothing says where it leads
+        let (l, c) = (root.join("l"), root.join("c"));
+        std::fs::create_dir_all(&l).unwrap();
+        std::os::unix::fs::symlink(&main, l.join(".git")).unwrap();
+        put(&c.join(".git/commondir"), "../x\n");
+        assert!(may_belong_to(&l, &common) && may_belong_to(&c, &common));
+        // a UNC-shaped text is not looked at
+        put(&wt.join(".git"), r"gitdir: \\evil\share\x");
+        assert!(!may_belong_to(&wt, &common));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

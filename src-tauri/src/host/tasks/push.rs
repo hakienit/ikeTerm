@@ -118,7 +118,7 @@ impl Tasks {
             if let Some(why) = &p.blocked {
                 return Err(bad(why.clone()));
             }
-            self.push_not_busy(&task, &gate)?;
+            self.push_not_busy(&task, &gate, by)?;
             // the folder as it is now: the stamp does not cover the config, the branch or the address
             // ponytail: read on the caller's thread (the phone's request, a request thread), each git command capped
             let fresh = self.push_fresh(&task, &gate, &p);
@@ -171,9 +171,15 @@ impl Tasks {
     }
 
     /// Other work where the push would take its content from: the folder, its repo's top, or a worktree sharing its git folder.
-    fn push_not_busy(&self, task: &Task, gate: &Gate) -> Result<(), ErrorBody> {
-        if self.folder_busy(&task.cwd, None, gate.run.as_deref())? {
-            return Err(bad(tr("Thư mục còn việc đang chạy; chờ xong rồi duyệt push", "Work is still going on in the folder; approve the push when it ends")));
+    /// The busy folder is named for the Desktop only: it may be another Task's folder, and the phone is not given a Task's cwd.
+    fn push_not_busy(&self, task: &Task, gate: &Gate, by: &str) -> Result<(), ErrorBody> {
+        if let Some(at) = self.folder_busy(&task.cwd, None, gate.run.as_deref())? {
+            let (vi, en) = if by.starts_with("phone:") {
+                ("Thư mục còn việc đang chạy; chờ xong rồi duyệt push".to_owned(), "Work is still going on in the folder; approve the push when it ends".to_owned())
+            } else {
+                (format!("Thư mục còn việc đang chạy ({at}); chờ xong rồi duyệt push"), format!("Work is still going on in the folder ({at}); approve the push when it ends"))
+            };
+            return Err(bad(tr(vi, en)));
         }
         Ok(())
     }
@@ -344,7 +350,8 @@ impl Tasks {
         match gate.state {
             GateState::Approved if !push_done_now(&p) && !p.pushing => {
                 self.push_run_going(&gate)?;
-                self.push_not_busy(&task, &gate)?;
+                // the retry is the Desktop's (`desktop_only` above)
+                self.push_not_busy(&task, &gate, "desktop")?;
                 let _one = self.push.lock.lock().unwrap_or_else(|e| e.into_inner());
                 let (now, mut p) = self.push_gate(id)?;
                 if now.state != GateState::Approved || push_done_now(&p) || p.pushing {
