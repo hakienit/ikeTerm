@@ -425,3 +425,705 @@ test("Phone page: installed, the service worker keeps only the page's own files,
     server.close();
   }
 });
+
+// ---- V1-6 (IKE-315): a paired phone closes a Việc. Written from docs/v1-6-phone-close-spec.md sections 3, 5 and 12.6 (the element ids table, the sentences); the `going` wording follows the page (the EM brings 12.6 to it). ----
+
+/** The page's words (12.6) in one place, so a word the EM or PM changes is one edit here. */
+const VW = {
+  empty: "Không có Việc nào đang làm, chờ duyệt hay chưa giao.",
+  nothingToClose: "Chưa có Việc nào đóng được từ đây.",
+  cut: "Còn Việc khác không hiện ở đây. Xem đủ trong ikeTerm.",
+  error: "Không đọc được danh sách Việc. Xem trong ikeTerm.",
+  going: "Còn Lượt giao, quy trình hoặc kế hoạch chưa xong: dừng hoặc chờ xong ở ikeTerm trước khi đóng.",
+  closeWord: "Đóng Việc",
+};
+/** What a row of `items` holds (3.2): these seven keys and no more. */
+const viec = (o: Record<string, unknown> = {}) => ({
+  id: "it-1",
+  key: "VIEC-1",
+  title: "Fix login",
+  status: "doing",
+  rev: 3,
+  newest: null,
+  going: false,
+  ...o,
+});
+const row = (page: Page, id: string) => page.locator(`#items li.viec[data-id="${id}"]`);
+const overviewCalls = (h: Host) => h.calls.filter((c) => c === "GET /v1/overview").length;
+/** Page errors and console errors other than the 4xx the test asks for. */
+function watchErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(e.message));
+  return errors;
+}
+/** The format characters of `cleanText` (src/lib/viecGive.ts:63, :75) and the control characters: none may be on screen. */
+const HIDDEN_CHARS = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\p{Cc}]/u;
+/** A later call that surely happens: it is answered after every call the page made before it, so "no overview call" can be read after it. */
+const sentinel = (page: Page) =>
+  page.evaluate(() => fetch("/v1/messages?after=999999", { headers: { Authorization: "Bearer iktp_test" } }).then((r) => r.status));
+const closed =
+  (message = "Đã đóng VIEC-12.") =>
+  (): [number, unknown] => [200, { message, state: "done" }];
+
+test("Phone page (V1-6 AC11, AC19): each row of the Việc list reads key, title, status and the newest Lượt giao, and nothing else of a Việc", async ({
+  page,
+}) => {
+  const extra = { description: "CANARY-DESC", repo: "/Users/me/CANARY-REPO", labels: ["CANARY-LABEL"], assignee: "CANARY-WHO", costUsd: 9.87 };
+  const h = hostOf(
+    {
+      items: [
+        viec({ id: "it-1", key: "VIEC-1", title: "Fix login", status: "doing", newest: { state: "running" }, ...extra }),
+        viec({ id: "it-2", key: "VIEC-2", title: "Write docs", status: "review", newest: { state: "succeeded" } }),
+        viec({ id: "it-3", key: "VIEC-3", title: "Plan the move", status: "todo", newest: null }),
+        viec({ id: "it-4", key: "VIEC-4", title: "Retry build", status: "doing", newest: { state: "failed" } }),
+        viec({ id: "it-5", key: "VIEC-5", title: "Fresh one", status: "doing", newest: { state: "new" } }),
+        viec({ id: "it-6", key: "VIEC-6", title: "Stopped one", status: "review", newest: { state: "cancelled" } }),
+      ],
+    },
+    closed(),
+  );
+  const errors = watchErrors(page);
+  await overviewTab(page, h);
+  await expect(page.locator("#items-section")).toBeVisible();
+  await expect(page.locator("#items-section h2")).toHaveText("Việc trên bảng");
+  const want: [string, string, string, string][] = [
+    ["it-1", "VIEC-1", "Fix login", "Đang làm · Lượt giao: đang chạy"],
+    ["it-2", "VIEC-2", "Write docs", "Chờ duyệt · Lượt giao: xong"],
+    ["it-3", "VIEC-3", "Plan the move", "Chưa giao · Lượt giao: chưa có"],
+    ["it-4", "VIEC-4", "Retry build", "Đang làm · Lượt giao: lỗi"],
+    ["it-5", "VIEC-5", "Fresh one", "Đang làm · Lượt giao: mới"],
+    ["it-6", "VIEC-6", "Stopped one", "Chờ duyệt · Lượt giao: đã hủy"],
+  ];
+  // the page does not sort: the host's order is the page's order
+  expect(await page.locator("#items li.viec").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id))).toEqual(want.map((w) => w[0]));
+  for (const [id, key, title, state] of want) {
+    await expect(row(page, id).locator("span.viec-key")).toHaveText(key);
+    await expect(row(page, id).locator("bdi.viec-title")).toHaveText(title);
+    await expect(row(page, id).locator("small.viec-state")).toHaveText(state);
+  }
+  // nothing else of a Việc: the canaries the host sent beyond the seven keys are not on the page
+  const text = await page.locator("#items-section").innerText();
+  for (const canary of ["CANARY-DESC", "CANARY-REPO", "CANARY-LABEL", "CANARY-WHO", "9.87"]) expect(text).not.toContain(canary);
+  expect(errors).toEqual([]);
+});
+
+test("Phone page (V1-6 AC11): a title is text only, shown without its format characters, inside a bdi after the key and before the status, and never a link", async ({
+  page,
+}) => {
+  const img = `<img src=x onerror="window.__x=1">`;
+  const script = `</li><script>window.__x=1</script>`;
+  const long = `${"word ".repeat(39)}end`.padEnd(200, "!").slice(0, 200);
+  const every = "a\u00ADb\u200Bc\u200Fd\u202Ae\u202Ef\u2060g\u2064h\u2066i\u206Fj\uFEFFk\u0085l";
+  const h = hostOf(
+    {
+      items: [
+        viec({ id: "it-1", key: "VIEC-1", title: img }),
+        viec({ id: "it-2", key: "VIEC-2", title: script }),
+        viec({ id: "it-3", key: "VIEC-3", title: long }),
+        viec({ id: "it-4", key: "VIEC-4", title: "ab\u202Ecd\u200Bef" }),
+        viec({ id: "it-5", key: "VIEC-5", title: every }),
+        viec({ id: "it-6", key: "VIEC-6", title: "<b>x</b>" }),
+        viec({ id: "it-7", key: "VIEC-\u202E7", title: "Key with a format character" }),
+      ],
+    },
+    closed(),
+  );
+  const errors = watchErrors(page);
+  await overviewTab(page, h);
+  await expect(page.locator("#items li.viec")).toHaveCount(7);
+  // text, never markup: no element is made from a title, no script ran, the page asked for no image
+  await expect(page.locator("#items img, #items script, #items b")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__x)).toBeUndefined();
+  expect(h.calls.filter((c) => c.startsWith("GET /x"))).toEqual([]);
+  await expect(row(page, "it-1").locator("bdi.viec-title")).toHaveText(img);
+  await expect(row(page, "it-2").locator("bdi.viec-title")).toHaveText(script);
+  await expect(row(page, "it-3").locator("bdi.viec-title")).toHaveText(long.trim());
+  await expect(row(page, "it-6").locator("bdi.viec-title")).toHaveText("<b>x</b>");
+  // the format and control characters are gone, the other characters stay in order
+  await expect(row(page, "it-4").locator("bdi.viec-title")).toHaveText("abcdef");
+  await expect(row(page, "it-5").locator("bdi.viec-title")).toHaveText("abcdefghijkl");
+  await expect(row(page, "it-7").locator("span.viec-key")).toHaveText("VIEC-7");
+  for (const t of await page.locator("#items li.viec").evaluateAll((els) => els.map((e) => e.textContent ?? ""))) expect(t).not.toMatch(HIDDEN_CHARS);
+  // key, title and status are siblings in that order; the title's element isolates its direction; no row holds a link
+  const li = row(page, "it-4");
+  expect(
+    await li.evaluate((e) => {
+      const kids = [...e.children].filter((c) => c.matches(".viec-key, .viec-title, .viec-state"));
+      return [kids.length, kids[0]?.matches("span.viec-key"), kids[1]?.matches("bdi.viec-title"), kids[2]?.matches("small.viec-state")];
+    }),
+  ).toEqual([3, true, true, true]);
+  expect(await li.locator("bdi.viec-title").evaluate((e) => getComputedStyle(e).unicodeBidi)).toBe("isolate");
+  expect(await li.locator("bdi.viec-title").evaluate((e) => e.children.length)).toBe(0);
+  await expect(page.locator("#items a, #items [href]")).toHaveCount(0);
+  // the PIN form opened from the row holds the key and the cleaned title as text, with the title in its own bdi
+  await row(page, "it-4").locator("button.viec-close").click();
+  await expect(page.locator("#decide-what")).toHaveText("Đóng VIEC-4: abcdef");
+  await expect(page.locator("#decide-what bdi")).toHaveText("abcdef");
+  // the form's own markup has line breaks between its children: only what the page fills in is checked
+  expect(await page.locator("#decide-what").evaluate((e) => e.textContent ?? "")).not.toMatch(HIDDEN_CHARS);
+  expect(await page.locator("#decide-ok").evaluate((e) => e.textContent ?? "")).not.toMatch(HIDDEN_CHARS);
+  await page.locator("#decide-cancel").click();
+  await row(page, "it-1").locator("button.viec-close").click();
+  await expect(page.locator("#decide-what")).toHaveText(`Đóng VIEC-1: ${img}`);
+  await expect(page.locator("#decide-what img")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__x)).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+test("Phone page (V1-6 AC19): with no Việc at all the section says so in one line and offers nothing", async ({ page }) => {
+  const h = hostOf({ items: [] }, closed());
+  await overviewTab(page, h);
+  await expect(page.locator("#items-section")).toBeVisible();
+  await expect(page.locator("#items-empty")).toBeVisible();
+  await expect(page.locator("#items-empty")).toHaveText(VW.empty);
+  await expect(page.locator("#items li.viec")).toHaveCount(0);
+  await expect(page.locator("#items-cut")).toBeHidden();
+  await expect(page.locator("#items-error")).toBeHidden();
+  await expect(page.locator("button.viec-close")).toHaveCount(0);
+});
+
+test("Phone page (V1-6 AC19): only Chưa giao rows are listed read-only, the page says nothing is ready to close, and gives no reason line, with a PIN or without", async ({
+  page,
+}) => {
+  const todo = [
+    viec({ id: "it-1", key: "VIEC-1", status: "todo", newest: null }),
+    viec({ id: "it-2", key: "VIEC-2", status: "todo", newest: { state: "running" }, going: true }),
+  ];
+  // no gate and no proposal waits (the reason line is shared with them); canDecide false
+  const h = hostOf({ items: todo, canDecide: false, why: "no_pin" }, closed());
+  await overviewTab(page, h);
+  await expect(page.locator("#items li.viec")).toHaveCount(2);
+  await expect(page.locator("#items-empty")).toBeVisible();
+  await expect(page.locator("#items-empty")).toHaveText(VW.nothingToClose);
+  await expect(page.locator("#decide-note")).toBeHidden();
+  await expect(page.locator("button.viec-close")).toHaveCount(0);
+  // a Chưa giao row offers nothing, so a going one shows no going line either; its newest state word says "đang chạy"
+  await expect(page.locator(".viec-going")).toHaveCount(0);
+  await expect(row(page, "it-2").locator("small.viec-state")).toHaveText("Chưa giao · Lượt giao: đang chạy");
+  // the same with a PIN set: still no button, still no PIN form
+  h.overview = { ...h.overview, canDecide: true, why: null };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#items-empty")).toBeVisible();
+  await expect(page.locator("#items-empty")).toHaveText(VW.nothingToClose);
+  await expect(page.locator("button.viec-close")).toHaveCount(0);
+  await expect(page.locator("#decide-form")).toBeHidden();
+});
+
+test("Phone page (V1-6 AC19): Đóng is only on a Đang làm or Chờ duyệt row that is not going; a going row gives the going line; Chưa giao rows stay read-only", async ({
+  page,
+}) => {
+  const h = hostOf(
+    {
+      items: [
+        viec({ id: "it-1", key: "VIEC-1", status: "doing" }),
+        viec({ id: "it-2", key: "VIEC-2", status: "review", newest: { state: "succeeded" } }),
+        viec({ id: "it-3", key: "VIEC-3", status: "doing", newest: { state: "running" }, going: true }),
+        // a run waiting at a stage gate: no lần chạy going, the host still says going (D14)
+        viec({ id: "it-4", key: "VIEC-4", status: "review", newest: { state: "succeeded" }, going: true }),
+        viec({ id: "it-5", key: "VIEC-5", status: "todo" }),
+        viec({ id: "it-6", key: "VIEC-6", status: "todo", newest: { state: "running" }, going: true }),
+      ],
+    },
+    closed(),
+  );
+  await overviewTab(page, h);
+  await expect(page.locator("#items li.viec")).toHaveCount(6);
+  for (const id of ["it-1", "it-2"]) {
+    await expect(row(page, id).locator("button.viec-close")).toHaveText("Đóng");
+    await expect(row(page, id).locator(".viec-going")).toHaveCount(0);
+  }
+  for (const id of ["it-3", "it-4"]) {
+    await expect(row(page, id).locator("button.viec-close")).toHaveCount(0);
+    await expect(row(page, id).locator("small.viec-going")).toHaveText(VW.going);
+  }
+  for (const id of ["it-5", "it-6"]) {
+    await expect(row(page, id).locator("button.viec-close")).toHaveCount(0);
+    await expect(row(page, id).locator(".viec-going")).toHaveCount(0);
+  }
+  await expect(page.locator("button.viec-close")).toHaveCount(2);
+  // a closable row exists: neither the empty line nor the nothing-to-close line
+  await expect(page.locator("#items-empty")).toBeHidden();
+  await expect(page.locator("#items-cut")).toBeHidden();
+});
+
+test("Phone page (V1-6 AC19): when the phone cannot decide, no row has Đóng, no PIN form opens, and the reason line shows only if a closable row exists", async ({
+  page,
+}) => {
+  const h = hostOf(
+    { items: [viec({ id: "it-1", key: "VIEC-1", status: "doing" }), viec({ id: "it-2", key: "VIEC-2", status: "todo" })], canDecide: false, why: "locked" },
+    closed(),
+  );
+  await overviewTab(page, h);
+  await expect(page.locator("#items li.viec")).toHaveCount(2);
+  await expect(page.locator("button.viec-close")).toHaveCount(0);
+  await expect(page.locator("#decide-form")).toBeHidden();
+  // a Đang làm row waits, no gate and no proposal: the reason line is the page's own sentence for `why`
+  await expect(page.locator("#decide-note")).toBeVisible();
+  await expect(page.locator("#decide-note")).toContainText("Duyệt đã bị khóa sau 5 lần sai PIN.");
+  // the same for the home network
+  h.overview = { ...h.overview, why: "lan" };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#decide-note")).toContainText("Đang ở mạng nội bộ nên không duyệt được ở đây.");
+  // only a Chưa giao row left: nothing is offered, so no reason line
+  h.overview = { ...h.overview, items: [viec({ id: "it-2", key: "VIEC-2", status: "todo" })] };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#items li.viec")).toHaveCount(1);
+  await expect(page.locator("#decide-note")).toBeHidden();
+});
+
+test("Phone page (V1-6 AC19): the cut line shows when itemsCut is true and not otherwise", async ({ page }) => {
+  const h = hostOf({ items: [viec()], itemsCut: true }, closed());
+  await overviewTab(page, h);
+  await expect(page.locator("#items-cut")).toBeVisible();
+  await expect(page.locator("#items-cut")).toHaveText(VW.cut);
+  h.overview = { ...h.overview, itemsCut: false };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#items li.viec")).toHaveCount(1);
+  await expect(page.locator("#items-cut")).toBeHidden();
+  h.overview = { ...h.overview, itemsCut: undefined };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#items-cut")).toBeHidden();
+});
+
+test("Phone page (V1-6 AC19): itemsError with no items shows the section with its one line and no row, and the gates still draw", async ({ page }) => {
+  const gate = { id: "gt-1", kind: "before_run", task: "tk-1", title: "Deploy", run: null, stage: null };
+  const h = hostOf({ itemsError: true, gates: [gate] }, closed());
+  await overviewTab(page, h);
+  await expect(page.locator("#items-section")).toBeVisible();
+  await expect(page.locator("#items-error")).toBeVisible();
+  await expect(page.locator("#items-error")).toHaveText(VW.error);
+  await expect(page.locator("#items li.viec")).toHaveCount(0);
+  await expect(page.locator("#items-empty")).toBeHidden();
+  await expect(page.locator("#items-cut")).toBeHidden();
+  await expect(page.locator("#gates")).toContainText("Duyệt trước khi chạy: Deploy");
+});
+
+test("Phone page (V1-6 AC19, AC23): a host with no items key (an older host) shows no section and no line, and sends no kind item", async ({ page }) => {
+  const gate = { id: "gt-1", kind: "before_run", task: "tk-1", title: "Deploy", run: null, stage: null };
+  const h = hostOf({ gates: [gate] }, closed());
+  const errors = watchErrors(page);
+  await overviewTab(page, h);
+  await expect(page.locator("#gates")).toContainText("Duyệt trước khi chạy: Deploy");
+  // the new page's markup is there (so this does not pass against the old page), and the section stays hidden
+  await expect(page.locator("#items-section")).toHaveCount(1);
+  await expect(page.locator("#items-section")).toBeHidden();
+  await expect(page.getByText("Việc trên bảng")).toBeHidden();
+  for (const w of [VW.empty, VW.nothingToClose, VW.cut, VW.error]) await expect(page.getByText(w)).toBeHidden();
+  await expect(page.locator("button.viec-close")).toHaveCount(0);
+  expect(h.calls.filter((c) => c.startsWith("POST /v1/decide"))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("Phone page (V1-6 AC20): Đóng opens the one PIN form with the key and title, sends one body of exactly five keys as the overview showed them, empties the PIN at once, then reloads", async ({
+  page,
+}) => {
+  const row12 = viec({ id: "it-12", key: "VIEC-12", title: "Ship <b>it</b>", status: "review", rev: 7, newest: { state: "succeeded" } });
+  const h = hostOf({ items: [row12, viec({ id: "it-13", key: "VIEC-13", status: "doing", rev: 2 })] }, (b) =>
+    b.pin === "482913" ? [200, { message: "Đã đóng VIEC-12.", state: "done" }] : [403, { error: "the PIN is wrong", code: "wrong_pin", left: 4 }],
+  );
+  await overviewTab(page, h);
+  // hold the answer of the host, so what the page does while the request is out can be seen
+  let release!: () => void;
+  const held = new Promise<void>((ok) => (release = ok));
+  await page.route(`${ORIGIN}/v1/decide`, async (r) => {
+    await held;
+    await r.fallback();
+  });
+  await row(page, "it-12").locator("button.viec-close").click();
+  // the one form, with the key and the title as text, and the close's own word
+  await expect(page.locator("#decide-form")).toBeVisible();
+  await expect(page.locator("#decide-what")).toHaveText("Đóng VIEC-12: Ship <b>it</b>");
+  await expect(page.locator("#decide-what b")).toHaveCount(0);
+  await expect(page.locator("#decide-ok")).toHaveText(VW.closeWord);
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  // the PIN leaves the field at once: the request is still held
+  await expect(page.getByLabel("PIN")).toHaveValue("");
+  expect(h.decided).toEqual([]);
+  h.overview = { ...h.overview, items: [viec({ id: "it-13", key: "VIEC-13", status: "doing", rev: 2 })] };
+  const before = overviewCalls(h);
+  release();
+  await expect(page.locator("#decide-done")).toHaveText("Đã đóng VIEC-12.");
+  await expect(page.locator("#decide-form")).toBeHidden();
+  await expect.poll(() => overviewCalls(h)).toBeGreaterThan(before);
+  await expect(page.locator("#items li.viec")).toHaveCount(1);
+  await expect(row(page, "it-12")).toHaveCount(0);
+  // exactly one body, with the id, status and revision of the row as shown, and no approve
+  expect(h.decided).toEqual([{ kind: "item", id: "it-12", shownStatus: "review", shownRev: 7, pin: "482913" }]);
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }))).not.toContain("482913");
+  await expect(page.locator("#items b")).toHaveCount(0);
+});
+
+test("Phone page (V1-6 AC20): a wrong PIN keeps the item form with the count left, and the right PIN then closes", async ({ page }) => {
+  const h = hostOf({ items: [viec({ id: "it-12", key: "VIEC-12", rev: 7 })] }, (b) =>
+    b.pin === "482913" ? [200, { message: "Đã đóng VIEC-12.", state: "done" }] : [403, { error: "x", code: "wrong_pin", left: 2 }],
+  );
+  await overviewTab(page, h);
+  await row(page, "it-12").locator("button.viec-close").click();
+  const before = overviewCalls(h);
+  await page.getByLabel("PIN").fill("111111");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-error")).toHaveText("PIN sai. Còn 2 lần thử.");
+  await expect(page.locator("#decide-form")).toBeVisible();
+  await expect(page.getByLabel("PIN")).toHaveValue("");
+  expect(overviewCalls(h)).toBe(before);
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đã đóng VIEC-12.");
+  expect(h.decided?.map((d) => d.pin)).toEqual(["111111", "482913"]);
+});
+
+test("Phone page (V1-6 AC20): with the close form open, a tap on the tab and the page becoming visible do not redraw the list, so the revision sent is the one on screen", async ({
+  page,
+}) => {
+  // the revision the host holds moves on to 4 while the form is open; a redraw would put the new row under the form
+  const h = hostOf({ items: [viec({ id: "it-12", key: "VIEC-12", status: "doing", rev: 3 })] }, closed());
+  await overviewTab(page, h);
+  await row(page, "it-12").locator("button.viec-close").click();
+  await expect(page.locator("#decide-form")).toBeVisible();
+  h.overview = { ...h.overview, items: [viec({ id: "it-12", key: "VIEC-12", status: "review", rev: 4 })] };
+  const before = overviewCalls(h);
+  const polled = h.calls.filter((c) => c.startsWith("GET /v1/messages")).length;
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  // the visibility handler asks the chat first, then (unguarded) the overview: wait for the chat call, then let a stray overview call land
+  await expect.poll(() => h.calls.filter((c) => c.startsWith("GET /v1/messages")).length).toBeGreaterThan(polled);
+  await sentinel(page);
+  expect(overviewCalls(h)).toBe(before);
+  await expect(page.locator("#decide-form")).toBeVisible();
+  await expect(page.locator("#decide-what")).toHaveText("Đóng VIEC-12: Fix login");
+  await expect(row(page, "it-12").locator("small.viec-state")).toContainText("Đang làm");
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đã đóng VIEC-12.");
+  expect(h.decided).toEqual([{ kind: "item", id: "it-12", shownStatus: "doing", shownRev: 3, pin: "482913" }]);
+  // after the close the overview is read again, and the next close is bound to what that showed
+  await expect.poll(() => overviewCalls(h)).toBeGreaterThan(before);
+  await expect(row(page, "it-12").locator("small.viec-state")).toContainText("Chờ duyệt");
+  await row(page, "it-12").locator("button.viec-close").click();
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect.poll(() => h.decided?.length).toBe(2);
+  expect(h.decided?.[1]).toEqual({ kind: "item", id: "it-12", shownStatus: "review", shownRev: 4, pin: "482913" });
+});
+
+test("Phone page (V1-6 AC20): the 10 second refresh runs while the list is shown and stops while the close form is open", async ({ page }) => {
+  await page.clock.install();
+  const h = hostOf({ items: [viec({ id: "it-12", key: "VIEC-12", title: "Fix login" })] }, closed());
+  await overviewTab(page, h);
+  // the first draw is done (the timer is set right after it) before the host's list changes
+  await expect(row(page, "it-12").locator("bdi.viec-title")).toHaveText("Fix login");
+  // the timer is there: ten seconds later the overview is asked again and the new row is drawn
+  h.overview = { ...h.overview, items: [viec({ id: "it-12", key: "VIEC-12", title: "Fix login v2" })] };
+  await page.clock.fastForward(10_500);
+  await expect(row(page, "it-12").locator("bdi.viec-title")).toHaveText("Fix login v2");
+  // the form is open: no refresh, however long the phone waits
+  await row(page, "it-12").locator("button.viec-close").click();
+  h.overview = { ...h.overview, items: [viec({ id: "it-12", key: "VIEC-12", title: "Fix login v3" })] };
+  const before = overviewCalls(h);
+  await page.clock.fastForward(60_000);
+  await sentinel(page);
+  expect(overviewCalls(h)).toBe(before);
+  await expect(page.locator("#decide-what")).toHaveText("Đóng VIEC-12: Fix login v2");
+});
+
+test("Phone page (V1-6 AC20): an overview fetch in flight when Đóng is tapped does not redraw the row under the form, is not followed by a timer, and the close still carries the row tapped", async ({
+  page,
+}) => {
+  await page.clock.install();
+  // the host moves the Việc to Chờ duyệt (rev 4) after the page showed it as Đang làm (rev 3): only the shown pair closes it
+  const h = hostOf({ items: [viec({ id: "it-12", key: "VIEC-12", status: "doing", rev: 3 })] }, (b) =>
+    b.shownStatus === "review" && b.shownRev === 4
+      ? [200, { message: "Đã đóng VIEC-12.", state: "done" }]
+      : [409, { error: "the Việc changed", code: "changed", now: "other" }],
+  );
+  await overviewTab(page, h);
+  await expect(row(page, "it-12").locator("small.viec-state")).toContainText("Đang làm");
+  // hold the host's next overview answer: the timer's fetch is then in the air
+  let release!: () => void;
+  let gate = Promise.resolve();
+  await page.route(`${ORIGIN}/v1/overview`, async (r) => {
+    await gate;
+    await r.fallback();
+  });
+  gate = new Promise<void>((ok) => (release = ok));
+  const before = overviewCalls(h);
+  await page.clock.fastForward(10_500);
+  // Đóng is tapped on the row as drawn (rev 3) while the fetch is out
+  await row(page, "it-12").locator("button.viec-close").click();
+  await expect(page.locator("#decide-form")).toBeVisible();
+  h.overview = { ...h.overview, items: [viec({ id: "it-12", key: "VIEC-12", status: "review", rev: 4 })] };
+  release();
+  await expect.poll(() => overviewCalls(h)).toBe(before + 1);
+  await sentinel(page);
+  // the answer arrived and was not drawn under the form; no timer was set after it either
+  await expect(row(page, "it-12").locator("small.viec-state")).toContainText("Đang làm");
+  await expect(page.locator("#decide-what")).toHaveText("Đóng VIEC-12: Fix login");
+  await page.clock.fastForward(11_000);
+  await sentinel(page);
+  expect(overviewCalls(h)).toBe(before + 1);
+  // the PIN goes with the row that was tapped, and the host refuses it as changed
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("VIEC-12 đã đổi. Xem lại danh sách.");
+  expect(h.decided).toEqual([{ kind: "item", id: "it-12", shownStatus: "doing", shownRev: 3, pin: "482913" }]);
+  // the reload after the refusal shows the row as it is now
+  await expect(row(page, "it-12").locator("small.viec-state")).toContainText("Chờ duyệt");
+});
+
+test("Phone page (V1-6 AC20, AC18): a gate's or proposal's form keeps the timer off too: an overview in flight when its button is tapped sets no new refresh", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const h = hostOf({ items: [viec()], proposals: [own] }, closed());
+  await overviewTab(page, h);
+  await expect(page.locator("#proposals li")).toHaveCount(1);
+  let release!: () => void;
+  let gate = Promise.resolve();
+  await page.route(`${ORIGIN}/v1/overview`, async (r) => {
+    await gate;
+    await r.fallback();
+  });
+  gate = new Promise<void>((ok) => (release = ok));
+  const before = overviewCalls(h);
+  await page.clock.fastForward(10_500);
+  await page.locator("#proposals li").first().getByRole("button", { name: "Duyệt", exact: true }).click();
+  await expect(page.locator("#decide-form")).toBeVisible();
+  release();
+  await expect.poll(() => overviewCalls(h)).toBe(before + 1);
+  await sentinel(page);
+  // the answer was drawn (a proposal's form takes the reload) and no timer was set after it while the form is open
+  await expect(page.locator("#decide-form")).toBeVisible();
+  await page.clock.fastForward(30_000);
+  await sentinel(page);
+  expect(overviewCalls(h)).toBe(before + 1);
+});
+
+test("Phone page (V1-6 AC20): a stale revision is refused by the host's changed and the page says so, closes the form and shows the row as it is now", async ({
+  page,
+}) => {
+  let now = { status: "doing", rev: 3 };
+  const h = hostOf({ items: [viec({ id: "it-12", key: "VIEC-12", ...now })] }, (b) =>
+    b.shownRev !== now.rev || b.shownStatus !== now.status
+      ? [409, { error: "the Việc changed", code: "changed", now: "other" }]
+      : [200, { message: "Đã đóng VIEC-12.", state: "done" }],
+  );
+  await overviewTab(page, h);
+  await row(page, "it-12").locator("button.viec-close").click();
+  // the Việc is moved at the Desktop while the form is open
+  now = { status: "review", rev: 5 };
+  h.overview = { ...h.overview, items: [viec({ id: "it-12", key: "VIEC-12", ...now })] };
+  const before = overviewCalls(h);
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("VIEC-12 đã đổi. Xem lại danh sách.");
+  await expect(page.locator("#decide-done")).toHaveClass(/failed/);
+  await expect(page.locator("#decide-form")).toBeHidden();
+  await expect.poll(() => overviewCalls(h)).toBeGreaterThan(before);
+  await expect(row(page, "it-12").locator("small.viec-state")).toContainText("Chờ duyệt");
+  // the next close carries the new status and revision and passes
+  await row(page, "it-12").locator("button.viec-close").click();
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đã đóng VIEC-12.");
+  expect(h.decided?.map((d) => [d.shownStatus, d.shownRev])).toEqual([
+    ["doing", 3],
+    ["review", 5],
+  ]);
+});
+
+test("Phone page (V1-6 AC20, AC18): a proposal's form is still closed by the reload when the host says locked, also with a Việc list on the page", async ({
+  page,
+}) => {
+  const h = hostOf({ items: [viec()], proposals: [own] }, closed());
+  await overviewTab(page, h);
+  await expect(page.locator("button.viec-close")).toHaveCount(1);
+  await page.locator("#proposals li").first().getByRole("button", { name: "Duyệt", exact: true }).click();
+  await expect(page.locator("#decide-form")).toBeVisible();
+  h.overview = { ...h.overview, canDecide: false, why: "locked" };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#decide-form")).toBeHidden();
+  await expect(page.locator("#decide-note")).toContainText("Duyệt đã bị khóa sau 5 lần sai PIN.");
+  await expect(page.locator("button.viec-close")).toHaveCount(0);
+});
+
+test("Phone page (V1-6 AC18): the PIN form takes its words from what is asked, and the gate and proposal bodies are the same as before", async ({ page }) => {
+  const push = {
+    remote: "origin",
+    branch: "feat/x",
+    newBranch: false,
+    base: "main",
+    head: "abcdef1234567",
+    total: 1,
+    commits: [{ hash: "abcdef1", subject: "A change", author: "Ann" }],
+    pathsTotal: 1,
+    added: 3,
+    removed: 1,
+    paths: [{ path: "src/a.ts", committed: true, uncommitted: false, ci: false }],
+    title: "A change",
+    body: "Body",
+    stamp: "st-1",
+    textHash: "th-1",
+  };
+  const gate = { id: "gt-1", kind: "before_run", task: "tk-1", title: "Deploy", run: null, stage: null };
+  const pushGate = { id: "gt-2", kind: "stage", task: "tk-1", title: "Push it", run: "run-1", stage: "s1", push };
+  const h = hostOf({ items: [viec()], gates: [gate, pushGate], proposals: [own] }, () => [200, { message: "ok", state: "approved" }]);
+  await overviewTab(page, h);
+  const ask = async (li: ReturnType<Page["locator"]>, word: string) => {
+    await li.getByRole("button", { name: word, exact: true }).click();
+    await page.getByLabel("PIN").fill("482913");
+    await page.locator("#decide-ok").click();
+    await expect(page.locator("#decide-done")).toHaveText("ok");
+  };
+  // the item's own word first; it must not leak into the next form
+  await row(page, "it-1").locator("button.viec-close").click();
+  await expect(page.locator("#decide-ok")).toHaveText(VW.closeWord);
+  await page.locator("#decide-cancel").click();
+  await page.locator("#proposals li").first().getByRole("button", { name: "Duyệt", exact: true }).click();
+  await expect(page.locator("#decide-ok")).toHaveText("Duyệt");
+  await expect(page.locator("#decide-what")).toHaveText("Duyệt: Tạo task: Fix login");
+  await page.locator("#decide-cancel").click();
+  await page.locator("#proposals li").first().getByRole("button", { name: "Từ chối", exact: true }).click();
+  await expect(page.locator("#decide-ok")).toHaveText("Từ chối");
+  await expect(page.locator("#decide-what")).toHaveText("Từ chối: Tạo task: Fix login");
+  await page.locator("#decide-cancel").click();
+  // bodies: a gate sends kind, id, approve and the PIN; a push gate adds what it showed on approval only
+  await ask(page.locator("#gates li").nth(0), "Duyệt");
+  await ask(page.locator("#gates li").nth(1), "Duyệt");
+  await ask(page.locator("#gates li").nth(1), "Từ chối");
+  expect(h.decided).toEqual([
+    { kind: "gate", id: "gt-1", approve: true, pin: "482913" },
+    { kind: "gate", id: "gt-2", approve: true, pin: "482913", head: "abcdef1234567", stamp: "st-1", textHash: "th-1" },
+    { kind: "gate", id: "gt-2", approve: false, pin: "482913" },
+  ]);
+});
+
+/** The item list with one Đang làm row, VIEC-12, on a host that answers every close with `answer` (set per case). */
+function closeCase() {
+  let answer: [number, unknown] = [200, { message: "x", state: "done" }];
+  const h = hostOf({ items: [viec({ id: "it-12", key: "VIEC-12", rev: 7 })] }, () => answer);
+  return { h, set: (a: [number, unknown]) => (answer = a) };
+}
+
+test("Phone page (V1-6 AC21): every refusal of a close has its own sentence, told by code and never by the host's words, and the form closes and the overview is asked again", async ({
+  page,
+}) => {
+  const { h, set } = closeCase();
+  const errors = watchErrors(page);
+  await overviewTab(page, h);
+  // `error` is a decoy in each: the page goes by `code`, `now` and the status
+  const decoy = "the Việc changed";
+  const img = `<img src=x onerror="window.__x=1">`;
+  const cases: [string, number, Record<string, unknown>, string, boolean][] = [
+    ["changed, now done", 409, { error: decoy, code: "changed", now: "done" }, "VIEC-12 đã xong rồi.", true],
+    ["changed, now cancelled", 409, { error: decoy, code: "changed", now: "cancelled" }, "VIEC-12 đã bị hủy trong ikeTerm.", true],
+    ["changed, now other", 409, { error: decoy, code: "changed", now: "other" }, "VIEC-12 đã đổi. Xem lại danh sách.", true],
+    ["going", 409, { error: decoy, code: "going" }, "VIEC-12 còn Lượt giao, quy trình hoặc kế hoạch chưa xong. Dừng hoặc chờ xong ở ikeTerm trước.", true],
+    ["not_found", 404, { error: decoy, code: "not_found" }, "VIEC-12 không còn trên bảng.", true],
+    ["not_paired", 403, { error: decoy, code: "not_paired" }, "Máy này không còn được gắn. Gắn lại bằng một mã mới.", true],
+    ["not_closable", 400, { error: decoy, code: "not_closable" }, "VIEC-12 không đóng được từ điện thoại: chỉ đóng được Việc Đang làm hoặc Chờ duyệt.", true],
+    ["audit", 403, { error: decoy, code: "audit" }, "Host chưa ghi được bản ghi lúc này. Mở ikeTerm rồi thử lại.", true],
+    ["lan", 403, { error: decoy, code: "lan" }, "Đang ở mạng nội bộ nên không duyệt được ở đây.", false],
+    ["no_pin", 403, { error: decoy, code: "no_pin" }, "Chưa có PIN.", false],
+    ["locked", 423, { error: decoy, code: "locked" }, "Duyệt đã bị khóa sau 5 lần sai PIN.", false],
+    ["a 400 with no code", 400, { error: 'the body is JSON: {kind: "item", id, shownStatus, shownRev, pin}' }, "Lỗi 400.", true],
+    ["a 500 whose error is markup", 500, { error: img }, "Lỗi 500.", true],
+  ];
+  const wrong: string[] = [];
+  for (const [name, status, body, sentence, exact] of cases) {
+    set([status, body]);
+    const before = overviewCalls(h);
+    await row(page, "it-12").locator("button.viec-close").click();
+    await page.getByLabel("PIN").fill("482913");
+    await page.locator("#decide-ok").click();
+    const done = page.locator("#decide-done");
+    // the form closes with the refusal; the sentence is read then, and a wrong one is collected so the loop shows all of them
+    await expect(page.locator("#decide-form"), name).toBeHidden();
+    const said = ((await done.textContent()) ?? "").trim();
+    if (exact ? said !== sentence : !said.includes(sentence)) wrong.push(`${name}: ${said}`);
+    await expect(done, name).toHaveClass(/failed/);
+    await expect.poll(() => overviewCalls(h), name).toBeGreaterThan(before);
+    await expect(row(page, "it-12"), name).toHaveCount(1);
+  }
+  expect(wrong).toEqual([]);
+  // not the chat's sentence for a bad body, and the host's markup stayed text
+  await expect(page.locator("#decide-done img")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__x)).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+test("Phone page (V1-6 AC21): a 401 on a close sends the phone back to pairing with the revoked sentence and forgets the token", async ({ page }) => {
+  const { h } = closeCase();
+  await overviewTab(page, h);
+  await row(page, "it-12").locator("button.viec-close").click();
+  h.revoked = true;
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.getByLabel("Mã gắn")).toBeVisible();
+  await expect(page.locator("#pair-error")).toHaveText("Máy này đã bị thu hồi. Gắn lại bằng một mã mới.");
+  await expect(page.locator("#decide-form")).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem("ikt-phone-token"))).toBeNull();
+});
+
+test("Phone page (V1-6 AC23): the new app.js with an old index.html (no #items-section) draws the gates, approves one with the PIN, and throws nothing", async ({
+  page,
+}) => {
+  const markup = readFileSync("src-tauri/phone-web/index.html", "utf8");
+  // the markup of the new page has the section; the old one has nothing of it (tested first so this cannot pass against an old page by accident)
+  expect(markup).toContain('id="items-section"');
+  const old = markup.replace(/<section\b[^>]*\bid="items-section"[\s\S]*?<\/section>/, "");
+  expect(old).not.toContain("items-section");
+  const gate = { id: "gt-1", kind: "before_run", task: "tk-1", title: "Deploy", run: null, stage: null };
+  const h = hostOf({ items: [viec(), viec({ id: "it-2", key: "VIEC-2", status: "todo" })], gates: [gate], proposals: [own] }, () => [
+    200,
+    { message: "Đã duyệt.", state: "approved" },
+  ]);
+  const errors = watchErrors(page);
+  await host(page, h);
+  await page.route(`${ORIGIN}/`, (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "text/html; charset=utf-8",
+      headers: { "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'" },
+      body: old,
+    }),
+  );
+  await page.goto(`${ORIGIN}/`);
+  await page.evaluate(() => localStorage.setItem("ikt-phone-token", "iktp_test"));
+  await page.reload();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#gates")).toContainText("Duyệt trước khi chạy: Deploy");
+  await expect(page.locator("#proposals")).toContainText("Tạo task: Fix login");
+  await expect(page.locator("#items-section, #items, li.viec")).toHaveCount(0);
+  await page.locator("#gates li").first().getByRole("button", { name: "Duyệt", exact: true }).click();
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đã duyệt.");
+  expect(h.decided).toEqual([{ kind: "gate", id: "gt-1", approve: true, pin: "482913" }]);
+  expect(errors).toEqual([]);
+});
+
+test("Phone page (V1-6 AC23): the new index.html carries hidden on #items-section, so with no script run (an old app.js) no Việc heading shows", async ({
+  page,
+}) => {
+  const h = hostOf({ items: [viec()] }, closed());
+  await host(page, h);
+  // an app.js that does nothing stands for a script that never touches the section
+  await page.route(`${ORIGIN}/app.js`, (r) => r.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: "" }));
+  await page.goto(`${ORIGIN}/`);
+  expect(await page.locator("#items-section").evaluate((e) => e.hasAttribute("hidden"))).toBe(true);
+  // the overview tab is itself hidden in the markup, so show it by hand: the section must still be hidden by its own attribute
+  await page.evaluate(() => {
+    for (const id of ["pair", "app", "overview"]) (document.getElementById(id) as HTMLElement).hidden = false;
+  });
+  await expect(page.locator("#items-section")).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Việc trên bảng" })).toBeHidden();
+});

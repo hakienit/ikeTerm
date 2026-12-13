@@ -64,6 +64,14 @@
         <ul id="proposals"></ul>
         <h2>Gate đang chờ</h2>
         <ul id="gates"></ul>
+        <!-- hidden in the markup: shown by app.js only when the host sends the list (an old host, or an old page file kept by the service worker, shows nothing) -->
+        <section id="items-section" hidden>
+          <h2>Việc trên bảng</h2>
+          <p id="items-error" class="error" hidden>Không đọc được danh sách Việc. Xem trong ikeTerm.</p>
+          <ul id="items"></ul>
+          <p id="items-empty" class="muted small" hidden></p>
+          <p id="items-cut" class="muted small" hidden>Còn Việc khác không hiện ở đây. Xem đủ trong ikeTerm.</p>
+        </section>
         <h2>Lần chạy</h2>
         <ul id="runs"></ul>
         <h2>Task</h2>

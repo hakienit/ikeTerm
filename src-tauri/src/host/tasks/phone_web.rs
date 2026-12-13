@@ -10,9 +10,11 @@ use super::api::{drain, fail, read_request, run_summary, sha256_hex, status_of, 
 use super::phone::{Ask, Conversation};
 use super::phone_ops::{body_shown_as_written, how, unfenced_note};
 use super::{err, from_store, Tasks};
-use crate::host::store::{Owner, PhoneWebPin, PhoneWebRow, PHONE_TOKEN, PHONE_WEB_PREFIX};
+use super::items::ItemDecider;
+use crate::host::store::{Owner, PhoneDevice, PhoneWebPin, PhoneWebRow, PHONE_TOKEN, PHONE_WEB_PREFIX};
 use crate::host_proto::*;
 use crate::lang::tr;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
@@ -51,6 +53,8 @@ const LOG_MAX: usize = 60;
 const TOKEN_PREFIX: &str = "iktp_";
 /// Wrong PINs, over all phones, before approving from a phone is locked until the Desktop unlocks it.
 const PIN_WRONG_MAX: u32 = 5;
+/// The Việc a phone lists at most (V1-6).
+const PHONE_ITEMS_MAX: u32 = 30;
 const SECURITY: &str = "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n";
 
 const PAGE: &[(&str, &str, &[u8])] = &[
@@ -126,6 +130,78 @@ pub(super) fn phone_profile_rev(p: &PhoneProfile) -> String {
 /// A refusal the page tells apart by `code`, not by its words.
 fn refuse(status: u16, code: &str, message: impl Into<String>) -> Reply {
     (status, json!({ "error": message.into(), "code": code }))
+}
+
+/// What a phone asks to decide, read from the body before the PIN is looked at. The one list of kinds the path accepts: V1-7 adds its own arm
+/// here and inherits the PIN block.
+enum Asked {
+    Proposal { id: String, approve: bool, pin: String, body: Value },
+    Gate { id: String, approve: bool, pin: String, body: Value },
+    Item(PhoneClose),
+}
+
+/// `{kind: "item", id, shownStatus, shownRev, pin}` and no other key. (Not `ItemClose`: that is the Desktop's command type in `host_proto`.)
+/// No `Debug`: nothing can print it, the PIN included.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PhoneClose {
+    // read by nobody: it is declared so that `deny_unknown_fields` accepts the key
+    #[serde(rename = "kind")]
+    _kind: String,
+    id: String,
+    shown_status: ItemStatus,
+    shown_rev: u32,
+    pin: String,
+}
+
+impl Asked {
+    /// The body as the kind asks for it; a bad one is a 400 with no `code`, before the PIN, so it counts no try. The parse error of an item body
+    /// is dropped: serde's words quote the value it refused, a PIN sent as a number included.
+    fn read(raw: &[u8]) -> Result<Asked, Reply> {
+        let body: Value = serde_json::from_slice(raw).map_err(|_| fail(400, "the body is JSON: {kind, id, approve, pin}"))?;
+        let kind = body["kind"].as_str().unwrap_or_default().to_string();
+        if kind == "item" {
+            let bad = || fail(400, "the body is JSON: {kind: \"item\", id, shownStatus, shownRev, pin}");
+            let c: PhoneClose = serde_json::from_value(body).map_err(|_| bad())?;
+            super::items::id_ok(&c.id).map_err(|_| bad())?;
+            return Ok(Asked::Item(c));
+        }
+        let (id, pin) = (body["id"].as_str().unwrap_or_default().to_string(), body["pin"].as_str().unwrap_or_default().to_string());
+        let Some(approve) = body["approve"].as_bool().filter(|_| matches!(kind.as_str(), "proposal" | "gate") && !id.is_empty()) else {
+            return Err(fail(400, "the body is JSON: {kind, id, approve, pin}"));
+        };
+        Ok(if kind == "proposal" { Asked::Proposal { id, approve, pin, body } } else { Asked::Gate { id, approve, pin, body } })
+    }
+
+    /// The PIN the block compares, for every kind.
+    fn pin(&self) -> &str {
+        match self {
+            Asked::Proposal { pin, .. } | Asked::Gate { pin, .. } => pin,
+            Asked::Item(c) => &c.pin,
+        }
+    }
+}
+
+fn not_paired() -> Reply {
+    refuse(403, "not_paired", tr("máy này không còn được gắn", "this phone is no longer paired"))
+}
+
+fn not_closable() -> Reply {
+    refuse(400, "not_closable", tr("điện thoại chỉ đóng được Việc Đang làm hoặc Chờ duyệt", "a phone closes only a Việc in Đang làm or Chờ duyệt"))
+}
+
+fn not_found() -> Reply {
+    refuse(404, "not_found", tr("không có Việc này", "no such Việc"))
+}
+
+/// `now` is one of three words, the page's three sentences: closed, cancelled, or anything else.
+fn changed(now: ItemStatus) -> Reply {
+    let word = match now {
+        ItemStatus::Done => "done",
+        ItemStatus::Cancelled => "cancelled",
+        _ => "other",
+    };
+    (409, json!({ "error": tr("Việc đã đổi; hãy xem lại", "the Việc changed; look again"), "code": "changed", "now": word }))
 }
 
 fn random_hex(bytes: usize) -> Result<String, ErrorBody> {
@@ -389,14 +465,12 @@ impl Tasks {
         }
     }
 
-    /// `{kind: "proposal"|"gate", id, approve, pin}` (and `profileRev` to approve a proposal): the checks in the order the spec gives
-    /// (section 11), then the decision, written as made by this phone. A proposal must be this phone's own or the Discord bot's.
-    fn phone_web_decide(&self, device: &str, name: &str, req: &HttpRequest, lan: Option<SocketAddr>) -> Result<Reply, Reply> {
-        let body: Value = serde_json::from_slice(&req.body).map_err(|_| fail(400, "the body is JSON: {kind, id, approve, pin}"))?;
-        let (kind, id, pin) = (body["kind"].as_str().unwrap_or_default(), body["id"].as_str().unwrap_or_default(), body["pin"].as_str().unwrap_or_default());
-        let Some(approve) = body["approve"].as_bool().filter(|_| matches!(kind, "proposal" | "gate") && !id.is_empty()) else {
-            return Err(fail(400, "the body is JSON: {kind, id, approve, pin}"));
-        };
+    /// `{kind: "proposal"|"gate", id, approve, pin}` (and `profileRev` to approve a proposal) or `{kind: "item", id, shownStatus, shownRev, pin}`:
+    /// the body is read first (a bad one is a 400 that counts no try), then the PIN checks in the order the spec gives (section 11), shared by
+    /// every kind and before anything is read, then the decision, written as made by this phone. A proposal must be this phone's own or the
+    /// Discord bot's. `device` is the row the token proved.
+    fn phone_web_decide(&self, device: &PhoneDevice, req: &HttpRequest, lan: Option<SocketAddr>) -> Result<Reply, Reply> {
+        let asked = Asked::read(&req.body)?;
         {
             let _g = self.phone_web.pin.lock().unwrap();
             let p = self.store.phone_web_pin().map_err(|e| fail(500, e))?;
@@ -407,12 +481,12 @@ impl Tasks {
                 None => {}
             }
             let salt = p.salt.unwrap_or_default();
-            if p.hash.as_deref() != Some(sha256_hex(&format!("{salt}{pin}")).as_str()) {
+            if p.hash.as_deref() != Some(sha256_hex(&format!("{salt}{}", asked.pin())).as_str()) {
                 let wrong = p.wrong + 1;
                 self.store.phone_web_pin_wrong(wrong).map_err(|e| fail(500, e))?;
-                let _ = self.log.append(None, "phone.pin_wrong", json!({ "device": device, "wrong": wrong }));
+                let _ = self.log.append(None, "phone.pin_wrong", json!({ "device": device.id, "wrong": wrong }));
                 if wrong >= PIN_WRONG_MAX {
-                    let _ = self.log.append(None, "phone.pin_locked", json!({ "device": device }));
+                    let _ = self.log.append(None, "phone.pin_locked", json!({ "device": device.id }));
                     return Err(refuse(423, "locked", "approving from a phone is locked: unlock it in ikeTerm › Settings"));
                 }
                 return Err((403, json!({ "error": "the PIN is wrong", "code": "wrong_pin", "left": PIN_WRONG_MAX - wrong })));
@@ -421,12 +495,21 @@ impl Tasks {
                 self.store.phone_web_pin_wrong(0).map_err(|e| fail(500, e))?;
             }
         }
-        let by = format!("phone:{name}");
+        let (kind, id, approve, body) = match &asked {
+            Asked::Item(c) => {
+                let done = self.phone_web_close(device, &c.id, c.shown_status, c.shown_rev)?;
+                let _ = self.log.append(None, "phone.web_decided", json!({ "device": device.id, "kind": "item", "id": c.id }));
+                return Ok(done);
+            }
+            Asked::Proposal { id, approve, body, .. } => ("proposal", id.as_str(), *approve, body),
+            Asked::Gate { id, approve, body, .. } => ("gate", id.as_str(), *approve, body),
+        };
+        let by = format!("phone:{}", device.name);
         let missing = || refuse(404, "not_found", "nothing waits by that id");
         let decided = |m: String| refuse(409, "decided", m);
         let (text, state) = if kind == "proposal" {
             self.phone_expire();
-            let own = format!("{PHONE_WEB_PREFIX}{device}");
+            let own = format!("{PHONE_WEB_PREFIX}{}", device.id);
             let r = self.store.api_request(id).map_err(|e| fail(500, e))?.filter(|r| r.token_id == own || r.token_id == PHONE_TOKEN).ok_or_else(missing)?;
             if r.state != "pending" {
                 return Err(decided("the proposal is decided already".into()));
@@ -456,8 +539,75 @@ impl Tasks {
                 Err(e) => return Err(fail(status_of(&e), e.message)),
             }
         };
-        let _ = self.log.append(None, "phone.web_decided", json!({ "device": device, "kind": kind, "id": id, "approve": approve }));
+        let _ = self.log.append(None, "phone.web_decided", json!({ "device": device.id, "kind": kind, "id": id, "approve": approve }));
         Ok((200, json!({ "message": text, "state": state })))
+    }
+
+    /// The close of a Việc by this phone, after the body and the PIN passed. `device` is the row the token proved (`phone_device_use`); only its
+    /// id is used, never its name. In order: still paired, a status that can close, the phone's own going check (D14), then the close.
+    fn phone_web_close(&self, device: &PhoneDevice, id: &str, shown: ItemStatus, rev: u32) -> Result<Reply, Reply> {
+        if !self.store.item_device_paired(&device.id).map_err(|e| self.close_fault(device, id, &e))? {
+            return Err(not_paired());
+        }
+        if !matches!(shown, ItemStatus::Doing | ItemStatus::Review) {
+            return Err(not_closable());
+        }
+        if let Some(refused) = self.phone_web_open(id, device, shown)? {
+            return Err(refused);
+        }
+        match self.item_close_by(id, &ItemDecider::phone(&device.id), shown, rev) {
+            Ok(item) => Ok((200, json!({ "message": tr(format!("Đã đóng {}.", item.key), format!("{} closed.", item.key)), "state": "done" }))),
+            Err(e) => Err(self.phone_web_refused(device, id, shown, e)),
+        }
+    }
+
+    /// D14: `Some(answer)` when work of the Việc is open for the phone (a lần chạy going, a linked workflow run in `running`, a linked Plan
+    /// approved or running): `404` when the Việc is gone, `409 changed` when its status is not the shown one, else `409 going`. The one caller of
+    /// `phone_going`. It reads ids and states only.
+    fn phone_web_open(&self, id: &str, device: &PhoneDevice, shown: ItemStatus) -> Result<Option<Reply>, Reply> {
+        if !self.store.phone_going(id).map_err(|e| self.close_fault(device, id, &e))? {
+            return Ok(None);
+        }
+        Ok(Some(match self.store.item_gate(id).map_err(|e| self.close_fault(device, id, &e))? {
+            None => not_found(),
+            Some(g) if g.status != shown => changed(g.status),
+            Some(_) => refuse(409, "going", tr("dừng Lượt giao trước", "stop the run of the Lượt giao first")),
+        }))
+    }
+
+    /// A fault of the store on the close path: a fixed 500 with no `code`. The store's own words never leave the host (they may name a table or a
+    /// column); they go to the log with the device and the Việc id, which are ids and never a title or the PIN.
+    fn close_fault(&self, device: &PhoneDevice, id: &str, why: &str) -> Reply {
+        let _ = self.log.append(None, "phone.close_failed", json!({ "device": device.id, "id": id, "reason": why }));
+        fail(500, tr("host chưa đọc hoặc ghi được Việc lúc này; hãy thử lại hoặc mở ikeTerm", "the host could not read or write the Việc now; try again or open ikeTerm"))
+    }
+
+    /// A refusal of `item_close_by`, told apart by what is read after it, never by its words (they follow the app language). A read that
+    /// fails is a plain 500.
+    fn phone_web_refused(&self, device: &PhoneDevice, id: &str, shown: ItemStatus, e: ErrorBody) -> Reply {
+        let told = || -> Result<Reply, Reply> {
+            Ok(match e.code {
+                ErrorCode::NotFound => not_found(),
+                ErrorCode::Forbidden => {
+                    if self.store.item_device_paired(&device.id).map_err(|e| self.close_fault(device, id, &e))? {
+                        refuse(403, "audit", e.message.clone())
+                    } else {
+                        not_paired()
+                    }
+                }
+                ErrorCode::Exists => match self.phone_web_open(id, device, shown)? {
+                    Some(r) => r,
+                    None => match self.store.item_gate(id).map_err(|e| self.close_fault(device, id, &e))? {
+                        None => not_found(),
+                        Some(g) => changed(g.status),
+                    },
+                },
+                // the id, the shown status and the device were checked before the close, so `InvalidArgs` here is a store or audit fault (`from_store`
+                // gives it to any store text that is not "database..." or "host.db..."), and `Internal` is one too: neither is a refusal of the phone
+                _ => self.close_fault(device, id, &e.message),
+            })
+        };
+        told().unwrap_or_else(|r| r)
     }
 
     fn phone_web_ask(&self) -> Ask {
@@ -581,7 +731,7 @@ impl Tasks {
             self.phone_web.unauthorized.fetch_add(1, Ordering::Relaxed);
             return fail(401, "pair this phone first");
         };
-        let reply = self.phone_web_route(&device.id, &device.name, req, lan).unwrap_or_else(|r| r);
+        let reply = self.phone_web_route(&device, req, lan).unwrap_or_else(|r| r);
         if !poll || reply.0 != 200 {
             let _ = self.log.append(None, "phone.call", json!({ "device": device.id, "method": req.method, "path": req.path, "status": reply.0, "lan": lan.is_some() }));
         }
@@ -615,11 +765,11 @@ impl Tasks {
         }
         let token = format!("{TOKEN_PREFIX}{}", random_hex(32).map_err(|e| fail(500, e.message))?);
         let d = self.store.phone_device_add(name, &sha256_hex(&token)).map_err(|e| fail(500, e))?;
-        let _ = self.log.append(None, "phone.device_paired", json!({ "device": d.id }));
+        let _ = self.log.append(None, "phone.device_paired", json!({ "device": d.id, "name": d.name }));
         Ok((200, json!({ "token": token, "device": { "id": d.id, "name": d.name } })))
     }
 
-    fn phone_web_route(&self, device: &str, name: &str, req: &HttpRequest, lan: Option<SocketAddr>) -> Result<Reply, Reply> {
+    fn phone_web_route(&self, device: &PhoneDevice, req: &HttpRequest, lan: Option<SocketAddr>) -> Result<Reply, Reply> {
         let e = |e: ErrorBody| fail(status_of(&e), e.message);
         match (req.method.as_str(), req.path.as_str()) {
             ("GET", "/v1/overview") => {
@@ -627,7 +777,7 @@ impl Tasks {
                 let tasks = self.list(&TaskList { observed: None, limit: Some(30), before: None }).map_err(e)?;
                 let gates = self.gate_list(&GateList { task: None, state: Some(GateState::Pending), limit: Some(20) }).map_err(e)?;
                 self.phone_expire();
-                let owner = format!("{PHONE_WEB_PREFIX}{device}");
+                let owner = format!("{PHONE_WEB_PREFIX}{}", device.id);
                 let start = self.phone_profile().start;
                 let proposals: Vec<Value> = self
                     .store
@@ -672,10 +822,8 @@ impl Tasks {
                         v
                     })
                     .collect();
-                Ok((
-                    200,
-                    json!({
-                        "device": { "id": device, "name": name },
+                let mut v = json!({
+                        "device": { "id": device.id, "name": device.name },
                         "runs": runs.iter().map(run_summary).collect::<Vec<_>>(),
                         "tasks": tasks.iter().map(|t| json!({ "id": t.id, "title": t.title, "state": t.observed, "createdAt": t.created_at })).collect::<Vec<_>>(),
                         "gates": gates,
@@ -685,13 +833,22 @@ impl Tasks {
                         "why": why,
                         // the page shows it above what waits, when a run or a gate does (IKE-228)
                         "unfenced": unfenced_note(&crate::host::runtime::claude::sandbox::state(self.store.dir())),
-                    }),
-                ))
+                });
+                // the Việc a phone lists (V1-6): a failed read leaves the keys out and says so, it does not take the gates away. The error text is
+                // the store's and is not sent
+                match self.store.phone_items(PHONE_ITEMS_MAX) {
+                    Ok((items, cut)) => {
+                        v["items"] = json!(items);
+                        v["itemsCut"] = json!(cut);
+                    }
+                    Err(_) => v["itemsError"] = json!(true),
+                }
+                Ok((200, v))
             }
             ("GET", "/v1/messages") => {
                 let after: u64 = req.query.split('&').find_map(|kv| kv.strip_prefix("after=")).and_then(|v| v.parse().ok()).unwrap_or(0);
                 let chats = self.phone_web.chats.lock().unwrap();
-                let chat = chats.get(device);
+                let chat = chats.get(device.id.as_str());
                 let messages: Vec<Value> = chat.map(|c| c.log.iter().filter(|(n, ..)| *n > after).map(|(n, mine, text)| json!({ "id": n, "mine": mine, "text": text })).collect()).unwrap_or_default();
                 Ok((200, json!({ "messages": messages, "waiting": chat.is_some_and(|c| c.waiting > 0) })))
             }
@@ -705,11 +862,11 @@ impl Tasks {
                 let Some(queue) = run.as_ref().map(|r| r.queue.clone()) else { return Err(fail(503, "the phone page is off")) };
                 drop(run);
                 let mut chats = self.phone_web.chats.lock().unwrap();
-                let chat = chats.entry(device.to_string()).or_insert_with(|| Chat { convo: Conversation::load(self.store.dir(), device), ..Default::default() });
+                let chat = chats.entry(device.id.clone()).or_insert_with(|| Chat { convo: Conversation::load(self.store.dir(), &device.id), ..Default::default() });
                 if chat.waiting >= WAITING_MAX {
                     return Err(fail(429, "wait for the answers before you send more"));
                 }
-                match queue.try_send((device.to_string(), name.to_string(), text.clone())) {
+                match queue.try_send((device.id.clone(), device.name.clone(), text.clone())) {
                     Ok(()) => {
                         chat.waiting += 1;
                         let id = chat.push(true, text);
@@ -719,7 +876,7 @@ impl Tasks {
                     Err(TrySendError::Disconnected(_)) => Err(fail(503, "the phone page is off")),
                 }
             }
-            ("POST", "/v1/decide") => self.phone_web_decide(device, name, req, lan),
+            ("POST", "/v1/decide") => self.phone_web_decide(device, req, lan),
             _ => Err(fail(404, "no such path")),
         }
     }
@@ -1504,5 +1661,881 @@ mod tests {
         wait_for("all three answered", || get(port, "/v1/messages?after=0", &token).1.matches("model answer").count() == 3);
         assert_eq!(t.task(&task.id).unwrap().observed, TaskObserved::Running, "nothing was stopped");
         assert!(t.log.tail(0, 1000).into_iter().all(|e| e["type"] != "phone.stopped"));
+    }
+
+    // ---- V1-6: a paired phone closes a Việc (docs/v1-6-phone-close-spec.md) ----
+
+    const PIN: &str = "482913";
+    const BAD_ITEM: &str = "the body is JSON: {kind: \"item\", id, shownStatus, shownRev, pin}";
+    /// The Việc's own tables, and what a phone close must leave as it was (AC22-A).
+    const UNTOUCHED: [&str; 10] = ["tasks", "executions", "gates", "plans", "plan_steps", "wf_runs", "wf_run_stages", "wf_run_steps", "item_costs", "api_requests"];
+
+    /// A host with the page on, a PIN, one paired phone named Pixel and a Desktop that may write Việc.
+    struct Lab {
+        t: Arc<Tasks>,
+        dir: std::path::PathBuf,
+        port: u16,
+        host: String,
+        token: String,
+        device: PhoneDevice,
+        desk: ItemDecider,
+    }
+
+    fn lab(name: &str) -> Lab {
+        let (t, dir, port) = on(name, json!({ "reply": "", "actions": [] }));
+        set(&t, PhoneWebSet { pin: Some(PIN.into()), ..Default::default() }).unwrap();
+        let token = pair(&t, port, "Pixel");
+        let device = t.store.phone_device_use(&sha256_hex(&token), false).unwrap().unwrap();
+        let desk = super::super::items::test_desktop(&dir);
+        Lab { host: format!("127.0.0.1:{port}"), t, dir, port, token, device, desk }
+    }
+
+    fn new_item(title: &str, status: ItemStatus) -> ItemCreate {
+        ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(status), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }
+    }
+
+    impl Lab {
+        fn db(&self) -> rusqlite::Connection {
+            let c = rusqlite::Connection::open(crate::host::store::db_path(&self.dir)).unwrap();
+            c.busy_timeout(Duration::from_secs(10)).unwrap();
+            c
+        }
+
+        /// A Việc in `to`, reached by the moves of table A (Xong by the Desktop's close).
+        fn item(&self, title: &str, to: ItemStatus) -> WorkItem {
+            let first = if to == ItemStatus::Backlog { ItemStatus::Backlog } else { ItemStatus::Todo };
+            let mut it = self.t.item_create(&new_item(title, first), &self.desk).unwrap();
+            let step = |it: &WorkItem, to: ItemTarget| self.t.item_move_by(&ItemMove { id: it.id.clone(), to, shown_status: it.status, shown_rev: it.rev }, &self.desk).unwrap();
+            match to {
+                ItemStatus::Doing | ItemStatus::Review | ItemStatus::Done => it = step(&it, ItemTarget::Doing),
+                ItemStatus::Cancelled => it = step(&it, ItemTarget::Cancelled),
+                _ => {}
+            }
+            match to {
+                ItemStatus::Review => it = step(&it, ItemTarget::Review),
+                ItemStatus::Done => it = self.t.item_close_by(&it.id, &self.desk, it.status, it.rev).unwrap(),
+                _ => {}
+            }
+            it
+        }
+
+        /// `(status, rev, decided_by, decider_id)` as stored, read by this file's own connection.
+        fn stored(&self, id: &str) -> (String, i64, String, String) {
+            self.db().query_row("SELECT status, rev, decided_by, decider_id FROM work_items WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap()
+        }
+
+        fn body(it: &WorkItem, pin: &str) -> Value {
+            json!({ "kind": "item", "id": it.id, "shownStatus": it.status, "shownRev": it.rev, "pin": pin })
+        }
+
+        fn close(&self, it: &WorkItem) -> (u16, Value) {
+            decide(self.port, &self.host, &self.token, Lab::body(it, PIN))
+        }
+
+        fn overview(&self) -> Value {
+            let (status, body) = get(self.port, "/v1/overview", &self.token);
+            assert_eq!(status, 200, "{body}");
+            serde_json::from_str(&body).unwrap()
+        }
+
+        fn row(&self, id: &str) -> Value {
+            self.overview()["items"].as_array().unwrap().iter().find(|i| i["id"] == id).cloned().unwrap_or(Value::Null)
+        }
+
+        fn audit_count(&self) -> i64 {
+            self.db().query_row("SELECT COUNT(*) FROM audit_log", [], |r| r.get(0)).unwrap()
+        }
+
+        fn events(&self) -> Vec<Value> {
+            self.t.log.tail(0, 100_000)
+        }
+
+        /// Every row of `tables`, as text: what a test compares before and after.
+        fn dump(&self, tables: &[&str]) -> String {
+            let c = self.db();
+            let mut out = String::new();
+            for t in tables {
+                let mut q = c.prepare(&format!("SELECT * FROM {t} ORDER BY rowid")).unwrap();
+                let n = q.column_count();
+                let rows: Vec<String> = q.query_map([], |r| Ok((0..n).map(|i| format!("{:?}", r.get::<_, rusqlite::types::Value>(i).unwrap())).collect::<Vec<_>>().join("|"))).unwrap().map(|r| r.unwrap()).collect();
+                out.push_str(&format!("{t}:{}\n", rows.join("\n")));
+            }
+            out
+        }
+
+        /// A Lượt giao (a root Task) linked to the Việc.
+        fn root(&self, it: &WorkItem) -> Task {
+            let task = self.t.create(&NewTask { title: "A run".into(), prompt: "p".into(), cwd: self.dir.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+            assert_eq!(self.db().execute("UPDATE tasks SET work_item_id = ?1 WHERE id = ?2", [&it.id, &task.id]).unwrap(), 1);
+            task
+        }
+
+        /// A lần chạy of the Task, in `observed`.
+        fn execution(&self, task: &Task, observed: &str) -> String {
+            let e = self.t.store.execution_create(&task.id, "s", None).unwrap();
+            self.set_execution(&e.id, observed);
+            e.id
+        }
+
+        fn set_execution(&self, id: &str, observed: &str) {
+            assert_eq!(self.db().execute("UPDATE executions SET observed = ?1 WHERE id = ?2", [observed, id]).unwrap(), 1);
+        }
+
+        /// A workflow run of the root, `running` as a new one is (it waits at a stage gate: no lần chạy goes).
+        fn run(&self, root: &Task) -> WorkflowRun {
+            self.t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap()
+        }
+
+        /// A Plan of the root, in `state`.
+        fn plan(&self, root: &Task, state: &str) -> String {
+            let p = self.t.store.plan_create(&root.id, None, &[Step::new("a", "t", "p", vec![], false)]).unwrap();
+            assert_eq!(self.db().execute("UPDATE plans SET state = ?1 WHERE id = ?2", [state, &p.id]).unwrap(), 1);
+            p.id
+        }
+
+        /// What leaves no trace of a title, a description or the PIN: the answers are checked by the caller; the event log and every row of the
+        /// audit table are read here.
+        fn no_trace_of(&self, words: &[&str]) {
+            let events = serde_json::to_string(&self.events()).unwrap();
+            let audit = self.dump(&["audit_log"]);
+            for w in words {
+                assert!(!events.contains(w), "the event log holds {w}");
+                assert!(!audit.contains(w), "the audit table holds {w}");
+            }
+        }
+
+        /// Every string of a JSON value, as parsed (an escaped backslash of a Windows path is one backslash here).
+        fn strings(v: &Value, out: &mut Vec<String>) {
+            match v {
+                Value::String(s) => out.push(s.clone()),
+                Value::Array(a) => a.iter().for_each(|x| Lab::strings(x, out)),
+                Value::Object(o) => o.iter().for_each(|(k, x)| {
+                    out.push(k.clone());
+                    Lab::strings(x, out);
+                }),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn the_phone_reads_only_the_seven_fields_of_a_viec_and_no_canary() {
+        let l = lab("v6fields");
+        let repo = l.dir.join("CANARY-repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git").join("config"), "").unwrap();
+        let mut made: Vec<(ItemStatus, WorkItem)> = vec![];
+        for (i, to) in [ItemStatus::Backlog, ItemStatus::Todo, ItemStatus::Doing, ItemStatus::Review, ItemStatus::Done, ItemStatus::Cancelled].into_iter().enumerate() {
+            let mut n = new_item(&format!("Viec {i}"), ItemStatus::Todo);
+            n.status = Some(if to == ItemStatus::Backlog { ItemStatus::Backlog } else { ItemStatus::Todo });
+            n.description = "CANARY-description".into();
+            n.criteria = "CANARY-criteria".into();
+            n.labels = vec!["CANARY-label".into()];
+            n.assignee = Some("CANARY-assignee".into());
+            n.source = Some(ItemSource { tracker: "canarytracker".into(), key: "CANARY-KEY-9".into(), url: Some("https://example.com/CANARY-url".into()) });
+            n.repo = Some(repo.to_string_lossy().into());
+            let it = l.t.item_create(&n, &l.desk).unwrap();
+            let step = |it: WorkItem, to: ItemTarget| l.t.item_move_by(&ItemMove { id: it.id.clone(), to, shown_status: it.status, shown_rev: it.rev }, &l.desk).unwrap();
+            let it = match to {
+                ItemStatus::Doing | ItemStatus::Review | ItemStatus::Done => step(it, ItemTarget::Doing),
+                ItemStatus::Cancelled => step(it, ItemTarget::Cancelled),
+                _ => it,
+            };
+            let it = match to {
+                ItemStatus::Review => step(it, ItemTarget::Review),
+                ItemStatus::Done => l.t.item_close_by(&it.id, &l.desk, it.status, it.rev).unwrap(),
+                _ => it,
+            };
+            l.t.item_block(&ItemBlock { id: it.id.clone(), blocked: true, reason: Some("CANARY-reason".into()) }, &l.desk).unwrap();
+            // a Lượt giao in a different state each, and a pull request address on the Việc
+            let task = l.root(&it);
+            let observed = ["new", "running", "succeeded", "failed", "cancelled", "new"][i];
+            l.db().execute("UPDATE tasks SET observed = ?1 WHERE id = ?2", [observed, &task.id]).unwrap();
+            l.db().execute("UPDATE work_items SET pr_url = 'https://example.com/o/r/pull/CANARY-pr' WHERE id = ?1", [&it.id]).unwrap();
+            made.push((to, it));
+        }
+        let v = l.overview();
+        let items = v["items"].as_array().unwrap();
+        let listed: Vec<&str> = items.iter().map(|i| i["status"].as_str().unwrap()).collect();
+        let mut closable = listed[..2].to_vec();
+        closable.sort_unstable();
+        assert_eq!((closable, listed.len(), listed[2]), (vec!["doing", "review"], 3, "todo"), "the closable first, never Chờ xếp, Xong or Đã hủy");
+        for i in items {
+            let mut keys: Vec<&str> = i.as_object().unwrap().keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["going", "id", "key", "newest", "rev", "status", "title"]);
+            assert!(i["newest"].is_null() || i["newest"].as_object().is_some_and(|n| n.len() == 1 && n.contains_key("state")));
+            // the same word as the Desktop's card says for the same Việc
+            let card = l.t.store.item_board(None, None, 100, None).unwrap().into_iter().find(|c| c.item.id == i["id"].as_str().unwrap()).unwrap();
+            assert_eq!(i["newest"]["state"], json!(card.newest.map(|n| n.state)));
+        }
+        // on the parsed strings, so a Windows path (escaped backslashes in the text) is compared as it is; the case is folded so that the tracker's
+        // canary ("canarytracker") counts too
+        let mut strings = vec![];
+        Lab::strings(&v, &mut strings);
+        let stored_repos: Vec<String> = made.iter().filter_map(|(_, it)| it.repo.clone()).collect();
+        assert_eq!(stored_repos.len(), 6, "the repo is stored on every Việc");
+        for s in &strings {
+            assert!(!s.to_lowercase().contains("canary"), "the overview holds a canary: {s}");
+            for secret in [l.desk.id(), repo.to_string_lossy().as_ref()].into_iter().chain(stored_repos.iter().map(String::as_str)) {
+                assert!(!s.contains(secret), "the overview holds {secret}: {s}");
+            }
+        }
+        assert!(!v.to_string().to_lowercase().contains("canary"));
+        assert_eq!(made.len(), 6);
+    }
+
+    #[test]
+    fn the_phone_list_puts_closable_viec_first_and_cuts_at_thirty() {
+        // (closable, todo, listed, cut)
+        for (n, (closable, todo, listed, cut)) in [(31, 0, 30, true), (20, 20, 30, true), (10, 5, 15, false), (30, 0, 30, false)].into_iter().enumerate() {
+            let l = lab(&format!("v6cap{n}"));
+            let mut want: Vec<(u32, String)> = vec![];
+            for i in 0..closable + todo {
+                let (status, group) = if i < closable { (if i % 2 == 0 { ItemStatus::Doing } else { ItemStatus::Review }, 0) } else { (ItemStatus::Todo, 1) };
+                let it = l.item(&format!("v{i:02}"), status);
+                // the order is told by `updated_at`, one minute apart, the later the newer
+                l.db().execute("UPDATE work_items SET updated_at = ?1 WHERE id = ?2", [format!("2026-12-01T10:{i:02}:00Z"), it.id.clone()]).unwrap();
+                want.push((group * 100 + (99 - i), it.title));
+            }
+            want.sort();
+            let v = l.overview();
+            let got: Vec<&str> = v["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
+            let expect: Vec<&str> = want.iter().take(30).map(|(_, t)| t.as_str()).collect();
+            assert_eq!(got.len(), listed, "case {n}");
+            assert_eq!(got, expect, "case {n}: closable first, newest change first inside each group");
+            assert_eq!(v["itemsCut"], json!(cut), "case {n}");
+        }
+    }
+
+    #[test]
+    fn the_phone_list_is_empty_not_absent_and_a_failed_read_says_so() {
+        let l = lab("v6empty");
+        let v = l.overview();
+        assert_eq!((v["items"].clone(), v["itemsCut"].clone()), (json!([]), json!(false)), "a host with no Việc: present and empty");
+        assert!(v.get("itemsError").is_none());
+        for to in [ItemStatus::Backlog, ItemStatus::Done, ItemStatus::Cancelled] {
+            l.item("Not listed", to);
+        }
+        assert_eq!(l.overview()["items"], json!([]));
+        // another route has no such key
+        assert!(!get(l.port, "/v1/messages", &l.token).1.contains("\"items\""));
+        // a Việc this host cannot read as a list row: a revision over u32 (only `phone_items` reads it as one)
+        let it = l.item("Doing", ItemStatus::Doing);
+        let g = gate(&l.t);
+        l.db().execute("UPDATE work_items SET rev = 5000000000 WHERE id = ?1", [&it.id]).unwrap();
+        let v = l.overview();
+        assert_eq!((v.get("items"), v.get("itemsCut"), v["itemsError"].clone()), (None, None, json!(true)));
+        assert_eq!(v["gates"][0]["id"], json!(g), "the gates are still there");
+        let text = v.to_string();
+        for leaked in ["host.db", "database", "5000000000", l.dir.to_string_lossy().as_ref()] {
+            assert!(!text.contains(leaked), "no store text, value or path is sent: {leaked}");
+        }
+    }
+
+    #[test]
+    fn a_phone_decider_is_refused_by_every_desktop_read_and_command() {
+        let l = lab("v6desk");
+        let it = l.item("Doing", ItemStatus::Doing);
+        let by = ItemDecider::phone(&l.device.id);
+        let t = &l.t;
+        let forbidden = |r: Result<(), ErrorBody>, what: &str| assert_eq!(r.unwrap_err().code, ErrorCode::Forbidden, "{what}");
+        let list = ItemList::default();
+        forbidden(t.item_board(&list, &by).map(|_| ()), "item_board");
+        forbidden(t.item_detail(&it.id, &by).map(|_| ()), "item_detail");
+        forbidden(t.item_events(&ItemEvents { item: it.id.clone(), limit: None, before: None }, &by).map(|_| ()), "item_events");
+        forbidden(t.item_create(&new_item("x", ItemStatus::Todo), &by).map(|_| ()), "item_create");
+        forbidden(t.item_get(&it.id, &by).map(|_| ()), "item_get");
+        forbidden(t.item_list(&list, &by).map(|_| ()), "item_list");
+        forbidden(t.item_page(&list, &by).map(|_| ()), "item_page");
+        forbidden(t.item_edit(&ItemEdit { id: it.id.clone(), ..Default::default() }, &by).map(|_| ()), "item_edit");
+        forbidden(t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Review, shown_status: it.status, shown_rev: it.rev }, &by).map(|_| ()), "item_move_by");
+        forbidden(t.item_block(&ItemBlock { id: it.id.clone(), blocked: true, reason: None }, &by).map(|_| ()), "item_block");
+        forbidden(t.item_link(&ItemLink { item: it.id.clone(), task: "tk-x".into() }, &by).map(|_| ()), "item_link");
+        forbidden(t.item_unlink(&ItemUnlink { task: "tk-x".into() }, &by), "item_unlink");
+        let start = WfRunStart { item: Some(it.id.clone()), ..Default::default() };
+        forbidden(t.wfrun_start_item(&start, &by).map(|_| ()), "wfrun_start_item");
+        assert_eq!(l.stored(&it.id).0, "doing", "nothing moved");
+    }
+
+    #[test]
+    fn a_paired_phone_closes_a_viec_with_the_pin_and_is_recorded_by_its_id() {
+        let l = lab("v6close");
+        for (to, title) in [(ItemStatus::Doing, "TITLE-doing-canary"), (ItemStatus::Review, "TITLE-review-canary")] {
+            let it = l.item(title, to);
+            l.t.item_edit(&ItemEdit { id: it.id.clone(), description: Some("DESCRIPTION-canary".into()), ..Default::default() }, &l.desk).unwrap();
+            let (audit_before, seen) = (l.audit_count(), l.events().len());
+            let (status, v) = l.close(&it);
+            assert_eq!((status, v["state"].as_str()), (200, Some("done")), "{v}");
+            assert!(v["message"].as_str().is_some_and(|m| m.contains(&it.key)), "{v}");
+            let (st, rev, by, id) = l.stored(&it.id);
+            assert_eq!((st.as_str(), rev, by.as_str(), id.as_str()), ("done", i64::from(it.rev) + 1, format!("phone:{}", l.device.id).as_str(), l.device.id.as_str()));
+            let decided_at: String = l.db().query_row("SELECT decided_at FROM work_items WHERE id = ?1", [&it.id], |r| r.get(0)).unwrap();
+            assert!(!decided_at.is_empty(), "a decided_at was set");
+            assert_eq!(l.audit_count(), audit_before + 1);
+            let (actor, decider, kind, from, to_state, before, after): (String, String, String, String, String, i64, i64) = l
+                .db()
+                .query_row("SELECT actor, decider_id, kind, from_state, to_state, rev_before, rev_after FROM audit_log WHERE item_id = ?1 ORDER BY num DESC LIMIT 1", [&it.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+                .unwrap();
+            assert_eq!((actor.as_str(), decider.as_str(), kind.as_str(), from.as_str(), to_state.as_str(), before, after), ("phone", l.device.id.as_str(), "item.moved", it.status.as_str(), "done", i64::from(it.rev), i64::from(it.rev) + 1));
+            let new: Vec<Value> = l.events().into_iter().skip(seen).collect();
+            let moved: Vec<&Value> = new.iter().filter(|e| e["type"] == "item.moved").collect();
+            assert_eq!(moved.len(), 1, "{new:?}");
+            assert_eq!((moved[0]["corr"].as_str(), moved[0]["data"]["decidedBy"].as_str()), (Some(it.id.as_str()), Some(format!("phone:{}", l.device.id).as_str())));
+            let decided: Vec<&Value> = new.iter().filter(|e| e["type"] == "phone.web_decided").collect();
+            assert_eq!(decided.len(), 1);
+            assert_eq!(decided[0]["data"], json!({ "device": l.device.id, "kind": "item", "id": it.id }));
+            assert!(!v.to_string().contains(title) && !v.to_string().contains(PIN));
+            l.no_trace_of(&[title, PIN, "DESCRIPTION-canary"]);
+        }
+    }
+
+    #[test]
+    fn the_phone_close_records_the_device_id_never_its_name() {
+        let l = lab("v6names");
+        let first = l.device.clone();
+        // a second phone with the same name, one named like the first's id, one named `desktop` and one named `phone:dev-x`
+        let mut phones = vec![(l.token.clone(), first.clone())];
+        for name in ["Pixel".to_string(), first.id.clone(), "desktop".to_string(), "phone:dev-x".to_string()] {
+            let token = pair(&l.t, l.port, &name);
+            let device = l.t.store.phone_device_use(&sha256_hex(&token), false).unwrap().unwrap();
+            assert_eq!(device.name, name);
+            phones.push((token, device));
+        }
+        for (token, device) in &phones {
+            let it = l.item(&format!("For {}", device.id), ItemStatus::Doing);
+            let (status, v) = decide(l.port, &l.host, token, Lab::body(&it, PIN));
+            assert_eq!(status, 200, "{v}");
+            let (st, _, by, id) = l.stored(&it.id);
+            assert_eq!((st.as_str(), by, id), ("done", format!("phone:{}", device.id), device.id.clone()), "the phone named {} closes as itself", device.name);
+        }
+        // a body that names a device or a decider is refused as a bad body and writes nothing
+        let it = l.item("Named", ItemStatus::Doing);
+        let before = l.stored(&it.id);
+        for key in ["device", "by", "decidedBy", "deciderId"] {
+            let mut b = Lab::body(&it, PIN);
+            b[key] = json!(first.id);
+            assert_eq!(decide(l.port, &l.host, &l.token, b), (400, json!({ "error": BAD_ITEM })), "{key}");
+        }
+        assert_eq!(l.stored(&it.id), before);
+    }
+
+    #[test]
+    fn the_pin_rules_come_first_and_are_the_same_for_every_kind() {
+        let l = lab("v6pin");
+        // a real proposal, gate and Việc
+        let cwd = l.dir.to_string_lossy().to_string();
+        l.t.phone_enable_host();
+        l.t.phone_profile_set(&PhoneProfile { dirs: vec![cwd.clone()], ..Default::default() }, CLIENT_DESKTOP).unwrap();
+        l.t.phone_propose(&json!([{ "type": "task", "title": "Fix it", "prompt": "p", "cwd": cwd }]), &Owner { id: &format!("{PHONE_WEB_PREFIX}{}", l.device.id), name: "Pixel" });
+        let proposal = l.t.store.api_requests(Some("pending")).unwrap()[0].id.clone();
+        let gate_id = gate(&l.t);
+        let it = l.item("Doing", ItemStatus::Doing);
+        let real = |kind: &str| match kind {
+            "proposal" => proposal.clone(),
+            "gate" => gate_id.clone(),
+            _ => it.id.clone(),
+        };
+        // `item` is the only kind with its own body; the loop is over a list so that a later kind adds one entry
+        let kinds = ["proposal", "gate", "item"];
+        let ask = |token: &str, port: u16, host: &str, kind: &str, id: &str, pin: &str| {
+            let b = if kind == "item" { json!({ "kind": "item", "id": id, "shownStatus": "doing", "shownRev": it.rev, "pin": pin }) } else { json!({ "kind": kind, "id": id, "approve": false, "pin": pin }) };
+            decide(port, host, token, b)
+        };
+        let unchanged = || {
+            assert_eq!(l.stored(&it.id).0, "doing");
+            assert_eq!(l.t.store.gate_get(&gate_id).unwrap().unwrap().state, GateState::Pending);
+            assert_eq!(l.t.store.api_request(&proposal).unwrap().unwrap().state, "pending");
+        };
+        // (a) no PIN set, with a real id and with one that is not there
+        set(&l.t, PhoneWebSet { pin: Some(String::new()), ..Default::default() }).unwrap();
+        for kind in kinds {
+            for id in [real(kind), "nope".to_string()] {
+                let (status, v) = ask(&l.token, l.port, &l.host, kind, &id, PIN);
+                assert_eq!((status, v["code"].as_str()), (403, Some("no_pin")), "{kind} {id}");
+            }
+        }
+        set(&l.t, PhoneWebSet { pin: Some(PIN.into()), ..Default::default() }).unwrap();
+        // (b) the home network, where the user has not allowed approving
+        let addr = set(&l.t, PhoneWebSet { lan: Some(true), ..Default::default() }).unwrap().lan_address.unwrap();
+        let lan_port: u16 = addr.rsplit(':').next().unwrap().parse().unwrap();
+        for kind in kinds {
+            for id in [real(kind), "nope".to_string()] {
+                let (status, v) = ask(&l.token, lan_port, &addr, kind, &id, PIN);
+                assert_eq!((status, v["code"].as_str()), (403, Some("lan")), "{kind} {id}");
+            }
+        }
+        assert_eq!(l.t.store.phone_web_pin().unwrap().wrong, 0, "no PIN was weighed");
+        // (c) five wrong PINs over the three kinds, some for an id that is not there (never a 404)
+        for (n, left) in [4, 3, 2, 1].into_iter().enumerate() {
+            let kind = kinds[n % 3];
+            let id = if n % 2 == 1 { "nope".to_string() } else { real(kind) };
+            let (status, v) = ask(&l.token, l.port, &l.host, kind, &id, "000000");
+            assert_eq!((status, v["code"].as_str(), v["left"].as_u64()), (403, Some("wrong_pin"), Some(left)), "{kind}");
+        }
+        let (status, v) = ask(&l.token, l.port, &l.host, "gate", "nope", "000000");
+        assert_eq!((status, v["code"].as_str()), (423, Some("locked")));
+        for kind in kinds {
+            let (status, v) = ask(&l.token, l.port, &l.host, kind, &real(kind), PIN);
+            assert_eq!((status, v["code"].as_str()), (423, Some("locked")), "the right PIN does not open it: {kind}");
+        }
+        unchanged();
+        l.t.phone_web_unlock(CLIENT_DESKTOP).unwrap();
+        // (f) a right PIN sets the count back to 0, also for an id that is not there
+        ask(&l.token, l.port, &l.host, "item", &it.id, "000000");
+        ask(&l.token, l.port, &l.host, "gate", &gate_id, "000000");
+        assert_eq!(l.t.store.phone_web_pin().unwrap().wrong, 2);
+        let (status, v) = ask(&l.token, l.port, &l.host, "item", "nope", PIN);
+        assert_eq!((status, v["code"].as_str()), (404, Some("not_found")));
+        assert_eq!(l.t.store.phone_web_pin().unwrap().wrong, 0);
+        // (d) 12 wrong PINs sent at once, over the kinds, count one by one: never more than five
+        let guesses: Vec<_> = (0..12)
+            .map(|n| {
+                let (h, tk, kind) = (l.host.clone(), l.token.clone(), kinds[n % 3]);
+                // every fourth guess names an id that is not there: it is weighed the same, never a 404
+                let id = if n % 4 == 3 { "nope".to_string() } else { real(kind) };
+                let rev = it.rev;
+                std::thread::spawn(move || {
+                    let b = if kind == "item" { json!({ "kind": "item", "id": id, "shownStatus": "doing", "shownRev": rev, "pin": "000000" }) } else { json!({ "kind": kind, "id": id, "approve": false, "pin": "000000" }) };
+                    decide(l.port, &h, &tk, b).0
+                })
+            })
+            .collect();
+        let statuses: Vec<u16> = guesses.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(statuses.iter().filter(|s| **s == 403).count(), 4, "{statuses:?}");
+        assert!(statuses.iter().all(|s| matches!(s, 403 | 423)), "{statuses:?}");
+        unchanged();
+        // after the Desktop unlocks, the right PIN closes
+        l.t.phone_web_unlock(CLIENT_DESKTOP).unwrap();
+        assert_eq!(ask(&l.token, l.port, &l.host, "item", &it.id, PIN).0, 200);
+    }
+
+    #[test]
+    fn a_bad_item_body_is_a_fixed_400_before_the_pin() {
+        let l = lab("v6body");
+        let it = l.item("Doing", ItemStatus::Doing);
+        let good = Lab::body(&it, PIN);
+        let without = |k: &str| {
+            let mut b = good.clone();
+            b.as_object_mut().unwrap().remove(k);
+            b
+        };
+        let with = |k: &str, v: Value| {
+            let mut b = good.clone();
+            b[k] = v;
+            b
+        };
+        let bodies = [
+            without("shownStatus"),
+            without("shownRev"),
+            without("pin"),
+            without("id"),
+            with("shownStatus", json!("CANARY-status")),
+            with("shownStatus", json!(7)),
+            with("shownRev", json!(-1)),
+            with("shownRev", json!(4_294_967_296u64)),
+            with("shownRev", json!(1.5)),
+            with("shownRev", json!("3")),
+            with("id", json!("")),
+            with("id", json!("x".repeat(65))),
+            with("approve", json!(true)),
+            with("approve", json!(false)),
+            with("approve", Value::Null),
+            with("pin", json!(123_456)),
+            with("device", json!("dev-x")),
+            with("by", json!("desktop")),
+        ];
+        let (audit, events, row) = (l.audit_count(), l.events().len(), l.stored(&it.id));
+        for (n, b) in bodies.iter().enumerate() {
+            let (status, v) = decide(l.port, &l.host, &l.token, b.clone());
+            assert_eq!((status, v.clone()), (400, json!({ "error": BAD_ITEM })), "body {n}: {b}");
+            assert!(!v.to_string().contains("CANARY"));
+        }
+        assert_eq!(l.t.store.phone_web_pin().unwrap().wrong, 0, "no wrong try was counted");
+        assert_eq!((l.audit_count(), l.stored(&it.id)), (audit, row));
+        assert!(l.events().iter().skip(events).all(|e| e["type"] == "phone.call"), "a bad body writes only the call's own row");
+        // not even JSON: the older sentence
+        let (status, b) = call(l.port, &format!("POST /v1/decide HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}", l.host, l.token), "not json");
+        assert_eq!(status, 400, "{b}");
+        // with no PIN set the same bad body is still a 400 and not a "no_pin"
+        set(&l.t, PhoneWebSet { pin: Some(String::new()), ..Default::default() }).unwrap();
+        assert_eq!(decide(l.port, &l.host, &l.token, with("approve", json!(true))), (400, json!({ "error": BAD_ITEM })));
+    }
+
+    #[test]
+    fn an_unpaired_or_revoked_phone_closes_nothing() {
+        let l = lab("v6unpaired");
+        let it = l.item("Doing", ItemStatus::Doing);
+        let (audit, row) = (l.audit_count(), l.stored(&it.id));
+        let gone = pair(&l.t, l.port, "Gone");
+        let gone_id = l.t.store.phone_device_use(&sha256_hex(&gone), false).unwrap().unwrap().id;
+        l.t.phone_web_revoke(&gone_id, CLIENT_DESKTOP).unwrap();
+        let before = l.t.phone_web_unauthorized();
+        for token in ["", "iktp_nope", "ikt_an_api_token", gone.as_str()] {
+            assert_eq!(decide(l.port, &l.host, token, Lab::body(&it, PIN)).0, 401, "{token}");
+        }
+        assert_eq!(l.t.phone_web_unauthorized(), before + 4);
+        assert_eq!((l.audit_count(), l.stored(&it.id)), (audit, row.clone()));
+        // revoked between the token check and the close: the decider check that comes first
+        let late = pair(&l.t, l.port, "Late");
+        let device = l.t.store.phone_device_use(&sha256_hex(&late), false).unwrap().unwrap();
+        // a running workflow run is linked: a revoked phone must not learn that it is `going`, nor that anything changed
+        let root = l.root(&it);
+        l.run(&root);
+        let (tables, row, audit) = (l.dump(&UNTOUCHED), l.stored(&it.id), l.audit_count());
+        l.t.store.phone_device_delete(&device.id).unwrap();
+        let (status, v) = l.t.phone_web_close(&device, &it.id, it.status, it.rev).unwrap_err();
+        assert_eq!((status, v["code"].as_str()), (403, Some("not_paired")), "not `audit`, `going` or `changed`: {v}");
+        assert!(v.get("now").is_none() && !v.to_string().contains("going") && !v.to_string().contains("changed"), "{v}");
+        assert_eq!((l.audit_count(), l.stored(&it.id), l.dump(&UNTOUCHED)), (audit, row, tables));
+    }
+
+    #[test]
+    fn a_phone_closes_only_from_doing_or_review_and_never_while_a_run_waits() {
+        let l = lab("v6only");
+        let (audit, seen) = (l.audit_count(), l.events().len());
+        for to in [ItemStatus::Backlog, ItemStatus::Todo, ItemStatus::Done, ItemStatus::Cancelled] {
+            let it = l.item(&format!("In {}", to.as_str()), to);
+            let (audit, row) = (l.audit_count(), l.stored(&it.id));
+            // a wrong PIN is `wrong_pin` first, whatever the status; a right one resets the count and is `not_closable`
+            let (status, v) = decide(l.port, &l.host, &l.token, Lab::body(&it, "000000"));
+            assert_eq!((status, v["code"].as_str()), (403, Some("wrong_pin")), "{to:?}");
+            let (status, v) = l.close(&it);
+            assert_eq!((status, v["code"].as_str()), (400, Some("not_closable")), "{to:?}: {v}");
+            assert!(!v.to_string().contains("In "), "no title in the body");
+            assert_eq!(l.t.store.phone_web_pin().unwrap().wrong, 0, "the right PIN was spent");
+            assert_eq!((l.audit_count(), l.stored(&it.id)), (audit, row));
+        }
+        // a Việc that is `todo` and a request that says `doing`: changed, nothing written
+        let todo = l.item("Todo", ItemStatus::Todo);
+        let row = l.stored(&todo.id);
+        let mut b = Lab::body(&todo, PIN);
+        b["shownStatus"] = json!("doing");
+        let (status, v) = decide(l.port, &l.host, &l.token, b);
+        assert_eq!((status, v["code"].as_str(), v["now"].as_str()), (409, Some("changed"), Some("other")), "{v}");
+        assert_eq!(l.stored(&todo.id), row);
+        assert!(!l.events().iter().skip(seen).any(|e| e["type"] == "item.moved" && e["data"]["decidedBy"].as_str().is_some_and(|d| d.starts_with("phone:"))), "no move of a Việc was made by a phone");
+        assert!(l.audit_count() > audit, "(the setup wrote its own rows)");
+        // D14: a run that waits at a stage gate, with no lần chạy going
+        let it = l.item("Doing", ItemStatus::Doing);
+        let (root, row) = (l.root(&it), l.stored(&it.id));
+        let run = l.run(&root);
+        assert_eq!(l.row(&it.id)["going"], json!(true), "no \"Đóng\" on the page");
+        let (audit, seen) = (l.audit_count(), l.events().len());
+        let (status, v) = l.close(&it);
+        assert_eq!((status, v["code"].as_str()), (409, Some("going")), "{v}");
+        assert_eq!((l.stored(&it.id), l.audit_count()), (row, audit));
+        assert!(!l.events().iter().skip(seen).any(|e| e["type"] == "item.moved"));
+        l.t.wfrun_cancel_by(&run.id, "desktop").unwrap();
+        assert_eq!(l.row(&it.id)["going"], json!(false));
+        assert_eq!(l.close(&it).0, 200, "the same request closes it once the run is cancelled");
+    }
+
+    #[test]
+    fn a_phone_close_is_bound_to_the_status_and_revision_it_showed() {
+        let l = lab("v6replay");
+        // (a) the request, a Desktop reopen and a move back to Đang làm, the same request again
+        let it = l.item("A", ItemStatus::Doing);
+        assert_eq!(l.close(&it).0, 200);
+        let done = l.t.item_get(&it.id, &l.desk).unwrap();
+        let todo = l.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Todo, shown_status: done.status, shown_rev: done.rev }, &l.desk).unwrap();
+        let back = l.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Doing, shown_status: todo.status, shown_rev: todo.rev }, &l.desk).unwrap();
+        let (status, v) = l.close(&it);
+        assert_eq!((status, v["code"].as_str(), v["now"].as_str()), (409, Some("changed"), Some("other")), "{v}");
+        assert_eq!(l.stored(&it.id).0, "doing");
+        assert_eq!(back.status, ItemStatus::Doing);
+        // (b) twice: the first 200, the second changed with `now` done, one audit row and one move
+        let it = l.item("B", ItemStatus::Doing);
+        let (audit, seen) = (l.audit_count(), l.events().len());
+        assert_eq!(l.close(&it).0, 200);
+        let (status, v) = l.close(&it);
+        assert_eq!((status, v["code"].as_str(), v["now"].as_str()), (409, Some("changed"), Some("done")), "{v}");
+        assert_eq!(l.audit_count(), audit + 1);
+        assert_eq!(l.events().iter().skip(seen).filter(|e| e["type"] == "item.moved").count(), 1);
+        // two at once: exactly one 200
+        let it = l.item("C", ItemStatus::Doing);
+        let two: Vec<_> = (0..2)
+            .map(|_| {
+                let (port, host, token, b) = (l.port, l.host.clone(), l.token.clone(), Lab::body(&it, PIN));
+                std::thread::spawn(move || decide(port, &host, &token, b).0)
+            })
+            .collect();
+        let mut statuses: Vec<u16> = two.into_iter().map(|h| h.join().unwrap()).collect();
+        statuses.sort_unstable();
+        assert_eq!(statuses, [200, 409]);
+        // (c) a shown status that is not the stored one, at the same revision
+        let it = l.item("D", ItemStatus::Doing);
+        let row = l.stored(&it.id);
+        let mut b = Lab::body(&it, PIN);
+        b["shownStatus"] = json!("review");
+        let (status, v) = decide(l.port, &l.host, &l.token, b);
+        assert_eq!((status, v["code"].as_str(), v["now"].as_str()), (409, Some("changed"), Some("other")));
+        assert_eq!(l.stored(&it.id), row);
+        // (d) a shown revision older than the stored one: the Desktop moved it to review and back
+        let review = l.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Review, shown_status: it.status, shown_rev: it.rev }, &l.desk).unwrap();
+        l.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Doing, shown_status: review.status, shown_rev: review.rev }, &l.desk).unwrap();
+        let row = l.stored(&it.id);
+        let (status, v) = l.close(&it);
+        assert_eq!((status, v["code"].as_str(), v["now"].as_str()), (409, Some("changed"), Some("other")));
+        assert_eq!(l.stored(&it.id), row);
+        // closed by the Desktop, and cancelled by it
+        let it = l.item("E", ItemStatus::Doing);
+        l.t.item_close_by(&it.id, &l.desk, it.status, it.rev).unwrap();
+        let (_, v) = l.close(&it);
+        assert_eq!((v["code"].as_str(), v["now"].as_str()), (Some("changed"), Some("done")));
+        let it = l.item("F", ItemStatus::Doing);
+        l.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Cancelled, shown_status: it.status, shown_rev: it.rev }, &l.desk).unwrap();
+        let (_, v) = l.close(&it);
+        assert_eq!((v["code"].as_str(), v["now"].as_str()), (Some("changed"), Some("cancelled")));
+    }
+
+    #[test]
+    fn a_phone_close_waits_for_a_going_lan_chay() {
+        let l = lab("v6going");
+        // a Lượt giao of the Việc with a lần chạy going
+        let it = l.item("Doing", ItemStatus::Doing);
+        let (task, row) = (l.root(&it), l.stored(&it.id));
+        let ex = l.execution(&task, "running");
+        let (status, v) = l.close(&it);
+        assert_eq!((status, v["code"].as_str()), (409, Some("going")), "{v}");
+        assert_eq!(l.stored(&it.id), row);
+        l.set_execution(&ex, "exited");
+        assert_eq!(l.close(&it).0, 200, "the same close once the lần chạy ended");
+        // a step of a workflow run whose root is the Việc
+        let it = l.item("Doing 2", ItemStatus::Review);
+        let (root, row) = (l.root(&it), l.stored(&it.id));
+        let run = l.run(&root);
+        let step = l.t.create(&NewTask { title: "Step".into(), prompt: "p".into(), cwd: l.dir.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+        l.db().execute("UPDATE tasks SET run_id = ?1 WHERE id = ?2", [&run.id, &step.id]).unwrap();
+        let ex = l.execution(&step, "running");
+        let (status, v) = l.close(&it);
+        assert_eq!((status, v["code"].as_str()), (409, Some("going")), "{v}");
+        // the step ended but the run goes on: D14 keeps it going
+        l.set_execution(&ex, "exited");
+        assert_eq!(l.close(&it).1["code"].as_str(), Some("going"));
+        assert_eq!(l.stored(&it.id), row);
+        l.t.wfrun_cancel_by(&run.id, "desktop").unwrap();
+        assert_eq!(l.close(&it).0, 200, "once the run itself ended");
+    }
+
+    /// Two hosts on one folder (a restart) with one key store that is then locked; the Việc and the phone made before.
+    fn locked(name: &str) -> (Arc<Tasks>, PhoneDevice, WorkItem, std::path::PathBuf) {
+        use crate::host::audit::{KeyMode, KeySource, MemKeys};
+        let dir = std::env::temp_dir().join(format!("ikw-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let keys = MemKeys::new();
+        let open = |n: u32| {
+            let log = EventLog::open(&dir.join("events"), n).unwrap();
+            let t = Tasks::new(Store::open(&dir).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+            t.audit_source_for_tests(KeySource::Mem(keys.clone()));
+            t
+        };
+        let a = open(1);
+        let desk = super::super::items::test_desktop(&dir);
+        let todo = a.item_create(&new_item("Doing", ItemStatus::Todo), &desk).unwrap();
+        let it = a.item_move_by(&ItemMove { id: todo.id.clone(), to: ItemTarget::Doing, shown_status: todo.status, shown_rev: todo.rev }, &desk).unwrap();
+        let device = a.store.phone_device_add("Pixel", &sha256_hex("iktp_x")).unwrap();
+        let b = open(2);
+        keys.answer(KeyMode::Locked);
+        (b, device, it, dir)
+    }
+
+    #[test]
+    fn a_phone_close_is_refused_while_the_audit_key_is_locked() {
+        let (t, device, it, dir) = locked("v6audit");
+        let (status, v) = t.phone_web_close(&device, &it.id, it.status, it.rev).unwrap_err();
+        assert_eq!((status, v["code"].as_str()), (403, Some("audit")), "not `not_paired`: {v}");
+        // the audit refusal's own fixed words, nothing of the key store
+        let own = t.item_close_by(&it.id, &ItemDecider::phone(&device.id), it.status, it.rev).unwrap_err();
+        assert_eq!(v["error"], json!(own.message));
+        let conn = rusqlite::Connection::open(crate::host::store::db_path(&dir)).unwrap();
+        let (st, rev): (String, i64) = conn.query_row("SELECT status, rev FROM work_items WHERE id = ?1", [&it.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((st.as_str(), rev), ("doing", i64::from(it.rev)));
+    }
+
+    #[test]
+    fn a_phone_close_moves_nothing_else() {
+        let l = lab("v6nothing");
+        let it = l.item("Doing", ItemStatus::Doing);
+        let other = l.item("Other", ItemStatus::Doing);
+        // a chain that exists: a root with a lần chạy that ended, a run that ended and a Plan that ended
+        let root = l.root(&it);
+        l.execution(&root, "exited");
+        let run = l.run(&root);
+        l.t.wfrun_cancel_by(&run.id, "desktop").unwrap();
+        l.plan(&root, "done");
+        let (tables, other_row, seen, audit) = (l.dump(&UNTOUCHED), l.stored(&other.id), l.events().len(), l.audit_count());
+        assert_eq!(l.close(&it).0, 200);
+        assert_eq!(l.audit_count(), audit + 1, "exactly one audit row was added");
+        assert_eq!(l.dump(&UNTOUCHED), tables, "the tables of a run, a Plan, a gate and the cost are as they were");
+        assert_eq!(l.stored(&other.id), other_row);
+        let kinds: Vec<String> = l.events().iter().skip(seen).map(|e| e["type"].as_str().unwrap().to_string()).collect();
+        // `audit.head` is the audit chain's own checkpoint, written with every audit row
+        assert!(kinds.iter().all(|k| matches!(k.as_str(), "item.moved" | "phone.web_decided" | "phone.call" | "audit.head")), "{kinds:?}");
+        let (st, _, by, _) = l.stored(&it.id);
+        assert!(st == "done" && by.starts_with("phone:") && by != "desktop");
+    }
+
+    #[test]
+    fn every_refusal_of_a_phone_close_has_its_code_and_no_title_or_pin() {
+        let l = lab("v6table");
+        let title = "TITLE-secret-canary";
+        let it = l.item(title, ItemStatus::Doing);
+        let row = |status: u16, code: Option<&str>, (s, v): (u16, Value)| {
+            assert_eq!((s, v["code"].as_str()), (status, code), "{v}");
+            assert!(!v.to_string().contains(title) && !v.to_string().contains(PIN), "{v}");
+        };
+        // 400 with no code: a bad body
+        let mut bad = Lab::body(&it, PIN);
+        bad["approve"] = json!(true);
+        row(400, None, decide(l.port, &l.host, &l.token, bad));
+        // 401
+        row(401, None, decide(l.port, &l.host, "iktp_nope", Lab::body(&it, PIN)));
+        // 403 wrong_pin, with `left`
+        let (s, v) = decide(l.port, &l.host, &l.token, Lab::body(&it, "000000"));
+        assert_eq!((s, v["code"].as_str(), v["left"].as_u64()), (403, Some("wrong_pin"), Some(4)));
+        // 404 not_found
+        let mut gone = Lab::body(&it, PIN);
+        gone["id"] = json!("wi-none");
+        row(404, Some("not_found"), decide(l.port, &l.host, &l.token, gone));
+        // 400 not_closable
+        let mut todo = Lab::body(&it, PIN);
+        todo["shownStatus"] = json!("todo");
+        row(400, Some("not_closable"), decide(l.port, &l.host, &l.token, todo));
+        // 409 changed
+        let mut old = Lab::body(&it, PIN);
+        old["shownRev"] = json!(it.rev + 5);
+        row(409, Some("changed"), decide(l.port, &l.host, &l.token, old));
+        // 409 going
+        let task = l.root(&it);
+        let ex = l.execution(&task, "running");
+        row(409, Some("going"), l.close(&it));
+        l.set_execution(&ex, "exited");
+        // 403 lan, 403 no_pin, 423 locked
+        let addr = set(&l.t, PhoneWebSet { lan: Some(true), ..Default::default() }).unwrap().lan_address.unwrap();
+        let lan_port: u16 = addr.rsplit(':').next().unwrap().parse().unwrap();
+        row(403, Some("lan"), decide(lan_port, &addr, &l.token, Lab::body(&it, PIN)));
+        l.t.store.phone_web_pin_wrong(PIN_WRONG_MAX).unwrap();
+        row(423, Some("locked"), l.close(&it));
+        l.t.phone_web_unlock(CLIENT_DESKTOP).unwrap();
+        set(&l.t, PhoneWebSet { pin: Some(String::new()), ..Default::default() }).unwrap();
+        row(403, Some("no_pin"), l.close(&it));
+        set(&l.t, PhoneWebSet { pin: Some(PIN.into()), ..Default::default() }).unwrap();
+        // 403 not_paired
+        let late = pair(&l.t, l.port, "Late");
+        let device = l.t.store.phone_device_use(&sha256_hex(&late), false).unwrap().unwrap();
+        l.t.store.phone_device_delete(&device.id).unwrap();
+        row(403, Some("not_paired"), l.t.phone_web_close(&device, &it.id, it.status, it.rev).unwrap_err());
+        // 200
+        let (status, v) = l.close(&it);
+        assert_eq!((status, v["state"].as_str()), (200, Some("done")));
+        l.no_trace_of(&[title, PIN]);
+        let calls = l.events().into_iter().filter(|e| e["type"] == "phone.call").map(|e| e.to_string()).collect::<String>();
+        assert!(!calls.contains(title) && !calls.contains(PIN));
+        // 403 audit: the other host, with the key store locked
+        let (t, device, it, _) = locked("v6table-audit");
+        let (s, v) = t.phone_web_close(&device, &it.id, it.status, it.rev).unwrap_err();
+        assert_eq!((s, v["code"].as_str()), (403, Some("audit")));
+    }
+
+    #[test]
+    fn the_home_network_lists_viec_and_closes_only_where_allowed() {
+        let l = lab("v6lan");
+        let doing = l.item("Doing", ItemStatus::Doing);
+        let todo = l.item("Todo", ItemStatus::Todo);
+        let addr = set(&l.t, PhoneWebSet { lan: Some(true), ..Default::default() }).unwrap().lan_address.unwrap();
+        let lan_port: u16 = addr.rsplit(':').next().unwrap().parse().unwrap();
+        let lan = serde_json::from_str::<Value>(&call(lan_port, &format!("GET /v1/overview HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {}", l.token), "").1).unwrap();
+        let near = l.overview();
+        assert_eq!(lan["items"], near["items"], "the same list, the Chưa giao row too");
+        assert_eq!(lan["items"].as_array().unwrap().len(), 2);
+        assert_eq!((lan["canDecide"].as_bool(), lan["why"].as_str()), (Some(false), Some("lan")));
+        let row = l.stored(&doing.id);
+        let (status, v) = decide(lan_port, &addr, &l.token, Lab::body(&doing, PIN));
+        assert_eq!((status, v["code"].as_str()), (403, Some("lan")));
+        assert_eq!(l.stored(&doing.id), row);
+        set(&l.t, PhoneWebSet { lan_approve: Some(true), ..Default::default() }).unwrap();
+        let (status, v) = decide(lan_port, &addr, &l.token, Lab::body(&doing, PIN));
+        assert_eq!((status, v["state"].as_str()), (200, Some("done")), "{v}");
+        assert_eq!(l.stored(&todo.id).0, "todo");
+    }
+
+    #[test]
+    fn a_phone_close_waits_for_a_plan_between_steps() {
+        let l = lab("v6plan");
+        for state in ["approved", "running"] {
+            let it = l.item(&format!("Plan {state}"), ItemStatus::Doing);
+            let root = l.root(&it);
+            l.plan(&root, state);
+            assert_eq!(l.row(&it.id)["going"], json!(true), "{state}");
+            let (tables, row, audit, seen) = (l.dump(&UNTOUCHED), l.stored(&it.id), l.audit_count(), l.events().len());
+            let (status, v) = l.close(&it);
+            assert_eq!((status, v["code"].as_str()), (409, Some("going")), "{state}: {v}");
+            assert_eq!((l.dump(&UNTOUCHED), l.stored(&it.id), l.audit_count()), (tables, row, audit));
+            assert!(!l.events().iter().skip(seen).any(|e| e["type"] == "item.moved"));
+            // the Desktop's close is V1-1's rule: a Plan between steps does not stop it
+            let closed = l.t.item_close_by(&it.id, &l.desk, it.status, it.rev).unwrap();
+            assert_eq!(closed.status, ItemStatus::Done, "the two rules differ on purpose");
+        }
+        // the same request closes once the Plan has ended
+        let it = l.item("Plan ends", ItemStatus::Doing);
+        let root = l.root(&it);
+        let plan = l.plan(&root, "running");
+        assert_eq!(l.close(&it).1["code"].as_str(), Some("going"));
+        assert_eq!(l.db().execute("UPDATE plans SET state = 'done' WHERE id = ?1", [&plan]).unwrap(), 1);
+        assert_eq!(l.row(&it.id)["going"], json!(false));
+        assert_eq!(l.close(&it).0, 200, "the same request closes it once the Plan is done");
+        // a Plan that was only proposed runs nothing and only the Desktop moves it: it must not keep a Việc open for ever
+        for state in ["proposed", "done", "failed", "cancelled"] {
+            let it = l.item(&format!("Plan {state}"), ItemStatus::Doing);
+            let root = l.root(&it);
+            l.plan(&root, state);
+            assert_eq!(l.row(&it.id)["going"], json!(false), "{state}");
+            let (status, v) = l.close(&it);
+            assert_eq!((status, v["state"].as_str()), (200, Some("done")), "{state}: {v}");
+        }
+    }
+
+    #[test]
+    fn a_store_fault_on_the_close_path_is_a_fixed_500_with_no_store_text() {
+        let l = lab("v6fault");
+        let title = "TITLE-fault-canary";
+        let it = l.item(title, ItemStatus::Doing);
+        // what `item_close_by` gives for a store text that is not "database..." or "host.db...": `InvalidArgs` with a closable shown status
+        for code in [ErrorCode::InvalidArgs, ErrorCode::Internal] {
+            let (status, v) = l.t.phone_web_refused(&l.device, &it.id, ItemStatus::Doing, err(code, "STORE-CANARY host.db: work_items.rev"));
+            assert_eq!(status, 500, "{code:?}");
+            assert!(v.get("code").is_none(), "{v}");
+            assert!(!v.to_string().contains("STORE-CANARY") && !v.to_string().contains("host.db") && !v.to_string().contains("work_items"), "{v}");
+        }
+        // end to end: the audit insert fails inside the close's transaction
+        let (row, seen) = (l.stored(&it.id), l.events().len());
+        l.t.store.fail_audit_for_tests(true);
+        let (status, v) = l.close(&it);
+        l.t.store.fail_audit_for_tests(false);
+        assert_eq!(status, 500, "{v}");
+        assert!(v.get("code").is_none() && !v.to_string().contains("host.db") && !v.to_string().contains("audit insert") && !v.to_string().contains(title), "{v}");
+        assert_eq!(l.stored(&it.id), row, "nothing was written");
+        // the real reason is kept on the host side, with ids only
+        let failed: Vec<Value> = l.events().into_iter().skip(seen).filter(|e| e["type"] == "phone.close_failed").collect();
+        assert_eq!(failed.len(), 1, "one row in the log");
+        assert_eq!((failed[0]["data"]["device"].as_str(), failed[0]["data"]["id"].as_str()), (Some(l.device.id.as_str()), Some(it.id.as_str())));
+        assert!(failed[0]["data"]["reason"].as_str().is_some_and(|r| r.contains("audit insert")));
+        l.no_trace_of(&[title, PIN]);
+        assert_eq!(l.close(&it).0, 200, "and it closes once the fault is gone");
+    }
+
+    #[test]
+    fn a_paired_phone_is_logged_with_its_name() {
+        let (t, _d, port) = on("v6name", json!({ "reply": "", "actions": [] }));
+        let token = pair(&t, port, "Pixel 9");
+        let device = t.store.phone_device_use(&sha256_hex(&token), false).unwrap().unwrap();
+        let row = t.log.tail(0, 1000).into_iter().find(|e| e["type"] == "phone.device_paired").unwrap();
+        assert_eq!(row["data"], json!({ "device": device.id, "name": "Pixel 9" }));
+        // a bad name is refused and writes no row
+        let code = t.phone_web_pair(CLIENT_DESKTOP).unwrap().pairing_code.unwrap();
+        assert_eq!(post(port, "/pair", "", &json!({ "code": code, "name": "" }).to_string()).0, 400);
+        assert_eq!(t.log.tail(0, 1000).iter().filter(|e| e["type"] == "phone.device_paired").count(), 1);
     }
 }

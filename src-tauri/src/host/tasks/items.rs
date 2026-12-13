@@ -3,7 +3,8 @@
 //!
 //! Three rules hold here and are held by scan tests:
 //! - G4: `item_close_by` is the one function that passes `Done` to the status write, and it accepts only the Desktop (with the fingerprint of the
-//!   key that proved the connection) or a paired phone. It has one non-test caller, the `item.close` arm of `server.rs`.
+//!   key that proved the connection) or a paired phone. It has two non-test callers: the `item.close` arm of `server.rs` and the close of the
+//!   phone page (`phone_web.rs`).
 //! - G5: the status is written by `Store::item_status_write` only, with the decider in the same statement.
 //! - G6: a move to Xong or Đã hủy waits while a lần chạy of the Việc is going; a start of a Lượt giao of a Việc in Chờ xếp, Xong or Đã hủy, or
 //!   with no repo, is refused (`item_start_refusal`, called from `startable` and the early checks of the steps).
@@ -29,6 +30,12 @@ impl ItemDecider {
     /// The Desktop, with the fingerprint of the key its connection proved.
     pub(in crate::host) fn from_proven_key(public_key: &str) -> ItemDecider {
         ItemDecider { by: CLIENT_DESKTOP.into(), id: fingerprint(public_key) }
+    }
+
+    /// A paired phone, by the id of the device whose token the phone page checked (`phone_device_use`), never its name. `item_check` accepts it
+    /// only while that id is a row of `phone_devices`. One non-test caller: the close of the phone page (`phone_web.rs`).
+    pub(super) fn phone(device_id: &str) -> ItemDecider {
+        ItemDecider { by: format!("phone:{device_id}"), id: device_id.into() }
     }
 
     /// Any decider, to test the refusals.
@@ -1551,9 +1558,23 @@ mod tests {
     fn the_status_of_a_viec_is_written_only_where_g4_and_g5_allow() {
         let files = prod_sources();
         assert!(files.iter().any(|(p, s)| p == "host/tasks/items.rs" && s.contains("pub fn item_close_by")), "the cut kept the real code");
-        assert_eq!(calls(&files, "item_close_by"), [("host/server.rs".to_string(), 1)], "the close has one caller outside tests: the item.close arm");
+        let sorted = |mut v: Vec<(String, usize)>| {
+            v.sort();
+            v
+        };
+        let at = |names: [&str; 1]| names.map(|n| (n.to_string(), 1)).to_vec();
+        assert_eq!(sorted(calls(&files, "item_close_by")), [("host/server.rs".to_string(), 1), ("host/tasks/phone_web.rs".to_string(), 1)], "the close has two callers outside tests: the item.close arm and the phone page's close");
         assert_eq!(calls(&files, "item_status_write"), [("host/tasks/items.rs".to_string(), 2)], "the status write has two callers, the close and the move");
         assert_eq!(calls(&files, "ItemDecider::from_proven_key"), [("host/server.rs".to_string(), 1)], "one place makes the Desktop's decider");
+        // the phone's decider is made in one place, from the row its token proved (the id, never the name), and its close is reached once, after
+        // the PIN block
+        assert_eq!(calls(&files, "ItemDecider::phone"), at(["host/tasks/phone_web.rs"]), "one place makes a phone's decider");
+        assert_eq!(calls(&files, "phone_web_close"), at(["host/tasks/phone_web.rs"]));
+        let web = &files.iter().find(|(p, _)| p == "host/tasks/phone_web.rs").unwrap().1;
+        assert!(web.contains("ItemDecider::phone(&device.id)"), "the id of the device the token proved, not its name");
+        let decide = web.split("fn phone_web_decide").nth(1).unwrap().split("\n    fn ").next().unwrap();
+        let (pin, close) = (decide.rfind("phone_web_pin_wrong(").unwrap(), decide.find("phone_web_close(").unwrap());
+        assert!(pin < close && decide.matches("phone_web_close(").count() == 1, "the close is reached once, after the PIN block");
         assert_eq!(calls(&files, "wfrun_start_item"), [("host/server.rs".to_string(), 1)], "the start that links has one caller outside tests: the wfrun.start arm");
         let items = &files.iter().find(|(p, _)| p == "host/tasks/items.rs").unwrap().1;
         let close = items.split("pub fn item_close_by").nth(1).unwrap().split("pub fn item_move_by").next().unwrap();
@@ -1588,5 +1609,36 @@ mod tests {
         assert!(checked >= 6, "the files of the prompts were found ({checked})");
         // what they may do: ask the one start check, which answers a code and a fixed message
         assert!(prod_sources().iter().any(|(p, s)| p == "host/tasks/engine.rs" && s.contains("item_start_refusal(")));
+    }
+
+    #[test]
+    fn the_phone_reads_viec_only_through_its_own_read() {
+        let files = prod_sources();
+        let only_web = |name: &str| assert_eq!(calls(&files, name), [("host/tasks/phone_web.rs".to_string(), 1)], "{name}");
+        only_web("phone_items");
+        only_web("phone_going");
+        assert!(!calls(&files, "item_board").iter().any(|(p, _)| p == "host/tasks/phone_web.rs"), "the Desktop's board is not the phone's read");
+        // the shared statement has callers in the store only
+        assert!(!calls(&files, "phone_going_in").iter().any(|(p, _)| p != "host/store/item_view.rs"));
+    }
+
+    #[test]
+    fn the_phone_chat_and_the_rules_read_no_viec() {
+        let files = prod_sources();
+        let find = |p: &str| files.iter().find(|(f, _)| f == p).unwrap_or_else(|| panic!("{p} was not found")).1.clone();
+        let chat = ["WorkItem", "item_get(", "item_list(", "item_board(", "item_close_by(", "work_items", ".criteria", "ItemStatus::", "item.moved"];
+        for f in ["host/tasks/phone.rs", "host/tasks/phone_ops.rs", "host/tasks/phone_gateway.rs"] {
+            let text = find(f);
+            for w in chat {
+                assert!(!text.contains(w), "{f} reads a Việc: {w}");
+            }
+        }
+        // V1-8 edits this on purpose, with the test that a phone's close starts no rule
+        for f in ["host/tasks/monitors.rs", "host/tasks/reactions.rs"] {
+            let text = find(f);
+            for w in ["ItemStatus::", "item.moved", "WorkItem"] {
+                assert!(!text.contains(w), "{f} reads a Việc: {w}");
+            }
+        }
     }
 }

@@ -15,7 +15,8 @@ function said(status, path, error) {
   if (path === "/pair") return status === 403 ? "Mã không đúng hoặc đã hết hạn. Tạo mã mới trong ikeTerm." : "Không gắn được (" + status + ").";
   if (status === 429) return "Bot còn đang trả lời. Gửi lại sau một chút.";
   if (status === 503) return "Trang điện thoại vừa bị tắt trong ikeTerm.";
-  if (status === 400) return "Tin nhắn trống hoặc quá dài.";
+  // the chat's own 400; a 400 of /v1/decide is a bad body, which the page never sends
+  if (status === 400 && path === "/v1/messages") return "Tin nhắn trống hoặc quá dài.";
   return "Lỗi " + status + ".";
 }
 
@@ -39,7 +40,7 @@ async function api(method, path, body) {
     $("pair-error").textContent = why;
     throw new Error(why);
   }
-  if (!r.ok) throw Object.assign(new Error(said(r.status, path, data.error)), { code: data.code, left: data.left });
+  if (!r.ok) throw Object.assign(new Error(said(r.status, path, data.error)), { code: data.code, left: data.left, now: data.now });
   return data;
 }
 
@@ -193,7 +194,15 @@ function decidable(title, sub, detail, kind, id, may, extra = {}) {
       b.type = "button";
       b.textContent = word;
       if (!approve) b.className = "reject";
-      b.addEventListener("click", () => ask({ kind, id, approve, title, bind: approve ? extra.bind : undefined }));
+      b.addEventListener("click", () =>
+        ask({
+          lead: approve ? "Duyệt: " : "Từ chối: ",
+          title,
+          ok: approve ? "Duyệt" : "Từ chối",
+          send: { kind, id, approve, ...(approve ? extra.bind : {}) },
+          said: (err) => (err.code === "decided" ? "Việc này đã được quyết định." : err.code === "not_found" ? "Việc này không còn chờ." : undefined),
+        }),
+      );
       row.append(b);
     }
     li.append(row);
@@ -274,11 +283,16 @@ const CANNOT = {
 
 let deciding = null;
 
+/** One thing the PIN confirms, the same form for every kind. lead: the words before the title; title: the thing's own text (set as text, inside
+ * a <bdi> so it cannot reorder what is around it); ok: the button's word; send: the body without the PIN; said(err): the page's sentence for a
+ * refusal of this kind, or undefined to use CANNOT. */
 function ask(d) {
   deciding = d;
   clearTimeout(refreshing);
-  $("decide-what").textContent = (d.approve ? "Duyệt: " : "Từ chối: ") + d.title;
-  $("decide-ok").textContent = d.approve ? "Duyệt" : "Từ chối";
+  const title = document.createElement("bdi");
+  title.textContent = d.title;
+  $("decide-what").replaceChildren(d.lead, title);
+  $("decide-ok").textContent = d.ok;
   $("decide-error").textContent = "";
   $("decide-done").textContent = "";
   $("pin").value = "";
@@ -306,7 +320,7 @@ $("decide-form").addEventListener("submit", async (e) => {
   $("pin").value = "";
   const d = deciding;
   try {
-    const r = await api("POST", "/v1/decide", { kind: d.kind, id: d.id, approve: d.approve, pin, ...(d.bind ?? {}) });
+    const r = await api("POST", "/v1/decide", { ...d.send, pin });
     endAsk();
     $("decide-done").textContent = r.message;
     $("decide-done").className = r.state === "failed" ? "failed" : "";
@@ -319,11 +333,101 @@ $("decide-form").addEventListener("submit", async (e) => {
     }
     endAsk();
     $("decide-done").className = "failed";
-    $("decide-done").textContent =
-      err.code === "decided" ? "Việc này đã được quyết định." : err.code === "not_found" ? "Việc này không còn chờ." : (CANNOT[err.code] ?? err.message);
+    $("decide-done").textContent = d.said?.(err) ?? CANNOT[err.code] ?? err.message;
     overview();
   }
 });
+
+/** A close form is open: the list under it is not reloaded, so the revision sent is the one on screen. (A gate's or a proposal's form keeps
+ * the old rule: a reload may tell the form the host now says no.) */
+const closing = () => deciding?.send?.kind === "item";
+
+// the characters a title is shown without: controls but newline and tab, and the format characters (as `cleanText` in src/lib/viecGive.ts)
+const FORMAT = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g;
+const plain = (s) => String(s ?? "").replace(/\p{Cc}/gu, (c) => (c === "\n" || c === "\t" ? c : "")).replace(FORMAT, "");
+
+const ITEM = { doing: "Đang làm", review: "Chờ duyệt", todo: "Chưa giao" };
+const closable = (it) => it.status === "doing" || it.status === "review";
+
+/** What a refusal of a close says, by its code; the row's key stands in the sentence. undefined: CANNOT has it. */
+function closeSaid(err, key) {
+  switch (err.code) {
+    case "changed":
+      return err.now === "done"
+        ? key + " đã xong rồi."
+        : err.now === "cancelled"
+          ? key + " đã bị hủy trong ikeTerm."
+          : key + " đã đổi. Xem lại danh sách.";
+    case "going":
+      return key + " còn Lượt giao, quy trình hoặc kế hoạch chưa xong. Dừng hoặc chờ xong ở ikeTerm trước.";
+    case "not_found":
+      return key + " không còn trên bảng.";
+    case "not_paired":
+      return "Máy này không còn được gắn. Gắn lại bằng một mã mới.";
+    case "not_closable":
+      return key + " không đóng được từ điện thoại: chỉ đóng được Việc Đang làm hoặc Chờ duyệt.";
+    case "audit":
+      return "Host chưa ghi được bản ghi lúc này. Mở ikeTerm rồi thử lại.";
+  }
+}
+
+function itemRow(it, may) {
+  const key = plain(it.key);
+  const title = plain(it.title);
+  const li = document.createElement("li");
+  li.className = "viec";
+  li.dataset.id = it.id;
+  const k = document.createElement("span");
+  k.className = "viec-key";
+  k.textContent = key;
+  const t = document.createElement("bdi");
+  t.className = "viec-title";
+  t.textContent = title;
+  const state = document.createElement("small");
+  state.className = "viec-state";
+  state.textContent = (ITEM[it.status] ?? String(it.status ?? "")) + " · Lượt giao: " + (it.newest ? stateText(it.newest.state) : "chưa có");
+  li.append(k, " ", t, state);
+  if (closable(it) && it.going) {
+    const going = document.createElement("small");
+    going.className = "viec-going";
+    going.textContent = "Còn Lượt giao, quy trình hoặc kế hoạch chưa xong: dừng hoặc chờ xong ở ikeTerm trước khi đóng.";
+    li.append(going);
+  } else if (closable(it) && may) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "viec-close";
+    b.textContent = "Đóng";
+    // what the overview showed of this row is what is sent: status and revision bind the close
+    b.addEventListener("click", () =>
+      ask({
+        lead: "Đóng " + key + ": ",
+        title,
+        ok: "Đóng Việc",
+        send: { kind: "item", id: it.id, shownStatus: it.status, shownRev: it.rev },
+        said: (err) => closeSaid(err, key),
+      }),
+    );
+    row.append(b);
+    li.append(row);
+  }
+  return li;
+}
+
+/** The Việc section. `items` absent is an old host: nothing shows. `itemsError` is a host that could not read the list: one line. */
+function items(r, may) {
+  const section = $("items-section");
+  if (!section) return;
+  const rows = Array.isArray(r.items) ? r.items : null;
+  const failed = !rows && r.itemsError === true;
+  section.hidden = !rows && !failed;
+  $("items-error").hidden = !failed;
+  $("items").replaceChildren(...(rows ?? []).map((it) => itemRow(it, may)));
+  $("items-empty").hidden = !rows || rows.some(closable);
+  $("items-empty").textContent = rows?.length ? "Chưa có Việc nào đóng được từ đây." : "Không có Việc nào đang làm, chờ duyệt hay chưa giao.";
+  $("items-cut").hidden = !(rows && r.itemsCut === true);
+}
 
 const STATE = { new: "mới", running: "đang chạy", done: "xong", succeeded: "xong", failed: "lỗi", cancelled: "đã hủy" };
 const stateText = (s) => STATE[s] ?? String(s ?? "");
@@ -334,10 +438,14 @@ async function overview() {
   $("overview-error").textContent = "";
   try {
     const r = await api("GET", "/v1/overview");
+    // a close form opened while this was in the air: nothing is redrawn under it, so the revision it sends stays the one on screen (a gate's or
+    // a proposal's form still takes the reload: the host may say it can no longer decide)
+    if (closing()) return;
     const may = !!r.canDecide;
     decidables($("proposals"), r.proposals ?? [], (p) => proposalLine(p, may, r.profileRev));
     decidables($("gates"), r.gates, (g) => gateLine(g, may));
-    const waiting = (r.proposals ?? []).length + r.gates.length > 0;
+    // a row in Đang làm or Chờ duyệt is offered too; Chưa giao rows alone offer nothing
+    const waiting = (r.proposals ?? []).length + r.gates.length + (r.items ?? []).filter(closable).length > 0;
     $("decide-note").hidden = may || !waiting;
     $("decide-note").textContent = CANNOT[r.why] ?? "";
     // a run to approve, or a gate, on a host that runs its agents unfenced (IKE-228); a task to make runs nothing
@@ -348,6 +456,8 @@ async function overview() {
     if (!may) endAsk();
     fill($("runs"), r.runs, (x) => [x.name, stateText(x.state) + (x.progress ? " · " + x.progress.done + "/" + x.progress.total : "")]);
     fill($("tasks"), r.tasks, (t) => [t.title, stateText(t.state)]);
+    // last: an old index.html has no section, and what is above is already drawn then
+    items(r, may);
   } catch (err) {
     $("overview-error").textContent = err.message;
   }
@@ -359,14 +469,14 @@ for (const b of document.querySelectorAll("nav button")) {
     for (const o of document.querySelectorAll("nav button")) o.setAttribute("aria-pressed", String(o === b));
     $("chat").hidden = b.dataset.tab !== "chat";
     $("overview").hidden = b.dataset.tab !== "overview";
-    if (b.dataset.tab === "overview") overview();
+    if (b.dataset.tab === "overview" && !closing()) overview();
   });
 }
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !token) return;
   poll();
-  if (!$("overview").hidden) overview();
+  if (!$("overview").hidden && !closing()) overview();
 });
 show();
 

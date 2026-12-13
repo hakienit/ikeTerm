@@ -1419,3 +1419,116 @@ fn a_start_that_names_a_viec_waits_for_the_start_lock_and_looks_again_once_it_ha
     assert_eq!(answer.unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(made(&r), before, "a removed key does not write");
 }
+
+// ---- V1-6: what a phone may not close over (D14) ----
+
+/// AC3 of V1-6: `going` is true exactly when the phone's close would answer `going` (D14), for rows of the list and for the one-id read the
+/// close uses, and it is true whenever the Desktop's `item_going` is. A Plan that is only `proposed` is not going (the PM's narrower rule: only the
+/// Desktop moves it, so it could keep a Việc open for ever).
+#[test]
+fn the_phone_going_flag_counts_runs_at_a_gate_and_open_plans() {
+    let r = rig("phone-going");
+    let c = db(&r);
+    let exec = |task: &Task, observed: &str| {
+        let e = r.t.store.execution_create(&task.id, "s", None).unwrap();
+        assert_eq!(c.execute("UPDATE executions SET observed = ?1 WHERE id = ?2", params![observed, e.id]).unwrap(), 1);
+        e.id
+    };
+    let run_of = |task: &Task| r.t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &task.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap();
+    let plan_of = |task: &Task, state: &str| {
+        let p = r.t.store.plan_create(&task.id, None, &[Step::new("a", "t", "p", vec![], false)]).unwrap();
+        assert_eq!(c.execute("UPDATE plans SET state = ?1 WHERE id = ?2", params![state, p.id]).unwrap(), 1);
+        p.id
+    };
+    let step_of = |col: &str, id: &str| {
+        let step = root_with(&r, "step");
+        assert_eq!(c.execute(&format!("UPDATE tasks SET {col} = ?1 WHERE id = ?2"), params![id, step.id]).unwrap(), 1);
+        step
+    };
+    let mut cases: Vec<(String, String, bool)> = vec![];
+    let mut add = |name: &str, it: &WorkItem, want: bool| cases.push((name.to_string(), it.id.clone(), want));
+
+    let it = at(&r, ItemStatus::Doing);
+    add("no Lượt giao at all", &it, false);
+    let it = at(&r, ItemStatus::Doing);
+    exec(&root_linked(&r, &it), "exited");
+    add("a lần chạy that ended", &it, false);
+    for (name, observed) in [("a lần chạy running", "running"), ("a lần chạy starting", "starting")] {
+        let it = at(&r, ItemStatus::Doing);
+        exec(&root_linked(&r, &it), observed);
+        add(name, &it, true);
+    }
+    // an older Lượt giao going while the newest has ended
+    let it = at(&r, ItemStatus::Doing);
+    exec(&root_linked(&r, &it), "running");
+    exec(&root_linked(&r, &it), "exited");
+    add("an older Lượt giao going, the newest ended", &it, true);
+    // a step of a workflow run whose root is linked: going, and the run going on after the step ended
+    let it = at(&r, ItemStatus::Doing);
+    let root = root_linked(&r, &it);
+    let run = run_of(&root);
+    exec(&step_of("run_id", &run.id), "running");
+    add("a step of a run going", &it, true);
+    let it = at(&r, ItemStatus::Doing);
+    let root = root_linked(&r, &it);
+    let run = run_of(&root);
+    exec(&step_of("run_id", &run.id), "exited");
+    add("a run at a stage gate: its step ended, the run goes on", &it, true);
+    let it = at(&r, ItemStatus::Doing);
+    run_of(&root_linked(&r, &it));
+    add("a run that waits with no step at all", &it, true);
+    for state in ["done", "failed", "cancelled"] {
+        let it = at(&r, ItemStatus::Doing);
+        let run = run_of(&root_linked(&r, &it));
+        assert_eq!(c.execute("UPDATE wf_runs SET state = ?1 WHERE id = ?2", params![state, run.id]).unwrap(), 1);
+        add(&format!("a run that ended {state}"), &it, false);
+    }
+    // a Plan between steps: open states go, `proposed` and the ended ones do not
+    for (state, want) in [("approved", true), ("running", true), ("proposed", false), ("done", false), ("failed", false), ("cancelled", false)] {
+        let it = at(&r, ItemStatus::Doing);
+        plan_of(&root_linked(&r, &it), state);
+        add(&format!("a Plan {state} with no step going"), &it, want);
+    }
+    // a step of a Plan with a lần chạy going is `item_going`'s own rule, whatever the Plan's state says
+    let it = at(&r, ItemStatus::Doing);
+    let root = root_linked(&r, &it);
+    let plan = plan_of(&root, "proposed");
+    exec(&step_of("plan_id", &plan), "running");
+    add("a step of a Plan going", &it, true);
+    // the rows of every status the list holds carry the flag
+    let todo = at(&r, ItemStatus::Todo);
+    exec(&root_linked(&r, &todo), "running");
+    add("a Chưa giao Việc with a lần chạy going", &todo, true);
+    let review = at(&r, ItemStatus::Review);
+    add("a Chờ duyệt Việc with nothing", &review, false);
+
+    let (rows, cut) = r.t.store.phone_items(100).unwrap();
+    assert!(!cut);
+    for (name, id, want) in &cases {
+        let row = rows.iter().find(|i| &i.id == id).unwrap_or_else(|| panic!("{name}: not listed"));
+        assert_eq!(row.going, *want, "{name}: the row");
+        assert_eq!(r.t.store.phone_going(id).unwrap(), *want, "{name}: the close's read");
+        if r.t.store.item_going(id).unwrap() {
+            assert!(row.going, "{name}: going for the Desktop, so for the phone");
+        }
+    }
+    // the Desktop's close keeps V1-1's rule: a Plan between steps does not stop it
+    let it = at(&r, ItemStatus::Doing);
+    plan_of(&root_linked(&r, &it), "running");
+    assert!(r.t.store.phone_going(&it.id).unwrap());
+    assert_eq!(close(&r, &it).unwrap().status, ItemStatus::Done, "the two rules differ on purpose");
+    // an error: a Việc that is not there is not going
+    assert!(!r.t.store.phone_going("wi-none").unwrap());
+}
+
+/// A Lượt giao (a root Task) linked to the Việc, as `seed_link` does.
+fn root_linked(r: &Rig, it: &WorkItem) -> Task {
+    let t = root_with(r, "root");
+    seed_link(r, &it.id, &t.id);
+    t
+}
+
+fn root_with(r: &Rig, title: &str) -> Task {
+    r.t.create(&NewTask { title: title.into(), prompt: "p".into(), cwd: r.repo.to_string_lossy().into_owned(), repo: None, legacy: None, grant: None }).unwrap()
+}
+

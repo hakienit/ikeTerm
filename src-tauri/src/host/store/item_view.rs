@@ -5,7 +5,8 @@
 //! computed on read and never stored. The repo label (`repoId`) is left to the task layer, which reads files outside the mutex.
 use super::items::{clean_url, get, list_in};
 use super::*;
-use std::collections::HashMap;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 
 /// The chain of each Việc of `?1` (a JSON array of Việc ids): its linked roots and the steps of their runs and of their Plans.
 const CHAIN: &str = "roots AS (SELECT id AS root, work_item_id AS item FROM tasks WHERE work_item_id IN (SELECT value FROM json_each(?1))), \
@@ -255,7 +256,88 @@ fn capped<T>(mut v: Vec<T>, cap: usize) -> (Vec<T>, bool) {
     (v, more)
 }
 
+/// One Việc as a paired phone sees it (V1-6, Q13 = a): these seven fields and nothing else. Built only by `phone_items`, from the columns it
+/// selects: no other field of a Việc is ever read into it.
+#[derive(Serialize)]
+pub(in crate::host) struct PhoneItem {
+    pub id: String,
+    pub key: String,
+    pub title: String,
+    pub status: ItemStatus,
+    pub rev: u32,
+    pub newest: Option<PhoneNewest>,
+    pub going: bool,
+}
+
+#[derive(Serialize)]
+pub(in crate::host) struct PhoneNewest {
+    pub state: TaskObserved,
+}
+
+/// The ids of `ids` (a JSON array) that are going for the phone (D14): `item_going`'s three branches, a linked root's workflow run in `running`
+/// (also one waiting at a stage gate), or a linked root's Plan that is `approved` or `running` (also between two steps). A Plan in `proposed`
+/// runs nothing and only the Desktop moves it, so it does not count: it could keep a Việc from closing for ever. It reads ids and states only.
+fn phone_going_in(c: &Connection, ids: &str) -> Result<HashSet<String>, String> {
+    let sql = format!(
+        "WITH {CHAIN} \
+         SELECT ch.item FROM chain ch JOIN executions e ON e.task_id = ch.task WHERE e.observed IN ('starting', 'running') \
+         UNION SELECT r.item FROM roots r JOIN wf_runs w ON w.task_id = r.root WHERE w.state = 'running' \
+         UNION SELECT r.item FROM roots r JOIN plans p ON p.task_id = r.root WHERE p.state IN ('approved', 'running')"
+    );
+    Ok(rows(c, &sql, [ids], |r| r.get::<_, String>(0))?.into_iter().collect())
+}
+
 impl Store {
+    /// The Việc a phone lists: Đang làm and Chờ duyệt first, then Chưa giao, newest change first inside each group, at most `cap`; and whether any
+    /// was left out. Two statements under one hold, whatever the number of rows: the rows (the page is chosen first, then the newest Lượt giao is
+    /// read for those rows only), then which of them are going for the phone (D14).
+    pub(in crate::host) fn phone_items(&self, cap: u32) -> Result<(Vec<PhoneItem>, bool), String> {
+        let c = self.conn.lock().unwrap();
+        let sql = format!(
+            "SELECT p.id, p.key, p.title, p.status, p.rev, \
+                    (SELECT t.desired || char(31) || t.observed || char(31) || COALESCE({ROOT_RUN}, '') \
+                       FROM tasks t WHERE t.work_item_id = p.id ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1) \
+               FROM (SELECT id, key, title, status, rev, updated_at FROM work_items \
+                      WHERE status IN ('doing', 'review', 'todo') \
+                      ORDER BY CASE status WHEN 'todo' THEN 1 ELSE 0 END, updated_at DESC, id DESC \
+                      LIMIT ?1) p \
+              ORDER BY CASE p.status WHEN 'todo' THEN 1 ELSE 0 END, p.updated_at DESC, p.id DESC"
+        );
+        let found = rows(&c, &sql, params![cap.saturating_add(1)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, Option<String>>(5)?)))?;
+        let (found, cut) = capped(found, cap as usize);
+        let ids = serde_json::to_string(&found.iter().map(|f| f.0.as_str()).collect::<Vec<_>>()).map_err(|e| format!("host.db: {e}"))?;
+        let going = if found.is_empty() { HashSet::new() } else { phone_going_in(&c, &ids)? };
+        let items = found
+            .into_iter()
+            .map(|(id, key, title, status, rev, newest)| {
+                // "desired \x1f observed \x1f run id \x1f run state": the run part is empty for a root that has no run
+                let newest = newest
+                    .map(|n| {
+                        let mut p = n.splitn(4, '\u{1f}');
+                        let (desired, observed, _, run) = (p.next().unwrap_or_default(), p.next().unwrap_or_default(), p.next(), p.next());
+                        effective_state(desired, observed, run).map(|state| PhoneNewest { state })
+                    })
+                    .transpose()?;
+                Ok(PhoneItem {
+                    going: going.contains(&id),
+                    status: ItemStatus::parse(&status).ok_or_else(|| unknown("a Việc status"))?,
+                    rev: u32::try_from(rev).map_err(|_| unknown("a Việc revision"))?,
+                    id,
+                    key,
+                    title,
+                    newest,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok((items, cut))
+    }
+
+    /// D14: whether the phone may not close this Việc now because work of it is open. The same statement as the list's (`phone_going_in`).
+    pub(in crate::host) fn phone_going(&self, item_id: &str) -> Result<bool, String> {
+        let ids = serde_json::to_string(&[item_id]).map_err(|e| format!("host.db: {e}"))?;
+        Ok(phone_going_in(&self.conn.lock().unwrap(), &ids)?.contains(item_id))
+    }
+
     /// A page of cards, newest change first, from one hold of the store. The Việc's text is left out and its repo label is not computed (the task
     /// layer reads files, outside the mutex). At most `limit` cards.
     pub(in crate::host) fn item_board(&self, status: Option<ItemStatus>, parent: Option<&str>, limit: u32, before: Option<&str>) -> Result<Vec<ItemCard>, String> {

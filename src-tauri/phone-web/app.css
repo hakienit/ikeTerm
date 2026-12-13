@@ -240,6 +240,11 @@ pre.detail {
   font: 13px/1.4 ui-monospace, monospace;
   color: var(--muted-foreground);
 }
+/* a Việc's key beside its title, as the monospace of a detail box */
+.viec-key {
+  font: 13px ui-monospace, monospace;
+  color: var(--muted-foreground);
+}
 ul li small {
   color: var(--muted-foreground);
   display: block;
