@@ -564,3 +564,32 @@ test("a review from a host that sends no push address shows none and sends no re
   await expect(dlg).toContainText("Đã tạo PR từ nhánh ikt/fix-login.");
   expect((await callsTo(page, "host_review_pr_create"))[0].args).not.toHaveProperty("remote");
 });
+
+// V1-4, AC35: an approved gate with `pushed` set, not pushing, no error is done whatever its address says; the link shows only for an http(s) address.
+test("a done push gate shows its done message, and its link only when it has an address", async ({ page }) => {
+  await openRun(page, [stagePushGate()]);
+  const dialog = await openDialog(page);
+  const done = (push: Record<string, any>) =>
+    hostChanges(
+      page,
+      "gate.pushed",
+      stagePushGate(
+        { state: "approved", decidedBy: "desktop", decidedAt: "2026-12-10T10:05:00Z" },
+        { pushed: "abc1234def5678abc1234def5678abc1234def56", pushing: false, ...push },
+      ),
+    );
+  // no address at all, then an empty one, then one that is not http(s): the message, never a link
+  for (const push of [{}, { url: "" }, { url: "javascript:alert(1)" }]) {
+    await done(push);
+    await expect(dialog.getByTestId("push-gate-done")).toBeVisible();
+    await expect(dialog.getByTestId("push-gate-link")).toHaveCount(0);
+  }
+  expect(await callsTo(page, "plugin:opener|open_url")).toEqual([]);
+  // an https address: both, and the link opens exactly that address
+  const url = "https://github.com/acme/app/pull/7";
+  await done({ url });
+  await expect(dialog.getByTestId("push-gate-done")).toBeVisible();
+  await dialog.getByTestId("push-gate-link").click();
+  await expect.poll(async () => (await callsTo(page, "plugin:opener|open_url")).length).toBe(1);
+  expect((await callsTo(page, "plugin:opener|open_url"))[0].args).toMatchObject({ url });
+});

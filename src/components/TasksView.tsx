@@ -24,6 +24,9 @@ import { tabDir } from "@/lib/worktrees";
 import { assignKey, type Ticket, type TicketDetail, type TicketScope, type TicketSource } from "@/lib/tickets";
 import { safeUrl } from "@/lib/trace";
 import { readTicket, useTickets } from "@/lib/useTickets";
+import { useViecCaps, useViecConsumer } from "@/lib/useViec";
+import { ViecView } from "@/components/viec/ViecView";
+import { ImportDialog, type ImportRow } from "@/components/viec/ViecDialogs";
 import { cn } from "@/lib/utils";
 import { basename } from "@/lib/worktrees";
 
@@ -84,6 +87,75 @@ function StatePill({ state }: { state: string }) {
 const wikiLinks = (text: string) =>
   text.replace(/\[([^\]|\n]+)\|(https?:[^\]\s]+)\]/g, "[$1]($2)").replace(/^h([1-6])\.\s+/gm, (_, n: string) => `${"#".repeat(Math.min(6, Number(n) + 2))} `);
 
+/** A session that runs in its own folder and no ticket is linked to: with a ticket to link it to, from the list of tickets without a session. */
+function LooseSessions({
+  loose,
+  toLink,
+  idOf,
+  onLink,
+  viec,
+}: {
+  loose: Session[];
+  toLink: Card[];
+  idOf: (t: Ticket) => string;
+  onLink: (session: Session, ticket: Ticket, repo: string) => void;
+  viec: boolean;
+}) {
+  const [linking, setLinking] = useState<{ key: string; ticket: string } | null>(null);
+  return (
+    <div role="region" aria-label={viec ? tr("Phiên chưa gắn ticket") : tr("Phiên chưa gắn việc")} className="rounded-xl bg-card/60 p-1.5">
+      <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
+        {viec ? tr("Phiên chưa gắn ticket") : tr("Phiên chưa gắn việc")}
+        <span className="ml-auto font-normal text-muted-foreground">{loose.length}</span>
+      </h3>
+      {loose.length === 0 && (
+        <Surface tone="dashed" className="rounded-lg px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
+          {viec ? tr("Mọi phiên đã gắn ticket.") : tr("Mọi phiên đã gắn việc.")}
+        </Surface>
+      )}
+      {loose.map((x) => (
+        <Surface as="article" key={x.key} aria-label={x.title} className="mb-1.5 grid min-w-0 gap-1 rounded-lg px-2.5 py-2 text-xs">
+          {/* min-w-0: a flex child keeps its text's width unless told it may shrink, so the name could not be cut */}
+          <span className="flex min-w-0 items-center gap-2" title={x.title}>
+            <span aria-hidden className={cn("size-2 shrink-0 rounded-full", x.waiting ? "bg-state-waiting" : "bg-state-busy")} />
+            <b className="min-w-0 truncate text-(length:--text-compact)">{x.title}</b>
+          </span>
+          <span className="text-(length:--text-caption) text-muted-foreground">
+            {x.repo ? basename(x.repo) : basename(x.cwd)} · {x.kind === "tab" ? tr("tab") : tr("nền")}
+          </span>
+          {linking?.key === x.key ? (
+            <span className="grid gap-1.5">
+              <PickSelect
+                label={viec ? tr("Ticket để gắn") : tr("Việc để gắn")}
+                value={linking.ticket}
+                placeholder={viec ? tr("Chọn ticket…") : tr("Chọn việc…")}
+                onChange={(v) => setLinking({ key: x.key, ticket: v })}
+                options={toLink.map((c) => [idOf(c.ticket), `${c.ticket.key} ${c.ticket.title}`] as const)}
+              />
+              <Button
+                size="xs"
+                className="w-fit"
+                disabled={!linking.ticket}
+                onClick={() => {
+                  const c = toLink.find((k) => idOf(k.ticket) === linking.ticket);
+                  if (c) onLink(x, c.ticket, x.repo ?? c.repo);
+                  setLinking(null);
+                }}
+              >
+                {tr("Gắn")}
+              </Button>
+            </span>
+          ) : (
+            <Button size="xs" variant="outline" className="w-fit" disabled={toLink.length === 0} onClick={() => setLinking({ key: x.key, ticket: "" })}>
+              {viec ? tr("Gắn vào ticket…") : tr("Gắn vào việc…")}
+            </Button>
+          )}
+        </Surface>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The tasks of the user, as in Orca's Tasks page: open tickets of Jira, GitHub and GitLab, each with a way to give it to an
  * agent. It reads with the tools of Settings › Integrations and the signed-in gh and glab, and never writes to them.
@@ -111,9 +183,15 @@ export function TasksView({
   const [scope, setScope] = useState<TicketScope>("assigned");
   const [sources, setSources] = useState<Record<TicketSource, boolean>>({ jira: true, linear: true, github: true, gitlab: true });
   const [repoFilter, setRepoFilter] = useState("");
+  // A host with Việc: the board is the Việc screen. "Ready" and "not ready" both count (a launch that remembers the host included).
+  const caps = useViecCaps();
+  const viec = caps === "ready" || caps === "notReady";
+  useViecConsumer();
+  // chosen once, while caps may still be unknown: the saved value decides; with none, the board when this Desktop remembers a host with Việc
   const [layout, setLayout] = useState<"list" | "board">(() => {
     try {
-      return localStorage.getItem(LAYOUT_KEY) === "board" ? "board" : "list";
+      const saved = localStorage.getItem(LAYOUT_KEY);
+      return saved === "board" || saved === "list" ? saved : localStorage.getItem("iketerm.viecSeen") === "1" ? "board" : "list";
     } catch {
       return "list";
     }
@@ -127,7 +205,8 @@ export function TasksView({
     }
   };
   const [needOnly, setNeedOnly] = useState(false);
-  const [linking, setLinking] = useState<{ key: string; ticket: string } | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [importing, setImporting] = useState<{ rows: ImportRow[]; back: HTMLElement | null } | null>(null);
   const { tickets, errors, loading, at, reload, more, loadMore } = useTickets({ repos, jira, scope, active, monitors, lastRun });
   /** The repo a ticket belongs to: its own (GitHub, GitLab), or the one a Jira project was last given in. Null: not known yet. */
   const knownRepo = (t: Ticket): string | null => t.repo ?? assigns.jiraRepo[jiraProject(t.key) ?? ""] ?? null;
@@ -139,7 +218,7 @@ export function TasksView({
   };
   const shown = tickets.filter((t) => sources[t.source] && (!repoFilter || repoOf(t) === repoFilter));
   const read = at !== null;
-  useEffect(() => onCount?.(read ? shown.length : null), [read, shown.length]);
+  useEffect(() => onCount?.(read && !viec ? shown.length : null), [read, shown.length, viec]);
   const [pick, setPick] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   // The end of the list in sight asks for the next page, while the lists may hold more.
@@ -212,6 +291,15 @@ export function TasksView({
   const text = detail && current && detail.id === idOf(current) ? detail : null;
   const currentCard = current ? cards.find((c) => idOf(c.ticket) === idOf(current) && c.repo === repoOf(current)) : undefined;
   const currentJob = currentCard?.job ? jobView(currentCard.job, jobRuns) : null;
+  const rowOf = (t: Ticket): ImportRow => ({ id: idOf(t), ticket: t, card: cards.find((c) => idOf(c.ticket) === idOf(t) && c.repo === repoOf(t)) ?? null });
+  const togglePick = (id: string, on: boolean) =>
+    setPicked((p) => {
+      const next = new Set(p);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  const pickedCount = shown.filter((t) => picked.has(idOf(t))).length;
 
   return (
     <div className="@container">
@@ -223,21 +311,26 @@ export function TasksView({
             : "@3xl:grid-cols-[12rem_minmax(0,1fr)]",
         )}
       >
-        <Surface as="aside" size="lg" aria-label={tr("Bộ lọc việc")} className="flex flex-col gap-1.5 text-xs @3xl:sticky @3xl:top-[3.25rem]">
-          <b className="px-1 text-sm">{tr("Việc")}</b>
+        <Surface
+          as="aside"
+          size="lg"
+          aria-label={viec ? tr("Bộ lọc ticket") : tr("Bộ lọc việc")}
+          className="flex flex-col gap-1.5 text-xs @3xl:sticky @3xl:top-[3.25rem]"
+        >
+          <b className="px-1 text-sm">{viec ? tr("Ticket") : tr("Việc")}</b>
           <Segmented
             value={layout}
             onChange={pickLayout}
-            label={tr("Cách xem việc")}
+            label={viec ? tr("Ticket hay Việc") : tr("Cách xem việc")}
             options={
               [
-                ["list", tr("Danh sách")],
-                ["board", tr("Bảng")],
+                ["list", viec ? tr("Ticket") : tr("Danh sách")],
+                ["board", viec ? tr("Việc") : tr("Bảng")],
               ] as const
             }
             className="mt-1"
           />
-          {layout === "board" && (
+          {(viec ? layout === "list" : layout === "board") && (
             <Button
               size="xs"
               variant="outline"
@@ -246,54 +339,58 @@ export function TasksView({
               title={boardRepo ? undefined : tr("Chọn một repo để khai cột.")}
               onClick={() => setEditing(true)}
             >
-              {tr("Cột…")}
+              {viec ? tr("Cột ticket…") : tr("Cột…")}
             </Button>
           )}
-          {layout === "board" && (
+          {layout === "board" && !viec && (
             <Button size="xs" variant="outline" aria-pressed={needOnly} onClick={() => setNeedOnly(!needOnly)} className="mt-1 w-fit">
               {tr("Cần bạn")} · {needing(cards).length}
             </Button>
           )}
-          <Segmented
-            value={scope}
-            onChange={setScope}
-            label={tr("Phạm vi")}
-            options={SCOPES.map((s) => [s.id, tr(s.label)] as const)}
-            size="sm"
-            className="mt-3 w-full flex-col *:justify-start"
-          />
-          <span className="mt-3 px-1 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Nguồn")}</span>
-          {(Object.keys(SOURCE_NAME) as TicketSource[]).map((k) => (
-            <label key={k} className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-muted/50">
-              <Checkbox checked={sources[k]} onCheckedChange={(v) => setSources({ ...sources, [k]: v === true })} />
-              {SOURCE_NAME[k]} <span className="text-muted-foreground">{tickets.filter((t) => t.source === k).length}</span>
-            </label>
-          ))}
-          <span className="mt-3 px-1 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Repo")}</span>
-          <PickSelect
-            label={tr("Repo")}
-            value={repoFilter}
-            onChange={setRepoFilter}
-            options={[["", tr("Tất cả repo")], ...repos.map((r) => [r, basename(r)] as const)]}
-          />
-          <Button size="xs" variant="outline" className="mt-2 w-fit" onClick={() => void reload()} disabled={loading}>
-            <RefreshCw data-icon="inline-start" className={cn(loading && "animate-spin")} />
-            {tr("Tải lại")}
-          </Button>
-          <span className="px-1 text-(length:--text-caption) text-muted-foreground">
-            {at ? tr("Đọc lúc {time}. Tự đọc lại khi Monitor issue của repo chạy.", { time: new Date(at).toLocaleTimeString() }) : tr("Chưa đọc.")}
-          </span>
+          {(!viec || layout === "list") && (
+            <>
+              <Segmented
+                value={scope}
+                onChange={setScope}
+                label={tr("Phạm vi")}
+                options={SCOPES.map((s) => [s.id, tr(s.label)] as const)}
+                size="sm"
+                className="mt-3 w-full flex-col *:justify-start"
+              />
+              <span className="mt-3 px-1 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Nguồn")}</span>
+              {(Object.keys(SOURCE_NAME) as TicketSource[]).map((k) => (
+                <label key={k} className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-muted/50">
+                  <Checkbox checked={sources[k]} onCheckedChange={(v) => setSources({ ...sources, [k]: v === true })} />
+                  {SOURCE_NAME[k]} <span className="text-muted-foreground">{tickets.filter((t) => t.source === k).length}</span>
+                </label>
+              ))}
+              <span className="mt-3 px-1 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">{tr("Repo")}</span>
+              <PickSelect
+                label={tr("Repo")}
+                value={repoFilter}
+                onChange={setRepoFilter}
+                options={[["", tr("Tất cả repo")], ...repos.map((r) => [r, basename(r)] as const)]}
+              />
+              <Button size="xs" variant="outline" className="mt-2 w-fit" onClick={() => void reload()} disabled={loading}>
+                <RefreshCw data-icon="inline-start" className={cn(loading && "animate-spin")} />
+                {tr("Tải lại")}
+              </Button>
+              <span className="px-1 text-(length:--text-caption) text-muted-foreground">
+                {at ? tr("Đọc lúc {time}. Tự đọc lại khi Monitor issue của repo chạy.", { time: new Date(at).toLocaleTimeString() }) : tr("Chưa đọc.")}
+              </span>
+            </>
+          )}
         </Surface>
 
         {layout === "list" && (
           <>
-            <section aria-label={tr("Danh sách việc")} className="flex min-w-0 flex-col gap-1">
+            <section aria-label={viec ? tr("Danh sách ticket") : tr("Danh sách việc")} className="flex min-w-0 flex-col gap-1">
               <InputGroup className="sticky top-[3.25rem] z-10 mb-1 rounded-lg bg-card shadow-[0_-12px_0_var(--background)]">
                 <InputGroupAddon>
                   <Search />
                 </InputGroupAddon>
                 <InputGroupInput
-                  aria-label={tr("Tìm việc")}
+                  aria-label={viec ? tr("Tìm ticket") : tr("Tìm việc")}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={tr("Tìm theo mã hoặc tiêu đề")}
@@ -303,6 +400,17 @@ export function TasksView({
                   {listed.length}
                 </InputGroupAddon>
               </InputGroup>
+              {viec && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="mb-1 w-fit"
+                  disabled={pickedCount === 0}
+                  onClick={(e) => setImporting({ rows: shown.filter((t) => picked.has(idOf(t))).map(rowOf), back: e.currentTarget })}
+                >
+                  {tr("Nhập thành Việc… ({n})", { n: pickedCount })}
+                </Button>
+              )}
               {errors.map((e) => (
                 <Alert key={e} variant="error" className="text-xs text-state-error">
                   {e}
@@ -312,14 +420,18 @@ export function TasksView({
                 <Empty className="border p-4">
                   <EmptyDescription className="text-xs">
                     {query
-                      ? tr("Không việc nào khớp.")
-                      : tr("Không có việc nào. Cần Jira ở Cài đặt › Tích hợp, hoặc repo GitHub/GitLab có gh/glab đã đăng nhập.")}
+                      ? viec
+                        ? tr("Không ticket nào khớp.")
+                        : tr("Không việc nào khớp.")
+                      : viec
+                        ? tr("Không có ticket nào. Cần Jira ở Cài đặt › Tích hợp, hoặc repo GitHub/GitLab có gh/glab đã đăng nhập.")
+                        : tr("Không có việc nào. Cần Jira ở Cài đặt › Tích hợp, hoặc repo GitHub/GitLab có gh/glab đã đăng nhập.")}
                   </EmptyDescription>
                 </Empty>
               )}
               {listed.map((t) => {
                 const a = assignedTo(assigns, assignKey(repoOf(t), t.key));
-                return (
+                const row = (
                   <Button
                     key={idOf(t)}
                     type="button"
@@ -352,6 +464,18 @@ export function TasksView({
                     </span>
                   </Button>
                 );
+                return viec ? (
+                  <div key={idOf(t)} className="flex items-center gap-1.5">
+                    <Checkbox
+                      checked={picked.has(idOf(t))}
+                      onCheckedChange={(v) => togglePick(idOf(t), v === true)}
+                      aria-label={tr("Chọn {key}", { key: t.key })}
+                    />
+                    <div className="min-w-0 flex-1">{row}</div>
+                  </div>
+                ) : (
+                  row
+                );
               })}
               {more && !q && (
                 <div ref={sentinel} className="py-3 text-center text-(length:--text-caption) text-muted-foreground">
@@ -362,11 +486,11 @@ export function TasksView({
 
             <Surface
               as="section"
-              aria-label={tr("Chi tiết việc")}
+              aria-label={viec ? tr("Chi tiết ticket") : tr("Chi tiết việc")}
               className="flex min-w-0 flex-col overflow-hidden @3xl:col-start-2 @5xl:sticky @5xl:top-[3.25rem] @5xl:col-start-3 @5xl:row-start-1 @5xl:max-h-[calc(100vh-10.5rem)]"
             >
               {!current ? (
-                <p className="p-4 text-xs text-muted-foreground">{tr("Chọn một việc ở bên trái.")}</p>
+                <p className="p-4 text-xs text-muted-foreground">{viec ? tr("Chọn một ticket ở bên trái.") : tr("Chọn một việc ở bên trái.")}</p>
               ) : (
                 <>
                   <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
@@ -443,13 +567,19 @@ export function TasksView({
                     <Button size="sm" onClick={() => onAssign(current, text?.value ?? null, repoOf(current))}>
                       {given ? tr("Giao lại…") : tr("Giao cho agent…")}
                     </Button>
+                    {viec && (
+                      <Button size="sm" variant="outline" onClick={(e) => setImporting({ rows: [rowOf(current)], back: e.currentTarget })}>
+                        {tr("Nhập thành Việc…")}
+                      </Button>
+                    )}
                   </div>
                 </>
               )}
             </Surface>
           </>
         )}
-        {layout === "board" && (
+        {layout === "board" && viec && <ViecView repos={repos} loose={<LooseSessions loose={loose} toLink={toLink} idOf={idOf} onLink={onLink} viec />} />}
+        {layout === "board" && !viec && (
           <section
             aria-label={tr("Bảng việc")}
             style={{ ["--cols" as string]: columns.length }}
@@ -460,56 +590,7 @@ export function TasksView({
                 {e}
               </Surface>
             ))}
-            <div role="region" aria-label={tr("Phiên chưa gắn việc")} className="rounded-xl bg-card/60 p-1.5">
-              <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
-                {tr("Phiên chưa gắn việc")}
-                <span className="ml-auto font-normal text-muted-foreground">{loose.length}</span>
-              </h3>
-              {loose.length === 0 && (
-                <Surface tone="dashed" className="rounded-lg px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
-                  {tr("Mọi phiên đã gắn việc.")}
-                </Surface>
-              )}
-              {loose.map((x) => (
-                <Surface as="article" key={x.key} aria-label={x.title} className="mb-1.5 grid min-w-0 gap-1 rounded-lg px-2.5 py-2 text-xs">
-                  {/* min-w-0: a flex child keeps its text's width unless told it may shrink, so the name could not be cut */}
-                  <span className="flex min-w-0 items-center gap-2" title={x.title}>
-                    <span aria-hidden className={cn("size-2 shrink-0 rounded-full", x.waiting ? "bg-state-waiting" : "bg-state-busy")} />
-                    <b className="min-w-0 truncate text-(length:--text-compact)">{x.title}</b>
-                  </span>
-                  <span className="text-(length:--text-caption) text-muted-foreground">
-                    {x.repo ? basename(x.repo) : basename(x.cwd)} · {x.kind === "tab" ? tr("tab") : tr("nền")}
-                  </span>
-                  {linking?.key === x.key ? (
-                    <span className="grid gap-1.5">
-                      <PickSelect
-                        label={tr("Việc để gắn")}
-                        value={linking.ticket}
-                        placeholder={tr("Chọn việc…")}
-                        onChange={(v) => setLinking({ key: x.key, ticket: v })}
-                        options={toLink.map((c) => [idOf(c.ticket), `${c.ticket.key} ${c.ticket.title}`] as const)}
-                      />
-                      <Button
-                        size="xs"
-                        className="w-fit"
-                        disabled={!linking.ticket}
-                        onClick={() => {
-                          const c = toLink.find((k) => idOf(k.ticket) === linking.ticket);
-                          if (c) onLink(x, c.ticket, x.repo ?? c.repo);
-                          setLinking(null);
-                        }}
-                      >
-                        {tr("Gắn")}
-                      </Button>
-                    </span>
-                  ) : (
-                    <Button size="xs" variant="outline" className="w-fit" disabled={toLink.length === 0} onClick={() => setLinking({ key: x.key, ticket: "" })}>
-                      {tr("Gắn vào việc…")}
-                    </Button>
-                  )}
-                </Surface>
-              ))}
-            </div>
+            <LooseSessions loose={loose} toLink={toLink} idOf={idOf} onLink={onLink} viec={false} />
             {columns.map((col) => {
               const list = visibleCards.filter((c) => colOf(c).id === col.id);
               const h = col.handler;
@@ -629,6 +710,18 @@ export function TasksView({
           </section>
         )}
       </div>
+      {importing && (
+        <ImportDialog
+          rows={importing.rows}
+          repos={repos}
+          off={caps !== "ready"}
+          returnTo={importing.back}
+          onClose={() => {
+            setImporting(null);
+            setPicked(new Set());
+          }}
+        />
+      )}
       {editing && boardRepo && (
         <BoardColumnsDialog
           repo={boardRepo}

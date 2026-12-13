@@ -48,7 +48,12 @@ eq(pushStatus(gate("pending", { blocked: "core.worktree" })), "blocked", "blocke
 eq(pushStatus(gate("approved")), "pushing", "approved with no link and no error: pushing");
 eq(pushStatus(gate("approved", { pushing: true, error: "old" })), "pushing", "pushing wins over an old error");
 eq(pushStatus(gate("approved", { error: "the host could not push: x" })), "failed", "failed");
-eq(pushStatus(gate("approved", { url: "https://x/pull/1" })), "done", "done");
+eq(pushStatus(gate("approved", { pushed: "a1b2c3d", url: "https://x/pull/1" })), "done", "done");
+eq(pushStatus(gate("approved", { pushed: "a1b2c3d" })), "done", "done with no address");
+eq(pushStatus(gate("approved", { pushed: "a1b2c3d", url: "" })), "done", "done with an empty address");
+eq(pushStatus(gate("approved", { url: "https://x/pull/1" })), "pushing", "an address alone is not done");
+eq(pushStatus(gate("approved", { pushed: "a1b2c3d", pushing: true })), "pushing", "pushed but still pushing");
+eq(pushStatus(gate("approved", { pushed: "a1b2c3d", error: "e" })), "failed", "pushed with an error and not pushing");
 eq(pushStatus(gate("rejected")), "rejected", "rejected");
 eq(["pending", "blocked", "approved", "rejected"].length, 4, "sanity");
 eq(
@@ -57,11 +62,13 @@ eq(
     gate("pending", { blocked: "x" }),
     gate("approved"),
     gate("approved", { error: "e" }),
+    gate("approved", { pushed: "p", url: "u" }),
+    gate("approved", { pushed: "p" }),
     gate("approved", { url: "u" }),
     gate("rejected"),
     gate("pending", null),
   ].map(pushOpen),
-  [true, true, true, true, false, false, false],
+  [true, true, true, true, false, false, true, false, false],
   "which gates still wait",
 );
 
@@ -113,7 +120,7 @@ eq(
 
 // lists
 const a = gate("pending", {}, { id: "a" });
-const done = gate("approved", { url: "u" }, { id: "d" });
+const done = gate("approved", { pushed: "p", url: "u" }, { id: "d" });
 eq(
   upsertGate([a], { ...a, state: "rejected" }).map((g) => g.state),
   ["rejected"],
@@ -127,10 +134,17 @@ eq(
 eq(
   heldGates(
     [a],
-    [gate("approved", { error: "x" }, { id: "f" }), gate("approved", { url: "u" }, { id: "d" }), gate("approved", null, { id: "n" }), { ...a }],
+    [
+      gate("approved", { error: "x" }, { id: "f" }),
+      gate("approved", { pushed: "p", url: "u" }, { id: "d" }),
+      gate("approved", { pushed: "p" }, { id: "e" }),
+      gate("approved", { url: "u" }, { id: "u" }),
+      gate("approved", null, { id: "n" }),
+      { ...a },
+    ],
   ).map((g) => g.id),
-  ["a", "f"],
-  "pending plus approved push gates with no link, once each",
+  ["a", "f", "u"],
+  "pending plus approved push gates not done (an address alone is not done), once each",
 );
 eq(
   mergeGates([done, a], [a]).map((g) => g.id),
@@ -143,7 +157,7 @@ eq(
   "an open one the host no longer lists is gone",
 );
 eq(
-  mergeGates([done], [{ ...done, push: push({ url: "u2" }) }]).map((g) => g.push?.url),
+  mergeGates([done], [{ ...done, push: push({ pushed: "p", url: "u2" }) }]).map((g) => g.push?.url),
   ["u2"],
   "the host's fresh copy wins",
 );

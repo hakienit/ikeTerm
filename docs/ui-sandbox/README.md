@@ -563,3 +563,7 @@ Status: `Specification` — ready for implementation. No code changes yet.
 `2026-12-10-push-gate.html`: H2b T2 (IKE-273). The stage footer of a push gate (status plus the button "Xem và duyệt push") and the dialog: address, branch, base, head, commits, changed paths with the CI mark, editable title and body, and the states pending, CI, blocked (Kiểm tra lại), pushing, failed (Thử lại) and done (the link). Status: Draft; built in the app without waiting (owner rule).
 
 `2026-12-10-read-fence.html`: H2c T2 (IKE-274). The Settings › Agent row "Thư mục run được đọc thêm": folder box, "Lưu thư mục", the built-in list (read only), the host's refusal, the ignored-entries note, the account-widens-fence warning, the no-fence text (sandbox off, Windows with "chưa kiểm"), and an older host (box disabled). Status: Draft; built in the app without waiting (owner rule).
+
+## Việc board (2026-12-13)
+
+`2026-12-13-viec-board.html`: V1-4 T-A (IKE-310). The Việc screen: board with the shared columns of Q7 b (Chưa giao, Đang làm, Chờ duyệt, Xong; Chờ xếp column on; Đã hủy filter), loose sessions first, cards with every mark (cần bạn reasons, blocked, cost "ước tính", Mở PR, actions menu), the detail dialog (Lượt giao with Bỏ nối, Lần chạy cost states, Plan, Gate, Quy trình, Pull request, Quyết định with the tamper-evident flag, collapsed Dòng thời gian, Xem thay đổi), create/edit form, block dialog, import from tickets, and the host-not-ready state. Status: Draft, waiting for the PM's look.

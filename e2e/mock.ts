@@ -231,6 +231,37 @@ export type Fake = {
   browserUrls?: Record<string, string>;
   /** [tab id, URL] of the browser page open when the app last died: what `browser_last_crash` answers. */
   browserCrash?: [string, string] | null;
+  /**
+   * V1-4 (docs/v1-4-desktop-board-spec.md 13.6): the Việc this machine's host holds. Absent: a host without the caps (board, detail and events
+   * answer `null`, every other `host_item_*` and `host_audit_*` throws `{ code: "host_too_old" }`). A test that changes it at run time passes the whole
+   * object to `setFake` (a shallow assign) or a patch to `setViec`.
+   */
+  viec?: {
+    /** ItemCard[]: `host_item_board { status?, limit = 50, before? }` answers the cards of that status, in array order, after the card `before`. */
+    cards: any[];
+    /** Every board and list page is cut after this many cards, with `next` = the last id. */
+    cut?: number;
+    /** ItemDetailOk by Việc id; absent ones are built from the card on the first `host_item_detail` or `host_item_link`, then stored. */
+    details?: Record<string, any>;
+    /** Event lines by Việc id, any order; `host_item_events` answers newest first by `seq`. */
+    events?: Record<string, any[]>;
+    /** Audit rows by Việc id, or `target:<id>`; `host_audit_list` answers newest first by `num`. */
+    audit?: Record<string, { rows: any[]; flag: any }>;
+    /** `host_audit_list` throws `{ code: "host_too_old" }`. */
+    auditOff?: boolean;
+    /** `host_audit_list` answers this many milliseconds late, so a test can act while a read is going. */
+    auditDelayMs?: number;
+    /** `host_item_detail` answers this many milliseconds late, with the copy it held when it was called. */
+    detailDelayMs?: number;
+    /** By command name: the next call of it throws this, once. "host_item_board:<status>" fails only the next board call with that `status`. */
+    fail?: Record<string, { code: string; message: string }>;
+    /** Every `host_item_*` and `host_audit_*` throws `{ code: down, message }`. */
+    down?: "no_host" | "host_stopping";
+    /** Every `host_item_board` throws `{ code: "internal", message }` (object) or the bare string "boom" (string). */
+    internal?: "object" | "string";
+    /** `host_item_board` answers `null`. */
+    board?: "null";
+  };
 };
 
 /** `secret_store`'s state (spec H4 10.4) and what "Thử lại" turns it into. */
@@ -337,7 +368,205 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       if (!q) throw "this host has no proposal queue yet";
       return q;
     };
+    // V1-4: the Việc of this machine's host. Answers are cloned, as Tauri serialises them. Writes change `state.viec` (13.6); the mock checks no pair of statuses.
+    let viecSeq = 900;
+    const clone = (x: any) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+    const err = (code: string, message: string) => ({ code, message });
+    /** What a `host_item_*` or `host_audit_*` call meets before its own answer: no caps, then down, internal, null, fail (each fail key is used once). */
+    const viecGate = (cmd: string, status?: string): "null" | undefined => {
+      const v = state.viec;
+      if (!v) {
+        if (cmd === "host_item_board" || cmd === "host_item_detail" || cmd === "host_item_events") return "null";
+        throw err("host_too_old", "this host has no work items");
+      }
+      if (v.down) throw err(v.down, `host is ${v.down}`);
+      if (cmd === "host_item_board") {
+        if (v.internal === "string") throw "boom";
+        if (v.internal === "object") throw err("internal", "boom");
+        if (v.board === "null") return "null";
+      }
+      for (const key of status ? [`${cmd}:${status}`, cmd] : [cmd]) {
+        if (v.fail?.[key]) {
+          const e = v.fail[key];
+          delete v.fail[key];
+          throw e;
+        }
+      }
+      return undefined;
+    };
+    const cardOf = (id: string) => {
+      const c = state.viec.cards.find((x: any) => x.item.id === id);
+      if (!c) throw err("not_found", `no item ${id}`);
+      return c;
+    };
+    const detailOf = (id: string) => {
+      const v = state.viec;
+      v.details ??= {};
+      return (v.details[id] ??= { card: cardOf(id), tasks: [], runs: [], plans: [], gates: [], wfruns: [], prs: [], diffTask: null, cut: [] });
+    };
+    /** The card changed by a write: a stored detail that holds another copy of it follows. */
+    const touched = (card: any) => {
+      const d = state.viec.details?.[card.item.id];
+      if (d?.card && d.card !== card) Object.assign(d.card.item, card.item);
+      return { item: clone(card.item) };
+    };
+    /** A page of the cards of one status after `before`, as the board and the list slice it. */
+    const viecPage = (a: any) => {
+      const v = state.viec;
+      const all = v.cards.filter((c: any) => !a.status || c.item.status === a.status);
+      const from = a.before ? all.findIndex((c: any) => c.item.id === a.before) + 1 : 0;
+      const rest = a.before && from === 0 ? [] : all.slice(from);
+      const size = Math.min(a.limit ?? 50, v.cut ?? Infinity);
+      const page = rest.slice(0, size);
+      return { page, next: v.cut !== undefined && rest.length > size ? page[page.length - 1].item.id : undefined };
+    };
+    /** Rows newest first by `key`, those before the cursor, at most `limit`; `next` = the last row's key when more remain. */
+    const rowsPage = (rows: any[], key: string, a: any) => {
+      const sorted = [...rows].sort((x, y) => y[key] - x[key]).filter((r) => a.before === undefined || a.before === null || r[key] < a.before);
+      const page = sorted.slice(0, a.limit ?? 50);
+      return { page, next: sorted.length > page.length ? page[page.length - 1][key] : undefined };
+    };
+    const A = (a: any) => a?.args ?? {};
+    const viecHandlers: Record<string, (a: any) => unknown> = {
+      host_item_board: (a) => {
+        const { status } = A(a);
+        if (viecGate("host_item_board", status) === "null") return null;
+        const { page, next } = viecPage(A(a));
+        return clone({ cards: page, ...(next ? { next } : {}) });
+      },
+      host_item_list: (a) => {
+        viecGate("host_item_list");
+        const { page, next } = viecPage(A(a));
+        return clone({ items: page.map((c: any) => c.item), ...(next ? { next } : {}) });
+      },
+      host_item_get: (a) => {
+        viecGate("host_item_get");
+        return { item: clone(cardOf(A(a).id).item) };
+      },
+      host_item_detail: async (a) => {
+        if (viecGate("host_item_detail") === "null") return null;
+        const answer = clone(detailOf(A(a).id));
+        if (state.viec.detailDelayMs) await new Promise((r) => setTimeout(r, state.viec.detailDelayMs));
+        return answer;
+      },
+      host_item_events: (a) => {
+        if (viecGate("host_item_events") === "null") return null;
+        const { page, next } = rowsPage(state.viec.events?.[A(a).item] ?? [], "seq", A(a));
+        return clone({ events: page, ...(next !== undefined ? { next } : {}) });
+      },
+      host_item_create: (a) => {
+        viecGate("host_item_create");
+        const f = A(a);
+        const n = ++viecSeq;
+        const now = "2026-12-13T10:00:00Z";
+        const item = {
+          id: `wi-${n}`,
+          key: `VIEC-${n}`,
+          type: f.type,
+          parent: f.parent ?? null,
+          title: f.title,
+          description: f.description ?? "",
+          criteria: f.criteria ?? "",
+          status: f.status ?? "backlog",
+          rev: 1,
+          priority: f.priority ?? 0,
+          labels: f.labels ?? [],
+          assignee: f.assignee ?? null,
+          source: f.source ? { tracker: f.source.tracker, key: f.source.key, url: f.source.url ?? null } : null,
+          blocked: false,
+          blockedReason: null,
+          repo: f.repo ?? null,
+          repoId: f.repo ?? null,
+          decidedBy: "desktop",
+          deciderId: "d1",
+          decidedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const card = { item, newest: null, linked: 0, needsYou: false, why: [], cost: { usd: 0, runs: 0, costed: 0, pruned: 0 }, pr: null };
+        state.viec.cards.push(card);
+        return { item: clone(item) };
+      },
+      host_item_edit: (a) => {
+        viecGate("host_item_edit");
+        const { id, clear, ...f } = A(a);
+        const card = cardOf(id);
+        for (const [k, val] of Object.entries(f)) {
+          card.item[k] = k === "source" && val ? { tracker: (val as any).tracker, key: (val as any).key, url: (val as any).url ?? null } : val;
+        }
+        for (const k of clear ?? []) card.item[k] = null;
+        card.item.rev += 1;
+        return touched(card);
+      },
+      host_item_move: (a) => {
+        viecGate("host_item_move");
+        const card = cardOf(A(a).id);
+        card.item.status = A(a).to;
+        card.item.rev += 1;
+        return touched(card);
+      },
+      host_item_close: (a) => {
+        viecGate("host_item_close");
+        const card = cardOf(A(a).id);
+        card.item.status = "done";
+        card.item.rev += 1;
+        return touched(card);
+      },
+      host_item_block: (a) => {
+        viecGate("host_item_block");
+        const card = cardOf(A(a).id);
+        card.item.blocked = !!A(a).blocked;
+        card.item.blockedReason = A(a).blocked ? (A(a).reason ?? null) : null;
+        return touched(card);
+      },
+      // the Lượt giao joins the detail of the Việc, which is built first when it is not there yet
+      host_item_link: (a) => {
+        viecGate("host_item_link");
+        const { item, task } = A(a);
+        const d = detailOf(item);
+        const t = (state.hostTasks ?? []).find((x: any) => x.id === task);
+        d.tasks.push({
+          id: task,
+          title: t?.title ?? task,
+          desired: "active",
+          state: t?.observed ?? "new",
+          createdAt: "2026-12-13T10:00:00Z",
+          updatedAt: "2026-12-13T10:00:00Z",
+        });
+        cardOf(item).linked += 1;
+        return touched(cardOf(item));
+      },
+      host_item_unlink: (a) => {
+        viecGate("host_item_unlink");
+        const { task } = A(a);
+        const held = Object.entries(state.viec.details ?? {}).find(([, d]: any) => d.tasks.some((x: any) => x.id === task));
+        if (!held) throw err("not_found", `task ${task} is not linked`);
+        (held[1] as any).tasks = (held[1] as any).tasks.filter((x: any) => x.id !== task);
+        const card = state.viec.cards.find((c: any) => c.item.id === held[0]);
+        if (card) card.linked -= 1;
+        return null;
+      },
+      host_audit_list: async (a) => {
+        viecGate("host_audit_list");
+        if (state.viec.auditOff) throw err("host_too_old", "this host keeps no audit trail");
+        const { item, target } = A(a);
+        const set = state.viec.audit?.[item ?? `target:${target}`];
+        const { page, next } = rowsPage(set?.rows ?? [], "num", A(a));
+        const answer = clone({
+          rows: page,
+          ...(next !== undefined ? { next } : {}),
+          flag: set?.flag ?? { tamperEvident: true, reasons: [], keyKind: "keychain" },
+        });
+        if (state.viec.auditDelayMs) await new Promise((r) => setTimeout(r, state.viec.auditDelayMs));
+        return answer;
+      },
+      host_audit_verify: () => {
+        viecGate("host_audit_verify");
+        return { status: "ok", rows: 0, unchained: 0, ranges: [], limits: [], flag: { tamperEvident: true, reasons: [], keyKind: "keychain" } };
+      },
+    };
     const handlers: Record<string, (args: any) => unknown> = {
+      ...viecHandlers,
       load_config: () => ({
         presets: state.presets,
         worktreePostCreate: state.worktreePostCreate,
@@ -1445,6 +1674,11 @@ export function emit(page: Page, event: string, payload: unknown = null) {
 /** Changes fake data while the app runs. */
 export function setFake(page: Page, patch: Fake) {
   return page.evaluate((p) => Object.assign((window as any).__fake.state, p), patch);
+}
+
+/** Merges `patch` into the fake's `viec` (`setFake` would replace the whole object). */
+export function setViec(page: Page, patch: Partial<NonNullable<Fake["viec"]>>) {
+  return page.evaluate((p) => Object.assign(((window as any).__fake.state.viec ??= { cards: [] }), p), patch);
 }
 
 /** Lets a held update download finish. */

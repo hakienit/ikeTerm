@@ -9075,7 +9075,8 @@ test("confirming a status moves the card, and only that command ran", async ({ p
   expect((await callsTo(page, "monitor_exec")).some((c) => /^gh issue (comment|edit)|^glab issue note/.test(c.args.argv.join(" ")))).toBe(false);
 });
 
-test("a column set to run by itself acts when the tracker moves a ticket into its status, under its cap", async ({ page }) => {
+/** The scenario of T11. `extra` adds Fake fields to `boot`; `afterBoot` runs right after it (V1-4, AC29: the same body with the Việc screen open). */
+async function runAutoColumn(page: Page, extra: Fake = {}, afterBoot?: (page: Page) => Promise<void>) {
   test.setTimeout(75_000);
   const cols = [
     colOf("todo", "Chưa giao", { role: "todo", statuses: ["open"] }),
@@ -9115,7 +9116,9 @@ test("a column set to run by itself acts when the tracker moves a ticket into it
       events: [],
       inbox: [],
     }),
+    ...extra,
   });
+  await afterBoot?.(page);
   // the first read is only noted: nothing happens for tickets already in their status
   await expect
     .poll(async () => (await callsTo(page, "monitor_exec")).filter((c) => c.args.argv.slice(0, 3).join(" ") === "gh issue list").length, { timeout: 20000 })
@@ -9127,6 +9130,32 @@ test("a column set to run by itself acts when the tracker moves a ticket into it
   const saved = async () => JSON.parse((await callsTo(page, "assign_save")).at(-1)!.args.json);
   await expect.poll(async () => Object.values((await saved()).placed ?? {})).toEqual(["qa"]);
   expect((await saved()).assignments.filter((a: any) => a.auto).length).toBe(1);
+}
+
+test("a column set to run by itself acts when the tracker moves a ticket into its status, under its cap", async ({ page }) => {
+  await runAutoColumn(page);
+});
+
+test("a column set to run by itself acts the same on a host with Việc", async ({ page }) => {
+  const todo = {
+    item: { id: "wi-1", key: "VIEC-1", type: "task", title: "A work item", status: "todo", rev: 1, blocked: false, blockedReason: null, repo: null },
+    newest: null,
+    linked: 0,
+    needsYou: false,
+    why: [],
+    cost: { usd: 0, runs: 0, costed: 0, pruned: 0 },
+    pr: null,
+  };
+  // boot() keeps the Agents list layout, so no TasksView mounts unless the step opens the Việc tab on the board layout
+  await runAutoColumn(page, { viec: { cards: [todo] } }, async (p) => {
+    await p.evaluate(() => localStorage.setItem("iketerm.tasksLayout", "board"));
+    await p.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+    await p.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Việc", exact: true }).click();
+    await expect(p.getByTestId("viec-view")).toBeVisible({ timeout: 15000 });
+  });
+  // the auto-run opened a tab, which takes the app to Terminal (App.tsx:301); back in Agents the Việc screen is still there
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await expect(page.getByTestId("viec-view")).toBeVisible();
 });
 
 test("the Tasks list loads the next page when its end comes into view, the toolbar and search stay in sight, and a Jira ticket with no repo says so", async ({

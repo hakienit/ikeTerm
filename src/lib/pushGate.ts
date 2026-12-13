@@ -9,12 +9,15 @@ export type PushStatus = "pending" | "blocked" | "pushing" | "failed" | "done" |
 export const TITLE_MAX = 200;
 export const BODY_MAX = 16 * 1024;
 
-/** Where a push gate is; null for a gate that is no push gate. Approved with no link is "pushing" until the host says it failed. */
+/**
+ * Where a push gate is; null for a gate that is no push gate. Approved is "done" when `pushed` is set, nothing is pushing and there is no error
+ * (the address plays no part: a finished push may have none); else "pushing" while the host works or says nothing, "failed" with an error.
+ */
 export function pushStatus(g: Gate): PushStatus | null {
   const p = g.push;
   if (!p) return null;
   if (g.state === "rejected") return "rejected";
-  if (g.state === "approved") return p.url ? "done" : p.pushing || !p.error ? "pushing" : "failed";
+  if (g.state === "approved") return p.pushing ? "pushing" : p.error ? "failed" : p.pushed ? "done" : "pushing";
   return p.blocked ? "blocked" : "pending";
 }
 
@@ -84,10 +87,10 @@ const KEEP = 20;
 /** `gate` put in the list in place of the gate with its id, or first when new. */
 export const upsertGate = (list: Gate[], g: Gate): Gate[] => (list.some((x) => x.id === g.id) ? list.map((x) => (x.id === g.id ? g : x)) : [g, ...list]);
 
-/** The gates a host says need a look: pending ones, and push gates approved with no link yet (pushing or failed), each once. */
+/** The gates a host says need a look: pending ones, and push gates approved and not done yet (pushing or failed), each once. */
 export function heldGates(pending: Gate[], approved: Gate[]): Gate[] {
   const out = [...pending];
-  for (const g of approved) if (g.push && !g.push.url && !out.some((x) => x.id === g.id)) out.push(g);
+  for (const g of approved) if (g.push && pushStatus(g) !== "done" && !out.some((x) => x.id === g.id)) out.push(g);
   return out;
 }
 

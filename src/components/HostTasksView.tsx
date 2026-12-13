@@ -14,6 +14,8 @@ import { PickSelect } from "@/components/PickSelect";
 import { pickedText, useLeastBusy } from "@/lib/leastBusy";
 import { SandboxWarning } from "@/components/SandboxGuard";
 import { TaskReviewDialog } from "@/components/TaskReviewDialog";
+import { LinkDialog } from "@/components/viec/ViecDialogs";
+import { useViecCaps, useViecConsumer } from "@/lib/useViec";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { executionsOf } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
@@ -93,6 +95,11 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
   const [approving, setApproving] = useState<string | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  // a host with Việc: a root Lượt giao of this machine can be linked to one
+  const caps = useViecCaps();
+  useViecConsumer();
+  const [linking, setLinking] = useState<{ id: string; title: string; back: HTMLElement | null } | null>(null);
+  const [linkedTask, setLinkedTask] = useState<string | null>(null);
   const hostName = (id: string) => (id === LOCAL_HOST ? tr("Máy này") : (w.hosts.find((h) => h.id === id)?.name ?? id));
   const remote = w.hosts.filter((h) => h.id !== LOCAL_HOST);
   const current = w.hosts.find((h) => h.id === w.hostId);
@@ -176,11 +183,21 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
                     <p className="text-xs text-muted-foreground" data-testid="task-decided">
                       {decidedText(w.detail.task.decidedBy, w.detail.task.origin)}
                     </p>
+                    {linkedTask === w.detail.task.id && <p className="text-xs text-state-busy">{tr("Đã nối Lượt giao vào Việc.")}</p>}
                   </div>
                   <span className="ml-auto flex shrink-0 gap-1.5">
                     {w.detail.task.observed !== "running" && (
                       <Button size="xs" variant="outline" onClick={() => setReviewing(true)}>
                         {tr("Xem thay đổi")}
+                      </Button>
+                    )}
+                    {caps === "ready" && w.hostId === LOCAL_HOST && !w.detail.task.run && !w.detail.task.plan && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={(e) => (setLinkedTask(null), setLinking({ id: w.detail!.task.id, title: w.detail!.task.title, back: e.currentTarget }))}
+                      >
+                        {tr("Nối vào Việc…")}
                       </Button>
                     )}
                     {w.detail.task.observed === "running" ? (
@@ -262,6 +279,15 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
             )}
           </div>
         </div>
+      )}
+      {linking && (
+        <LinkDialog
+          link={{ kind: "task", task: linking }}
+          off={caps !== "ready"}
+          returnTo={linking.back}
+          onClose={() => setLinking(null)}
+          onDone={() => (setLinkedTask(linking.id), setLinking(null))}
+        />
       )}
       {reviewing && w.detail && <TaskReviewDialog hostId={w.hostId} hostName={hostName(w.hostId)} task={w.detail.task} onClose={() => setReviewing(false)} />}
       {approving && (

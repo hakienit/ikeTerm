@@ -1,0 +1,393 @@
+// The Việc screen: the board, the list and the backlog of this machine's host (docs/v1-4-desktop-board-spec.md 3.2, 3.3, 13.3). It takes the place of
+// the ticket board on a host that has Việc. Nothing is dragged: every move is by the card's menu and the keyboard. A card moves only when a read
+// of the host answers. Every text from the host is a JSX text child, never markup or a link.
+import { useState, type ReactNode } from "react";
+import { ExternalLink, MoreHorizontal, Plus, RefreshCw, TriangleAlert } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card as Surface } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
+import { PickSelect } from "@/components/PickSelect";
+import { usd } from "@/components/HostTimelineView";
+import { ViecDetail } from "@/components/viec/ViecDetail";
+import { BlockDialog, ViecForm } from "@/components/viec/ViecDialogs";
+import { NEED_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
+import { tr } from "@/lib/i18n";
+import { safeUrl } from "@/lib/trace";
+import { itemBlock, itemClose, itemMove, openLink, useViecBoard, useViecCaps, useViecPrefs } from "@/lib/useViec";
+import {
+  ITEM_STATUSES,
+  STATUS_WORD,
+  actionFor,
+  asHostError,
+  blockArgs,
+  boardColumns,
+  closeArgs,
+  filterCards,
+  moveArgs,
+  type ItemCard,
+  type ItemStatus,
+  type ItemTarget,
+  type WorkItem,
+} from "@/lib/viec";
+import { cn } from "@/lib/utils";
+import { basename } from "@/lib/worktrees";
+
+const OPEN: ItemStatus[] = ["todo", "doing", "review"];
+const MOVES: ItemStatus[] = ["todo", "doing", "review", "done", "cancelled"];
+
+type Act = { kind: "detail" } | { kind: "edit" } | { kind: "block" } | { kind: "unblock" } | { kind: "close" } | { kind: "move"; to: ItemTarget };
+
+/** One card: what the host says of a Việc, its newest Lượt giao, the "cần bạn" mark, its cost and its pull request. Reading only; the menu writes. */
+function ViecCard({
+  c,
+  off,
+  showStatus,
+  act,
+  onOpenPr,
+}: {
+  c: ItemCard;
+  off: boolean;
+  showStatus: boolean;
+  act: (a: Act, c: ItemCard, from: HTMLElement | null) => void;
+  onOpenPr: (url: string) => void;
+}) {
+  const it = c.item;
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const targets = MOVES.flatMap((to) => {
+    const a = actionFor(it.status, to);
+    return a ? [{ to, a }] : [];
+  });
+  const n = c.newest;
+  return (
+    <Surface
+      as="article"
+      data-testid="viec-card"
+      data-id={it.id}
+      aria-label={`${it.key} ${it.title}`}
+      className={cn("mb-1.5 grid min-w-0 gap-1.5 rounded-lg px-2.5 py-2 text-xs", c.needsYou && "border-state-waiting/60 bg-state-waiting/6")}
+    >
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="font-mono text-(length:--text-caption) text-muted-foreground">{it.key}</span>
+        <span className="text-(length:--text-caption) text-muted-foreground">{word(TYPE_WORD, it.type)}</span>
+        {showStatus && (
+          <Badge variant="outline" className="text-(length:--text-2xs)">
+            {tr(STATUS_WORD[it.status])}
+          </Badge>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              ref={setTrigger}
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              className="ml-auto shrink-0"
+              aria-label={tr("Thao tác của {key}", { key: it.key })}
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {targets.map(({ to, a }) => (
+              <DropdownMenuItem key={to} disabled={off} onSelect={() => act(a.kind === "close" ? { kind: "close" } : { kind: "move", to: a.to }, c, trigger)}>
+                {a.kind === "close"
+                  ? tr("Xong")
+                  : to === "cancelled"
+                    ? tr("Hủy")
+                    : it.status === "done" || it.status === "cancelled"
+                      ? tr("Mở lại")
+                      : tr("Chuyển sang {status}", { status: tr(STATUS_WORD[to]) })}
+              </DropdownMenuItem>
+            ))}
+            {targets.length > 0 && <DropdownMenuSeparator />}
+            {it.blocked ? (
+              <DropdownMenuItem disabled={off} onSelect={() => act({ kind: "unblock" }, c, trigger)}>
+                {tr("Bỏ chặn")}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem disabled={off} onSelect={() => act({ kind: "block" }, c, trigger)}>
+                {tr("Chặn…")}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem disabled={off} onSelect={() => act({ kind: "edit" }, c, trigger)}>
+              {tr("Sửa…")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => act({ kind: "detail" }, c, trigger)}>{tr("Mở chi tiết")}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
+      <span className="line-clamp-2 text-(length:--text-compact) font-semibold break-words">{it.title}</span>
+      <span className="truncate text-(length:--text-caption) text-muted-foreground">{it.repo ? basename(it.repo) : tr("chưa có repo")}</span>
+      {it.blocked && (
+        <span data-testid="viec-blocked" className="flex min-w-0 items-baseline gap-1.5 text-state-waiting">
+          <Badge variant="waiting">{tr("Bị chặn")}</Badge>
+          <span className="min-w-0 break-words">{it.blockedReason}</span>
+        </span>
+      )}
+      <span data-testid="viec-newest" className="text-(length:--text-caption) break-words text-muted-foreground">
+        {n === null ? (
+          tr("Chưa có Lượt giao")
+        ) : (
+          <>
+            {word(STATE_WORD, n.state)}
+            {n.execution && ` · ${tr("Lần {n}", { n: n.execution.attempt })} ${word(STATE_WORD, n.execution.observed)}`}
+            {n.execution?.failure && <span className="line-clamp-2 text-state-error"> {n.execution.failure}</span>}
+          </>
+        )}
+      </span>
+      {c.needsYou && (
+        <span data-testid="viec-need" className="flex flex-wrap items-center gap-1">
+          <Badge variant="waiting">{tr("Cần bạn")}</Badge>
+          {c.why.map((w) => (
+            <Badge key={w} variant="outline" data-testid={`viec-why-${w}`} className="text-(length:--text-2xs)">
+              {word(NEED_WORD, w)}
+            </Badge>
+          ))}
+        </span>
+      )}
+      <span data-testid="viec-cost" className="text-(length:--text-caption) text-muted-foreground">
+        {usd(c.cost.usd)} · {tr("{count} lần chạy", { count: c.cost.runs })}
+        {c.cost.pruned > 0 && ` · ${tr("{count} lần chạy đã bị dọn", { count: c.cost.pruned })}`} · {tr("ước tính")}
+      </span>
+      {c.pr !== null && safeUrl(c.pr) && (
+        <Button type="button" size="xs" variant="outline" className="w-fit" onClick={() => onOpenPr(c.pr!)}>
+          <ExternalLink data-icon="inline-start" />
+          {tr("Mở PR")}
+        </Button>
+      )}
+    </Surface>
+  );
+}
+
+function Toggle({ on, onChange, name }: { on: boolean; onChange: (v: boolean) => void; name: string }) {
+  return (
+    <label className="flex items-center gap-1.5 text-xs">
+      <Switch size="sm" checked={on} onCheckedChange={onChange} aria-label={name} />
+      <span aria-hidden>{name}</span>
+    </label>
+  );
+}
+
+type Dlg = { kind: "create" } | { kind: "edit"; id: string } | { kind: "block"; item: WorkItem } | { kind: "detail"; card: ItemCard };
+
+export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }) {
+  const caps = useViecCaps();
+  const off = caps !== "ready";
+  const [prefs, setPrefs] = useViecPrefs();
+  const board = useViecBoard({ mode: prefs.mode, backlogOn: prefs.backlogOn, cancelledOn: prefs.cancelledOn, listStatus: prefs.listStatus });
+  const [dlg, setDlg] = useState<{ d: Dlg; back: HTMLElement | null } | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+
+  const mine = filterCards(board.cards, { repo: prefs.repo || undefined });
+  const needing = filterCards(board.cards, { repo: prefs.repo || undefined, need: true }).length;
+  const shown = prefs.need ? filterCards(mine, { need: true }) : mine;
+  const repoOptions = [
+    ["", tr("Mọi repo")] as const,
+    ...[...new Set([...(prefs.repo ? [prefs.repo] : []), ...board.cards.flatMap((c) => (c.item.repo ? [c.item.repo] : []))])].map(
+      (r) => [r, basename(r)] as const,
+    ),
+  ];
+  const hideError = off && board.error && (board.error.code === "no_host" || board.error.code === "host_stopping");
+
+  /** A write: after it, refused or not, the Việc leaves the on-demand pages and one cycle reads at once. A refusal shows the host's message. */
+  async function run(id: string, f: () => Promise<unknown>) {
+    setRefusal(null);
+    try {
+      await f();
+      board.afterWrite(id);
+    } catch (e) {
+      const h = asHostError(e);
+      setRefusal(h.message);
+      if (h.code !== "not_ready") board.afterWrite();
+    }
+  }
+  function act(a: Act, c: ItemCard, from: HTMLElement | null) {
+    const it = c.item;
+    if (a.kind === "detail") setDlg({ d: { kind: "detail", card: c }, back: from });
+    else if (a.kind === "edit") setDlg({ d: { kind: "edit", id: it.id }, back: from });
+    else if (a.kind === "block") setDlg({ d: { kind: "block", item: it }, back: from });
+    else if (a.kind === "unblock") void run(it.id, () => itemBlock(blockArgs(it.id, false, "")!));
+    else if (a.kind === "close") void run(it.id, () => itemClose(closeArgs(it)));
+    else void run(it.id, () => itemMove(moveArgs(it, a.to)));
+  }
+  const openPr = (url: string) => void Promise.resolve(openLink(url)).catch((e) => setRefusal(String(e)));
+  /** A dialog wrote: it closes, the Việc it wrote leaves the on-demand pages (AC42) and one cycle reads at once. */
+  const done = (id?: string) => {
+    setDlg(null);
+    board.afterWrite(id);
+  };
+
+  const columns = boardColumns({ backlog: prefs.backlogOn, cancelled: prefs.cancelledOn });
+  const listed: ItemStatus[] = prefs.mode === "backlog" ? ["backlog"] : prefs.listStatus === "open" ? OPEN : [prefs.listStatus];
+  const inBoard = prefs.mode === "board";
+
+  const capped = (s: ItemStatus) =>
+    board.more[s] ? (
+      <div
+        key={s}
+        data-testid={`viec-capped-${s}`}
+        className="mb-1.5 grid gap-1 rounded-lg border border-dashed px-2 py-1.5 text-(length:--text-caption) text-muted-foreground"
+      >
+        <span>{tr("Còn Việc chưa tải")}</span>
+        <Button
+          size="xs"
+          variant="outline"
+          className="w-fit"
+          disabled={board.olderBusy !== null}
+          onClick={() => (inBoard && s !== "done" && s !== "cancelled" ? setPrefs({ mode: "list", listStatus: s }) : void board.loadOlder(s))}
+        >
+          {tr("Cũ hơn")}
+        </Button>
+      </div>
+    ) : null;
+  const card = (c: ItemCard, showStatus: boolean) => <ViecCard key={c.item.id} c={c} off={off} showStatus={showStatus} act={act} onOpenPr={openPr} />;
+
+  return (
+    <section aria-label={tr("Màn hình Việc")} data-testid="viec-view" className="grid min-w-0 gap-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented
+          value={prefs.mode}
+          onChange={(mode) => setPrefs({ mode })}
+          label={tr("Kiểu bảng Việc")}
+          options={
+            [
+              ["board", tr("Bảng")],
+              ["list", tr("Danh sách")],
+              ["backlog", tr(STATUS_WORD.backlog)],
+            ] as const
+          }
+        />
+        <div className="w-44">
+          <PickSelect label={tr("Repo của Việc")} value={prefs.repo} onChange={(repo) => setPrefs({ repo })} options={repoOptions} />
+        </div>
+        {prefs.mode === "list" && (
+          <div className="w-40">
+            <PickSelect
+              label={tr("Trạng thái")}
+              value={prefs.listStatus}
+              onChange={(v) => setPrefs({ listStatus: v as ItemStatus | "open" })}
+              options={[["open", tr("Đang mở")] as const, ...ITEM_STATUSES.map((s) => [s, tr(STATUS_WORD[s])] as const)]}
+            />
+          </div>
+        )}
+        <Button size="xs" variant="outline" aria-pressed={prefs.need} onClick={() => setPrefs({ need: !prefs.need })}>
+          {tr("Cần bạn")} · {needing}
+        </Button>
+        {inBoard && (
+          <>
+            <Toggle on={prefs.backlogOn} onChange={(backlogOn) => setPrefs({ backlogOn })} name={tr("Cột Chờ xếp")} />
+            <Toggle on={prefs.cancelledOn} onChange={(cancelledOn) => setPrefs({ cancelledOn })} name={tr("Đã hủy")} />
+          </>
+        )}
+        <span className="flex-1" />
+        <Button size="xs" variant="outline" onClick={board.reload}>
+          <RefreshCw data-icon="inline-start" />
+          {tr("Tải lại bảng Việc")}
+        </Button>
+        <Button size="xs" disabled={off} onClick={(e) => setDlg({ d: { kind: "create" }, back: e.currentTarget })}>
+          <Plus data-icon="inline-start" />
+          {tr("Việc mới…")}
+        </Button>
+      </div>
+
+      {off && (
+        <Alert variant="warning" data-testid="viec-not-ready">
+          <TriangleAlert />
+          <AlertDescription>{tr("Host chưa sẵn sàng. Các thẻ là lần đọc cuối; chưa ghi được gì cho tới khi host trả lời.")}</AlertDescription>
+        </Alert>
+      )}
+      {board.error && !hideError && (
+        <Alert variant="error" data-testid="viec-error">
+          <AlertDescription className="break-words text-state-error">{board.error.message}</AlertDescription>
+        </Alert>
+      )}
+      {refusal && (
+        <Alert variant="error" role="alert" data-testid="viec-refusal">
+          <AlertDescription className="flex items-start gap-2 text-state-error">
+            <span className="min-w-0 flex-1 break-words">{refusal}</span>
+            <Button size="xs" variant="ghost" onClick={() => setRefusal(null)}>
+              {tr("Đóng")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {!board.loaded && !off && !board.error && <p className="text-xs text-muted-foreground">{tr("Đang đọc…")}</p>}
+      {inBoard ? (
+        <div
+          style={{ ["--cols" as string]: columns.length }}
+          className="grid min-w-0 grid-cols-1 items-start gap-2.5 @3xl:grid-cols-[14rem_repeat(var(--cols),minmax(11rem,1fr))]"
+        >
+          {/* the loose sessions need no host: they stay reachable while the host is down at launch */}
+          {loose}
+          {(board.loaded ? columns : []).map((s) => {
+            const list = filterCards(shown, { status: s });
+            return (
+              <div key={s} role="region" aria-label={tr(STATUS_WORD[s])} data-status={s} className="rounded-xl bg-card/60 p-1.5">
+                <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
+                  {tr(STATUS_WORD[s])}
+                  <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
+                </h3>
+                {list.length === 0 && (
+                  <Surface tone="dashed" className="mb-1.5 rounded-lg px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
+                    {tr("Chưa có.")}
+                  </Surface>
+                )}
+                {list.map((c) => card(c, false))}
+                {capped(s)}
+              </div>
+            );
+          })}
+        </div>
+      ) : board.loaded ? (
+        <div className="grid min-w-0 gap-1">
+          {filterCards(shown, {}).filter((c) => listed.includes(c.item.status)).length === 0 && (
+            <Surface tone="dashed" className="rounded-lg px-2 py-3 text-center text-xs text-muted-foreground">
+              {tr("Chưa có.")}
+            </Surface>
+          )}
+          {shown.filter((c) => listed.includes(c.item.status)).map((c) => card(c, true))}
+          {listed.map((s) => capped(s))}
+        </div>
+      ) : null}
+
+      {dlg?.d.kind === "create" && (
+        <ViecForm editId={null} repos={repos} parents={board.cards} off={off} onClose={() => setDlg(null)} onDone={() => done()} returnTo={dlg.back} />
+      )}
+      {dlg?.d.kind === "edit" && (
+        <ViecForm
+          editId={dlg.d.id}
+          repos={repos}
+          parents={board.cards}
+          off={off}
+          onClose={() => setDlg(null)}
+          onDone={(wrote) => done(wrote && dlg.d.kind === "edit" ? dlg.d.id : undefined)}
+          returnTo={dlg.back}
+        />
+      )}
+      {dlg?.d.kind === "block" && (
+        <BlockDialog
+          item={dlg.d.item}
+          off={off}
+          onClose={() => setDlg(null)}
+          onDone={() => done(dlg.d.kind === "block" ? dlg.d.item.id : undefined)}
+          returnTo={dlg.back}
+        />
+      )}
+      {dlg?.d.kind === "detail" && (
+        <ViecDetail
+          seed={dlg.d.card}
+          off={off}
+          onClose={() => setDlg(null)}
+          // a link or an unlink changes the cost and the pull request of the Việc but not its `updated_at`: no id, so a card read on demand stays. The cycle does not read it again; "Tải lại bảng Việc" does.
+          onChanged={() => board.afterWrite()}
+          returnTo={dlg.back}
+        />
+      )}
+    </section>
+  );
+}

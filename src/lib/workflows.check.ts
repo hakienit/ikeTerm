@@ -235,7 +235,10 @@ eq(pushWaits(pg("pending")), [{ kind: "push", stage: "s1", gate: "gt-1", label: 
 eq(pushWaits(pg("pending", { blocked: "x" })).length, 1, "a blocked push gate");
 eq(pushWaits(pg("approved", { pushing: true })).length, 1, "a pushing gate");
 eq(pushWaits(pg("approved", { error: "e" })).length, 1, "a failed push gate");
-eq(pushWaits(pg("approved", { url: "u" })), [], "a done push gate");
+eq(pushWaits(pg("approved", { pushed: "p", url: "u" })), [], "a done push gate");
+eq(pushWaits(pg("approved", { pushed: "p" })), [], "a done push gate with no address");
+// done is `pushed` set, not pushing, no error (H6/V1-4 AC28): an address alone is not done, so the gate is still waited for
+eq(pushWaits(pg("approved", { url: "u" })).length, 1, "an approved push gate with an address and no pushed is still pushing");
 eq(pushWaits(pg("rejected")), [], "a rejected push gate");
 
 // a stage sends push only when on

@@ -53,6 +53,7 @@ import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { TasksView } from "@/components/TasksView";
 import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
+import { onViecCaps, resetViecCaps } from "@/lib/useViec";
 import { HostTimelineView } from "@/components/HostTimelineView";
 import { EvalsView } from "@/components/EvalsView";
 import { NotesView } from "@/components/NotesView";
@@ -772,6 +773,8 @@ export default function App() {
 
   /** A card dropped on a column: the tracker status first when the column sets one (after the user confirms), then the card's place and the column's handler. */
   const [statusDlg, setStatusDlg] = useState<{ card: Card; col: BoardColumn } | null>(null);
+  // the host turns out to have Việc: the old ticket board is gone, so its status dialog closes without running its write
+  useEffect(() => onViecCaps((c) => c === "ready" && setStatusDlg(null)), []);
   function moveCard(card: Card, col: BoardColumn) {
     if (col.setStatus.trim()) {
       if (!assigns.statusWrites) setNotice(tr("Đặt trạng thái ticket đang tắt (Cài đặt › Tích hợp): chỉ đổi cột trong ikeTerm."));
@@ -1354,6 +1357,7 @@ export default function App() {
             />
             <HostLostBanner
               onRecover={() => {
+                resetViecCaps();
                 setHostEpoch((e) => e + 1);
                 recoverTabs();
               }}

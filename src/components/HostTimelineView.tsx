@@ -81,7 +81,7 @@ export function summary(e: LogEvent): string {
 }
 
 /** Newest first; a page joins without doubles. */
-const merge = (a: LogEvent[], b: LogEvent[]) => {
+export const merge = (a: LogEvent[], b: LogEvent[]) => {
   const seen = new Set(a.map((e) => e.seq));
   return [...a, ...b.filter((e) => !seen.has(e.seq))].sort((x, y) => y.seq - x.seq);
 };

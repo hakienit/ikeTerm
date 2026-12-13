@@ -1,6 +1,5 @@
 /** The push gate of a workflow stage: what the host will push and where, to read and approve (H2b, IKE-273; docs/h2b-gated-push-spec.md 8.3). */
 import { useEffect, useRef, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, GitPullRequest, RefreshCw, ShieldAlert, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { approveProblem, branchHint, edited, pushStatus, shortHash, textProblem, type PushStatus } from "@/lib/pushGate";
 import type { Gate } from "@/lib/tasks";
 import { tr } from "@/lib/i18n";
+import { openLink } from "@/lib/useViec";
+import { safeUrl } from "@/lib/trace";
 
 type Call = { gate: Gate | null; error: string | null };
 export type PushGateActions = {
@@ -124,7 +125,8 @@ export function PushGateDialog({
       const r = await actions.retry(gate.id);
       if (r.error) setError(r.error);
     });
-  const open = (url: string) => void openUrl(url).catch((e) => setError(String(e)));
+  const link = safeUrl(p?.url);
+  const open = (url: string) => void Promise.resolve(openLink(url)).catch((e) => setError(String(e)));
   const waiting = status === "pending" || status === "blocked";
 
   return (
@@ -162,15 +164,17 @@ export function PushGateDialog({
             <AlertDescription>{tr("Push này đổi file mà hệ thống CI chạy. Chỉ duyệt được ở Desktop; điện thoại chỉ xem và từ chối được.")}</AlertDescription>
           </Alert>
         )}
-        {status === "done" && p?.url && (
+        {status === "done" && p && (
           <Alert variant="success" data-testid="push-gate-done">
             <GitPullRequest />
             <AlertDescription className="flex flex-wrap items-center gap-2">
               {tr("Đã tạo PR từ nhánh {branch}.", { branch: p.branch })}
-              <Button size="xs" variant="outline" data-testid="push-gate-link" onClick={() => open(p.url!)}>
-                <ExternalLink />
-                {p.url}
-              </Button>
+              {link && (
+                <Button size="xs" variant="outline" data-testid="push-gate-link" onClick={() => open(link)}>
+                  <ExternalLink />
+                  {p.url}
+                </Button>
+              )}
             </AlertDescription>
           </Alert>
         )}

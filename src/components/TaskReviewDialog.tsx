@@ -1,7 +1,6 @@
 /** A Task's changes as its pull request would hold them, read on the host that ran it, then the pull request the user confirms (IKE-199). */
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, GitPullRequest } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +11,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { PickSelect } from "@/components/PickSelect";
 import { FileIcon, diffBody } from "@/components/changes/common";
 import { tr } from "@/lib/i18n";
+import { openLink } from "@/lib/useViec";
+import { safeUrl } from "@/lib/trace";
 import { cn } from "@/lib/utils";
 import { basename } from "@/lib/worktrees";
 import { LOCAL_HOST } from "@/lib/workflows";
@@ -176,10 +177,12 @@ export function TaskReviewDialog({
             <GitPullRequest />
             <AlertDescription className="flex flex-wrap items-center gap-2">
               {tr("Đã tạo PR từ nhánh {branch}.", { branch: made.branch })}
-              <Button size="xs" variant="outline" onClick={() => void openUrl(made.url).catch((e) => setError(String(e)))}>
-                <ExternalLink />
-                {made.url}
-              </Button>
+              {safeUrl(made.url) && (
+                <Button size="xs" variant="outline" onClick={() => void Promise.resolve(openLink(made.url)).catch((e) => setError(String(e)))}>
+                  <ExternalLink />
+                  {made.url}
+                </Button>
+              )}
             </AlertDescription>
           </Alert>
         )}
