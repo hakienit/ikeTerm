@@ -121,6 +121,39 @@ fn scope_write(folder: &Path, by_entry: bool) -> Result<(Vec<PathBuf>, Option<Pa
     }
     Ok((out, Some(dir)))
 }
+/// What a run may not write of its folder's git folder (IKE-312), by `git_dirs`' own rules: `(denyWrite paths, Edit-tool paths)`, the second
+/// with whether the path is a folder (a rule for it and one for what is under it). `folder` is canonical. Per case:
+/// - `.git` is a folder: `denyWrite` is `.git/hooks`; the tools also get `config`, `config.worktree`, `commondir` and `info` (a folder).
+/// - `.git` is a file (a linked worktree): `denyWrite` is the common folder's `hooks` (through `git_common`, the one reading of the pointers,
+///   only when it exists: a mount point cannot be made outside the run's folder) and the pointer file itself (no normal git command writes it,
+///   only `git worktree repair` and `move`); the tools get the same. No `<folder>/.git/hooks` rule: a path under a file fails bubblewrap with
+///   ENOTDIR if Claude Code merges the rule into `denyWrite`. A pointer the hardened rules refuse adds only the pointer file.
+/// - `.git` is a link: the hooks of the folder it leads to, when that is inside the run's folder (the only place a run writes), else nothing.
+///   A fenced run is refused there anyway (`git_common`).
+/// - no `.git`: nothing in `denyWrite`; the tools get `.git/hooks`, as `.claude` is named before it exists. Not a repo: nothing else.
+///
+/// Not a closed door: `.git/config` is not in `denyWrite` (measured with seatbelt: it stops `git config`, `git branch -u`, `git remote add`,
+/// as git renames `config.lock` over it), only in the tools' rules, which narrow it. A run with Bash can still set `core.hooksPath` or
+/// `core.fsmonitor` there, or plant a `commondir`. A real-Claude measurement of `allowGitConfig` and of whether a linked worktree's common
+/// folder is writable to the run is not done (V1-9).
+fn git_guard(folder: &Path, recorded: Option<&Path>) -> (Vec<PathBuf>, Vec<(PathBuf, bool)>) {
+    let dot = folder.join(".git");
+    let Ok(meta) = dot.symlink_metadata() else { return (vec![], vec![(dot.join("hooks"), true)]) };
+    if meta.is_dir() {
+        let edit = [("hooks", true), ("config", false), ("config.worktree", false), ("commondir", false), ("info", true)];
+        return (vec![dot.join("hooks")], edit.map(|(n, d)| (dot.join(n), d)).to_vec());
+    }
+    if meta.file_type().is_symlink() {
+        let hooks: Vec<PathBuf> = std::fs::canonicalize(&dot).ok().filter(|r| r.is_dir() && r.starts_with(folder)).map(|r| r.join("hooks")).into_iter().collect();
+        return (hooks.clone(), hooks.into_iter().map(|h| (h, true)).collect());
+    }
+    let hooks: Vec<PathBuf> = match git_common(folder, recorded) {
+        Ok(Some(c)) => std::fs::canonicalize(c.join("hooks")).ok().filter(|h| h.is_dir()).into_iter().collect(),
+        _ => vec![],
+    };
+    let edit = hooks.iter().map(|h| (h.clone(), true)).chain([(dot.clone(), false)]).collect();
+    (hooks.into_iter().chain([dot]).collect(), edit)
+}
 /// Of the system account's folder, the same.
 const SCOPE_ACCOUNT: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".claude/hooks"];
 /// Where the worktrees of runs live (`config.rs`), relative to home: a run writes there, so no Settings folder is in it.
@@ -818,6 +851,15 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
     // the scope guard (B3a): what would widen a later run's fence
     let at = rule_path(&folder);
     deny.extend(["Edit({at}/.claude)", "Edit({at}/.claude/**)", "Edit({at}/.mcp.json)"].map(|r| r.replace("{at}", &at)));
+    // the git folder (IKE-312): the tools' rules and, below, the fenced run's `denyWrite`
+    let (git_write, git_edit) = git_guard(&folder, run.git_common.as_deref());
+    for (p, dir) in &git_edit {
+        let p = rule_path(p);
+        deny.push(format!("Edit({p})"));
+        if *dir {
+            deny.push(format!("Edit({p}/**)"));
+        }
+    }
     let mut seen = std::collections::HashSet::new();
     deny.retain(|r| seen.insert(r.clone()));
     let mut v = json!({ "permissions": { "deny": deny } });
@@ -872,7 +914,7 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
     deny_read.extend(secrets.iter().filter(|p| p.symlink_metadata().is_ok()).map(|p| s(p)));
     let mut deny_write = vec![s(&data)];
     let (scope, scope_mount) = scope_write(&folder, cfg!(target_os = "linux"))?;
-    deny_write.extend(scope.iter().map(|p| s(p)));
+    deny_write.extend(scope.iter().chain(&git_write).map(|p| s(p)));
     deny_write.extend(SCOPE_ACCOUNT.iter().map(|f| s(&home.join(f))));
     let mut allow_write: Vec<String> = CACHES.iter().map(|c| home.join(c)).filter(|p| p.is_dir()).map(|p| s(&std::fs::canonicalize(&p).unwrap_or(p))).collect();
     allow_write.extend(scope_mount.map(|m| s(&std::fs::canonicalize(&m).unwrap_or(m))));
@@ -1573,6 +1615,89 @@ mod tests {
             std::fs::write(work.join(format!(".claude/f{i}")), "").unwrap();
         }
         assert!(scope_write(&work, true).unwrap_err().contains(&WALK.to_string()), "more than the walk cap: refused, not cut");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-312: a fenced run may not plant a git hook, which would run at the owner's next commit: the folder's own, or the common folder's
+    /// for a linked worktree; a folder that is no repo adds nothing; the tools also may not edit the rest of the git folder that redirects git.
+    #[test]
+    fn a_fenced_run_may_not_write_the_git_hooks_of_its_repo() {
+        let d = tmp("ike312");
+        let (data, home) = (d.join("data"), d.join("home"));
+        let (plain, nohooks, bare) = (home.join("plain"), home.join("nohooks"), home.join("bare"));
+        mk(&[&data, &plain.join(".git/hooks"), &nohooks.join(".git"), &bare]);
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        let (plain, nohooks, bare) = (canon(&plain), canon(&nohooks), canon(&bare));
+        let rules = |folder: &Path, fence: bool| {
+            let v = build(&data, &run_in(folder, &home), &load(&data), fence).unwrap();
+            (list(&v["sandbox"]["filesystem"]["denyWrite"]), list(&v["permissions"]["deny"]))
+        };
+        let (hooks, git) = (plain.join(".git/hooks"), plain.join(".git"));
+        assert_eq!(git_guard(&plain, None).0, vec![hooks.clone()]);
+        assert!(git_guard(&bare, None).0.is_empty(), "not a repo");
+        // a plain repo: `denyWrite` is the hooks only, never `config` (it breaks `git config`, `git branch -u`); the tools get more
+        for fence in [true, false] {
+            let (dw, deny) = rules(&plain, fence);
+            assert!(dw.contains(&s(&hooks)), "{dw:?}");
+            assert!(!dw.iter().any(|p| p.starts_with(&s(&git)) && *p != s(&hooks)), "only the hooks: {dw:?}");
+            for (n, dir) in [("hooks", true), ("config", false), ("config.worktree", false), ("commondir", false), ("info", true)] {
+                let r = rule_path(&git.join(n));
+                assert!(deny.contains(&format!("Edit({r})")), "{n}: {deny:?}");
+                assert_eq!(deny.contains(&format!("Edit({r}/**)")), dir, "{n}: {deny:?}");
+            }
+            assert_eq!(deny.len(), deny.iter().collect::<std::collections::HashSet<_>>().len(), "no duplicate rule");
+        }
+        // a repo with no hooks folder: the path is still listed
+        let (dw, deny) = rules(&nohooks, true);
+        assert!(!nohooks.join(".git/hooks").exists() && dw.contains(&s(&nohooks.join(".git/hooks"))), "{dw:?}");
+        assert!(deny.contains(&format!("Edit({})", rule_path(&nohooks.join(".git/hooks")))));
+        // no `.git` yet: the tools' rule only, no `denyWrite` entry (nothing to mount)
+        let (dw, deny) = rules(&bare, true);
+        assert!(!dw.iter().any(|p| p.contains(".git")), "no repo: no git path in denyWrite {dw:?}");
+        assert!(deny.contains(&format!("Edit({})", rule_path(&bare.join(".git/hooks")))));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-312: a linked worktree's hooks are the common folder's, and its `.git` pointer file is denied; there is no rule under the file. A
+    /// pointer the hardened rules refuse adds only the pointer; a `.git` link adds the folder it leads to only inside the run's folder.
+    #[cfg(unix)]
+    #[test]
+    fn the_git_hooks_of_a_linked_worktree_and_of_a_dot_git_link_are_resolved_with_the_hardened_rules() {
+        let d = tmp("ike312b");
+        let (home, data) = (d.join("home"), d.join("data"));
+        let (repo, wt, evil, lnk) = (home.join("repo"), home.join("wt"), home.join("evil"), home.join("lnk"));
+        let meta = repo.join(".git/worktrees/wt");
+        mk(&[&data, &meta, &repo.join(".git/hooks"), &wt, &evil, &lnk.join("real.git/hooks"), &home.join("out.git/hooks")]);
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        std::fs::write(meta.join("commondir"), "../..\n").unwrap();
+        std::fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        let common_hooks = canon(&repo.join(".git")).join("hooks");
+        let pointer = canon(&wt).join(".git");
+        assert_eq!(git_guard(&canon(&wt), None).0, vec![common_hooks.clone(), pointer.clone()], "found through the back-reference");
+        let v = build(&data, &run_in(&wt, &home), &load(&data), true).unwrap();
+        let (dw, deny) = (list(&v["sandbox"]["filesystem"]["denyWrite"]), list(&v["permissions"]["deny"]));
+        assert!(dw.contains(&s(&common_hooks)) && dw.contains(&s(&pointer)), "{dw:?}");
+        assert!(!dw.iter().any(|p| p.starts_with(&format!("{}/", s(&pointer)))), "nothing under the file: {dw:?}");
+        let r = rule_path(&pointer);
+        assert!(deny.contains(&format!("Edit({r})")) && !deny.contains(&format!("Edit({r}/**)")) && !deny.iter().any(|x| x.contains(&format!("{r}/"))), "{deny:?}");
+        assert!(deny.contains(&format!("Edit({})", rule_path(&common_hooks))));
+        // the host's record gives the same
+        assert_eq!(git_guard(&canon(&wt), Some(&canon(&repo.join(".git")))).0, vec![common_hooks, pointer]);
+        // a `.git` file that does not point back, and a UNC-shaped text: only the pointer, and a fenced run is refused
+        let evil_dot = canon(&evil).join(".git");
+        std::fs::write(&evil_dot, format!("gitdir: {}\n", meta.display())).unwrap();
+        assert_eq!(git_guard(&canon(&evil), None).0, vec![evil_dot.clone()]);
+        std::fs::write(&evil_dot, "gitdir: \\\\evil\\share\\x\n").unwrap();
+        assert_eq!(git_guard(&canon(&evil), None).0, vec![evil_dot]);
+        assert!(fenced(&data, &run_in(&evil, &home)).is_err());
+        // a `.git` link: its target's hooks when the target is inside the folder, else nothing
+        std::os::unix::fs::symlink(lnk.join("real.git"), lnk.join(".git")).unwrap();
+        assert_eq!(git_guard(&canon(&lnk), None).0, vec![canon(&lnk).join("real.git/hooks")]);
+        std::fs::remove_file(lnk.join(".git")).unwrap();
+        std::os::unix::fs::symlink(home.join("out.git"), lnk.join(".git")).unwrap();
+        assert!(git_guard(&canon(&lnk), None).0.is_empty(), "a target outside the run's folder");
+        assert!(fenced(&data, &run_in(&lnk, &home)).is_err(), "a fenced run in it is refused, as before");
         let _ = std::fs::remove_dir_all(&d);
     }
 
