@@ -71,6 +71,7 @@ const FRAMES = [
   ["agents.viec.detail", "Agents", "Việc: detail", "agents-view", ["T15"]],
   ["agents.viec.import", "Agents", "Việc: import", "agents-view", ["T17"]],
   ["agents.viec.give", "Agents", "Việc: give", "agents-view", ["T19"]],
+  ["agents.viec.left-open", "Agents", "Việc: closed, run still going", "agents-view", ["T19"]],
   ["agents.viec.not-ready", "Agents", "Việc: not ready", "agents-view", ["T18"]],
   ["agents.tasks.columns", "Agents", "Tasks: columns", "agents-view", ["T10","T11","T12"]],
   ["agents.tasks.drop", "Agents", "Tasks: drop", "agents-view", ["T9"]],

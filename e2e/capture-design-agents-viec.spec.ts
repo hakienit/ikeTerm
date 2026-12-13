@@ -322,3 +322,28 @@ test("agents.viec.give", async ({ page }) => {
     T19: dialog.getByTestId("viec-give-no-setup"),
   });
 });
+
+test("agents.viec.left-open", async ({ page }) => {
+  // a closed (Xong) Việc whose newest linked workflow run is still running: the detail warns (V1-5 AC39)
+  await open(page, {
+    cards: [
+      card(
+        "wi-l",
+        "done",
+        { title: "Update the sidebar CSS" },
+        { newest: { task: "tk-9", state: "running", createdAt: T0, execution: null, run: { id: "wr-9", state: "running" } } },
+      ),
+    ],
+    hostRules: true,
+  });
+  await page.getByRole("button", { name: t("Thao tác của {key}", { key: "VIEC-L" }), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("Mở chi tiết") }).click();
+  const detail = page.getByTestId("viec-detail");
+  await expect(detail).toBeVisible({ timeout: 15000 });
+  await expect(detail.getByRole("button", { name: t("Nối Lượt giao…") })).toBeVisible({ timeout: 15000 });
+  await page.waitForTimeout(600);
+  await rest(page);
+  await saveFrame(page, "agents.viec.left-open", {
+    T19: detail.getByTestId("viec-run-left-open"),
+  });
+});
