@@ -1096,14 +1096,19 @@ mod tests {
     fn a_pointer_with_a_trailing_space_names_another_folder_and_a_crlf_line_end_does_not() {
         let root = scratch("space");
         let (_, wt, admin) = linked(&root);
-        put(&wt.join(".git"), &format!("gitdir: {} \n", admin.display()));
-        assert!(git_dirs(&wt).is_err(), "gitdir with a trailing space");
+        // Windows drops a trailing space of a path, so there `admin + " "` names the same folder: the premise holds on Unix only
+        if !cfg!(windows) {
+            put(&wt.join(".git"), &format!("gitdir: {} \n", admin.display()));
+            assert!(git_dirs(&wt).is_err(), "gitdir with a trailing space");
+        }
         put(&wt.join(".git"), &format!("gitdir: {}\r\n", admin.display()));
         put(&admin.join("commondir"), "../..\r\n");
         put(&admin.join("gitdir"), &format!("{}\r\n", wt.join(".git").display()));
         assert!(git_dirs(&wt).is_ok(), "CRLF");
-        put(&admin.join("commondir"), "../.. \n");
-        assert!(git_dirs(&wt).is_err(), "commondir with a trailing space");
+        if !cfg!(windows) {
+            put(&admin.join("commondir"), "../.. \n");
+            assert!(git_dirs(&wt).is_err(), "commondir with a trailing space");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
