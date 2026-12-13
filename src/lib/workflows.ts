@@ -203,6 +203,9 @@ export function settingsArgs(s: RunSettings): RunStartOptions {
   };
 }
 
+/** Where the last choice of the Run dialog is kept (also read by the give dialog of a Việc). */
+export const RUN_SETTINGS_KEY = "iketerm.runSettings";
+
 /** The last choice as it was stored; anything unreadable is the default. */
 export function parseRunSettings(raw: string | null): RunSettings {
   try {

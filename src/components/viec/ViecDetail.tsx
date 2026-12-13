@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LinkDialog, focusBack } from "@/components/viec/ViecDialogs";
+import { ViecGive } from "@/components/viec/ViecGive";
 import { GATE_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
 import { TaskReviewDialog } from "@/components/TaskReviewDialog";
 import { merge, summary, usd, type LogEvent } from "@/components/HostTimelineView";
@@ -27,6 +28,7 @@ import {
   type AuditListOk,
   type ItemEventsOk,
 } from "@/lib/viec";
+import { canGive, runLeftOpen } from "@/lib/viecGive";
 import { createPoller, createRereads, pollEvents } from "@/lib/viecPoll";
 import { LOCAL_HOST } from "@/lib/workflows";
 
@@ -119,7 +121,7 @@ export function ViecDetail({
   off: boolean;
   onClose: () => void;
   /** A write made here: the board reads again. */
-  onChanged: () => void;
+  onChanged: (id?: string) => void;
   returnTo?: HTMLElement | null;
 }) {
   const id = seed.item.id;
@@ -130,6 +132,7 @@ export function ViecDetail({
   const g = useGen();
   const [reviewing, setReviewing] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [giving, setGiving] = useState<{ from: HTMLElement | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   // once when opened, again on demand, after a write made here, and when the host is ready again after a restart (a new generation). StrictMode's
@@ -154,6 +157,7 @@ export function ViecDetail({
   const card = detail?.card ?? seed;
   const it = card.item;
   const reload = () => setN((x) => x + 1);
+  const give = canGive(card, !off);
 
   // ---- the audit trail of the Việc ----
   const [audit, setAudit] = useState<{ rows: AuditEntry[]; next: number | null; flag: AuditFlag } | null>(null);
@@ -335,11 +339,24 @@ export function ViecDetail({
             </Alert>
           )}
 
+          {runLeftOpen(card) && (
+            <Alert variant="warning" data-testid="viec-run-left-open">
+              <AlertDescription>
+                {tr("Quy trình của Việc này vẫn đang chạy dù Việc đã đóng. Kết thúc chặng thủ công hoặc dừng lần chạy ở màn hình Quy trình.")}
+              </AlertDescription>
+            </Alert>
+          )}
+
           <div className="flex flex-wrap gap-2">
             <Button size="xs" variant="outline" onClick={reload}>
               <RefreshCw data-icon="inline-start" />
               {tr("Tải lại chi tiết")}
             </Button>
+            {(give.ok || give.why === "not_ready") && (
+              <Button size="xs" variant="outline" data-testid="viec-detail-give" disabled={!give.ok} onClick={(e) => setGiving({ from: e.currentTarget })}>
+                {tr("Giao…")}
+              </Button>
+            )}
             <Button size="xs" variant="outline" disabled={off} onClick={() => setLinking(true)}>
               {tr("Nối Lượt giao…")}
             </Button>
@@ -611,6 +628,19 @@ export function ViecDetail({
             reload();
             onChanged();
           }}
+        />
+      )}
+      {giving && (
+        <ViecGive
+          card={card}
+          off={off}
+          onClose={() => setGiving(null)}
+          // refused or not, the detail lists the Lượt giao made and the board reads again (as LinkDialog does)
+          after={(id) => {
+            reload();
+            onChanged(id);
+          }}
+          returnTo={giving.from}
         />
       )}
       {reviewing && detail?.diffTask && (

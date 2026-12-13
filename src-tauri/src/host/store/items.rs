@@ -66,6 +66,13 @@ pub(in crate::host) enum Linked {
     Status(ItemStatus),
 }
 
+/// The Việc a run is made for (V1-5): written with the run, in its transaction (`wfrun_create_linked`).
+pub(in crate::host) struct RunItemLink<'a> {
+    pub item: &'a str,
+    pub by: &'a str,
+    pub decider_id: &'a str,
+}
+
 /// The Việc a Lượt giao belongs to, as a start check needs it.
 pub(in crate::host) struct ItemGate {
     pub status: ItemStatus,
@@ -387,9 +394,7 @@ impl Store {
         if matches!(item.status, ItemStatus::Backlog | ItemStatus::Done | ItemStatus::Cancelled) {
             return Ok(Linked::Status(item.status));
         }
-        tx.execute("UPDATE tasks SET work_item_id = ?1 WHERE id = ?2 AND work_item_id IS NULL", params![item_id, task_id]).map_err(db_err)?;
-        cost_link_in(&tx, task_id, Some(item_id), None)?;
-        append(&tx, &NewRow { task_id: Some(task_id.to_string()), ..item_row("item.linked", by, decider_id, item_id) }, s)?;
+        link_in(&tx, item_id, task_id, by, decider_id, s)?;
         commit(tx, s)?;
         Ok(Linked::Done(Box::new(item)))
     }
@@ -414,14 +419,16 @@ impl Store {
         item_of_task_in(&self.conn.lock().unwrap(), task_id)
     }
 
+    /// The status and the repo of a Việc by its id, for the check of a start that names it; `None`: no such Việc.
+    pub(in crate::host) fn item_gate(&self, item_id: &str) -> Result<Option<ItemGate>, String> {
+        let c = self.conn.lock().unwrap();
+        gate_in(&c, item_id)
+    }
+
     /// The status and the repo of the Việc a Lượt giao belongs to, for the start check; `None` when it belongs to none.
     pub(in crate::host) fn item_gate_of_task(&self, task_id: &str) -> Result<Option<ItemGate>, String> {
         let Some(item) = self.item_of_task(task_id)? else { return Ok(None) };
-        let c = self.conn.lock().unwrap();
-        let row: Option<(String, Option<String>)> = c.query_row("SELECT status, repo FROM work_items WHERE id = ?1", [&item], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?;
-        let Some((status, repo)) = row else { return Ok(None) };
-        let status = ItemStatus::parse(&status).ok_or("host.db: a Việc has a status that this host does not know")?;
-        Ok(Some(ItemGate { status, has_repo: repo.is_some() }))
+        self.item_gate(&item)
     }
 
     /// Whether a lần chạy is going (`starting` or `running`) for a Lượt giao linked to the Việc directly, or for a step whose root is linked.
@@ -444,6 +451,34 @@ impl Store {
     pub(in crate::host) fn item_device_paired(&self, device_id: &str) -> Result<bool, String> {
         exists_row(&self.conn.lock().unwrap(), "SELECT 1 FROM phone_devices WHERE id = ?1", device_id)
     }
+}
+
+/// The three writes of a link: the column, the cost records and the `item.linked` row. The only place that makes them; `item_link` and
+/// `wfrun_create_linked` call it, in a transaction of their own, after their checks.
+pub(super) fn link_in(tx: &rusqlite::Transaction, item_id: &str, task_id: &str, by: &str, decider_id: &str, s: &Signer) -> Result<(), String> {
+    // the callers checked that the root is there and free: a row count other than 1 is a fault, and nothing is written (the transaction ends unkept)
+    let n = tx.execute("UPDATE tasks SET work_item_id = ?1 WHERE id = ?2 AND work_item_id IS NULL", params![item_id, task_id]).map_err(db_err)?;
+    if n != 1 {
+        return Err("host.db: the Lượt giao to link is not there, or is linked already".into());
+    }
+    cost_link_in(tx, task_id, Some(item_id), None)?;
+    append(tx, &NewRow { task_id: Some(task_id.to_string()), ..item_row("item.linked", by, decider_id, item_id) }, s)
+}
+
+/// The Việc of a start as the link needs it, read in the run's transaction: it must still be there, with a repo, in a status a start accepts.
+/// Under the start lock nothing else writes it, so an error here is a fault of the store.
+pub(super) fn gate_open_in(tx: &Connection, item_id: &str) -> Result<(), String> {
+    match gate_in(tx, item_id)? {
+        Some(ItemGate { status, has_repo: true }) if !matches!(status, ItemStatus::Backlog | ItemStatus::Done | ItemStatus::Cancelled) => Ok(()),
+        _ => Err("host.db: the Việc of the run is gone, closed or without a repo".into()),
+    }
+}
+
+fn gate_in(c: &Connection, item_id: &str) -> Result<Option<ItemGate>, String> {
+    let row: Option<(String, Option<String>)> = c.query_row("SELECT status, repo FROM work_items WHERE id = ?1", [item_id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?;
+    let Some((status, repo)) = row else { return Ok(None) };
+    let status = ItemStatus::parse(&status).ok_or("host.db: a Việc has a status that this host does not know")?;
+    Ok(Some(ItemGate { status, has_repo: repo.is_some() }))
 }
 
 /// `item_of_task` on a connection the caller holds, for the rows that are made in a transaction of their own (the audit row of a decision of a
@@ -767,11 +802,17 @@ mod tests {
         let bodies = [
             body_of(&tasks, "item_start_refusal"),
             body_of(&tasks, "item_check"),
+            body_of(&store, "link_in"),
             body_of(&store, "item_link"),
             body_of(&store, "item_gate_of_task"),
+            body_of(&store, "item_gate"),
+            body_of(&store, "gate_in"),
+            body_of(&store, "gate_open_in"),
+            body_of(&tasks, "gate_refusal"),
+            body_of(&tasks, "item_start_gate"),
             body_of(&store, "item_going"),
         ];
-        assert!(bodies[2].contains("cost_link_in("), "the scan reads the real guard: the cost statement is a call out of it");
+        assert!(bodies[2].contains("cost_link_in("), "the scan reads the real writer of the link: the cost statement is a call out of it");
         for b in &bodies {
             assert!(b.len() > 100, "a body was found");
             assert!(!b.contains("item_costs") && !b.contains("pr_"), "a guard reads the cost record or a pull request column:\n{b}");

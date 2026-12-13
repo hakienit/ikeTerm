@@ -14,6 +14,7 @@ import { PickSelect } from "@/components/PickSelect";
 import { usd } from "@/components/HostTimelineView";
 import { ViecDetail } from "@/components/viec/ViecDetail";
 import { BlockDialog, ViecForm } from "@/components/viec/ViecDialogs";
+import { ViecGive } from "@/components/viec/ViecGive";
 import { NEED_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
 import { tr } from "@/lib/i18n";
 import { safeUrl } from "@/lib/trace";
@@ -33,13 +34,15 @@ import {
   type ItemTarget,
   type WorkItem,
 } from "@/lib/viec";
+import { canGive } from "@/lib/viecGive";
 import { cn } from "@/lib/utils";
 import { basename } from "@/lib/worktrees";
 
 const OPEN: ItemStatus[] = ["todo", "doing", "review"];
 const MOVES: ItemStatus[] = ["todo", "doing", "review", "done", "cancelled"];
 
-type Act = { kind: "detail" } | { kind: "edit" } | { kind: "block" } | { kind: "unblock" } | { kind: "close" } | { kind: "move"; to: ItemTarget };
+type Act =
+  { kind: "give" } | { kind: "detail" } | { kind: "edit" } | { kind: "block" } | { kind: "unblock" } | { kind: "close" } | { kind: "move"; to: ItemTarget };
 
 /** One card: what the host says of a Việc, its newest Lượt giao, the "cần bạn" mark, its cost and its pull request. Reading only; the menu writes. */
 function ViecCard({
@@ -62,6 +65,8 @@ function ViecCard({
     return a ? [{ to, a }] : [];
   });
   const n = c.newest;
+  // offered for a Việc that can be given; off while the host is not ready; hidden for the other reasons
+  const give = canGive(c, !off);
   return (
     <Surface
       as="article"
@@ -92,6 +97,14 @@ function ViecCard({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {(give.ok || give.why === "not_ready") && (
+              <>
+                <DropdownMenuItem data-testid="viec-give" disabled={!give.ok} onSelect={() => act({ kind: "give" }, c, trigger)}>
+                  {tr("Giao…")}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
             {targets.map(({ to, a }) => (
               <DropdownMenuItem key={to} disabled={off} onSelect={() => act(a.kind === "close" ? { kind: "close" } : { kind: "move", to: a.to }, c, trigger)}>
                 {a.kind === "close"
@@ -172,7 +185,8 @@ function Toggle({ on, onChange, name }: { on: boolean; onChange: (v: boolean) =>
   );
 }
 
-type Dlg = { kind: "create" } | { kind: "edit"; id: string } | { kind: "block"; item: WorkItem } | { kind: "detail"; card: ItemCard };
+type Dlg =
+  { kind: "give"; card: ItemCard } | { kind: "create" } | { kind: "edit"; id: string } | { kind: "block"; item: WorkItem } | { kind: "detail"; card: ItemCard };
 
 export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }) {
   const caps = useViecCaps();
@@ -207,7 +221,8 @@ export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }
   }
   function act(a: Act, c: ItemCard, from: HTMLElement | null) {
     const it = c.item;
-    if (a.kind === "detail") setDlg({ d: { kind: "detail", card: c }, back: from });
+    if (a.kind === "give") setDlg({ d: { kind: "give", card: c }, back: from });
+    else if (a.kind === "detail") setDlg({ d: { kind: "detail", card: c }, back: from });
     else if (a.kind === "edit") setDlg({ d: { kind: "edit", id: it.id }, back: from });
     else if (a.kind === "block") setDlg({ d: { kind: "block", item: it }, back: from });
     else if (a.kind === "unblock") void run(it.id, () => itemBlock(blockArgs(it.id, false, "")!));
@@ -378,13 +393,14 @@ export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }
           returnTo={dlg.back}
         />
       )}
+      {dlg?.d.kind === "give" && <ViecGive card={dlg.d.card} off={off} onClose={() => setDlg(null)} after={(id) => board.afterWrite(id)} returnTo={dlg.back} />}
       {dlg?.d.kind === "detail" && (
         <ViecDetail
           seed={dlg.d.card}
           off={off}
           onClose={() => setDlg(null)}
-          // a link or an unlink changes the cost and the pull request of the Việc but not its `updated_at`: no id, so a card read on demand stays. The cycle does not read it again; "Tải lại bảng Việc" does.
-          onChanged={() => board.afterWrite()}
+          // a link or an unlink changes the cost and the pull request of the Việc but not its `updated_at`: no id, so a card read on demand stays. A give that moved the Việc to Đang làm passes its id (the move changes `updated_at`); a give that moved nothing, a link and an unlink pass none. The cycle does not read it again; "Tải lại bảng Việc" does.
+          onChanged={(id) => board.afterWrite(id)}
           returnTo={dlg.back}
         />
       )}

@@ -1050,3 +1050,43 @@ fn the_three_reads_of_the_read_model_have_their_wire_shape_and_their_answers_com
     // an answer of a newer host that holds a word this one does not know is an error, not a guess
     assert!(serde_json::from_value::<ItemNeed>(json!("sleepy")).is_err());
 }
+
+/// IKE-311 (V1-5, AC31 b and AC24): `wfrun.start` takes an optional Việc id; the cap is `wfrun.item`; `PROTO` stays 1; the field is left out of
+/// the JSON when none (an older host refuses a field it does not know); the wire JSON of a start with an id decodes through `Command`; a
+/// field the shape does not have is still refused.
+#[test]
+fn a_run_start_may_carry_a_viec_id_and_leaves_the_field_out_when_none() {
+    assert_eq!(PROTO, 1);
+    assert_eq!(CAP_WFRUN_ITEM, "wfrun.item");
+    let with = json!({ "cmd": "wfrun.start", "args": { "workflow": "w", "task": "t", "cwd": "/x", "item": "x" } });
+    let c: Command = serde_json::from_value(with.clone()).unwrap();
+    let Command::WfRunStart(a) = &c else { panic!() };
+    assert_eq!(a.item.as_deref(), Some("x"));
+    assert_eq!(wire(&req(1, c.clone()))["args"]["item"], "x");
+    roundtrip(req(1, c));
+    // none: the key is absent from the JSON, not null
+    let none: Command = serde_json::from_value(json!({ "cmd": "wfrun.start", "args": { "workflow": "w", "task": "t", "cwd": "/x" } })).unwrap();
+    let Command::WfRunStart(a) = &none else { panic!() };
+    assert_eq!(a.item, None);
+    assert!(wire(&req(1, none.clone()))["args"].as_object().unwrap().get("item").is_none(), "{}", wire(&req(1, none.clone())));
+    roundtrip(req(1, none.clone()));
+    // an unknown field is still refused
+    assert!(serde_json::from_value::<Command>(json!({ "cmd": "wfrun.start", "args": { "workflow": "w", "task": "t", "cwd": "/x", "items": "x" } })).is_err());
+    // the old shape (a host before V1-5, which does not know `item`): it takes a start with no id and refuses one with an id, which is why the
+    // Desktop sends the field only to a host that lists the cap
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct OldStart {
+        workflow: String,
+        task: String,
+        #[serde(default)]
+        ticket: String,
+        cwd: String,
+    }
+    assert!(serde_json::from_value::<OldStart>(json!({ "workflow": "w", "task": "t", "cwd": "/x" })).is_ok());
+    assert!(serde_json::from_value::<OldStart>(with["args"].clone()).is_err(), "a host that does not know `item` refuses it");
+    // the field of an `api.request_approve` that carries a run is left out as well
+    let approve = Command::ApiRequestApprove(ApiRequestApprove { id: "r".into(), run: Some(WfRunStart { workflow: "w".into(), task: "t".into(), cwd: "/x".into(), ..Default::default() }) });
+    assert!(wire(&req(1, approve))["args"]["run"].as_object().unwrap().get("item").is_none());
+}

@@ -479,6 +479,9 @@ pub struct WfRunStart {
     pub permissions: Option<PermissionsArg>,
     #[serde(default)]
     pub limits: Option<LimitsArg>,
+    /// The Việc this run is for (V1-5): checked and linked to the run's root in the start, under the start lock. Only a proven Desktop sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
     /// A repo agent for a role: `roleId` to the name of an agent in the repo (`.claude/agents`), which that role's steps work as. Roles not
     /// named here work as the run does. For `claude` only: the host never reads the agent's file, and the name is one plain word.
     #[serde(default)]

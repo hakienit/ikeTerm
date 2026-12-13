@@ -22,6 +22,7 @@ Trong phạm vi:
 - Việc trên host: bản ghi, sáu trạng thái, người quyết định và các điều host từ chối (FR-H8).
 - Nhật ký kiểm toán: dòng quyết định có chuỗi ký, kiểm tra, giữ một năm và hai lệnh đọc (FR-H9).
 - Mô hình đọc của một Việc: thẻ, dấu "cần bạn", chi phí, pull request, trang chi tiết, sự kiện của Việc, và lớp chuyển tiếp Tauri (FR-H10).
+- Giao Việc cho lần chạy quy trình: `wfrun.start` mang mã Việc, kiểm và nối trong cùng lệnh (FR-H11).
 
 Ngoài phạm vi:
 
@@ -228,6 +229,7 @@ Spec: `docs/v1-work-item-spec.md` mục 4 (hành vi, tiêu chí) và mục 8 (th
 - Chuyển sang Xong hay Đã hủy bị từ chối với "dừng Lượt giao trước" khi một lần chạy (`starting` hay `running`) của Lượt giao thuộc Việc còn đang đi; kiểm tra và ghi nằm dưới cùng khóa với `cancel_task`.
 - L2 và L3 (bắt đầu lần chạy) bị từ chối với Lượt giao mà Việc đang ở Chờ xếp, Xong hay Đã hủy, kể cả khi bạn bấm tay, kể cả bước của Plan, bước của lần chạy quy trình vừa `wfrun.resume` và lệnh `execution.start` của Desktop cũ. Thông báo của Chờ xếp bảo chuyển Việc ra khỏi Chờ xếp trước; của Xong và Đã hủy bảo mở lại trước. Không lần chạy nào được tạo, không hàng `tasks` hay `executions` nào đổi. Quyết định này của PM, 2026-12-11 (D-V1-2).
 - Việc không có repo: host từ chối gắn Lượt giao vào nó, và từ chối mọi lần bắt đầu Lượt giao đã gắn mà repo sau đó bị xóa; thông báo bảo đặt repo trước (D-V1-1).
+- Từ V1-5 (IKE-311), lệnh nối, kiểm tra bắt đầu (L2, L3) và `wfrun.start` mang mã Việc nói cùng một lời: thiếu repo được xét trước, rồi mới tới trạng thái. Vì vậy một Việc vừa ở Chờ xếp, Xong hay Đã hủy vừa không có repo nay nhận lời "đặt repo trước" chứ không còn lời về trạng thái; lần bắt đầu vẫn bị từ chối, cùng mã `InvalidArgs`. Rust: `a_start_that_names_a_viec_it_may_not_work_for_is_refused_before_anything_is_made`.
 - Lệnh `item.link` bị từ chối đúng ở các trạng thái mà lần bắt đầu bị từ chối (Chờ xếp, Xong, Đã hủy).
 - Các điều từ chối này chỉ chặn một lần bắt đầu; lần chạy đang đi không bao giờ bị dừng vì trạng thái hay repo của Việc (G0).
 
@@ -435,11 +437,35 @@ Spec: `docs/v1-3-read-model-spec.md` mục 3 (hành vi), mục 5 (tiêu chí) v�
   - AC34: `PROTO` vẫn là 1; thêm một năng lực, ba lệnh `item.board`, `item.detail`, `item.events` và kiểu của chúng; không đổi kiểu nào của Desktop cũ. Rust: `the_three_reads_of_the_read_model_have_their_wire_shape_and_their_answers_come_back_equal`, `the_read_model_answers_on_the_wire_and_adds_no_field_to_the_viec`; `grep -n "pub const PROTO" src-tauri/src/host_proto/msg.rs` in 1 là kiểm tay.
   - AC35: các câu trả lời cũ của `hello` (trừ năng lực), `task.list`, `task.watch`, `item.get`, `item.list`, `audit.*` không đổi; Desktop mới với host V1-2 vẫn chạy. Rust: `an_old_desktop_against_a_new_host_keeps_working`, `a_new_desktop_against_an_old_host_keeps_working`.
   - AC36: bước 30 chỉ thêm bảng và cột; hàng cũ giữ nguyên, `user_version` thành 30. Rust: `step_30_adds_the_cost_record_and_the_pull_request_columns_and_keeps_every_older_row`.
-  - AC36b: bước 30 ghi mức sàn 30; host biết 29 bước từ chối kho và để nguyên từng byte; thiếu bản ghi mức sàn cũng bị từ chối; không hàm từ chối bắt đầu, kiểm người quyết hay bảo vệ nối nào đọc bảng chi phí hay cột pull request. Rust: `a_29_step_host_refuses_a_30_step_store_and_leaves_its_bytes`, `a_step_30_without_a_floor_record_is_refused_too`, `a_30_step_host_opens_a_31_step_store_that_keeps_floor_30`, `no_start_refusal_decider_check_or_link_guard_reads_the_cost_record_or_a_pull_request_column`.
+  - AC36b: bước 30 ghi mức sàn 30; host biết 29 bước từ chối kho và để nguyên từng byte; thiếu bản ghi mức sàn cũng bị từ chối; không hàm từ chối bắt đầu, kiểm người quyết hay bảo vệ nối nào đọc bảng chi phí hay cột pull request (từ V1-5 phép quét đọc cả năm hàm cổng `item_gate`, `gate_in`, `gate_open_in`, `gate_refusal`, `item_start_gate`). Rust: `a_29_step_host_refuses_a_30_step_store_and_leaves_its_bytes`, `a_step_30_without_a_floor_record_is_refused_too`, `a_30_step_host_opens_a_31_step_store_that_keeps_floor_30`, `no_start_refusal_decider_check_or_link_guard_reads_the_cost_record_or_a_pull_request_column`.
   - AC36c: luật phát hành là một tập lệnh riêng, `scripts/release-steps.check.mjs`: thoát khác 0 khi `store.rs` có bước 29 mà thiếu bước 30, in `ok` khi đã có bước 30. Việc nối nó vào `scripts/release.sh` và `scripts/release.check.sh` chờ H6 (hai tệp đó còn thay đổi H6 chưa commit). Không có test Rust; kiểm bằng `node scripts/release-steps.check.mjs --self` và `node scripts/release-steps.check.mjs` (việc của EM).
   - AC37: không giao diện: thay đổi không chạm tệp nào dưới `src/`. Không có test Rust; kiểm bằng `git diff --stat`.
   - AC38: `docs/guide/02-kien-truc.md` có từ của mô hình đọc (thẻ, dấu cần bạn, chuỗi) và `corr` của các họ mới. Không có test Rust; việc của EM, kiểm bằng `node scripts/glossary.check.mjs`.
   - AC39: không thêm `cfg(target_os`, hai lệnh clippy thoát 0 trên ba chặng CI. Không có test Rust; kiểm bằng hai lệnh `cargo clippy` của spec và CI.
+
+### FR-H11. Giao Việc cho lần chạy quy trình (V1-5, IKE-311)
+
+Spec: `docs/v1-5-board-actions-spec.md` mục 3.4, 5 (AC24 đến AC32, AC42) và 12. Không có bước kho mới; `PROTO` vẫn là 1; không thêm mã lỗi.
+
+- `wfrun.start` nhận thêm trường tùy chọn `item` (mã Việc), bỏ khỏi JSON khi không có, nên host cũ vẫn nhận lệnh không mang mã. Host có hành vi này thì nêu năng lực `wfrun.item` trong `hello`; `host_status` trả `itemStart` đúng khi host của máy này có quy trình và nêu năng lực đó.
+- Chỉ kết nối đã chứng minh khóa Desktop được chấp nhận mới mang mã Việc. Mọi đường khác bắt đầu lần chạy (monitor, phản ứng của tiện ích, điện thoại, `api.request_approve`) bị từ chối khi có mã: `Forbidden` "chỉ Desktop đã được chấp nhận mới giao được Việc", riêng `api.request_approve` là `InvalidArgs` "một yêu cầu không mang Việc", trước khi yêu cầu bị đọc hay chuyển.
+- Dưới khóa bắt đầu, host kiểm Việc (có, có repo, ở Chưa giao, Đang làm hay Chờ duyệt; cùng lời với lệnh nối, FR-H8) rồi tạo lần chạy và nối gốc của nó vào Việc trong cùng một giao dịch: dòng kiểm toán `item.linked` đứng trước dòng `wfrun.started`, nên `audit.list` theo Việc trả cả hai. Bị từ chối thì không tạo gì. `task.created` của gốc không mang `corr`; `item.linked` và mọi sự kiện `wfrun.*`, `task.*` sau đó mang id Việc.
+- Việc bị đóng ngay sau lần bắt đầu và trước lượt đầu của lần chạy: bước đầu bị G6 từ chối, lần chạy hỏng. Chặng đầu thủ công thì lần chạy còn `running` tới khi bạn hành động; luật đóng Việc của V1-1 không đổi (PM chấp nhận, 2026-12-13).
+- Lớp Tauri không gửi khung nào cho lần bắt đầu có mã tới host khác máy này hay host thiếu năng lực (lời: thoát ikeTerm và đợi host cũ tự dừng), và từ chối `api_request_approve` có mã.
+
+- AC (mỗi dòng nêu tiêu chí của `docs/v1-5-board-actions-spec.md` mục 5 và test thật của nó):
+  - AC24, AC26, AC29, AC31 (b): `hello` nêu `wfrun.item`; kết nối chưa chứng minh bị từ chối và không tạo gì; Desktop đã chứng minh tạo và nối trong một lệnh; hình dạng trên dây có và không có trường. Rust: `a_start_that_names_a_viec_needs_a_proven_desktop_and_links_in_the_same_call`, `a_run_start_may_carry_a_viec_id_and_leaves_the_field_out_when_none`.
+  - AC24, AC31 (c): lần bắt đầu có mã chỉ tới host của máy này có năng lực; `itemStart` đúng khi có năng lực. Rust: `a_start_with_a_viec_id_is_sent_only_to_a_host_that_lists_the_cap`.
+  - AC25: mỗi lời từ chối một ca, không tạo gì, cùng lời với lệnh nối và kiểm tra bắt đầu. Rust: `a_start_that_names_a_viec_it_may_not_work_for_is_refused_before_anything_is_made`.
+  - Hàm ghi nối (spec 12.2 bước 5, không phải một AC riêng): lệnh `UPDATE` phải đổi đúng một hàng, nếu không thì hỏng và không ghi gì. Rust: `the_link_writer_fails_and_writes_nothing_when_the_root_is_missing_or_linked_away`.
+  - AC26: ba trạng thái được nhận. Rust: `a_start_that_names_a_viec_makes_the_run_and_links_its_root_in_the_same_call`.
+  - AC27: cuộc đua với lần đóng. Rust: `a_close_before_the_start_refuses_it_and_a_start_before_the_close_holds_the_close`, `a_close_racing_a_start_that_names_the_viec_never_leaves_a_closed_viec_with_a_going_run`, `a_start_that_names_a_viec_waits_for_the_start_lock_and_looks_again_once_it_has_it`.
+  - AC28, AC30: dòng kiểm toán và `corr`. Rust: `the_link_of_a_start_is_one_audit_row_before_the_start_row_even_when_the_event_log_fails`, `the_events_of_a_start_that_names_a_viec_carry_its_id_from_the_link_on`, `a_start_that_names_a_viec_while_locked_is_refused_and_makes_nothing`.
+  - AC29: mỗi đường khác một test và phép đếm nơi gọi. Rust: `a_start_that_names_a_viec_is_the_proven_desktops_and_nobody_elses`, `every_other_way_to_start_a_run_refuses_an_id_and_makes_nothing`, `an_approve_that_names_a_viec_is_refused_before_the_request_moves`, `the_status_of_a_viec_is_written_only_where_g4_and_g5_allow`.
+  - AC31 (a): lần bắt đầu không mang mã như trước. Rust: `a_start_without_an_id_is_as_before`.
+  - AC31 (c): Desktop cũ với host mới vẫn chạy, test không sửa. Rust: `an_old_desktop_against_a_new_host_keeps_working`.
+  - AC42: Grant không khớp để lại gốc đã hủy, không nối, khóa được nhả. Rust: `a_grant_that_does_not_compose_leaves_a_cancelled_unlinked_root_and_frees_the_start_lock`.
+  - AC32: hai lệnh clippy thoát 0 trên ba chặng CI. Không có test Rust; kiểm bằng CI.
 
 ## Giới hạn
 

@@ -46,6 +46,8 @@ pub struct LinkCore {
     delegation: bool,
     /// The host holds roles, workflows and their runs (its `hello` lists the cap `workflows`).
     workflows: bool,
+    /// The host takes a Việc id in `wfrun.start` and links the run's root to it (cap `wfrun.item`): an older host refuses a field it does not know.
+    item_start: bool,
     /// The host knows `extension.*` (cap `extensions`): an older one would end the link on a command it cannot read.
     extensions: bool,
     /// The host opens the local HTTP API and knows `api.*` (cap `api`, the host of this machine only).
@@ -115,6 +117,11 @@ fn not_local() -> HostError {
     host_error("not_local", crate::lang::tr("Việc chỉ có trên host của máy này", "Việc are kept by this machine's host only"))
 }
 
+/// What a refused `api.request_approve` says when its run names a Việc (the host's words).
+fn request_no_viec() -> String {
+    crate::lang::tr("một yêu cầu không mang Việc", "a request does not carry a Việc")
+}
+
 /// A call that names a host other than this machine's sends no frame and never makes a link to that host.
 fn local_only(host_id: Option<&str>) -> Result<(), HostError> {
     match host_id {
@@ -166,12 +173,13 @@ impl LinkCore {
         let runtimes = if client.hello.caps.iter().any(|c| c == CAP_RUNTIME) { client.hello.runtimes.clone() } else { vec![] };
         let delegation = tasks && client.hello.caps.iter().any(|c| c == CAP_DELEGATION);
         let workflows = tasks && client.hello.caps.iter().any(|c| c == CAP_WORKFLOWS);
+        let item_start = workflows && client.hello.caps.iter().any(|c| c == CAP_WFRUN_ITEM);
         let extensions = workflows && client.hello.caps.iter().any(|c| c == CAP_EXTENSIONS);
         let api = tasks && client.hello.caps.iter().any(|c| c == CAP_API);
         let phone = tasks && client.hello.caps.iter().any(|c| c == CAP_PHONE);
         let phone_approve = phone && client.hello.caps.iter().any(|c| c == CAP_PHONE_APPROVE);
         let phone_web = phone && client.hello.caps.iter().any(|c| c == CAP_PHONE_WEB);
-        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, extensions, api, phone, phone_approve, phone_web })
+        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, item_start, extensions, api, phone, phone_approve, phone_web })
     }
 
     fn remote(&self) -> bool {
@@ -233,6 +241,10 @@ impl LinkCore {
 
     pub fn has_workflows(&self) -> bool {
         self.workflows
+    }
+
+    pub fn has_item_start(&self) -> bool {
+        self.item_start
     }
 
     pub fn has_api(&self) -> bool {
@@ -492,6 +504,11 @@ impl LinkCore {
     }
     /// A run is approved through the checks a run started here passes (`wfrun_start`).
     pub fn api_request_approve(&self, a: ApiRequestApprove) -> Result<ApiRequest, String> {
+        // a request does not carry a Việc (V1-5): the host refuses it too, but a host of the release before refuses the whole frame (it does not
+        // know the field), so the page would get its error and not these words
+        if a.run.as_ref().is_some_and(|r| r.item.is_some()) {
+            return Err(request_no_viec());
+        }
         let client = self.queued()?;
         if let Some(run) = &a.run {
             self.runtime_known(run.runtime.as_deref().unwrap_or("claude"))?;
@@ -753,6 +770,18 @@ impl LinkCore {
 
     /// Starts a workflow; the host takes the start from this link only (it said `desktop`). The runtime the steps run on must be one the host has.
     pub fn wfrun_start(&self, mut a: WfRunStart) -> Result<WorkflowRun, String> {
+        // a Việc id (V1-5) goes to this machine's host only, and only to one that knows the field; a host that does not refuses the whole start
+        if a.item.is_some() {
+            if self.remote() {
+                return Err(not_local().message);
+            }
+            if !self.item_start {
+                return Err(crate::lang::tr(
+                    "Host đang chạy là bản cũ, chưa giao được Việc cho quy trình. Thoát ikeTerm và đợi host cũ tự dừng (khoảng 10 phút khi không còn terminal, lần chạy hay kết nối nào), rồi mở lại.",
+                    "The running host is an older one and cannot give a Việc to a workflow yet. Quit ikeTerm and wait until the old host ends (about 10 minutes with no terminal, run or connection), then open it again.",
+                ));
+            }
+        }
         if self.remote() {
             without_local(&mut a.env, &mut a.env_remove, &mut a.account);
         }
@@ -1302,6 +1331,8 @@ pub struct HostStatus {
     delegation: bool,
     /// The host holds roles, workflows and their runs.
     workflows: bool,
+    /// The host takes a Việc id in `wfrun.start` (cap `wfrun.item`): the give dialog offers a workflow only when this is true.
+    item_start: bool,
     /// The host opens the local HTTP API (Phase 7).
     api: bool,
     sessions: Vec<SessionInfo>,
@@ -1310,9 +1341,13 @@ pub struct HostStatus {
 #[tauri::command]
 pub fn host_status(link: State<HostLink>) -> HostStatus {
     match link.core() {
-        Some(core) => HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), api: core.has_api(), sessions: core.sessions() },
-        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, delegation: false, workflows: false, api: false, sessions: vec![] },
+        Some(core) => status_of(&core),
+        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, delegation: false, workflows: false, item_start: false, api: false, sessions: vec![] },
     }
+}
+
+fn status_of(core: &LinkCore) -> HostStatus {
+    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), api: core.has_api(), sessions: core.sessions() }
 }
 
 /// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
@@ -2638,6 +2673,10 @@ mod tests {
         assert_eq!(core.spawn("old-1", 80, 24, &sleeper()).unwrap(), Some(7));
         core.write("old-1", "x").unwrap();
         core.resize("old-1", 90, 30).unwrap();
+        // V1-5 (AC31 c): a start that names a Việc is refused here, and no frame goes out
+        let named = WfRunStart { workflow: "w".into(), task: "t".into(), cwd: "/x".into(), item: Some("wi-1".into()), ..Default::default() };
+        assert!(core.wfrun_start(named).is_err());
+        assert!(!core.has_item_start());
         let st = core.desktop_status(Some(&d));
         assert_eq!((st.state, st.roles, st.host_pid), ("accepted", false, Some(4242)));
         let r = core.client.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })).unwrap();
@@ -2647,6 +2686,7 @@ mod tests {
         for name in ["hello", "desktop.prove", "spawn", "attach", "write", "resize", "shutdown"] {
             assert!(heard.iter().any(|h| h == name), "{name} not sent: {heard:?}");
         }
+        assert!(!heard.iter().any(|h| h == "wfrun.start"), "{heard:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
     // ---- the Việc commands through the link (IKE-308) ----
@@ -2875,6 +2915,66 @@ mod tests {
         core.mark_lost();
         assert_eq!(core.item_get(ItemGet { id: "a".into() }).unwrap_err().code, "no_host", "a lost link");
         assert_eq!(core.item_board(ItemList::default()).unwrap_err().code, "no_host");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V1-5 (AC24, AC31 c): a start that carries a Việc id is sent only to this machine's host that lists `wfrun.item`. A host with workflows and
+    /// without the cap (a V1-4 host that still runs), and a remote host, get no frame for it, and the words are the app's; a start without an id and
+    /// an `api.request_approve` that carries a run with an id are as they were. `host_status` says `itemStart` exactly when the cap is listed.
+    #[test]
+    fn a_start_with_a_viec_id_is_sent_only_to_a_host_that_lists_the_cap() {
+        let base_caps = [CAP_TASKS, CAP_RUNTIME, CAP_WORKFLOWS, CAP_QUEUE];
+        let start = |item: Option<&str>| WfRunStart { workflow: "w".into(), task: "t".into(), cwd: "/x".into(), runtime: Some("claude".into()), item: item.map(String::from), ..Default::default() };
+        let wfrun = |h: &Arc<Mutex<Vec<Value>>>| h.lock().unwrap().iter().filter(|f| f["cmd"] == "wfrun.start").count();
+        let answer = |name: &str, _a: &Value| -> Result<Value, ErrorBody> {
+            match name {
+                "wfrun.start" => Err(ErrorBody { code: ErrorCode::InvalidArgs, message: "the host's own".into(), host_proto: None }),
+                _ => Ok(json!({})),
+            }
+        };
+        // a host with workflows and no `wfrun.item`
+        let (d, heard) = fake_host("v-nocapitem", &base_caps, answer);
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.runtimes = vec!["claude".into()];
+        let old = LinkCore::start(client, Arc::new(Page::default()), false);
+        assert!(!old.has_item_start() && !status_of(&old).item_start);
+        let before = heard.lock().unwrap().len();
+        let why = old.wfrun_start(start(Some("wi-1"))).unwrap_err();
+        assert!(why.contains("bản cũ") || why.contains("older one"), "{why}");
+        let why = old.api_request_approve(ApiRequestApprove { id: "r".into(), run: Some(start(Some("wi-1"))) }).unwrap_err();
+        assert!(why.contains("không mang Việc") || why.contains("does not carry a Việc"), "{why}");
+        assert_eq!(heard.lock().unwrap().len(), before, "no frame was sent");
+        // a start without an id reaches the host, as before
+        assert_eq!(old.wfrun_start(start(None)).unwrap_err(), "the host's own");
+        assert_eq!(wfrun(&heard), 1);
+        let _ = std::fs::remove_dir_all(&d);
+        // a host that lists it: the id goes out in the frame
+        let mut caps = base_caps.to_vec();
+        caps.push(CAP_WFRUN_ITEM);
+        let (d, heard) = fake_host("v-capitem", &caps, answer);
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.runtimes = vec!["claude".into()];
+        let new = LinkCore::start(client, Arc::new(Page::default()), false);
+        assert!(new.has_item_start() && status_of(&new).item_start);
+        assert_eq!(serde_json::to_value(status_of(&new)).unwrap()["itemStart"], true, "the name the page reads");
+        assert_eq!(serde_json::to_value(status_of(&old)).unwrap()["itemStart"], false);
+        assert_eq!(new.wfrun_start(start(Some("wi-1"))).unwrap_err(), "the host's own");
+        let sent: Vec<Value> = heard.lock().unwrap().iter().filter(|f| f["cmd"] == "wfrun.start").cloned().collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["args"]["item"], "wi-1");
+        // a start without an id leaves the key out, so an older host (it refuses a field it does not know) takes it
+        let _ = new.wfrun_start(start(None));
+        let sent: Vec<Value> = heard.lock().unwrap().iter().filter(|f| f["cmd"] == "wfrun.start").cloned().collect();
+        assert!(sent[1]["args"].as_object().unwrap().get("item").is_none(), "{}", sent[1]);
+        // a remote host never gets one, whatever it lists
+        let _ = std::fs::remove_dir_all(&d);
+        let (d, heard) = fake_host("v-remoteitem", &caps, answer);
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.runtimes = vec!["claude".into()];
+        let remote = LinkCore::over(Arc::new(client), "host-2", Arc::new(Page::default()));
+        let why = remote.wfrun_start(start(Some("wi-1"))).unwrap_err();
+        assert!(why.contains("máy này") || why.contains("this machine"), "{why}");
+        assert_eq!(wfrun(&heard), 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 

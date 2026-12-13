@@ -345,6 +345,7 @@ impl Server {
                         CAP_WORK_ITEMS.to_string(),
                         CAP_AUDIT.to_string(),
                         CAP_ITEM_VIEW.to_string(),
+                        CAP_WFRUN_ITEM.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -516,6 +517,11 @@ impl Server {
             },
             Command::ExtensionRemove(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.extension_remove(&a.id))).map(|_| Empty {})),
             Command::FrameworkImport(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.framework_import(&a)))),
+            // a start that names a Việc: only a connection that proved an accepted Desktop key, and the key is the decider of the link (V1-5)
+            Command::WfRunStart(a) if a.item.is_some() => match self.item_off(out, id, key, name, move |t, d| t.wfrun_start_item(&a, d).map(|run| WfRunOk { run })) {
+                None => return,
+                Some(r) => r,
+            },
             Command::WfRunStart(a) => match self.desk_off(out, id, name, move |t, who| t.wfrun_start(&a, who).map(|run| WfRunOk { run })) {
                 None => return,
                 Some(r) => r,

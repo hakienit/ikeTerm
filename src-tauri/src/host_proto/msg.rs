@@ -447,6 +447,9 @@ pub const CAP_SANDBOX: &str = "sandbox";
 pub const CAP_SECRETS: &str = "secrets";
 /// `wfrun.resume` (IKE-233): a run that failed or was cancelled goes on from its failed step.
 pub const CAP_WFRUN_RESUME: &str = "wfrun.resume";
+/// `wfrun.item` (IKE-311): `wfrun.start` takes a Việc id, checks the Việc and links the run's root to it in the same command. A host without it
+/// refuses a start that carries one (it does not know the field).
+pub const CAP_WFRUN_ITEM: &str = "wfrun.item";
 /// `eval.stats` (IKE-241): figures of the runs a host keeps.
 pub const CAP_EVAL_STATS: &str = "eval.stats";
 /// `note.*` (IKE-242): notes kept for repos, read by every headless run in the repo.

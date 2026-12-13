@@ -162,6 +162,26 @@ impl Tasks {
     /// `wfrun_start_by` with the record's `Signer` already taken by a caller that holds a lock of its own (the extension's `started_by`): the key
     /// store is then not asked again under that lock.
     pub(super) fn wfrun_start_with(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>) -> Result<WorkflowRun, ErrorBody> {
+        self.wfrun_start_in(a, by, signer, None)
+    }
+
+    /// `wfrun.start` that names a Việc (V1-5): the Desktop that proved its key, and no one else. It checks the Việc, makes the run and links the
+    /// run's root to the Việc in one command (see `wfrun_start_in`). One non-test caller, the `wfrun.start` arm of `server.rs` (a scan test holds it).
+    pub fn wfrun_start_item(&self, a: &WfRunStart, by: &ItemDecider) -> Result<WorkflowRun, ErrorBody> {
+        self.item_check(by, false)?;
+        super::items::id_ok(a.item.as_deref().unwrap_or(""))?;
+        self.wfrun_start_in(a, &Decider::by(by.by()), None, Some(by))
+    }
+
+    /// The one start of a run. `link` is the Desktop that gave a Việc: only then may `a.item` be set. Every other caller (a monitor, a reaction,
+    /// the API, the phone, a Plan) passes none, and a start that carries an id is refused for them here, in one place.
+    fn wfrun_start_in(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>, link: Option<&ItemDecider>) -> Result<WorkflowRun, ErrorBody> {
+        let item = match (a.item.as_deref(), link) {
+            (None, None) => None,
+            (Some(i), Some(l)) => Some((i, l)),
+            (Some(_), None) => return Err(err(ErrorCode::Forbidden, crate::lang::tr("chỉ Desktop đã được chấp nhận mới giao được Việc", "only an accepted Desktop may give a Việc"))),
+            (None, Some(_)) => return Err(bad("a start that links names a Việc")),
+        };
         self.refuse_unattended(&by.by, "workflow run")?;
         // The record's key, after the fence check and before anything is made (docs/v1-2-audit-spec.md 9.9): a start is refused while the record
         // cannot be kept, so no root Lượt giao and no run is made then.
@@ -191,6 +211,14 @@ impl Tasks {
         if let Some(g) = &a.grant {
             grant::validate(g).map_err(|m| bad(format!("the grant is not sound: {m}")))?;
         }
+        // The start lock, only for a start that links: the check of the Việc, the root and the link are one step no close or move slips into. It is
+        // let go before `cancel_task` (which takes it) and before `announce_run` (the reactions it calls may start runs).
+        let mut held = item.map(|_| self.starting.lock().unwrap_or_else(|e| e.into_inner()));
+        if let Some((i, l)) = item {
+            // a key removed while this waited does not write
+            self.item_check(l, false)?;
+            self.item_start_gate(i)?;
+        }
         let what = if ticket.is_empty() { job.lines().next().unwrap_or("").trim() } else { ticket };
         let title = cut_text(&format!("{}: {what}", workflow.name), 200);
         let root = self.create_by(&NewTask { title, prompt: job.to_string(), cwd: a.cwd.clone(), repo: None, legacy: None, grant: a.grant.clone() }, by)?;
@@ -198,6 +226,7 @@ impl Tasks {
         if let Some(g) = &root.grant {
             let sample = ctx.start_for(&root.id);
             if let Err(m) = grant::compose(&root, g, &sample, &ctx.runtime, RunMode::Headless) {
+                drop(held.take());
                 let _ = self.cancel_task(&root.id);
                 return Err(bad(format!("the steps would not be allowed by the grant: {m}")));
             }
@@ -220,14 +249,20 @@ impl Tasks {
             unkept: !a.env.is_empty() || !a.env_remove.is_empty() || a.account.is_some(),
         };
         let settings = serde_json::to_string(&settings).unwrap_or_default();
-        let run = match self.store.wfrun_create(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }, &signer) {
+        let link_row = item.map(|(i, l)| crate::host::store::RunItemLink { item: i, by: l.by(), decider_id: l.id() });
+        let run = match self.store.wfrun_create_linked(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }, link_row.as_ref(), &signer) {
             Ok(r) => r,
             Err(e) => {
+                drop(held.take());
                 let _ = self.cancel_task(&root.id);
                 return Err(from_store(e));
             }
         };
+        drop(held.take());
         self.audit_flush(&signer);
+        if let Some((i, _)) = item {
+            self.item_event("item.linked", i, json!({ "item": i, "task": root.id }));
+        }
         // In memory before the first pass: a pass that runs the moment the run starts must find it.
         self.wf_runs.lock().unwrap().insert(run.id.clone(), ctx);
         self.announce_run("wfrun.started", &root, &run, None);

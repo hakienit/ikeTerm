@@ -35,6 +35,14 @@ export type Fake = {
   plans?: Record<string, any[]>;
   /** Why `execution_run` refuses. */
   runError?: string;
+  /** V1-5: why `wfrun_start` refuses (a plain string, as the host's start commands reject). */
+  wfrunError?: string;
+  /** V1-5: why `task_cancel` refuses. */
+  cancelError?: string;
+  /** V1-5: why `worktree_add` refuses. */
+  worktreeError?: string;
+  /** V1-5: the host lists the cap `wfrun.item`: `host_status` answers `itemStart` with it (absent: false). */
+  hostItemStart?: boolean;
   executions?: Record<string, any[]>;
   /** What `host_connect` answers by host id; a host not named here connects. */
   hostConn?: Record<string, Record<string, unknown>>;
@@ -261,6 +269,17 @@ export type Fake = {
     internal?: "object" | "string";
     /** `host_item_board` answers `null`. */
     board?: "null";
+    /** V1-5: as `fail`, but the command throws this every time it is called. */
+    failAlways?: Record<string, { code: string; message: string }>;
+    /** V1-5: `host_item_get` answers the Việc with these fields changed, by Việc id (the board still holds the card as it was). */
+    getPatch?: Record<string, Record<string, unknown>>;
+    /** V1-5: `host_item_get` answers this many milliseconds late. */
+    getDelayMs?: number;
+    /**
+     * V1-5: `host_item_link` and `wfrun_start` with an item refuse as the host does (`tasks/items.rs:479-497`, `invalid_args`): a Việc in Chờ xếp, Xong or
+     * Đã hủy, or with no repo; `host_item_link` also refuses a Lượt giao already linked with `exists`. Off by default: the V1-4 specs link Việc of any status.
+     */
+    hostRules?: boolean;
   };
 };
 
@@ -386,6 +405,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (v.board === "null") return "null";
       }
       for (const key of status ? [`${cmd}:${status}`, cmd] : [cmd]) {
+        // V1-5: a refusal that stays (a dev build runs effects twice, so a once-only refusal of a read would be answered the second time)
+        if (v.failAlways?.[key]) throw v.failAlways[key];
         if (v.fail?.[key]) {
           const e = v.fail[key];
           delete v.fail[key];
@@ -432,16 +453,20 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         const { status } = A(a);
         if (viecGate("host_item_board", status) === "null") return null;
         const { page, next } = viecPage(A(a));
-        return clone({ cards: page, ...(next ? { next } : {}) });
+        // like the host (store/item_view.rs:265-267): the board's cards carry no description and no criteria; only `host_item_get` does
+        const lean = page.map((c: any) => ({ ...c, item: { ...c.item, description: "", criteria: "" } }));
+        return clone({ cards: lean, ...(next ? { next } : {}) });
       },
       host_item_list: (a) => {
         viecGate("host_item_list");
         const { page, next } = viecPage(A(a));
         return clone({ items: page.map((c: any) => c.item), ...(next ? { next } : {}) });
       },
-      host_item_get: (a) => {
+      host_item_get: async (a) => {
         viecGate("host_item_get");
-        return { item: clone(cardOf(A(a).id).item) };
+        const answer = { item: { ...clone(cardOf(A(a).id).item), ...clone(state.viec.getPatch?.[A(a).id] ?? {}) } };
+        if (state.viec.getDelayMs) await new Promise((r) => setTimeout(r, state.viec.getDelayMs));
+        return answer;
       },
       host_item_detail: async (a) => {
         if (viecGate("host_item_detail") === "null") return null;
@@ -523,8 +548,17 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       host_item_link: (a) => {
         viecGate("host_item_link");
         const { item, task } = A(a);
+        const linking = cardOf(item);
+        if (state.viec.hostRules) {
+          // as the host: the repo is checked first, then the status
+          const st = linking.item.status;
+          if (!linking.item.repo) throw err("invalid_args", "Việc này chưa có repo: đặt repo trước");
+          if (st === "backlog") throw err("invalid_args", "Việc này đang ở Chờ xếp: chuyển sang Chưa giao trước");
+          if (st === "done" || st === "cancelled") throw err("invalid_args", "Việc này đã đóng: mở lại trước");
+          if (state.viec.linkOf?.[task]) throw err("exists", "Lượt giao này đã nối với một Việc.");
+        }
         const d = detailOf(item);
-        const t = (state.hostTasks ?? []).find((x: any) => x.id === task);
+        const t = (state.hostTasks ?? []).find((x: any) => x.id === task) ?? state.madeTasks?.[task];
         d.tasks.push({
           id: task,
           title: t?.title ?? task,
@@ -533,8 +567,11 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           createdAt: "2026-12-13T10:00:00Z",
           updatedAt: "2026-12-13T10:00:00Z",
         });
-        cardOf(item).linked += 1;
-        return touched(cardOf(item));
+        linking.linked += 1;
+        // V1-5: what the board says of the newest Lượt giao once linked; the link changes neither status nor revision
+        linking.newest = { task, state: "new", createdAt: "2026-12-13T10:00:00Z", execution: null, run: null };
+        (state.viec.linkOf ??= {})[task] = item;
+        return touched(linking);
       },
       host_item_unlink: (a) => {
         viecGate("host_item_unlink");
@@ -642,6 +679,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       // the primary worktree caught up with its upstream: two commits, as Rust's fast-forward reports
       primary_sync: (a) => ((state.synced = [...(state.synced ?? []), a.path]), { branch: "main", pulled: 2 }),
       worktree_add: (a) => {
+        if (state.worktreeError) throw state.worktreeError;
         const wt = { path: `/w/app/${a.name}`, branch: a.branch, isMain: false };
         state.worktrees = [...state.worktrees, wt];
         return wt;
@@ -1118,6 +1156,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         lost: false,
         reason: state.hostDown ?? null,
         workflows: state.hostWorkflows ?? false,
+        itemStart: !!state.hostItemStart,
         api: !!state.api,
         sessions: state.hostSessions ?? [],
       }),
@@ -1433,13 +1472,29 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       wfrun_get: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
       wfrun_start: (a) => {
+        if (state.wfrunError) throw state.wfrunError;
+        // V1-5: a start that carries a Việc id is checked as the host does (when `viec.hostRules`), makes a root Lượt giao of its own and links it
+        const item = a.start.item as string | undefined;
+        const n = (state.wfrunSeq = (state.wfrunSeq ?? 0) + 1);
+        if (item) {
+          const c = state.viec?.cards.find((x: any) => x.item.id === item);
+          if (!c) throw "không có Việc này";
+          if (state.viec.hostRules) {
+            const st = c.item.status;
+            if (!c.item.repo) throw "Việc này chưa có repo: đặt repo trước";
+            if (st === "backlog") throw "Việc này đang ở Chờ xếp: chuyển sang Chưa giao trước";
+            if (st === "done" || st === "cancelled") throw "Việc này đã đóng: mở lại trước";
+          }
+        }
         const run = {
-          id: "wr-new",
+          // the first run keeps the ids older specs rely on; later ones are distinct
+          id: n === 1 ? "wr-new" : `wr-new-${n}`,
           workflowId: a.start.workflow,
           name: "New run",
-          taskId: "tk-1",
+          taskId: item ? `tk-w${n}` : "tk-1",
           state: "running",
-          ticket: "",
+          ticket: a.start.ticket ?? "",
+          ...(item ? { item } : {}),
           createdAt: "2026-12-05T10:00:00Z",
           decidedBy: "desktop",
           trace: {},
@@ -1449,6 +1504,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         };
         if (a.hostId) (((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }).runs ??= []).unshift(run);
         else (state.wfRuns ??= []).unshift(run);
+        if (item) {
+          const c = state.viec.cards.find((x: any) => x.item.id === item);
+          c.linked += 1;
+          c.newest = { task: run.taskId, state: "running", createdAt: run.createdAt, execution: null, run: { id: run.id, state: "running" } };
+          (state.viec.linkOf ??= {})[run.taskId] = item;
+        }
         return run;
       },
       wfrun_delete: (a) => {
@@ -1509,13 +1570,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       task_create: (a) => {
         if (state.taskCreateError) throw state.taskCreateError;
-        // a Task made for a host is in that host's list afterwards
+        // a Task made for a host is in that host's list afterwards; the first one keeps the id older specs rely on, later ones are distinct
+        const seq = (state.taskSeq = (state.taskSeq ?? 0) + 1);
         const task = {
-          id: "tk-000000000001",
+          id: `tk-${String(seq).padStart(12, "0")}`,
           title: a.title,
           prompt: a.prompt,
           cwd: a.cwd,
-          repo: null,
+          repo: a.repo ?? null,
           desired: "active",
           observed: "new",
           createdAt: "2026-12-06T14:00:00Z",
@@ -1523,15 +1585,34 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           legacy: null,
           decidedBy: "desktop",
         };
+        (state.madeTasks ??= {})[task.id] = task;
         if (a.hostId) ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }).tasks = [task, ...(state.remote[a.hostId].tasks ?? [])];
         else if (a.legacy === undefined) state.hostTasks = [task, ...(state.hostTasks ?? [])];
         return task;
       },
-      execution_run: () => {
+      execution_run: (a) => {
         if (state.runError) throw state.runError;
-        return { id: "ex-1" };
+        const n = (state.execSeq = (state.execSeq ?? 0) + 1);
+        const id = `ex-${n}`;
+        // V1-5: the card of the Việc this Lượt giao is linked to says it is starting
+        const c = state.viec?.cards.find((x: any) => x.item.id === state.viec.linkOf?.[a.task]);
+        if (c) {
+          c.newest = {
+            task: a.task,
+            state: "running",
+            createdAt: "2026-12-13T10:00:00Z",
+            execution: { id, attempt: 1, observed: "starting", outcome: null, runPhase: null, failure: null, startedAt: "2026-12-13T10:00:00Z", endedAt: null },
+            run: null,
+          };
+        }
+        return { id };
       },
-      task_cancel: () => null,
+      task_cancel: (a) => {
+        if (state.cancelError) throw state.cancelError;
+        const t = (state.hostTasks ?? []).find((x: any) => x.id === a.id) ?? state.madeTasks?.[a.id];
+        if (t) Object.assign(t, { desired: "cancelled", observed: "cancelled" });
+        return null;
+      },
       plan_list: (a) => (state.plans?.[a.hostId ?? "local"] ?? []).filter((p: any) => p.taskId === a.task).map((p: any) => ({ ...p, steps: undefined })),
       plan_get: (a) => (state.plans?.[a.hostId ?? "local"] ?? []).find((p: any) => p.id === a.id),
       plan_propose: () => ({ id: "ex-plan" }),

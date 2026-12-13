@@ -281,3 +281,32 @@ test("agents.viec.not-ready", async ({ page }) => {
   await rest(page);
   await saveFrame(page, "agents.viec.not-ready", { T18: page.getByTestId("viec-not-ready") });
 });
+
+test("agents.viec.give", async ({ page }) => {
+  // a Chưa giao Việc with a repo; the board pages its description and criteria empty, `host_item_get` answers them
+  await open(page, {
+    cards: [
+      card("wi-g", "todo", {
+        title: "Fix the date filter",
+        repo: "/r/app",
+        repoId: "/r/app",
+        description: "The filter is off by one day in UTC+7.",
+        criteria: "A test fails before the fix and passes after.",
+        rev: 7,
+      }),
+    ],
+    hostRules: true,
+  });
+  await page.getByRole("button", { name: t("Thao tác của {key}", { key: "VIEC-G" }), exact: true }).click();
+  await page.getByTestId("viec-give").click();
+  const dialog = page.getByTestId("viec-give-dialog");
+  await expect(dialog).toBeVisible();
+  // the read of host_item_get has answered: the text holds the description and the button is on
+  await expect(dialog.getByTestId("viec-give-text")).toContainText("The filter is off by one day in UTC+7.", { timeout: 10000 });
+  await expect(dialog.getByTestId("viec-give-confirm")).toBeEnabled({ timeout: 10000 });
+  await page.waitForTimeout(600);
+  await rest(page);
+  await saveFrame(page, "agents.viec.give", {
+    T19: dialog.getByTestId("viec-give-no-setup"),
+  });
+});

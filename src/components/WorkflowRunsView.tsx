@@ -28,6 +28,7 @@ import {
   commandLines,
   currentStage,
   parseRunSettings,
+  RUN_SETTINGS_KEY,
   howShort,
   levelOf,
   progress,
@@ -612,7 +613,6 @@ function HowRan({ s }: { s?: StartedWith }) {
   );
 }
 
-const SETTINGS_KEY = "iketerm.runSettings";
 /** The choice in one line, under the dialog. */
 const summary = (s: RunSettings) =>
   [
@@ -713,7 +713,7 @@ export function StartDialog({
   const [busy, setBusy] = useState(false);
   // the last choice is the default, so a run is never started on a level the user did not see
   // a run started again shows how it ran
-  const [set, setSet] = useState<RunSettings>(() => (again?.settings ? settingsOf(again.settings) : parseRunSettings(localStorage.getItem(SETTINGS_KEY))));
+  const [set, setSet] = useState<RunSettings>(() => (again?.settings ? settingsOf(again.settings) : parseRunSettings(localStorage.getItem(RUN_SETTINGS_KEY))));
   const change = (p: Partial<RunSettings>) => setSet((x) => ({ ...x, ...p }));
   // a workflow of an extension runs within what was approved for it: the levels above it are off, and its commands are the ones it asked
   // for. The user's own settings stay as they are, and are not kept from such a run.
@@ -885,7 +885,7 @@ export function StartDialog({
             disabled={busy || !workflow || !cwd || !task.trim() || Object.keys(errors).length > 0 || !connected || offerImport || (auto && !least.picked?.id)}
             onClick={() => {
               setBusy(true);
-              if (!limit) localStorage.setItem(SETTINGS_KEY, JSON.stringify(set));
+              if (!limit) localStorage.setItem(RUN_SETTINGS_KEY, JSON.stringify(set));
               void (async () => {
                 // the loads may have changed since the pick: another host is shown first, with its warnings, and waits for a second click
                 if (auto) {

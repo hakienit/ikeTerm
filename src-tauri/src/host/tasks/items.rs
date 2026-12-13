@@ -8,10 +8,12 @@
 //! - G6: a move to Xong or Đã hủy waits while a lần chạy of the Việc is going; a start of a Lượt giao of a Việc in Chờ xếp, Xong or Đã hủy, or
 //!   with no repo, is refused (`item_start_refusal`, called from `startable` and the early checks of the steps).
 //!
-//! A Việc's text (title, description, criteria, labels, assignee, reason, source) is data: it reaches no event, log line, error or prompt.
+//! A Việc's text (title, description, criteria, labels, assignee, reason, source) is data: it reaches no event, log line or error, and no prompt
+//! the host builds. Since V1-5 the Desktop may put it in the prompt of a Lượt giao or a run it gives (inside a data frame, built by the Desktop
+//! from `item.get`): the host passes it on as the task's text and builds nothing from it.
 use super::*;
 use crate::host::audit::Class;
-use crate::host::store::{clean_url, ItemChange, Linked, NewItem, StatusWrite};
+use crate::host::store::{clean_url, ItemChange, ItemGate, Linked, NewItem, StatusWrite};
 use crate::lang::tr;
 use serde::Serialize;
 use std::path::Path;
@@ -226,7 +228,7 @@ impl Tasks {
     }
 
     /// The event of a Việc, written after the store as a notice. It holds ids and statuses, never a text of the Việc; `corr` is the Việc id.
-    fn item_event(&self, kind: &str, item: &str, data: Value) {
+    pub(super) fn item_event(&self, kind: &str, item: &str, data: Value) {
         let _ = self.log.append_linked(None, kind, data, Some(item), None);
     }
 
@@ -488,13 +490,25 @@ impl Tasks {
     /// never takes the start lock: `startable` calls it with the lock held, and the early checks of the steps are answers without it.
     pub(super) fn item_start_refusal(&self, task_id: &str) -> Result<(), ErrorBody> {
         let Some(gate) = self.store.item_gate_of_task(task_id).map_err(from_store)? else { return Ok(()) };
-        if matches!(gate.status, ItemStatus::Backlog | ItemStatus::Done | ItemStatus::Cancelled) {
-            return Err(Self::item_status_refusal(gate.status));
-        }
+        Self::gate_refusal(&gate)
+    }
+
+    /// Why a start is refused for a Việc in this state: the words of the link and of the start check, said once. The order is the link's
+    /// (`Store::item_link`): no repo first, then the status, so one Việc gets the same words from every path.
+    fn gate_refusal(gate: &ItemGate) -> Result<(), ErrorBody> {
         if !gate.has_repo {
             return Err(invalid("Việc này chưa có repo: đặt repo trước", "this Việc has no repo: set the repo first"));
         }
+        if matches!(gate.status, ItemStatus::Backlog | ItemStatus::Done | ItemStatus::Cancelled) {
+            return Err(Self::item_status_refusal(gate.status));
+        }
         Ok(())
+    }
+
+    /// The check of a `wfrun.start` that names a Việc (V1-5), under the start lock: it exists, has a repo and is in a status a start accepts.
+    pub(super) fn item_start_gate(&self, item: &str) -> Result<(), ErrorBody> {
+        let gate = self.store.item_gate(item).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))?;
+        Self::gate_refusal(&gate)
     }
 }
 
@@ -1540,6 +1554,7 @@ mod tests {
         assert_eq!(calls(&files, "item_close_by"), [("host/server.rs".to_string(), 1)], "the close has one caller outside tests: the item.close arm");
         assert_eq!(calls(&files, "item_status_write"), [("host/tasks/items.rs".to_string(), 2)], "the status write has two callers, the close and the move");
         assert_eq!(calls(&files, "ItemDecider::from_proven_key"), [("host/server.rs".to_string(), 1)], "one place makes the Desktop's decider");
+        assert_eq!(calls(&files, "wfrun_start_item"), [("host/server.rs".to_string(), 1)], "the start that links has one caller outside tests: the wfrun.start arm");
         let items = &files.iter().find(|(p, _)| p == "host/tasks/items.rs").unwrap().1;
         let close = items.split("pub fn item_close_by").nth(1).unwrap().split("pub fn item_move_by").next().unwrap();
         let rest = items.replace(close, "");

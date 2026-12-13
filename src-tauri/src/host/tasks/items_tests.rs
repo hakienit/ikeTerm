@@ -943,3 +943,479 @@ fn a_failed_or_lost_run_leaves_the_viec_as_it_was_and_a_move_touches_no_run() {
     assert_eq!(cancelled.status, ItemStatus::Cancelled);
     assert_eq!((counts(&r), format!("{:?}", r.t.get(&task.id).unwrap()), format!("{:?}", r.t.get(&other.id).unwrap())), rows);
 }
+
+// ============ V1-5: `wfrun.start` that names a Việc (IKE-311, docs/v1-5-board-actions-spec.md 3.4, 12.2) ============
+
+/// A workflow of one stage with one step; `script` is the step's script and `mode` the stage's.
+fn define_flow(r: &Rig, id: &str, script: &str, mode: StageMode) {
+    r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "You code.".into(), ..Default::default() }).unwrap();
+    let stage = Stage { id: "s1".into(), name: "Stage s1".into(), arrangement: Arrangement::Sequence, mode, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: script.into() }], fix_loop: None, gate: String::new(), push: false };
+    r.t.workflow_save(&Workflow { id: id.into(), name: format!("Flow {id}"), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+}
+
+/// A step that ends well with the answer a step must give.
+fn answering() -> String {
+    let answer = json!({ "summary": "done", "findings": [], "trace": {} }).to_string();
+    json!([{ "event": "started" }, { "event": "finished", "outcome": "succeeded", "result": answer }]).to_string()
+}
+
+fn give_start(r: &Rig, wf: &str, item: Option<&str>) -> WfRunStart {
+    WfRunStart { workflow: wf.into(), task: "Ship the login fix".into(), ticket: "VIEC-1".into(), cwd: r.repo.to_string_lossy().into(), runtime: Some("fake".into()), item: item.map(String::from), ..Default::default() }
+}
+
+/// What the Desktop's proven connection does: a start that names `item`.
+fn give(r: &Rig, wf: &str, item: &str) -> Result<WorkflowRun, ErrorBody> {
+    r.t.wfrun_start_item(&give_start(r, wf, Some(item)), &r.desk)
+}
+
+/// `give` on a thread of its own, with `secs` to answer: `None` when it did not, so a start that holds the start lock for good fails a test
+/// instead of hanging it. A caller that gets `None` must `std::mem::forget` the rig (its `Drop` takes the same lock) before it panics.
+fn give_bounded(r: &Rig, a: &WfRunStart, secs: u64) -> Option<Result<WorkflowRun, ErrorBody>> {
+    let (t, desk, a) = (r.t.clone(), ItemDecider::raw("desktop", r.desk.id()), a.clone());
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(t.wfrun_start_item(&a, &desk));
+    });
+    rx.recv_timeout(Duration::from_secs(secs)).ok()
+}
+
+/// How many rows each table a refused start must not touch has.
+fn made(r: &Rig) -> Vec<i64> {
+    let c = db(r);
+    ["tasks", "wf_runs", "wf_run_stages", "wf_run_steps", "executions", "item_costs", "audit_log"].iter().map(|t| c.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |x| x.get::<_, i64>(0)).unwrap()).collect()
+}
+
+fn logged(r: &Rig) -> Vec<Value> {
+    r.log.tail(0, 5000)
+}
+
+fn kinds(r: &Rig) -> Vec<String> {
+    logged(r).iter().map(|e| e["type"].as_str().unwrap_or("").to_string()).collect()
+}
+
+fn audit_kinds(r: &Rig) -> Vec<String> {
+    let c = db(r);
+    let mut q = c.prepare("SELECT kind FROM audit_log ORDER BY num").unwrap();
+    q.query_map([], |x| x.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect()
+}
+
+fn the_root_is_cancelled_and_unlinked(r: &Rig, before: &[i64]) -> String {
+    let after = made(r);
+    assert_eq!(after[0], before[0] + 1, "the root was made");
+    assert_eq!((after[1], after[2], after[3], after[4], after[5]), (before[1], before[2], before[3], before[4], before[5]), "no run, no stage, no step, no lần chạy, no cost: {after:?}");
+    let (id, desired, observed): (String, String, String) = db(r).query_row("SELECT id, desired, observed FROM tasks ORDER BY rowid DESC LIMIT 1", [], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).unwrap();
+    assert_eq!((desired.as_str(), observed.as_str()), ("cancelled", "cancelled"), "the root is cancelled");
+    assert_eq!(linked(r, &id), None, "and never linked");
+    id
+}
+
+/// AC25: refused before anything is made, one case per refusal, with the words of the link and of the start check.
+#[test]
+fn a_start_that_names_a_viec_it_may_not_work_for_is_refused_before_anything_is_made() {
+    let r = rig("give-refused");
+    define_flow(&r, "wf-give", HANG, StageMode::Auto);
+    let norepo = make(&r, Some(ItemStatus::Todo), false);
+    // no repo AND closed / parked: one order everywhere (the link's): the words of the missing repo
+    let parked_norepo = make(&r, None, false);
+    let closed_norepo = {
+        let doing = mv(&r, &norepo_todo(&r), ItemTarget::Doing).unwrap();
+        close(&r, &doing).unwrap()
+    };
+    let cases: Vec<(String, ErrorCode, &str)> = vec![
+        ("wi-000000000000".into(), ErrorCode::NotFound, "Việc"),
+        (at(&r, ItemStatus::Backlog).id, ErrorCode::InvalidArgs, "Chờ xếp"),
+        (at(&r, ItemStatus::Done).id, ErrorCode::InvalidArgs, "đã đóng"),
+        (at(&r, ItemStatus::Cancelled).id, ErrorCode::InvalidArgs, "đã đóng"),
+        (norepo.id.clone(), ErrorCode::InvalidArgs, "chưa có repo"),
+        (parked_norepo.id.clone(), ErrorCode::InvalidArgs, "chưa có repo"),
+        (closed_norepo.id.clone(), ErrorCode::InvalidArgs, "chưa có repo"),
+    ];
+    let (before_made, before_log) = (made(&r), kinds(&r));
+    for (item, code, words) in &cases {
+        let e = give(&r, "wf-give", item).unwrap_err();
+        assert_eq!(e.code, *code, "{item}: {e:?}");
+        let en = match *words {
+            "Chờ xếp" => "Chờ xếp",
+            "đã đóng" => "closed",
+            "chưa có repo" => "no repo",
+            _ => "no such Việc",
+        };
+        assert!(e.message.contains(words) || e.message.contains(en), "{item}: the words of the link: {e:?}");
+        assert_eq!(made(&r), before_made, "{item}: nothing was made");
+        assert_eq!(kinds(&r), before_log, "{item}: no event, not `task.created` or `wfrun.started`");
+    }
+    // the same words as the link refuses with
+    let task = root(&r, "[]");
+    for (item, _, _) in &cases[1..] {
+        let by_link = link_ids(&r, item, &task.id).unwrap_err();
+        let by_start = give(&r, "wf-give", item).unwrap_err();
+        assert_eq!((by_link.code, by_link.message), (by_start.code, by_start.message), "{item}");
+    }
+    // and the start check of a Lượt giao already linked to such a Việc (`startable`) says the same
+    for item in [&parked_norepo, &closed_norepo] {
+        let linked_task = root(&r, "[]");
+        seed_link(&r, &item.id, &linked_task.id);
+        let by_link = link_ids(&r, &item.id, &task.id).unwrap_err();
+        let by_check = start(&r, &linked_task.id).unwrap_err();
+        assert_eq!((by_link.code, by_link.message), (by_check.code, by_check.message), "{}", item.id);
+    }
+}
+
+/// A Việc in Chưa giao with no repo, for the cases that need one.
+fn norepo_todo(r: &Rig) -> WorkItem {
+    make(r, Some(ItemStatus::Todo), false)
+}
+
+/// `link_in` fails, and writes nothing, when the root is not there or is linked away already (the callers check; this is the last guard).
+#[test]
+fn the_link_writer_fails_and_writes_nothing_when_the_root_is_missing_or_linked_away() {
+    let r = rig("link-in");
+    let it = at(&r, ItemStatus::Todo);
+    let other = at(&r, ItemStatus::Todo);
+    let linked_root = root(&r, "[]");
+    link_ids(&r, &other.id, &linked_root.id).unwrap();
+    let missing = "tk-000000000000".to_string();
+    for task in [&missing, &linked_root.id] {
+        let rows_before = db(&r).query_row("SELECT COUNT(*) FROM audit_log", [], |x| x.get::<_, i64>(0)).unwrap();
+        let mut c = db(&r);
+        let tx = c.transaction().unwrap();
+        let e = crate::host::store::link_in_for_tests(&tx, &it.id, task, r.desk.by(), r.desk.id(), &crate::host::audit::Signer::test()).unwrap_err();
+        assert!(e.contains("not there, or is linked already"), "{e}");
+        drop(tx);
+        assert_eq!(db(&r).query_row("SELECT COUNT(*) FROM audit_log", [], |x| x.get::<_, i64>(0)).unwrap(), rows_before, "no `item.linked` row");
+        assert_eq!(linked(&r, &linked_root.id), Some(other.id.clone()), "the link it had is as it was");
+    }
+}
+
+/// AC26: the run and the link are one command, in the three statuses a start accepts.
+#[test]
+fn a_start_that_names_a_viec_makes_the_run_and_links_its_root_in_the_same_call() {
+    let r = rig("give-ok");
+    define_flow(&r, "wf-give", HANG, StageMode::Auto);
+    for status in [ItemStatus::Todo, ItemStatus::Doing, ItemStatus::Review] {
+        let it = at(&r, status);
+        let before = stored(&r, &it.id);
+        let run = give(&r, "wf-give", &it.id).unwrap();
+        assert_eq!((run.state, run.decided_by.as_str()), (WfState::Running, "desktop"));
+        assert_eq!(linked(&r, &run.task_id), Some(it.id.clone()), "{status:?}: the root is linked");
+        assert_eq!(r.t.store.item_of_task(&run.task_id).unwrap(), Some(it.id.clone()));
+        assert_eq!(stored(&r, &it.id), before, "{status:?}: status and revision are as they were");
+        let e = link_ids(&r, &it.id, &run.task_id).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Exists, "`item.link` of that root answers exists: {e:?}");
+        let card = r.t.item_board(&ItemList::default(), &r.desk).unwrap().cards.into_iter().find(|c| c.item.id == it.id).unwrap();
+        assert_eq!(card.newest.as_ref().and_then(|n| n.run.as_ref()).map(|b| b.id.as_str()), Some(run.id.as_str()), "{status:?}: the card shows the run");
+        r.t.wfrun_cancel(&run.id).unwrap();
+    }
+}
+
+/// AC25/AC26 for who decides: a start that names a Việc is the proven Desktop's, and nobody else's, whatever it says in `by`.
+#[test]
+fn a_start_that_names_a_viec_is_the_proven_desktops_and_nobody_elses() {
+    let r = rig("give-who");
+    define_flow(&r, "wf-give", HANG, StageMode::Auto);
+    let it = at(&r, ItemStatus::Todo);
+    let before = made(&r);
+    let phone = r.t.store.phone_device_add("Pixel 7", "hash-g").unwrap();
+    let mut callers: Vec<(String, String)> = NOT_DESKTOP.iter().map(|b| (b.to_string(), r.desk.id().to_string())).collect();
+    callers.push((format!("phone:{}", phone.id), phone.id.clone()));
+    callers.push(("desktop".into(), "ab".repeat(32))); // a key no accepted Desktop has: removed since it proved
+    for (by, id) in &callers {
+        let e = r.t.wfrun_start_item(&give_start(&r, "wf-give", Some(&it.id)), &ItemDecider::raw(by, id)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Forbidden, "by {by:?}: {e:?}");
+        assert_eq!(made(&r), before, "by {by:?} made something");
+    }
+    // the path of the start without the key cannot carry the id, from the client's name either
+    let e = r.t.wfrun_start(&give_start(&r, "wf-give", Some(&it.id)), "desktop").unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden, "{e:?}");
+    assert_eq!(made(&r), before);
+    // and the linking path needs the id
+    let e = r.t.wfrun_start_item(&give_start(&r, "wf-give", None), &r.desk).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    // a bad id is `invalid_args`, as for the link
+    let e = give(&r, "wf-give", "").unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert_eq!(made(&r), before);
+}
+
+/// AC29: one guard test per other way to start a run: each is given a `WfRunStart` with `item` set and refuses `forbidden`, making nothing.
+#[test]
+fn every_other_way_to_start_a_run_refuses_an_id_and_makes_nothing() {
+    let r = rig("give-guard");
+    define_flow(&r, "wf-give", HANG, StageMode::Auto);
+    let it = at(&r, ItemStatus::Todo);
+    let before = made(&r);
+    let a = give_start(&r, "wf-give", Some(&it.id));
+    let key = || crate::host::audit::Signer::test();
+    let guarded = |what: &str, e: ErrorBody| {
+        assert_eq!(e.code, ErrorCode::Forbidden, "{what}: {e:?}");
+        assert!(e.message.contains("Desktop"), "{what}: {e:?}");
+        assert_eq!(made(&r), before, "{what} made something");
+    };
+    // the monitor (`monitors.rs:417`), an extension's reaction (`reactions.rs:488`), the phone (`phone_ops.rs:767`), the API (`api.rs:510`)
+    guarded("monitor", r.t.wfrun_start_with(&a, &Decider::by("rule:r-1"), Some(key())).unwrap_err());
+    guarded("extension", r.t.wfrun_start_with(&a, &Decider::by("extension:ext-1"), Some(key())).unwrap_err());
+    guarded("phone", r.t.wfrun_start_by(&a, &Decider { by: "phone:Pixel 7".into(), origin: Some("phone-web:dev-1".into()) }).unwrap_err());
+    guarded("api", r.t.wfrun_start_by(&a, &Decider { by: "desktop".into(), origin: Some("api:bot".into()) }).unwrap_err());
+    guarded("the Desktop's own path", r.t.wfrun_start(&a, "desktop").unwrap_err());
+    // `wfrun.resume` and the start an extension's reaction reuses never copy the id
+    assert_eq!(a.item.as_deref(), Some(it.id.as_str()));
+    let run = give(&r, "wf-give", &it.id).unwrap();
+    let ctx = r.t.wf_runs.lock().unwrap().get(&run.id).map(|c| c.template()).expect("the run is in memory");
+    assert_eq!(ctx.item, None, "the template of a reaction's start has no id");
+    r.t.wfrun_cancel(&run.id).unwrap();
+    wait_for("the run to end", || r.t.wfrun_get(&run.id).unwrap().state == WfState::Cancelled);
+    wait_for("the step to stop", || r.t.wfrun_get(&run.id).unwrap().stages[0].steps[0].task.as_ref().is_none_or(|t| r.t.get(t).unwrap().executions.iter().all(|e| !matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running))));
+    let resumed = r.t.wfrun_resume(&run.id, "desktop").unwrap();
+    assert_eq!(linked(&r, &resumed.task_id), Some(it.id.clone()), "the root stays linked");
+    let n: i64 = db(&r).query_row("SELECT COUNT(*) FROM tasks WHERE work_item_id = ?1", params![it.id], |x| x.get(0)).unwrap();
+    assert_eq!(n, 1, "a resume links nothing more: only the run's root carries the Việc");
+    r.t.wfrun_cancel(&resumed.id).unwrap();
+}
+
+/// AC27, one case per order.
+#[test]
+fn a_close_before_the_start_refuses_it_and_a_start_before_the_close_holds_the_close() {
+    let r = rig("give-order");
+    define_flow(&r, "wf-give", HANG, StageMode::Auto);
+    // close first: the close is accepted, the start is refused, nothing is made
+    let it = at(&r, ItemStatus::Doing);
+    assert_eq!(close(&r, &it).unwrap().status, ItemStatus::Done);
+    let before = made(&r);
+    let e = give(&r, "wf-give", &it.id).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert_eq!(made(&r), before);
+    // start first: while the step's lần chạy is going the close is refused
+    let it = at(&r, ItemStatus::Doing);
+    let run = give(&r, "wf-give", &it.id).unwrap();
+    wait_for("the step to run", || r.t.wfrun_get(&run.id).unwrap().stages[0].steps[0].state == StepState::Running);
+    let before = stored(&r, &it.id);
+    is_going(&close(&r, &it).unwrap_err());
+    assert_eq!(stored(&r, &it.id), before);
+    let step = run_step_task(&r, &run.id);
+    r.t.wfrun_cancel(&run.id).unwrap();
+    settle(&r, &step);
+    // a manual first stage runs nothing: the close is accepted, the run stays going and no lần chạy ever starts (the limit the PM accepted)
+    define_flow(&r, "wf-manual", HANG, StageMode::Manual);
+    let it = at(&r, ItemStatus::Doing);
+    let run = give(&r, "wf-manual", &it.id).unwrap();
+    let executions = made(&r)[4];
+    assert_eq!(close(&r, &it).unwrap().status, ItemStatus::Done);
+    assert_eq!(r.t.wfrun_get(&run.id).unwrap().state, WfState::Running);
+    assert_eq!(made(&r)[4], executions, "no lần chạy of the run");
+    r.t.wfrun_cancel(&run.id).unwrap();
+}
+
+/// AC27: the race. Whoever wins, never a closed Việc with a lần chạy of its run going.
+#[test]
+fn a_close_racing_a_start_that_names_the_viec_never_leaves_a_closed_viec_with_a_going_run() {
+    let r = rig("give-race");
+    define_flow(&r, "wf-give", HANG, StageMode::Auto);
+    for _ in 0..20 {
+        let it = at(&r, ItemStatus::Doing);
+        let gate = Barrier::new(2);
+        let (closed, started) = std::thread::scope(|s| {
+            let a = s.spawn(|| {
+                gate.wait();
+                close(&r, &it)
+            });
+            let b = s.spawn(|| {
+                gate.wait();
+                give(&r, "wf-give", &it.id)
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        match (closed, started) {
+            // the close came first: nothing was made for the Việc
+            (Ok(done), Err(e)) => {
+                assert_eq!((done.status, e.code), (ItemStatus::Done, ErrorCode::InvalidArgs), "{e:?}");
+                assert_eq!(db(&r).query_row("SELECT COUNT(*) FROM tasks WHERE work_item_id = ?1", params![it.id], |x| x.get::<_, i64>(0)).unwrap(), 0);
+            }
+            // the run was made first, and the close found its lần chạy going
+            (Err(e), Ok(run)) => {
+                is_going(&e);
+                assert_eq!(stored(&r, &it.id).0, "doing");
+                r.t.wfrun_cancel(&run.id).unwrap();
+                settle(&r, &run_step_task(&r, &run.id));
+            }
+            // the close got in between the commit and the first lần chạy: that step's start is refused by G6, so the run fails with none
+            (Ok(done), Ok(run)) => {
+                assert_eq!(done.status, ItemStatus::Done);
+                wait_for("the run to fail", || r.t.wfrun_get(&run.id).unwrap().state != WfState::Running);
+                let n: i64 = db(&r).query_row("SELECT COUNT(*) FROM executions e JOIN tasks t ON t.id = e.task_id WHERE t.run_id = ?1", params![run.id], |x| x.get(0)).unwrap();
+                assert_eq!(n, 0, "a lần chạy of a run of a closed Việc");
+            }
+            (Err(c), Err(s)) => panic!("neither won: close {c:?}, start {s:?}"),
+        }
+    }
+}
+
+/// AC28 and AC30: one `item.linked` audit row before `wfrun.started`, one `item.linked` event, corr on what follows. The event log is made to fail:
+/// the rows are still there.
+#[test]
+fn the_link_of_a_start_is_one_audit_row_before_the_start_row_even_when_the_event_log_fails() {
+    let r = rig_with("give-audit", true);
+    define_flow(&r, "wf-give", QUICK, StageMode::Auto);
+    let it = at(&r, ItemStatus::Todo);
+    let before = audit_kinds(&r).len();
+    let run = give(&r, "wf-give", &it.id).unwrap();
+    let c = db(&r);
+    // num, kind, actor, decider_id, item_id, task_id
+    type AuditRow = (i64, String, String, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<AuditRow> = c
+        .prepare("SELECT num, kind, actor, decider_id, item_id, task_id FROM audit_log WHERE task_id = ?1 AND kind IN ('item.linked', 'wfrun.started') ORDER BY num")
+        .unwrap()
+        .query_map(params![run.task_id], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?, x.get(5)?)))
+        .unwrap()
+        .map(|x| x.unwrap())
+        .collect();
+    assert_eq!(rows.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["item.linked", "wfrun.started"], "{rows:?}");
+    assert_eq!((rows[0].2.as_str(), rows[0].3.as_deref(), rows[0].4.as_deref()), ("desktop", Some(r.desk.id()), Some(it.id.as_str())), "the proven key decides the link");
+    assert_eq!(rows[1].4.as_deref(), Some(it.id.as_str()), "the start's own row carries the Việc: `audit.list {{ item }}` returns it");
+    assert!(rows[0].0 < rows[1].0 && audit_kinds(&r).len() > before);
+    let listed = r.t.audit_list(&crate::host_proto::audit::AuditList { item: Some(it.id.clone()), ..Default::default() }, "desktop").unwrap();
+    assert!(listed.rows.iter().any(|x| x.kind == "wfrun.started") && listed.rows.iter().any(|x| x.kind == "item.linked"));
+    // an audit insert that fails takes the whole run with it: no run, no link, no row; the root is cancelled and the lock is free
+    wait_for("the first run to end, so its cost row is written", || r.t.wfrun_get(&run.id).unwrap().state != WfState::Running);
+    wait_for("its lần chạy to be counted", || r.t.get(&run_step_task(&r, &run.id)).unwrap().executions.iter().all(|e| !matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)));
+    let second = at(&r, ItemStatus::Doing);
+    let before = made(&r);
+    r.t.store.fail_audit_for_tests(true);
+    let answer = give_bounded(&r, &give_start(&r, "wf-give", Some(&second.id)), 5);
+    r.t.store.fail_audit_for_tests(false);
+    let Some(answer) = answer else {
+        std::mem::forget(r);
+        panic!("the refusal did not come in 5 seconds: the start lock is held");
+    };
+    let e = answer.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Internal, "{e:?}");
+    let root_id = the_root_is_cancelled_and_unlinked(&r, &before);
+    assert_eq!(r.t.store.item_of_task(&root_id).unwrap(), None);
+    assert_eq!(close(&r, &second).unwrap().status, ItemStatus::Done, "the start lock was let go");
+}
+
+/// AC28/AC30 with a log that works: one `item.linked` event {item, task}, before `wfrun.started`; every event of the run from `wfrun.started` on
+/// has `corr` = the Việc, `task.created` of the root has none; a start without an id writes no `corr` at all.
+#[test]
+fn the_events_of_a_start_that_names_a_viec_carry_its_id_from_the_link_on() {
+    let r = rig("give-corr");
+    define_flow(&r, "wf-give", &answering(), StageMode::Auto);
+    let plain = r.t.wfrun_start(&give_start(&r, "wf-give", None), "desktop").unwrap();
+    wait_for("the plain run to end", || r.t.wfrun_get(&plain.id).unwrap().state == WfState::Done);
+    assert!(logged(&r).iter().all(|e| e.get("corr").is_none()), "a start without an id writes no corr");
+    assert!(!audit_kinds(&r).contains(&"item.linked".to_string()), "and no link row");
+    let seen = logged(&r).len();
+    let it = at(&r, ItemStatus::Todo);
+    let run = give(&r, "wf-give", &it.id).unwrap();
+    wait_for("the run to end", || r.t.wfrun_get(&run.id).unwrap().state == WfState::Done);
+    let events: Vec<Value> = logged(&r).into_iter().filter(|e| e["seq"].as_u64().unwrap_or(0) as usize > seen).collect();
+    let pos = |kind: &str| events.iter().position(|e| e["type"] == kind);
+    let linked_events: Vec<&Value> = events.iter().filter(|e| e["type"] == "item.linked").collect();
+    assert_eq!(linked_events.len(), 1, "one `item.linked` event");
+    assert_eq!(linked_events[0]["data"], json!({ "item": it.id, "task": run.task_id }));
+    assert_eq!(linked_events[0]["corr"], it.id.as_str());
+    assert!(pos("task.created") < pos("item.linked") && pos("item.linked") < pos("wfrun.started"), "{:?}", events.iter().map(|e| e["type"].clone()).collect::<Vec<_>>());
+    let root_created = events.iter().find(|e| e["type"] == "task.created" && e["data"]["task"] == run.task_id.as_str()).unwrap();
+    assert!(root_created.get("corr").is_none(), "`task.created` of the root is announced before the link");
+    let after: Vec<&Value> = events.iter().skip(pos("wfrun.started").unwrap()).filter(|e| e["type"].as_str().is_some_and(|t| t.starts_with("wfrun.") || t.starts_with("task.") || t.starts_with("execution."))).collect();
+    assert!(after.len() >= 3, "the run's events: {after:?}");
+    for e in after {
+        assert_eq!(e["corr"], it.id.as_str(), "{e}");
+    }
+}
+
+/// AC42: a Grant that does not compose with the steps leaves a cancelled, unlinked root, no run, no row, no event; the answer comes at once and the
+/// start lock is free: a link of another root and a close both succeed.
+#[test]
+fn a_grant_that_does_not_compose_leaves_a_cancelled_unlinked_root_and_frees_the_start_lock() {
+    let r = rig("give-grant");
+    define_flow(&r, "wf-give", HANG, StageMode::Auto);
+    let it = at(&r, ItemStatus::Doing);
+    let before = made(&r);
+    let kinds_before = kinds(&r);
+    let a = WfRunStart { grant: Some(Grant { runtimes: vec!["claude".into()], ..Default::default() }), ..give_start(&r, "wf-give", Some(&it.id)) };
+    let Some(answer) = give_bounded(&r, &a, 5) else {
+        std::mem::forget(r);
+        panic!("the refusal did not come in 5 seconds: the start lock is held");
+    };
+    let e = answer.unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert!(e.message.contains("grant"), "{e:?}");
+    let root_id = the_root_is_cancelled_and_unlinked(&r, &before);
+    assert_eq!(r.t.store.item_of_task(&root_id).unwrap(), None);
+    assert_eq!(audit_kinds(&r).iter().filter(|k| *k == "item.linked").count(), 0, "no link row");
+    assert!(!kinds(&r)[kinds_before.len()..].iter().any(|k| k == "item.linked" || k == "wfrun.started"), "{:?}", kinds(&r));
+    // the lock is free
+    let other = root(&r, "[]");
+    link_ids(&r, &it.id, &other.id).unwrap();
+    r.t.item_unlink(&ItemUnlink { task: other.id.clone() }, &r.desk).unwrap();
+    assert_eq!(close(&r, &it).unwrap().status, ItemStatus::Done);
+}
+
+/// AC31 (a): a start without the field is as before: no link, no `item.linked` row, the answer has no `item`.
+#[test]
+fn a_start_without_an_id_is_as_before() {
+    let r = rig("give-plain");
+    define_flow(&r, "wf-give", QUICK, StageMode::Auto);
+    let run = r.t.wfrun_start(&give_start(&r, "wf-give", None), "desktop").unwrap();
+    assert_eq!(linked(&r, &run.task_id), None);
+    assert_eq!(audit_kinds(&r).into_iter().filter(|k| k != "key.created").collect::<Vec<_>>(), ["wfrun.started"]);
+    let answer = serde_json::to_value(&run).unwrap();
+    assert!(answer.get("item").is_none(), "{answer}");
+    // the other callers' starts, which never carry an id, are unchanged
+    let by_rule = r.t.wfrun_start_by(&give_start(&r, "wf-give", None), &Decider::by("desktop")).unwrap();
+    assert_eq!(linked(&r, &by_rule.task_id), None);
+}
+
+/// Holds the start lock, starts `give` on a thread, and says whether it answered within 300 ms (it must not).
+fn hold<'a>(r: &'a Rig, item: &str) -> (std::sync::MutexGuard<'a, ()>, mpsc::Receiver<Result<WorkflowRun, ErrorBody>>, bool) {
+    let guard = r.t.starting.lock().unwrap_or_else(|e| e.into_inner());
+    let (t, desk, a) = (r.t.clone(), ItemDecider::raw("desktop", r.desk.id()), give_start(r, "wf-give", Some(item)));
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(t.wfrun_start_item(&a, &desk));
+    });
+    let early = rx.recv_timeout(Duration::from_millis(300)).is_ok();
+    (guard, rx, early)
+}
+
+/// AC27 (the lock, deterministic): a start that names a Việc waits for the start lock; once it has it, it checks again. A close that got the lock
+/// first refuses it, and a Desktop key removed while it waited does not write.
+#[test]
+fn a_start_that_names_a_viec_waits_for_the_start_lock_and_looks_again_once_it_has_it() {
+    let r = rig("give-lock");
+    define_flow(&r, "wf-give", HANG, StageMode::Auto);
+    // the Việc is closed while the start waits
+    let it = at(&r, ItemStatus::Doing);
+    let before = made(&r);
+    let (guard, rx, early) = hold(&r, &it.id);
+    assert!(!early, "the start did not wait for the lock");
+    assert_eq!(made(&r), before, "nothing was made while it waited");
+    assert_eq!(db(&r).execute("UPDATE work_items SET status = 'done' WHERE id = ?1", params![it.id]).unwrap(), 1);
+    drop(guard);
+    let Ok(answer) = rx.recv_timeout(Duration::from_secs(10)) else {
+        std::mem::forget(r);
+        panic!("the start did not go on once the lock was let go");
+    };
+    assert_eq!(answer.unwrap_err().code, ErrorCode::InvalidArgs);
+    assert_eq!(made(&r), before, "the Việc was looked at again under the lock: nothing was made");
+    // the Desktop's key is removed while it waits
+    let it = at(&r, ItemStatus::Doing);
+    let before = made(&r);
+    let (guard, rx, early) = hold(&r, &it.id);
+    assert!(!early);
+    // a second Desktop is accepted (the last one cannot be removed), then this one is removed
+    let other = crate::host_proto::proof::DesktopKey::ensure(&r.d.join("other-desktop"), "local").unwrap();
+    let nonce = crate::host_proto::proof::new_nonce().unwrap();
+    let proof = crate::host_proto::DesktopProve { public_key: other.public(), signature: other.sign(&nonce), label: "other".into() };
+    assert_eq!(crate::host::desktops::prove(&r.d, &nonce, &proof), Ok(false));
+    crate::host::desktops::accept(&r.d, &other.public()).unwrap();
+    let key = crate::host_proto::proof::DesktopKey::load(&r.d, "local").unwrap().unwrap();
+    crate::host::desktops::remove(&r.d, &key.public()).unwrap();
+    drop(guard);
+    let Ok(answer) = rx.recv_timeout(Duration::from_secs(10)) else {
+        std::mem::forget(r);
+        panic!("the start did not go on once the lock was let go");
+    };
+    assert_eq!(answer.unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(made(&r), before, "a removed key does not write");
+}

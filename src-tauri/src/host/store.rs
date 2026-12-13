@@ -10,7 +10,7 @@ use std::sync::Mutex;
 mod audit;
 mod item_view;
 mod items;
-pub(in crate::host) use items::{clean_url, ItemChange, Linked, NewItem, StatusWrite};
+pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
 pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
 use audit::{append, commit};
@@ -492,6 +492,12 @@ impl Decider {
     pub fn by(by: impl Into<String>) -> Self {
         Decider { by: by.into(), origin: None }
     }
+}
+
+/// `items::link_in` for the tests of `tasks/`, which cannot reach it.
+#[cfg(test)]
+pub(in crate::host) fn link_in_for_tests(tx: &rusqlite::Transaction, item_id: &str, task_id: &str, by: &str, decider_id: &str, s: &Signer) -> Result<(), String> {
+    items::link_in(tx, item_id, task_id, by, decider_id, s)
 }
 
 /// What `wfrun_create` keeps: `stages` is `(stage id, name, [(step id, role id)])` in order.
@@ -1260,6 +1266,13 @@ impl Store {
 
     /// Keeps a run with its stages and steps, all `pending`, together or not at all.
     pub fn wfrun_create(&self, n: &NewRun, s: &Signer) -> Result<WorkflowRun, String> {
+        self.wfrun_create_linked(n, None, s)
+    }
+
+    /// `wfrun_create` that also links the run's root to a Việc (V1-5), in the same transaction: the `item.linked` row comes before the
+    /// `wfrun.started` row, so the start's own row carries the Việc. The caller holds the start lock and has checked the Việc; it is checked
+    /// again here, and the whole transaction fails if it does not hold.
+    pub(in crate::host) fn wfrun_create_linked(&self, n: &NewRun, link: Option<&items::RunItemLink>, s: &Signer) -> Result<WorkflowRun, String> {
         let id = new_id("wr")?;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
@@ -1275,6 +1288,10 @@ impl Store {
             for (j, (step, role)) in st.steps.iter().enumerate() {
                 tx.execute("INSERT INTO wf_run_steps (run_id, stage, step, ord, role, state) VALUES (?1, ?2, ?3, ?4, ?5, 'pending')", params![id, st.id, step, j as i64, role]).map_err(db_err)?;
             }
+        }
+        if let Some(l) = link {
+            items::gate_open_in(&tx, l.item)?;
+            items::link_in(&tx, l.item, n.task_id, l.by, l.decider_id, s)?;
         }
         append(&tx, &NewRow { to_state: Some("running".into()), ..b_row(&tx, "wfrun.started", n.decided_by, "run", &id, Some(n.task_id))? }, s)?;
         commit(tx, s)?;
@@ -2316,7 +2333,7 @@ mod tests {
         ("host/store.rs", "gate_decide_push"),
         ("host/store.rs", "plan_decide"),
         ("host/store.rs", "plan_cancel"),
-        ("host/store.rs", "wfrun_create"),
+        ("host/store.rs", "wfrun_create_linked"),
         ("host/store.rs", "wfrun_cancel"),
         ("host/store.rs", "wfrun_resume"),
         ("host/store.rs", "wfstage_end"),
@@ -2324,7 +2341,7 @@ mod tests {
         ("host/store/items.rs", "item_status_write"),
         ("host/store/items.rs", "item_edit"),
         ("host/store/items.rs", "item_block"),
-        ("host/store/items.rs", "item_link"),
+        ("host/store/items.rs", "link_in"),
         ("host/store/items.rs", "item_unlink"),
     ];
 
@@ -2356,7 +2373,7 @@ mod tests {
                     let indent = lines[from].len() - lines[from].trim_start().len();
                     let end = (from + 1..lines.len()).find(|j| fn_name(lines[*j]).is_some() && lines[*j].len() - lines[*j].trim_start().len() <= indent).unwrap_or(lines.len());
                     let body = lines[from..end].join("\n");
-                    if !(body.contains("append(&tx") || body.contains("gate_audit(&tx")) {
+                    if !(body.contains("append(&tx") || body.contains("append(tx,") || body.contains("gate_audit(&tx")) {
                         bad.push(format!("{path}: `{name}` writes `{pat}` and no audit row"));
                     }
                     seen.push(key);
@@ -2402,6 +2419,14 @@ mod tests {
     /// table named by `format!`, is found; one in an allowed writer is not; a test block is not read.
     #[test]
     fn the_scan_of_kind_d_statements_finds_a_planted_writer() {
+        // the audit row of `link_in` is spelt `append(tx,` (it holds a `&Transaction`): allowed; the same writer with no row is found
+        let spelt = "pub(super) fn link_in(tx: &Transaction) {\n    tx.execute(\"UPDATE tasks SET work_item_id = 1\", []);\n    append(tx, &row, s)\n}\n";
+        assert!(kind_d_scan(&[("host/store/items.rs".to_string(), spelt.to_string())]).0.is_empty());
+        let naked = spelt.replace("    append(tx, &row, s)\n", "");
+        assert_eq!(kind_d_scan(&[("host/store/items.rs".to_string(), naked.clone())]).0.len(), 1);
+        // the word is not enough: an `append(tx,` in another function does not cover a writer that has none
+        let elsewhere = format!("{naked}fn other(tx: &Transaction) {{\n    append(tx, &row, s)\n}}\n");
+        assert_eq!(kind_d_scan(&[("host/store/items.rs".to_string(), elsewhere)]).0.len(), 1);
         use crate::host::audit::scan::production;
         let planted = "#[cfg(test)]\nmod items_tests;\nimpl Tasks {\n    fn evil(&self) {\n        c.execute(\"UpDaTe GATES SET state = 'approved'\", []);\n        c.execute(&format!(\"DELETE FROM {t}\"), []);\n    }\n}\n";
         let (bad, _) = kind_d_scan(&[("host/tasks.rs".to_string(), production(planted))]);

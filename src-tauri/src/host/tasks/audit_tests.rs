@@ -824,6 +824,25 @@ fn a_start_by_a_rule_while_locked_is_refused_and_starts_no_lan_giao_and_no_run()
     assert_eq!(counts(&n), before, "no Lượt giao, no lần chạy and no run: {e:?}");
 }
 
+/// V1-5 (AC28): a start that names a Việc is refused as the link is while the record's key is locked, and nothing is made: no root, no run, no
+/// link, no row; the key is asked before the start lock is taken.
+#[test]
+fn a_start_that_names_a_viec_while_locked_is_refused_and_makes_nothing() {
+    let (_r, n, s) = locked_host("give-locked");
+    let counts = |n: &Rig| -> Vec<i64> {
+        let c = db(n);
+        ["tasks", "executions", "wf_runs", "audit_log"].iter().map(|t| c.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |x| x.get::<_, i64>(0)).unwrap()).collect()
+    };
+    let before = counts(&n);
+    let a = WfRunStart { workflow: "wf-lock".into(), task: "x".into(), ticket: "I".into(), cwd: n.d.to_string_lossy().into(), runtime: Some("fake".into()), item: Some(s.todo.id.clone()), ..Default::default() };
+    let e = n.t.wfrun_start_item(&a, &n.desk).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden, "{e:?}");
+    assert!(is_refusal_text(&e.message, VI_LOCKED, EN_LOCKED), "{:?}", e.message);
+    assert_eq!(counts(&n), before, "nothing was made");
+    let linked: Option<String> = db(&n).query_row("SELECT work_item_id FROM tasks WHERE id = ?1", params![s.linked_task], |x| x.get(0)).unwrap();
+    assert!(linked.as_deref() != Some(s.todo.id.as_str()), "no link to the Việc");
+}
+
 #[test]
 fn locked_then_usable_after_retry_new_rows_are_keyed_and_verify_is_ok_then_an_edit_of_an_unchained_row_is_broken() {
     let (_r, n, s) = locked_host("ac12d");

@@ -1791,7 +1791,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2697,8 +2697,9 @@ mod service {
         before.push(CAP_WORK_ITEMS);
         before.push(CAP_AUDIT);
         before.push(CAP_ITEM_VIEW);
+        before.push(CAP_WFRUN_ITEM);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit` and `item.view`");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view` and `wfrun.item`");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -3049,6 +3050,50 @@ mod service {
         let exec = ok(&mut raw, "execution.start", serde_json::json!({ "task": task, "runtime": "fake" }));
         let _ = ok(&mut raw, "execution.cancel", serde_json::json!({ "id": exec["execution"]["id"] }));
         let _ = ok(&mut raw, "shutdown", serde_json::json!({ "mode": "kill" }));
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V1-5 (AC24, AC26, AC29, AC31 b), over a real host: `hello` lists `wfrun.item`; a `wfrun.start` that names a Việc from a connection that did
+    /// not prove its key is refused `forbidden` and makes nothing; from the proven Desktop it makes the run and links its root in the one call; and
+    /// the wire JSON of the old shape (no `item`) is still taken.
+    #[test]
+    fn a_start_that_names_a_viec_needs_a_proven_desktop_and_links_in_the_same_call() {
+        let d = dir("give-wire");
+        let rt = running(&d, 60_000);
+        let info = read_host_info(&d).unwrap();
+        let repo = d.join("r");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git").join("config"), "").unwrap();
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_WFRUN_ITEM), "the host lists the cap");
+        let item = c.call::<ItemOk>(Command::ItemCreate(ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo.to_string_lossy().into()) })).unwrap().item;
+        let _: RoleOk = c.call(Command::RoleSave(Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() })).unwrap();
+        let stage = Stage { id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+        let _: WorkflowOk = c.call(Command::WorkflowSave(Workflow { id: "wf-w".into(), name: "W".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
+        let start = |item: Option<&str>| WfRunStart { workflow: "wf-w".into(), task: "t".into(), ticket: "VIEC-1".into(), cwd: repo.to_string_lossy().into(), runtime: Some("fake".into()), item: item.map(String::from), ..Default::default() };
+        let tasks_before = c.call::<TaskListOk>(Command::TaskList(TaskList::default())).unwrap().tasks.len();
+        // said `desktop`, never proved
+        let (mut raw, hello) = Raw::open(&d, "desktop", &info.token);
+        assert!(hello.ok, "{hello:?}");
+        let r = raw.send(Command::WfRunStart(start(Some(&item.id))));
+        assert_eq!(refusal(&r).0, ErrorCode::Forbidden, "{r:?}");
+        let r = raw.send(Command::WfRunStart(start(None)));
+        assert_eq!(refusal(&r).0, ErrorCode::Forbidden, "the start with no id was the Desktop's too");
+        assert_eq!(c.call::<TaskListOk>(Command::TaskList(TaskList::default())).unwrap().tasks.len(), tasks_before, "nothing was made");
+        // the proven Desktop: one call
+        let run = c.call::<WfRunOk>(Command::WfRunStart(start(Some(&item.id)))).unwrap().run;
+        let again = c.call::<ItemOk>(Command::ItemLink(ItemLink { item: item.id.clone(), task: run.task_id.clone() }));
+        assert!(matches!(again, Err(crate::host::client::ClientError::Failed(e)) if e.code == ErrorCode::Exists), "the root is linked already");
+        let seen = c.call::<ItemOk>(Command::ItemGet(ItemGet { id: item.id.clone() })).unwrap().item;
+        assert_eq!((seen.status, seen.rev), (item.status, item.rev), "the Việc is as it was");
+        // the JSON an older Desktop sends (no `item`): taken from the proven connection, refused for the proof from this one
+        let old = raw.send_json(serde_json::json!({ "cmd": "wfrun.start", "args": { "workflow": "wf-w", "task": "t", "cwd": repo.to_string_lossy() } }));
+        assert_eq!(refusal(&old).0, ErrorCode::Forbidden, "refused for the proof, not for its shape: {old:?}");
+        let plain = c.call::<WfRunOk>(Command::WfRunStart(start(None))).unwrap().run;
+        let _ = c.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: plain.id }));
+        let _ = c.call::<WfRunOk>(Command::WfRunCancel(IdRef { id: run.id }));
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -480,6 +480,10 @@ impl Tasks {
     /// what the request holds. One that cannot be made leaves the request `failed`, with why.
     pub fn api_request_approve(&self, a: &ApiRequestApprove, client: &str) -> Result<ApiRequest, ErrorBody> {
         Self::queue_desktop(client)?;
+        // a request never carries a Việc (V1-5): checked before the request is read or moved, so a refused approve leaves it as it was
+        if a.run.as_ref().is_some_and(|r| r.item.is_some()) {
+            return Err(err(ErrorCode::InvalidArgs, crate::lang::tr("một yêu cầu không mang Việc", "a request does not carry a Việc")));
+        }
         let r = self.api_request(&a.id)?;
         // a run runs as the user chose when approving: never on defaults nobody picked
         if r.kind == "run" && a.run.is_none() {
@@ -771,6 +775,32 @@ mod tests {
         let done = t.api_request_approve(&ApiRequestApprove { id: id.clone(), run: Some(how) }, CLIENT_DESKTOP).unwrap();
         assert_eq!(done.state, "approved");
         assert_eq!(t.wfrun_list(&WfRunList::default()).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V1-5 (AC29): a request does not carry a Việc. An approve whose run names one is refused `invalid_args` right after the Desktop check, before
+    /// the request is read or moved: a request that waits keeps waiting, and an id nobody made gets this refusal and not "no such request".
+    #[test]
+    fn an_approve_that_names_a_viec_is_refused_before_the_request_moves() {
+        let (t, _, d) = rig("approve-item");
+        t.api_enable();
+        let how = WfRunStart { runtime: Some("fake".into()), item: Some("wi-0123456789ab".into()), ..Default::default() };
+        let e = t.api_request_approve(&ApiRequestApprove { id: "no-such-request".into(), run: Some(how.clone()) }, CLIENT_DESKTOP).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+        assert!(e.message.contains("Việc"), "{e:?}");
+        let task = token(&t, &["task"]);
+        let p = port(&t);
+        let (st, body) = call(p, "POST", "/v1/tasks", Some(&task), Some(json!({ "title": "a", "prompt": "b", "cwd": d.to_string_lossy() })));
+        assert_eq!(st, 202);
+        let id = body["request"]["id"].as_str().unwrap().to_string();
+        let before = t.list(&TaskList::default()).unwrap().len();
+        let e = t.api_request_approve(&ApiRequestApprove { id: id.clone(), run: Some(how) }, CLIENT_DESKTOP).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+        assert_eq!(t.store.api_request(&id).unwrap().unwrap().state, "pending", "not consumed");
+        assert_eq!(t.list(&TaskList::default()).unwrap().len(), before, "nothing made");
+        // without the id it is approved as before
+        assert_eq!(t.api_request_approve(&ApiRequestApprove { id, run: None }, CLIENT_DESKTOP).unwrap().state, "approved");
+        t.api_stop();
         let _ = std::fs::remove_dir_all(&d);
     }
 

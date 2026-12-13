@@ -435,6 +435,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Host không có khả năng Việc (đọc trả null hoặc ghi báo host cũ) thì bảng ticket cũ giữ nguyên, không có màn Việc. Đã từng thấy Việc ở lần chạy trước mà host chưa trả lời thì hiện màn Việc ở trạng thái chưa sẵn sàng, mọi thao tác ghi tắt, không bao giờ quay về bảng cũ. Lỗi nội bộ của host không bật lại bảng cũ. Vòng đọc hỏng giữa chừng giữ các thẻ đã có.
 - Test e2e: `a host without the Việc caps keeps the old boards and shows no Việc screen`; `while the host is not ready the Việc board says so and sends no write`; `a Desktop that remembers a host with Việc shows the Việc screen as not ready, never the old board`
 
+**T19. Giao một Việc từ bảng**
+
+- Khi: Menu thẻ hoặc trang chi tiết của một Việc: nút Giao…
+- Kết quả: Hộp giao đọc lại cả Việc (mô tả, tiêu chí) rồi cho thấy đúng chữ sẽ gửi: Việc nằm trong một khung có dấu riêng mỗi lần giao, kèm câu dặn cố định ngoài khung; ghi chú của bạn đi sau, luôn trống lúc mở và không được lưu. Mặc định là một worktree mới tên theo mã Việc (lệnh sau-khi-tạo của repo không chạy, hộp nói rõ), hoặc thư mục repo; mức quyền không mở sẵn ở "run", và ở "read" với Việc nhập từ ticket. Giao tạo một Lượt giao, nối nó vào Việc rồi chạy; xong thì Việc từ Chưa giao hoặc Chờ duyệt chuyển sang Đang làm. Một lệnh bị từ chối thì dừng, hủy Lượt giao đã tạo và hiện lời của host. Không giao khi Lượt giao mới nhất còn chạy. Việc đã đóng mà quy trình còn chạy thì trang chi tiết báo. Giao bằng quy trình chờ bước F2.
+- Test e2e: `giving a Việc as one Lượt giao makes, links and starts it in that order`; `a refused link starts nothing and cancels the Lượt giao made`; `a given Việc moves to Đang làm and keeps the rest`; `a closed Việc whose workflow run is still going says so`
+
 ### FR-Q. Chất lượng và trace
 
 **Q1. Cửa sổ và repo**
