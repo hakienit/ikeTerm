@@ -3,8 +3,8 @@
 //! something or say the wrong reason. What the owner presses at the computer (`sandbox::by_hand`) is never refused and never reads the store.
 use super::*;
 use crate::host::audit::{Class, Signer};
-use crate::host::runtime::claude::sandbox::{by_hand, fences, run_state};
-use crate::host::store::{Rearmed, StopMark, StopWrite};
+use crate::host::runtime::claude::sandbox::{by_hand, fences, run_state, run_state_probed};
+use crate::host::store::{Rearmed, StopMark, StopWrite, Voided};
 use crate::lang::tr;
 use std::sync::atomic::AtomicU32;
 
@@ -122,6 +122,11 @@ pub(super) struct Switch {
     read_failed: AtomicBool,
     /// The runs a delayed kick waits for, each with the wait its next kick takes and whether one is scheduled now.
     pub(super) kicks: Mutex<HashMap<String, (Duration, bool)>>,
+    /// The number of the probe of the last look that read "cannot fence" with the sandbox on (V1-7 m8), none after a look that read "fenced":
+    /// `unfenced` is recorded only when a second reading of the same kind carries a newer number.
+    fence_cannot: Mutex<Option<u64>>,
+    /// A look failed and none has worked since: `fence.look_failed` is logged once for each outage.
+    fence_failed: AtomicBool,
 }
 
 /// Holds one count of `Switch::sweeping` until it is dropped, also when the thread that owns it panics.
@@ -147,7 +152,101 @@ thread_local! {
     pub(super) static LATE_STOP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
+// Tests: a rule is voided for the fence right after `rule_start` got its audit signer (S8).
+#[cfg(test)]
+thread_local! {
+    pub(super) static LATE_VOID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The look's name as an event says it: `sandbox.set` is the command's own name, which a log search for the command must not find twice.
+fn look_name(at: &str) -> &str {
+    if at == "sandbox.set" {
+        "sandbox_set"
+    } else {
+        at
+    }
+}
+
 impl Tasks {
+    /// V1-7 3.8, 12.9: one look at the fence, for the host's start, a monitor pass, `sandbox.set`, a rule start and a rule's approval (`at` names
+    /// which). Never fails its caller: a store error is the event `fence.look_failed`, and nothing is voided. The ids of the rules this look voided.
+    pub(in crate::host) fn fence_look(&self, at: &str) -> Vec<String> {
+        self.fence_look_checked(at).unwrap_or_default()
+    }
+
+    /// `fence_look` that says when it could not look, for `rule_start`, which then refuses (fail closed).
+    ///
+    /// The baseline (`host_guard.fence`) is `none`, `fenced` or `unfenced`. Equal to now: nothing. `none` (the first look after the update or on a new
+    /// store, Q23) records a fenced reading and voids nothing. A reading of not fenced, from `none` or from `fenced`, is recorded only when the
+    /// sandbox is off or a second distinct probe agrees (a flaky probe must not arm a void). `unfenced` to fenced is the void.
+    pub(in crate::host) fn fence_look_checked(&self, at: &str) -> Result<Vec<String>, String> {
+        match self.look_at(at) {
+            Ok(ids) => {
+                self.switch.fence_failed.store(false, Ordering::SeqCst);
+                Ok(ids)
+            }
+            Err(e) => {
+                if !self.switch.fence_failed.swap(true, Ordering::SeqCst) {
+                    let _ = self.log.append(None, "fence.look_failed", json!({ "at": at }));
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn look_at(&self, at: &str) -> Result<Vec<String>, String> {
+        let (st, probe) = run_state_probed(self.store.dir());
+        let fenced = fences(&st);
+        let was = self.store.fence_get()?;
+        let now = if fenced { "fenced" } else { "unfenced" };
+        if fenced {
+            *self.switch.fence_cannot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        if was == now {
+            return Ok(vec![]);
+        }
+        let first = was == "none";
+        if first || !fenced {
+            if !fenced && !st.set.off {
+                let mut seen = self.switch.fence_cannot.lock().unwrap_or_else(|e| e.into_inner());
+                match *seen {
+                    Some(p) if probe > p => {}
+                    Some(_) => return Ok(vec![]),
+                    None => {
+                        *seen = Some(probe);
+                        return Ok(vec![]);
+                    }
+                }
+            }
+            // the first look of a store is no event (a host with nothing to do logs only its start and its end); a change of a known baseline is
+            if self.store.fence_record(&was, now)? && !first {
+                let _ = self.log.append(None, "fence.seen", json!({ "fenced": fenced, "at": look_name(at) }));
+            }
+            return Ok(vec![]);
+        }
+        // unfenced to fenced: the key store is asked only now, so a pass never waits on it
+        let s = self.stop_signer();
+        let voided = self.store.fence_void(&s)?;
+        self.audit_flush(&s);
+        let Some(Voided { ids, audit_failed }) = voided else { return Ok(vec![]) };
+        let _ = self.log.append(None, "fence.seen", json!({ "fenced": true, "at": look_name(at) }));
+        if audit_failed {
+            let _ = self.log.append(None, "automatic.audit_failed", json!({ "channel": "fence" }));
+        }
+        for id in &ids {
+            let _ = self.log.append(None, "monitor.rule_void", json!({ "monitor": id, "reason": "fence" }));
+        }
+        Ok(ids)
+    }
+
+    /// Tests: a rule voided for the fence between `rule_start`'s signer and its last read.
+    #[cfg(test)]
+    pub(super) fn late_void_at(&self, id: &str) {
+        if LATE_VOID.get() {
+            self.store.conn_for_tests().execute("UPDATE host_monitors SET body = json_remove(body, '$.ruleHash', '$.ruleContent'), fence_void = 'x' WHERE id = ?1", [id]).unwrap();
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn late_stop_at(&self, point: u8) {
         if LATE_STOP.get() == point {

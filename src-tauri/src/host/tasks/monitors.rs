@@ -48,6 +48,9 @@ pub struct Monitors {
     void_seen: Mutex<std::collections::HashMap<String, String>>,
 }
 
+/// Why a rule whose approval the fence took back starts nothing.
+const FENCE_VOID: &str = "the host is fenced now: the rule needs to be approved again";
+
 fn forbidden() -> ErrorBody {
     err(ErrorCode::Forbidden, "the host's monitors are managed from the Desktop")
 }
@@ -241,6 +244,10 @@ impl Tasks {
     /// time a workflow is found changed, it is logged.
     fn rule_void(&self, m: &HostMonitor) -> Option<&'static str> {
         m.rule.as_ref()?;
+        // V1-7: voided because the host became fenced; the host's own mark (`fence_void`), stored, healed only by an approval
+        if m.rule_void.as_deref() == Some("fence") {
+            return Some("fence");
+        }
         if m.rule_hash.as_deref()? != rule_hash(m) {
             return Some("monitor");
         }
@@ -263,9 +270,9 @@ impl Tasks {
     }
 
     fn shown(&self, m: HostMonitor) -> HostMonitor {
-        let void = self.rule_void(&m);
+        let void = self.rule_void(&m).map(String::from).or_else(|| m.rule_void.clone());
         let rule_on = m.rule.is_some() && m.rule_hash.is_some() && void.is_none();
-        self.webhook_shown(HostMonitor { rule_on, rule_void: void.map(String::from), ..m })
+        self.webhook_shown(HostMonitor { rule_on, rule_void: void, ..m })
     }
 
     /// Starts the thread that runs the host's monitors, once. It ends with the host.
@@ -280,6 +287,8 @@ impl Tasks {
         // ponytail: one thread runs every due monitor in turn; a slow fetch (60 s at most per request) holds the others back
         std::thread::spawn(move || {
             while let Some(t) = weak.upgrade() {
+                // V1-7: a fence that came on is seen here, before any rule of this pass starts
+                t.fence_look("pass");
                 let now = Local::now();
                 for (m, _) in t.store.monitors().unwrap_or_default() {
                     if m.on && (t.webhook_woke(&m.id) || due(&m, now)) {
@@ -389,7 +398,13 @@ impl Tasks {
     fn rule_start(&self, m: &HostMonitor, task: &str, ticket: &str) -> Option<Result<String, String>> {
         let rule = m.rule.as_ref()?;
         Some((|| {
+            // V1-7: the look first (`m` was read before it): a fence that came on voids the rule before it starts; a look that cannot be made refuses
+            let voided = self.fence_look_checked("rule").map_err(|_| "the host could not read whether it is fenced".to_string())?;
+            if voided.contains(&m.id) {
+                return Err(FENCE_VOID.into());
+            }
             match (m.rule_hash.is_some(), self.rule_void(m)) {
+                (_, Some("fence")) => return Err(FENCE_VOID.into()),
                 (true, None) => {}
                 (true, Some("workflow")) => return Err("its workflow or a role changed since the rule was approved".to_string()),
                 _ => return Err("the rule is not approved for the monitor as it is".to_string()),
@@ -417,6 +432,12 @@ impl Tasks {
             // by the key store's mark, so a failure is not asked again on the next pass; a first lookup can wait up to 5 s under `busy`.
             // ponytail: `busy` is held for that one lookup; the pass could release it around the start if a slow key store shows up in practice
             let signer = self.audit_signer(crate::host::audit::Class::Refused).map_err(|e| format!("the run did not start: {}", e.message))?;
+            // the wait above can be 5 s: the fence's void (`fence_void`) is the authority, read once more right before the run is made (S8)
+            #[cfg(test)]
+            self.late_void_at(&m.id);
+            if self.store.monitor_fence_void(&m.id)? {
+                return Err(FENCE_VOID.into());
+            }
             self.wfrun_start_with(&start, &Decider::by(by), Some(signer)).map(|r| r.id).map_err(|e| format!("the run did not start: {}", e.message))
         })())
     }
@@ -450,15 +471,21 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(forbidden());
         }
+        // V1-7: the look first, so an approval given just after the fence came on is not voided by a stale baseline at the next look
+        self.fence_look("approve");
         let (mut m, _) = self.store.monitors().map_err(from_store)?.into_iter().find(|(m, _)| m.id == id).ok_or_else(|| err(ErrorCode::NotFound, format!("no monitor {id}")))?;
         let Some(rule) = &m.rule else { return Err(bad("the monitor has no rule")) };
         let capped = rule.limits.as_ref().is_some_and(|l| l.max_turns.is_some() || l.max_budget_usd.is_some() || l.max_seconds.is_some());
         if rule.permissions.is_none() || !capped {
             return Err(bad("a rule says what its runs may do and where they stop (turns, cost or time)"));
         }
+        // the approval is the one write that lifts a fence void; what it shows is the host's own, never stored
+        m.rule_void = None;
         m.rule_hash = Some(rule_hash(&m));
         m.rule_content = Some(self.rule_content(&m.workflow));
-        self.store.monitor_put(&m, false).map_err(from_store)?;
+        if !self.store.monitor_approve(&m).map_err(from_store)? {
+            return Err(err(ErrorCode::NotFound, format!("no monitor {id}")));
+        }
         let _ = self.log.append(None, "monitor.rule_approved", json!({ "monitor": m.id, "perHour": rule.per_hour }));
         Ok(self.shown(m))
     }
@@ -510,6 +537,8 @@ impl Tasks {
             secret_removed(crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(&saved.id)))?;
         }
         self.store.monitor_put(&saved, fresh).map_err(from_store)?;
+        // what is shown and logged is the row as it is stored: a rule voided for the fence meanwhile has lost the approval the save read (M1)
+        let saved = self.store.monitors().ok().and_then(|l| l.into_iter().map(|(x, _)| x).find(|x| x.id == saved.id)).unwrap_or(saved);
         let _ = self.log.append(None, "monitor.saved", json!({ "monitor": saved.id, "on": saved.on, "kind": saved.kind, "tool": saved.tool, "baseline": fresh, "ruleOn": self.rule_on(&saved) }));
         if saved.webhook.is_some() {
             self.webhook_listen();
@@ -1172,6 +1201,499 @@ mod tests {
         assert!(!serde_json::to_string(&log.tail(0, 100)).unwrap().contains("s3cr3t"));
         assert!(!format!("{:?}", MonitorSecret { name: "n".into(), value: "s3cr3t".into() }).contains("s3cr3t"));
         crate::keychain::delete(&d, &jira).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- V1-7 R1b: the fence look, the void and its authority (docs/v1-7-kill-switch-spec.md 12.9). Every test sets the machine's reading through
+    // the seam of `sandbox::reading_for_tests`, so none depends on what the machine really can do: they run the same on the three CI legs. ----
+
+    const CAN: Option<Option<&'static str>> = Some(None);
+    const CANNOT: Option<Option<&'static str>> = Some(Some("windows"));
+
+    fn reading(d: &Path, r: Option<Option<&'static str>>, fresh: bool) {
+        sandbox::reading_for_tests(d, r, fresh);
+    }
+
+    fn sandbox_off(t: &Tasks, off: bool) {
+        t.sandbox_set(&SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }, CLIENT_DESKTOP).unwrap();
+    }
+
+    /// A monitor with a rule that says what its runs may do and where they stop, saved and not approved.
+    fn rule_monitor(t: &Tasks, d: &Path) -> HostMonitor {
+        let feed = d.join("feed.json");
+        std::fs::write(&feed, "[]").unwrap();
+        let rule = MonitorRule { per_hour: 2, permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), ..Default::default() }), limits: Some(LimitsArg { max_turns: Some(7), ..Default::default() }), model: None, effort: None };
+        let m = HostMonitor { name: "Feed".into(), repo: d.to_string_lossy().into(), every_sec: 60, kind: "custom".into(), tool: "shell".into(), requests: vec![MonitorRequest { argv: cat(&feed), ..Default::default() }], workflow: "wf-fix".into(), prompt: "{{events}}".into(), rule: Some(rule), ..Default::default() };
+        t.monitor_save(&m, CLIENT_DESKTOP).unwrap()
+    }
+
+    fn stored(t: &Tasks, id: &str) -> HostMonitor {
+        t.store.monitors().unwrap().into_iter().map(|(x, _)| x).find(|x| x.id == id).unwrap()
+    }
+
+    /// The approval of `monitor_rule_approve`, written without its look: the baseline stays as it was (a store of the release before is `none`).
+    fn approve_without_look(t: &Tasks, id: &str) {
+        let mut m = stored(t, id);
+        m.rule_hash = Some(rule_hash(&m));
+        m.rule_content = Some(t.rule_content(&m.workflow));
+        assert!(t.store.monitor_approve(&m).unwrap());
+    }
+
+    fn events_of(log: &EventLog, kind: &str) -> Vec<serde_json::Value> {
+        log.tail(0, 2000).into_iter().filter(|e| e["type"] == kind).collect()
+    }
+
+    fn voided_rows(t: &Tasks) -> usize {
+        t.store.audit_rows().unwrap().iter().filter(|r| r.kind == "monitor.rule_voided").count()
+    }
+
+    /// A host whose runtime keeps what it is asked and never ends, with the workflow `wf-fix`, so a rule that may start does start.
+    fn hang_rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
+        let d = std::env::temp_dir().join(format!("iketerm-fence-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut r = crate::host::runtime::Registry::new();
+        r.register(Arc::new(Hang(Arc::new(Mutex::new(Vec::new())))));
+        let log = EventLog::open(&d.join("events"), 1).unwrap();
+        let t = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), r);
+        t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
+        t.workflow_save(&Workflow { id: "wf-fix".into(), name: "Fix".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        (t, log, d)
+    }
+
+    /// The seam stands in for the machine on every OS, and a reading set for one folder is no other folder's.
+    #[test]
+    fn the_test_reading_stands_in_for_the_machine_in_every_reader_of_the_fence_and_only_for_its_own_folder() {
+        let (_t, _log, d) = rig("seam-reading");
+        let (_t2, _log2, other) = rig("seam-reading-other");
+        reading(&d, CANNOT, true);
+        assert!(!sandbox::fences(&sandbox::run_state(&d)) && !sandbox::fences(&sandbox::state(&d)), "cannot, in run_state and in state");
+        assert_eq!(sandbox::run_state(&d).missing.as_deref(), Some("windows"));
+        reading(&d, CAN, true);
+        assert!(sandbox::fences(&sandbox::run_state(&d)) && sandbox::fences(&sandbox::state(&d)), "can, on this OS too");
+        // each fresh reading is a new probe, a cached one keeps the number
+        let probe = |d: &Path| sandbox::run_state_probed(d).1;
+        let n = probe(&d);
+        reading(&d, CAN, false);
+        assert_eq!(probe(&d), n);
+        reading(&d, CAN, true);
+        assert_eq!(probe(&d), n + 1);
+        // the other folder reads the machine's own answer, not this one's
+        reading(&d, CANNOT, true);
+        assert_eq!(sandbox::run_state(&other).missing.as_deref(), sandbox::missing());
+        reading(&d, None, false);
+        assert_eq!(sandbox::run_state(&d).missing.as_deref(), sandbox::missing());
+        let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&other));
+    }
+
+    /// AC21: the fence from off to on through `sandbox.set` voids an approved rule at once; `monitor_rule_approve` is the only way back.
+    #[test]
+    fn sandbox_set_taking_the_fence_from_off_to_on_voids_an_approved_rule_and_only_an_approval_starts_it_again() {
+        let (t, log, d) = hang_rig("ac21");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        assert!(t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap().rule_on);
+        assert_eq!(t.store.fence_get().unwrap(), "fenced", "the approval's look recorded the reading");
+        sandbox_off(&t, true);
+        assert_eq!(t.store.fence_get().unwrap(), "unfenced", "off is recorded at once");
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on, "fenced to unfenced voids nothing");
+        sandbox_off(&t, false);
+        let listed = t.monitor_list(CLIENT_DESKTOP).unwrap();
+        assert_eq!((listed[0].rule_on, listed[0].rule_void.as_deref(), listed[0].rule_hash.as_deref()), (false, Some("fence"), None));
+        assert_eq!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Err(FENCE_VOID.into())), "its next start is refused with the queue's reason");
+        assert_eq!((voided_rows(&t), events_of(&log, "monitor.rule_void").len()), (1, 1), "one audit row and one event");
+        let row = t.store.audit_rows().unwrap().into_iter().find(|r| r.kind == "monitor.rule_voided").unwrap();
+        assert_eq!((row.actor.as_str(), row.target_id.as_str(), row.outcome.as_deref()), ("host", m.id.as_str(), Some("fence")));
+        assert_eq!(events_of(&log, "monitor.rule_void")[0]["data"], json!({ "monitor": m.id, "reason": "fence" }));
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty(), "nothing started on the old approval");
+        // a second look at the same transition writes no second row
+        t.fence_look("pass");
+        t.fence_look("rule");
+        assert_eq!(voided_rows(&t), 1);
+        // the owner approves again, and the rule starts
+        let again = t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        assert_eq!((again.rule_on, again.rule_void), (true, None), "what the approval answers is not void");
+        assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_))));
+        assert_eq!(voided_rows(&t), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC22: `sandbox.json` changed on disk (no `sandbox.set`) is seen by the next pass, by the next rule start, and by a host that starts after it.
+    #[test]
+    fn a_sandbox_file_edited_on_disk_voids_a_rule_before_its_next_start_and_also_while_the_host_was_down() {
+        let (t, _log, d) = hang_rig("ac22");
+        reading(&d, CAN, true);
+        let off = |off| sandbox::set(&d, &SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
+        off(true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        assert_eq!(t.store.fence_get().unwrap(), "unfenced");
+        // edited between two passes: the rule start itself looks first, so the void is in effect before the next 5 s pass
+        off(false);
+        assert_eq!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Err(FENCE_VOID.into())));
+        assert_eq!(stored(&t, &m.id).rule_void.as_deref(), Some("fence"));
+        // edited while the host is down, then a host starts
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        off(true);
+        t.fence_look("pass");
+        assert_eq!(t.store.fence_get().unwrap(), "unfenced");
+        drop(t);
+        off(false);
+        let again = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 2).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        assert_eq!(again.fence_look("start"), vec![m.id.clone()]);
+        assert!(!again.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC23 and m8: only the machine's own reading changes. `unfenced` is recorded for a sandbox that is on only when a second, distinct probe agrees.
+    #[test]
+    fn only_the_machines_reading_changing_voids_a_rule_and_unfenced_needs_two_distinct_probes() {
+        let (t, log, d) = hang_rig("ac23");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        // one probe says "cannot", and every look after it reads that same cached probe: not recorded
+        reading(&d, CANNOT, true);
+        for _ in 0..3 {
+            t.fence_look("pass");
+        }
+        assert_eq!(t.store.fence_get().unwrap(), "fenced");
+        // a second probe agrees: recorded, the rule stays approved
+        reading(&d, CANNOT, true);
+        t.fence_look("pass");
+        assert_eq!(t.store.fence_get().unwrap(), "unfenced");
+        assert!(stored(&t, &m.id).rule_hash.is_some() && t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        // the machine can fence now: the rule is void before its next start (no sandbox.set, no file edit)
+        reading(&d, CAN, true);
+        assert_eq!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Err(FENCE_VOID.into())));
+        assert_eq!((voided_rows(&t), events_of(&log, "fence.seen").len()), (1, 2), "told: unfenced, then fenced again (the first look is no event)");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC24 and m8: a transient "cannot fence" between fenced readings voids nothing, however many times it comes.
+    #[test]
+    fn one_transient_probe_failure_between_fenced_readings_voids_nothing() {
+        let (t, _log, d) = hang_rig("transient");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        for _ in 0..3 {
+            reading(&d, CANNOT, true);
+            t.fence_look("pass");
+            t.fence_look("pass");
+            reading(&d, CAN, true);
+            t.fence_look("pass");
+            // the pending probe is forgotten once the machine reads fenced: two failures far apart are not two probes in a row
+            assert_eq!(t.store.fence_get().unwrap(), "fenced");
+        }
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        assert_eq!(voided_rows(&t), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC24 (PM Q23 = a): the first look after the update records the reading and voids nothing, whichever look comes first: a store of the release
+    /// before (a rule approved, the baseline `none`) is looked at for the first time by `at`.
+    fn first_look_records_and_voids_nothing(at: &str) {
+        let (t, _log, d) = hang_rig(&format!("first-{}", at.replace('.', "-")));
+        reading(&d, CAN, true);
+        assert_eq!(t.store.fence_get().unwrap(), "none", "a store made new by this build starts at none ({at})");
+        let m = rule_monitor(&t, &d);
+        approve_without_look(&t, &m.id);
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on, "a rule approved by the release before holds ({at})");
+        match at {
+            "start" | "pass" => assert!(t.fence_look(at).is_empty()),
+            "sandbox.set" => sandbox_off(&t, false),
+            "rule" => assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_)))),
+            _ => assert!(t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap().rule_on),
+        }
+        assert_eq!(t.store.fence_get().unwrap(), "fenced", "recorded at {at}");
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on && voided_rows(&t) == 0, "voided nothing at {at}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_first_look_at_host_start_records_the_reading_and_voids_nothing() {
+        first_look_records_and_voids_nothing("start");
+    }
+
+    #[test]
+    fn the_first_look_in_a_monitor_pass_records_the_reading_and_voids_nothing() {
+        first_look_records_and_voids_nothing("pass");
+    }
+
+    #[test]
+    fn the_first_look_at_a_sandbox_set_answer_records_the_reading_and_voids_nothing() {
+        first_look_records_and_voids_nothing("sandbox.set");
+    }
+
+    #[test]
+    fn the_first_look_in_a_rule_start_records_the_reading_and_voids_nothing() {
+        first_look_records_and_voids_nothing("rule");
+    }
+
+    #[test]
+    fn the_first_look_in_a_rule_approval_records_the_reading_and_voids_nothing() {
+        first_look_records_and_voids_nothing("approve");
+    }
+
+    /// The looks at host start and in the monitor's pass are on their paths (a call that goes away fails here): the start's before any monitor
+    /// thread, the pass's before it runs a monitor. The other three are held by their tests above.
+    #[test]
+    fn the_start_of_the_host_and_every_monitor_pass_look_at_the_fence_before_anything_starts() {
+        let call = |at: &str| format!("fence_look(\"{at}\")");
+        let life = include_str!("../lifecycle.rs");
+        let (look, monitors) = (life.find(&call("start")), life.find("tasks.monitors_start()"));
+        assert!(look.is_some() && look < monitors, "the host looks before its monitors start");
+        let me = include_str!("monitors.rs");
+        let at = me.find("pub fn monitors_start").unwrap();
+        let body = &me[at..at + 1500];
+        assert!(body.find(&call("pass")).is_some_and(|i| i < body.find("for (m, _)").unwrap()), "every pass looks before it runs a monitor");
+        let tasks = include_str!("../tasks.rs");
+        let at = tasks.find("pub fn sandbox_set").unwrap();
+        assert!(tasks[at..at + 1200].contains(&call("sandbox.set")), "sandbox.set looks after its write");
+    }
+
+    /// AC24: first reading "cannot fence" is recorded as it is and voids nothing; the third look of fenced, not fenced, fenced voids.
+    #[test]
+    fn a_first_look_that_reads_not_fenced_is_recorded_and_a_later_fence_voids_at_the_third_look() {
+        let (t, _log, d) = hang_rig("third");
+        reading(&d, CANNOT, true);
+        let m = rule_monitor(&t, &d);
+        approve_without_look(&t, &m.id);
+        t.fence_look("start");
+        assert_eq!(t.store.fence_get().unwrap(), "none", "one probe is not enough, also at the first look");
+        reading(&d, CANNOT, true);
+        t.fence_look("pass");
+        assert_eq!(t.store.fence_get().unwrap(), "unfenced", "a second distinct probe agrees");
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        reading(&d, CAN, true);
+        assert_eq!(t.fence_look("pass"), vec![m.id.clone()], "the second look sees the fence come on");
+        // fenced, then off (no second probe needed: the owner said so), then fenced again, with a second rule approved on the way
+        let (t, _log, d2) = hang_rig("third-off");
+        reading(&d2, CAN, true);
+        let m = rule_monitor(&t, &d2);
+        approve_without_look(&t, &m.id);
+        assert!(t.fence_look("start").is_empty());
+        sandbox_off(&t, true);
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        sandbox_off(&t, false);
+        assert!(!t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on, "the third look voids");
+        let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&d2));
+    }
+
+    /// AC24, Q23: the first look after the update meets one transient probe failure, then the probe works: the baseline ends `fenced` and nothing
+    /// is voided, at that look or at any after it.
+    #[test]
+    fn a_transient_probe_failure_at_the_first_look_after_the_update_voids_nothing_when_the_probe_works_again() {
+        let (t, _log, d) = hang_rig("first-transient");
+        reading(&d, CANNOT, true);
+        let m = rule_monitor(&t, &d);
+        approve_without_look(&t, &m.id);
+        for _ in 0..3 {
+            assert!(t.fence_look("start").is_empty());
+        }
+        assert_eq!(t.store.fence_get().unwrap(), "none", "not recorded: one probe, read three times");
+        reading(&d, CAN, true);
+        assert!(t.fence_look("pass").is_empty());
+        assert_eq!(t.store.fence_get().unwrap(), "fenced");
+        assert!(t.fence_look("rule").is_empty() && t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        assert_eq!(voided_rows(&t), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC24: the cases that are no transition to fenced.
+    #[test]
+    fn nothing_is_voided_when_the_host_is_always_fenced_always_unfenced_or_goes_from_fenced_to_unfenced() {
+        // always fenced
+        let (t, _log, d) = hang_rig("always-fenced");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        for at in ["pass", "rule", "start", "sandbox.set"] {
+            assert!(t.fence_look(at).is_empty());
+        }
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
+        // fenced to unfenced: refused by the start check, still approved; voided only when the fence comes back
+        reading(&d, CANNOT, true);
+        t.fence_look("pass");
+        reading(&d, CANNOT, true);
+        t.fence_look("pass");
+        assert_eq!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Err("the sandbox is off or missing".into())));
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on, "still approved");
+        reading(&d, CAN, true);
+        assert_eq!(t.fence_look("pass"), vec![m.id.clone()]);
+        let _ = std::fs::remove_dir_all(&d);
+
+        // always unfenced, with the owner's allow switch: the rule still runs
+        let (t, _log, d) = hang_rig("always-unfenced");
+        reading(&d, CANNOT, true);
+        sandbox::allow_unfenced_for_tests(&d);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        reading(&d, CANNOT, true);
+        t.fence_look("pass");
+        assert_eq!(t.store.fence_get().unwrap(), "unfenced");
+        assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_))), "an allowed unfenced host goes on");
+        assert_eq!(voided_rows(&t), 0);
+        let _ = std::fs::remove_dir_all(&d);
+
+        // `off` true to false on a machine that cannot fence: `fences` stays false, no transition
+        let (t, _log, d) = hang_rig("cannot-off");
+        reading(&d, CANNOT, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        sandbox_off(&t, true);
+        sandbox_off(&t, false);
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on && voided_rows(&t) == 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC25: the void is stored and independent of the stop; nothing but an approval lifts it; a waiting rule stays waiting.
+    #[test]
+    fn a_fence_void_survives_a_restart_a_save_and_the_sandbox_going_off_again_and_only_an_approval_lifts_it() {
+        let (t, _log, d) = hang_rig("ac25");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        let waiting = t.monitor_save(&HostMonitor { id: String::new(), name: "Waiting".into(), ..stored(&t, &m.id) }, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        sandbox_off(&t, true);
+        sandbox_off(&t, false);
+        assert_eq!(stored(&t, &m.id).rule_void.as_deref(), Some("fence"));
+        // the sandbox off again, the monitor put back as it was approved, any save: still void
+        sandbox_off(&t, true);
+        let saved = t.monitor_save(&HostMonitor { name: "Feed 2".into(), on: true, ..stored(&t, &m.id) }, CLIENT_DESKTOP).unwrap();
+        assert_eq!((saved.rule_on, saved.rule_void.as_deref(), saved.rule_hash.as_deref()), (false, Some("fence"), None), "what a save answers is void too");
+        let saved = t.monitor_save(&HostMonitor { name: "Feed".into(), ..stored(&t, &m.id) }, CLIENT_DESKTOP).unwrap();
+        assert_eq!(saved.rule_void.as_deref(), Some("fence"), "put back as it was, still void");
+        let body: serde_json::Value = serde_json::from_str(&t.store.conn_for_tests().query_row("SELECT body FROM host_monitors WHERE id = ?1", [&m.id], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+        assert!(body["ruleVoid"].is_null() && body["ruleHash"].is_null(), "ruleVoid is never stored in the body: {body}");
+        assert!(!t.monitor_list(CLIENT_DESKTOP).unwrap().iter().any(|x| x.id == waiting.id && x.rule_on), "a rule never approved stays waiting");
+        // a restart keeps the void
+        drop(t);
+        let (t, _log, _d) = {
+            let log = EventLog::open(&d.join("events"), 3).unwrap();
+            (Tasks::new(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES))), log, ())
+        };
+        assert_eq!(t.monitor_list(CLIENT_DESKTOP).unwrap().iter().find(|x| x.id == m.id).unwrap().rule_void.as_deref(), Some("fence"));
+        let on = t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        assert_eq!((on.rule_on, on.rule_void), (true, None));
+        assert_eq!(voided_rows(&t), 1, "one void, one row");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// M1: a save that read the row before the void and writes after it cannot bring the old approval back, and the rule is refused.
+    #[test]
+    fn a_save_that_read_the_row_before_the_void_leaves_no_approval_and_the_rule_is_refused() {
+        let (t, _log, d) = hang_rig("m1");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        let stale = stored(&t, &m.id);
+        assert!(stale.rule_hash.is_some());
+        sandbox_off(&t, true);
+        sandbox_off(&t, false);
+        // the late write of the stale copy, as `monitor_save` makes it (the hash it copied from the row it read)
+        t.store.monitor_put(&HostMonitor { name: "Late".into(), ..stale.clone() }, false).unwrap();
+        let now = stored(&t, &m.id);
+        assert_eq!((now.name.as_str(), now.rule_hash.clone(), now.rule_content.clone(), now.rule_void.as_deref()), ("Late", None, None, Some("fence")));
+        let now = stored(&t, &m.id);
+        assert_eq!(t.rule_start(&now, "x", ""), Some(Err(FENCE_VOID.into())));
+        // even a copy that still carries the hash is refused by the overlay
+        assert_eq!(t.rule_start(&HostMonitor { rule_hash: stale.rule_hash, rule_content: stale.rule_content, ..now }, "x", ""), Some(Err(FENCE_VOID.into())));
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// S8: a void that lands while `rule_start` waits for the audit key is found by the read right before the run is made.
+    #[test]
+    fn a_rule_voided_while_its_start_waits_for_the_audit_key_starts_nothing() {
+        let (t, _log, d) = hang_rig("s8");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        let held = stored(&t, &m.id);
+        super::super::switch::LATE_VOID.set(true);
+        let got = t.rule_start(&held, "x", "");
+        super::super::switch::LATE_VOID.set(false);
+        assert_eq!(got, Some(Err(FENCE_VOID.into())));
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty() && t.store.task_list(None, 50, None).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// In `rule_start` a look that cannot be made refuses (fail closed); the other looks never fail their caller. One `fence.look_failed` per outage.
+    #[test]
+    fn a_rule_start_whose_look_cannot_be_made_refuses_and_the_other_looks_fail_open_with_one_event() {
+        let (t, log, d) = hang_rig("lookfails");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.store.fail_guard_for_tests(true);
+        let why = "the host could not read whether it is fenced";
+        assert_eq!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Err(why.into())));
+        assert_eq!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Err(why.into())));
+        assert!(t.fence_look("pass").is_empty(), "a pass that cannot look voids nothing and does not fail");
+        assert_eq!(events_of(&log, "fence.look_failed").len(), 1, "once for the outage");
+        t.store.fail_guard_for_tests(false);
+        assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_))), "reads work again");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A locked key store never keeps a void from being written: the stop class is written unchained. And the key store is asked only when a void
+    /// is about to happen.
+    #[test]
+    fn a_void_under_a_locked_key_writes_its_row_unchained_and_a_look_that_voids_nothing_never_asks_the_key_store() {
+        use crate::host::audit::{KeyMode, KeySource, MemKeys};
+        let (t, _log, d) = hang_rig("keys");
+        reading(&d, CAN, true);
+        let mem = MemKeys::new();
+        t.audit_source_for_tests(KeySource::Mem(mem.clone()));
+        mem.answer(KeyMode::Locked);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        for _ in 0..3 {
+            t.fence_look("pass");
+        }
+        assert!(mem.calls().is_empty(), "no void, no key store call");
+        sandbox_off(&t, true);
+        sandbox_off(&t, false);
+        assert_eq!(stored(&t, &m.id).rule_void.as_deref(), Some("fence"));
+        assert_eq!(voided_rows(&t), 1, "a revocation always writes, key or no key");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// And a row that cannot be written at all still lets the void land, with its event.
+    #[test]
+    fn a_void_whose_row_cannot_be_written_still_lands_and_logs_it() {
+        let (t, log, d) = hang_rig("rowfails");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        sandbox_off(&t, true);
+        t.store.fail_audit_for_tests(true);
+        sandbox_off(&t, false);
+        t.store.fail_audit_for_tests(false);
+        assert_eq!(stored(&t, &m.id).rule_void.as_deref(), Some("fence"));
+        assert_eq!(voided_rows(&t), 0);
+        assert_eq!(events_of(&log, "automatic.audit_failed").len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC25: stopping voids nothing and lifting the stop approves nothing: an approved rule stays approved, a rule that waited still waits.
+    #[test]
+    fn stopping_and_lifting_the_stop_void_nothing_and_approve_nothing() {
+        let (t, _log, d) = hang_rig("stop-void");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        let waiting = t.monitor_save(&HostMonitor { id: String::new(), name: "Waiting".into(), ..stored(&t, &m.id) }, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        let on = |id: &str| t.monitor_list(CLIENT_DESKTOP).unwrap().into_iter().find(|x| x.id == id).unwrap().rule_on;
+        t.automatic_stop_and_wait(&super::super::switch::Stopper::Desktop).unwrap();
+        assert!(on(&m.id) && !on(&waiting.id), "stopped: the approval stays, the waiting rule waits");
+        assert!(!t.automatic_rearm(CLIENT_DESKTOP).unwrap().stopped);
+        assert!(on(&m.id) && !on(&waiting.id) && stored(&t, &waiting.id).rule_hash.is_none(), "lifted: nothing was approved");
+        assert_eq!(voided_rows(&t), 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

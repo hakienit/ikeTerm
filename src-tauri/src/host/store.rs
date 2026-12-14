@@ -11,7 +11,7 @@ mod audit;
 mod item_view;
 mod items;
 mod switch;
-pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, STOP_REASON};
+pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
 pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
@@ -1993,31 +1993,41 @@ impl Store {
         c.query_row(&format!("{API_REQUEST_SELECT} WHERE id = ?1"), [id], api_request_row).optional().map_err(db_err)
     }
 
-    /// The host's monitors with what their last run saw (`snapshot`, JSON), oldest first.
+    /// The host's monitors with what their last run saw (`snapshot`, JSON), oldest first. `rule_void` is the host's own, never the body's: it
+    /// says `fence` for a row whose `fence_void` is set (V1-7 12.9, M1), and nothing else is stored.
     pub fn monitors(&self) -> Result<Vec<(HostMonitor, Option<String>)>, String> {
         let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT id, body, snapshot, last_run, last_error, created_at FROM host_monitors ORDER BY created_at, rowid").map_err(db_err)?;
+        let mut st = c.prepare("SELECT id, body, snapshot, last_run, last_error, created_at, fence_void IS NOT NULL FROM host_monitors ORDER BY created_at, rowid").map_err(db_err)?;
         let rows = st
             .query_map([], |r| {
                 let body: String = r.get(1)?;
-                Ok((r.get::<_, String>(0)?, body, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?))
+                Ok((r.get::<_, String>(0)?, body, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?, r.get::<_, bool>(6)?))
             })
             .map_err(db_err)?;
         let mut out = vec![];
         for row in rows {
-            let (id, body, snapshot, last_run, last_error, created_at) = row.map_err(db_err)?;
+            let (id, body, snapshot, last_run, last_error, created_at, voided) = row.map_err(db_err)?;
             let m: HostMonitor = serde_json::from_str(&body).map_err(|e| format!("monitor {id}: {e}"))?;
-            out.push((HostMonitor { id, last_run, last_error, created_at, ..m }, snapshot));
+            out.push((HostMonitor { id, last_run, last_error, created_at, rule_void: voided.then(|| "fence".to_string()), ..m }, snapshot));
         }
         Ok(out)
     }
 
-    /// Saves what the Desktop gave; `fresh` forgets what the last run saw, so the next run is a baseline again.
+    /// What a monitor is stored as: the Desktop's fields, never what the host says (`lastRun`, `lastError`, `createdAt`, `ruleVoid`).
+    fn monitor_body(m: &HostMonitor) -> Result<String, String> {
+        serde_json::to_string(&HostMonitor { last_run: None, last_error: None, created_at: String::new(), rule_void: None, ..m.clone() }).map_err(|e| e.to_string())
+    }
+
+    /// Saves what the Desktop gave; `fresh` forgets what the last run saw, so the next run is a baseline again. A row voided for the fence
+    /// (`fence_void`) takes no approval from a save: the statement strips `ruleHash` and `ruleContent` from the body in SQL, so a save that read the
+    /// row before the void cannot bring the old approval back (V1-7 M1). Only `monitor_approve` lifts it.
     pub fn monitor_put(&self, m: &HostMonitor, fresh: bool) -> Result<(), String> {
-        let body = serde_json::to_string(&HostMonitor { last_run: None, last_error: None, created_at: String::new(), ..m.clone() }).map_err(|e| e.to_string())?;
+        let body = Self::monitor_body(m)?;
         let c = self.conn.lock().unwrap();
         c.execute(
-            "INSERT INTO host_monitors (id, body, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = ?2, snapshot = CASE WHEN ?4 THEN NULL ELSE snapshot END",
+            "INSERT INTO host_monitors (id, body, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET
+             body = CASE WHEN fence_void IS NULL THEN ?2 ELSE json_remove(?2, '$.ruleHash', '$.ruleContent') END,
+             snapshot = CASE WHEN ?4 THEN NULL ELSE snapshot END",
             params![m.id, body, m.created_at, fresh],
         )
         .map(|_| ())

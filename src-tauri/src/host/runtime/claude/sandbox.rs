@@ -273,16 +273,23 @@ pub fn state(data: &Path) -> SandboxState {
 
 /// What a run start needs of the user's choice, read once per start: no scan of the accounts' folders.
 pub fn run_state(data: &Path) -> SandboxState {
+    run_state_probed(data).0
+}
+
+/// `run_state` and the number of the probe of the machine its `missing` came from (V1-7 12.9, m8): two readings with one number are one probe.
+pub fn run_state_probed(data: &Path) -> (SandboxState, u64) {
     let l = read_file(data, host_home().as_deref());
-    SandboxState {
+    let (missing, probe) = reading(data);
+    let st = SandboxState {
         set: l.set,
         defaults: DOMAINS.iter().map(|d| d.to_string()).collect(),
-        missing: missing().map(String::from),
+        missing: missing.map(String::from),
         dropped: l.dropped,
         read_builtin: vec![],
         read_dropped: l.read_dropped,
         widened_by: vec![],
-    }
+    };
+    (st, probe)
 }
 
 /// Saves the user's choice (whole, through a temporary file) after checking every domain.
@@ -401,16 +408,62 @@ pub fn allow_unfenced_for_tests(data: &Path) {
 /// Why this machine cannot fence a run: Claude Code then runs it unfenced (`failIfUnavailable: false`). Found once, except what the user
 /// can fix on Linux (installing a program, allowing user namespaces), which is looked at again a minute later, with no host restart.
 pub fn missing() -> Option<&'static str> {
+    missing_probed().0
+}
+
+/// `missing()` and the number of the real probe it comes from: 1 for the first, and one more for each probe after it.
+fn missing_probed() -> (Option<&'static str>, u64) {
     use std::time::{Duration, Instant};
-    static FOUND: std::sync::Mutex<Option<(Option<&'static str>, Instant)>> = std::sync::Mutex::new(None);
+    static FOUND: std::sync::Mutex<Option<(Option<&'static str>, Instant, u64)>> = std::sync::Mutex::new(None);
     let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
     match *found {
-        Some((why, at)) if !(cfg!(target_os = "linux") && why.is_some()) || at.elapsed() < Duration::from_secs(60) => why,
+        Some((why, at, n)) if !(cfg!(target_os = "linux") && why.is_some()) || at.elapsed() < Duration::from_secs(60) => (why, n),
         _ => {
             let why = find_missing();
-            *found = Some((why, Instant::now()));
-            why
+            let n = found.map_or(0, |f| f.2) + 1;
+            *found = Some((why, Instant::now(), n));
+            (why, n)
         }
+    }
+}
+
+/// The machine's reading `run_state` takes. In a test, a reading set for the data folder with `reading_for_tests` stands in for the real one,
+/// so every reader of the fence (the look, the start check, the audit flag) sees the same answer on every OS.
+fn reading(data: &Path) -> (Option<&'static str>, u64) {
+    #[cfg(test)]
+    if let Some(r) = test_reading(data) {
+        return r;
+    }
+    let _ = data;
+    missing_probed()
+}
+
+#[cfg(test)]
+type Readings = Vec<(PathBuf, Option<&'static str>, u64)>;
+#[cfg(test)]
+static READINGS: std::sync::Mutex<Readings> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn reading_key(data: &Path) -> PathBuf {
+    std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf())
+}
+
+#[cfg(test)]
+fn test_reading(data: &Path) -> Option<(Option<&'static str>, u64)> {
+    let k = reading_key(data);
+    READINGS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.0 == k).map(|r| (r.1, r.2))
+}
+
+/// Tests only: what this data folder's machine reads as. `Some(None)` can fence, `Some(Some("windows"))` cannot, `None` the real reading again.
+/// `fresh` is a new probe of the machine (a higher number); not fresh, the answer is the cached one (the same number).
+#[cfg(test)]
+pub fn reading_for_tests(data: &Path, missing: Option<Option<&'static str>>, fresh: bool) {
+    let k = reading_key(data);
+    let mut all = READINGS.lock().unwrap_or_else(|e| e.into_inner());
+    let probe = all.iter().find(|r| r.0 == k).map_or(1, |r| if fresh { r.2 + 1 } else { r.2 });
+    all.retain(|r| r.0 != k);
+    if let Some(m) = missing {
+        all.push((k, m, probe));
     }
 }
 

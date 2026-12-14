@@ -56,6 +56,14 @@ pub(in crate::host) struct Cancelled {
     pub audit_failed: bool,
 }
 
+/// What `fence_void` voided: the monitors that lost their approval.
+#[derive(Debug, PartialEq)]
+pub(in crate::host) struct Voided {
+    pub ids: Vec<String>,
+    /// The void landed but the rows of it could not be written.
+    pub audit_failed: bool,
+}
+
 /// The guard row as the owner reads it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::host) struct Guard {
@@ -252,6 +260,73 @@ impl Store {
         }
         let n = c.execute("UPDATE api_requests SET state = 'approved', decided_at = COALESCE(decided_at, ?2) WHERE id = ?1 AND state = 'pending'", params![id, now_iso()]).map_err(db_err)?;
         Ok(if n > 0 { Approved::Moved } else { Approved::Decided })
+    }
+
+    // ---- V1-7 R1b: the fence baseline and the void (docs/v1-7-kill-switch-spec.md 12.9) ----
+
+    /// What the host saw of its fence at its last look: `none` (never looked), `fenced` or `unfenced`.
+    pub(in crate::host) fn fence_get(&self) -> Result<String, String> {
+        #[cfg(test)]
+        if self.guard_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("database: the guard row was made unreadable".into());
+        }
+        self.conn.lock().unwrap().query_row("SELECT fence FROM host_guard WHERE id = 1", [], |r| r.get(0)).map_err(db_err)
+    }
+
+    /// Records what a look saw, a compare-and-set on what the caller read: false when another look wrote first. Writes the baseline only; a
+    /// void is `fence_void`.
+    pub(in crate::host) fn fence_record(&self, was: &str, now: &str) -> Result<bool, String> {
+        let n = self.conn.lock().unwrap().execute("UPDATE host_guard SET fence = ?2 WHERE id = 1 AND fence = ?1", params![was, now]).map_err(db_err)?;
+        Ok(n > 0)
+    }
+
+    /// The void of every standing approval when the host went from `unfenced` to `fenced`, in ONE transaction: the compare-and-set of the
+    /// baseline (0 rows: another look won, nothing is written, `None`), then for every monitor whose body holds a `ruleHash`: `ruleHash` and
+    /// `ruleContent` removed from the body in SQL (no struct field, so no hash input moves), `fence_void` set, and the stop-class row
+    /// `monitor.rule_voided` appended. A row that cannot be written never keeps the void from landing: the transaction is run again without
+    /// the rows and `audit_failed` says so.
+    pub(in crate::host) fn fence_void(&self, s: &Signer) -> Result<Option<Voided>, String> {
+        let mut c = self.conn.lock().unwrap();
+        let mut audit_failed = false;
+        'again: loop {
+            let tx = c.transaction().map_err(db_err)?;
+            if tx.execute("UPDATE host_guard SET fence = 'fenced' WHERE id = 1 AND fence = 'unfenced'", []).map_err(db_err)? == 0 {
+                return Ok(None);
+            }
+            let ids: Vec<String> = {
+                let mut st = tx.prepare("SELECT id FROM host_monitors WHERE json_extract(body, '$.ruleHash') IS NOT NULL ORDER BY rowid").map_err(db_err)?;
+                let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+                rows.collect::<Result<_, _>>().map_err(db_err)?
+            };
+            let at = now_iso();
+            for id in &ids {
+                tx.execute("UPDATE host_monitors SET body = json_remove(body, '$.ruleHash', '$.ruleContent'), fence_void = ?2 WHERE id = ?1", params![id, at]).map_err(db_err)?;
+                if !audit_failed {
+                    let row = NewRow { outcome: Some("fence".into()), ..NewRow::new("monitor.rule_voided", "host", None, "monitor", id) };
+                    if append(&tx, &row, s).is_err() {
+                        drop(tx);
+                        s.abandon();
+                        audit_failed = true;
+                        continue 'again;
+                    }
+                }
+            }
+            commit(tx, s)?;
+            return Ok(Some(Voided { ids, audit_failed }));
+        }
+    }
+
+    /// Whether a rule was voided for the fence and not approved again since. A monitor that is not there reads as an error: the caller refuses.
+    pub(in crate::host) fn monitor_fence_void(&self, id: &str) -> Result<bool, String> {
+        self.conn.lock().unwrap().query_row("SELECT fence_void IS NOT NULL FROM host_monitors WHERE id = ?1", [id], |r| r.get(0)).map_err(db_err)
+    }
+
+    /// The Desktop approves a rule: the body with its new `ruleHash` and `ruleContent` is written and `fence_void` cleared in ONE statement, the only
+    /// way a voided rule holds again. False: the monitor is not there.
+    pub(in crate::host) fn monitor_approve(&self, m: &HostMonitor) -> Result<bool, String> {
+        let body = Store::monitor_body(m)?;
+        let n = self.conn.lock().unwrap().execute("UPDATE host_monitors SET body = ?2, fence_void = NULL WHERE id = ?1", params![m.id, body]).map_err(db_err)?;
+        Ok(n > 0)
     }
 
     /// The connection, for a test that breaks or reads the store by SQL.
@@ -566,6 +641,95 @@ mod tests {
         assert!(s.automatic_stop("cli", "cli", None, true, &Signer::test()).unwrap().first);
         s.fail_guard_for_tests(false);
         assert_eq!(s.guard_stopped(), Ok(true));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- V1-7 R1b: the fence baseline and the void ----
+
+    fn monitor(id: &str, hash: Option<&str>) -> HostMonitor {
+        HostMonitor { id: id.into(), name: id.into(), created_at: "2026-12-14T00:00:00Z".into(), rule_hash: hash.map(String::from), rule_content: hash.map(|_| "content".to_string()), ..Default::default() }
+    }
+
+    #[test]
+    fn the_baseline_is_none_at_first_and_a_record_is_a_compare_and_set() {
+        let (s, d) = open("baseline");
+        assert_eq!(s.fence_get().unwrap(), "none");
+        assert!(!s.fence_record("fenced", "unfenced").unwrap(), "it was not fenced: nothing written");
+        assert_eq!(s.fence_get().unwrap(), "none");
+        assert!(s.fence_record("none", "fenced").unwrap() && !s.fence_record("none", "unfenced").unwrap(), "the second look finds it written");
+        assert_eq!(s.fence_get().unwrap(), "fenced");
+        s.fail_guard_for_tests(true);
+        assert!(s.fence_get().unwrap_err().starts_with("database"), "a baseline that cannot be read is an error, not a reading");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_void_takes_the_approval_of_every_approved_rule_once_and_leaves_a_rule_that_waits_alone() {
+        let (s, d) = open("void");
+        let (a, b, waiting) = (monitor("hm-a", Some("h1")), monitor("hm-b", Some("h2")), monitor("hm-w", None));
+        for m in [&a, &b, &waiting] {
+            s.monitor_put(m, false).unwrap();
+        }
+        let k = Signer::test();
+        // fenced already, or never looked: the transition is not there, nothing is written
+        assert_eq!(s.fence_void(&k).unwrap(), None);
+        s.fence_record("none", "unfenced").unwrap();
+        let v = s.fence_void(&k).unwrap().unwrap();
+        assert_eq!((v.ids.as_slice(), v.audit_failed), (["hm-a".to_string(), "hm-b".to_string()].as_slice(), false));
+        assert_eq!(s.fence_get().unwrap(), "fenced");
+        let all = s.monitors().unwrap();
+        let get = |id: &str| all.iter().map(|(m, _)| m).find(|m| m.id == id).unwrap().clone();
+        for id in ["hm-a", "hm-b"] {
+            let m = get(id);
+            assert_eq!((m.rule_hash, m.rule_content, m.rule_void.as_deref()), (None, None, Some("fence")), "{id}");
+            assert!(s.monitor_fence_void(id).unwrap());
+        }
+        let w = get("hm-w");
+        assert_eq!((w.rule_void, s.monitor_fence_void("hm-w").unwrap()), (None, false), "a rule never approved stays as it was");
+        assert!(s.monitor_fence_void("hm-none").is_err(), "a monitor that is not there is no answer");
+        let rows: Vec<_> = s.audit_rows().unwrap().into_iter().filter(|r| r.kind == "monitor.rule_voided").collect();
+        assert_eq!(rows.iter().map(|r| (r.actor.as_str(), r.target_kind.as_str(), r.outcome.as_deref())).collect::<Vec<_>>(), vec![("host", "monitor", Some("fence")); 2]);
+        // the same transition twice: no second row
+        assert_eq!(s.fence_void(&k).unwrap(), None);
+        assert_eq!(s.audit_rows().unwrap().iter().filter(|r| r.kind == "monitor.rule_voided").count(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_void_whose_rows_cannot_be_written_still_lands_and_says_so() {
+        let (s, d) = open("voidrow");
+        s.monitor_put(&monitor("hm-a", Some("h1")), false).unwrap();
+        s.fence_record("none", "unfenced").unwrap();
+        s.fail_audit_for_tests(true);
+        let v = s.fence_void(&Signer::test()).unwrap().unwrap();
+        s.fail_audit_for_tests(false);
+        assert_eq!((v.ids, v.audit_failed), (vec!["hm-a".to_string()], true));
+        assert!(s.monitor_fence_void("hm-a").unwrap(), "a revocation never waits for its record");
+        assert!(s.audit_rows().unwrap().iter().all(|r| r.kind != "monitor.rule_voided"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_voided_row_takes_no_approval_from_a_put_and_only_the_approval_write_lifts_it() {
+        let (s, d) = open("approve");
+        let m = monitor("hm-a", Some("h1"));
+        s.monitor_put(&m, false).unwrap();
+        s.fence_record("none", "unfenced").unwrap();
+        s.fence_void(&Signer::test()).unwrap();
+        // a put with the old approval, and one that says it is void: neither brings the approval back, neither stores `ruleVoid`
+        s.monitor_put(&HostMonitor { name: "renamed".into(), rule_void: Some("fence".into()), ..m.clone() }, true).unwrap();
+        let body: serde_json::Value = serde_json::from_str(&s.conn_for_tests().query_row("SELECT body FROM host_monitors WHERE id = 'hm-a'", [], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+        assert!(body["ruleHash"].is_null() && body["ruleContent"].is_null() && body["ruleVoid"].is_null(), "{body}");
+        assert_eq!(body["name"], "renamed", "the rest of the save is kept");
+        // the approval: the hash and the lift in one write
+        assert!(s.monitor_approve(&HostMonitor { name: "renamed".into(), rule_void: Some("fence".into()), ..m.clone() }).unwrap());
+        let got = s.monitors().unwrap().remove(0).0;
+        assert_eq!((got.rule_hash.as_deref(), got.rule_void), (Some("h1"), None));
+        assert!(!s.monitor_fence_void("hm-a").unwrap());
+        // a put on a row that is not voided keeps the hash it is given, as before
+        s.monitor_put(&HostMonitor { rule_hash: Some("h2".into()), ..m.clone() }, false).unwrap();
+        assert_eq!(s.monitors().unwrap().remove(0).0.rule_hash.as_deref(), Some("h2"));
+        assert!(!s.monitor_approve(&monitor("hm-none", Some("h"))).unwrap(), "an approval of a monitor that is not there writes nothing");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

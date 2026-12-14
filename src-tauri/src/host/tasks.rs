@@ -531,6 +531,8 @@ impl Tasks {
     pub fn sandbox_set(&self, a: &SandboxSet, client: &str) -> Result<SandboxState, ErrorBody> {
         self.desktop_only(client)?;
         let state = super::runtime::claude::sandbox::set(self.store.dir(), a).map_err(|e| err(ErrorCode::InvalidArgs, e))?;
+        // V1-7: the fence may have come on with this answer; a rule approved while it was off is void before its next start
+        self.fence_look("sandbox.set");
         // turning the fence off lets a run reach the host's files: the change is in the log (IKE-224)
         let _ = self.log.append(None, "sandbox.set", json!({ "off": state.set.off, "domains": state.set.domains, "onlyFenced": state.set.only_fenced, "allowUnfenced": state.set.allow_unfenced, "envExtra": state.set.env_extra.as_ref().map(Vec::len), "readExtra": state.set.read_extra.as_ref().map(Vec::len) }));
         Ok(state)
