@@ -805,6 +805,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// V1-7 (AC41): a monitor's fetch is no start of work: it still runs while the host is stopped and its `last_run` moves (the banner says so).
+    #[test]
+    fn a_stopped_host_still_runs_a_monitors_fetch_and_moves_its_last_run() {
+        let (t, _log, d) = rig("stopped-fetch");
+        let feed = d.join("feed.json");
+        std::fs::write(&feed, "[]").unwrap();
+        let m = HostMonitor { name: "Feed".into(), repo: d.to_string_lossy().into(), every_sec: 60, kind: "custom".into(), tool: "shell".into(), requests: vec![MonitorRequest { argv: cat(&feed), ..Default::default() }], workflow: "wf-fix".into(), prompt: "{{events}}".into(), ..Default::default() };
+        let saved = t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
+        t.store.set_stopped_for_tests(true);
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].last_run.is_none());
+        t.monitor_run_now(&saved.id);
+        assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].last_run.is_some(), "the fetch ran while stopped");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// The `claude` runtime of a test: it keeps what it was asked and never ends, as a run that still works.
     struct Hang(Arc<Mutex<Vec<crate::host::runtime::RunRequest>>>);
     /// Holds the sink: a run whose sink is dropped has exited.

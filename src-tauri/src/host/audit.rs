@@ -345,6 +345,13 @@ impl Signer {
         set.extend(st.unchained);
     }
 
+    /// The transaction that appended rows was rolled back and is tried again without them (V1-7): what the rows staged and the heads they left
+    /// are dropped, so no head is logged for a row that does not exist.
+    pub fn abandon(&self) {
+        drop(std::mem::take(&mut *lock(&self.staged)));
+        lock(&self.heads).clear();
+    }
+
     pub fn push_head(&self, h: Head) {
         lock(&self.heads).push(h);
     }
@@ -659,6 +666,12 @@ impl Keeper {
 
     fn signer_with(&self, source: &KeySource, key: Option<Arc<ChainKey>>, no_store: bool) -> Signer {
         Signer { key, no_store, route: source.route(), host_uid: self.host_uid.clone(), unchained: self.unchained.clone(), track: !(no_store && source.route() == NONE), heads: Mutex::default(), staged: Mutex::default() }
+    }
+
+    /// V1-7: the `Signer` of a stop-class decision that must go through whatever the key store says: unchained, with no call to the key store and no
+    /// row of its own. The stop and each cancel the stop's sweep makes use it when `signer` fails; the CLI's stop with no host (R2) uses it always.
+    pub fn unchained_stop_signer(&self) -> Signer {
+        self.signer_with(&self.source(), None, false)
     }
 
     /// The `Signer` for a decision of `class`, with the heads of the key rows this call wrote (the caller logs them). Called after the caller

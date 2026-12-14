@@ -251,6 +251,16 @@ pub enum Command {
     SandboxGet(Empty),
     #[serde(rename = "sandbox.set")]
     SandboxSet(SandboxSet),
+    /// Whether the host starts nothing by itself (V1-7, cap "automatic.stop"): any connection that passed `hello` may read it.
+    #[serde(rename = "automatic.get")]
+    AutomaticGet(Empty),
+    /// Stops every start the host makes without the owner and ends the runs those starts made (V1-7): the one write a connection that showed
+    /// only the host token may send.
+    #[serde(rename = "automatic.stop")]
+    AutomaticStop(Empty),
+    /// Lifts the stop (V1-7), from a proven Desktop only.
+    #[serde(rename = "automatic.rearm")]
+    AutomaticRearm(Empty),
     /// Where this host keeps its tokens, and the two things the owner may do about it (cap "secrets", IKE-276), the Desktop only.
     #[serde(rename = "secrets.store")]
     SecretStore(SecretStoreArgs),
@@ -462,6 +472,8 @@ pub const CAP_WORK_ITEMS: &str = "work_items";
 pub const CAP_AUDIT: &str = "audit";
 /// `item.board`, `item.detail` and `item.events` (IKE-308): the read model of a Việc, read by a proven Desktop only.
 pub const CAP_ITEM_VIEW: &str = "item.view";
+/// `automatic.*` (V1-7): the kill switch. Listed by every host that has it; a host without it cannot be stopped by a token.
+pub const CAP_AUTOMATIC_STOP: &str = "automatic.stop";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.
@@ -475,6 +487,42 @@ pub const CLIENT_DESKTOP: &str = "desktop";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Empty {}
+
+/// Whether the host is stopped (V1-7, `automatic.get`), with what the owner is told about it.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomaticState {
+    pub stopped: bool,
+    /// When the first stop of this period was made (ISO time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// `cli`, `phone` or `desktop`: never a device id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// The runs the stops of this period ended.
+    #[serde(default)]
+    pub ended: u32,
+    /// The runs they could not end.
+    #[serde(default)]
+    pub failed: u32,
+    /// A sweep still ends runs (a counter in memory).
+    #[serde(default)]
+    pub sweeping: bool,
+    /// Runs linked to a Việc that are not by hand and still going: paused at their stage boundary while stopped. Counted, not stored.
+    #[serde(default)]
+    pub paused_linked: u32,
+    /// Whether the host fences its runs now.
+    #[serde(default)]
+    pub fenced: bool,
+}
+
+/// The answer of `automatic.stop`: the state, and how many runs this call's sweep is ending (the answer does not wait for them).
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomaticStopOk {
+    pub state: AutomaticState,
+    pub ending: u32,
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]

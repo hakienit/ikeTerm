@@ -22,6 +22,8 @@ use super::*;
 use crate::host::audit::Class;
 use crate::host::runtime::cut_text;
 use crate::host::steprun::{self, StepResult};
+use crate::host::store::{StopMark, STOP_REASON};
+use super::switch::{stop_cause, StopCause};
 use crate::host::workflow::{self as wf};
 use crate::host_proto::RunState as WfState;
 use std::collections::BTreeMap;
@@ -123,6 +125,8 @@ fn of_task(t: &Task) -> StepState {
 enum Launch {
     Started,
     Failed(String),
+    /// The step is not started now and is not failed: the host is stopped (V1-7), or could not read whether it is. The step stays `pending`.
+    Wait,
 }
 
 /// Whether the stage may start, as far as the gates of the stage before say.
@@ -342,6 +346,8 @@ impl Tasks {
             return Err(err(ErrorCode::HostStopping, "the host is stopping"));
         }
         let run = self.wfrun_get(id)?;
+        // V1-7 (PM P1): while the host is stopped a run that is not by hand does not resume, and keeps its decider; after re-arm it does
+        self.refuse_stopped(&run.decided_by, "resume")?;
         // a resume is a start: refused whole when the Việc of the run's root is parked, closed or has no repo (V1-1, G6), not step by step
         self.item_start_refusal(&run.task_id)?;
         if !matches!(run.state, WfState::Failed | WfState::Cancelled) {
@@ -437,16 +443,49 @@ impl Tasks {
     /// Stops a run (from the Desktop on the wire, `roles.rs`; the chat's "stop" too): the steps that have not started will not, and the runs that
     /// are going are cancelled. A run that has ended stays as it ended.
     pub fn wfrun_cancel_by(&self, id: &str, by: &str) -> Result<WorkflowRun, ErrorBody> {
+        self.wfrun_end(id, by, None)?;
+        self.wfrun_get(id)
+    }
+
+    /// The one end of a running run by a cancel. With no mark it is the owner's (`wfrun_cancel_by`): an error when the run is not there or has ended
+    /// already. With a mark it is the kill switch's sweep (V1-7): the order is reversed so one unreadable row cannot make the stop permanent. The
+    /// cancel by id comes first and needs no read of the run; the steps' and Tasks' clean-up, which reads it, is best effort and a failure is only
+    /// logged; `Ok(false)` is a run the sweep must leave (it ended meanwhile, was linked or the host was re-armed). The mark takes the stop-class
+    /// signer, which goes through an unusable key.
+    pub(super) fn wfrun_end(&self, id: &str, by: &str, mark: Option<StopMark<'_>>) -> Result<bool, ErrorBody> {
         // a stop is written even with the key unusable (unchained); the key is asked before `sched` (9.9)
-        let s = self.audit_signer(Class::Stop)?;
+        let by_stop = mark.is_some();
+        let s = if by_stop { self.stop_signer() } else { self.audit_signer(Class::Stop)? };
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
-        let run = self.wfrun_get(id)?;
-        if !self.store.wfrun_cancel(id, by, &s).map_err(from_store)? {
-            return Err(err(ErrorCode::Exists, format!("run {id} has ended already ({})", run.state.as_str())));
+        let before = if mark.is_some() {
+            None
+        } else {
+            let run = self.wfrun_get(id)?;
+            Some(run)
+        };
+        let done = self.store.wfrun_cancel_marked(id, by, mark, &s).map_err(from_store)?;
+        if !done.ended {
+            return match before {
+                Some(run) => Err(err(ErrorCode::Exists, format!("run {id} has ended already ({})", run.state.as_str()))),
+                None => Ok(false),
+            };
         }
         self.audit_flush(&s);
+        if done.audit_failed {
+            let _ = self.log.append(None, "automatic.audit_failed", json!({ "channel": mark.map(|m| m.channel), "run": id }));
+        }
         self.wf_runs.lock().unwrap().remove(id);
         let _ = self.store.gates_settle_run(id);
+        let run = match before {
+            Some(run) => Some(run),
+            None => self.wfrun_get(id).ok(),
+        };
+        let Some(run) = run else {
+            // an unreadable row: the run is ended, nothing of its steps can be cleaned, and the reaction maps are still tidied
+            self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON), "stopped": by_stop }));
+            let _ = self.log.append(None, "automatic.cleanup_failed", json!({ "run": id }));
+            return Ok(true);
+        };
         for st in &run.stages {
             for p in st.steps.iter().filter(|p| !ended(p.state)) {
                 // a step whose Task has ended already stays as it ended
@@ -475,11 +514,14 @@ impl Tasks {
                 let _ = self.store.wfstage_set(id, &st.id, StepState::Cancelled, None);
             }
         }
-        let run = self.wfrun_get(id)?;
-        if let Ok(root) = self.task(&run.task_id) {
-            self.announce_run("wfrun.cancelled", &root, &run, None);
+        match self.wfrun_get(id) {
+            Ok(run) => match self.task(&run.task_id) {
+                Ok(root) => self.announce_run("wfrun.cancelled", &root, &run, None),
+                Err(_) => self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": run.end_reason, "stopped": by_stop })),
+            },
+            Err(_) => self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON), "stopped": by_stop })),
         }
-        Ok(run)
+        Ok(true)
     }
 
     /// The Desktop's delete (the tests' short way).
@@ -558,6 +600,11 @@ impl Tasks {
             self.lose_run(&root, &run);
             return;
         };
+        // V1-7: a run that is not by hand starts no new stage while the host is stopped (a linked one too: it waits for re-arm). After the lost
+        // branch, so a host that starts stopped still marks a crashed run lost.
+        if self.automatic_paused(&run) {
+            return;
+        }
         let mut stages = run.stages.clone();
         let mut trace = run.trace.clone();
         for si in 0..stages.len() {
@@ -662,6 +709,8 @@ impl Tasks {
                         broken = true;
                         break;
                     }
+                    // the stop holds the stage: no later step starts either, and nothing is counted as going
+                    Launch::Wait => break,
                 }
                 if !parallel {
                     // one step at a time: the next waits for this one to end
@@ -758,7 +807,7 @@ impl Tasks {
             _ => {
                 let text = steprun::fix_text(&stages[si].name, round, blocking, &ctx.task, &ctx.ticket);
                 return match self.launch_task(root, run, ctx, &stages[si], FIXER, &fl.fixer, &text, "") {
-                    Launch::Started => Flow::Wait,
+                    Launch::Started | Launch::Wait => Flow::Wait,
                     Launch::Failed(why) => self.stage_fail(root, run, stages, si, StepState::Failed, &why),
                 };
             }
@@ -1060,13 +1109,26 @@ impl Tasks {
             start.effort = ctx.roles.iter().find(|r| r.id == role_id).and_then(|r| r.effort.clone());
         }
         let started = self.start_run(&start, &ctx.runtime, Purpose::Step);
-        // run again once: from now on its Task says where the step stands
-        if let Some(c) = self.wf_runs.lock().unwrap().get_mut(&run.id) {
-            c.retry.remove(&child.id);
+        // V1-7: the kill switch's refusal is a wait and not a failure (the sweep ends the run, or re-arm goes on with it); a refusal because the
+        // state could not be read is a wait too, with a delayed kick. Read before the text is cut.
+        let cause = started.as_ref().err().and_then(|e| stop_cause(&e.message));
+        if cause.is_none() {
+            // run again once: from now on its Task says where the step stands (a step that waits keeps its one retry)
+            if let Some(c) = self.wf_runs.lock().unwrap().get_mut(&run.id) {
+                c.retry.remove(&child.id);
+            }
         }
-        match started {
-            Ok(_) => Launch::Started,
-            Err(e) => Launch::Failed(cut_text(&e.message, NOTE_MAX)),
+        if cause != Some(StopCause::Unread) {
+            self.kick_settled(&run.id);
+        }
+        match (started, cause) {
+            (Ok(_), _) => Launch::Started,
+            (Err(_), Some(StopCause::Stopped)) => Launch::Wait,
+            (Err(_), Some(StopCause::Unread)) => {
+                self.kick_later(&run.id);
+                Launch::Wait
+            }
+            (Err(e), None) => Launch::Failed(cut_text(&e.message, NOTE_MAX)),
         }
     }
 
@@ -1097,8 +1159,18 @@ impl Tasks {
         // read again: the progress of the run after this change, not before it. No stages and no trace: the trace holds what the agents wrote
         // (a report, branch names), and `wfrun.get` has it
         let summary = WorkflowRun { stages: vec![], trace: Default::default(), ..self.store.wfrun_get(&run.id).ok().flatten().unwrap_or_else(|| run.clone()) };
+        let by_switch = summary.end_reason.as_deref() == Some(STOP_REASON);
         let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: None, plan: None, run: Some(Box::new(summary)) };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
+        // V1-7: what the reactor needs to leave the stop's events alone. `endReason` is the run's own (the kill switch ended it); `stopped` says the
+        // host was stopped, or could not say, when this was announced (an event handled after re-arm is then dropped). Both go to modules, not to
+        // the log.
+        if by_switch {
+            data["endReason"] = json!(STOP_REASON);
+        }
+        if !matches!(self.store.guard_stopped(), Ok(false)) {
+            data["stopped"] = json!(true);
+        }
         // the same ids and states, to the extensions that react to it (G3)
         data["kind"] = json!(kind);
         data["workflow"] = json!(run.workflow_id);

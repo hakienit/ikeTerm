@@ -1097,3 +1097,19 @@ fn a_run_start_may_carry_a_viec_id_and_leaves_the_field_out_when_none() {
     let approve = Command::ApiRequestApprove(ApiRequestApprove { id: "r".into(), run: Some(WfRunStart { workflow: "w".into(), task: "t".into(), cwd: "/x".into(), ..Default::default() }) });
     assert!(wire(&req(1, approve))["args"]["run"].as_object().unwrap().get("item").is_none());
 }
+
+/// V1-7 (AC39): the three commands are plain names, and the state is camelCase and reads from a host that sends less.
+#[test]
+fn the_automatic_commands_and_state_have_their_wire_names_and_an_older_state_reads_with_defaults() {
+    for (cmd, name) in [(Command::AutomaticGet(Empty {}), "automatic.get"), (Command::AutomaticStop(Empty {}), "automatic.stop"), (Command::AutomaticRearm(Empty {}), "automatic.rearm")] {
+        let v = serde_json::to_value(Frame::Req(Request { id: 1, cmd: cmd.clone() })).unwrap();
+        assert_eq!(v["cmd"], name);
+        roundtrip(Frame::Req(Request { id: 1, cmd }));
+    }
+    let st = AutomaticState { stopped: true, since: Some("2026-12-14T04:00:00Z".into()), channel: Some("cli".into()), ended: 2, failed: 1, sweeping: true, paused_linked: 3, fenced: true };
+    let v = serde_json::to_value(&st).unwrap();
+    assert_eq!((v["pausedLinked"].as_u64(), v["sweeping"].as_bool()), (Some(3), Some(true)));
+    assert_eq!(serde_json::from_value::<AutomaticState>(v).unwrap(), st);
+    assert_eq!(serde_json::from_value::<AutomaticState>(json!({ "stopped": true })).unwrap(), AutomaticState { stopped: true, ..Default::default() });
+    assert!(serde_json::from_value::<AutomaticStopOk>(json!({ "state": { "stopped": true }, "ending": 4 })).is_ok());
+}

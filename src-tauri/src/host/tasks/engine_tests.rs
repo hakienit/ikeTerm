@@ -1589,3 +1589,429 @@ fn where_no_fence_holds_only_the_desktop_starts_work_and_a_phone_approval_leaves
     assert!(t.refuse_unattended("discord", "run").is_ok());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+// ===================================================================================================================================
+// V1-7 R1a-2 (docs/v1-7-kill-switch-spec.md 12.4 to 12.7): the stop under `sched`, the sweep, the pause, the wait and the re-arm
+// ===================================================================================================================================
+
+fn unfenced(d: &std::path::Path) {
+    crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(d);
+}
+
+fn start_with(t: &Tasks, d: &std::path::Path, workflow: &str, by: &str) -> Result<WorkflowRun, ErrorBody> {
+    let a = WfRunStart { workflow: workflow.into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    t.wfrun_start_by(&a, &crate::host::store::Decider::by(by.to_string()))
+}
+
+fn start_by(t: &Tasks, d: &std::path::Path, workflow: &str, by: &str) -> WorkflowRun {
+    start_with(t, d, workflow, by).unwrap()
+}
+
+fn stop_all(t: &Tasks) -> AutomaticStopOk {
+    t.automatic_stop_and_wait(&Stopper::Cli).unwrap()
+}
+
+/// Links the root of a run to a real Việc, as `item.link` does when it adopts a run a rule started.
+fn link_to_item(t: &Tasks, d: &std::path::Path, task: &str) {
+    let by = super::items::test_desktop(d);
+    let repo_dir = d.join("repo");
+    std::fs::create_dir_all(repo_dir.join(".git")).unwrap();
+    std::fs::write(repo_dir.join(".git").join("config"), "").unwrap();
+    let repo = crate::host::repoid::main_worktree(&repo_dir).unwrap();
+    let new = ItemCreate { title: "Linked".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo) };
+    let item = t.item_create(&new, &by).unwrap();
+    t.item_link(&ItemLink { item: item.id, task: task.into() }, &by).unwrap();
+}
+
+fn cancelled_rows(t: &Tasks) -> Vec<crate::host::audit::Row> {
+    t.store.audit_rows().unwrap().into_iter().filter(|r| r.kind == "wfrun.cancelled").collect()
+}
+
+fn events_of(log: &EventLog, kind: &str) -> Vec<Value> {
+    log.tail(0, 5000).into_iter().filter(|e| e["type"] == kind).map(|e| e["data"].clone()).collect()
+}
+
+/// A workflow with a step that hangs and a stage after it, and one whose first stage ends in a gate.
+fn two_stage_flows(t: &Tasks) {
+    let fine = ok("fine", json!({}));
+    save(t, "wf-hang", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", HANG)]), stage("s2", Arrangement::Sequence, &[("b", "qa", &fine)])]);
+    let mut g = stage("s1", Arrangement::Sequence, &[("a", "qa", &fine)]);
+    g.gate = "Review".into();
+    save(t, "wf-gate", vec![g, stage("s2", Arrangement::Sequence, &[("b", "qa", &fine)])]);
+}
+
+fn wait_going(t: &Tasks, run: &str) {
+    wait_for("the step to go", || going(t, run) == 1);
+}
+
+/// AC11 (PM Q5 = b): one run of each blocked class, each with a stage going and a stage not started, one waiting at a gate.
+#[test]
+fn the_stop_ends_the_runs_of_every_blocked_class_with_their_steps_and_gate_and_leaves_every_other_run_going() {
+    let (t, log, d) = rig("stop-classes");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let (rule, ext, phone) = (start_by(&t, &d, "wf-hang", "rule:hm-1"), start_by(&t, &d, "wf-hang", "extension:acme.x"), start_by(&t, &d, "wf-hang", "phone:Pixel"));
+    let discord = start_by(&t, &d, "wf-gate", "discord");
+    // what the stop never ends: by hand, a Plan's step, and a rule's run linked to a Việc
+    let (hand, plan, linked) = (start_by(&t, &d, "wf-hang", "desktop"), start_by(&t, &d, "wf-hang", "plan:pl-1"), start_by(&t, &d, "wf-hang", "rule:hm-2"));
+    link_to_item(&t, &d, &linked.task_id);
+    for r in [&rule, &ext, &phone, &hand, &plan, &linked] {
+        wait_going(&t, &r.id);
+    }
+    let gate = open_gate(&t, &discord.task_id);
+    let (rule_task, ext_task) = (task_of(&t, &rule.id, "s1", "a"), task_of(&t, &ext.id, "s1", "a"));
+    let out = stop_all(&t);
+    assert_eq!((out.state.stopped, out.state.ended, out.state.failed, out.ending, out.state.channel.as_deref()), (true, 4, 0, 4, Some("cli")));
+    assert!(out.state.since.is_some() && !out.state.sweeping);
+    assert_eq!(out.state.paused_linked, 1, "the linked rule run is paused, not ended");
+    for id in [&rule.id, &ext.id, &phone.id, &discord.id] {
+        let got = t.wfrun_get(id).unwrap();
+        assert_eq!((got.state, got.end_reason.as_deref(), got.ended_at.is_some()), (WfState::Cancelled, Some("stop"), true), "{id}");
+        assert!(got.stages.iter().all(|s| s.state == StepState::Cancelled), "{got:?}");
+        // a step that had succeeded (the one before the gate) stays as it ended; every other is cancelled
+        let want = |s: &str, p: &str| if id == &discord.id && (s, p) == ("s1", "a") { StepState::Succeeded } else { StepState::Cancelled };
+        assert!(got.stages.iter().all(|st| st.steps.iter().all(|p| p.state == want(&st.id, &p.id))), "{got:?}");
+    }
+    assert_eq!(task_of(&t, &rule.id, "s1", "a").observed, TaskObserved::Cancelled, "the Lượt giao of a going step is cancelled");
+    assert!(!rule_task.id.is_empty() && ext_task.id != rule_task.id);
+    assert_eq!(t.store.gate_get(&gate.id).unwrap().unwrap().state, GateState::Rejected, "the pending stage gate is rejected");
+    assert_eq!(t.store.gate_get(&gate.id).unwrap().unwrap().decided_by.as_deref(), Some("host"));
+    // the bystanders keep going and no row or code says otherwise
+    for id in [&hand.id, &plan.id, &linked.id] {
+        let got = t.wfrun_get(id).unwrap();
+        assert_eq!((got.state, got.end_reason), (WfState::Running, None), "{id}");
+    }
+    // one stop-class row for each ended run, with the channel as the actor, told from an owner's cancel by its outcome
+    let rows = cancelled_rows(&t);
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|r| r.decider_id.is_none()), "{rows:?}");
+    assert!(rows.iter().all(|r| r.actor == "cli" && r.outcome.as_deref() == Some("stop")), "{rows:?}");
+    assert_eq!(events_of(&log, "wfrun.cancelled").len(), 4);
+    assert_eq!(events_of(&log, "automatic.stopped"), [json!({ "channel": "cli", "first": true, "ended": 4, "failed": 0 })]);
+    // a Desktop cancel of a bystander writes no code and its own actor
+    t.wfrun_cancel(&hand.id).unwrap();
+    assert_eq!(t.wfrun_get(&hand.id).unwrap().end_reason, None);
+    assert!(cancelled_rows(&t).iter().any(|r| r.target_id == hand.id && r.actor == "desktop" && r.outcome.is_none()));
+    for r in [&plan, &linked] {
+        t.wfrun_cancel(&r.id).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC5: a second stop writes no second state and no second row, keeps since and channel, and sweeps again.
+#[test]
+fn a_second_stop_keeps_its_state_writes_no_second_row_and_ends_a_run_that_slipped_in() {
+    let (t, log, d) = rig("stop-twice");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let first = t.automatic_stop_and_wait(&Stopper::Desktop).unwrap();
+    assert_eq!((first.state.ended, first.state.channel.as_deref(), first.ending), (0, Some("desktop"), 0));
+    let since = first.state.since.clone();
+    assert_eq!(events_of(&log, "automatic.stopped").len(), 1, "the first stop logs");
+    // a run slips in: made while the state was lifted by SQL, then the state is put back
+    t.store.set_stopped_for_tests(false);
+    let slipped = start_by(&t, &d, "wf-hang", "rule:late");
+    wait_going(&t, &slipped.id);
+    t.store.conn_for_tests().execute("UPDATE host_guard SET stopped_at = ?1, stopped_by = 'desktop'", [since.clone().unwrap()]).unwrap();
+    let second = stop_all(&t);
+    assert_eq!((second.ending, second.state.ended, second.state.since, second.state.channel.as_deref()), (1, 1, since, Some("desktop")), "the first channel and time stay");
+    let got = t.wfrun_get(&slipped.id).unwrap();
+    assert_eq!((got.state, got.end_reason.as_deref()), (WfState::Cancelled, Some("stop")));
+    let stopped_rows = t.store.audit_rows().unwrap().into_iter().filter(|r| r.kind == "automatic.stopped").count();
+    assert_eq!(stopped_rows, 1, "the first stop wrote one row and the second none");
+    assert_eq!(cancelled_rows(&t).len(), 1, "the run has its own row");
+    // a third stop that ends nothing logs nothing
+    let before = events_of(&log, "automatic.stopped").len();
+    assert_eq!(stop_all(&t).state.ended, 1);
+    assert_eq!(events_of(&log, "automatic.stopped").len(), before);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC36 (a): a start and the stop race, 50 times on one rig, re-armed between the repeats, with a fresh rule id for each repeat. (The start goes
+/// through `wfrun_start_by` as `rule:<id>`: the rule's own start adds only checks in front of that call.)
+#[test]
+fn a_start_racing_the_stop_leaves_no_blocked_run_going_in_50_repeats() {
+    let (t, _log, d) = rig("stop-race");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let (mut ended_runs, mut refused) = (0, 0);
+    for i in 0..50 {
+        let (t2, d2) = (t.clone(), d.clone());
+        let by = format!("rule:hm-race-{i}");
+        let starter = std::thread::spawn(move || start_with(&t2, &d2, "wf-hang", &by));
+        let out = stop_all(&t);
+        let started = starter.join().unwrap();
+        assert!(out.state.stopped);
+        let running_blocked = t.wfrun_list(&WfRunList { state: Some(WfState::Running), limit: Some(200), ..Default::default() }).unwrap().into_iter().filter(|r| r.decided_by.starts_with("rule:")).count();
+        assert_eq!(running_blocked, 0, "repeat {i}: nothing of a blocked class is left going");
+        match started {
+            Ok(run) => {
+                // made before the state write: the sweep ended it and counted it
+                assert_eq!(t.wfrun_get(&run.id).unwrap().end_reason.as_deref(), Some("stop"), "repeat {i}");
+                assert_eq!(out.state.ended, 1, "repeat {i}");
+                ended_runs += 1;
+            }
+            Err(e) => {
+                // began after it: refused, by the check or by the insert's own guard
+                assert_eq!(e.code, ErrorCode::Forbidden, "repeat {i}: {}", e.message);
+                assert_eq!(out.state.ended, 0, "repeat {i}");
+                refused += 1;
+            }
+        }
+        t.automatic_rearm("desktop").unwrap();
+        assert!(!t.automatic_get().unwrap().stopped);
+    }
+    assert_eq!(ended_runs + refused, 50);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC36 (b), AC8 (g), 12.4 point 4: with the host stopped and the state unreadable, the next step of a blocked run is not started, the run does not
+/// end `failed`, one kick is waiting (and one outage logs once); once reads work the kick alone goes on (a second outage logs again), and the sweep
+/// ends a run that waits `cancelled` and counts it.
+#[test]
+fn a_state_that_cannot_be_read_makes_the_next_step_wait_and_never_fail_the_run_and_the_kick_or_the_sweep_then_goes_on() {
+    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    super::switch::KICK_FIRST_MS.store(40, std::sync::atomic::Ordering::Relaxed);
+    let (t, log, d) = rig("stop-unread");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let unread = |t: &Tasks, id: &str| {
+        let run = start_by(t, &d, "wf-gate", id);
+        let gate = open_gate(t, &run.task_id);
+        t.store.set_stopped_for_tests(true);
+        t.store.fail_guard_for_tests(true);
+        // the Desktop's decision is by hand: the gate opens, the pass reads the state, fails, and the stage after waits
+        t.gate_decide(&GateDecide { id: gate.id, approve: true, ..Default::default() }, "desktop").unwrap();
+        wait_for("the waiting kick", || t.switch.kicks.lock().unwrap().contains_key(&run.id));
+        run
+    };
+    let run = unread(&t, "rule:hm-1");
+    wait_for("a second try that failed to read again", || t.switch.kicks.lock().unwrap().get(&run.id).is_some_and(|k| k.0 > Duration::from_millis(80)));
+    let got = t.wfrun_get(&run.id).unwrap();
+    assert_eq!(got.state, WfState::Running, "not failed");
+    assert_eq!(got.stages[1].steps[0].state, StepState::Pending, "the step waits");
+    assert_eq!(events_of(&log, "automatic.read_failed").len(), 1, "one line for the whole outage");
+    // reads work and the host is running again: the kick alone goes on, with nothing waiting afterwards
+    t.store.fail_guard_for_tests(false);
+    t.store.set_stopped_for_tests(false);
+    wait_for("the run to go on by the kick", || run_state(&t, &run.id) == WfState::Done);
+    wait_for("no kick left", || t.switch.kicks.lock().unwrap().is_empty());
+    // a second outage is a second line, and the sweep ends the run that waits in it
+    let again = unread(&t, "rule:hm-2");
+    assert_eq!(events_of(&log, "automatic.read_failed").len(), 2, "a good read between the outages made the flag fall");
+    t.store.fail_guard_for_tests(false);
+    let out = stop_all(&t);
+    assert_eq!((out.state.ended, out.state.failed), (1, 0));
+    assert_eq!(t.wfrun_get(&again.id).unwrap().state, WfState::Cancelled);
+    super::switch::KICK_FIRST_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_delayed_kick_is_one_for_a_run_and_backs_off_up_to_five_minutes() {
+    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (t, _log, d) = rig("kick");
+    let seen = |t: &Tasks| t.switch.kicks.lock().unwrap().get("wr-x").cloned();
+    super::switch::KICK_FIRST_MS.store(60_000, std::sync::atomic::Ordering::Relaxed);
+    t.kick_later("wr-x");
+    assert_eq!(seen(&t), Some((Duration::from_secs(120), true)), "one is waiting, the next wait is doubled");
+    t.kick_later("wr-x");
+    assert_eq!(seen(&t), Some((Duration::from_secs(120), true)), "a second failure for the same run schedules none");
+    t.kick_settled("wr-x");
+    assert_eq!(seen(&t), None);
+    super::switch::KICK_FIRST_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let mut wait = Duration::from_secs(5);
+    let mut waits = vec![];
+    for _ in 0..8 {
+        waits.push(wait.as_secs());
+        wait = super::switch::kick_next_for_tests(wait);
+    }
+    assert_eq!(waits, [5, 10, 20, 40, 80, 160, 300, 300], "from 5 s, doubling, up to 5 minutes");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC38, PM P2b: a rule's run adopted by `item.link` is never ended; its going stage finishes, its next stage does not start while stopped, and
+/// it starts after the re-arm, which kicks it. The Việc is not touched.
+#[test]
+fn a_linked_rule_run_is_not_ended_waits_at_its_stage_boundary_and_goes_on_after_the_rearm() {
+    let (t, _log, d) = rig("stop-linked");
+    unfenced(&d);
+    let fine = ok("fine", json!({}));
+    save(&t, "wf-slow", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &script(500, "succeeded", &answer("slow", &[], json!({}))))]), stage("s2", Arrangement::Sequence, &[("b", "qa", &fine)])]);
+    let run = start_by(&t, &d, "wf-slow", "rule:hm-1");
+    link_to_item(&t, &d, &run.task_id);
+    let item = t.store.item_of_task(&run.task_id).unwrap().unwrap();
+    let rev = t.store.item_get(&item).unwrap().unwrap().rev;
+    let out = stop_all(&t);
+    assert_eq!((out.state.ended, out.state.failed, out.state.paused_linked), (0, 0, 1));
+    wait_for("the going stage to finish", || step_of(&t, &run.id, "s1", "a").state == StepState::Succeeded || task_of(&t, &run.id, "s1", "a").observed == TaskObserved::Succeeded);
+    std::thread::sleep(Duration::from_millis(300));
+    let got = t.wfrun_get(&run.id).unwrap();
+    assert_eq!((got.state, got.end_reason), (WfState::Running, None));
+    assert!(step_of(&t, &run.id, "s2", "b").task.is_none(), "no new stage starts while stopped");
+    assert_eq!(t.store.item_get(&item).unwrap().unwrap().rev, rev, "the stop never changes a Việc");
+    // the resume of such a run is refused while stopped: it is not by hand (P2b) and is not failed either, so use a failed sibling below
+    let again = t.automatic_rearm("desktop").unwrap();
+    assert!(!again.stopped);
+    wait_for("the run to finish", || run_state(&t, &run.id) == WfState::Done);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC9 (a), PM P1, S3: while stopped a Desktop resume of a run that is not by hand (also one the stop ended) is refused and moves nothing, a
+/// resume of a run the owner gave works; after the re-arm the same resume works and clears the code.
+#[test]
+fn while_stopped_a_resume_works_for_a_run_by_hand_and_not_for_one_that_is_not_and_the_decider_is_never_rewritten() {
+    let (t, _log, d) = rig("stop-resume");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let failing = script(0, "failed", "no");
+    save(&t, "wf-fail", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &failing)])]);
+    let (hand, rule) = (start_by(&t, &d, "wf-fail", "desktop"), start_by(&t, &d, "wf-hang", "rule:hm-1"));
+    wait_for("the Desktop's run to fail", || run_state(&t, &hand.id) == WfState::Failed);
+    wait_going(&t, &rule.id);
+    stop_all(&t);
+    assert_eq!(t.wfrun_get(&rule.id).unwrap().state, WfState::Cancelled);
+    // by hand: works while stopped
+    let resumed = t.wfrun_resume(&hand.id, "desktop").unwrap();
+    assert_eq!((resumed.state, resumed.decided_by.as_str()), (WfState::Running, "desktop"));
+    // not by hand: refused with the stop's words, nothing moves, the decider and the code stay
+    let e = t.wfrun_resume(&rule.id, "desktop").unwrap_err();
+    assert_eq!((e.code, e.message), (ErrorCode::Forbidden, stopped_text()));
+    let held = t.wfrun_get(&rule.id).unwrap();
+    assert_eq!((held.state, held.decided_by.as_str(), held.end_reason.as_deref()), (WfState::Cancelled, "rule:hm-1", Some("stop")));
+    t.automatic_rearm("desktop").unwrap();
+    let back = t.wfrun_resume(&rule.id, "desktop").unwrap();
+    assert_eq!((back.state, back.decided_by.as_str(), back.end_reason), (WfState::Running, "rule:hm-1", None), "the code is cleared by the resume's own write");
+    t.wfrun_cancel(&rule.id).unwrap();
+    assert_eq!(t.wfrun_get(&rule.id).unwrap().end_reason, None, "a later owner's cancel is not taken for the stop's");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC12, PM S7, M1: the re-arm sweeps once more, ends a leftover through the marked cancel, and refuses with the count while one cannot be ended.
+#[test]
+fn the_rearm_ends_a_leftover_by_the_marked_cancel_and_refuses_with_the_count_while_one_cannot_be_ended() {
+    let (t, log, d) = rig("rearm");
+    let root = t.create(&NewTask { title: "r".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    let make = |by: &str| t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: by, origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap();
+    let a = make("rule:hm-1");
+    stop_all(&t);
+    assert_eq!(t.wfrun_get(&a.id).unwrap().state, WfState::Cancelled);
+    // a run that slipped in after the sweep, by SQL, is ended by the re-arm's own sweep through the same cancel, with its row and its code
+    t.store.set_stopped_for_tests(false);
+    let (b, c) = (make("extension:x"), make("phone:ph"));
+    t.store.set_stopped_for_tests(true);
+    // one that cannot be ended: a trigger makes its UPDATE fail; its row does not parse either
+    t.store.conn_for_tests().execute_batch(&format!("UPDATE wf_runs SET trace = 'bad' WHERE id = '{}'; CREATE TRIGGER stuck BEFORE UPDATE ON wf_runs WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", b.id, b.id)).unwrap();
+    let e = t.automatic_rearm("desktop").unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    assert!(e.message.contains("khởi động lại host") || e.message.contains("restart the host"), "{}", e.message);
+    assert!(e.message.contains('1'), "the count is in the text: {}", e.message);
+    assert!(t.automatic_get().unwrap().stopped, "the host stays stopped");
+    assert_eq!(t.wfrun_get(&c.id).unwrap().state, WfState::Cancelled, "the leftover that could be ended was");
+    assert_eq!(events_of(&log, "automatic.rearm_refused"), [json!({ "left": 1 })]);
+    let g = t.automatic_get().unwrap();
+    assert_eq!(g.failed, 1, "the one that could not be ended is counted and shown");
+    // a restart is a way out: here the trigger is dropped and the row ended
+    t.store.conn_for_tests().execute_batch("DROP TRIGGER stuck;").unwrap();
+    let again = t.automatic_rearm("desktop").unwrap();
+    assert!(!again.stopped, "the marked cancel needs no read of the row: {again:?}");
+    assert_eq!(t.store.wfrun_get_state_for_tests(&b.id), Some("cancelled".to_string()));
+    assert!(!events_of(&log, "automatic.cleanup_failed").is_empty(), "the clean-up that could not read the row is logged, not counted");
+    assert_eq!(events_of(&log, "automatic.rearmed").len(), 1);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC3: the state survives a restart; `lose_run` still ends every open run (linked too) and the pause does not keep one open.
+#[test]
+fn after_a_restart_while_stopped_the_host_is_stopped_and_every_open_run_is_lost_the_linked_one_too() {
+    let (t, _log, d) = rig("stop-restart");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let (plain, linked) = (start_by(&t, &d, "wf-hang", "rule:hm-1"), start_by(&t, &d, "wf-hang", "rule:hm-2"));
+    link_to_item(&t, &d, &linked.task_id);
+    wait_going(&t, &plain.id);
+    wait_going(&t, &linked.id);
+    t.store.set_stopped_for_tests(true);
+    t.cancel_all_runs();
+    drop(t);
+    let log = EventLog::open(&d.join("events"), 2).unwrap();
+    let t2 = Tasks::new(Store::open(&d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+    assert!(t2.automatic_get().unwrap().stopped, "the stop survives the restart");
+    assert!(t2.automatic_stopped());
+    assert_eq!(t2.refuse_stopped("rule:hm-1", "rule").unwrap_err().message, stopped_text());
+    t2.reconcile_runs();
+    t2.monitors_start();
+    for id in [&plain.id, &linked.id] {
+        let got = t2.wfrun_get(id).unwrap();
+        assert_eq!((got.state, got.end_reason), (WfState::Failed, None), "lost by the restart, not by the stop: {id}");
+    }
+    assert!(start_with(&t2, &d, "wf-hang", "rule:hm-3").is_err(), "nothing starts by itself");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC40 (the drop): a reaction module hears an owner's cancel and never the cancels of the sweep; an event announced while stopped is dropped once
+/// the host is re-armed.
+#[test]
+fn a_reaction_hears_an_owners_cancel_and_not_the_cancels_of_the_stop_nor_events_of_the_stopped_time_after_the_rearm() {
+    use base64::Engine as _;
+    let (t, log, d) = rig("stop-react");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let module = super::reactions::wat_tests::module(&[r#"{"op":"log","text":"heard"}"#]);
+    let mut m = manifest("acme.hear", "1.0.0", "edit", &[], 1);
+    m.contributes.reactions = Some(ExtReactions { module: "r.wasm".into(), on: vec!["wfrun.cancelled".into()] });
+    t.extension_install(&ExtInstall { manifest: m, bundles: vec![bundle("Hear", "hear-role")], source: "/src/h".into(), module: Some(base64::engine::general_purpose::STANDARD.encode(&module)) }).unwrap();
+    let heard = |log: &EventLog| events_of(log, "ext.log").len();
+    let (owner, stopped) = (start_by(&t, &d, "wf-hang", "desktop"), start_by(&t, &d, "wf-hang", "rule:hm-1"));
+    wait_going(&t, &owner.id);
+    wait_going(&t, &stopped.id);
+    t.wfrun_cancel(&owner.id).unwrap();
+    wait_for("the owner's cancel to be heard", || heard(&log) == 1);
+    let after_owner = heard(&log);
+    stop_all(&t);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(heard(&log), after_owner, "the sweep's cancel reaches no module");
+    // an event stamped while stopped and handled after the lift is dropped too, and the maps are tidy
+    assert_eq!(t.reactor_maps_for_tests(), (0, 0), "the maps hold nothing of the ended runs");
+    let stamped = json!({ "kind": "wfrun.cancelled", "run": "wr-gone", "task": "tk-x", "stopped": true });
+    t.react_for_tests(&stamped);
+    assert_eq!(heard(&log), after_owner + 1, "still stopped: it is handled, and the ops that act are refused");
+    t.automatic_rearm("desktop").unwrap();
+    let n = heard(&log);
+    t.react_for_tests(&stamped);
+    t.react_for_tests(&json!({ "kind": "wfrun.cancelled", "run": "wr-gone", "endReason": "stop" }));
+    assert_eq!(heard(&log), n, "dropped after the re-arm");
+    // an unstamped event still reaches the module
+    t.react_for_tests(&json!({ "kind": "wfrun.cancelled", "run": "wr-gone", "task": "tk-x" }));
+    assert_eq!(heard(&log), n + 1);
+    // a stamped event whose state cannot be read now is dropped, one line for the streak
+    t.store.fail_guard_for_tests(true);
+    t.react_for_tests(&stamped);
+    t.react_for_tests(&stamped);
+    assert_eq!(heard(&log), n + 1);
+    assert_eq!(events_of(&log, "ext.dropped").len(), 1);
+    // a good read ends the streak: the next unreadable one says it again
+    t.store.fail_guard_for_tests(false);
+    t.react_for_tests(&stamped);
+    t.store.fail_guard_for_tests(true);
+    t.react_for_tests(&stamped);
+    assert_eq!(events_of(&log, "ext.dropped").len(), 2);
+    t.store.fail_guard_for_tests(false);
+    assert_eq!(t.reactor_maps_for_tests(), (0, 0));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A run that the owner ended before the sweep reached it is neither counted nor an error (`Exists` is not a failure, 12.4).
+#[test]
+fn a_run_that_ended_by_the_owners_hand_before_the_sweep_is_not_counted_and_is_no_error() {
+    let (t, _log, d) = rig("stop-ended");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let (a, b) = (start_by(&t, &d, "wf-hang", "rule:hm-1"), start_by(&t, &d, "wf-hang", "rule:hm-2"));
+    wait_going(&t, &a.id);
+    wait_going(&t, &b.id);
+    t.wfrun_cancel(&b.id).unwrap();
+    let out = stop_all(&t);
+    assert_eq!((out.state.ended, out.state.failed), (1, 0), "the run that ended by the owner's hand is not counted and no error");
+    let _ = std::fs::remove_dir_all(&d);
+}

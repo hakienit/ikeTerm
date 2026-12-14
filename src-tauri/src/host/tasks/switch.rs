@@ -2,8 +2,11 @@
 //! `Tasks::refuse_stopped`, is the check; it runs first inside `refuse_unattended` and early in the paths that would otherwise consume
 //! something or say the wrong reason. What the owner presses at the computer (`sandbox::by_hand`) is never refused and never reads the store.
 use super::*;
-use crate::host::runtime::claude::sandbox::by_hand;
+use crate::host::audit::{Class, Signer};
+use crate::host::runtime::claude::sandbox::{by_hand, fences, run_state};
+use crate::host::store::{Rearmed, StopMark, StopWrite};
 use crate::lang::tr;
+use std::sync::atomic::AtomicU32;
 
 /// The owner's one sentence for a refused start.
 pub(in crate::host) fn stopped_text() -> String {
@@ -21,9 +24,120 @@ pub(in crate::host) fn unread_text() -> String {
     )
 }
 
-/// Whether an error text is one of the two above, as a store write or a start gives it back.
+/// Which of the two sentences above an error is, as a store write or a start gives it back. The compare is kept on purpose (a typed marker would
+/// change what `refuse_stopped` returns); it is here and nowhere else, and a test pins both texts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StopCause {
+    /// The host is stopped.
+    Stopped,
+    /// The host could not read whether it is stopped.
+    Unread,
+}
+
+pub(super) fn stop_cause(message: &str) -> Option<StopCause> {
+    if message == stopped_text() {
+        Some(StopCause::Stopped)
+    } else if message == unread_text() {
+        Some(StopCause::Unread)
+    } else {
+        None
+    }
+}
+
+/// Whether an error text is one of the two above.
 pub(super) fn is_stop_text(message: &str) -> bool {
-    message == stopped_text() || message == unread_text()
+    stop_cause(message).is_some()
+}
+
+/// Who stops. The channel is decided by the host from what the connection proved, never from the name it said. `Phone(device id)` is added by the
+/// phone's own task, with its one caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::host) enum Stopper {
+    /// A connection that showed only the host token (an unproven Desktop too).
+    Cli,
+    /// A proven Desktop.
+    Desktop,
+}
+
+impl Stopper {
+    /// `host_guard.stopped_by` and the `decided_by` of the cancels: `cli`, `desktop`, later `phone:<device id>`.
+    pub(in crate::host) fn by(&self) -> String {
+        self.channel().to_string()
+    }
+
+    /// The audit rows' actor: a word, never the device id.
+    pub(in crate::host) fn channel(&self) -> &'static str {
+        match self {
+            Stopper::Cli => "cli",
+            Stopper::Desktop => "desktop",
+        }
+    }
+
+    /// The device id of a phone: the audit rows' `decider_id`.
+    pub(in crate::host) fn decider_id(&self) -> Option<&str> {
+        match self {
+            Stopper::Cli | Stopper::Desktop => None,
+        }
+    }
+
+    fn mark(&self) -> StopMark<'_> {
+        StopMark { channel: self.channel(), decider_id: self.decider_id() }
+    }
+}
+
+/// The first wait before a delayed kick and the longest one (12.4 point 4).
+const KICK_FIRST: Duration = Duration::from_secs(5);
+const KICK_LAST: Duration = Duration::from_secs(300);
+/// Tests: the first wait, in ms (a test does not wait 5 s); 0 is the real one.
+#[cfg(test)]
+pub(super) static KICK_FIRST_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The tests that set `KICK_FIRST_MS` hold this for their whole length: the base is the process's, and the tests run side by side.
+#[cfg(test)]
+pub(super) static KICK_LOCK: Mutex<()> = Mutex::new(());
+
+fn kick_first() -> Duration {
+    #[cfg(test)]
+    if KICK_FIRST_MS.load(Ordering::Relaxed) != 0 {
+        return Duration::from_millis(KICK_FIRST_MS.load(Ordering::Relaxed));
+    }
+    KICK_FIRST
+}
+
+/// The wait after `d`: doubled, up to the longest.
+fn kick_next(d: Duration) -> Duration {
+    (d * 2).min(KICK_LAST)
+}
+
+#[cfg(test)]
+pub(super) fn kick_next_for_tests(d: Duration) -> Duration {
+    kick_next(d)
+}
+
+/// What the kill switch keeps in memory.
+#[derive(Default)]
+pub(super) struct Switch {
+    /// The sweeps going (the server's thread): `automatic.get` says `sweeping` while it is above 0.
+    sweeping: AtomicU32,
+    /// A read of the state failed and none has worked since: `automatic.read_failed` is logged once for each outage.
+    read_failed: AtomicBool,
+    /// The runs a delayed kick waits for, each with the wait its next kick takes and whether one is scheduled now.
+    pub(super) kicks: Mutex<HashMap<String, (Duration, bool)>>,
+}
+
+/// Holds one count of `Switch::sweeping` until it is dropped, also when the thread that owns it panics.
+struct Sweeping(Arc<Tasks>);
+
+impl Sweeping {
+    fn begin(t: &Arc<Tasks>) -> Sweeping {
+        t.switch.sweeping.fetch_add(1, Ordering::SeqCst);
+        Sweeping(t.clone())
+    }
+}
+
+impl Drop for Sweeping {
+    fn drop(&mut self) {
+        self.0.switch.sweeping.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 // Tests: where a stop lands inside `phone_decide_request`. 0: nowhere; 1: after its early checks, before the proposal is moved to `approved`;
@@ -49,16 +163,211 @@ impl Tasks {
             return Ok(());
         }
         match self.store.guard_stopped() {
-            Ok(false) => Ok(()),
+            Ok(false) => {
+                self.switch.read_failed.store(false, Ordering::SeqCst);
+                Ok(())
+            }
             Ok(true) => {
+                self.switch.read_failed.store(false, Ordering::SeqCst);
                 let _ = self.log.append(None, "unattended.refused", json!({ "by": by, "what": what, "reason": "stopped" }));
                 Err(err(ErrorCode::Forbidden, stopped_text()))
             }
             Err(_) => {
-                let _ = self.log.append(None, "automatic.read_failed", json!({}));
+                // once for each outage: a store that stays unreadable is not logged on every start it refuses
+                if !self.switch.read_failed.swap(true, Ordering::SeqCst) {
+                    let _ = self.log.append(None, "automatic.read_failed", json!({}));
+                }
                 Err(err(ErrorCode::Forbidden, unread_text()))
             }
         }
+    }
+
+    /// The pause (12.4 point 2): true only when the state was read, says stopped, and the run is not by hand (a linked run too, PM P2b). A read
+    /// error returns false: it never strands a run (the step's own start check still fails closed).
+    pub(super) fn automatic_paused(&self, run: &WorkflowRun) -> bool {
+        !by_hand(&run.decided_by) && matches!(self.store.guard_stopped(), Ok(true))
+    }
+
+    /// Whether the host is stopped, as far as it can be read (host.started says it).
+    pub(in crate::host) fn automatic_stopped(&self) -> bool {
+        matches!(self.store.guard_stopped(), Ok(true))
+    }
+
+    /// The `Signer` of a decision of the stop (12.5 step 1): the stop class through an unusable key, and when even that fails (the key store
+    /// cannot be asked, the store cannot say) the unchained one that asks nothing. The stop and each cancel of its sweep use it, so no key state
+    /// leaves a blocked run going.
+    pub(super) fn stop_signer(&self) -> Signer {
+        self.audit_signer(Class::Stop).unwrap_or_else(|_| self.audit.unchained_stop_signer())
+    }
+
+    /// The state the owner reads: whether, since when, through which channel and how many runs the stops of this period ended or could not end.
+    pub fn automatic_get(&self) -> Result<AutomaticState, ErrorBody> {
+        let g = self.store.automatic_guard().map_err(from_store)?;
+        let paused_linked = if g.stopped { self.store.linked_paused_count().map_err(from_store)? } else { 0 };
+        Ok(AutomaticState {
+            stopped: g.stopped,
+            channel: g.channel(),
+            since: g.since,
+            ended: g.ended,
+            failed: g.failed,
+            sweeping: self.switch.sweeping.load(Ordering::SeqCst) > 0,
+            paused_linked,
+            fenced: fences(&run_state(self.store.dir())),
+        })
+    }
+
+    /// The stop, steps 1 to 3 of 12.5: the signer, then `sched`, then ONE store transaction that writes the state and reads the run list; `sched`
+    /// is released before the sweep. `write_state` false is the re-arm's own sweep: it never stops a host that is running.
+    fn stop_begin(&self, who: &Stopper, write_state: bool) -> Result<StopWrite, ErrorBody> {
+        let s = self.stop_signer();
+        let w = {
+            let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+            self.store.automatic_stop(&who.by(), who.channel(), who.decider_id(), write_state, &s).map_err(from_store)?
+        };
+        self.audit_flush(&s);
+        if w.audit_failed {
+            let _ = self.log.append(None, "automatic.audit_failed", json!({ "channel": who.channel() }));
+        }
+        Ok(w)
+    }
+
+    /// Steps 4 and 5 of 12.5: ends each listed run (the cancel by id first, a run that ended or was left meanwhile is no error and no count), adds
+    /// the counts to the stopped period and logs `automatic.stopped` when something happened. Returns what this sweep ended and could not end.
+    fn stop_sweep(&self, who: &Stopper, first: bool, runs: &[String]) -> (u32, u32) {
+        let (mut ended, mut failed) = (0u32, 0u32);
+        for id in runs {
+            match self.wfrun_end(id, &who.by(), Some(who.mark())) {
+                Ok(true) => ended += 1,
+                Ok(false) => {}
+                Err(e) if matches!(e.code, ErrorCode::Exists | ErrorCode::NotFound) => {}
+                Err(_) => failed += 1,
+            }
+        }
+        let _ = self.store.automatic_counts_add(ended, failed);
+        if first || ended > 0 || failed > 0 {
+            let mut data = json!({ "channel": who.channel(), "first": first, "ended": ended, "failed": failed });
+            if let Some(d) = who.decider_id() {
+                data["device"] = json!(d);
+            }
+            let _ = self.log.append(None, "automatic.stopped", data);
+        }
+        (ended, failed)
+    }
+
+    /// Stops every start of a blocked class and ends the runs of one. Idempotent for the state; sweeps every time. Synchronous: answers the final
+    /// counts. The tests, the re-arm's sweep and the phone call it; the server's arm uses `automatic_stop_spawned`.
+    #[cfg(test)] // ponytail: the phone's stop (R2) is its non-test caller; R2 drops this attribute
+    pub(in crate::host) fn automatic_stop_and_wait(&self, who: &Stopper) -> Result<AutomaticStopOk, ErrorBody> {
+        let ending = self.stop_and_wait(who, true)?;
+        Ok(AutomaticStopOk { state: self.automatic_get()?, ending })
+    }
+
+    /// Steps 1 to 5 on the calling thread. `write_state` false never stops a host that is running (the re-arm's own sweep). How many runs it ended.
+    fn stop_and_wait(&self, who: &Stopper, write_state: bool) -> Result<u32, ErrorBody> {
+        let w = self.stop_begin(who, write_state)?;
+        self.stop_sweep(who, w.first, &w.runs);
+        Ok(w.runs.len() as u32)
+    }
+
+    /// The wire's: steps 1 to 3 here, then the sweep on a thread of its own, counted in `sweeping` (a guard the thread owns, so a panic still
+    /// releases it). The answer carries the state so far and how many runs are being ended; the caller reads `automatic.get` until `sweeping` is
+    /// false. A thread that cannot be made sweeps here, before the answer.
+    pub(in crate::host) fn automatic_stop_spawned(self: &Arc<Self>, who: Stopper) -> Result<AutomaticStopOk, ErrorBody> {
+        let w = self.stop_begin(&who, true)?;
+        let ending = w.runs.len() as u32;
+        let guard = Sweeping::begin(self);
+        let (first, runs) = (w.first, w.runs);
+        let work = Arc::new(Mutex::new(Some((guard, who, runs))));
+        let (me, slot) = (self.clone(), work.clone());
+        let spawned = std::thread::Builder::new().name("stop-sweep".into()).spawn(move || {
+            let job = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some((_guard, who, runs)) = job {
+                me.stop_sweep(&who, first, &runs);
+            }
+        });
+        if spawned.is_err() {
+            let job = work.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some((_guard, who, runs)) = job {
+                self.stop_sweep(&who, first, &runs);
+            }
+        }
+        Ok(AutomaticStopOk { state: self.automatic_get()?, ending })
+    }
+
+    /// Lifts the stop: the proven Desktop only. Refused class: an unusable key refuses it and the state stays stopped. It starts nothing and
+    /// replays nothing. In order: the sweep once more, while still stopped, so every blocked run that is not linked and still going is ended
+    /// through the ordinary cancel with the mark; then ONE transaction counts what is left by SQL and refuses with the count, or clears the state;
+    /// then every open run is kicked, so a linked run the stop paused starts its next stage and a run that waited on a read error goes on.
+    pub fn automatic_rearm(&self, client: &str) -> Result<AutomaticState, ErrorBody> {
+        self.desktop_only(client)?;
+        if !self.store.automatic_guard().map_err(from_store)?.stopped {
+            return self.automatic_get();
+        }
+        let s = self.audit_signer(Class::Refused)?;
+        self.stop_and_wait(&Stopper::Desktop, false)?;
+        match self.store.automatic_rearm(&s).map_err(from_store)? {
+            Rearmed::Left(left) => {
+                let _ = self.log.append(None, "automatic.rearm_refused", json!({ "left": left }));
+                let text = tr(
+                    format!("còn {left} lần chạy chưa dừng được; host vẫn dừng việc tự chạy. Thử lại, hoặc khởi động lại host"),
+                    format!("{left} runs could not be ended; the host stays stopped. Try again, or restart the host"),
+                );
+                return Err(err(ErrorCode::Forbidden, text));
+            }
+            Rearmed::Running => {}
+            Rearmed::Lifted => {
+                self.audit_flush(&s);
+                let _ = self.log.append(None, "automatic.rearmed", json!({}));
+                // ids only: a row that does not read must not stop the kick of the others
+                for id in self.store.wfruns_open().unwrap_or_default() {
+                    self.kick_run(&id);
+                }
+            }
+        }
+        self.automatic_get()
+    }
+
+    /// A step could not start because the state could not be read: one pass over the run is asked for after a wait that starts at 5 s and doubles up
+    /// to 5 minutes, and only one is waiting for a run at a time (the engine has no timer of its own). The thread holds `Tasks` weakly.
+    pub(super) fn kick_later(&self, run: &str) {
+        let delay = {
+            let mut kicks = self.switch.kicks.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = kicks.entry(run.to_string()).or_insert((kick_first(), false));
+            if entry.1 {
+                return;
+            }
+            entry.1 = true;
+            let delay = entry.0;
+            entry.0 = kick_next(delay);
+            delay
+        };
+        let (me, run) = (self.me.clone(), run.to_string());
+        let spawned = std::thread::Builder::new().name("run-kick".into()).spawn({
+            let run = run.clone();
+            move || {
+                std::thread::sleep(delay);
+                let Some(t) = me.upgrade() else { return };
+                let going = t.wfrun_get(&run).is_ok_and(|r| r.state == crate::host_proto::RunState::Running);
+                {
+                    let mut kicks = t.switch.kicks.lock().unwrap_or_else(|e| e.into_inner());
+                    match kicks.get_mut(&run) {
+                        Some(e) if going => e.1 = false,
+                        _ => drop(kicks.remove(&run)),
+                    }
+                }
+                if going {
+                    t.kick_run(&run);
+                }
+            }
+        });
+        if spawned.is_err() {
+            self.kick_settled(&run);
+        }
+    }
+
+    /// The state was read for this run (or the run ended): its wait starts again from the first.
+    pub(super) fn kick_settled(&self, run: &str) {
+        self.switch.kicks.lock().unwrap_or_else(|e| e.into_inner()).remove(run);
     }
 }
 
@@ -69,6 +378,7 @@ mod tests {
     use crate::host::store::{Decider, Store};
     use crate::host::{Host, NoObserver, RING_BYTES};
     use std::path::Path;
+    use crate::host::audit::Signer;
 
     fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
         let d = std::env::temp_dir().join(format!("iketerm-switch-{name}-{}", std::process::id()));
@@ -173,6 +483,130 @@ mod tests {
         let run = t.wfrun_start(&start, CLIENT_DESKTOP).expect("what the owner presses at the computer runs");
         assert_eq!(run.decided_by, "desktop");
         t.wfrun_cancel(&run.id).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A run in the store with no stages, by `by`, made while the host runs (the sweep needs the row only).
+    fn run_of(t: &Tasks, d: &Path, by: &str) -> WorkflowRun {
+        let root = t.store.task_create(&NewTask { title: "r".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
+        t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: by, origin: None, settings: "", stages: &[] }, &Signer::test()).unwrap()
+    }
+
+    fn wait_sweep(t: &Tasks) -> AutomaticState {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let s = t.automatic_get().unwrap();
+            if !s.sweeping {
+                return s;
+            }
+            assert!(Instant::now() < end, "the sweep did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_two_sentences_are_told_apart_by_their_text_and_nothing_else_is_a_stop_cause() {
+        assert_eq!(stop_cause(&stopped_text()), Some(StopCause::Stopped));
+        assert_eq!(stop_cause(&unread_text()), Some(StopCause::Unread));
+        assert_ne!(stopped_text(), unread_text());
+        for other in ["", "database: x", "the host is stopped", "Host đang dừng"] {
+            assert_eq!(stop_cause(other), None, "{other:?}");
+            assert!(!is_stop_text(other));
+        }
+        assert!(is_stop_text(&stopped_text()) && is_stop_text(&unread_text()));
+    }
+
+    #[test]
+    fn the_channel_is_a_word_and_the_cancel_by_is_the_channel_never_a_name() {
+        for (who, word) in [(Stopper::Cli, "cli"), (Stopper::Desktop, "desktop")] {
+            assert_eq!((who.by(), who.channel(), who.decider_id()), (word.to_string(), word, None));
+        }
+    }
+
+    /// AC30 (state): the state read says what the host is, and `fenced` is the host's own reading.
+    #[test]
+    fn the_state_says_running_by_default_stopped_with_its_channel_and_whether_the_host_fences() {
+        let (t, _log, d) = rig("state");
+        let s = t.automatic_get().unwrap();
+        assert_eq!((s.stopped, s.since, s.channel, s.ended, s.failed, s.sweeping, s.paused_linked), (false, None, None, 0, 0, false, 0));
+        assert_eq!(s.fenced, crate::host::runtime::claude::sandbox::fences(&crate::host::runtime::claude::sandbox::run_state(&d)));
+        let s = t.automatic_stop_and_wait(&Stopper::Desktop).unwrap();
+        assert_eq!((s.state.stopped, s.state.channel.as_deref(), s.ending), (true, Some("desktop"), 0));
+        assert!(s.state.since.is_some());
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["state"]["stopped"], true);
+        assert!(json["state"].get("pausedLinked").is_some() && json.get("ending").is_some(), "camelCase on the wire");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// M2, m2: the server's variant answers after the state is written, sweeps on a thread counted in `sweeping`, and the counts are final once it
+    /// is false.
+    #[test]
+    fn the_spawned_stop_answers_with_the_state_and_how_many_are_ending_and_the_counts_are_final_when_sweeping_ends() {
+        let (t, log, d) = rig("spawned");
+        for by in ["rule:a", "rule:b", "phone:c"] {
+            run_of(&t, &d, by);
+        }
+        let out = t.automatic_stop_spawned(Stopper::Cli).unwrap();
+        assert!(out.state.stopped && out.ending == 3);
+        let done = wait_sweep(&t);
+        assert_eq!((done.ended, done.failed, done.sweeping), (3, 0, false));
+        assert_eq!(events(&log, "automatic.stopped"), [json!({ "channel": "cli", "first": true, "ended": 3, "failed": 0 })]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sweeping_goes_back_to_false_when_the_thread_that_holds_it_panics() {
+        let (t, _log, d) = rig("sweeping");
+        let held = t.clone();
+        let handle = std::thread::spawn(move || {
+            let _guard = Sweeping::begin(&held);
+            assert!(held.automatic_get().unwrap().sweeping);
+            panic!("a sweep thread that dies");
+        });
+        assert!(handle.join().is_err());
+        assert!(!t.automatic_get().unwrap().sweeping, "the drop guard released the count");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The re-arm is the proven Desktop's; running stays running with no row; a refused one changes nothing.
+    #[test]
+    fn the_rearm_is_for_the_proven_desktop_only_and_changes_nothing_when_it_is_refused() {
+        let (t, log, d) = rig("rearm-who");
+        t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+        for client in ["desktop-unproven", "hook", "x", ""] {
+            assert_eq!(t.automatic_rearm(client).unwrap_err().code, ErrorCode::Forbidden, "{client:?}");
+        }
+        assert!(t.automatic_get().unwrap().stopped);
+        let lifted = t.automatic_rearm("desktop").unwrap();
+        assert!(!lifted.stopped && lifted.since.is_none() && lifted.ended == 0, "counts reset");
+        assert_eq!(events(&log, "automatic.rearmed").len(), 1);
+        t.automatic_rearm("desktop").unwrap();
+        assert_eq!(events(&log, "automatic.rearmed").len(), 1, "idempotent: no second row");
+        let rows = t.store.audit_rows().unwrap();
+        assert_eq!(rows.iter().filter(|r| r.kind == "automatic.rearmed").count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The re-arm's own sweep never stops a host that is running.
+    #[test]
+    fn a_re_arm_that_races_a_lift_cannot_stop_the_host() {
+        let (t, _log, d) = rig("rearm-race");
+        t.stop_and_wait(&Stopper::Desktop, false).unwrap();
+        assert!(!t.automatic_get().unwrap().stopped, "write_state false leaves a running host running");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The pause reads one row and only for a run that is not by hand; a read that fails never pauses.
+    #[test]
+    fn the_pause_holds_a_run_that_is_not_by_hand_only_while_the_state_reads_stopped() {
+        let (t, _log, d) = rig("pause");
+        let (rule, hand) = (run_of(&t, &d, "rule:a"), run_of(&t, &d, "desktop"));
+        assert!(!t.automatic_paused(&rule) && !t.automatic_paused(&hand));
+        t.store.set_stopped_for_tests(true);
+        assert!(t.automatic_paused(&rule) && !t.automatic_paused(&hand));
+        t.store.fail_guard_for_tests(true);
+        assert!(!t.automatic_paused(&rule), "a read error never strands a run");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -367,10 +801,14 @@ mod tests {
         }
         // the check: its callers and where they are
         let total: usize = calls(&files, "refuse_stopped").iter().map(|(_, n)| n).sum();
-        assert_eq!(total, 5, "refuse_stopped( has five callers: {:?}", calls(&files, "refuse_stopped"));
-        for (file, name) in [("host/tasks.rs", "refuse_unattended"), ("host/tasks/monitors.rs", "rule_start"), ("host/tasks/reactions.rs", "reaction_run"), ("host/tasks/reactions.rs", "ops_for"), ("host/tasks/phone_ops.rs", "phone_decide_request")] {
+        assert_eq!(total, 6, "refuse_stopped( has six callers: {:?}", calls(&files, "refuse_stopped"));
+        for (file, name) in [("host/tasks.rs", "refuse_unattended"), ("host/tasks/monitors.rs", "rule_start"), ("host/tasks/reactions.rs", "reaction_run"), ("host/tasks/reactions.rs", "ops_for"), ("host/tasks/phone_ops.rs", "phone_decide_request"), ("host/tasks/engine.rs", "wfrun_resume")] {
             assert!(body_of(&files, file, name).contains("refuse_stopped("), "fn {name} asks the stop check");
         }
+        // the pause: a run that is not by hand waits at its stage boundary while stopped, after the lost branch so a crashed run is still lost
+        assert!(body_of(&files, "host/tasks/switch.rs", "automatic_paused").contains("by_hand("));
+        let pass = body_of(&files, "host/tasks/engine.rs", "engine_pass");
+        assert!(pass.find("lose_run(").unwrap() < pass.find("automatic_paused(").unwrap(), "the pause sits after the lost branch");
         // the first thing the fence's check does, before its early return
         let unattended = body_of(&files, "host/tasks.rs", "refuse_unattended");
         let first = unattended.lines().skip(1).map(str::trim).find(|l| !l.is_empty()).unwrap();

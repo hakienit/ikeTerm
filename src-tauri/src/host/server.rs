@@ -3,7 +3,7 @@
 use super::eventlog::EventLog;
 use super::store::Decider;
 use super::roles::{self, Role};
-use super::tasks::{ItemDecider, Tasks};
+use super::tasks::{ItemDecider, Stopper, Tasks};
 use super::Host;
 use crate::host_proto::auth::check_hello;
 use crate::host_proto::*;
@@ -346,6 +346,7 @@ impl Server {
                         CAP_AUDIT.to_string(),
                         CAP_ITEM_VIEW.to_string(),
                         CAP_WFRUN_ITEM.to_string(),
+                        CAP_AUTOMATIC_STOP.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -687,6 +688,11 @@ impl Server {
             },
             Command::SandboxGet(_) => answer(id, self.tasks().and_then(|t| t.sandbox_get(name))),
             Command::SandboxSet(a) => answer(id, self.tasks().and_then(|t| t.sandbox_set(&a, name))),
+            // V1-7: the kill switch. The channel comes from what the connection PROVED: `name` is `desktop` only after a proof, so an unproven
+            // Desktop that stops is recorded as `cli`. The stop answers after the state is written and the sweep is begun (`sweeping`).
+            Command::AutomaticGet(_) => answer(id, self.tasks().and_then(|t| t.automatic_get())),
+            Command::AutomaticStop(_) => answer(id, self.tasks().and_then(|t| t.automatic_stop_spawned(if name == CLIENT_DESKTOP { Stopper::Desktop } else { Stopper::Cli }))),
+            Command::AutomaticRearm(_) => answer(id, self.tasks().and_then(|t| t.automatic_rearm(name))),
             Command::SecretStore(a) => answer(id, self.tasks().and_then(|t| t.secret_store(&a, name))),
             Command::ApiRequestReject(a) => answer(id, self.tasks().and_then(|t| t.api_request_reject(&a.id, name)).map(|request| ApiRequestOk { request })),
             Command::RuntimeEvent(a) => answer(id, self.tasks().and_then(|t| t.runtime_event(&a)).map(|_| Empty {})),

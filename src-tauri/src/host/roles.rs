@@ -18,17 +18,25 @@ pub enum Need {
     Hook,
     /// Any connection that passed `hello`, but a hook.
     Read,
+    /// Any connection that passed `hello`, but a hook, and it changes state: the kill switch's stop (V1-7), which only stops and never starts.
+    /// `automatic.stop` is the only command of this level.
+    Stop,
 }
 
 /// The role of a command. Read-only are the ones that move nothing and carry no user text beyond what the lists cut: `detach` (its own
 /// connection's attachment), `list`, `task.list`, `task.watch` (what is pushed follows its pull twin, see `server`), `plan.list`,
-/// `workflow.list`, `wfrun.list`. The `item.*` commands are the Desktop's, reads too: they carry the user's text. Everything else that is not the hook's `runtime.event` is the Desktop's.
+/// `workflow.list`, `wfrun.list`, and (V1-7) `automatic.get`. The `item.*` commands are the Desktop's, reads too: they carry the user's text. Everything else that is not the hook's `runtime.event` is the Desktop's.
 pub fn need(cmd: &Command) -> Need {
     match cmd {
         // the first frame, and the one command that changes who a connection is (the gate lets it through, `serve` answers it)
         Command::Hello(_) | Command::DesktopProve(_) => Need::Read,
         Command::Detach(_) | Command::List(_) | Command::TaskList(_) | Command::TaskWatch(_) | Command::PlanList(_) | Command::WorkflowList(_) | Command::WfRunList(_) => Need::Read,
         Command::RuntimeEvent(_) => Need::Hook,
+        // V1-7: a state anyone who passed `hello` may read (no text, no device id), the one stop a token-only connection may send, and the lift
+        // that only a proven Desktop may
+        Command::AutomaticGet(_) => Need::Read,
+        Command::AutomaticStop(_) => Need::Stop,
+        Command::AutomaticRearm(_) => Need::Desktop,
         Command::Spawn(_)
         | Command::Write(_)
         | Command::Resize(_)
@@ -154,7 +162,7 @@ pub fn refusal(role: &Role, cmd: &Command) -> Option<&'static str> {
         },
         (Role::Desktop, Need::Hook) => Some(NOT_A_DESKTOP_COMMAND),
         (Role::Desktop, _) => None,
-        (Role::Read { .. }, Need::Read) => None,
+        (Role::Read { .. }, Need::Read | Need::Stop) => None,
         (Role::Read { .. }, Need::Hook) => Some(HOOK_ONLY),
         (Role::Read { unproven: true }, Need::Desktop) => Some(NOT_ACCEPTED),
         (Role::Read { unproven: false }, Need::Desktop) => Some(NEEDS_DESKTOP),
@@ -187,6 +195,8 @@ mod tests {
             cmd(serde_json::json!({ "cmd": "plan.list", "args": {} })),
             cmd(serde_json::json!({ "cmd": "workflow.list", "args": {} })),
             cmd(serde_json::json!({ "cmd": "wfrun.list", "args": {} })),
+            // V1-7: the state of the kill switch carries no text and no device id
+            cmd(serde_json::json!({ "cmd": "automatic.get", "args": {} })),
         ];
         for c in &read {
             assert_eq!(need(c), Need::Read, "{c:?}");
@@ -223,6 +233,29 @@ mod tests {
         assert_eq!(need(&Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })), Need::Desktop);
         assert_eq!(need(&Command::Kill(SessionRef { session: "s".into() })), Need::Desktop);
         assert_eq!(need(&event("x")), Need::Hook);
+        // V1-7: `automatic.stop` is the ONLY command of the level that changes state and is open to a token; nothing above or in the lists below is
+        for c in read.iter().chain(items.iter().chain(audit.iter()).chain(view.iter()).map(|j| cmd(j.clone())).collect::<Vec<_>>().iter()) {
+            assert_ne!(need(c), Need::Stop, "{c:?}");
+        }
+        assert_eq!(need(&Command::AutomaticStop(Empty {})), Need::Stop);
+    }
+
+    /// V1-7 (AC4, AC13): who may stop and who may lift. A token-only connection and an unproven Desktop may stop and not lift; a hook gets neither;
+    /// the proven Desktop gets both; the state is read by everyone but a hook.
+    #[test]
+    fn a_token_may_stop_and_read_the_state_and_only_a_proven_desktop_may_lift_it() {
+        let (get, stop, rearm) = (Command::AutomaticGet(Empty {}), Command::AutomaticStop(Empty {}), Command::AutomaticRearm(Empty {}));
+        for read in [Role::Read { unproven: false }, Role::Read { unproven: true }] {
+            assert_eq!(refusal(&read, &get), None, "{read:?}");
+            assert_eq!(refusal(&read, &stop), None, "{read:?}");
+        }
+        assert_eq!(refusal(&Role::Read { unproven: false }, &rearm), Some(NEEDS_DESKTOP));
+        assert_eq!(refusal(&Role::Read { unproven: true }, &rearm), Some(NOT_ACCEPTED));
+        for c in [&get, &stop, &rearm] {
+            assert_eq!(refusal(&Role::Hook("ex-1".into()), c), Some(HOOK_ONLY), "a hook credential reaches none of the three");
+            assert_eq!(refusal(&Role::Desktop, c), None);
+        }
+        assert_eq!((need(&get), need(&stop), need(&rearm)), (Need::Read, Need::Stop, Need::Desktop));
     }
 
     /// AC24 (IKE-306): `audit.list` and `audit.verify` are the proven Desktop's alone: a hook, an unproven Desktop and a read-only connection

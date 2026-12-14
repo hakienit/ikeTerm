@@ -11,7 +11,7 @@ mod audit;
 mod item_view;
 mod items;
 mod switch;
-pub(in crate::host) use switch::Approved;
+pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
 pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
@@ -451,6 +451,9 @@ const TOOL_NAME_MAX: usize = 128;
 pub struct Store {
     conn: Mutex<Connection>,
     dir: std::path::PathBuf,
+    /// Tests: makes `guard_stopped` fail, as a store that cannot be read would (V1-7). The stop's own writes do not look at it.
+    #[cfg(test)]
+    guard_fails: std::sync::atomic::AtomicBool,
 }
 
 /// What to change on an Execution; `None` leaves a field as it is.
@@ -825,7 +828,7 @@ impl Store {
             tx.pragma_update(None, "user_version", i + 1).map_err(db_err)?;
             tx.commit().map_err(db_err)?;
         }
-        Ok(Store { conn: Mutex::new(conn), dir: dir.to_path_buf() })
+        Ok(Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), #[cfg(test)] guard_fails: Default::default() })
     }
 
     /// The folder `host.db` is in: where the host keeps what is its own (ikeTerm's skills are in `skills/` here).
@@ -1378,17 +1381,9 @@ impl Store {
     }
 
     /// The user cancels a run that is going (W4): `running` to `cancelled`, stamped, with its row. False when it was not `running`. The host's own
-    /// moves of a run (W2, W3) stay in `wfrun_move`.
+    /// moves of a run (W2, W3) stay in `wfrun_move`. The stop's sweep ends runs through `wfrun_cancel_marked` (V1-7).
     pub fn wfrun_cancel(&self, id: &str, by: &str, s: &Signer) -> Result<bool, String> {
-        let mut c = self.conn.lock().unwrap();
-        let tx = c.transaction().map_err(db_err)?;
-        let n = tx.execute("UPDATE wf_runs SET state = 'cancelled', ended_at = COALESCE(ended_at, ?2) WHERE id = ?1 AND state = 'running'", params![id, now_iso()]).map_err(db_err)?;
-        if n > 0 {
-            let task: String = tx.query_row("SELECT task_id FROM wf_runs WHERE id = ?1", [id], |r| r.get(0)).map_err(db_err)?;
-            append(&tx, &NewRow { from_state: Some("running".into()), to_state: Some("cancelled".into()), ..b_row(&tx, "wfrun.cancelled", by, "run", id, Some(&task))? }, s)?;
-        }
-        commit(tx, s)?;
-        Ok(n > 0)
+        Ok(self.wfrun_cancel_marked(id, by, None, s)?.ended)
     }
 
     /// The Desktop says a manual stage of a run is done or failed (S8): every step of the stage is set to `state` with `note`, in one transaction
@@ -1613,7 +1608,7 @@ impl Store {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
         let was: Option<(String, String)> = tx.query_row("SELECT state, task_id FROM wf_runs WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?;
-        if tx.execute(&format!("UPDATE wf_runs SET state = 'running', ended_at = NULL WHERE id = ?1 AND state IN ({list})"), [id]).map_err(db_err)? == 0 {
+        if tx.execute(&format!("UPDATE wf_runs SET state = 'running', ended_at = NULL, end_reason = NULL WHERE id = ?1 AND state IN ({list})"), [id]).map_err(db_err)? == 0 {
             return Ok(false);
         }
         for st in stages {
@@ -2364,7 +2359,7 @@ mod tests {
         ("host/store.rs", "plan_decide"),
         ("host/store.rs", "plan_cancel"),
         ("host/store.rs", "wfrun_create_linked"),
-        ("host/store.rs", "wfrun_cancel"),
+        ("host/store/switch.rs", "wfrun_cancel_marked"),
         ("host/store.rs", "wfrun_resume"),
         ("host/store.rs", "wfstage_end"),
         ("host/store/items.rs", "item_create"),

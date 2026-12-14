@@ -31,10 +31,215 @@ pub(super) fn refuse_in(c: &Connection, by: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The word a run the stop ended carries in `wf_runs.end_reason` and in the `outcome` of its audit row.
+pub(in crate::host) const STOP_REASON: &str = "stop";
+
+/// Runs of the SWEEP predicate (PM P2b): going, not by hand (`by_hand`, as SQL: exact and case-sensitive, `substr` and not `LIKE`) and whose root
+/// Task is not linked to a Việc. `w` is the run. The pause, the step start check and the resume check block every run that is not by hand; only
+/// the sweep and its counts leave the linked ones out, so a linked run waits at its stage boundary and is never ended.
+const SWEEP_WHERE: &str = "w.state = 'running' AND w.decided_by <> 'desktop' AND substr(w.decided_by, 1, 5) <> 'plan:'
+    AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = w.task_id AND t.work_item_id IS NOT NULL)";
+
+/// What marks a run's end as the stop's: the channel word (the audit row's actor) and, for a phone, the device id.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::host) struct StopMark<'a> {
+    pub channel: &'a str,
+    pub decider_id: Option<&'a str>,
+}
+
+/// What `wfrun_cancel_marked` did.
+#[derive(Debug, PartialEq)]
+pub(in crate::host) struct Cancelled {
+    /// The run was ended by this call. False: it was not going, or (marked) it is no longer of the sweep's kind.
+    pub ended: bool,
+    /// The run was ended but its audit row could not be written (marked path only).
+    pub audit_failed: bool,
+}
+
+/// The guard row as the owner reads it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::host) struct Guard {
+    pub stopped: bool,
+    pub since: Option<String>,
+    /// `cli`, `desktop` or `phone:<device id>`.
+    pub by: Option<String>,
+    pub ended: u32,
+    pub failed: u32,
+}
+
+impl Guard {
+    /// `cli`, `desktop` or `phone`: never the device id.
+    pub(in crate::host) fn channel(&self) -> Option<String> {
+        self.by.as_deref().map(|b| b.split(':').next().unwrap_or(b).to_string())
+    }
+}
+
+/// What `automatic_stop` wrote and read, in one transaction.
+#[derive(Debug)]
+pub(in crate::host) struct StopWrite {
+    /// This call made the state: it was running.
+    pub first: bool,
+    /// The runs to end, oldest first (the SWEEP predicate).
+    pub runs: Vec<String>,
+    /// The state was written but its audit row was not.
+    pub audit_failed: bool,
+}
+
+/// What `automatic_rearm` did.
+#[derive(Debug, PartialEq)]
+pub(in crate::host) enum Rearmed {
+    /// It was running already: nothing written.
+    Running,
+    /// Done: the host is running, and the row is written.
+    Lifted,
+    /// This many runs the sweep leaves are still going: the host stays stopped.
+    Left(u32),
+}
+
+fn guard_in(c: &Connection) -> Result<Guard, String> {
+    c.query_row("SELECT stopped_at, stopped_by, stopped_ended, stopped_failed FROM host_guard WHERE id = 1", [], |r| {
+        let at: Option<String> = r.get(0)?;
+        Ok(Guard { stopped: at.is_some(), since: at, by: r.get(1)?, ended: r.get::<_, i64>(2)?.max(0) as u32, failed: r.get::<_, i64>(3)?.max(0) as u32 })
+    })
+    .map_err(db_err)
+}
+
+/// The ids of the runs the sweep ends, oldest first. Only ids are read, so a row that does not parse is still listed.
+fn sweep_ids_in(c: &Connection) -> Result<Vec<String>, String> {
+    let mut st = c.prepare(&format!("SELECT w.id FROM wf_runs w WHERE {SWEEP_WHERE} ORDER BY w.rowid")).map_err(db_err)?;
+    let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
+}
+
+/// How many runs the sweep would end, by SQL alone.
+fn sweep_count_in(c: &Connection) -> Result<u32, String> {
+    c.query_row(&format!("SELECT COUNT(*) FROM wf_runs w WHERE {SWEEP_WHERE}"), [], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as u32).map_err(db_err)
+}
+
 impl Store {
     /// Whether the host is stopped. An error means it could not be read: the caller refuses (`Tasks::refuse_stopped`).
     pub(in crate::host) fn guard_stopped(&self) -> Result<bool, String> {
+        #[cfg(test)]
+        if self.guard_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("database: the guard row was made unreadable".into());
+        }
         stopped_in(&self.conn.lock().unwrap())
+    }
+
+    /// The state, with since when, through which channel and how many runs the stops of this period ended or could not end.
+    pub(in crate::host) fn automatic_guard(&self) -> Result<Guard, String> {
+        guard_in(&self.conn.lock().unwrap())
+    }
+
+    /// Runs linked to a Việc that are not by hand and still going: the ones a stop pauses and never ends.
+    pub(in crate::host) fn linked_paused_count(&self) -> Result<u32, String> {
+        let c = self.conn.lock().unwrap();
+        c.query_row(
+            "SELECT COUNT(*) FROM wf_runs w WHERE w.state = 'running' AND w.decided_by <> 'desktop' AND substr(w.decided_by, 1, 5) <> 'plan:'
+             AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = w.task_id AND t.work_item_id IS NOT NULL)",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n.max(0) as u32)
+        .map_err(db_err)
+    }
+
+    /// The stop (V1-7 12.5 step 3), in ONE transaction: when `write_state` and the host is running, sets the state and appends the row
+    /// `automatic.stopped`; then reads the list of runs to end. When already stopped it writes nothing (D3). The audit row is never a reason to
+    /// refuse a stop: when it cannot be written the transaction is run again without it and `audit_failed` says so. With `write_state` false
+    /// (the re-arm's own sweep) a host that is running is not stopped and the list is empty.
+    pub(in crate::host) fn automatic_stop(&self, by: &str, channel: &str, decider_id: Option<&str>, write_state: bool, s: &Signer) -> Result<StopWrite, String> {
+        let mut c = self.conn.lock().unwrap();
+        let mut audit_failed = false;
+        loop {
+            let tx = c.transaction().map_err(db_err)?;
+            let first = write_state
+                && tx.execute("UPDATE host_guard SET stopped_at = ?1, stopped_by = ?2, stopped_ended = 0, stopped_failed = 0 WHERE id = 1 AND stopped_at IS NULL", params![now_iso(), by]).map_err(db_err)? > 0;
+            if first && !audit_failed {
+                let row = NewRow { to_state: Some("stopped".into()), from_state: Some("running".into()), ..NewRow::new("automatic.stopped", channel, decider_id, "host", "automatic") };
+                if append(&tx, &row, s).is_err() {
+                    drop(tx);
+                    s.abandon();
+                    audit_failed = true;
+                    continue;
+                }
+            }
+            let runs = if guard_in(&tx)?.stopped { sweep_ids_in(&tx)? } else { vec![] };
+            commit(tx, s)?;
+            return Ok(StopWrite { first, runs, audit_failed });
+        }
+    }
+
+    /// Adds to the counts of this stopped period, only while the host is still stopped (a re-armed host keeps no count).
+    pub(in crate::host) fn automatic_counts_add(&self, ended: u32, failed: u32) -> Result<(), String> {
+        self.conn.lock().unwrap().execute("UPDATE host_guard SET stopped_ended = stopped_ended + ?1, stopped_failed = stopped_failed + ?2 WHERE id = 1 AND stopped_at IS NOT NULL", params![ended, failed]).map_err(db_err)?;
+        Ok(())
+    }
+
+    /// The re-arm (V1-7 12.6 steps 3 and 4), in ONE transaction. It counts, by SQL only (no row is parsed, so an unreadable row still counts), the
+    /// runs the sweep would still end: more than none and nothing is written. Otherwise the state is cleared with its counts and the row
+    /// `automatic.rearmed` is appended (a row that cannot be written fails the re-arm: it opens, so it is never done unrecorded).
+    pub(in crate::host) fn automatic_rearm(&self, s: &Signer) -> Result<Rearmed, String> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db_err)?;
+        if !guard_in(&tx)?.stopped {
+            return Ok(Rearmed::Running);
+        }
+        let left = sweep_count_in(&tx)?;
+        if left > 0 {
+            return Ok(Rearmed::Left(left));
+        }
+        tx.execute("UPDATE host_guard SET stopped_at = NULL, stopped_by = NULL, stopped_ended = 0, stopped_failed = 0 WHERE id = 1", []).map_err(db_err)?;
+        let row = NewRow { from_state: Some("stopped".into()), to_state: Some("running".into()), ..NewRow::new("automatic.rearmed", "desktop", None, "host", "automatic") };
+        if let Err(e) = append(&tx, &row, s) {
+            drop(tx);
+            s.abandon();
+            return Err(e);
+        }
+        commit(tx, s)?;
+        Ok(Rearmed::Lifted)
+    }
+
+    /// Cancels a run that is going: `running` to `cancelled`, stamped, with its row. With no mark it is the owner's cancel (W4): no reason code,
+    /// and a row that cannot be written fails it. With a mark it is the stop's sweep, and in the SAME statement the run must still be of the
+    /// sweep's kind (the host still stopped, `by` not by hand, the root not linked: S4), so a list read earlier cannot end a run that was
+    /// re-armed, resumed or linked meanwhile. It writes `end_reason = 'stop'` in that statement (no window where the state is set and the code is
+    /// not) and the row has the channel as its actor, the device id and `outcome = 'stop'`; if the row cannot be written the run still ends, and
+    /// `audit_failed` says so.
+    pub(in crate::host) fn wfrun_cancel_marked(&self, id: &str, by: &str, mark: Option<StopMark>, s: &Signer) -> Result<Cancelled, String> {
+        let mut c = self.conn.lock().unwrap();
+        let mut audit_failed = false;
+        loop {
+            let tx = c.transaction().map_err(db_err)?;
+            let n = tx
+                .execute(
+                    "UPDATE wf_runs SET state = 'cancelled', ended_at = COALESCE(ended_at, ?2), end_reason = ?3 WHERE id = ?1 AND state = 'running'
+                     AND (?4 = 0 OR (EXISTS (SELECT 1 FROM host_guard WHERE stopped_at IS NOT NULL) AND decided_by <> 'desktop' AND substr(decided_by, 1, 5) <> 'plan:'
+                         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = wf_runs.task_id AND t.work_item_id IS NOT NULL)))",
+                    params![id, now_iso(), mark.map(|_| STOP_REASON), mark.is_some()],
+                )
+                .map_err(db_err)?;
+            if n > 0 && !audit_failed {
+                let task: String = tx.query_row("SELECT task_id FROM wf_runs WHERE id = ?1", [id], |r| r.get(0)).map_err(db_err)?;
+                let base = b_row(&tx, "wfrun.cancelled", by, "run", id, Some(&task))?;
+                let row = match mark {
+                    Some(m) => NewRow { actor: m.channel.into(), decider_id: m.decider_id.map(String::from), outcome: Some(STOP_REASON.into()), ..base },
+                    None => base,
+                };
+                let row = NewRow { from_state: Some("running".into()), to_state: Some("cancelled".into()), ..row };
+                if let Err(e) = append(&tx, &row, s) {
+                    drop(tx);
+                    s.abandon();
+                    if mark.is_none() {
+                        return Err(e);
+                    }
+                    audit_failed = true;
+                    continue;
+                }
+            }
+            commit(tx, s)?;
+            return Ok(Cancelled { ended: n > 0, audit_failed: n > 0 && audit_failed });
+        }
     }
 
     /// A phone's approval of a request (`phone_decide_request`): moves it `pending` to `approved` only while the host is not stopped or `by` is
@@ -55,7 +260,19 @@ impl Store {
         self.conn.lock().unwrap()
     }
 
-    /// Sets the host stopped or running, as the tests need it (the stop command is not built yet: R1a-2).
+    /// The state word of a run, read without parsing the row (tests).
+    #[cfg(test)]
+    pub(in crate::host) fn wfrun_get_state_for_tests(&self, id: &str) -> Option<String> {
+        self.conn.lock().unwrap().query_row("SELECT state FROM wf_runs WHERE id = ?1", [id], |r| r.get(0)).ok()
+    }
+
+    /// Makes `guard_stopped` fail from now on, or stops (tests): a store that cannot be read, while the stop's own writes keep working.
+    #[cfg(test)]
+    pub(in crate::host) fn fail_guard_for_tests(&self, on: bool) {
+        self.guard_fails.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Sets the host stopped or running without the stop's other effects (the tests' short way).
     #[cfg(test)]
     pub(in crate::host) fn set_stopped_for_tests(&self, on: bool) {
         let at = on.then(now_iso);
@@ -157,6 +374,198 @@ mod tests {
         assert_eq!(s.gate_decide_push(&by_desktop_push.id, GateState::Approved, "desktop", &go, &key), Ok(true));
         s.set_stopped_for_tests(false);
         assert_eq!(s.gate_decide(&plain.id, GateState::Approved, "phone:ph-1", &key), Ok(true));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- V1-7 R1a-2: the stop's own writes ----
+
+    /// A running run by `by`, with its root, made while the host runs. `linked`: the root is linked to a Việc.
+    fn running_run(s: &Store, by: &str, linked: bool) -> WorkflowRun {
+        let t = root(s);
+        if linked {
+            s.conn.lock().unwrap().execute("UPDATE tasks SET work_item_id = 'wi-test' WHERE id = ?1", [&t.id]).unwrap();
+        }
+        run_by(s, &t.id, by).unwrap()
+    }
+
+    const WHO: [&str; 10] = ["desktop", "plan:x", "PLAN:x", "Desktop", "rule:x", "extension:x", "phone:x", "discord", "bot", ""];
+
+    /// The twin test: the pause is `!by_hand`, the sweep is `!by_hand` and not linked; every run the sweep lists is paused, and a linked one is
+    /// paused and never listed.
+    #[test]
+    fn the_sweep_lists_exactly_the_runs_that_are_not_by_hand_and_not_linked_and_the_pause_blocks_every_one_that_is_not_by_hand() {
+        let (s, d) = open("twin");
+        let mut made = vec![];
+        for by in WHO {
+            for linked in [false, true] {
+                made.push((by, linked, running_run(&s, by, linked)));
+            }
+        }
+        s.set_stopped_for_tests(true);
+        let w = s.automatic_stop("cli", "cli", None, false, &Signer::test()).unwrap();
+        assert!(!w.first, "the state was written already");
+        for (by, linked, run) in &made {
+            let listed = w.runs.contains(&run.id);
+            assert_eq!(listed, !by_hand(by) && !linked, "sweep: {by:?} linked {linked}");
+            assert!(!listed || !by_hand(by), "every listed run is blocked: {by:?}");
+        }
+        assert_eq!(w.runs.len(), 8, "PLAN:x, Desktop, rule, extension, phone, discord, bot and the empty by, none linked");
+        assert_eq!(s.linked_paused_count().unwrap(), 8, "the eight linked runs that are not by hand are paused and never listed");
+        // a host that is running lists nothing and writes nothing
+        s.set_stopped_for_tests(false);
+        let w = s.automatic_stop("cli", "cli", None, false, &Signer::test()).unwrap();
+        assert!(!w.first && w.runs.is_empty());
+        assert!(!s.automatic_guard().unwrap().stopped);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_stop_writes_the_state_and_one_row_once_and_a_second_stop_writes_nothing_and_lists_what_is_left() {
+        let (s, d) = open("once");
+        let k = Signer::test();
+        let a = running_run(&s, "rule:x", false);
+        let one = s.automatic_stop("phone:ph-1", "phone", Some("ph-1"), true, &k).unwrap();
+        assert!(one.first && !one.audit_failed);
+        assert_eq!(one.runs, std::slice::from_ref(&a.id));
+        let g = s.automatic_guard().unwrap();
+        assert_eq!((g.stopped, g.by.as_deref(), g.channel().as_deref(), g.ended, g.failed), (true, Some("phone:ph-1"), Some("phone"), 0, 0), "the channel is a word, never the device id");
+        // a second stop from another channel changes nothing and writes no second row
+        let two = s.automatic_stop("cli", "cli", None, true, &k).unwrap();
+        assert!(!two.first);
+        assert_eq!(s.automatic_guard().unwrap(), g, "since and channel stay");
+        let rows: Vec<_> = s.audit_rows().unwrap().into_iter().filter(|r| r.kind == "automatic.stopped").collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].actor.as_str(), rows[0].decider_id.as_deref(), rows[0].to_state.as_deref()), ("phone", Some("ph-1"), Some("stopped")));
+        s.automatic_counts_add(2, 1).unwrap();
+        let g = s.automatic_guard().unwrap();
+        assert_eq!((g.ended, g.failed), (2, 1));
+        s.set_stopped_for_tests(false);
+        s.automatic_counts_add(5, 5).unwrap();
+        assert_eq!(s.conn.lock().unwrap().query_row("SELECT stopped_ended FROM host_guard", [], |r| r.get::<_, i64>(0)).unwrap(), 2, "a running host takes no count");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_stop_whose_audit_row_cannot_be_written_still_writes_the_state_and_says_so() {
+        let (s, d) = open("rowfails");
+        s.fail_audit_for_tests(true);
+        let w = s.automatic_stop("cli", "cli", None, true, &Signer::test()).unwrap();
+        s.fail_audit_for_tests(false);
+        assert!(w.first && w.audit_failed);
+        assert!(s.automatic_guard().unwrap().stopped, "the stop never fails for its record");
+        assert!(s.audit_rows().unwrap().iter().all(|r| r.kind != "automatic.stopped"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC39: the reason code is written in the same statement as the state; the owner's cancel writes none; S4: the marked statement holds the stop.
+    #[test]
+    fn a_marked_cancel_writes_state_code_and_row_together_and_an_owners_cancel_writes_no_code() {
+        let (s, d) = open("marked");
+        let k = Signer::test();
+        let (blocked, by_hand_run, linked, owners) = (running_run(&s, "rule:x", false), running_run(&s, "desktop", false), running_run(&s, "rule:y", true), running_run(&s, "rule:z", false));
+        let mark = StopMark { channel: "phone", decider_id: Some("ph-1") };
+        // not stopped: the marked statement takes no row (S4)
+        assert_eq!(s.wfrun_cancel_marked(&blocked.id, "phone:ph-1", Some(mark), &k).unwrap(), Cancelled { ended: false, audit_failed: false });
+        s.set_stopped_for_tests(true);
+        // stopped: a run that is by hand or linked is left too
+        for id in [&by_hand_run.id, &linked.id] {
+            assert!(!s.wfrun_cancel_marked(id, "phone:ph-1", Some(mark), &k).unwrap().ended, "{id}");
+        }
+        assert!(s.wfrun_cancel_marked(&blocked.id, "phone:ph-1", Some(mark), &k).unwrap().ended);
+        let got = s.wfrun_get(&blocked.id).unwrap().unwrap();
+        assert_eq!((got.state, got.end_reason.as_deref(), got.ended_at.is_some()), (RunState::Cancelled, Some("stop"), true));
+        assert!(!s.wfrun_cancel_marked(&blocked.id, "phone:ph-1", Some(mark), &k).unwrap().ended, "once");
+        // the owner's own cancel: no code, the actor of the path
+        assert!(s.wfrun_cancel(&owners.id, "desktop", &k).unwrap());
+        let owned = s.wfrun_get(&owners.id).unwrap().unwrap();
+        assert_eq!((owned.state, owned.end_reason), (RunState::Cancelled, None));
+        let rows: Vec<_> = s.audit_rows().unwrap().into_iter().filter(|r| r.kind == "wfrun.cancelled").collect();
+        assert_eq!(rows.len(), 2);
+        let by_target = |id: &str| rows.iter().find(|r| r.target_id == id).unwrap();
+        let r = by_target(&blocked.id);
+        assert_eq!((r.actor.as_str(), r.decider_id.as_deref(), r.outcome.as_deref(), r.from_state.as_deref(), r.to_state.as_deref()), ("phone", Some("ph-1"), Some("stop"), Some("running"), Some("cancelled")));
+        let r = by_target(&owners.id);
+        assert_eq!((r.actor.as_str(), r.decider_id.as_deref(), r.outcome.as_deref()), ("desktop", None, None), "the owner's cancel can be told from the stop's");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// S6: a cancel of the sweep whose row cannot be written still ends the run; the owner's cancel does not.
+    #[test]
+    fn a_marked_cancel_whose_row_fails_still_ends_the_run_and_an_owners_cancel_does_not() {
+        let (s, d) = open("cancelrow");
+        let k = Signer::test();
+        let (a, b) = (running_run(&s, "rule:x", false), running_run(&s, "rule:y", false));
+        s.set_stopped_for_tests(true);
+        s.fail_audit_for_tests(true);
+        let done = s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k).unwrap();
+        assert_eq!(done, Cancelled { ended: true, audit_failed: true });
+        assert!(s.wfrun_cancel(&b.id, "desktop", &k).is_err(), "the owner's decision is refused without its record");
+        s.fail_audit_for_tests(false);
+        assert_eq!(s.wfrun_get(&a.id).unwrap().unwrap().state, RunState::Cancelled);
+        assert_eq!(s.wfrun_get(&b.id).unwrap().unwrap().state, RunState::Running);
+        assert!(k.take_heads().is_empty(), "no head is left for a row that was rolled back");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_resumed_run_loses_its_reason_code() {
+        let (s, d) = open("resume");
+        let k = Signer::test();
+        let a = running_run(&s, "rule:x", false);
+        s.set_stopped_for_tests(true);
+        assert!(s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k).unwrap().ended);
+        assert_eq!(s.wfrun_get(&a.id).unwrap().unwrap().end_reason.as_deref(), Some("stop"));
+        assert!(s.wfrun_resume(&a.id, &[RunState::Cancelled], &[], "desktop", &k).unwrap());
+        let got = s.wfrun_get(&a.id).unwrap().unwrap();
+        assert_eq!((got.state, got.end_reason, got.decided_by.as_str()), (RunState::Running, None, "rule:x"), "the decider is never rewritten");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// M1, m5: the re-arm counts by SQL only, so a row that does not parse still counts; nothing is written while one is left.
+    #[test]
+    fn the_rearm_refuses_with_the_count_while_a_run_is_left_and_clears_the_state_and_counts_otherwise() {
+        let (s, d) = open("rearm");
+        let k = Signer::test();
+        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Running, "running stays running with no row");
+        let a = running_run(&s, "rule:x", false);
+        s.automatic_stop("cli", "cli", None, true, &k).unwrap();
+        s.automatic_counts_add(3, 1).unwrap();
+        s.conn.lock().unwrap().execute("UPDATE wf_runs SET trace = 'not json' WHERE id = ?1", [&a.id]).unwrap();
+        assert!(s.wfrun_get(&a.id).is_err(), "the row does not parse");
+        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Left(1));
+        assert!(s.automatic_guard().unwrap().stopped, "nothing was written");
+        // the marked cancel needs no read of the row
+        assert!(s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k).unwrap().ended);
+        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Lifted);
+        assert_eq!(s.automatic_guard().unwrap(), Guard::default(), "the state and its counts are cleared");
+        let kinds: Vec<_> = s.audit_rows().unwrap().into_iter().map(|r| r.kind).collect();
+        assert_eq!(kinds.iter().filter(|k| *k == "automatic.rearmed").count(), 1);
+        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Running);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_rearm_whose_row_cannot_be_written_leaves_the_host_stopped() {
+        let (s, d) = open("rearmrow");
+        let k = Signer::test();
+        s.automatic_stop("cli", "cli", None, true, &k).unwrap();
+        s.fail_audit_for_tests(true);
+        assert!(s.automatic_rearm(&k).is_err());
+        s.fail_audit_for_tests(false);
+        assert!(s.automatic_guard().unwrap().stopped, "it opens, so it is never done unrecorded");
+        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Lifted);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_guard_read_that_fails_by_the_seam_refuses_the_check_and_the_stops_own_writes_still_work() {
+        let (s, d) = open("seam");
+        s.fail_guard_for_tests(true);
+        assert!(s.guard_stopped().is_err());
+        assert!(s.automatic_guard().is_ok());
+        assert!(s.automatic_stop("cli", "cli", None, true, &Signer::test()).unwrap().first);
+        s.fail_guard_for_tests(false);
+        assert_eq!(s.guard_stopped(), Ok(true));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -5,6 +5,7 @@
 //! The table is read, edited and counted through this file's own SQLite connection. A chain that must verify is made through the `Keeper` with an
 //! own `MemKeys`; `Signer::test()` is not used for a chain.
 use super::items::test_desktop;
+use super::Stopper;
 use super::*;
 use crate::host::audit::{KeyMode, KeySource, MemKeys, Row};
 use crate::host_proto::RunState as WfState;
@@ -1958,4 +1959,83 @@ fn no_test_that_runs_by_default_starts_the_real_host_and_sends_an_audited_comman
             }
         }
     }
+}
+
+// ============================ V1-7 R1a-2: the kill switch's rows (AC14, AC15) ============================
+
+fn failed_events(r: &Rig) -> usize {
+    r.log.tail(0, 5000).iter().filter(|e| e["type"] == "automatic.audit_failed").count()
+}
+
+/// A run decided by a rule that waits at a manual stage.
+fn rule_run(r: &Rig, flow: &str) -> WorkflowRun {
+    manual_flow(r, flow);
+    crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&r.d);
+    let run = r.t.wfrun_start_by(&WfRunStart { workflow: flow.into(), task: "Ship it".into(), ticket: String::new(), cwd: r.d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() }, &crate::host::store::Decider::by("rule:hm-1".to_string())).unwrap();
+    wait_for("the manual stage to wait", || r.t.wfrun_get(&run.id).unwrap().stages[0].state == StepState::Running);
+    run
+}
+
+#[test]
+fn the_stop_the_ended_run_and_the_rearm_are_keyed_rows_with_the_channel_as_actor_and_the_chain_verifies() {
+    let r = rig("stop-keyed");
+    let run = rule_run(&r, "wf-k");
+    let out = r.t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+    assert_eq!((out.state.ended, out.state.failed), (1, 0));
+    r.t.automatic_rearm("desktop").unwrap();
+    let all: Vec<Row> = rows(&r).into_iter().filter(|x| x.kind.starts_with("automatic.") || x.kind == "wfrun.cancelled").collect();
+    let kinds: Vec<&str> = all.iter().map(|x| x.kind.as_str()).collect();
+    assert_eq!(kinds, ["automatic.stopped", "wfrun.cancelled", "automatic.rearmed"]);
+    assert!(all.iter().all(|x| x.keyed), "a usable key signs all three: {all:?}");
+    assert_eq!((all[0].actor.as_str(), all[0].decider_id.as_deref(), all[0].target_kind.as_str(), all[0].target_id.as_str(), all[0].to_state.as_deref()), ("cli", None, "host", "automatic", Some("stopped")));
+    assert_eq!((all[1].actor.as_str(), all[1].outcome.as_deref(), all[1].target_id.as_str()), ("cli", Some("stop"), run.id.as_str()));
+    assert_eq!((all[2].actor.as_str(), all[2].to_state.as_deref()), ("desktop", Some("running")));
+    for x in &all {
+        for field in [&x.actor, &x.target_id, &x.target_kind] {
+            assert!(!field.contains("Pixel") && !field.contains("token"), "no name, token or PIN: {x:?}");
+        }
+    }
+    assert_eq!(verdict(&r.t).status, AuditStatus::Ok);
+    assert_eq!(failed_events(&r), 0, "audit_failed only when a row was not written");
+}
+
+#[test]
+fn locked_the_stop_still_ends_the_blocked_runs_as_unchained_rows_and_the_rearm_waits_for_the_key() {
+    let r = rig("stop-locked");
+    let run = rule_run(&r, "wf-l");
+    let n = restarted(&r);
+    n.keys.answer(KeyMode::Locked);
+    let out = n.t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+    assert_eq!((out.state.stopped, out.state.ended, out.state.failed), (true, 1, 0), "no run stays going because of the key");
+    assert_eq!(n.t.wfrun_get(&run.id).unwrap().end_reason.as_deref(), Some("stop"));
+    let new: Vec<Row> = rows(&n).into_iter().filter(|x| x.kind == "automatic.stopped" || x.kind == "wfrun.cancelled").collect();
+    assert_eq!(new.len(), 2);
+    assert!(new.iter().all(|x| !x.keyed && x.key_id.is_none()), "unchained, stop class: {new:?}");
+    assert_eq!(failed_events(&n), 0, "the rows were written");
+    // the lift opens, so it is refused with the key's fixed words and the host stays stopped
+    let e = n.t.automatic_rearm("desktop").unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    assert!(is_refusal_text(&e.message, VI_LOCKED, EN_LOCKED), "{:?}", e.message);
+    assert!(n.t.automatic_get().unwrap().stopped);
+    // the key comes back (Thử lại): the lift works, keyed, and the chain is not broken
+    n.keys.answer(KeyMode::Usable);
+    n.t.audit_retry_for_tests();
+    assert!(!n.t.automatic_rearm("desktop").unwrap().stopped);
+    assert!(last(&n).keyed && last(&n).kind == "automatic.rearmed");
+    assert_ne!(verdict(&n.t).status, AuditStatus::Broken, "an unchained stop row is never a broken one");
+}
+
+/// S11, M2, m7, S6: when even the stop-class signer cannot be had (the table cannot be read) the stop and each cancel fall back to the unchained
+/// signer, they apply, and `automatic.audit_failed` says only that a row was not written.
+#[test]
+fn a_stop_whose_signer_and_rows_fail_still_applies_and_says_only_that_no_row_was_written() {
+    let r = rig("stop-nosigner");
+    let run = rule_run(&r, "wf-n");
+    db(&r).execute_batch("DROP TABLE audit_log;").unwrap();
+    let out = r.t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+    assert_eq!((out.state.stopped, out.state.ended, out.state.failed), (true, 1, 0));
+    assert_eq!(r.t.wfrun_get(&run.id).unwrap().state, WfState::Cancelled);
+    assert_eq!(failed_events(&r), 2, "one for the state, one for the run's cancel");
+    let said: Vec<String> = r.log.tail(0, 5000).into_iter().filter(|e| e["type"] == "automatic.audit_failed").map(|e| e["data"].to_string()).collect();
+    assert!(said.iter().all(|s| !s.contains("token") && !s.contains("key")), "{said:?}");
 }

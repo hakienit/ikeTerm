@@ -200,10 +200,12 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
             Err(e)
         }
     };
+    // V1-7: whether this host starts stopped (a stop that survived the restart)
+    let stopped = tasks.as_ref().is_ok_and(|t| t.automatic_stopped());
     let server = Server::new(host.clone(), log.clone(), tasks, token, opts.version.clone(), dir.clone());
     // Sessions the last host died with are closed in the log before this one says it started.
     let reconciled = log.reconcile();
-    let _ = log.append(None, "host.started", json!({ "pid": pid, "version": opts.version, "reconciled": reconciled.len() }));
+    let _ = log.append(None, "host.started", json!({ "pid": pid, "version": opts.version, "reconciled": reconciled.len(), "stopped": stopped }));
     let stop_watch = Arc::new(AtomicBool::new(false));
     let watch = spawn_watch(host.clone(), log.clone(), AgentWatcher::new(opts.claude_dirs.clone(), opts.project_dirs.clone()), Duration::from_secs(3), stop_watch.clone());
     let s = server.clone();

@@ -5,7 +5,7 @@
 //! `react(ptr, len)`. Each event gets a fresh instance with a memory cap, a fixed amount of fuel and a cap on calls. A guest pointer is only
 //! read through checked calls: release builds abort on a panic, and a panic here would end the host.
 use super::{err, from_store, Tasks};
-use crate::host::store::Decider;
+use crate::host::store::{Decider, STOP_REASON};
 use crate::host_proto::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -204,13 +204,15 @@ pub(super) struct Reactor {
     starts: Mutex<HashMap<String, Vec<std::time::Instant>>>,
     /// The last thing that could not be queued, so a full queue is logged once until it drains.
     dropped: Mutex<bool>,
+    /// An event was dropped because the kill switch's state could not be read: logged once for each streak (V1-7).
+    unread: Mutex<bool>,
 }
 
 impl Reactor {
     pub(super) fn start(tasks: Weak<Tasks>) -> Reactor {
         let (tx, rx) = sync_channel(QUEUE);
         let _ = std::thread::Builder::new().name("reactions".into()).spawn(move || work(tasks, rx));
-        Reactor { tx, modules: Mutex::new(HashMap::new()), runs: Mutex::new(HashMap::new()), started_by: Mutex::new(HashMap::new()), starts: Mutex::new(HashMap::new()), dropped: Mutex::new(false) }
+        Reactor { tx, modules: Mutex::new(HashMap::new()), runs: Mutex::new(HashMap::new()), started_by: Mutex::new(HashMap::new()), starts: Mutex::new(HashMap::new()), dropped: Mutex::new(false), unread: Mutex::new(false) }
     }
 }
 
@@ -274,6 +276,18 @@ impl Tasks {
         Ok(Some(m))
     }
 
+    /// Hands one event to the reactor's own handler, as the thread of the queue does (tests).
+    #[cfg(test)]
+    pub(super) fn react_for_tests(&self, event: &Value) {
+        self.react_to(event, &Of::default());
+    }
+
+    /// How many entries the reactor's `runs` and `started_by` maps hold (tests).
+    #[cfg(test)]
+    pub(super) fn reactor_maps_for_tests(&self) -> (usize, usize) {
+        (self.reactor.runs.lock().unwrap().len(), self.reactor.started_by.lock().unwrap().len())
+    }
+
     fn react_to(&self, event: &Value, of: &Of) {
         let kind = event["kind"].as_str().unwrap_or_default();
         let Ok(exts) = self.store.extensions() else { return };
@@ -282,6 +296,28 @@ impl Tasks {
             let mut by = self.reactor.started_by.lock().unwrap();
             if TERMINAL.contains(&kind) { by.remove(run) } else { by.get(run).cloned() }
         };
+        // V1-7, after the maps were tidied: the stop's own events reach no module, and nothing of the stopped time is replayed after re-arm. A
+        // stamped event whose state cannot be read now is dropped too (one `ext.dropped` line for each streak).
+        if event["endReason"] == STOP_REASON {
+            return;
+        }
+        if event["stopped"] == true {
+            match self.store.guard_stopped() {
+                Ok(true) => *self.reactor.unread.lock().unwrap() = false,
+                Ok(false) => {
+                    *self.reactor.unread.lock().unwrap() = false;
+                    return;
+                }
+                Err(_) => {
+                    let mut said = self.reactor.unread.lock().unwrap();
+                    if !*said {
+                        *said = true;
+                        let _ = self.log.append(None, "ext.dropped", json!({ "kind": kind, "run": run, "why": "unread" }));
+                    }
+                    return;
+                }
+            }
+        }
         for ext in exts.into_iter().filter(|e| e.on.iter().any(|k| k == kind) && starter.as_ref() != Some(&e.id)) {
             let module = match self.module_of(&ext.id) {
                 Ok(Some(m)) => m,

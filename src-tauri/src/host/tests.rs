@@ -1791,7 +1791,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2147,6 +2147,8 @@ mod service {
             ("desktop.keys", serde_json::json!({})),
             ("desktop.key_accept", serde_json::json!({ "publicKey": "k" })),
             ("desktop.key_remove", serde_json::json!({ "publicKey": "k" })),
+            // V1-7: the lift is the proven Desktop's; the stop and the state are not in this list (a token-only connection sends them)
+            ("automatic.rearm", serde_json::json!({})),
         ];
         let mut bad = Vec::new();
         let cmds: Vec<Command> = rows
@@ -2250,6 +2252,74 @@ mod service {
             v(c.request(Command::DesktopKeys(Empty {}))),
             serde_json::json!(c.call::<EventsTailOk>(Command::EventsTail(EventsTail { since_seq: 0, limit: 1000 })).unwrap().events.len()),
         ]
+    }
+
+    fn stop_of(r: Response) -> AutomaticStopOk {
+        assert!(r.ok, "{r:?}");
+        serde_json::from_value(r.data.unwrap()).unwrap()
+    }
+
+    /// V1-7 (AC30, AC4, AC13): the token reads the state and stops, and says "cli"; a Desktop that did not prove is recorded as "cli" too and
+    /// cannot re-arm; only the proven Desktop lifts it, and its own stop says "desktop". A second stop keeps the first one's time and channel.
+    #[test]
+    fn a_token_reads_and_stops_and_only_the_proven_desktop_lifts_the_stop_and_the_stop_says_who_did_it() {
+        let d = dir("auto-roles");
+        let rt = running(&d, 60_000);
+        let desktop = HostClient::connect(&d).unwrap();
+        assert!(desktop.hello.caps.iter().any(|x| x == CAP_AUTOMATIC_STOP));
+        let (mut raw, hello) = Raw::open(&d, "x", &host_token(&d));
+        assert!(hello.ok);
+        assert!(hello.data.unwrap()["caps"].as_array().unwrap().iter().any(|c| c == CAP_AUTOMATIC_STOP), "a CLI finds the cap before it sends");
+        let state = |r: Response| -> AutomaticState {
+            assert!(r.ok, "{r:?}");
+            serde_json::from_value(r.data.unwrap()).unwrap()
+        };
+        assert!(!state(raw.send(Command::AutomaticGet(Empty {}))).stopped);
+        let first = stop_of(raw.send(Command::AutomaticStop(Empty {})));
+        assert_eq!((first.state.stopped, first.state.channel.as_deref()), (true, Some("cli")));
+        let again = stop_of(raw.send(Command::AutomaticStop(Empty {})));
+        assert_eq!((again.state.since.clone(), again.state.channel.as_deref()), (first.state.since.clone(), Some("cli")), "the first stop's time and channel stay");
+        // the token cannot lift it, and an unproven Desktop is told the way out
+        assert_eq!(refusal(&raw.send(Command::AutomaticRearm(Empty {}))).0, ErrorCode::Forbidden);
+        let (mut unproven, _) = Raw::open(&d, "desktop", &host_token(&d));
+        assert_eq!(refusal(&unproven.send(Command::AutomaticRearm(Empty {}))), (ErrorCode::Forbidden, NOT_ACCEPTED.to_string()));
+        assert!(state(raw.send(Command::AutomaticGet(Empty {}))).stopped);
+        // the proven Desktop lifts it, and then stops it as "desktop"
+        let lifted: AutomaticState = desktop.call(Command::AutomaticRearm(Empty {})).unwrap();
+        assert!(!lifted.stopped);
+        // a Desktop that said "desktop" but did not prove records "cli": the channel is what the connection proved
+        assert_eq!(stop_of(unproven.send(Command::AutomaticStop(Empty {}))).state.channel.as_deref(), Some("cli"));
+        let _: AutomaticState = desktop.call(Command::AutomaticRearm(Empty {})).unwrap();
+        let mine: AutomaticStopOk = desktop.call(Command::AutomaticStop(Empty {})).unwrap();
+        assert_eq!((mine.state.stopped, mine.state.channel.as_deref()), (true, Some("desktop")));
+        let _: Empty = desktop.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC3 (restart): the stop is in the store; the next host starts stopped and says so in `host.started`.
+    #[test]
+    fn a_stopped_host_that_restarts_is_still_stopped_and_says_so_in_its_first_event() {
+        let d = dir("auto-restart");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let first = events_of(&d).into_iter().find(|e| e["type"] == "host.started").unwrap();
+        assert_eq!(first["data"]["stopped"], false);
+        let out: AutomaticStopOk = c.call(Command::AutomaticStop(Empty {})).unwrap();
+        assert!(out.state.stopped);
+        drop(c);
+        stop(rt);
+        let d2 = successor(&d, "auto-restart2");
+        let _ = std::fs::remove_dir_all(&d);
+        let rt = running(&d2, 60_000);
+        let c = HostClient::connect(&d2).unwrap();
+        let st: AutomaticState = c.call(Command::AutomaticGet(Empty {})).unwrap();
+        assert!(st.stopped && st.channel.as_deref() == Some("desktop"), "{st:?}");
+        let started: Vec<Value> = events_of(&d2).into_iter().filter(|e| e["type"] == "host.started").collect();
+        assert_eq!(started.last().unwrap()["data"]["stopped"], true, "{started:?}");
+        let _: AutomaticState = c.call(Command::AutomaticRearm(Empty {})).unwrap();
+        drop(c);
+        open_until_down(&d2, rt);
     }
 
     /// AC3, AC4, AC11, AC20: a connection that shows the host's token and nothing more, whatever it says it is, is refused every command
@@ -2522,7 +2592,7 @@ mod service {
             let (code, message) = refusal(&raw.send(cmd));
             assert_eq!((code, message.as_str()), (ErrorCode::Forbidden, "a hook reports only the run it belongs to"), "{name}");
         }
-        for cmd in [Command::List(Empty {}), Command::TaskList(TaskList::default()), Command::TaskWatch(Empty {}), Command::PlanList(PlanList::default()), Command::WorkflowList(Empty {}), Command::WfRunList(WfRunList::default()), Command::Detach(SessionRef { session: "x".into() })] {
+        for cmd in [Command::List(Empty {}), Command::TaskList(TaskList::default()), Command::TaskWatch(Empty {}), Command::PlanList(PlanList::default()), Command::WorkflowList(Empty {}), Command::WfRunList(WfRunList::default()), Command::Detach(SessionRef { session: "x".into() }), Command::AutomaticGet(Empty {}), Command::AutomaticStop(Empty {})] {
             assert_eq!(refusal(&raw.send(cmd)).0, ErrorCode::Forbidden, "not even a read");
         }
         let hello_again = Command::Hello(Hello { proto: PROTO, token: c1.clone(), client: "hook".into(), version: "x".into() });
@@ -2698,8 +2768,9 @@ mod service {
         before.push(CAP_AUDIT);
         before.push(CAP_ITEM_VIEW);
         before.push(CAP_WFRUN_ITEM);
+        before.push(CAP_AUTOMATIC_STOP);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view` and `wfrun.item`");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item` and `automatic.stop` (V1-7)");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
