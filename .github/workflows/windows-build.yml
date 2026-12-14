@@ -33,7 +33,7 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run check
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-        timeout-minutes: 10
+        timeout-minutes: 25 # the Windows suite passed 10 minutes at v0.0.19 (IKE-332: V1-1 to V1-7 added tests); the ci leg takes about 8
       - name: Build the signed installer
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
