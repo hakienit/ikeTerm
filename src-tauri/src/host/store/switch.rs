@@ -796,7 +796,7 @@ mod tests {
 
     #[test]
     fn a_voided_row_takes_no_approval_from_a_put_and_only_the_approval_write_lifts_it() {
-        let (s, d) = open("approve");
+        let (s, d) = open("void-approve");
         let m = monitor("hm-a", Some("h1"));
         s.monitor_put(&m, false).unwrap();
         s.fence_record("none", "unfenced").unwrap();

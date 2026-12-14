@@ -101,6 +101,26 @@ pub(super) static KICK_FIRST_MS: std::sync::atomic::AtomicU64 = std::sync::atomi
 #[cfg(test)]
 pub(super) static KICK_LOCK: Mutex<()> = Mutex::new(());
 
+/// Tests: holds `KICK_LOCK`, sets the first wait, and sets it back (also when the test panics, so no later test inherits it).
+#[cfg(test)]
+pub(super) struct KickBase(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+#[cfg(test)]
+impl KickBase {
+    pub(super) fn set(ms: u64) -> KickBase {
+        let held = KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        KICK_FIRST_MS.store(ms, Ordering::Relaxed);
+        KickBase(held)
+    }
+}
+
+#[cfg(test)]
+impl Drop for KickBase {
+    fn drop(&mut self) {
+        KICK_FIRST_MS.store(0, Ordering::Relaxed);
+    }
+}
+
 fn kick_first() -> Duration {
     #[cfg(test)]
     if KICK_FIRST_MS.load(Ordering::Relaxed) != 0 {

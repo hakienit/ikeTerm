@@ -181,11 +181,15 @@ fn a_push_that_is_approved_and_has_begun_is_not_cancelled_by_the_stop() {
     let a = WfRunStart { workflow: "wf-push".into(), task: "Fix the login".into(), ticket: "IKE-9".into(), cwd: repo.work.clone(), runtime: Some("fake".into()), ..Default::default() };
     let r = t.wfrun_start_by(&a, &Decider::by("rule:hm-1")).unwrap();
     let shown = the_gate(&t, &r);
+    // the engine is held off the run: a push that ends fast must not let the run finish (`done`) before the stop under test reaches it
+    super::engine::PAUSED_RUNS.lock().unwrap().push(r.id.clone());
+    drop(t.sched.lock().unwrap_or_else(|e| e.into_inner()));
     assert_eq!(t.gate_decide(&bound(&shown), CLIENT_DESKTOP).unwrap().state, GateState::Approved);
     let out = t.automatic_stop_and_wait(&super::switch::Stopper::Cli).unwrap();
     assert_eq!(out.state.failed, 0);
     assert_eq!(t.wfrun_get(&r.id).unwrap().end_reason.as_deref(), Some("stop"), "the run is ended by the stop");
     pushed_or_failed(&t, &shown.id);
+    super::engine::PAUSED_RUNS.lock().unwrap().retain(|x| x != &r.id);
     let p = push_of(&t, &shown.id);
     assert!(p.url.is_some() && p.error.is_none(), "the push went to its end: {:?}", p.error);
     assert_eq!(gate(&t, &shown.id).state, GateState::Approved, "the stop leaves an approved gate as it is");

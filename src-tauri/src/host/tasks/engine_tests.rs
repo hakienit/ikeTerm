@@ -1770,8 +1770,7 @@ fn a_start_racing_the_stop_leaves_no_blocked_run_going_in_50_repeats() {
 /// ends a run that waits `cancelled` and counts it.
 #[test]
 fn a_state_that_cannot_be_read_makes_the_next_step_wait_and_never_fail_the_run_and_the_kick_or_the_sweep_then_goes_on() {
-    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    super::switch::KICK_FIRST_MS.store(40, std::sync::atomic::Ordering::Relaxed);
+    let _one = super::switch::KickBase::set(40);
     let (t, log, d) = rig("stop-unread");
     unfenced(&d);
     two_stage_flows(&t);
@@ -1803,16 +1802,14 @@ fn a_state_that_cannot_be_read_makes_the_next_step_wait_and_never_fail_the_run_a
     let out = stop_all(&t);
     assert_eq!((out.state.ended, out.state.failed), (1, 0));
     assert_eq!(t.wfrun_get(&again.id).unwrap().state, WfState::Cancelled);
-    super::switch::KICK_FIRST_MS.store(0, std::sync::atomic::Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
 fn the_delayed_kick_is_one_for_a_run_and_backs_off_up_to_five_minutes() {
-    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = super::switch::KickBase::set(60_000);
     let (t, _log, d) = rig("kick");
     let seen = |t: &Tasks| t.switch.kicks.lock().unwrap().get("wr-x").cloned();
-    super::switch::KICK_FIRST_MS.store(60_000, std::sync::atomic::Ordering::Relaxed);
     t.kick_later("wr-x");
     assert_eq!(seen(&t), Some((Duration::from_secs(120), true)), "one is waiting, the next wait is doubled");
     t.kick_later("wr-x");
@@ -1882,6 +1879,9 @@ fn while_stopped_a_resume_works_for_a_run_by_hand_and_not_for_one_that_is_not_an
     let held = t.wfrun_get(&rule.id).unwrap();
     assert_eq!((held.state, held.decided_by.as_str(), held.end_reason.as_deref()), (WfState::Cancelled, "rule:hm-1", Some("stop")));
     t.automatic_rearm("desktop").unwrap();
+    // the cancelled step's agent ends on its own time: a resume is refused while it is still stopping
+    let step = task_of(&t, &rule.id, "s1", "a");
+    wait_for("the cancelled step's agent to end", || t.store.executions_of(&step.id).unwrap().iter().all(|e| !matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)));
     let back = t.wfrun_resume(&rule.id, "desktop").unwrap();
     assert_eq!((back.state, back.decided_by.as_str(), back.end_reason), (WfState::Running, "rule:hm-1", None), "the code is cleared by the resume's own write");
     t.wfrun_cancel(&rule.id).unwrap();
@@ -2118,8 +2118,7 @@ impl RuntimeAdapter for Held {
 /// and the run goes on; before, the pass found it `new`, took it for going and waited for ever.
 #[test]
 fn a_fixer_made_while_the_state_could_not_be_read_is_started_when_it_can_and_the_run_goes_on() {
-    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    super::switch::KICK_FIRST_MS.store(40, Ordering::Relaxed);
+    let _one = super::switch::KickBase::set(40);
     let d = std::env::temp_dir().join(format!("iketerm-engine-fix-unread-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -2144,15 +2143,13 @@ fn a_fixer_made_while_the_state_could_not_be_read_is_started_when_it_can_and_the
     wait_for("the run to go on by the kick", || run_state(&t, &run.id) != WfState::Running);
     let got = t.wfrun_get(&run.id).unwrap();
     assert_eq!((got.state, got.stages[0].round), (WfState::Done, 1), "the fixer ran, then the next round: {got:?}");
-    super::switch::KICK_FIRST_MS.store(0, Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(&d);
 }
 
 /// C-M2: a delayed kick that cannot read its run keeps its entry and schedules the next kick after the longer wait; it never strands the run.
 #[test]
 fn a_delayed_kick_that_cannot_read_its_run_keeps_its_entry_and_kicks_once_the_row_reads_again() {
-    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    super::switch::KICK_FIRST_MS.store(40, Ordering::Relaxed);
+    let _one = super::switch::KickBase::set(40);
     let (t, _log, d) = rig("kick-unread");
     let run = bare_run(&t, &d, "rule:hm-1");
     t.store.conn_for_tests().execute("UPDATE wf_runs SET trace = 'bad' WHERE id = ?1", [&run.id]).unwrap();
@@ -2164,19 +2161,16 @@ fn a_delayed_kick_that_cannot_read_its_run_keeps_its_entry_and_kicks_once_the_ro
     // the row reads again: the next kick reaches the run (the engine has no memory of it, so it is marked lost: it was reached)
     t.store.conn_for_tests().execute("UPDATE wf_runs SET trace = '{}' WHERE id = ?1", [&run.id]).unwrap();
     wait_for("the kick to reach the run", || run_state(&t, &run.id) != WfState::Running);
-    super::switch::KICK_FIRST_MS.store(0, Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(&d);
 }
 
 /// A run that is gone is the one read error that is no outage: its entry is forgotten.
 #[test]
 fn a_delayed_kick_for_a_run_that_is_gone_forgets_its_entry() {
-    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    super::switch::KICK_FIRST_MS.store(40, Ordering::Relaxed);
+    let _one = super::switch::KickBase::set(40);
     let (t, _log, d) = rig("kick-gone");
     t.kick_later("wr-gone");
     wait_for("the entry to go", || t.switch.kicks.lock().unwrap().is_empty());
-    super::switch::KICK_FIRST_MS.store(0, Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(&d);
 }
 
