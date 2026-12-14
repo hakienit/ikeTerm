@@ -2079,15 +2079,19 @@ fn a_second_cancel_of_a_task_stops_an_execution_the_first_did_not() {
     wait_going(&t, &run.id);
     let task = task_of(&t, &run.id, "s1", "a");
     // the first cancel got as far as the Task and no further
+    pause_run(&t, &run.id);
     t.store.conn_for_tests().execute("UPDATE tasks SET desired = 'cancelled', observed = 'cancelled' WHERE id = ?1", [&task.id]).unwrap();
     assert_eq!(t.get(&task.id).unwrap().executions[0].desired, ExecutionDesired::Running);
     t.cancel_task(&task.id).unwrap();
     assert_eq!(t.get(&task.id).unwrap().executions[0].desired, ExecutionDesired::Stopped, "the second cancel stops it");
     // and a third finds it asked already: no second request
+    wait_for("the stopped execution to exit", || t.get(&task.id).unwrap().executions[0].observed == ExecutionObserved::Exited);
     let before = t.get(&task.id).unwrap().executions[0].clone();
     t.cancel_task(&task.id).unwrap();
     assert_eq!(t.get(&task.id).unwrap().executions[0], before);
+    // the engine may already have failed the run because its step reads cancelled: the end is not what this test checks
     t.wfrun_cancel(&run.id).unwrap();
+    resume_run(&run.id);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -2298,7 +2302,9 @@ fn a_task_row_that_does_not_parse_or_a_task_with_no_execution_does_not_keep_the_
     wait_going(&t, &stuck.id);
     wait_going(&t, &fresh.id);
     let (stuck_task, fresh_task) = (task_of(&t, &stuck.id, "s1", "a"), task_of(&t, &fresh.id, "s1", "a"));
-    // the stuck step: its row does not parse and cannot be cancelled; the other is a Task that never got an Execution
+    // the stuck step: its row does not parse and cannot be cancelled; the other is a Task that never got an Execution (no pass may start it again)
+    pause_run(&t, &stuck.id);
+    pause_run(&t, &fresh.id);
     t.store.conn_for_tests().execute_batch(&format!(
         "UPDATE tasks SET grant_json = '{{' WHERE id = '{s}'; CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{s}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;
          DELETE FROM executions WHERE task_id = '{f}'; UPDATE tasks SET observed = 'new' WHERE id = '{f}';",
@@ -2314,6 +2320,8 @@ fn a_task_row_that_does_not_parse_or_a_task_with_no_execution_does_not_keep_the_
     t.reconcile();
     assert!(t.store.stop_leftovers().unwrap().is_empty());
     assert!(!t.automatic_rearm("desktop").unwrap().stopped, "the re-arm lifts after the restart");
+    resume_run(&stuck.id);
+    resume_run(&fresh.id);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -2328,12 +2336,14 @@ fn a_task_already_cancelled_whose_execution_was_never_asked_to_stop_is_stopped_b
     wait_going(&t, &run.id);
     let task = task_of(&t, &run.id, "s1", "a");
     // the owner's `cancel_task` got as far as the Task and failed at the Execution
+    pause_run(&t, &run.id);
     t.store.conn_for_tests().execute("UPDATE tasks SET desired = 'cancelled', observed = 'cancelled' WHERE id = ?1", [&task.id]).unwrap();
     assert_eq!(t.get(&task.id).unwrap().executions[0].desired, ExecutionDesired::Running);
     assert_eq!(t.store.task_ids_open_of_run(&run.id).unwrap(), std::slice::from_ref(&task.id), "by its Execution, not by the stored word of the Task");
     let out = stop_all(&t);
     assert_eq!((out.state.ended, out.state.failed), (1, 0));
     assert_eq!(t.get(&task.id).unwrap().executions[0].desired, ExecutionDesired::Stopped, "the agent was asked to stop");
+    resume_run(&run.id);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -2355,4 +2365,15 @@ fn two_stuck_steps_of_one_run_count_as_one_failed_run_and_one_left_for_the_rearm
     assert!(e.message.contains("1 ") || e.message.contains("1 runs") || e.message.contains("còn 1"), "{}", e.message);
     assert_eq!(t.store.stop_leftovers().unwrap().len(), 2, "two Tasks to cancel, one run to count");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Holds the engine off a run while a test changes its rows by SQL: no pass reads a half-made state (a pass that read a cancelled step would fail
+/// the run before the stop under test could end it). A pass that was already going is waited for through `sched`.
+fn pause_run(t: &Tasks, run: &str) {
+    super::engine::PAUSED_RUNS.lock().unwrap().push(run.to_string());
+    drop(t.sched.lock().unwrap_or_else(|e| e.into_inner()));
+}
+
+fn resume_run(run: &str) {
+    super::engine::PAUSED_RUNS.lock().unwrap().retain(|r| r != run);
 }

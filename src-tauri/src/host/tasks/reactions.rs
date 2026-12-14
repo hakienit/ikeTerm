@@ -986,7 +986,7 @@ mod stopped_tests {
 
     #[test]
     fn a_stopped_host_refuses_an_extension_run_before_the_hours_slot_and_the_key() {
-        let d = std::env::temp_dir().join(format!("iketerm-react-stopped-run-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("iketerm-react-stopped-hours-slot-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let log = EventLog::open(&d.join("events"), 1).unwrap();

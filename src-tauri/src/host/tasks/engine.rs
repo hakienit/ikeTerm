@@ -122,6 +122,10 @@ fn of_task(t: &Task) -> StepState {
     }
 }
 
+/// Tests: the runs the engine's passes leave alone (see `engine_pass`). Run ids are unique, so tests running side by side do not meet.
+#[cfg(test)]
+pub(super) static PAUSED_RUNS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// What a pass found about a step it wanted to start.
 enum Launch {
     Started,
@@ -608,6 +612,11 @@ impl Tasks {
     /// One pass over a run. See the module.
     pub(super) fn engine_pass(&self, run_id: &str) {
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        // Tests: a run a test is setting up by SQL is left alone by the engine until the test lets it go (no pass may read a half-made state)
+        #[cfg(test)]
+        if PAUSED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|r| r == run_id) {
+            return;
+        }
         // A host that is going down leaves its runs as they are: the next host fails them (`reconcile_runs`).
         if self.host.is_stopping() {
             return;
