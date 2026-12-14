@@ -86,7 +86,7 @@ Ngoài phạm vi:
 - Mỗi lệnh của host có một vai trong một `match` đầy đủ (`host/roles.rs`): thêm lệnh mà không gán vai thì không biên dịch được.
 - Ba vai:
   - **Desktop đã chứng minh:** mọi lệnh. Chứng minh bị xóa khóa thì quyền mất ngay, kể cả đầu ra terminal và nội dung cổng push đang đẩy tới nó.
-  - **Chỉ token (không chứng minh):** chỉ đọc. `spawn`, `write`, `kill`, `attach`, `shutdown`, hủy việc, đọc log và `task.get` đều cần chứng minh. Mọi đường đẩy có cùng vai với đường kéo: `task.watch` bỏ phần `push` của cổng cho kết nối chưa chứng minh.
+  - **Chỉ token (không chứng minh):** chỉ đọc ngoại trừ `automatic.stop` (V1-7, mục FR-H5). `spawn`, `write`, `kill`, `attach`, `shutdown`, hủy việc, đọc log và `task.get` đều cần chứng minh. Mọi đường đẩy có cùng vai với đường kéo: `task.watch` bỏ phần `push` của cổng cho kết nối chưa chứng minh.
   - **Hook của một lần chạy:** chỉ `runtime.event`, chỉ cho lần chạy của nó.
 - Hook không còn đọc `host.json` hay token đầy đủ. Mỗi lần chạy có một credential ngẫu nhiên 128 bit, đặt trong biến `IKETERM_HOOK_CREDENTIAL` của đúng lần chạy đó, chết khi lần chạy kết thúc hay host khởi động lại, không vào log, sự kiện, argv hay danh sách phiên. Một request không đặt được biến `IKETERM_*`.
 - Giao thức giữ `PROTO` 1; cap `roles` báo host có vai. Desktop mới với host cũ vẫn chạy và Cài đặt cảnh báo host chưa có vai; Desktop cũ (từ 0.0.15) chứng minh ngay sau `hello` nên không mất gì với host mới. Run do host cũ mở có hook im lặng.
@@ -148,6 +148,9 @@ Ngoài phạm vi:
 - Hàng rào chặn lần chạy đọc và sửa tệp của host, và chỉ cho gọi các tên miền được phép.
 - Tên miền mặc định: `github.com`, `api.github.com`, `codeload.github.com`, `*.githubusercontent.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `crates.io`, `static.crates.io`, `gitlab.com`.
 - `sandbox.get` trả thiết lập và lý do máy không có hàng rào. `sandbox.set` tắt hay bật hàng rào, đổi tên miền, và bật "Chỉ chạy khi có hàng rào". Thiết lập nằm trong `sandbox.json`.
+- `automatic.get` (V1-7): bất kỳ kết nối đã qua `hello` đều đọc được; trả trạng thái dừng (đúng hay sai), từ bao lâu, qua kênh nào (dòng lệnh/điện thoại/Desktop), số lần chạy dừng được và không dừng được, có đang quét hay không, số lần chạy nối với Việc đang tạm dừng, và máy này có hàng rào hay không.
+- `automatic.stop` (V1-7, cap "automatic.stop"): chỉ kết nối chỉ-token (chứng minh không được) gọi được. Lệnh này là lệnh đầu tiên thay đổi trạng thái mà kết nối chỉ-token có quyền (mục FR-H3b). Dừng tất cả công việc tự bắt đầu, hủy những lần chạy của loại bị chặn, ghi trạng thái dừng và hàng loạt dữ liệu, trả trạng thái mới và danh sách lần chạy đang quét.
+- `automatic.rearm` (V1-7): chỉ Desktop đã chứng minh được chấp nhận bởi host gọi được. Bật trạng thái dừng lại, không ghi lại bất kỳ lần chạy hoặc quy tắc dành dụng nào, và trả trạng thái. Hành động này không khởi động bất cứ việc nào.
 - Máy không có hàng rào: Windows; Linux thiếu bubblewrap hoặc socat; Linux có AppArmor chặn user namespace lồng mà sandbox cần (Ubuntu 24.04 mặc định). Host thử đúng bước đó trước khi báo là có hàng rào.
 - Trên Windows, chỉ quy tắc Read và Edit của Claude Code có hiệu lực. Bash vẫn đọc và ghi được tệp của host.
 - "Chỉ chạy khi có hàng rào" bật thì host từ chối mọi lần chạy không có hàng rào, kèm lý do.

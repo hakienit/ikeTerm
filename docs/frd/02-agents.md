@@ -325,6 +325,18 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Hai nút cạnh "Xóa lần chạy". "Chạy tiếp từ bước hỏng" mở hộp xác nhận: giai đoạn chạy tiếp, các bước chạy lại, cách chạy (quyền, giới hạn, model), và nhắc rằng thay đổi của bước hỏng vẫn nằm trong thư mục, lần chạy khác dùng cùng thư mục có thể ghi đè. Bấm "Chạy tiếp" thì host chạy tiếp lần chạy cũ (FR-RT14). Nút này không hiện khi lần chạy bắt đầu với biến môi trường (đặt hay bỏ) hay account, còn blocker sau vòng sửa, hay host chưa ghi cách chạy. "Chạy lại từ đầu" mở hộp Chạy quy trình điền sẵn quy trình, việc, thư mục, ticket và cách chạy của lần chạy cũ; bấm Chạy thì tạo lần chạy mới. Quy trình cũ không còn trên host thì hộp không chọn quy trình nào thay, và báo người dùng chọn.
 - Test e2e: `Agents, Quy trình: a failed run goes on from its failed step after a confirm, or starts again from the start filled in (IKE-233)`
 
+**W7. Dừng và bật lại việc tự chạy**
+
+- Khi: Nút Dừng hoặc Bật lại trong Runs view, Tasks view, Monitor panel, Settings › Agent
+- Kết quả: Nút Dừng và Bật lại, hộp xác nhận mỗi nút, banner khi dừng (tiêu đề, khi nào, qua kênh nào, số lần chạy dừng được, không dừng được; dòng cuối cùng liệt kê những gì vẫn chạy và lần chạy nối với Việc). Dừng không yêu cầu chứng minh Desktop; bật lại chỉ cho Desktop đã được host chấp nhận.
+- Test e2e: `a stopped host draws the banner with the title, since when, the channel, the counts and the re-arm button, and no stop button`; `re-arm asks one confirm, sends nothing on Hủy, and sends the command once on Bật lại, after which the banner goes and the stop button is back`
+
+**W8. Lần chạy bị công tắc dừng**
+
+- Khi: Lần chạy trong Runs view, có reason code "stop"
+- Kết quả: Dòng Đã hủy; dòng bị công tắc dừng dưới nó (cả trên hàng dòng và trong trang chi tiết)
+- Test e2e: `a run with the stop's reason code shows Đã hủy and, under it, bị công tắc dừng; a run without the code shows nothing extra`
+
 ### FR-T. Việc: ticket và Bảng việc
 
 **T1. Danh sách hoặc Bảng**

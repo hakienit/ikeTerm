@@ -314,6 +314,18 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 - Kết quả: Host bản cũ bỏ trường webhook khi lưu. App đọc monitor host trả về và báo "Host … chưa nhận webhook: dừng host rồi mở lại ikeTerm để cập nhật.", không mở hộp cài.
 - Test e2e: `a host that predates webhooks drops the field, and the app says so instead of a setup that cannot work`
 
+**H8. Quy tắc bị hủy hiệu lực khi host có rào**
+
+- Khi: Monitor rule trong panel khi rule void (ruleVoid: "fence")
+- Kết quả: Dòng "Quy tắc mất hiệu lực: host đã được rào, duyệt lại" thay chỗ những dòng khác của rule void; nút Duyệt quy tắc không đổi, bấm duyệt lại
+- Test e2e: `a rule void for the fence says so, no other sentence changes, and Duyệt quy tắc approves it again`
+
+**H9. Chữ cảnh báo rủi ro còn lại**
+
+- Khi: Monitor row hoặc Setting › Agent khi host không rào được lần chạy
+- Kết quả: Dòng "Khi host không rào được lần chạy, một lần chạy có thể sửa tệp của chính host…" dưới rule chờ hoặc void, và cạnh công tắc "Cho chạy tự động khi không có hàng rào" trong Settings › Agent
+- Test e2e: `the residual text is in the row of a rule that waits or is void while the host does not fence, and in no other row`; `Settings > Agent shows the residual text beside the allow-unfenced option while sandbox_get says the host does not fence, and not while it fences`
+
 <!-- flows:end -->
 
 ## Giới hạn
