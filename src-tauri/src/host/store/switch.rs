@@ -132,6 +132,20 @@ fn sweep_count_in(c: &Connection) -> Result<u32, String> {
     c.query_row(&format!("SELECT COUNT(*) FROM wf_runs w WHERE {}", sweep_where()), [], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as u32).map_err(db_err)
 }
 
+/// The ids of `Store::stop_leftover_task_ids`, in the caller's connection or transaction (the re-arm counts them in its own).
+fn leftover_ids_in(c: &Connection) -> Result<Vec<String>, String> {
+    let mut st = c
+        .prepare(
+            "SELECT t.id FROM tasks t JOIN wf_runs w ON w.id = t.run_id WHERE w.state = 'cancelled' AND w.end_reason = ?1
+             AND (t.observed NOT IN ('succeeded', 'failed', 'cancelled')
+                  OR EXISTS (SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.observed IN ('starting', 'running') AND e.desired <> 'stopped'))
+             ORDER BY t.rowid",
+        )
+        .map_err(db_err)?;
+    let rows = st.query_map([STOP_REASON], |r| r.get(0)).map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
+}
+
 impl Store {
     /// Whether the host is stopped. An error means it could not be read: the caller refuses (`Tasks::refuse_stopped`).
     pub(in crate::host) fn guard_stopped(&self) -> Result<bool, String> {
@@ -173,22 +187,13 @@ impl Store {
 
     /// The step Tasks of runs the stop ended whose agent may still go: a Task that has not ended, or one with an Execution that is going and was
     /// not asked to stop (a cancel that stopped half way). By SQL alone. The sweep goes through them again, so a second stop reaches what the
-    /// first could not stop although its run is `cancelled` and no longer listed.
+    /// first could not stop although its run is `cancelled` and no longer listed. A leftover that cannot be stopped adds to `failed` on EVERY stop
+    /// and re-arm sweep: by design, it is a real failure each time.
     pub(in crate::host) fn stop_leftover_task_ids(&self) -> Result<Vec<String>, String> {
-        let c = self.conn.lock().unwrap();
-        let mut st = c
-            .prepare(
-                "SELECT t.id FROM tasks t JOIN wf_runs w ON w.id = t.run_id WHERE w.state = 'cancelled' AND w.end_reason = ?1
-                 AND (t.observed NOT IN ('succeeded', 'failed', 'cancelled')
-                      OR EXISTS (SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.observed IN ('starting', 'running') AND e.desired <> 'stopped'))
-                 ORDER BY t.rowid",
-            )
-            .map_err(db_err)?;
-        let rows = st.query_map([STOP_REASON], |r| r.get(0)).map_err(db_err)?;
-        rows.collect::<Result<_, _>>().map_err(db_err)
+        leftover_ids_in(&self.conn.lock().unwrap())
     }
 
-    /// The stop (V1-7 12.5 step 3), in ONE transaction: when `write_state` and the host is running, sets the state and appends the row
+    /// The stop (V1-7 12.5 step 3)    /// The stop (V1-7 12.5 step 3), in ONE transaction: when `write_state` and the host is running, sets the state and appends the row
     /// `automatic.stopped`; then reads the list of runs to end. When already stopped it writes nothing (D3). The audit row is never a reason to
     /// refuse a stop: when it cannot be written the transaction is run again without it and `audit_failed` says so. With `write_state` false
     /// (the re-arm's own sweep) a host that is running is not stopped and the list is empty.
@@ -229,7 +234,8 @@ impl Store {
         if !guard_in(&tx)?.stopped {
             return Ok(Rearmed::Running);
         }
-        let left = sweep_count_in(&tx)?;
+        // runs the sweep would still end, plus the agents of runs it ended that may still go (same transaction as the switch)
+        let left = sweep_count_in(&tx)? + leftover_ids_in(&tx)?.len() as u32;
         if left > 0 {
             return Ok(Rearmed::Left(left));
         }

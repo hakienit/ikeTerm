@@ -2260,3 +2260,29 @@ fn the_wires_stop_answers_with_the_counts_from_before_its_own_sweep() {
     assert_eq!((after.ended, after.failed), (0, 1), "the sweep's own failure arrives later");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// The re-arm counts the agents of runs the stop ended: while a step agent of an ended-by-stop run cannot be stopped it refuses with the count and
+/// the host stays stopped; once the agent is stopped (its own retry sweep does it) the re-arm works.
+#[test]
+fn the_rearm_refuses_while_the_agent_of_a_run_the_stop_ended_cannot_be_stopped() {
+    let (t, log, d) = rig("rearm-leftover");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let run = start_by(&t, &d, "wf-hang", "rule:hm-1");
+    wait_going(&t, &run.id);
+    let task = task_of(&t, &run.id, "s1", "a");
+    t.store.conn_for_tests().execute_batch(&format!("CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", task.id)).unwrap();
+    let out = stop_all(&t);
+    assert_eq!((out.state.ended, out.state.failed), (0, 1));
+    assert_eq!(t.wfrun_get(&run.id).unwrap().state, WfState::Cancelled, "ended, and no longer listed");
+    let e = t.automatic_rearm("desktop").unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    assert!(e.message.contains("khởi động lại host") || e.message.contains("restart the host"), "{}", e.message);
+    assert!(e.message.contains('1'), "the count is in the text: {}", e.message);
+    assert!(t.automatic_get().unwrap().stopped, "the host stays stopped");
+    assert_eq!(events_of(&log, "automatic.rearm_refused"), [json!({ "left": 1 })]);
+    t.store.conn_for_tests().execute_batch("DROP TRIGGER stuck_task;").unwrap();
+    assert!(!t.automatic_rearm("desktop").unwrap().stopped, "the agent is stopped by the re-arm's own sweep: it works");
+    assert_eq!(t.task(&task.id).unwrap().observed, TaskObserved::Cancelled);
+    let _ = std::fs::remove_dir_all(&d);
+}
