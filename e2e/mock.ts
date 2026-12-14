@@ -198,6 +198,10 @@ export type Fake = {
   automaticStopError?: string;
   /** V1-7: why `automatic_rearm` refuses (the audit key's refusal, for one). The call is still recorded. */
   automaticRearmError?: string;
+  /** V1-7: makes `desktop_status` reject with this text (the Desktop cannot be told who it is to the host). */
+  desktopStatusError?: string;
+  /** V1-7: `automatic_stop` answers this many milliseconds late, by host id; each answer is logged in `state.automaticAnswered` (host ids, in order). */
+  automaticStopDelayMs?: Record<string, number>;
   /** V1-7: fields the answer of `automatic_stop` takes beside "stopped" (`sweeping: true` with `ended`, for one). */
   automaticStopPatch?: { ended?: number; failed?: number; sweeping?: boolean; channel?: string };
   /** IKE-277 (H5, 8.6): `pty_spawn` is refused as a Desktop the host has not accepted is, with the text Rust gives (Vietnamese). */
@@ -1312,6 +1316,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return { events: withIds, days, head: all.at(-1)?.seq ?? 0 };
       },
       desktop_status: () => {
+        if (state.desktopStatusError) throw state.desktopStatusError;
         state.desktop ??= { state: "accepted", keys: [{ publicKey: "me", label: "Mac", accepted: true, addedAt: "2026-12-07T00:00:00Z" }], me: "me" };
         return state.desktop;
       },
@@ -1321,9 +1326,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (s && "error" in s) throw s.error;
         return s ? { ended: 0, failed: 0, sweeping: false, fenced: true, pausedLinked: 0, ...s } : null;
       },
-      automatic_stop: (a) => {
+      automatic_stop: async (a) => {
         if (state.automaticStopError) throw state.automaticStopError;
         const key = a.hostId ?? "local";
+        const late = state.automaticStopDelayMs?.[key];
+        if (late) await new Promise((r) => setTimeout(r, late));
+        (state.automaticAnswered ??= []).push(key);
         const cur = state.automatic?.[key];
         if (!cur || "error" in cur) throw "this host has no kill switch";
         const next = {

@@ -446,7 +446,7 @@ function automatic(r, may) {
   b.textContent = "Dừng việc tự chạy";
   b.addEventListener("click", () =>
     ask({
-      lead: "Dừng mọi việc tự chạy của host (quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp)? Lần chạy chúng đã bắt đầu sẽ bị dừng; lần chạy gắn với Việc vẫn chạy. ",
+      lead: "Dừng mọi việc tự chạy của host (quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp)? Lần chạy chúng đã bắt đầu sẽ bị dừng; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại. ",
       title: "",
       ok: "Dừng",
       send: { kind: "stop" },

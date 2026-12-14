@@ -5,8 +5,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ConfirmHost";
-import { unaccepted, type DesktopStatus } from "@/components/SandboxGuard";
 import { acceptedBy, bannerLine, bannerShown, localTime, stopShown, SWEEP_POLL_MS, sweepExpired, words, type AutomaticView } from "@/lib/automaticStop";
+import { unaccepted, type DesktopStatus } from "@/lib/desktopStatus";
 import { automaticGet, automaticRearm, automaticStop, hostArgs } from "@/lib/hostMonitors";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
@@ -26,6 +26,8 @@ function useAutomaticStop(hostId: string, refresh: string | number | undefined, 
   /** The host still said "sweeping" after the bound: the read stops, and the banner says so until a new read (focus, refresh) starts it again. */
   const [gaveUp, setGaveUp] = useState(false);
   const live = useRef(hostId);
+  /** Counts the answers applied: a read that started before a newer one, or before an action's answer, is ignored when it comes back. */
+  const seq = useRef(0);
   const sharedReload = useRef(shared?.reload);
   // first among the effects, so that every read below sees the host and the list's reader of this render
   useEffect(() => {
@@ -38,9 +40,11 @@ function useAutomaticStop(hostId: string, refresh: string | number | undefined, 
   const read = useCallback(() => {
     if (sharedReload.current) return sharedReload.current();
     const id = hostId;
+    const n = ++seq.current;
+    const fresh = () => live.current === id && seq.current === n;
     automaticGet(id).then(
-      (state) => live.current === id && setOwn({ phase: "ready", state }),
-      (e) => live.current === id && setOwn({ phase: "error", error: String(e) }),
+      (state) => fresh() && setOwn({ phase: "ready", state }),
+      (e) => fresh() && setOwn({ phase: "error", error: String(e) }),
     );
   }, [hostId]);
   const readDesk = useCallback(() => {
@@ -83,9 +87,13 @@ function useAutomaticStop(hostId: string, refresh: string | number | undefined, 
 
   /** Runs one action: its answer is shown at once, then the host is read again. A refusal is the host's own words, in a toast. */
   async function act<T>(call: () => Promise<T>, apply: (r: T) => AutomaticView) {
+    const id = hostId;
     setBusy(true);
     try {
       const r = await call();
+      // the host in view may have changed while the call went on: its answer is not this host's
+      if (live.current !== id) return false;
+      seq.current++;
       setOwn(apply(r));
       read();
       return true;
@@ -145,10 +153,11 @@ export function AutomaticStopBanner({
     (next.current === "stop" ? stopRef : rearmRef).current?.focus();
     next.current = null;
   }, [stopped]);
-  if (a.view.phase === "error" || (a.gaveUp && a.view.phase === "ready" && a.view.state?.sweeping)) {
+  if (a.view.phase === "error") {
     return (
       <p role="note" className="text-xs text-state-error" data-testid="automatic-stop-error">
-        {w.unreadable(a.view.phase === "error" ? a.view.error : w.sweepLate)}
+        {label ? `${label}: ` : ""}
+        {w.unreadable(a.view.error)}
       </p>
     );
   }
@@ -185,7 +194,12 @@ export function AutomaticStopBanner({
         </AlertTitle>
         <AlertDescription className="flex flex-col gap-2 text-xs">
           <span>{w.body}</span>
-          <span data-testid="automatic-stop-line">{bannerLine(state, localTime, tr)}</span>
+          {a.gaveUp && state.sweeping ? (
+            // the host is still stopped: only the counts are late, so the banner and its button stay
+            <span data-testid="automatic-stop-late">{w.sweepLate}</span>
+          ) : (
+            <span data-testid="automatic-stop-line">{bannerLine(state, localTime, tr)}</span>
+          )}
           <span className="flex flex-wrap items-center gap-2">
             <Button ref={rearmRef} type="button" size="sm" data-testid="automatic-stop-rearm" disabled={off} onClick={() => void onRearm()}>
               {w.rearm}

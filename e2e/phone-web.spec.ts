@@ -1290,9 +1290,7 @@ test("Phone page (V1-7 AC20): a 401 on the stop sends the phone back to pairing 
   expect(await page.evaluate(() => localStorage.getItem("ikt-phone-token"))).toBeNull();
 });
 
-test("Phone page (V1-7 AC20): with the stop offered, the Việc close form is unchanged: its body still has its five keys and no stop key", async ({
-  page,
-}) => {
+test("Phone page (V1-7 AC20): with the stop offered, the Việc close form is unchanged: its body still has its five keys and no stop key", async ({ page }) => {
   const h = hostOf({ automatic: "running", items: [viec({ id: "it-12", key: "VIEC-12", rev: 7 })] }, closed());
   await overviewTab(page, h);
   await row(page, "it-12").locator("button.viec-close").click();

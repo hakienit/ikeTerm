@@ -262,6 +262,9 @@ export function useHostMonitors(epoch: number) {
     setHostList((was) => (JSON.stringify(was) === JSON.stringify(hosts.current) ? was : hosts.current));
     for (const id of Object.keys(byHost.current)) if (!hosts.current.some((h) => h.id === id)) delete byHost.current[id];
     show();
+    // a host no longer connected keeps no kill switch to show: its banner goes with it
+    const alive = (id: string) => id === LOCAL_HOST || connected.includes(id);
+    setAutomatic((m) => (Object.keys(m).every(alive) ? m : Object.fromEntries(Object.entries(m).filter(([id]) => alive(id)))));
     await Promise.all(hosts.current.filter((h) => h.id === LOCAL_HOST || connected.includes(h.id)).map((h) => (void readAutomatic(h.id), one(h))));
   }, [one, readAutomatic]);
 

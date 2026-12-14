@@ -78,12 +78,20 @@ async function settingsCard(page: Page) {
 }
 
 /** The four places the switch is drawn (3.10 piece 1): the main views, not a start dialog. */
-const PLACES: { name: string; fake: Fake; open: (page: Page) => Promise<Locator> }[] = [
-  { name: "the Runs view", fake: {}, open: runsView },
-  { name: "the Tasks view", fake: { hostTasks: [] }, open: (p) => agents(p, "Task") },
-  { name: "the Monitor panel", fake: { hostMonitors: { local: [mon()] } } as Fake, open: monitorPanel },
-  { name: "the Settings card", fake: {}, open: settingsCard },
+const PLACES: { name: string; fake: Fake; open: (page: Page) => Promise<Locator>; own: boolean }[] = [
+  { name: "the Runs view", fake: {}, open: runsView, own: true },
+  { name: "the Tasks view", fake: { hostTasks: [] }, open: (p) => agents(p, "Task"), own: true },
+  // the Monitor panel's list is read by App from the start, so opening the panel asks nothing new
+  { name: "the Monitor panel", fake: { hostMonitors: { local: [mon()] } } as Fake, open: monitorPanel, own: false },
+  { name: "the Settings card", fake: {}, open: settingsCard, own: true },
 ];
+
+const reads = async (page: Page) => (await callsTo(page, "automatic_get")).length;
+/** Waits until the host's answer to `automatic_get` has been asked for and drawn (more than `since` reads, then two frames), so that a "nothing is drawn" check is not made too early. */
+async function answered(page: Page, since = 0) {
+  await expect.poll(() => reads(page)).toBeGreaterThan(since);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
 
 /** The local clock the page reads for an ISO time, as the banner writes it (the browser's own zone and locale). */
 const clock = (page: Page, iso: string) =>
@@ -164,8 +172,9 @@ for (const place of PLACES) {
 
     test("a host that has no switch (answers null) shows none of it and sends neither command", async ({ page }) => {
       await boot(page, { ...place.fake, automatic: { local: null } });
+      const before = await reads(page);
       const scope = await place.open(page);
-      await page.waitForTimeout(400);
+      await answered(page, place.own ? before : 0);
       await expect(scope.getByTestId("automatic-stop-banner")).toHaveCount(0);
       await expect(scope.getByTestId("automatic-stop")).toHaveCount(0);
       await expect(scope.getByTestId("automatic-stop-error")).toHaveCount(0);
@@ -445,6 +454,11 @@ test.describe("AC28: the void sentence and the residual-risk text", () => {
     await setFake(page, { automatic: { local: running({ fenced: false }) } });
     await page.evaluate(() => window.dispatchEvent(new Event("iketerm:hosts-changed")));
     await expect(panel.getByTestId("residual-risk")).toHaveCount(1, { timeout: 20_000 });
+    // the fence is back: the host says so, and the text leaves the row
+    await setFake(page, { automatic: { local: running({ fenced: true }) } });
+    await page.evaluate(() => window.dispatchEvent(new Event("iketerm:hosts-changed")));
+    await expect(panel.getByTestId("residual-risk")).toHaveCount(0, { timeout: 20_000 });
+    await expect(panel.getByRole("button", { name: "Duyệt quy tắc" })).toBeVisible();
   });
 
   test("Settings > Agent shows the residual text beside the allow-unfenced option while sandbox_get says the host does not fence, and not while it fences", async ({
@@ -472,5 +486,120 @@ test.describe("AC28: the void sentence and the residual-risk text", () => {
     const settings = await settingsCard(page);
     await expect(settings.getByRole("switch", { name: "Cho chạy tự động khi không có hàng rào" })).toBeVisible();
     await expect(settings.getByTestId("residual-risk")).toHaveCount(0);
+  });
+});
+
+test.describe("F1 follow-up: the Desktop's own state, the sweep limit, host switches and a host that drops", () => {
+  test("when desktop_status cannot be read both buttons stay disabled, and no sentence of a Desktop that was not accepted is made up", async ({ page }) => {
+    await boot(page, { automatic: { local: stopped() }, desktopStatusError: "host did not answer" });
+    const view = await runsView(page);
+    await expect(view.getByTestId("automatic-stop-banner")).toBeVisible();
+    await expect.poll(async () => (await callsTo(page, "desktop_status")).length).toBeGreaterThan(0);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await expect(view.getByTestId("automatic-stop-rearm")).toBeDisabled();
+    await expect(view.getByTestId("automatic-stop-unaccepted")).toHaveCount(0);
+    await expect(view.getByTestId("automatic-stop-error")).toHaveCount(0);
+    await view.getByTestId("automatic-stop-rearm").click({ force: true });
+    await expect(page.locator("[data-confirm]")).toHaveCount(0);
+    // the same for the stop button of a running host
+    await setFake(page, { automatic: { local: running() } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(view.getByTestId("automatic-stop")).toBeDisabled();
+    await expect(view.getByTestId("automatic-stop-unaccepted")).toHaveCount(0);
+    await view.getByTestId("automatic-stop").click({ force: true });
+    await expect(page.locator("[data-confirm]")).toHaveCount(0);
+    expect(await callsTo(page, "automatic_rearm")).toHaveLength(0);
+    expect(await callsTo(page, "automatic_stop")).toHaveLength(0);
+  });
+
+  test("a sweep the host never reports as done keeps the banner and its re-arm button after 5 minutes, says so under automatic-stop-late, and a window focus reads again", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await boot(page, { automatic: { local: stopped({ sweeping: true, ended: 0, failed: 0 }) } });
+    const view = await runsView(page);
+    const banner = view.getByTestId("automatic-stop-banner");
+    await expect(banner.getByTestId("automatic-stop-line")).toContainText("Đang dừng các lần chạy…");
+    await expect(view.getByTestId("automatic-stop-late")).toHaveCount(0);
+    // under the limit: still reading once a second
+    const r0 = await reads(page);
+    await page.clock.runFor(10_000);
+    expect(await reads(page)).toBeGreaterThan(r0);
+    // past the limit: only the counts line is replaced; the banner, its title and its button stay, and there is no error line
+    await page.clock.runFor(5 * 60_000 + 2_000);
+    await expect(view.getByTestId("automatic-stop-late")).toHaveText("host chưa báo xong việc dừng sau 5 phút");
+    await expect(banner).toContainText(WORDS.title);
+    await expect(banner.getByTestId("automatic-stop-rearm")).toBeEnabled();
+    await expect(view.getByTestId("automatic-stop-line")).toHaveCount(0);
+    await expect(view.getByTestId("automatic-stop-error")).toHaveCount(0);
+    // it gave up: the one-second read is off (the Monitor poll of App, every 15 s, may still read once in these 10 s)
+    const r1 = await reads(page);
+    await page.clock.runFor(10_000);
+    expect(await reads(page)).toBeLessThanOrEqual(r1 + 1);
+    // a window focus starts the read again, and the sweep words are back until the next limit
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(view.getByTestId("automatic-stop-line")).toContainText("Đang dừng các lần chạy…");
+    await expect(view.getByTestId("automatic-stop-late")).toHaveCount(0);
+    await page.clock.runFor(3_000);
+    expect(await reads(page)).toBeGreaterThan(r1 + 2);
+    // the host finishes: the counts
+    await setFake(page, { automatic: { local: stopped({ sweeping: false, ended: 4, failed: 0 }) } });
+    await page.clock.runFor(2_000);
+    await expect(view.getByTestId("automatic-stop-line")).toContainText("Đã dừng 4 lần chạy.");
+  });
+
+  test("Settings > Agent: a slow stop answer of host A that arrives after the picker moved to host B does not draw A's stopped state under B", async ({
+    page,
+  }) => {
+    await boot(page, {
+      hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+      automatic: { local: running(), h1: running() },
+      automaticStopDelayMs: { local: 1500 },
+    });
+    const settings = await settingsCard(page);
+    await expect(settings.getByTestId("automatic-stop")).toBeVisible();
+    await settings.getByTestId("automatic-stop").click();
+    await confirm(page, "Dừng");
+    // the stop of this machine is on its way: switch to the other host
+    const picker = settings.getByRole("combobox", { name: "Máy" });
+    await picker.click();
+    await page.getByRole("option", { name: "Build box" }).click();
+    await expect(picker).toContainText("Build box");
+    await expect(settings.getByTestId("automatic-stop")).toBeVisible();
+    // the answer of A comes while B is in view
+    await expect.poll(() => page.evaluate(() => (window as any).__fake.state.automaticAnswered ?? [])).toEqual(["local"]);
+    await page.waitForTimeout(500);
+    await expect(settings.getByTestId("automatic-stop-banner")).toHaveCount(0);
+    await expect(settings.getByTestId("automatic-stop")).toBeVisible();
+    await expect(settings.getByTestId("automatic-stop")).toBeEnabled();
+    // only the stop of A was sent, and A is stopped when it is in view again
+    expect((await callsTo(page, "automatic_stop")).map((c) => c.args)).toEqual([{}]);
+    await picker.click();
+    await page.getByRole("option", { name: "Máy này" }).click();
+    await expect(settings.getByTestId("automatic-stop-banner")).toBeVisible();
+    await expect(settings.getByTestId("automatic-stop-line")).toContainText("qua Desktop");
+  });
+
+  test("the Monitor panel draws no banner and no stop button for a host that is no longer connected, and keeps this machine's", async ({ page }) => {
+    await boot(page, {
+      hosts: [{ id: "h1", name: "Build box", destination: "me@build.example" }],
+      hostMonitors: { local: [mon()], h1: [mon({ id: "hm-2", name: "Remote bugs" })] },
+      automatic: { local: stopped(), h1: running() },
+    });
+    const panel = await monitorPanel(page);
+    await expect(panel.getByTestId("automatic-stop-banner")).toHaveCount(1);
+    await expect(panel.getByTestId("automatic-stop")).toHaveCount(1);
+    await expect(panel.getByTestId("automatic-stop")).toBeVisible();
+    // the connection to h1 is lost: the poll runs again and h1's switch goes with its connection
+    await setFake(page, { hostConn: { h1: { state: "lost" } } });
+    await page.evaluate(() => window.dispatchEvent(new Event("iketerm:hosts-changed")));
+    await expect(panel.getByTestId("automatic-stop")).toHaveCount(0);
+    await expect(panel.getByTestId("automatic-stop-banner")).toHaveCount(1);
+    await expect(panel.getByTestId("automatic-stop-banner")).toContainText(WORDS.title);
+    await expect(panel.getByTestId("automatic-stop-error")).toHaveCount(0);
+    // it comes back: the banner or the button is read again
+    await setFake(page, { hostConn: { h1: { state: "connected" } } });
+    await page.evaluate(() => window.dispatchEvent(new Event("iketerm:hosts-changed")));
+    await expect(panel.getByTestId("automatic-stop")).toHaveCount(1);
   });
 });

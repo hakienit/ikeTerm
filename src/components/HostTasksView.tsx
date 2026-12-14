@@ -119,7 +119,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
       </div>
       {w.connected && (
         // the stop cancels the Tasks of the runs it ends: a new cancelled one is the cue to read the switch again
-        <AutomaticStopBanner hostId={w.hostId} refresh={`${epoch}|${(w.allTasks ?? []).filter((t) => t.observed === "cancelled").length}`} />
+        <AutomaticStopBanner key={w.hostId} hostId={w.hostId} refresh={`${epoch}|${(w.allTasks ?? []).filter((t) => t.observed === "cancelled").length}`} />
       )}
       {w.error && <Alert variant="destructive">{w.error}</Alert>}
       {w.gates.map((g) => (
