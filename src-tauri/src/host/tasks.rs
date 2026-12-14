@@ -361,7 +361,8 @@ impl Tasks {
         self.store.task_list(q.observed, q.limit.unwrap_or(50), q.before.as_deref()).map(|v| v.into_iter().map(without_prompt).collect()).map_err(from_store)
     }
 
-    /// Cancels the Task now and asks every Execution that runs to stop. Cancelling a cancelled Task does nothing.
+    /// Cancels the Task now and asks every Execution that runs to stop. Cancelling a cancelled Task asks only an Execution that was not asked to stop
+    /// yet (a cancel that failed half way), and otherwise does nothing.
     pub fn cancel_task(&self, id: &str) -> Result<(), ErrorBody> {
         // Not while a run for this Task is being started: the start would pass its "not cancelled" check and spawn after the cancel looked.
         // The hooks never call this, so the lock cannot be waited on from inside a spawn.
@@ -1001,6 +1002,9 @@ impl Tasks {
         for e in &open {
             let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Lost), ended_at: Some(now_iso()), ..Default::default() }, "execution.lost");
         }
+        // and by SQL alone, whatever row did not parse above: no Execution that had not ended survives a restart, so a stop's leftover list (which
+        // reads Executions) is empty afterwards and a re-arm can lift
+        let _ = self.store.executions_lose_open();
         // A crash between a run's write and its Task's write left a Task `running` that no run backs: every Task is brought in line with its runs.
         let mut before = None;
         while let Ok(page) = self.store.task_list(Some(TaskObserved::Running), 100, before.as_deref()) {

@@ -1918,7 +1918,7 @@ fn the_rearm_ends_a_leftover_by_the_marked_cancel_and_refuses_with_the_count_whi
     let again = t.automatic_rearm("desktop").unwrap();
     assert!(!again.stopped, "the marked cancel needs no read of the row: {again:?}");
     assert_eq!(t.store.wfrun_get_state_for_tests(&b.id), Some("cancelled".to_string()));
-    assert!(!events_of(&log, "automatic.cleanup_failed").is_empty(), "the clean-up that could not read the row is logged, not counted");
+    assert!(!events_of(&log, "automatic.cleanup_failed").is_empty(), "the clean-up that could not read the row is logged; this run has no step agent left, so it is not counted failed");
     assert_eq!(events_of(&log, "automatic.rearmed").len(), 1);
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -2137,10 +2137,7 @@ fn a_fixer_made_while_the_state_could_not_be_read_is_started_when_it_can_and_the
     assert_eq!(t.store.task_of_run_step(&run.id, "s1", engine::FIXER, 0).unwrap().unwrap().observed, TaskObserved::New, "made, never started");
     assert_eq!(t.wfrun_get(&run.id).unwrap().state, WfState::Running, "a wait, not a failure");
     t.store.fail_guard_for_tests(false);
-    let end = Instant::now() + Duration::from_secs(15);
-    while run_state(&t, &run.id) == WfState::Running && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_for("the run to go on by the kick", || run_state(&t, &run.id) != WfState::Running);
     let got = t.wfrun_get(&run.id).unwrap();
     assert_eq!((got.state, got.stages[0].round), (WfState::Done, 1), "the fixer ran, then the next round: {got:?}");
     super::switch::KICK_FIRST_MS.store(0, Ordering::Relaxed);
@@ -2253,11 +2250,14 @@ fn the_wires_stop_answers_with_the_counts_from_before_its_own_sweep() {
     wait_going(&t, &run.id);
     let task = task_of(&t, &run.id, "s1", "a");
     t.store.conn_for_tests().execute_batch(&format!("UPDATE wf_runs SET trace = 'bad' WHERE id = '{}'; CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", run.id, task.id)).unwrap();
-    let answer = t.automatic_stop_spawned(Stopper::Cli).unwrap();
+    // the thread cannot be made, so the sweep runs inline: with the answer read AFTER the sweep it would say failed = 1 (and exit 0 at the CLI)
+    super::switch::SPAWN_FAILS.set(true);
+    let answer = t.automatic_stop_spawned(Stopper::Cli);
+    super::switch::SPAWN_FAILS.set(false);
+    let answer = answer.unwrap();
     assert_eq!((answer.state.failed, answer.state.ended, answer.ending, answer.state.sweeping), (0, 0, 1, true), "the answer is from before the sweep");
-    wait_for("the sweep to be done", || !t.automatic_get().unwrap().sweeping);
     let after = t.automatic_get().unwrap();
-    assert_eq!((after.ended, after.failed), (0, 1), "the sweep's own failure arrives later");
+    assert_eq!((after.ended, after.failed, after.sweeping), (0, 1, false), "the inline sweep is done and its failure is in the state, not in the answer");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -2284,5 +2284,75 @@ fn the_rearm_refuses_while_the_agent_of_a_run_the_stop_ended_cannot_be_stopped()
     t.store.conn_for_tests().execute_batch("DROP TRIGGER stuck_task;").unwrap();
     assert!(!t.automatic_rearm("desktop").unwrap().stopped, "the agent is stopped by the re-arm's own sweep: it works");
     assert_eq!(t.task(&task.id).unwrap().observed, TaskObserved::Cancelled);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Item 1: a step Task row that does not parse, a Task left `new` with no Execution: neither keeps the re-arm refused. A restart (`reconcile`) is a
+/// real way out: it marks the open Executions lost by SQL, whatever row does not parse.
+#[test]
+fn a_task_row_that_does_not_parse_or_a_task_with_no_execution_does_not_keep_the_rearm_refused_and_a_restart_clears_the_agent() {
+    let (t, _log, d) = rig("rearm-unparsed");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let (stuck, fresh) = (start_by(&t, &d, "wf-hang", "rule:hm-1"), start_by(&t, &d, "wf-hang", "rule:hm-2"));
+    wait_going(&t, &stuck.id);
+    wait_going(&t, &fresh.id);
+    let (stuck_task, fresh_task) = (task_of(&t, &stuck.id, "s1", "a"), task_of(&t, &fresh.id, "s1", "a"));
+    // the stuck step: its row does not parse and cannot be cancelled; the other is a Task that never got an Execution
+    t.store.conn_for_tests().execute_batch(&format!(
+        "UPDATE tasks SET grant_json = '{{' WHERE id = '{s}'; CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{s}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;
+         DELETE FROM executions WHERE task_id = '{f}'; UPDATE tasks SET observed = 'new' WHERE id = '{f}';",
+        s = stuck_task.id,
+        f = fresh_task.id
+    )).unwrap();
+    let out = stop_all(&t);
+    assert_eq!((out.state.ended, out.state.failed), (1, 1), "one run ended; the run with the agent it cannot stop is failed");
+    let e = t.automatic_rearm("desktop").unwrap_err();
+    assert!(e.message.contains('1'), "{}", e.message);
+    assert_eq!(t.store.stop_leftovers().unwrap().len(), 1, "only the Task with an agent is a leftover: the `new` one with no Execution is not");
+    // a restart: no Execution survives it, whatever row does not parse
+    t.reconcile();
+    assert!(t.store.stop_leftovers().unwrap().is_empty());
+    assert!(!t.automatic_rearm("desktop").unwrap().stopped, "the re-arm lifts after the restart");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Item 2: a Task the owner's cancel marked cancelled whose Execution was never asked to stop is cancelled for real by the stop, and is not
+/// reported as ended while its agent goes.
+#[test]
+fn a_task_already_cancelled_whose_execution_was_never_asked_to_stop_is_stopped_by_the_sweep() {
+    let (t, _log, d) = rig("stop-cancelled-task");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let run = start_by(&t, &d, "wf-hang", "rule:hm-1");
+    wait_going(&t, &run.id);
+    let task = task_of(&t, &run.id, "s1", "a");
+    // the owner's `cancel_task` got as far as the Task and failed at the Execution
+    t.store.conn_for_tests().execute("UPDATE tasks SET desired = 'cancelled', observed = 'cancelled' WHERE id = ?1", [&task.id]).unwrap();
+    assert_eq!(t.get(&task.id).unwrap().executions[0].desired, ExecutionDesired::Running);
+    assert_eq!(t.store.task_ids_open_of_run(&run.id).unwrap(), std::slice::from_ref(&task.id), "by its Execution, not by the stored word of the Task");
+    let out = stop_all(&t);
+    assert_eq!((out.state.ended, out.state.failed), (1, 0));
+    assert_eq!(t.get(&task.id).unwrap().executions[0].desired, ExecutionDesired::Stopped, "the agent was asked to stop");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Item 3: the counts are of RUNS. A parallel stage with two stuck steps is one failed run on the first stop, and the re-arm says 1.
+#[test]
+fn two_stuck_steps_of_one_run_count_as_one_failed_run_and_one_left_for_the_rearm() {
+    let (t, _log, d) = rig("stop-two-stuck");
+    unfenced(&d);
+    save(&t, "wf-par", vec![stage("s1", Arrangement::Parallel, &[("a", "qa", HANG), ("b", "qa", HANG)])]);
+    let run = start_by(&t, &d, "wf-par", "rule:hm-1");
+    wait_for("both steps to go", || going(&t, &run.id) == 2);
+    let (a, b) = (task_of(&t, &run.id, "s1", "a"), task_of(&t, &run.id, "s1", "b"));
+    t.store.conn_for_tests().execute_batch(&format!("CREATE TRIGGER stuck_a BEFORE UPDATE ON tasks WHEN NEW.id IN ('{}', '{}') BEGIN SELECT RAISE(ABORT, 'stuck'); END;", a.id, b.id)).unwrap();
+    let out = stop_all(&t);
+    assert_eq!((out.state.ended, out.state.failed), (0, 1), "one run, not two steps");
+    let again = stop_all(&t);
+    assert_eq!(again.state.failed, 2, "a leftover that cannot be stopped counts again on every stop, once for the run");
+    let e = t.automatic_rearm("desktop").unwrap_err();
+    assert!(e.message.contains("1 ") || e.message.contains("1 runs") || e.message.contains("còn 1"), "{}", e.message);
+    assert_eq!(t.store.stop_leftovers().unwrap().len(), 2, "two Tasks to cancel, one run to count");
     let _ = std::fs::remove_dir_all(&d);
 }

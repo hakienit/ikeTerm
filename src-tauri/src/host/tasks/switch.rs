@@ -158,6 +158,12 @@ thread_local! {
     pub(super) static LATE_STOP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
+// Tests: the thread of the wire's sweep cannot be made, so the sweep runs inline, before `automatic_stop_spawned` returns.
+#[cfg(test)]
+thread_local! {
+    pub(super) static SPAWN_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 // Tests: a rule is voided for the fence right after `rule_start` got its audit signer (S8).
 #[cfg(test)]
 thread_local! {
@@ -307,6 +313,9 @@ impl Tasks {
 
     /// The state the owner reads: whether, since when, through which channel and how many runs the stops of this period ended or could not end.
     pub fn automatic_get(&self) -> Result<AutomaticState, ErrorBody> {
+        // `sweeping` is read BEFORE the counts: a sweep adds its counts and only then lets go of its guard, so a reader that sees "not sweeping"
+        // has counts that are final (read after, a sweep that ended in between showed final "sweeping" with the counts from before it)
+        let sweeping = self.switch.sweeping.load(Ordering::SeqCst) > 0;
         let g = self.store.automatic_guard().map_err(from_store)?;
         let paused_linked = if g.stopped { self.store.linked_paused_count().map_err(from_store)? } else { 0 };
         Ok(AutomaticState {
@@ -315,7 +324,7 @@ impl Tasks {
             since: g.since,
             ended: g.ended,
             failed: g.failed,
-            sweeping: self.switch.sweeping.load(Ordering::SeqCst) > 0,
+            sweeping,
             paused_linked,
             fenced: fences(&run_state(self.store.dir())),
         })
@@ -340,10 +349,20 @@ impl Tasks {
     /// the counts to the stopped period and logs `automatic.stopped` when something happened. Returns what this sweep ended and could not end.
     fn stop_sweep(&self, who: &Stopper, first: bool, runs: &[String]) -> (u32, u32) {
         let (mut ended, mut failed) = (0u32, 0u32);
-        // first, what an EARLIER sweep could not stop: its run is ended and no longer listed, its agent may go. Not counted ended again; a failure
-        // is counted failed again (the owner reads it as still not done). Before the loop, so this sweep's own failures are not counted twice.
-        match self.store.stop_leftover_task_ids() {
-            Ok(ids) => failed += ids.iter().filter(|tid| self.cancel_task(tid).is_err()).count() as u32,
+        // first, what an EARLIER sweep could not stop: its run is ended and no longer listed, its agent may go. Not counted ended again; a failure is
+        // counted failed again, once for each RUN (the count is of runs, like the one of `wfrun_end`), and it adds to `failed` on every stop and
+        // re-arm sweep: by design, it is a real failure each time. Before the loop, so this sweep's own failures are not counted twice. The counts
+        // reach the state once, at the end of the sweep, so the command line's `ending` (from `done`) never sees them while the sweep goes.
+        match self.store.stop_leftovers() {
+            Ok(left) => {
+                let mut stuck: std::collections::HashSet<String> = Default::default();
+                for (task, run) in left {
+                    if self.cancel_task(&task).is_err() {
+                        stuck.insert(run);
+                    }
+                }
+                failed += stuck.len() as u32;
+            }
             Err(_) => failed += 1,
         }
         for id in runs {
@@ -409,12 +428,20 @@ impl Tasks {
         let (first, runs) = (w.first, w.runs);
         let work = Arc::new(Mutex::new(Some((guard, who, runs))));
         let (me, slot) = (self.clone(), work.clone());
-        let spawned = std::thread::Builder::new().name("stop-sweep".into()).spawn(move || {
-            let job = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-            if let Some((_guard, who, runs)) = job {
-                me.stop_sweep(&who, first, &runs);
-            }
-        });
+        #[cfg(test)]
+        let cannot = SPAWN_FAILS.get();
+        #[cfg(not(test))]
+        let cannot = false;
+        let spawned = if cannot {
+            Err(std::io::Error::other("no thread"))
+        } else {
+            std::thread::Builder::new().name("stop-sweep".into()).spawn(move || {
+                let job = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some((_guard, who, runs)) = job {
+                    me.stop_sweep(&who, first, &runs);
+                }
+            })
+        };
         if spawned.is_err() {
             let job = work.lock().unwrap_or_else(|e| e.into_inner()).take();
             if let Some((_guard, who, runs)) = job {

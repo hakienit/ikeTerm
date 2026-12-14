@@ -450,8 +450,9 @@ impl Tasks {
 
     /// The one end of a running run by a cancel. With no mark it is the owner's (`wfrun_cancel_by`): an error when the run is not there or has ended
     /// already. With a mark it is the kill switch's sweep (V1-7): the order is reversed so one unreadable row cannot make the stop permanent. The
-    /// cancel by id comes first and needs no read of the run; the steps' and Tasks' clean-up, which reads it, is best effort and a failure is only
-    /// logged; `Ok(false)` is a run the sweep must leave (it ended meanwhile, was linked or the host was re-armed). The mark takes the stop-class
+    /// cancel by id comes first and needs no read of the run; the steps' and Tasks' clean-up, which reads it, is best effort for the owner's cancel;
+    /// for the sweep a step that could not be cleaned up (its agent may still go) is `Err`, so the run is counted failed and not ended (S-M1);
+    /// `Ok(false)` is a run the sweep must leave (it ended meanwhile, was linked or the host was re-armed). The mark takes the stop-class
     /// signer, which goes through an unusable key.
     pub(super) fn wfrun_end(&self, id: &str, by: &str, mark: Option<StopMark<'_>>) -> Result<bool, ErrorBody> {
         // a stop is written even with the key unusable (unchained); the key is asked before `sched` (9.9)
@@ -504,7 +505,9 @@ impl Tasks {
                         Ok(t) => match t.observed {
                             TaskObserved::Succeeded => state = StepState::Succeeded,
                             TaskObserved::Failed => state = StepState::Failed,
-                            TaskObserved::Cancelled => {}
+                            // a Task cancelled already (the owner's cancel) may have an Execution that was never asked to stop: `cancel_task`
+                            // re-stops only such an Execution, so it is called for it too
+                            TaskObserved::Cancelled => left += self.cancel_task(&t.id).is_err() as u32,
                             _ => left += self.cancel_task(&t.id).is_err() as u32,
                         },
                         Err(_) => left += 1,

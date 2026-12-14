@@ -845,6 +845,11 @@ fn floor_allows(conn: &Connection, done: usize, known: usize) -> Result<(), Stri
 }
 
 impl Store {
+    /// A store over an opened connection (the one place the test-only fields are set).
+    fn from_conn(conn: Connection, dir: &Path) -> Store {
+        Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), #[cfg(test)] guard_fails: Default::default(), #[cfg(test)] guard_row_fails: Default::default() }
+    }
+
     /// Opens `host.db` in `dir`, creating it and bringing it up to date. A database made by a newer host is refused, not touched, unless the floor it records is one this host meets (see above `MIGRATIONS`).
     pub fn open(dir: &Path) -> Result<Store, String> {
         Store::open_steps(dir, MIGRATIONS)
@@ -876,7 +881,7 @@ impl Store {
             tx.pragma_update(None, "user_version", i + 1).map_err(db_err)?;
             tx.commit().map_err(db_err)?;
         }
-        Ok(Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), #[cfg(test)] guard_fails: Default::default(), #[cfg(test)] guard_row_fails: Default::default() })
+        Ok(Store::from_conn(conn, dir))
     }
 
     /// V1-7 P4: `host.db` of `dir`, only when it exists and is a store of this build's version. It makes no file or folder, never migrates and
@@ -914,7 +919,7 @@ impl Store {
                 match now.cmp(&steps.len()) {
                     std::cmp::Ordering::Less => Err(OpenRefused::Older),
                     std::cmp::Ordering::Greater => Err(OpenRefused::Newer),
-                    std::cmp::Ordering::Equal => Ok(Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), #[cfg(test)] guard_fails: Default::default(), #[cfg(test)] guard_row_fails: Default::default() }),
+                    std::cmp::Ordering::Equal => Ok(Store::from_conn(conn, dir)),
                 }
             }
         }
