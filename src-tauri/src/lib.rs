@@ -73,14 +73,16 @@ fn forget_hook_env() {
     }
 }
 
+/// The data folder of an `iketerm-host` call: `--data-dir`, else `~/.iketerm` (`HOME`, then `USERPROFILE`). `run` and `stop-automatic` both take it from
+/// here, so the stop without `--data-dir` reaches the host that `run` without it started (V1-7 AC7).
+pub(crate) fn host_data_dir(args: &[String], home: Option<std::ffi::OsString>, userprofile: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    args.iter().position(|a| a == "--data-dir").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from).or_else(|| home.or(userprofile).map(|h| std::path::PathBuf::from(h).join(".iketerm")))
+}
+
 /// What `iketerm-host` does (no GUI): `run [--data-dir <dir>] ...` is the host in this process, as `iketerm --host` is; `proxy` joins stdio to
 /// the host of this machine (started when none runs); `version` prints the version. Its exit code. The data folder is `--data-dir`, else `~/.iketerm`.
 pub fn host_cli(args: Vec<String>) -> i32 {
-    let dir = || {
-        args.iter().position(|a| a == "--data-dir").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from).or_else(|| {
-            std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| std::path::PathBuf::from(h).join(".iketerm"))
-        })
-    };
+    let dir = || host_data_dir(&args, std::env::var_os("HOME"), std::env::var_os("USERPROFILE"));
     match args.first().map(String::as_str) {
         // `--host` too: `ensure_host` starts any binary as `<exe> --host --data-dir <dir>`
         Some("run" | "--host") => {

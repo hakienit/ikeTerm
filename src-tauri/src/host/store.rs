@@ -454,6 +454,9 @@ pub struct Store {
     /// Tests: makes `guard_stopped` fail, as a store that cannot be read would (V1-7). The stop's own writes do not look at it.
     #[cfg(test)]
     guard_fails: std::sync::atomic::AtomicBool,
+    /// Tests: `automatic_guard` (the owner's read of the state) fails, while the stop's own writes work.
+    #[cfg(test)]
+    guard_row_fails: std::sync::atomic::AtomicBool,
 }
 
 /// What to change on an Execution; `None` leaves a field as it is.
@@ -873,7 +876,7 @@ impl Store {
             tx.pragma_update(None, "user_version", i + 1).map_err(db_err)?;
             tx.commit().map_err(db_err)?;
         }
-        Ok(Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), #[cfg(test)] guard_fails: Default::default() })
+        Ok(Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), #[cfg(test)] guard_fails: Default::default(), #[cfg(test)] guard_row_fails: Default::default() })
     }
 
     /// V1-7 P4: `host.db` of `dir`, only when it exists and is a store of this build's version. It makes no file or folder, never migrates and
@@ -901,7 +904,19 @@ impl Store {
         match done.cmp(&steps.len()) {
             std::cmp::Ordering::Less => Err(OpenRefused::Older),
             std::cmp::Ordering::Greater => Err(OpenRefused::Newer),
-            std::cmp::Ordering::Equal => Store::open_steps(dir, steps).map_err(|_| OpenRefused::Failed),
+            std::cmp::Ordering::Equal => {
+                // read-write for the stop's own writes, but never made (no CREATE: a file deleted since the check is not made again), no journal
+                // mode change and no step loop; the version is read again on THIS connection, so a store changed since the check is refused too
+                let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+                let conn = Connection::open_with_flags(&path, flags).map_err(|_| OpenRefused::Failed)?;
+                conn.pragma_update(None, "foreign_keys", true).map_err(|_| OpenRefused::Failed)?;
+                let now: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|_| OpenRefused::Failed)?;
+                match now.cmp(&steps.len()) {
+                    std::cmp::Ordering::Less => Err(OpenRefused::Older),
+                    std::cmp::Ordering::Greater => Err(OpenRefused::Newer),
+                    std::cmp::Ordering::Equal => Ok(Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), #[cfg(test)] guard_fails: Default::default(), #[cfg(test)] guard_row_fails: Default::default() }),
+                }
+            }
         }
     }
 
@@ -2436,7 +2451,9 @@ mod tests {
         ("host/store/items.rs", "item_pr_keep_in", "D-H (IKE-308): the pull request address a deleted run leaves on its Việc; written only from `delete_run`, no status, revision or decider"),
     ];
 
-    /// The writers that make their audit row in the same transaction: `(file, function)`.
+    /// The writers that make their audit row in the same transaction: `(file, function)`. `wfrun_cancel_marked` is on the list with one exception by
+    /// design: the kill switch's sweep (marked) may COMMIT the cancel without its row when the row cannot be written (`audit_failed`), because a
+    /// stop is never refused for its record; the owner's cancel (unmarked) fails with its row.
     const AUDITED: &[(&str, &str)] = &[
         ("host/store.rs", "gate_decide"),
         ("host/store.rs", "gate_decide_push"),
@@ -3232,6 +3249,23 @@ mod tests {
         assert_eq!(s.guard_stopped(), Ok(false));
         drop(s);
         assert_eq!(kept(&d), before);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Sec-4: opening for the stop changes no setting of the file: the journal mode stays as the owner's host left it (`open_steps` would set WAL).
+    #[test]
+    fn open_existing_changes_no_journal_mode_of_the_file() {
+        let d = dir("existing-journal");
+        drop(Store::open(&d).unwrap());
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            let mode: String = c.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0)).unwrap();
+            assert_eq!(mode, "delete");
+        }
+        let s = Store::open_existing(&d).expect("its own version opens");
+        let mode: String = s.conn_for_tests().query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        assert_eq!(mode, "delete", "the mode the file had");
+        drop(s);
         let _ = std::fs::remove_dir_all(&d);
     }
 

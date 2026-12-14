@@ -226,6 +226,7 @@ fn work(tasks: Weak<Tasks>, rx: Receiver<(Value, Of)>) {
 impl Tasks {
     /// Queues a workflow run's event for the extensions that react to it. Never waits: a full queue drops it.
     pub(super) fn reaction(&self, event: Value) {
+        let event = self.stamped(event);
         let (kind, run) = (event["kind"].as_str().unwrap_or_default(), event["run"].as_str().unwrap_or_default().to_string());
         let of = {
             let mut runs = self.reactor.runs.lock().unwrap();
@@ -251,6 +252,15 @@ impl Tasks {
             }
             Err(TrySendError::Disconnected(_)) => {}
         }
+    }
+
+    /// V1-7: the one place that says an event was announced while the host was stopped, or could not say (every caller of `reaction` goes through it).
+    /// An event handled after re-arm is then dropped. The stamp goes to modules and not to the log.
+    pub(super) fn stamped(&self, mut event: Value) -> Value {
+        if !matches!(self.store.guard_stopped(), Ok(false)) {
+            event["stopped"] = json!(true);
+        }
+        event
     }
 
     /// A run that ended goes on (`wfrun_resume`): its reactions know again how it runs, and an extension that started it does not react to it.
@@ -350,13 +360,19 @@ impl Tasks {
         let looking = event["panel"].is_string() && event["action"].is_null();
         let writes = ext.permissions.level != "read" && !looking;
         let (me, ext2) = (self.me.clone(), ext.clone());
+        // the first refusal of this reaction: one `unattended.refused` line for the reaction, and the later ops that act answer the same words
+        let refused: Mutex<Option<String>> = Mutex::new(None);
         Box::new(move |req| {
             // V1-7: while the host is stopped, the ops that act answer the module with the stop's words; `read` and `log` still answer. A host
             // that is gone answers none of them.
             if let Some(op @ ("task" | "run" | "write" | "http")) = req["op"].as_str() {
+                if let Some(said) = refused.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                    return json!({ "error": said });
+                }
                 match me.upgrade() {
                     Some(t) => {
                         if let Err(e) = t.refuse_stopped(&format!("extension:{}", ext2.id), op) {
+                            *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.message.clone());
                             return json!({ "error": e.message });
                         }
                     }
@@ -937,6 +953,21 @@ mod stopped_tests {
     #[test]
     fn while_stopped_a_reaction_sends_no_request() {
         rig("http").refused_while_stopped(json!({ "op": "http", "method": "GET", "url": "https://example.com/secret-path" }), "http", "secret-path");
+    }
+
+    /// C-m5: one reaction that asks for several acting ops logs ONE refusal, and each op still answers the stop's words.
+    #[test]
+    fn while_stopped_a_reaction_that_asks_for_several_acting_ops_logs_one_refusal() {
+        let mut r = rig("once");
+        r.t.store.set_stopped_for_tests(true);
+        let want = json!({ "error": super::super::stopped_text() });
+        for req in [json!({ "op": "task", "title": "a", "prompt": "b" }), json!({ "op": "write", "path": "made.txt", "text": "y" }), json!({ "op": "run", "workflow": "wf-x", "task": "t" }), json!({ "op": "http", "method": "GET", "url": "https://example.com/" })] {
+            assert_eq!((r.ops)(&req), want, "{req}");
+        }
+        let refused = r.log.tail(0, 100).into_iter().filter(|e| e["type"] == "unattended.refused").count();
+        assert_eq!(refused, 1, "one line for the reaction, not one for each op");
+        assert!(!r.d.join("made.txt").exists());
+        let _ = std::fs::remove_dir_all(&r.d);
     }
 
     #[test]

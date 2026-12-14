@@ -1532,3 +1532,27 @@ fn root_with(r: &Rig, title: &str) -> Task {
     r.t.create(&NewTask { title: title.into(), prompt: "p".into(), cwd: r.repo.to_string_lossy().into_owned(), repo: None, legacy: None, grant: None }).unwrap()
 }
 
+
+/// V1-7 AC9 (e): closing a Việc is a stop-class action: the proven Desktop and a paired phone close one while the host is stopped.
+#[test]
+fn while_stopped_the_desktop_and_a_paired_phone_still_close_a_viec() {
+    let r = rig("close-stopped");
+    let (a, b) = (at(&r, ItemStatus::Doing), at(&r, ItemStatus::Doing));
+    let phone = r.t.store.phone_device_add("Pixel 7", "hash-b").unwrap();
+    r.t.store.set_stopped_for_tests(true);
+    let by_desktop = close(&r, &a).unwrap();
+    assert_eq!((by_desktop.status, by_desktop.decided_by.as_str()), (ItemStatus::Done, "desktop"));
+    let phone_by = format!("phone:{}", phone.id);
+    let by_phone = r.t.item_close_by(&b.id, &ItemDecider::raw(&phone_by, &phone.id), b.status, b.rev).unwrap();
+    assert_eq!((by_phone.status, by_phone.decided_by.as_str()), (ItemStatus::Done, phone_by.as_str()));
+}
+
+/// V1-7 AC9 (e): `task.cancel` works while the host is stopped.
+#[test]
+fn while_stopped_a_task_can_still_be_cancelled() {
+    let r = rig("cancel-stopped");
+    let task = r.t.create(&NewTask { title: "T".into(), prompt: "p".into(), cwd: r.d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    r.t.store.set_stopped_for_tests(true);
+    r.t.cancel_task(&task.id).unwrap();
+    assert_eq!(r.t.task(&task.id).unwrap().observed, TaskObserved::Cancelled);
+}

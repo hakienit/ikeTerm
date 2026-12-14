@@ -15,6 +15,8 @@ pub(in crate::host) enum Approved {
     Decided,
     /// The host is stopped and `by` is not by hand: nothing changed.
     Stopped,
+    /// The state could not be read, so it is not known whether the host is stopped: nothing changed (a failed UPDATE is an `Err`, not this).
+    Unread,
 }
 
 /// Whether the host is stopped, in the caller's connection or transaction.
@@ -34,11 +36,17 @@ pub(super) fn refuse_in(c: &Connection, by: &str) -> Result<(), String> {
 /// The word a run the stop ended carries in `wf_runs.end_reason` and in the `outcome` of its audit row.
 pub(in crate::host) const STOP_REASON: &str = "stop";
 
-/// Runs of the SWEEP predicate (PM P2b): going, not by hand (`by_hand`, as SQL: exact and case-sensitive, `substr` and not `LIKE`) and whose root
-/// Task is not linked to a Việc. `w` is the run. The pause, the step start check and the resume check block every run that is not by hand; only
-/// the sweep and its counts leave the linked ones out, so a linked run waits at its stage boundary and is never ended.
-const SWEEP_WHERE: &str = "w.state = 'running' AND w.decided_by <> 'desktop' AND substr(w.decided_by, 1, 5) <> 'plan:'
-    AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = w.task_id AND t.work_item_id IS NOT NULL)";
+/// The three SQL copies of the sweep rule are built from these two fragments (`w` is the run): a run that is not by hand (`by_hand`, as SQL:
+/// exact and case-sensitive, `substr` and not `LIKE`), and a run whose root Task is linked to a Việc.
+const NOT_BY_HAND: &str = "w.decided_by <> 'desktop' AND substr(w.decided_by, 1, 5) <> 'plan:'";
+const LINKED: &str = "EXISTS (SELECT 1 FROM tasks t WHERE t.id = w.task_id AND t.work_item_id IS NOT NULL)";
+
+/// Runs of the SWEEP predicate (PM P2b): going, not by hand and whose root Task is not linked to a Việc. The pause, the step start check and
+/// the resume check block every run that is not by hand; only the sweep and its counts leave the linked ones out, so a linked run waits at its
+/// stage boundary and is never ended.
+fn sweep_where() -> String {
+    format!("w.state = 'running' AND {NOT_BY_HAND} AND NOT {LINKED}")
+}
 
 /// What marks a run's end as the stop's: the channel word (the audit row's actor) and, for a phone, the device id.
 #[derive(Clone, Copy, Debug)]
@@ -114,14 +122,14 @@ fn guard_in(c: &Connection) -> Result<Guard, String> {
 
 /// The ids of the runs the sweep ends, oldest first. Only ids are read, so a row that does not parse is still listed.
 fn sweep_ids_in(c: &Connection) -> Result<Vec<String>, String> {
-    let mut st = c.prepare(&format!("SELECT w.id FROM wf_runs w WHERE {SWEEP_WHERE} ORDER BY w.rowid")).map_err(db_err)?;
+    let mut st = c.prepare(&format!("SELECT w.id FROM wf_runs w WHERE {} ORDER BY w.rowid", sweep_where())).map_err(db_err)?;
     let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
     rows.collect::<Result<_, _>>().map_err(db_err)
 }
 
 /// How many runs the sweep would end, by SQL alone.
 fn sweep_count_in(c: &Connection) -> Result<u32, String> {
-    c.query_row(&format!("SELECT COUNT(*) FROM wf_runs w WHERE {SWEEP_WHERE}"), [], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as u32).map_err(db_err)
+    c.query_row(&format!("SELECT COUNT(*) FROM wf_runs w WHERE {}", sweep_where()), [], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as u32).map_err(db_err)
 }
 
 impl Store {
@@ -136,6 +144,10 @@ impl Store {
 
     /// The state, with since when, through which channel and how many runs the stops of this period ended or could not end.
     pub(in crate::host) fn automatic_guard(&self) -> Result<Guard, String> {
+        #[cfg(test)]
+        if self.guard_row_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("database: the guard row was made unreadable".into());
+        }
         guard_in(&self.conn.lock().unwrap())
     }
 
@@ -143,13 +155,37 @@ impl Store {
     pub(in crate::host) fn linked_paused_count(&self) -> Result<u32, String> {
         let c = self.conn.lock().unwrap();
         c.query_row(
-            "SELECT COUNT(*) FROM wf_runs w WHERE w.state = 'running' AND w.decided_by <> 'desktop' AND substr(w.decided_by, 1, 5) <> 'plan:'
-             AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = w.task_id AND t.work_item_id IS NOT NULL)",
+            &format!("SELECT COUNT(*) FROM wf_runs w WHERE w.state = 'running' AND {NOT_BY_HAND} AND {LINKED}"),
             [],
             |r| r.get::<_, i64>(0),
         )
         .map(|n| n.max(0) as u32)
         .map_err(db_err)
+    }
+
+    /// The ids of the step Tasks of a run that have not ended, by SQL alone (no row is parsed): what the sweep cancels when the run itself does not read.
+    pub(in crate::host) fn task_ids_open_of_run(&self, run: &str) -> Result<Vec<String>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT id FROM tasks WHERE run_id = ?1 AND observed NOT IN ('succeeded', 'failed', 'cancelled') ORDER BY rowid").map_err(db_err)?;
+        let rows = st.query_map([run], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// The step Tasks of runs the stop ended whose agent may still go: a Task that has not ended, or one with an Execution that is going and was
+    /// not asked to stop (a cancel that stopped half way). By SQL alone. The sweep goes through them again, so a second stop reaches what the
+    /// first could not stop although its run is `cancelled` and no longer listed.
+    pub(in crate::host) fn stop_leftover_task_ids(&self) -> Result<Vec<String>, String> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT t.id FROM tasks t JOIN wf_runs w ON w.id = t.run_id WHERE w.state = 'cancelled' AND w.end_reason = ?1
+                 AND (t.observed NOT IN ('succeeded', 'failed', 'cancelled')
+                      OR EXISTS (SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.observed IN ('starting', 'running') AND e.desired <> 'stopped'))
+                 ORDER BY t.rowid",
+            )
+            .map_err(db_err)?;
+        let rows = st.query_map([STOP_REASON], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
     /// The stop (V1-7 12.5 step 3), in ONE transaction: when `write_state` and the host is running, sets the state and appends the row
@@ -221,9 +257,10 @@ impl Store {
             let tx = c.transaction().map_err(db_err)?;
             let n = tx
                 .execute(
-                    "UPDATE wf_runs SET state = 'cancelled', ended_at = COALESCE(ended_at, ?2), end_reason = ?3 WHERE id = ?1 AND state = 'running'
-                     AND (?4 = 0 OR (EXISTS (SELECT 1 FROM host_guard WHERE stopped_at IS NOT NULL) AND decided_by <> 'desktop' AND substr(decided_by, 1, 5) <> 'plan:'
-                         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = wf_runs.task_id AND t.work_item_id IS NOT NULL)))",
+                    &format!(
+                        "UPDATE wf_runs AS w SET state = 'cancelled', ended_at = COALESCE(ended_at, ?2), end_reason = ?3 WHERE w.id = ?1 AND w.state = 'running'
+                         AND (?4 = 0 OR (EXISTS (SELECT 1 FROM host_guard WHERE stopped_at IS NOT NULL) AND {NOT_BY_HAND} AND NOT {LINKED}))"
+                    ),
                     params![id, now_iso(), mark.map(|_| STOP_REASON), mark.is_some()],
                 )
                 .map_err(db_err)?;
@@ -255,8 +292,12 @@ impl Store {
     /// request `pending`. `api_request_move` is not changed: it has no `by`.
     pub(in crate::host) fn api_request_approve_unless_stopped(&self, id: &str, by: &str) -> Result<Approved, String> {
         let c = self.conn.lock().unwrap();
-        if !by_hand(by) && stopped_in(&c)? {
-            return Ok(Approved::Stopped);
+        if !by_hand(by) {
+            match stopped_in(&c) {
+                Ok(true) => return Ok(Approved::Stopped),
+                Ok(false) => {}
+                Err(_) => return Ok(Approved::Unread),
+            }
         }
         let n = c.execute("UPDATE api_requests SET state = 'approved', decided_at = COALESCE(decided_at, ?2) WHERE id = ?1 AND state = 'pending'", params![id, now_iso()]).map_err(db_err)?;
         Ok(if n > 0 { Approved::Moved } else { Approved::Decided })
@@ -341,6 +382,12 @@ impl Store {
         self.conn.lock().unwrap().query_row("SELECT state FROM wf_runs WHERE id = ?1", [id], |r| r.get(0)).ok()
     }
 
+    /// Makes `automatic_guard` fail from now on, or stops (tests): the owner's read after a stop's write.
+    #[cfg(test)]
+    pub(in crate::host) fn fail_guard_row_for_tests(&self, on: bool) {
+        self.guard_row_fails.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// Makes `guard_stopped` fail from now on, or stops (tests): a store that cannot be read, while the stop's own writes keep working.
     #[cfg(test)]
     pub(in crate::host) fn fail_guard_for_tests(&self, on: bool) {
@@ -401,7 +448,7 @@ mod tests {
         assert!(s.guard_stopped().is_err());
         let why = run_by(&s, &t.id, "rule:hm-1").unwrap_err();
         assert!(why.starts_with("database"), "{why}");
-        assert!(s.api_request_approve_unless_stopped("rq-1", "phone:ph-1").unwrap_err().starts_with("database"));
+        assert_eq!(s.api_request_approve_unless_stopped("rq-1", "phone:ph-1"), Ok(Approved::Unread));
         // by hand never reads the row
         assert!(run_by(&s, &t.id, "desktop").is_ok());
         assert_eq!(s.api_request_approve_unless_stopped("rq-none", "desktop"), Ok(Approved::Decided));
@@ -425,6 +472,17 @@ mod tests {
         s.set_stopped_for_tests(false);
         assert_eq!(s.api_request_approve_unless_stopped(&a.id, "phone:ph-1"), Ok(Approved::Moved));
         assert_eq!(state(&a.id), "approved");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// C-m6: a failed UPDATE is an error of its own, never the unread state.
+    #[test]
+    fn an_approval_whose_update_fails_is_an_error_and_not_an_unread_state() {
+        let (s, d) = open("approve-update-fails");
+        let owner = Owner { id: "phone:ph-1", name: "Phone" };
+        let a = s.phone_proposal_add(&owner, "run", &serde_json::json!({ "workflow": "wf-1", "task": "x", "ticket": "", "cwd": "/tmp" }), None, 20).unwrap().unwrap();
+        s.conn.lock().unwrap().execute_batch("CREATE TRIGGER no_move BEFORE UPDATE ON api_requests BEGIN SELECT RAISE(ABORT, 'no move'); END;").unwrap();
+        assert!(s.api_request_approve_unless_stopped(&a.id, "phone:ph-1").unwrap_err().starts_with("database"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -486,6 +544,12 @@ mod tests {
         }
         assert_eq!(w.runs.len(), 8, "PLAN:x, Desktop, rule, extension, phone, discord, bot and the empty by, none linked");
         assert_eq!(s.linked_paused_count().unwrap(), 8, "the eight linked runs that are not by hand are paused and never listed");
+        // the marked UPDATE is the third copy of the rule: it ends exactly the runs the list holds
+        let mark = StopMark { channel: "cli", decider_id: None };
+        for (by, linked, run) in &made {
+            let ended = s.wfrun_cancel_marked(&run.id, "cli", Some(mark), &Signer::test()).unwrap().ended;
+            assert_eq!(ended, w.runs.contains(&run.id), "marked cancel: {by:?} linked {linked}");
+        }
         // a host that is running lists nothing and writes nothing
         s.set_stopped_for_tests(false);
         let w = s.automatic_stop("cli", "cli", None, false, &Signer::test()).unwrap();

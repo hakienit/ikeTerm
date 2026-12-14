@@ -804,6 +804,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// V1-7 AC9 (b): the Desktop's approval of a request that waited in the queue of a monitor, a phone page or an API token starts the run while
+    /// the host is stopped (the Desktop is by hand), keeps the queue as its origin, and the stop never ends that run.
+    #[test]
+    fn while_stopped_the_desktop_approves_a_queued_run_of_every_origin_and_the_stop_leaves_it_going() {
+        let (t, _, d) = rig("stopped-queue");
+        t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        let stage = Stage {
+            id: "s1".into(),
+            name: "s1".into(),
+            arrangement: Arrangement::Sequence,
+            mode: StageMode::Auto,
+            steps: vec![WorkflowStep { id: "a".into(), role: "qa".into(), task: r#"[{"event":"started"},{"event":"hang"}]"#.into() }],
+            fix_loop: None,
+            gate: String::new(),
+            push: false,
+        };
+        t.workflow_save(&Workflow { id: "wf-q".into(), name: "Flow".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        let body = json!({ "workflow": "wf-q", "task": "ship it", "ticket": "IKE-1", "cwd": d.to_string_lossy() });
+        let how = WfRunStart { runtime: Some("fake".into()), ..Default::default() };
+        t.store.set_stopped_for_tests(true);
+        let mut runs = vec![];
+        for (token, name, origin) in [("monitor:hm-1", "Rule", "monitor:hm-1"), ("phone-web:ph-1", "Phone", "phone-web:ph-1"), ("tok-1", "bot", "api:bot")] {
+            let r = t.store.phone_proposal_add(&crate::host::store::Owner { id: token, name }, "run", &body, None, 20).unwrap().unwrap();
+            let done = t.api_request_approve(&ApiRequestApprove { id: r.id, run: Some(how.clone()) }, CLIENT_DESKTOP).unwrap_or_else(|e| panic!("{origin}: {}", e.message));
+            let run = t.wfrun_get(done.result.as_deref().unwrap()).unwrap();
+            assert_eq!((run.decided_by.as_str(), run.origin.as_deref(), run.state), ("desktop", Some(origin), crate::host_proto::RunState::Running), "{origin}");
+            runs.push(run.id);
+        }
+        // the stop ends nothing of what the owner approved by hand
+        let out = t.automatic_stop_and_wait(&crate::host::tasks::Stopper::Cli).unwrap();
+        assert_eq!((out.ending, out.state.ended), (0, 0));
+        for id in &runs {
+            assert_eq!(t.wfrun_get(id).unwrap().state, crate::host_proto::RunState::Running, "{id}");
+            t.wfrun_cancel(id).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_run_is_asked_by_a_workflow_that_exists_and_approved_only_with_how_it_runs() {
         let (t, _, d) = rig("runs");

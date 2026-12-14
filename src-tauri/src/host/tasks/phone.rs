@@ -1911,6 +1911,19 @@ mod tests {
         }
     }
 
+    /// C-m6: only a state that cannot be read says "unread"; a write that fails says its own sentence, and the proposal still waits.
+    #[test]
+    fn an_approval_whose_write_fails_does_not_say_the_state_is_unread_and_the_proposal_waits() {
+        let (r, run_row, _, rev) = stopped_rig("stopped-write-fails");
+        r.t.store.conn_for_tests().execute_batch("CREATE TRIGGER no_move BEFORE UPDATE ON api_requests BEGIN SELECT RAISE(ABORT, 'no move'); END;").unwrap();
+        let said = r.t.phone_decide_request(&run_row, true, "phone:test", Some(&rev)).unwrap_err();
+        assert_ne!(said, crate::host::tasks::switch::unread_text());
+        assert_ne!(said, crate::host::tasks::stopped_text());
+        assert!(!said.contains("no move") && !said.contains("database"), "the store's words stay inside: {said}");
+        assert_eq!(r.t.store.api_request(&run_row.id).unwrap().unwrap().state, "pending");
+        r.t.phone_stop();
+    }
+
     #[test]
     fn an_approval_that_cannot_be_made_ends_the_proposal_and_the_page_says_why() {
         let dir = std::env::temp_dir().join(format!("iketerm-phone-failapp-{}", std::process::id()));
@@ -2566,6 +2579,26 @@ mod tests {
         let all: String = stopped.iter().map(|e| e["data"].to_string()).collect();
         assert!(!all.contains(USER) && !all.contains("ghp_") && !all.contains("ship it"), "{all}");
         assert_eq!(r.asked.load(Ordering::SeqCst), 0, "no stop reaches the model");
+        r.t.phone_stop();
+    }
+
+    /// V1-7 AC9 (e), AC39: while the host is stopped the chat's `dừng` still ends a run and a Task, and it writes no reason code: it is the
+    /// owner's cancel, not the stop's.
+    #[test]
+    fn while_stopped_the_chat_stop_still_ends_a_run_and_a_task_and_writes_no_reason_code() {
+        let (r, dir) = hold_rig("stop-while-stopped");
+        let run = start_run(&r, "wf-ship", &dir);
+        r.wait("the step began", |r| r.t.wfrun_get(&run).unwrap().stages[0].steps[0].task.is_some());
+        let lone = running_task(&r, &dir, "lone");
+        let list = command(&r, "dừng");
+        let (n_run, n_lone) = (number_of(&list, "wf-ship"), number_of(&list, "Task ·"));
+        r.t.store.set_stopped_for_tests(true);
+        let said = command(&r, &format!("dừng {n_run}"));
+        assert!(said.contains("wf-ship"), "{said}");
+        let got = r.t.wfrun_get(&run).unwrap();
+        assert_eq!((got.state, got.end_reason), (RunState::Cancelled, None), "no code: it was not the stop's");
+        command(&r, &format!("dừng {n_lone}"));
+        assert_eq!(r.t.task(&lone).unwrap().observed, TaskObserved::Cancelled);
         r.t.phone_stop();
     }
 

@@ -340,6 +340,12 @@ impl Tasks {
     /// the counts to the stopped period and logs `automatic.stopped` when something happened. Returns what this sweep ended and could not end.
     fn stop_sweep(&self, who: &Stopper, first: bool, runs: &[String]) -> (u32, u32) {
         let (mut ended, mut failed) = (0u32, 0u32);
+        // first, what an EARLIER sweep could not stop: its run is ended and no longer listed, its agent may go. Not counted ended again; a failure
+        // is counted failed again (the owner reads it as still not done). Before the loop, so this sweep's own failures are not counted twice.
+        match self.store.stop_leftover_task_ids() {
+            Ok(ids) => failed += ids.iter().filter(|tid| self.cancel_task(tid).is_err()).count() as u32,
+            Err(_) => failed += 1,
+        }
         for id in runs {
             match self.wfrun_end(id, &who.by(), Some(who.mark())) {
                 Ok(true) => ended += 1,
@@ -362,24 +368,44 @@ impl Tasks {
     /// Stops every start of a blocked class and ends the runs of one. Idempotent for the state; sweeps every time. Synchronous: answers the final
     /// counts. The tests and the phone call it (the phone waits for its sweep); the server's arm uses `automatic_stop_spawned`.
     pub(in crate::host) fn automatic_stop_and_wait(&self, who: &Stopper) -> Result<AutomaticStopOk, ErrorBody> {
-        let ending = self.stop_and_wait(who, true)?;
-        Ok(AutomaticStopOk { state: self.automatic_get()?, ending })
+        let (ending, first, counts) = self.stop_and_wait(who, true)?;
+        Ok(self.stop_answer(who.channel(), first, ending, counts))
     }
 
-    /// Steps 1 to 5 on the calling thread. `write_state` false never stops a host that is running (the re-arm's own sweep). How many runs it ended.
-    fn stop_and_wait(&self, who: &Stopper, write_state: bool) -> Result<u32, ErrorBody> {
+    /// The answer of a stop whose state is written: a trailing read that fails must not turn it into an error (the host IS stopped, and the caller
+    /// would take the failure for a stop that did not happen). It then says only what is known: stopped, how many are ending, the counts this call
+    /// has, and the channel only when this call made the state (an earlier stop's channel stays).
+    fn stop_answer(&self, channel: &'static str, first: bool, ending: u32, (ended, failed): (u32, u32)) -> AutomaticStopOk {
+        let state = self.automatic_get().unwrap_or_else(|_| AutomaticState {
+            stopped: true,
+            channel: first.then(|| channel.to_string()),
+            since: None,
+            ended,
+            failed,
+            sweeping: self.switch.sweeping.load(Ordering::SeqCst) > 0,
+            paused_linked: 0,
+            fenced: fences(&run_state(self.store.dir())),
+        });
+        AutomaticStopOk { state, ending }
+    }
+
+    /// Steps 1 to 5 on the calling thread. `write_state` false never stops a host that is running (the re-arm's own sweep). How many runs it was to
+    /// end, whether this call made the state, and what the sweep ended and could not end.
+    fn stop_and_wait(&self, who: &Stopper, write_state: bool) -> Result<(u32, bool, (u32, u32)), ErrorBody> {
         let w = self.stop_begin(who, write_state)?;
-        self.stop_sweep(who, w.first, &w.runs);
-        Ok(w.runs.len() as u32)
+        let counts = self.stop_sweep(who, w.first, &w.runs);
+        Ok((w.runs.len() as u32, w.first, counts))
     }
 
     /// The wire's: steps 1 to 3 here, then the sweep on a thread of its own, counted in `sweeping` (a guard the thread owns, so a panic still
     /// releases it). The answer carries the state so far and how many runs are being ended; the caller reads `automatic.get` until `sweeping` is
-    /// false. A thread that cannot be made sweeps here, before the answer.
+    /// false. A thread that cannot be made sweeps here, before the answer is returned. The answer is READ before the sweep starts, so the counts in
+    /// it are those before this stop: the command line takes its exit code from the difference to them.
     pub(in crate::host) fn automatic_stop_spawned(self: &Arc<Self>, who: Stopper) -> Result<AutomaticStopOk, ErrorBody> {
         let w = self.stop_begin(&who, true)?;
-        let ending = w.runs.len() as u32;
+        let (ending, channel) = (w.runs.len() as u32, who.channel());
         let guard = Sweeping::begin(self);
+        let answer = self.stop_answer(channel, w.first, ending, (0, 0));
         let (first, runs) = (w.first, w.runs);
         let work = Arc::new(Mutex::new(Some((guard, who, runs))));
         let (me, slot) = (self.clone(), work.clone());
@@ -395,7 +421,7 @@ impl Tasks {
                 self.stop_sweep(&who, first, &runs);
             }
         }
-        Ok(AutomaticStopOk { state: self.automatic_get()?, ending })
+        Ok(answer)
     }
 
     /// Lifts the stop: the proven Desktop only. Refused class: an unusable key refuses it and the state stays stopped. It starts nothing and
@@ -451,16 +477,27 @@ impl Tasks {
             move || {
                 std::thread::sleep(delay);
                 let Some(t) = me.upgrade() else { return };
-                let going = t.wfrun_get(&run).is_ok_and(|r| r.state == crate::host_proto::RunState::Running);
-                {
+                // a run that is going is kicked; one that ended or is gone is forgotten; a row that cannot be read now keeps its entry and the next
+                // kick waits the longer backoff (a store that fails to read must not strand the run)
+                let read = t.wfrun_get(&run).map(|r| r.state == crate::host_proto::RunState::Running);
+                let gone = matches!(&read, Err(e) if e.code == ErrorCode::NotFound);
+                let kept = {
                     let mut kicks = t.switch.kicks.lock().unwrap_or_else(|e| e.into_inner());
                     match kicks.get_mut(&run) {
-                        Some(e) if going => e.1 = false,
-                        _ => drop(kicks.remove(&run)),
+                        Some(e) if matches!(read, Ok(true)) || (read.is_err() && !gone) => {
+                            e.1 = false;
+                            true
+                        }
+                        _ => {
+                            kicks.remove(&run);
+                            false
+                        }
                     }
-                }
-                if going {
-                    t.kick_run(&run);
+                };
+                match read {
+                    Ok(true) => t.kick_run(&run),
+                    Err(_) if kept => t.kick_later(&run),
+                    _ => {}
                 }
             }
         });
@@ -908,6 +945,12 @@ mod tests {
         assert_eq!(total, 6, "refuse_stopped( has six callers: {:?}", calls(&files, "refuse_stopped"));
         for (file, name) in [("host/tasks.rs", "refuse_unattended"), ("host/tasks/monitors.rs", "rule_start"), ("host/tasks/reactions.rs", "reaction_run"), ("host/tasks/reactions.rs", "ops_for"), ("host/tasks/phone_ops.rs", "phone_decide_request"), ("host/tasks/engine.rs", "wfrun_resume")] {
             assert!(body_of(&files, file, name).contains("refuse_stopped("), "fn {name} asks the stop check");
+        }
+        // Sec-3: the `stopped` stamp of an event is put on in one place, `reaction`; no caller writes the key itself
+        assert!(body_of(&files, "host/tasks/reactions.rs", "reaction").contains("self.stamped("), "reaction stamps");
+        for file in ["host/tasks/engine.rs", "host/tasks/push.rs"] {
+            let text = &files.iter().find(|(p, _)| p == file).unwrap().1;
+            assert!(!text.contains("\"stopped\":") && !text.contains("[\"stopped\"]"), "{file} stamps its own events");
         }
         // the pause: a run that is not by hand waits at its stage boundary while stopped, after the lost branch so a crashed run is still lost
         assert!(body_of(&files, "host/tasks/switch.rs", "automatic_paused").contains("by_hand("));

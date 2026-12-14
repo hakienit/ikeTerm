@@ -38,8 +38,9 @@ fn names(d: &Path) -> Vec<String> {
 
 /// `(exit code, stdout, stderr)` of the command with a short budget.
 fn go(d: &Path, entry: Entry, total_ms: u64) -> (i32, String, String) {
+    // the connect time is its own, never cut to a short total: a loaded runner that connects late must not turn a 17 into a 14
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = run_timed(d, entry, Duration::from_millis(total_ms), Duration::from_millis(50), &mut out, &mut err);
+    let code = run_timed(d, entry, Duration::from_millis(total_ms), Duration::from_secs(10), Duration::from_millis(50), &mut out, &mut err);
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
 
@@ -266,6 +267,18 @@ fn runs_that_could_not_be_ended_are_told_and_exit_19() {
     one_line(&out);
     one_line(&err);
     assert!(out.contains("Đã dừng 1 lần chạy, 2 lần không dừng được."), "{out}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Sec-5: the code is for what THIS call's sweep could not end. A period that already holds a failure (an earlier stop) and a sweep that ended
+/// everything exits 0 (the line still shows the period's count).
+#[test]
+fn a_failure_of_an_earlier_stop_in_the_same_period_does_not_make_this_call_exit_19() {
+    let d = made("old-failed");
+    let _f = fake(&d, &[CAP_AUTOMATIC_STOP], scripted(stop_ok(state(0, 1, true), 1), vec![state(1, 1, false)]));
+    let (code, out, err) = go(&d, Entry::App, 20_000);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.contains("Đã dừng 1 lần chạy, 1 lần không dừng được."), "the line keeps the period's count: {out}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -511,10 +524,36 @@ fn the_arguments_after_the_command_are_strict() {
     for bad in [&["--data-dir"][..], &["--data-dir", ""], &["--data-dir", "/a", "--data-dir", "/b"], &["--data-dir", "/a", "extra"], &["--nonsense"], &["--data-dir=/a"], &["x"]] {
         assert_eq!(folder(&args(bad), home.clone(), &mut std::io::sink()), Err(2), "{bad:?}");
     }
-    assert_eq!(folder(&args(&[]), None, &mut std::io::sink()), Err(2), "no home folder");
+    let mut said = Vec::new();
+    assert_eq!(folder(&args(&[]), None, &mut said), Err(2), "no home folder");
+    // Sec-6: both lines go through `tr` like the others (the tests run in the app's default language, Vietnamese)
+    assert!(String::from_utf8(said).unwrap().starts_with("stop-automatic: không có --data-dir"), "the no-home line is in the app's language");
     let mut said = Vec::new();
     assert_eq!(folder(&args(&["--nonsense"]), None, &mut said), Err(2));
-    assert!(String::from_utf8(said).unwrap().contains("stop-automatic [--data-dir <dir>]"), "the usage line is written to the stream it is given");
+    assert!(String::from_utf8(said).unwrap().contains("stop-automatic [--data-dir <thư mục>]"), "the usage line is written to the stream it is given, in the app's language");
+}
+
+/// AC7: without `--data-dir`, `iketerm-host stop-automatic` takes the folder `iketerm-host run` takes: both arms of `host_cli` ask `host_data_dir`.
+#[test]
+fn the_headless_stop_without_a_data_dir_uses_the_folder_run_uses() {
+    let os = |s: &str| Some(std::ffi::OsString::from(s));
+    let none: Vec<String> = vec![];
+    // the folder `run` gets, and the folder the stop's `folder` gets from the same default
+    let default = crate::host_data_dir(&none, os("/home/x"), None);
+    assert_eq!(default, Some(PathBuf::from("/home/x/.iketerm")));
+    assert_eq!(folder(&none, default.clone(), &mut std::io::sink()), Ok(PathBuf::from("/home/x/.iketerm")));
+    // an explicit folder wins in both, USERPROFILE is the fallback of both
+    assert_eq!(crate::host_data_dir(&args(&["--data-dir", "/elsewhere"]), os("/home/x"), None), Some(PathBuf::from("/elsewhere")));
+    assert_eq!(crate::host_data_dir(&none, None, os("C:/Users/x")), Some(PathBuf::from("C:/Users/x/.iketerm")));
+    assert_eq!(crate::host_data_dir(&none, None, None), None);
+    // and the two arms of `host_cli` take their default from it, not from a copy
+    let src = include_str!("../../lib.rs");
+    let body = &src[src.find("pub fn host_cli").unwrap()..];
+    let body = &body[..body.find("
+}
+").unwrap()];
+    assert_eq!(body.matches("host_data_dir(").count(), 1, "one resolver: {body}");
+    assert!(body.contains("Some(\"run\" | \"--host\")") && body.contains("let Some(d) = dir()") && body.contains("host::stop_cli::folder(&args[1..], dir(),"));
 }
 
 /// AC7 and AC35: the door of `iketerm-host` and the app's own door exit 13 for an existing folder with no `host.db`, and 2 for a missing value; an

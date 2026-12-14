@@ -335,7 +335,8 @@ impl LinkCore {
     /// Lifts the stop: the host's refusal text comes back as it is (the audit key's own words, or the count of runs it could not end).
     pub fn automatic_rearm(&self) -> Result<AutomaticState, String> {
         let client = self.automatic_capable()?;
-        client.call::<AutomaticState>(Command::AutomaticRearm(Empty {})).map_err(failed)
+        // the host sweeps once more before it answers, so it waits as long as the stop does
+        client.call_within::<AutomaticState>(Command::AutomaticRearm(Empty {}), std::time::Duration::from_secs(120)).map_err(failed)
     }
 
     fn automatic_capable(&self) -> Result<&HostClient, String> {
@@ -2928,6 +2929,9 @@ mod tests {
         let done = core.automatic_stop().unwrap();
         assert_eq!((done.state.stopped, done.ending), (true, 1));
         assert!(core.automatic_rearm().unwrap_err().contains("the key is locked"), "the host's refusal text reaches the toast as it is");
+        // one frame for each forward, in order, and no other kill switch frame
+        let said: Vec<String> = heard.lock().unwrap().iter().filter_map(|w| w["cmd"].as_str()).filter(|c| c.starts_with("automatic.")).map(String::from).collect();
+        assert_eq!(said, ["automatic.get", "automatic.stop", "automatic.rearm"], "the host with the cap heard exactly these");
         let _ = std::fs::remove_dir_all(&d);
 
         let (d, heard_old) = fake_host("v7-old", &[CAP_TASKS, CAP_WORK_ITEMS], |_, _| Err(ErrorBody { code: ErrorCode::InvalidArgs, message: "unexpected".into(), host_proto: None }));
@@ -2936,7 +2940,6 @@ mod tests {
         assert_eq!(core.automatic_get().unwrap(), None, "an old host has no stop: none");
         assert!(core.automatic_stop().is_err() && core.automatic_rearm().is_err());
         assert_eq!(heard_old.lock().unwrap().len(), base, "no frame was sent");
-        drop(heard);
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -1839,13 +1839,15 @@ fn a_linked_rule_run_is_not_ended_waits_at_its_stage_boundary_and_goes_on_after_
     let fine = ok("fine", json!({}));
     save(&t, "wf-slow", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &script(500, "succeeded", &answer("slow", &[], json!({}))))]), stage("s2", Arrangement::Sequence, &[("b", "qa", &fine)])]);
     let run = start_by(&t, &d, "wf-slow", "rule:hm-1");
+    wait_going(&t, &run.id);
     link_to_item(&t, &d, &run.task_id);
     let item = t.store.item_of_task(&run.task_id).unwrap().unwrap();
     let rev = t.store.item_get(&item).unwrap().unwrap().rev;
     let out = stop_all(&t);
     assert_eq!((out.state.ended, out.state.failed, out.state.paused_linked), (0, 0, 1));
     wait_for("the going stage to finish", || step_of(&t, &run.id, "s1", "a").state == StepState::Succeeded || task_of(&t, &run.id, "s1", "a").observed == TaskObserved::Succeeded);
-    std::thread::sleep(Duration::from_millis(300));
+    // a pass of our own, after the stop: it finds the run paused (a pass that was already asked for does the same, while stopped)
+    t.engine_pass(&run.id);
     let got = t.wfrun_get(&run.id).unwrap();
     assert_eq!((got.state, got.end_reason), (WfState::Running, None));
     assert!(step_of(&t, &run.id, "s2", "b").task.is_none(), "no new stage starts while stopped");
@@ -1941,6 +1943,12 @@ fn after_a_restart_while_stopped_the_host_is_stopped_and_every_open_run_is_lost_
     assert_eq!(t2.refuse_stopped("rule:hm-1", "rule").unwrap_err().message, stopped_text());
     t2.reconcile_runs();
     t2.monitors_start();
+    // the third start-up path of AC3: the local API opens its door and starts nothing (a request waits in the queue; no Task and no run is made)
+    let made = |t: &Tasks| (t.wfrun_list(&WfRunList { limit: Some(200), ..Default::default() }).unwrap().len(), t.store.task_list(None, 200, None).unwrap().len(), t.store.api_requests(None).unwrap().len());
+    let before = made(&t2);
+    t2.api_enable();
+    assert_eq!(made(&t2), before, "api_enable starts nothing");
+    assert!(t2.automatic_stopped());
     for id in [&plain.id, &linked.id] {
         let got = t2.wfrun_get(id).unwrap();
         assert_eq!((got.state, got.end_reason), (WfState::Failed, None), "lost by the restart, not by the stop: {id}");
@@ -1969,8 +1977,11 @@ fn a_reaction_hears_an_owners_cancel_and_not_the_cancels_of_the_stop_nor_events_
     wait_for("the owner's cancel to be heard", || heard(&log) == 1);
     let after_owner = heard(&log);
     stop_all(&t);
-    std::thread::sleep(Duration::from_millis(400));
-    assert_eq!(heard(&log), after_owner, "the sweep's cancel reaches no module");
+    // the reactor keeps its order: a marker queued after the sweep is heard only once the sweep's own events were handled (and dropped)
+    t.reaction(json!({ "kind": "wfrun.cancelled", "run": "wr-marker", "task": "tk-x" }));
+    wait_for("the marker to be heard", || heard(&log) > after_owner);
+    assert_eq!(heard(&log), after_owner + 1, "the sweep's cancel reaches no module: only the marker was heard");
+    let after_owner = after_owner + 1;
     // an event stamped while stopped and handled after the lift is dropped too, and the maps are tidy
     assert_eq!(t.reactor_maps_for_tests(), (0, 0), "the maps hold nothing of the ended runs");
     let stamped = json!({ "kind": "wfrun.cancelled", "run": "wr-gone", "task": "tk-x", "stopped": true });
@@ -2013,5 +2024,239 @@ fn a_run_that_ended_by_the_owners_hand_before_the_sweep_is_not_counted_and_is_no
     t.wfrun_cancel(&b.id).unwrap();
     let out = stop_all(&t);
     assert_eq!((out.state.ended, out.state.failed), (1, 0), "the run that ended by the owner's hand is not counted and no error");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// ===================================================================================================================================
+// V1-7 fix pass (IKE-318): the review's items
+// ===================================================================================================================================
+
+/// A run row made by SQL-free store calls: going, by `by`, with a root Task and no stages.
+fn bare_run(t: &Tasks, d: &std::path::Path, by: &str) -> WorkflowRun {
+    let root = t.create(&NewTask { title: "r".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+    t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: by, origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap()
+}
+
+/// S-M1 (M1 row): the run's row does not read, so its steps cannot be listed; the Tasks of its steps are still cancelled by id, and a step whose
+/// Task cannot be cancelled makes the run count FAILED and not ended (its agent may still be going).
+#[test]
+fn a_run_whose_row_does_not_read_has_its_going_step_cancelled_by_id_and_a_step_that_cannot_be_cancelled_is_counted_failed() {
+    let (t, log, d) = rig("stop-unreadable");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let (a, b) = (start_by(&t, &d, "wf-hang", "rule:hm-1"), start_by(&t, &d, "wf-hang", "rule:hm-2"));
+    wait_going(&t, &a.id);
+    wait_going(&t, &b.id);
+    let (ta, tb) = (task_of(&t, &a.id, "s1", "a"), task_of(&t, &b.id, "s1", "a"));
+    // both rows stop reading; the Task of b cannot be cancelled
+    t.store.conn_for_tests().execute_batch(&format!("UPDATE wf_runs SET trace = 'bad' WHERE id IN ('{}', '{}');", a.id, b.id)).unwrap();
+    assert!(t.wfrun_get(&a.id).is_err() && t.wfrun_get(&b.id).is_err());
+    t.store.conn_for_tests().execute_batch(&format!("CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", tb.id)).unwrap();
+    let out = stop_all(&t);
+    assert_eq!((out.state.ended, out.state.failed), (1, 1), "a is ended; b is not counted ended while its agent may go");
+    assert_eq!(t.task(&ta.id).unwrap().observed, TaskObserved::Cancelled, "the step of a unreadable run is cancelled by its id");
+    assert_eq!(t.task(&tb.id).unwrap().observed, TaskObserved::Running, "b's step is still going: it is said by the count");
+    for id in [&a.id, &b.id] {
+        assert_eq!(t.store.wfrun_get_state_for_tests(id), Some("cancelled".to_string()), "the marked cancel is by id and needs no read");
+    }
+    assert!(!events_of(&log, "automatic.cleanup_failed").is_empty());
+    // the way out: a second stop, once the Task can be written again, reaches the step of the run that is ended and no longer listed (its agent
+    // may be going); a cancel that errored half way is tried again too (see the next test)
+    t.store.conn_for_tests().execute_batch("DROP TRIGGER stuck_task;").unwrap();
+    let again = stop_all(&t);
+    assert_eq!(t.task(&tb.id).unwrap().observed, TaskObserved::Cancelled, "the second stop stopped it");
+    assert_eq!((again.ending, again.state.ended, again.state.failed), (0, 1, 1), "nothing new is counted ended; the first period's failure stays in the count");
+    assert!(t.get(&tb.id).unwrap().executions.iter().all(|e| e.desired == ExecutionDesired::Stopped));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// S-M1: `cancel_task` writes `desired = cancelled` before it stops the Execution; when that stop did not happen, a second cancel stops it.
+#[test]
+fn a_second_cancel_of_a_task_stops_an_execution_the_first_did_not() {
+    let (t, _log, d) = rig("cancel-retry");
+    two_stage_flows(&t);
+    let run = begin(&t, &d, "wf-hang");
+    wait_going(&t, &run.id);
+    let task = task_of(&t, &run.id, "s1", "a");
+    // the first cancel got as far as the Task and no further
+    t.store.conn_for_tests().execute("UPDATE tasks SET desired = 'cancelled', observed = 'cancelled' WHERE id = ?1", [&task.id]).unwrap();
+    assert_eq!(t.get(&task.id).unwrap().executions[0].desired, ExecutionDesired::Running);
+    t.cancel_task(&task.id).unwrap();
+    assert_eq!(t.get(&task.id).unwrap().executions[0].desired, ExecutionDesired::Stopped, "the second cancel stops it");
+    // and a third finds it asked already: no second request
+    let before = t.get(&task.id).unwrap().executions[0].clone();
+    t.cancel_task(&task.id).unwrap();
+    assert_eq!(t.get(&task.id).unwrap().executions[0], before);
+    t.wfrun_cancel(&run.id).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// An adapter that holds its first start until `release` is set (C-M1): the wait is where the test makes the state unreadable before the fixer
+/// starts.
+/// The third field says the first start is inside its hold.
+struct Held(Looped, Arc<std::sync::atomic::AtomicBool>, Arc<std::sync::atomic::AtomicBool>);
+impl RuntimeAdapter for Held {
+    fn kind(&self) -> &'static str {
+        "fake"
+    }
+    fn caps(&self) -> AdapterCaps {
+        self.0.caps()
+    }
+    fn start(&self, req: RunRequest, sink: Arc<dyn RunSink>) -> Result<Arc<dyn RunHandle>, RuntimeError> {
+        if !self.2.swap(true, Ordering::SeqCst) {
+            wait_for("the release", || self.1.load(Ordering::SeqCst));
+        }
+        self.0.start(req, sink)
+    }
+}
+
+/// C-M1: a fixer Task that was made while the state could not be read (so it never started) is started again by the pass the delayed kick makes,
+/// and the run goes on; before, the pass found it `new`, took it for going and waited for ever.
+#[test]
+fn a_fixer_made_while_the_state_could_not_be_read_is_started_when_it_can_and_the_run_goes_on() {
+    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    super::switch::KICK_FIRST_MS.store(40, Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("iketerm-engine-fix-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let (seen, release, entered) = (Arc::new(Mutex::new(Vec::new())), Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(Held(Looped(seen.clone(), 2), release.clone(), entered.clone())));
+    let t = Tasks::with_registry(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    for (id, name, words) in [("rev", "Reviewer", "You review."), ("fx", "Fixer", "You are FIXER."), ("qa", "QA", "You test.")] {
+        t.role_save(&Role { id: id.into(), name: name.into(), instruction: words.into(), ..Default::default() }).unwrap();
+    }
+    unfenced(&d);
+    t.workflow_save(&fixing("wf-fix", "fx", 2)).unwrap();
+    let run = start_by(&t, &d, "wf-fix", "rule:hm-1");
+    // the first step is inside its start (the check passed); from now on the state cannot be read
+    wait_for("the first step to be inside its start", || entered.load(Ordering::SeqCst));
+    t.store.fail_guard_for_tests(true);
+    release.store(true, Ordering::SeqCst);
+    wait_for("the fixer made and one kick waiting", || t.store.task_of_run_step(&run.id, "s1", engine::FIXER, 0).unwrap().is_some() && t.switch.kicks.lock().unwrap().contains_key(&run.id));
+    assert_eq!(t.store.task_of_run_step(&run.id, "s1", engine::FIXER, 0).unwrap().unwrap().observed, TaskObserved::New, "made, never started");
+    assert_eq!(t.wfrun_get(&run.id).unwrap().state, WfState::Running, "a wait, not a failure");
+    t.store.fail_guard_for_tests(false);
+    let end = Instant::now() + Duration::from_secs(15);
+    while run_state(&t, &run.id) == WfState::Running && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let got = t.wfrun_get(&run.id).unwrap();
+    assert_eq!((got.state, got.stages[0].round), (WfState::Done, 1), "the fixer ran, then the next round: {got:?}");
+    super::switch::KICK_FIRST_MS.store(0, Ordering::Relaxed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// C-M2: a delayed kick that cannot read its run keeps its entry and schedules the next kick after the longer wait; it never strands the run.
+#[test]
+fn a_delayed_kick_that_cannot_read_its_run_keeps_its_entry_and_kicks_once_the_row_reads_again() {
+    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    super::switch::KICK_FIRST_MS.store(40, Ordering::Relaxed);
+    let (t, _log, d) = rig("kick-unread");
+    let run = bare_run(&t, &d, "rule:hm-1");
+    t.store.conn_for_tests().execute("UPDATE wf_runs SET trace = 'bad' WHERE id = ?1", [&run.id]).unwrap();
+    assert!(t.wfrun_get(&run.id).is_err());
+    t.kick_later(&run.id);
+    // the first wait is 40 ms and the entry holds the next, 80; a retry after a failed read doubles it again
+    wait_for("a second wait scheduled after a read that failed", || t.switch.kicks.lock().unwrap().get(&run.id).is_some_and(|k| k.0 >= Duration::from_millis(160)));
+    assert!(t.switch.kicks.lock().unwrap().contains_key(&run.id), "the entry is kept");
+    // the row reads again: the next kick reaches the run (the engine has no memory of it, so it is marked lost: it was reached)
+    t.store.conn_for_tests().execute("UPDATE wf_runs SET trace = '{}' WHERE id = ?1", [&run.id]).unwrap();
+    wait_for("the kick to reach the run", || run_state(&t, &run.id) != WfState::Running);
+    super::switch::KICK_FIRST_MS.store(0, Ordering::Relaxed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A run that is gone is the one read error that is no outage: its entry is forgotten.
+#[test]
+fn a_delayed_kick_for_a_run_that_is_gone_forgets_its_entry() {
+    let _one = super::switch::KICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    super::switch::KICK_FIRST_MS.store(40, Ordering::Relaxed);
+    let (t, _log, d) = rig("kick-gone");
+    t.kick_later("wr-gone");
+    wait_for("the entry to go", || t.switch.kicks.lock().unwrap().is_empty());
+    super::switch::KICK_FIRST_MS.store(0, Ordering::Relaxed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// C-m1: the entry of a delayed kick goes when the pass returns at the pause and when the run has ended, so the next outage starts from the first
+/// wait again.
+#[test]
+fn the_wait_of_a_delayed_kick_starts_again_after_the_pause_and_after_the_run_has_ended() {
+    let (t, _log, d) = rig("kick-settled");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let linked = start_by(&t, &d, "wf-hang", "rule:hm-1");
+    link_to_item(&t, &d, &linked.task_id);
+    wait_going(&t, &linked.id);
+    stop_all(&t);
+    assert_eq!(t.wfrun_get(&linked.id).unwrap().state, WfState::Running, "paused, not ended");
+    t.switch.kicks.lock().unwrap().insert(linked.id.clone(), (Duration::from_secs(40), true));
+    t.engine_pass(&linked.id);
+    assert!(!t.switch.kicks.lock().unwrap().contains_key(&linked.id), "the pause settles the entry");
+    let ended = start_by(&t, &d, "wf-hang", "desktop");
+    wait_going(&t, &ended.id);
+    t.wfrun_cancel(&ended.id).unwrap();
+    t.switch.kicks.lock().unwrap().insert(ended.id.clone(), (Duration::from_secs(40), true));
+    t.engine_pass(&ended.id);
+    assert!(!t.switch.kicks.lock().unwrap().contains_key(&ended.id), "a run that has ended settles it too");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Sec-2 / C-m2: the stop is written and the answer is Ok even when the read after it fails: it says what is known, not an error.
+#[test]
+fn a_stop_whose_trailing_read_fails_still_answers_ok_with_the_known_state() {
+    let (t, _log, d) = rig("stop-trailing");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let run = start_by(&t, &d, "wf-hang", "rule:hm-1");
+    wait_going(&t, &run.id);
+    t.store.fail_guard_row_for_tests(true);
+    let out = t.automatic_stop_and_wait(&Stopper::Phone("ph-1".into())).expect("a stop that is written is never an error");
+    assert_eq!((out.state.stopped, out.state.channel.as_deref(), out.ending), (true, Some("phone"), 1));
+    t.store.fail_guard_row_for_tests(false);
+    assert_eq!(t.wfrun_get(&run.id).unwrap().end_reason.as_deref(), Some("stop"), "and the sweep ran");
+    assert!(t.automatic_get().unwrap().stopped);
+    // the spawned one, as the server's arm calls it
+    t.store.fail_guard_row_for_tests(true);
+    let again = t.automatic_stop_spawned(Stopper::Desktop).expect("the same for the wire's stop");
+    t.store.fail_guard_row_for_tests(false);
+    assert_eq!((again.state.stopped, again.state.channel.as_deref()), (true, None), "it was stopped already: the first channel is not known here, so none is said");
+    wait_for("the sweep to be done", || !t.automatic_get().unwrap().sweeping);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Sec-3: one place stamps an event announced while the host is stopped, whoever the caller is (the gate events of `push.rs` and the engine, the
+/// cancels of `wfrun_end`).
+#[test]
+fn an_event_is_stamped_stopped_in_one_place_for_every_caller() {
+    let (t, _log, d) = rig("stamp");
+    let gate = json!({ "kind": "wfrun.gate", "run": "wr-1", "state": "running" });
+    assert!(t.stamped(gate.clone()).get("stopped").is_none(), "a running host stamps nothing");
+    t.store.set_stopped_for_tests(true);
+    let said = t.stamped(gate.clone());
+    assert_eq!((said["stopped"].clone(), said["kind"].clone()), (json!(true), json!("wfrun.gate")));
+    t.store.set_stopped_for_tests(false);
+    t.store.fail_guard_for_tests(true);
+    assert_eq!(t.stamped(gate)["stopped"], json!(true), "a state that cannot be read stamps too");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Sec-5 (host side): the wire's answer is read BEFORE its sweep starts, so the counts in it are those before this stop and the command line's
+/// exit code can take the difference to them. The sweep's own counts arrive by `automatic.get`.
+#[test]
+fn the_wires_stop_answers_with_the_counts_from_before_its_own_sweep() {
+    let (t, _log, d) = rig("stop-answer-first");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let run = start_by(&t, &d, "wf-hang", "rule:hm-1");
+    wait_going(&t, &run.id);
+    let task = task_of(&t, &run.id, "s1", "a");
+    t.store.conn_for_tests().execute_batch(&format!("UPDATE wf_runs SET trace = 'bad' WHERE id = '{}'; CREATE TRIGGER stuck_task BEFORE UPDATE ON tasks WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'stuck'); END;", run.id, task.id)).unwrap();
+    let answer = t.automatic_stop_spawned(Stopper::Cli).unwrap();
+    assert_eq!((answer.state.failed, answer.state.ended, answer.ending, answer.state.sweeping), (0, 0, 1, true), "the answer is from before the sweep");
+    wait_for("the sweep to be done", || !t.automatic_get().unwrap().sweeping);
+    let after = t.automatic_get().unwrap();
+    assert_eq!((after.ended, after.failed), (0, 1), "the sweep's own failure arrives later");
     let _ = std::fs::remove_dir_all(&d);
 }

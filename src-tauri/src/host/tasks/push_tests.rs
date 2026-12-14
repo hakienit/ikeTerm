@@ -158,7 +158,7 @@ fn while_stopped_a_phone_cannot_approve_a_push_gate_and_the_desktop_still_can() 
     t.store.set_stopped_for_tests(true);
     let e = t.gate_decide_by(&bound(&shown), "phone:Pixel").unwrap_err();
     assert_eq!((e.code, e.message), (ErrorCode::Forbidden, super::stopped_text()));
-    std::thread::sleep(Duration::from_millis(200));
+    // the refusal is synchronous and comes before any push thread: no wait is needed to see that nothing began
     assert_eq!((gate(&t, &shown.id).state, push_of(&t, &shown.id).pushing), (GateState::Pending, false), "pending, and no push begun");
     assert!(!repo.gh_calls().contains("pr create"));
     assert!(logged(&log, "unattended.refused").iter().any(|x| x["by"] == "phone:Pixel" && x["what"] == "gate" && x["reason"] == "stopped"));
@@ -167,6 +167,28 @@ fn while_stopped_a_phone_cannot_approve_a_push_gate_and_the_desktop_still_can() 
     assert_eq!(ok.state, GateState::Approved);
     pushed_or_failed(&t, &shown.id);
     assert!(push_of(&t, &shown.id).url.is_some(), "{:?}", push_of(&t, &shown.id).error);
+}
+
+/// AC41: a push the Desktop approved and that has begun is not cancelled by the stop: the run (a rule's) is ended, the push goes on to its end.
+#[cfg(unix)]
+#[test]
+fn a_push_that_is_approved_and_has_begun_is_not_cancelled_by_the_stop() {
+    let repo = Repo::new("push-then-stop");
+    repo.stub_gh();
+    let (t, _log) = rig(&repo);
+    fs_write(repo.path(), "c.txt", "new\n");
+    t.workflow_save(&Workflow { id: "wf-push".into(), name: "Ship".into(), description: String::new(), stages: vec![stage("s1", "built", true)], builtin: None }).unwrap();
+    let a = WfRunStart { workflow: "wf-push".into(), task: "Fix the login".into(), ticket: "IKE-9".into(), cwd: repo.work.clone(), runtime: Some("fake".into()), ..Default::default() };
+    let r = t.wfrun_start_by(&a, &Decider::by("rule:hm-1")).unwrap();
+    let shown = the_gate(&t, &r);
+    assert_eq!(t.gate_decide(&bound(&shown), CLIENT_DESKTOP).unwrap().state, GateState::Approved);
+    let out = t.automatic_stop_and_wait(&super::switch::Stopper::Cli).unwrap();
+    assert_eq!(out.state.failed, 0);
+    assert_eq!(t.wfrun_get(&r.id).unwrap().end_reason.as_deref(), Some("stop"), "the run is ended by the stop");
+    pushed_or_failed(&t, &shown.id);
+    let p = push_of(&t, &shown.id);
+    assert!(p.url.is_some() && p.error.is_none(), "the push went to its end: {:?}", p.error);
+    assert_eq!(gate(&t, &shown.id).state, GateState::Approved, "the stop leaves an approved gate as it is");
 }
 
 /// AC14, AC4: a rejected push gate ends its stage "not pushed" and the run goes on; nothing is on origin. A phone may reject.

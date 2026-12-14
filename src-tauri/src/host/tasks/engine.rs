@@ -24,6 +24,7 @@ use crate::host::runtime::cut_text;
 use crate::host::steprun::{self, StepResult};
 use crate::host::store::{StopMark, STOP_REASON};
 use super::switch::{stop_cause, StopCause};
+use crate::lang::tr;
 use crate::host::workflow::{self as wf};
 use crate::host_proto::RunState as WfState;
 use std::collections::BTreeMap;
@@ -475,51 +476,69 @@ impl Tasks {
             let _ = self.log.append(None, "automatic.audit_failed", json!({ "channel": mark.map(|m| m.channel), "run": id }));
         }
         self.wf_runs.lock().unwrap().remove(id);
+        self.kick_settled(id);
         let _ = self.store.gates_settle_run(id);
         let run = match before {
             Some(run) => Some(run),
             None => self.wfrun_get(id).ok(),
         };
+        // What the clean-up could not do: a step Task that is not read or not cancelled may still have its agent going, so such a run is counted
+        // FAILED by the sweep and not ended (S-M1). It is logged, and a second stop goes through `cancel_task` again.
+        let mut left = 0u32;
         let Some(run) = run else {
-            // an unreadable row: the run is ended, nothing of its steps can be cleaned, and the reaction maps are still tidied
-            self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON), "stopped": by_stop }));
-            let _ = self.log.append(None, "automatic.cleanup_failed", json!({ "run": id }));
-            return Ok(true);
+            // an unreadable row: the run is ended and the steps cannot be read, so the Tasks of its steps are cancelled by id alone
+            match self.store.task_ids_open_of_run(id) {
+                Ok(ids) => left += ids.iter().filter(|tid| self.cancel_task(tid).is_err()).count() as u32,
+                Err(_) => left += 1,
+            }
+            self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON) }));
+            let _ = self.log.append(None, "automatic.cleanup_failed", json!({ "run": id, "left": left }));
+            return self.cleanup_result(by_stop, left);
         };
         for st in &run.stages {
             for p in st.steps.iter().filter(|p| !ended(p.state)) {
                 // a step whose Task has ended already stays as it ended
                 let mut state = StepState::Cancelled;
-                if let Some(tid) = &p.task
-                    && let Ok(t) = self.task(tid)
-                {
-                    match t.observed {
-                        TaskObserved::Succeeded => state = StepState::Succeeded,
-                        TaskObserved::Failed => state = StepState::Failed,
-                        TaskObserved::Cancelled => {}
-                        _ => {
-                            let _ = self.cancel_task(&t.id);
-                        }
+                if let Some(tid) = &p.task {
+                    match self.task(tid) {
+                        Ok(t) => match t.observed {
+                            TaskObserved::Succeeded => state = StepState::Succeeded,
+                            TaskObserved::Failed => state = StepState::Failed,
+                            TaskObserved::Cancelled => {}
+                            _ => left += self.cancel_task(&t.id).is_err() as u32,
+                        },
+                        Err(_) => left += 1,
                     }
                 }
                 let _ = self.store.wfstep_set(id, &st.id, &p.id, state, None);
             }
             if !ended(st.state) {
                 // the fixer of the stage's fix loop may be going
-                if let Ok(Some(t)) = self.store.task_of_run_step(id, &st.id, FIXER, st.round)
-                    && matches!(of_task(&t), StepState::Pending | StepState::Running)
-                {
-                    let _ = self.cancel_task(&t.id);
+                match self.store.task_of_run_step(id, &st.id, FIXER, st.round) {
+                    Ok(Some(t)) if matches!(of_task(&t), StepState::Pending | StepState::Running) => left += self.cancel_task(&t.id).is_err() as u32,
+                    Ok(_) => {}
+                    Err(_) => left += 1,
                 }
                 let _ = self.store.wfstage_set(id, &st.id, StepState::Cancelled, None);
             }
         }
+        if left > 0 {
+            let _ = self.log.append(None, "automatic.cleanup_failed", json!({ "run": id, "left": left }));
+        }
         match self.wfrun_get(id) {
             Ok(run) => match self.task(&run.task_id) {
                 Ok(root) => self.announce_run("wfrun.cancelled", &root, &run, None),
-                Err(_) => self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": run.end_reason, "stopped": by_stop })),
+                Err(_) => self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": run.end_reason })),
             },
-            Err(_) => self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON), "stopped": by_stop })),
+            Err(_) => self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON) })),
+        }
+        self.cleanup_result(by_stop, left)
+    }
+
+    /// The end of `wfrun_end`: the run is ended; for the sweep an agent that may still go is an error (counted failed), never an end.
+    fn cleanup_result(&self, by_stop: bool, left: u32) -> Result<bool, ErrorBody> {
+        if by_stop && left > 0 {
+            return Err(err(ErrorCode::Internal, tr(format!("{left} bước của lần chạy chưa dừng được"), format!("{left} steps of the run could not be stopped"))));
         }
         Ok(true)
     }
@@ -592,6 +611,7 @@ impl Tasks {
         }
         let Ok(run) = self.wfrun_get(run_id) else { return };
         if run.state != WfState::Running {
+            self.kick_settled(run_id);
             return;
         }
         let Ok(root) = self.task(&run.task_id) else { return };
@@ -603,6 +623,8 @@ impl Tasks {
         // V1-7: a run that is not by hand starts no new stage while the host is stopped (a linked one too: it waits for re-arm). After the lost
         // branch, so a host that starts stopped still marks a crashed run lost.
         if self.automatic_paused(&run) {
+            // the wait of a delayed kick starts again from the first when the run goes on
+            self.kick_settled(run_id);
             return;
         }
         let mut stages = run.stages.clone();
@@ -801,9 +823,9 @@ impl Tasks {
             Ok(t) => t,
             Err(e) => return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX)),
         };
-        // none yet, or one a resumed run runs again: it is started
+        // none yet, one a resumed run runs again, or one that was made and never started (a start that waited for the kill switch): it is started
         let task = match task {
-            Some(t) if !ctx.retry.contains(&t.id) => t,
+            Some(t) if !ctx.retry.contains(&t.id) && t.observed != TaskObserved::New => t,
             _ => {
                 let text = steprun::fix_text(&stages[si].name, round, blocking, &ctx.task, &ctx.ticket);
                 return match self.launch_task(root, run, ctx, &stages[si], FIXER, &fl.fixer, &text, "") {
@@ -971,6 +993,7 @@ impl Tasks {
     fn end_run(&self, root: &Task, run_id: &str, state: WfState) {
         if self.store.wfrun_move(run_id, &[WfState::Running], state).unwrap_or(false) {
             self.wf_runs.lock().unwrap().remove(run_id);
+            self.kick_settled(run_id);
             let _ = self.store.gates_settle_run(run_id);
             if let Ok(run) = self.wfrun_get(run_id) {
                 self.announce_run(&format!("wfrun.{}", state.as_str()), root, &run, None);
@@ -1162,14 +1185,10 @@ impl Tasks {
         let by_switch = summary.end_reason.as_deref() == Some(STOP_REASON);
         let event = Event::TaskEvent { kind: kind.into(), task: Box::new(without_prompt(task.clone())), execution: None, gate: None, plan: None, run: Some(Box::new(summary)) };
         self.watchers.lock().unwrap().retain(|w| w.send(event.clone()).is_ok());
-        // V1-7: what the reactor needs to leave the stop's events alone. `endReason` is the run's own (the kill switch ended it); `stopped` says the
-        // host was stopped, or could not say, when this was announced (an event handled after re-arm is then dropped). Both go to modules, not to
-        // the log.
+        // V1-7: what the reactor needs to leave the stop's events alone: `endReason` is the run's own (the kill switch ended it); it goes to
+        // modules, not to the log. The `stopped` stamp is put on by `reaction` itself.
         if by_switch {
             data["endReason"] = json!(STOP_REASON);
-        }
-        if !matches!(self.store.guard_stopped(), Ok(false)) {
-            data["stopped"] = json!(true);
         }
         // the same ids and states, to the extensions that react to it (G3)
         data["kind"] = json!(kind);

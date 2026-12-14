@@ -767,7 +767,9 @@ impl Tasks {
                 Ok(Approved::Moved) => {}
                 Ok(Approved::Decided) => return Err(already()),
                 Ok(Approved::Stopped) => return Err(stopped_text()),
-                Err(_) => return Err(unread_text()),
+                Ok(Approved::Unread) => return Err(unread_text()),
+                // the write itself failed: its own sentence (the store's words stay here, the phone is another company's page)
+                Err(_) => return Err(tr("Chưa ghi được quyết định của bạn; thử lại sau.", "Your decision could not be saved; try again later.").to_string()),
             }
         }
         #[cfg(test)]

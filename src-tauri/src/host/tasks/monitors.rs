@@ -1680,6 +1680,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// V1-7 AC12: the re-arm starts nothing by itself (the proposal of the stopped time still waits, no run exists), a due rule then runs, and a rule
+    /// voided in the meantime stays void.
+    #[test]
+    fn after_the_rearm_a_due_rule_starts_what_waited_still_waits_and_a_voided_rule_stays_void() {
+        let (t, _log, d) = hang_rig("rearm-rule");
+        reading(&d, CAN, true);
+        let (m, voided) = (rule_monitor(&t, &d), rule_monitor(&t, &d));
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&voided.id, CLIENT_DESKTOP).unwrap();
+        let feed = d.join("feed.json");
+        t.monitor_run_now(&m.id);
+        t.automatic_stop_and_wait(&super::super::switch::Stopper::Desktop).unwrap();
+        // voided while stopped: by the fence, as `late_void_at` does it
+        t.store.conn_for_tests().execute("UPDATE host_monitors SET body = json_remove(body, '$.ruleHash', '$.ruleContent'), fence_void = 'fence' WHERE id = ?1", [&voided.id]).unwrap();
+        std::fs::write(&feed, r#"[{"id":"A","state":"open","title":"Alpha"}]"#).unwrap();
+        t.monitor_run_now(&m.id);
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty(), "nothing starts while stopped");
+        let waiting = t.store.api_requests(Some("pending")).unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert!(!t.automatic_rearm(CLIENT_DESKTOP).unwrap().stopped);
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty(), "the re-arm made no run");
+        assert_eq!(t.store.api_requests(Some("pending")).unwrap().iter().map(|r| r.id.clone()).collect::<Vec<_>>(), [waiting[0].id.clone()], "the proposal of the stopped time still waits");
+        let on = |id: &str| t.monitor_list(CLIENT_DESKTOP).unwrap().into_iter().find(|x| x.id == id).unwrap();
+        assert!(!on(&voided.id).rule_on && on(&voided.id).rule_void.is_some(), "the void stays after the re-arm");
+        // a change that comes now is a due start, and it runs
+        std::fs::write(&feed, r#"[{"id":"A","state":"open","title":"Alpha"},{"id":"B","state":"open","title":"Beta"}]"#).unwrap();
+        t.monitor_run_now(&m.id);
+        let runs = t.wfrun_list(&WfRunList::default()).unwrap();
+        assert_eq!((runs.len(), runs[0].decided_by.as_str()), (1, format!("rule:{}", m.id).as_str()), "the rule's start works again");
+        t.cancel_all_runs();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// AC25: stopping voids nothing and lifting the stop approves nothing: an approved rule stays approved, a rule that waited still waits.
     #[test]
     fn stopping_and_lifting_the_stop_void_nothing_and_approve_nothing() {

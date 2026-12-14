@@ -62,11 +62,11 @@ pub fn folder(rest: &[String], default_dir: Option<PathBuf>, err: &mut dyn Write
     match parse(rest) {
         Ok(Some(d)) => Ok(d),
         Ok(None) => default_dir.ok_or_else(|| {
-            let _ = writeln!(err, "stop-automatic: no --data-dir and no home folder");
+            let _ = writeln!(err, "{}", tr("stop-automatic: không có --data-dir và không có thư mục home", "stop-automatic: no --data-dir and no home folder"));
             2
         }),
         Err(()) => {
-            let _ = writeln!(err, "usage: stop-automatic [--data-dir <dir>]");
+            let _ = writeln!(err, "{}", tr("cách dùng: stop-automatic [--data-dir <thư mục>]", "usage: stop-automatic [--data-dir <dir>]"));
             Err(2)
         }
     }
@@ -79,7 +79,7 @@ pub fn run(dir: &Path, entry: Entry) -> i32 {
 
 /// The command over `dir`, with its two streams given (what the tests call). Its exit code.
 pub fn run_with(dir: &Path, entry: Entry, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    run_timed(dir, entry, TOTAL, POLL, out, err)
+    run_timed(dir, entry, TOTAL, CONNECT, POLL, out, err)
 }
 
 /// A failure: its fixed line on `err`, then its code.
@@ -88,7 +88,7 @@ fn fail(err: &mut dyn Write, code: i32, line: String) -> i32 {
     code
 }
 
-fn run_timed(dir: &Path, entry: Entry, total: Duration, poll: Duration, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+fn run_timed(dir: &Path, entry: Entry, total: Duration, connect: Duration, poll: Duration, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     // 1 and 2: nothing is made, and no lock is taken, for a folder that is not a host's or a store that is not the user's
     if !dir.is_dir() || !db_path(dir).is_file() {
         return fail(err, 13, no_store_line());
@@ -108,7 +108,7 @@ fn run_timed(dir: &Path, entry: Entry, total: Duration, poll: Duration, out: &mu
     };
     match lock.try_lock() {
         Ok(()) => offline(dir, entry, out, err),
-        Err(std::fs::TryLockError::WouldBlock) => with_host(dir, total, poll, out, err),
+        Err(std::fs::TryLockError::WouldBlock) => with_host(dir, total, connect, poll, out, err),
         Err(std::fs::TryLockError::Error(_)) => fail(err, 1, write_failed_line()),
     }
 }
@@ -149,7 +149,7 @@ fn write_stop(store: &Store, keeper: &Keeper) -> Result<AutomaticState, OpenRefu
 }
 
 /// 5: a host holds the lock. Within `total` for the whole command.
-fn with_host(dir: &Path, total: Duration, poll: Duration, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+fn with_host(dir: &Path, total: Duration, connect: Duration, poll: Duration, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let end = Instant::now() + total;
     match std::fs::read(host_info_path(dir)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return fail(err, 14, starting_line()),
@@ -157,7 +157,7 @@ fn with_host(dir: &Path, total: Duration, poll: Duration, out: &mut dyn Write, e
         Ok(bytes) if serde_json::from_slice::<HostInfo>(&bytes).is_err() => return fail(err, 10, unreadable_line()),
         Ok(_) => {}
     }
-    let Ok(client) = HostClient::connect_as(dir, CONNECT.min(total), CLIENT) else {
+    let Ok(client) = HostClient::connect_as(dir, connect, CLIENT) else {
         return fail(err, 14, starting_line());
     };
     if !client.hello.caps.iter().any(|c| c == CAP_AUTOMATIC_STOP) {
@@ -190,8 +190,10 @@ fn with_host(dir: &Path, total: Duration, poll: Duration, out: &mut dyn Write, e
         (state.ended, state.failed, ending)
     });
     let _ = writeln!(out, "{}", stopped_line(&state, counts));
+    // the code is for what THIS call's sweep could not end: the period's total (earlier stops too) stays in the line only
+    let failed_now = state.failed.saturating_sub(stopped.state.failed);
     match counts {
-        Some((_, failed, _)) if failed > 0 => fail(err, 19, partial_line()),
+        Some(_) if failed_now > 0 => fail(err, 19, partial_line()),
         _ => 0,
     }
 }

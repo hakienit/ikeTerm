@@ -368,6 +368,12 @@ impl Tasks {
         let _one_at_a_time = self.starting.lock().unwrap();
         let task = self.task(id)?;
         if task.desired == TaskDesired::Cancelled {
+            // a cancel whose stop of an Execution failed is tried again (the kill switch's sweep may run twice): only an Execution not yet asked to stop
+            for e in self.store.executions_of(id).map_err(from_store)? {
+                if matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running) && e.desired != ExecutionDesired::Stopped {
+                    self.stop(&task, &e)?;
+                }
+            }
             return Ok(());
         }
         self.store.task_set(id, Some(TaskDesired::Cancelled), Some(TaskObserved::Cancelled)).map_err(from_store)?;
@@ -394,14 +400,15 @@ impl Tasks {
 
     fn stop(&self, task: &Task, e: &Execution) -> Result<(), ErrorBody> {
         self.store.execution_update(&e.id, &ExecutionPatch { desired: Some(ExecutionDesired::Stopped), ..Default::default() }).map_err(from_store)?;
-        let stopping = self.execution(&e.id)?;
         // The session may be gone already (it ended, or the host restarted): then there is nothing to kill, and the next start settles it.
-        // A run of a runtime is cancelled through its adapter, and ends when the adapter says so.
+        // A run of a runtime is cancelled through its adapter, and ends when the adapter says so. The kill comes before the read that only the
+        // announcement needs, so a failed read cannot leave an agent going with its Execution already marked as stopped.
         if e.runtime == "terminal" {
             let _ = self.host.kill(&e.session);
         } else if let Some(h) = self.runs.lock().unwrap().get(&e.id) {
             h.cancel();
         }
+        let stopping = self.execution(&e.id)?;
         self.announce("execution.stop_requested", task, Some(&stopping));
         Ok(())
     }
@@ -1956,6 +1963,23 @@ mod tests {
             approve(&t, &plan, None);
             wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
             assert_eq!(child(&t, &plan.id, "a").decided_by.as_deref(), Some(format!("plan:{}", plan.id).as_str()));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// V1-7 AC9 (c): a Plan the Desktop approved runs every step while the host is stopped (a step is by hand: `plan:<id>`), and the stop's
+        /// sweep leaves it alone.
+        #[test]
+        fn while_stopped_a_plan_the_desktop_approved_still_runs_all_its_steps() {
+            let (t, _log, d) = rig("orch-stopped");
+            crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&d);
+            t.store.set_stopped_for_tests(true);
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", OK, &[], false), ("b", OK, &["a"], false)]);
+            approve(&t, &plan, None);
+            let out = t.automatic_stop_and_wait(&crate::host::tasks::Stopper::Cli).unwrap();
+            assert_eq!((out.ending, out.state.ended, out.state.failed), (0, 0, 0), "the sweep is for workflow runs that are not by hand");
+            wait_for("the plan to end", || plan_state(&t, &plan.id) == PlanState::Done);
+            assert_eq!(child(&t, &plan.id, "b").decided_by.as_deref(), Some(format!("plan:{}", plan.id).as_str()));
             let _ = std::fs::remove_dir_all(&d);
         }
 
