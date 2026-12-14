@@ -49,20 +49,24 @@ pub(super) fn is_stop_text(message: &str) -> bool {
     stop_cause(message).is_some()
 }
 
-/// Who stops. The channel is decided by the host from what the connection proved, never from the name it said. `Phone(device id)` is added by the
-/// phone's own task, with its one caller.
+/// Who stops. The channel is decided by the host from what the connection proved, never from the name it said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::host) enum Stopper {
     /// A connection that showed only the host token (an unproven Desktop too).
     Cli,
     /// A proven Desktop.
     Desktop,
+    /// A paired phone that gave the PIN, by its device id (never its name).
+    Phone(String),
 }
 
 impl Stopper {
-    /// `host_guard.stopped_by` and the `decided_by` of the cancels: `cli`, `desktop`, later `phone:<device id>`.
+    /// `host_guard.stopped_by` and the `decided_by` of the cancels: `cli`, `desktop` or `phone:<device id>`.
     pub(in crate::host) fn by(&self) -> String {
-        self.channel().to_string()
+        match self {
+            Stopper::Phone(id) => format!("phone:{id}"),
+            _ => self.channel().to_string(),
+        }
     }
 
     /// The audit rows' actor: a word, never the device id.
@@ -70,6 +74,7 @@ impl Stopper {
         match self {
             Stopper::Cli => "cli",
             Stopper::Desktop => "desktop",
+            Stopper::Phone(_) => "phone",
         }
     }
 
@@ -77,6 +82,7 @@ impl Stopper {
     pub(in crate::host) fn decider_id(&self) -> Option<&str> {
         match self {
             Stopper::Cli | Stopper::Desktop => None,
+            Stopper::Phone(id) => Some(id),
         }
     }
 
@@ -354,8 +360,7 @@ impl Tasks {
     }
 
     /// Stops every start of a blocked class and ends the runs of one. Idempotent for the state; sweeps every time. Synchronous: answers the final
-    /// counts. The tests, the re-arm's sweep and the phone call it; the server's arm uses `automatic_stop_spawned`.
-    #[cfg(test)] // ponytail: the phone's stop (R2) is its non-test caller; R2 drops this attribute
+    /// counts. The tests and the phone call it (the phone waits for its sweep); the server's arm uses `automatic_stop_spawned`.
     pub(in crate::host) fn automatic_stop_and_wait(&self, who: &Stopper) -> Result<AutomaticStopOk, ErrorBody> {
         let ending = self.stop_and_wait(who, true)?;
         Ok(AutomaticStopOk { state: self.automatic_get()?, ending })

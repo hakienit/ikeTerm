@@ -76,6 +76,12 @@
         <ul id="runs"></ul>
         <h2>Task</h2>
         <ul id="tasks"></ul>
+        <!-- hidden in the markup, like the Việc section: shown by app.js only when the host sends `automatic` -->
+        <section id="automatic-section" hidden>
+          <h2>Việc tự chạy</h2>
+          <p id="automatic-line" class="muted small" hidden>Host đang dừng việc tự chạy. Bật lại trong ikeTerm trên máy tính.</p>
+          <div id="automatic-actions" class="row"></div>
+        </section>
         <p id="overview-error" class="error" role="alert"></p>
       </section>
     </main>

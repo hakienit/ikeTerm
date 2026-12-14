@@ -93,6 +93,15 @@ fn read_host_uid(path: &Path) -> std::io::Result<Found> {
     })
 }
 
+/// The id a host already made in `dir`, read and never made (V1-7: the stop with no host names the audit's host with it). `None`: there is none,
+/// or the file is not an id.
+pub(crate) fn host_uid_of(dir: &Path) -> Option<String> {
+    match read_host_uid(&dir.join(UID_FILE)) {
+        Ok(Found::Id(id)) => Some(id),
+        _ => None,
+    }
+}
+
 /// The host id of `dir`, and whether it was made again over a file that was there but not an id. A missing file (a first start, or a
 /// deleted folder) makes an id and is not "renewed". A file that cannot be read fails the start and is not replaced. The id is written
 /// through a temporary file made new (`create_new`), so a link planted at either name is never written through and a crash leaves the

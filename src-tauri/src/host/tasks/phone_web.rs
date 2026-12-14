@@ -9,7 +9,7 @@
 use super::api::{drain, fail, read_request, run_summary, sha256_hex, status_of, write_bytes, Head, HttpRequest, Reply, CONNS_MAX, READ_WAIT, REQUEST_TIME};
 use super::phone::{Ask, Conversation};
 use super::phone_ops::{body_shown_as_written, how, unfenced_note};
-use super::{err, from_store, Tasks};
+use super::{err, from_store, Stopper, Tasks};
 use super::items::ItemDecider;
 use crate::host::store::{Owner, PhoneDevice, PhoneWebPin, PhoneWebRow, PHONE_TOKEN, PHONE_WEB_PREFIX};
 use crate::host_proto::*;
@@ -138,6 +138,17 @@ enum Asked {
     Proposal { id: String, approve: bool, pin: String, body: Value },
     Gate { id: String, approve: bool, pin: String, body: Value },
     Item(PhoneClose),
+    Stop(PhoneStop),
+}
+
+/// `{kind: "stop", pin}` and no other key (V1-7). No `Debug`, as `PhoneClose`: nothing can print the PIN.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneStop {
+    // read by nobody: declared so that `deny_unknown_fields` accepts the key
+    #[serde(rename = "kind")]
+    _kind: String,
+    pin: String,
 }
 
 /// `{kind: "item", id, shownStatus, shownRev, pin}` and no other key. (Not `ItemClose`: that is the Desktop's command type in `host_proto`.)
@@ -166,6 +177,11 @@ impl Asked {
             super::items::id_ok(&c.id).map_err(|_| bad())?;
             return Ok(Asked::Item(c));
         }
+        if kind == "stop" {
+            // the serde error is dropped (it would quote the value it refused, a PIN sent as a number included)
+            let c: PhoneStop = serde_json::from_value(body).map_err(|_| fail(400, "the body is JSON: {kind: \"stop\", pin}"))?;
+            return Ok(Asked::Stop(c));
+        }
         let (id, pin) = (body["id"].as_str().unwrap_or_default().to_string(), body["pin"].as_str().unwrap_or_default().to_string());
         let Some(approve) = body["approve"].as_bool().filter(|_| matches!(kind.as_str(), "proposal" | "gate") && !id.is_empty()) else {
             return Err(fail(400, "the body is JSON: {kind, id, approve, pin}"));
@@ -178,6 +194,7 @@ impl Asked {
         match self {
             Asked::Proposal { pin, .. } | Asked::Gate { pin, .. } => pin,
             Asked::Item(c) => &c.pin,
+            Asked::Stop(c) => &c.pin,
         }
     }
 }
@@ -496,6 +513,7 @@ impl Tasks {
             }
         }
         let (kind, id, approve, body) = match &asked {
+            Asked::Stop(_) => return self.phone_web_stop_all(device),
             Asked::Item(c) => {
                 let done = self.phone_web_close(device, &c.id, c.shown_status, c.shown_rev)?;
                 let _ = self.log.append(None, "phone.web_decided", json!({ "device": device.id, "kind": "item", "id": c.id }));
@@ -541,6 +559,29 @@ impl Tasks {
         };
         let _ = self.log.append(None, "phone.web_decided", json!({ "device": device.id, "kind": kind, "id": id, "approve": approve }));
         Ok((200, json!({ "message": text, "state": state })))
+    }
+
+    /// The stop of everything automatic by this phone (V1-7), after the body and the PIN passed. It ends the runs of the blocked classes and waits
+    /// for its own sweep, so the answer has the final counts. The audit actor is the word `phone` and the device's id (never its name) is the
+    /// decider. A store that cannot write the stop is a fixed 500: the store's words go to the log only.
+    fn phone_web_stop_all(&self, device: &PhoneDevice) -> Result<Reply, Reply> {
+        match self.automatic_stop_and_wait(&Stopper::Phone(device.id.clone())) {
+            Ok(done) => {
+                let _ = self.log.append(None, "phone.web_decided", json!({ "device": device.id, "kind": "stop" }));
+                let (ended, failed) = (done.state.ended, done.state.failed);
+                let k_vi = if failed > 0 { format!(", {failed} lần không dừng được") } else { String::new() };
+                let k_en = if failed > 0 { format!(", {failed} could not be") } else { String::new() };
+                let message = tr(
+                    format!("Đã dừng việc tự chạy. Đã dừng {ended} lần chạy{k_vi}. Lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại. Những gì lần chạy đã ghi vẫn còn; hãy xem lại thư mục trên máy."),
+                    format!("Automatic work is stopped. {ended} runs ended{k_en}. A monitor's fetch commands and an approved push still run; a run linked to a Việc is not cancelled, it waits at its stage boundary and goes on after re-arm, unless the host restarts. What a run wrote stays; check the folder on the computer."),
+                );
+                Ok((200, json!({ "message": message, "state": "stopped", "ended": ended, "failed": failed })))
+            }
+            Err(e) => {
+                let _ = self.log.append(None, "phone.stop_failed", json!({ "device": device.id, "reason": e.message }));
+                Err(fail(500, tr("host chưa ghi được trạng thái dừng; hãy dùng lệnh stop-automatic trên máy", "the host could not write the stop; use the stop-automatic command on the machine")))
+            }
+        }
     }
 
     /// The close of a Việc by this phone, after the body and the PIN passed. `device` is the row the token proved (`phone_device_use`); only its
@@ -834,6 +875,10 @@ impl Tasks {
                         // the page shows it above what waits, when a run or a gate does (IKE-228)
                         "unfenced": unfenced_note(&crate::host::runtime::claude::sandbox::state(self.store.dir())),
                 });
+                // whether the host is stopped (V1-7): a failed read leaves the key out, as an old host does
+                if let Ok(stopped) = self.store.guard_stopped() {
+                    v["automatic"] = json!(if stopped { "stopped" } else { "running" });
+                }
                 // the Việc a phone lists (V1-6): a failed read leaves the keys out and says so, it does not take the gates away. The error text is
                 // the store's and is not sent
                 match self.store.phone_items(PHONE_ITEMS_MAX) {
@@ -1667,6 +1712,8 @@ mod tests {
 
     const PIN: &str = "482913";
     const BAD_ITEM: &str = "the body is JSON: {kind: \"item\", id, shownStatus, shownRev, pin}";
+    const BAD_STOP: &str = "the body is JSON: {kind: \"stop\", pin}";
+    const BAD_OLD: &str = "the body is JSON: {kind, id, approve, pin}";
     /// The Việc's own tables, and what a phone close must leave as it was (AC22-A).
     const UNTOUCHED: [&str; 10] = ["tasks", "executions", "gates", "plans", "plan_steps", "wf_runs", "wf_run_stages", "wf_run_steps", "item_costs", "api_requests"];
 
@@ -2036,13 +2083,16 @@ mod tests {
             "gate" => gate_id.clone(),
             _ => it.id.clone(),
         };
-        // `item` is the only kind with its own body; the loop is over a list so that a later kind adds one entry
-        let kinds = ["proposal", "gate", "item"];
-        let ask = |token: &str, port: u16, host: &str, kind: &str, id: &str, pin: &str| {
-            let b = if kind == "item" { json!({ "kind": "item", "id": id, "shownStatus": "doing", "shownRev": it.rev, "pin": pin }) } else { json!({ "kind": kind, "id": id, "approve": false, "pin": pin }) };
-            decide(port, host, token, b)
+        // `item` and `stop` have bodies of their own; the loop is over a list so that a later kind adds one entry (V1-7 adds `stop`)
+        let kinds = ["proposal", "gate", "item", "stop"];
+        let body_of = |kind: &str, id: &str, pin: &str| match kind {
+            "item" => json!({ "kind": "item", "id": id, "shownStatus": "doing", "shownRev": it.rev, "pin": pin }),
+            "stop" => json!({ "kind": "stop", "pin": pin }),
+            _ => json!({ "kind": kind, "id": id, "approve": false, "pin": pin }),
         };
+        let ask = |token: &str, port: u16, host: &str, kind: &str, id: &str, pin: &str| decide(port, host, token, body_of(kind, id, pin));
         let unchanged = || {
+            assert!(!l.t.automatic_get().unwrap().stopped, "the stop is not made by a refused ask");
             assert_eq!(l.stored(&it.id).0, "doing");
             assert_eq!(l.t.store.gate_get(&gate_id).unwrap().unwrap().state, GateState::Pending);
             assert_eq!(l.t.store.api_request(&proposal).unwrap().unwrap().state, "pending");
@@ -2068,7 +2118,7 @@ mod tests {
         assert_eq!(l.t.store.phone_web_pin().unwrap().wrong, 0, "no PIN was weighed");
         // (c) five wrong PINs over the three kinds, some for an id that is not there (never a 404)
         for (n, left) in [4, 3, 2, 1].into_iter().enumerate() {
-            let kind = kinds[n % 3];
+            let kind = kinds[n % kinds.len()];
             let id = if n % 2 == 1 { "nope".to_string() } else { real(kind) };
             let (status, v) = ask(&l.token, l.port, &l.host, kind, &id, "000000");
             assert_eq!((status, v["code"].as_str(), v["left"].as_u64()), (403, Some("wrong_pin"), Some(left)), "{kind}");
@@ -2091,12 +2141,16 @@ mod tests {
         // (d) 12 wrong PINs sent at once, over the kinds, count one by one: never more than five
         let guesses: Vec<_> = (0..12)
             .map(|n| {
-                let (h, tk, kind) = (l.host.clone(), l.token.clone(), kinds[n % 3]);
+                let (h, tk, kind) = (l.host.clone(), l.token.clone(), kinds[n % kinds.len()]);
                 // every fourth guess names an id that is not there: it is weighed the same, never a 404
                 let id = if n % 4 == 3 { "nope".to_string() } else { real(kind) };
                 let rev = it.rev;
                 std::thread::spawn(move || {
-                    let b = if kind == "item" { json!({ "kind": "item", "id": id, "shownStatus": "doing", "shownRev": rev, "pin": "000000" }) } else { json!({ "kind": kind, "id": id, "approve": false, "pin": "000000" }) };
+                    let b = match kind {
+                        "item" => json!({ "kind": "item", "id": id, "shownStatus": "doing", "shownRev": rev, "pin": "000000" }),
+                        "stop" => json!({ "kind": "stop", "pin": "000000" }),
+                        _ => json!({ "kind": kind, "id": id, "approve": false, "pin": "000000" }),
+                    };
                     decide(l.port, &h, &tk, b).0
                 })
             })
@@ -2160,6 +2214,140 @@ mod tests {
         // with no PIN set the same bad body is still a 400 and not a "no_pin"
         set(&l.t, PhoneWebSet { pin: Some(String::new()), ..Default::default() }).unwrap();
         assert_eq!(decide(l.port, &l.host, &l.token, with("approve", json!(true))), (400, json!({ "error": BAD_ITEM })));
+    }
+
+    /// A workflow run of a rule, going: a blocked class that the phone's stop ends.
+    fn rule_run(l: &Lab, rule: &str) -> WorkflowRun {
+        let root = l.t.create(&NewTask { title: "A run".into(), prompt: "p".into(), cwd: l.dir.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
+        l.t.store.wfrun_create(&crate::host::store::NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: rule, origin: None, settings: "", stages: &[] }, &crate::host::audit::Signer::test()).unwrap()
+    }
+
+    fn stop_body() -> Value {
+        json!({ "kind": "stop", "pin": PIN })
+    }
+
+    /// AC16: a paired phone with the right PIN stops everything automatic and ends the runs of the blocked classes; the answer has the counts and
+    /// the P3 and m12 words; the audit rows name the channel `phone` and the device's id (never its name); the PIN is nowhere. Two phones with one
+    /// name record two ids.
+    #[test]
+    fn a_paired_phone_stops_everything_automatic_with_the_pin_and_is_recorded_by_its_id() {
+        let l = lab("v7stop");
+        let run = rule_run(&l, "rule:hm-1");
+        let hand = l.run(&l.root(&l.item("By hand", ItemStatus::Doing)));
+        assert_eq!(l.overview()["automatic"], "running");
+        let seen = l.events().len();
+        let (status, v) = decide(l.port, &l.host, &l.token, stop_body());
+        assert_eq!(status, 200, "{v}");
+        assert_eq!((v["state"].as_str(), v["ended"].as_u64(), v["failed"].as_u64()), (Some("stopped"), Some(1), Some(0)), "{v}");
+        let message = v["message"].as_str().unwrap();
+        for w in ["Lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy", "lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại", "Những gì lần chạy đã ghi vẫn còn"] {
+            assert!(message.contains(w), "{w} in {message}");
+        }
+        let g = l.t.automatic_get().unwrap();
+        assert_eq!((g.stopped, g.channel.as_deref(), g.ended), (true, Some("phone"), 1), "the channel is a word, never the device id");
+        let ended = l.t.store.wfrun_get(&run.id).unwrap().unwrap();
+        assert_eq!((ended.state, ended.end_reason.as_deref()), (RunState::Cancelled, Some("stop")));
+        assert_eq!(l.t.store.wfrun_get(&hand.id).unwrap().unwrap().state, RunState::Running, "a run by hand keeps going");
+        // the audit: the state row and the run's cancel, both by `phone` with the device id
+        let rows: Vec<(String, String, Option<String>, Option<String>)> = l
+            .db()
+            .prepare("SELECT kind, actor, decider_id, outcome FROM audit_log WHERE kind IN ('automatic.stopped', 'wfrun.cancelled') ORDER BY num")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let id = Some(l.device.id.clone());
+        assert_eq!(rows, [("automatic.stopped".into(), "phone".into(), id.clone(), None), ("wfrun.cancelled".into(), "phone".into(), id, Some("stop".into()))]);
+        let new: Vec<Value> = l.events().into_iter().skip(seen).collect();
+        let decided: Vec<&Value> = new.iter().filter(|e| e["type"] == "phone.web_decided").collect();
+        assert_eq!(decided.len(), 1, "{new:?}");
+        assert_eq!(decided[0]["data"], json!({ "device": l.device.id, "kind": "stop" }));
+        assert!(!v.to_string().contains(PIN));
+        l.no_trace_of(&[PIN]);
+        // the pairing logged the name once, long before; nothing the stop wrote holds it
+        assert!(!serde_json::to_string(&new).unwrap().contains("Pixel") && !l.dump(&["audit_log"]).contains("Pixel"));
+        assert_eq!(l.overview()["automatic"], "stopped");
+        // another phone with the same name: after a re-arm its stop is recorded with its own id
+        let token2 = pair(&l.t, l.port, "Pixel");
+        let second = l.t.store.phone_device_use(&sha256_hex(&token2), false).unwrap().unwrap();
+        assert_ne!(second.id, l.device.id);
+        l.t.automatic_rearm("desktop").unwrap();
+        assert_eq!(decide(l.port, &l.host, &token2, stop_body()).0, 200);
+        let ids: Vec<String> = l.db().prepare("SELECT decider_id FROM audit_log WHERE kind = 'automatic.stopped' ORDER BY num").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(ids, [l.device.id.clone(), second.id], "two phones named alike are two ids");
+    }
+
+    /// AC16: a stop the store cannot write is a fixed 500 with no code: the store's words go to the log with the device id, never to the page.
+    #[test]
+    fn a_stop_that_cannot_be_written_is_a_fixed_500_and_the_stores_words_stay_in_the_log() {
+        let l = lab("v7stop500");
+        l.db().execute_batch("DROP TABLE host_guard;").unwrap();
+        let (status, v) = decide(l.port, &l.host, &l.token, stop_body());
+        assert_eq!(status, 500, "{v}");
+        assert!(v.get("code").is_none(), "{v}");
+        let text = v["error"].as_str().unwrap();
+        assert!(text.contains("stop-automatic"), "{text}");
+        assert!(!text.contains("host_guard") && !text.contains("database"), "{text}");
+        let failed: Vec<Value> = l.events().into_iter().filter(|e| e["type"] == "phone.stop_failed").collect();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0]["data"]["device"], l.device.id.as_str());
+    }
+
+    /// AC18: a body of kind `stop` with any other key, no `pin`, a `pin` that is not text, and the kinds `rearm` and `resume` are a 400 before the
+    /// PIN: no `code`, the fixed text, no try counted, nothing written, none of the sent values in the answer.
+    #[test]
+    fn a_bad_stop_body_and_the_kinds_rearm_and_resume_are_a_fixed_400_before_the_pin() {
+        let l = lab("v7stopbody");
+        let good = stop_body();
+        let with = |k: &str, v: Value| {
+            let mut b = good.clone();
+            b[k] = v;
+            b
+        };
+        let bodies: Vec<(Value, &str)> = vec![
+            (json!({ "kind": "stop" }), BAD_STOP),
+            (with("pin", json!(123_456)), BAD_STOP),
+            (with("pin", Value::Null), BAD_STOP),
+            (with("id", json!("CANARY-id")), BAD_STOP),
+            (with("approve", json!(true)), BAD_STOP),
+            (with("device", json!("CANARY-dev")), BAD_STOP),
+            (with("by", json!("desktop")), BAD_STOP),
+            (with("shownRev", json!(1)), BAD_STOP),
+            (json!({ "kind": "rearm", "pin": PIN }), BAD_OLD),
+            (json!({ "kind": "resume", "pin": PIN, "id": "wr-1" }), BAD_OLD),
+            (json!({ "kind": "automatic", "pin": PIN }), BAD_OLD),
+        ];
+        let (audit, events, wrong) = (l.audit_count(), l.events().len(), l.t.store.phone_web_pin().unwrap().wrong);
+        for (b, text) in &bodies {
+            let (status, v) = decide(l.port, &l.host, &l.token, b.clone());
+            assert_eq!((status, v.clone()), (400, json!({ "error": text })), "{b}");
+            assert!(!v.to_string().contains("CANARY"));
+        }
+        assert_eq!(l.t.store.phone_web_pin().unwrap().wrong, wrong, "no try was counted");
+        assert_eq!(l.audit_count(), audit);
+        assert!(!l.t.automatic_get().unwrap().stopped);
+        assert!(l.events().iter().skip(events).all(|e| e["type"] == "phone.call"), "a bad body writes only the call's own row");
+        // with no PIN set the same bad body is still a 400 and not a "no_pin"
+        set(&l.t, PhoneWebSet { pin: Some(String::new()), ..Default::default() }).unwrap();
+        assert_eq!(decide(l.port, &l.host, &l.token, json!({ "kind": "rearm", "pin": PIN })), (400, json!({ "error": BAD_OLD })));
+    }
+
+    /// AC19: the overview carries `automatic` (running, then stopped); a state that cannot be read leaves the key out, as an old host does; the keys
+    /// the page already reads keep their names.
+    #[test]
+    fn the_overview_says_whether_the_host_is_stopped_and_leaves_the_key_out_when_it_cannot_read() {
+        let l = lab("v7ovw");
+        let v = l.overview();
+        assert_eq!(v["automatic"], "running");
+        for key in ["device", "runs", "tasks", "gates", "proposals", "profileRev", "canDecide", "why", "unfenced", "items", "itemsCut"] {
+            assert!(v.get(key).is_some(), "{key} still there");
+        }
+        l.t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+        assert_eq!(l.overview()["automatic"], "stopped");
+        l.t.store.fail_guard_for_tests(true);
+        assert!(l.overview().get("automatic").is_none(), "a read that failed says nothing");
+        l.t.store.fail_guard_for_tests(false);
     }
 
     #[test]

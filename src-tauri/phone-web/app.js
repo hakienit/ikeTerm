@@ -429,6 +429,32 @@ function items(r, may) {
   $("items-cut").hidden = !(rows && r.itemsCut === true);
 }
 
+/** The stop of everything automatic (V1-7). `automatic` absent is an old host: nothing shows. Running and this phone may decide: one button that
+ * opens the same PIN form. Stopped: one line and no button, since nothing this phone does lifts it. */
+function automatic(r, may) {
+  const section = $("automatic-section");
+  if (!section) return;
+  const state = r.automatic === "running" || r.automatic === "stopped" ? r.automatic : null;
+  section.hidden = !(state === "stopped" || (state === "running" && may));
+  $("automatic-line").hidden = state !== "stopped";
+  const actions = $("automatic-actions");
+  if (state !== "running" || !may) return actions.replaceChildren();
+  const b = document.createElement("button");
+  b.type = "button";
+  b.id = "automatic-stop";
+  b.className = "reject";
+  b.textContent = "Dừng việc tự chạy";
+  b.addEventListener("click", () =>
+    ask({
+      lead: "Dừng mọi việc tự chạy của host (quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp)? Lần chạy chúng đã bắt đầu sẽ bị dừng; lần chạy gắn với Việc vẫn chạy. ",
+      title: "",
+      ok: "Dừng",
+      send: { kind: "stop" },
+    }),
+  );
+  actions.replaceChildren(b);
+}
+
 const STATE = { new: "mới", running: "đang chạy", done: "xong", succeeded: "xong", failed: "lỗi", cancelled: "đã hủy" };
 const stateText = (s) => STATE[s] ?? String(s ?? "");
 
@@ -445,7 +471,7 @@ async function overview() {
     decidables($("proposals"), r.proposals ?? [], (p) => proposalLine(p, may, r.profileRev));
     decidables($("gates"), r.gates, (g) => gateLine(g, may));
     // a row in Đang làm or Chờ duyệt is offered too; Chưa giao rows alone offer nothing
-    const waiting = (r.proposals ?? []).length + r.gates.length + (r.items ?? []).filter(closable).length > 0;
+    const waiting = (r.proposals ?? []).length + r.gates.length + (r.items ?? []).filter(closable).length > 0 || r.automatic === "running";
     $("decide-note").hidden = may || !waiting;
     $("decide-note").textContent = CANNOT[r.why] ?? "";
     // a run to approve, or a gate, on a host that runs its agents unfenced (IKE-228); a task to make runs nothing
@@ -458,6 +484,7 @@ async function overview() {
     fill($("tasks"), r.tasks, (t) => [t.title, stateText(t.state)]);
     // last: an old index.html has no section, and what is above is already drawn then
     items(r, may);
+    automatic(r, may);
   } catch (err) {
     $("overview-error").textContent = err.message;
   }

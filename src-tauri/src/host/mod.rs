@@ -11,6 +11,7 @@ pub mod desktops;
 pub mod detach;
 pub mod lifecycle;
 pub mod server;
+pub mod stop_cli;
 pub mod eventlog;
 pub mod evals;
 pub mod monitor_parse;

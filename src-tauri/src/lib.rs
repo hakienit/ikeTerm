@@ -103,25 +103,55 @@ pub fn host_cli(args: Vec<String>) -> i32 {
                 2
             }
         },
+        // V1-7: stops what the host starts by itself; never starts a host. The folder is the one `run` uses.
+        Some("stop-automatic") => match host::stop_cli::folder(&args[1..], dir(), &mut std::io::stderr()) {
+            Ok(d) => host::stop_cli::run(&d, host::stop_cli::Entry::Headless),
+            Err(code) => code,
+        },
         Some(host::tasks::voice::FLAG) => host::tasks::voice::decode_cli(args.get(1).map(String::as_str), args.get(2).map(String::as_str)),
         Some("version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             0
         }
         _ => {
-            eprintln!("usage: iketerm-host run [--data-dir <dir>] [--resident] | proxy [--data-dir <dir>] | version");
+            eprintln!("usage: iketerm-host run [--data-dir <dir>] [--resident] | proxy [--data-dir <dir>] | stop-automatic [--data-dir <dir>] | version");
             2
         }
     }
 }
 
-/// ikeTerm's binary run as a hook by a Claude tab (see `primary`): its exit code, or None to start the app.
+/// ikeTerm's binary run as a hook by a Claude tab (see `primary`), or as a command line (`--host`, `stop-automatic`): its exit code, or None to
+/// start the app.
 #[cfg(feature = "gui")]
 pub fn cli() -> Option<i32> {
-    let args: Vec<String> = std::env::args().collect();
+    cli_with(&std::env::args().collect::<Vec<String>>())
+}
+
+/// `cli` over the given arguments (the program's name first), so a test can ask what the app does with a command line.
+#[cfg(feature = "gui")]
+pub(crate) fn cli_with(args: &[String]) -> Option<i32> {
     if args.get(1).map(String::as_str) == Some("--host") {
         forget_hook_env();
         return Some(host::run_cli(&args[2..], true));
+    }
+    if args.get(1).map(String::as_str) == Some("stop-automatic") {
+        // V1-7: the exit code and one line, before any window; the folder is the one the app gives its own host (`.iketerm-dev` in a debug build)
+        let env = |k: &str| std::env::var_os(k);
+        let default = host::stop_cli::app_folder(env("HOME"), env("USERPROFILE"), cfg!(windows), cfg!(debug_assertions));
+        // Windows: attached to the console first, so that a usage line prints there too
+        #[cfg(windows)]
+        if let Some(mut console) = console_of_parent()
+            && let Ok(mut same) = console.try_clone()
+        {
+            return Some(match host::stop_cli::folder(&args[2..], default, &mut same) {
+                Ok(dir) => host::stop_cli::run_with(&dir, host::stop_cli::Entry::App, &mut console, &mut same),
+                Err(code) => code,
+            });
+        }
+        return Some(match host::stop_cli::folder(&args[2..], default, &mut std::io::stderr()) {
+            Ok(dir) => host::stop_cli::run(&dir, host::stop_cli::Entry::App),
+            Err(code) => code,
+        });
     }
     if args.get(1).map(String::as_str) == Some(host::tasks::voice::FLAG) {
         return Some(host::tasks::voice::decode_cli(args.get(2).map(String::as_str), args.get(3).map(String::as_str)));
@@ -130,6 +160,25 @@ pub fn cli() -> Option<i32> {
         return Some(adapter_hook::run(args.get(2).map(String::as_str), args.get(3).map(String::as_str)));
     }
     (args.get(1).map(String::as_str) == Some(primary::FLAG)).then(|| primary::hook(args.get(2).map(String::as_str), args.get(3).map(String::as_str)))
+}
+
+/// The Windows release build is a GUI program with no console of its own (`main.rs`): the command line attaches to the console that started it
+/// so its line prints there. `Some` is that console's output, when the process has no usable standard output of its own (not redirected to a
+/// file or a pipe); `None` leaves the line to the standard streams. With no parent console the exit code is the only answer; `start /wait iketerm
+/// stop-automatic` gives it in `cmd`. Not run on a real Windows machine yet (V1-9, AC32).
+#[cfg(all(feature = "gui", windows))]
+fn console_of_parent() -> Option<std::fs::File> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
+    // SAFETY: both calls take constants; a failed attach (no parent console) only means there is none to print to.
+    let own = unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+        GetStdHandle(STD_OUTPUT_HANDLE)
+    };
+    if !own.is_null() && own != INVALID_HANDLE_VALUE {
+        return None;
+    }
+    std::fs::OpenOptions::new().write(true).open("CONOUT$").ok()
 }
 
 /// The browser arguments of WebView2 when WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS is set: WebView2 drops the variable
@@ -330,6 +379,9 @@ pub fn run() {
             pty_host::host_audit_verify,
             pty_host::sandbox_get,
             pty_host::sandbox_set,
+            pty_host::automatic_get,
+            pty_host::automatic_stop,
+            pty_host::automatic_rearm,
             pty_host::secret_store,
             pty_host::phone_web_status,
             pty_host::phone_web_enable,

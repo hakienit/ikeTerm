@@ -1144,7 +1144,7 @@ const stopped200 =
   (message = AV.said) =>
   (): [number, unknown] => [200, { message, state: "stopped", ended: 2, failed: 0 }];
 
-test.fixme("Phone page (V1-7 AC20): a host with no `automatic` key (an older host) shows no stop action and no line, and throws nothing", async ({ page }) => {
+test("Phone page (V1-7 AC20): a host with no `automatic` key (an older host) shows no stop action and no line, and throws nothing", async ({ page }) => {
   const errors = watchErrors(page);
   const h = hostOf({ items: [viec()] }, stopped200());
   await overviewTab(page, h);
@@ -1155,7 +1155,7 @@ test.fixme("Phone page (V1-7 AC20): a host with no `automatic` key (an older hos
   expect(errors).toEqual([]);
 });
 
-test.fixme("Phone page (V1-7 AC20): the new index.html carries hidden on #automatic-section, so with no script run (an old app.js) no stop action shows", async ({
+test("Phone page (V1-7 AC20): the new index.html carries hidden on #automatic-section, so with no script run (an old app.js) no stop action shows", async ({
   page,
 }) => {
   const h = hostOf({ automatic: "running" }, stopped200());
@@ -1169,7 +1169,7 @@ test.fixme("Phone page (V1-7 AC20): the new index.html carries hidden on #automa
   await expect(page.locator("#automatic-section")).toBeHidden();
 });
 
-test.fixme("Phone page (V1-7 AC20): with the key running and canDecide true it offers the stop; the tap opens the one PIN form with the stop's own words, sends exactly {kind: stop, pin}, empties the PIN at once, then reloads", async ({
+test("Phone page (V1-7 AC20): with the key running and canDecide true it offers the stop; the tap opens the one PIN form with the stop's own words, sends exactly {kind: stop, pin}, empties the PIN at once, then reloads", async ({
   page,
 }) => {
   const h = hostOf({ automatic: "running" }, (b) => (b.pin === "482913" ? stopped200()() : [403, { error: "x", code: "wrong_pin", left: 4 }]));
@@ -1203,7 +1203,7 @@ test.fixme("Phone page (V1-7 AC20): with the key running and canDecide true it o
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }))).not.toContain("482913");
 });
 
-test.fixme("Phone page (V1-7 AC20): with the key running and canDecide false the page offers no stop and shows the shared reason line", async ({ page }) => {
+test("Phone page (V1-7 AC20): with the key running and canDecide false the page offers no stop and shows the shared reason line", async ({ page }) => {
   const h = hostOf({ automatic: "running", canDecide: false, why: "locked" }, stopped200());
   await overviewTab(page, h);
   await expect(page.locator("#automatic-stop")).toHaveCount(0);
@@ -1212,7 +1212,7 @@ test.fixme("Phone page (V1-7 AC20): with the key running and canDecide false the
   await expect(page.locator("#decide-note")).toContainText("Duyệt đã bị khóa sau 5 lần sai PIN.");
 });
 
-test.fixme("Phone page (V1-7 AC20): with the key stopped the page shows one line and no button, whatever canDecide says", async ({ page }) => {
+test("Phone page (V1-7 AC20): with the key stopped the page shows one line and no button, whatever canDecide says", async ({ page }) => {
   const h = hostOf({ automatic: "stopped" }, stopped200());
   await overviewTab(page, h);
   await expect(page.locator("#automatic-line")).toHaveText(AV.stoppedLine);
@@ -1225,7 +1225,7 @@ test.fixme("Phone page (V1-7 AC20): with the key stopped the page shows one line
   await expect(page.locator("#automatic-section button")).toHaveCount(0);
 });
 
-test.fixme("Phone page (V1-7 AC20): a wrong PIN keeps the stop form with the count left, and the right PIN then stops", async ({ page }) => {
+test("Phone page (V1-7 AC20): a wrong PIN keeps the stop form with the count left, and the right PIN then stops", async ({ page }) => {
   const h = hostOf({ automatic: "running" }, (b) => (b.pin === "482913" ? stopped200()() : [403, { error: "x", code: "wrong_pin", left: 3 }]));
   await overviewTab(page, h);
   await page.locator("#automatic-stop").click();
@@ -1245,7 +1245,7 @@ test.fixme("Phone page (V1-7 AC20): a wrong PIN keeps the stop form with the cou
   ]);
 });
 
-test.fixme("Phone page (V1-7 AC20): every refusal of the stop closes the form with a sentence of the page's own (never the host's words, never markup) and asks the overview again; the lock and the home network say what V1-6 says", async ({
+test("Phone page (V1-7 AC20): every refusal of the stop closes the form with a sentence of the page's own (never the host's words, never markup) and asks the overview again; the lock and the home network say what V1-6 says", async ({
   page,
 }) => {
   const answer: { v: [number, unknown] } = { v: stopped200()() };
@@ -1280,7 +1280,7 @@ test.fixme("Phone page (V1-7 AC20): every refusal of the stop closes the form wi
   expect(errors).toEqual([]);
 });
 
-test.fixme("Phone page (V1-7 AC20): a 401 on the stop sends the phone back to pairing and forgets the token", async ({ page }) => {
+test("Phone page (V1-7 AC20): a 401 on the stop sends the phone back to pairing and forgets the token", async ({ page }) => {
   const h = hostOf({ automatic: "running" }, () => [401, { error: "pair this phone first" }]);
   await overviewTab(page, h);
   await page.locator("#automatic-stop").click();
@@ -1290,7 +1290,7 @@ test.fixme("Phone page (V1-7 AC20): a 401 on the stop sends the phone back to pa
   expect(await page.evaluate(() => localStorage.getItem("ikt-phone-token"))).toBeNull();
 });
 
-test.fixme("Phone page (V1-7 AC20): with the stop offered, the Việc close form is unchanged: its body still has its five keys and no stop key", async ({
+test("Phone page (V1-7 AC20): with the stop offered, the Việc close form is unchanged: its body still has its five keys and no stop key", async ({
   page,
 }) => {
   const h = hostOf({ automatic: "running", items: [viec({ id: "it-12", key: "VIEC-12", rev: 7 })] }, closed());

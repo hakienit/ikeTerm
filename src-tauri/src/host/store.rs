@@ -765,6 +765,45 @@ pub struct PhoneRow {
     pub enabled: bool,
 }
 
+/// Why `Store::open_existing` did not open the store (V1-7 P4). `Failed` carries no text: the store's own words may name a path.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OpenRefused {
+    /// No `host.db` in the folder (or no folder).
+    Missing,
+    /// A store of an older build: it is not migrated here.
+    Older,
+    /// A store of a newer build: not opened, not touched.
+    Newer,
+    /// `host.db` belongs to another user than the one running (Unix: the `sudo` case).
+    #[cfg(unix)]
+    NotOwner,
+    /// It cannot be read as a store.
+    Failed,
+}
+
+// Tests: the user id the owner of `host.db` is compared with (a test does not chown a file); per thread, as the tests run side by side.
+#[cfg(all(unix, test))]
+thread_local! {
+    pub(crate) static EFFECTIVE_UID: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(unix)]
+fn effective_uid() -> u32 {
+    #[cfg(test)]
+    if let Some(uid) = EFFECTIVE_UID.with(|c| c.get()) {
+        return uid;
+    }
+    // SAFETY: `geteuid` takes nothing and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Whether the user running owns `host.db` of `dir` (Unix). An error is a file that cannot be looked at.
+#[cfg(unix)]
+pub(crate) fn owns_db(dir: &Path) -> Result<bool, String> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(db_path(dir)).map(|m| m.uid() == effective_uid()).map_err(|e| format!("host.db: {e}"))
+}
+
 /// The steps of a host one release ahead of this build: the real ones and one more that adds a table with one row, a nullable column on
 /// `tasks` and a floor record that this build meets (the count of its own steps). The step text is leaked: tests only.
 #[cfg(test)]
@@ -774,6 +813,12 @@ pub(crate) fn steps_one_ahead() -> Vec<&'static str> {
     let mut steps = MIGRATIONS.to_vec();
     steps.push(Box::leak(sql.into_boxed_str()));
     steps
+}
+
+/// The steps of the release before this build: all but the last (tests: a store as an older host left it, which `open_existing` refuses).
+#[cfg(test)]
+pub(crate) fn steps_one_behind() -> Vec<&'static str> {
+    MIGRATIONS[..MIGRATIONS.len() - 1].to_vec()
 }
 
 /// A store with `done` steps done, opened by a host that knows `known` < `done`: the records of the steps it does not know must all be there
@@ -829,6 +874,35 @@ impl Store {
             tx.commit().map_err(db_err)?;
         }
         Ok(Store { conn: Mutex::new(conn), dir: dir.to_path_buf(), #[cfg(test)] guard_fails: Default::default() })
+    }
+
+    /// V1-7 P4: `host.db` of `dir`, only when it exists and is a store of this build's version. It makes no file or folder, never migrates and
+    /// never opens a store older or newer than the build; on Unix a `host.db` of another user is refused too (the `sudo` case). Only the command
+    /// line's stop with no host runs it.
+    pub fn open_existing(dir: &Path) -> Result<Store, OpenRefused> {
+        Store::open_existing_steps(dir, MIGRATIONS)
+    }
+
+    /// `open_existing` for a build that knows `steps` (the tests build an older or a newer one).
+    pub(crate) fn open_existing_steps(dir: &Path, steps: &[&str]) -> Result<Store, OpenRefused> {
+        let path = db_path(dir);
+        if !path.is_file() {
+            return Err(OpenRefused::Missing);
+        }
+        #[cfg(unix)]
+        if !owns_db(dir).map_err(|_| OpenRefused::Failed)? {
+            return Err(OpenRefused::NotOwner);
+        }
+        // read only, no create: a file that is no database, or one that cannot be read, is `Failed`
+        let done: usize = {
+            let ro = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| OpenRefused::Failed)?;
+            ro.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|_| OpenRefused::Failed)?
+        };
+        match done.cmp(&steps.len()) {
+            std::cmp::Ordering::Less => Err(OpenRefused::Older),
+            std::cmp::Ordering::Greater => Err(OpenRefused::Newer),
+            std::cmp::Ordering::Equal => Store::open_steps(dir, steps).map_err(|_| OpenRefused::Failed),
+        }
     }
 
     /// The folder `host.db` is in: where the host keeps what is its own (ikeTerm's skills are in `skills/` here).
@@ -3138,6 +3212,91 @@ mod tests {
         let d = dir("floor-high-after-low");
         left_by_a_newer_host(&d, n1 as usize + 1, &[(n1, known), (n1 + 1, known + 1)]);
         is_refused_and_left_alone(&d, "the second unknown step raised the floor");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The names in a folder, sorted: what a refusal must not add to.
+    fn names(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d).map(|r| r.flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    /// V1-7 P4: a store of this build's version opens, with no step run and nothing changed.
+    #[test]
+    fn open_existing_opens_a_store_of_this_build_and_runs_no_step() {
+        let d = dir("existing-same");
+        drop(Store::open(&d).unwrap());
+        let before = kept(&d);
+        let s = Store::open_existing(&d).expect("its own version opens");
+        assert_eq!(s.guard_stopped(), Ok(false));
+        drop(s);
+        assert_eq!(kept(&d), before);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC37 (a): a store newer than the build is refused as `Newer` and left alone, whether its floor is met (`steps_one_ahead`, and the fixture of
+    /// the floor tests) or not: stricter than the host's own floor rule, on purpose.
+    #[test]
+    fn open_existing_refuses_a_newer_store_even_when_its_floor_is_met_and_leaves_it_alone() {
+        let n1 = MIGRATIONS.len() + 1;
+        for what in ["steps_one_ahead", "left_by_a_newer_host, floor met", "left_by_a_newer_host, floor not met"] {
+            let d = dir("existing-newer");
+            match what {
+                "steps_one_ahead" => drop(Store::open_steps(&d, &steps_one_ahead()).unwrap()),
+                "left_by_a_newer_host, floor met" => left_by_a_newer_host(&d, n1, &[(n1 as i64, MIGRATIONS.len() as i64)]),
+                _ => left_by_a_newer_host(&d, n1, &[(n1 as i64, MIGRATIONS.len() as i64 + 1)]),
+            }
+            let (before, files) = (kept(&d), names(&d));
+            assert_eq!(Store::open_existing(&d).err(), Some(OpenRefused::Newer), "{what}");
+            assert_eq!(kept(&d), before, "{what}: user_version, schema and floor rows as they were");
+            assert!(names(&d).iter().all(|n| files.contains(n) || n.starts_with("host.db-")), "{what}: no file made but SQLite's own -wal and -shm: {:?}", names(&d));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// AC37 (d): a store of the release before is `Older`, not migrated: `user_version` stays.
+    #[test]
+    fn open_existing_refuses_an_older_store_and_never_migrates_it() {
+        let d = dir("existing-older");
+        drop(Store::open_steps(&d, &steps_one_behind()).unwrap());
+        let before = kept(&d);
+        assert_eq!(before.0, MIGRATIONS.len() as i64 - 1);
+        assert_eq!(Store::open_existing(&d).err(), Some(OpenRefused::Older));
+        assert_eq!(kept(&d), before, "still the older version, no step run");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC37 (b): no `host.db` is `Missing`, and no folder, file or lock is made; a file that is no database is `Failed` and is not replaced.
+    #[test]
+    fn open_existing_makes_no_file_and_a_file_that_is_no_store_is_failed() {
+        let gone = std::env::temp_dir().join(format!("iketerm-store-existing-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&gone);
+        assert_eq!(Store::open_existing(&gone).err(), Some(OpenRefused::Missing));
+        assert!(!gone.exists(), "the folder was not made");
+        let d = dir("existing-empty");
+        assert_eq!(Store::open_existing(&d).err(), Some(OpenRefused::Missing));
+        assert!(names(&d).is_empty(), "nothing was made in an existing folder: {:?}", names(&d));
+        std::fs::write(db_path(&d), b"this is not a database").unwrap();
+        assert_eq!(Store::open_existing(&d).err(), Some(OpenRefused::Failed));
+        assert_eq!(std::fs::read(db_path(&d)).unwrap(), b"this is not a database", "the file is as it was");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC37 (e): a `host.db` of another user than the effective one (the `sudo` case) is refused. The expected user comes through a seam, so the
+    /// test changes no owner.
+    #[cfg(unix)]
+    #[test]
+    fn open_existing_refuses_a_host_db_of_another_user() {
+        use std::os::unix::fs::MetadataExt;
+        let d = dir("existing-owner");
+        drop(Store::open(&d).unwrap());
+        let owner = std::fs::metadata(db_path(&d)).unwrap().uid();
+        assert!(Store::open_existing(&d).is_ok(), "the owner may");
+        EFFECTIVE_UID.with(|c| c.set(Some(owner.wrapping_add(1))));
+        let refused = Store::open_existing(&d).err();
+        EFFECTIVE_UID.with(|c| c.set(None));
+        assert_eq!(refused, Some(OpenRefused::NotOwner));
         let _ = std::fs::remove_dir_all(&d);
     }
 

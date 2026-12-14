@@ -317,6 +317,38 @@ impl LinkCore {
         }
         client.call::<SecretStoreState>(Command::SecretStore(a)).map(Some).map_err(failed)
     }
+    /// The kill switch's state (V1-7). None: a host with no stop, which cannot be stopped by a token and shows no banner; no frame is sent to it.
+    pub fn automatic_get(&self) -> Result<Option<AutomaticState>, String> {
+        let client = self.tasks()?;
+        if !client.hello.caps.iter().any(|c| c == CAP_AUTOMATIC_STOP) {
+            return Ok(None);
+        }
+        client.call::<AutomaticState>(Command::AutomaticGet(Empty {})).map(Some).map_err(failed)
+    }
+
+    /// The Desktop's own stop. The host answers before its sweep ends, so this waits up to the 120 s of the command line, not the usual 20.
+    pub fn automatic_stop(&self) -> Result<AutomaticStopOk, String> {
+        let client = self.automatic_capable()?;
+        client.call_within::<AutomaticStopOk>(Command::AutomaticStop(Empty {}), std::time::Duration::from_secs(120)).map_err(failed)
+    }
+
+    /// Lifts the stop: the host's refusal text comes back as it is (the audit key's own words, or the count of runs it could not end).
+    pub fn automatic_rearm(&self) -> Result<AutomaticState, String> {
+        let client = self.automatic_capable()?;
+        client.call::<AutomaticState>(Command::AutomaticRearm(Empty {})).map_err(failed)
+    }
+
+    fn automatic_capable(&self) -> Result<&HostClient, String> {
+        let client = self.tasks()?;
+        if client.hello.caps.iter().any(|c| c == CAP_AUTOMATIC_STOP) {
+            return Ok(client);
+        }
+        Err(crate::lang::tr(
+            "host này chưa có công tắc dừng; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới",
+            "this host has no stop switch; stop its terminals and open ikeTerm again to use the new host",
+        ))
+    }
+
     pub fn sandbox_set(&self, a: SandboxSet) -> Result<SandboxState, String> {
         let client = self.tasks()?;
         if !client.hello.caps.iter().any(|c| c == CAP_SANDBOX) {
@@ -1643,6 +1675,19 @@ pub fn secret_store(link: State<HostLink>, host_id: Option<String>, retry: Optio
 pub fn sandbox_set(link: State<HostLink>, host_id: Option<String>, off: bool, domains: Vec<String>, only_fenced: bool, allow_unfenced: Option<bool>, env_extra: Option<Vec<String>>, read_extra: Option<Vec<String>>) -> Result<SandboxState, String> {
     link.core_for(host_id.as_deref())?.sandbox_set(SandboxSet { off, domains, only_fenced, allow_unfenced: allow_unfenced.unwrap_or(false), env_extra, read_extra })
 }
+/// The kill switch's state of this host; null for a host that has no stop (V1-7).
+#[tauri::command(async)]
+pub fn automatic_get(link: State<HostLink>, host_id: Option<String>) -> Result<Option<AutomaticState>, String> {
+    link.core_for(host_id.as_deref())?.automatic_get()
+}
+#[tauri::command(async)]
+pub fn automatic_stop(link: State<HostLink>, host_id: Option<String>) -> Result<AutomaticStopOk, String> {
+    link.core_for(host_id.as_deref())?.automatic_stop()
+}
+#[tauri::command(async)]
+pub fn automatic_rearm(link: State<HostLink>, host_id: Option<String>) -> Result<AutomaticState, String> {
+    link.core_for(host_id.as_deref())?.automatic_rearm()
+}
 #[tauri::command(async)]
 pub fn phone_web_status(link: State<HostLink>) -> Result<PhoneWebState, String> {
     link.core_for(None)?.phone_web_status()
@@ -2863,6 +2908,35 @@ mod tests {
         assert_eq!(core.item_detail(ItemGet { id: "x".into() }).unwrap(), None);
         assert_eq!(core.item_events(ItemEvents { item: "x".into(), limit: None, before: None }).unwrap(), None);
         assert_eq!(heard.lock().unwrap().len(), base, "no frame was sent");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V1-7: the three forwards of the kill switch. Against a host that lists the cap they send one frame each (the stop with a 120 s wait, the
+    /// re-arm's refusal text as it is); against an older host `automatic_get` answers "none" with no frame sent and the other two say why in words.
+    #[test]
+    fn the_kill_switch_forwards_reach_a_host_with_the_cap_and_leave_an_old_host_alone() {
+        let stopped = || json!({ "stopped": true, "since": "2026-12-14T10:00:00Z", "channel": "cli", "ended": 1, "failed": 0, "sweeping": false, "pausedLinked": 0, "fenced": false });
+        let (d, heard) = fake_host("v7-new", &[CAP_TASKS, CAP_AUTOMATIC_STOP], move |name, _| match name {
+            "automatic.get" => Ok(stopped()),
+            "automatic.stop" => Ok(json!({ "state": stopped(), "ending": 1 })),
+            "automatic.rearm" => Err(ErrorBody { code: ErrorCode::Forbidden, message: "the key is locked".into(), host_proto: None }),
+            _ => Err(ErrorBody { code: ErrorCode::InvalidArgs, message: "unexpected".into(), host_proto: None }),
+        });
+        let core = linked_to(&d);
+        let got = core.automatic_get().unwrap().expect("a host with the cap answers");
+        assert!(got.stopped && got.channel.as_deref() == Some("cli") && got.ended == 1);
+        let done = core.automatic_stop().unwrap();
+        assert_eq!((done.state.stopped, done.ending), (true, 1));
+        assert!(core.automatic_rearm().unwrap_err().contains("the key is locked"), "the host's refusal text reaches the toast as it is");
+        let _ = std::fs::remove_dir_all(&d);
+
+        let (d, heard_old) = fake_host("v7-old", &[CAP_TASKS, CAP_WORK_ITEMS], |_, _| Err(ErrorBody { code: ErrorCode::InvalidArgs, message: "unexpected".into(), host_proto: None }));
+        let core = linked_to(&d);
+        let base = heard_old.lock().unwrap().len();
+        assert_eq!(core.automatic_get().unwrap(), None, "an old host has no stop: none");
+        assert!(core.automatic_stop().is_err() && core.automatic_rearm().is_err());
+        assert_eq!(heard_old.lock().unwrap().len(), base, "no frame was sent");
+        drop(heard);
         let _ = std::fs::remove_dir_all(&d);
     }
 

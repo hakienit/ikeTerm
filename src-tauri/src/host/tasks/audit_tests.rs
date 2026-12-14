@@ -2039,3 +2039,34 @@ fn a_stop_whose_signer_and_rows_fail_still_applies_and_says_only_that_no_row_was
     let said: Vec<String> = r.log.tail(0, 5000).into_iter().filter(|e| e["type"] == "automatic.audit_failed").map(|e| e["data"].to_string()).collect();
     assert!(said.iter().all(|s| !s.contains("token") && !s.contains("key")), "{said:?}");
 }
+
+// ============================ V1-7 R2: the stop of the command line with no host ============================
+
+/// AC15 (the offline row): the stop the command line writes with no host is always unchained and never asks the key store (no key row is made by it);
+/// the host's next keyed decision names it `audit.unvouched`, and `audit.verify` says "cannot verify" for that one row, never broken.
+#[test]
+fn the_stop_the_command_line_wrote_with_no_host_is_unchained_and_verify_says_cannot_verify_not_broken() {
+    let r = rig("r2-offline");
+    let it = new_item(&r, "Offline", Some(ItemStatus::Todo), true);
+    mv(&r, &it, ItemTarget::Doing).unwrap();
+    decide_more(&r, &it);
+    assert_eq!(verdict(&r.t).status, AuditStatus::Ok);
+    let keyed_before = rows(&r).len();
+    // the host's own folder has its id file, as a host makes it before the store
+    std::fs::write(r.d.join(crate::host::lifecycle::UID_FILE), "123e4567-e89b-12d3-a456-426614174000\n").unwrap();
+    // a second process over the same store: no host runs (the rig holds no lock), the command writes the state
+    crate::host::stop_cli::stop_offline(&r.d).unwrap();
+    let all = rows(&r);
+    assert_eq!(all.len(), keyed_before + 1, "one row, nothing else: no key row of its own");
+    let stop = all.last().unwrap();
+    assert_eq!((stop.kind.as_str(), stop.actor.as_str(), stop.keyed, stop.key_id.clone()), ("automatic.stopped", "cli", false, None));
+    // the host goes on: its next keyed decision names the row it did not write
+    decide_more(&r, &it);
+    let un: Vec<Row> = rows(&r).into_iter().filter(|x| x.kind == "audit.unvouched").collect();
+    assert_eq!(un.len(), 1, "{:?}", rows(&r).iter().map(|x| x.kind.clone()).collect::<Vec<_>>());
+    assert_eq!((un[0].cp_first, un[0].cp_last), (Some(stop.num), Some(stop.num)));
+    let v = verdict(&r.t);
+    assert_eq!(v.status, AuditStatus::CannotVerify, "{v:?}");
+    assert!(v.ranges.iter().any(|x| x.why == "unvouched" && x.from as i64 == stop.num), "{:?}", v.ranges);
+    assert_ne!(v.status, AuditStatus::Broken);
+}
