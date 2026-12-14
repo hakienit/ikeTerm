@@ -526,7 +526,8 @@ test.describe("F1 follow-up: the Desktop's own state, the sweep limit, host swit
     await page.clock.runFor(10_000);
     expect(await reads(page)).toBeGreaterThan(r0);
     // past the limit: only the counts line is replaced; the banner, its title and its button stay, and there is no error line
-    await page.clock.runFor(5 * 60_000 + 2_000);
+    // one jump, not 302 fake seconds of ticks (each tick is a read and a render: on the macOS runner that alone passed the 30 s test timeout); the interval fires once and sees the limit
+    await page.clock.fastForward(5 * 60_000 + 2_000);
     await expect(view.getByTestId("automatic-stop-late")).toHaveText("host chưa báo xong việc dừng sau 5 phút");
     await expect(banner).toContainText(WORDS.title);
     await expect(banner.getByTestId("automatic-stop-rearm")).toBeEnabled();
