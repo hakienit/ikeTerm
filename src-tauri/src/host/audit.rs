@@ -28,6 +28,7 @@ const TEXT_MAX: usize = 256;
 pub const DECISION_KINDS: &[&str] = &[
     "item.created", "item.moved", "item.cancelled", "item.reopened", "item.blocked", "item.unblocked", "item.linked", "item.unlinked", "item.edited", "gate.decided",
     "plan.approved", "plan.rejected", "plan.cancelled", "wfrun.started", "wfrun.cancelled", "wfrun.resumed", "wfrun.deleted", "wfrun.stage_done",
+    "automatic.stopped", "automatic.rearmed", "monitor.rule_voided",
 ];
 const KEY_KINDS: &[&str] = &["key.created", "key.renewed", "audit.restarted", "audit.unvouched"];
 pub const CHECKPOINT: &str = "audit.checkpoint";
@@ -260,7 +261,7 @@ pub enum Class {
 /// signer's callers, by the insert and by verify.
 pub fn stop_class(kind: &str, outcome: Option<&str>) -> bool {
     match kind {
-        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" => true,
+        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" => true,
         "gate.decided" => outcome == Some("rejected"),
         "wfrun.stage_done" => outcome == Some("failed"),
         _ => false,
@@ -1282,12 +1283,21 @@ mod tests {
 
     #[test]
     fn the_stop_class_is_cancel_reject_block_unblock_unlink_and_a_failed_stage() {
-        for (k, o) in [("item.cancelled", None), ("item.blocked", None), ("item.unblocked", None), ("item.unlinked", None), ("gate.decided", Some("rejected")), ("plan.rejected", None), ("plan.cancelled", None), ("wfrun.cancelled", None), ("wfrun.stage_done", Some("failed"))] {
+        for (k, o) in [("item.cancelled", None), ("item.blocked", None), ("item.unblocked", None), ("item.unlinked", None), ("gate.decided", Some("rejected")), ("plan.rejected", None), ("plan.cancelled", None), ("wfrun.cancelled", None), ("wfrun.stage_done", Some("failed")), ("wfrun.cancelled", Some("stop")), ("automatic.stopped", None), ("monitor.rule_voided", Some("fence"))] {
             assert!(stop_class(k, o), "{k}");
         }
-        for (k, o) in [("item.created", None), ("item.moved", None), ("item.reopened", None), ("item.linked", None), ("item.edited", None), ("gate.decided", Some("approved")), ("plan.approved", None), ("wfrun.started", None), ("wfrun.resumed", None), ("wfrun.deleted", None), ("wfrun.stage_done", Some("succeeded")), ("audit.checkpoint", None), ("key.created", None)] {
+        for (k, o) in [("item.created", None), ("item.moved", None), ("item.reopened", None), ("item.linked", None), ("item.edited", None), ("gate.decided", Some("approved")), ("plan.approved", None), ("wfrun.started", None), ("wfrun.resumed", None), ("wfrun.deleted", None), ("wfrun.stage_done", Some("succeeded")), ("audit.checkpoint", None), ("key.created", None), ("automatic.rearmed", None)] {
             assert!(!stop_class(k, o), "{k}");
         }
+    }
+
+    /// V1-7 (AC15): the re-arm opens, so it is not in the stop class (an unusable key refuses it); all three kinds of the kill switch are decisions.
+    #[test]
+    fn the_kill_switch_kinds_are_decision_kinds_and_only_the_stop_and_the_void_are_stop_class() {
+        for k in ["automatic.stopped", "automatic.rearmed", "monitor.rule_voided"] {
+            assert!(DECISION_KINDS.contains(&k), "{k}");
+        }
+        assert!(stop_class("automatic.stopped", None) && stop_class("monitor.rule_voided", None) && !stop_class("automatic.rearmed", None));
     }
 
     #[test]

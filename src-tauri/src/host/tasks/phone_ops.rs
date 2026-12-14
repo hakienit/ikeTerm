@@ -3,9 +3,10 @@
 //! No channel in here: the functions take text and give text, and the name of the channel for `decided_by`, so Discord and the phone web page
 //! (D2) both call them. Approval is a code the host checks, never the model: a proposal is a row of `api_requests` (so the app shows it too), the
 //! host writes the message the user reads, and a code names one proposal, once, for 30 minutes. Nothing here may panic: a release build aborts.
-use super::{err, from_store, Tasks};
+use super::switch::{is_stop_text, unread_text};
+use super::{err, from_store, stopped_text, Tasks};
 use crate::host::runtime::claude::sandbox;
-use crate::host::store::Decider;
+use crate::host::store::{Approved, Decider};
 use crate::host::store::{Owner, PHONE_TOKEN};
 use crate::host::time::iso;
 use crate::host_proto::*;
@@ -739,6 +740,8 @@ impl Tasks {
         }
         // IKE-271: where no fence holds, approving a run here is refused before the request is consumed, so it waits for the Desktop
         if r.kind != "task" {
+            // V1-7: the kill switch's own fixed words (the stop's or the unread one), before the fence's
+            self.refuse_stopped(by, "phone approval").map_err(|e| e.message)?;
             // fixed words: Discord is another company's server, so the host's reason stays here
             self.refuse_unattended(by, "phone approval").map_err(|_| {
                 tr(
@@ -751,10 +754,24 @@ impl Tasks {
             // the request keeps waiting, for the Desktop or for the key. Fixed words, never the key store's.
             self.audit_signer(crate::host::audit::Class::Refused).map_err(|e| e.message)?;
         }
-        // one approval: the second finds it decided
-        if !matches!(self.store.api_request_move(&r.id, "pending", "approved", None, None), Ok(true)) {
-            return Err(already());
+        #[cfg(test)]
+        self.late_stop_at(1);
+        // one approval: the second finds it decided. A proposal that starts a run is moved by the store only while the host is not stopped (V1-7:
+        // a stop that lands after the early check, in the wait for the audit key, leaves it `pending`); a Task made from one starts nothing.
+        if r.kind == "task" {
+            if !matches!(self.store.api_request_move(&r.id, "pending", "approved", None, None), Ok(true)) {
+                return Err(already());
+            }
+        } else {
+            match self.store.api_request_approve_unless_stopped(&r.id, by) {
+                Ok(Approved::Moved) => {}
+                Ok(Approved::Decided) => return Err(already()),
+                Ok(Approved::Stopped) => return Err(stopped_text()),
+                Err(_) => return Err(unread_text()),
+            }
         }
+        #[cfg(test)]
+        self.late_stop_at(2);
         let decider = Decider { by: by.into(), origin: Some(Self::origin_of(r)) };
         let field = |k: &str| r.body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let made = if !profile.dirs.contains(&field("cwd")) {
@@ -778,6 +795,11 @@ impl Tasks {
             }
             // the profile is fixed, so asking again would end the same way: it is over, with why. Discord is another company's server, so
             // the reason stays here; the phone page is this machine's own, and says it where the user pressed the button.
+            // the stop landed between the move and the start (the run insert refused): the request waits again, as it was (V1-7)
+            Err(e) if is_stop_text(&e.message) => {
+                let _ = self.store.api_request_move(&r.id, "approved", "pending", None, None);
+                return Err(e.message);
+            }
             Err(e) => {
                 let why: String = e.message.chars().take(200).collect();
                 let _ = self.store.api_request_move(&r.id, "approved", "failed", None, Some(&why));

@@ -429,6 +429,10 @@ pub struct WorkflowRun {
     /// The queue the run waited in before approval (IKE-223), as on a Task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Why the run ended, when the host ended it by its kill switch (V1-7): the fixed word `stop`. None for every other run and for runs from
+    /// before. An older Desktop ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_reason: Option<String>,
     #[serde(default)]
     pub trace: RunTrace,
     /// How the steps were started; none for a run from before this was kept.

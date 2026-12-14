@@ -1833,6 +1833,84 @@ mod tests {
         assert!(ask("hello").unwrap_err().contains("does not start this without the Desktop"));
     }
 
+    /// V1-7 (AC8 f): a stopped host does not call Claude for the bot either, even where the owner allowed unfenced runs; the real closure, not the seam.
+    #[test]
+    fn while_stopped_the_bots_own_ask_is_refused_without_calling_claude() {
+        let r = rig("stopped-ask", |_| Ok("x".into()));
+        crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(r.t.store.dir());
+        let ask = r.t.phone_world_real().2;
+        r.t.store.set_stopped_for_tests(true);
+        assert_eq!(ask("hello").unwrap_err(), crate::host::tasks::stopped_text());
+        // a state that cannot be read refuses too, with its own sentence
+        r.t.store.set_stopped_for_tests(false);
+        r.t.store.conn_for_tests().execute_batch("DROP TABLE host_guard;").unwrap();
+        assert_eq!(ask("hello").unwrap_err(), crate::host::tasks::switch::unread_text());
+    }
+
+    /// A host with a workflow, a card of a run and a card of a Task, both pending, where the phone may approve a run whatever the fence says.
+    /// The two proposals and the profile revision the page would have shown.
+    fn stopped_rig(name: &str) -> (Rig, ApiRequest, ApiRequest, String) {
+        let dir = std::env::temp_dir().join(format!("iketerm-phone-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "ticket": "IKE-9", "cwd": dir.to_string_lossy() });
+        let r = rig_in(name, proposer("", json!([run, task_action(&dir, "Fix the login bug")])), crate::host::runtime::Registry::new());
+        r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+        let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
+        let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
+        r.t.workflow_save(&Workflow { id: "wf-ship".into(), name: "Ship".into(), description: String::new(), stages: vec![stage], builtin: None }).unwrap();
+        crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&r.dir);
+        allow(&r);
+        r.paired();
+        r.say(USER, "ship it");
+        r.wait("the cards", |r| r.sent().len() >= 5);
+        let code_in = |card: &str| card.lines().last().unwrap().split(|c: char| !c.is_ascii_digit()).find(|w| w.len() == 6).unwrap().to_string();
+        let proposals: Vec<ApiRequest> = r.sent().iter().filter(|m| m.contains("```")).map(|m| r.t.store.phone_proposal_by_code(&code_in(m)).unwrap().unwrap()).collect();
+        let (run_row, task_row) = (proposals.iter().find(|p| p.kind == "run").unwrap().clone(), proposals.iter().find(|p| p.kind == "task").unwrap().clone());
+        let rev = crate::host::tasks::phone_web::phone_profile_rev(&r.t.phone_profile());
+        (r, run_row, task_row, rev)
+    }
+
+    /// V1-7 (AC8 d, AC10): a run approved on the phone while stopped is refused with the stop's words before anything is consumed, the proposal
+    /// still waits (and can still be rejected), a Task made from a proposal starts nothing and so is not refused.
+    #[test]
+    fn while_stopped_a_run_approved_on_the_phone_is_refused_and_the_proposal_still_waits() {
+        let (r, run_row, task_row, rev) = stopped_rig("stopped-run");
+        r.t.store.set_stopped_for_tests(true);
+        let before = r.t.log.tail(0, 1000).len();
+        for by in ["phone:test", "discord"] {
+            assert_eq!(r.t.phone_decide_request(&run_row, true, by, Some(&rev)).unwrap_err(), crate::host::tasks::stopped_text(), "{by}");
+        }
+        assert_eq!(r.t.store.api_request(&run_row.id).unwrap().unwrap().state, "pending", "it waits for the Desktop");
+        assert!(r.t.wfrun_list(&WfRunList::default()).unwrap().is_empty() && tasks_made(&r) == 0, "no run and no Task");
+        let refused: Vec<Value> = r.t.log.tail(0, 1000).into_iter().skip(before).filter(|e| e["type"] == "unattended.refused").collect();
+        assert_eq!(refused.len(), 2);
+        assert!(refused.iter().all(|e| e["data"]["what"] == "phone approval" && e["data"]["reason"] == "stopped"));
+        // a Task starts nothing: made as before
+        assert!(r.t.phone_decide_request(&task_row, true, "phone:test", Some(&rev)).is_ok());
+        assert_eq!(tasks_made(&r), 1);
+        // a rejection is a stop-class action: it still works
+        assert!(r.t.phone_decide_request(&run_row, false, "phone:test", None).is_ok());
+        assert_eq!(r.t.store.api_request(&run_row.id).unwrap().unwrap().state, "rejected");
+        r.t.phone_stop();
+    }
+
+    /// V1-7 (AC10, S2): a stop that lands after the early check leaves the proposal pending, at both points: before the store moves it (the
+    /// store refuses) and after (the start is refused, and the proposal is moved back from `approved`, not left `failed`).
+    #[test]
+    fn a_stop_that_lands_after_the_early_check_leaves_the_proposal_pending() {
+        for point in [1, 2] {
+            let (r, run_row, _, rev) = stopped_rig(&format!("stopped-late-{point}"));
+            crate::host::tasks::switch::LATE_STOP.set(point);
+            let said = r.t.phone_decide_request(&run_row, true, "phone:test", Some(&rev));
+            crate::host::tasks::switch::LATE_STOP.set(0);
+            assert_eq!(said.unwrap_err(), crate::host::tasks::stopped_text(), "point {point}");
+            let row = r.t.store.api_request(&run_row.id).unwrap().unwrap();
+            assert_eq!((row.state.as_str(), row.reason), ("pending", None), "point {point}: it waits, not failed");
+            assert!(r.t.wfrun_list(&WfRunList::default()).unwrap().is_empty() && tasks_made(&r) == 0, "point {point}: no run, no Task");
+            r.t.phone_stop();
+        }
+    }
+
     #[test]
     fn an_approval_that_cannot_be_made_ends_the_proposal_and_the_page_says_why() {
         let dir = std::env::temp_dir().join(format!("iketerm-phone-failapp-{}", std::process::id()));

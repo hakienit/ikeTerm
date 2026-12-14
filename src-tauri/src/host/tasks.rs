@@ -36,6 +36,8 @@ mod push;
 mod reactions;
 mod review;
 mod subtask;
+mod switch;
+pub(in crate::host) use switch::stopped_text;
 mod notes;
 mod webhook;
 pub mod voice;
@@ -183,6 +185,9 @@ fn without_result(mut e: Execution) -> Execution {
 fn from_store(message: String) -> ErrorBody {
     if message.starts_with("database") || message.starts_with("host.db") {
         err(ErrorCode::Internal, message)
+    } else if message == stopped_text() {
+        // a store write that refused a start by the kill switch (V1-7)
+        err(ErrorCode::Forbidden, message)
     } else {
         err(ErrorCode::InvalidArgs, message)
     }
@@ -532,6 +537,8 @@ impl Tasks {
     /// IKE-271: where the host cannot fence a run and the owner has not allowed it, work that `by` decided (not the Desktop by hand) is
     /// refused, once, with an event. Called before anything is made or consumed, so what waits stays waiting for the Desktop.
     pub(super) fn refuse_unattended(&self, by: &str, what: &str) -> Result<(), ErrorBody> {
+        // V1-7: the kill switch first, so the fence's early return (an allowed unfenced host, a fenced one) cannot hold a stop
+        self.refuse_stopped(by, what)?;
         match super::runtime::claude::sandbox::unattended_refusal(&super::runtime::claude::sandbox::state(self.store.dir()), by) {
             None => Ok(()),
             Some(why) => {

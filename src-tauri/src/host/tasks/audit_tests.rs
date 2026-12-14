@@ -1822,13 +1822,13 @@ fn a_step_29_without_a_floor_record_is_refused_too() {
 }
 
 #[test]
-fn a_30_step_host_opens_a_31_step_store_that_keeps_floor_30() {
+fn a_host_opens_a_store_one_step_ahead_that_keeps_its_own_step_count_as_the_floor() {
     let d = folder("ac2c");
     drop(Store::open_steps(&d, &crate::host::store::steps_one_ahead()).unwrap());
-    let s = Store::open(&d).expect("floor 30 is met by a host that knows 30");
+    let s = Store::open(&d).expect("the floor is met by a host that knows its own steps");
     drop(s);
     let version: i64 = rusqlite::Connection::open(crate::host::store::db_path(&d)).unwrap().query_row("PRAGMA user_version", [], |x| x.get(0)).unwrap();
-    assert_eq!(version, 31, "it runs no step and leaves user_version");
+    assert_eq!(version, crate::host::store::migrations().len() as i64 + 1, "it runs no step and leaves user_version");
     let _ = std::fs::remove_dir_all(&d);
 }
 

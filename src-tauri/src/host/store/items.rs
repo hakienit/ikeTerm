@@ -722,7 +722,7 @@ mod tests {
     fn step_30_adds_the_cost_record_and_the_pull_request_columns_and_keeps_every_older_row() {
         let d = dir("step30");
         let m = migrations();
-        assert_eq!(m.len(), 30, "step 30 is the cost step");
+        assert!(m.len() >= 30 && m[29].contains("CREATE TABLE item_costs"), "step 30 is the cost step");
         let (id, snapshot) = {
             let s = Store::open_steps(&d, &m[..29]).unwrap();
             let t = task(&s, "old");
@@ -892,9 +892,11 @@ mod tests {
             sql(&s, "INSERT INTO work_items (id, key, type, title, status, rev, decided_by, decider_id, decided_at, created_at, updated_at) VALUES ('wi-1', 'VIEC-1', 'task', 'v', 'todo', 1, 'desktop', 'fp', 'x', 'x', 'x')", []);
             let root = task(&s, "root");
             sql(&s, "UPDATE tasks SET work_item_id = 'wi-1' WHERE id = ?1", [&root.id]);
-            let stages = [RunStageSeed { id: "s1".into(), name: "Build".into(), manual: false, steps: vec![("a".into(), "dev".into())] }];
-            let run = s.wfrun_create(&NewRun { workflow_id: "wf-1", name: "Ship", snapshot: "{}", task_id: &root.id, ticket: "", decided_by: "desktop", origin: None, settings: "", stages: &stages }, &Signer::test()).unwrap();
-            let step = s.task_create_for(&new_task("step"), None, Some(&RunLink { run: run.id.clone(), stage: "s1".into(), step: "a".into(), round: 0 }), &Decider::desktop()).unwrap();
+            // the run's rows in SQL: this store has 29 steps, and `wfrun_create` reads the run back with `end_reason` (step 31)
+            sql(&s, "INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at) VALUES ('wr-1', 'wf-1', 'Ship', '{}', ?1, 'running', '', '{}', 'desktop', 'x')", [&root.id]);
+            sql(&s, "INSERT INTO wf_run_stages (run_id, stage, ord, name, state) VALUES ('wr-1', 's1', 0, 'Build', 'pending')", []);
+            sql(&s, "INSERT INTO wf_run_steps (run_id, stage, step, ord, role, state) VALUES ('wr-1', 's1', 'a', 0, 'dev', 'pending')", []);
+            let step = s.task_create_for(&new_task("step"), None, Some(&RunLink { run: "wr-1".into(), stage: "s1".into(), step: "a".into(), round: 0 }), &Decider::desktop()).unwrap();
             let plan = s.plan_create(&root.id, None, &[Step::new("p", "t", "p", vec![], false)]).unwrap();
             let plan_step = s.task_create_for(&new_task("plan step"), Some(&PlanLink { plan: plan.id.clone(), step: "p".into() }), None, &Decider::desktop()).unwrap();
             let other = task(&s, "other");

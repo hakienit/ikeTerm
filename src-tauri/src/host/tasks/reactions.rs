@@ -314,23 +314,36 @@ impl Tasks {
         let looking = event["panel"].is_string() && event["action"].is_null();
         let writes = ext.permissions.level != "read" && !looking;
         let (me, ext2) = (self.me.clone(), ext.clone());
-        Box::new(move |req| match req["op"].as_str() {
-            Some("task" | "run") if looking => json!({ "error": "a panel starts things on a button only" }),
-            Some(op @ ("task" | "run")) => match (&folder, me.upgrade()) {
-                (Some(dir), Some(t)) if ext2.permissions.actions.iter().any(|a| a == op) => {
-                    let done = if op == "task" { t.reaction_task(&ext2, req, dir) } else { t.reaction_run(&ext2, req, dir, start.clone()) };
-                    done.unwrap_or_else(|e| json!({ "error": e }))
+        Box::new(move |req| {
+            // V1-7: while the host is stopped, the ops that act answer the module with the stop's words; `read` and `log` still answer. A host
+            // that is gone answers none of them.
+            if let Some(op @ ("task" | "run" | "write" | "http")) = req["op"].as_str() {
+                match me.upgrade() {
+                    Some(t) => {
+                        if let Err(e) = t.refuse_stopped(&format!("extension:{}", ext2.id), op) {
+                            return json!({ "error": e.message });
+                        }
+                    }
+                    None => return json!({ "error": "the host is ending" }),
                 }
-                (None, _) => json!({ "error": "tasks and runs are started for the extension's own runs only" }),
-                _ => json!({ "error": format!("the extension did not ask for the action {op}") }),
-            },
-            Some(op @ ("read" | "write")) => match &folder {
-                None => json!({ "error": "files are read and written for the extension's own runs only" }),
-                Some(dir) => file(op, req, dir, writes).unwrap_or_else(|e| json!({ "error": e })),
-            },
-            Some("http") => {
-                let left = deadline.saturating_duration_since(Instant::now()).min(Duration::from_secs(HTTP_SECONDS));
-                if left.is_zero() { json!({ "error": "out of time" }) } else { http(req, &network, &env, left).unwrap_or_else(|e| json!({ "error": e })) }
+            }
+            match req["op"].as_str() {
+                Some("task" | "run") if looking => json!({ "error": "a panel starts things on a button only" }),
+                Some(op @ ("task" | "run")) => match (&folder, me.upgrade()) {
+                    (Some(dir), Some(t)) if ext2.permissions.actions.iter().any(|a| a == op) => {
+                        let done = if op == "task" { t.reaction_task(&ext2, req, dir) } else { t.reaction_run(&ext2, req, dir, start.clone()) };
+                        done.unwrap_or_else(|e| json!({ "error": e }))
+                    }
+                    (None, _) => json!({ "error": "tasks and runs are started for the extension's own runs only" }),
+                    _ => json!({ "error": format!("the extension did not ask for the action {op}") }),
+                },
+                Some(op @ ("read" | "write")) => match &folder {
+                    None => json!({ "error": "files are read and written for the extension's own runs only" }),
+                    Some(dir) => file(op, req, dir, writes).unwrap_or_else(|e| json!({ "error": e })),
+                },
+                Some("http") => {
+                    let left = deadline.saturating_duration_since(Instant::now()).min(Duration::from_secs(HTTP_SECONDS));
+                    if left.is_zero() { json!({ "error": "out of time" }) } else { http(req, &network, &env, left).unwrap_or_else(|e| json!({ "error": e })) }
             }
             Some("log") => {
                 let text = cut(req["text"].as_str().unwrap_or_default(), LOG_TEXT_MAX);
@@ -339,6 +352,7 @@ impl Tasks {
             }
             Some(op) => json!({ "error": format!("no op {}", cut(op, 40)) }),
             None => json!({ "error": "a request is {\"op\": …}" }),
+            }
         })
     }
 }
@@ -476,6 +490,8 @@ impl Tasks {
             .find(|id| *id == named || self.store.wf_workflows().ok().into_iter().flatten().any(|w| &w.id == *id && w.name == named))
             .ok_or("workflow is the name of one of the extension's own")?
             .clone();
+        // V1-7: no hour's slot is used and no key asked while stopped (`ops_for` asks first; this holds the other way in)
+        self.refuse_stopped(&format!("extension:{}", ext.id), "run").map_err(|e| e.message)?;
         // the record's key before the hour's slot is counted and before `started_by` is held (docs/v1-2-audit-spec.md 9.9): a locked Keychain
         // neither uses up an extension's runs of the hour nor holds the reactor for the key store's wait
         let signer = self.audit_signer(crate::host::audit::Class::Refused).map_err(|e| e.message)?;
@@ -809,5 +825,110 @@ pub(super) mod wat_tests {
         }
         let grows = "(drop (memory.grow (i32.const 1000)))";
         assert!(run(&format!("{grows} (if (i32.eq (memory.size) (i32.const 1)) (then unreachable))")).is_err(), "32 MiB at most: the grow fails");
+    }
+}
+
+/// V1-7 (AC40, the four ops): while the host is stopped a reaction's ops that act answer the module with the stop's words and make nothing.
+#[cfg(test)]
+mod stopped_tests {
+    use super::*;
+    use crate::host::eventlog::EventLog;
+    use crate::host::store::{Decider, Store};
+    use crate::host::{Host, NoObserver, RING_BYTES};
+    use std::sync::Arc;
+
+    fn ext() -> Extension {
+        serde_json::from_value(json!({
+            "id": "ext-1", "name": "E", "version": "1", "description": "", "source": "", "workflows": ["wf-x"], "roles": [],
+            "permissions": { "level": "run", "actions": ["task", "run"], "network": ["example.com"] }, "installedAt": "x"
+        }))
+        .unwrap()
+    }
+
+    /// A host with a root Task in a folder that holds `note.txt`, an `ops_for` of the extension for an event of its own run, and a count of what
+    /// an op could make: Tasks, runs, files.
+    struct Rig {
+        t: Arc<Tasks>,
+        log: Arc<EventLog>,
+        d: std::path::PathBuf,
+        ops: Ops,
+    }
+
+    fn rig(name: &str) -> Rig {
+        let d = std::env::temp_dir().join(format!("iketerm-react-stopped-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("note.txt"), "hello").unwrap();
+        let log = EventLog::open(&d.join("events"), 1).unwrap();
+        let t = Tasks::new(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        let root = t.store.task_create(&NewTask { title: "root".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
+        let event = json!({ "kind": "wfrun.started", "run": "wr-1", "task": root.id, "own": true });
+        let ops = t.ops_for(&ext(), &event, Env::new(), Some(WfRunStart::default()), Instant::now() + Duration::from_secs(5));
+        Rig { t, log, d, ops }
+    }
+
+    impl Rig {
+        /// While stopped `req` answers the stop's words, makes no Task, no run and no file, uses no hour's slot, and logs one refusal that names
+        /// the extension and the op and holds no text of the request.
+        fn refused_while_stopped(mut self, req: Value, op: &str, secret: &str) {
+            self.t.store.set_stopped_for_tests(true);
+            assert_eq!((self.ops)(&req), json!({ "error": super::super::stopped_text() }));
+            let made = (self.t.store.task_list(None, 50, None).unwrap().len(), self.t.wfrun_list(&WfRunList::default()).unwrap().len(), self.d.join("made.txt").exists());
+            assert_eq!(made, (1, 0, false), "nothing was made, started or written");
+            assert!(self.t.reactor.starts.lock().unwrap().is_empty(), "no hour's slot was used");
+            let refused: Vec<Value> = self.log.tail(0, 100).into_iter().filter(|e| e["type"] == "unattended.refused").map(|e| e["data"].clone()).collect();
+            assert_eq!(refused, [json!({ "by": "extension:ext-1", "what": op, "reason": "stopped" })]);
+            assert!(!serde_json::to_string(&self.log.tail(0, 100)).unwrap().contains(secret), "no text of the request in the log");
+            let _ = std::fs::remove_dir_all(&self.d);
+        }
+    }
+
+    #[test]
+    fn while_stopped_a_reaction_makes_no_task() {
+        rig("task").refused_while_stopped(json!({ "op": "task", "title": "Follow up", "prompt": "Look." }), "task", "Follow up");
+    }
+
+    #[test]
+    fn while_stopped_a_reaction_starts_no_run() {
+        rig("run").refused_while_stopped(json!({ "op": "run", "workflow": "wf-x", "task": "again" }), "run", "again");
+    }
+
+    #[test]
+    fn while_stopped_a_reaction_writes_no_file() {
+        rig("write").refused_while_stopped(json!({ "op": "write", "path": "made.txt", "text": "yes" }), "write", "made.txt");
+    }
+
+    #[test]
+    fn while_stopped_a_reaction_sends_no_request() {
+        rig("http").refused_while_stopped(json!({ "op": "http", "method": "GET", "url": "https://example.com/secret-path" }), "http", "secret-path");
+    }
+
+    #[test]
+    fn while_stopped_a_reaction_can_still_read_and_log_and_after_the_lift_its_ops_work_again() {
+        let mut r = rig("readlog");
+        r.t.store.set_stopped_for_tests(true);
+        assert_eq!((r.ops)(&json!({ "op": "read", "path": "note.txt" }))["text"], "hello");
+        assert_eq!((r.ops)(&json!({ "op": "log", "text": "hi" })), json!({ "ok": true }));
+        assert!(r.log.tail(0, 100).iter().all(|e| e["type"] != "unattended.refused"), "no refusal for them");
+        r.t.store.set_stopped_for_tests(false);
+        assert!(((r.ops)(&json!({ "op": "task", "title": "Follow up", "prompt": "Look." })))["task"].is_string());
+        assert_eq!((r.ops)(&json!({ "op": "write", "path": "made.txt", "text": "yes" })), json!({ "ok": true }));
+        assert!(r.d.join("made.txt").exists());
+        let _ = std::fs::remove_dir_all(&r.d);
+    }
+
+    #[test]
+    fn a_stopped_host_refuses_an_extension_run_before_the_hours_slot_and_the_key() {
+        let d = std::env::temp_dir().join(format!("iketerm-react-stopped-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let log = EventLog::open(&d.join("events"), 1).unwrap();
+        let t = Tasks::new(Store::open(&d).unwrap(), log, Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        t.store.set_stopped_for_tests(true);
+        let why = t.reaction_run(&ext(), &json!({ "workflow": "wf-x", "task": "t" }), &d, Some(WfRunStart::default())).unwrap_err();
+        assert_eq!(why, super::super::stopped_text());
+        assert!(t.reactor.starts.lock().unwrap().get("ext-1").is_none_or(|v| v.is_empty()), "no slot of the hour was used");
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

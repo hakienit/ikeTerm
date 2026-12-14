@@ -144,6 +144,31 @@ fn a_push_stage_waits_at_a_gate_that_shows_what_will_go_and_the_desktop_approval
     assert!(!leaks(&serde_json::to_string(&heard).unwrap()), "an event holds the token");
 }
 
+/// V1-7 (AC8 e, AC10, AC9 d): while the host is stopped a phone's approval of a push gate is refused with the stop's words, the gate stays
+/// pending and nothing leaves; a rejection from the phone still works elsewhere (the other test), and the Desktop's own approval pushes.
+#[cfg(unix)]
+#[test]
+fn while_stopped_a_phone_cannot_approve_a_push_gate_and_the_desktop_still_can() {
+    let repo = Repo::new("gate-stopped");
+    repo.stub_gh();
+    let (t, log) = rig(&repo);
+    fs_write(repo.path(), "c.txt", "new\n");
+    let r = begin(&t, &repo, vec![stage("s1", "built", true)]);
+    let shown = the_gate(&t, &r);
+    t.store.set_stopped_for_tests(true);
+    let e = t.gate_decide_by(&bound(&shown), "phone:Pixel").unwrap_err();
+    assert_eq!((e.code, e.message), (ErrorCode::Forbidden, super::stopped_text()));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!((gate(&t, &shown.id).state, push_of(&t, &shown.id).pushing), (GateState::Pending, false), "pending, and no push begun");
+    assert!(!repo.gh_calls().contains("pr create"));
+    assert!(logged(&log, "unattended.refused").iter().any(|x| x["by"] == "phone:Pixel" && x["what"] == "gate" && x["reason"] == "stopped"));
+    // by hand: the Desktop approves while stopped, and the push goes
+    let ok = t.gate_decide(&bound(&shown), CLIENT_DESKTOP).unwrap();
+    assert_eq!(ok.state, GateState::Approved);
+    pushed_or_failed(&t, &shown.id);
+    assert!(push_of(&t, &shown.id).url.is_some(), "{:?}", push_of(&t, &shown.id).error);
+}
+
 /// AC14, AC4: a rejected push gate ends its stage "not pushed" and the run goes on; nothing is on origin. A phone may reject.
 #[cfg(unix)]
 #[test]

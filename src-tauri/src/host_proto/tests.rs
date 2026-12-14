@@ -672,6 +672,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         ended_at: None,
         decided_by: "desktop".into(),
         origin: None,
+        end_reason: None,
         trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
         settings: Some(RunSettings { model: Some("haiku".into()), effort: Some("low".into()), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), ..Default::default() }),
         progress: Some(RunProgress { done: 0, total: 1 }),
@@ -687,6 +688,12 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
     // how far the run got goes with a list and a push; a host that does not say it is read as none
     assert_eq!(w["progress"], json!({ "done": 0, "total": 1 }));
     assert!(serde_json::to_value(WorkflowRun { progress: None, ..run.clone() }).unwrap().get("progress").is_none());
+    // the reason a kill switch ended the run (V1-7) is sent only when there is one, and a run of a host from before reads as none
+    assert!(w.get("endReason").is_none());
+    let stopped = serde_json::to_value(WorkflowRun { end_reason: Some("stop".into()), ..run.clone() }).unwrap();
+    assert_eq!(stopped["endReason"], "stop");
+    assert_eq!(serde_json::from_value::<WorkflowRun>(stopped).unwrap().end_reason.as_deref(), Some("stop"));
+    assert_eq!(serde_json::from_value::<WorkflowRun>(w.clone()).unwrap().end_reason, None);
     // a push carries the run without stages, and a Task made for a step says which one
     let evt = Frame::Evt(Event::TaskEvent { kind: "wfrun.step".into(), task: Box::new(sample_task()), execution: None, gate: None, plan: None, run: Some(Box::new(WorkflowRun { stages: vec![], ..run })) });
     assert_eq!(wire(&evt)["run"]["stages"], json!([]));

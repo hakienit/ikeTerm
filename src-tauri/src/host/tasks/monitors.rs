@@ -394,12 +394,15 @@ impl Tasks {
                 (true, Some("workflow")) => return Err("its workflow or a role changed since the rule was approved".to_string()),
                 _ => return Err("the rule is not approved for the monitor as it is".to_string()),
             }
+            let by = format!("rule:{}", m.id);
+            // V1-7: the kill switch, before the fence's answer, the hour's count and the folder: a stopped host queues the change (the proposal),
+            // and the reason says so
+            self.refuse_stopped(&by, "rule").map_err(|e| e.message)?;
             // IKE-271: the owner may allow unattended runs where no fence holds
             let fence = sandbox::state(self.store.dir());
             if !sandbox::fences(&fence) && !fence.set.allow_unfenced {
                 return Err("the sandbox is off or missing".into());
             }
-            let by = format!("rule:{}", m.id);
             let hour_ago = crate::host::time::iso(std::time::SystemTime::now() - Duration::from_secs(3600));
             let in_hour = self.store.runs_by(&by, &hour_ago)?;
             if in_hour >= rule.per_hour as usize {
@@ -756,6 +759,49 @@ mod tests {
         assert!(pending(&t).is_empty());
         assert!(t.store.request_owner_gone(&format!("monitor:{}", saved.id)));
         t.cancel_all_runs();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V1-7 (AC2, AC10): while the host is stopped a due rule makes no run, whatever the fence says: the change goes to the queue with the stop's
+    /// words, the monitor keeps fetching and its snapshot moves, and no Desktop is connected at all.
+    #[test]
+    fn a_stopped_host_queues_what_a_due_rule_would_start_and_the_monitor_keeps_its_snapshot() {
+        let (t, log, d) = rig("stopped-rule");
+        crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&d);
+        let feed = d.join("feed.json");
+        std::fs::write(&feed, "[]").unwrap();
+        let rule = MonitorRule { per_hour: 2, permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), ..Default::default() }), limits: Some(LimitsArg { max_turns: Some(7), ..Default::default() }), model: None, effort: None };
+        let m = HostMonitor { name: "Feed".into(), repo: d.to_string_lossy().into(), every_sec: 60, kind: "custom".into(), tool: "shell".into(), requests: vec![MonitorRequest { argv: cat(&feed), ..Default::default() }], workflow: "wf-fix".into(), prompt: "{{events}}".into(), rule: Some(rule), ..Default::default() };
+        let saved = t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
+        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
+        t.monitor_run_now(&saved.id);
+        t.store.set_stopped_for_tests(true);
+        std::fs::write(&feed, r#"[{"id":"A","state":"open","title":"Alpha"}]"#).unwrap();
+        t.monitor_run_now(&saved.id);
+        let by = format!("rule:{}", saved.id);
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty(), "no run of {by}");
+        assert!(t.store.task_list(None, 50, None).unwrap().is_empty(), "and no Task");
+        let events = log.tail(0, 500);
+        let queued: Vec<&serde_json::Value> = events.iter().filter(|e| e["type"] == "monitor.queued").collect();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0]["data"]["reason"], super::super::stopped_text(), "the reason names the stop");
+        let refused: Vec<&serde_json::Value> = events.iter().filter(|e| e["type"] == "unattended.refused").collect();
+        assert_eq!((refused.len(), refused[0]["data"]["by"].as_str(), refused[0]["data"]["what"].as_str(), refused[0]["data"]["reason"].as_str()), (1, Some(by.as_str()), Some("rule"), Some("stopped")));
+        assert!(!serde_json::to_string(&refused).unwrap().contains("Alpha"), "no text of the change");
+        let pending = t.store.api_requests(Some("pending")).unwrap();
+        assert_eq!((pending.len(), pending[0].kind.as_str()), (1, "run"), "one pending proposal, D5");
+        assert!(t.store.monitors().unwrap()[0].1.as_deref().is_some_and(|x| x.contains("Alpha")), "the snapshot moved");
+        // AC8 (b): the Desktop's "Chạy ngay" of a rule monitor is the rule's by (`rule:<id>`): the same refusal and the same queue
+        std::fs::write(&feed, r#"[{"id":"A","state":"open","title":"Alpha"},{"id":"B","state":"open","title":"Beta"}]"#).unwrap();
+        t.monitor_run(&saved.id, CLIENT_DESKTOP).unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while log.tail(0, 500).iter().filter(|e| e["type"] == "monitor.ran").count() < 3 {
+            assert!(std::time::Instant::now() < end, "the run now did not end");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty() && t.store.task_list(None, 50, None).unwrap().is_empty());
+        assert_eq!(t.store.api_requests(Some("pending")).unwrap().len(), 2, "Beta waits in the queue as well");
+        assert_eq!(log.tail(0, 500).iter().filter(|e| e["type"] == "monitor.queued" && e["data"]["reason"] == super::super::stopped_text()).count(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 

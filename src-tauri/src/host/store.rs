@@ -10,6 +10,8 @@ use std::sync::Mutex;
 mod audit;
 mod item_view;
 mod items;
+mod switch;
+pub(in crate::host) use switch::Approved;
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
 pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
@@ -388,7 +390,26 @@ CREATE TABLE phone_web (
         e.cost_usd IS NOT NULL
    FROM executions e JOIN tasks t ON t.id = e.task_id
   WHERE e.observed IN ('exited', 'lost');
- INSERT INTO store_floor VALUES (30, 30);"];
+ INSERT INTO store_floor VALUES (30, 30);",
+// 31: the kill switch and the fence baseline (IKE-318, docs/v1-7-kill-switch-spec.md 12.2). One row. `stopped_at` NULL is running; `stopped_by`
+// is `cli`, `desktop` or `phone:<device id>` (never a name); `stopped_ended` counts the runs the stops of this stopped period ended and
+// `stopped_failed` the runs they could not end. `fence` is what the host saw at its last look: `none` (never looked: every upgraded store and
+// every new one), `fenced`, `unfenced`. `host_monitors.fence_void` is when a rule was voided because the host became fenced (NULL: not voided
+// that way). `wf_runs.end_reason` is `stop` for a run the switch ended, NULL for every other run and every run from before. It RAISES the
+// floor to 31: a start refusal reads all three, and an older host would ignore the stop and the void and start what this host refuses (rule
+// above MIGRATIONS). A store of the release before gets: running, baseline `none`, every `fence_void` and `end_reason` NULL.
+"CREATE TABLE host_guard (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    stopped_at TEXT,
+    stopped_by TEXT,
+    stopped_ended INTEGER NOT NULL DEFAULT 0,
+    stopped_failed INTEGER NOT NULL DEFAULT 0,
+    fence TEXT NOT NULL DEFAULT 'none'
+ );
+ INSERT INTO host_guard (id) VALUES (1);
+ ALTER TABLE host_monitors ADD COLUMN fence_void TEXT;
+ ALTER TABLE wf_runs ADD COLUMN end_reason TEXT;
+ INSERT INTO store_floor VALUES (31, 31);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -516,7 +537,7 @@ pub struct NewRun<'a> {
 }
 
 const RUN_SELECT: &str = "SELECT id, workflow_id, name, task_id, state, ticket, created_at, ended_at, decided_by, trace, settings,
-    (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id), origin FROM wf_runs";
+    (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id), origin, end_reason FROM wf_runs";
 
 fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     let trace: String = r.get(9)?;
@@ -532,6 +553,7 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
         ended_at: r.get(7)?,
         decided_by: r.get(8)?,
         origin: r.get(13)?,
+        end_reason: r.get(14)?,
         trace: serde_json::from_str(&trace).map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into()))?,
         // a value that does not read is as good as none: the run shows "not recorded"
         settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
@@ -1133,6 +1155,9 @@ impl Store {
         let j = push_json(push)?;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
+        if state == GateState::Approved {
+            switch::refuse_in(&tx, by)?;
+        }
         let n = tx
             .execute("UPDATE gates SET state = ?2, decided_at = ?3, decided_by = ?4, push = ?5 WHERE id = ?1 AND state = 'pending' AND push IS NOT NULL", params![id, state.as_str(), now_iso(), by, j])
             .map_err(db_err)?;
@@ -1147,6 +1172,9 @@ impl Store {
     pub fn gate_decide(&self, id: &str, state: GateState, by: &str, s: &Signer) -> Result<bool, String> {
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
+        if state == GateState::Approved {
+            switch::refuse_in(&tx, by)?;
+        }
         let n = tx.execute("UPDATE gates SET state = ?2, decided_at = ?3, decided_by = ?4 WHERE id = ?1 AND state = 'pending'", params![id, state.as_str(), now_iso(), by]).map_err(db_err)?;
         if n > 0 {
             gate_audit(&tx, id, state, by, s)?;
@@ -1276,6 +1304,8 @@ impl Store {
         let id = new_id("wr")?;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
+        // V1-7: a stop that landed after the caller's check refuses here, inside the transaction the stop's own write is ordered against
+        switch::refuse_in(&tx, n.decided_by)?;
         let now = now_iso();
         let trace = serde_json::to_string(&RunTrace::default()).map_err(|e| e.to_string())?;
         tx.execute(
@@ -2911,6 +2941,56 @@ mod tests {
         let err = Store::open(d).err().unwrap_or_else(|| panic!("{what}: opened"));
         assert!(err.contains("newer"), "{what}: {err}");
         assert_eq!(kept(d), before, "{what}: touched");
+    }
+
+    /// Step 31 (IKE-318, docs/v1-7-kill-switch-spec.md 12.2, AC26): a store of 30 steps with a monitor, a finished run and a running one comes up
+    /// to date running (not stopped), the fence baseline `none`, no void and no end reason, with every old row as it was.
+    #[test]
+    fn step_31_adds_the_kill_switch_row_and_two_columns_and_keeps_every_row_of_a_store_of_30_steps() {
+        let d = dir("step31");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..30] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 30).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO host_monitors (id, body, created_at) VALUES ('mon-old', '{}', 'x')", []).unwrap();
+            for (id, state, ended) in [("wr-done", "succeeded", Some("y")), ("wr-going", "running", None)] {
+                c.execute("INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at, ended_at) VALUES (?1, 'wf-1', 'Ship', '{}', 'tk-old', ?2, '', '{}', 'rule:hm-1', 'x', ?3)", params![id, state, ended]).unwrap();
+            }
+        }
+        let s = Store::open(&d).expect("the store of 30 steps opens and is brought up to date");
+        assert_eq!(s.guard_stopped(), Ok(false), "an upgraded store is running");
+        assert_eq!(s.wfrun_get("wr-going").unwrap().unwrap().end_reason, None);
+        drop(s);
+        let c = Connection::open(db_path(&d)).unwrap();
+        let text = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(c.query_row::<usize, _, _>("PRAGMA user_version", [], |r| r.get(0)).unwrap(), MIGRATIONS.len());
+        assert_eq!(MIGRATIONS.len(), 31);
+        assert_eq!(text("SELECT COALESCE(stopped_at, 'null') || '|' || COALESCE(stopped_by, 'null') || '|' || stopped_ended || '|' || stopped_failed || '|' || fence FROM host_guard WHERE id = 1"), "null|null|0|0|none");
+        assert_eq!(text("SELECT CAST(COUNT(*) AS TEXT) FROM host_guard"), "1", "one row, and the table takes no other");
+        assert!(c.execute("INSERT INTO host_guard (id) VALUES (2)", []).is_err(), "id is 1 only");
+        assert_eq!(text("SELECT COALESCE(fence_void, 'null') FROM host_monitors WHERE id = 'mon-old'"), "null");
+        assert_eq!(text("SELECT body FROM host_monitors WHERE id = 'mon-old'"), "{}");
+        assert_eq!(text("SELECT group_concat(id || ':' || state || ':' || COALESCE(end_reason, 'null'), ' ') FROM (SELECT * FROM wf_runs ORDER BY id)"), "wr-done:succeeded:null wr-going:running:null");
+        assert_eq!(text("SELECT title FROM tasks WHERE id = 'tk-old'"), "t");
+        assert_eq!(text("SELECT step || '|' || floor FROM store_floor WHERE step = 31"), "31|31", "the step raises the floor to its own number");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC26: a host that knows 30 steps refuses a store that has step 31, leaves it as it was and says "newer"; this host opens it.
+    #[test]
+    fn a_host_of_30_steps_refuses_a_store_with_the_kill_switch_and_this_host_opens_it() {
+        let d = dir("step31-floor");
+        drop(Store::open(&d).unwrap());
+        let before = kept(&d);
+        let old = Store::open_steps(&d, &MIGRATIONS[..30]).err().expect("a host that does not know step 31 is refused");
+        assert!(old.contains("newer") && old.contains("31"), "{old}");
+        assert_eq!(kept(&d), before, "refused and left alone");
+        drop(Store::open(&d).expect("a host that knows its 31 steps opens it"));
+        assert_eq!(kept(&d), before, "and runs no step");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -374,12 +374,18 @@ pub fn refusal(s: &SandboxState) -> Option<String> {
     Some(format!("the host only starts fenced runs (Settings › Agent), and {why}"))
 }
 
+/// Work the owner started by hand: the Desktop, or a step of a Plan the Desktop approved (`plan:<id>`). Exact, case-sensitive. The one line both
+/// the fence's rule (`unattended_refusal`) and the kill switch (`Tasks::refuse_stopped`, V1-7) draw.
+pub fn by_hand(by: &str) -> bool {
+    by == crate::host_proto::msg::CLIENT_DESKTOP || by.starts_with("plan:")
+}
+
 /// Why work that nobody at the Desktop asked for by hand may not start (IKE-271): the host cannot fence a run (no sandbox on this machine, or
 /// it is off), the owner has not allowed that, and `by` is not exactly the Desktop. `by` is who decided, as the host recorded it from the
 /// path the start came in by (`desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>`, `bot`, ...): an empty or unknown one is refused.
 /// `plan:<id>` is a step of a Plan, and only the Desktop approves a Plan (`decide_plan`), so it counts as by hand.
 pub fn unattended_refusal(s: &SandboxState, by: &str) -> Option<String> {
-    if s.set.allow_unfenced || fences(s) || by == crate::host_proto::msg::CLIENT_DESKTOP || by.starts_with("plan:") {
+    if s.set.allow_unfenced || fences(s) || by_hand(by) {
         return None;
     }
     let why = if s.set.off { "the sandbox is off".to_string() } else { format!("this machine has no sandbox ({})", s.missing.as_deref().unwrap_or("os")) };
