@@ -1127,3 +1127,179 @@ test("Phone page (V1-6 AC23): the new index.html carries hidden on #items-sectio
   await expect(page.locator("#items-section")).toBeHidden();
   await expect(page.getByRole("heading", { name: "Việc trên bảng" })).toBeHidden();
 });
+
+// V1-7 (IKE-318), docs/v1-7-kill-switch-spec.md AC20 and 12.11: the stop action of the phone page. R2 builds it (`#automatic-section`, `#automatic-stop`,
+// `#automatic-line`, the overview key `automatic`, the kind `stop` of /v1/decide), so each test below is `test.fixme` until then: R2 turns a test on by
+// writing `test(` for `test.fixme(` and runs it alone. The bodies are written from the contract of 12.11, not from the page.
+//   overview:  `automatic?: "running" | "stopped"` (absent on an older host: no section, no line)
+//   request:   exactly `{kind: "stop", pin}`; answer 200 `{message, state: "stopped", ended, failed}`
+//   words:     button "Dừng việc tự chạy"; form lead "Dừng mọi việc tự chạy của host ..."; ok "Dừng"; stopped line below
+const AV = {
+  stopWord: "Dừng việc tự chạy",
+  lead: "Dừng mọi việc tự chạy của host",
+  stoppedLine: "Host đang dừng việc tự chạy. Bật lại trong ikeTerm trên máy tính.",
+  said: "Đã dừng việc tự chạy. Đã dừng 2 lần chạy.",
+};
+const stopped200 =
+  (message = AV.said) =>
+  (): [number, unknown] => [200, { message, state: "stopped", ended: 2, failed: 0 }];
+
+test.fixme("Phone page (V1-7 AC20): a host with no `automatic` key (an older host) shows no stop action and no line, and throws nothing", async ({ page }) => {
+  const errors = watchErrors(page);
+  const h = hostOf({ items: [viec()] }, stopped200());
+  await overviewTab(page, h);
+  await expect(page.locator("#items li.viec")).toHaveCount(1);
+  await expect(page.locator("#automatic-stop")).toHaveCount(0);
+  await expect(page.locator("#automatic-line")).toBeHidden();
+  await expect(page.locator("#automatic-section")).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test.fixme("Phone page (V1-7 AC20): the new index.html carries hidden on #automatic-section, so with no script run (an old app.js) no stop action shows", async ({
+  page,
+}) => {
+  const h = hostOf({ automatic: "running" }, stopped200());
+  await host(page, h);
+  await page.route(`${ORIGIN}/app.js`, (r) => r.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: "" }));
+  await page.goto(`${ORIGIN}/`);
+  expect(await page.locator("#automatic-section").evaluate((e) => e.hasAttribute("hidden"))).toBe(true);
+  await page.evaluate(() => {
+    for (const id of ["pair", "app", "overview"]) (document.getElementById(id) as HTMLElement).hidden = false;
+  });
+  await expect(page.locator("#automatic-section")).toBeHidden();
+});
+
+test.fixme("Phone page (V1-7 AC20): with the key running and canDecide true it offers the stop; the tap opens the one PIN form with the stop's own words, sends exactly {kind: stop, pin}, empties the PIN at once, then reloads", async ({
+  page,
+}) => {
+  const h = hostOf({ automatic: "running" }, (b) => (b.pin === "482913" ? stopped200()() : [403, { error: "x", code: "wrong_pin", left: 4 }]));
+  await overviewTab(page, h);
+  await expect(page.locator("#automatic-stop")).toHaveText(AV.stopWord);
+  await expect(page.locator("#automatic-line")).toBeHidden();
+  let release!: () => void;
+  const held = new Promise<void>((ok) => (release = ok));
+  await page.route(`${ORIGIN}/v1/decide`, async (r) => {
+    await held;
+    await r.fallback();
+  });
+  await page.locator("#automatic-stop").click();
+  await expect(page.locator("#decide-form")).toBeVisible();
+  await expect(page.locator("#decide-what")).toContainText(AV.lead);
+  await expect(page.locator("#decide-ok")).toHaveText("Dừng");
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.getByLabel("PIN")).toHaveValue("");
+  expect(h.decided).toEqual([]);
+  // the host now says it is stopped: the reload shows one line and no button
+  h.overview = { ...h.overview, automatic: "stopped" };
+  const before = overviewCalls(h);
+  release();
+  await expect(page.locator("#decide-done")).toHaveText(AV.said);
+  await expect(page.locator("#decide-form")).toBeHidden();
+  await expect.poll(() => overviewCalls(h)).toBeGreaterThan(before);
+  await expect(page.locator("#automatic-line")).toHaveText(AV.stoppedLine);
+  await expect(page.locator("#automatic-stop")).toHaveCount(0);
+  expect(h.decided).toEqual([{ kind: "stop", pin: "482913" }]);
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }))).not.toContain("482913");
+});
+
+test.fixme("Phone page (V1-7 AC20): with the key running and canDecide false the page offers no stop and shows the shared reason line", async ({ page }) => {
+  const h = hostOf({ automatic: "running", canDecide: false, why: "locked" }, stopped200());
+  await overviewTab(page, h);
+  await expect(page.locator("#automatic-stop")).toHaveCount(0);
+  await expect(page.locator("#decide-form")).toBeHidden();
+  await expect(page.locator("#decide-note")).toBeVisible();
+  await expect(page.locator("#decide-note")).toContainText("Duyệt đã bị khóa sau 5 lần sai PIN.");
+});
+
+test.fixme("Phone page (V1-7 AC20): with the key stopped the page shows one line and no button, whatever canDecide says", async ({ page }) => {
+  const h = hostOf({ automatic: "stopped" }, stopped200());
+  await overviewTab(page, h);
+  await expect(page.locator("#automatic-line")).toHaveText(AV.stoppedLine);
+  await expect(page.locator("#automatic-section button")).toHaveCount(0);
+  await expect(page.locator("#automatic-stop")).toHaveCount(0);
+  h.overview = { ...h.overview, canDecide: false, why: "lan" };
+  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Tình hình" }).click();
+  await expect(page.locator("#automatic-line")).toHaveText(AV.stoppedLine);
+  await expect(page.locator("#automatic-section button")).toHaveCount(0);
+});
+
+test.fixme("Phone page (V1-7 AC20): a wrong PIN keeps the stop form with the count left, and the right PIN then stops", async ({ page }) => {
+  const h = hostOf({ automatic: "running" }, (b) => (b.pin === "482913" ? stopped200()() : [403, { error: "x", code: "wrong_pin", left: 3 }]));
+  await overviewTab(page, h);
+  await page.locator("#automatic-stop").click();
+  const before = overviewCalls(h);
+  await page.getByLabel("PIN").fill("111111");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-error")).toHaveText("PIN sai. Còn 3 lần thử.");
+  await expect(page.locator("#decide-form")).toBeVisible();
+  await expect(page.getByLabel("PIN")).toHaveValue("");
+  expect(overviewCalls(h)).toBe(before);
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText(AV.said);
+  expect(h.decided).toEqual([
+    { kind: "stop", pin: "111111" },
+    { kind: "stop", pin: "482913" },
+  ]);
+});
+
+test.fixme("Phone page (V1-7 AC20): every refusal of the stop closes the form with a sentence of the page's own (never the host's words, never markup) and asks the overview again; the lock and the home network say what V1-6 says", async ({
+  page,
+}) => {
+  const answer: { v: [number, unknown] } = { v: stopped200()() };
+  const h = hostOf({ automatic: "running" }, () => answer.v);
+  const errors = watchErrors(page);
+  await overviewTab(page, h);
+  const img = `<img src=x onerror="window.__x=1">`;
+  const cases: [string, number, Record<string, unknown>, string | null][] = [
+    ["lan", 403, { error: img, code: "lan" }, "Đang ở mạng nội bộ nên không duyệt được ở đây."],
+    ["no_pin", 403, { error: img, code: "no_pin" }, "Chưa có PIN."],
+    ["locked", 423, { error: img, code: "locked" }, "Duyệt đã bị khóa sau 5 lần sai PIN."],
+    ["a 400 with no code", 400, { error: 'the body is JSON: {kind: "stop", pin}' }, "Lỗi 400."],
+    // the host's 500 for a stop it could not write: the page's sentence is R2's choice, so only the rules are asserted
+    ["500", 500, { error: img }, null],
+  ];
+  for (const [name, status, body, sentence] of cases) {
+    answer.v = [status, body];
+    const before = overviewCalls(h);
+    await page.locator("#automatic-stop").click();
+    await page.getByLabel("PIN").fill("482913");
+    await page.locator("#decide-ok").click();
+    await expect(page.locator("#decide-form"), name).toBeHidden();
+    const done = page.locator("#decide-done");
+    await expect(done, name).toHaveClass(/failed/);
+    if (sentence) await expect(done, name).toContainText(sentence);
+    await expect(done, name).not.toContainText("onerror");
+    await expect.poll(() => overviewCalls(h), name).toBeGreaterThan(before);
+    await expect(page.locator("#automatic-stop"), name).toHaveCount(1);
+  }
+  await expect(page.locator("#decide-done img")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__x)).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+test.fixme("Phone page (V1-7 AC20): a 401 on the stop sends the phone back to pairing and forgets the token", async ({ page }) => {
+  const h = hostOf({ automatic: "running" }, () => [401, { error: "pair this phone first" }]);
+  await overviewTab(page, h);
+  await page.locator("#automatic-stop").click();
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#pair-error")).toContainText("Máy này đã bị thu hồi");
+  expect(await page.evaluate(() => localStorage.getItem("ikt-phone-token"))).toBeNull();
+});
+
+test.fixme("Phone page (V1-7 AC20): with the stop offered, the Việc close form is unchanged: its body still has its five keys and no stop key", async ({
+  page,
+}) => {
+  const h = hostOf({ automatic: "running", items: [viec({ id: "it-12", key: "VIEC-12", rev: 7 })] }, closed());
+  await overviewTab(page, h);
+  await row(page, "it-12").locator("button.viec-close").click();
+  await page.getByLabel("PIN").fill("482913");
+  await page.locator("#decide-ok").click();
+  await expect(page.locator("#decide-done")).toHaveText("Đã đóng VIEC-12.");
+  // the close still sends its five keys, with no stop key beside them
+  expect(h.decided).toEqual([{ kind: "item", id: "it-12", shownStatus: "doing", shownRev: 7, pin: "482913" }]);
+  await expect(page.locator("#automatic-stop")).toHaveCount(1);
+});

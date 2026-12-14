@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { AutomaticState, AutomaticStopOk, AutomaticView } from "@/lib/automaticStop";
 import { tr } from "@/lib/i18n";
 import { notifyDone, notifyOn } from "@/lib/notify";
 import { template, type Integrations, type Monitor } from "@/lib/monitor";
@@ -36,8 +37,8 @@ export type HostMonitor = {
   rule?: MonitorRule | null;
   ruleHash?: string | null;
   ruleOn?: boolean;
-  /** Why an approved rule is void, said by the host (IKE-225): the monitor changed, or its workflow or a role did. */
-  ruleVoid?: "monitor" | "workflow" | null;
+  /** Why an approved rule is void, said by the host (IKE-225): the monitor changed, or its workflow or a role did, or the host became fenced (V1-7). */
+  ruleVoid?: "monitor" | "workflow" | "fence" | null;
   /** The source whose webhook wakes it (IKE-200); a host without the cap `webhook` drops it. */
   webhook?: Webhook | null;
   /** What the host says of its webhook: whether a secret is kept, the port it listens on or why not, the last one taken, refusals. */
@@ -60,6 +61,13 @@ export type HostRun = { hostId: string; id: string; workflow: string; rule: Moni
 export type HostMonitorRow = { hostId: string; hostName: string; monitor: HostMonitor; workflowName: string };
 
 export const hostArgs = (hostId: string) => (hostId === LOCAL_HOST ? {} : { hostId });
+
+/** The kill switch of a host (V1-7). `null`: a host that has none. Rejects when the host cannot be asked: that is no answer, never "running". */
+export const automaticGet = (hostId: string) => invoke<AutomaticState | null>("automatic_get", hostArgs(hostId));
+/** Stops automatic work; the answer comes before the sweep ends (`state.sweeping`). Rejects with the host's words. */
+export const automaticStop = (hostId: string) => invoke<AutomaticStopOk>("automatic_stop", hostArgs(hostId));
+/** Lifts the stop: only an accepted Desktop may. Rejects with the host's words (an unusable audit key too). */
+export const automaticRearm = (hostId: string) => invoke<AutomaticState>("automatic_rearm", hostArgs(hostId));
 
 /** The monitor the host keeps, from the form: the Desktop builds the fetch (its templates know the trackers), the host runs it. */
 export function toHost(m: Monitor, cfg: Integrations, run: HostRun): HostMonitor {
@@ -180,6 +188,8 @@ export function useHostMonitors(epoch: number) {
   /** The monitor whose webhook is being set up. */
   const [webhookOf, setWebhookOf] = useState<{ hostId: string; id: string } | null>(null);
   const [hostList, setHostList] = useState<{ id: string; name: string }[]>([{ id: LOCAL_HOST, name: tr("Máy này") }]);
+  /** What each host says of its kill switch, read with its monitors: the banner and the residual text of the rows use it. */
+  const [automatic, setAutomatic] = useState<Record<string, AutomaticView>>({});
   const byHost = useRef<Record<string, HostMonitorRow[]>>({});
   const hosts = useRef<{ id: string; name: string }[]>([]);
   const show = () => setRows(hosts.current.flatMap((h) => byHost.current[h.id] ?? []));
@@ -189,6 +199,17 @@ export function useHostMonitors(epoch: number) {
   const flowNames = useRef<Record<string, Record<string, string>>>({});
   /** The hosts whose log is being read: two asks at once would tell the same runs twice. */
   const reading = useRef(new Set<string>());
+
+  const readAutomatic = useCallback(
+    (hostId: string) =>
+      automaticGet(hostId)
+        .then(
+          (state): AutomaticView => ({ phase: "ready", state }),
+          (e): AutomaticView => ({ phase: "error", error: String(e) }),
+        )
+        .then((v) => setAutomatic((m) => (JSON.stringify(m[hostId]) === JSON.stringify(v) ? m : { ...m, [hostId]: v }))),
+    [],
+  );
 
   const one = useCallback(async (h: { id: string; name: string }) => {
     const list = await invoke<HostMonitor[]>("host_monitor_list", hostArgs(h.id)).catch(() => null);
@@ -241,8 +262,8 @@ export function useHostMonitors(epoch: number) {
     setHostList((was) => (JSON.stringify(was) === JSON.stringify(hosts.current) ? was : hosts.current));
     for (const id of Object.keys(byHost.current)) if (!hosts.current.some((h) => h.id === id)) delete byHost.current[id];
     show();
-    await Promise.all(hosts.current.filter((h) => h.id === LOCAL_HOST || connected.includes(h.id)).map(one));
-  }, [one]);
+    await Promise.all(hosts.current.filter((h) => h.id === LOCAL_HOST || connected.includes(h.id)).map((h) => (void readAutomatic(h.id), one(h))));
+  }, [one, readAutomatic]);
 
   useEffect(() => {
     void load();
@@ -258,6 +279,10 @@ export function useHostMonitors(epoch: number) {
     /** The hosts a monitor may run on, this machine's first. */
     hosts: hostList,
     hostName: name,
+    /** The kill switch of each host that was read, by host id; a host not read yet has none. */
+    automatic,
+    /** Reads one host's kill switch again (the banner after its own action, and while a stop sweeps). */
+    readAutomatic,
     webhookOf,
     setWebhookOf,
     /** Reads one host's list again. */

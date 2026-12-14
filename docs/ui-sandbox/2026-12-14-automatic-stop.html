@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Công tắc dừng việc tự chạy (V1-7, IKE-318)</title>
+<style>
+  :root { --bg:#0e0e13; --card:#17171e; --line:#26263a; --text:#ececf1; --mut:#8a8aa3; --acc:#7c7cf5; --waiting:#f5a524; --error:#f87171; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font:13px/1.5 ui-sans-serif,system-ui,sans-serif; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; padding:10px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); }
+  button { background:var(--bg); border:1px solid var(--line); color:var(--text); padding:3px 10px; border-radius:8px; font:inherit; font-size:12px; cursor:pointer; }
+  .tabs button { color:var(--mut); } .tabs button[aria-pressed="true"] { background:var(--card); color:var(--text); }
+  button.main { background:var(--acc); border-color:var(--acc); color:#fff; } button:disabled { opacity:.45; cursor:not-allowed; }
+  .stage { margin:16px; max-width:720px; display:grid; gap:12px; }
+  .hdr { display:flex; align-items:center; gap:10px; color:var(--mut); font-size:12px; }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; }
+  .bar .lbl, .mut { color:var(--mut); font-size:12px; } .bar .lbl { margin-right:auto; }
+  .warn { border:1px solid color-mix(in srgb,var(--waiting) 45%,transparent); background:color-mix(in srgb,var(--waiting) 8%,transparent); border-radius:8px; padding:8px 10px; display:grid; gap:6px; }
+  .warn b { font-weight:500; } .warn .t { display:flex; align-items:center; gap:6px; } .warn .d { font-size:12px; color:var(--mut); display:grid; gap:6px; }
+  .pill { border:1px solid var(--line); border-radius:999px; padding:0 7px; font-size:11px; color:var(--mut); font-weight:400; }
+  .err { color:var(--error); font-size:12px; }
+  .card { border:1px solid var(--line); border-radius:10px; background:var(--card); padding:10px 12px; display:grid; gap:4px; }
+  .card .name { font-weight:600; } .card .row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:12px; color:var(--mut); }
+  .badge { border:1px solid color-mix(in srgb,var(--waiting) 55%,transparent); color:var(--waiting); border-radius:999px; padding:0 8px; font-size:11px; }
+  .badge.o { border-color:var(--line); color:var(--text); }
+  .run { border:1px solid var(--line); border-radius:8px; background:var(--card); padding:8px 10px; max-width:330px; display:grid; gap:2px; }
+  .run .top { display:flex; align-items:center; gap:8px; } .run .top .badge { margin-left:auto; border-color:var(--line); color:var(--text); }
+  .run .sub { font-size:11px; color:var(--mut); }
+  .set { border:1px solid var(--line); border-radius:10px; background:var(--card); }
+  .set > div { padding:10px 14px; border-top:1px solid var(--line); } .set > div:first-child { border-top:0; }
+  .sw { display:flex; align-items:center; gap:12px; } .sw .tx { flex:1; } .sw i { width:30px; height:16px; border-radius:99px; background:var(--line); display:block; }
+  .note { color:var(--mut); font-size:11px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="tabs" id="tabs"></div>
+<div class="stage" id="stage"></div>
+<p class="mut" style="margin:0 16px 24px">Bản nháp. Mỗi tab là một trạng thái của cùng một thành phần. Đặt ở đầu màn Lần chạy (mỗi host một), màn Task của host, thẻ Cài đặt › Agent, và danh sách monitor chạy trên host. Không nằm trong hộp thoại bắt đầu lần chạy.</p>
+<script>
+const W = {
+  title: 'Host đang dừng việc tự chạy',
+  body: 'Host này không tự bắt đầu việc gì: quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord và bot hỏi đáp đều bị chặn. Việc bạn tự bấm ở máy tính vẫn chạy; lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại.',
+  rearm: 'Bật lại việc tự chạy', stop: 'Dừng việc tự chạy',
+  confirmRearm: 'Host sẽ lại tự bắt đầu việc theo các quy tắc đã duyệt. Lần chạy đã bị dừng không tự chạy lại; 2 lần chạy nối với Việc đang chờ sẽ chạy tiếp. Những thay đổi đã xếp hàng đề xuất không tự chạy; bạn duyệt từng cái.',
+  confirmStop: 'Host sẽ dừng mọi việc tự chạy (quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp) và dừng các lần chạy chúng đã bắt đầu. Lần chạy bạn tự bấm vẫn chạy. Lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại.',
+  unaccepted: 'Host này đã nhận một Desktop khác. Mở Cài đặt › Agent ở Desktop đó và bấm Nhận cho khóa 3fa9c1d2 của Desktop này.',
+  residual: 'Khi host không rào được lần chạy, một lần chạy có thể sửa tệp của chính host, tự đặt một quy tắc đã duyệt, bỏ trạng thái dừng rồi bật sandbox. Host không phân biệt được việc đó với bạn. Công tắc dừng và việc hủy hiệu lực chỉ bảo vệ host đã được rào từ đầu. Sau khi bật rào, xem lại mọi quy tắc đang bật.',
+  voidFence: 'Quy tắc mất hiệu lực: host đã được rào, duyệt lại',
+};
+const banner = (line, o = {}) => `<div class="warn" role="alert" data-testid="automatic-stop-banner"><div class="t"><b>⏸ ${W.title}</b>${o.host ? `<span class="pill">${o.host}</span>` : ''}</div>
+  <div class="d"><span>${W.body}</span><span>${line}</span>
+  <span class="bar" style="justify-content:flex-start"><button class="main" data-testid="automatic-stop-rearm" ${o.off ? 'disabled' : ''}>${W.rearm}</button>${o.off ? `<span class="mut">${W.unaccepted}</span>` : ''}</span></div></div>`;
+const running = (o = {}) => `<div class="bar">${o.host ? `<span class="lbl">${o.host}</span>` : ''}${o.off ? `<span class="mut">${W.unaccepted}</span>` : ''}<button data-testid="automatic-stop" ${o.off ? 'disabled' : ''}>◼ ${W.stop}</button></div>`;
+const runs = `<div class="hdr"><span>3 lần chạy</span></div>
+  <div class="run" data-testid="run-r3"><div class="top"><b>Sửa lỗi đăng nhập</b><span class="badge">Đã hủy</span></div><div class="sub">09:12</div><div class="sub" data-testid="run-stopped-by-switch">bị công tắc dừng</div></div>
+  <div class="run"><div class="top"><b>Viết thử nghiệm</b><span class="badge">Đã hủy</span></div><div class="sub">08:40</div></div>`;
+const rule = (v, residual) => `<div class="card"><div class="name">Theo dõi lỗi mới</div><div class="row"><b style="color:var(--text)">Máy này</b><span>ikeTerm</span><span>09:05</span>${v ? `<span class="badge">${W.voidFence}</span>` : '<span class="badge">Quy tắc chờ duyệt</span>'}</div>
+  <div class="row" style="margin-top:4px"><span style="flex:1">Duyệt thì host tự chạy Sửa lỗi trong ikeTerm, không hỏi, tối đa 3 lần mỗi giờ, quyền đọc và sửa file, model theo role.</span><button>Duyệt quy tắc</button></div>
+  ${residual ? `<p class="note" role="note" data-testid="residual-risk" style="margin:4px 0 0">${W.residual}</p>` : ''}</div>`;
+const settings = (residual) => `<div class="set"><div class="sw"><span class="tx"><b>Sandbox</b><br><span class="mut">Mọi lần chạy mà host khởi động có Bash bị giới hạn…</span></span><i></i></div>
+  <div class="sw"><span class="tx"><b>Cho chạy tự động khi không có hàng rào</b><br><span class="mut">Khi host không rào được lần chạy, host từ chối việc bạn không tự bấm trên máy tính…</span></span><i></i></div>
+  ${residual ? `<div><p class="note" role="note" data-testid="residual-risk" style="margin:0">${W.residual}</p></div>` : ''}</div>`;
+const L = {
+  s: 'Từ 09:12, qua dòng lệnh. Đang dừng các lần chạy…',
+  d: 'Từ 09:12, qua dòng lệnh. Đã dừng 2 lần chạy.',
+  f: 'Từ 09:12, qua điện thoại. Đã dừng 2 lần chạy, 1 lần không dừng được.',
+};
+const S = {
+  'đang chạy': () => running(),
+  'đang chạy, Desktop chưa nhận': () => running({ off: 1 }),
+  'đã dừng, đang dừng các lần chạy': () => banner(L.s),
+  'đã dừng, có số đếm': () => banner(L.d),
+  'đã dừng, có lần không dừng được': () => banner(L.f),
+  'đã dừng, Desktop chưa nhận': () => banner(L.d, { off: 1 }),
+  'nhiều host (màn Lần chạy)': () => banner(L.d, { host: 'mini-server' }) + running({ host: 'Máy này' }) + runs,
+  'lần chạy bị dừng': () => banner(L.d) + runs,
+  'quy tắc mất hiệu lực + rủi ro còn lại': () => rule(true, true),
+  'Cài đặt: host không có hàng rào': () => running() + settings(true),
+  'Cài đặt: host có hàng rào': () => running() + settings(false),
+  'không đọc được trạng thái': () => `<div class="err" data-testid="automatic-stop-error">Chưa đọc được trạng thái việc tự chạy: host không trả lời</div>`,
+  'host cũ, đang đọc': () => `<div class="mut">(không vẽ gì: host chưa có công tắc, hoặc đang đọc)</div>`,
+};
+const g = (id) => document.getElementById(id);
+function pick(k) { g('stage').innerHTML = S[k](); document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === k))); }
+for (const k in S) { const b = document.createElement('button'); b.dataset.k = k; b.textContent = k; b.onclick = () => pick(k); g('tabs').append(b); }
+pick('đang chạy');
+</script>
+</body>
+</html>

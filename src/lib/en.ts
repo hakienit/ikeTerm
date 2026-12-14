@@ -3184,4 +3184,30 @@ export const en: Record<string, string> = {
     "The agent task was made and started, but the Task could not be moved to In progress: {message}",
   "Quy trình của Việc này vẫn đang chạy dù Việc đã đóng. Kết thúc chặng thủ công hoặc dừng lần chạy ở màn hình Quy trình.":
     "This Task's workflow run is still going although the Task is closed. End the manual stage or stop the run in the Workflows screen.",
+  // V1-7: the kill switch at the Desktop (docs/v1-7-kill-switch-spec.md 3.10)
+  "Host đang dừng việc tự chạy": "This host has stopped automatic work",
+  "Host này không tự bắt đầu việc gì: quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord và bot hỏi đáp đều bị chặn. Việc bạn tự bấm ở máy tính vẫn chạy; lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại.":
+    "This host starts nothing by itself: monitor rules, extensions, approvals from the phone or Discord, and the bot's answers are all blocked. What you press yourself at the computer still runs; the monitors' fetch commands and pushes already approved still run; a run linked to a Task is not cancelled, it pauses at the stage boundary and goes on when automatic work is turned back on, unless the host restarts.",
+  "Bật lại việc tự chạy": "Turn automatic work back on",
+  "Host sẽ lại tự bắt đầu việc theo các quy tắc đã duyệt. Lần chạy đã bị dừng không tự chạy lại. Những thay đổi đã xếp hàng đề xuất không tự chạy; bạn duyệt từng cái.":
+    "The host will start work by itself again under the rules you approved. A run that was stopped does not start again. Changes already queued as proposals do not run by themselves; you approve each one.",
+  "Bật lại": "Turn on",
+  "Dừng việc tự chạy": "Stop automatic work",
+  "Host sẽ dừng mọi việc tự chạy (quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp) và dừng các lần chạy chúng đã bắt đầu. Lần chạy bạn tự bấm vẫn chạy. Lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại.":
+    "The host will stop all automatic work (monitor rules, extensions, approvals from the phone or Discord, the bot's answers) and stop the runs they started. A run you started yourself keeps going. A run linked to a Task is not cancelled: it pauses at the stage boundary and continues when you turn automatic work back on.",
+  "Chưa đọc được trạng thái việc tự chạy: {why}": "Could not read the state of automatic work: {why}",
+  "Quy tắc mất hiệu lực: host đã được rào, duyệt lại": "Rule void: the host is fenced now, approve it again",
+  "Khi host không rào được lần chạy, một lần chạy có thể sửa tệp của chính host, tự đặt một quy tắc đã duyệt, bỏ trạng thái dừng rồi bật sandbox. Host không phân biệt được việc đó với bạn. Công tắc dừng và việc hủy hiệu lực chỉ bảo vệ host đã được rào từ đầu. Sau khi bật rào, xem lại mọi quy tắc đang bật.":
+    "When the host cannot fence its runs, a run can edit the host's own files, plant an approved rule, clear the stopped state and then turn the sandbox on. The host cannot tell that from you. The stop switch and the voiding of rules only protect a host that was fenced from the start. After you turn the fence on, review every rule that is on.",
+  "bị công tắc dừng": "stopped by the switch",
+  "điện thoại": "phone",
+  "dòng lệnh": "command line",
+  Desktop: "Desktop",
+  "Từ {when}, qua {channel}.": "Since {when}, via {channel}.",
+  "Đang dừng các lần chạy…": "Stopping runs…",
+  "Đã dừng {count} lần chạy": "Ended {count} run|Ended {count} runs",
+  "{count} lần không dừng được": "{count} could not be ended",
+  "Host sẽ lại tự bắt đầu việc theo các quy tắc đã duyệt. Lần chạy đã bị dừng không tự chạy lại; {count} lần chạy nối với Việc đang chờ sẽ chạy tiếp. Những thay đổi đã xếp hàng đề xuất không tự chạy; bạn duyệt từng cái.":
+    "The host will start work by itself again under the rules you approved. A run that was stopped does not start again; {count} run linked to a Task that is waiting will go on. Changes already queued as proposals do not run by themselves; you approve each one.|The host will start work by itself again under the rules you approved. A run that was stopped does not start again; {count} runs linked to a Task that are waiting will go on. Changes already queued as proposals do not run by themselves; you approve each one.",
+  "host chưa báo xong việc dừng sau 5 phút": "the host has not finished stopping after 5 minutes",
 };

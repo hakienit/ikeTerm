@@ -8,6 +8,8 @@ import { PickSelect } from "@/components/PickSelect";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { Card, SettingRow } from "@/components/settings/ui";
 import { SecretStoreRow } from "@/components/settings/SecretStoreRow";
+import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
+import { words as stopWords } from "@/lib/automaticStop";
 import { tr } from "@/lib/i18n";
 import { folderLines, homeFence, sameFolders } from "@/lib/readFence";
 import { showSwitch, tokensReadable } from "@/lib/secretStore";
@@ -357,6 +359,9 @@ export function SandboxCard() {
           />
         </SettingRow>
       )}
+      <div className="px-4 py-3 empty:hidden">
+        <AutomaticStopBanner hostId={hostId} />
+      </div>
       <SettingRow
         title={tr("Sandbox")}
         description={tr(
@@ -413,6 +418,13 @@ export function SandboxCard() {
             onCheckedChange={(on) => void save(state.off, state.domains, !!state.onlyFenced, on)}
           />
         </SettingRow>
+      )}
+      {state && why && (
+        <div className="px-4 py-3">
+          <p role="note" data-testid="residual-risk" className="text-xs text-muted-foreground">
+            {stopWords(tr).residual}
+          </p>
+        </div>
       )}
       {state && (
         <SettingRow

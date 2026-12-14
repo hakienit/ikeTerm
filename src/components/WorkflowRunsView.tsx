@@ -15,6 +15,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { PushGateDialog } from "@/components/PushGateDialog";
 import { PickSelect } from "@/components/PickSelect";
 import { SandboxWarning } from "@/components/SandboxGuard";
+import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
+import { stoppedBySwitch, stoppedCount, words as stopWords } from "@/lib/automaticStop";
 import { RunExtensionPanels } from "@/components/ExtensionPanel";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
@@ -253,6 +255,11 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
           {tr("Chạy quy trình")}
         </Button>
       </div>
+      {w.hosts
+        .filter((h) => h.state.state === "connected")
+        .map((h) => (
+          <AutomaticStopBanner key={h.id} hostId={h.id} refresh={`${epoch}|${stoppedCount(w.runs)}`} label={several ? hostName(h.id) : undefined} />
+        ))}
       {w.error && <Alert variant="destructive">{w.error}</Alert>}
       {w.runs.length === 0 ? (
         <Empty>
@@ -297,6 +304,11 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                       </Badge>
                     )}
                   </span>
+                  {stoppedBySwitch(full) && (
+                    <span className="mt-0.5 block text-(length:--text-2xs) text-muted-foreground" data-testid="run-stopped-by-switch">
+                      {stopWords(tr).runLine}
+                    </span>
+                  )}
                   {full.stages.length > 0 && <Bar run={full} waiting={waiting} />}
                   {(p.total > 0 || how) && (
                     <span className="mt-0.5 block text-(length:--text-2xs) text-muted-foreground" data-testid="run-row-how">
@@ -332,6 +344,11 @@ export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; r
                       {run.ticket && `${run.ticket} · `}
                       {when(run.createdAt)}
                     </p>
+                    {stoppedBySwitch(run) && (
+                      <p className="text-xs text-muted-foreground" data-testid="run-stopped-by-switch">
+                        {stopWords(tr).runLine}
+                      </p>
+                    )}
                   </div>
                   {run.state === "running" && (
                     <Button size="sm" variant="outline" className="ml-auto text-state-error" onClick={() => void w.cancel(run)}>

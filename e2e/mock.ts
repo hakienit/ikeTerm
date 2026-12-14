@@ -182,6 +182,24 @@ export type Fake = {
     hostPid?: number | null;
     resetFiles?: string[];
   };
+  /**
+   * V1-7 (docs/v1-7-kill-switch-spec.md 12.8): the kill switch of each host, by host id ("local" is this machine), as `automatic_get` answers it.
+   * A host not named, or null: a host before the switch (`automatic_get` answers null, so no banner and no button: every other spec stays as it was).
+   * `{ error }`: the host cannot be asked (`automatic_get` rejects with that text). Missing fields read as running, nothing ended, not sweeping, fenced.
+   * `automatic_stop` and `automatic_rearm` change this entry (stop: since 2026-12-14T10:00:00Z, channel desktop), as the host does.
+   */
+  automatic?: Record<
+    string,
+    | { stopped: boolean; since?: string; channel?: string; ended?: number; failed?: number; sweeping?: boolean; fenced?: boolean; pausedLinked?: number }
+    | { error: string }
+    | null
+  >;
+  /** V1-7: why `automatic_stop` refuses (a plain string, as the host's commands reject). The call is still recorded. */
+  automaticStopError?: string;
+  /** V1-7: why `automatic_rearm` refuses (the audit key's refusal, for one). The call is still recorded. */
+  automaticRearmError?: string;
+  /** V1-7: fields the answer of `automatic_stop` takes beside "stopped" (`sweeping: true` with `ended`, for one). */
+  automaticStopPatch?: { ended?: number; failed?: number; sweeping?: boolean; channel?: string };
   /** IKE-277 (H5, 8.6): `pty_spawn` is refused as a Desktop the host has not accepted is, with the text Rust gives (Vietnamese). */
   spawnRefused?: boolean;
   /** What `tailscale_status` reads (D3); absent: not installed. */
@@ -1069,7 +1087,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       host_monitor_rule_approve: (a) =>
         Object.assign(
           hostMon(a).find((m: any) => m.id === a.id),
-          { ruleHash: "approved", ruleOn: true },
+          // like the host: the approval lifts a void, a fence void too (V1-7 3.8)
+          { ruleHash: "approved", ruleOn: true, ruleVoid: null },
         ),
       host_monitor_secret_push: () => {
         if (state.hostSecretPushError) throw state.hostSecretPushError;
@@ -1295,6 +1314,42 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       desktop_status: () => {
         state.desktop ??= { state: "accepted", keys: [{ publicKey: "me", label: "Mac", accepted: true, addedAt: "2026-12-07T00:00:00Z" }], me: "me" };
         return state.desktop;
+      },
+      // V1-7: the kill switch (12.8). Default: no entry, so `null`, a host before the switch
+      automatic_get: (a) => {
+        const s = state.automatic?.[a.hostId ?? "local"];
+        if (s && "error" in s) throw s.error;
+        return s ? { ended: 0, failed: 0, sweeping: false, fenced: true, pausedLinked: 0, ...s } : null;
+      },
+      automatic_stop: (a) => {
+        if (state.automaticStopError) throw state.automaticStopError;
+        const key = a.hostId ?? "local";
+        const cur = state.automatic?.[key];
+        if (!cur || "error" in cur) throw "this host has no kill switch";
+        const next = {
+          fenced: true,
+          pausedLinked: 0,
+          ...cur,
+          stopped: true,
+          since: "2026-12-14T10:00:00Z",
+          channel: "desktop",
+          ended: 0,
+          failed: 0,
+          sweeping: false,
+          ...(state.automaticStopPatch ?? {}),
+        };
+        state.automatic[key] = next;
+        return { state: next, ending: next.sweeping ? 1 : 0 };
+      },
+      automatic_rearm: (a) => {
+        if (state.automaticRearmError) throw state.automaticRearmError;
+        const key = a.hostId ?? "local";
+        const cur = state.automatic?.[key];
+        if (!cur || "error" in cur) throw "this host has no kill switch";
+        const { since: _s, channel: _c, ...rest } = cur;
+        const next = { fenced: true, pausedLinked: 0, ...rest, stopped: false, ended: 0, failed: 0, sweeping: false };
+        state.automatic[key] = next;
+        return next;
       },
       desktop_key_change: (a) => {
         const d = state.desktop!;

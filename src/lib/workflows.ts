@@ -39,6 +39,8 @@ export type WorkflowRun = {
   decidedBy: string;
   /** The queue the run waited in before approval (IKE-223). */
   origin?: string;
+  /** Why the host ended the run by itself: `stop` is the kill switch (V1-7); the Desktop reads any other word as none. None for every other run and for a host before it. */
+  endReason?: string;
   trace: RunTrace;
   /** How the steps were started; none for a run from before the host kept it. */
   settings?: StartedWith;

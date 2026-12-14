@@ -6,6 +6,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Switch } from "@/components/ui/switch";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { KindIcon, ToolTag } from "@/components/MonitorPanel";
+import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
+import { residualShown, words as stopWords } from "@/lib/automaticStop";
 import type { HostMonitorRow, HostMonitors } from "@/lib/hostMonitors";
 import { tr } from "@/lib/i18n";
 import type { MonitorKind, MonitorTool } from "@/lib/monitor";
@@ -18,6 +20,8 @@ const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString([]
 /** What the rule of a monitor is now: none, waiting for its approval, on, or void since the monitor changed. */
 function ruleState(m: HostMonitorRow["monitor"]): "none" | "waiting" | "on" | "void" {
   if (!m.rule) return "none";
+  // a rule void for the fence has no hash left (the host cleared it), so it is read before the hash
+  if (m.ruleVoid === "fence") return "void";
   if (m.ruleOn) return "on";
   return m.ruleHash ? "void" : "waiting";
 }
@@ -28,13 +32,27 @@ function ruleState(m: HostMonitorRow["monitor"]): "none" | "waiting" | "on" | "v
  */
 export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row: HostMonitorRow) => void }) {
   const act = (f: () => Promise<unknown>) => void f().catch((e) => toast.error(String(e)));
+  const hostIds = [...new Set(hm.rows.map((r) => r.hostId))];
+  const hostLabel = (id: string) => hm.rows.find((r) => r.hostId === id)?.hostName;
   return (
     <section aria-label={tr("Chạy trên host")} data-testid="host-monitors">
       <div className="mx-0.5 mt-3.5 mb-1.5 text-(length:--text-caption) font-semibold tracking-wider text-muted-foreground uppercase">
         {tr("Chạy trên host")}
       </div>
+      {hostIds.map((id) => {
+        const view = hm.automatic[id];
+        return view ? (
+          <AutomaticStopBanner
+            key={id}
+            hostId={id}
+            label={hostIds.length > 1 ? hostLabel(id) : undefined}
+            shared={{ view, reload: () => void hm.readAutomatic(id) }}
+          />
+        ) : null;
+      })}
       {hm.rows.map((row) => {
         const m = row.monitor;
+        const auto = hm.automatic[row.hostId];
         const rule = ruleState(m);
         const dot = m.lastError ? "var(--state-error)" : m.on ? "var(--state-busy)" : "var(--muted-foreground)";
         return (
@@ -103,7 +121,11 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
               )}
               {rule === "void" && (
                 <Badge variant="waiting">
-                  {m.ruleVoid === "workflow" ? tr("Quy tắc mất hiệu lực: quy trình hoặc vai trò đã đổi") : tr("Quy tắc mất hiệu lực")}
+                  {m.ruleVoid === "fence"
+                    ? stopWords(tr).voidFence
+                    : m.ruleVoid === "workflow"
+                      ? tr("Quy tắc mất hiệu lực: quy trình hoặc vai trò đã đổi")
+                      : tr("Quy tắc mất hiệu lực")}
                 </Badge>
               )}
               {rule === "waiting" && <Badge variant="waiting">{tr("Quy tắc chờ duyệt")}</Badge>}
@@ -137,6 +159,11 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
                   {tr("Duyệt quy tắc")}
                 </Button>
               </div>
+            )}
+            {(rule === "waiting" || rule === "void") && auto?.phase === "ready" && residualShown(auto.state) && (
+              <p role="note" data-testid="residual-risk" className="col-span-2 mt-1 text-xs text-muted-foreground">
+                {stopWords(tr).residual}
+              </p>
             )}
             {m.lastError && (
               <div className="col-span-2 mt-1 flex items-start gap-2 text-xs text-state-error">

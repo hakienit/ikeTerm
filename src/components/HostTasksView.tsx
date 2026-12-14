@@ -13,6 +13,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { PickSelect } from "@/components/PickSelect";
 import { pickedText, useLeastBusy } from "@/lib/leastBusy";
 import { SandboxWarning } from "@/components/SandboxGuard";
+import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
 import { TaskReviewDialog } from "@/components/TaskReviewDialog";
 import { LinkDialog } from "@/components/viec/ViecDialogs";
 import { useViecCaps, useViecConsumer } from "@/lib/useViec";
@@ -116,6 +117,10 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
           {tr("Task mới")}
         </Button>
       </div>
+      {w.connected && (
+        // the stop cancels the Tasks of the runs it ends: a new cancelled one is the cue to read the switch again
+        <AutomaticStopBanner hostId={w.hostId} refresh={`${epoch}|${(w.allTasks ?? []).filter((t) => t.observed === "cancelled").length}`} />
+      )}
       {w.error && <Alert variant="destructive">{w.error}</Alert>}
       {w.gates.map((g) => (
         <Alert key={g.id} variant="warning" data-testid={`host-gate-${g.id}`}>
