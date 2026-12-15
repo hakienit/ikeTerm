@@ -1840,6 +1840,8 @@ mod tests {
         let cwd: String = r.d.0.to_string_lossy().into();
         let start = || WfRunStart { workflow: "wf-b".into(), task: "job".into(), cwd: cwd.clone(), runtime: Some("fake".into()), ..Default::default() };
         let run = r.t.wfrun_start_by(&start(), &Decider::by("rule:r1")).unwrap();
+        // the start's own pass moves the first step on its own thread: let it settle before the state is dumped
+        waiting(&r, &run.id, 0);
         let started = rows(&r).into_iter().find(|x| x.kind == "wfrun.started").unwrap();
         assert_eq!((started.actor.as_str(), started.target_id.as_str(), started.decider_id.as_deref()), ("rule:r1", run.id.as_str(), None), "a run started by a rule is audited like one started by hand");
         // locked: the rule's start is refused, and nothing is made (AC12 g)

@@ -197,9 +197,11 @@ fn a_branch_the_host_would_push_to_is_refused_when_it_is_a_base_not_a_name_or_al
 fn a_folder_whose_config_sets_a_key_off_the_allowlist_is_read_as_blocked_and_nothing_else() {
     let repo = Repo::new("allowlist");
     let p = repo.path();
+    // a path the test owns and nothing creates: git 2.54 fails `config --unset` on a config that includes an existing directory (`/tmp/x` on a Mac)
+    let none = repo.root.join("no-such-include").to_string_lossy().into_owned();
     for (key, value) in [
         ("core.worktree", "/tmp"),
-        ("include.path", "/tmp/x"),
+        ("include.path", none.as_str()),
         ("credential.helper", "!echo"),
         ("commit.gpgsign", "true"),
         ("user.signingkey", "k"),

@@ -1197,8 +1197,10 @@ mod tests {
         // what a Desktop sends a host before D2 when it saves the tailnet name: no field that host would refuse
         assert_eq!(serde_json::to_value(PhoneWebSet { ts_name: Some("a.ts.net".into()), ..Default::default() }).unwrap(), json!({ "tsName": "a.ts.net", "lan": null }));
         // the PIN is only a salted hash on the host, and turning the page off and on keeps it
-        let db = std::fs::read(_d.join("host.db")).unwrap();
-        assert!(!db.windows(6).any(|w| w == b"482913"));
+        // the stored fields are not the PIN (a byte search of the file would match the random hex of ids by chance, about 5e-5 a run)
+        let kept = t.store.phone_web_pin().unwrap();
+        assert!(kept.hash.is_some() && kept.salt.is_some());
+        assert!(kept.hash.as_deref() != Some("482913") && kept.salt.as_deref() != Some("482913"));
         t.phone_web_enable(false, CLIENT_DESKTOP).unwrap();
         let port = t.phone_web_enable(true, CLIENT_DESKTOP).unwrap().port.unwrap();
         let host = format!("127.0.0.1:{port}");
@@ -1711,6 +1713,26 @@ mod tests {
     // ---- V1-6: a paired phone closes a Việc (docs/v1-6-phone-close-spec.md) ----
 
     const PIN: &str = "482913";
+
+    /// Whether `w` is in `text` as a word: the characters before and after it are not ASCII letters or digits (or it is at an edge). The PIN is six
+    /// digits, and they occur by chance inside the random hex of ids and hashes and inside long numbers (about 5e-5 a run over a dump); `pin 482913`,
+    /// `"482913"` and `:482913,` are the leaks that count and all match.
+    fn has_word(text: &str, w: &str) -> bool {
+        let (t, n) = (text.as_bytes(), w.len());
+        !w.is_empty() && text.match_indices(w).any(|(i, _)| (i == 0 || !t[i - 1].is_ascii_alphanumeric()) && t.get(i + n).is_none_or(|c| !c.is_ascii_alphanumeric()))
+    }
+
+    #[test]
+    fn a_word_is_found_between_characters_that_are_not_letters_or_digits_and_not_inside_a_longer_run() {
+        for hit in ["\"482913\"", "bad pin 482913", "{\"pin\":482913,\"x\":1}", "482913", "x=482913", "a-482913-b"] {
+            assert!(has_word(hit, "482913"), "{hit}");
+        }
+        for miss in ["ab4829138f", "1700004829130000", "wr-af4829137c", "48291", "", "4829134829"] {
+            assert!(!has_word(miss, "482913"), "{miss}");
+        }
+        assert!(!has_word("anything", ""));
+    }
+
     const BAD_ITEM: &str = "the body is JSON: {kind: \"item\", id, shownStatus, shownRev, pin}";
     const BAD_STOP: &str = "the body is JSON: {kind: \"stop\", pin}";
     const BAD_OLD: &str = "the body is JSON: {kind, id, approve, pin}";
@@ -1846,8 +1868,10 @@ mod tests {
             let events = serde_json::to_string(&self.events()).unwrap();
             let audit = self.dump(&["audit_log"]);
             for w in words {
-                assert!(!events.contains(w), "the event log holds {w}");
-                assert!(!audit.contains(w), "the audit table holds {w}");
+                // a PIN is digits and is looked for as a word; a title or a canary as it is
+                let found = |text: &str| if w.bytes().all(|b| b.is_ascii_digit()) { has_word(text, w) } else { text.contains(w) };
+                assert!(!found(&events), "the event log holds {w}");
+                assert!(!found(&audit), "the audit table holds {w}");
             }
         }
 
@@ -2032,7 +2056,7 @@ mod tests {
             let decided: Vec<&Value> = new.iter().filter(|e| e["type"] == "phone.web_decided").collect();
             assert_eq!(decided.len(), 1);
             assert_eq!(decided[0]["data"], json!({ "device": l.device.id, "kind": "item", "id": it.id }));
-            assert!(!v.to_string().contains(title) && !v.to_string().contains(PIN));
+            assert!(!v.to_string().contains(title) && !has_word(&v.to_string(), PIN));
             l.no_trace_of(&[title, PIN, "DESCRIPTION-canary"]);
         }
     }
@@ -2263,7 +2287,7 @@ mod tests {
         let decided: Vec<&Value> = new.iter().filter(|e| e["type"] == "phone.web_decided").collect();
         assert_eq!(decided.len(), 1, "{new:?}");
         assert_eq!(decided[0]["data"], json!({ "device": l.device.id, "kind": "stop" }));
-        assert!(!v.to_string().contains(PIN));
+        assert!(!has_word(&v.to_string(), PIN));
         l.no_trace_of(&[PIN]);
         // the pairing logged the name once, long before; nothing the stop wrote holds it
         assert!(!serde_json::to_string(&new).unwrap().contains("Pixel") && !l.dump(&["audit_log"]).contains("Pixel"));
@@ -2572,7 +2596,7 @@ mod tests {
         let it = l.item(title, ItemStatus::Doing);
         let row = |status: u16, code: Option<&str>, (s, v): (u16, Value)| {
             assert_eq!((s, v["code"].as_str()), (status, code), "{v}");
-            assert!(!v.to_string().contains(title) && !v.to_string().contains(PIN), "{v}");
+            assert!(!v.to_string().contains(title) && !has_word(&v.to_string(), PIN), "{v}");
         };
         // 400 with no code: a bad body
         let mut bad = Lab::body(&it, PIN);
@@ -2620,7 +2644,7 @@ mod tests {
         assert_eq!((status, v["state"].as_str()), (200, Some("done")));
         l.no_trace_of(&[title, PIN]);
         let calls = l.events().into_iter().filter(|e| e["type"] == "phone.call").map(|e| e.to_string()).collect::<String>();
-        assert!(!calls.contains(title) && !calls.contains(PIN));
+        assert!(!calls.contains(title) && !has_word(&calls, PIN));
         // 403 audit: the other host, with the key store locked
         let (t, device, it, _) = locked("v6table-audit");
         let (s, v) = t.phone_web_close(&device, &it.id, it.status, it.rev).unwrap_err();
