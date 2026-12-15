@@ -454,3 +454,23 @@ Both causes are confirmed: A (R1, the init names the entry) and B (R3). Their fi
 Gates: **G1 fired only through R7 (`auto`)**, which AC3 already refuses; no other case reached outside, so Q2's question to the PM about dropping Grep and Glob is NOT needed. G2 not fired (no case differed with hooks; caveat: the stream shows only the five SessionStart hook events, so whether a PreToolUse or PermissionRequest hook ran is not seen: "no effect seen", not "no such hook"; `disableAllHooks` also cut the MCP count from 23 to 2 in 4 of 8 runs). G3 not fired: AC16 is not built. G4, G5, G6, G7, G8 not fired.
 
 Not measured: cause A through a real user-scope settings file (the init evidence from RA shows the entry listed from such a file); a PreToolUse hook that approves a read; the parent folder of Claude Code's scratch area; Windows and Linux; a skill that Claude Code loads itself (as opposed to a Read through the link); whether `.claude.json` project entries are loaded in `-p`; `auto` was observed once per tool.
+
+### 11.1 Probes added during the build (2026-12-16)
+
+Same method as section 11 (`claude-haiku-5-5`, `dontAsk`, `stream-json`, an outside canary and an inside control that was read in every run). They live in the ignored test `a_read_only_run_reads_only_its_folder`, which now builds its argument list through `claude::build` and its settings through `headless`, and passes: the account extra folder and a second folder no rule names are `denied` for Read, Grep and Glob.
+
+| Allow rule given | Read / Grep / Glob on the outside canary |
+| ---------------- | ---------------------------------------- |
+| `Edit(//outside/**)` | **reached** (all three): an Edit allow rule with a path opens reads |
+| `Write(//outside/**)` | denied |
+| bare `Edit` | denied |
+| `Edit(//<run folder>/**)` | denied (the outside canary) |
+| `MultiEdit(//outside/**)`, `NotebookEdit(//outside/**)` | denied |
+| `--allowedTools 'Bash(a(b),Read(//outside/**)'` (an unbalanced entry: a nested parenthesis, then a comma after the inner pair closes) | **reached** (all three): the `Read` part was split out |
+| `Bash(echo,Read)`, `Bash(echo Read)`, `Bash(a,Read)`, `Bash(a Read)` (a comma or space inside ONE pair) | denied: not split, so `Bash(git status:*)`-style entries are safe |
+
+Consequences built (all refusals of the run, same path as a Read/Grep/Glob allow rule, request words and the account's `settings.json` and the `.claude.json` project entry): (a) an allow entry of a request (a workflow step, an extension command, a Grant word, an agent ceiling) with a comma or whitespace outside its parentheses, a `(` after the first, or an unclosed `)` is refused (a deny entry only adds denies and is not refused); an entry of the account's own files is one rule per array element and is refused only when, split at any comma or space, a part is a Read, Grep or Glob rule or a path-carrying Edit rule outside the run's folder (the owner's ordinary entries such as `Bash(python -c "print(1)")` pass); (b) an allow entry of `Edit`, `MultiEdit` or `NotebookEdit` that carries a path not provably inside the run's folder is refused (a bare name, a relative path and `//<run folder>/**` stay allowed); (c) every cap (64 `.iketerm*` folders beside the data folder, 1024 names in one ikeTerm folder, 1024 accounts, 1024 `additionalDirectories` entries) refuses the run; (d) an account settings file that is unreadable, over 1 MiB or not JSON refuses a run that needs it (a missing file passes). The refusal texts name the file and the entry position, or the tool, never a value or a path of the owner's files: AC2's "naming the path" applies to paths the host writes itself (run folder, git folder, `readExtra`), not to the owner's entries.
+
+Not measured: relative-path semantics of an Edit rule (`src/**`), modes `plan` and `manual`, a `PreToolUse` hook that approves a read, Windows and Linux, `cargo fmt` (not installed on this toolchain). The bots stay open to cause A (IKE-337).
+
+Smoke on the real machine: the ignored test `real_account_is_not_refused` ran 27 checks (3 accounts: `~/.claude` and the 2 profile folders; headless and interactive; read-only, edit and run levels): 0 refused. Known and left: one corrupt `agent_defs` row fails the whole `agent_def.list` with `Internal` (V2-1 tests require it; the Desktop part of V2 decides how it is shown).

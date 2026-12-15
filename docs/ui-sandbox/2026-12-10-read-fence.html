@@ -34,8 +34,8 @@
   <div><button class="save" id="save">Lưu thư mục</button></div>
 </div>
 <script>
-const D='Hàng rào giới hạn những gì Bash đọc được trong thư mục home của bạn: chỉ dự án, worktree, một phần thư mục tài khoản, các thư mục có sẵn dưới đây và các thư mục bạn thêm (mỗi dòng một thư mục, đường dẫn tuyệt đối hoặc ~/..., chỉ đọc). Bản build cần thư mục khác sẽ lỗi với thông báo riêng của công cụ, thường là “Operation not permitted” kèm đường dẫn: thêm thư mục đó vào đây.';
-const OPEN='Không có hàng rào: chỉ công cụ Read và Edit của Claude bị chặn mở các tệp bí mật theo danh sách tên; Bash vẫn đọc được.';
+const D='Hàng rào giới hạn những gì Bash đọc được trong thư mục home của bạn: chỉ dự án, worktree, một phần thư mục tài khoản, các thư mục có sẵn dưới đây và các thư mục bạn thêm (mỗi dòng một thư mục, đường dẫn tuyệt đối hoặc ~/..., chỉ đọc). Bản build cần thư mục khác sẽ lỗi với thông báo riêng của công cụ, thường là “Operation not permitted” kèm đường dẫn: thêm thư mục đó vào đây. Công cụ Read, Grep và Glob của lần chạy host chỉ đọc được thư mục của lần chạy, thư mục git, các thư mục trong danh sách này và thư mục skill của tài khoản; dữ liệu ikeTerm vẫn bị từ chối.';
+const OPEN='Không có hàng rào: ở mức sửa và chạy, Bash vẫn đọc được thư mục home của bạn.';
 const S={fenced:{}, widened:{w:1}, dropped:{d:1}, refused:{e:1}, sandboxOff:{o:OPEN}, windows:{o:OPEN+' Việc chặn công cụ Read trên Windows chưa được kiểm chứng.'},
  oldHost:{old:1}, loading:{load:1}};
 const g=id=>document.getElementById(id);

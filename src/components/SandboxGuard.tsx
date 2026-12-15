@@ -477,7 +477,7 @@ export function SandboxCard() {
             state.readExtra === undefined
               ? tr("Host này chưa giới hạn thư mục home. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.")
               : tr(
-                  "Hàng rào giới hạn những gì Bash đọc được trong thư mục home của bạn: chỉ dự án, worktree, các thư mục có sẵn dưới đây và các thư mục bạn thêm (mỗi dòng một thư mục, đường dẫn tuyệt đối hoặc ~/..., chỉ đọc). Bản build cần thư mục khác sẽ lỗi với thông báo riêng của công cụ, thường là 'Operation not permitted' kèm đường dẫn: thêm thư mục đó vào đây. Thư mục bí mật (~/.ssh, ~/.aws...), dữ liệu ikeTerm và thư mục lần chạy ghi được bị từ chối. Bash không đọc được gì của thư mục tài khoản; alias và hàm shell không được nạp.",
+                  "Hàng rào giới hạn những gì Bash đọc được trong thư mục home của bạn: chỉ dự án, worktree, các thư mục có sẵn dưới đây và các thư mục bạn thêm (mỗi dòng một thư mục, đường dẫn tuyệt đối hoặc ~/..., chỉ đọc). Bản build cần thư mục khác sẽ lỗi với thông báo riêng của công cụ, thường là 'Operation not permitted' kèm đường dẫn: thêm thư mục đó vào đây. Thư mục bí mật (~/.ssh, ~/.aws...), dữ liệu ikeTerm và thư mục lần chạy ghi được bị từ chối. Bash không đọc được gì của thư mục tài khoản; alias và hàm shell không được nạp. Công cụ Read, Grep và Glob của lần chạy host chỉ đọc được thư mục của lần chạy, thư mục git, các thư mục trong danh sách này và thư mục skill của tài khoản; dữ liệu ikeTerm vẫn bị từ chối.",
                 )
           }
           keywords="sandbox read folder thư mục đọc home fence hàng rào"
@@ -486,7 +486,7 @@ export function SandboxCard() {
           <div className="flex flex-col gap-2">
             {state.readExtra !== undefined && fence !== "fenced" && (
               <p role="note" data-testid="sandbox-read-open" className="text-xs text-muted-foreground">
-                {tr("Không có hàng rào: chỉ công cụ Read và Edit của Claude bị chặn mở các tệp bí mật theo danh sách tên; Bash vẫn đọc được.")}
+                {tr("Không có hàng rào: ở mức sửa và chạy, Bash vẫn đọc được thư mục home của bạn.")}
                 {fence === "windows" ? ` ${tr("Việc chặn công cụ Read trên Windows chưa được kiểm chứng.")}` : ""}
               </p>
             )}
