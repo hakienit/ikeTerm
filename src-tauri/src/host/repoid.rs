@@ -45,6 +45,18 @@ pub fn main_worktree(folder: &Path) -> Option<String> {
     Some(if cfg!(windows) { strip_verbatim(text) } else { text.to_string() })
 }
 
+/// What a repo path must be before any file is read (V1-8, the guards of `items::repo`): not empty, at most `PATH_MAX` bytes, no control character,
+/// and absolute.
+pub fn path_ok(path: &str) -> bool {
+    !path.is_empty() && path.len() <= crate::host::store::PATH_MAX && !path.chars().any(char::is_control) && Path::new(path).is_absolute()
+}
+
+/// The main worktree of the repo `path` is in, as the host stores a Việc's repo (`main_worktree`: canonical, the Windows `\\?\` prefix gone), or
+/// `None`: a path that is not `path_ok` (nothing is read then), or one outside any repo.
+pub fn repo_key(path: &str) -> Option<String> {
+    if path_ok(path) { main_worktree(Path::new(path)) } else { None }
+}
+
 /// The canonical path as text: the Windows `\\?\` prefix gone, and lowercase where the file system ignores case (macOS and Windows).
 /// ponytail: on a case-sensitive APFS volume two folders that differ only in case get one id.
 fn path_key(canonical: &Path) -> String {
@@ -222,6 +234,26 @@ mod tests {
             .output()
             .unwrap();
         assert!(out.status.success(), "git {args:?}");
+    }
+
+    /// V1-8: the key of a repo is its main worktree's path (a linked worktree and a subfolder give the main one), and a path that is not absolute, is
+    /// empty, too long, has a control character or is outside any repo gives none, with no file read.
+    #[test]
+    fn a_repo_key_is_the_main_worktrees_path_and_a_bad_path_gives_none() {
+        let t = Tmp::new("key");
+        let r = t.repo("r", "");
+        std::fs::create_dir_all(r.join("sub")).unwrap();
+        let main = main_worktree(&r).unwrap();
+        assert_eq!(repo_key(r.to_str().unwrap()), Some(main.clone()));
+        assert_eq!(repo_key(r.join("sub").to_str().unwrap()), Some(main));
+        let outside = t.0.join("none");
+        std::fs::create_dir_all(&outside).unwrap();
+        assert_eq!(repo_key(outside.to_str().unwrap()), None, "a folder outside any repo");
+        let long = format!("{}/{}", r.display(), "x".repeat(crate::host::store::PATH_MAX));
+        for bad in ["", "relative/path", ".", "/tmp/a\nb", "/tmp/a\u{7}b", long.as_str()] {
+            assert_eq!(repo_key(bad), None, "{bad:?}");
+            assert!(!path_ok(bad), "{bad:?}");
+        }
     }
 
     #[test]

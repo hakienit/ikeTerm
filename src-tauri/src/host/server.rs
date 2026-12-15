@@ -347,6 +347,7 @@ impl Server {
                         CAP_ITEM_VIEW.to_string(),
                         CAP_WFRUN_ITEM.to_string(),
                         CAP_AUTOMATIC_STOP.to_string(),
+                        CAP_COLUMN_RULES.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -683,6 +684,28 @@ impl Server {
                 Some(r) => r,
             },
             Command::AuditVerify(_) => match self.desk_off(out, id, name, move |t, who| t.audit_verify(who)) {
+                None => return,
+                Some(r) => r,
+            },
+            // V1-8: column rules. The decider is the key this connection proved; the approval may wait up to 5 s on the key store, so all five go off
+            // this thread, as the Việc commands do
+            Command::ColumnRuleList(a) => match self.item_off(out, id, key, name, move |t, d| t.column_rule_list(&a, d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ColumnRuleSave(a) => match self.item_off(out, id, key, name, move |t, d| t.column_rule_save(&a, d).map(|rule| ColumnRuleOk { rule })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ColumnRuleApprove(a) => match self.item_off(out, id, key, name, move |t, d| t.column_rule_approve(&a, d).map(|rule| ColumnRuleOk { rule })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ColumnRuleDisable(a) => match self.item_off(out, id, key, name, move |t, d| t.column_rule_disable(&a.id, d).map(|rule| ColumnRuleOk { rule })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::ColumnRuleDelete(a) => match self.item_off(out, id, key, name, move |t, d| t.column_rule_delete(&a.id, d).map(|_| Empty {})) {
                 None => return,
                 Some(r) => r,
             },

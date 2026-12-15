@@ -159,9 +159,9 @@ fn source(s: &ItemSource) -> Result<ItemSource, ErrorBody> {
 }
 
 /// A repo: an absolute folder inside a git repository, stored as the main worktree's path (two worktrees of one repo give one path).
-fn repo(path: &str) -> Result<String, ErrorBody> {
+pub(super) fn repo(path: &str) -> Result<String, ErrorBody> {
     let p = Path::new(path);
-    if path.is_empty() || path.len() > crate::host::store::PATH_MAX || path.chars().any(char::is_control) || !p.is_absolute() {
+    if !crate::host::repoid::path_ok(path) {
         return Err(invalid("repo là đường dẫn tuyệt đối của một thư mục", "a repo is the absolute path of a folder"));
     }
     crate::host::repoid::main_worktree(p).ok_or_else(|| invalid("thư mục này không nằm trong một repo git", "this folder is not inside a git repo"))

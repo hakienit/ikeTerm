@@ -3,6 +3,7 @@ use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::audit::AuditList;
+use super::column_rule::{ColumnRule, ColumnRuleApprove, ColumnRuleList};
 use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemEvents, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
 use super::workflow::{EvalStatsArgs, ExtInstall, HostLoadArgs, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
@@ -261,6 +262,18 @@ pub enum Command {
     /// Lifts the stop (V1-7), from a proven Desktop only.
     #[serde(rename = "automatic.rearm")]
     AutomaticRearm(Empty),
+    /// Column rules (V1-8, cap "column_rules"), the Desktop only: a rule that starts a run when the Desktop moves a Việc into a status of a repo.
+    /// A save is the owner's; the approval carries the hash the owner saw; turning off takes the approval back.
+    #[serde(rename = "column_rule.list")]
+    ColumnRuleList(ColumnRuleList),
+    #[serde(rename = "column_rule.save")]
+    ColumnRuleSave(ColumnRule),
+    #[serde(rename = "column_rule.approve")]
+    ColumnRuleApprove(ColumnRuleApprove),
+    #[serde(rename = "column_rule.disable")]
+    ColumnRuleDisable(IdRef),
+    #[serde(rename = "column_rule.delete")]
+    ColumnRuleDelete(IdRef),
     /// Where this host keeps its tokens, and the two things the owner may do about it (cap "secrets", IKE-276), the Desktop only.
     #[serde(rename = "secrets.store")]
     SecretStore(SecretStoreArgs),
@@ -474,6 +487,8 @@ pub const CAP_AUDIT: &str = "audit";
 pub const CAP_ITEM_VIEW: &str = "item.view";
 /// `automatic.*` (V1-7): the kill switch. Listed by every host that has it; a host without it cannot be stopped by a token.
 pub const CAP_AUTOMATIC_STOP: &str = "automatic.stop";
+/// `column_rule.*` (V1-8): rules that start a run when the Desktop moves a Việc into a status of a repo.
+pub const CAP_COLUMN_RULES: &str = "column_rules";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.

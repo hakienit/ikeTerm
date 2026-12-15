@@ -1791,7 +1791,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2149,6 +2149,12 @@ mod service {
             ("desktop.key_remove", serde_json::json!({ "publicKey": "k" })),
             // V1-7: the lift is the proven Desktop's; the stop and the state are not in this list (a token-only connection sends them)
             ("automatic.rearm", serde_json::json!({})),
+            // V1-8: column rules are the proven Desktop's, the read too
+            ("column_rule.list", serde_json::json!({})),
+            ("column_rule.save", serde_json::json!({ "repo": "/r", "status": "doing", "workflow": "wf-x", "prompt": "p", "rule": { "perHour": 1 } })),
+            ("column_rule.approve", serde_json::json!({ "id": "x-1", "approvalHash": "h" })),
+            ("column_rule.disable", id.clone()),
+            ("column_rule.delete", id.clone()),
         ];
         let mut bad = Vec::new();
         let cmds: Vec<Command> = rows
@@ -2769,8 +2775,9 @@ mod service {
         before.push(CAP_ITEM_VIEW);
         before.push(CAP_WFRUN_ITEM);
         before.push(CAP_AUTOMATIC_STOP);
+        before.push(CAP_COLUMN_RULES);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item` and `automatic.stop` (V1-7)");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7) and `column_rules` (V1-8)");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -3167,6 +3174,52 @@ mod service {
         let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V1-8 (AC2, AC3, AC4, AC5): over a real host the proven Desktop lists, saves, is refused a bad rule and an approval on a stale hash (each
+    /// `InvalidArgs`, the rule unchanged); the five commands are refused to a token-only connection, an unproven Desktop and a hook by
+    /// `a_connection_with_only_the_token_is_refused_every_desktop_command_and_the_host_is_unchanged`, which lists them.
+    #[test]
+    fn the_proven_desktop_manages_column_rules_over_a_real_host() {
+        let d = dir("column-rules-wire");
+        let rt = running(&d, 60_000);
+        let repo = d.join("r");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git").join("config"), "").unwrap();
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_COLUMN_RULES), "the host lists the cap");
+        let _: RoleOk = c.call(Command::RoleSave(Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() })).unwrap();
+        let stage = Stage { id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
+        let _: WorkflowOk = c.call(Command::WorkflowSave(Workflow { id: "wf-w".into(), name: "W".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
+        let rule = |status: ItemStatus| ColumnRule {
+            id: String::new(),
+            repo: repo.to_string_lossy().into(),
+            status,
+            workflow: "wf-w".into(),
+            prompt: "Fix the ticket".into(),
+            rule: MonitorRule { per_hour: 2, permissions: Some(PermissionsArg { mode: Some("plan".into()), ..Default::default() }), limits: Some(LimitsArg { max_seconds: Some(600), ..Default::default() }), model: None, effort: None },
+            state: String::new(),
+            approval_hash: String::new(),
+            void: None,
+            approved_at: None,
+            refused: None,
+            created_at: String::new(),
+        };
+        assert!(c.call::<ColumnRulesOk>(Command::ColumnRuleList(ColumnRuleList::default())).unwrap().rules.is_empty());
+        let saved = c.call::<ColumnRuleOk>(Command::ColumnRuleSave(rule(ItemStatus::Doing))).unwrap().rule;
+        assert!(saved.id.starts_with("cr-") && saved.approval_hash.len() == 64, "{saved:?}");
+        assert_eq!((saved.state.as_str(), saved.status, saved.prompt.as_str()), ("waiting", ItemStatus::Doing, "Fix the ticket"));
+        let listed = c.call::<ColumnRulesOk>(Command::ColumnRuleList(ColumnRuleList { repo: Some(saved.repo.clone()) })).unwrap().rules;
+        assert_eq!(listed, vec![saved.clone()]);
+        assert!(c.call::<ColumnRulesOk>(Command::ColumnRuleList(ColumnRuleList { repo: Some("/none".into()) })).unwrap().rules.is_empty());
+        assert_eq!(code_of(c.call::<ColumnRuleOk>(Command::ColumnRuleSave(rule(ItemStatus::Done)))), ErrorCode::InvalidArgs, "no rule on Xong");
+        assert_eq!(code_of(c.call::<ColumnRuleOk>(Command::ColumnRuleSave(rule(ItemStatus::Doing)))), ErrorCode::InvalidArgs, "a second rule for the place");
+        let stale = Command::ColumnRuleApprove(ColumnRuleApprove { id: saved.id.clone(), approval_hash: "not-the-hash".into() });
+        assert_eq!(code_of(c.call::<ColumnRuleOk>(stale)), ErrorCode::InvalidArgs);
+        assert_eq!(code_of(c.call::<ColumnRuleOk>(Command::ColumnRuleApprove(ColumnRuleApprove { id: "cr-none".into(), approval_hash: "h".into() }))), ErrorCode::NotFound);
+        assert_eq!(c.call::<ColumnRulesOk>(Command::ColumnRuleList(ColumnRuleList::default())).unwrap().rules, vec![saved], "a refusal changed nothing");
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
     }
 
     /// AC23c: a new host over a folder an older release left (its `desktops.json`, `desktop-keys/local.key`, `host.db`) takes that Desktop as

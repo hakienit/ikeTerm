@@ -18,11 +18,11 @@ use std::time::Duration;
 const MONITORS_MAX: usize = 50;
 const REQUESTS_MAX: usize = 5;
 const ARG_MAX: usize = 4096;
-const PROMPT_MAX: usize = 8 * 1024;
+pub(super) const PROMPT_MAX: usize = 8 * 1024;
 /// Proposals of one monitor that wait for the user, at most: more are dropped, and the log says so.
 const PENDING_MAX: usize = 5;
 const EVERY_MIN: u64 = 60;
-const RULE_PER_HOUR_MAX: u32 = 20;
+pub(super) const RULE_PER_HOUR_MAX: u32 = 20;
 const EVERY_MAX: u64 = 24 * 3600;
 const FETCH_SECS: u64 = 60;
 const TEST_SECS: u64 = 15;
@@ -232,7 +232,7 @@ fn rule_hash(m: &HostMonitor) -> String {
 impl Tasks {
     /// What a rule's runs do beyond the monitor (IKE-225): its workflow and the roles the workflow takes, hashed. Files a role only names
     /// (skills, a repo's agents) are read as a step runs and are not bound. A workflow the host cannot read hashes as none.
-    fn rule_content(&self, workflow: &str) -> String {
+    pub(super) fn rule_content(&self, workflow: &str) -> String {
         let Ok(w) = self.workflow_get(workflow) else { return String::new() };
         let used = crate::host::workflow::roles_used(&w);
         let mut roles: Vec<_> = self.store.wf_roles().unwrap_or_default().into_iter().filter(|r| used.contains(&r.id)).collect();

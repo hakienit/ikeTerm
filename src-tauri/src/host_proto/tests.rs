@@ -1113,3 +1113,57 @@ fn the_automatic_commands_and_state_have_their_wire_names_and_an_older_state_rea
     assert_eq!(serde_json::from_value::<AutomaticState>(json!({ "stopped": true })).unwrap(), AutomaticState { stopped: true, ..Default::default() });
     assert!(serde_json::from_value::<AutomaticStopOk>(json!({ "state": { "stopped": true }, "ending": 4 })).is_ok());
 }
+
+/// V1-8 (AC2, AC3, 12.4): the five commands have their wire names; the answers are camelCase and leave out the host's optional fields when they
+/// are none; a rule that is saved refuses a field it does not know, and so does the list and the approval; a status the host has no rule for is a
+/// word the shape knows (the host refuses it, not the decoder); the cap is one name and `PROTO` stays 1.
+#[test]
+fn the_column_rule_commands_have_their_wire_shapes_and_refuse_a_field_they_do_not_know() {
+    assert_eq!((PROTO, CAP_COLUMN_RULES), (1, "column_rules"));
+    let rule = ColumnRule {
+        id: "cr-1".into(),
+        repo: "/r".into(),
+        status: ItemStatus::Doing,
+        workflow: "wf".into(),
+        prompt: "Fix it".into(),
+        rule: MonitorRule { per_hour: 2, permissions: Some(PermissionsArg { mode: Some("plan".into()), ..Default::default() }), limits: Some(LimitsArg { max_seconds: Some(600), ..Default::default() }), model: None, effort: None },
+        state: "armed".into(),
+        approval_hash: "h".into(),
+        void: None,
+        approved_at: Some("2026-12-15T10:00:00Z".into()),
+        refused: Some(RuleRefused { item: "wi-1".into(), reason: "hour_cap".into(), at: "2026-12-15T10:01:00Z".into() }),
+        created_at: "2026-12-15T09:00:00Z".into(),
+    };
+    let cmds = [
+        (Command::ColumnRuleList(ColumnRuleList { repo: Some("/r".into()) }), "column_rule.list"),
+        (Command::ColumnRuleSave(rule.clone()), "column_rule.save"),
+        (Command::ColumnRuleApprove(ColumnRuleApprove { id: "cr-1".into(), approval_hash: "h".into() }), "column_rule.approve"),
+        (Command::ColumnRuleDisable(IdRef { id: "cr-1".into() }), "column_rule.disable"),
+        (Command::ColumnRuleDelete(IdRef { id: "cr-1".into() }), "column_rule.delete"),
+    ];
+    for (c, name) in cmds {
+        assert_eq!(wire(&req(1, c.clone()))["cmd"], name);
+        roundtrip(req(1, c));
+    }
+    let v = serde_json::to_value(&rule).unwrap();
+    assert_eq!((v["approvalHash"].as_str(), v["approvedAt"].as_str(), v["createdAt"].as_str(), v["status"].as_str(), v["rule"]["perHour"].as_u64()), (Some("h"), Some("2026-12-15T10:00:00Z"), Some("2026-12-15T09:00:00Z"), Some("doing"), Some(2)));
+    assert_eq!(v["refused"], json!({ "item": "wi-1", "reason": "hour_cap", "at": "2026-12-15T10:01:00Z" }));
+    assert!(v.get("void").is_none(), "no void: the key is absent, not null");
+    assert_eq!(serde_json::from_value::<ColumnRule>(v).unwrap(), rule);
+    // what a Desktop saves: only the owner's fields; the host's default
+    let saved: ColumnRule = serde_json::from_value(json!({ "repo": "/r", "status": "todo", "workflow": "w", "prompt": "p", "rule": { "perHour": 1 } })).unwrap();
+    assert_eq!((saved.id.as_str(), saved.state.as_str(), saved.approval_hash.as_str(), saved.void.clone(), saved.refused.clone()), ("", "", "", None, None));
+    // an unknown field is refused on each args type
+    assert!(serde_json::from_value::<ColumnRule>(json!({ "repo": "/r", "status": "todo", "workflow": "w", "prompt": "p", "rule": { "perHour": 1 }, "extra": 1 })).is_err());
+    assert!(serde_json::from_value::<ColumnRuleList>(json!({ "repo": "/r", "extra": 1 })).is_err());
+    assert!(serde_json::from_value::<ColumnRuleApprove>(json!({ "id": "x", "approvalHash": "h", "extra": 1 })).is_err());
+    assert!(serde_json::from_value::<ColumnRuleApprove>(json!({ "id": "x" })).is_err(), "the approval needs its hash");
+    // a list with no repo is every repo; a status word the shape does not have is an error
+    assert_eq!(serde_json::from_value::<ColumnRuleList>(json!({})).unwrap(), ColumnRuleList { repo: None });
+    assert!(serde_json::from_value::<ColumnRule>(json!({ "repo": "/r", "status": "sleepy", "workflow": "w", "prompt": "p", "rule": { "perHour": 1 } })).is_err());
+    // the answers
+    let ok = ColumnRulesOk { rules: vec![rule.clone()] };
+    assert_eq!(serde_json::from_value::<ColumnRulesOk>(serde_json::to_value(&ok).unwrap()).unwrap(), ok);
+    let one = ColumnRuleOk { rule };
+    assert_eq!(serde_json::from_value::<ColumnRuleOk>(serde_json::to_value(&one).unwrap()).unwrap(), one);
+}

@@ -6,8 +6,7 @@
 //! V1-7's fence void (`fence_void` in `switch.rs`, which has the same compare-and-set). The audit rows of the three owner's writes are in the same
 //! transaction as the write.
 //!
-//! No caller exists yet: R1a-wire (the commands) and R1b (the trigger) are the next tasks of V1-8.
-#![allow(dead_code)] // R1a-wire is the first caller of everything here; remove with it
+//! The callers are `host/tasks/column_rules.rs` (the commands, R1a-wire) and, next, the trigger (R1b).
 use super::*;
 
 /// One rule as it is stored.

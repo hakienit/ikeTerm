@@ -131,6 +131,12 @@ pub fn need(cmd: &Command) -> Need {
         | Command::ItemBoard(_)
         | Command::ItemDetail(_)
         | Command::ItemEvents(_)
+        // V1-8: column rules, every one the proven Desktop's (the reads too: a rule holds the owner's template)
+        | Command::ColumnRuleList(_)
+        | Command::ColumnRuleSave(_)
+        | Command::ColumnRuleApprove(_)
+        | Command::ColumnRuleDisable(_)
+        | Command::ColumnRuleDelete(_)
         | Command::AuditList(_)
         | Command::AuditVerify(_) => Need::Desktop,
     }
@@ -201,7 +207,7 @@ mod tests {
         for c in &read {
             assert_eq!(need(c), Need::Read, "{c:?}");
         }
-        // IKE-305: the nine commands of the Việc are the Desktop's, the reads too (they carry the user's text); a hook, an unproven Desktop and a
+        // IKE-305 (and V1-8's five of column rules): the commands of the Việc are the Desktop's, the reads too (they carry the user's text); a hook, an unproven Desktop and a
         // read-only connection get none of them
         let items = [
             serde_json::json!({ "cmd": "item.create", "args": { "title": "x", "type": "task" } }),
@@ -213,6 +219,12 @@ mod tests {
             serde_json::json!({ "cmd": "item.block", "args": { "id": "x", "blocked": false } }),
             serde_json::json!({ "cmd": "item.link", "args": { "item": "x", "task": "y" } }),
             serde_json::json!({ "cmd": "item.unlink", "args": { "task": "y" } }),
+            // V1-8 (AC3): the five commands of column rules, the read too
+            serde_json::json!({ "cmd": "column_rule.list", "args": {} }),
+            serde_json::json!({ "cmd": "column_rule.save", "args": { "repo": "/r", "status": "doing", "workflow": "w", "prompt": "p", "rule": { "perHour": 1 } } }),
+            serde_json::json!({ "cmd": "column_rule.approve", "args": { "id": "cr-1", "approvalHash": "h" } }),
+            serde_json::json!({ "cmd": "column_rule.disable", "args": { "id": "cr-1" } }),
+            serde_json::json!({ "cmd": "column_rule.delete", "args": { "id": "cr-1" } }),
         ];
         // IKE-306: the two commands of the audit record are the Desktop's too, and no other role reads a row
         let audit = [serde_json::json!({ "cmd": "audit.list", "args": {} }), serde_json::json!({ "cmd": "audit.verify", "args": {} })];

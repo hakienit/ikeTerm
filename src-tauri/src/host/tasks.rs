@@ -11,6 +11,7 @@ use super::plan;
 use super::steprun;
 mod api;
 mod audit;
+mod column_rules;
 mod engine;
 mod evals;
 mod item_view;
@@ -98,6 +99,8 @@ pub struct Tasks {
     phone: phone::Phone,
     phone_web: phone_web::PhoneWeb,
     monitors: monitors::Monitors,
+    /// What column rules remember in memory (`column_rules.rs`, V1-8).
+    column_rules: column_rules::ColumnRules,
     /// The push gates being built, and one change of a push gate at a time (IKE-273). Only memory.
     push: push::PushState,
     /// The kill switch's memory: the sweeps going, the delayed kicks and the outage flag (`switch.rs`, V1-7). Only memory.
@@ -220,7 +223,7 @@ impl Tasks {
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
         let audit = super::audit::Keeper::new(store.dir(), log.host_uid());
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), push: push::PushState::default(), switch: switch::Switch::default(), audit, me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), audit, me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.

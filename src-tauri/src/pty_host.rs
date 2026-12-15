@@ -247,6 +247,11 @@ impl LinkCore {
         self.item_start
     }
 
+    /// The host lists the cap `column_rules` (V1-8).
+    pub fn has_column_rules(&self) -> bool {
+        self.client.hello.caps.iter().any(|c| c == CAP_COLUMN_RULES)
+    }
+
     pub fn has_api(&self) -> bool {
         self.api
     }
@@ -598,6 +603,11 @@ impl LinkCore {
                         "host này chưa có bản ghi quyết định; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
                         "this host has no record of decisions yet; stop the terminals and open ikeTerm again to run a new host",
                     )
+                } else if cap == CAP_COLUMN_RULES {
+                    crate::lang::tr(
+                        "host này chưa có quy tắc cột; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                        "this host has no column rules yet; stop the terminals and open ikeTerm again to run a new host",
+                    )
                 } else {
                     crate::lang::tr("host này chưa có Việc; dừng các terminal rồi mở lại ikeTerm để chạy host mới", "this host has no Việc yet; stop the terminals and open ikeTerm again to run a new host")
                 },
@@ -642,6 +652,28 @@ impl LinkCore {
     }
     pub fn item_events(&self, a: ItemEvents) -> Result<Option<ItemEventsOk>, HostError> {
         self.view(Command::ItemEvents(a))
+    }
+    /// `None`: a host without the cap `column_rules`; no frame is sent to it.
+    pub fn column_rule_list(&self, a: ColumnRuleList) -> Result<Option<ColumnRulesOk>, HostError> {
+        self.viec_local()?;
+        if !self.has_column_rules() {
+            return Ok(None);
+        }
+        self.client.call::<ColumnRulesOk>(Command::ColumnRuleList(a)).map(Some).map_err(coded)
+    }
+    /// The four writes answer `host_too_old` on a host without the cap.
+    pub fn column_rule_save(&self, a: ColumnRule) -> Result<ColumnRuleOk, HostError> {
+        self.viec(CAP_COLUMN_RULES, Command::ColumnRuleSave(a))
+    }
+    pub fn column_rule_approve(&self, a: ColumnRuleApprove) -> Result<ColumnRuleOk, HostError> {
+        self.viec(CAP_COLUMN_RULES, Command::ColumnRuleApprove(a))
+    }
+    pub fn column_rule_disable(&self, a: IdRef) -> Result<ColumnRuleOk, HostError> {
+        self.viec(CAP_COLUMN_RULES, Command::ColumnRuleDisable(a))
+    }
+    /// The host answers `{}`, which does not decode as `()`: it is read as `Empty`.
+    pub fn column_rule_delete(&self, a: IdRef) -> Result<(), HostError> {
+        self.viec::<Empty>(CAP_COLUMN_RULES, Command::ColumnRuleDelete(a)).map(|_| ())
     }
     pub fn audit_list(&self, a: crate::host_proto::audit::AuditList) -> Result<crate::host_proto::audit::AuditListOk, HostError> {
         self.viec(CAP_AUDIT, Command::AuditList(a))
@@ -1366,6 +1398,8 @@ pub struct HostStatus {
     workflows: bool,
     /// The host takes a Việc id in `wfrun.start` (cap `wfrun.item`): the give dialog offers a workflow only when this is true.
     item_start: bool,
+    /// The host lists the cap `column_rules` (V1-8). `null` while there is no host: the Desktop then cannot tell, and runs no column timer.
+    column_rules: Option<bool>,
     /// The host opens the local HTTP API (Phase 7).
     api: bool,
     sessions: Vec<SessionInfo>,
@@ -1375,12 +1409,17 @@ pub struct HostStatus {
 pub fn host_status(link: State<HostLink>) -> HostStatus {
     match link.core() {
         Some(core) => status_of(&core),
-        None => HostStatus { mode: "down", pid: None, lost: false, reason: link.down(), tasks: false, delegation: false, workflows: false, item_start: false, api: false, sessions: vec![] },
+        None => status_down(link.down()),
     }
 }
 
+/// The status while there is no host: every cap false, and `column_rules` unknown (`null`).
+fn status_down(reason: Option<String>) -> HostStatus {
+    HostStatus { mode: "down", pid: None, lost: false, reason, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, api: false, sessions: vec![] }
+}
+
 fn status_of(core: &LinkCore) -> HostStatus {
-    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), api: core.has_api(), sessions: core.sessions() }
+    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), api: core.has_api(), sessions: core.sessions() }
 }
 
 /// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
@@ -2069,6 +2108,36 @@ pub fn host_item_detail(link: State<HostLink>, host_id: Option<String>, args: It
 pub fn host_item_events(link: State<HostLink>, host_id: Option<String>, args: ItemEvents) -> Result<Option<ItemEventsOk>, HostError> {
     local(&link, host_id.as_deref())?.item_events(args)
 }
+// ---- column rules (V1-8): this machine's host only, the cap first (`column_rule.rs` of the wire is `host_proto/column_rule.rs`).
+/// `None`: a host without the cap.
+#[tauri::command(async)]
+pub fn host_column_rule_list(link: State<HostLink>, host_id: Option<String>, args: ColumnRuleList) -> Result<Option<ColumnRulesOk>, HostError> {
+    local(&link, host_id.as_deref())?.column_rule_list(args)
+}
+#[tauri::command(async)]
+pub fn host_column_rule_save(link: State<HostLink>, host_id: Option<String>, args: ColumnRule) -> Result<ColumnRuleOk, HostError> {
+    local(&link, host_id.as_deref())?.column_rule_save(args)
+}
+#[tauri::command(async)]
+pub fn host_column_rule_approve(link: State<HostLink>, host_id: Option<String>, args: ColumnRuleApprove) -> Result<ColumnRuleOk, HostError> {
+    local(&link, host_id.as_deref())?.column_rule_approve(args)
+}
+#[tauri::command(async)]
+pub fn host_column_rule_disable(link: State<HostLink>, host_id: Option<String>, args: IdRef) -> Result<ColumnRuleOk, HostError> {
+    local(&link, host_id.as_deref())?.column_rule_disable(args)
+}
+#[tauri::command(async)]
+pub fn host_column_rule_delete(link: State<HostLink>, host_id: Option<String>, args: IdRef) -> Result<(), HostError> {
+    local(&link, host_id.as_deref())?.column_rule_delete(args)
+}
+
+/// The main worktree of `path`, as the host stores a Việc's repo (`host::repoid::repo_key`: the guards of a repo path first, then the same lookup
+/// the host makes): the Desktop maps its own folder paths to the Việc repo string with it. `None` outside a repo or for a bad path.
+#[tauri::command(async)]
+pub fn repo_main_worktree(path: String) -> Option<String> {
+    crate::host::repoid::repo_key(&path)
+}
+
 #[tauri::command(async)]
 pub fn host_audit_list(link: State<HostLink>, host_id: Option<String>, args: crate::host_proto::audit::AuditList) -> Result<crate::host_proto::audit::AuditListOk, HostError> {
     local(&link, host_id.as_deref())?.audit_list(args)
@@ -3087,7 +3156,84 @@ mod tests {
         }
     }
 
-    const VIEC_COMMANDS: [&str; 14] = [
+    /// V1-8 (AC2, 12.4): the five forwards of column rules. Against a host that lists the cap each sends one frame under its wire name with its
+    /// arguments untouched (and the delete's `{}` is read as nothing); against a host without it the list answers "none" and the four writes
+    /// `host_too_old`, with no frame sent. `host_status` says `columnRules` `true` or `false` by the cap and `null` while there is no host.
+    /// `repo_main_worktree` answers none for a path that is not absolute, has a control character or is over-long, with no file read.
+    #[test]
+    fn the_column_rule_forwards_need_the_cap_and_the_status_says_whether_it_is_listed() {
+        let rule = |status: ItemStatus| ColumnRule { id: String::new(), repo: "/r".into(), status, workflow: "w".into(), prompt: "p".into(), rule: MonitorRule { per_hour: 2, ..Default::default() }, state: String::new(), approval_hash: String::new(), void: None, approved_at: None, refused: None, created_at: String::new() };
+        let answer = move |name: &str, _a: &Value| -> Result<Value, ErrorBody> {
+            let r = serde_json::to_value(ColumnRule { id: "cr-1".into(), state: "waiting".into(), approval_hash: "h".into(), ..rule(ItemStatus::Doing) }).unwrap();
+            Ok(match name {
+                "column_rule.list" => json!({ "rules": [r] }),
+                "column_rule.save" | "column_rule.approve" | "column_rule.disable" => json!({ "rule": r }),
+                _ => json!({}),
+            })
+        };
+        let (d, heard) = fake_host("v8-new", &[CAP_TASKS, CAP_WORK_ITEMS, CAP_COLUMN_RULES], answer);
+        let core = linked_to(&d);
+        assert_eq!(serde_json::to_value(status_of(&core)).unwrap()["columnRules"], true);
+        let base = heard.lock().unwrap().len();
+        let mut n = 0;
+        let mut sent = |name: &str, args: Value| {
+            n += 1;
+            let h = heard.lock().unwrap();
+            assert_eq!(h.len(), base + n, "one frame for each call: {h:?}");
+            assert_eq!(h[base + n - 1], json!({ "cmd": name, "args": args }), "{name}");
+        };
+        assert_eq!(core.column_rule_list(ColumnRuleList { repo: Some("/r".into()) }).unwrap().map(|l| l.rules.len()), Some(1));
+        sent("column_rule.list", json!({ "repo": "/r" }));
+        let save = rule(ItemStatus::Doing);
+        assert_eq!(core.column_rule_save(save.clone()).unwrap().rule.id, "cr-1");
+        sent("column_rule.save", serde_json::to_value(&save).unwrap());
+        assert_eq!(core.column_rule_approve(ColumnRuleApprove { id: "cr-1".into(), approval_hash: "h".into() }).unwrap().rule.state, "waiting");
+        sent("column_rule.approve", json!({ "id": "cr-1", "approvalHash": "h" }));
+        core.column_rule_disable(IdRef { id: "cr-1".into() }).unwrap();
+        sent("column_rule.disable", json!({ "id": "cr-1" }));
+        core.column_rule_delete(IdRef { id: "cr-1".into() }).expect("the host's `{}` is read as nothing");
+        sent("column_rule.delete", json!({ "id": "cr-1" }));
+        let _ = std::fs::remove_dir_all(&d);
+        // a host without the cap: no frame, and the words the Desktop shows
+        let (d, heard) = fake_host("v8-old", &[CAP_TASKS, CAP_WORK_ITEMS], answer);
+        let old = linked_to(&d);
+        assert_eq!(serde_json::to_value(status_of(&old)).unwrap()["columnRules"], false);
+        let base = heard.lock().unwrap().len();
+        assert_eq!(old.column_rule_list(ColumnRuleList::default()).unwrap(), None);
+        let too_old = |e: HostError| {
+            assert_eq!(e.code, "host_too_old");
+            assert!(e.message.contains("quy tắc cột") || e.message.contains("column rules"), "{}", e.message);
+        };
+        too_old(old.column_rule_save(rule(ItemStatus::Todo)).unwrap_err());
+        too_old(old.column_rule_approve(ColumnRuleApprove { id: "x".into(), approval_hash: "h".into() }).unwrap_err());
+        too_old(old.column_rule_disable(IdRef { id: "x".into() }).unwrap_err());
+        too_old(old.column_rule_delete(IdRef { id: "x".into() }).unwrap_err());
+        assert_eq!(heard.lock().unwrap().len(), base, "no frame was sent");
+        let _ = std::fs::remove_dir_all(&d);
+        // a remote host never gets one, whatever it lists
+        let (d, heard) = fake_host("v8-remote", &[CAP_TASKS, CAP_WORK_ITEMS, CAP_COLUMN_RULES], answer);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        let base = heard.lock().unwrap().len();
+        assert_eq!(remote.column_rule_list(ColumnRuleList::default()).unwrap_err().code, "not_local");
+        assert_eq!(remote.column_rule_save(rule(ItemStatus::Todo)).unwrap_err().code, "not_local");
+        assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+        // no host: the cap is unknown, not false
+        let down = serde_json::to_value(status_down(Some("x".into()))).unwrap();
+        assert!(down["columnRules"].is_null() && down.get("columnRules").is_some(), "{down}");
+        // the repo of a path: none for a path that is not a repo path, before any file is read
+        let long = format!("/{}", "x".repeat(crate::host::store::PATH_MAX + 1));
+        for bad in ["relative/path", "", "/tmp/a\nb", long.as_str()] {
+            assert_eq!(repo_main_worktree(bad.to_string()), None, "{bad:?}");
+        }
+    }
+
+    const VIEC_COMMANDS: [&str; 19] = [
+        "host_column_rule_list",
+        "host_column_rule_save",
+        "host_column_rule_approve",
+        "host_column_rule_disable",
+        "host_column_rule_delete",
         "host_item_create",
         "host_item_get",
         "host_item_list",
@@ -3113,6 +3259,6 @@ mod tests {
             assert!(lib.contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
             assert!(this.contains(&format!("#[tauri::command(async)]\npub fn {name}(")), "{name} is not a Tauri command");
         }
-        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 14);
+        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 19);
     }
 }
