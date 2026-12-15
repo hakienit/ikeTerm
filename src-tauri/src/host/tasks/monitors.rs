@@ -402,7 +402,7 @@ impl Tasks {
 
     /// A change the monitor's rule starts at once: `None` with no rule, `Err(why)` when it goes to the queue instead (the rule is void,
     /// the runs would not be fenced, the hour's runs are used up, one still runs in the folder, or the run could not start).
-    fn rule_start(&self, m: &HostMonitor, task: &str, ticket: &str) -> Option<Result<String, String>> {
+    pub(super) fn rule_start(&self, m: &HostMonitor, task: &str, ticket: &str) -> Option<Result<String, String>> {
         let rule = m.rule.as_ref()?;
         Some((|| {
             // V1-7: the look first (`m` was read before it): a fence that came on voids the rule before it starts; a look that cannot be made refuses

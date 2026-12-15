@@ -259,7 +259,9 @@ fn refused_with(r: &Rig, rule: &ColumnRule, before: &WorkItem, after: &WorkItem,
     assert_eq!((e[0]["data"]["reason"].as_str(), e[0]["data"]["rule"].as_str(), e[0]["corr"].as_str()), (Some(word), Some(rule.id.as_str()), Some(before.id.as_str())));
     assert!(by_rule(r).is_empty(), "{word}: no run by the rule");
     assert_eq!(tasks(r), tasks_before, "{word}: no Task made");
-    assert_eq!(r.t.store.item_of_task("none").unwrap(), None);
+    // no Lượt giao of the Việc was made or linked (`refused_with` is for a Việc that had none)
+    let linked: i64 = r.t.store.conn_for_tests().query_row("SELECT COUNT(*) FROM tasks WHERE work_item_id = ?1", [&before.id], |x| x.get(0)).unwrap();
+    assert_eq!(linked, 0, "{word}: nothing linked to the Việc");
     assert!(!audit_kinds(r).iter().any(|k| k == "wfrun.started"), "{word}: no row of a start");
     assert!(events(r, "column_rule.started").is_empty(), "{word}: no start");
 }
@@ -347,41 +349,91 @@ fn a_create_into_chua_giao_or_cho_xep_fires_nothing() {
 }
 
 #[test]
-fn an_edit_a_block_and_an_unblock_fire_nothing() {
+fn an_edit_of_the_text_fires_nothing() {
     let r = rig("quiet-edit");
     let i = viec(&r, ItemStatus::Doing);
     arm_all(&r);
     r.t.item_edit(&ItemEdit { id: i.id.clone(), title: Some("Another".into()), priority: Some(2), ..Default::default() }, &r.desk).unwrap();
-    r.t.item_edit(&ItemEdit { id: i.id.clone(), repo: Some(r.repo.clone()), ..Default::default() }, &r.desk).unwrap();
-    r.t.item_block(&ItemBlock { id: i.id.clone(), blocked: true, reason: Some("waiting".into()) }, &r.desk).unwrap();
-    r.t.item_block(&ItemBlock { id: i.id.clone(), blocked: false, reason: None }, &r.desk).unwrap();
     r.t.join_triggers();
-    nothing_happened(&r, "edit, block, unblock");
+    nothing_happened(&r, "edit");
 }
 
 #[test]
-fn a_link_and_an_unlink_fire_nothing() {
+fn an_edit_that_sets_the_repo_again_fires_nothing() {
+    let r = rig("quiet-edit-repo");
+    let i = viec(&r, ItemStatus::Doing);
+    arm_all(&r);
+    r.t.item_edit(&ItemEdit { id: i.id.clone(), repo: Some(r.repo.clone()), ..Default::default() }, &r.desk).unwrap();
+    r.t.join_triggers();
+    nothing_happened(&r, "edit of the repo");
+}
+
+#[test]
+fn a_block_fires_nothing() {
+    let r = rig("quiet-block");
+    let i = viec(&r, ItemStatus::Doing);
+    arm_all(&r);
+    r.t.item_block(&ItemBlock { id: i.id.clone(), blocked: true, reason: Some("waiting".into()) }, &r.desk).unwrap();
+    r.t.join_triggers();
+    nothing_happened(&r, "block");
+}
+
+#[test]
+fn an_unblock_fires_nothing() {
+    let r = rig("quiet-unblock");
+    let i = viec(&r, ItemStatus::Doing);
+    r.t.item_block(&ItemBlock { id: i.id.clone(), blocked: true, reason: Some("waiting".into()) }, &r.desk).unwrap();
+    arm_all(&r);
+    r.t.item_block(&ItemBlock { id: i.id.clone(), blocked: false, reason: None }, &r.desk).unwrap();
+    r.t.join_triggers();
+    nothing_happened(&r, "unblock");
+}
+
+fn plain_task(r: &Rig) -> Task {
+    r.t.create(&NewTask { title: "give".into(), prompt: "p".into(), cwd: r.repo.clone(), repo: None, legacy: None, grant: None }).unwrap()
+}
+
+#[test]
+fn a_link_fires_nothing() {
     let r = rig("quiet-link");
     let i = viec(&r, ItemStatus::Doing);
     arm_all(&r);
-    let t = r.t.create(&NewTask { title: "give".into(), prompt: "p".into(), cwd: r.repo.clone(), repo: None, legacy: None, grant: None }).unwrap();
+    let t = plain_task(&r);
     r.t.item_link(&ItemLink { item: i.id.clone(), task: t.id.clone() }, &r.desk).unwrap();
-    r.t.item_unlink(&ItemUnlink { task: t.id.clone() }, &r.desk).unwrap();
     r.t.join_triggers();
-    nothing_happened(&r, "link, unlink");
+    nothing_happened(&r, "link");
 }
 
 #[test]
-fn a_cancel_and_a_close_by_the_desktop_fire_nothing() {
-    let r = rig("quiet-cancel");
-    let (a, b) = (viec(&r, ItemStatus::Doing), viec(&r, ItemStatus::Review));
+fn an_unlink_fires_nothing() {
+    let r = rig("quiet-unlink");
+    let i = viec(&r, ItemStatus::Doing);
+    let t = plain_task(&r);
+    r.t.item_link(&ItemLink { item: i.id.clone(), task: t.id.clone() }, &r.desk).unwrap();
     arm_all(&r);
-    let cancelled = mv(&r, &a, ItemTarget::Cancelled);
-    assert_eq!(cancelled.status, ItemStatus::Cancelled);
+    r.t.item_unlink(&ItemUnlink { task: t.id.clone() }, &r.desk).unwrap();
+    r.t.join_triggers();
+    nothing_happened(&r, "unlink");
+}
+
+#[test]
+fn a_cancel_by_the_desktop_fires_nothing() {
+    let r = rig("quiet-cancel");
+    let a = viec(&r, ItemStatus::Doing);
+    arm_all(&r);
+    assert_eq!(mv(&r, &a, ItemTarget::Cancelled).status, ItemStatus::Cancelled);
+    nothing_happened(&r, "cancel");
+}
+
+#[test]
+fn a_close_by_the_desktop_fires_nothing() {
+    let r = rig("quiet-close");
+    let b = viec(&r, ItemStatus::Review);
+    arm_all(&r);
     let closed = r.t.item_close_by(&b.id, &r.desk, b.status, b.rev).unwrap();
     r.t.join_triggers();
     assert_eq!(closed.status, ItemStatus::Done);
-    nothing_happened(&r, "cancel, close");
+    nothing_happened(&r, "close");
 }
 
 #[test]
@@ -779,33 +831,39 @@ fn a_run_a_column_rule_made_is_not_ended_by_the_stop_waits_at_its_stage_boundary
 
 // ---- AC34: two at once ----
 
-/// AC34 (security S1): two fires on two threads under a rule with `per_hour = 1`: exactly one run; the other is refused `hour_cap`, whichever of them
-/// came first and whether it met the first's run at its own check or at the compare under the start lock.
+/// AC34 (security S1): two fires on two threads under a rule with `per_hour = 1`: exactly one run, and the other is refused `hour_cap` whichever of
+/// them came first and whether it met the first's run at its own check or at the compare under the start lock: both read the hour's count before the
+/// folder's, in one read, so the word never depends on timing. Five rounds, each on a host of its own.
 #[test]
-fn two_triggers_at_once_make_one_run_and_the_other_is_refused_hour_cap() {
-    let r = rig("two-at-once");
-    let (a, b) = (viec(&r, ItemStatus::Doing), viec(&r, ItemStatus::Doing));
-    let rule = arm(&r, ItemStatus::Doing, 1);
-    let gate = std::sync::Barrier::new(2);
-    let (ra, rb) = std::thread::scope(|s| {
-        let go = |i: &WorkItem| {
-            let (t, id, rev, g) = (r.t.clone(), i.id.clone(), i.rev, &gate);
-            let rid = rule.id.clone();
-            s.spawn(move || {
-                g.wait();
-                t.column_rule_fire(&rid, &id, rev - 1, rev, None)
-            })
+fn two_triggers_at_once_make_one_run_and_the_other_is_refused_hour_cap_whichever_came_first() {
+    for round in 0..5 {
+        let r = rig(&format!("two-at-once-{round}"));
+        let (a, b) = (viec(&r, ItemStatus::Doing), viec(&r, ItemStatus::Doing));
+        let rule = arm(&r, ItemStatus::Doing, 1);
+        let gate = std::sync::Barrier::new(2);
+        let (ra, rb) = std::thread::scope(|s| {
+            let go = |i: &WorkItem| {
+                let (t, id, rev, g, rid) = (r.t.clone(), i.id.clone(), i.rev, &gate, rule.id.clone());
+                s.spawn(move || {
+                    g.wait();
+                    t.column_rule_fire(&rid, &id, rev - 1, rev, None)
+                })
+            };
+            let (ta, tb) = (go(&a), go(&b));
+            (ta.join().unwrap(), tb.join().unwrap())
+        });
+        let (winner, loser) = match (&ra, &rb) {
+            (Fired::Started(_), Fired::Refused("hour_cap")) => (&a, &b),
+            (Fired::Refused("hour_cap"), Fired::Started(_)) => (&b, &a),
+            _ => panic!("round {round}: one start and one hour_cap were expected, got {ra:?} and {rb:?}"),
         };
-        let (ta, tb) = (go(&a), go(&b));
-        (ta.join().unwrap(), tb.join().unwrap())
-    });
-    let started = [&ra, &rb].iter().filter(|x| matches!(x, Fired::Started(_))).count();
-    assert_eq!(started, 1, "{ra:?} {rb:?}");
-    assert!([&ra, &rb].iter().any(|x| **x == Fired::Refused("hour_cap")), "{ra:?} {rb:?}");
-    assert_eq!(by_rule(&r).len(), 1);
-    let loser = if matches!(ra, Fired::Started(_)) { &b } else { &a };
-    assert_eq!(card_line(&r, &loser.id).as_deref(), Some("hour_cap"), "its line is written");
-    assert_eq!(events(&r, "column_rule.refused").len(), 1);
+        assert_eq!(by_rule(&r).len(), 1, "round {round}: one run");
+        assert_eq!(r.t.store.item_of_task(&by_rule(&r)[0].task_id).unwrap(), Some(winner.id.clone()));
+        assert_eq!(card_line(&r, &loser.id).as_deref(), Some("hour_cap"), "its line is written");
+        assert_eq!(card_line(&r, &winner.id), None);
+        assert_eq!(events(&r, "column_rule.refused").len(), 1);
+        assert_eq!(events(&r, "column_rule.started").len(), 1);
+    }
 }
 
 // ---- AC35: what runs is what was approved ----
@@ -891,4 +949,148 @@ fn a_start_that_names_a_viec_with_no_link_is_refused_for_every_other_caller() {
         assert_eq!(e.code, ErrorCode::Forbidden, "{by}");
     }
     assert_eq!((tasks(&r), runs(&r).len()), before);
+}
+
+// ---- the in-transaction compare, the extension's refusal, AC15 and AC22 ----
+
+fn fire(r: &Rig, rule: &ColumnRule, i: &WorkItem) -> Fired {
+    r.t.column_rule_fire(&rule.id, &i.id, i.rev - 1, i.rev, None)
+}
+
+fn started(f: Fired) -> String {
+    match f {
+        Fired::Started(run) => run,
+        other => panic!("a start was expected, got {other:?}"),
+    }
+}
+
+/// Ends a run by the owner's cancel and waits until its folder (and the Việc, if one) has no work going.
+fn end_run(r: &Rig, run: &str, cwd: &str, item: Option<&WorkItem>) {
+    r.t.wfrun_cancel(run).unwrap();
+    wait_for("the folder to be free", || r.t.store.runs_going_in(cwd).unwrap() == 0);
+    if let Some(i) = item {
+        wait_for("the Việc to have no work", || !r.t.store.item_busy(&i.id).unwrap());
+    }
+}
+
+/// A monitor with a rule that holds, in the folder `rig.other` (the column rules are in `rig.repo`).
+fn monitor(r: &Rig, per_hour: u32) -> HostMonitor {
+    let rule = MonitorRule { per_hour, permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), ..Default::default() }), limits: Some(LimitsArg { max_turns: Some(7), ..Default::default() }), model: None, effort: None };
+    let m = HostMonitor {
+        name: "Feed".into(),
+        repo: r.other.clone(),
+        on: false,
+        every_sec: 60,
+        kind: "custom".into(),
+        tool: "shell".into(),
+        requests: vec![MonitorRequest { argv: vec!["true".into()], ..Default::default() }],
+        workflow: "wf-col".into(),
+        prompt: "{{events}}".into(),
+        rule: Some(rule),
+        ..Default::default()
+    };
+    let saved = r.t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
+    r.t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap();
+    r.t.store.monitors().unwrap().into_iter().map(|(x, _)| x).find(|x| x.id == saved.id).unwrap()
+}
+
+/// AC12 (security R2): the permissions an extension's workflow runs under are not the fence: a refusal of them is `failed`, and never `unfenced`, which
+/// would invite the owner to allow unfenced runs.
+#[test]
+fn an_extensions_permission_refusal_is_failed_and_not_unfenced() {
+    let r = rig("extension");
+    let i = viec(&r, ItemStatus::Todo);
+    let rule = arm(&r, ItemStatus::Doing, 5);
+    let ext = Extension {
+        id: "acme.x".into(),
+        name: "Acme".into(),
+        version: "1.0.0".into(),
+        description: String::new(),
+        source: "https://example.com/x".into(),
+        permissions: ExtPermissions { level: "read".into(), commands: vec![], network: vec![], env: vec![], actions: vec![] },
+        workflows: vec!["wf-col".into()],
+        roles: vec![],
+        mcp: vec![],
+        on: vec![],
+        panels: vec![],
+        installed_at: "2026-12-15T00:00:00Z".into(),
+    };
+    r.t.store.ext_apply("acme.x", Some((&ext, None)), &[], &[], &[], &[]).unwrap();
+    let before = tasks(&r);
+    let moved = mv(&r, &i, ItemTarget::Doing);
+    refused_with(&r, &rule, &i, &moved, "failed", before);
+}
+
+/// AC15: a monitor's rule and a column rule count their runs of the hour apart (the key is `rule:<id>`, and a monitor's id is not a column rule's).
+#[test]
+fn a_monitors_runs_and_a_column_rules_runs_of_the_hour_are_not_counted_against_each_other() {
+    let r = rig("hour-apart");
+    let items: Vec<WorkItem> = (0..3).map(|_| viec(&r, ItemStatus::Doing)).collect();
+    let rule = arm(&r, ItemStatus::Doing, 2);
+    let m = monitor(&r, 1);
+    assert_ne!(m.id[..3], rule.id[..3], "two kinds of id");
+    // the column rule's run of the hour is not the monitor's: its one run goes
+    let c1 = started(fire(&r, &rule, &items[0]));
+    end_run(&r, &c1, &r.repo, Some(&items[0]));
+    let m1 = r.t.rule_start(&m, "x", "").expect("the monitor has a rule").expect("the column rule's run is not counted against the monitor");
+    end_run(&r, &m1, &r.other, None);
+    // its own run is
+    let e = r.t.rule_start(&m, "x", "").unwrap().unwrap_err();
+    assert!(e.contains("1 runs in the last hour"), "{e}");
+    // and the monitor's run is not the column rule's: its second run goes, its third is over its own two
+    let c2 = started(fire(&r, &rule, &items[1]));
+    end_run(&r, &c2, &r.repo, Some(&items[1]));
+    assert_eq!(fire(&r, &rule, &items[2]), Fired::Refused("hour_cap"));
+    assert_eq!(r.t.store.runs_by(&format!("rule:{}", rule.id), "2000-01-01T00:00:00Z").unwrap(), 2);
+    assert_eq!(r.t.store.runs_by(&format!("rule:{}", m.id), "2000-01-01T00:00:00Z").unwrap(), 1);
+}
+
+/// AC22 (V1-7): the stop ends a monitor's run, which nobody holds, and leaves a column rule's run, which is linked to a Việc, going and paused.
+#[test]
+fn the_stop_ends_a_monitors_run_and_leaves_a_column_rules_linked_run_paused() {
+    let r = rig("sweep-classes");
+    let i = viec(&r, ItemStatus::Doing);
+    let rule = arm(&r, ItemStatus::Doing, 5);
+    let m = monitor(&r, 5);
+    let column_run = started(fire(&r, &rule, &i));
+    let monitor_run = r.t.rule_start(&m, "x", "").unwrap().unwrap();
+    wait_for("both steps to go", || r.held.lock().unwrap().len() == 2);
+    let out = r.t.automatic_stop_and_wait(&Stopper::Cli).unwrap();
+    assert_eq!((out.state.ended, out.state.failed, out.state.paused_linked), (1, 0, 1));
+    let ended = r.t.wfrun_get(&monitor_run).unwrap();
+    assert_eq!((ended.state, ended.end_reason.as_deref()), (crate::host_proto::RunState::Cancelled, Some("stop")), "the monitor's run is ended by the stop");
+    let kept = r.t.wfrun_get(&column_run).unwrap();
+    assert_eq!((kept.state, kept.end_reason), (crate::host_proto::RunState::Running, None), "the column rule's is not");
+    assert_eq!(r.t.store.item_of_task(&kept.task_id).unwrap(), Some(i.id.clone()));
+}
+
+/// AC12, AC34: the compare at the insert refuses a start that the compare under the start lock let through (a run of the rule's hour appeared in
+/// between): the error is the compare's, nothing is linked, no run is made, and the one root Task that was made is cancelled.
+#[test]
+fn a_compare_that_fails_at_the_insert_leaves_one_cancelled_root_linked_to_nothing_and_no_run() {
+    let r = rig("insert-refusal");
+    let i = viec(&r, ItemStatus::Doing);
+    let rule = arm(&r, ItemStatus::Doing, 1);
+    let holder = plain_task(&r);
+    let known: Vec<String> = r.t.store.task_list(None, 1000, None).unwrap().into_iter().map(|t| t.id).collect();
+    let (t, task, rid) = (r.t.clone(), holder.id.clone(), rule.id.clone());
+    *r.t.column_rules.after_root.lock().unwrap() = Some(Box::new(move || {
+        t.store
+            .conn_for_tests()
+            .execute(
+                "INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at, ended_at) VALUES ('wr-seed-late', 'wf-col', 'n', '{}', ?1, 'done', '', '{}', ?2, ?3, ?3)",
+                rusqlite::params![task, format!("rule:{rid}"), crate::host::time::now_iso()],
+            )
+            .unwrap();
+    }));
+    assert_eq!(fire(&r, &rule, &i), Fired::Refused("hour_cap"), "the word is the compare's");
+    let made: Vec<Task> = r.t.store.task_list(None, 1000, None).unwrap().into_iter().filter(|t| !known.contains(&t.id)).collect();
+    assert_eq!(made.len(), 1, "at most one root Task");
+    assert_eq!(made[0].desired, TaskDesired::Cancelled, "and it is cancelled");
+    assert_eq!(r.t.store.item_of_task(&made[0].id).unwrap(), None, "linked to nothing");
+    assert!(by_rule(&r).is_empty(), "no run");
+    assert!(!r.t.store.item_busy(&i.id).unwrap());
+    assert!(!audit_kinds(&r).iter().any(|k| k == "wfrun.started" || k == "item.linked"));
+    assert!(events(&r, "item.linked").is_empty() && events(&r, "column_rule.started").is_empty());
+    assert_eq!(card_line(&r, &i.id).as_deref(), Some("hour_cap"));
 }

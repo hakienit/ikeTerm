@@ -259,6 +259,10 @@ impl Tasks {
         let what = if ticket.is_empty() { job.lines().next().unwrap_or("").trim() } else { ticket };
         let title = cut_text(&format!("{}: {what}", workflow.name), 200);
         let root = self.create_by(&NewTask { title, prompt: job.to_string(), cwd: a.cwd.clone(), repo: None, legacy: None, grant: a.grant.clone() }, by)?;
+        #[cfg(test)]
+        if let Some(f) = self.column_rules.after_root.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            f();
+        }
         // What can be checked now is, so that a run that could never start is not made: the steps compose with the Grant.
         if let Some(g) = &root.grant {
             let sample = ctx.start_for(&root.id);

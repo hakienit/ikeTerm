@@ -14,7 +14,6 @@ mod items;
 mod switch;
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
-#[allow(unused_imports)] // R1a-wire is the first user outside the store's own tests
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_GATE, RULE_REVOKED};
 pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
@@ -3060,6 +3059,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The highest floor the store records: the last step's (a later step moves it, not the tests that read it).
+    fn top_floor(d: &Path) -> i64 {
+        Connection::open(db_path(d)).unwrap().query_row("SELECT MAX(floor) FROM store_floor", [], |r| r.get(0)).unwrap()
+    }
+
     /// What a refusal must leave alone: `user_version`, every schema object with its SQL, and the floor records as text.
     fn kept(d: &Path) -> (i64, Vec<String>) {
         let c = Connection::open(db_path(d)).unwrap();
@@ -3131,8 +3135,8 @@ mod tests {
         drop(Store::open(&d).unwrap());
         let before = kept(&d);
         let old = Store::open_steps(&d, &MIGRATIONS[..30]).err().expect("a host that does not know step 31 is refused");
-        // the store is a later step's now: the text names the highest floor (32 from step 32), not step 31's
-        assert!(old.contains("newer") && old.contains("32"), "{old}");
+        // the store is a later step's now: the text names the highest floor, not step 31's
+        assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()) && top_floor(&d) > 31, "{old}");
         assert_eq!(kept(&d), before, "refused and left alone");
         drop(Store::open(&d).expect("a host that knows all its steps opens it"));
         assert_eq!(kept(&d), before, "and runs no step");
@@ -3188,7 +3192,7 @@ mod tests {
         drop(Store::open(&d).unwrap());
         let before = kept(&d);
         let old = Store::open_steps(&d, &MIGRATIONS[..31]).err().expect("a host that does not know step 32 is refused");
-        assert!(old.contains("newer") && old.contains("32"), "{old}");
+        assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()), "{old}");
         assert_eq!(kept(&d), before, "refused and left alone");
         drop(Store::open(&d).expect("a host that knows its steps opens it"));
         assert_eq!(kept(&d), before, "and runs no step");

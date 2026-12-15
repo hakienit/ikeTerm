@@ -162,7 +162,8 @@ impl Store {
         rule_expect_in(&self.conn.lock().unwrap(), e)
     }
 
-    /// Whether a Việc has work going on, as V1-6's statement answers it (Q29 = c).
+    /// Whether a Việc has work going on, as V1-6's statement answers it (Q29 = c). The trigger reads it inside `rule_expect`; the tests read it here.
+    #[cfg(test)]
     pub(in crate::host) fn item_busy(&self, id: &str) -> Result<bool, String> {
         super::item_view::item_busy_in(&self.conn.lock().unwrap(), id)
     }

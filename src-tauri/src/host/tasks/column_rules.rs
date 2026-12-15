@@ -29,6 +29,10 @@ pub(super) struct ColumnRules {
     /// Tests: the threads of the triggers, joined by `join_triggers` (never a sleep or a poll for a trigger).
     #[cfg(test)]
     threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    /// Tests: run once by `wfrun_start_in` right after the root Task is made, to change the store between the compare under the start lock and the
+    /// compare at the insert (AC12).
+    #[cfg(test)]
+    pub(super) after_root: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// What a trigger's start was decided on, and the move that caused it. The only way to make one is `column_rule_fire` (fields private), and the
@@ -72,11 +76,15 @@ fn stop_of(e: &ErrorBody) -> Stop {
         Some(word) => Stop::Refuse(word),
         None if e.code == ErrorCode::HostStopping => Stop::Refuse("host_stopping"),
         None if super::switch::is_stop_text(&e.message) => Stop::Refuse("stopped"),
-        // `refuse_unattended`: the host cannot fence a run and the owner has not allowed it
-        None if e.code == ErrorCode::Forbidden => Stop::Refuse("unfenced"),
+        // `refuse_unattended`'s own text only: any other Forbidden (an extension's permissions, say) is not about the fence, and must not invite the
+        // owner to allow unfenced runs
+        None if e.code == ErrorCode::Forbidden && e.message.starts_with(UNFENCED_TEXT) => Stop::Refuse("unfenced"),
         None => Stop::Refuse("failed"),
     }
 }
+
+/// How `sandbox::unattended_refusal` begins (pinned by a test): the host cannot fence a run and the owner has not allowed it.
+const UNFENCED_TEXT: &str = "the host does not start this without the Desktop (";
 
 /// What a rule stores in `column_rules.body`: the owner's choices, never an approval.
 #[derive(Serialize, Deserialize)]
@@ -110,9 +118,15 @@ fn approval_hash(rule_hash: &str, content: &str) -> String {
     super::api::sha256_hex(&json!({ "rule": rule_hash, "content": content }).to_string())
 }
 
-/// A run must stop by time or by cost: a cap of turns alone does not bound a run nobody watches (spec 3.1, Q35).
+/// The seconds a rule's run may take: as the phone's start (`phone_ops.rs`) holds them.
+const SECONDS_MIN: u64 = 10;
+const SECONDS_MAX: u64 = 7200;
+const SECONDS: std::ops::RangeInclusive<u64> = SECONDS_MIN..=SECONDS_MAX;
+
+/// A run must stop by time or by cost: a cap of turns alone does not bound a run nobody watches (spec 3.1, Q35). A time of 1 second or of a
+/// year is no bound either.
 fn limited(l: &Option<LimitsArg>) -> bool {
-    l.as_ref().is_some_and(|l| l.max_seconds.is_some_and(|s| s > 0) || l.max_budget_usd.is_some_and(|b| b.is_finite() && b > 0.0))
+    l.as_ref().is_some_and(|l| l.max_seconds.is_some_and(|s| SECONDS.contains(&s)) || l.max_budget_usd.is_some_and(|b| b.is_finite() && b > 0.0))
 }
 
 impl Tasks {
@@ -144,6 +158,9 @@ impl Tasks {
         }
         if r.prompt.trim().is_empty() || r.prompt.len() > PROMPT_MAX {
             return Err(err(ErrorCode::InvalidArgs, tr(format!("chỉ dẫn của quy tắc dài 1 đến {PROMPT_MAX} byte"), format!("the template of a rule is 1 to {PROMPT_MAX} bytes"))));
+        }
+        if r.rule.limits.as_ref().and_then(|l| l.max_seconds).is_some_and(|s| !SECONDS.contains(&s)) {
+            return Err(err(ErrorCode::InvalidArgs, tr(format!("thời gian của một lần chạy là {SECONDS_MIN} đến {SECONDS_MAX} giây"), format!("a run's time is {SECONDS_MIN} to {SECONDS_MAX} seconds"))));
         }
         let body = serde_json::to_string(&Body { workflow: r.workflow.clone(), prompt: r.prompt.clone(), rule: r.rule.clone() }).map_err(|_| unreadable())?;
         let id = (!r.id.is_empty()).then_some(r.id.as_str());
@@ -363,22 +380,8 @@ impl Tasks {
         if !sandbox::fences(&fence) && !fence.set.allow_unfenced {
             return Err(Stop::Refuse("unfenced"));
         }
-        let hour_ago = crate::host::time::iso(std::time::SystemTime::now() - std::time::Duration::from_secs(3600));
-        if self.store.runs_by(&by, &hour_ago).map_err(failed)? >= body.rule.per_hour as usize {
-            return Err(Stop::Refuse("hour_cap"));
-        }
-        // before the folder: a Việc that still has work gets "a run is going", not "the folder is busy" (Q29 = c)
-        if self.store.item_busy(&item.id).map_err(failed)? {
-            return Err(Stop::Refuse("item_busy"));
-        }
-        if self.store.runs_going_in(&row.repo).map_err(failed)? > 0 {
-            return Err(Stop::Refuse("folder_busy"));
-        }
-        let signer = self.audit_signer(Class::Refused).map_err(|_| Stop::Refuse("audit_key"))?;
-        // the key store may have waited: the stored void is the authority, read once more right before the run is made
-        if self.store.column_rule_void_now(&row.id).map_err(failed)? {
-            return Err(Stop::Refuse("void"));
-        }
+        // ONE read for the hour's count, the Việc's own work and the folder (in that order, one lock): two triggers at once meet the same word whichever
+        // of them came first, and the compare under the start lock gives the same one (AC34)
         let link = RuleLink {
             expect: RuleExpect {
                 rule: row.id.clone(),
@@ -394,6 +397,18 @@ impl Tasks {
             },
             cause: cause.map(String::from),
         };
+        if let Some(text) = self.store.rule_expect(&link.expect).map_err(failed)? {
+            return Err(match rule_word(text) {
+                Some("") => Stop::Skip,
+                Some(word) => Stop::Refuse(word),
+                None => Stop::Refuse("failed"),
+            });
+        }
+        let signer = self.audit_signer(Class::Refused).map_err(|_| Stop::Refuse("audit_key"))?;
+        // the key store may have waited: the stored void is the authority, read once more right before the run is made
+        if self.store.column_rule_void_now(&row.id).map_err(failed)? {
+            return Err(Stop::Refuse("void"));
+        }
         // the task is the owner's template as written and the ticket is the Việc's key, never its `source.key` and never its text (Q27, D5)
         let start = WfRunStart {
             workflow: body.workflow.clone(),
@@ -596,7 +611,6 @@ mod tests {
             ("no permissions", MonitorRule { permissions: None, ..rule(&r, ItemStatus::Doing).rule }),
             ("no limit", MonitorRule { limits: None, ..rule(&r, ItemStatus::Doing).rule }),
             ("turns only", limits(LimitsArg { max_turns: Some(5), ..Default::default() })),
-            ("a time of zero", limits(LimitsArg { max_seconds: Some(0), ..Default::default() })),
             ("a cost of zero", limits(LimitsArg { max_budget_usd: Some(0.0), ..Default::default() })),
         ];
         for (what, mr) in cases {
@@ -824,5 +838,50 @@ mod tests {
         assert_eq!((wire["state"].as_str(), wire["status"].as_str(), wire["rule"]["perHour"].as_u64()), (Some("armed"), Some("doing"), Some(2)));
         assert!(wire["approvalHash"].as_str().is_some_and(|h| h.len() == 64) && wire["createdAt"].is_string() && wire["approvedAt"].is_string());
         assert!(wire.get("void").is_none() && wire.get("refused").is_none(), "absent, not null");
+    }
+
+    /// A run time that is under 10 seconds or over 2 hours bounds nothing a person watches for: refused at the save, and at the approval of a body that
+    /// somehow holds one; a cost alone still bounds a run.
+    #[test]
+    fn a_run_time_outside_ten_seconds_to_two_hours_is_refused_at_the_save_and_is_no_bound_at_the_approval() {
+        let r = rig("seconds");
+        let with = |l: LimitsArg| MonitorRule { limits: Some(l), ..rule(&r, ItemStatus::Doing).rule };
+        let seconds = |s: u64| with(LimitsArg { max_seconds: Some(s), ..Default::default() });
+        for s in [0, 1, 9, 7201, 31_536_000] {
+            let e = r.t.column_rule_save(&ColumnRule { rule: seconds(s), ..rule(&r, ItemStatus::Doing) }, &r.desk).unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidArgs, "{s} seconds");
+        }
+        assert!(r.t.column_rule_list(&ColumnRuleList::default(), &r.desk).unwrap().rules.is_empty(), "nothing was stored");
+        for s in [10, 7200] {
+            let x = r.t.column_rule_save(&ColumnRule { rule: seconds(s), ..rule(&r, ItemStatus::Doing) }, &r.desk).unwrap();
+            assert_eq!(approve(&r, &x).unwrap().state, "armed", "{s} seconds");
+            r.t.column_rule_delete(&x.id, &r.desk).unwrap();
+        }
+        // a cost alone, and a cost beside a time that is not one, as before
+        let cost = with(LimitsArg { max_budget_usd: Some(0.5), ..Default::default() });
+        let x = r.t.column_rule_save(&ColumnRule { rule: cost, ..rule(&r, ItemStatus::Doing) }, &r.desk).unwrap();
+        assert_eq!(approve(&r, &x).unwrap().state, "armed");
+        // a body written another way (an older host, a hand edit) with a time of a day is no bound at the approval
+        let y = r.t.column_rule_save(&ColumnRule { rule: seconds(600), ..rule(&r, ItemStatus::Review) }, &r.desk).unwrap();
+        r.t.store.conn_for_tests().execute("UPDATE column_rules SET body = replace(body, '\"maxSeconds\":600', '\"maxSeconds\":86400') WHERE id = ?1", [&y.id]).unwrap();
+        let shown = get(&r, &y.id);
+        assert!(approve(&r, &shown).is_err());
+        assert_eq!(get(&r, &y.id).state, "waiting");
+        assert!(!limited(&Some(LimitsArg { max_seconds: Some(86400), ..Default::default() })));
+        assert!(limited(&Some(LimitsArg { max_seconds: Some(86400), max_budget_usd: Some(1.0), ..Default::default() })));
+    }
+
+    /// `stop_of` says `unfenced` for `refuse_unattended`'s own text and for nothing else (an extension's permission refusal is `Forbidden` too).
+    #[test]
+    fn only_the_unattended_refusals_own_text_is_called_unfenced() {
+        let r = rig("unfenced-text");
+        let off = crate::host_proto::msg::SandboxState { set: crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }, ..sandbox::state(&r.d) };
+        let text = sandbox::unattended_refusal(&off, "rule:cr-x").expect("a refusal");
+        assert!(text.starts_with(UNFENCED_TEXT), "{text}");
+        assert!(matches!(stop_of(&err(ErrorCode::Forbidden, text)), Stop::Refuse("unfenced")));
+        for other in ["the extension did not ask for the variable X", "the permissions are wider than the extension's"] {
+            assert!(matches!(stop_of(&err(ErrorCode::Forbidden, other)), Stop::Refuse("failed")), "{other}");
+        }
+        assert!(matches!(stop_of(&err(ErrorCode::InvalidArgs, "x")), Stop::Refuse("failed")));
     }
 }

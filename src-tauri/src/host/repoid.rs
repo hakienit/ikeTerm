@@ -46,9 +46,14 @@ pub fn main_worktree(folder: &Path) -> Option<String> {
 }
 
 /// What a repo path must be before any file is read (V1-8, the guards of `items::repo`): not empty, at most `PATH_MAX` bytes, no control character,
-/// and absolute.
+/// and absolute, and not a network path: `\\host\share` and `//host/share` are refused on every platform (a read of one reaches another machine).
 pub fn path_ok(path: &str) -> bool {
-    !path.is_empty() && path.len() <= crate::host::store::PATH_MAX && !path.chars().any(char::is_control) && Path::new(path).is_absolute()
+    !path.is_empty()
+        && path.len() <= crate::host::store::PATH_MAX
+        && !path.chars().any(char::is_control)
+        && !path.starts_with(r"\\")
+        && !path.starts_with("//")
+        && Path::new(path).is_absolute()
 }
 
 /// The main worktree of the repo `path` is in, as the host stores a Việc's repo (`main_worktree`: canonical, the Windows `\\?\` prefix gone), or
@@ -250,7 +255,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         assert_eq!(repo_key(outside.to_str().unwrap()), None, "a folder outside any repo");
         let long = format!("{}/{}", r.display(), "x".repeat(crate::host::store::PATH_MAX));
-        for bad in ["", "relative/path", ".", "/tmp/a\nb", "/tmp/a\u{7}b", long.as_str()] {
+        for bad in ["", "relative/path", ".", "/tmp/a\nb", "/tmp/a\u{7}b", r"\\srv\share\repo", "//srv/share/repo", r"\\?\C:\repo", long.as_str()] {
             assert_eq!(repo_key(bad), None, "{bad:?}");
             assert!(!path_ok(bad), "{bad:?}");
         }
