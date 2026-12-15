@@ -1,7 +1,7 @@
 // "Quy tắc của cột": the box of one status of the picked repo (docs/v1-8-column-rules-spec.md 3.9, 12.10 F2). The owner writes the rule, approves it and reads its
 // state and its latest refusal here. The host holds the rule; this box saves and approves it. The approval first turns off the old tracker timer of the repo
 // (`retire`, a save of the Desktop's file) and only then sends the approval with the hash the box showed: a save that fails sends nothing (AC19).
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import { focusBack } from "@/components/viec/ViecDialogs";
 import {
   PROMPT_MAX,
   approveWhy,
+  budgetOf,
   customPermsNote,
   formDirty,
   formOf,
@@ -39,7 +40,7 @@ import { basename } from "@/lib/worktrees";
 type Step = "approve" | "delete" | null;
 
 /** The lines every approval says (3.4, R1, D4 of the parent): what a run does, what the approval does not bind, and the older Desktop. */
-export function ApproveLines({ repo, retiring }: { repo: string; retiring: boolean }) {
+export function ApproveLines({ repo, retiring, budget }: { repo: string; retiring: boolean; budget?: number }) {
   return (
     <>
       <span>
@@ -51,10 +52,12 @@ export function ApproveLines({ repo, retiring }: { repo: string; retiring: boole
         )}
       </span>
       <span>{tr("Giới hạn thời gian và chi phí áp dụng cho từng bước, không phải cả lần chạy: workflow nhiều bước nhân giới hạn lên.")}</span>
+      {budget !== undefined && <span>{tr("Quy tắc này có giới hạn chi phí {usd} USD mỗi bước.", { usd: budget })}</span>}
       <span>{tr("Nút dừng việc tự chạy làm lần chạy nối với Việc dừng ở ranh giới giai đoạn thay vì kết thúc nó.")}</span>
       <span>
         {tr("Tệp agent của repo mà role nhắc tới (.claude/agents) không nằm trong phần được duyệt. Lần chạy làm việc ngay trong thư mục chính của repo.")}
       </span>
+      <span>{tr("Tệp skill của repo và của máy này (.claude/skills) cũng không nằm trong phần được duyệt: lần chạy đọc chúng như lúc nó chạy.")}</span>
       <span>{tr("Chỉ việc bạn tự chuyển trên Desktop mới bắt đầu quy tắc: đóng Việc từ điện thoại hay đổi trạng thái trên tracker thì không.")}</span>
       <span>{tr("Một Desktop bản cũ nối với host này vẫn có thể gõ sẵn chỉ dẫn vào tab bằng bộ đếm cũ của nó; host không thấy được máy đó.")}</span>
       {retiring && <span>{tr("ikeTerm tắt tự chạy của các cột ticket cũ của repo này trước, rồi mới gửi lệnh duyệt.")}</span>}
@@ -82,6 +85,14 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
   const [step, setStep] = useState<Step>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // the hash the owner had in front of them when the confirm opened: the window's focus reloads the rules, and a hash that came after is one nobody looked at
+  const [seenHash, setSeenHash] = useState<string | null>(null);
+  const latestHash = useRef<string | null>(null);
+  const nowHash = rule?.approvalHash ?? null;
+  useEffect(() => {
+    latestHash.current = nowHash;
+  }, [nowHash]);
+  const changed = step === "approve" && seenHash !== null && rule !== null && rule.approvalHash !== seenHash;
   const form = edits ?? formOf(rule);
   const change = (p: Partial<RuleForm>) => setEdits({ ...form, ...p });
   const dirty = formDirty(form, rule);
@@ -111,8 +122,15 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
       () => setEdits(null),
     );
   async function approve() {
-    if (!rule || !api.keysReady) return;
-    const { id, approvalHash } = rule;
+    if (!rule || !api.keysReady || seenHash === null) return;
+    const { id } = rule;
+    const stale = () => {
+      // the rule changed after the owner opened the confirm: nothing is sent; Duyệt again shows the rule as it is now
+      setError(tr("Quy tắc đã đổi từ lúc bạn xem (có thể từ nơi khác). Chưa duyệt; hãy xem lại rồi duyệt."));
+      setBusy(false);
+      setStep(null);
+    };
+    if (rule.approvalHash !== seenHash) return stale();
     setBusy(true);
     setError(null);
     try {
@@ -124,7 +142,8 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
       setStep(null);
       return;
     }
-    await act(() => api.approve(id, approvalHash));
+    if (latestHash.current !== seenHash) return stale();
+    await act(() => api.approve(id, seenHash));
   }
 
   return (
@@ -234,6 +253,11 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
               />
             </div>
 
+            {budgetOf(rule) !== undefined && (
+              <span data-testid="rule-budget" className="text-muted-foreground">
+                {tr("Giới hạn chi phí đã lưu: {usd} USD mỗi bước (chỉ đọc; host giữ nguyên khi bạn lưu).", { usd: budgetOf(rule)! })}
+              </span>
+            )}
             <RunSettingsFields
               set={form.set}
               change={(p) => change({ set: { ...form.set, ...p }, ...(p.level ? { keepPerms: false } : {}) })}
@@ -256,7 +280,7 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
               <Alert variant="warning" data-testid="viec-rule-confirm-note">
                 <AlertDescription className="grid gap-1">
                   <b>{tr("Duyệt quy tắc của cột {name}?", { name })}</b>
-                  <ApproveLines repo={repo} retiring={!!retire} />
+                  <ApproveLines repo={repo} retiring={!!retire} budget={budgetOf(rule)} />
                 </AlertDescription>
               </Alert>
             )}
@@ -267,6 +291,11 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
                   <span>{tr("Quy tắc và việc duyệt của nó mất. Lần chạy đang chạy không bị dừng.")}</span>
                 </AlertDescription>
               </Alert>
+            )}
+            {changed && (
+              <span role="alert" data-testid="viec-rule-changed" className="text-state-error">
+                {tr("Quy tắc đã đổi từ lúc bạn xem (có thể từ nơi khác). Chưa duyệt; hãy xem lại rồi duyệt.")}
+              </span>
             )}
             {step === null && rule && why && <span className="text-muted-foreground">{why}</span>}
           </div>
@@ -306,7 +335,12 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
                   <Button variant="outline" disabled={busy || off || problems.length > 0 || !dirty} data-testid="viec-rule-save" onClick={() => void save()}>
                     {tr("Lưu")}
                   </Button>
-                  <Button disabled={busy || off || why !== null} title={why ?? undefined} data-testid="viec-rule-approve" onClick={() => setStep("approve")}>
+                  <Button
+                    disabled={busy || off || why !== null}
+                    title={why ?? undefined}
+                    data-testid="viec-rule-approve"
+                    onClick={() => (setSeenHash(rule?.approvalHash ?? null), setStep("approve"))}
+                  >
                     {tr("Duyệt")}
                   </Button>
                 </>
@@ -318,7 +352,7 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
                 {tr("Quay lại")}
               </Button>
               {step === "approve" ? (
-                <Button autoFocus disabled={busy} data-testid="viec-rule-approve-confirm" onClick={() => void approve()}>
+                <Button autoFocus disabled={busy || changed} data-testid="viec-rule-approve-confirm" onClick={() => void approve()}>
                   {tr("Xác nhận duyệt")}
                 </Button>
               ) : (

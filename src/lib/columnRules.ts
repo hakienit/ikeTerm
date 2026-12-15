@@ -225,8 +225,27 @@ export const savePayload = (f: RuleForm, repo: string, status: RuleStatus, exist
 /** Whether the form differs from what the host holds, compared as forms (the box then asks to save before it approves). */
 export const formDirty = (f: RuleForm, r: ColumnRule | null): boolean => r === null || JSON.stringify(f) !== JSON.stringify(formOf(r));
 
-/** What the approval needs in the rule (3.1): permissions, and a time or a cost limit. A cap of turns alone is not enough. */
-export const limitsOk = (rule: MonitorRule): boolean => !!rule.permissions && ((rule.limits?.maxSeconds ?? 0) > 0 || (rule.limits?.maxBudgetUsd ?? 0) > 0);
+/** The cost limit a stored rule holds. The form has no field for it: the box and the confirm show it as text, so a cost-only rule shows its limit. */
+export const budgetOf = (r: ColumnRule | null): number | undefined => r?.rule.limits?.maxBudgetUsd;
+
+/** What `host_status` says of this machine's host, as the timer's gate reads it: up or not, and whether it lists the cap (`null`: down). */
+export type HostRulesSeen = { up: boolean; cap: boolean | null };
+/**
+ * Whether the Desktop's old tracker timer may run (12.1 decision 7): only while the host is up and lists no column rules, and it was never seen listing them
+ * in this session. A host that is down, not yet read, or was seen holding rules may hold rules, so the Desktop never types by its own timer then.
+ */
+export const timerAllowed = (seen: HostRulesSeen | null, sawCap: boolean): boolean => seen !== null && seen.up && seen.cap === false && !sawCap;
+/** The last known `true` is kept: once the cap was seen it stays seen for the session, whatever a later read says. */
+export const sawCapAfter = (was: boolean, seen: HostRulesSeen): boolean => was || seen.cap === true;
+
+/** What the approval needs in the rule (3.1): permissions, and a time limit of 10 to 7200 seconds or a cost limit. A cap of turns alone is not enough. */
+export const limitsOk = (rule: MonitorRule): boolean => {
+  const sec = rule.limits?.maxSeconds;
+  const usd = rule.limits?.maxBudgetUsd;
+  // the host refuses a time limit outside 10 to 7200 seconds, so a rule that holds one is not approvable even with a cost limit beside it
+  if (sec !== undefined && !(Number.isInteger(sec) && sec >= 10 && sec <= 7200)) return false;
+  return !!rule.permissions && (sec !== undefined || (typeof usd === "number" && Number.isFinite(usd) && usd > 0));
+};
 
 /** Why the box does not offer the approval yet, or null. */
 export function approveWhy(r: ColumnRule | null, dirty: boolean, say: Say = plain): string | null {

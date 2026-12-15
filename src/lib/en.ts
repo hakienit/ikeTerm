@@ -3351,4 +3351,11 @@ export const en: Record<string, string> = {
   "Giới hạn thời gian (giây, mỗi bước)": "Time limit (seconds, per step)",
   "Quyền hiện tại: Tùy chỉnh. Duyệt sẽ duyệt đúng quyền host đang giữ; chọn một mức bên dưới để thay.":
     "Current permissions: Custom. Approving approves the permissions the host holds; pick a level below to replace them.",
+  "Quy tắc đã đổi từ lúc bạn xem (có thể từ nơi khác). Chưa duyệt; hãy xem lại rồi duyệt.":
+    "The rule changed since you looked at it (maybe from elsewhere). Not approved; look at it again, then approve.",
+  "Tệp skill của repo và của máy này (.claude/skills) cũng không nằm trong phần được duyệt: lần chạy đọc chúng như lúc nó chạy.":
+    "The skill files of the repo and of this machine (.claude/skills) are not part of the approval either: the run reads them as it runs.",
+  "Quy tắc này có giới hạn chi phí {usd} USD mỗi bước.": "This rule has a cost limit of {usd} USD per step.",
+  "Giới hạn chi phí đã lưu: {usd} USD mỗi bước (chỉ đọc; host giữ nguyên khi bạn lưu).":
+    "Stored cost limit: {usd} USD per step (read only; the host keeps it when you save).",
 };

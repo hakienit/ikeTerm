@@ -53,7 +53,8 @@ import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { TasksView } from "@/components/TasksView";
 import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
-import { onViecCaps, resetViecCaps } from "@/lib/useViec";
+import { onViecCaps, resetViecCaps, useViecCaps } from "@/lib/useViec";
+import { sawCapAfter, timerAllowed, type HostRulesSeen } from "@/lib/columnRules";
 import { HostTimelineView } from "@/components/HostTimelineView";
 import { EvalsView } from "@/components/EvalsView";
 import { NotesView } from "@/components/NotesView";
@@ -1103,24 +1104,33 @@ export default function App() {
   const anyAutoColumn = Object.values(framework.boards ?? {}).some((cols) => cols.some((c) => c.auto));
   // The old timer runs only while this machine's host is up and lists no column rules (V1-8, 12.1 decision 7). A host that holds the rules starts runs
   // itself; one that is down, or was seen holding them in this session, may still hold them, so the Desktop never types by its own timer then.
-  // `host_status` is read on mount and again when the host is recovered (`hostEpoch`).
-  const [hostRules, setHostRules] = useState<{ up: boolean; cap: boolean | null } | null>(null);
-  const seenRules = useRef(false);
+  // `host_status` is read on mount, when the host is recovered (`hostEpoch`), when the Việc caps move (an old host that connects after launch answers the
+  // probe) and when the window takes focus (cheap, and no probe runs while no Việc screen is open).
+  const [hostRules, setHostRules] = useState<HostRulesSeen | null>(null);
+  const sawRules = useRef(false);
+  const vCaps = useViecCaps();
+  const [focusTick, setFocusTick] = useState(0);
+  useEffect(() => {
+    const onFocus = () => setFocusTick((t) => t + 1);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
   useEffect(() => {
     let live = true;
     invoke<HostStatus>("host_status").then(
       (s) => {
         if (!live) return;
-        if (s.columnRules === true) seenRules.current = true;
-        setHostRules({ up: s.mode === "host", cap: s.columnRules ?? false });
+        const seen: HostRulesSeen = { up: s.mode === "host", cap: s.columnRules ?? false };
+        sawRules.current = sawCapAfter(sawRules.current, seen);
+        setHostRules((was) => (was && was.up === seen.up && was.cap === seen.cap ? was : seen));
       },
-      () => live && setHostRules({ up: false, cap: null }),
+      () => live && setHostRules((was) => (was && !was.up && was.cap === null ? was : { up: false, cap: null })),
     );
     return () => {
       live = false;
     };
-  }, [hostEpoch]);
-  const timerOn = hostRules?.up === true && hostRules.cap === false && !seenRules.current;
+  }, [hostEpoch, vCaps, focusTick]);
+  const timerOn = timerAllowed(hostRules, sawRules.current);
   const autoRead = useTickets({
     repos: recent,
     jira: config?.jira ?? null,

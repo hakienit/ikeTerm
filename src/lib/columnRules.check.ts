@@ -4,6 +4,9 @@ import { en } from "./en.ts";
 import {
   PROMPT_MAX,
   approveWhy,
+  budgetOf,
+  sawCapAfter,
+  timerAllowed,
   armedCount,
   asReason,
   candidateForm,
@@ -130,6 +133,20 @@ eq(
 eq(limitsOk(edit), true, "permissions and a time: approvable");
 eq(limitsOk({ perHour: 1, permissions: { allow: ["Read"] }, limits: { maxTurns: 10 } }), false, "turns alone is refused (3.1)");
 eq(limitsOk({ perHour: 1, permissions: { allow: ["Read"] }, limits: { maxBudgetUsd: 2 } }), true, "a cost limit is enough");
+for (const [sec, want] of [
+  [0, false],
+  [9, false],
+  [10, true],
+  [7200, true],
+  [7201, false],
+] as const)
+  eq(limitsOk({ perHour: 1, permissions: { allow: ["Read"] }, limits: { maxSeconds: sec } }), want, `time limit ${sec}`);
+eq(
+  limitsOk({ perHour: 1, permissions: { allow: ["Read"] }, limits: { maxSeconds: 7201, maxBudgetUsd: 2 } }),
+  false,
+  "a time limit out of bounds is refused even with a cost limit",
+);
+eq(limitsOk({ perHour: 1, permissions: { allow: ["Read"] }, limits: { maxBudgetUsd: 0 } }), false, "a zero cost limit is none");
 eq(limitsOk({ perHour: 1, limits: { maxSeconds: 60 } }), false, "no permissions");
 eq(ruleFrom({ ...ok0, set: { ...ok0.set, level: "read" } }, { perHour: 1, limits: { maxBudgetUsd: 3 } }).limits?.maxBudgetUsd, 3, "a held budget is kept");
 
@@ -306,6 +323,33 @@ eq(candidateReady([without(filled(cf[0]), { level: "" })]), false, "no level: no
 eq(candidateReady([without(filled(cf[0]), { prompt: "  " })]), false, "no template: not ready");
 eq(candidateReady([{ ...filled(cf[2]), status: "review" }]), true, "a candidate with no status that gets one is held to the same form");
 eq(candidateReady([{ ...cf[2], status: "review" }]), false, "and is not ready while empty");
+
+// ---- the stored cost limit shows ----
+eq(budgetOf(rule("todo", { rule: { perHour: 1, permissions: {}, limits: { maxBudgetUsd: 2.5 } } })), 2.5, "a cost-only rule shows its limit");
+eq(budgetOf(saved), undefined, "no budget, nothing to show");
+eq(budgetOf(null), undefined, "no rule, nothing to show");
+
+// ---- the old timer's gate (12.1 decision 7, AC20) ----
+const up = (cap: boolean | null) => ({ up: cap !== null, cap });
+eq(timerAllowed(null, false), false, "before the first read: off");
+eq(timerAllowed(up(false), false), true, "host up without the cap: as today");
+eq(timerAllowed(up(true), true), false, "host with the cap: off");
+eq(timerAllowed(up(null), false), false, "host down: off");
+eq(timerAllowed({ up: false, cap: false }, false), false, "host not up: off");
+eq(timerAllowed(up(false), true), false, "the cap was seen this session: off even when a later read says false");
+// a host that was down at launch and an old one that connects later: the gate opens at the next read
+let sawCap = false;
+for (const [read, want] of [
+  [up(null), false],
+  [up(false), true],
+] as const) {
+  sawCap = sawCapAfter(sawCap, read);
+  eq(timerAllowed(read, sawCap), want, `read ${JSON.stringify(read)}`);
+}
+eq(sawCapAfter(false, up(true)), true, "seeing the cap sets it");
+eq(sawCapAfter(true, up(false)), true, "and it stays set");
+eq(sawCapAfter(true, up(null)), true, "also while the host is down");
+eq(sawCapAfter(false, up(null)), false, "a down host sets nothing");
 
 // ---- every sentence has an English line ----
 const sentences = new Set<string>();
