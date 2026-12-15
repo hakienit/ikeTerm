@@ -1454,6 +1454,7 @@ export default function App() {
                       onLink={linkSession}
                       framework={framework}
                       onSaveColumns={(repo, cols) => saveFramework((fw) => ({ ...fw, boards: { ...fw.boards, [repo]: cols } }))}
+                      onSaveFramework={saveFramework}
                       onMove={moveCard}
                     />
                   }

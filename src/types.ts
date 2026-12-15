@@ -120,6 +120,7 @@ export type HostStatus = {
   /** The host holds Grants, Gates and Plans: a Task is made with a grant only when this is true (`taskArgs`). */ delegation: boolean;
   /** The host holds roles, workflows and their runs (Phase 4). */ workflows: boolean;
   /** The host lists the cap `wfrun.item`: a workflow run can start for a Việc and link it (absent on an older host). */ itemStart?: boolean;
+  /** The host lists the cap `column_rules` (V1-8): `null` while the host is down, absent on an older Tauri build. */ columnRules?: boolean | null;
   sessions: HostSession[];
 };
 

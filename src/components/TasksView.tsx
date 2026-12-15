@@ -24,8 +24,12 @@ import { tabDir } from "@/lib/worktrees";
 import { assignKey, type Ticket, type TicketDetail, type TicketScope, type TicketSource } from "@/lib/tickets";
 import { safeUrl } from "@/lib/trace";
 import { readTicket, useTickets } from "@/lib/useTickets";
-import { useViecCaps, useViecConsumer } from "@/lib/useViec";
+import { useViecCaps, useViecConsumer, useViecPrefs } from "@/lib/useViec";
 import { ViecView } from "@/components/viec/ViecView";
+import { ViecColumnsDialog } from "@/components/viec/ViecColumnsDialog";
+import { setFor, withSet, type ViecColumn } from "@/lib/viecColumns";
+import type { HostStatus } from "@/types";
+import { invoke } from "@tauri-apps/api/core";
 import { ImportDialog, type ImportRow } from "@/components/viec/ViecDialogs";
 import { cn } from "@/lib/utils";
 import { basename } from "@/lib/worktrees";
@@ -56,6 +60,8 @@ type Props = {
   framework: Framework;
   /** Saves the columns of a repo. */
   onSaveColumns: (repo: string, columns: BoardColumn[]) => Promise<void>;
+  /** Saves a change of the framework file (the Việc column sets of V1-8 live in it). */
+  onSaveFramework: (change: (fw: Framework) => Framework) => Promise<void>;
   /** A card was dropped on a column other than its own. */
   onMove: (card: Card, column: BoardColumn, columns: BoardColumn[]) => void;
 };
@@ -177,6 +183,7 @@ export function TasksView({
   onLink,
   framework,
   onSaveColumns,
+  onSaveFramework,
   onMove,
   onCount,
 }: Props) {
@@ -187,6 +194,20 @@ export function TasksView({
   const caps = useViecCaps();
   const viec = caps === "ready" || caps === "notReady";
   useViecConsumer();
+  // The picked repo of the Việc board is ONE state, read here: the board and "Cột ticket…" both use it (a second useViecPrefs would be a stale copy).
+  const [prefs, setPrefs] = useViecPrefs();
+  // Whether this host holds the V1-8 columns (cap `column_rules`). `null` (host down) keeps what was last known, so a blip does not change the dialog.
+  const [columnCap, setColumnCap] = useState(false);
+  useEffect(() => {
+    let live = true;
+    invoke<HostStatus>("host_status").then(
+      (h) => live && setColumnCap((was) => (typeof h.columnRules === "boolean" ? h.columnRules : was)),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [caps]);
   // chosen once, while caps may still be unknown: the saved value decides; with none, the board when this Desktop remembers a host with Việc
   const [layout, setLayout] = useState<"list" | "board">(() => {
     try {
@@ -252,6 +273,8 @@ export function TasksView({
   const [dragging, setDragging] = useState<Card | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  // the Việc column editor (a host with the cap): the button that opened it gets focus back
+  const [editingViec, setEditingViec] = useState<{ back: HTMLElement | null } | null>(null);
   const workflowName = (id: string) => framework.workflows.find((w) => w.id === id)?.name ?? id;
   const sessions: Session[] = [
     ...tabs.flatMap((t) => {
@@ -335,9 +358,17 @@ export function TasksView({
               size="xs"
               variant="outline"
               className="mt-1 w-fit"
-              disabled={!boardRepo}
-              title={boardRepo ? undefined : tr("Chọn một repo để khai cột.")}
-              onClick={() => setEditing(true)}
+              disabled={viec && columnCap ? !prefs.repo : !boardRepo}
+              title={
+                viec && columnCap
+                  ? prefs.repo
+                    ? undefined
+                    : tr("Chọn một repo của Việc để sửa cột.")
+                  : boardRepo
+                    ? undefined
+                    : tr("Chọn một repo để khai cột.")
+              }
+              onClick={(e) => (viec && columnCap ? setEditingViec({ back: e.currentTarget }) : setEditing(true))}
             >
               {viec ? tr("Cột ticket…") : tr("Cột…")}
             </Button>
@@ -578,7 +609,17 @@ export function TasksView({
             </Surface>
           </>
         )}
-        {layout === "board" && viec && <ViecView repos={repos} loose={<LooseSessions loose={loose} toLink={toLink} idOf={idOf} onLink={onLink} viec />} />}
+        {layout === "board" && viec && (
+          <ViecView
+            repos={repos}
+            prefs={prefs}
+            setPrefs={setPrefs}
+            framework={framework}
+            columnCap={columnCap}
+            onEditColumns={columnCap ? (back) => setEditingViec({ back }) : undefined}
+            loose={<LooseSessions loose={loose} toLink={toLink} idOf={idOf} onLink={onLink} viec />}
+          />
+        )}
         {layout === "board" && !viec && (
           <section
             aria-label={tr("Bảng việc")}
@@ -722,7 +763,19 @@ export function TasksView({
           }}
         />
       )}
-      {editing && boardRepo && (
+      {editingViec && viec && columnCap && prefs.repo && (
+        <ViecColumnsDialog
+          repo={prefs.repo}
+          set={setFor(framework.viecColumns, prefs.repo)}
+          ruleStatuses={[]}
+          returnTo={editingViec.back}
+          onClose={() => setEditingViec(null)}
+          onSave={(set: ViecColumn[]) =>
+            onSaveFramework((fw) => ({ ...fw, viecColumns: withSet(fw.viecColumns, prefs.repo, set) })).then(() => setEditingViec(null))
+          }
+        />
+      )}
+      {editing && boardRepo && !(viec && columnCap) && (
         <BoardColumnsDialog
           repo={boardRepo}
           initial={columns}

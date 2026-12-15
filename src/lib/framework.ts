@@ -1,5 +1,6 @@
 import type { GateRule } from "./gates.ts";
 import type { BoardColumn } from "./boardColumns.ts";
+import type { ViecColumn } from "./viecColumns.ts";
 
 /**
  * ikeTerm's own agent framework: the roles of a development team, the workflows made of them, and, per repo, which
@@ -68,6 +69,8 @@ export type Framework = {
   repoSkills?: Record<string, Record<string, string[]>>;
   /** The columns of a repo's Tasks board, each with its handler. Absent: the starter set. */
   boards?: Record<string, BoardColumn[]>;
+  /** The columns of a repo's Việc board (V1-8), by the Việc repo string the host gives. Read through `setFor`, which takes any value: the file is not trusted. */
+  viecColumns?: Record<string, ViecColumn[]>;
 };
 
 export const MAX_FIX_ROUNDS = 5;

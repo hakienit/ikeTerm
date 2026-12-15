@@ -18,14 +18,13 @@ import { ViecGive } from "@/components/viec/ViecGive";
 import { NEED_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
 import { tr } from "@/lib/i18n";
 import { safeUrl } from "@/lib/trace";
-import { itemBlock, itemClose, itemMove, openLink, useViecBoard, useViecCaps, useViecPrefs } from "@/lib/useViec";
+import { itemBlock, itemClose, itemMove, openLink, useViecBoard, useViecCaps, type ViecPrefs } from "@/lib/useViec";
 import {
   ITEM_STATUSES,
   STATUS_WORD,
   actionFor,
   asHostError,
   blockArgs,
-  boardColumns,
   closeArgs,
   filterCards,
   moveArgs,
@@ -34,6 +33,8 @@ import {
   type ItemTarget,
   type WorkItem,
 } from "@/lib/viec";
+import { boardSet, columnName, hiddenWith, shownStatuses } from "@/lib/viecColumns";
+import type { Framework } from "@/lib/framework";
 import { canGive } from "@/lib/viecGive";
 import { cn } from "@/lib/utils";
 import { basename } from "@/lib/worktrees";
@@ -191,10 +192,29 @@ function Toggle({ on, onChange, name }: { on: boolean; onChange: (v: boolean) =>
 type Dlg =
   { kind: "give"; card: ItemCard } | { kind: "create" } | { kind: "edit"; id: string } | { kind: "block"; item: WorkItem } | { kind: "detail"; card: ItemCard };
 
-export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }) {
+export function ViecView({
+  loose,
+  repos,
+  prefs,
+  setPrefs,
+  framework,
+  columnCap,
+  onEditColumns,
+}: {
+  loose: ReactNode;
+  repos: string[];
+  /** The one `useViecPrefs` of the ticket view: the board and "Cột ticket…" read the same picked repo. */
+  prefs: ViecPrefs;
+  setPrefs: (patch: Partial<ViecPrefs>) => void;
+  /** Holds the columns of each repo (`viecColumns`); the board only reads it. */
+  framework: Framework;
+  /** The host lists the cap `column_rules` (last known true kept): only then the board uses the repo's own columns, else today's. */
+  columnCap: boolean;
+  /** Opens the column editor of the picked repo. Absent on a host without the cap: the button is not drawn. */
+  onEditColumns?: (from: HTMLElement | null) => void;
+}) {
   const caps = useViecCaps();
   const off = caps !== "ready";
-  const [prefs, setPrefs] = useViecPrefs();
   const board = useViecBoard({ mode: prefs.mode, backlogOn: prefs.backlogOn, cancelledOn: prefs.cancelledOn, listStatus: prefs.listStatus });
   const [dlg, setDlg] = useState<{ d: Dlg; back: HTMLElement | null } | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -239,7 +259,10 @@ export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }
     board.afterWrite(id);
   };
 
-  const columns = boardColumns({ backlog: prefs.backlogOn, cancelled: prefs.cancelledOn });
+  // the picked repo's columns; no repo (all repos), a repo with none, or a bad value in the file: the sample set (today's columns)
+  const colSet = boardSet(columnCap, framework.viecColumns, prefs.repo);
+  const columns = shownStatuses(colSet, { backlog: prefs.backlogOn, cancelled: prefs.cancelledOn });
+  const noColumn = Object.entries(hiddenWith(shown, columns)) as [ItemStatus, number][];
   const listed: ItemStatus[] = prefs.mode === "backlog" ? ["backlog"] : prefs.listStatus === "open" ? OPEN : [prefs.listStatus];
   const inBoard = prefs.mode === "board";
 
@@ -282,6 +305,18 @@ export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }
         <div className="w-44">
           <PickSelect label={tr("Repo của Việc")} value={prefs.repo} onChange={(repo) => setPrefs({ repo })} options={repoOptions} />
         </div>
+        {inBoard && onEditColumns && (
+          <Button
+            size="xs"
+            variant="outline"
+            data-testid="viec-columns-edit"
+            disabled={!prefs.repo}
+            title={prefs.repo ? undefined : tr("Chọn một repo của Việc để sửa cột.")}
+            onClick={(e) => onEditColumns(e.currentTarget)}
+          >
+            {tr("Cột của repo…")}
+          </Button>
+        )}
         {prefs.mode === "list" && (
           <div className="w-40">
             <PickSelect
@@ -335,6 +370,26 @@ export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }
       )}
 
       {!board.loaded && !off && !board.error && <p className="text-xs text-muted-foreground">{tr("Đang đọc…")}</p>}
+      {inBoard && board.loaded && noColumn.length > 0 && (
+        // a Việc whose status has no column is not on the board: the list keeps it in reach (D19)
+        <Alert data-testid="viec-hidden-line">
+          <AlertDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>{tr("{count} Việc ở trạng thái không có cột", { count: noColumn.reduce((n, [, k]) => n + k, 0) })}</span>
+            {noColumn.map(([s, k]) => (
+              <Button
+                key={s}
+                size="xs"
+                variant="outline"
+                data-testid={`viec-hidden-${s}`}
+                aria-label={tr("Xem danh sách {status}", { status: tr(STATUS_WORD[s]) })}
+                onClick={() => setPrefs({ mode: "list", listStatus: s })}
+              >
+                {tr(STATUS_WORD[s])} · {k}
+              </Button>
+            ))}
+          </AlertDescription>
+        </Alert>
+      )}
       {inBoard ? (
         <div
           style={{ ["--cols" as string]: columns.length }}
@@ -345,9 +400,9 @@ export function ViecView({ loose, repos }: { loose: ReactNode; repos: string[] }
           {(board.loaded ? columns : []).map((s) => {
             const list = filterCards(shown, { status: s });
             return (
-              <div key={s} role="region" aria-label={tr(STATUS_WORD[s])} data-status={s} className="rounded-xl bg-card/60 p-1.5">
+              <div key={s} role="region" aria-label={columnName(colSet, s, tr)} data-status={s} className="rounded-xl bg-card/60 p-1.5">
                 <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
-                  {tr(STATUS_WORD[s])}
+                  <span className="min-w-0 truncate">{columnName(colSet, s, tr)}</span>
                   <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
                 </h3>
                 {list.length === 0 && (

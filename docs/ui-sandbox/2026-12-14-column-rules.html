@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cột theo repo và quy tắc cột (V1-8, IKE-332)</title>
+<style>
+  :root { --bg:#0e0e13; --card:#17171e; --line:#26263a; --text:#ececf1; --mut:#8a8aa3; --acc:#7c7cf5; --waiting:#f5a524; --error:#f87171; --ok:#4ade80; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font:13px/1.5 ui-sans-serif,system-ui,sans-serif; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; padding:10px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  button, input { background:var(--bg); border:1px solid var(--line); color:var(--text); padding:3px 10px; border-radius:8px; font:inherit; font-size:12px; }
+  button { cursor:pointer; }
+  .tabs button { color:var(--mut); } .tabs button[aria-pressed="true"] { background:var(--card); color:var(--text); }
+  button.main { background:var(--acc); border-color:var(--acc); color:#fff; } button:disabled { opacity:.45; cursor:not-allowed; }
+  button.link { border:0; background:none; color:var(--acc); padding:0 2px; text-decoration:underline; }
+  .stage { margin:16px; display:grid; gap:12px; max-width:1100px; }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .mut { color:var(--mut); font-size:12px; } .err { color:var(--error); font-size:12px; }
+  .board { display:grid; grid-template-columns:repeat(4,minmax(10rem,1fr)); gap:10px; align-items:start; }
+  .col { background:color-mix(in srgb,var(--card) 60%,transparent); border-radius:12px; padding:6px; }
+  .col h3 { margin:0 0 6px; background:var(--card); border-radius:8px; padding:5px 8px; font-size:13px; display:flex; gap:6px; align-items:center; }
+  .col h3 .n { margin-left:auto; color:var(--mut); font-weight:400; }
+  .col h3 .mark { color:var(--ok); font-size:11px; font-weight:400; }
+  .cardx { border:1px solid var(--line); border-radius:10px; background:var(--card); padding:6px 9px; display:grid; gap:3px; font-size:12px; margin-bottom:6px; }
+  .cardx .k { font-family:ui-monospace,monospace; color:var(--mut); font-size:11px; }
+  .cardx .t { font-weight:600; } .cardx .why { color:var(--waiting); font-size:11px; }
+  .empty { border:1px dashed var(--line); border-radius:8px; padding:10px; text-align:center; color:var(--mut); font-size:11px; margin-bottom:6px; }
+  .warn { border:1px solid color-mix(in srgb,var(--waiting) 45%,transparent); background:color-mix(in srgb,var(--waiting) 8%,transparent); border-radius:8px; padding:8px 10px; display:grid; gap:4px; font-size:12px; }
+  .info { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:8px 10px; display:grid; gap:4px; font-size:12px; }
+  .badge { border:1px solid var(--line); border-radius:999px; padding:0 8px; font-size:11px; color:var(--mut); }
+  .badge.w { border-color:color-mix(in srgb,var(--waiting) 55%,transparent); color:var(--waiting); }
+  .badge.ok { border-color:color-mix(in srgb,var(--ok) 55%,transparent); color:var(--ok); }
+  .dlg { border:1px solid var(--line); border-radius:12px; background:var(--card); padding:16px; max-width:640px; display:grid; gap:10px; }
+  .dlg h2 { margin:0; font-size:15px; } .dlg p { margin:0; }
+  .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; border:1px solid var(--line); border-radius:10px; padding:6px 8px; background:var(--bg); }
+  .row input[type=text] { width:12rem; } .row .sp { flex:1; }
+  .sw { width:30px; height:16px; border-radius:99px; background:var(--line); display:inline-block; position:relative; }
+  .sw.on { background:var(--acc); } .sw::after { content:''; position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:99px; background:#fff; } .sw.on::after { left:16px; }
+  .foot { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
+  .box { border:1px solid var(--line); border-radius:10px; background:var(--card); padding:10px 12px; display:grid; gap:8px; max-width:420px; font-size:12px; }
+  .box label { display:grid; gap:2px; } .box textarea { background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:4px 8px; font:inherit; min-height:56px; }
+  table { border-collapse:collapse; width:100%; font-size:12px; } th, td { text-align:left; border-top:1px solid var(--line); padding:5px 6px; vertical-align:top; } th { color:var(--mut); font-weight:400; border-top:0; }
+</style>
+</head>
+<body>
+<div class="tabs" id="tabs"></div>
+<div class="stage" id="stage"></div>
+<p class="mut" style="margin:0 16px 24px">Bản nháp. Mỗi tab là một trạng thái của cùng một thành phần: bảng Việc theo bộ cột của repo, hộp sửa cột, dòng "Việc ở trạng thái không có cột", dải quy tắc của cột đã ẩn, hộp "Quy tắc của cột", hộp chuyển đổi cột cũ và dòng "Quy tắc không chạy" trên thẻ. Bộ cột chỉ là cách hiển thị: tên, thứ tự, hiện hay ẩn của sáu trạng thái; không Việc nào đổi trạng thái.</p>
+<script>
+const g = (id) => document.getElementById(id);
+const card = (k, t, extra = '') => `<div class="cardx"><span class="k">${k}</span><span class="t">${t}</span><span class="mut">ikeTerm</span>${extra}</div>`;
+const col = (name, n, cards, mark = '') => `<div class="col"><h3>${name}${mark}<span class="n">${n}</span></h3>${cards || '<div class="empty">Chưa có.</div>'}</div>`;
+const head = (o = {}) => `<div class="bar"><span class="badge">Bảng</span><span class="badge">${o.repo || 'Mọi repo'}</span>
+  <button ${o.repo ? '' : 'disabled title="Chọn một repo của Việc để sửa cột."'}>Cột của repo…</button>${o.repo ? '' : '<span class="mut">Chọn một repo của Việc để sửa cột.</span>'}</div>`;
+const rows = (list) => list.map(([n, st, sh, fixed]) => `<div class="row"><input type="text" value="${n}" aria-label="Tên cột ${st}"><span class="mut">${st}</span><span class="sp"></span>
+  ${fixed ? `<span class="mut">${fixed}</span>` : `<label class="bar"><span class="sw ${sh ? 'on' : ''}"></span>Hiện</label>`}<button aria-label="Đưa cột lên">↑</button><button aria-label="Đưa cột xuống">↓</button></div>`).join('');
+const editor = (o = {}) => `<div class="dlg" role="dialog" aria-label="Cột của repo ikeTerm"><h2>Cột của repo ikeTerm</h2>
+  <p class="mut">Bộ cột lưu ở thư mục dữ liệu của ikeTerm trên máy Desktop này; một máy Desktop khác của cùng host có bộ cột riêng. Đổi tên, đổi thứ tự hay ẩn cột không đổi Việc nào.</p>
+  ${rows(o.rows || [['Chờ xếp', 'Chờ xếp', 0, 'Hiện theo nút Cột Chờ xếp'], ['Chưa giao', 'Chưa giao', 1], ['Đang làm', 'Đang làm', 1], ['Chờ duyệt', 'Chờ duyệt', 1], ['Xong', 'Xong', 1], ['Đã hủy', 'Đã hủy', 0, 'Hiện theo nút Đã hủy']])}
+  ${o.problem ? `<ul class="err" role="alert"><li>${o.problem}</li></ul>` : ''}
+  ${o.confirm ? `<div class="warn" role="alert"><b>Lưu bộ cột cho repo ikeTerm?</b><span>Không Việc nào đổi trạng thái. Bộ cột chỉ lưu trên máy Desktop này.</span>${o.confirm}</div>` : ''}
+  <div class="foot"><button style="margin-right:auto">Khôi phục bộ mẫu</button>${o.confirm ? '<button>Quay lại</button><button class="main">Xác nhận lưu</button>' : '<button>Hủy</button><button class="main" ' + (o.problem ? 'disabled' : '') + '>Lưu</button>'}</div></div>`;
+const hidden = (rule = '') => `<div class="info" data-testid="viec-hidden-line"><span>2 Việc ở trạng thái không có cột:
+  <button class="link">Đang làm · 2</button></span></div>`;
+const strip = `<div class="info" aria-label="Quy tắc của cột đã ẩn"><b>Quy tắc của cột đã ẩn</b><span class="mut">Cột Đang làm đang ẩn; quy tắc của nó vẫn chạy khi bạn chuyển một Việc vào Đang làm.</span>
+  <span class="bar"><span class="badge ok">Đang bật</span><button>Quy tắc của cột…</button></span></div>`;
+const ruleBox = (state, extra = '') => `<div class="box" role="dialog" aria-label="Quy tắc của cột Đang làm"><b>Quy tắc của cột Đang làm</b>
+  <span class="bar"><span class="badge ${state === 'Đang bật' ? 'ok' : 'w'}">${state}</span>${extra}</span>
+  <label>Workflow<input type="text" value="Sửa lỗi"></label>
+  <label>Chỉ dẫn của bạn (tối đa 8192 byte)<textarea>Sửa lỗi theo khóa của Việc, chạy thử, báo kết quả.</textarea></label>
+  <label>Số lần chạy tối đa mỗi giờ<input type="text" value="3"></label>
+  <span class="mut">Cần quyền và giới hạn thời gian hoặc chi phí trước khi duyệt.</span>
+  <span class="bar"><button>Lưu</button><button class="main">Duyệt</button><button>Tắt</button><button>Xóa</button></span></div>`;
+const S = {
+  'bảng: bộ cột của repo A': () => head({ repo: 'repo-a' }) + `<div class="board">${col('Việc chờ nhận', 1, card('VIEC-3', 'Thêm bộ lọc'))}${col('Đang làm', 2, card('VIEC-4', 'Sửa lỗi đăng nhập') + card('VIEC-5', 'Viết thử nghiệm'), '<span class="mark">● quy tắc</span>')}${col('Chờ duyệt', 0, '')}${col('Xong', 4, card('VIEC-1', 'Dựng khung'))}</div>`,
+  'bảng: repo B ẩn Xong': () => head({ repo: 'repo-b' }) + `<div class="board" style="grid-template-columns:repeat(3,minmax(10rem,1fr))">${col('Chưa giao', 1, card('VIEC-9', 'Cập nhật bản dịch'))}${col('Đang làm', 0, '')}${col('Chờ duyệt', 1, card('VIEC-8', 'Đổi biểu tượng'))}</div>`,
+  'bảng: Mọi repo (bộ mẫu)': () => head() + `<div class="board">${col('Chưa giao', 2, card('VIEC-3', 'Thêm bộ lọc') + card('VIEC-9', 'Cập nhật bản dịch'))}${col('Đang làm', 2, card('VIEC-4', 'Sửa lỗi đăng nhập') + card('VIEC-5', 'Viết thử nghiệm'))}${col('Chờ duyệt', 1, card('VIEC-8', 'Đổi biểu tượng'))}${col('Xong', 5, card('VIEC-1', 'Dựng khung'))}</div><p class="mut">Mọi repo dùng bộ mẫu cho mọi thẻ; không viết quy tắc hay sửa bộ cột ở đây.</p>`,
+  'cột đã ẩn: dòng + dải quy tắc': () => head({ repo: 'repo-a' }) + `<div class="board" style="grid-template-columns:repeat(3,minmax(10rem,1fr))">${col('Chưa giao', 1, card('VIEC-3', 'Thêm bộ lọc'))}${col('Chờ duyệt', 0, '')}${col('Xong', 4, card('VIEC-1', 'Dựng khung'))}</div>${hidden()}${strip}`,
+  'hộp sửa cột': () => editor(),
+  'hộp sửa cột: xác nhận lưu': () => editor({ confirm: '<span><b>Quy tắc ở cột Đang làm</b> vẫn chạy dù cột ẩn; nó hiện ở dải "Quy tắc của cột đã ẩn".</span>', rows: [['Chờ xếp', 'Chờ xếp', 0, 'Hiện theo nút Cột Chờ xếp'], ['Chưa giao', 'Chưa giao', 1], ['Đang làm', 'Đang làm', 0], ['Chờ duyệt', 'Chờ duyệt', 1], ['Xong', 'Xong', 1], ['Đã hủy', 'Đã hủy', 0, 'Hiện theo nút Đã hủy']] }),
+  'hộp sửa cột: lỗi': () => editor({ problem: 'Cần ít nhất một cột hiện trong Chưa giao, Đang làm, Chờ duyệt, Xong.' }),
+  'chưa có bộ cột riêng + đề nghị chuyển': () => head({ repo: 'repo-a' }) + `<div class="info" data-testid="viec-convert-offer"><span>Repo này còn bộ cột cũ của bảng ticket. Bảng Việc đang dùng bộ mẫu.</span><span class="bar"><button>Chuyển bộ cột cũ…</button></span></div><div class="board">${col('Chưa giao', 1, card('VIEC-3', 'Thêm bộ lọc'))}${col('Đang làm', 0, '')}${col('Chờ duyệt', 0, '')}${col('Xong', 0, '')}</div>`,
+  'hộp quy tắc của cột (F2)': () => `<div class="board" style="grid-template-columns:repeat(2,minmax(10rem,1fr))">${col('Đang làm', 1, card('VIEC-4', 'Sửa lỗi đăng nhập'), '<span class="mark">● quy tắc</span>')}${col('Chờ duyệt', 0, '')}</div>${ruleBox('Chờ duyệt')}`,
+  'hộp quy tắc: mất hiệu lực (fence)': () => ruleBox('Mất hiệu lực', '<span class="err">Quy tắc mất hiệu lực: host đã được rào, duyệt lại</span>'),
+  'thẻ: Quy tắc không chạy': () => `<div class="board" style="grid-template-columns:repeat(2,minmax(10rem,1fr))">${col('Đang làm', 1, card('VIEC-4', 'Sửa lỗi đăng nhập', '<span class="why">Quy tắc không chạy: hết lượt trong giờ</span>'))}${col('Chờ duyệt', 0, '')}</div>`,
+  'hộp chuyển đổi (F2)': () => `<div class="dlg" role="dialog" aria-label="Chuyển bộ cột cũ"><h2>Chuyển bộ cột cũ của repo ikeTerm</h2><p class="mut">Mỗi cột cũ được xử lý một lần, bạn xem từng cột trước khi xác nhận. Tracker không còn tự khởi chạy việc nào.</p>
+  <table><tr><th>Cột cũ</th><th>Thành</th><th>Lý do</th></tr>
+  <tr><td>Đang làm</td><td>Cột Đang làm</td><td class="mut">giữ tên và thứ tự</td></tr>
+  <tr><td>Chờ review</td><td>Không chuyển</td><td class="mut">cột thứ hai cùng vai trò Chờ duyệt</td></tr>
+  <tr><td>Từ tracker</td><td>Không chuyển</td><td class="mut">không có vai trò; trạng thái tracker "In QA", việc xử lý: gõ chỉ dẫn</td></tr>
+  <tr><td>Xong</td><td>Cột Xong</td><td class="mut">giữ tên và thứ tự</td></tr>
+  <tr><td>Chưa giao</td><td>Cột Chưa giao, ẩn</td><td class="mut">không có cột cũ cho trạng thái này</td></tr></table>
+  <div class="foot"><button>Đóng</button><button class="main">Xác nhận chuyển</button></div></div>`,
+  'đang đọc / host chưa sẵn sàng / lỗi': () => `<div class="mut">Đang đọc…</div><div class="warn" role="alert">Host chưa sẵn sàng. Các thẻ là lần đọc cuối; chưa ghi được gì cho tới khi host trả lời.</div><div class="err">Chưa đọc được quy tắc của cột: host không trả lời</div>`,
+};
+function pick(k) { g('stage').innerHTML = S[k](); document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === k))); }
+for (const k in S) { const b = document.createElement('button'); b.dataset.k = k; b.textContent = k; b.onclick = () => pick(k); g('tabs').append(b); }
+pick('bảng: bộ cột của repo A');
+</script>
+</body>
+</html>
