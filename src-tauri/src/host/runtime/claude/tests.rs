@@ -14,7 +14,7 @@ fn request(prompt: &str) -> RunRequest {
 #[test]
 fn the_command_has_the_flags_of_a_headless_run_and_the_prompt_is_not_in_the_arguments() {
     let spec = build(&launcher(), &request("a private prompt")).unwrap();
-    for flag in ["-p", "--output-format", "stream-json", "--verbose", "--session-id", "--permission-mode", "default"] {
+    for flag in ["-p", "--output-format", "stream-json", "--verbose", "--session-id", "--permission-mode", "dontAsk"] {
         assert!(spec.args.iter().any(|a| a == flag), "{flag} in {:?}", spec.args);
     }
     assert!(!spec.args.iter().any(|a| a.contains("private")), "the prompt is on stdin, not where `ps` shows it");
@@ -71,7 +71,9 @@ fn a_run_goes_on_with_resume_and_carries_its_model_tools_and_limits() {
     assert_eq!(after("--effort")[0], "low");
     assert!(!build(&launcher(), &request("p")).unwrap().args.iter().any(|x| x == "--effort"), "no effort asked, no flag");
     assert_eq!(after("--permission-mode")[0], "acceptEdits");
-    assert_eq!(&after("--allowedTools")[..2], ["Read", "Bash(git log:*)"]);
+    // IKE-335: the bare `Read` is not an argument of `--allowedTools` at any level; the other rules are
+    assert_eq!(after("--allowedTools")[0], "Bash(git log:*)");
+    assert!(after("--allowedTools")[1].starts_with("--"), "{a:?}");
     assert_eq!(after("--disallowedTools")[0], "WebFetch");
     assert_eq!((after("--max-turns")[0].as_str(), after("--max-budget-usd")[0].as_str()), ("7", "0.5"));
 }
@@ -93,6 +95,216 @@ fn a_schema_goes_to_claude_as_json_schema_and_one_that_is_not_json_is_refused() 
         req.json_schema = Some(bad);
         assert!(matches!(build(&launcher(), &req), Err(RuntimeError::Invalid(_))));
     }
+}
+
+/// The names after `flag` up to the next flag.
+fn values_of(args: &[String], flag: &str) -> Vec<String> {
+    args.iter().position(|x| x == flag).map(|i| args[i + 1..].iter().take_while(|x| !x.starts_with("--")).cloned().collect()).unwrap_or_default()
+}
+
+fn words(w: &[&str]) -> Vec<String> {
+    w.iter().map(|x| x.to_string()).collect()
+}
+
+/// IKE-335 AC3: no Read, Grep or Glob rule, bare or with a path, reaches `--allowedTools`, at the read-only level, at the edit level and
+/// for a Grant that names a path; the others stay; a list that is empty after the cut writes no flag; a proposal's `--tools` stays.
+#[test]
+fn no_read_grep_or_glob_allow_rule_reaches_the_arguments_at_any_level() {
+    let levels = [
+        ("read-only", None, words(&["Read", "Grep", "Glob"])),
+        ("edit", Some("acceptEdits"), words(&["Read", "Grep", "Glob", "Edit", "Write", "Bash(git status:*)"])),
+        ("a grant with a path", Some("acceptEdits"), words(&["Read(//x/**)", "Grep(//x)", "Glob(//x/**)", "Bash(ls:*)"])),
+    ];
+    for (name, mode, allow) in levels {
+        let mut req = request("p");
+        req.permissions = Permissions { mode: mode.map(String::from), allow: allow.clone(), deny: words(&["WebFetch"]) };
+        let a = build(&launcher(), &req).unwrap().args;
+        let allowed = values_of(&a, "--allowedTools");
+        assert!(allowed.iter().all(|t| sandbox::read_tool(t).is_none()), "{name}: {allowed:?}");
+        let kept: Vec<String> = allow.into_iter().filter(|t| sandbox::read_tool(t).is_none()).collect();
+        assert_eq!(allowed, kept, "{name}: every other rule stays, in order");
+        assert_eq!(a.iter().any(|x| x == "--allowedTools"), !kept.is_empty(), "{name}: an empty list writes no flag");
+        assert_eq!(values_of(&a, "--disallowedTools"), ["WebFetch"], "{name}");
+    }
+    // a proposal's tool list is not a permission: `--tools Read Grep Glob` stays
+    let mut req = request("p");
+    req.tools_only = true;
+    req.permissions.allow = words(&["Read", "Grep", "Glob"]);
+    let a = build(&launcher(), &req).unwrap().args;
+    assert_eq!(values_of(&a, "--tools"), ["Read", "Grep", "Glob"]);
+    assert!(!a.iter().any(|x| x == "--allowedTools"));
+    // a name that is not valid is still refused, also one that is cut
+    req.permissions.allow = vec!["Read(\u{7})".into()];
+    assert!(matches!(build(&launcher(), &req), Err(RuntimeError::Invalid(_))));
+}
+
+/// IKE-335 review: Claude Code takes `--allowedTools` and `--disallowedTools` as comma or space separated lists. An entry with a separator
+/// outside its parentheses (or parentheses that do not close) is refused, at every level, so a second rule cannot ride in one entry: the grant
+/// words and an extension's `Bash(...)` pattern, which pass `plain`, are such entries.
+#[test]
+fn a_permission_entry_with_a_separator_outside_its_parentheses_is_refused_at_every_level() {
+    let bad = ["Bash(a(b),Read(//x/**),c)", "Bash(a(b) Read(//x/**))", "Edit(//x(y)/**)", "Bash((a))", "Bash(a(b)", "Bash(ls),Read(//Users/**)", "Edit Read", "Bash(ls) Read(//x/**)", "Read,Grep", "Bash(ls,Read(//x)", "Bash(ls))", " Read", "Glob(//x/**) "];
+    for mode in [None, Some("default"), Some("acceptEdits"), Some("plan")] {
+        for entry in bad {
+            for (allow, deny) in [(vec![entry.to_string()], vec![]), (vec!["Read".into(), entry.to_string()], vec!["WebFetch".into()])] {
+                let mut req = request("p");
+                req.permissions = Permissions { mode: mode.map(String::from), allow, deny };
+                assert!(matches!(build(&launcher(), &req), Err(RuntimeError::Invalid(_))), "{mode:?} {entry:?}");
+            }
+            // a deny entry is not judged: a split deny only adds denies
+            let mut req = request("p");
+            req.permissions = Permissions { mode: mode.map(String::from), allow: vec![], deny: vec![entry.to_string()] };
+            assert!(build(&launcher(), &req).is_ok(), "{mode:?} deny {entry:?}");
+        }
+    }
+    // a command pattern an extension may ask for (`workflow::command_pattern`: `Bash(` ... `)`) with a second rule inside it
+    let mut req = request("p");
+    req.permissions = Permissions { mode: Some("acceptEdits".into()), allow: vec!["Bash(ls),Read(//Users/**)".into()], deny: vec![] };
+    assert!(matches!(build(&launcher(), &req), Err(RuntimeError::Invalid(_))));
+    // one rule each stays: spaces inside parentheses are the rule's own
+    req.permissions.allow = vec!["Bash(git log:*)".into(), "Bash(echo \"a b\")".into(), "mcp__x__y".into(), "Edit(src/**)".into()];
+    assert!(build(&launcher(), &req).is_ok());
+    // the refusal says the tool only, never the rest of the rule
+    let mut req = request("p");
+    req.permissions.allow = vec!["Bash(secret-word(b),Read(//x/**))".into()];
+    let e = build(&launcher(), &req).unwrap_err().to_string();
+    assert!(e.contains("Bash") && !e.contains("secret-word") && !e.contains("//x"), "{e}");
+    assert!(sandbox::one_rule("Bash(git log:*)") && sandbox::one_rule("Edit") && !sandbox::one_rule("Bash(a(b))") && !sandbox::one_rule("a)") && !sandbox::one_rule("Bash(a)(b)"));
+    // and a split entry is seen by the cut too
+    assert_eq!((sandbox::read_tool("Bash(ls),Read(//x)"), sandbox::read_tool("Edit Grep"), sandbox::read_tool("Bash(ls Read)")), (Some("Read"), Some("Grep"), None));
+}
+
+/// IKE-335 (measured: an `Edit(//outside/**)` allow rule opens Read, Grep and Glob of that path): a request's allow rule for Edit, MultiEdit or
+/// NotebookEdit with a path in parentheses that is not provably inside the run's folder is refused, at every mode, naming the tool and never
+/// the path; a bare `Edit` (measured: it opens nothing outside), a relative path and a path of the run's own folder stay.
+#[test]
+fn an_edit_allow_rule_with_a_path_outside_the_run_folder_is_refused_and_the_run_folder_and_bare_edit_stay() {
+    let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+    let sibling = format!("//{}-sibling/**", cwd.trim_start_matches('/'));
+    let outside = ["Edit(//Users/x-secret/**)", "MultiEdit(//other-secret/**)", "NotebookEdit(//other-secret/a.ipynb)", "Edit(~/x-secret/**)", "Edit(../x-secret/**)", "Edit(src/../../x-secret)", "Edit(/x-secret/**)", "Edit()", "Edit(C:\\x-secret)", &format!("Edit({sibling})"), &format!("Edit(//{}/../x-secret)", cwd.trim_start_matches('/'))];
+    for mode in [None, Some("acceptEdits"), Some("plan")] {
+        for rule in outside {
+            let mut req = request("p");
+            req.permissions = Permissions { mode: mode.map(String::from), allow: vec!["Bash(ls:*)".into(), rule.to_string()], deny: vec![] };
+            let e = build(&launcher(), &req).err().unwrap_or_else(|| panic!("{mode:?} {rule}: refused"));
+            assert!(matches!(&e, RuntimeError::Invalid(m) if (m.contains("Edit") || m.contains("NotebookEdit")) && !m.contains("secret")), "{rule}: {e}");
+        }
+    }
+    // the same rule in a split entry, and in `--tools` mode (a proposal)
+    let mut req = request("p");
+    req.permissions.allow = vec!["Bash(ls),Edit(//other-secret/**)".into()];
+    assert!(build(&launcher(), &req).is_err());
+    req.tools_only = true;
+    req.permissions.allow = vec!["Edit(//other-secret/**)".into()];
+    assert!(build(&launcher(), &req).is_err());
+    // kept: bare Edit, relative paths, the run's own folder (written; the real path is accepted too)
+    let mut kept = vec!["Edit".to_string(), "MultiEdit".into(), "Edit(src/**)".into(), "Edit(./x.rs)".into(), "NotebookEdit(docs/a.ipynb)".into()];
+    if cfg!(unix) {
+        kept.push(format!("Edit(//{}/**)", cwd.trim_start_matches('/')));
+        kept.push(format!("Edit(//{})", cwd.trim_start_matches('/')));
+    }
+    let mut req = request("p");
+    req.permissions = Permissions { mode: Some("acceptEdits".into()), allow: kept.clone(), deny: vec![] };
+    let a = build(&launcher(), &req).unwrap().args;
+    assert_eq!(values_of(&a, "--allowedTools"), kept, "every one of them is passed on");
+}
+
+/// IKE-335 C1b: a request with no mode, or `default`, runs in `dontAsk`; `acceptEdits`, `plan` and `manual` stay; `auto` and
+/// `bypassPermissions` are refused, and a mode Claude Code does not have is too.
+#[test]
+fn a_run_with_no_mode_or_default_runs_in_dont_ask_and_auto_is_refused() {
+    let mode_of = |m: Option<&str>| {
+        let mut req = request("p");
+        req.permissions.mode = m.map(String::from);
+        build(&launcher(), &req).map(|s| values_of(&s.args, "--permission-mode"))
+    };
+    for m in [None, Some("default"), Some("dontAsk")] {
+        assert_eq!(mode_of(m).unwrap(), ["dontAsk"], "{m:?}");
+    }
+    for m in ["acceptEdits", "plan", "manual"] {
+        assert_eq!(mode_of(Some(m)).unwrap(), [m]);
+    }
+    for m in ["auto", "bypassPermissions", "nothing"] {
+        assert!(matches!(mode_of(Some(m)), Err(RuntimeError::Invalid(_))), "{m}");
+    }
+}
+
+/// IKE-335 AC8: `--strict-mcp-config` once, after the `tools_only` / `mcp_config` branch, for a step run, a plain run and a proposal; with the
+/// request's own config it is the one `--mcp-config`; a proposal that carries a config still gets none.
+#[test]
+fn strict_mcp_config_is_in_every_headless_run_once_and_a_proposal_gets_no_mcp_config() {
+    const MCP: &str = r#"{"mcpServers":{"t":{"type":"http","url":"https://x.example.com"}}}"#;
+    let count = |a: &[String], f: &str| a.iter().filter(|x| *x == f).count();
+    let plain = request("p");
+    let mut step = request("p");
+    step.mcp_config = Some(MCP.into());
+    let mut proposal = request("p");
+    proposal.tools_only = true;
+    proposal.permissions.allow = words(&["Read"]);
+    let mut proposal_with = proposal.clone();
+    proposal_with.mcp_config = Some(MCP.into());
+    for (name, req, mcp) in [("plain", &plain, 0), ("step", &step, 1), ("proposal", &proposal, 0), ("proposal with a config", &proposal_with, 0)] {
+        let a = build(&launcher(), req).unwrap().args;
+        assert_eq!(count(&a, "--strict-mcp-config"), 1, "{name}: {a:?}");
+        assert_eq!(count(&a, "--mcp-config"), mcp, "{name}: {a:?}");
+        // after the branch: the flag is the last of its group, and the request's own config is right before it
+        let i = a.iter().position(|x| x == "--strict-mcp-config").unwrap();
+        if mcp == 1 {
+            assert_eq!(a[i - 1], MCP, "the config sits right before the flag");
+        }
+    }
+}
+
+/// IKE-335 AC15: a `--settings` over 64 KiB goes by file (every system), a small one inline (except on Windows).
+#[test]
+fn a_settings_value_over_64_kib_goes_by_file_on_every_system() {
+    let args = |n: usize| vec!["claude".to_string(), "--settings".into(), format!("{{\"x\":\"{}\"}}", "a".repeat(n))];
+    assert!(sandbox::needs_file(&args(64 * 1024 + 1)));
+    assert_eq!(sandbox::needs_file(&args(100)), cfg!(windows));
+    assert!(!sandbox::needs_file(&words(&["claude"])) || cfg!(windows), "no --settings, nothing to spill");
+}
+
+/// IKE-335 AC15, through a real start: a data folder of the host with a thousand files makes rules over 64 KiB, and the run's `--settings`
+/// is the file of the run on every system, gone when the run ended.
+#[test]
+fn a_run_whose_rules_pass_64_kib_gets_its_settings_by_file() {
+    let d = std::env::temp_dir().join(format!("ikc-spill-big-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let data = d.join("data");
+    let home = std::env::temp_dir().join(format!("ikc-big-home-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    for i in 0..1000 {
+        std::fs::write(data.join(format!("file-with-a-long-name-so-the-rules-are-many-{i}")), "x").unwrap();
+    }
+    sandbox::home_for_tests(&data, Some(std::fs::canonicalize(&home).unwrap()));
+    let (program, out) = npm_style_claude(&d);
+    let runs = data.join("runs");
+    let adapter = ClaudeAdapter::with_launcher(Launcher { program, lead: vec![] }, Some(runs.clone())).with_data_dir(data.clone());
+    struct Ended(std::sync::atomic::AtomicBool);
+    impl RunSink for Ended {
+        fn event(&self, e: RunEvent) {
+            if matches!(e, RunEvent::Finished { .. }) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+    let sink = Arc::new(Ended(Default::default()));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(adapter));
+    registry.start("claude", RunRequest::new("ex-big", &d.to_string_lossy(), "p", RunMode::Headless), sink.clone()).unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    while !sink.0.load(std::sync::atomic::Ordering::SeqCst) {
+        assert!(Instant::now() < end, "the run did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let value = &got[got.iter().rposition(|a| a == "--settings").expect("--settings") + 1];
+    assert_eq!(Path::new(value), settings_path(&runs, "ex-big"), "a guard over 64 KiB is named by its file");
+    assert!(!Path::new(value).exists(), "gone when the run ended");
+    sandbox::home_for_tests(&data, None);
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
@@ -120,6 +332,10 @@ fn a_host_runs_settings_reach_an_npm_installed_claude() {
     let _ = std::fs::remove_dir_all(&d);
     let data = d.join("data");
     std::fs::create_dir_all(&data).unwrap();
+    // a temporary home (through the seam): the machine's own home holds ikeTerm folders whose rules alone pass 64 KiB
+    let home = std::env::temp_dir().join(format!("ikc-spill-home-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    sandbox::home_for_tests(&data, Some(std::fs::canonicalize(&home).unwrap()));
     let (program, out) = npm_style_claude(&d);
     let runs = data.join("runs");
     let adapter = ClaudeAdapter::with_launcher(Launcher { program, lead: vec![] }, Some(runs.clone())).with_data_dir(data.clone());
@@ -148,8 +364,11 @@ fn a_host_runs_settings_reach_an_npm_installed_claude() {
     } else {
         let v: Value = serde_json::from_str(value).unwrap();
         assert!(v["sandbox"].is_object() && v["permissions"]["deny"].to_string().contains("Read(//"), "{v}");
+        assert!(v["permissions"]["allow"].to_string().contains("Read(//"), "the run's own folder is an allow rule in the settings: {v}");
     }
+    sandbox::home_for_tests(&data, None);
     let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
@@ -431,6 +650,16 @@ mod process {
         Timing { exit_grace: Duration::from_millis(600), step: Duration::from_millis(500) }
     }
 
+    /// A temporary home for the headless runs of the host whose data folder is `data` (through the seam), outside the run's folder: the machine's
+    /// own home and its `~/.claude` files are not read. The data folder is made first (the seam is keyed by its real path).
+    fn home_for(data: &Path) {
+        std::fs::create_dir_all(data).unwrap();
+        let name = data.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let home = std::env::temp_dir().join(format!("ikc-home-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        sandbox::home_for_tests(data, std::fs::canonicalize(&home).ok());
+    }
+
     fn req_in(d: &Path, prompt: &str) -> RunRequest {
         RunRequest::new("ex-p", &d.to_string_lossy(), prompt, RunMode::Headless)
     }
@@ -440,6 +669,7 @@ mod process {
     fn a_run_of_the_host_gets_the_sandbox_settings_last() {
         let d = dir("fence");
         let script = format!(r#"for a; do last2=$prev; prev=$a; done; printf '%s\n%s' "$last2" "$prev" > "{d}/args"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
+        home_for(&d.join("data"));
         let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(d.join("data")), req_in(&d, "p"));
         assert!(started.is_ok());
         sink.wait(20);
@@ -457,6 +687,7 @@ mod process {
         envallow::tests::stub_gh_on_path();
         let d = dir("no-gh-token");
         let script = format!(r#"env > "{d}/env"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
+        home_for(&d.join("data"));
         let (sink, started) = run(ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(d.join("data")), req_in(&d, "p"));
         assert!(started.is_ok());
         sink.wait(20);
@@ -471,7 +702,7 @@ mod process {
     fn a_run_that_would_not_be_fenced_is_refused_when_the_user_wants_fenced_runs_only() {
         let d = dir("only-fenced");
         let data = d.join("data");
-        std::fs::create_dir_all(&data).unwrap();
+        home_for(&data);
         let script = format!(r#"touch "{d}/ran"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
         let adapter = || ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(data.clone());
         sandbox::set(&data, &crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: true, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
@@ -504,14 +735,13 @@ mod process {
         req.env.insert("HOME".into(), "/".into());
         req.env.insert("XDG_CONFIG_HOME".into(), d.to_string_lossy().into_owned());
         req.env_remove.push("HOME".into());
+        // a temporary home (through the seam), a sibling of the run's folder and not the machine's: the run is fenced the same on every machine
+        let tmp_home = std::fs::canonicalize(dir("git-env-home")).unwrap();
+        sandbox::home_for_tests(&data, Some(tmp_home.clone()));
         let st = sandbox::run_state(&data);
-        let would = sandbox::settings(&data, &sandbox::RunFolders::of(&d.to_string_lossy(), None, &BTreeMap::new()), &st);
+        let would = sandbox::headless(&data, &sandbox::RunFolders::of(&d.to_string_lossy(), None, &BTreeMap::new()), &st);
         let (sink, started) = run(adapter(), req);
-        if let Err(e) = would {
-            // this machine's home is one the fence refuses (none, or the check fails): the run is refused alike, never started unfenced
-            assert!(matches!(&started, Err(RuntimeError::Unavailable(w)) if *w == e), "{e}");
-            return;
-        }
+        assert!(would.is_ok(), "the temporary home is one the fence takes: {:?}", would.err());
         assert!(started.is_ok(), "{:?}", started.err());
         sink.wait(20);
         let out = std::fs::read_to_string(d.join("env")).unwrap();
@@ -548,7 +778,9 @@ mod process {
             assert!(matches!(&started, Err(RuntimeError::Unavailable(why)) if why.contains('/')), "{:?}", started.err());
             assert!(!d.join("env").exists(), "claude was never started");
         }
+        sandbox::home_for_tests(&data, None);
         let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&tmp_home);
     }
 
     /// The Settings list reaches the process of a run, and without it the variable is not there (IKE-272).
@@ -557,7 +789,7 @@ mod process {
         let leaked = envallow::tests::leaked_name();
         let d = dir("env-extra");
         let data = d.join("data");
-        std::fs::create_dir_all(&data).unwrap();
+        home_for(&data);
         let script = format!(r#"env > "{d}/env"; printf '%s\n' '{INIT}'; exit 0"#, d = d.display());
         let adapter = || ClaudeAdapter::with_launcher(fake(&script), None).with_timing(quick()).with_data_dir(data.clone());
         let listing = || std::fs::read_to_string(d.join("env")).unwrap();

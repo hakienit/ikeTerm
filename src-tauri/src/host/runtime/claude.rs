@@ -205,20 +205,50 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         args.extend(["--effort".into(), e.clone()]);
     }
     // Permissions are set before the run. Nothing said is `default`: what needs approval is refused, and told.
-    let mode = req.permissions.mode.as_deref().unwrap_or("default");
+    // IKE-335: `dontAsk` for what is unset or `default`, so Claude Code itself refuses a read no rule names (the read-only level and a child's
+    // default ceiling); `auto` is refused: there a classifier, not a rule, decides an outside read (measured: reached)
+    let mode = match req.permissions.mode.as_deref() {
+        None | Some("default") => "dontAsk",
+        Some(m) => m,
+    };
     if mode == "bypassPermissions" {
         return Err(RuntimeError::Invalid("a run does not bypass permissions".into()));
+    }
+    if mode == "auto" {
+        return Err(RuntimeError::Invalid(crate::lang::tr("lần chạy không dùng chế độ tự duyệt", "a run does not use the automatic approval mode")));
     }
     if !PERMISSION_MODES.contains(&mode) {
         return Err(RuntimeError::Invalid(format!("permission mode {mode:?} is not one Claude Code has")));
     }
     args.extend(["--permission-mode".into(), mode.into()]);
-    for (flag, tools) in [("--allowedTools", &req.permissions.allow), ("--disallowedTools", &req.permissions.deny)] {
+    // IKE-335: no Read, Grep or Glob allow rule, bare or with a path, at any level: a bare name has no path. What a run reads outside its
+    // folder is named by path rules in the host's `--settings` (`sandbox::headless`). `req.permissions.allow` itself is kept (`--tools`).
+    let allowed: Vec<String> = req.permissions.allow.iter().filter(|t| sandbox::read_tool(t).is_none()).cloned().collect();
+    // the run's folder as written and as a real path: an `Edit` allow rule for it opens nothing outside
+    let cwd = (PathBuf::from(&req.cwd), std::fs::canonicalize(&req.cwd).unwrap_or_else(|_| PathBuf::from(&req.cwd)));
+    for t in req.permissions.allow.iter().chain(&req.permissions.deny) {
+        plain(t, "a tool name", 200)?;
+        // Claude Code takes each of these flags as a comma or space separated list: an entry with a separator outside its parentheses could
+        // carry a second rule (`Bash(ls),Read(//x/**)`, `Edit Read`) past the cut above. A grant word and an extension's command pattern
+        // pass `plain`, so the refusal is here, for every entry, whatever its level.
+        // measured (IKE-335): an `Edit` allow rule with a path opens Read, Grep and Glob of that path; refused, like a Read allow rule, unless
+        // the path is inside the run's folder. A bare `Edit` carries no path and stays.
+        if req.permissions.allow.contains(t)
+            && let Some(tool) = sandbox::outside_edit_rule(t, &[cwd.0.as_path(), cwd.1.as_path()])
+        {
+            return Err(RuntimeError::Invalid(crate::lang::tr(
+                format!("một quy tắc cho phép {tool} có đường dẫn ngoài thư mục lần chạy"),
+                format!("an allow rule for {tool} names a path outside the run's folder"),
+            )));
+        }
+        // an allow entry that is not one rule could carry a second (`Bash(a(b),Read(//x/**),c)`); a split deny only adds denies, so deny is not checked
+        if req.permissions.allow.contains(t) && !sandbox::one_rule(t) {
+            return Err(RuntimeError::Invalid(sandbox::not_one_rule_text(t)));
+        }
+    }
+    for (flag, tools) in [("--allowedTools", &allowed), ("--disallowedTools", &req.permissions.deny)] {
         if tools.is_empty() {
             continue;
-        }
-        for t in tools {
-            plain(t, "a tool name", 200)?;
         }
         args.push(flag.into());
         args.extend(tools.iter().cloned());
@@ -243,13 +273,14 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
     if req.tools_only {
         args.push("--tools".into());
         args.extend(req.permissions.allow.iter().cloned());
-        args.push("--strict-mcp-config".into());
     } else if let Some(cfg) = &req.mcp_config {
         if cfg.len() > 64 * 1024 || serde_json::from_str::<Value>(cfg).is_err() {
             return Err(RuntimeError::Invalid("the MCP configuration is not JSON, or over 64 KiB".into()));
         }
-        args.extend(["--mcp-config".into(), cfg.clone(), "--strict-mcp-config".into()]);
+        args.extend(["--mcp-config".into(), cfg.clone()]);
     }
+    // IKE-335: once, for every run: only the servers the request names (a step's, through `--mcp-config`), never the owner's own
+    args.push("--strict-mcp-config".into());
     if let Some(n) = req.limits.max_turns {
         args.extend(["--max-turns".into(), n.to_string()]);
     }
@@ -490,7 +521,7 @@ fn note_path(dir: &Path, execution: &str) -> PathBuf {
     dir.join(format!("{execution}.json"))
 }
 
-/// Windows: where the `--settings` of a run are written (`sandbox::spill`); gone when the run ends.
+/// Where the `--settings` of a run are written when they go by file (`sandbox::needs_file`: Windows, or over 64 KiB); gone when the run ends.
 fn settings_path(dir: &Path, execution: &str) -> PathBuf {
     dir.join(format!("{execution}.settings.json"))
 }
@@ -792,16 +823,19 @@ impl RuntimeAdapter for ClaudeAdapter {
             }
             let mut run = sandbox::RunFolders::of(&spec.cwd, req.git_common.as_deref(), &spec.env);
             run.go_cache = go.clone();
-            let guard = sandbox::settings(dir, &run, st).map_err(|e| {
+            let guard = sandbox::headless(dir, &run, st).map_err(|e| {
                 drop_go(&go);
                 RuntimeError::Unavailable(e)
             })?;
             sandbox::log_skipped(&req.execution, &run, &guard);
             spec.args.extend(["--settings".into(), guard.to_string()]);
-            if cfg!(windows)
+            if sandbox::needs_file(&spec.args)
                 && let Some(runs) = &self.state_dir
             {
-                sandbox::spill(&mut spec.args, &settings_path(runs, &req.execution)).map_err(RuntimeError::Spawn)?;
+                sandbox::spill(&mut spec.args, &settings_path(runs, &req.execution)).map_err(|e| {
+                    drop_start(Some(runs), &req.execution, &go);
+                    RuntimeError::Spawn(e)
+                })?;
             }
         }
         let max = Duration::from_secs(req.limits.max_seconds.filter(|s| *s > 0).unwrap_or(DEFAULT_MAX_SECONDS));
@@ -828,13 +862,30 @@ impl RuntimeAdapter for ClaudeAdapter {
                 }
                 }
             })
-            .map_err(|e| RuntimeError::Spawn(e.to_string()))?;
+            .map_err(|e| {
+                drop_start(self.state_dir.as_deref(), &req.execution, &go);
+                RuntimeError::Spawn(e.to_string())
+            })?;
         match started.recv() {
             Ok(Ok(())) => Ok(Arc::new(Handle { cancelled })),
-            Ok(Err(e)) => Err(RuntimeError::Spawn(format!("claude could not be started: {e}"))),
-            Err(_) => Err(RuntimeError::Spawn("claude could not be started".into())),
+            Ok(Err(e)) => {
+                drop_start(self.state_dir.as_deref(), &req.execution, &go);
+                Err(RuntimeError::Spawn(format!("claude could not be started: {e}")))
+            }
+            Err(_) => {
+                drop_start(self.state_dir.as_deref(), &req.execution, &go);
+                Err(RuntimeError::Spawn("claude could not be started".into()))
+            }
         }
     }
+}
+
+/// A start that failed after the run's files were made: its `--settings` file and its Go cache are removed.
+fn drop_start(state_dir: Option<&Path>, execution: &str, go: &Option<PathBuf>) {
+    if let Some(dir) = state_dir {
+        let _ = std::fs::remove_file(settings_path(dir, execution));
+    }
+    drop_go(go);
 }
 
 /// The run's own Go build cache, gone with the run.

@@ -344,10 +344,13 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, f
             RuntimeError::Invalid(e)
         })?;
     }
-    // Windows: the settings go by file, as for a headless run
-    let spilled = adapter.state_dir.as_deref().filter(|_| cfg!(windows) && adapter.data_dir.is_some()).map(|runs| super::settings_path(runs, &req.execution));
+    // Windows, or settings over 64 KiB (the rules of every ikeTerm folder): the settings go by file, as for a headless run
+    let spilled = adapter.state_dir.as_deref().filter(|_| super::sandbox::needs_file(&spawn.argv) && adapter.data_dir.is_some()).map(|runs| super::settings_path(runs, &req.execution));
     if let Some(f) = &spilled {
-        super::sandbox::spill(&mut spawn.argv, f).map_err(RuntimeError::Spawn)?;
+        super::sandbox::spill(&mut spawn.argv, f).map_err(|e| {
+            super::drop_go(&go);
+            RuntimeError::Spawn(e)
+        })?;
     }
     // Windows: a `claude.cmd` reads its arguments through cmd.exe, whose quoting the terminal's does not follow
     if let Err(why) = batch_safe(&spawn.argv) {
@@ -371,6 +374,7 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, f
     let cancelled = Arc::new(AtomicBool::new(false));
     let (flag, session, execution, runs, host, step) = (cancelled.clone(), spawn.session.clone(), req.execution.clone(), adapter.runs.clone(), sessions.clone(), adapter.timing.step);
     let poll = step.min(Duration::from_millis(200));
+    let (spilled_t, go_t) = (spilled.clone(), go.clone());
     std::thread::Builder::new()
         .name(format!("claude-session-{execution}"))
         .spawn(move || {
@@ -385,13 +389,22 @@ pub fn start(adapter: &ClaudeAdapter, req: RunRequest, sink: Arc<dyn RunSink>, f
                 }
             };
             runs.0.lock().unwrap().remove(&execution);
+            if let Some(f) = &spilled_t {
+                let _ = std::fs::remove_file(f);
+            }
+            super::drop_go(&go_t);
+            sink.event(RunEvent::Finished { outcome: end, result: None, exit_code: code });
+        })
+        .map_err(|e| {
+            // the session is running and its supervisor is not: stop it, and drop what the run made
+            adapter.runs.0.lock().unwrap().remove(&req.execution);
+            sessions.kill(&spawn.session);
             if let Some(f) = &spilled {
                 let _ = std::fs::remove_file(f);
             }
             super::drop_go(&go);
-            sink.event(RunEvent::Finished { outcome: end, result: None, exit_code: code });
-        })
-        .map_err(|e| RuntimeError::Spawn(e.to_string()))?;
+            RuntimeError::Spawn(e.to_string())
+        })?;
     Ok(Arc::new(Handle { sessions, session: spawn.session, cancelled }))
 }
 
@@ -606,16 +619,21 @@ mod tests {
         assert!(sink.1.lock().unwrap().is_none());
     }
 
-    /// IKE-274 (AC11): a session's `--settings` hold the fence a headless run of the same folder and account gets, the layer B rules of
-    /// the account the session gets, and the same git variables.
+    /// IKE-274 (AC11), IKE-335 (AC7, AC10): a session's `--settings` hold the fence a headless run of the same folder and account gets, the
+    /// layer B rules of the account the session gets, the rules of every ikeTerm folder of home, and the same git variables; none of a headless
+    /// run's allow rules or extra-folder rules of the account's settings (Q2), and the mode of the command is not changed. A temporary home
+    /// and account, through the seam: the real home is not read.
     #[test]
     fn an_interactive_run_gets_the_fence_and_the_git_variables_of_a_headless_run() {
         let d = std::env::temp_dir().join(format!("ikint-fence-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("data")).unwrap();
-        std::fs::create_dir_all(d.join("work")).unwrap();
+        for f in ["data", "work", "home/.iketerm-dev", "extra", "acct"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
         let d = std::fs::canonicalize(&d).unwrap();
-        let (data, work, acct) = (d.join("data"), d.join("work"), d.join("acct"));
+        let (data, work, acct, home) = (d.join("data"), d.join("work"), d.join("acct"), d.join("home"));
+        std::fs::write(acct.join("settings.json"), serde_json::json!({ "permissions": { "additionalDirectories": [d.join("extra")] } }).to_string()).unwrap();
+        super::super::sandbox::home_for_tests(&data, Some(home.clone()));
         let t = Arc::new(Terminals::default());
         let launcher = Launcher { program: "claude".into(), lead: vec![] };
         let a = ClaudeAdapter::with_launcher(launcher, None).with_sessions(t.clone(), Some(data.clone()), Some("/bin/iketerm".into()));
@@ -629,19 +647,11 @@ mod tests {
         let started = a.start(req, Arc::new(Collect::default()));
         let env: std::collections::BTreeMap<String, String> = [("CLAUDE_CONFIG_DIR".to_string(), acct.to_string_lossy().into_owned())].into();
         let st = super::super::sandbox::run_state(&data);
-        // a home this machine's fence cannot take (none, or one the check refuses) refuses both alike
         let mut of = super::super::sandbox::RunFolders::of(&work.to_string_lossy(), None, &env);
         // the run's own Go cache is new each run: the one the session got
         of.go_cache = t.spawned.lock().unwrap().first().and_then(|s| s.env.get("GOCACHE")).map(PathBuf::from);
-        let want = match super::super::sandbox::settings(&data, &of, &st) {
-            Ok(v) => v,
-            Err(e) => {
-                assert!(matches!(started, Err(RuntimeError::Unavailable(ref w)) if *w == e), "{e}");
-                let _ = std::fs::remove_dir_all(&d);
-                return;
-            }
-        };
-        assert!(started.is_ok());
+        let want = super::super::sandbox::settings(&data, &of, &st).unwrap();
+        assert!(started.is_ok(), "{:?}", started.err());
         let spawned = t.spawned.lock().unwrap()[0].clone();
         let mut pinned = std::collections::BTreeMap::new();
         super::super::sandbox::pin_home(&mut pinned);
@@ -657,9 +667,80 @@ mod tests {
         let deny = got["permissions"]["deny"].as_array().unwrap();
         assert!(want["permissions"]["deny"].as_array().unwrap().iter().all(|r| deny.contains(r)));
         assert!(deny.iter().any(|r| r.as_str().is_some_and(|r| r.starts_with("Read(") && r.contains("acct/.credentials.json"))), "the session's account");
+        // AC7: the other channel's folder of home is denied by name
+        assert!(deny.iter().any(|r| r.as_str().is_some_and(|r| r.starts_with("Read(") && r.contains(".iketerm-dev/host.json"))), "an ikeTerm folder of home");
+        // AC10: the owner's extra folder is not denied, no allow rule is added, and the command's mode is its own
+        assert!(!deny.iter().any(|r| r.as_str().is_some_and(|r| r.contains("/extra"))), "no rule for the account's extra folder: {deny:?}");
+        assert!(got["permissions"].get("allow").is_none(), "{got}");
+        assert!(!spawned.argv.iter().any(|a| a == "--permission-mode" || a == "dontAsk"), "{:?}", spawned.argv);
         for (k, v) in super::super::sandbox::git_env(super::super::sandbox::fences(&st), &work, None) {
             assert_eq!(spawned.env.get(&k), Some(&v), "{k}");
         }
+        super::super::sandbox::home_for_tests(&data, None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-335 AC15, interactive: rules over 64 KiB (a thousand files in the data folder, a temporary home) put the session's `--settings` in a
+    /// file of the run, named in the argv; with fewer, nothing is spilled off Windows.
+    #[test]
+    fn an_interactive_runs_settings_over_64_kib_go_by_file() {
+        let d = std::env::temp_dir().join(format!("ikint-big-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for f in ["data", "work", "home"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
+        let d = std::fs::canonicalize(&d).unwrap();
+        let (data, work, home, runs) = (d.join("data"), d.join("work"), d.join("home"), d.join("data").join("runs"));
+        for i in 0..1000 {
+            std::fs::write(data.join(format!("file-with-a-long-name-so-the-rules-are-many-{i}")), "x").unwrap();
+        }
+        super::super::sandbox::home_for_tests(&data, Some(home));
+        let t = Arc::new(Terminals::default());
+        let launcher = Launcher { program: "claude".into(), lead: vec![] };
+        let a = ClaudeAdapter::with_launcher(launcher, Some(runs.clone())).with_sessions(t.clone(), Some(data.clone()), Some("/bin/iketerm".into()));
+        let mut req = request("tab-big");
+        req.interactive.as_mut().unwrap().cwd = Some(work.to_string_lossy().into_owned());
+        a.start(req, Arc::new(Collect::default())).unwrap();
+        let spawned = t.spawned.lock().unwrap()[0].clone();
+        if let Some(g) = spawned.env.get("GOCACHE") {
+            let _ = std::fs::remove_dir_all(g);
+        }
+        let (_, _, value) = super::super::sandbox::settings_at(&spawned.argv).unwrap();
+        let file = super::super::settings_path(&runs, "ex-9");
+        assert_eq!(Path::new(&value), file, "named by its file");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(v["permissions"]["deny"].as_array().is_some_and(|d| d.len() > 1000), "the file holds the rules");
+        super::super::sandbox::home_for_tests(&data, None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// IKE-335 delta review: a spill that fails (a folder stands where the file goes) is an error of the start, and the run's Go cache is gone.
+    #[test]
+    fn an_interactive_run_whose_settings_file_cannot_be_made_leaves_nothing_behind() {
+        let d = std::env::temp_dir().join(format!("ikint-spillfail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for f in ["data", "work", "home"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
+        let d = std::fs::canonicalize(&d).unwrap();
+        let (data, work, home, runs) = (d.join("data"), d.join("work"), d.join("home"), d.join("data").join("runs"));
+        for i in 0..1000 {
+            std::fs::write(data.join(format!("file-with-a-long-name-so-the-rules-are-many-{i}")), "x").unwrap();
+        }
+        super::super::sandbox::home_for_tests(&data, Some(home));
+        super::super::sandbox::reading_for_tests(&data, Some(None), false);
+        std::fs::create_dir_all(super::super::settings_path(&runs, "ex-spillfail")).unwrap();
+        let t = Arc::new(Terminals::default());
+        let a = ClaudeAdapter::with_launcher(Launcher { program: "claude".into(), lead: vec![] }, Some(runs)).with_sessions(t.clone(), Some(data.clone()), Some("/bin/iketerm".into()));
+        let mut req = request("tab-sf");
+        req.execution = "ex-spillfail".into();
+        req.interactive.as_mut().unwrap().cwd = Some(work.to_string_lossy().into_owned());
+        assert!(matches!(a.start(req, Arc::new(Collect::default())), Err(RuntimeError::Spawn(_))));
+        assert!(t.spawned.lock().unwrap().is_empty(), "no session was started");
+        let left: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with("-ex-spillfail")).collect();
+        assert!(left.is_empty(), "the Go cache of the run is gone: {left:?}");
+        super::super::sandbox::reading_for_tests(&data, None, false);
+        super::super::sandbox::home_for_tests(&data, None);
         let _ = std::fs::remove_dir_all(&d);
     }
 

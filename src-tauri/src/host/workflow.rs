@@ -171,7 +171,7 @@ pub fn roles_used(w: &Workflow) -> Vec<String> {
 /// A command pattern an extension may ask for: `Bash(...)` with something in it that is not every command, one line, at most 200 bytes.
 fn command_pattern(c: &str) -> bool {
     let inner = c.strip_prefix("Bash(").and_then(|x| x.strip_suffix(')')).map(str::trim);
-    c.len() <= 200 && one_line(c) && inner.is_some_and(|i| !i.is_empty() && i != "*" && i != ":*")
+    c.len() <= 200 && one_line(c) && crate::host::runtime::claude::sandbox::one_rule(c) && inner.is_some_and(|i| !i.is_empty() && i != "*" && i != ":*")
 }
 
 /// Where an extension came from, as kept on the host and shown: a path or a git URL with no password or token in it. `https://` and
@@ -217,6 +217,9 @@ pub fn validate_manifest(m: &ExtManifest) -> Result<(), String> {
     }
     if p.commands.len() > LIST_MAX || p.network.len() > LIST_MAX || p.env.len() > LIST_MAX {
         return Err(format!("an extension asks for at most {LIST_MAX} commands, domains and variables each"));
+    }
+    if let Some(c) = p.commands.iter().find(|c| !crate::host::runtime::claude::sandbox::one_rule(c)) {
+        return Err(crate::host::runtime::claude::sandbox::not_one_rule_text(c));
     }
     if let Some(c) = p.commands.iter().find(|c| !command_pattern(c)) {
         return Err(format!("{} is not a command pattern like Bash(npm test)", c.chars().take(60).collect::<String>()));
@@ -520,6 +523,8 @@ mod extension_tests {
             ("domain", m(|x| x.permissions.network = vec!["localhost".into()])),
             ("domain with a path", m(|x| x.permissions.network = vec!["a.com/x".into()])),
             ("env name", m(|x| x.permissions.env = vec!["api-token".into()])),
+            ("a second pair of parentheses", m(|x| x.permissions.commands = vec!["Bash(a (b))".into()])),
+            ("a command that is two rules", m(|x| x.permissions.commands = vec!["Bash(ls),Read(//x/**)".into()])),
         ] {
             assert!(bad.is_err(), "{what} should be refused");
         }

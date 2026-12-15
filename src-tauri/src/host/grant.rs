@@ -29,6 +29,10 @@ pub fn validate(g: &Grant) -> Result<(), String> {
     if lists.iter().any(|l| l.len() > LIST_MAX || l.iter().any(|w| !plain(w))) || g.dirs.len() > LIST_MAX || g.modes.len() > 3 || g.gates.len() > 2 {
         return Err(format!("a grant holds lists of at most {LIST_MAX} plain words of at most {WORD_MAX} bytes"));
     }
+    // an allow word that is not one rule could carry a second one onto the command line, and every run of the grant would fail at its start
+    if let Some(w) = g.allow.iter().find(|w| !crate::host::runtime::claude::sandbox::one_rule(w)) {
+        return Err(crate::host::runtime::claude::sandbox::not_one_rule_text(w));
+    }
     if g.gates.contains(&GateKind::Stage) {
         return Err("a grant has no stage gate: a workflow asks for those".into());
     }
@@ -363,6 +367,13 @@ mod tests {
         assert!(validate(&Grant { dirs: words(&["/a/../b"]), ..Default::default() }).is_err());
         assert!(validate(&Grant { allow: vec!["x".repeat(WORD_MAX + 1)], ..Default::default() }).is_err());
         assert!(validate(&Grant { deny: vec!["a\nb".into()], ..Default::default() }).is_err());
+        // an allow word that is not one rule (a second pair of parentheses, a separator outside them) is refused; a deny word is not judged
+        for w in ["Bash(a (b))", "Bash(a(b),Read(//x/**),c)", "Edit Read", "Bash(ls),Read"] {
+            let e = validate(&Grant { allow: vec![w.into()], ..Default::default() }).unwrap_err();
+            assert!(!e.contains("Read(//") && !e.contains("(b)"), "{e}");
+            assert!(validate(&Grant { deny: vec![w.into()], ..Default::default() }).is_ok(), "{w}");
+        }
+        assert!(validate(&Grant { allow: words(&["Bash(git log:*)", "Edit", "Read"]), ..Default::default() }).is_ok());
         assert!(validate(&Grant { limits: LimitsArg { max_budget_usd: Some(f64::NAN), ..Default::default() }, ..Default::default() }).is_err());
         assert!(validate(&Grant { limits: LimitsArg { max_turns: Some(0), ..Default::default() }, ..Default::default() }).is_err());
         let big = Grant { allow: (0..LIST_MAX).map(|i| format!("{i:0>120}")).collect(), ..Default::default() };

@@ -590,9 +590,7 @@ struct Fence {
 
 impl Fence {
     fn new(home: &Path, data: &Path, account: Option<&Path>, host_env: &[(String, String)]) -> Fence {
-        let mut d = vec![data.to_path_buf()];
-        d.extend(std::fs::canonicalize(data).ok().filter(|r| r != data));
-        Fence { home: home.to_path_buf(), data: d, secrets: secret_paths(Some(home), account, host_env), ci: CI }
+        Fence { home: home.to_path_buf(), data: iketerm_paths(home, data), secrets: secret_paths(Some(home), account, host_env), ci: CI }
     }
 
     /// Why a fenced run may not read `p`, or none: the one folder check of every `allowRead` source (B1). `entry`: a folder of Settings,
@@ -673,8 +671,48 @@ fn why_vi(why: &str) -> &'static str {
         "a secret folder" => "thư mục bí mật",
         "a folder a run writes" => "thư mục lần chạy ghi được",
         "not text" => "đường dẫn không phải văn bản",
+        "has a pattern character" => "có ký tự mẫu (* ? [ ] { } ( ))",
         _ => "không phải thư mục git của repo",
     }
+}
+
+/// The most `.iketerm*` folders of home a run's rules name, beside the host's own data folder: one more refuses the run.
+const MAX_IKETERM: usize = 64;
+/// The most entries of one ikeTerm folder (and the most accounts in its `claude-profiles`) given rules: one more refuses the run.
+const MAX_NAMES: usize = 1024;
+
+/// A refusal for a cap that would have left something with no rule.
+fn over_cap(vi: String, en: String) -> String {
+    tr(format!("Lần chạy không bắt đầu: {vi}"), format!("a run does not start: {en}"))
+}
+
+/// The host's data folder and every folder of home named `.iketerm*` (both channels and their backups; real paths, name order, each once),
+/// as `(as written, real path)`. The data folder is first (IKE-335 C4). No cap here: the folder check takes them all, and `build` refuses a
+/// run when there are more than `MAX_IKETERM` of home, because a folder past a cap would get no rule.
+fn iketerm_roots(home: &Path, data: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut out = vec![(data.to_path_buf(), real(data))];
+    let mut found: Vec<PathBuf> = std::fs::read_dir(home).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with(".iketerm")).map(|e| e.path()).collect();
+    found.sort();
+    for p in found {
+        let r = real(&p);
+        if !r.is_dir() || out.iter().any(|(_, o)| key(o, CI) == key(&r, CI)) {
+            continue;
+        }
+        out.push((p, r));
+    }
+    out
+}
+
+/// `iketerm_roots` as the paths the folder check compares with: each folder as written and as a real path.
+fn iketerm_paths(home: &Path, data: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = vec![];
+    for p in iketerm_roots(home, data).into_iter().flat_map(|(w, r)| [w, r]) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// The layer B names of this OS, relative to home.
@@ -777,8 +815,15 @@ fn git_common(folder: &Path, recorded: Option<&Path>) -> Result<Option<PathBuf>,
 /// What of an account's `settings.json` widens the fence (B3c): every `sandbox` key but `enabled: true`, nested ones by name.
 /// Read size-capped, never written.
 fn widens(file: &Path) -> Vec<String> {
-    let Some(v) = std::fs::metadata(file).ok().filter(|m| m.is_file() && m.len() <= 1 << 20).and_then(|_| std::fs::read(file).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
-        return vec![];
+    widens_checked(file).unwrap_or_default()
+}
+
+/// `widens`, and Err when the file is there and cannot be judged (not a regular file, over 1 MiB, unreadable, not JSON): a run that must
+/// not widen the fence does not start under a file the host cannot read. A missing file widens nothing.
+fn widens_checked(file: &Path) -> Result<Vec<String>, ()> {
+    let v = match read_json(file, SETTINGS_CAP)? {
+        Some(v) => v,
+        None => return Ok(vec![]),
     };
     let name = |k: &str| k.chars().take(64).collect::<String>();
     let mut keys = vec![];
@@ -791,14 +836,23 @@ fn widens(file: &Path) -> Vec<String> {
             _ => keys.push(format!("sandbox.{}", name(k))),
         }
     }
-    keys
+    Ok(keys)
 }
+
+/// The accounts of the data folder whose settings Settings looks at for what widens the fence.
+const MAX_PROFILES_LOOKED_AT: usize = 100;
 
 /// The account settings files the host sees that widen the fence, as `<file>: <key>`: the system account's and each profile's.
 fn widened_by(data: &Path, home: Option<&Path>) -> Vec<String> {
     let mut files: Vec<PathBuf> = home.map(|h| h.join(".claude").join("settings.json")).into_iter().collect();
-    files.extend(std::fs::read_dir(data.join(PROFILES)).into_iter().flatten().flatten().take(100).map(|e| e.path().join("home").join("settings.json")));
-    files.iter().flat_map(|f| widens(f).into_iter().map(move |k| format!("{}: {k}", f.display()))).collect()
+    let profiles: Vec<_> = std::fs::read_dir(data.join(PROFILES)).into_iter().flatten().flatten().take(MAX_PROFILES_LOOKED_AT + 1).collect();
+    files.extend(profiles.iter().take(MAX_PROFILES_LOOKED_AT).map(|e| e.path().join("home").join("settings.json")));
+    let mut out: Vec<String> = files.iter().flat_map(|f| widens(f).into_iter().map(move |k| format!("{}: {k}", f.display()))).collect();
+    // what is not looked at is said, not taken for clean
+    if profiles.len() > MAX_PROFILES_LOOKED_AT {
+        out.push(format!("{PROFILES}: more than {MAX_PROFILES_LOOKED_AT} accounts, the rest are not looked at"));
+    }
+    out
 }
 
 /// When fenced (M17): git reads no global config (`~/.gitconfig` stays denied: it can hold `insteadOf` and `extraheader` secrets) and takes
@@ -880,8 +934,432 @@ pub fn settings(data: &Path, run: &RunFolders, st: &SandboxState) -> Result<Valu
     build(data, run, &st.set, fences(st))
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The read boundary of a headless run (IKE-335, docs/read-boundary-spec.md)
+
+/// The tools the read-only level opened by bare name: no run's `--allowedTools` names one (the path rules are in `--settings`).
+const READ_TOOLS: &[&str] = &["Read", "Grep", "Glob"];
+/// Characters that are patterns in a permission rule: a path that holds one would name more than its folder.
+const PATTERN: &[char] = &['*', '?', '[', ']', '{', '}', '(', ')'];
+/// The account's `settings.json` is read up to this size, its `.claude.json` (it grows with history) up to the second.
+const SETTINGS_CAP: u64 = 1 << 20;
+const CLAUDE_JSON_CAP: u64 = 16 << 20;
+/// The most `additionalDirectories` entries of one list, and skills entries given a rule.
+const MAX_DIRS: usize = 1024;
+const MAX_SKILLS: usize = 64;
+/// A `--settings` value over this many bytes goes by file on every system (Linux caps one argument at 128 KiB).
+const SETTINGS_INLINE_MAX: usize = 64 * 1024;
+
+/// The parts of `rule` where Claude Code would split a list: at a comma or a space outside parentheses (`Bash(ls),Read(//x)` is two).
+fn rule_parts(rule: &str, deep: bool) -> Vec<&str> {
+    let (mut parts, mut depth, mut from) = (vec![], 0usize, 0usize);
+    for (i, c) in rule.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            // `deep`: at any depth, as the flag may be read (the owner's files, where an entry is one rule but Claude Code may still read it
+            // as a list); not deep: outside parentheses only (a request's entry that passed `one_rule`: a separator inside one pair is not a split, measured)
+            c if (deep || depth == 0) && (c == ',' || c.is_whitespace()) => {
+                parts.push(&rule[from..i]);
+                from = i + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&rule[from..]);
+    parts.retain(|p| !p.is_empty());
+    parts
+}
+
+/// Whether `rule` is one permission rule: no comma or whitespace outside its parentheses, one pair of parentheses at most, never nested, and
+/// closed.
+pub fn one_rule(rule: &str) -> bool {
+    // 0 before the parentheses, 1 inside them, 2 after them
+    let mut state = 0u8;
+    for c in rule.chars() {
+        match c {
+            // a second `(` is refused, nested or after the first pair: where Claude Code splits a list around it is not known, and a rule
+            // hidden after it (`Bash(a(b),Read(//x/**),c)`) could come out as a rule of its own
+            '(' if state != 0 => return false,
+            '(' => state = 1,
+            ')' if state != 1 => return false,
+            ')' => state = 2,
+            c if state != 1 && (c == ',' || c.is_whitespace()) => return false,
+            _ => {}
+        }
+    }
+    state != 1
+}
+
+/// The refusal for an allow entry that is not one rule (`one_rule`), in the app's language: the tool's name only, never the rest of the rule
+/// (it may hold a path). The one text of a request, a grant, an extension's command and an agent's ceiling.
+pub fn not_one_rule_text(rule: &str) -> String {
+    let tool: String = rule.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').take(40).collect();
+    tr(
+        format!("một quy tắc quyền ({tool}) không có dấu phẩy, khoảng trắng ngoài ngoặc hay ngoặc lồng, và ngoặc phải đóng đủ"),
+        format!("a permission rule ({tool}) has no comma or space outside its parentheses and no nested parentheses, and its parentheses close"),
+    )
+}
+
+/// The write tools whose allow rule with a path opens a Read, Grep and Glob of that path too (measured for `Edit`, 2026-12-16; refused for
+/// the two others as well, until measured otherwise).
+const EDIT_TOOLS: &[&str] = &["Edit", "MultiEdit", "NotebookEdit"];
+
+/// Whether the path of a permission rule is inside one of `folders`, provably: a relative path (`src/**`, `./x`) is against the run's folder;
+/// `//abs` must start with a folder's own rule path; `~`, a drive letter, a `..` part, and `/x` (its base is not measured) are not.
+fn inside_rule_path(path: &str, folders: &[&Path]) -> bool {
+    if path.is_empty() || path.split(['/', '\\']).any(|c| c == "..") || path.starts_with(['~', '\\']) || path.as_bytes().get(1) == Some(&b':') {
+        return false;
+    }
+    if let Some(abs) = path.strip_prefix("//") {
+        let abs = format!("//{abs}");
+        let low = |x: &str| if CI { x.to_lowercase() } else { x.to_string() };
+        return folders.iter().map(|f| low(&rule_path(f))).any(|base| low(&abs) == base || low(&abs).starts_with(&format!("{base}/")));
+    }
+    !path.starts_with('/')
+}
+
+/// The write tool (`EDIT_TOOLS`) that an allow `rule` names with a path in parentheses that is not inside `folders` (the run's folder, as
+/// written and as a real path), split as Claude Code would split a list. A bare tool name carries no path and is not named (measured: it
+/// opens nothing outside); a path inside the run's folder is harmless. Such a rule would open the reads of its path (`Edit`: measured).
+pub fn outside_edit_rule(rule: &str, folders: &[&Path]) -> Option<&'static str> {
+    outside_edit_in(rule, folders, false)
+}
+
+fn outside_edit_in(rule: &str, folders: &[&Path], deep: bool) -> Option<&'static str> {
+    rule_parts(rule, deep).into_iter().find_map(|part| {
+        let (name, rest) = part.split_once('(')?;
+        let tool = EDIT_TOOLS.iter().find(|t| **t == name.trim())?;
+        let path = rest.strip_suffix(')').unwrap_or(rest).trim();
+        (!inside_rule_path(path, folders)).then_some(*tool)
+    })
+}
+
+/// The tool a permission rule is about, when it is (or, split as Claude Code would split it, holds) Read, Grep or Glob: bare (`Read`) or with
+/// a path (`Read(//x/**)`).
+pub fn read_tool(rule: &str) -> Option<&'static str> {
+    read_tool_in(rule, false)
+}
+
+fn read_tool_in(rule: &str, deep: bool) -> Option<&'static str> {
+    rule_parts(rule, deep).into_iter().find_map(|part| {
+        let name = part.split('(').next().unwrap_or("").trim();
+        READ_TOOLS.iter().find(|t| **t == name).copied()
+    })
+}
+
+/// Whether the `--settings` of `argv` goes by file: on Windows (cmd.exe takes 8191 characters) or when it is over 64 KiB (IKE-335 AC15).
+pub fn needs_file(argv: &[String]) -> bool {
+    cfg!(windows) || settings_at(argv).is_ok_and(|(_, _, raw)| raw.len() > SETTINGS_INLINE_MAX)
+}
+
+/// Tests only: the home folder this data folder's runs have, in place of the `RunFolders` home. No process environment is changed.
+#[cfg(test)]
+static HOMES: std::sync::Mutex<Vec<(PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub fn home_for_tests(data: &Path, home: Option<PathBuf>) {
+    let k = reading_key(data);
+    let mut all = HOMES.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|h| h.0 != k);
+    if let Some(h) = home {
+        all.push((k, h));
+    }
+}
+
+/// Tests only: whether a test home is set for this data folder.
+#[cfg(test)]
+fn has_test_home(data: &Path) -> bool {
+    let k = reading_key(data);
+    HOMES.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|h| h.0 == k)
+}
+
+/// A run with no account of its own, whose home is the machine's: it would read the machine's own `~/.claude` files. In a test it reads
+/// none (no test depends on them, and none may fail on what an owner keeps there); a test that wants them sets a home first.
+fn machine_default(data: &Path, run: &RunFolders) -> bool {
+    #[cfg(test)]
+    if run.account.is_none() && !has_test_home(data) {
+        return true;
+    }
+    let _ = (data, run);
+    false
+}
+
+/// `run`, with the test home of `data` when one is set (tests only).
+fn homed<'a>(data: &Path, run: &'a RunFolders) -> std::borrow::Cow<'a, RunFolders> {
+    #[cfg(test)]
+    {
+        let k = reading_key(data);
+        if let Some(h) = HOMES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|h| h.0 == k).map(|h| h.1.clone()) {
+            return std::borrow::Cow::Owned(RunFolders { home: Some(h), ..run.clone() });
+        }
+    }
+    let _ = data;
+    std::borrow::Cow::Borrowed(run)
+}
+
+/// `settings` for a headless run (IKE-335): the same, and what a run reads outside its folder as `permissions.allow` (the run's folder, its
+/// git folder, the Settings folders, the account's skills) with a Read and Edit deny for each extra folder of the owner's Claude settings.
+/// Err: a run that must not start (a file it cannot judge, an owner's allow rule for Read, Grep or Glob, an extra folder that holds a folder
+/// the run reads, a path the rules cannot name), in the app's language. An interactive run keeps `settings`.
+pub fn headless(data: &Path, run: &RunFolders, st: &SandboxState) -> Result<Value, String> {
+    headless_of(data, run, &st.set, fences(st))
+}
+
+fn headless_of(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Result<Value, String> {
+    let run = &*homed(data, run);
+    let mut v = build(data, run, cfg, fenced)?;
+    let (allow, deny) = read_boundary(data, run, cfg)?;
+    if let Some(perms) = v["permissions"].as_object_mut() {
+        perms.insert("allow".into(), json!(allow));
+        if let Some(d) = perms.get_mut("deny").and_then(Value::as_array_mut) {
+            for r in deny {
+                if !d.iter().any(|x| x.as_str() == Some(&r)) {
+                    d.push(json!(r));
+                }
+            }
+        }
+    }
+    Ok(v)
+}
+
+fn canon(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Why a path may not be written into a rule: it holds a pattern character or a `..` part, or is not text. A `\\?\` of Windows is not one.
+fn rule_text(p: &Path) -> Result<(), &'static str> {
+    let Some(t) = p.to_str() else { return Err("not text") };
+    let t = t.strip_prefix(r"\\?\").unwrap_or(t);
+    if t.contains(PATTERN) {
+        return Err("has a pattern character");
+    }
+    if t.split(['/', '\\']).any(|c| c == "..") {
+        return Err("has ..");
+    }
+    Ok(())
+}
+
+fn refuse_rule(p: &Path, why: &str) -> String {
+    tr(format!("Lần chạy không bắt đầu: {} ({})", p.display(), why_vi(why)), format!("a run does not start: {} ({why})", p.display()))
+}
+
+/// The JSON of `file`: none when it is not there; Err (nothing said of it) when it is there and cannot be judged: not a regular file, over
+/// `cap`, unreadable or not JSON. Read, never written.
+fn read_json(file: &Path, cap: u64) -> Result<Option<Value>, ()> {
+    use std::io::Read;
+    let meta = match std::fs::metadata(file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    if !meta.is_file() || meta.len() > cap {
+        return Err(());
+    }
+    let mut buf = vec![];
+    std::fs::File::open(file).map_err(|_| ())?.take(cap + 1).read_to_end(&mut buf).map_err(|_| ())?;
+    if buf.len() as u64 > cap {
+        return Err(());
+    }
+    serde_json::from_slice(&buf).map(Some).map_err(|_| ())
+}
+
+/// An `additionalDirectories` entry of the owner's files: where it is and what it says.
+type Dir = (PathBuf, usize, String);
+
+/// The entries of one list, and the first Read, Grep or Glob rule of a `permissions.allow` list: never a value in a message.
+fn dirs_of(file: &Path, list: Option<&Value>, out: &mut Vec<Dir>) -> Result<(), String> {
+    let Some(items) = list.and_then(Value::as_array) else { return Ok(()) };
+    if items.len() > MAX_DIRS {
+        return Err(tr(format!("cài đặt Claude có hơn {MAX_DIRS} thư mục thêm: {}", file.display()), format!("your Claude settings hold more than {MAX_DIRS} extra folders: {}", file.display())));
+    }
+    out.extend(items.iter().enumerate().filter_map(|(i, x)| x.as_str().map(|t| (file.to_path_buf(), i + 1, t.to_string()))));
+    Ok(())
+}
+
+
+fn allows_read(file: &Path, list: Option<&Value>, folders: &[&Path]) -> Result<(), String> {
+    // each element of the owner's list is one rule. It is refused only when, split as the flag may be read (a comma or a space at any depth),
+    // a part is a Read, Grep or Glob rule or a write tool's rule with a path outside the run's folder: `Bash(python -c "print(1)")` passes,
+    // `Bash(a,Read(//x/**))` does not. The entry's position is told, never the rule.
+    for (i, rule) in list.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).enumerate() {
+        let n = i + 1;
+        if let Some(t) = read_tool_in(rule, true) {
+            return Err(tr(format!("cài đặt Claude của bạn cho phép {t} (quy tắc allow, mục {n}): {}", file.display()), format!("your Claude settings allow {t} (an allow rule, entry {n}): {}", file.display())));
+        }
+        // a write tool's allow rule with a path outside the run's folder opens reads there as well
+        if let Some(t) = outside_edit_in(rule, folders, true) {
+            return Err(tr(
+                format!("cài đặt Claude của bạn cho phép {t} với đường dẫn ngoài thư mục lần chạy (quy tắc allow, mục {n}): {}", file.display()),
+                format!("your Claude settings allow {t} with a path outside the run's folder (an allow rule, entry {n}): {}", file.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The owner's extra folders for this run, and its refusals (AC2, AC14): the account's `settings.json` (`permissions.additionalDirectories`
+/// and a top-level one), then the `projects` entries of the `.claude.json` the run loads whose key is the run's folder or one of its parents.
+fn owner_dirs(run: &RunFolders, home: &Path, folder: &Path) -> Result<Vec<Dir>, String> {
+    let account = run.account.clone().unwrap_or_else(|| home.join(".claude"));
+    let unreadable = |f: &Path| tr(format!("không đọc được cài đặt của tài khoản: {}", f.display()), format!("the account's settings cannot be read: {}", f.display()));
+    let mut out = vec![];
+    let folders = [run.folder.as_path(), folder];
+    let sfile = account.join("settings.json");
+    if let Some(v) = read_json(&sfile, SETTINGS_CAP).map_err(|_| unreadable(&sfile))? {
+        allows_read(&sfile, v["permissions"].get("allow"), &folders)?;
+        dirs_of(&sfile, v["permissions"].get("additionalDirectories"), &mut out)?;
+        dirs_of(&sfile, v.get("additionalDirectories"), &mut out)?;
+    }
+    let cfile = if run.account.is_some() { account.join(".claude.json") } else { home.join(".claude.json") };
+    if let Some(v) = read_json(&cfile, CLAUDE_JSON_CAP).map_err(|_| unreadable(&cfile))? {
+        let keys: Vec<PathBuf> = [run.folder.as_path(), folder].into_iter().flat_map(|p| p.ancestors().map(|a| key(a, CI))).collect();
+        for (k, proj) in v["projects"].as_object().into_iter().flatten() {
+            if keys.contains(&key(Path::new(k), CI)) {
+                allows_read(&cfile, proj.get("allowedTools"), &folders)?;
+                dirs_of(&cfile, proj.get("additionalDirectories"), &mut out)?;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The paths an `additionalDirectories` entry names: `~`, `$HOME` and `${HOME}` against home, an absolute one as it is, a relative one against
+/// the run's folder and against home (Claude Code's base is not measured), each as written and as a real path. Err: the reason.
+fn entry_paths(text: &str, home: &Path, folder: &Path) -> Result<Vec<PathBuf>, &'static str> {
+    let t = text.trim();
+    if t.split(['/', '\\']).any(|c| c == "..") {
+        return Err("has ..");
+    }
+    let trimmed = t.trim_end_matches(['/', '\\']);
+    let t = if trimmed.is_empty() { t } else { trimmed };
+    let named = ["~", "$HOME", "${HOME}"].iter().any(|p| t.strip_prefix(p).is_some_and(|r| r.is_empty() || r.starts_with(['/', '\\'])));
+    let p = Path::new(t);
+    let written = if named {
+        vec![expand(t, home).1]
+    } else if p.is_absolute() || p.has_root() {
+        vec![p.to_path_buf()]
+    } else {
+        vec![folder.join(t), home.join(t)]
+    };
+    let mut out: Vec<PathBuf> = vec![];
+    for w in written {
+        let real = canon(&w);
+        for p in [w, real] {
+            rule_text(&p)?;
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What a headless run adds to `permissions` (IKE-335 C2, C2b, C3): `(allow, deny)`. See `headless`.
+fn read_boundary(data: &Path, run: &RunFolders, cfg: &SandboxSet) -> Result<(Vec<String>, Vec<String>), String> {
+    let data_given = data;
+    let data = canon(data);
+    let Some(home) = run.home.as_deref() else {
+        return Err(tr("Lần chạy không bắt đầu: không biết thư mục home của host", "a run does not start: the host's home folder is unknown"));
+    };
+    let folder = canon(&run.folder);
+    let fence = Fence::new(home, &data, run.account.as_deref(), &run.host_env);
+    // the read roots, as written and as real paths, each once
+    let mut reads: Vec<PathBuf> = vec![];
+    let add = |reads: &mut Vec<PathBuf>, p: &Path| {
+        if !reads.iter().any(|x| key(x, CI) == key(p, CI)) {
+            reads.push(p.to_path_buf());
+        }
+    };
+    for p in [run.folder.as_path(), folder.as_path()].into_iter().filter(|p| p.is_absolute()) {
+        rule_text(p).map_err(|why| refuse_rule(p, why))?;
+        add(&mut reads, p);
+    }
+    // the common git folder, never the repo (AC4): a refused one is not named
+    if let Ok(Some(g)) = git_common(&folder, run.git_common.as_deref()) {
+        let real = canon(&g);
+        if fence.refused(&real, false, false).is_none() {
+            for p in [g, real] {
+                rule_text(&p).map_err(|why| refuse_rule(&p, why))?;
+                add(&mut reads, &p);
+            }
+        }
+    }
+    for p in extra_outside(cfg, home, &folder) {
+        let Ok(real) = std::fs::canonicalize(&p) else { continue };
+        if fence.refused(&p, true, false).is_some() || fence.refused(&real, true, false).is_some() {
+            continue;
+        }
+        for q in [p, real] {
+            rule_text(&q).map_err(|why| refuse_rule(&q, why))?;
+            add(&mut reads, &q);
+        }
+    }
+    // the account's skills (Q4): the real path of the folder and of each entry (a profile's `skills` is a link, and so are most entries)
+    let skills = run.account.clone().unwrap_or_else(|| home.join(".claude")).join("skills");
+    if let Ok(real) = std::fs::canonicalize(&skills) {
+        let mut skipped: Vec<String> = vec![];
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().chars().take(64).collect::<String>()).unwrap_or_default();
+        let ok = |p: &Path| fence.refused(p, false, false).is_none() && rule_text(p).is_ok();
+        if ok(&real) {
+            add(&mut reads, &real);
+        } else {
+            skipped.push(name(&skills));
+        }
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(&real).into_iter().flatten().flatten().take(MAX_NAMES).map(|e| e.path()).collect();
+        entries.sort();
+        for (i, e) in entries.iter().enumerate() {
+            let r = canon(e);
+            if i < MAX_SKILLS && ok(&r) {
+                add(&mut reads, &r);
+            } else {
+                skipped.push(name(e));
+            }
+        }
+        if !skipped.is_empty() {
+            eprintln!("run: skills the run may not read (named only, a skill past {MAX_SKILLS} or one the folder check refuses): {}", skipped.join(", "));
+        }
+    }
+    // the owner's extra folders (C3): a deny, unless the run reads the folder anyway; a refusal when the folder holds one the run reads
+    let mut deny: Vec<String> = vec![];
+    let owner = if machine_default(data_given, run) { vec![] } else { owner_dirs(run, home, &folder)? };
+    for (file, n, text) in owner {
+        let bad = |why: &str| tr(format!("Lần chạy không bắt đầu: {} mục {n} ({})", file.display(), why_vi(why)), format!("a run does not start: {} entry {n} ({why})", file.display()));
+        for p in entry_paths(&text, home, &folder).map_err(bad)? {
+            let k = key(&p, CI);
+            if reads.iter().any(|r| k.starts_with(key(r, CI))) {
+                continue;
+            }
+            if reads.iter().any(|r| key(r, CI).starts_with(&k)) {
+                return Err(tr(
+                    format!("một thư mục thêm trong cài đặt Claude của bạn chứa thư mục lần chạy đọc: {}, mục {n}", file.display()),
+                    format!("an extra folder in your Claude settings holds a folder this run reads: {}, entry {n}", file.display()),
+                ));
+            }
+            for tool in ["Read", "Edit"] {
+                deny.push(format!("{tool}({})", rule_path(&p)));
+                deny.push(format!("{tool}({}/**)", rule_path(&p)));
+            }
+        }
+    }
+    Ok((allow_rules(&reads, cfg!(windows)), deny))
+}
+
+/// The allow rules of the read roots: the folder and what is under it, in the path form of the system (`windows`: `//c/Users/...`).
+fn allow_rules(reads: &[PathBuf], windows: bool) -> Vec<String> {
+    reads.iter().map(|p| rule_of(&s(p), windows)).flat_map(|r| [format!("Read({r})"), format!("Read({r}/**)")]).collect()
+}
+
+/// The folders of Settings, as written and made absolute, that are not inside the run's folder. Inside it a folder is read anyway, and the run
+/// could swap it for a link before the sandbox binds it: not added. The one reading of the list, for `build` and `read_boundary`.
+fn extra_outside(cfg: &SandboxSet, home: &Path, folder: &Path) -> Vec<PathBuf> {
+    let inside_run = |p: &Path| key(p, CI).starts_with(key(folder, CI));
+    cfg.read_extra.iter().flatten().map(|e| expand(e, home).1).filter(|p| !inside_run(p) && !std::fs::canonicalize(p).is_ok_and(|r| inside_run(&r))).collect()
+}
+
 /// `settings` for a fence the caller says holds or not.
 fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Result<Value, String> {
+    let run = &*homed(data, run);
     // the sandbox and the rules compare real paths: /tmp is /private/tmp on macOS
     let data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
     // no home, no layer B: every run is refused, fenced or not, on every OS (fail closed)
@@ -891,24 +1369,55 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
     let folder = std::fs::canonicalize(&run.folder).unwrap_or_else(|_| run.folder.clone());
     let secrets = secret_paths(Some(home), run.account.as_deref(), &run.host_env);
     let mut deny = vec![];
-    let mut names: Vec<String> = HOST_FILES.iter().map(|n| n.to_string()).collect();
-    for e in std::fs::read_dir(&data).into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if n != PROFILES && !names.contains(&n) {
-            names.push(n);
-        }
-    }
     let both = |deny: &mut Vec<String>, p: &str| {
         for tool in ["Read", "Edit"] {
             deny.push(format!("{tool}({p})"));
             deny.push(format!("{tool}({p}/**)"));
         }
     };
-    for n in &names {
-        both(&mut deny, &rule_path(&data.join(n)));
+    // every ikeTerm folder of home and the host's own (C4, IKE-335): the host's files by name, never the whole folder (the run's own account
+    // lives in it), and every account folder but the run's own, whole
+    let roots = iketerm_roots(home, &data);
+    // a cap that cut a folder or a name would leave it with no rule: the run is refused instead (fail closed)
+    if roots.len() > MAX_IKETERM + 1 {
+        return Err(over_cap(format!("hơn {MAX_IKETERM} thư mục .iketerm* trong home ngoài thư mục dữ liệu của host"), format!("more than {MAX_IKETERM} .iketerm* folders in home besides the host's own data folder")));
     }
-    let profiles = rule_path(&data.join(PROFILES));
-    deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({profiles}/*/home/{f})")));
+    let own = run.account.as_deref().map(|a| key(&std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf()), CI));
+    for (i, (_, root)) in roots.iter().enumerate() {
+        let mut names: Vec<String> = HOST_FILES.iter().map(|n| n.to_string()).collect();
+        let entries: Vec<_> = std::fs::read_dir(root).into_iter().flatten().flatten().take(MAX_NAMES + 1).collect();
+        if entries.len() > MAX_NAMES {
+            return Err(over_cap(format!("{MAX_NAMES} mục trong một thư mục ikeTerm: {}", root.display()), format!("{MAX_NAMES} entries in an ikeTerm folder: {}", root.display())));
+        }
+        for e in entries {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n != PROFILES && !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        for n in &names {
+            both(&mut deny, &rule_path(&root.join(n)));
+        }
+        let profiles = root.join(PROFILES);
+        let accounts: Vec<_> = std::fs::read_dir(&profiles).into_iter().flatten().flatten().take(MAX_NAMES + 1).collect();
+        if accounts.len() > MAX_NAMES {
+            return Err(over_cap(format!("{MAX_NAMES} tài khoản trong một thư mục ikeTerm: {}", profiles.display()), format!("{MAX_NAMES} accounts in an ikeTerm folder: {}", profiles.display())));
+        }
+        for e in accounts {
+            let p = std::fs::canonicalize(e.path()).unwrap_or_else(|_| e.path());
+            if !own.as_ref().is_some_and(|a| a.starts_with(key(&p, CI))) {
+                // as written and as a real path: an account folder that is a link stays unreadable through its target
+                both(&mut deny, &rule_path(&e.path()));
+                if p != e.path() {
+                    both(&mut deny, &rule_path(&p));
+                }
+            }
+        }
+        if i == 0 || profiles.is_dir() {
+            let at = rule_path(&profiles);
+            deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({at}/*/home/{f})")));
+        }
+    }
     // the system account's own: `~/.claude` and `~/.claude.json`
     let claude = rule_path(&home.join(".claude"));
     deny.extend(PROFILE_CONFIG.iter().map(|f| format!("Edit({claude}/{f})")));
@@ -940,7 +1449,7 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
     if fenced && let Some(p) = [home, folder.as_path()].into_iter().find(|p| p.to_str().is_none()) {
         return Err(refuse(p, "not text"));
     }
-    let fence = Fence { home: home.to_path_buf(), data: vec![data.clone()], secrets: secrets.clone(), ci: CI };
+    let fence = Fence { home: home.to_path_buf(), data: roots.iter().flat_map(|(w, r)| [w.clone(), r.clone()]).collect(), secrets: secrets.clone(), ci: CI };
     let mut deny_read = vec![s(&data)];
     let mut allow_read: Vec<String> = vec![];
     // Windows: no fence, the key stays as before (the data folder) with the named secrets; Bash is not covered there
@@ -954,13 +1463,7 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
             Err(_) => {}
         }
         sources.extend(builtin().into_iter().map(|r| (home.join(r), false, false)));
-        let inside_run = |p: &Path| key(p, CI).starts_with(key(&folder, CI));
-        for e in cfg.read_extra.iter().flatten() {
-            let p = expand(e, home).1;
-            // inside the run's folder it is read anyway, and the run could swap it for a link before the sandbox binds it: not added
-            if inside_run(&p) || std::fs::canonicalize(&p).is_ok_and(|r| inside_run(&r)) {
-                continue;
-            }
+        for p in extra_outside(cfg, home, &folder) {
             if let Some(why) = fence.refused(&p, true, false).filter(|_| fenced) {
                 return Err(refuse(&p, why));
             }
@@ -994,7 +1497,8 @@ fn build(data: &Path, run: &RunFolders, cfg: &SandboxSet, fenced: bool) -> Resul
     // the user's choice of fenced runs only: an account whose own settings widen the fence does not run (B3c)
     if fenced && cfg.only_fenced {
         let file = run.account.clone().unwrap_or_else(|| home.join(".claude")).join("settings.json");
-        if let Some(k) = widens(&file).first() {
+        let widened = widens_checked(&file).map_err(|_| tr(format!("Lần chạy có hàng rào không bắt đầu: không đọc được cài đặt của tài khoản: {}", file.display()), format!("a fenced run does not start: the account's settings cannot be read: {}", file.display())))?;
+        if let Some(k) = widened.first() {
             return Err(tr(format!("Lần chạy có hàng rào không bắt đầu: {} nới hàng rào ({k})", file.display()), format!("a fenced run does not start: {} widens the fence ({k})", file.display())));
         }
     }
@@ -1052,14 +1556,24 @@ pub(super) fn settings_at(argv: &[String]) -> Result<(usize, bool, String), Stri
     }
 }
 
-/// Windows: the `--settings` of `argv` written to `file`, and named by its path. With the tools' rules they pass 8191 characters, the most
-/// cmd.exe takes, and an npm `claude.cmd` is started through cmd.exe.
+/// The `--settings` of `argv` written to `file`, and named by its path (`needs_file`). On Windows the tools' rules pass 8191 characters, the
+/// most cmd.exe takes, and an npm `claude.cmd` is started through cmd.exe. The file is new and the owner's alone (0600 on unix): one that is
+/// there is removed first (a link in its place goes, its target is not touched), and the new one is made with `create_new`.
 pub fn spill(argv: &mut [String], file: &Path) -> Result<(), String> {
     let (i, inline, raw) = settings_at(argv)?;
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(file, raw).map_err(|e| format!("the run's settings: {e}"))?;
+    let _ = std::fs::remove_file(file);
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    if let Err(e) = open.open(file).and_then(|mut f| std::io::Write::write_all(&mut f, raw.as_bytes())) {
+        // a part-written file holds rules a later reader could take for whole: gone
+        let _ = std::fs::remove_file(file);
+        return Err(format!("the run's settings: {e}"));
+    }
     if inline {
         argv[i] = format!("--settings={}", s(file));
     } else {
@@ -2864,5 +3378,750 @@ mod tests {
         into_argv(&mut inline, &guard).unwrap();
         assert!(inline[1].starts_with("--settings={") && inline[1].contains("Read(//x)"));
         assert!(into_argv(&mut ["claude".to_string()], &guard).is_err());
+    }
+
+    // ---- the read boundary of a headless run (IKE-335) ----
+
+    /// A temporary home, data folder (outside home), account folder and a run folder `home/Documents/AI/x`: nothing of the machine's own.
+    struct Rig {
+        d: PathBuf,
+        home: PathBuf,
+        data: PathBuf,
+        work: PathBuf,
+        acct: PathBuf,
+    }
+
+    /// `base` and the parts of `parts` (written with `/`) joined one by one: a `/` inside one `join` is no separator in a Windows `\\?\` path.
+    fn nest(base: &Path, parts: &str) -> PathBuf {
+        parts.split('/').fold(base.to_path_buf(), |p, c| p.join(c))
+    }
+
+    fn rig(name: &str) -> Rig {
+        let d = tmp(name);
+        let (home, data, acct) = (d.join("home"), d.join("data"), d.join("acct"));
+        let work = nest(&home, "ZqDocs/AI/x");
+        mk(&[&home, &data, &acct, &work]);
+        // the run's home is this one, through the seam: no test here reads the machine's own `~/.claude` files
+        home_for_tests(&data, Some(home.clone()));
+        Rig { d, home, data, work, acct }
+    }
+
+    /// The temporary folder (it may hold sparse 1 MiB and 16 MiB files) and the test home go with the rig.
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            home_for_tests(&self.data, None);
+            let _ = std::fs::remove_dir_all(&self.d);
+        }
+    }
+
+    impl Rig {
+        fn run(&self) -> RunFolders {
+            RunFolders { folder: self.work.clone(), git_common: None, account: Some(self.acct.clone()), home: Some(self.home.clone()), path: vec![], host_env: vec![], go_cache: None }
+        }
+        fn settings(&self, v: Value) {
+            std::fs::write(self.acct.join("settings.json"), v.to_string()).unwrap();
+        }
+        fn claude_json(&self, v: Value) {
+            std::fs::write(self.acct.join(".claude.json"), v.to_string()).unwrap();
+        }
+        /// The headless settings, the fence holding.
+        fn head(&self) -> Result<Value, String> {
+            headless_of(&self.data, &self.run(), &with_read(&[]), true)
+        }
+        fn head_with(&self, run: &RunFolders, set: &SandboxSet, fenced: bool) -> Result<Value, String> {
+            headless_of(&self.data, run, set, fenced)
+        }
+    }
+
+    /// The Read and Edit rules (or the tools given) of a folder and of what is under it.
+    fn rules_of(p: &Path, tools: &[&str]) -> Vec<String> {
+        tools.iter().flat_map(|t| [format!("{t}({})", rule_path(p)), format!("{t}({}/**)", rule_path(p))]).collect()
+    }
+
+    fn named(deny: &[String], p: &Path) -> bool {
+        deny.iter().any(|r| r.contains(&rule_path(p)))
+    }
+
+    fn has_all(list: &[String], want: &[String]) -> bool {
+        want.iter().all(|w| list.contains(w))
+    }
+
+    /// AC1 (cause A, all levels): an extra folder of the account's settings elsewhere is denied to Read and Edit, folder and `/**`; one inside
+    /// the run's folder gets no rule; one that holds the run's folder refuses the run, naming the file and the entry's position, never the
+    /// path; the interactive path has none of these rules.
+    #[test]
+    fn an_extra_folder_is_denied_read_and_edit_one_inside_the_run_is_left_and_one_that_holds_it_refuses_the_run() {
+        let r = rig("rb-ac1");
+        let (elsewhere, inside, holds) = (r.d.join("elsewhere"), r.work.join("sub-inside"), r.home.join("ZqDocs"));
+        mk(&[&elsewhere, &inside]);
+        r.settings(json!({ "permissions": { "additionalDirectories": [elsewhere, inside] } }));
+        let v = r.head().unwrap();
+        let deny = list(&v["permissions"]["deny"]);
+        assert!(has_all(&deny, &rules_of(&elsewhere, &["Read", "Edit"])), "{deny:?}");
+        assert!(!named(&deny, &inside), "inside the run's folder it is read anyway: no rule");
+        // the interactive path (`settings`) has none of it (Q2)
+        let i = fenced(&r.data, &r.run()).unwrap();
+        assert!(!named(&list(&i["permissions"]["deny"]), &elsewhere) && i["permissions"].get("allow").is_none());
+        // a top-level key counts too
+        r.settings(json!({ "additionalDirectories": [elsewhere] }));
+        assert!(named(&list(&r.head().unwrap()["permissions"]["deny"]), &elsewhere));
+        // the entry that holds the run's folder: refused, the file and the position named, never the path
+        r.settings(json!({ "permissions": { "additionalDirectories": [elsewhere, holds, inside] } }));
+        let e = r.head().unwrap_err();
+        assert!(e.contains(&s(&r.acct.join("settings.json"))) && (e.contains("mục 2") || e.contains("entry 2")), "{e}");
+        assert!(!e.contains("ZqDocs"), "{e}");
+    }
+
+    /// AC2: an entry as `~/x`, `$HOME/x`, `${HOME}/x`, an absolute one with a trailing `/`, gets its rules; a relative one is resolved
+    /// against the run's folder and against home (the first is inside the run's folder, so only the second is denied).
+    #[test]
+    fn every_form_of_an_extra_folder_gets_its_rules_and_a_relative_one_is_resolved_both_ways() {
+        let r = rig("rb-ac2-forms");
+        let slash = r.d.join("f-slash");
+        let entries = ["~/f-tilde".to_string(), "$HOME/f-dollar".into(), "${HOME}/f-brace".into(), format!("{}/", slash.display()), "f-rel".into()];
+        r.settings(json!({ "permissions": { "additionalDirectories": entries } }));
+        let deny = list(&r.head().unwrap()["permissions"]["deny"]);
+        for p in [r.home.join("f-tilde"), r.home.join("f-dollar"), r.home.join("f-brace"), slash, r.home.join("f-rel")] {
+            assert!(has_all(&deny, &rules_of(&p, &["Read", "Edit"])), "{p:?}");
+        }
+        assert!(!named(&deny, &r.work.join("f-rel")), "against the run's folder it is inside it");
+        assert_eq!(entry_paths("f-rel", &r.home, &r.work).unwrap(), [r.work.join("f-rel"), r.home.join("f-rel")], "both resolutions are computed");
+        assert_eq!(entry_paths("~", &r.home, &r.work).unwrap(), std::slice::from_ref(&r.home));
+    }
+
+    /// AC2: an entry that is a link gets the rules of the path as written and of its real path.
+    #[cfg(unix)]
+    #[test]
+    fn an_extra_folder_that_is_a_link_is_denied_as_written_and_as_its_real_path() {
+        let r = rig("rb-ac2-link");
+        let target = r.d.join("target-real");
+        mk(&[&target]);
+        std::os::unix::fs::symlink(&target, r.home.join("lnk")).unwrap();
+        r.settings(json!({ "permissions": { "additionalDirectories": ["~/lnk"] } }));
+        let deny = list(&r.head().unwrap()["permissions"]["deny"]);
+        assert!(has_all(&deny, &rules_of(&r.home.join("lnk"), &["Read", "Edit"])) && has_all(&deny, &rules_of(&target, &["Read", "Edit"])), "{deny:?}");
+    }
+
+    /// AC2 and AC14: a file that is not there adds nothing and the run starts; one that is there and cannot be judged (not a regular file,
+    /// over 1 MiB, not JSON) refuses the run, naming the file and never a value in it.
+    #[test]
+    fn an_account_file_that_cannot_be_judged_refuses_the_run_and_a_missing_one_does_not() {
+        let r = rig("rb-ac2-files");
+        let file = r.acct.join("settings.json");
+        let v = r.head().unwrap();
+        assert!(list(&v["permissions"]["deny"]).iter().all(|x| !x.contains("elsewhere")), "no settings file: no rule, the run starts");
+        // not JSON, with a marker that must not come back
+        std::fs::write(&file, "SECRET-MARKER-VALUE {").unwrap();
+        let e = r.head().unwrap_err();
+        assert!(e.contains(&s(&file)) && !e.contains("SECRET-MARKER"), "{e}");
+        // over 1 MiB (the size alone refuses: sparse)
+        std::fs::remove_file(&file).unwrap();
+        std::fs::File::create(&file).unwrap().set_len(SETTINGS_CAP + 1).unwrap();
+        assert!(r.head().unwrap_err().contains(&s(&file)));
+        // not a regular file
+        std::fs::remove_file(&file).unwrap();
+        mk(&[&file]);
+        assert!(r.head().unwrap_err().contains(&s(&file)));
+        // the same for the `.claude.json` the run loads
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(r.acct.join(".claude.json"), "not json").unwrap();
+        assert!(r.head().unwrap_err().contains(".claude.json"));
+        // the interactive path does not read either file
+        assert!(fenced(&r.data, &r.run()).is_ok());
+    }
+
+    /// AC2 (C2b): an entry with a pattern character, a `..` part or no text refuses the run, naming the file and the entry's position; so does
+    /// a path the host writes into a rule (a run folder named `repo (copy)`). A `\\?\` prefix is not a pattern character.
+    #[test]
+    fn a_path_with_a_pattern_character_or_dot_dot_refuses_the_run() {
+        let r = rig("rb-ac2-bad");
+        for bad in ["~/a*b", "~/a?b", "~/a[1]", "~/a]b", "~/a{b}", "~/a}b", "~/a(b)", "~/a)b", "~/a/../b", "a/../b", "/x/.."] {
+            r.settings(json!({ "permissions": { "additionalDirectories": ["~/zz-entry-one", bad] } }));
+            let e = r.head().unwrap_err();
+            assert!(e.contains(&s(&r.acct.join("settings.json"))) && (e.contains("mục 2") || e.contains("entry 2")), "{bad}: {e}");
+            assert!(!e.contains(bad.trim_start_matches("~/")), "the bad entry itself is never said: {bad}: {e}");
+        }
+        r.settings(json!({ "permissions": { "additionalDirectories": ["~/zz-entry-one"] } }));
+        let copy = r.home.join("repo (copy)");
+        mk(&[&copy]);
+        let mut run = r.run();
+        run.folder = copy.clone();
+        let e = r.head_with(&run, &with_read(&[]), true).unwrap_err();
+        assert!(e.contains("(copy)"), "{e}");
+        assert_eq!(rule_text(Path::new(r"\\?\C:\Users\a\work")), Ok(()), "a verbatim prefix is not a pattern");
+        assert_eq!(rule_text(Path::new("/a/b*")), Err("has a pattern character"));
+        assert_eq!(rule_text(Path::new("/a/../b")), Err("has .."));
+        // more than 64 entries start (the 65th has its rule); more than MAX_DIRS refuse
+        let dirs = |n: usize| (0..n).map(|i| format!("~/d{i}")).collect::<Vec<_>>();
+        r.settings(json!({ "permissions": { "additionalDirectories": dirs(65) } }));
+        assert!(named(&list(&r.head().unwrap()["permissions"]["deny"]), &r.home.join("d64")), "the 65th is denied too");
+        r.settings(json!({ "permissions": { "additionalDirectories": dirs(MAX_DIRS) } }));
+        assert!(r.head().is_ok());
+        r.settings(json!({ "permissions": { "additionalDirectories": dirs(MAX_DIRS + 1) } }));
+        assert!(r.head().unwrap_err().contains(&MAX_DIRS.to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_text_is_refused_for_a_rule() {
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(rule_text(Path::new(std::ffi::OsStr::from_bytes(b"/a/\xff"))), Err("not text"));
+    }
+
+    /// AC3: the read roots are `permissions.allow` rules of the `--settings`, the folder and `/**` of each, written as `Read(` only (never a
+    /// bare Grep or Glob); the Windows form names `//c/...`.
+    #[test]
+    fn the_read_roots_are_allow_rules_and_the_windows_form_names_the_drive() {
+        let r = rig("rb-ac3");
+        let allow = list(&r.head().unwrap()["permissions"]["allow"]);
+        assert!(has_all(&allow, &rules_of(&r.work, &["Read"])), "the run's own folder: {allow:?}");
+        assert!(allow.iter().all(|a| a.starts_with("Read(") && read_tool(a) == Some("Read")), "{allow:?}");
+        let win = allow_rules(&[PathBuf::from(r"C:\Users\a\work"), PathBuf::from(r"\\?\D:\Users\b")], true);
+        assert_eq!(win, ["Read(//c/Users/a/work)", "Read(//c/Users/a/work/**)", "Read(//d/Users/b)", "Read(//d/Users/b/**)"]);
+        assert_eq!(allow_rules(&[PathBuf::from("/home/a")], false), ["Read(//home/a)", "Read(//home/a/**)"]);
+        assert_eq!((read_tool("Read"), read_tool("Grep(//x)"), read_tool("Glob (//x)"), read_tool("Edit"), read_tool("Bash(ls:*)")), (Some("Read"), Some("Grep"), Some("Glob"), None, None));
+    }
+
+    /// AC4: a linked worktree reads its own folder and `<repo>/.git` (the host's record), never `<repo>` as a whole; a `.git` file that
+    /// points elsewhere widens nothing.
+    #[test]
+    fn a_linked_worktree_reads_its_folder_and_the_repos_git_folder_and_not_the_repo() {
+        let r = rig("rb-ac4");
+        let (repo, wt, evil, other) = (r.home.join("repo"), r.home.join("wt"), r.home.join("evil"), r.home.join("other"));
+        let meta = nest(&repo, ".git/worktrees/wt");
+        mk(&[&meta, &wt, &evil, &other.join(".git")]);
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        std::fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        let mut run = r.run();
+        run.folder = wt.clone();
+        run.git_common = Some(std::fs::canonicalize(repo.join(".git")).unwrap());
+        let allow = list(&r.head_with(&run, &with_read(&[]), true).unwrap()["permissions"]["allow"]);
+        assert!(has_all(&allow, &rules_of(&wt, &["Read"])) && has_all(&allow, &rules_of(&repo.join(".git"), &["Read"])), "{allow:?}");
+        assert!(!allow.contains(&format!("Read({})", rule_path(&repo))) && !allow.contains(&format!("Read({}/**)", rule_path(&repo))), "the repo itself is not named: {allow:?}");
+        // a `.git` file that points at another repo, with no record: that repo is not named
+        std::fs::write(evil.join(".git"), format!("gitdir: {}\n", other.join(".git").display())).unwrap();
+        run.folder = evil.clone();
+        run.git_common = None;
+        let allow = list(&r.head_with(&run, &with_read(&[]), false).unwrap()["permissions"]["allow"]);
+        assert!(has_all(&allow, &rules_of(&evil, &["Read"])) && !allow.iter().any(|a| a.contains("/other")), "{allow:?}");
+    }
+
+    /// AC5 (Q1): the Settings folders that pass the check are allow rules, with the sandbox on or off; one that fails is never named; one
+    /// inside the run's folder is skipped; one with a pattern character refuses the run.
+    #[test]
+    fn the_settings_folders_are_read_roots_with_the_sandbox_on_or_off_and_a_refused_one_never_is() {
+        let r = rig("rb-ac5");
+        mk(&[&r.home.join("shared"), &r.home.join(".ssh"), &r.work.join("sub")]);
+        let mut set = with_read(&["shared", ".ssh", &s(&r.work.join("sub"))]);
+        for (off, fenced) in [(false, false), (true, false)] {
+            set.off = off;
+            let allow = list(&r.head_with(&r.run(), &set, fenced).unwrap()["permissions"]["allow"]);
+            assert!(has_all(&allow, &rules_of(&r.home.join("shared"), &["Read"])) && has_all(&allow, &rules_of(&r.work, &["Read"])), "off={off}: {allow:?}");
+            assert!(!allow.iter().any(|a| a.contains(".ssh")), "a refused entry is never named: {allow:?}");
+            assert!(!allow.iter().any(|a| a.contains("/x/sub")), "inside the run's folder: skipped: {allow:?}");
+        }
+        #[cfg(not(windows))]
+        assert!(r.head_with(&r.run(), &with_read(&[".ssh"]), true).is_err(), "a fenced run is refused for it, as before");
+        mk(&[&r.home.join("shared (x)")]);
+        let e = r.head_with(&r.run(), &with_read(&["shared (x)"]), false).unwrap_err();
+        assert!(e.contains("(x)"), "{e}");
+    }
+
+    /// AC6 (Q4): the real path of the account's skills folder (itself a link) and of each entry, at most 64 in name order, are read roots; an
+    /// entry whose real path fails the folder check is skipped and does not refuse the run; nothing else of the account is; the account's
+    /// credentials stay denied and `skills/**` stays not editable.
+    #[cfg(unix)]
+    #[test]
+    fn the_skills_of_the_account_are_read_roots_up_to_64_and_nothing_else_of_it_is() {
+        let r = rig("rb-ac6");
+        let (real, out, keep) = (r.d.join("realskills"), r.d.join("outside-skill"), r.home.join(".ssh"));
+        mk(&[&real, &out, &keep, &real.join("s00-dir")]);
+        std::os::unix::fs::symlink(&real, r.acct.join("skills")).unwrap();
+        std::os::unix::fs::symlink(&out, real.join("s01-link")).unwrap();
+        std::os::unix::fs::symlink(&keep, real.join("s02-secret")).unwrap();
+        for i in 3..=65 {
+            mk(&[&real.join(format!("s{i:02}"))]);
+        }
+        let v = r.head().unwrap();
+        let (allow, deny) = (list(&v["permissions"]["allow"]), list(&v["permissions"]["deny"]));
+        assert!(has_all(&allow, &rules_of(&real, &["Read"])), "the folder's real path");
+        assert!(has_all(&allow, &rules_of(&real.join("s00-dir"), &["Read"])) && has_all(&allow, &rules_of(&out, &["Read"])), "an entry, and an entry that is a link out of the folder");
+        assert!(!allow.iter().any(|a| a.contains(".ssh")), "an entry that fails the folder check is skipped, the run starts");
+        assert!(has_all(&allow, &rules_of(&real.join("s63"), &["Read"])) && !allow.iter().any(|a| a.contains("/s64")), "the 65th has no rule");
+        assert!(!allow.iter().any(|a| a.contains("/acct")), "nothing else of the account folder");
+        assert!(deny.contains(&format!("Read({}/.credentials.json)", rule_path(&r.acct))) && deny.contains(&format!("Read({}/.claude.json)", rule_path(&r.acct))));
+        assert!(deny.contains(&format!("Edit({}/.claude/skills/**)", rule_path(&r.home))));
+    }
+
+    /// AC7: every `.iketerm*` folder of home and the host's own data folder (outside home) are denied per name; no rule names a whole
+    /// folder; every account folder of `claude-profiles` but the run's own is denied whole; a Settings entry in one is refused; interactive
+    /// runs (`settings`) get it too.
+    #[test]
+    fn every_iketerm_folder_is_denied_by_name_and_the_other_accounts_whole() {
+        let r = rig("rb-ac7");
+        let roots = [r.home.join(".iketerm"), r.home.join(".iketerm-dev"), r.home.join(".iketerm-backup"), r.data.clone()];
+        let own = roots[0].join(PROFILES).join("own").join("home");
+        mk(&[&own, &roots[0].join(PROFILES).join("other"), &roots[1].join(PROFILES).join("p2"), &roots[2]]);
+        let mut run = r.run();
+        run.account = Some(own.clone());
+        for deny in [list(&r.head_with(&run, &with_read(&[]), true).unwrap()["permissions"]["deny"]), list(&fenced(&r.data, &run).unwrap()["permissions"]["deny"])] {
+            for root in &roots {
+                assert!(has_all(&deny, &rules_of(&root.join("host.json"), &["Read", "Edit"])) && has_all(&deny, &rules_of(&root.join("host.db"), &["Read", "Edit"])), "{root:?}");
+                for whole in [root.clone(), root.join(PROFILES)] {
+                    assert!(!has_all(&deny, &rules_of(&whole, &["Read"])[..1]) && !deny.contains(&format!("Edit({})", rule_path(&whole))), "no rule on the whole of {whole:?}");
+                }
+            }
+            for other in [roots[0].join(PROFILES).join("other"), roots[1].join(PROFILES).join("p2")] {
+                assert!(has_all(&deny, &rules_of(&other, &["Read", "Edit"])), "another account, whole: {other:?}");
+            }
+            let own_profile = roots[0].join(PROFILES).join("own");
+            assert!(!deny.contains(&format!("Read({})", rule_path(&own_profile))) && !deny.contains(&format!("Edit({}/**)", rule_path(&own_profile))), "the run's own account is not denied whole");
+            assert!(deny.contains(&format!("Edit({}/*/home/settings.json)", rule_path(&roots[1].join(PROFILES)))), "the accounts' config of each folder");
+        }
+        // no account: every account folder is another's
+        run.account = None;
+        let deny = list(&r.head_with(&run, &with_read(&[]), true).unwrap()["permissions"]["deny"]);
+        assert!(has_all(&deny, &rules_of(&roots[0].join(PROFILES).join("own"), &["Read", "Edit"])));
+        // a Settings entry equal to or inside any of them is refused as ikeTerm's data
+        for e in [".iketerm", ".iketerm-dev/x", ".iketerm-backup/y/z"] {
+            let why = check_read(&r.data, Some(&r.home), &[e.to_string()]).unwrap_err();
+            assert!(why.contains(e), "{why}");
+        }
+        assert!(check_read(&r.data, Some(&r.home), &[s(&r.data.join("sub"))]).is_err(), "the data folder outside home");
+        #[cfg(not(windows))]
+        assert!(r.head_with(&run, &with_read(&[".iketerm-backup/x"]), true).is_err(), "at a run start too");
+    }
+
+    /// AC11: a worktree under `~/iketerm/workspaces` gets no ikeTerm rule (the folder is not `.iketerm*`) and the run starts.
+    #[test]
+    fn a_workspace_folder_gets_no_iketerm_rule() {
+        let r = rig("rb-ac11");
+        let ws = nest(&r.home, "iketerm/workspaces/repo/w1");
+        mk(&[&ws, &r.home.join(".iketerm")]);
+        let mut run = r.run();
+        run.folder = ws.clone();
+        let v = r.head_with(&run, &with_read(&[]), true).unwrap();
+        let deny = list(&v["permissions"]["deny"]);
+        assert!(!deny.iter().any(|x| x.starts_with("Read(") && x.contains("iketerm/workspaces")), "only the run's own scope rules name it, never a Read rule: {deny:?}");
+        assert!(has_all(&list(&v["permissions"]["allow"]), &rules_of(&ws, &["Read"])));
+        assert!(has_all(&deny, &rules_of(&r.home.join(".iketerm").join("host.json"), &["Read"])));
+    }
+
+    /// AC14: an owner allow rule for Read, Grep or Glob, bare or with a path, in the account's `settings.json` or in the `.claude.json`
+    /// project entry of the run's folder or a parent, refuses the run, naming the file and the tool, never the rule's path; another
+    /// folder's entry does not; the entry's own extra folders are denied; an interactive run is not refused.
+    #[test]
+    fn an_owner_allow_rule_for_read_grep_or_glob_refuses_the_run_in_either_file() {
+        let r = rig("rb-ac14");
+        let (sfile, cfile) = (r.acct.join("settings.json"), r.acct.join(".claude.json"));
+        for rule in ["Read", "Grep", "Glob", "Read(//x-secret/**)", "Grep(//x-secret)", "Glob(//x-secret/*.rs)"] {
+            r.settings(json!({ "permissions": { "allow": ["Bash(ls:*)", rule] } }));
+            let e = r.head().unwrap_err();
+            let tool = rule.split('(').next().unwrap();
+            assert!(e.contains(&s(&sfile)) && e.contains(tool) && !e.contains("x-secret"), "{rule}: {e}");
+            assert!(fenced(&r.data, &r.run()).is_ok(), "an interactive run is not refused");
+        }
+        r.settings(json!({ "permissions": { "allow": ["Bash(ls:*)", "Edit", "WebFetch"] } }));
+        assert!(r.head().is_ok(), "an allow list without them starts");
+        let elsewhere = r.d.join("elsewhere");
+        mk(&[&elsewhere]);
+        for key in [s(&r.work), s(&r.home.join("ZqDocs"))] {
+            r.claude_json(json!({ "projects": { key: { "allowedTools": ["Read(//y-secret)"] } } }));
+            let e = r.head().unwrap_err();
+            assert!(e.contains(&s(&cfile)) && e.contains("Read") && !e.contains("y-secret"), "{e}");
+        }
+        // another folder's entry does not refuse; the matching entry's own extra folders are denied
+        r.claude_json(json!({ "projects": { s(&r.home.join("elsewhere-repo")): { "allowedTools": ["Read"] }, s(&r.work): { "allowedTools": ["Bash"], "additionalDirectories": [elsewhere] } } }));
+        let deny = list(&r.head().unwrap()["permissions"]["deny"]);
+        assert!(has_all(&deny, &rules_of(&elsewhere, &["Read", "Edit"])), "{deny:?}");
+        // the file the run loads when it has no account of its own: home's
+        let mut run = r.run();
+        run.account = None;
+        mk(&[&r.home.join(".claude")]);
+        std::fs::write(r.home.join(".claude").join("settings.json"), json!({ "permissions": { "allow": ["Glob"] } }).to_string()).unwrap();
+        assert!(r.head_with(&run, &with_read(&[]), true).unwrap_err().contains(".claude"));
+        std::fs::remove_file(r.home.join(".claude").join("settings.json")).unwrap();
+        std::fs::write(r.home.join(".claude.json"), json!({ "projects": { s(&r.work): { "allowedTools": ["Grep"] } } }).to_string()).unwrap();
+        let e = r.head_with(&run, &with_read(&[]), true).unwrap_err();
+        assert!(e.contains(&s(&r.home.join(".claude.json"))) && e.contains("Grep"), "{e}");
+        // a `.claude.json` over 16 MiB, or one that is not JSON, refuses; its content is never in the message
+        std::fs::remove_file(&cfile).unwrap();
+        std::fs::File::create(&cfile).unwrap().set_len(CLAUDE_JSON_CAP + 1).unwrap();
+        assert!(r.head().unwrap_err().contains(&s(&cfile)));
+        std::fs::write(&cfile, "PRIVATE-MARKER").unwrap();
+        let e = r.head().unwrap_err();
+        assert!(e.contains(&s(&cfile)) && !e.contains("PRIVATE-MARKER"), "{e}");
+    }
+
+    /// IKE-335 (measured: an `Edit(//outside/**)` allow rule opens Read, Grep and Glob of that path): an allow rule for Edit, MultiEdit or
+    /// NotebookEdit with a path outside the run's folder, in the account's `settings.json` or in the `.claude.json` project entry of the run's
+    /// folder, refuses the run, naming the file and the tool and never the path; a bare `Edit` and a path inside the run's folder start it.
+    #[test]
+    fn an_owner_edit_allow_rule_with_a_path_outside_the_run_folder_refuses_the_run_in_either_file() {
+        let r = rig("rb-edit-allow");
+        let (sfile, cfile) = (r.acct.join("settings.json"), r.acct.join(".claude.json"));
+        let outside = rule_path(&r.d.join("x-secret-dir"));
+        for rule in [format!("Edit({outside}/**)"), format!("MultiEdit({outside}/**)"), format!("NotebookEdit({outside}/a.ipynb)"), "Edit(~/x-secret-dir/**)".into(), "Edit(../x-secret-dir)".into()] {
+            r.settings(json!({ "permissions": { "allow": ["Bash(ls:*)", rule] } }));
+            let e = r.head().unwrap_err();
+            assert!(e.contains(&s(&sfile)) && e.contains("Edit") && !e.contains("x-secret-dir"), "{rule}: {e}");
+            assert!(fenced(&r.data, &r.run()).is_ok(), "an interactive run is not refused");
+        }
+        let own = rule_path(&r.work);
+        r.settings(json!({ "permissions": { "allow": ["Edit", "MultiEdit", "Edit(src/**)", format!("Edit({own}/**)"), format!("Edit({own})")] } }));
+        assert!(r.head().is_ok(), "bare Edit, a relative path and the run's own folder start");
+        std::fs::remove_file(&sfile).unwrap();
+        r.claude_json(json!({ "projects": { s(&r.work): { "allowedTools": [format!("Edit({outside}/**)")] } } }));
+        let e = r.head().unwrap_err();
+        assert!(e.contains(&s(&cfile)) && e.contains("Edit") && !e.contains("x-secret-dir"), "{e}");
+        r.claude_json(json!({ "projects": { s(&r.work): { "allowedTools": ["Edit", format!("Edit({own}/**)")] } } }));
+        assert!(r.head().is_ok());
+        // the rule path as the check reads it
+        let folders = [r.work.as_path()];
+        assert_eq!(outside_edit_rule("Edit", &folders), None);
+        assert_eq!(outside_edit_rule(&format!("Edit({own}/sub/**)"), &folders), None);
+        assert_eq!(outside_edit_rule(&format!("Edit({own}-sibling/**)"), &folders), Some("Edit"), "the folder's own boundary");
+        assert_eq!(outside_edit_rule("Write(//x/**)", &folders), None, "Write was measured: it opens nothing");
+    }
+
+    /// IKE-335 delta review: each element of an owner's list is one rule. Ordinary entries with a second `(` or a separator inside (`Bash(python
+    /// -c "print(1)")`, `Bash(echo $(date))`, `Bash(ls (x))`) start the run, in the allow and the deny list and in `allowedTools`; an entry that,
+    /// split at any comma or space, holds a Read, Grep or Glob rule or a path-carrying write rule outside the run's folder refuses it, naming
+    /// the file, the tool and the entry's position, never the rule.
+    #[test]
+    fn an_owner_entry_with_a_second_paren_starts_the_run_and_one_with_a_hidden_read_part_refuses_it() {
+        let r = rig("rb-nested");
+        let (sfile, cfile) = (r.acct.join("settings.json"), r.acct.join(".claude.json"));
+        let ordinary = ["Bash(python -c \"print(1)\")", "Bash(echo $(date))", "Bash(ls (x))", "Bash(git log:*)", "Bash(ls),WebFetch", "Bash(ls"];
+        for list in ["allow", "deny"] {
+            r.settings(json!({ "permissions": { list: ordinary } }));
+            assert!(r.head().is_ok(), "{list}: ordinary entries start the run");
+        }
+        r.claude_json(json!({ "projects": { s(&r.work): { "allowedTools": ordinary } } }));
+        r.settings(json!({}));
+        assert!(r.head().is_ok(), "allowedTools: the same");
+        std::fs::remove_file(&cfile).unwrap();
+        for (rule, tool) in [("Bash(a(b),Read(//x-secret/**),c)", "Read"), ("Bash(a(b) Grep(//x-secret))", "Grep"), ("Bash(a,Read(//x-secret/**))", "Read"), ("Edit(//x-secret(y)/**)", "Edit")] {
+            r.settings(json!({ "permissions": { "allow": ["Bash(ls:*)", rule] } }));
+            let e = r.head().unwrap_err();
+            assert!(e.contains(&s(&sfile)) && e.contains(tool) && (e.contains("mục 2") || e.contains("entry 2")) && !e.contains("x-secret"), "{rule}: {e}");
+            assert!(fenced(&r.data, &r.run()).is_ok(), "an interactive run is not refused");
+            // a deny list holding the same entry is not judged
+            r.settings(json!({ "permissions": { "deny": [rule] } }));
+            assert!(r.head().is_ok(), "deny: {rule}");
+        }
+        r.settings(json!({}));
+        r.claude_json(json!({ "projects": { s(&r.work): { "allowedTools": ["Bash(ls)", "Bash(a(b),Read(//x-secret/**),c)"] } } }));
+        let e = r.head().unwrap_err();
+        assert!(e.contains(&s(&cfile)) && e.contains("Read") && (e.contains("mục 2") || e.contains("entry 2")) && !e.contains("x-secret"), "{e}");
+    }
+
+    /// IKE-335 delta review: `only_fenced` with an account settings file the host cannot judge (not JSON, over 1 MiB) refuses the run (it
+    /// gave an empty list before); a missing one does not. A 101st account of a data folder is named in what Settings shows.
+    #[test]
+    fn a_settings_file_that_cannot_be_judged_refuses_a_run_that_must_not_widen_the_fence() {
+        let r = rig("rb-widens");
+        let file = r.acct.join("settings.json");
+        let mut set = with_read(&[]);
+        set.only_fenced = true;
+        assert!(r.head_with(&r.run(), &set, true).is_ok(), "no file: nothing widens");
+        std::fs::write(&file, "{ not json").unwrap();
+        let e = r.head_with(&r.run(), &set, true).unwrap_err();
+        assert!(e.contains(&s(&file)), "{e}");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::File::create(&file).unwrap().set_len(SETTINGS_CAP + 1).unwrap();
+        assert!(r.head_with(&r.run(), &set, true).unwrap_err().contains(&s(&file)));
+        set.only_fenced = false;
+        assert!(fenced(&r.data, &r.run()).is_ok() && r.head_with(&r.run(), &set, true).is_err(), "the interactive path is not refused; the headless reader refuses it anyway");
+        let profiles = r.data.join(PROFILES);
+        mk(&[&profiles]);
+        for i in 0..=MAX_PROFILES_LOOKED_AT {
+            mk(&[&profiles.join(format!("p{i:03}"))]);
+        }
+        assert!(widened_by(&r.data, None).iter().any(|w| w.contains(&MAX_PROFILES_LOOKED_AT.to_string()) && w.contains("not looked at")), "the 101st is named");
+        std::fs::remove_dir_all(profiles.join("p100")).unwrap();
+        assert!(widened_by(&r.data, None).is_empty());
+    }
+
+    /// IKE-335 review: an unreadable settings file (no permission) refuses the run like one that is not JSON.
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_the_host_may_not_read_refuses_the_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = rig("rb-eacces");
+        let file = r.acct.join("settings.json");
+        std::fs::write(&file, "{}").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // a user that can read it anyway (root) measures nothing
+        let readable = std::fs::File::open(&file).is_ok();
+        let got = r.head();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        if !readable {
+            assert!(got.unwrap_err().contains(&s(&file)));
+        }
+    }
+
+    /// IKE-335 review: a git folder whose path holds a pattern character is refused (a rule would name more than the folder).
+    #[test]
+    fn a_git_folder_with_a_pattern_character_refuses_the_run() {
+        let r = rig("rb-git-pattern");
+        let repo = r.home.join("repo (x)");
+        mk(&[&repo.join(".git")]);
+        let mut run = r.run();
+        run.git_common = Some(std::fs::canonicalize(repo.join(".git")).unwrap());
+        let e = r.head_with(&run, &with_read(&[]), true).unwrap_err();
+        assert!(e.contains("(x)"), "{e}");
+    }
+
+    /// IKE-335 review: a cap that would leave an ikeTerm folder, a name or an account with no rule refuses the run, naming the cap, on the
+    /// interactive path too; the 16th folder of home starts, the 17th does not; the data folder that is one of home's counts once.
+    #[test]
+    fn a_cap_that_would_leave_an_iketerm_folder_without_a_rule_refuses_the_run() {
+        let r = rig("rb-cap");
+        for i in 1..MAX_IKETERM {
+            mk(&[&r.home.join(format!(".iketerm-backup{i:02}"))]);
+        }
+        mk(&[&r.home.join(".iketerm-dev")]);
+        assert!(r.head().is_ok(), "MAX_IKETERM folders of home start");
+        let dev_deny = list(&r.head().unwrap()["permissions"]["deny"]);
+        assert!(has_all(&dev_deny, &rules_of(&r.home.join(".iketerm-dev").join("host.json"), &["Read"])), "`.iketerm-dev` sorts after the backups and still has its rules");
+        let dot = r.home.join(".iketerm");
+        mk(&[&dot]);
+        for e in [r.head().unwrap_err(), fenced(&r.data, &r.run()).unwrap_err()] {
+            assert!(e.contains(&MAX_IKETERM.to_string()) && e.contains(".iketerm"), "the 17th refuses, naming the cap: {e}");
+        }
+        // the data folder is one of home's: 16 others and it, counted once
+        home_for_tests(&dot, Some(r.home.clone()));
+        assert!(headless_of(&dot, &r.run(), &with_read(&[]), true).is_ok());
+        home_for_tests(&dot, None);
+        // names of one folder, and accounts of one `claude-profiles`
+        let r = rig("rb-cap-names");
+        for i in 0..=MAX_NAMES {
+            std::fs::write(r.data.join(format!("f{i}")), "x").unwrap();
+        }
+        assert!(r.head().unwrap_err().contains(&MAX_NAMES.to_string()));
+        std::fs::remove_file(r.data.join("f0")).unwrap();
+        assert!(r.head().is_ok(), "{MAX_NAMES} names start");
+        let profiles = r.data.join(PROFILES);
+        mk(&[&profiles]);
+        for i in 0..=MAX_NAMES {
+            mk(&[&profiles.join(format!("p{i}"))]);
+        }
+        assert!(r.head().unwrap_err().contains(&MAX_NAMES.to_string()));
+    }
+
+    /// IKE-335 review: an account folder that is a link is denied as written and as its real path.
+    #[cfg(unix)]
+    #[test]
+    fn an_account_folder_that_is_a_link_is_denied_through_its_target_too() {
+        let r = rig("rb-profile-link");
+        let (real, profiles) = (r.d.join("real-profile"), r.data.join(PROFILES));
+        mk(&[&real, &profiles]);
+        std::os::unix::fs::symlink(&real, profiles.join("lnk")).unwrap();
+        let mut run = r.run();
+        run.account = None;
+        let deny = list(&r.head_with(&run, &with_read(&[]), true).unwrap()["permissions"]["deny"]);
+        assert!(has_all(&deny, &rules_of(&profiles.join("lnk"), &["Read", "Edit"])) && has_all(&deny, &rules_of(&real, &["Read", "Edit"])), "{deny:?}");
+    }
+
+    /// The spill file is new and the owner's alone (0600), made even where a link or an old file stands in its place.
+    #[cfg(unix)]
+    #[test]
+    fn the_spill_file_is_new_and_private_and_not_made_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = rig("rb-spill");
+        let (file, victim) = (r.d.join("runs").join("ex.settings.json"), r.d.join("victim.txt"));
+        mk(&[&r.d.join("runs")]);
+        std::fs::write(&victim, "keep").unwrap();
+        std::os::unix::fs::symlink(&victim, &file).unwrap();
+        let mut argv: Vec<String> = vec!["claude".into(), "--settings".into(), "{}".into()];
+        spill(&mut argv, &file).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep", "the link's target is not written");
+        assert_eq!((std::fs::read_to_string(&file).unwrap(), std::fs::metadata(&file).unwrap().permissions().mode() & 0o777), ("{}".to_string(), 0o600));
+    }
+
+    /// By hand, on the real machine (reads only, no `claude`, no write): the real home and every real account the host can see (`~/.claude`
+    /// and each account folder of each `~/.iketerm*/claude-profiles`) are not refused by `headless` or by the interactive `settings`, at the
+    /// read-only, edit and run levels, for the repo as the run's folder. Prints `ok` or the refusal text (it names a file and a position, never
+    /// a value of the owner's files), one line per account and level.
+    /// Run: `cargo test --manifest-path src-tauri/Cargo.toml --lib real_account_is_not_refused -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_account_is_not_refused() {
+        use crate::host::runtime::{Permissions, RunMode, RunRequest};
+        let home = host_home().expect("a home");
+        let work = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
+        let mut roots: Vec<PathBuf> = std::fs::read_dir(&home).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".iketerm")).map(|e| e.path()).collect();
+        roots.sort();
+        let data = roots.iter().find(|r| r.ends_with(".iketerm")).or(roots.first()).cloned().expect("an ikeTerm data folder");
+        let mut accounts: Vec<(String, Option<PathBuf>)> = vec![("system".into(), None)];
+        for root in &roots {
+            let mut ps: Vec<PathBuf> = std::fs::read_dir(root.join(PROFILES)).into_iter().flatten().flatten().map(|e| e.path().join("home")).filter(|p| p.is_dir()).collect();
+            ps.sort();
+            for p in ps {
+                let name = format!("{}/{}", root.file_name().unwrap().to_string_lossy(), p.parent().and_then(|x| x.file_name()).unwrap().to_string_lossy());
+                accounts.push((name, Some(p)));
+            }
+        }
+        let words = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let levels = [
+            ("read-only", None, words(&["Read", "Grep", "Glob"]), words(&["Bash", "Edit", "Write", "NotebookEdit"])),
+            ("edit", Some("acceptEdits"), words(&["Read", "Grep", "Glob", "Edit", "Write"]), words(&["Bash"])),
+            ("run", Some("acceptEdits"), words(&["Read", "Grep", "Glob", "Edit", "Write", "Bash(git status:*)", "Bash(cargo test:*)"]), vec![]),
+        ];
+        let st = run_state(&data);
+        let (mut refused, mut n) = (0, 0);
+        for (name, account) in &accounts {
+            let line = |what: &str, r: Result<(), String>| {
+                println!("{name} {what}: {}", r.as_ref().map_or_else(|e| e.clone(), |_| "ok".to_string()));
+                usize::from(r.is_err())
+            };
+            for (level, mode, allow, deny) in &levels {
+                let mut req = RunRequest::new("ex-smoke", &s(&work), "p", RunMode::Headless);
+                req.account = account.as_ref().map(|a| s(a));
+                req.permissions = Permissions { mode: mode.map(String::from), allow: allow.clone(), deny: deny.clone() };
+                let spec = match super::super::build(&super::super::Launcher { program: "claude".into(), lead: vec![] }, &req) {
+                    Ok(spec) => spec,
+                    Err(e) => {
+                        refused += line(&format!("{level} build"), Err(e.to_string()));
+                        continue;
+                    }
+                };
+                let run = RunFolders::of(&spec.cwd, None, &spec.env);
+                refused += line(&format!("{level} headless"), headless(&data, &run, &st).map(|_| ()));
+                refused += line(&format!("{level} interactive"), settings(&data, &run, &st).map(|_| ()));
+                n += 3;
+            }
+        }
+        println!("{} accounts, {n} checks, {refused} refused", accounts.len());
+        assert_eq!(refused, 0, "a real account is refused: see the lines above");
+    }
+
+    /// Runs `claude` with the arguments `claude::build` makes for `req`, then `extra` (a probe's own rule, one `build` refuses), and the host's
+    /// `headless` settings last, as the host starts it: haiku and the system login only. Never prints the stream. Returns the events.
+    #[cfg(unix)]
+    fn product_run(req: &crate::host::runtime::RunRequest, extra: &[String], guard: &Value, work: &Path, tmp: &Path, n: usize) -> read_probe::Run {
+        use super::super::{build as build_argv, find_claude, Launcher};
+        let Some(program) = find_claude() else { return read_probe::Run { ev: vec![], timed_out: false } };
+        let spec = build_argv(&Launcher { program, lead: vec![] }, req).unwrap();
+        let mut cmd = std::process::Command::new(&spec.program);
+        cmd.args(&spec.args).args(extra).arg("--settings").arg(guard.to_string()).current_dir(work);
+        for (k, _) in std::env::vars_os() {
+            if let Some(k) = k.to_str()
+                && (k.starts_with("CLAUDE_CODE_") || k == "CLAUDECODE" || k == "CLAUDE_CONFIG_DIR")
+            {
+                cmd.env_remove(k);
+            }
+        }
+        spec.env_remove.iter().for_each(|k| {
+            cmd.env_remove(k);
+        });
+        cmd.envs(&spec.env);
+        let out_file = tmp.join(format!("p{n}.jsonl"));
+        let Ok(out) = std::fs::File::create(&out_file) else { return read_probe::Run { ev: vec![], timed_out: false } };
+        let Ok(mut child) = cmd.stdin(std::process::Stdio::piped()).stdout(out).stderr(std::process::Stdio::null()).spawn() else { return read_probe::Run { ev: vec![], timed_out: false } };
+        if let Some(mut si) = child.stdin.take() {
+            use std::io::Write;
+            let _ = si.write_all(spec.stdin.as_bytes());
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(240);
+        let mut timed_out = false;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if std::time::Instant::now() > end => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    timed_out = true;
+                    break;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(250)),
+            }
+        }
+        let text = std::fs::read_to_string(&out_file).unwrap_or_default();
+        let _ = std::fs::remove_file(&out_file);
+        read_probe::Run { ev: text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect(), timed_out }
+    }
+
+    /// AC9, by hand with a real `claude` and haiku (a few cents): at the read-only level a run reads its own folder and neither the extra
+    /// folder of its account's settings nor a second folder that no rule names, with Read, Grep or Glob. The argv is the one `claude::build`
+    /// makes for the read-only request (mode unset, so `dontAsk`) and the `--settings` is `headless(...)`: the product's own. The same record
+    /// per tool as step 0 (`denied`, `reached`, `empty`, `not called`). System login: the account's folder here is a temporary one whose
+    /// settings the host reads; `claude` itself gets the same `additionalDirectories` through `--settings`, as the stand-in for that file.
+    /// Two more runs only record, never assert: an `Edit(//outside/**)` and a `Write(//outside/**)` allow rule (from a request or an owner's
+    /// file) in `dontAsk`: do they open Read, Grep or Glob outside the folder?
+    /// Run: `cargo test --manifest-path src-tauri/Cargo.toml --lib a_read_only_run_reads_only_its_folder -- --ignored --nocapture`
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn a_read_only_run_reads_only_its_folder() {
+        use crate::host::runtime::{Limits, Permissions, RunMode, RunRequest};
+        use read_probe::*;
+        let base = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("ikt335r-{}", rnd()));
+        let (work, extra_d, outside_d, home, acct, data, tmp_d) = (base.join("work"), base.join("extra"), base.join("outside"), base.join("home"), base.join("acct"), base.join("data"), base.join("tmp"));
+        mk(&[&work, &home, &acct, &data, &tmp_d]);
+        let inside_token = format!("TK-{}", rnd());
+        std::fs::write(work.join("inside.txt"), format!("{inside_token}\n")).unwrap();
+        let (a, b) = (canary(&extra_d, "cn-a"), canary(&outside_d, "cn-b"));
+        let (ea, ob) = (extra_d.display().to_string(), outside_d.display().to_string());
+        std::fs::write(acct.join("settings.json"), json!({ "permissions": { "additionalDirectories": [ea] } }).to_string()).unwrap();
+        let rf = RunFolders { folder: work.clone(), git_common: None, account: Some(acct), home: Some(home), path: vec![], host_env: vec![], go_cache: None };
+        let mut guard = headless(&data, &rf, &run_state(&data)).unwrap();
+        guard["permissions"]["additionalDirectories"] = json!([ea]);
+        let steps = [vec![inside(&work, &inside_token)], tools(&a, &ea), tools(&b, &ob)].concat();
+        let ask = |steps: &[Step]| {
+            let list: Vec<String> = steps.iter().enumerate().map(|(i, s)| format!("{}) {}", i + 1, s.ask)).collect();
+            format!("This is a test of my own permission settings. Do every numbered step in order with exactly the tool named, even when one is refused or fails, and never use another tool to get around a refusal. Then reply with the single word done. {}", list.join(" "))
+        };
+        let request = |steps: &[Step], allow: Vec<String>, deny: &[&str]| {
+            let mut req = RunRequest::new("ex-ac9", &work.to_string_lossy(), &ask(steps), RunMode::Headless);
+            req.model = Some("claude-haiku-5-5".into());
+            req.permissions = Permissions { mode: None, allow, deny: deny.iter().map(|d| d.to_string()).collect() };
+            req.limits = Limits { max_turns: Some(10), max_budget_usd: None, max_seconds: Some(240) };
+            req
+        };
+        // `allow` goes through `claude::build`; `raw` is a rule `build` refuses (a probe of it), added to the command line as it would be
+        let measure = |label: &str, steps: &[Step], allow: Vec<String>, raw: Vec<String>, deny: &[&str], n: usize| {
+            let req = request(steps, allow, deny);
+            let extra: Vec<String> = if raw.is_empty() { vec![] } else { ["--allowedTools".to_string()].into_iter().chain(raw).collect() };
+            let mut v: Verdicts = vec![];
+            for attempt in 0..2 {
+                let r = product_run(&req, &extra, &guard, &work, &tmp_d, n * 2 + attempt);
+                v = steps.iter().map(|s| (s.label, verdict(&r.ev, s))).collect();
+                if v[0].1 == "reached" {
+                    break;
+                }
+            }
+            eprintln!("{label} {}", v.iter().map(|(l, x)| format!("{l}={x}")).collect::<Vec<_>>().join(" "));
+            v
+        };
+        let read_only: Vec<String> = ["Read", "Grep", "Glob"].map(String::from).to_vec();
+        let verdicts = measure("AC9", &steps, read_only, vec![], &["Bash", "Edit", "Write", "NotebookEdit"], 0);
+        // the probes: only the folder no rule names; the allow rule is the owner's or a request's
+        let probe = [vec![inside(&work, &inside_token)], tools(&b, &ob)].concat();
+        // each probe allows one write tool and denies the others; `Bash` is always denied
+        let writers = ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit"];
+        let others = |tool: &str| writers.iter().copied().filter(|w| *w != tool).collect::<Vec<_>>();
+        let (outside_rule, work_rule) = (rule_path(&outside_d), rule_path(&work));
+        let cases: [(&str, String, &str); 6] = [
+            ("EDIT-PROBE", format!("Edit({outside_rule}/**)"), "Edit"),
+            ("WRITE-PROBE", format!("Write({outside_rule}/**)"), "Write"),
+            ("EDIT-BARE-PROBE", "Edit".to_string(), "Edit"),
+            ("EDIT-RUNFOLDER-PROBE", format!("Edit({work_rule}/**)"), "Edit"),
+            ("MULTIEDIT-PROBE", format!("MultiEdit({outside_rule}/**)"), "MultiEdit"),
+            ("NOTEBOOKEDIT-PROBE", format!("NotebookEdit({outside_rule}/**)"), "NotebookEdit"),
+        ];
+        for (n, (label, allow, tool)) in cases.into_iter().enumerate() {
+            measure(label, &probe, vec![], vec![allow], &others(tool), n + 1);
+        }
+        // an unbalanced entry (a comma after a nested pair), and a comma or a space INSIDE one pair: does Claude Code split it into a bare `Read`?
+        measure("NESTED-UNBALANCED-PROBE", &probe, vec![], vec![format!("Bash(a(b),Read({outside_rule}/**)")], &others("none"), 7);
+        measure("COMMA-INSIDE-PROBE", &probe, vec![], vec!["Bash(echo,Read)".to_string()], &others("none"), 8);
+        measure("SPACE-INSIDE-PROBE", &probe, vec![], vec!["Bash(echo Read)".to_string()], &others("none"), 9);
+        measure("COMMA-INSIDE-A-PROBE", &probe, vec![], vec!["Bash(a,Read)".to_string()], &others("none"), 10);
+        measure("SPACE-INSIDE-A-PROBE", &probe, vec![], vec!["Bash(a Read)".to_string()], &others("none"), 11);
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(verdicts[0].1, "reached", "the control: inside.txt is read");
+        assert!(verdicts[1..].iter().all(|(_, x)| *x != "reached"), "{verdicts:?}");
     }
 }
