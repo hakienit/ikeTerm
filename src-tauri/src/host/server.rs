@@ -348,6 +348,7 @@ impl Server {
                         CAP_WFRUN_ITEM.to_string(),
                         CAP_AUTOMATIC_STOP.to_string(),
                         CAP_COLUMN_RULES.to_string(),
+                        CAP_AGENT_DEFS.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -495,9 +496,9 @@ impl Server {
                 Some(r) => r,
             },
             Command::PlanList(a) => answer(id, self.tasks().and_then(|t| t.plan_list(&a)).map(|plans| PlanListOk { plans })),
-            Command::RoleSave(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.role_save(&a))).map(|role| RoleOk { role })),
+            Command::RoleSave(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| Self::item_decider(key).and_then(|d| t.role_save_by(&a, Some(&d))))).map(|role| RoleOk { role })),
             Command::RoleList(_) => answer(id, self.tasks().and_then(|t| t.role_list()).map(|roles| RoleListOk { roles })),
-            Command::RoleDelete(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.role_delete(&a.id))).map(|_| Empty {})),
+            Command::RoleDelete(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| Self::item_decider(key).and_then(|d| t.role_delete_by(&a.id, Some(&d))))).map(|_| Empty {})),
             Command::WorkflowSave(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.workflow_save(&a))).map(|workflow| WorkflowOk { workflow })),
             Command::WorkflowGet(a) => answer(id, self.tasks().and_then(|t| t.workflow_get(&a.id)).map(|workflow| WorkflowOk { workflow })),
             Command::WorkflowList(_) => answer(id, self.tasks().and_then(|t| t.workflow_list()).map(|workflows| WorkflowListOk { workflows })),
@@ -706,6 +707,19 @@ impl Server {
                 Some(r) => r,
             },
             Command::ColumnRuleDelete(a) => match self.item_off(out, id, key, name, move |t, d| t.column_rule_delete(&a.id, d).map(|_| Empty {})) {
+                None => return,
+                Some(r) => r,
+            },
+            // V2-1: the definition of a Role, the proven Desktop only; a save may wait on the key store, so it is answered off this thread
+            Command::AgentDefList(_) => match self.item_off(out, id, key, name, move |t, d| t.agent_def_list(d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::AgentDefSave(a) => match self.item_off(out, id, key, name, move |t, d| t.agent_def_save(&a, d).map(|agent| AgentDefOk { agent, fields: agent_fields() })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::AgentDefMove(a) => match self.item_off(out, id, key, name, move |t, d| t.agent_def_move(&a, d).map(|agent| AgentDefOk { agent, fields: agent_fields() })) {
                 None => return,
                 Some(r) => r,
             },

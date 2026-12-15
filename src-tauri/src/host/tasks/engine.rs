@@ -179,7 +179,7 @@ impl Tasks {
     /// `wfrun_start_by` with the record's `Signer` already taken by a caller that holds a lock of its own (the extension's `started_by`): the key
     /// store is then not asked again under that lock.
     pub(super) fn wfrun_start_with(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>) -> Result<WorkflowRun, ErrorBody> {
-        self.wfrun_start_in(a, by, signer, None)
+        self.wfrun_start_in(a, by, signer, None, None)
     }
 
     /// `wfrun.start` that names a Việc (V1-5): the Desktop that proved its key, and no one else. It checks the Việc, makes the run and links the
@@ -187,13 +187,15 @@ impl Tasks {
     pub fn wfrun_start_item(&self, a: &WfRunStart, by: &ItemDecider) -> Result<WorkflowRun, ErrorBody> {
         self.item_check(by, false)?;
         super::items::id_ok(a.item.as_deref().unwrap_or(""))?;
-        self.wfrun_start_in(a, &Decider::by(by.by()), None, Some(StartLink::Desktop(by)))
+        self.wfrun_start_in(a, &Decider::by(by.by()), None, Some(StartLink::Desktop(by)), None)
     }
 
     /// The one start of a run. `link` is the Desktop that gave a Việc, or the column rule whose move this is: only then may `a.item` be set. Every
     /// other caller (a monitor, a reaction, the API, the phone, a Plan) passes none, and a start that carries an id is refused for them here, in one
     /// place. A rule's link is for the one Việc its trigger names, and holds only if the rule's compare does (see below and `rule_expect_in`).
-    pub(super) fn wfrun_start_in(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>, link: Option<StartLink<'_>>) -> Result<WorkflowRun, ErrorBody> {
+    /// `bound` is the content a monitor rule was approved on (V2-1, AC36): the run is refused unless the workflow and roles it is built from hash to it,
+    /// as a column rule's link is (its own content); every other start passes none.
+    pub(super) fn wfrun_start_in(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>, link: Option<StartLink<'_>>, bound: Option<&str>) -> Result<WorkflowRun, ErrorBody> {
         let item = match (a.item.as_deref(), link.as_ref()) {
             (None, None) => None,
             (Some(i), Some(StartLink::Rule(r))) if r.expect().item != i => return Err(err(ErrorCode::Forbidden, crate::lang::tr("quy tắc cột chỉ giao Việc đã kích hoạt nó", "a column rule gives only the Việc that triggered it"))),
@@ -228,8 +230,13 @@ impl Tasks {
         let roles: Vec<Role> = self.store.wf_roles().map_err(from_store)?.into_iter().filter(|r| used.contains(&r.id)).collect();
         // S2 (V1-8): what a column rule runs is what its owner approved: the workflow and roles this run is built from (its snapshot is taken from these
         // very values) must hash to the approved content, so a library change after the approval never reaches the run.
-        if let Some((_, StartLink::Rule(r))) = item
-            && super::monitors::content_of(&workflow, &roles) != r.expect().content
+        let approved = match item {
+            Some((_, StartLink::Rule(r))) => Some(r.expect().content.as_str()),
+            _ => bound,
+        };
+        // an approval that bound no content (an empty one) never holds: the same fail-closed reading as a content that could not be hashed
+        if let Some(want) = approved
+            && (want.is_empty() || self.content_now(&workflow, &roles).0 != want)
         {
             return Err(err(ErrorCode::Exists, crate::host::store::RULE_REVOKED));
         }

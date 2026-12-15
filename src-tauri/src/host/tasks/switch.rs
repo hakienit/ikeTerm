@@ -979,8 +979,9 @@ mod tests {
         let at = |list: &[(&str, usize)]| list.iter().map(|(p, n)| (p.to_string(), *n)).collect::<Vec<_>>();
         let pinned: [(&str, Vec<(String, usize)>); 8] = [
             ("wfrun_start_by", at(&[("host/tasks/api.rs", 1), ("host/tasks/engine.rs", 1), ("host/tasks/phone_ops.rs", 1)])),
-            ("wfrun_start_with", at(&[("host/tasks/engine.rs", 1), ("host/tasks/monitors.rs", 1), ("host/tasks/reactions.rs", 1)])),
-            ("wfrun_start_in", at(&[("host/tasks/column_rules.rs", 1), ("host/tasks/engine.rs", 2)])),
+            ("wfrun_start_with", at(&[("host/tasks/engine.rs", 1), ("host/tasks/reactions.rs", 1)])),
+            // V2-1 (AC36): the monitor rule's start calls `wfrun_start_in` itself, to pass the content it was approved on
+            ("wfrun_start_in", at(&[("host/tasks/column_rules.rs", 1), ("host/tasks/engine.rs", 2), ("host/tasks/monitors.rs", 1)])),
             ("wfrun_start_item", at(&[("host/server.rs", 1)])),
             ("start_run", at(&[("host/tasks.rs", 2), ("host/tasks/engine.rs", 1), ("host/tasks/subtask.rs", 1)])),
             (".start", at(&[("host/server.rs", 1), ("host/tasks.rs", 1), ("host/tasks/orchestrator.rs", 1)])),

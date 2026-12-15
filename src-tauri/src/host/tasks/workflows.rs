@@ -13,7 +13,7 @@ fn bad(message: impl Into<String>) -> ErrorBody {
 }
 
 impl Tasks {
-    fn lib(&self) -> std::sync::MutexGuard<'_, ()> {
+    pub(super) fn lib(&self) -> std::sync::MutexGuard<'_, ()> {
         self.library.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -22,14 +22,26 @@ impl Tasks {
     }
 
     pub fn role_save(&self, r: &Role) -> Result<Role, ErrorBody> {
+        self.role_save_by(r, None)
+    }
+
+    /// The save of a Role. A Role that has an agent definition (V2-1) also raises the record's version and writes an audit row naming `by` in the
+    /// same transaction (the Desktop key that proved the connection; none in tests); the record's ceiling, budget and availability are never touched.
+    /// A Role with no record is saved exactly as before.
+    pub fn role_save_by(&self, r: &Role, by: Option<&ItemDecider>) -> Result<Role, ErrorBody> {
         wf::validate_role(r).map_err(bad)?;
+        // the key's wait (up to 5 s) is before the library lock, and only when a record exists
+        let signer = self.def_signer(&r.id)?;
         let _one = self.lib();
         self.not_owned(None, Some(&r.id))?;
         let roles = self.store.wf_roles().map_err(from_store)?;
-        if roles.len() >= ROLES_MAX && !roles.iter().any(|x| x.id == r.id) {
+        let known = roles.iter().any(|x| x.id == r.id);
+        if roles.len() >= ROLES_MAX && !known {
             return Err(bad(format!("there are at most {ROLES_MAX} roles")));
         }
-        self.store.wf_apply(std::slice::from_ref(r), &[]).map_err(from_store)?;
+        if !self.role_save_def(r, by, signer.as_ref(), known)? {
+            self.store.wf_apply(std::slice::from_ref(r), &[]).map_err(from_store)?;
+        }
         self.logged("role.saved", json!({ "role": r.id }));
         Ok(r.clone())
     }
@@ -39,6 +51,13 @@ impl Tasks {
     }
 
     pub fn role_delete(&self, id: &str) -> Result<(), ErrorBody> {
+        self.role_delete_by(id, None)
+    }
+
+    /// The delete of a Role. A Role that has an agent definition (V2-1) is refused while it is available or paused; a terminated one leaves its
+    /// record behind as a tombstone, and every delete of a Role with a record writes an audit row naming `by` (none in tests).
+    pub fn role_delete_by(&self, id: &str, by: Option<&ItemDecider>) -> Result<(), ErrorBody> {
+        let signer = self.def_signer(id)?;
         let _one = self.lib();
         self.not_owned(None, Some(id))?;
         if self.store.wf_role_get(id).map_err(from_store)?.is_none() {
@@ -47,7 +66,9 @@ impl Tasks {
         if let Some(w) = self.store.wf_workflows().map_err(from_store)?.iter().find(|w| wf::roles_used(w).iter().any(|r| r == id)) {
             return Err(bad(format!("workflow {} uses role {id}: change or delete it first", w.id)));
         }
-        self.store.wf_role_delete(id).map_err(from_store)?;
+        if !self.role_delete_def(id, by, signer.as_ref())? {
+            self.store.wf_role_delete(id).map_err(from_store)?;
+        }
         self.logged("role.deleted", json!({ "role": id }));
         Ok(())
     }
@@ -127,7 +148,7 @@ impl Tasks {
             .map(|e| e.id))
     }
 
-    fn not_owned(&self, workflow: Option<&str>, role: Option<&str>) -> Result<(), ErrorBody> {
+    pub(super) fn not_owned(&self, workflow: Option<&str>, role: Option<&str>) -> Result<(), ErrorBody> {
         match self.owner(workflow, role)? {
             Some(e) => Err(bad(format!("it came with the extension {e}: update or remove the extension instead"))),
             None => Ok(()),

@@ -46,6 +46,9 @@ pub struct Monitors {
     pub(super) hooks: super::webhook::Hooks,
     /// The workflow a rule was found void on, by monitor (IKE-225): logged once each, not on every list.
     void_seen: Mutex<std::collections::HashMap<String, String>>,
+    /// Tests: run once by `rule_start` in the wait for the audit key, to change a Role or a definition in that window (V2-1, AC36).
+    #[cfg(test)]
+    pub(super) in_wait: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// Why a rule whose approval the fence took back starts nothing.
@@ -229,14 +232,6 @@ fn rule_hash(m: &HostMonitor) -> String {
     super::api::sha256_hex(&v.to_string())
 }
 
-/// The hash of a workflow and the roles it takes, roles in id order whatever order the store gave them: what `rule_content` binds, and what a
-/// column rule's start compares the run it builds against (V1-8, S2).
-pub(super) fn content_of(w: &Workflow, roles: &[Role]) -> String {
-    let mut roles = roles.to_vec();
-    roles.sort_by(|a, b| a.id.cmp(&b.id));
-    super::api::sha256_hex(&json!({ "workflow": w, "roles": roles }).to_string())
-}
-
 impl Tasks {
     /// What a rule's runs do beyond the monitor (IKE-225): its workflow and the roles the workflow takes, hashed. Files a role only names
     /// (skills, a repo's agents) are read as a step runs and are not bound. A workflow the host cannot read hashes as none.
@@ -244,7 +239,7 @@ impl Tasks {
         let Ok(w) = self.workflow_get(workflow) else { return String::new() };
         let used = crate::host::workflow::roles_used(&w);
         let roles: Vec<_> = self.store.wf_roles().unwrap_or_default().into_iter().filter(|r| used.contains(&r.id)).collect();
-        content_of(&w, &roles)
+        self.content_now(&w, &roles).0
     }
 
     /// Why an approved rule no longer holds: `monitor` once the monitor changed, `workflow` once its workflow or a role did. The first
@@ -442,10 +437,19 @@ impl Tasks {
             // the wait above can be 5 s: the fence's void (`fence_void`) is the authority, read once more right before the run is made (S8)
             #[cfg(test)]
             self.late_void_at(&m.id);
+            #[cfg(test)]
+            {
+                let hook = self.monitors.in_wait.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(f) = hook {
+                    f();
+                }
+            }
             if self.store.monitor_fence_void(&m.id)? {
                 return Err(FENCE_VOID.into());
             }
-            self.wfrun_start_with(&start, &Decider::by(by), Some(signer)).map(|r| r.id).map_err(|e| format!("the run did not start: {}", e.message))
+            // V2-1 (AC36): the run is built from the workflow and roles it reads itself, and they must hash to the content the rule was approved on:
+            // a change of a Role or a definition inside the wait above never reaches the run
+            self.wfrun_start_in(&start, &Decider::by(by), Some(signer), None, Some(m.rule_content.as_deref().unwrap_or(""))).map(|r| r.id).map_err(|e| format!("the run did not start: {}", e.message))
         })())
     }
 
@@ -489,7 +493,12 @@ impl Tasks {
         // the approval is the one write that lifts a fence void; what it shows is the host's own, never stored
         m.rule_void = None;
         m.rule_hash = Some(rule_hash(&m));
-        m.rule_content = Some(self.rule_content(&m.workflow));
+        let content = self.rule_content(&m.workflow);
+        // a content that could not be read binds nothing: no approval is taken on it (V2-1, fail closed)
+        if content.is_empty() {
+            return Err(bad(tr("chưa đọc được quy trình và vai trò của quy tắc, nên chưa duyệt được", "the rule's workflow and roles could not be read, so it cannot be approved")));
+        }
+        m.rule_content = Some(content);
         if !self.store.monitor_approve(&m).map_err(from_store)? {
             return Err(err(ErrorCode::NotFound, format!("no monitor {id}")));
         }
@@ -1734,6 +1743,150 @@ mod tests {
         assert!(!t.automatic_rearm(CLIENT_DESKTOP).unwrap().stopped);
         assert!(on(&m.id) && !on(&waiting.id) && stored(&t, &waiting.id).rule_hash.is_none(), "lifted: nothing was approved");
         assert_eq!(voided_rows(&t), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ============================ V2-1 (IKE-336), AC36: the start compares what it reads with what the rule was approved on ============================
+
+    /// The record of a Role that makes it available: a ceiling, a time limit, a runtime the rig has.
+    fn live_save(r: &str) -> AgentDefSave {
+        let ceiling = AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec![] };
+        AgentDefSave { role: r.into(), version: 0, limits: AgentLimits { runtime: "claude".into(), ceiling, budget: AgentBudget { max_seconds: Some(600), ..Default::default() } }, notes: Default::default() }
+    }
+
+    fn nothing_started(t: &Tasks) {
+        assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty(), "no run");
+        assert!(t.store.task_list(None, 50, None).unwrap().is_empty(), "no root Task");
+    }
+
+    #[test]
+    fn a_role_changed_inside_the_key_wait_of_an_approved_rule_start_refuses_the_start_and_makes_no_run_and_no_task() {
+        let (t, _log, d) = hang_rig("ac36-role");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        let t2 = t.clone();
+        *t.monitors.in_wait.lock().unwrap() = Some(Box::new(move || {
+            t2.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test, and push.".into(), ..Default::default() }).unwrap();
+        }));
+        let got = t.rule_start(&stored(&t, &m.id), "x", "").expect("a rule answers");
+        let why = got.unwrap_err();
+        assert!(why.contains("the rule is not approved as it is"), "{why}");
+        nothing_started(&t);
+        // the rule is void by the overlay on the next pass, and approving it again starts it
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_))), "with nothing changed in the wait the run starts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_definition_made_available_inside_the_key_wait_of_an_approved_rule_start_refuses_the_start_and_makes_no_run_and_no_task() {
+        let (t, _log, d) = hang_rig("ac36-def");
+        reading(&d, CAN, true);
+        let desk = crate::host::tasks::items::test_desktop(&d);
+        let draft = t.agent_def_save(&live_save("qa"), &desk).unwrap();
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        let t2 = t.clone();
+        *t.monitors.in_wait.lock().unwrap() = Some(Box::new(move || {
+            t2.agent_def_move(&AgentDefMove { role: "qa".into(), version: draft.version, to: AgentState::Available }, &desk).unwrap();
+        }));
+        let why = t.rule_start(&stored(&t, &m.id), "x", "").expect("a rule answers").unwrap_err();
+        assert!(why.contains("the rule is not approved as it is"), "{why}");
+        nothing_started(&t);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_rule_with_no_approved_content_is_refused_at_the_start_and_cannot_be_approved_when_the_content_cannot_be_read() {
+        let (t, _log, d) = hang_rig("ac36-empty");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        // the rule itself refuses a rule that has no content (its void), and the start of the engine refuses an empty content too: this is the
+        // second line, called directly because the first answers before the engine is reached
+        let mut bare = stored(&t, &m.id);
+        bare.rule_content = Some(String::new());
+        assert!(t.rule_start(&bare, "x", "").expect("a rule answers").is_err());
+        nothing_started(&t);
+        let start = WfRunStart { workflow: m.workflow.clone(), task: "x".into(), cwd: d.to_string_lossy().into(), ..Default::default() };
+        let signer = t.audit_signer(crate::host::audit::Class::Refused).unwrap();
+        let e = t.wfrun_start_in(&start, &Decider::by("rule:hm-x".to_string()), Some(signer), None, Some("")).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (ErrorCode::Exists, crate::host::store::RULE_REVOKED), "an empty approved content never holds");
+        nothing_started(&t);
+        let signer = t.audit_signer(crate::host::audit::Class::Refused).unwrap();
+        let e = t.wfrun_start_in(&start, &Decider::by("rule:hm-x".to_string()), Some(signer), None, Some("not the hash of anything")).unwrap_err();
+        assert_eq!(e.message, crate::host::store::RULE_REVOKED, "and a content that is not the one now");
+        nothing_started(&t);
+        // a record that does not parse makes the content unreadable: the approval is refused, never taken on an empty content
+        let desk = crate::host::tasks::items::test_desktop(&d);
+        t.agent_def_save(&live_save("qa"), &desk).unwrap();
+        t.store.conn_for_tests().execute("UPDATE agent_defs SET state = 'paused', enforced = 'not json' WHERE role_id = 'qa'", []).unwrap();
+        assert!(t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).is_err());
+        assert!(t.store.monitors().unwrap().into_iter().map(|(x, _)| x).find(|x| x.id == m.id).is_some_and(|x| x.rule_content.as_deref() != Some("")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-1 (AC17, AC18): a definition in force for a Role of the workflow voids an approved rule, a pause and a stored-only change do not take it
+    /// out of the content, and the content that cannot be read voids it.
+    #[test]
+    fn a_definition_made_available_voids_an_approved_rule_and_an_unreadable_record_does_too() {
+        let (t, log, d) = hang_rig("ac17-def");
+        reading(&d, CAN, true);
+        let desk = crate::host::tasks::items::test_desktop(&d);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        let on = |t: &Tasks| t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on;
+        assert!(on(&t));
+        let draft = t.agent_def_save(&live_save("qa"), &desk).unwrap();
+        assert!(on(&t), "a draft is not in force: the rule holds");
+        let live = t.agent_def_move(&AgentDefMove { role: "qa".into(), version: draft.version, to: AgentState::Available }, &desk).unwrap();
+        assert!(!on(&t), "an availability changes what the run does");
+        assert_eq!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_void.as_deref(), Some("workflow"));
+        // a rule that is read again and again is told void once: one event for the one change (AC17)
+        assert!(!on(&t) && !on(&t));
+        assert_eq!(events_of(&log, "monitor.rule_void").len(), 1, "one event");
+        assert_eq!(events_of(&log, "monitor.rule_void")[0]["data"]["workflow"], "wf-fix");
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        assert!(on(&t), "approved again as it is now");
+        let paused = t.agent_def_move(&AgentDefMove { role: "qa".into(), version: live.version, to: AgentState::Paused }, &desk).unwrap();
+        assert!(on(&t), "a pause leaves the bound fields as they are");
+        t.agent_def_save(&AgentDefSave { version: paused.version, notes: serde_json::from_value(json!({ "memory": "m" })).unwrap(), ..live_save("qa") }, &desk).unwrap();
+        assert!(on(&t), "a stored-only field is in no hash");
+        t.store.conn_for_tests().execute("UPDATE agent_defs SET enforced = 'not json' WHERE role_id = 'qa'", []).unwrap();
+        assert!(!on(&t), "an unreadable record voids the rule, fail closed");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-1 (AC20): a definition for a Role that no workflow of the rule uses is in no hash of the rule: made available and widened, the rule is as
+    /// approved, its content is the same and nothing is told void.
+    #[test]
+    fn a_definition_for_a_role_no_workflow_of_the_rule_uses_changes_neither_its_content_nor_its_void_state() {
+        let (t, log, d) = hang_rig("ac20");
+        reading(&d, CAN, true);
+        let desk = crate::host::tasks::items::test_desktop(&d);
+        t.role_save(&Role { id: "free".into(), name: "Free".into(), instruction: "You are used by no workflow.".into(), ..Default::default() }).unwrap();
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        let approved = stored(&t, &m.id).rule_content;
+        let same = |t: &Tasks| {
+            let now = t.monitor_list(CLIENT_DESKTOP).unwrap().remove(0);
+            assert!(now.rule_on && now.rule_void.is_none(), "{:?}", now.rule_void);
+            assert_eq!((stored(t, &m.id).rule_content, Some(t.rule_content("wf-fix"))), (approved.clone(), approved.clone()));
+        };
+        same(&t);
+        let draft = t.agent_def_save(&live_save("free"), &desk).unwrap();
+        same(&t);
+        let live = t.agent_def_move(&AgentDefMove { role: "free".into(), version: draft.version, to: AgentState::Available }, &desk).unwrap();
+        same(&t);
+        let wider = AgentDefSave { version: live.version, limits: AgentLimits { runtime: "claude".into(), ..live.limits.clone() }, notes: live.notes.clone(), role: "free".into() };
+        let mut wider = wider;
+        wider.limits.ceiling.allow.push("Edit".into());
+        let paused = t.agent_def_save(&wider, &desk).unwrap();
+        assert_eq!(paused.state, AgentState::Paused, "widened");
+        same(&t);
+        assert!(events_of(&log, "monitor.rule_void").is_empty() && voided_rows(&t) == 0, "nothing was told void");
+        assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_))), "and the rule starts");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

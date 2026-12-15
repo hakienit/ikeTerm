@@ -188,6 +188,10 @@ impl Tasks {
         }
         self.workflow_known(&body.workflow)?;
         let (hash, content) = (column_rule_hash(&row.repo, &row.status, &row.body), self.rule_content(&body.workflow));
+        // a content that could not be read binds nothing: no approval is taken on it (V2-1, fail closed)
+        if content.is_empty() {
+            return Err(bad("chưa đọc được quy trình và vai trò của quy tắc, nên chưa duyệt được", "the rule's workflow and roles could not be read, so it cannot be approved"));
+        }
         if approval_hash(&hash, &content) != a.approval_hash {
             return Err(bad("quy tắc đã đổi từ lúc bạn xem, hãy xem lại rồi duyệt", "the rule changed since you looked at it: look again, then approve"));
         }
@@ -423,7 +427,7 @@ impl Tasks {
             effort: body.rule.effort.clone(),
             ..Default::default()
         };
-        self.wfrun_start_in(&start, &Decider::by(by), Some(signer), Some(StartLink::Rule(&link))).map(|run| run.id).map_err(|e| stop_of(&e))
+        self.wfrun_start_in(&start, &Decider::by(by), Some(signer), Some(StartLink::Rule(&link)), None).map(|run| run.id).map_err(|e| stop_of(&e))
     }
 }
 

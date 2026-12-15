@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::task::{Execution, Gate, GateState, NewTask, Placement, Plan, PlanState, RunMode, Task, TaskObserved};
+use super::agent_def::{AgentDefMove, AgentDefSave};
 use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::audit::AuditList;
 use super::column_rule::{ColumnRule, ColumnRuleApprove, ColumnRuleList};
@@ -274,6 +275,14 @@ pub enum Command {
     ColumnRuleDisable(IdRef),
     #[serde(rename = "column_rule.delete")]
     ColumnRuleDelete(IdRef),
+    /// Agent definitions (V2-1, cap "agent_defs"), Desktop only: the record beside a Role. `save` with version 0 makes a draft, any other number
+    /// is the version the client saw; `move` names available, paused or terminated. Nothing in the Desktop sends them yet.
+    #[serde(rename = "agent_def.list")]
+    AgentDefList(Empty),
+    #[serde(rename = "agent_def.save")]
+    AgentDefSave(AgentDefSave),
+    #[serde(rename = "agent_def.move")]
+    AgentDefMove(AgentDefMove),
     /// Where this host keeps its tokens, and the two things the owner may do about it (cap "secrets", IKE-276), the Desktop only.
     #[serde(rename = "secrets.store")]
     SecretStore(SecretStoreArgs),
@@ -489,6 +498,8 @@ pub const CAP_ITEM_VIEW: &str = "item.view";
 pub const CAP_AUTOMATIC_STOP: &str = "automatic.stop";
 /// `column_rule.*` (V1-8): rules that start a run when the Desktop moves a Việc into a status of a repo.
 pub const CAP_COLUMN_RULES: &str = "column_rules";
+/// `agent_def.*` (V2-1): agent definitions beside the Roles.
+pub const CAP_AGENT_DEFS: &str = "agent_defs";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.

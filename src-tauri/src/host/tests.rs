@@ -1791,7 +1791,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2776,8 +2776,9 @@ mod service {
         before.push(CAP_WFRUN_ITEM);
         before.push(CAP_AUTOMATIC_STOP);
         before.push(CAP_COLUMN_RULES);
+        before.push(CAP_AGENT_DEFS);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7) and `column_rules` (V1-8)");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8) and `agent_defs` (V2-1)");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -3564,6 +3565,62 @@ mod service {
         assert_eq!(rows, vec![("gate.decided".to_string(), 0, None)], "one unchained row, for the no");
         rig.end();
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-1 (AC24, IKE-336): the answers of the Role and the workflow commands over a proven Desktop connection are the ones that were stored before
+    /// the definition existed, byte for byte as JSON, with no record anywhere; and the new commands answer over the same connection.
+    #[test]
+    fn the_role_and_workflow_commands_answer_as_they_did_before_agent_definitions_and_the_new_commands_work_over_the_wire() {
+        use serde_json::json;
+        let keys = crate::host::audit::MemKeys::new();
+        let (rig, tasks, mut raw) = raw_desktop_over_a_stand_in_key_store("a24-wire", &keys);
+        let ok = |r: Response| -> serde_json::Value { assert!(r.ok, "{r:?}"); r.data.unwrap_or(json!({})) };
+        let role = json!({ "avoidMcp": [], "done": "", "id": "dev", "inputs": "", "instruction": "You build.", "keys": [], "mcp": [], "name": "Dev", "outputs": "", "summary": "" });
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "role.list", "args": {} }))), json!({ "roles": [] }));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "role.save", "args": { "id": "dev", "name": "Dev", "instruction": "You build." } }))), json!({ "role": role }));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "role.list", "args": {} }))), json!({ "roles": [role] }));
+        let wf = json!({ "description": "", "id": "wf-w", "name": "W", "stages": [{ "arrangement": "sequence", "fixLoop": null, "gate": "", "id": "s1", "mode": "manual", "name": "S", "steps": [{ "id": "a", "role": "dev", "task": "by hand" }] }] });
+        let saved = raw.send_json(json!({ "cmd": "workflow.save", "args": { "id": "wf-w", "name": "W", "stages": [{ "id": "s1", "name": "S", "arrangement": "sequence", "mode": "manual", "steps": [{ "id": "a", "role": "dev", "task": "by hand" }] }] } }));
+        assert_eq!(ok(saved), json!({ "workflow": wf }));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "workflow.list", "args": {} }))), json!({ "workflows": [{ "builtin": false, "description": "", "id": "wf-w", "name": "W", "stages": 1, "steps": 1 }] }));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "workflow.get", "args": { "id": "wf-w" } }))), json!({ "workflow": wf }));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "task.list", "args": {} }))), json!({ "tasks": [] }));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "task.watch", "args": {} }))), json!({}), "task.watch answers as it did");
+        // a Role no workflow uses is deleted as before: the answer is `{}`, and the list holds the Role that stays
+        let solo = json!({ "avoidMcp": [], "done": "", "id": "solo", "inputs": "", "instruction": "x", "keys": [], "mcp": [], "name": "Solo", "outputs": "", "summary": "" });
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "role.save", "args": { "id": "solo", "name": "Solo", "instruction": "x" } }))), json!({ "role": solo }));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "role.delete", "args": { "id": "solo" } }))), json!({}));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "role.list", "args": {} }))), json!({ "roles": [role] }));
+        assert!(!raw.send_json(json!({ "cmd": "role.delete", "args": { "id": "dev" } })).ok, "a Role a workflow uses stays");
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "workflow.delete", "args": { "id": "wf-w" } }))), json!({}));
+        let store = super::super::store::Store::open(&rig.d).unwrap();
+        assert!(store.agent_def_list().unwrap().is_empty(), "no record was made by any of it");
+        assert!(store.audit_rows().unwrap().iter().all(|x| !x.kind.starts_with("agent_def")), "no row of the family");
+        // the hello of a new connection: the same fields as before, the old capabilities all there and the new one once, the protocol number the same
+        let d = rig.d.clone();
+        let (_second, hello) = Raw::open(&d, "desktop", &host_token(&d));
+        let hello = hello.data.unwrap();
+        let mut fields: Vec<&str> = hello.as_object().unwrap().keys().map(String::as_str).collect();
+        fields.sort();
+        assert_eq!(fields, ["caps", "hostUid", "hostVersion", "nonce", "pid", "proto", "runtimes", "sessions"]);
+        assert_eq!(hello["proto"], 1);
+        let caps: Vec<&str> = hello["caps"].as_array().unwrap().iter().filter_map(|c| c.as_str()).collect();
+        assert_eq!(caps.iter().filter(|c| **c == "agent_defs").count(), 1);
+        for old in ["tasks", "roles", "workflows", "work_items", "audit", "column_rules", "automatic.stop"] {
+            assert!(caps.contains(&old), "{old}");
+        }
+        // the new commands: list and save and move answer (an unknown key is a decode refusal, tested in host_proto)
+        let listed = ok(raw.send_json(json!({ "cmd": "agent_def.list", "args": {} })));
+        assert_eq!(listed["agents"], json!([]));
+        assert_eq!(listed["fields"].as_array().unwrap().iter().filter(|f| f["bound"] == true).count(), 9);
+        let limits = json!({ "runtime": "fake", "ceiling": { "modes": ["headless"], "model": null, "permissionModes": ["plan"], "allow": ["Read"], "deny": [] }, "budget": { "maxTurns": null, "maxBudgetUsd": null, "maxSeconds": 600 } });
+        let made = ok(raw.send_json(json!({ "cmd": "agent_def.save", "args": { "role": "dev", "version": 0, "limits": limits, "notes": {} } })));
+        assert_eq!((made["agent"]["version"].clone(), made["agent"]["state"].clone()), (json!(1), json!("configured")));
+        let moved = ok(raw.send_json(json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": 1, "to": "available" } })));
+        assert_eq!((moved["agent"]["version"].clone(), moved["agent"]["state"].clone()), (json!(2), json!("available")));
+        assert_eq!(refusal(&raw.send_json(json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": 1, "to": "paused" } }))).0, ErrorCode::Exists, "a stale version");
+        let _ = &tasks;
+        rig.end();
     }
 
     /// AC34 (IKE-306): while an audited command waits on the key store, a terminal write on the same connection is answered at once.

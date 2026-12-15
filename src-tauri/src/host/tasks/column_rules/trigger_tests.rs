@@ -902,10 +902,66 @@ fn a_start_whose_workflow_changed_after_the_approval_is_refused_void_before_anyt
     r.t.workflow_save(&Workflow { description: "changed".into(), ..r.t.workflow_get("wf-col").unwrap() }).unwrap();
     let before = (tasks(&r), runs(&r).len());
     let signer = r.t.audit_signer(Class::Refused).unwrap();
-    let e = r.t.wfrun_start_in(&start_for(&r, &i), &Decider::by(format!("rule:{}", rule.id)), Some(signer), Some(StartLink::Rule(&link))).unwrap_err();
+    let e = r.t.wfrun_start_in(&start_for(&r, &i), &Decider::by(format!("rule:{}", rule.id)), Some(signer), Some(StartLink::Rule(&link)), None).unwrap_err();
     assert_eq!(e.message, RULE_REVOKED);
     assert_eq!((tasks(&r), runs(&r).len()), before, "no Task, no run, no snapshot");
     assert!(matches!(stop_of(&e), Stop::Refuse("void")));
+}
+
+/// V2-1 (AC17, AC36): a definition made available for a Role of the rule's workflow, after the approval, is a change of its content.
+#[test]
+fn a_definition_made_available_after_the_approval_refuses_the_start_and_a_pause_or_a_stored_only_change_does_not_change_the_content() {
+    let r = rig("content-def");
+    let i = viec(&r, ItemStatus::Doing);
+    let rule = arm(&r, ItemStatus::Doing, 5);
+    let approved = r.t.store.column_rule_get(&rule.id).unwrap().unwrap().rule_content.unwrap();
+    let link = link_for(&r, &rule, &i, &approved);
+    let ceiling = AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec![] };
+    let limits = AgentLimits { runtime: "claude".into(), ceiling, budget: AgentBudget { max_seconds: Some(600), ..Default::default() } };
+    let draft = r.t.agent_def_save(&AgentDefSave { role: "qa".into(), version: 0, limits: limits.clone(), notes: Default::default() }, &r.desk).unwrap();
+    assert_eq!(r.t.rule_content("wf-col"), approved, "a draft binds nothing");
+    let live = r.t.agent_def_move(&AgentDefMove { role: "qa".into(), version: draft.version, to: AgentState::Available }, &r.desk).unwrap();
+    // the rule is told void once for the one change (AC17), however many times it is read, and it shows as void for its workflow
+    let void_events = |r: &Rig| r.log.tail(0, 5000).into_iter().filter(|e| e["type"] == "column_rule.void").count();
+    for _ in 0..3 {
+        let shown = r.t.column_rule_list(&ColumnRuleList::default(), &r.desk).unwrap().rules.remove(0);
+        assert_eq!((shown.state.as_str(), shown.void.as_deref()), ("void", Some("workflow")));
+    }
+    assert_eq!(void_events(&r), 1, "one event");
+    let before = (tasks(&r), runs(&r).len());
+    let signer = r.t.audit_signer(Class::Refused).unwrap();
+    let e = r.t.wfrun_start_in(&start_for(&r, &i), &Decider::by(format!("rule:{}", rule.id)), Some(signer), Some(StartLink::Rule(&link)), None).unwrap_err();
+    assert_eq!(e.message, RULE_REVOKED);
+    assert_eq!((tasks(&r), runs(&r).len()), before, "no Task, no run");
+    // a pause changes nothing in the content, so it is still not the approved one; a stored-only change changes nothing either
+    let now = r.t.rule_content("wf-col");
+    let paused = r.t.agent_def_move(&AgentDefMove { role: "qa".into(), version: live.version, to: AgentState::Paused }, &r.desk).unwrap();
+    r.t.agent_def_save(&AgentDefSave { role: "qa".into(), version: paused.version, limits, notes: serde_json::from_value(serde_json::json!({ "memory": "m" })).unwrap() }, &r.desk).unwrap();
+    assert_eq!(r.t.rule_content("wf-col"), now);
+    assert_ne!(now, approved);
+    // an unparseable record makes the content unreadable: it hashes as none, never as a map with that row skipped
+    r.t.store.conn_for_tests().execute("UPDATE agent_defs SET enforced = 'not json' WHERE role_id = 'qa'", []).unwrap();
+    assert_eq!(r.t.rule_content("wf-col"), "");
+}
+
+/// V2-1 (AC20): a definition for a Role that the rule's workflow does not use is in no hash of the rule.
+#[test]
+fn a_definition_for_a_role_the_rules_workflow_does_not_use_changes_neither_its_content_nor_its_state() {
+    let r = rig("content-free");
+    r.t.role_save(&Role { id: "free".into(), name: "Free".into(), instruction: "No workflow uses me.".into(), ..Default::default() }).unwrap();
+    let rule = arm(&r, ItemStatus::Doing, 5);
+    let approved = r.t.store.column_rule_get(&rule.id).unwrap().unwrap().rule_content.unwrap();
+    let ceiling = AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec![] };
+    let limits = AgentLimits { runtime: "claude".into(), ceiling, budget: AgentBudget { max_seconds: Some(600), ..Default::default() } };
+    let draft = r.t.agent_def_save(&AgentDefSave { role: "free".into(), version: 0, limits: limits.clone(), notes: Default::default() }, &r.desk).unwrap();
+    let live = r.t.agent_def_move(&AgentDefMove { role: "free".into(), version: draft.version, to: AgentState::Available }, &r.desk).unwrap();
+    let mut wider = AgentDefSave { role: "free".into(), version: live.version, limits, notes: Default::default() };
+    wider.limits.ceiling.allow.push("Edit".into());
+    assert_eq!(r.t.agent_def_save(&wider, &r.desk).unwrap().state, AgentState::Paused, "widened");
+    assert_eq!(r.t.rule_content("wf-col"), approved, "the content is the same");
+    let shown = r.t.column_rule_list(&ColumnRuleList::default(), &r.desk).unwrap().rules.remove(0);
+    assert_eq!((shown.state.as_str(), shown.void), ("armed", None), "the rule is as approved");
+    assert!(r.log.tail(0, 5000).iter().all(|e| e["type"] != "column_rule.void"), "nothing was told void");
 }
 
 #[test]
@@ -921,19 +977,19 @@ fn a_start_whose_workflow_and_roles_are_as_approved_goes_whatever_order_the_stor
     let (mut forward, mut backward) = (roles.clone(), roles);
     forward.sort_by(|a, b| a.id.cmp(&b.id));
     backward.sort_by(|a, b| b.id.cmp(&a.id));
-    assert_eq!(super::super::monitors::content_of(&wf, &forward), super::super::monitors::content_of(&wf, &backward), "roles in any order hash the same");
-    assert_eq!(super::super::monitors::content_of(&wf, &forward), r.t.rule_content("wf-col"), "and as the approval's own hash");
+    assert_eq!(r.t.content_now(&wf, &forward).0, r.t.content_now(&wf, &backward).0, "roles in any order hash the same");
+    assert_eq!(r.t.content_now(&wf, &forward).0, r.t.rule_content("wf-col"), "and as the approval's own hash");
     let i = viec(&r, ItemStatus::Doing);
     let rule = arm(&r, ItemStatus::Doing, 5);
     let approved = r.t.store.column_rule_get(&rule.id).unwrap().unwrap().rule_content.unwrap();
     let link = link_for(&r, &rule, &i, &approved);
     let signer = r.t.audit_signer(Class::Refused).unwrap();
-    let run = r.t.wfrun_start_in(&start_for(&r, &i), &Decider::by(format!("rule:{}", rule.id)), Some(signer), Some(StartLink::Rule(&link))).unwrap();
+    let run = r.t.wfrun_start_in(&start_for(&r, &i), &Decider::by(format!("rule:{}", rule.id)), Some(signer), Some(StartLink::Rule(&link)), None).unwrap();
     assert_eq!(r.t.store.item_of_task(&run.task_id).unwrap(), Some(i.id.clone()));
     // a rule's link is for the Việc that triggered it only
     let other = viec(&r, ItemStatus::Doing);
     let signer = r.t.audit_signer(Class::Refused).unwrap();
-    let e = r.t.wfrun_start_in(&start_for(&r, &other), &Decider::by(format!("rule:{}", rule.id)), Some(signer), Some(StartLink::Rule(&link))).unwrap_err();
+    let e = r.t.wfrun_start_in(&start_for(&r, &other), &Decider::by(format!("rule:{}", rule.id)), Some(signer), Some(StartLink::Rule(&link)), None).unwrap_err();
     assert_eq!(e.code, ErrorCode::Forbidden);
 }
 
@@ -945,7 +1001,7 @@ fn a_start_that_names_a_viec_with_no_link_is_refused_for_every_other_caller() {
     arm(&r, ItemStatus::Doing, 5);
     let before = (tasks(&r), runs(&r).len());
     for by in ["desktop", "rule:hm-1", "rule:cr-x", "phone:d1", "extension:e"] {
-        let e = r.t.wfrun_start_in(&start_for(&r, &i), &Decider::by(by), None, None).unwrap_err();
+        let e = r.t.wfrun_start_in(&start_for(&r, &i), &Decider::by(by), None, None, None).unwrap_err();
         assert_eq!(e.code, ErrorCode::Forbidden, "{by}");
     }
     assert_eq!((tasks(&r), runs(&r).len()), before);

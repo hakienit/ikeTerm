@@ -137,6 +137,10 @@ pub fn need(cmd: &Command) -> Need {
         | Command::ColumnRuleApprove(_)
         | Command::ColumnRuleDisable(_)
         | Command::ColumnRuleDelete(_)
+        // V2-1: agent definitions, every one the proven Desktop's (the list too: a definition holds the owner's text)
+        | Command::AgentDefList(_)
+        | Command::AgentDefSave(_)
+        | Command::AgentDefMove(_)
         | Command::AuditList(_)
         | Command::AuditVerify(_) => Need::Desktop,
     }
@@ -225,6 +229,10 @@ mod tests {
             serde_json::json!({ "cmd": "column_rule.approve", "args": { "id": "cr-1", "approvalHash": "h" } }),
             serde_json::json!({ "cmd": "column_rule.disable", "args": { "id": "cr-1" } }),
             serde_json::json!({ "cmd": "column_rule.delete", "args": { "id": "cr-1" } }),
+            // V2-1 (AC14): the three agent definition commands, every one the proven Desktop's, the list too
+            serde_json::json!({ "cmd": "agent_def.list", "args": {} }),
+            serde_json::json!({ "cmd": "agent_def.save", "args": { "role": "dev", "version": 0, "limits": { "runtime": "claude" } } }),
+            serde_json::json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": 1, "to": "paused" } }),
         ];
         // IKE-306: the two commands of the audit record are the Desktop's too, and no other role reads a row
         let audit = [serde_json::json!({ "cmd": "audit.list", "args": {} }), serde_json::json!({ "cmd": "audit.verify", "args": {} })];

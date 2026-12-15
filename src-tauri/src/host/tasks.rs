@@ -9,6 +9,7 @@ use super::runtime::{HookEvent, Limits, Outcome, Permissions, Registry, Registry
 use super::grant::{self, Effective};
 use super::plan;
 use super::steprun;
+mod agent_defs;
 mod api;
 mod audit;
 mod column_rules;

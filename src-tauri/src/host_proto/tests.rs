@@ -1172,3 +1172,98 @@ fn the_column_rule_commands_have_their_wire_shapes_and_refuse_a_field_they_do_no
     let one = ColumnRuleOk { rule };
     assert_eq!(serde_json::from_value::<ColumnRuleOk>(serde_json::to_value(&one).unwrap()).unwrap(), one);
 }
+
+/// V2-1 (AC4, AC14, AC24 a, AC33): the three commands have their wire names and round-trip; every args type refuses a field it does not know, at
+/// every level, one per key the spec names (so such a request fails to decode and the connection is dropped before anything is written); the cap is
+/// one name and `PROTO` stays 1; and the six stored-only fields are the ones that are not bound.
+#[test]
+fn the_agent_def_commands_have_their_wire_shapes_and_refuse_a_field_they_do_not_know() {
+    assert_eq!((PROTO, CAP_AGENT_DEFS), (1, "agent_defs"));
+    let limits = AgentLimits {
+        runtime: "claude".into(),
+        ceiling: AgentCeiling { modes: vec![RunMode::Headless], model: Some("sonnet".into()), permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec!["Bash".into()] },
+        budget: AgentBudget { max_turns: Some(5), max_budget_usd: Some(1.5), max_seconds: Some(600) },
+    };
+    let notes = AgentNotes { system_prompt: "s".into(), rules: vec![SkillRef { scope: "iketerm".into(), name: "r".into() }], memory: "m".into(), delegation: "d".into(), output_contract: "o".into(), evaluation: "e".into() };
+    let save = AgentDefSave { role: "dev".into(), version: 0, limits: limits.clone(), notes: notes.clone() };
+    let mv = AgentDefMove { role: "dev".into(), version: 2, to: AgentState::Paused };
+    for (c, name) in [(Command::AgentDefList(Empty {}), "agent_def.list"), (Command::AgentDefSave(save.clone()), "agent_def.save"), (Command::AgentDefMove(mv.clone()), "agent_def.move")] {
+        assert_eq!(wire(&req(1, c.clone()))["cmd"], name);
+        roundtrip(req(1, c));
+    }
+    let v = serde_json::to_value(&save).unwrap();
+    assert_eq!(v["limits"]["ceiling"]["permissionModes"], json!(["plan"]));
+    assert_eq!(v["limits"]["budget"]["maxBudgetUsd"], json!(1.5));
+    assert_eq!(v["notes"]["outputContract"], json!("o"));
+    assert_eq!(serde_json::from_value::<AgentDefSave>(v.clone()).unwrap(), save);
+    // an empty ceiling and budget leave their keys out: the hash of a record never carries a field that was not set
+    let bare = serde_json::to_value(AgentLimits { runtime: "claude".into(), ..Default::default() }).unwrap();
+    assert_eq!(bare, json!({ "runtime": "claude", "ceiling": {}, "budget": {} }));
+    // an unknown key is refused at the top of the request and inside each part, for each key the spec names
+    for key in ["token", "secret", "env", "dirs", "gates", "password"] {
+        let at = |path: &[&str]| {
+            let mut x = v.clone();
+            let mut node = &mut x;
+            for p in path {
+                node = &mut node[*p];
+            }
+            node[key] = json!("CANARY");
+            x
+        };
+        for path in [&[][..], &["limits"], &["limits", "ceiling"], &["limits", "budget"], &["notes"]] {
+            assert!(serde_json::from_value::<AgentDefSave>(at(path)).is_err(), "{key} at {path:?}");
+        }
+        assert!(serde_json::from_value::<AgentDefMove>(json!({ "role": "dev", "version": 1, "to": "paused", key: 1 })).is_err(), "{key} in a move");
+    }
+    assert!(serde_json::from_value::<AgentDefMove>(json!({ "role": "dev", "version": 1, "to": "sleepy" })).is_err(), "a state the shape does not have");
+    assert_eq!(serde_json::from_value::<AgentDefSave>(json!({ "role": "dev", "version": 0, "limits": { "runtime": "claude" } })).unwrap().notes, AgentNotes::default(), "the notes default to empty");
+    // the answers
+    let def = AgentDef { role: "dev".into(), version: 3, state: AgentState::Available, limits, notes, limits_hash: "h".repeat(64), decided_by: Some("desktop".into()), decider_id: Some("fp".into()), decided_at: Some("2026-12-15T10:00:00Z".into()), created_at: "a".into(), updated_at: "b".into() };
+    let ok = AgentDefOk { agent: def.clone(), fields: agent_fields() };
+    assert_eq!(serde_json::from_value::<AgentDefOk>(serde_json::to_value(&ok).unwrap()).unwrap(), ok);
+    let list = AgentDefsOk { agents: vec![def], fields: agent_fields() };
+    assert_eq!(serde_json::from_value::<AgentDefsOk>(serde_json::to_value(&list).unwrap()).unwrap(), list);
+}
+
+/// AC33: the host's one list. The flag is `bound`; true for exactly the nine paths of `AgentLimits` and false for each stored-only field; the bound
+/// names are the JSON paths of a fully filled record, so a field cannot join the hash without joining the list.
+#[test]
+fn the_agent_field_list_flags_exactly_the_nine_bound_paths_and_they_are_the_json_paths_of_the_limits() {
+    let fields = agent_fields();
+    assert_eq!((fields.len(), fields.iter().filter(|f| f.bound).count()), (15, 9));
+    assert!(fields.iter().filter(|f| !f.bound).map(|f| f.name.as_str()).eq(AGENT_STORED_ONLY.iter().copied()));
+    assert_eq!(AGENT_STORED_ONLY, ["notes.systemPrompt", "notes.rules", "notes.memory", "notes.delegation", "notes.outputContract", "notes.evaluation"]);
+    let full = serde_json::to_value(AgentLimits {
+        runtime: "claude".into(),
+        ceiling: AgentCeiling { modes: vec![RunMode::Headless], model: Some("m".into()), permission_modes: vec!["plan".into()], allow: vec!["a".into()], deny: vec!["d".into()] },
+        budget: AgentBudget { max_turns: Some(1), max_budget_usd: Some(1.0), max_seconds: Some(1) },
+    })
+    .unwrap();
+    let mut paths = Vec::new();
+    for (k, v) in full.as_object().unwrap() {
+        match v.as_object() {
+            Some(o) => paths.extend(o.keys().map(|c| format!("{k}.{c}"))),
+            None => paths.push(k.clone()),
+        }
+    }
+    paths.sort();
+    let mut bound: Vec<String> = AGENT_BOUND.iter().map(|s| s.to_string()).collect();
+    bound.sort();
+    assert_eq!(paths, bound);
+    // the notes' own JSON paths are the stored-only list
+    let notes = serde_json::to_value(AgentNotes::default()).unwrap();
+    let mut stored: Vec<String> = notes.as_object().unwrap().keys().map(|k| format!("notes.{k}")).collect();
+    stored.sort();
+    let mut listed: Vec<String> = AGENT_STORED_ONLY.iter().map(|s| s.to_string()).collect();
+    listed.sort();
+    assert_eq!(stored, listed);
+}
+
+/// AC23: the record has no field for a credential, an environment value, a folder or a gate: the words are in no line of the type's file.
+#[test]
+fn the_agent_def_types_declare_no_field_for_a_credential_an_environment_value_or_a_folder() {
+    let text = include_str!("agent_def.rs");
+    for w in ["token", "secret", "password", "env", "dirs", "gates"] {
+        assert!(!text.contains(w), "`{w}` is in agent_def.rs");
+    }
+}

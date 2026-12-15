@@ -1953,7 +1953,7 @@ fn no_test_that_runs_by_default_starts_the_real_host_and_sends_an_audited_comman
         for chunk in text.split("#[test]").skip(1) {
             let head = chunk.split("fn ").next().unwrap_or("");
             let body = chunk.split("\n}\n").next().unwrap_or(chunk);
-            let audited = ["Command::WfRunStart", "Command::ItemCreate", "Command::ItemMove", "Command::ItemClose", "Command::ItemBlock", "Command::ItemLink", "Command::ItemUnlink", "Command::ItemEdit", "Command::GateDecide", "Command::PlanDecide", "Command::PlanCancel", "Command::WfRunCancel", "Command::WfRunResume", "Command::WfRunDelete", "Command::WfStageDone", "Command::ColumnRuleSave", "Command::ColumnRuleApprove", "Command::ColumnRuleDisable", "Command::ColumnRuleDelete"];
+            let audited = ["Command::WfRunStart", "Command::ItemCreate", "Command::ItemMove", "Command::ItemClose", "Command::ItemBlock", "Command::ItemLink", "Command::ItemUnlink", "Command::ItemEdit", "Command::GateDecide", "Command::PlanDecide", "Command::PlanCancel", "Command::WfRunCancel", "Command::WfRunResume", "Command::WfRunDelete", "Command::WfStageDone", "Command::ColumnRuleSave", "Command::ColumnRuleApprove", "Command::ColumnRuleDisable", "Command::ColumnRuleDelete", "Command::AgentDefSave", "Command::AgentDefMove"];
             if audited.iter().any(|c| body.contains(c)) {
                 assert!(head.contains("#[ignore"), "{:?} sends an audited command and is not ignored: {}", e.file_name(), body.lines().next().unwrap_or(""));
             }
