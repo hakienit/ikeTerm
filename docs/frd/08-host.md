@@ -24,6 +24,7 @@ Trong phạm vi:
 - Mô hình đọc của một Việc: thẻ, dấu "cần bạn", chi phí, pull request, trang chi tiết, sự kiện của Việc, và lớp chuyển tiếp Tauri (FR-H10).
 - Giao Việc cho lần chạy quy trình: `wfrun.start` mang mã Việc, kiểm và nối trong cùng lệnh (FR-H11).
 - Quy tắc cột: lần chuyển một Việc của Desktop bắt đầu một lần chạy dưới quy tắc đã duyệt, năm lệnh `column_rule.*`, `cause`, bước kho 32 (FR-H12).
+- Bản ghi định nghĩa agent: ba lệnh `agent_def.*`, bước kho 33, chưa có lần chạy nào bị giới hạn theo bản ghi (FR-H13).
 
 Ngoài phạm vi:
 
@@ -507,6 +508,16 @@ Spec: `docs/v1-8-column-rules-spec.md` mục 3, 5 (AC1 đến AC18, AC22, AC27, 
   - AC18: các phép quét có chủ đích. Rust: `the_column_trigger_has_one_caller_the_move_and_reads_only_the_desktops_row`, `a_start_that_names_a_viec_with_no_link_is_refused_for_every_other_caller`.
   - AC13: không chữ nào của Việc hay chỉ dẫn trong sự kiện, dòng kiểm toán hay lời lỗi của một lần kích hoạt: phép quét canary nằm trong test của AC8 (`a_desktop_move_into_the_status_of_an_armed_rule_starts_one_linked_run_that_knows_only_the_key`).
   - AC26, AC25: không có test mới. AC26 (quy tắc monitor không đổi: các test hash, mất hiệu lực và bắt đầu cũ của `monitors.rs` chạy không sửa) và AC25 (hai lệnh clippy trên ba chặng CI) kiểm bằng CI.
+
+### FR-H13. Bản ghi định nghĩa agent (V2-1, IKE-336)
+
+Spec: `docs/v2-agent-definitions-spec.md` mục 3, 4 (AC1 đến AC34 và AC36) và 12. `PROTO` vẫn là 1; không thêm mã lỗi. V2-1 chỉ có phía host: chưa có màn hình của Desktop và chưa có lần chạy nào bị giới hạn theo bản ghi (V2-2). Không bản phát hành nào chứa V2-1 mà thiếu V2-2 (`node scripts/release-steps.check.mjs`).
+
+- Ba lệnh `agent_def.list`, `agent_def.save` và `agent_def.move`, đều `Need::Desktop` dưới năng lực `agent_defs`: kết nối chỉ có token, hook và mọi yêu cầu từ điện thoại nhận `Forbidden`. Host nêu năng lực này trong `hello`. Phiên bản cũ của bản ghi bị từ chối bằng `Exists`.
+- Một bản ghi thuộc một Role: prompt hệ thống, runtime, trần quyền, ngân sách (ba trường host ép) và sáu trường chỉ lưu (không vào mã băm, không vào lần chạy). Năm trạng thái khai báo: Nháp, Đã cấu hình, Sẵn sàng, Tạm dừng, Chấm dứt. Mọi thay đổi runtime, trần hay ngân sách đưa agent đang Sẵn sàng về Tạm dừng trong cùng lần ghi. Chấm dứt là vĩnh viễn: bản ghi còn lại chỉ giữ giới hạn (làm bia), tối đa 32 bản ghi bia; Role mới mang id đó bị từ chối.
+- Giới hạn: prompt 8192 byte, bốn văn bản 2048 byte, 16 luật, danh sách trần 32 từ mỗi từ 128 byte, bản ghi 12 KiB; CRLF thành LF trước khi kiểm và băm; mọi chuỗi bị kiểm dạng bí mật. Sự kiện và dòng kiểm toán mang mã, phiên bản, trạng thái và người quyết định (vân tay khóa), không mang chữ của bản ghi.
+- Một đường băm duy nhất (`content_now`) cho luật monitor, luật cột và phép so khi bắt đầu; khóa `agents` chỉ có khi bản đồ không rỗng nên mọi mã băm cũ không đổi. Luật monitor giờ cũng so nội dung đã duyệt lúc bắt đầu (AC36, một lỗ có từ trước).
+- Bước kho 33 (sàn 33), một chiều.
 
 ## Giới hạn
 

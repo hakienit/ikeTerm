@@ -9,7 +9,7 @@ Tests in `e2e/` run the web layer against mocks. `e2e-real/` and the Dev app run
 
 ## Dev app
 
-1. Back up first: copy `~/.iketerm-dev` aside. Real-app tests and the Dev app read and write it.
+1. Back up first: copy `~/.iketerm-dev` aside, to a folder whose name does not start with `.iketerm` (for example `~/iketerm-backups/dev-<date>`): the host fence denies every `~/.iketerm*` folder by name and refuses a run when there are too many of them (IKE-335). Real-app tests and the Dev app read and write it.
 2. `npm run dev:relaunch` rebuilds "ikeTerm Dev", stops only the old Dev process by its pid (never by name, which could hit the release app or this very session), replaces `/Applications/ikeTerm Dev.app` and opens it. Run it in the background; it builds.
 3. Drive the app with `scripts/devbridge.py 'return document.title'` (the control port) or by hand. Never use `pkill` on a name.
 4. List what you checked on screen and what you did not.
