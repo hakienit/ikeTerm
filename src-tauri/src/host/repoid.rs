@@ -9,7 +9,7 @@
 
 use crate::git::hardened::{read_regular, repo_dirs};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A config file larger than this is not read: its repo gets the id of its path.
 const CONFIG_CAP: u64 = 64 * 1024;
@@ -21,7 +21,7 @@ const CONFIG_CAP: u64 = 64 * 1024;
 /// repo can set its `origin` to another's URL and so claim the same id. No consumer may grant a right or a scope on it.
 pub fn repo_id(folder: &Path) -> Option<String> {
     // canonical first: the search for `.git` walks the names of `folder.ancestors()`, so a link to a subfolder would miss the repo
-    let folder = std::fs::canonicalize(folder).ok()?;
+    let folder = canonical_local(folder)?;
     let (_, common) = repo_dirs(&folder)?;
     let remote = read_regular(&common.join("config"), CONFIG_CAP, true)
         .and_then(|b| origin_url(&String::from_utf8_lossy(&b)))
@@ -38,11 +38,24 @@ pub fn repo_id(folder: &Path) -> Option<String> {
 /// Canonical, with the Windows `\\?\` prefix gone; `None` for a folder outside any repo, or one whose path is not text. Two worktrees of one
 /// repo give one path. A `.git` file is followed only when the folder it names is local and points back (IKE-303); else the folder is outside any repo.
 pub fn main_worktree(folder: &Path) -> Option<String> {
-    let folder = std::fs::canonicalize(folder).ok()?;
+    let folder = canonical_local(folder)?;
     let (top, common) = repo_dirs(&folder)?;
     let main = if common.file_name().is_some_and(|n| n == ".git") { common.parent().map(Path::to_path_buf).unwrap_or(top) } else { top };
     let text = main.to_str()?;
     Some(if cfg!(windows) { strip_verbatim(text) } else { text.to_string() })
+}
+
+/// A network path, in any spelling Windows gives one: `\\srv\share`, `\\?\UNC\srv\share`, `\\.\x` and `//srv/share`. `\\?\C:\x` is a local drive.
+fn is_network(s: &str) -> bool {
+    s.starts_with(r"\\?\UNC\") || (s.starts_with(r"\\") && !s.starts_with(r"\\?\")) || s.starts_with("//")
+}
+
+/// The canonical path of `folder`, or `None` when it cannot be made or lies on another machine: a mapped drive (`Z:\repo`) passes `path_ok` and only
+/// the canonical form shows `\\?\UNC\...`. Nothing under it is read (no `.git`, no config) once it is refused; the canonicalize itself has
+/// touched the share, which only Windows can show (ponytail: the check on the typed path is `path_ok`).
+fn canonical_local(folder: &Path) -> Option<PathBuf> {
+    let c = std::fs::canonicalize(folder).ok()?;
+    (!is_network(c.to_str()?)).then_some(c)
 }
 
 /// What a repo path must be before any file is read (V1-8, the guards of `items::repo`): not empty, at most `PATH_MAX` bytes, no control character,
@@ -51,8 +64,8 @@ pub fn path_ok(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= crate::host::store::PATH_MAX
         && !path.chars().any(char::is_control)
-        && !path.starts_with(r"\\")
-        && !path.starts_with("//")
+        && !is_network(path)
+        && !path.starts_with(r"\\?\")
         && Path::new(path).is_absolute()
 }
 
@@ -259,6 +272,21 @@ mod tests {
             assert_eq!(repo_key(bad), None, "{bad:?}");
             assert!(!path_ok(bad), "{bad:?}");
         }
+    }
+
+    /// A mapped drive passes `path_ok` and only the canonical result shows the share: `is_network` is the check on it, pure so it runs everywhere. The
+    /// canonicalize that makes `\\?\UNC\...` from `Z:\repo` needs Windows; here the verdict on each spelling is proven.
+    #[test]
+    fn a_canonical_path_on_another_machine_is_told_in_every_spelling_and_a_local_drive_is_not() {
+        for net in [r"\\?\UNC\srv\share\repo", r"\\srv\share\repo", r"\\.\pipe\x", "//srv/share/repo"] {
+            assert!(is_network(net), "{net}");
+            assert!(!path_ok(net), "{net}");
+        }
+        for local in [r"\\?\C:\repo", r"C:\repo", "/home/me/repo", "/tmp/a//b"] {
+            assert!(!is_network(local), "{local}");
+        }
+        // the local verbatim form is for the canonical result only: a person does not type it
+        assert!(!path_ok(r"\\?\C:\repo"));
     }
 
     #[test]

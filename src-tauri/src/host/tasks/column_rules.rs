@@ -126,7 +126,8 @@ const SECONDS: std::ops::RangeInclusive<u64> = SECONDS_MIN..=SECONDS_MAX;
 /// A run must stop by time or by cost: a cap of turns alone does not bound a run nobody watches (spec 3.1, Q35). A time of 1 second or of a
 /// year is no bound either.
 fn limited(l: &Option<LimitsArg>) -> bool {
-    l.as_ref().is_some_and(|l| l.max_seconds.is_some_and(|s| SECONDS.contains(&s)) || l.max_budget_usd.is_some_and(|b| b.is_finite() && b > 0.0))
+    // a time out of range is refused even beside a cost (the stricter side, as the Desktop's `limitsOk`); a cost with no time is a bound
+    l.as_ref().is_some_and(|l| l.max_seconds.is_none_or(|s| SECONDS.contains(&s)) && (l.max_seconds.is_some() || l.max_budget_usd.is_some_and(|b| b.is_finite() && b > 0.0)))
 }
 
 impl Tasks {
@@ -868,7 +869,9 @@ mod tests {
         assert!(approve(&r, &shown).is_err());
         assert_eq!(get(&r, &y.id).state, "waiting");
         assert!(!limited(&Some(LimitsArg { max_seconds: Some(86400), ..Default::default() })));
-        assert!(limited(&Some(LimitsArg { max_seconds: Some(86400), max_budget_usd: Some(1.0), ..Default::default() })));
+        assert!(!limited(&Some(LimitsArg { max_seconds: Some(86400), max_budget_usd: Some(1.0), ..Default::default() })), "a time out of range is refused even beside a cost");
+        assert!(limited(&Some(LimitsArg { max_budget_usd: Some(1.0), ..Default::default() })), "a cost and no time stays valid");
+        assert!(limited(&Some(LimitsArg { max_seconds: Some(60), max_budget_usd: Some(1.0), ..Default::default() })));
     }
 
     /// `stop_of` says `unfenced` for `refuse_unattended`'s own text and for nothing else (an extension's permission refusal is `Forbidden` too).
