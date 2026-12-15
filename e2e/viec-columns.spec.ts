@@ -337,10 +337,20 @@ test("the rule box turns the old timer off before it sends the approval, shows t
   await expect(box).toContainText("disk full");
   expect(await calls(page, /^host_column_rule_approve$/)).toEqual([]);
   expect(await fakeState(page, `${ruleOf("doing")}.state`)).toBe("waiting");
-  await setFake(page, { frameworkSaveFails: null });
+  // the rule's hash changes DURING the save of the old columns (another Desktop edited it): the save went through, but no approval is sent, the rule stays
+  // waiting, and the box says the old timers are already off
+  await setFake(page, { frameworkSaveFails: null, frameworkSaveTouchesRule: { status: "doing", prompt: "Đổi trong lúc lưu" } } as any);
+  await box.getByRole("button", { name: "Duyệt", exact: true }).click();
+  await confirmApprove(page, box);
+  await expect(box.getByTestId("viec-rule-retired-note")).toBeVisible();
+  expect(await calls(page, /^host_column_rule_approve$/)).toEqual([]);
+  expect(await fakeState(page, `${ruleOf("doing")}.state`)).toBe("waiting");
+  expect((await calls(page, /^framework_save$/)).length).toBe(2);
+  // Duyệt again approves the rule as it is now; the old columns are off, so no second file save, and the note goes once the rule is armed
   await box.getByRole("button", { name: "Duyệt", exact: true }).click();
   await confirmApprove(page, box);
   await expect.poll(async () => (await calls(page, /^host_column_rule_approve$/)).length).toBe(1);
+  await expect(box.getByTestId("viec-rule-retired-note")).toHaveCount(0);
   const order = (await page.evaluate(() => (window as any).__fake.calls.map((c: any) => c.cmd))) as string[];
   const approveAt = order.indexOf("host_column_rule_approve");
   const lastSave = order.lastIndexOf("framework_save");

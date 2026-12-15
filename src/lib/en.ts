@@ -3358,4 +3358,6 @@ export const en: Record<string, string> = {
   "Quy tắc này có giới hạn chi phí {usd} USD mỗi bước.": "This rule has a cost limit of {usd} USD per step.",
   "Giới hạn chi phí đã lưu: {usd} USD mỗi bước (chỉ đọc; host giữ nguyên khi bạn lưu).":
     "Stored cost limit: {usd} USD per step (read only; the host keeps it when you save).",
+  "Các cột ticket cũ của repo này đã được tắt tự chạy. Chưa có gì chạy cho repo này cho tới khi quy tắc được duyệt.":
+    "The old ticket columns of this repo have their automatic run turned off. Nothing runs for this repo until the rule is approved.",
 };

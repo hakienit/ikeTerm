@@ -66,6 +66,8 @@ export type Fake = {
    * with `state: "armed"`) is kept until the next approval lifts it. `setFake` replaces the whole array: it forgets what was approved.
    */
   rules?: any[];
+  /** V1-8: the next successful `framework_save` changes the prompt of the rule of this status (the rule's hash changes while the page saves), then waits for the page to read the rules again. */
+  frameworkSaveTouchesRule?: { status: string; prompt: string };
   /** V1-8: `host_column_rule_list` throws this every time until the test clears it (a dev build reads twice, so a once-only failure would not hold). */
   ruleListFail?: { code: string; message: string } | null;
   /** V1-8: an armed rule answers `state: "stopped"` (the host is stopped, V1-7). */
@@ -1172,6 +1174,18 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (state.frameworkSaveDelay) await new Promise((r) => setTimeout(r, state.frameworkSaveDelay));
         if (state.frameworkSaveFails) throw state.frameworkSaveFails;
         state.framework = a.json;
+        // V1-8: once, the save changes a rule (another Desktop edited it) and waits until the page has read the rules again and drawn them
+        const touch = state.frameworkSaveTouchesRule;
+        if (touch) {
+          delete state.frameworkSaveTouchesRule;
+          const rule = (state.rules ?? []).find((r: any) => r.status === touch.status);
+          if (rule) rule.prompt = touch.prompt;
+          const reads = calls.filter((c: any) => c.cmd === "host_column_rule_list").length;
+          window.dispatchEvent(new Event("focus"));
+          for (let i = 0; i < 400 && calls.filter((c: any) => c.cmd === "host_column_rule_list").length === reads; i++)
+            await new Promise((r) => setTimeout(r, 10));
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        }
         return null;
       },
       gates_load: () => state.gateRules ?? null,

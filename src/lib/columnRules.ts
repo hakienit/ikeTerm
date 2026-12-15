@@ -242,7 +242,7 @@ export const sawCapAfter = (was: boolean, seen: HostRulesSeen): boolean => was |
 export const limitsOk = (rule: MonitorRule): boolean => {
   const sec = rule.limits?.maxSeconds;
   const usd = rule.limits?.maxBudgetUsd;
-  // the host refuses a time limit outside 10 to 7200 seconds, so a rule that holds one is not approvable even with a cost limit beside it
+  // the host refuses ANY time limit outside 10 to 7200 seconds at save and approve, even with a cost limit beside it: the same test here
   if (sec !== undefined && !(Number.isInteger(sec) && sec >= 10 && sec <= 7200)) return false;
   return !!rule.permissions && (sec !== undefined || (typeof usd === "number" && Number.isFinite(usd) && usd > 0));
 };

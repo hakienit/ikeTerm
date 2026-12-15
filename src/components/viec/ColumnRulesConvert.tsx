@@ -18,6 +18,7 @@ import { focusBack } from "@/components/viec/ViecDialogs";
 import {
   PROMPT_MAX,
   RULE_STATUSES,
+  budgetOf,
   candidateForm,
   candidateProblems,
   candidateReady,
@@ -250,7 +251,11 @@ function Inner({ repo, api, off, saveFramework, onClose, returnTo }: Props) {
 
           <Alert variant="warning" data-testid="viec-convert-note">
             <AlertDescription className="grid gap-1">
-              <ApproveLines repo={repo} retiring />
+              <ApproveLines
+                repo={repo}
+                retiring
+                budget={cs.flatMap((c) => (c.status === "" ? [] : [budgetOf(ruleOf(api.rules ?? [], c.status))])).find((b) => b !== undefined)}
+              />
             </AlertDescription>
           </Alert>
         </div>

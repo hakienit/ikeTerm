@@ -1,7 +1,7 @@
 // "Quy tắc của cột": the box of one status of the picked repo (docs/v1-8-column-rules-spec.md 3.9, 12.10 F2). The owner writes the rule, approves it and reads its
 // state and its latest refusal here. The host holds the rule; this box saves and approves it. The approval first turns off the old tracker timer of the repo
 // (`retire`, a save of the Desktop's file) and only then sends the approval with the hash the box showed: a save that fails sends nothing (AC19).
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -88,10 +88,11 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
   // the hash the owner had in front of them when the confirm opened: the window's focus reloads the rules, and a hash that came after is one nobody looked at
   const [seenHash, setSeenHash] = useState<string | null>(null);
   const latestHash = useRef<string | null>(null);
-  const nowHash = rule?.approvalHash ?? null;
-  useEffect(() => {
-    latestHash.current = nowHash;
-  }, [nowHash]);
+  // assigned during render, so a continuation that resumes after an await (the save of the old columns) reads the hash of the latest render
+  // eslint-disable-next-line react-hooks/refs
+  latestHash.current = rule?.approvalHash ?? null;
+  // the old auto columns of this repo were turned off by an approval that then did not go through
+  const [retired, setRetired] = useState(false);
   const changed = step === "approve" && seenHash !== null && rule !== null && rule.approvalHash !== seenHash;
   const form = edits ?? formOf(rule);
   const change = (p: Partial<RuleForm>) => setEdits({ ...form, ...p });
@@ -134,7 +135,10 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
     setBusy(true);
     setError(null);
     try {
-      if (retire) await retire();
+      if (retire) {
+        await retire();
+        setRetired(true);
+      }
     } catch (e) {
       // no approval is sent: the rule stays as it was and the next Duyệt repeats both
       setError(tr("Chưa duyệt được vì không lưu được cấu hình cột cũ: {error}", { error: e instanceof Error ? e.message : String(e) }));
@@ -299,6 +303,11 @@ export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, r
             )}
             {step === null && rule && why && <span className="text-muted-foreground">{why}</span>}
           </div>
+        )}
+        {retired && rule?.state !== "armed" && (
+          <p data-testid="viec-rule-retired-note" className="text-xs text-state-waiting">
+            {tr("Các cột ticket cũ của repo này đã được tắt tự chạy. Chưa có gì chạy cho repo này cho tới khi quy tắc được duyệt.")}
+          </p>
         )}
         {error && (
           <p role="alert" data-testid="viec-rule-error" className="text-xs break-words text-state-error">
