@@ -72,8 +72,6 @@ export type Fake = {
   rulesStopped?: boolean;
   /** V1-8: by command name (`host_column_rule_save`, `_approve`, `_disable`, `_delete`): the next call throws this, once (the list: `ruleListFail`). */
   ruleFail?: Record<string, { code: string; message: string }>;
-  /** V1-8: every `host_column_rule_save` and `_approve` waits this many ms before it answers (a test that acts while one is going). */
-  ruleDelayMs?: number;
   /** V1-8: what `repo_main_worktree` answers by path (`null`: outside a repo); a path not named here is its own main worktree. */
   mainWorktrees?: Record<string, string | null>;
   /** V1-8: each body a column-rule write sent, in order, with the command's name (also in `calls`, with the file saves between them). */
@@ -692,7 +690,6 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       }
     };
     const ruleSent = (cmd: string, body: any) => (state.columnRuleSent ??= []).push({ cmd, body: clone(body) });
-    const ruleWait = async () => state.ruleDelayMs && new Promise((r) => setTimeout(r, state.ruleDelayMs));
     const ruleById = (id: string) => {
       const r = (state.rules ?? []).find((x: any) => x.id === id);
       if (!r) throw err("not_found", `no rule ${id}`);
@@ -709,7 +706,6 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         ruleGate("host_column_rule_save");
         const body = A(a);
         ruleSent("host_column_rule_save", body);
-        await ruleWait();
         const rules = (state.rules ??= []);
         const old = body.id ? rules.find((r: any) => r.id === body.id) : undefined;
         if (!old && rules.some((r: any) => r.repo === body.repo && r.status === body.status)) throw err("invalid_args", "đã có quy tắc cho cột này");
@@ -725,7 +721,6 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       host_column_rule_approve: async (a) => {
         ruleGate("host_column_rule_approve");
         ruleSent("host_column_rule_approve", A(a));
-        await ruleWait();
         const r = ruleById(A(a).id);
         if (!r.rule?.permissions) throw err("invalid_args", "quy tắc chưa có quyền");
         if (!r.rule.limits?.maxSeconds && !r.rule.limits?.maxBudgetUsd) throw err("invalid_args", "quy tắc cần giới hạn thời gian hoặc chi phí");

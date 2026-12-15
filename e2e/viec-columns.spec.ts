@@ -3,15 +3,14 @@ import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 import { callsTo, emit, installTauri, setFake, type Call, type Fake } from "./mock";
 
 // V1-8 / IKE-332: the column sets of the Việc board and the column rules on the Desktop (docs/v1-8-column-rules-spec.md, 3.6, 3.9, 3.10, 12.10, 12.15).
-// Written from the acceptance criteria before the UI exists. Ids and words relied on, all from the design (12.10) and the sandbox
+// Written from the acceptance criteria and the design. Ids and words relied on, all from the design (12.10) and the sandbox
 // `docs/ui-sandbox/2026-12-14-column-rules.html`: testids viec-view, viec-card (data-id), viec-hidden-line, viec-convert-offer; the button "Cột của repo…" (the
 // board's header) and "Cột ticket…"; the editor dialog "Cột của repo <repo>" with the inputs "Tên cột <status word>", the buttons
 // "Đưa cột <status> lên" / "Đưa cột <status> xuống", "Hiện cột <status>", "Khôi phục bộ mẫu", "Hủy", "Lưu", "Quay lại", "Xác nhận lưu"; the strip "Quy tắc của cột đã ẩn"; a header button whose name starts
 // with "Quy tắc của cột" and the box (dialog "Quy tắc của cột <status word>") with "Duyệt", "Lưu", "Tắt", "Xóa" and the labels "Workflow", "Chỉ dẫn của bạn",
 // "Số lần chạy tối đa mỗi giờ"; the conversion dialog "Chuyển bộ cột cũ" with "Đóng" and "Xác nhận chuyển"; the card line "Quy tắc không chạy: <reason>".
-// NOT named by the design (guessed, one place each, see CONFIRM and the conversion test): the confirm of "Duyệt" (the app's `[data-confirm]` or an inline
-// "Xác nhận…" button), the controls of the permissions and limits inside the conversion dialog (taken from RunSettingsFields), the state words (they are
-// checked in columnRules.check.ts, not here: this file asserts what each state allows through the buttons and the calls).
+// Also relied on, from the built UI: testids viec-rule-approve-confirm, rule-per-hour, rule-seconds, rule-custom-perms, conv-per-hour-<i>, conv-seconds-<i>.
+// State words are checked in columnRules.check.ts, not here: this file asserts what each state allows through the buttons and the calls.
 
 const T0 = "2026-12-14T09:00:00Z";
 const STATUSES = ["backlog", "todo", "doing", "review", "done", "cancelled"];
@@ -98,9 +97,21 @@ const view = (page: Page) => page.getByTestId("viec-view");
 const region = (page: Page, name: string) => view(page).getByRole("region", { name, exact: true });
 const cardEl = (page: Page, id: string) => view(page).locator(`[data-testid="viec-card"][data-id="${id}"]`);
 const trigger = (page: Page, key: string) => page.getByRole("button", { name: `Thao tác của ${key}`, exact: true });
+/**
+ * The board polls and re-renders while a select is opening: a list that closed under the click, or opened before the repo of the cards was in it, is
+ * opened again until the option is there (a web-first retry, no sleep). The cards of the board are waited for by the callers first.
+ */
 async function pick(trig: Locator, option: string | RegExp) {
-  await trig.click();
-  await trig.page().getByRole("option", { name: option }).click();
+  const page = trig.page();
+  const opt = page.getByRole("option", { name: option });
+  await expect(async () => {
+    if (!(await opt.isVisible())) {
+      await page.keyboard.press("Escape");
+      await trig.click();
+    }
+    await expect(opt).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 15000 });
+  await opt.click();
 }
 const repoPicker = (page: Page) => view(page).getByLabel("Repo của Việc");
 /** The calls of the commands matching `re`, in order. */
@@ -114,18 +125,8 @@ const savedFramework = async (page: Page) => JSON.parse(await page.evaluate(() =
 const fakeState = (page: Page, read: string) => page.evaluate((src) => new Function("s", `return ${src}`)((window as any).__fake.state), read);
 /** The window's focus makes the rule list read again (12.10: on mount, on repo change, on focus, after its own writes). */
 const refocus = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
-/**
- * Answers the confirm of "Duyệt" (12.10 F2: one confirm). The design does not name it: the app's own confirm (`[data-confirm]`, the last button is OK) or an inline
- * button "Xác nhận…" inside the box. One place to change when F2 lands.
- */
-async function confirmApprove(page: Page, box: Locator) {
-  const ok = page
-    .locator("[data-confirm]")
-    .getByRole("button")
-    .last()
-    .or(box.getByRole("button", { name: /^Xác nhận/ }));
-  await ok.click();
-}
+/** Answers the one confirm of "Duyệt" (12.10 F2). */
+const confirmApprove = (page: Page, _box: Locator) => page.getByTestId("viec-rule-approve-confirm").click();
 const ruleBox = (page: Page, status: string) => page.getByRole("dialog", { name: new RegExp(`^Quy tắc của cột ${WORD[status]}`) });
 const openRuleBox = async (page: Page, status: string) => {
   await region(page, WORD[status])
@@ -309,7 +310,11 @@ test("the rule box turns the old timer off before it sends the approval, shows t
     hostWorkflows: true,
     wfWorkflows: WORKFLOWS,
     mainWorktrees: { [FOLDER]: MAIN },
-    rules: [rule(MAIN, "doing", { refused: { item: "wi-d", reason: "hour_cap", at: T0 } }), rule(MAIN, "todo"), rule(MAIN, "review")],
+    rules: [
+      rule(MAIN, "doing", { refused: { item: "wi-d", reason: "hour_cap", at: T0 } }),
+      rule(MAIN, "todo"),
+      rule(MAIN, "review", { rule: { ...RULE, limits: { maxSeconds: 600, maxBudgetUsd: 2 } } }),
+    ],
     viec: { cards },
     framework: fw({ boards: { [FOLDER]: old } }),
   } as any);
@@ -351,6 +356,7 @@ test("the rule box turns the old timer off before it sends the approval, shows t
 
   // a repo with no old `auto` column left: the next approval sends no file save
   await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
   box = await openRuleBox(page, "todo");
   await box.getByRole("button", { name: "Duyệt", exact: true }).click();
   await confirmApprove(page, box);
@@ -359,7 +365,10 @@ test("the rule box turns the old timer off before it sends the approval, shows t
 
   // a stale hash: the rule changed after the box read it, the host refuses, the box says so and the rule is not armed
   await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
   box = await openRuleBox(page, "review");
+  // a cost limit the host holds is shown as read only; a rule without one shows no such line
+  await expect(box.getByTestId("rule-budget")).toContainText("2");
   await page.evaluate(() => ((window as any).__fake.state.rules.find((r: any) => r.status === "review").prompt = "Đã đổi từ nơi khác"));
   await box.getByRole("button", { name: "Duyệt", exact: true }).click();
   await confirmApprove(page, box);
@@ -367,12 +376,26 @@ test("the rule box turns the old timer off before it sends the approval, shows t
   await expect(box).toContainText(/đã đổi/);
   expect(await fakeState(page, `${ruleOf("review")}.state`)).toBe("waiting");
 
+  // the rule changes after the owner opened the confirm: the box says so, the confirm is disabled and nothing is sent
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  box = await openRuleBox(page, "review");
+  await box.getByRole("button", { name: "Duyệt", exact: true }).click();
+  await expect(page.getByTestId("viec-rule-approve-confirm")).toBeEnabled();
+  await page.evaluate(() => ((window as any).__fake.state.rules.find((r: any) => r.status === "review").prompt = "Đổi lần nữa"));
+  await refocus(page);
+  await expect(box.getByTestId("viec-rule-changed")).toBeVisible();
+  await expect(page.getByTestId("viec-rule-approve-confirm")).toBeDisabled();
+  expect((await calls(page, /^host_column_rule_approve$/)).length).toBe(3);
+
   // a fence void shows V1-7's sentence, and Duyệt approves again (no file save: no old auto column is left)
   await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
   await page.evaluate(() => ((window as any).__fake.state.rules.find((r: any) => r.status === "doing").void = "fence"));
   await refocus(page);
   box = await openRuleBox(page, "doing");
   await expect(box).toContainText("Quy tắc mất hiệu lực: host đã được rào, duyệt lại");
+  await expect(box.getByTestId("rule-budget")).toHaveCount(0);
   await box.getByRole("button", { name: "Duyệt", exact: true }).click();
   await confirmApprove(page, box);
   await expect.poll(async () => (await calls(page, /^host_column_rule_approve$/)).length).toBe(4);
@@ -382,11 +405,13 @@ test("the rule box turns the old timer off before it sends the approval, shows t
 
   // a failed read is one error line, not an empty box
   await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
   await setFake(page, { ruleListFail: { code: "internal", message: "host không trả lời" } });
   await refocus(page);
   box = await openRuleBox(page, "doing");
   await expect(box).toContainText("host không trả lời");
   await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
   await setFake(page, { ruleListFail: null });
 
   // Mọi repo: the headers are read-only, no rule is written there

@@ -75,6 +75,10 @@ const FRAMES = [
   ["agents.viec.give", "Agents", "Việc: give", "agents-view", ["T19"]],
   ["agents.viec.left-open", "Agents", "Việc: closed, run still going", "agents-view", ["T19"]],
   ["agents.viec.not-ready", "Agents", "Việc: not ready", "agents-view", ["T18"]],
+  ["agents.viec.rule-box", "Agents", "Việc: column rule", "agents-view", ["T20"]],
+  ["agents.viec.convert", "Agents", "Việc: convert old columns", "agents-view", ["T21"]],
+  ["agents.viec.columns", "Agents", "Việc: column editor", "agents-view", ["T22"]],
+  ["agents.viec.columns-hidden", "Agents", "Việc: hidden column", "agents-view", ["T22"]],
   ["agents.tasks.columns", "Agents", "Tasks: columns", "agents-view", ["T10","T11","T12"]],
   ["agents.tasks.drop", "Agents", "Tasks: drop", "agents-view", ["T9"]],
   ["agents.tasks.give", "Agents", "Tasks: give", "agents-view", ["T5"]],
@@ -322,6 +326,7 @@ const FRAMES = [
   ["api.web.page.unfenced", "API and phone", "Phone page: warning that the host runs unfenced", "frd/12-api", ["FR-P7"]],
   ["api.web.page.locked", "API and phone", "Phone page: approval locked after five wrong PINs", "frd/12-api", ["FR-P7"]],
 
+
 ];
 const NO_UI = [
   ["browser", "L4", "The app window is hidden or minimised, so there is nothing on screen: the file check pauses and starts again when the window returns (the Watching chip in browser.preview-log-tail is what pauses)."],
@@ -339,6 +344,7 @@ const NO_UI = [
   ["frd/08-host", "FR-H9", "the audit record lives on the host in V1-2 with no screen: the Desktop reads it from V1-3 and V1-4 draws the audit view, so its frames come with those steps"],
   ["frd/08-host", "FR-H10", "the host read model of a Việc (card, detail, events by corr) and the Tauri forwarding have no screen of their own: the Desktop draws them in the Agents module (agents.viec.board, agents.viec.detail)"],
   ["frd/08-host", "FR-H11", "a workflow run started for a Việc is a host command with no screen of its own: the Desktop gives a Việc from its card or detail page (the give dialog is drawn in the Agents module, flow T19)"],
+  ["frd/08-host", "FR-H12", "the column rules (commands column_rule.*, the trigger of a Desktop move, cause, store step 32) live on the host with no screen of their own: the Desktop draws the rule box, the conversion and the per-repo columns in the Agents module (flows T20 to T22)"],
   ["frd/09-runtime", "FR-RT2", "the adapter contract and its events are inside the host, no screen"],
   ["frd/09-runtime", "FR-RT6", "a workflow run and its stages: agents.run.failed; the Run workflow dialog of a host: agents.host.least-busy"],
   ["frd/09-runtime", "FR-RT9", "execution.start and execution.cancel are host commands; the Run and Cancel buttons are in runtime.plan.proposed and runtime.plan.running"],

@@ -1180,7 +1180,7 @@ test("a given card is imported in Chưa giao with its repo and linked to its Lư
   expect(argsOf(link)).toEqual({ item: made, task: "tk-9" });
 });
 
-test("the ticket columns stay editable on a host with Việc", async ({ page }) => {
+test("the ticket columns open the editor of the repo picked on the Việc board on a host with column rules", async ({ page }) => {
   // V1-8 (AC33): on a host with the cap `column_rules` "Cột ticket…" opens the editor of the repo picked on the Việc board, not the old dialog
   await openViec(page, {
     viec: { cards: [card("wi-a", "todo", { repo: "/r/app" }), card("wi-o", "todo", { repo: "/r/other" })] },
@@ -1207,7 +1207,7 @@ test("the ticket columns stay editable on a host with Việc", async ({ page }) 
   await expect(page.getByRole("button", { name: "Thêm cột" })).toHaveCount(0);
 });
 
-test("the ticket columns keep the old dialog on a host with Việc and no column rules", async ({ page }) => {
+test("the ticket columns stay editable on a host with Việc", async ({ page }) => {
   // two open repos: "Cột ticket…" needs one picked
   await openViec(page, { viec: { cards: [card("wi-a", "todo")] }, exec: gh, recent: ["/r/app", "/r/other"] } as any);
   await page.getByRole("group", { name: "Ticket hay Việc" }).getByRole("button", { name: "Ticket", exact: true }).click();

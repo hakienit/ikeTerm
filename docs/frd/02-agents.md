@@ -328,7 +328,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **W7. Dừng và bật lại việc tự chạy**
 
 - Khi: Nút Dừng hoặc Bật lại trong Runs view, Tasks view, Monitor panel, Settings › Agent
-- Kết quả: Nút Dừng và Bật lại, hộp xác nhận mỗi nút, banner khi dừng (tiêu đề, khi nào, qua kênh nào, số lần chạy dừng được, không dừng được; dòng cuối cùng liệt kê những gì vẫn chạy và lần chạy nối với Việc). Dừng không yêu cầu chứng minh Desktop; bật lại chỉ cho Desktop đã được host chấp nhận.
+- Kết quả: Nút Dừng và Bật lại, hộp xác nhận mỗi nút, banner khi dừng (tiêu đề, khi nào, qua kênh nào, số lần chạy dừng được, không dừng được; dòng cuối cùng liệt kê những gì vẫn chạy và lần chạy nối với Việc). Danh sách những gì bị chặn nêu cả quy tắc cột, ở banner, hộp xác nhận và trang điện thoại. Dừng không yêu cầu chứng minh Desktop; bật lại chỉ cho Desktop đã được host chấp nhận.
 - Test e2e: `a stopped host draws the banner with the title, since when, the channel, the counts and the re-arm button, and no stop button`; `re-arm asks one confirm, sends nothing on Hủy, and sends the command once on Bật lại, after which the banner goes and the stop button is back`
 
 **W8. Lần chạy bị công tắc dừng**
@@ -402,7 +402,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **T11. Tự chạy theo trạng thái tracker**
 
 - Khi: Cột bật Tự chạy
-- Kết quả: Mỗi lần đọc ticket, so với trạng thái đã thấy; đổi sang trạng thái khớp thì đặt thẻ vào cột và chạy việc xử lý, trong giới hạn của cột.
+- Kết quả: Mỗi lần đọc ticket, so với trạng thái đã thấy; đổi sang trạng thái khớp thì đặt thẻ vào cột và chạy việc xử lý, trong giới hạn của cột. Host có cap quy tắc cột thì Desktop không chạy bộ đếm này nữa (T21).
 - Test e2e: `a column set to run by itself acts when the tracker moves a ticket into its status, under its cap`
 
 **T12. Ghi trạng thái lên tracker**
@@ -414,7 +414,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **T13. Bảng Việc của host**
 
 - Khi: Pane Việc, chế độ Bảng, khi host có Việc
-- Kết quả: Host có Việc thì bảng Việc thay bảng ticket: cột Chưa giao, Đang làm, Chờ duyệt, Xong dùng chung cho mọi repo, cột Chờ xếp bật tắt được, Việc đã hủy nằm sau bộ lọc Đã hủy. Phiên chưa gắn việc và nút Cần bạn chuyển sang bảng này. Thẻ hiện repo, chi phí, Lượt giao mới nhất và link pull request khi có. Dấu Cần bạn không đổi cột của thẻ. Chưa kéo thả: thả thẻ vào cột chưa chạy gì và chưa ghi trạng thái lên tracker (chờ V1-5 và V1-8).
+- Kết quả: Host có Việc thì bảng Việc thay bảng ticket: cột Chưa giao, Đang làm, Chờ duyệt, Xong dùng chung cho mọi repo (host có quy tắc cột thì mỗi repo có bộ cột riêng, xem T22), cột Chờ xếp bật tắt được, Việc đã hủy nằm sau bộ lọc Đã hủy. Phiên chưa gắn việc và nút Cần bạn chuyển sang bảng này. Thẻ hiện repo, chi phí, Lượt giao mới nhất và link pull request khi có. Dấu Cần bạn không đổi cột của thẻ. Chưa kéo thả: thả thẻ vào cột chưa chạy gì và chưa ghi trạng thái lên tracker (chờ V1-5 và V1-8).
 - Test e2e: `each Việc sits in the column of its status`; `the Việc board takes the ticket board's place and keeps the loose sessions`; `the cần bạn mark is shown on the card and never moves it`
 
 **T14. Danh sách, Chờ xếp và Cũ hơn**
@@ -452,6 +452,24 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Khi: Menu thẻ hoặc trang chi tiết của một Việc: nút Giao…
 - Kết quả: Hộp giao đọc lại cả Việc (mô tả, tiêu chí) rồi cho thấy đúng chữ sẽ gửi: Việc nằm trong một khung có dấu riêng mỗi lần giao, kèm câu dặn cố định ngoài khung; ghi chú của bạn đi sau, luôn trống lúc mở và không được lưu. Mặc định là một worktree mới tên theo mã Việc (lệnh sau-khi-tạo của repo không chạy, hộp nói rõ), hoặc thư mục repo; mức quyền không mở sẵn ở "run", và ở "read" với Việc nhập từ ticket. Giao tạo một Lượt giao, nối nó vào Việc rồi chạy; xong thì Việc từ Chưa giao hoặc Chờ duyệt chuyển sang Đang làm. Một lệnh bị từ chối thì dừng, hủy Lượt giao đã tạo và hiện lời của host. Không giao khi Lượt giao mới nhất còn chạy. Việc đã đóng mà quy trình còn chạy thì trang chi tiết báo. Cũng giao được bằng một quy trình của host: chọn ở "Cách chạy" (không có quy trình của tiện ích; nhớ theo repo), một lệnh bắt đầu mang mã Việc để host kiểm và nối; bị từ chối thì không hủy gì và hộp đọc lại Việc trước khi cho giao lại. Host cũ chưa có cap thì chỉ giao được một Lượt giao và hộp nói vì sao.
 - Test e2e: `giving a Việc as one Lượt giao makes, links and starts it in that order`; `a refused link starts nothing and cancels the Lượt giao made`; `a given Việc moves to Đang làm and keeps the rest`; `a closed Việc whose workflow run is still going says so`
+
+**T20. Quy tắc của cột**
+
+- Khi: Tiêu đề cột Chưa giao, Đang làm hoặc Chờ duyệt của bảng Việc, khi host có cap quy tắc cột và bảng đang lọc một repo
+- Kết quả: Hộp "Quy tắc của cột" có workflow của host, chỉ dẫn do bạn viết (gửi nguyên văn kèm khóa VIEC-n của Việc, không kèm tiêu đề hay mô tả), số lần chạy tối đa mỗi giờ (1 đến 20), quyền và giới hạn của lần chạy (bắt buộc đặt thời gian hoặc chi phí). Nút Lưu, Duyệt, Tắt, Xóa. Duyệt hỏi một lần và nói bốn điều: giới hạn áp cho từng bước; bấm dừng việc tự chạy thì lần chạy nối với Việc dừng ở ranh giới chứ không bị kết thúc; tệp agent của repo không nằm trong phần được duyệt và lần chạy làm trong thư mục chính; một Desktop bản cũ vẫn có thể gõ sẵn chỉ dẫn bằng bộ đếm cũ. Tắt rút lại việc duyệt, bật lại là một lần duyệt mới. Trạng thái bằng chữ: Chưa duyệt, Đang bật, Mất hiệu lực (kèm lý do: quy tắc đổi, workflow hoặc role đổi, host đã được rào) và Host đang dừng. Chỉ việc bạn tự chuyển một Việc vào cột trên Desktop mới bắt đầu một lần chạy; đóng từ điện thoại, đổi trạng thái trên tracker hay việc do quy tắc làm thì không. Việc vẫn chuyển dù quy tắc từ chối: thẻ và hộp hiện một dòng "Quy tắc không chạy: …" với lý do (quy tắc mất hiệu lực, chưa duyệt, host đang dừng, host chưa được rào, hết lượt trong giờ, Việc đang có lần chạy, thư mục đang có lần chạy khác, Việc vừa giao tay, Việc đổi repo); không xếp hàng, không chạy lại khi bật lại. Repo còn cột ticket cũ tự chạy thì ikeTerm tắt tự chạy của chúng trước rồi mới gửi lệnh duyệt; lưu hỏng thì không gửi gì. Ở "Mọi repo" tiêu đề chỉ đọc.
+- Test e2e: `the rule box turns the old timer off before it sends the approval, shows the refusal, the fence void and a failed read, and writes no rule under Mọi repo`
+
+**T21. Chuyển cột ticket cũ của một repo**
+
+- Khi: Dòng mời chuyển đổi trên bảng Việc của repo còn bộ cột ticket cũ, khi host có cap quy tắc cột
+- Kết quả: Chuyển đổi là một hành động rõ ràng cho mỗi repo, không bao giờ ngầm. Hộp cho thấy từng cột cũ sẽ thành gì: cột của bảng Việc theo vai trò (giữ tên và thứ tự; cột thứ hai cùng vai trò và cột không có vai trò chỉ được liệt kê; trạng thái còn thiếu thêm vào ở dạng ẩn), một quy tắc ứng viên khi cột tự chạy một workflow mà host biết (bạn viết chỉ dẫn, đặt quyền, giới hạn và số lần mỗi giờ, ikeTerm không đoán), hoặc bỏ kèm lý do (workflow host không có, tự chạy bằng lead hay bằng chỉ dẫn gõ vào tab, chặng, số chạy cùng lúc, trạng thái tracker). Xác nhận thì lưu các quy tắc, rồi ghi bộ cột mới cùng việc tắt tự chạy của mọi cột cũ trong một lần lưu tệp, rồi mới gửi lệnh duyệt; lưu tệp hỏng thì không gửi lệnh duyệt nào. Đóng hộp hay từ chối không đổi gì: cấu hình cũ giữ nguyên từng byte. Host có cap thì Desktop không còn chạy bộ đếm cũ theo trạng thái tracker (cả khi host đang tắt hay vừa mất sau khi từng có cap), host không có cap thì bộ đếm cũ chạy như trước. Repo còn cột tự chạy cũ mà chưa có quy tắc được duyệt có một dòng nói bộ đếm cũ không còn chạy và nói nơi làm quy tắc.
+- Test e2e: `the conversion dialog opens on the owner's action, changes nothing when closed, and on confirm saves the rules, the set and auto off in one file save before it approves`; `a host with column rules runs no tracker timer: no ticket read for it, no run, no typing, no worktree`; `a host that is down runs no tracker timer, not even after it once listed column rules`; `a host up without column rules still runs the tracker timer: one ticket moved into an auto column is acted on`
+
+**T22. Cột của bảng Việc theo repo**
+
+- Khi: Nút chỉnh cột cạnh ô chọn repo; "Cột ticket…" khi host có cap quy tắc cột
+- Kết quả: Mỗi repo có bộ cột riêng của bảng Việc: sáu trạng thái, mỗi trạng thái nhiều nhất một cột với tên bạn đặt, thứ tự và dấu hiện hay ẩn; có nút khôi phục bộ mẫu, một hộp xác nhận khi lưu, dùng được bằng bàn phím. Chỉ ghi vào tệp riêng của Desktop, host không lưu cột; Desktop thứ hai của cùng host có bộ cột riêng và hộp nói vậy. Repo chưa có bộ, Việc không có repo và "Mọi repo" dùng bộ mẫu; ở "Mọi repo" nút chỉnh tắt và nói vì sao. Đổi tên, đổi thứ tự, ẩn hay hiện không đổi Việc, trạng thái hay quy tắc nào. Việc ở trạng thái không có cột không hiện trên bảng: một dòng "n Việc ở trạng thái không có cột" dẫn tới danh sách lọc theo trạng thái đó, menu thẻ vẫn cho chuyển tới trạng thái ấy. Quy tắc trên cột ẩn vẫn bật và hiện ở dải "Quy tắc của cột đã ẩn"; hộp lưu nói tên quy tắc trước khi ẩn cột. Trên host có cap, "Cột ticket…" mở hộp này cho repo đang chọn ở bảng Việc; host không có cap thì hộp cột cũ và bảng cũ như trước.
+- Test e2e: `the board shows the picked repo's own column set, the sample set under Mọi repo, and a move by the menu writes the status and revision it showed`; `a hidden column moves no Việc and no rule: the board counts the Việc with no column, links to their list, and keeps the armed rule in a strip`; `the column editor writes only the Desktop's file after one confirm, names an armed rule it would hide, and Cột ticket… edits the repo picked on the board`; `a host without column rules shows no column set, no rule box and no offer`
 
 ### FR-Q. Chất lượng và trace
 
@@ -565,3 +583,4 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 
 - Phiên nền không có tab: bấm mở trong tab bằng `claude attach` tự chạy.
 - Workflow run của repo chỉ được xem ở Agents › Quy trình, chưa có panel riêng.
+- Quy tắc cột (flow T20 đến T22): bộ cột theo repo nằm trong tệp của Desktop, nên Desktop thứ hai của cùng host có bộ cột riêng. Chưa thử trên máy thật: lần chạy thật do quy tắc bắt đầu, chuyển đổi một repo thật có cột tự chạy cũ, hai repo thật với bộ cột riêng (QA-1, QA-3, QA-4, QA-7, QA-8 của spec V1-8).
