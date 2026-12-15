@@ -147,7 +147,7 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
         onClick={() => setOpen((o) => !o)}
       >
         {/* a chip may be cut off on a narrow bar (the button shrinks, IKE-334): the icon carries the warning too */}
-        <ChartColumn className={cn(chips.some(([, win]) => win.usedPercent >= 80) && "text-destructive")} />
+        <ChartColumn className={cn(!open && chips.some(([, win]) => win.usedPercent >= 80) && "text-destructive")} />
         {chips.map(([label, win]) => (
           <span key={label} className={cn("flex items-center gap-1 @max-2xl:hidden", win.usedPercent >= 80 && "text-destructive")}>
             <Ring percent={win.usedPercent} />

@@ -8787,8 +8787,8 @@ test("a Monitor set to give new issues by itself makes a worktree and records it
   expect((await callsTo(page, "pty_write")).some((c) => String(c.args.data).includes("Crash khi tải file lớn"))).toBe(false);
 });
 
-test("a loose session's long name is cut inside its card on the Tasks board", async ({ page }) => {
-  const name = "Màn hình nhoà khi mở modal lớn trên trang cài đặt tài khoản và thanh toán";
+/** A loose session with `name` on the Tasks board: the name is cut with an ellipsis inside its card and never widens it. */
+async function expectLooseNameCut(page: Page, name: string) {
   await boot(page, { exec: { ...ghTasks, "issue list": [] }, background: [bgSession({ sessionId: "bg9", id: "9a8b7c6d", pid: null, cwd: "/w/other", name })] });
   await openTasks(page);
   await page.getByRole("group", { name: "Cách xem việc" }).getByRole("button", { name: "Bảng" }).click();
@@ -8800,6 +8800,17 @@ test("a loose session's long name is cut inside its card on the Tasks board", as
     return { inside: t.right <= c.right - 4, cut: title.scrollWidth > title.clientWidth };
   });
   expect(fit).toEqual({ inside: true, cut: true });
+}
+
+// Below 80rem of view width the loose sessions sit full-width above the columns (IKE-334): the name is long enough to overflow that card too.
+test("a loose session's long name is cut inside its card on the Tasks board", async ({ page }) => {
+  await expectLooseNameCut(page, "Màn hình nhoà khi mở modal lớn trên trang cài đặt tài khoản và thanh toán ".repeat(4).trim());
+});
+
+// From 80rem the loose sessions are the 224px list beside the columns: the 75-character name is cut there.
+test("a loose session's long name is cut inside its card in the side list of a wide Tasks board", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await expectLooseNameCut(page, "Màn hình nhoà khi mở modal lớn trên trang cài đặt tài khoản và thanh toán");
 });
 
 test("the Tasks board puts each ticket in a column by where giving it stands, filters what waits for the user, and links a loose session to a ticket", async ({
