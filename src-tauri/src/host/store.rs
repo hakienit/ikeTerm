@@ -7,6 +7,7 @@ use crate::host_proto::*;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+mod agent_defs;
 mod audit;
 mod column_rules;
 mod item_view;
@@ -15,6 +16,9 @@ mod switch;
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_GATE, RULE_REVOKED};
+pub(in crate::host) use agent_defs::{AgentDefRow, DefDelete, DefPatch, DefWrite};
+#[cfg(test)]
+pub(in crate::host) use agent_defs::{ForeignKeysOff, TOMBSTONES_MAX};
 pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
 use audit::{append, commit};
@@ -436,7 +440,26 @@ CREATE TABLE phone_web (
  CREATE TABLE column_rule_refusals (item_id TEXT PRIMARY KEY, rule_id TEXT NOT NULL, rev INTEGER NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL);
  ALTER TABLE work_items ADD COLUMN given_rev INTEGER;
  ALTER TABLE work_items ADD COLUMN given_task TEXT;
- INSERT INTO store_floor VALUES (32, 32);"];
+ INSERT INTO store_floor VALUES (32, 32);",
+// 33: agent definitions (IKE-336, docs/v2-agent-definitions-spec.md 12.3). `agent_defs`: one row per Role that has a definition, keyed by the Role
+// id (no foreign key: a terminated record outlives its Role as a tombstone). `version` is raised by the host on every change of the row and of its
+// Role. `state` is draft, available, paused or terminated (configured is read from the fields, never stored). `enforced` is the JSON of the
+// runtime, the ceiling and the budget: the only part a standing approval's content hash binds. `stored` is the JSON of the six stored-only fields,
+// read by nobody but the list. `decided_*` is the last availability change. It RAISES the floor to 33: it holds a ceiling and feeds the void of
+// standing approvals, and an older host would ignore both (rule above MIGRATIONS). A store of the release before gets no row.
+"CREATE TABLE agent_defs (
+    role_id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    enforced TEXT NOT NULL,
+    stored TEXT NOT NULL,
+    decided_by TEXT,
+    decider_id TEXT,
+    decided_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ INSERT INTO store_floor VALUES (33, 33);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -879,6 +902,14 @@ pub(in crate::host) fn runs_by_in(c: &Connection, by: &str, since: &str) -> Resu
 /// `Store::runs_going_in` on a connection the caller holds.
 pub(in crate::host) fn runs_going_in_in(c: &Connection, cwd: &str) -> Result<usize, String> {
     c.query_row("SELECT COUNT(*) FROM wf_runs r JOIN tasks t ON t.id = r.task_id WHERE r.ended_at IS NULL AND t.cwd = ?1", [cwd], |r| r.get(0)).map_err(db_err)
+}
+
+/// The write of one Role into `wf_roles`: a new one, or the new text of one that is there. The one statement of `wf_apply` and of the save of a Role
+/// that has a definition (`store/agent_defs.rs`).
+fn wf_role_upsert(c: &Connection, r: &Role, now: &str) -> Result<(), String> {
+    let json = serde_json::to_string(r).map_err(|e| e.to_string())?;
+    c.execute("INSERT INTO wf_roles (id, json, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at", params![r.id, json, now]).map_err(db_err)?;
+    Ok(())
 }
 
 impl Store {
@@ -2262,8 +2293,7 @@ impl Store {
             tx.execute("DELETE FROM wf_roles WHERE id = ?1", [r]).map_err(db_err)?;
         }
         for r in roles {
-            let json = serde_json::to_string(r).map_err(|e| e.to_string())?;
-            tx.execute("INSERT INTO wf_roles (id, json, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at", params![r.id, json, now]).map_err(db_err)?;
+            wf_role_upsert(&tx, r, &now)?;
         }
         for w in workflows {
             let json = serde_json::to_string(w).map_err(|e| e.to_string())?;
@@ -2294,8 +2324,7 @@ impl Store {
         let tx = c.transaction().map_err(db_err)?;
         let now = now_iso();
         for r in roles {
-            let json = serde_json::to_string(r).map_err(|e| e.to_string())?;
-            tx.execute("INSERT INTO wf_roles (id, json, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at", params![r.id, json, now]).map_err(db_err)?;
+            wf_role_upsert(&tx, r, &now)?;
         }
         for w in workflows {
             let json = serde_json::to_string(w).map_err(|e| e.to_string())?;
@@ -3193,6 +3222,69 @@ mod tests {
         let before = kept(&d);
         let old = Store::open_steps(&d, &MIGRATIONS[..31]).err().expect("a host that does not know step 32 is refused");
         assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()), "{old}");
+        assert_eq!(kept(&d), before, "refused and left alone");
+        drop(Store::open(&d).expect("a host that knows its steps opens it"));
+        assert_eq!(kept(&d), before, "and runs no step");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Step 33 (IKE-336, docs/v2-agent-definitions-spec.md 12.3, AC1): a store of 32 steps with a Role, a workflow, a monitor with an approved rule and a
+    /// column rule comes up to date with no definition, every old row byte-equal, one step more and the floor raised to 33.
+    #[test]
+    fn step_33_adds_the_agent_defs_table_and_keeps_every_row_of_a_store_of_32_steps() {
+        let d = dir("step33");
+        let old_rows = |c: &Connection| -> Vec<String> {
+            let mut rows = Vec::new();
+            for q in [
+                "SELECT id || '|' || json || '|' || updated_at FROM wf_roles",
+                "SELECT id || '|' || name || '|' || json FROM wf_workflows",
+                "SELECT id || '|' || body || '|' || created_at FROM host_monitors",
+                "SELECT id || '|' || repo || '|' || status || '|' || body || '|' || COALESCE(rule_hash, '') || '|' || COALESCE(rule_content, '') FROM column_rules",
+                "SELECT id || '|' || title FROM tasks",
+            ] {
+                rows.extend(c.prepare(q).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()));
+            }
+            rows
+        };
+        let before = {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..32] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 32).unwrap();
+            c.execute("INSERT INTO wf_roles (id, json, updated_at) VALUES ('dev', '{\"id\":\"dev\"}', 'x')", []).unwrap();
+            c.execute("INSERT INTO wf_workflows (id, name, json, updated_at) VALUES ('wf-1', 'W', '{}', 'x')", []).unwrap();
+            c.execute("INSERT INTO host_monitors (id, body, created_at) VALUES ('mon-old', '{\"ruleHash\":\"h\",\"ruleContent\":\"c\"}', 'x')", []).unwrap();
+            c.execute("INSERT INTO column_rules (id, repo, status, body, rule_hash, rule_content, created_at, updated_at) VALUES ('cr-old', '/r', 'doing', '{}', 'h', 'c', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            old_rows(&c)
+        };
+        assert_eq!(before.len(), 5);
+        drop(Store::open(&d).expect("the store of 32 steps opens and is brought up to date"));
+        let c = Connection::open(db_path(&d)).unwrap();
+        let text = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(c.query_row::<usize, _, _>("PRAGMA user_version", [], |r| r.get(0)).unwrap(), MIGRATIONS.len());
+        assert!(MIGRATIONS.len() >= 33, "step 33 is in the list (a later step moves the length, not this test)");
+        assert_eq!(text("SELECT CAST(COUNT(*) AS TEXT) FROM agent_defs"), "0", "an upgraded store gets no definition");
+        assert_eq!(old_rows(&c), before, "every earlier row is as it was");
+        assert_eq!(text("SELECT step || '|' || floor FROM store_floor WHERE step = 33"), "33|33", "the step raises the floor to its own number");
+        let put = |id: &str| c.execute("INSERT INTO agent_defs (role_id, version, state, enforced, stored, created_at, updated_at) VALUES (?1, 1, 'draft', '{}', '{}', 'x', 'x')", params![id]);
+        put("dev").unwrap();
+        assert!(put("dev").is_err(), "one record for a Role");
+        assert_eq!(text("SELECT COALESCE(decided_by, 'null') || '|' || COALESCE(decider_id, 'null') || '|' || COALESCE(decided_at, 'null') FROM agent_defs"), "null|null|null");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC2: a host that knows 32 steps refuses a store that has step 33, leaves it as it was and says "newer"; this host opens it and runs no step. A
+    /// real older host is a manual check of the phase's QA round.
+    #[test]
+    fn a_host_of_32_steps_refuses_a_store_with_agent_defs_and_this_host_opens_it() {
+        let d = dir("step33-floor");
+        drop(Store::open(&d).unwrap());
+        let before = kept(&d);
+        let old = Store::open_steps(&d, &MIGRATIONS[..32]).err().expect("a host that does not know step 33 is refused");
+        assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()), "{old}");
+        assert!(top_floor(&d) >= 33, "the store records a floor of 33 or more");
         assert_eq!(kept(&d), before, "refused and left alone");
         drop(Store::open(&d).expect("a host that knows its steps opens it"));
         assert_eq!(kept(&d), before, "and runs no step");

@@ -2,6 +2,7 @@
 //!
 //! No sockets or processes here: only what both sides must agree on, so the host, the Desktop and the tests share one definition.
 //! `msg` holds the messages, `frame` the length-prefixed JSON framing, `auth` the token, `host.json` and the `hello` check.
+pub mod agent_def;
 pub mod api;
 pub mod audit;
 pub mod auth;
@@ -14,6 +15,7 @@ pub mod proof;
 pub mod task;
 pub mod workflow;
 
+pub use agent_def::*;
 pub use api::*;
 pub use column_rule::*;
 pub use item::*;

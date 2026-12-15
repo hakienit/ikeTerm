@@ -29,6 +29,7 @@ pub const DECISION_KINDS: &[&str] = &[
     "item.created", "item.moved", "item.cancelled", "item.reopened", "item.blocked", "item.unblocked", "item.linked", "item.unlinked", "item.edited", "gate.decided",
     "plan.approved", "plan.rejected", "plan.cancelled", "wfrun.started", "wfrun.cancelled", "wfrun.resumed", "wfrun.deleted", "wfrun.stage_done",
     "automatic.stopped", "automatic.rearmed", "monitor.rule_voided", "column_rule.approved", "column_rule.disabled", "column_rule.deleted", "column_rule.voided",
+    "agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted",
 ];
 const KEY_KINDS: &[&str] = &["key.created", "key.renewed", "audit.restarted", "audit.unvouched"];
 pub const CHECKPOINT: &str = "audit.checkpoint";
@@ -261,7 +262,7 @@ pub enum Class {
 /// signer's callers, by the insert and by verify.
 pub fn stop_class(kind: &str, outcome: Option<&str>) -> bool {
     match kind {
-        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" => true,
+        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" | "agent_def.saved" | "agent_def.paused" | "agent_def.terminated" | "agent_def.deleted" => true,
         "gate.decided" => outcome == Some("rejected"),
         "wfrun.stage_done" => outcome == Some("failed"),
         _ => false,
@@ -1325,6 +1326,20 @@ mod tests {
         }
         assert!(!stop_class("column_rule.approved", None));
         assert!(!stop_class("column_rule.started", None) && !stop_class("column_rule", None), "no other kind of the family is a stop");
+    }
+
+    /// V2-1 (IKE-336, 12.8): the six agent definition kinds are decisions; a save (a narrowing or a stored-only change), pause, terminate and delete
+    /// close, so they are stop class; becoming available and a widening open (an unusable key refuses them).
+    #[test]
+    fn the_agent_def_kinds_are_decision_kinds_and_only_available_and_widened_are_not_stop_class() {
+        for k in ["agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted"] {
+            assert!(DECISION_KINDS.contains(&k), "{k}");
+        }
+        for k in ["agent_def.saved", "agent_def.paused", "agent_def.terminated", "agent_def.deleted"] {
+            assert!(stop_class(k, None) && stop_class(k, Some("abc")), "{k}");
+        }
+        assert!(!stop_class("agent_def.widened", None) && !stop_class("agent_def.available", None));
+        assert!(!stop_class("agent_def.moved", None) && !stop_class("agent_def", None), "no other kind of the family is a stop");
     }
 
     #[test]
