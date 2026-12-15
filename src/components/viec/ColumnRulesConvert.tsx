@@ -28,6 +28,7 @@ import {
   promptBytes,
   retireBoards,
   ruleLineText,
+  statusClash,
   ruleOf,
   savePayload,
   type CandidateForm,
@@ -81,6 +82,7 @@ function Inner({ repo, api, off, saveFramework, onClose, returnTo }: Props) {
   const [error, setError] = useState<string | null>(null);
   const made = useRef<Record<string, string>>({}); // the rule each status got on an earlier try of this confirm: a retry updates it, never makes a second
   const ready = candidateReady(cs);
+  const clash = statusClash(cs);
   const change = (i: number, f: (c: CandidateForm) => CandidateForm) => setCs((all) => all.map((c, j) => (j === i ? f(c) : c)));
   const status = (s: string) => tr(STATUS_WORD[s as keyof typeof STATUS_WORD]);
 
@@ -232,6 +234,11 @@ function Inner({ repo, api, off, saveFramework, onClose, returnTo }: Props) {
                               change={(p) => change(ci, (x) => ({ ...x, form: { ...x.form, set: { ...x.form.set, ...p } } }))}
                               errors={settingsErrors({ ...c.form.set, level: c.form.set.level || "read" })}
                             />
+                            {clash[ci] && (
+                              <p className="text-state-error">
+                                {tr("Một cột khác trong lần chuyển này đã có trạng thái này. Chọn trạng thái khác hoặc bỏ qua cột này.")}
+                              </p>
+                            )}
                             {probs.length > 0 && (
                               <ul className="grid gap-0.5 text-state-error">
                                 {probs.map((p) => (

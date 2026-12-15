@@ -30,6 +30,7 @@ import {
   retireBoards,
   ruleFrom,
   ruleLineText,
+  statusClash,
   ruleOf,
   savePayload,
   stateWord,
@@ -323,6 +324,45 @@ eq(candidateReady([without(filled(cf[0]), { level: "" })]), false, "no level: no
 eq(candidateReady([without(filled(cf[0]), { prompt: "  " })]), false, "no template: not ready");
 eq(candidateReady([{ ...filled(cf[2]), status: "review" }]), true, "a candidate with no status that gets one is held to the same form");
 eq(candidateReady([{ ...cf[2], status: "review" }]), false, "and is not ready while empty");
+
+// ---- two candidates for one (repo, status): none converted, each line names the others ----
+const twin: BoardColumn[] = [
+  col("t1", "Duyệt A", { role: "review", auto: true, handler: flow("fix") }),
+  col("t2", "Duyệt B", { role: "review", auto: true, handler: { kind: "workflow", choice: { source: "iketerm", id: "review-flow" }, stage: 1 } }),
+  col("t3", "Làm", { role: "doing", auto: true, handler: flow("fix") }),
+  col("t4", "Duyệt C", { role: "review", auto: true, handler: flow("fix") }),
+  col("t5", "Không vai", { role: null, auto: true, handler: flow("fix") }),
+];
+const tw = convertRules(twin, HOST);
+eq(
+  tw.candidates.map((c) => c.column),
+  ["Làm", "Không vai"],
+  "columns that collide on a status are not candidates; the others stay",
+);
+eq(
+  tw.lines.map((l) => [l.name, l.code, l.with ?? null]),
+  [
+    ["Duyệt A", "collision", ["Duyệt B", "Duyệt C"]],
+    ["Duyệt B", "collision", ["Duyệt A", "Duyệt C"]],
+    ["Làm", "candidate", null],
+    ["Duyệt C", "collision", ["Duyệt A", "Duyệt B"]],
+    ["Không vai", "candidate_no_status", null],
+  ],
+  "each colliding column is listed with the columns it collides with",
+);
+eq(
+  ruleLineText(tw.lines[0]),
+  "Không chuyển: cột Duyệt B, Duyệt C cũng thành quy tắc cho cùng một trạng thái, mà mỗi trạng thái chỉ có một quy tắc. Bạn tự làm một quy tắc cho trạng thái đó.",
+  "the line names the other columns",
+);
+eq(en[ruleLineText(tw.lines[0], (k) => k)] !== undefined, true, "the collision line has its English text");
+eq(convertRules([twin[0], twin[2]], HOST).candidates.length, 2, "one column per status still converts both");
+// a status the owner picks for a no-status candidate can collide too
+const pick = tw.candidates.map(candidateForm);
+eq(statusClash(pick), [false, false], "no clash while the no-status one is unpicked");
+eq(statusClash([pick[0], { ...pick[1], status: "doing" }]), [true, true], "the owner picks a status another candidate has: both marked");
+eq(candidateReady([filled(pick[0]), { ...filled(pick[1]), status: "doing" }]), false, "and the conversion is not ready");
+eq(candidateReady([filled(pick[0]), { ...filled(pick[1]), status: "review" }]), true, "a free status is ready");
 
 // ---- the stored cost limit shows ----
 eq(budgetOf(rule("todo", { rule: { perHour: 1, permissions: {}, limits: { maxBudgetUsd: 2.5 } } })), 2.5, "a cost-only rule shows its limit");

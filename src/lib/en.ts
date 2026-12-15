@@ -3339,6 +3339,10 @@ export const en: Record<string, string> = {
     "Not converted: the host has no lead workflow to start. Make a rule for it by hand.",
   "Không chuyển: host không gõ chỉ dẫn vào tab.": "Not converted: the host does not type an instruction into a tab.",
   "Không chuyển: host không có workflow này. Bạn tự làm quy tắc cho nó.": "Not converted: the host does not have this workflow. Make a rule for it by hand.",
+  "Không chuyển: cột {names} cũng thành quy tắc cho cùng một trạng thái, mà mỗi trạng thái chỉ có một quy tắc. Bạn tự làm một quy tắc cho trạng thái đó.":
+    "Not converted: column {names} would also become a rule for the same status, and a status has only one rule. Make one rule for that status by hand.",
+  "Một cột khác trong lần chuyển này đã có trạng thái này. Chọn trạng thái khác hoặc bỏ qua cột này.":
+    "Another column in this conversion already has this status. Pick another status or skip this column.",
   "chặng của job cũ không chuyển": "the stage of the old job is not converted",
   "số lần chạy cùng lúc không chuyển; số lần mỗi giờ và một lần chạy một lúc trong thư mục thay nó":
     "the number of runs at once is not converted; the runs per hour and one run at a time in the folder replace it",

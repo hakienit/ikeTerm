@@ -274,9 +274,9 @@ export const offerShown = (old: BoardColumn[], sets: unknown, repo: string, cap:
 // ---- the conversion of the auto-run rules (3.6) ----
 
 export type Dropped = "stage" | "max" | "statuses";
-export type RuleConvCode = "candidate" | "candidate_no_status" | "not_listed" | "lead" | "prompt";
+export type RuleConvCode = "candidate" | "candidate_no_status" | "collision" | "not_listed" | "lead" | "prompt";
 /** What happens to one old auto column: a candidate rule (the owner fills it in) or nothing. `dropped` names what has no place in a host rule. */
-export type RuleConvLine = { name: string; code: RuleConvCode; dropped: Dropped[]; index: number };
+export type RuleConvLine = { name: string; code: RuleConvCode; dropped: Dropped[]; index: number; /** the other columns of a collision */ with?: string[] };
 export type Candidate = { index: number; column: string; workflow: string; status: RuleStatus | null };
 
 const ROLE_RULE: Record<string, RuleStatus> = { todo: "todo", doing: "doing", review: "review" };
@@ -285,6 +285,8 @@ const ROLE_RULE: Record<string, RuleStatus> = { todo: "todo", doing: "doing", re
  * Each old column with `auto` on, read as 3.6 says. A `workflow` handler naming a workflow the host lists, with role todo, doing or review, is a candidate for
  * that status; with no role or role done, a candidate with no status; a workflow the host does not list (`source: "repo"` among them), the lead handler and a
  * prompt handler are not converted. A column without `auto` is untouched and has no line. Read as untrusted: the file is only checked at its top level.
+ * The host keeps one rule per (repo, status): when two or more candidates map to one status none of them is converted, nothing is guessed (`collision`);
+ * the owner makes that rule by hand.
  */
 export function convertRules(old: BoardColumn[], hostWorkflows: string[]): { candidates: Candidate[]; lines: RuleConvLine[] } {
   const candidates: Candidate[] = [];
@@ -309,7 +311,16 @@ export function convertRules(old: BoardColumn[], hostWorkflows: string[]): { can
     candidates.push({ index, column: name, workflow: id, status });
     lines.push({ name, code: status ? "candidate" : "candidate_no_status", dropped, index });
   });
-  return { candidates, lines };
+  const byStatus = (st: RuleStatus | null) => (st ? candidates.filter((c) => c.status === st) : []);
+  const clash = candidates.filter((c) => byStatus(c.status).length > 1);
+  for (const c of clash) {
+    const l = lines.find((x) => x.index === c.index)!;
+    l.code = "collision";
+    l.with = byStatus(c.status)
+      .filter((o) => o !== c)
+      .map((o) => o.column);
+  }
+  return { candidates: candidates.filter((c) => !clash.includes(c)), lines };
 }
 
 /** `auto` false on every column of the repo, converted or not (PM decision C); every other field as it was. */
@@ -319,13 +330,20 @@ export const retireBoards = (old: BoardColumn[]): BoardColumn[] =>
 export function ruleLineText(l: RuleConvLine, say: Say = plain): string {
   return l.code === "candidate"
     ? say("Thành quy tắc cột: bạn viết chỉ dẫn, chọn quyền, giới hạn và số lần chạy mỗi giờ.")
-    : l.code === "candidate_no_status"
-      ? say("Thành quy tắc cột nếu bạn chọn một trạng thái; cột không có vai trò Chưa giao, Đang làm hay Chờ duyệt. Trạng thái tracker cũ không dùng.")
-      : l.code === "lead"
-        ? say("Không chuyển: host không có workflow chủ trì để bắt đầu. Bạn tự làm quy tắc cho nó.")
-        : l.code === "prompt"
-          ? say("Không chuyển: host không gõ chỉ dẫn vào tab.")
-          : say("Không chuyển: host không có workflow này. Bạn tự làm quy tắc cho nó.");
+    : l.code === "collision"
+      ? say(
+          "Không chuyển: cột {names} cũng thành quy tắc cho cùng một trạng thái, mà mỗi trạng thái chỉ có một quy tắc. Bạn tự làm một quy tắc cho trạng thái đó.",
+          {
+            names: (l.with ?? []).join(", "),
+          },
+        )
+      : l.code === "candidate_no_status"
+        ? say("Thành quy tắc cột nếu bạn chọn một trạng thái; cột không có vai trò Chưa giao, Đang làm hay Chờ duyệt. Trạng thái tracker cũ không dùng.")
+        : l.code === "lead"
+          ? say("Không chuyển: host không có workflow chủ trì để bắt đầu. Bạn tự làm quy tắc cho nó.")
+          : l.code === "prompt"
+            ? say("Không chuyển: host không gõ chỉ dẫn vào tab.")
+            : say("Không chuyển: host không có workflow này. Bạn tự làm quy tắc cho nó.");
 }
 
 export const droppedText = (d: Dropped, say: Say = plain): string =>
@@ -341,4 +359,6 @@ export const candidateForm = (c: Candidate): CandidateForm => ({ status: c.statu
 /** A candidate with no status chosen is skipped; every other one needs a template, a permission level, a time limit and an hourly count in bounds. */
 export const candidateProblems = (c: CandidateForm): FormProblem[] =>
   c.status === "" ? [] : [...formProblems(c.form), ...(c.form.set.level ? [] : (["level"] as const))];
-export const candidateReady = (cs: CandidateForm[]): boolean => cs.every((c) => candidateProblems(c).length === 0);
+/** Two candidates the owner gives the same status would write one rule twice: each of them is marked. */
+export const statusClash = (cs: CandidateForm[]): boolean[] => cs.map((c) => c.status !== "" && cs.filter((o) => o.status === c.status).length > 1);
+export const candidateReady = (cs: CandidateForm[]): boolean => cs.every((c) => candidateProblems(c).length === 0) && !statusClash(cs).some(Boolean);

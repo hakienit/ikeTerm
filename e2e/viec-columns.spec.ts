@@ -451,14 +451,20 @@ test("the conversion dialog opens on the owner's action, changes nothing when cl
     colOf("c4", "QA", { statuses: ["In QA"], handler: { kind: "workflow", choice: { source: "lead" }, stage: null }, auto: true }),
     colOf("c5", "Chờ review", { role: "review" }),
   ];
-  const text = fw({ boards: { [FOLDER]: old } });
+  // a second repo whose old set has two auto columns of one role (V1-9 bug 1) and two with no role
+  const FOLDER2 = "/r/other";
+  const MAIN2 = "/r/other-app";
+  const auto = (id: string, name: string, role: string | null) =>
+    colOf(id, name, { role, handler: { kind: "workflow", choice: { source: "iketerm", id: "fix" }, stage: null }, auto: true });
+  const old2 = [auto("d1", "Duyệt A", "review"), auto("d2", "Duyệt B", "review"), auto("d3", "Tự A", null), auto("d4", "Tự B", null)];
+  const text = fw({ boards: { [FOLDER]: old, [FOLDER2]: old2 } });
   await openViec(page, {
     columnRules: true,
     hostWorkflows: true,
     wfWorkflows: WORKFLOWS,
-    mainWorktrees: { [FOLDER]: MAIN },
+    mainWorktrees: { [FOLDER]: MAIN, [FOLDER2]: MAIN2 },
     rules: [],
-    viec: { cards: [card("wi-a", "todo", { repo: MAIN })] },
+    viec: { cards: [card("wi-a", "todo", { repo: MAIN }), card("wi-o", "todo", { repo: MAIN2 })] },
     framework: text,
   } as any);
   await pick(repoPicker(page), /main-app/);
@@ -541,6 +547,68 @@ test("the conversion dialog opens on the owner's action, changes nothing when cl
   await expect(dialog).toHaveCount(0);
   await expect(view(page).getByTestId("viec-convert-offer")).toHaveCount(0);
   await expect(region(page, "Kiểm tra")).toBeVisible();
+
+  // the second repo: two auto columns of the role review would make two rules for one status, and the host keeps one per status (V1-9 bug 1)
+  const savesBefore = (await calls(page, /^host_column_rule_save$/)).length;
+  const approvesBefore = (await calls(page, /^host_column_rule_approve$/)).length;
+  await pick(repoPicker(page), /other-app/);
+  await expect(cardEl(page, "wi-o")).toBeVisible();
+  await view(page).getByTestId("viec-convert-offer").getByRole("button", { name: "Chuyển bộ cột cũ…" }).click();
+  const dialog2 = page.getByRole("dialog", { name: "Chuyển bộ cột cũ" });
+  await expect(dialog2).toBeVisible();
+  const ruleCard = (name: string) => dialog2.getByRole("region", { name: `Quy tắc từ cột ${name}`, exact: true });
+  // neither colliding column is converted: each line names the other one and says the owner makes that rule by hand, and neither has a form
+  await expect(ruleCard("Duyệt A")).toContainText(
+    "Không chuyển: cột Duyệt B cũng thành quy tắc cho cùng một trạng thái, mà mỗi trạng thái chỉ có một quy tắc. Bạn tự làm một quy tắc cho trạng thái đó.",
+  );
+  await expect(ruleCard("Duyệt B")).toContainText(
+    "Không chuyển: cột Duyệt A cũng thành quy tắc cho cùng một trạng thái, mà mỗi trạng thái chỉ có một quy tắc. Bạn tự làm một quy tắc cho trạng thái đó.",
+  );
+  await expect(ruleCard("Duyệt A").getByLabel("Chỉ dẫn của bạn")).toHaveCount(0);
+  await expect(ruleCard("Duyệt B").getByLabel("Chỉ dẫn của bạn")).toHaveCount(0);
+
+  // the two columns with no role: the owner picks the status. The same status for both marks both and keeps the confirm off
+  const confirm2 = dialog2.getByRole("button", { name: "Xác nhận chuyển" });
+  const clashText = "Một cột khác trong lần chuyển này đã có trạng thái này. Chọn trạng thái khác hoặc bỏ qua cột này.";
+  // `pick` would press Escape and close the dialog: here the list is opened by one click on the trigger
+  const setStatus = async (name: string, word: string) => {
+    await ruleCard(name)
+      .getByRole("combobox", { name: `Trạng thái của quy tắc từ cột ${name}` })
+      .click();
+    await page.getByRole("option", { name: word, exact: true }).click();
+  };
+  const fillRule = async (name: string) => {
+    const c = ruleCard(name);
+    await c.getByLabel("Chỉ dẫn của bạn").fill("Sửa lỗi theo khóa của Việc");
+    await c
+      .getByRole("radiogroup", { name: "Các bước được làm gì trong thư mục" })
+      .getByRole("radio", { name: /Cho sửa tệp/ })
+      .check();
+    await c.locator('[data-testid^="conv-per-hour-"]').fill("3");
+    await c.locator('[data-testid^="conv-seconds-"]').fill("600");
+  };
+  await setStatus("Tự A", "Đang làm");
+  await fillRule("Tự A");
+  await setStatus("Tự B", "Đang làm");
+  await fillRule("Tự B");
+  await expect(ruleCard("Tự A")).toContainText(clashText);
+  await expect(ruleCard("Tự B")).toContainText(clashText);
+  await expect(confirm2).toBeDisabled();
+  expect((await calls(page, /^host_column_rule_save$/)).length).toBe(savesBefore);
+
+  // another status for the second one lifts the mark and the confirm waits no more
+  await setStatus("Tự B", "Chưa giao");
+  await expect(ruleCard("Tự A")).not.toContainText(clashText);
+  await expect(ruleCard("Tự B")).not.toContainText(clashText);
+  await expect(confirm2).toBeEnabled();
+  await confirm2.click();
+  await expect(dialog2).toHaveCount(0);
+
+  // only the two rules of the owner's own statuses were saved and approved: nothing for the colliding review columns
+  await expect.poll(async () => (await calls(page, /^host_column_rule_approve$/)).length).toBe(approvesBefore + 2);
+  const newSaves = (await calls(page, /^host_column_rule_save$/)).slice(savesBefore).map((c) => `${c.args.args.repo} ${c.args.args.status}`);
+  expect(newSaves.sort()).toEqual([`${MAIN2} doing`, `${MAIN2} todo`]);
+  expect(await fakeState(page, `s.rules.filter((r) => r.repo === ${JSON.stringify(MAIN2)}).map((r) => r.status).sort()`)).toEqual(["doing", "todo"]);
 });
 
 // ---------- AC24: a host without the cap ----------
