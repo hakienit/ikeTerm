@@ -8,11 +8,14 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 mod audit;
+mod column_rules;
 mod item_view;
 mod items;
 mod switch;
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
+#[allow(unused_imports)] // R1a-wire is the first user outside the store's own tests
+pub(in crate::host) use column_rules::{ColumnRuleRow, RuleSaved};
 pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
 use audit::{append, commit};
@@ -409,7 +412,32 @@ CREATE TABLE phone_web (
  INSERT INTO host_guard (id) VALUES (1);
  ALTER TABLE host_monitors ADD COLUMN fence_void TEXT;
  ALTER TABLE wf_runs ADD COLUMN end_reason TEXT;
- INSERT INTO store_floor VALUES (31, 31);"];
+ INSERT INTO store_floor VALUES (31, 31);",
+// 32: column rules (IKE-332, docs/v1-8-column-rules-spec.md 12.3). `column_rules`: one row per (repo, status), `repo` the Việc repo path (the main
+// worktree's), `status` todo, doing or review, `body` the JSON {workflow, prompt, rule} the owner saved (no approval field in it), `rule_hash` and
+// `rule_content` the approval (NULL: waiting), `approved_by` the Desktop key's fingerprint, `fence_void` when V1-7's fence took the approval back.
+// `column_rule_refusals`: the latest refused trigger of a Việc and the revision of the move it answered (Q31). `work_items.given_rev` and
+// `given_task`: the Việc's revision and the root Lượt giao when the Desktop last linked work to it (D16).
+// It RAISES the floor to 32: the rules, the void and the give mark are inputs of a start, and an older host would ignore a void it cannot
+// read (rule above MIGRATIONS). A store of the release before gets no rule, no refusal, and both give columns NULL on every Việc.
+"CREATE TABLE column_rules (
+    id TEXT PRIMARY KEY,
+    repo TEXT NOT NULL,
+    status TEXT NOT NULL,
+    body TEXT NOT NULL,
+    rule_hash TEXT,
+    rule_content TEXT,
+    approved_by TEXT,
+    approved_at TEXT,
+    fence_void TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ CREATE UNIQUE INDEX column_rules_repo_status ON column_rules (repo, status);
+ CREATE TABLE column_rule_refusals (item_id TEXT PRIMARY KEY, rule_id TEXT NOT NULL, rev INTEGER NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL);
+ ALTER TABLE work_items ADD COLUMN given_rev INTEGER;
+ ALTER TABLE work_items ADD COLUMN given_task TEXT;
+ INSERT INTO store_floor VALUES (32, 32);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -3068,7 +3096,7 @@ mod tests {
         let c = Connection::open(db_path(&d)).unwrap();
         let text = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
         assert_eq!(c.query_row::<usize, _, _>("PRAGMA user_version", [], |r| r.get(0)).unwrap(), MIGRATIONS.len());
-        assert_eq!(MIGRATIONS.len(), 31);
+        assert!(MIGRATIONS.len() >= 31, "step 31 is in the list (a later step moves the length, not this test)");
         assert_eq!(text("SELECT COALESCE(stopped_at, 'null') || '|' || COALESCE(stopped_by, 'null') || '|' || stopped_ended || '|' || stopped_failed || '|' || fence FROM host_guard WHERE id = 1"), "null|null|0|0|none");
         assert_eq!(text("SELECT CAST(COUNT(*) AS TEXT) FROM host_guard"), "1", "one row, and the table takes no other");
         assert!(c.execute("INSERT INTO host_guard (id) VALUES (2)", []).is_err(), "id is 1 only");
@@ -3087,9 +3115,66 @@ mod tests {
         drop(Store::open(&d).unwrap());
         let before = kept(&d);
         let old = Store::open_steps(&d, &MIGRATIONS[..30]).err().expect("a host that does not know step 31 is refused");
-        assert!(old.contains("newer") && old.contains("31"), "{old}");
+        // the store is a later step's now: the text names the highest floor (32 from step 32), not step 31's
+        assert!(old.contains("newer") && old.contains("32"), "{old}");
         assert_eq!(kept(&d), before, "refused and left alone");
-        drop(Store::open(&d).expect("a host that knows its 31 steps opens it"));
+        drop(Store::open(&d).expect("a host that knows all its steps opens it"));
+        assert_eq!(kept(&d), before, "and runs no step");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Step 32 (IKE-332, docs/v1-8-column-rules-spec.md 12.3, AC1): a store of 31 steps with a task, a monitor, a stopped host, a Việc and a run comes
+    /// up to date with no rule and no refusal, both give columns NULL on the old Việc, every old row as it was and the floor raised to 32.
+    #[test]
+    fn step_32_adds_the_column_rule_tables_and_the_give_columns_and_keeps_every_row_of_a_store_of_31_steps() {
+        let d = dir("step32");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..31] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 31).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO host_monitors (id, body, created_at, fence_void) VALUES ('mon-old', '{}', 'x', 'fence')", []).unwrap();
+            c.execute("UPDATE host_guard SET stopped_at = 'x', stopped_by = 'cli', fence = 'fenced'", []).unwrap();
+            c.execute("INSERT INTO work_items (id, key, type, title, status, rev, decided_by, decider_id, decided_at, created_at, updated_at) VALUES ('wi-old', 'VIEC-1', 'task', 'older', 'todo', 1, 'desktop', 'fp', 'x', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at) VALUES ('wr-old', 'wf-1', 'Ship', '{}', 'tk-old', 'running', '', '{}', 'rule:hm-1', 'x')", []).unwrap();
+        }
+        let s = Store::open(&d).expect("the store of 31 steps opens and is brought up to date");
+        let old = s.item_get("wi-old").unwrap().expect("the old Việc reads as before");
+        assert_eq!((old.title.as_str(), old.rev), ("older", 1));
+        assert_eq!(s.guard_stopped(), Ok(true), "the kill switch of step 31 is as it was left");
+        drop(s);
+        let c = Connection::open(db_path(&d)).unwrap();
+        let text = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(c.query_row::<usize, _, _>("PRAGMA user_version", [], |r| r.get(0)).unwrap(), MIGRATIONS.len());
+        assert!(MIGRATIONS.len() >= 32, "step 32 is in the list (a later step moves the length, not this test)");
+        assert_eq!(text("SELECT CAST(COUNT(*) AS TEXT) FROM column_rules"), "0", "an upgraded store gets no rule");
+        assert_eq!(text("SELECT CAST(COUNT(*) AS TEXT) FROM column_rule_refusals"), "0");
+        assert_eq!(text("SELECT COALESCE(given_rev, 'null') || '|' || COALESCE(given_task, 'null') FROM work_items WHERE id = 'wi-old'"), "null|null", "no old Việc was given");
+        assert_eq!(text("SELECT id || '|' || key || '|' || title || '|' || status || '|' || rev || '|' || decided_by FROM work_items WHERE id = 'wi-old'"), "wi-old|VIEC-1|older|todo|1|desktop");
+        assert_eq!(text("SELECT title FROM tasks WHERE id = 'tk-old'"), "t");
+        assert_eq!(text("SELECT body || '|' || fence_void FROM host_monitors WHERE id = 'mon-old'"), "{}|fence");
+        assert_eq!(text("SELECT state || '|' || decided_by FROM wf_runs WHERE id = 'wr-old'"), "running|rule:hm-1");
+        assert_eq!(text("SELECT COALESCE(stopped_at, 'null') || '|' || fence FROM host_guard WHERE id = 1"), "x|fenced");
+        assert_eq!(text("SELECT step || '|' || floor FROM store_floor WHERE step = 32"), "32|32", "the step raises the floor to its own number");
+        // one rule for a repo and a status
+        let put = |id: &str, status: &str| c.execute("INSERT INTO column_rules (id, repo, status, body, created_at, updated_at) VALUES (?1, '/r', ?2, '{}', 'x', 'x')", params![id, status]);
+        put("cr-1", "doing").unwrap();
+        assert!(put("cr-2", "doing").is_err(), "a second rule on the same repo and status is refused by the index");
+        put("cr-3", "review").unwrap();
+    }
+
+    /// AC1: a host that knows 31 steps refuses a store that has step 32, leaves it as it was and says "newer"; this host opens it and runs no step.
+    #[test]
+    fn a_host_of_31_steps_refuses_a_store_with_column_rules_and_this_host_opens_it() {
+        let d = dir("step32-floor");
+        drop(Store::open(&d).unwrap());
+        let before = kept(&d);
+        let old = Store::open_steps(&d, &MIGRATIONS[..31]).err().expect("a host that does not know step 32 is refused");
+        assert!(old.contains("newer") && old.contains("32"), "{old}");
+        assert_eq!(kept(&d), before, "refused and left alone");
+        drop(Store::open(&d).expect("a host that knows its steps opens it"));
         assert_eq!(kept(&d), before, "and runs no step");
         let _ = std::fs::remove_dir_all(&d);
     }

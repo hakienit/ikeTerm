@@ -64,10 +64,12 @@ pub(in crate::host) struct Cancelled {
     pub audit_failed: bool,
 }
 
-/// What `fence_void` voided: the monitors that lost their approval.
+/// What `fence_void` voided: the monitors and the column rules (V1-8) that lost their approval.
 #[derive(Debug, PartialEq)]
 pub(in crate::host) struct Voided {
     pub ids: Vec<String>,
+    /// The column rules (`cr-…`), voided in the same transaction as the monitors.
+    pub rules: Vec<String>,
     /// The void landed but the rows of it could not be written.
     pub audit_failed: bool,
 }
@@ -346,7 +348,9 @@ impl Store {
     /// baseline (0 rows: another look won, nothing is written, `None`), then for every monitor whose body holds a `ruleHash`: `ruleHash` and
     /// `ruleContent` removed from the body in SQL (no struct field, so no hash input moves), `fence_void` set, and the stop-class row
     /// `monitor.rule_voided` appended. A row that cannot be written never keeps the void from landing: the transaction is run again without
-    /// the rows and `audit_failed` says so.
+    /// the rows and `audit_failed` says so. V1-8 (docs/v1-8-column-rules-spec.md 12.7): every column rule that holds an approval (`rule_hash` set) is
+    /// voided in the same transaction: `rule_hash` and `rule_content` NULL, `fence_void` set, and the stop-class row `column_rule.voided`. A save
+    /// writes no approval column, so only `column_rule_approve` lifts it.
     pub(in crate::host) fn fence_void(&self, s: &Signer) -> Result<Option<Voided>, String> {
         let mut c = self.conn.lock().unwrap();
         let mut audit_failed = false;
@@ -373,8 +377,25 @@ impl Store {
                     }
                 }
             }
+            let rules: Vec<String> = {
+                let mut st = tx.prepare("SELECT id FROM column_rules WHERE rule_hash IS NOT NULL ORDER BY rowid").map_err(db_err)?;
+                let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+                rows.collect::<Result<_, _>>().map_err(db_err)?
+            };
+            for id in &rules {
+                tx.execute("UPDATE column_rules SET rule_hash = NULL, rule_content = NULL, fence_void = ?2 WHERE id = ?1", params![id, at]).map_err(db_err)?;
+                if !audit_failed {
+                    let row = NewRow { outcome: Some("fence".into()), ..NewRow::new("column_rule.voided", "host", None, "column_rule", id) };
+                    if append(&tx, &row, s).is_err() {
+                        drop(tx);
+                        s.abandon();
+                        audit_failed = true;
+                        continue 'again;
+                    }
+                }
+            }
             commit(tx, s)?;
-            return Ok(Some(Voided { ids, audit_failed }));
+            return Ok(Some(Voided { ids, rules, audit_failed }));
         }
     }
 
@@ -815,6 +836,72 @@ mod tests {
         s.monitor_put(&HostMonitor { rule_hash: Some("h2".into()), ..m.clone() }, false).unwrap();
         assert_eq!(s.monitors().unwrap().remove(0).0.rule_hash.as_deref(), Some("h2"));
         assert!(!s.monitor_approve(&monitor("hm-none", Some("h"))).unwrap(), "an approval of a monitor that is not there writes nothing");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- V1-8: the fence void covers column rules (docs/v1-8-column-rules-spec.md 12.7, AC7) ----
+
+    fn column_rule(s: &Store, repo: &str, status: &str) -> String {
+        match s.column_rule_save(None, repo, status, "{}", 50).unwrap() {
+            RuleSaved::Saved(r) => r.id,
+            other => panic!("not saved: {other:?}"),
+        }
+    }
+
+    fn voided_rows(s: &Store, kind: &str) -> Vec<crate::host::audit::Row> {
+        s.audit_rows().unwrap().into_iter().filter(|r| r.kind == kind).collect()
+    }
+
+    #[test]
+    fn the_fence_void_takes_every_approved_column_rule_with_one_stop_row_each_and_only_an_approval_lifts_it() {
+        let (s, d) = open("fence-void-rules");
+        let (a, b, waiting) = (column_rule(&s, "/r", "doing"), column_rule(&s, "/r", "review"), column_rule(&s, "/r2", "doing"));
+        for id in [&a, &b] {
+            s.column_rule_approve(id, "hash", "content", "fp", &Signer::test()).unwrap().unwrap();
+        }
+        s.conn.lock().unwrap().execute("INSERT INTO host_monitors (id, body, created_at) VALUES ('hm-1', '{\"ruleHash\":\"h\",\"ruleContent\":\"c\"}', 'x')", []).unwrap();
+        assert_eq!(s.fence_void(&Signer::test()).unwrap(), None, "a baseline that is not `unfenced` is no transition: nothing voided");
+        assert!(s.column_rule_get(&a).unwrap().unwrap().rule_hash.is_some());
+        assert!(s.fence_record("none", "unfenced").unwrap());
+        let v = s.fence_void(&Signer::test()).unwrap().unwrap();
+        assert_eq!((v.ids, v.rules.clone(), v.audit_failed), (vec!["hm-1".to_string()], vec![a.clone(), b.clone()], false), "the monitors and the rules, in one transaction");
+        for id in [&a, &b] {
+            let r = s.column_rule_get(id).unwrap().unwrap();
+            assert_eq!((r.rule_hash, r.rule_content), (None, None));
+            assert!(r.fence_void.is_some(), "the void is stored");
+        }
+        assert_eq!(s.column_rule_get(&waiting).unwrap().unwrap().fence_void, None, "a rule never approved is not voided");
+        let rows = voided_rows(&s, "column_rule.voided");
+        assert_eq!(rows.iter().map(|r| r.target_id.clone()).collect::<Vec<_>>(), [a.clone(), b.clone()], "one row per rule");
+        assert!(rows.iter().all(|r| (r.actor.as_str(), r.decider_id.as_deref(), r.target_kind.as_str(), r.outcome.as_deref()) == ("host", None, "column_rule", Some("fence"))));
+        assert_eq!(voided_rows(&s, "monitor.rule_voided").len(), 1);
+        // the same transition twice writes nothing more
+        assert_eq!(s.fence_void(&Signer::test()).unwrap(), None);
+        assert_eq!(voided_rows(&s, "column_rule.voided").len(), 2);
+        // a save keeps the void; the approval of one lifts it and leaves the other void
+        let RuleSaved::Saved(saved) = s.column_rule_save(Some(&a), "/r", "doing", "{\"workflow\":\"other\"}", 50).unwrap() else { panic!("not saved") };
+        assert_eq!((saved.rule_hash, saved.fence_void.is_some()), (None, true), "a save brings no approval back");
+        let lifted = s.column_rule_approve(&a, "hash2", "content2", "fp", &Signer::test()).unwrap().unwrap();
+        assert_eq!((lifted.rule_hash.as_deref(), lifted.fence_void), (Some("hash2"), None));
+        assert!(s.column_rule_get(&b).unwrap().unwrap().fence_void.is_some());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A row that cannot be written never keeps the void from landing: the transaction is run again without the rows.
+    #[test]
+    fn a_column_rule_is_voided_even_when_the_stop_row_cannot_be_written() {
+        let (s, d) = open("fence-void-rules-audit");
+        let a = column_rule(&s, "/r", "doing");
+        s.column_rule_approve(&a, "hash", "content", "fp", &Signer::test()).unwrap().unwrap();
+        assert!(s.fence_record("none", "unfenced").unwrap());
+        s.fail_audit_for_tests(true);
+        let v = s.fence_void(&Signer::test()).unwrap().unwrap();
+        s.fail_audit_for_tests(false);
+        assert_eq!((v.rules, v.audit_failed), (vec![a.clone()], true));
+        let r = s.column_rule_get(&a).unwrap().unwrap();
+        assert_eq!((r.rule_hash, r.fence_void.is_some()), (None, true));
+        assert!(voided_rows(&s, "column_rule.voided").is_empty());
+        assert_eq!(s.fence_get().unwrap(), "fenced", "the baseline moved with the void");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

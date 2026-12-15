@@ -260,7 +260,7 @@ impl Tasks {
         let s = self.stop_signer();
         let voided = self.store.fence_void(&s)?;
         self.audit_flush(&s);
-        let Some(Voided { ids, audit_failed }) = voided else { return Ok(vec![]) };
+        let Some(Voided { mut ids, rules, audit_failed }) = voided else { return Ok(vec![]) };
         let _ = self.log.append(None, "fence.seen", json!({ "fenced": true, "at": look_name(at) }));
         if audit_failed {
             let _ = self.log.append(None, "automatic.audit_failed", json!({ "channel": "fence" }));
@@ -268,6 +268,11 @@ impl Tasks {
         for id in &ids {
             let _ = self.log.append(None, "monitor.rule_void", json!({ "monitor": id, "reason": "fence" }));
         }
+        // V1-8: the column rules voided in the same transaction; their ids (`cr-…`) never meet a monitor's (`hm-…`), so one list serves both
+        for id in &rules {
+            let _ = self.log.append(None, "column_rule.void", json!({ "rule": id, "reason": "fence" }));
+        }
+        ids.extend(rules);
         Ok(ids)
     }
 
@@ -1021,5 +1026,95 @@ mod tests {
         let world = body_of(&files, "host/tasks/phone.rs", "phone_world_real");
         assert_eq!(world.matches("claude_reply(").count(), 1);
         assert!(world.find("refuse_unattended(").unwrap() < world.find("claude_reply(").unwrap());
+    }
+
+    // ---- V1-8: the fence look voids column rules too (docs/v1-8-column-rules-spec.md 12.7, AC7). Every test sets the machine's reading through the
+    // seam of `sandbox::reading_for_tests` for its own data folder, so none depends on what the machine really can do: same on the three CI legs. ----
+
+    use crate::host::runtime::claude::sandbox::reading_for_tests;
+    use crate::host::store::RuleSaved;
+
+    const CAN: Option<Option<&'static str>> = Some(None);
+    const CANNOT: Option<Option<&'static str>> = Some(Some("windows"));
+
+    fn approved_rule(t: &Tasks, repo: &str, status: &str) -> String {
+        let RuleSaved::Saved(r) = t.store.column_rule_save(None, repo, status, "{}", 50).unwrap() else { panic!("not saved") };
+        t.store.column_rule_approve(&r.id, "hash", "content", "fp", &Signer::test()).unwrap().unwrap();
+        r.id
+    }
+
+    fn sandbox_off(t: &Tasks, off: bool) {
+        t.sandbox_set(&crate::host_proto::msg::SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }, CLIENT_DESKTOP).unwrap();
+    }
+
+    fn rows_of(t: &Tasks, kind: &str) -> Vec<crate::host::audit::Row> {
+        t.store.audit_rows().unwrap().into_iter().filter(|r| r.kind == kind).collect()
+    }
+
+    /// AC7: the fence from off to on through `sandbox.set` voids an approved column rule at once, with one stop row and one event; the void is stored,
+    /// survives the sandbox going off, a save and a restart, and only the approval lifts it.
+    #[test]
+    fn sandbox_set_taking_the_fence_from_off_to_on_voids_an_approved_column_rule_and_only_an_approval_lifts_it() {
+        let (t, log, d) = rig("rule-void");
+        reading_for_tests(&d, CAN, true);
+        let id = approved_rule(&t, "/r", "doing");
+        let waiting = match t.store.column_rule_save(None, "/r", "review", "{}", 50).unwrap() {
+            RuleSaved::Saved(r) => r.id,
+            other => panic!("{other:?}"),
+        };
+        assert!(t.fence_look("start").is_empty());
+        sandbox_off(&t, true);
+        assert!(t.store.column_rule_get(&id).unwrap().unwrap().rule_hash.is_some(), "fenced to unfenced voids nothing");
+        sandbox_off(&t, false);
+        let r = t.store.column_rule_get(&id).unwrap().unwrap();
+        assert_eq!((r.rule_hash, r.rule_content, r.fence_void.is_some()), (None, None, true));
+        assert_eq!(t.store.column_rule_get(&waiting).unwrap().unwrap().fence_void, None, "a rule never approved stays waiting");
+        let rows = rows_of(&t, "column_rule.voided");
+        assert_eq!(rows.len(), 1, "one row");
+        assert_eq!((rows[0].actor.as_str(), rows[0].target_id.as_str(), rows[0].outcome.as_deref()), ("host", id.as_str(), Some("fence")));
+        assert_eq!(events(&log, "column_rule.void"), [json!({ "rule": id, "reason": "fence" })], "one event, no path, no name");
+        // a second look at the same transition, a sandbox off and on again: no second row
+        t.fence_look("pass");
+        t.fence_look("rule");
+        sandbox_off(&t, true);
+        sandbox_off(&t, false);
+        assert_eq!((rows_of(&t, "column_rule.voided").len(), events(&log, "column_rule.void").len()), (1, 1));
+        // a save, and a restart: still void
+        let RuleSaved::Saved(saved) = t.store.column_rule_save(Some(&id), "/r", "doing", "{\"x\":1}", 50).unwrap() else { panic!("not saved") };
+        assert_eq!((saved.rule_hash, saved.fence_void.is_some()), (None, true));
+        drop(t);
+        let again = Tasks::new(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)));
+        let r = again.store.column_rule_get(&id).unwrap().unwrap();
+        assert_eq!((r.rule_hash, r.fence_void.is_some()), (None, true), "the void is in the store");
+        again.store.column_rule_approve(&id, "hash2", "content2", "fp", &Signer::test()).unwrap().unwrap();
+        let r = again.store.column_rule_get(&id).unwrap().unwrap();
+        assert_eq!((r.rule_hash.as_deref(), r.fence_void), (Some("hash2"), None), "the approval lifts it");
+        reading_for_tests(&d, None, false);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC7: the look hands back the rule ids with the monitor ids, and the first look after the update voids nothing, a transient failed probe too.
+    #[test]
+    fn the_look_returns_the_voided_rules_with_the_monitors_and_the_first_look_voids_nothing() {
+        let (t, _log, d) = rig("rule-void-look");
+        reading_for_tests(&d, CAN, true);
+        let id = approved_rule(&t, "/r", "doing");
+        t.store.conn_for_tests().execute("INSERT INTO host_monitors (id, body, created_at) VALUES ('hm-1', '{\"ruleHash\":\"h\",\"ruleContent\":\"c\"}', 'x')", []).unwrap();
+        assert_eq!(t.store.fence_get().unwrap(), "none");
+        assert!(t.fence_look("start").is_empty(), "the first look only records");
+        assert_eq!(t.store.fence_get().unwrap(), "fenced");
+        assert!(t.fence_look("pass").is_empty() && t.fence_look("rule").is_empty());
+        assert!(t.store.column_rule_get(&id).unwrap().unwrap().rule_hash.is_some() && rows_of(&t, "column_rule.voided").is_empty());
+        // fenced, not fenced (two distinct probes), fenced again: the void, at the third look
+        reading_for_tests(&d, CANNOT, true);
+        assert!(t.fence_look("pass").is_empty(), "one probe is not enough");
+        reading_for_tests(&d, CANNOT, true);
+        assert!(t.fence_look("pass").is_empty());
+        assert_eq!(t.store.fence_get().unwrap(), "unfenced");
+        reading_for_tests(&d, CAN, true);
+        assert_eq!(t.fence_look("pass"), vec!["hm-1".to_string(), id.clone()], "the monitors first, then the column rules");
+        assert_eq!((rows_of(&t, "monitor.rule_voided").len(), rows_of(&t, "column_rule.voided").len()), (1, 1));
+        reading_for_tests(&d, None, false);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

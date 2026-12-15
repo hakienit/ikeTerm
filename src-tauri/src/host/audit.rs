@@ -28,7 +28,7 @@ const TEXT_MAX: usize = 256;
 pub const DECISION_KINDS: &[&str] = &[
     "item.created", "item.moved", "item.cancelled", "item.reopened", "item.blocked", "item.unblocked", "item.linked", "item.unlinked", "item.edited", "gate.decided",
     "plan.approved", "plan.rejected", "plan.cancelled", "wfrun.started", "wfrun.cancelled", "wfrun.resumed", "wfrun.deleted", "wfrun.stage_done",
-    "automatic.stopped", "automatic.rearmed", "monitor.rule_voided",
+    "automatic.stopped", "automatic.rearmed", "monitor.rule_voided", "column_rule.approved", "column_rule.disabled", "column_rule.deleted", "column_rule.voided",
 ];
 const KEY_KINDS: &[&str] = &["key.created", "key.renewed", "audit.restarted", "audit.unvouched"];
 pub const CHECKPOINT: &str = "audit.checkpoint";
@@ -261,7 +261,7 @@ pub enum Class {
 /// signer's callers, by the insert and by verify.
 pub fn stop_class(kind: &str, outcome: Option<&str>) -> bool {
     match kind {
-        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" => true,
+        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" => true,
         "gate.decided" => outcome == Some("rejected"),
         "wfrun.stage_done" => outcome == Some("failed"),
         _ => false,
@@ -1311,6 +1311,20 @@ mod tests {
             assert!(DECISION_KINDS.contains(&k), "{k}");
         }
         assert!(stop_class("automatic.stopped", None) && stop_class("monitor.rule_voided", None) && !stop_class("automatic.rearmed", None));
+    }
+
+    /// V1-8 (IKE-332, 12.8): the four column-rule kinds are decisions; turning off, deleting and the fence's void are stop class, the approval opens
+    /// (an unusable key refuses it).
+    #[test]
+    fn the_column_rule_kinds_are_decision_kinds_and_only_the_approval_is_not_stop_class() {
+        for k in ["column_rule.approved", "column_rule.disabled", "column_rule.deleted", "column_rule.voided"] {
+            assert!(DECISION_KINDS.contains(&k), "{k}");
+        }
+        for k in ["column_rule.disabled", "column_rule.deleted", "column_rule.voided"] {
+            assert!(stop_class(k, None) && stop_class(k, Some("fence")), "{k}");
+        }
+        assert!(!stop_class("column_rule.approved", None));
+        assert!(!stop_class("column_rule.started", None) && !stop_class("column_rule", None), "no other kind of the family is a stop");
     }
 
     #[test]
