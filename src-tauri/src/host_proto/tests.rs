@@ -996,8 +996,13 @@ fn the_three_reads_of_the_read_model_have_their_wire_shape_and_their_answers_com
         why: vec![ItemNeed::GatePending, ItemNeed::PlanProposed, ItemNeed::Failed, ItemNeed::Waiting],
         cost: ItemCost { usd: 1.5, runs: 2, costed: 1, pruned: 0, pruned_usd: None },
         pr: Some("https://h/o/r/pull/1".into()),
+        rule_refused: None,
     };
     let wire = serde_json::to_value(&card).unwrap();
+    assert!(wire.get("ruleRefused").is_none(), "no refusal leaves the key out (V1-8)");
+    let refused = ItemCard { rule_refused: Some("given".into()), ..card.clone() };
+    assert_eq!(serde_json::to_value(&refused).unwrap()["ruleRefused"], "given");
+    assert_eq!(serde_json::from_value::<ItemCard>(serde_json::to_value(&refused).unwrap()).unwrap(), refused);
     assert_eq!(wire["needsYou"], true);
     assert_eq!(wire["why"], json!(["gate_pending", "plan_proposed", "failed", "waiting"]));
     assert!(wire["cost"].get("prunedUsd").is_none(), "a cost with no pruned amount leaves the key out");

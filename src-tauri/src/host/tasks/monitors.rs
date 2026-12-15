@@ -229,15 +229,22 @@ fn rule_hash(m: &HostMonitor) -> String {
     super::api::sha256_hex(&v.to_string())
 }
 
+/// The hash of a workflow and the roles it takes, roles in id order whatever order the store gave them: what `rule_content` binds, and what a
+/// column rule's start compares the run it builds against (V1-8, S2).
+pub(super) fn content_of(w: &Workflow, roles: &[Role]) -> String {
+    let mut roles = roles.to_vec();
+    roles.sort_by(|a, b| a.id.cmp(&b.id));
+    super::api::sha256_hex(&json!({ "workflow": w, "roles": roles }).to_string())
+}
+
 impl Tasks {
     /// What a rule's runs do beyond the monitor (IKE-225): its workflow and the roles the workflow takes, hashed. Files a role only names
     /// (skills, a repo's agents) are read as a step runs and are not bound. A workflow the host cannot read hashes as none.
     pub(super) fn rule_content(&self, workflow: &str) -> String {
         let Ok(w) = self.workflow_get(workflow) else { return String::new() };
         let used = crate::host::workflow::roles_used(&w);
-        let mut roles: Vec<_> = self.store.wf_roles().unwrap_or_default().into_iter().filter(|r| used.contains(&r.id)).collect();
-        roles.sort_by(|a, b| a.id.cmp(&b.id));
-        super::api::sha256_hex(&json!({ "workflow": w, "roles": roles }).to_string())
+        let roles: Vec<_> = self.store.wf_roles().unwrap_or_default().into_iter().filter(|r| used.contains(&r.id)).collect();
+        content_of(&w, &roles)
     }
 
     /// Why an approved rule no longer holds: `monitor` once the monitor changed, `workflow` once its workflow or a role did. The first

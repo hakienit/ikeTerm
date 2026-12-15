@@ -15,7 +15,7 @@ mod switch;
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
 #[allow(unused_imports)] // R1a-wire is the first user outside the store's own tests
-pub(in crate::host) use column_rules::{ColumnRuleRow, RuleSaved};
+pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_GATE, RULE_REVOKED};
 pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
 use audit::{append, commit};
@@ -872,6 +872,16 @@ fn floor_allows(conn: &Connection, done: usize, known: usize) -> Result<(), Stri
     }
 }
 
+/// `Store::runs_by` on a connection the caller holds (V1-8: the insert's own compare reads it inside its transaction).
+pub(in crate::host) fn runs_by_in(c: &Connection, by: &str, since: &str) -> Result<usize, String> {
+    c.query_row("SELECT COUNT(*) FROM wf_runs WHERE decided_by = ?1 AND created_at >= ?2", params![by, since], |r| r.get(0)).map_err(db_err)
+}
+
+/// `Store::runs_going_in` on a connection the caller holds.
+pub(in crate::host) fn runs_going_in_in(c: &Connection, cwd: &str) -> Result<usize, String> {
+    c.query_row("SELECT COUNT(*) FROM wf_runs r JOIN tasks t ON t.id = r.task_id WHERE r.ended_at IS NULL AND t.cwd = ?1", [cwd], |r| r.get(0)).map_err(db_err)
+}
+
 impl Store {
     /// A store over an opened connection (the one place the test-only fields are set).
     fn from_conn(conn: Connection, dir: &Path) -> Store {
@@ -1431,6 +1441,14 @@ impl Store {
         let tx = c.transaction().map_err(db_err)?;
         // V1-7: a stop that landed after the caller's check refuses here, inside the transaction the stop's own write is ordered against
         switch::refuse_in(&tx, n.decided_by)?;
+        // V1-8: a start by a column rule holds only if what it was decided on still holds here, the authority (S1, AC34); then the Việc's reason
+        // line is gone, for a run now answers it. A refusal is the rule's own fixed text, which the engine reads back by equality.
+        if let Some(e) = link.and_then(|l| l.rule) {
+            if let Some(text) = column_rules::rule_expect_in(&tx, e)? {
+                return Err(text.to_string());
+            }
+            tx.execute("DELETE FROM column_rule_refusals WHERE item_id = ?1", [&e.item]).map_err(db_err)?;
+        }
         let now = now_iso();
         let trace = serde_json::to_string(&RunTrace::default()).map_err(|e| e.to_string())?;
         tx.execute(
@@ -2165,8 +2183,7 @@ impl Store {
     /// The runs `by` started since `since`: what a monitor's rule may start is counted from what is kept, so a new host does not start the
     /// count again.
     pub fn runs_by(&self, by: &str, since: &str) -> Result<usize, String> {
-        let c = self.conn.lock().unwrap();
-        c.query_row("SELECT COUNT(*) FROM wf_runs WHERE decided_by = ?1 AND created_at >= ?2", params![by, since], |r| r.get(0)).map_err(db_err)
+        runs_by_in(&self.conn.lock().unwrap(), by, since)
     }
 
     /// Work going on in a folder or under it: a run not ended, or a Task running there. No pull request is made from under it (IKE-199).
@@ -2194,8 +2211,7 @@ impl Store {
 
     /// The runs that have not ended in the folder `cwd`, whoever started them.
     pub fn runs_going_in(&self, cwd: &str) -> Result<usize, String> {
-        let c = self.conn.lock().unwrap();
-        c.query_row("SELECT COUNT(*) FROM wf_runs r JOIN tasks t ON t.id = r.task_id WHERE r.ended_at IS NULL AND t.cwd = ?1", [cwd], |r| r.get(0)).map_err(db_err)
+        runs_going_in_in(&self.conn.lock().unwrap(), cwd)
     }
 
     /// Deletes a monitor, and rejects what it proposed that still waits. False when there was none.

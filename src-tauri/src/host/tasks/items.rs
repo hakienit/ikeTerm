@@ -236,15 +236,22 @@ impl Tasks {
 
     /// The event of a Việc, written after the store as a notice. It holds ids and statuses, never a text of the Việc; `corr` is the Việc id.
     pub(super) fn item_event(&self, kind: &str, item: &str, data: Value) {
-        let _ = self.log.append_linked(None, kind, data, Some(item), None);
+        let _ = self.item_event_caused(kind, item, data, None);
     }
 
-    fn item_moved(&self, kind: &str, from: ItemStatus, item: &WorkItem) {
+    /// `item_event` with a `cause` (V1-8: the `item.linked` a column rule's start writes names the move that caused it) and the id of the line
+    /// written, `None` when the log failed. A `cause` that is not an id is left out, as the log does.
+    pub(super) fn item_event_caused(&self, kind: &str, item: &str, data: Value, cause: Option<&str>) -> Option<String> {
+        self.log.append_id(None, kind, data, Some(item), cause).ok()
+    }
+
+    /// The event of a move, and its id: what a start that this move causes names as its `cause`. `None` when the log failed (D9: no cause is invented).
+    fn item_moved(&self, kind: &str, from: ItemStatus, item: &WorkItem) -> Option<String> {
         let mut data = json!({ "item": item.id, "from": from, "rev": item.rev, "decidedBy": item.decided_by });
         if kind == "item.moved" {
             data["to"] = json!(item.status);
         }
-        self.item_event(kind, &item.id, data);
+        self.item_event_caused(kind, &item.id, data, None)
     }
 
     pub fn item_create(&self, a: &ItemCreate, by: &ItemDecider) -> Result<WorkItem, ErrorBody> {
@@ -429,7 +436,9 @@ impl Tasks {
         let s = self.audit_signer(if to == ItemStatus::Cancelled { Class::Stop } else { Class::Refused })?;
         let item = labelled(self.item_written(&a.id, by, false, to == ItemStatus::Cancelled, || self.store.item_status_write(&a.id, a.shown_status, a.shown_rev, to, kind, by.by(), by.id(), &s))?);
         self.audit_flush(&s);
-        self.item_moved(kind, a.shown_status, &item);
+        let cause = self.item_moved(kind, a.shown_status, &item);
+        // V1-8: the start a column rule makes for this move, on a thread of its own: the move is final and never waits for it (D7)
+        self.column_trigger(&item, a.shown_rev, cause);
         Ok(item)
     }
 
@@ -847,7 +856,7 @@ mod tests {
             r.t.gate_decide(&GateDecide { id: g.id.clone(), approve: true, ..Default::default() }, "desktop").unwrap();
             r.t.announce_plan("plan.proposed", t, p, None);
             r.t.decide_plan(&PlanDecide { id: p.id.clone(), approve: false, ..Default::default() }, "desktop").unwrap();
-            r.t.announce_run("wfrun.started", t, run, None);
+            r.t.announce_run("wfrun.started", t, run, None, None);
             r.t.wfrun_cancel_by(&run.id, "desktop").unwrap();
             r.t.wfrun_delete_by(&run.id, "desktop").unwrap();
         }
@@ -945,17 +954,18 @@ mod tests {
                     let name = text[i + 1..].split('"').next().unwrap_or("");
                     let from = text[..i].rfind('\n').map_or(0, |n| text[..n].rfind('\n').map_or(0, |m| m + 1));
                     let before = &text[from..i];
-                    if name == "wfrun.pruned" || !(before.contains(".append(") || before.contains("append_linked(") || before.contains("logged(")) {
+                    let linked = before.contains("append_linked(") || before.contains("append_id(");
+                    if name == "wfrun.pruned" || !(before.contains(".append(") || linked || before.contains("logged(")) {
                         continue;
                     }
                     let stmt = text[i..].split(';').next().unwrap_or("").trim_end().trim_end_matches(')');
-                    if !before.contains("append_linked(") || stmt.ends_with("None, None") {
+                    if !linked || stmt.ends_with("None, None") {
                         bad.push(format!("{path}: {name} is written without the Việc"));
                     }
                 }
             }
             // (b) a name that is not a literal: an `append_linked` must have a corr; a plain `append` is for the files that carry no such family
-            for call in [".append(", ".append_linked("] {
+            for call in [".append(", ".append_linked(", ".append_id("] {
                 for (i, _) in text.match_indices(call) {
                     let args = &text[i + call.len()..];
                     let mut depth = 0;
@@ -979,7 +989,7 @@ mod tests {
                     }
                     let stmt = args.split(';').next().unwrap_or("").trim_end().trim_end_matches(')');
                     let plain_ok = ["host/server.rs", "host/eventlog.rs", "host/tasks/workflows.rs"].contains(&path.as_str());
-                    if (call == ".append(" && !plain_ok) || (call == ".append_linked(" && stmt.ends_with("None, None")) {
+                    if (call == ".append(" && !plain_ok) || (call != ".append(" && stmt.ends_with("None, None")) {
                         bad.push(format!("{path}: a line named by a variable is written without the Việc"));
                     }
                 }
@@ -999,6 +1009,7 @@ mod tests {
             "let _ = self.log.append_linked(\n    None, \"wfrun.made\", json!({}), None, None);",
             "let _ = self.log.append(None, kind, data);",
             "let _ = self.log.append_linked(None, kind, data, None, None);",
+            "let _ = self.log.append_id(None, kind, data, None, None);",
         ] {
             assert_eq!(corr_problems(&file("host/tasks/engine.rs", wrong)).len(), 1, "{wrong}");
         }
@@ -1007,6 +1018,7 @@ mod tests {
             "let _ = self.log.append(None, \"wfrun.pruned\", json!({ \"count\": n }));",
             "let _ = self.log.append(None, \"role.saved\", json!({}));",
             "let _ = self.log.append_linked(None, kind, data, corr.as_deref(), None);",
+            "let _ = self.log.append_id(None, kind, data, Some(item), cause);",
             "let f = OpenOptions::new().append(true).open(p);",
         ] {
             assert!(corr_problems(&file("host/tasks/engine.rs", right)).is_empty(), "{right}");
@@ -1620,6 +1632,28 @@ mod tests {
         assert!(!calls(&files, "item_board").iter().any(|(p, _)| p == "host/tasks/phone_web.rs"), "the Desktop's board is not the phone's read");
         // the shared statement has callers in the store only
         assert!(!calls(&files, "phone_going_in").iter().any(|(p, _)| p != "host/store/item_view.rs"));
+    }
+
+    /// V1-8 (12.9, AC18): the one reader of a Việc's stored status row that starts work is the column rule's trigger. It has one caller, the move
+    /// (never the close, which a phone also reaches); it and the fire name the Desktop; and the compare that decides at the insert reads only a row
+    /// the Desktop decided.
+    #[test]
+    fn the_column_trigger_has_one_caller_the_move_and_reads_only_the_desktops_row() {
+        let files = prod_sources();
+        assert_eq!(calls(&files, "column_trigger"), [("host/tasks/items.rs".to_string(), 1)], "one caller");
+        let items = &files.iter().find(|(p, _)| p == "host/tasks/items.rs").unwrap().1;
+        let close = items.split("pub fn item_close_by").nth(1).unwrap().split("pub fn item_move_by").next().unwrap();
+        let mv = items.split("pub fn item_move_by").nth(1).unwrap().split("pub fn item_block").next().unwrap();
+        assert!(!close.contains("column_trigger("), "a close never reaches the trigger");
+        assert!(mv.contains("column_trigger("), "the move does");
+        let rules = &files.iter().find(|(p, _)| p == "host/tasks/column_rules.rs").unwrap().1;
+        for name in ["pub(super) fn column_trigger", "pub(super) fn column_rule_fire"] {
+            let body = rules.split(name).nth(1).unwrap_or_else(|| panic!("no {name}")).split("\n    }\n").next().unwrap();
+            assert!(body.contains("CLIENT_DESKTOP"), "{name} names the Desktop");
+        }
+        let store = &files.iter().find(|(p, _)| p == "host/store/column_rules.rs").unwrap().1;
+        let compare = store.split("fn rule_expect_in").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(compare.contains("decided_by = 'desktop'"), "the insert's compare reads only a row the Desktop decided");
     }
 
     #[test]

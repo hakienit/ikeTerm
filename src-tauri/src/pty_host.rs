@@ -2882,7 +2882,7 @@ mod tests {
     /// What a host of this step answers, by wire name (the `{}` of `item.unlink` included).
     fn viec_answers(name: &str, _args: &Value) -> Result<Value, ErrorBody> {
         let item = serde_json::to_value(a_viec()).unwrap();
-        let card = ItemCard { item: a_viec(), newest: None, linked: 0, needs_you: false, why: vec![], cost: ItemCost::default(), pr: None };
+        let card = ItemCard { item: a_viec(), newest: None, linked: 0, needs_you: false, why: vec![], cost: ItemCost::default(), pr: None, rule_refused: None };
         Ok(match name {
             "item.create" | "item.get" | "item.edit" | "item.move" | "item.close" | "item.block" | "item.link" => json!({ "item": item }),
             "item.list" => json!({ "items": [item] }),

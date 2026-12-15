@@ -1,15 +1,21 @@
 //! The commands of column rules (V1-8, IKE-332, docs/v1-8-column-rules-spec.md 12.5): a rule belongs to one repo and one status, holds the owner's
-//! template, and is approved by the proven Desktop on the hash it showed. Five commands: list, save, approve, disable, delete. This file holds no
-//! trigger: the start of a run from a move is the next task (R1b).
+//! template, and is approved by the proven Desktop on the hash it showed. Five commands: list, save, approve, disable, delete. And the trigger
+//! (12.6): after the Desktop's move into the status of a rule, `column_trigger` hands the move to one thread that runs `column_rule_fire`, which
+//! makes the checks of the monitor's rule in the monitor's order and starts a run linked to the Việc.
+//!
+//! What a trigger writes holds ids and fixed words only: never the Việc's title, description or criteria, never the rule's template (the run's
+//! task is the template as the owner wrote it, its ticket the Việc's key `VIEC-<n>`).
 //!
 //! The approval is never part of a save. A save writes the rule's `repo`, `status` and `body`; only `column_rule_approve` writes the hash of what
 //! was approved, so a change of anything the hash binds makes the rule void by comparison, and puts back it heals. A rule holds the owner's own
 //! template and no text of a Việc, and no secret.
+use super::engine::StartLink;
 use super::items::repo;
 use super::monitors::{PROMPT_MAX, RULE_PER_HOUR_MAX};
 use super::*;
 use crate::host::audit::Class;
-use crate::host::store::{ColumnRuleRow, RuleSaved};
+use crate::host::runtime::claude::sandbox;
+use crate::host::store::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved};
 use crate::lang::tr;
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +26,56 @@ const RULES_MAX: usize = 50;
 #[derive(Default)]
 pub(super) struct ColumnRules {
     void_seen: Mutex<HashMap<String, String>>,
+    /// Tests: the threads of the triggers, joined by `join_triggers` (never a sleep or a poll for a trigger).
+    #[cfg(test)]
+    threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+/// What a trigger's start was decided on, and the move that caused it. The only way to make one is `column_rule_fire` (fields private), and the
+/// only code that links a run to a Việc for a rule is `wfrun_start_in`, which reads it through these two accessors (R2).
+pub(super) struct RuleLink {
+    expect: RuleExpect,
+    cause: Option<String>,
+}
+
+impl RuleLink {
+    pub(super) fn expect(&self) -> &RuleExpect {
+        &self.expect
+    }
+
+    pub(super) fn cause(&self) -> Option<&str> {
+        self.cause.as_deref()
+    }
+}
+
+/// What `column_rule_fire` did.
+#[derive(Debug, PartialEq)]
+pub(super) enum Fired {
+    /// The run's id.
+    Started(String),
+    /// Nothing to answer: the rule or the Việc is gone, or the Việc is not at this move any more (a later move answers for itself).
+    Skipped,
+    /// Refused, with the fixed reason word the card shows.
+    Refused(&'static str),
+}
+
+/// Why the steps of the fire stopped.
+enum Stop {
+    Skip,
+    Refuse(&'static str),
+}
+
+/// A refusal word of the fire, or a skip, for the text of an error of the start.
+fn stop_of(e: &ErrorBody) -> Stop {
+    match rule_word(&e.message) {
+        Some("") => Stop::Skip,
+        Some(word) => Stop::Refuse(word),
+        None if e.code == ErrorCode::HostStopping => Stop::Refuse("host_stopping"),
+        None if super::switch::is_stop_text(&e.message) => Stop::Refuse("stopped"),
+        // `refuse_unattended`: the host cannot fence a run and the owner has not allowed it
+        None if e.code == ErrorCode::Forbidden => Stop::Refuse("unfenced"),
+        None => Stop::Refuse("failed"),
+    }
 }
 
 /// What a rule stores in `column_rules.body`: the owner's choices, never an approval.
@@ -209,6 +265,154 @@ impl Tasks {
         ("armed", None)
     }
 }
+
+impl Tasks {
+    /// The trigger (12.6), called by `item_move_by` after its one status write and its event. A cheap filter on the STORED row the write returned:
+    /// the Desktop decided it, its status is Chưa giao, Đang làm or Chờ duyệt, it has a repo, and a rule is saved for that repo and status. Then one
+    /// thread runs `column_rule_fire`; the move does not wait for it and never fails because of it (D7). The thread holds the host weakly: a host that
+    /// is gone starts nothing and leaves no line (D12). A thread that cannot be made runs the fire here.
+    pub(super) fn column_trigger(&self, item: &WorkItem, shown_rev: u32, cause: Option<String>) {
+        if item.decided_by != CLIENT_DESKTOP || !matches!(item.status, ItemStatus::Todo | ItemStatus::Doing | ItemStatus::Review) {
+            return;
+        }
+        let Some(repo) = item.repo.as_deref() else { return };
+        let Some(rule) = self.store.column_rules(Some(repo)).ok().and_then(|rules| rules.into_iter().find(|r| r.status == item.status.as_str())) else { return };
+        let (rule_id, item_id, rev, weak) = (rule.id, item.id.clone(), item.rev, self.me.clone());
+        let (rule_again, item_again, cause_again) = (rule_id.clone(), item_id.clone(), cause.clone());
+        let spawned = std::thread::Builder::new().name("column-rule".into()).spawn(move || {
+            if let Some(t) = weak.upgrade() {
+                t.column_rule_fire(&rule_id, &item_id, shown_rev, rev, cause.as_deref());
+            }
+        });
+        match spawned {
+            #[cfg(test)]
+            Ok(handle) => self.column_rules.threads.lock().unwrap_or_else(|e| e.into_inner()).push(handle),
+            #[cfg(not(test))]
+            Ok(_) => {}
+            Err(_) => {
+                self.column_rule_fire(&rule_again, &item_again, shown_rev, rev, cause_again.as_deref());
+            }
+        }
+    }
+
+    /// Tests: waits for every trigger thread this `Tasks` made, so a test reads the end of a trigger, never the middle of one.
+    #[cfg(test)]
+    pub(super) fn join_triggers(&self) {
+        loop {
+            let handles: Vec<_> = self.column_rules.threads.lock().unwrap_or_else(|e| e.into_inner()).drain(..).collect();
+            if handles.is_empty() {
+                return;
+            }
+            for h in handles {
+                h.join().expect("a trigger thread panicked");
+            }
+        }
+    }
+
+    /// THE function that decides whether a status write starts a rule (AC9 calls it directly). `shown_rev` is the revision the Desktop showed when
+    /// it moved, `rev` the Việc's revision after the move. It reads the STORED row, never what a client said: a Việc that is not at this move any
+    /// more, or whose row was not decided by the Desktop, is skipped with nothing written. A refusal keeps one fixed reason word for the card and
+    /// one event, both naming the move as `cause`; nothing is queued and nothing replays (Q31, D12).
+    pub(super) fn column_rule_fire(&self, rule_id: &str, item_id: &str, shown_rev: u32, rev: u32, cause: Option<&str>) -> Fired {
+        let (Ok(Some(row)), Ok(Some(item))) = (self.store.column_rule_get(rule_id), self.store.item_get(item_id)) else { return Fired::Skipped };
+        if item.status.as_str() != row.status || item.rev != rev || item.decided_by != CLIENT_DESKTOP {
+            return Fired::Skipped;
+        }
+        match self.column_rule_decide(&row, &item, shown_rev, cause) {
+            Ok(run) => {
+                let _ = self.log.append_linked(None, "column_rule.started", json!({ "rule": row.id, "item": item.id, "run": run }), Some(&item.id), cause);
+                Fired::Started(run)
+            }
+            Err(Stop::Skip) => Fired::Skipped,
+            Err(Stop::Refuse(word)) => {
+                let _ = self.store.column_rule_refuse(&row.id, &item.id, rev, word);
+                let _ = self.log.append_linked(None, "column_rule.refused", json!({ "rule": row.id, "item": item.id, "reason": word }), Some(&item.id), cause);
+                Fired::Refused(word)
+            }
+        }
+    }
+
+    /// The steps of 12.6 in the monitor rule's order (the give and the Việc's own work before the folder). Each refusal is one reason word.
+    fn column_rule_decide(&self, row: &ColumnRuleRow, item: &WorkItem, shown_rev: u32, cause: Option<&str>) -> Result<String, Stop> {
+        let failed = |_: String| Stop::Refuse("failed");
+        // an edit that cleared or changed the repo does not change the revision: the owner sees why
+        if item.repo.as_deref() != Some(row.repo.as_str()) {
+            return Err(Stop::Refuse("item_gate"));
+        }
+        // D16: the follow-up of a give is not a trigger
+        if row.status == "doing" && self.store.item_given(&item.id, shown_rev).map_err(failed)? {
+            return Err(Stop::Refuse("given"));
+        }
+        // the look first, then the row again: a fence that came on voids the rule before it starts; a look that cannot be made refuses (fail closed)
+        match self.fence_look_checked("column_rule") {
+            Ok(ids) if !ids.contains(&row.id) => {}
+            _ => return Err(Stop::Refuse("void")),
+        }
+        let Some(row) = self.store.column_rule_get(&row.id).map_err(failed)? else { return Err(Stop::Skip) };
+        let body: Body = serde_json::from_str(&row.body).map_err(|_| Stop::Refuse("failed"))?;
+        let (hash, content) = (column_rule_hash(&row.repo, &row.status, &row.body), self.rule_content(&body.workflow));
+        match self.column_rule_state(&row, &hash, &content).0 {
+            "waiting" => return Err(Stop::Refuse("not_approved")),
+            "void" => return Err(Stop::Refuse("void")),
+            _ => {}
+        }
+        let by = format!("rule:{}", row.id);
+        self.refuse_stopped(&by, "column rule").map_err(|_| Stop::Refuse("stopped"))?;
+        // IKE-271: the owner may allow unattended runs where no fence holds (Windows never fences)
+        let fence = sandbox::state(self.store.dir());
+        if !sandbox::fences(&fence) && !fence.set.allow_unfenced {
+            return Err(Stop::Refuse("unfenced"));
+        }
+        let hour_ago = crate::host::time::iso(std::time::SystemTime::now() - std::time::Duration::from_secs(3600));
+        if self.store.runs_by(&by, &hour_ago).map_err(failed)? >= body.rule.per_hour as usize {
+            return Err(Stop::Refuse("hour_cap"));
+        }
+        // before the folder: a Việc that still has work gets "a run is going", not "the folder is busy" (Q29 = c)
+        if self.store.item_busy(&item.id).map_err(failed)? {
+            return Err(Stop::Refuse("item_busy"));
+        }
+        if self.store.runs_going_in(&row.repo).map_err(failed)? > 0 {
+            return Err(Stop::Refuse("folder_busy"));
+        }
+        let signer = self.audit_signer(Class::Refused).map_err(|_| Stop::Refuse("audit_key"))?;
+        // the key store may have waited: the stored void is the authority, read once more right before the run is made
+        if self.store.column_rule_void_now(&row.id).map_err(failed)? {
+            return Err(Stop::Refuse("void"));
+        }
+        let link = RuleLink {
+            expect: RuleExpect {
+                rule: row.id.clone(),
+                item: item.id.clone(),
+                repo: row.repo.clone(),
+                status: row.status.clone(),
+                rev: item.rev,
+                shown_rev,
+                body: row.body.clone(),
+                hash,
+                content: row.rule_content.clone().unwrap_or_default(),
+                per_hour: body.rule.per_hour,
+            },
+            cause: cause.map(String::from),
+        };
+        // the task is the owner's template as written and the ticket is the Việc's key, never its `source.key` and never its text (Q27, D5)
+        let start = WfRunStart {
+            workflow: body.workflow.clone(),
+            task: body.prompt.clone(),
+            ticket: item.key.clone(),
+            cwd: row.repo.clone(),
+            item: Some(item.id.clone()),
+            permissions: body.rule.permissions.clone(),
+            limits: body.rule.limits.clone(),
+            model: body.rule.model.clone(),
+            effort: body.rule.effort.clone(),
+            ..Default::default()
+        };
+        self.wfrun_start_in(&start, &Decider::by(by), Some(signer), Some(StartLink::Rule(&link))).map(|run| run.id).map_err(|e| stop_of(&e))
+    }
+}
+
+#[cfg(test)]
+mod trigger_tests;
 
 #[cfg(test)]
 mod tests {

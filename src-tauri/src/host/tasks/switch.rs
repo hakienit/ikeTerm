@@ -980,7 +980,7 @@ mod tests {
         let pinned: [(&str, Vec<(String, usize)>); 8] = [
             ("wfrun_start_by", at(&[("host/tasks/api.rs", 1), ("host/tasks/engine.rs", 1), ("host/tasks/phone_ops.rs", 1)])),
             ("wfrun_start_with", at(&[("host/tasks/engine.rs", 1), ("host/tasks/monitors.rs", 1), ("host/tasks/reactions.rs", 1)])),
-            ("wfrun_start_in", at(&[("host/tasks/engine.rs", 2)])),
+            ("wfrun_start_in", at(&[("host/tasks/column_rules.rs", 1), ("host/tasks/engine.rs", 2)])),
             ("wfrun_start_item", at(&[("host/server.rs", 1)])),
             ("start_run", at(&[("host/tasks.rs", 2), ("host/tasks/engine.rs", 1), ("host/tasks/subtask.rs", 1)])),
             (".start", at(&[("host/server.rs", 1), ("host/tasks.rs", 1), ("host/tasks/orchestrator.rs", 1)])),
@@ -994,10 +994,19 @@ mod tests {
         }
         // the check: its callers and where they are
         let total: usize = calls(&files, "refuse_stopped").iter().map(|(_, n)| n).sum();
-        assert_eq!(total, 6, "refuse_stopped( has six callers: {:?}", calls(&files, "refuse_stopped"));
-        for (file, name) in [("host/tasks.rs", "refuse_unattended"), ("host/tasks/monitors.rs", "rule_start"), ("host/tasks/reactions.rs", "reaction_run"), ("host/tasks/reactions.rs", "ops_for"), ("host/tasks/phone_ops.rs", "phone_decide_request"), ("host/tasks/engine.rs", "wfrun_resume")] {
+        assert_eq!(total, 7, "refuse_stopped( has seven callers: {:?}", calls(&files, "refuse_stopped"));
+        for (file, name) in [("host/tasks.rs", "refuse_unattended"), ("host/tasks/monitors.rs", "rule_start"), ("host/tasks/column_rules.rs", "column_rule_decide"), ("host/tasks/reactions.rs", "reaction_run"), ("host/tasks/reactions.rs", "ops_for"), ("host/tasks/phone_ops.rs", "phone_decide_request"), ("host/tasks/engine.rs", "wfrun_resume")] {
             assert!(body_of(&files, file, name).contains("refuse_stopped("), "fn {name} asks the stop check");
         }
+        // V1-8: a column rule's link of a run to a Việc is made in one file and read in one function, and a start that names a Việc is still refused
+        // for every caller but the Desktop (`wfrun_start_item`) and the rule's trigger (R2)
+        let text = |p: &str| files.iter().find(|(f, _)| f == p).unwrap_or_else(|| panic!("{p} was not found")).1.clone();
+        let made: Vec<&str> = files.iter().filter(|(_, s)| s.contains("StartLink::Rule(&")).map(|(p, _)| p.as_str()).collect();
+        assert_eq!(made, ["host/tasks/column_rules.rs"], "the rule's link is made in one place");
+        let desktop: Vec<&str> = files.iter().filter(|(_, s)| s.contains("StartLink::Desktop(by)")).map(|(p, _)| p.as_str()).collect();
+        assert_eq!(desktop, ["host/tasks/engine.rs"], "the Desktop's link is made in one place");
+        assert!(body_of(&files, "host/tasks/engine.rs", "wfrun_start_in").contains("(Some(_), None) => return Err(err(ErrorCode::Forbidden"), "an id with no link is refused");
+        assert!(text("host/tasks/column_rules.rs").contains("fn column_rule_fire"), "the cut kept the trigger");
         // Sec-3: the `stopped` stamp of an event is put on in one place, `reaction`; no caller writes the key itself
         assert!(body_of(&files, "host/tasks/reactions.rs", "reaction").contains("self.stamped("), "reaction stamps");
         for file in ["host/tasks/engine.rs", "host/tasks/push.rs"] {

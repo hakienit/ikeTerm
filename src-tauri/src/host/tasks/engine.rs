@@ -23,6 +23,7 @@ use crate::host::audit::Class;
 use crate::host::runtime::cut_text;
 use crate::host::steprun::{self, StepResult};
 use crate::host::store::{StopMark, STOP_REASON};
+use super::column_rules::RuleLink;
 use super::switch::{stop_cause, StopCause};
 use crate::lang::tr;
 use crate::host::workflow::{self as wf};
@@ -126,6 +127,13 @@ fn of_task(t: &Task) -> StepState {
 #[cfg(test)]
 pub(super) static PAUSED_RUNS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Who a start that names a Việc is for (V1-5, V1-8): the Desktop that gave it, or the column rule whose trigger it is (`column_rules.rs` makes the
+/// second, nothing else does). The first is what `wfrun_start_item` passes; the second links under a compare of its own, not the Desktop's check.
+pub(super) enum StartLink<'a> {
+    Desktop(&'a ItemDecider),
+    Rule(&'a RuleLink),
+}
+
 /// What a pass found about a step it wanted to start.
 enum Launch {
     Started,
@@ -179,14 +187,16 @@ impl Tasks {
     pub fn wfrun_start_item(&self, a: &WfRunStart, by: &ItemDecider) -> Result<WorkflowRun, ErrorBody> {
         self.item_check(by, false)?;
         super::items::id_ok(a.item.as_deref().unwrap_or(""))?;
-        self.wfrun_start_in(a, &Decider::by(by.by()), None, Some(by))
+        self.wfrun_start_in(a, &Decider::by(by.by()), None, Some(StartLink::Desktop(by)))
     }
 
-    /// The one start of a run. `link` is the Desktop that gave a Việc: only then may `a.item` be set. Every other caller (a monitor, a reaction,
-    /// the API, the phone, a Plan) passes none, and a start that carries an id is refused for them here, in one place.
-    fn wfrun_start_in(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>, link: Option<&ItemDecider>) -> Result<WorkflowRun, ErrorBody> {
-        let item = match (a.item.as_deref(), link) {
+    /// The one start of a run. `link` is the Desktop that gave a Việc, or the column rule whose move this is: only then may `a.item` be set. Every
+    /// other caller (a monitor, a reaction, the API, the phone, a Plan) passes none, and a start that carries an id is refused for them here, in one
+    /// place. A rule's link is for the one Việc its trigger names, and holds only if the rule's compare does (see below and `rule_expect_in`).
+    pub(super) fn wfrun_start_in(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>, link: Option<StartLink<'_>>) -> Result<WorkflowRun, ErrorBody> {
+        let item = match (a.item.as_deref(), link.as_ref()) {
             (None, None) => None,
+            (Some(i), Some(StartLink::Rule(r))) if r.expect().item != i => return Err(err(ErrorCode::Forbidden, crate::lang::tr("quy tắc cột chỉ giao Việc đã kích hoạt nó", "a column rule gives only the Việc that triggered it"))),
             (Some(i), Some(l)) => Some((i, l)),
             (Some(_), None) => return Err(err(ErrorCode::Forbidden, crate::lang::tr("chỉ Desktop đã được chấp nhận mới giao được Việc", "only an accepted Desktop may give a Việc"))),
             (None, Some(_)) => return Err(bad("a start that links names a Việc")),
@@ -216,6 +226,13 @@ impl Tasks {
         }
         let used = wf::roles_used(&workflow);
         let roles: Vec<Role> = self.store.wf_roles().map_err(from_store)?.into_iter().filter(|r| used.contains(&r.id)).collect();
+        // S2 (V1-8): what a column rule runs is what its owner approved: the workflow and roles this run is built from (its snapshot is taken from these
+        // very values) must hash to the approved content, so a library change after the approval never reaches the run.
+        if let Some((_, StartLink::Rule(r))) = item
+            && super::monitors::content_of(&workflow, &roles) != r.expect().content
+        {
+            return Err(err(ErrorCode::Exists, crate::host::store::RULE_REVOKED));
+        }
         let ctx = self.run_ctx(a, workflow.clone(), roles, job, ticket)?;
         if let Some(g) = &a.grant {
             grant::validate(g).map_err(|m| bad(format!("the grant is not sound: {m}")))?;
@@ -223,10 +240,21 @@ impl Tasks {
         // The start lock, only for a start that links: the check of the Việc, the root and the link are one step no close or move slips into. It is
         // let go before `cancel_task` (which takes it) and before `announce_run` (the reactions it calls may start runs).
         let mut held = item.map(|_| self.starting.lock().unwrap_or_else(|e| e.into_inner()));
-        if let Some((i, l)) = item {
+        match item {
             // a key removed while this waited does not write
-            self.item_check(l, false)?;
-            self.item_start_gate(i)?;
+            Some((i, StartLink::Desktop(d))) => {
+                self.item_check(d, false)?;
+                self.item_start_gate(i)?;
+            }
+            // S1 (V1-8): the rule's compare under the lock and BEFORE the root is made, so a refusal leaves no Task; the insert repeats it. Two rules'
+            // starts are serialized here, and the second meets the first's run in the hour's count or the folder.
+            Some((i, StartLink::Rule(r))) => {
+                if let Some(text) = self.store.rule_expect(r.expect()).map_err(from_store)? {
+                    return Err(err(ErrorCode::Exists, text));
+                }
+                self.item_start_gate(i).map_err(|_| err(ErrorCode::Exists, crate::host::store::RULE_GATE))?;
+            }
+            None => {}
         }
         let what = if ticket.is_empty() { job.lines().next().unwrap_or("").trim() } else { ticket };
         let title = cut_text(&format!("{}: {what}", workflow.name), 200);
@@ -258,7 +286,11 @@ impl Tasks {
             unkept: !a.env.is_empty() || !a.env_remove.is_empty() || a.account.is_some(),
         };
         let settings = serde_json::to_string(&settings).unwrap_or_default();
-        let link_row = item.map(|(i, l)| crate::host::store::RunItemLink { item: i, by: l.by(), decider_id: l.id() });
+        let link_row = item.map(|(i, l)| match l {
+            StartLink::Desktop(d) => crate::host::store::RunItemLink { item: i, by: d.by(), decider_id: d.id(), rule: None },
+            // the link is the rule's: its `by` is `rule:<id>` and its decider id the rule id
+            StartLink::Rule(r) => crate::host::store::RunItemLink { item: i, by: &by.by, decider_id: &r.expect().rule, rule: Some(r.expect()) },
+        });
         let run = match self.store.wfrun_create_linked(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }, link_row.as_ref(), &signer) {
             Ok(r) => r,
             Err(e) => {
@@ -269,12 +301,16 @@ impl Tasks {
         };
         drop(held.take());
         self.audit_flush(&signer);
+        let cause = match item {
+            Some((_, StartLink::Rule(r))) => r.cause(),
+            _ => None,
+        };
         if let Some((i, _)) = item {
-            self.item_event("item.linked", i, json!({ "item": i, "task": root.id }));
+            self.item_event_caused("item.linked", i, json!({ "item": i, "task": root.id }), cause);
         }
         // In memory before the first pass: a pass that runs the moment the run starts must find it.
         self.wf_runs.lock().unwrap().insert(run.id.clone(), ctx);
-        self.announce_run("wfrun.started", &root, &run, None);
+        self.announce_run("wfrun.started", &root, &run, None, cause);
         self.kick_run(&run.id);
         Ok(run)
     }
@@ -432,7 +468,7 @@ impl Tasks {
         self.wf_runs.lock().unwrap().insert(id.to_string(), ctx);
         let run = self.wfrun_get(id)?;
         // only the Desktop gets here: the kind says who decided
-        self.announce_run("wfrun.resumed", &root, &run, Some((&stages[0], None, StepState::Pending)));
+        self.announce_run("wfrun.resumed", &root, &run, Some((&stages[0], None, StepState::Pending)), None);
         self.kick_run(id);
         Ok(run)
     }
@@ -534,7 +570,7 @@ impl Tasks {
         }
         match self.wfrun_get(id) {
             Ok(run) => match self.task(&run.task_id) {
-                Ok(root) => self.announce_run("wfrun.cancelled", &root, &run, None),
+                Ok(root) => self.announce_run("wfrun.cancelled", &root, &run, None, None),
                 Err(_) => self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": run.end_reason })),
             },
             Err(_) => self.reaction(json!({ "kind": "wfrun.cancelled", "run": id, "state": "cancelled", "endReason": by_stop.then_some(STOP_REASON) })),
@@ -856,7 +892,7 @@ impl Tasks {
                     if let Err(e) = self.store.wfstage_next_round(&run.id, &sid) {
                         return self.stage_fail(root, run, stages, si, StepState::Failed, &cut_text(&e, NOTE_MAX));
                     }
-                    self.announce_run("wfrun.round", root, run, Some((&sid, None, StepState::Running)));
+                    self.announce_run("wfrun.round", root, run, Some((&sid, None, StepState::Running)), None);
                     // the steps are `pending` again: the next pass starts them
                     self.kick_run(&run.id);
                     Flow::Wait
@@ -959,7 +995,7 @@ impl Tasks {
         self.store.wfstage_end(&run.id, &a.stage, state, Some(why), client, &s).map_err(from_store)?;
         self.audit_flush(&s);
         for p in &run.stages[si].steps {
-            self.announce_run("wfrun.step", &root, &run, Some((&a.stage, Some(&p.id), state)));
+            self.announce_run("wfrun.step", &root, &run, Some((&a.stage, Some(&p.id), state)), None);
         }
         if a.ok {
             self.kick_run(&run.id);
@@ -1008,7 +1044,7 @@ impl Tasks {
             self.kick_settled(run_id);
             let _ = self.store.gates_settle_run(run_id);
             if let Ok(run) = self.wfrun_get(run_id) {
-                self.announce_run(&format!("wfrun.{}", state.as_str()), root, &run, None);
+                self.announce_run(&format!("wfrun.{}", state.as_str()), root, &run, None, None);
             }
         }
     }
@@ -1174,13 +1210,13 @@ impl Tasks {
             None => self.store.wfstage_set(&run.id, stage, state, note),
         };
         if done.is_ok() {
-            self.announce_run("wfrun.step", root, run, Some((stage, step, state)));
+            self.announce_run("wfrun.step", root, run, Some((stage, step, state)), None);
         }
     }
 
     /// Log and push one change of a run. The log holds ids, states and the stage and step ids (plain characters), never a prompt, an answer
     /// or a note. The push carries the run without its stages.
-    pub(super) fn announce_run(&self, kind: &str, task: &Task, run: &WorkflowRun, at: Option<(&str, Option<&str>, StepState)>) {
+    pub(super) fn announce_run(&self, kind: &str, task: &Task, run: &WorkflowRun, at: Option<(&str, Option<&str>, StepState)>, cause: Option<&str>) {
         // ids and states only: the title holds the user's words
         let mut data = json!({ "task": task.id, "run": run.id, "state": run.state });
         if let Some((stage, step, state)) = at {
@@ -1190,7 +1226,7 @@ impl Tasks {
             }
             data["at"] = json!(state);
         }
-        let _ = self.log.append_linked(None, kind, data.clone(), self.corr_of(&task.id).as_deref(), None);
+        let _ = self.log.append_linked(None, kind, data.clone(), self.corr_of(&task.id).as_deref(), cause);
         // read again: the progress of the run after this change, not before it. No stages and no trace: the trace holds what the agents wrote
         // (a report, branch names), and `wfrun.get` has it
         let summary = WorkflowRun { stages: vec![], trace: Default::default(), ..self.store.wfrun_get(&run.id).ok().flatten().unwrap_or_else(|| run.clone()) };

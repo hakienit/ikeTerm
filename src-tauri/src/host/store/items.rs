@@ -71,6 +71,8 @@ pub(in crate::host) struct RunItemLink<'a> {
     pub item: &'a str,
     pub by: &'a str,
     pub decider_id: &'a str,
+    /// A column rule's start (V1-8): what it was decided on, compared again inside the run's transaction (`rule_expect_in`). `None`: the Desktop's.
+    pub rule: Option<&'a super::column_rules::RuleExpect>,
 }
 
 /// The Việc a Lượt giao belongs to, as a start check needs it.
@@ -462,6 +464,11 @@ pub(super) fn link_in(tx: &rusqlite::Transaction, item_id: &str, task_id: &str, 
         return Err("host.db: the Lượt giao to link is not there, or is linked already".into());
     }
     cost_link_in(tx, task_id, Some(item_id), None)?;
+    // V1-8, D16: what the Desktop gave last, and at which revision, so the move into Đang làm that follows a give is known as its follow-up. A link
+    // by a rule leaves it alone.
+    if by == CLIENT_DESKTOP {
+        tx.execute("UPDATE work_items SET given_rev = rev, given_task = ?2 WHERE id = ?1", params![item_id, task_id]).map_err(db_err)?;
+    }
     append(tx, &NewRow { task_id: Some(task_id.to_string()), ..item_row("item.linked", by, decider_id, item_id) }, s)
 }
 

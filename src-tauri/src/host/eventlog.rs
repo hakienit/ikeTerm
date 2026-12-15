@@ -49,6 +49,9 @@ pub struct EventLog {
     stop: AtomicBool,
     /// Lines that could not be written (a full disk). The host keeps running; this says how many events were lost.
     lost: AtomicU64,
+    /// Tests: the kind of event whose write fails (V1-8, AC14: the log that cannot write the move's line).
+    #[cfg(test)]
+    fail_kind: Mutex<Option<String>>,
 }
 
 /// `(day, path)` of every log file in `dir`, oldest first. Other names are left alone.
@@ -142,6 +145,8 @@ impl EventLog {
             state: Mutex::new(State { day: None, file: None, next_seq: last_seq(dir) + 1, dirty: false, pruned_on: None }),
             stop: AtomicBool::new(false),
             lost: AtomicU64::new(0),
+            #[cfg(test)]
+            fail_kind: Mutex::new(None),
         });
         log.prune_once_a_day();
         Ok(log)
@@ -181,6 +186,26 @@ impl EventLog {
     /// defined here and filled by nothing in V0 (D-V02-4). A `corr` that is empty, over 64 characters or holds a character outside
     /// letters, digits and `-_.:`, and a `cause` that is not a UUID, are dropped: the key is then absent, as it is when none is given.
     pub fn append_linked(&self, session: Option<&str>, kind: &str, data: Value, corr: Option<&str>, cause: Option<&str>) -> std::io::Result<u64> {
+        self.write(session, kind, data, corr, cause).map(|(seq, _)| seq)
+    }
+
+    /// `append_linked` that gives back the `id` of the line it wrote, for the one that names it as its `cause` (V1-8: the move that caused a
+    /// start). The same write; `Err` when the line was not written.
+    pub fn append_id(&self, session: Option<&str>, kind: &str, data: Value, corr: Option<&str>, cause: Option<&str>) -> std::io::Result<String> {
+        self.write(session, kind, data, corr, cause).map(|(_, id)| id)
+    }
+
+    /// Tests: from now on a line of `kind` is not written (`None`: every kind is).
+    #[cfg(test)]
+    pub fn fail_kind_for_tests(&self, kind: Option<&str>) {
+        *self.fail_kind.lock().unwrap_or_else(|e| e.into_inner()) = kind.map(String::from);
+    }
+
+    fn write(&self, session: Option<&str>, kind: &str, data: Value, corr: Option<&str>, cause: Option<&str>) -> std::io::Result<(u64, String)> {
+        #[cfg(test)]
+        if self.fail_kind.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(kind) {
+            return Err(std::io::Error::other("the log is made to fail for this kind"));
+        }
         let id = new_uuid().map_err(std::io::Error::other)?;
         let now = (self.clock)();
         let day = now.date_naive();
@@ -203,7 +228,7 @@ impl EventLog {
         st.file.as_mut().unwrap().write_all(&bytes)?;
         st.next_seq += 1;
         st.dirty = true;
-        Ok(seq)
+        Ok((seq, id))
     }
 
     /// Forces what was written to the disk. Called every second and when the host stops.
@@ -381,5 +406,47 @@ impl Observer for EventLog {
         if self.append(Some(session), kind, data).is_err() && self.lost.fetch_add(1, Ordering::Relaxed) == 0 {
             eprintln!("host: the event log cannot be written; events are being dropped");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("iketerm-eventlog-id-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    /// V1-8 (12.6): the id `append_id` gives is the `id` of the line written; the same write as `append_linked`, with `corr` and `cause` as given.
+    #[test]
+    fn append_id_gives_the_id_of_the_line_it_wrote() {
+        let d = dir("id");
+        let log = EventLog::open_with(&d, 1, Limits::default(), Box::new(Local::now)).unwrap();
+        let first = log.append_id(None, "a.first", json!({}), Some("wi-1"), None).unwrap();
+        assert!(is_uuid(&first));
+        let second = log.append_id(None, "a.second", json!({}), Some("wi-1"), Some(&first)).unwrap();
+        let seq = log.append_linked(None, "a.third", json!({}), None, None).unwrap();
+        assert_eq!(seq, 3, "one `seq` line, whichever call wrote it");
+        let all = log.tail(0, 10);
+        assert_eq!((all[0]["id"].as_str(), all[0]["corr"].as_str(), all[0].get("cause")), (Some(first.as_str()), Some("wi-1"), None));
+        assert_eq!((all[1]["id"].as_str(), all[1]["cause"].as_str()), (Some(second.as_str()), Some(first.as_str())));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The seam of the tests fails one kind and nothing else, and an `append_id` that failed gives no id.
+    #[test]
+    fn the_seam_fails_one_kind_only_and_a_failed_write_gives_no_id() {
+        let d = dir("seam");
+        let log = EventLog::open_with(&d, 1, Limits::default(), Box::new(Local::now)).unwrap();
+        log.fail_kind_for_tests(Some("a.bad"));
+        assert!(log.append_id(None, "a.bad", json!({}), None, None).is_err());
+        assert!(log.append_linked(None, "a.bad", json!({}), None, None).is_err());
+        assert!(log.append_id(None, "a.good", json!({}), None, None).is_ok());
+        assert_eq!(log.tail(0, 10).len(), 1, "the failed kind wrote nothing, and used no `seq`");
+        log.fail_kind_for_tests(None);
+        assert!(log.append_id(None, "a.bad", json!({}), None, None).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

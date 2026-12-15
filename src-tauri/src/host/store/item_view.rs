@@ -108,7 +108,7 @@ fn best_pr(c: &[(String, u8, String)]) -> Option<String> {
 }
 
 /// The cards of `items`, in their order: the Việc's own fields as given, and what hangs on its chain. `detail` adds the part of the cost that
-/// belongs to the recorded lần chạy no longer in the chain. Nine statements whatever the number of Việc, a tenth for none.
+/// belongs to the recorded lần chạy no longer in the chain. Ten statements whatever the number of Việc, an eleventh for none.
 fn cards_in(c: &Connection, items: Vec<WorkItem>, detail: bool) -> Result<Vec<ItemCard>, String> {
     if items.is_empty() {
         return Ok(vec![]);
@@ -223,6 +223,11 @@ fn cards_in(c: &Connection, items: Vec<WorkItem>, detail: bool) -> Result<Vec<It
     for (item, url, at) in rows(c, "SELECT id, pr_url, COALESCE(pr_at, '') FROM work_items WHERE pr_url IS NOT NULL AND id IN (SELECT value FROM json_each(?1))", [&ids], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
         acc.entry(item).or_default().prs.push((at, 3, url));
     }
+    // (8) the reason word of the latest refused column-rule trigger of each Việc, only while the Việc is still at the revision of that move (V1-8)
+    let mut refused: HashMap<String, String> = HashMap::new();
+    for (item, reason) in rows(c, "SELECT f.item_id, f.reason FROM column_rule_refusals f JOIN work_items w ON w.id = f.item_id AND w.rev = f.rev WHERE f.item_id IN (SELECT value FROM json_each(?1))", [&ids], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        refused.insert(item, reason);
+    }
     items
         .into_iter()
         .map(|item| {
@@ -243,6 +248,7 @@ fn cards_in(c: &Connection, items: Vec<WorkItem>, detail: bool) -> Result<Vec<It
                 why,
                 cost,
                 pr: best_pr(&a.prs),
+                rule_refused: refused.remove(&item.id),
                 item,
             })
         })
@@ -285,6 +291,13 @@ fn phone_going_in(c: &Connection, ids: &str) -> Result<HashSet<String>, String> 
          UNION SELECT r.item FROM roots r JOIN plans p ON p.task_id = r.root WHERE p.state IN ('approved', 'running')"
     );
     Ok(rows(c, &sql, [ids], |r| r.get::<_, String>(0))?.into_iter().collect())
+}
+
+/// Whether work of this Việc is open now: V1-6's own statement for one id, on a connection the caller holds. A column rule's trigger and its
+/// insert ask it (V1-8, Q29 = c); it lives here beside `phone_going_in`, the only place that may call that.
+pub(super) fn item_busy_in(c: &Connection, id: &str) -> Result<bool, String> {
+    let ids = serde_json::to_string(&[id]).map_err(|e| format!("host.db: {e}"))?;
+    Ok(phone_going_in(c, &ids)?.contains(id))
 }
 
 impl Store {

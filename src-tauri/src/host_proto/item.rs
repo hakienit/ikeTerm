@@ -276,6 +276,9 @@ pub struct ItemCard {
     pub why: Vec<ItemNeed>,
     pub cost: ItemCost,
     pub pr: Option<String>,
+    /// The reason word of the latest refused column-rule trigger of this Việc, while the Việc is still at the revision of that move (V1-8, Q31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_refused: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
