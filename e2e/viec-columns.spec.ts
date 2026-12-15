@@ -321,6 +321,9 @@ test("the rule box turns the old timer off before it sends the approval, shows t
   for (const status of ["todo", "doing", "review"]) await expect(region(page, WORD[status]).getByRole("button", { name: /^Quy tắc của cột/ })).toBeVisible();
   let box = await openRuleBox(page, "doing");
   await expect(box).toContainText(/Quy tắc không chạy: \S/);
+  // permissions that fit none of the three levels: no level is selected and the box says so
+  await expect(box.getByTestId("rule-custom-perms")).toContainText("Quyền hiện tại: Tùy chỉnh");
+  await expect(box.getByRole("radiogroup", { name: "Các bước được làm gì trong thư mục" }).getByRole("radio", { checked: true })).toHaveCount(0);
 
   // AC19: the file save fails, so no approval is sent and the rule stays waiting with the error; the second try repeats both, the save first
   await setFake(page, { frameworkSaveFails: "disk full" });
@@ -445,21 +448,39 @@ test("the conversion dialog opens on the owner's action, changes nothing when cl
 
   // confirm, with the file save failing first: the rule is saved, no approval is sent, nothing else is written
   await offer.getByRole("button", { name: "Chuyển bộ cột cũ…" }).click();
+  // nothing is guessed: the count and the time limit start empty, and the confirm waits for template, level, time limit and count
+  const confirmBtn = dialog.getByRole("button", { name: "Xác nhận chuyển" });
+  await expect(dialog.getByTestId("conv-per-hour-0")).toHaveValue("");
+  await expect(dialog.getByTestId("conv-seconds-0")).toHaveValue("");
+  await expect(confirmBtn).toBeDisabled();
   await dialog.getByLabel(/Chỉ dẫn của bạn/).fill("Sửa lỗi theo khóa của Việc");
-  await dialog.getByRole("radio", { name: /Cho sửa tệp/ }).check();
+  await dialog
+    .getByRole("radiogroup", { name: "Các bước được làm gì trong thư mục" })
+    .getByRole("radio", { name: /Cho sửa tệp/ })
+    .check();
+  await dialog.getByTestId("conv-per-hour-0").fill("3");
+  await expect(confirmBtn).toBeDisabled(); // the time limit is still missing
+  await dialog.getByTestId("conv-seconds-0").fill("600");
+  await expect(confirmBtn).toBeEnabled();
   await setFake(page, { frameworkSaveFails: "disk full" });
-  await dialog.getByRole("button", { name: "Xác nhận chuyển" }).click();
+  await confirmBtn.click();
   await expect(dialog).toContainText("disk full");
   expect((await calls(page, /^host_column_rule_save$/)).length).toBe(1);
   expect(await calls(page, /^host_column_rule_approve$/)).toEqual([]);
   const first = (await calls(page, /^host_column_rule_save$/))[0].args.args;
-  expect(first).toMatchObject({ repo: MAIN, status: "doing", workflow: "fix", prompt: "Sửa lỗi theo khóa của Việc" });
+  expect(first).toMatchObject({
+    repo: MAIN,
+    status: "doing",
+    workflow: "fix",
+    prompt: "Sửa lỗi theo khóa của Việc",
+    rule: { perHour: 3, limits: { maxSeconds: 600 } },
+  });
   expect(first.id ?? "").toBe("");
   const made: string = await fakeState(page, `s.rules[0].id`);
 
   // the retry updates the rule it made (the same id), then one file save, then the approval
   await setFake(page, { frameworkSaveFails: null });
-  await dialog.getByRole("button", { name: "Xác nhận chuyển" }).click();
+  await confirmBtn.click();
   await expect.poll(async () => (await calls(page, /^host_column_rule_approve$/)).length).toBe(1);
   const saves = await calls(page, /^host_column_rule_save$/);
   expect(saves.length).toBe(2);

@@ -2,7 +2,7 @@
 // the ticket board on a host that has Việc. Nothing is dragged: every move is by the card's menu and the keyboard. A card moves only when a read
 // of the host answers. Every text from the host is a JSX text child, never markup or a link.
 import { useState, type ReactNode } from "react";
-import { ExternalLink, MoreHorizontal, Plus, RefreshCw, TriangleAlert } from "lucide-react";
+import { ExternalLink, MoreHorizontal, Plus, RefreshCw, ScrollText, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,8 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { PickSelect } from "@/components/PickSelect";
 import { usd } from "@/components/HostTimelineView";
+import { ColumnRuleBox } from "@/components/viec/ColumnRuleBox";
+import { ColumnRulesConvert } from "@/components/viec/ColumnRulesConvert";
 import { ViecDetail } from "@/components/viec/ViecDetail";
 import { BlockDialog, ViecForm } from "@/components/viec/ViecDialogs";
 import { ViecGive } from "@/components/viec/ViecGive";
@@ -34,6 +36,20 @@ import {
   type WorkItem,
 } from "@/lib/viec";
 import { boardSet, columnName, hiddenWith, shownStatuses } from "@/lib/viecColumns";
+import {
+  armedCount,
+  hiddenRules,
+  isRuleStatus,
+  noticeShown,
+  offerShown,
+  refusalLine,
+  retireBoards,
+  ruleOf,
+  stateWord,
+  type ColumnRule,
+  type RuleStatus,
+} from "@/lib/columnRules";
+import type { ColumnRulesApi } from "@/lib/useColumnRules";
 import type { Framework } from "@/lib/framework";
 import { canGive } from "@/lib/viecGive";
 import { cn } from "@/lib/utils";
@@ -153,6 +169,12 @@ function ViecCard({
           </>
         )}
       </span>
+      {c.ruleRefused && (
+        // the latest refused trigger of a column rule for this Việc, a fixed word of ikeTerm's, never a text of the host (Q31 = a)
+        <span data-testid="viec-rule-refused-line" className="text-(length:--text-caption) break-words text-state-waiting">
+          {refusalLine(c.ruleRefused, tr)}
+        </span>
+      )}
       {c.needsYou && (
         <span data-testid="viec-need" className="flex flex-wrap items-center gap-1">
           <Badge variant="waiting">{tr("Cần bạn")}</Badge>
@@ -198,7 +220,9 @@ export function ViecView({
   prefs,
   setPrefs,
   framework,
+  saveFramework,
   columnCap,
+  rulesApi,
   onEditColumns,
 }: {
   loose: ReactNode;
@@ -208,6 +232,10 @@ export function ViecView({
   setPrefs: (patch: Partial<ViecPrefs>) => void;
   /** Holds the columns of each repo (`viecColumns`); the board only reads it. */
   framework: Framework;
+  /** Saves the Desktop's file (the old columns' `auto` off, the converted set). */
+  saveFramework: (change: (fw: Framework) => Framework) => Promise<void>;
+  /** The column rules of the picked repo, read once by the ticket view (it also names them in the column editor). */
+  rulesApi: ColumnRulesApi;
   /** The host lists the cap `column_rules` (last known true kept): only then the board uses the repo's own columns, else today's. */
   columnCap: boolean;
   /** Opens the column editor of the picked repo. Absent on a host without the cap: the button is not drawn. */
@@ -218,6 +246,8 @@ export function ViecView({
   const board = useViecBoard({ mode: prefs.mode, backlogOn: prefs.backlogOn, cancelledOn: prefs.cancelledOn, listStatus: prefs.listStatus });
   const [dlg, setDlg] = useState<{ d: Dlg; back: HTMLElement | null } | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [ruleDlg, setRuleDlg] = useState<{ status: RuleStatus; back: HTMLElement | null } | null>(null);
+  const [converting, setConverting] = useState<{ back: HTMLElement | null } | null>(null);
 
   const mine = filterCards(board.cards, { repo: prefs.repo || undefined });
   const needing = filterCards(board.cards, { repo: prefs.repo || undefined, need: true }).length;
@@ -236,6 +266,7 @@ export function ViecView({
     try {
       await f();
       board.afterWrite(id);
+      rulesApi.reload(); // a move may have been refused by a rule: its box reads the latest refusal
     } catch (e) {
       const h = asHostError(e);
       setRefusal(h.message);
@@ -257,6 +288,7 @@ export function ViecView({
   const done = (id?: string) => {
     setDlg(null);
     board.afterWrite(id);
+    rulesApi.reload();
   };
 
   // the picked repo's columns; no repo (all repos), a repo with none, or a bad value in the file: the sample set (today's columns)
@@ -265,6 +297,49 @@ export function ViecView({
   const noColumn = Object.entries(hiddenWith(shown, columns)) as [ItemStatus, number][];
   const listed: ItemStatus[] = prefs.mode === "backlog" ? ["backlog"] : prefs.listStatus === "open" ? OPEN : [prefs.listStatus];
   const inBoard = prefs.mode === "board";
+
+  // the column rules (V1-8): only on a host that lists the cap, and written only with one repo picked; under "Mọi repo" the headers are read-only
+  const ruleUi = columnCap && !rulesApi.noCap;
+  const writable = ruleUi && prefs.repo !== "";
+  const rules: ColumnRule[] = rulesApi.rules ?? [];
+  const stripRules = writable ? hiddenRules(rules, columns) : [];
+  const retire = rulesApi.old.some((c) => c.auto)
+    ? () =>
+        saveFramework((fw) => ({
+          ...fw,
+          boards: Object.fromEntries(Object.entries(fw.boards ?? {}).map(([k, cols]) => [k, rulesApi.keys.includes(k) ? retireBoards(cols) : cols])),
+        }))
+    : undefined;
+  const offer = writable && rulesApi.keysReady && offerShown(rulesApi.old, framework.viecColumns, prefs.repo, true);
+  const notice = writable && rulesApi.keysReady && rulesApi.rules !== null && noticeShown(rulesApi.old, prefs.repo, rules, true);
+  const openRule = (status: RuleStatus, back: HTMLElement | null) => {
+    rulesApi.reload();
+    setRuleDlg({ status, back });
+  };
+  /** The header's part of a rule: its state mark and the button that opens its box. Only the three statuses a rule may sit on. */
+  const ruleHead = (s: ItemStatus, name: string) => {
+    if (!writable || !isRuleStatus(s)) return null;
+    const r = ruleOf(rules, s);
+    return (
+      <>
+        {r && r.state !== "waiting" && (
+          <Badge data-testid={`viec-rule-mark-${s}`} size="sm" variant={r.state === "armed" ? "busy" : r.state === "void" ? "error" : "waiting"}>
+            {stateWord(r, tr)}
+          </Badge>
+        )}
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          data-testid={`viec-rule-open-${s}`}
+          aria-label={tr("Quy tắc của cột {name}", { name })}
+          title={tr("Quy tắc của cột {name}", { name })}
+          onClick={(e) => openRule(s, e.currentTarget)}
+        >
+          <ScrollText />
+        </Button>
+      </>
+    );
+  };
 
   const capped = (s: ItemStatus) =>
     board.more[s] ? (
@@ -370,6 +445,55 @@ export function ViecView({
       )}
 
       {!board.loaded && !off && !board.error && <p className="text-xs text-muted-foreground">{tr("Đang đọc…")}</p>}
+      {inBoard && ruleUi && !prefs.repo && rulesApi.rules !== null && armedCount(rules) > 0 && (
+        <p data-testid="viec-rules-all" className="text-xs text-muted-foreground">
+          {tr("{count} quy tắc cột đang bật ở các repo. Chọn một repo của Việc để viết hoặc sửa quy tắc.", { count: armedCount(rules) })}
+        </p>
+      )}
+      {inBoard && offer && (
+        <Alert data-testid="viec-convert-offer">
+          <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              {tr("Repo này còn bộ cột cũ của bảng ticket. Bảng Việc đang dùng bộ mẫu.")}
+              {notice && " " + tr("Tự chạy theo tracker của cột cũ không còn chạy: hãy viết quy tắc ở tiêu đề cột.")}
+            </span>
+            <Button size="xs" variant="outline" onClick={(e) => setConverting({ back: e.currentTarget })}>
+              {tr("Chuyển bộ cột cũ…")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {inBoard && !offer && notice && (
+        <Alert data-testid="viec-auto-notice">
+          <AlertDescription>{tr("Tự chạy theo tracker của cột cũ không còn chạy: hãy viết quy tắc ở tiêu đề cột.")}</AlertDescription>
+        </Alert>
+      )}
+      {inBoard && stripRules.length > 0 && (
+        <Surface as="section" aria-label={tr("Quy tắc của cột đã ẩn")} data-testid="viec-rules-hidden" className="grid gap-1.5 rounded-lg px-2.5 py-2 text-xs">
+          <b>{tr("Quy tắc của cột đã ẩn")}</b>
+          <span className="text-muted-foreground">{tr("Cột đang ẩn nhưng quy tắc của nó vẫn chạy khi bạn chuyển một Việc vào cột đó.")}</span>
+          {stripRules.map((r) => {
+            const name = columnName(colSet, r.status, tr);
+            return (
+              <span key={r.id} className="flex flex-wrap items-center gap-2">
+                <b>{name}</b>
+                <Badge variant={r.state === "armed" ? "busy" : r.state === "void" ? "error" : r.state === "stopped" ? "waiting" : "outline"}>
+                  {stateWord(r, tr)}
+                </Badge>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  data-testid={`viec-rule-open-${r.status}`}
+                  aria-label={tr("Quy tắc của cột {name}", { name })}
+                  onClick={(e) => openRule(r.status, e.currentTarget)}
+                >
+                  {tr("Quy tắc của cột…")}
+                </Button>
+              </span>
+            );
+          })}
+        </Surface>
+      )}
       {inBoard && board.loaded && noColumn.length > 0 && (
         // a Việc whose status has no column is not on the board: the list keeps it in reach (D19)
         <Alert data-testid="viec-hidden-line">
@@ -403,6 +527,7 @@ export function ViecView({
               <div key={s} role="region" aria-label={columnName(colSet, s, tr)} data-status={s} className="rounded-xl bg-card/60 p-1.5">
                 <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
                   <span className="min-w-0 truncate">{columnName(colSet, s, tr)}</span>
+                  {ruleHead(s, columnName(colSet, s, tr))}
                   <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
                 </h3>
                 {list.length === 0 && (
@@ -462,6 +587,28 @@ export function ViecView({
           // a link or an unlink changes the cost and the pull request of the Việc but not its `updated_at`: no id, so a card read on demand stays. A give that moved the Việc to Đang làm passes its id (the move changes `updated_at`); a give that moved nothing, a link and an unlink pass none. The cycle does not read it again; "Tải lại bảng Việc" does.
           onChanged={(id) => board.afterWrite(id)}
           returnTo={dlg.back}
+        />
+      )}
+      {writable && ruleDlg && (
+        <ColumnRuleBox
+          repo={prefs.repo}
+          status={ruleDlg.status}
+          name={columnName(colSet, ruleDlg.status, tr)}
+          api={rulesApi}
+          off={off}
+          retire={retire}
+          onClose={() => setRuleDlg(null)}
+          returnTo={ruleDlg.back}
+        />
+      )}
+      {writable && converting && (
+        <ColumnRulesConvert
+          repo={prefs.repo}
+          api={rulesApi}
+          off={off}
+          saveFramework={saveFramework}
+          onClose={() => setConverting(null)}
+          returnTo={converting.back}
         />
       )}
     </section>

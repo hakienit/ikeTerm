@@ -1,0 +1,341 @@
+// "Quy tắc của cột": the box of one status of the picked repo (docs/v1-8-column-rules-spec.md 3.9, 12.10 F2). The owner writes the rule, approves it and reads its
+// state and its latest refusal here. The host holds the rule; this box saves and approves it. The approval first turns off the old tracker timer of the repo
+// (`retire`, a save of the Desktop's file) and only then sends the approval with the hash the box showed: a save that fails sends nothing (AC19).
+import { useState } from "react";
+import { TriangleAlert } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { PickSelect } from "@/components/PickSelect";
+import { RunSettingsFields } from "@/components/RunSettingsFields";
+import { focusBack } from "@/components/viec/ViecDialogs";
+import {
+  PROMPT_MAX,
+  approveWhy,
+  customPermsNote,
+  formDirty,
+  formOf,
+  formProblems,
+  problemText,
+  promptBytes,
+  refusalLine,
+  ruleOf,
+  savePayload,
+  stateWord,
+  voidSentence,
+  type RuleForm,
+  type RuleStatus,
+} from "@/lib/columnRules";
+import type { ColumnRulesApi } from "@/lib/useColumnRules";
+import { tr } from "@/lib/i18n";
+import { asHostError } from "@/lib/viec";
+import { settingsErrors } from "@/lib/workflows";
+import { basename } from "@/lib/worktrees";
+
+type Step = "approve" | "delete" | null;
+
+/** The lines every approval says (3.4, R1, D4 of the parent): what a run does, what the approval does not bind, and the older Desktop. */
+export function ApproveLines({ repo, retiring }: { repo: string; retiring: boolean }) {
+  return (
+    <>
+      <span>
+        {tr(
+          "Mỗi lần bạn chuyển một Việc của repo {repo} vào cột của một quy tắc đã duyệt trên Desktop, host bắt đầu một lần chạy thật: sửa tệp và tốn tiền khi không ai xem.",
+          {
+            repo: basename(repo),
+          },
+        )}
+      </span>
+      <span>{tr("Giới hạn thời gian và chi phí áp dụng cho từng bước, không phải cả lần chạy: workflow nhiều bước nhân giới hạn lên.")}</span>
+      <span>{tr("Nút dừng việc tự chạy làm lần chạy nối với Việc dừng ở ranh giới giai đoạn thay vì kết thúc nó.")}</span>
+      <span>
+        {tr("Tệp agent của repo mà role nhắc tới (.claude/agents) không nằm trong phần được duyệt. Lần chạy làm việc ngay trong thư mục chính của repo.")}
+      </span>
+      <span>{tr("Chỉ việc bạn tự chuyển trên Desktop mới bắt đầu quy tắc: đóng Việc từ điện thoại hay đổi trạng thái trên tracker thì không.")}</span>
+      <span>{tr("Một Desktop bản cũ nối với host này vẫn có thể gõ sẵn chỉ dẫn vào tab bằng bộ đếm cũ của nó; host không thấy được máy đó.")}</span>
+      {retiring && <span>{tr("ikeTerm tắt tự chạy của các cột ticket cũ của repo này trước, rồi mới gửi lệnh duyệt.")}</span>}
+    </>
+  );
+}
+
+type Props = {
+  repo: string;
+  status: RuleStatus;
+  /** The column's name on this board. */
+  name: string;
+  api: ColumnRulesApi;
+  /** The host is not ready: nothing is written. */
+  off: boolean;
+  /** Saves the Desktop's file with `auto` off on every old column of the repo; absent when none is on. Rejects with the save's error. */
+  retire?: () => Promise<void>;
+  onClose: () => void;
+  returnTo?: HTMLElement | null;
+};
+
+export function ColumnRuleBox({ repo, status, name, api, off, retire, onClose, returnTo }: Props) {
+  const rule = api.rules ? ruleOf(api.rules, status) : null;
+  const [edits, setEdits] = useState<RuleForm | null>(null);
+  const [step, setStep] = useState<Step>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const form = edits ?? formOf(rule);
+  const change = (p: Partial<RuleForm>) => setEdits({ ...form, ...p });
+  const dirty = formDirty(form, rule);
+  const problems = formProblems(form, rule?.rule.limits?.maxBudgetUsd !== undefined);
+  // until every old folder is mapped to its repo the box cannot know whether an old timer is on: the approval waits (AC19)
+  const why = approveWhy(rule, dirty, tr) ?? (api.keysReady ? null : tr("Đang đọc cấu hình cột cũ…"));
+  const ready = api.rules !== null;
+  const flows = api.flows;
+  const stateLine = rule?.state === "void" ? voidSentence(rule.void, tr) : null;
+
+  async function act(f: () => Promise<unknown>, after?: () => void) {
+    setBusy(true);
+    setError(null);
+    try {
+      await f();
+      after?.();
+    } catch (e) {
+      setError(asHostError(e).message);
+    } finally {
+      setBusy(false);
+      setStep(null);
+    }
+  }
+  const save = () =>
+    act(
+      () => api.save(savePayload(form, repo, status, rule)),
+      () => setEdits(null),
+    );
+  async function approve() {
+    if (!rule || !api.keysReady) return;
+    const { id, approvalHash } = rule;
+    setBusy(true);
+    setError(null);
+    try {
+      if (retire) await retire();
+    } catch (e) {
+      // no approval is sent: the rule stays as it was and the next Duyệt repeats both
+      setError(tr("Chưa duyệt được vì không lưu được cấu hình cột cũ: {error}", { error: e instanceof Error ? e.message : String(e) }));
+      setBusy(false);
+      setStep(null);
+      return;
+    }
+    await act(() => api.approve(id, approvalHash));
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-xl" data-testid="viec-rule-box" {...focusBack(returnTo)}>
+        <DialogHeader>
+          <DialogTitle>{tr("Quy tắc của cột {name}", { name })}</DialogTitle>
+          <DialogDescription>
+            {tr(
+              "Khi bạn chuyển một Việc của repo {repo} vào cột này trên Desktop, host bắt đầu workflow dưới đây với chỉ dẫn của bạn và khóa của Việc. Host chỉ nhận khóa, không nhận chữ nào khác của Việc.",
+              { repo: basename(repo) },
+            )}
+            {status === "doing" && " " + tr("Việc bạn vừa giao tay rồi chuyển vào Đang làm không chạy quy tắc: thẻ ghi lý do.")}
+          </DialogDescription>
+        </DialogHeader>
+
+        {off && (
+          <Alert variant="warning" data-testid="viec-rule-not-ready">
+            <TriangleAlert />
+            <AlertDescription>{tr("Host chưa sẵn sàng. Chưa ghi được gì cho tới khi host trả lời.")}</AlertDescription>
+          </Alert>
+        )}
+        {api.error && (
+          <p role="alert" data-testid="viec-rule-read-error" className="text-xs break-words text-state-error">
+            {tr("Chưa đọc được quy tắc của cột: {error}", { error: api.error })}
+          </p>
+        )}
+        {!ready && !api.error && <p className="text-xs text-muted-foreground">{tr("Đang đọc…")}</p>}
+
+        {ready && (
+          <div className="grid gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                data-testid="viec-rule-state"
+                variant={rule?.state === "armed" ? "busy" : rule?.state === "void" ? "error" : rule?.state === "stopped" ? "waiting" : "outline"}
+              >
+                {stateWord(rule, tr)}
+              </Badge>
+              {stateLine && <span className="text-state-error">{stateLine}</span>}
+              {rule?.state === "stopped" && (
+                <span className="text-muted-foreground">{tr("Host đang dừng việc tự chạy: quy tắc không bắt đầu gì cho tới khi bật lại.")}</span>
+              )}
+            </div>
+            {rule?.refused && (
+              <span data-testid="viec-rule-refused" className="text-state-waiting">
+                {refusalLine(rule.refused.reason, tr)}
+              </span>
+            )}
+
+            <div className="grid gap-1.5">
+              <span className="font-semibold">{tr("Workflow")}</span>
+              <PickSelect
+                label={tr("Workflow")}
+                value={form.workflow}
+                onChange={(workflow) => change({ workflow })}
+                disabled={busy}
+                placeholder={flows === null ? tr("Đang đọc…") : tr("Chọn workflow")}
+                options={[
+                  ...(flows ?? []).map((w) => [w.id, w.name] as const),
+                  ...(flows?.some((w) => w.id === form.workflow) || !form.workflow ? [] : [[form.workflow, form.workflow] as const]),
+                ]}
+              />
+              {flows !== null && flows.length === 0 && <span className="text-state-waiting">{tr("Host này chưa có workflow nào.")}</span>}
+              {api.flowsError && <span className="text-state-error">{tr("Chưa đọc được danh sách workflow của host.")}</span>}
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="rule-prompt">{tr("Chỉ dẫn của bạn")}</Label>
+              <Textarea
+                id="rule-prompt"
+                size="sm"
+                value={form.prompt}
+                disabled={busy}
+                aria-invalid={problems.includes("prompt_empty") || problems.includes("prompt_long")}
+                onChange={(e) => change({ prompt: e.target.value })}
+              />
+              <span className="text-muted-foreground">
+                {tr("Chỉ dẫn được gửi nguyên văn, kèm khóa của Việc. {used}/{max} byte", { used: promptBytes(form.prompt), max: PROMPT_MAX })}
+              </span>
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="rule-per-hour">{tr("Số lần chạy tối đa mỗi giờ")}</Label>
+              <Input
+                id="rule-per-hour"
+                data-testid="rule-per-hour"
+                inputMode="numeric"
+                className="w-24"
+                value={form.perHour}
+                disabled={busy}
+                aria-invalid={problems.includes("per_hour")}
+                onChange={(e) => change({ perHour: e.target.value })}
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="rule-seconds">{tr("Giới hạn thời gian (giây, mỗi bước)")}</Label>
+              <Input
+                id="rule-seconds"
+                data-testid="rule-seconds"
+                inputMode="numeric"
+                className="w-24"
+                value={form.set.seconds}
+                disabled={busy}
+                aria-invalid={problems.includes("seconds") || problems.includes("settings")}
+                onChange={(e) => change({ set: { ...form.set, seconds: e.target.value } })}
+              />
+            </div>
+
+            <RunSettingsFields
+              set={form.set}
+              change={(p) => change({ set: { ...form.set, ...p }, ...(p.level ? { keepPerms: false } : {}) })}
+              errors={settingsErrors({ ...form.set, level: form.set.level || "read" })}
+            />
+            {customPermsNote(form, tr) && (
+              <span data-testid="rule-custom-perms" className="text-state-waiting">
+                {customPermsNote(form, tr)}
+              </span>
+            )}
+
+            {problems.length > 0 && edits !== null && (
+              <ul role="alert" data-testid="viec-rule-problems" className="grid gap-0.5 text-state-error">
+                {problems.map((p) => (
+                  <li key={p}>{problemText(p, tr)}</li>
+                ))}
+              </ul>
+            )}
+            {step === "approve" && (
+              <Alert variant="warning" data-testid="viec-rule-confirm-note">
+                <AlertDescription className="grid gap-1">
+                  <b>{tr("Duyệt quy tắc của cột {name}?", { name })}</b>
+                  <ApproveLines repo={repo} retiring={!!retire} />
+                </AlertDescription>
+              </Alert>
+            )}
+            {step === "delete" && (
+              <Alert variant="warning" data-testid="viec-rule-delete-note">
+                <AlertDescription className="grid gap-1">
+                  <b>{tr("Xóa quy tắc của cột {name}?", { name })}</b>
+                  <span>{tr("Quy tắc và việc duyệt của nó mất. Lần chạy đang chạy không bị dừng.")}</span>
+                </AlertDescription>
+              </Alert>
+            )}
+            {step === null && rule && why && <span className="text-muted-foreground">{why}</span>}
+          </div>
+        )}
+        {error && (
+          <p role="alert" data-testid="viec-rule-error" className="text-xs break-words text-state-error">
+            {error}
+          </p>
+        )}
+
+        <DialogFooter>
+          {step === null ? (
+            <>
+              <Button variant="ghost" onClick={onClose} disabled={busy}>
+                {tr("Đóng")}
+              </Button>
+              {ready && (
+                <>
+                  <Button
+                    variant="ghost"
+                    disabled={busy || off || !rule}
+                    title={rule ? undefined : tr("Chưa có quy tắc để xóa.")}
+                    data-testid="viec-rule-delete"
+                    onClick={() => setStep("delete")}
+                  >
+                    {tr("Xóa")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={busy || off || !rule || rule.state === "waiting"}
+                    title={rule?.state === "waiting" ? tr("Quy tắc chưa được duyệt.") : tr("Rút lại việc duyệt; bật lại là một lần duyệt mới.")}
+                    data-testid="viec-rule-disable"
+                    onClick={() => void act(() => api.disable(rule!.id))}
+                  >
+                    {tr("Tắt")}
+                  </Button>
+                  <Button variant="outline" disabled={busy || off || problems.length > 0 || !dirty} data-testid="viec-rule-save" onClick={() => void save()}>
+                    {tr("Lưu")}
+                  </Button>
+                  <Button disabled={busy || off || why !== null} title={why ?? undefined} data-testid="viec-rule-approve" onClick={() => setStep("approve")}>
+                    {tr("Duyệt")}
+                  </Button>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <Button variant="ghost" disabled={busy} onClick={() => setStep(null)}>
+                {tr("Quay lại")}
+              </Button>
+              {step === "approve" ? (
+                <Button autoFocus disabled={busy} data-testid="viec-rule-approve-confirm" onClick={() => void approve()}>
+                  {tr("Xác nhận duyệt")}
+                </Button>
+              ) : (
+                <Button
+                  autoFocus
+                  variant="destructive"
+                  disabled={busy}
+                  data-testid="viec-rule-delete-confirm"
+                  onClick={() => void act(() => api.remove(rule!.id), onClose)}
+                >
+                  {tr("Xác nhận xóa")}
+                </Button>
+              )}
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

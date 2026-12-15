@@ -3186,15 +3186,15 @@ export const en: Record<string, string> = {
     "This Task's workflow run is still going although the Task is closed. End the manual stage or stop the run in the Workflows screen.",
   // V1-7: the kill switch at the Desktop (docs/v1-7-kill-switch-spec.md 3.10)
   "Host đang dừng việc tự chạy": "This host has stopped automatic work",
-  "Host này không tự bắt đầu việc gì: quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord và bot hỏi đáp đều bị chặn. Việc bạn tự bấm ở máy tính vẫn chạy; lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại.":
-    "This host starts nothing by itself: monitor rules, extensions, approvals from the phone or Discord, and the bot's answers are all blocked. What you press yourself at the computer still runs; the monitors' fetch commands and pushes already approved still run; a run linked to a Task is not cancelled, it pauses at the stage boundary and goes on when automatic work is turned back on, unless the host restarts.",
+  "Host này không tự bắt đầu việc gì: quy tắc của monitor, quy tắc cột, extension, duyệt từ điện thoại hoặc Discord và bot hỏi đáp đều bị chặn. Việc bạn tự bấm ở máy tính vẫn chạy; lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại.":
+    "This host starts nothing by itself: monitor rules, column rules, extensions, approvals from the phone or Discord, and the bot's answers are all blocked. What you press yourself at the computer still runs; the monitors' fetch commands and pushes already approved still run; a run linked to a Task is not cancelled, it pauses at the stage boundary and goes on when automatic work is turned back on, unless the host restarts.",
   "Bật lại việc tự chạy": "Turn automatic work back on",
   "Host sẽ lại tự bắt đầu việc theo các quy tắc đã duyệt. Lần chạy đã bị dừng không tự chạy lại. Những thay đổi đã xếp hàng đề xuất không tự chạy; bạn duyệt từng cái.":
     "The host will start work by itself again under the rules you approved. A run that was stopped does not start again. Changes already queued as proposals do not run by themselves; you approve each one.",
   "Bật lại": "Turn on",
   "Dừng việc tự chạy": "Stop automatic work",
-  "Host sẽ dừng mọi việc tự chạy (quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp) và dừng các lần chạy chúng đã bắt đầu. Lần chạy bạn tự bấm vẫn chạy. Lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại.":
-    "The host will stop all automatic work (monitor rules, extensions, approvals from the phone or Discord, the bot's answers) and stop the runs they started. A run you started yourself keeps going. A run linked to a Task is not cancelled: it pauses at the stage boundary and continues when you turn automatic work back on.",
+  "Host sẽ dừng mọi việc tự chạy (quy tắc của monitor, quy tắc cột, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp) và dừng các lần chạy chúng đã bắt đầu. Lần chạy bạn tự bấm vẫn chạy. Lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại.":
+    "The host will stop all automatic work (monitor rules, column rules, extensions, approvals from the phone or Discord, the bot's answers) and stop the runs they started. A run you started yourself keeps going. A run linked to a Task is not cancelled: it pauses at the stage boundary and continues when you turn automatic work back on.",
   "Chưa đọc được trạng thái việc tự chạy: {why}": "Could not read the state of automatic work: {why}",
   "Quy tắc mất hiệu lực: host đã được rào, duyệt lại": "Rule void: the host is fenced now, approve it again",
   "Khi host không rào được lần chạy, một lần chạy có thể sửa tệp của chính host, tự đặt một quy tắc đã duyệt, bỏ trạng thái dừng rồi bật sandbox. Host không phân biệt được việc đó với bạn. Công tắc dừng và việc hủy hiệu lực chỉ bảo vệ host đã được rào từ đầu. Sau khi bật rào, xem lại mọi quy tắc đang bật.":
@@ -3242,4 +3242,113 @@ export const en: Record<string, string> = {
   "Không Việc nào đổi trạng thái. Bộ cột chỉ lưu trên máy Desktop này.": "No Task changes status. The column set is kept on this Desktop only.",
   "Quy tắc ở cột {statuses} vẫn chạy dù cột bị ẩn.": "The rule on {statuses} keeps running although the column is hidden.",
   "Không lưu được: {error}": "Could not save: {error}",
+  "Mỗi lần bạn chuyển một Việc của repo {repo} vào cột của một quy tắc đã duyệt trên Desktop, host bắt đầu một lần chạy thật: sửa tệp và tốn tiền khi không ai xem.":
+    "Each time you move a Task of repo {repo} into the column of an approved rule on the Desktop, the host starts a real run: it edits files and costs money while nobody watches.",
+  "Giới hạn thời gian và chi phí áp dụng cho từng bước, không phải cả lần chạy: workflow nhiều bước nhân giới hạn lên.":
+    "The time and cost limits apply to each step, not to the whole run: a workflow with many steps multiplies them.",
+  "Nút dừng việc tự chạy làm lần chạy nối với Việc dừng ở ranh giới giai đoạn thay vì kết thúc nó.":
+    "The stop for automatic work pauses a run linked to a Task at a stage boundary instead of ending it.",
+  "Tệp agent của repo mà role nhắc tới (.claude/agents) không nằm trong phần được duyệt. Lần chạy làm việc ngay trong thư mục chính của repo.":
+    "The repo's agent files that a role names (.claude/agents) are not part of the approval. The run works in the repo's main folder itself.",
+  "Chỉ việc bạn tự chuyển trên Desktop mới bắt đầu quy tắc: đóng Việc từ điện thoại hay đổi trạng thái trên tracker thì không.":
+    "Only a move you make yourself on the Desktop starts a rule: closing a Task from the phone or a status change on the tracker does not.",
+  "Một Desktop bản cũ nối với host này vẫn có thể gõ sẵn chỉ dẫn vào tab bằng bộ đếm cũ của nó; host không thấy được máy đó.":
+    "An older Desktop connected to this host may still type an instruction into a tab with its old timer; the host cannot see that machine.",
+  "ikeTerm tắt tự chạy của các cột ticket cũ của repo này trước, rồi mới gửi lệnh duyệt.":
+    "ikeTerm first turns off the automatic run of this repo's old ticket columns, then sends the approval.",
+  "Chưa duyệt được vì không lưu được cấu hình cột cũ: {error}": "Not approved: the old column settings could not be saved: {error}",
+  "Quy tắc của cột {name}": "Rule of the {name} column",
+  "Khi bạn chuyển một Việc của repo {repo} vào cột này trên Desktop, host bắt đầu workflow dưới đây với chỉ dẫn của bạn và khóa của Việc. Host chỉ nhận khóa, không nhận chữ nào khác của Việc.":
+    "When you move a Task of repo {repo} into this column on the Desktop, the host starts the workflow below with your instruction and the Task's key. The host receives only the key, no other text of the Task.",
+  "Việc bạn vừa giao tay rồi chuyển vào Đang làm không chạy quy tắc: thẻ ghi lý do.":
+    "A Task you just gave by hand and then moved into In progress does not run the rule: the card says why.",
+  "Host chưa sẵn sàng. Chưa ghi được gì cho tới khi host trả lời.": "The host is not ready. Nothing can be written until the host answers.",
+  "Chưa đọc được quy tắc của cột: {error}": "Could not read the column rules: {error}",
+  "Host đang dừng việc tự chạy: quy tắc không bắt đầu gì cho tới khi bật lại.":
+    "The host has stopped automatic work: the rule starts nothing until it is turned back on.",
+  "Chọn workflow": "Pick a workflow",
+  "Host này chưa có workflow nào.": "This host has no workflow yet.",
+  "Chỉ dẫn của bạn": "Your instruction",
+  "Chỉ dẫn được gửi nguyên văn, kèm khóa của Việc. {used}/{max} byte": "The instruction is sent as written, with the Task's key. {used}/{max} bytes",
+  "Số lần chạy tối đa mỗi giờ": "Most runs per hour",
+  "Duyệt quy tắc của cột {name}?": "Approve the rule of the {name} column?",
+  "Xóa quy tắc của cột {name}?": "Delete the rule of the {name} column?",
+  "Quy tắc và việc duyệt của nó mất. Lần chạy đang chạy không bị dừng.": "The rule and its approval are lost. A run that is going is not stopped.",
+  "Chưa có quy tắc để xóa.": "There is no rule to delete.",
+  "Quy tắc chưa được duyệt.": "The rule is not approved.",
+  "Rút lại việc duyệt; bật lại là một lần duyệt mới.": "Withdraws the approval; turning it on again is a new approval.",
+  "Xác nhận duyệt": "Confirm approval",
+  "Xác nhận xóa": "Confirm delete",
+  "Chuyển bộ cột cũ của repo {name}": "Convert the old columns of repo {name}",
+  "Chưa duyệt được vì không lưu được cấu hình cột: {error}": "Not approved: the column settings could not be saved: {error}",
+  "Mỗi cột cũ được xử lý một lần, bạn xem từng cột trước khi xác nhận. Tracker không còn tự khởi chạy việc nào.":
+    "Each old column is handled once and you see each one before you confirm. The tracker no longer starts anything by itself.",
+  "Cột cũ": "Old column",
+  "Điều xảy ra": "What happens",
+  "Tự chạy theo tracker": "Automatic run by the tracker",
+  "Quy tắc từ cột {name}": "Rule from column {name}",
+  "Trạng thái của quy tắc": "Status of the rule",
+  "Trạng thái của quy tắc từ cột {name}": "Status of the rule from column {name}",
+  "Bỏ qua cột này": "Skip this column",
+  "Chọn quyền của lần chạy.": "Pick what the run may do.",
+  "Xác nhận chuyển": "Confirm conversion",
+  "{count} quy tắc cột đang bật ở các repo. Chọn một repo của Việc để viết hoặc sửa quy tắc.":
+    "{count} column rule is on across repos. Pick a Task repo to write or edit rules.|{count} column rules are on across repos. Pick a Task repo to write or edit rules.",
+  "Repo này còn bộ cột cũ của bảng ticket. Bảng Việc đang dùng bộ mẫu.": "This repo still has an old ticket column set. The Task board uses the starter set.",
+  "Tự chạy theo tracker của cột cũ không còn chạy: hãy viết quy tắc ở tiêu đề cột.":
+    "The old columns' automatic run by the tracker no longer runs: write a rule at the column header.",
+  "Chuyển bộ cột cũ…": "Convert the old columns…",
+  "Quy tắc của cột đã ẩn": "Rules of hidden columns",
+  "Cột đang ẩn nhưng quy tắc của nó vẫn chạy khi bạn chuyển một Việc vào cột đó.": "The column is hidden but its rule still runs when you move a Task into it.",
+  "Quy tắc của cột…": "Column rule…",
+  "Chưa có quy tắc": "No rule yet",
+  "Đang bật": "On",
+  "Mất hiệu lực": "Void",
+  "Host đang dừng": "Host stopped",
+  "Chưa duyệt": "Not approved",
+  "Quy tắc mất hiệu lực: workflow hoặc role của nó đã đổi từ lúc duyệt, duyệt lại":
+    "The rule is void: its workflow or a role changed since the approval, approve again",
+  "Quy tắc mất hiệu lực: quy tắc đã đổi từ lúc duyệt, duyệt lại": "The rule is void: it changed since the approval, approve again",
+  "quy tắc mất hiệu lực": "the rule is void",
+  "quy tắc chưa được duyệt": "the rule is not approved",
+  "host đang dừng việc tự chạy": "the host has stopped automatic work",
+  "host chưa được rào và bạn chưa cho phép chạy không rào": "the host is not fenced and you have not allowed unfenced runs",
+  "hết lượt trong giờ": "no runs left this hour",
+  "Việc này vừa được giao tay": "this Task was just given by hand",
+  "Việc này đang có lần chạy": "this Task already has a run going",
+  "thư mục đang có lần chạy khác": "another run is going in the folder",
+  "Việc đã đổi repo hoặc chưa có repo": "the Task changed repo or has none",
+  "khóa ghi kiểm toán chưa dùng được": "the audit key cannot be used yet",
+  "host đang tắt": "the host is shutting down",
+  "host không bắt đầu được lần chạy": "the host could not start the run",
+  "Quy tắc không chạy: {reason}": "The rule did not run: {reason}",
+  "Chọn một workflow của host.": "Pick a workflow of the host.",
+  "Nhập chỉ dẫn cho lần chạy.": "Enter an instruction for the run.",
+  "Chỉ dẫn tối đa {max} byte.": "The instruction is at most {max} bytes.",
+  "Số lần chạy mỗi giờ từ 1 đến {max}.": "Runs per hour: 1 to {max}.",
+  "Kiểm lại lệnh được chạy, số lượt và thời gian.": "Check the allowed commands, the turns and the time.",
+  "Lưu quy tắc trước khi duyệt.": "Save the rule before approving.",
+  "Lưu thay đổi trước khi duyệt.": "Save the changes before approving.",
+  "Chọn quyền của lần chạy trước khi duyệt.": "Pick what the run may do before approving.",
+  "Cần giới hạn thời gian hoặc chi phí trước khi duyệt.": "A time or cost limit is needed before approving.",
+  "Thành quy tắc cột: bạn viết chỉ dẫn, chọn quyền, giới hạn và số lần chạy mỗi giờ.":
+    "Becomes a column rule: you write the instruction and pick the permissions, the limits and the runs per hour.",
+  "Thành quy tắc cột nếu bạn chọn một trạng thái; cột không có vai trò Chưa giao, Đang làm hay Chờ duyệt. Trạng thái tracker cũ không dùng.":
+    "Becomes a column rule if you pick a status; the column has no role of To do, In progress or In review. The old tracker statuses are not used.",
+  "Không chuyển: host không có workflow chủ trì để bắt đầu. Bạn tự làm quy tắc cho nó.":
+    "Not converted: the host has no lead workflow to start. Make a rule for it by hand.",
+  "Không chuyển: host không gõ chỉ dẫn vào tab.": "Not converted: the host does not type an instruction into a tab.",
+  "Không chuyển: host không có workflow này. Bạn tự làm quy tắc cho nó.": "Not converted: the host does not have this workflow. Make a rule for it by hand.",
+  "chặng của job cũ không chuyển": "the stage of the old job is not converted",
+  "số lần chạy cùng lúc không chuyển; số lần mỗi giờ và một lần chạy một lúc trong thư mục thay nó":
+    "the number of runs at once is not converted; the runs per hour and one run at a time in the folder replace it",
+  "trạng thái tracker không chuyển; tracker không còn tự khởi chạy việc nào":
+    "the tracker statuses are not converted; the tracker no longer starts anything by itself",
+  "Đang đọc cấu hình cột cũ…": "Reading the old column settings…",
+  "Chưa đọc được danh sách workflow của host.": "Could not read the host's workflow list.",
+  "Chưa đọc được danh sách workflow của host. Đóng rồi thử lại.": "Could not read the host's workflow list. Close and try again.",
+  "Nhập giới hạn thời gian của mỗi bước, từ 10 đến 7200 giây.": "Enter the time limit of each step, 10 to 7200 seconds.",
+  "Giới hạn thời gian (giây, mỗi bước)": "Time limit (seconds, per step)",
+  "Quyền hiện tại: Tùy chỉnh. Duyệt sẽ duyệt đúng quyền host đang giữ; chọn một mức bên dưới để thay.":
+    "Current permissions: Custom. Approving approves the permissions the host holds; pick a level below to replace them.",
 };

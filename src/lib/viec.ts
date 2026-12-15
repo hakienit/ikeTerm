@@ -4,6 +4,7 @@
 // Every user-facing text is in the component; this file returns codes, except the six status words (a key of the English table).
 // the one shape of a line of the host log lives with the timeline that reads it (a type only: erased, so node runs this file without React)
 import type { LogEvent } from "../components/HostTimelineView.tsx";
+import type { RuleReason } from "./columnRules.ts";
 import type { ExecutionObserved, GateKind, GateState, PlanState, StageState, TaskObserved } from "./tasks.ts";
 import type { RunState } from "./workflows.ts";
 
@@ -54,7 +55,17 @@ export type ItemRunBrief = {
   endedAt: string | null;
 };
 export type ItemNewest = { task: string; state: TaskObserved; createdAt: string; execution: ItemRunBrief | null; run: { id: string; state: RunState } | null };
-export type ItemCard = { item: WorkItem; newest: ItemNewest | null; linked: number; needsYou: boolean; why: ItemNeed[]; cost: ItemCost; pr: string | null };
+export type ItemCard = {
+  item: WorkItem;
+  newest: ItemNewest | null;
+  linked: number;
+  needsYou: boolean;
+  why: ItemNeed[];
+  cost: ItemCost;
+  pr: string | null;
+  /** The reason word of the latest refused column-rule trigger of this Việc, while it is still at the revision of that move (V1-8, Q31); absent on a host without the cap. */
+  ruleRefused?: RuleReason;
+};
 export type ItemBoardOk = { cards: ItemCard[]; next?: string };
 export type ItemListOk = { items: WorkItem[]; next?: string };
 export type ItemOk = { item: WorkItem };

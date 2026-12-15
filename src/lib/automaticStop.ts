@@ -78,7 +78,7 @@ export function words(tr: Tr) {
   return {
     title: tr("Host đang dừng việc tự chạy"),
     body: tr(
-      "Host này không tự bắt đầu việc gì: quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord và bot hỏi đáp đều bị chặn. Việc bạn tự bấm ở máy tính vẫn chạy; lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại.",
+      "Host này không tự bắt đầu việc gì: quy tắc của monitor, quy tắc cột, extension, duyệt từ điện thoại hoặc Discord và bot hỏi đáp đều bị chặn. Việc bạn tự bấm ở máy tính vẫn chạy; lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy; lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại, trừ khi host khởi động lại.",
     ),
     rearm: tr("Bật lại việc tự chạy"),
     /** The re-arm's confirm; the clause about paused linked runs is left out when there are none. */
@@ -94,7 +94,7 @@ export function words(tr: Tr) {
     rearmOk: tr("Bật lại"),
     stop: tr("Dừng việc tự chạy"),
     stopText: tr(
-      "Host sẽ dừng mọi việc tự chạy (quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp) và dừng các lần chạy chúng đã bắt đầu. Lần chạy bạn tự bấm vẫn chạy. Lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại.",
+      "Host sẽ dừng mọi việc tự chạy (quy tắc của monitor, quy tắc cột, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp) và dừng các lần chạy chúng đã bắt đầu. Lần chạy bạn tự bấm vẫn chạy. Lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại.",
     ),
     stopOk: tr("Dừng"),
     cancel: tr("Hủy"),

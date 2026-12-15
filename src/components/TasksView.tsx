@@ -28,6 +28,7 @@ import { useViecCaps, useViecConsumer, useViecPrefs } from "@/lib/useViec";
 import { ViecView } from "@/components/viec/ViecView";
 import { ViecColumnsDialog } from "@/components/viec/ViecColumnsDialog";
 import { setFor, withSet, type ViecColumn } from "@/lib/viecColumns";
+import { useColumnRules } from "@/lib/useColumnRules";
 import type { HostStatus } from "@/types";
 import { invoke } from "@tauri-apps/api/core";
 import { ImportDialog, type ImportRow } from "@/components/viec/ViecDialogs";
@@ -208,6 +209,8 @@ export function TasksView({
       live = false;
     };
   }, [caps]);
+  // The column rules of the picked repo, read once here: the board shows them at the column headers and the column editor names the ones a hide would leave.
+  const rulesApi = useColumnRules({ cap: columnCap && viec, repo: prefs.repo, boards: framework.boards });
   // chosen once, while caps may still be unknown: the saved value decides; with none, the board when this Desktop remembers a host with Việc
   const [layout, setLayout] = useState<"list" | "board">(() => {
     try {
@@ -615,7 +618,9 @@ export function TasksView({
             prefs={prefs}
             setPrefs={setPrefs}
             framework={framework}
+            saveFramework={onSaveFramework}
             columnCap={columnCap}
+            rulesApi={rulesApi}
             onEditColumns={columnCap ? (back) => setEditingViec({ back }) : undefined}
             loose={<LooseSessions loose={loose} toLink={toLink} idOf={idOf} onLink={onLink} viec />}
           />
@@ -767,7 +772,7 @@ export function TasksView({
         <ViecColumnsDialog
           repo={prefs.repo}
           set={setFor(framework.viecColumns, prefs.repo)}
-          ruleStatuses={[]}
+          ruleStatuses={(rulesApi.rules ?? []).map((r) => r.status)}
           returnTo={editingViec.back}
           onClose={() => setEditingViec(null)}
           onSave={(set: ViecColumn[]) =>

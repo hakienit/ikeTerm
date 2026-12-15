@@ -129,6 +129,8 @@ eq(sweepExpired(0, SWEEP_LIMIT_MS - 1), false, "not yet");
 eq(sweepExpired(0, SWEEP_LIMIT_MS), true, "five minutes");
 eq(words(vi).sweepLate, "host chưa báo xong việc dừng sau 5 phút", "late words");
 eq(w.body.includes("lệnh lấy dữ liệu của monitor và push đã duyệt vẫn chạy"), true, "what still runs");
+eq(w.body.includes("quy tắc của monitor, quy tắc cột, extension"), true, "the banner names column rules (V1-8, AC36)");
+eq(w.stopText.includes("(quy tắc của monitor, quy tắc cột, extension,"), true, "the confirm names column rules (V1-8, AC36)");
 eq(w.unreadable("x"), "Chưa đọc được trạng thái việc tự chạy: x", "read error line");
 eq(words(en).stop, "Stop automatic work", "English stop label");
 console.log("automaticStop ok");

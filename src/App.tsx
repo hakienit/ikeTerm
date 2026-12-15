@@ -112,6 +112,7 @@ import {
   type LoadedConfig,
   type PastSession,
   type ClaudeAccount,
+  type HostStatus,
   type Preset,
   type RepoScripts,
   type Snippet,
@@ -1100,16 +1101,36 @@ export default function App() {
   const [closingJob, setClosingJob] = useState<string | null>(null);
   // Columns that act by themselves when the tracker moves a ticket into their statuses. Tickets are read only while one asks for it.
   const anyAutoColumn = Object.values(framework.boards ?? {}).some((cols) => cols.some((c) => c.auto));
+  // The old timer runs only while this machine's host is up and lists no column rules (V1-8, 12.1 decision 7). A host that holds the rules starts runs
+  // itself; one that is down, or was seen holding them in this session, may still hold them, so the Desktop never types by its own timer then.
+  // `host_status` is read on mount and again when the host is recovered (`hostEpoch`).
+  const [hostRules, setHostRules] = useState<{ up: boolean; cap: boolean | null } | null>(null);
+  const seenRules = useRef(false);
+  useEffect(() => {
+    let live = true;
+    invoke<HostStatus>("host_status").then(
+      (s) => {
+        if (!live) return;
+        if (s.columnRules === true) seenRules.current = true;
+        setHostRules({ up: s.mode === "host", cap: s.columnRules ?? false });
+      },
+      () => live && setHostRules({ up: false, cap: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [hostEpoch]);
+  const timerOn = hostRules?.up === true && hostRules.cap === false && !seenRules.current;
   const autoRead = useTickets({
     repos: recent,
     jira: config?.jira ?? null,
     scope: "assigned",
-    active: anyAutoColumn,
+    active: anyAutoColumn && timerOn,
     monitors: monitors.monitors,
     lastRun: monitors.lastRun,
   });
   useEffect(() => {
-    if (!anyAutoColumn) return;
+    if (!anyAutoColumn || !timerOn) return;
     const now = peekAssigns();
     const seen: Record<string, string> = {};
     for (const t of autoRead.tickets) {
