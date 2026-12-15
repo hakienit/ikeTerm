@@ -1181,6 +1181,33 @@ test("a given card is imported in Chưa giao with its repo and linked to its Lư
 });
 
 test("the ticket columns stay editable on a host with Việc", async ({ page }) => {
+  // V1-8 (AC33): on a host with the cap `column_rules` "Cột ticket…" opens the editor of the repo picked on the Việc board, not the old dialog
+  await openViec(page, {
+    viec: { cards: [card("wi-a", "todo", { repo: "/r/app" }), card("wi-o", "todo", { repo: "/r/other" })] },
+    columnRules: true,
+    rules: [],
+    exec: gh,
+    recent: ["/r/app", "/r/other"],
+  } as any);
+  await page.getByRole("group", { name: "Ticket hay Việc" }).getByRole("button", { name: "Ticket", exact: true }).click();
+  const aside = page.getByRole("complementary", { name: "Bộ lọc ticket" });
+  await expect(aside.getByRole("button", { name: "Cột…", exact: true })).toHaveCount(0);
+  const columns = aside.getByRole("button", { name: "Cột ticket…", exact: true });
+  // no repo is picked on the board (Mọi repo): there is nothing to edit
+  await expect(columns).toBeDisabled();
+  // the repo picked on the board, not the ticket list's own folder picker, is the one edited
+  await page.getByRole("group", { name: "Ticket hay Việc" }).getByRole("button", { name: "Việc", exact: true }).click();
+  await pick(view(page).getByLabel("Repo của Việc"), /other/);
+  await page.getByRole("group", { name: "Ticket hay Việc" }).getByRole("button", { name: "Ticket", exact: true }).click();
+  await expect(columns).toBeEnabled();
+  await columns.click();
+  const dialog = page.getByRole("dialog", { name: "Cột của repo other" });
+  await expect(dialog.getByRole("textbox", { name: "Tên cột Đang làm" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Khôi phục bộ mẫu" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Thêm cột" })).toHaveCount(0);
+});
+
+test("the ticket columns keep the old dialog on a host with Việc and no column rules", async ({ page }) => {
   // two open repos: "Cột ticket…" needs one picked
   await openViec(page, { viec: { cards: [card("wi-a", "todo")] }, exec: gh, recent: ["/r/app", "/r/other"] } as any);
   await page.getByRole("group", { name: "Ticket hay Việc" }).getByRole("button", { name: "Ticket", exact: true }).click();

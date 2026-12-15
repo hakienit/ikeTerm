@@ -53,6 +53,31 @@ export type Fake = {
   worktreeError?: string;
   /** V1-5: the host lists the cap `wfrun.item`: `host_status` answers `itemStart` with it (absent: false). */
   hostItemStart?: boolean;
+  /**
+   * V1-8 (docs/v1-8-column-rules-spec.md 12.4): the host lists the cap `column_rules`. `host_status` answers `columnRules` with it: `null` while `hostDown`,
+   * else this value (absent: false, so every spec that drives the tracker timer on an up mock host keeps the old timer).
+   */
+  columnRules?: boolean;
+  /**
+   * V1-8: the column rules the host holds (the `ColumnRule` shape of `src/lib/columnRules.ts`; `id`, `state`, `approvalHash` may be left out). Absent: none
+   * (`host_column_rule_list` answers `null` only on a host without the cap, 12.4). A rule seeded `state: "armed"` is approved at its body as it is; a body
+   * changed afterwards in place (a test's `page.evaluate` on `__fake.state.rules[i]`, a `column_rule.save`) makes it `void` (`void: "rule"`). `approvalHash` is
+   * recomputed from the body at every answer, so an approval that carries an older hash is refused `invalid_args`. A seeded `void` (`"fence"`, or `"rule"`
+   * with `state: "armed"`) is kept until the next approval lifts it. `setFake` replaces the whole array: it forgets what was approved.
+   */
+  rules?: any[];
+  /** V1-8: `host_column_rule_list` throws this every time until the test clears it (a dev build reads twice, so a once-only failure would not hold). */
+  ruleListFail?: { code: string; message: string } | null;
+  /** V1-8: an armed rule answers `state: "stopped"` (the host is stopped, V1-7). */
+  rulesStopped?: boolean;
+  /** V1-8: by command name (`host_column_rule_save`, `_approve`, `_disable`, `_delete`): the next call throws this, once (the list: `ruleListFail`). */
+  ruleFail?: Record<string, { code: string; message: string }>;
+  /** V1-8: every `host_column_rule_save` and `_approve` waits this many ms before it answers (a test that acts while one is going). */
+  ruleDelayMs?: number;
+  /** V1-8: what `repo_main_worktree` answers by path (`null`: outside a repo); a path not named here is its own main worktree. */
+  mainWorktrees?: Record<string, string | null>;
+  /** V1-8: each body a column-rule write sent, in order, with the command's name (also in `calls`, with the file saves between them). */
+  columnRuleSent?: { cmd: string; body: any }[];
   executions?: Record<string, any[]>;
   /** What `host_connect` answers by host id; a host not named here connects. */
   hostConn?: Record<string, Record<string, unknown>>;
@@ -277,7 +302,7 @@ export type Fake = {
    * object to `setFake` (a shallow assign) or a patch to `setViec`.
    */
   viec?: {
-    /** ItemCard[]: `host_item_board { status?, limit = 50, before? }` answers the cards of that status, in array order, after the card `before`. */
+    /** ItemCard[]: `host_item_board { status?, limit = 50, before? }` answers the cards of that status, in array order, after the card `before`. V1-8: a card may hold `ruleRefused` (a reason word of `RuleReason`), passed through as it is. */
     cards: any[];
     /** Every board and list page is cut after this many cards, with `next` = the last id. */
     cut?: number;
@@ -634,8 +659,106 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return { status: "ok", rows: 0, unchained: 0, ranges: [], limits: [], flag: { tamperEvident: true, reasons: [], keyKind: "keychain" } };
       },
     };
+    // V1-8: the column rules of this machine's host (12.4). A host without the cap refuses the writes `host_too_old` and answers the list `null`.
+    let ruleSeq = 0;
+    const ruleBody = (r: any) => JSON.stringify([r.repo, r.status, r.workflow, r.prompt, r.rule]);
+    /** The rule as the host answers it: the hash of what an approval would bind now, and its state from what was approved. */
+    const ruleOut = (r: any) => {
+      r.id ||= `cr-${++ruleSeq}`;
+      r.createdAt ||= "2026-12-14T09:00:00Z";
+      if (r.state === "armed" && r.approvedBody === undefined) r.approvedBody = ruleBody(r);
+      const hash = ruleBody(r);
+      const out: any = { ...clone(r), approvalHash: hash };
+      delete out.approvedBody;
+      if (r.approvedBody === undefined) {
+        out.state = r.void ? "void" : "waiting";
+      } else if (r.void) {
+        out.state = "void";
+      } else if (r.approvedBody !== hash) {
+        out.state = "void";
+        out.void = "rule";
+      } else {
+        out.state = state.rulesStopped ? "stopped" : "armed";
+        delete out.void;
+      }
+      return out;
+    };
+    const ruleGate = (cmd: string) => {
+      if (!state.columnRules) throw err("host_too_old", "this host has no column rules");
+      if (state.ruleFail?.[cmd]) {
+        const e = state.ruleFail[cmd];
+        delete state.ruleFail[cmd];
+        throw e;
+      }
+    };
+    const ruleSent = (cmd: string, body: any) => (state.columnRuleSent ??= []).push({ cmd, body: clone(body) });
+    const ruleWait = async () => state.ruleDelayMs && new Promise((r) => setTimeout(r, state.ruleDelayMs));
+    const ruleById = (id: string) => {
+      const r = (state.rules ?? []).find((x: any) => x.id === id);
+      if (!r) throw err("not_found", `no rule ${id}`);
+      return r;
+    };
+    const ruleHandlers: Record<string, (a: any) => unknown> = {
+      host_column_rule_list: (a) => {
+        if (!state.columnRules) return null;
+        if (state.ruleListFail) throw state.ruleListFail;
+        const repo = A(a).repo;
+        return { rules: (state.rules ?? []).filter((r: any) => !repo || r.repo === repo).map(ruleOut) };
+      },
+      host_column_rule_save: async (a) => {
+        ruleGate("host_column_rule_save");
+        const body = A(a);
+        ruleSent("host_column_rule_save", body);
+        await ruleWait();
+        const rules = (state.rules ??= []);
+        const old = body.id ? rules.find((r: any) => r.id === body.id) : undefined;
+        if (!old && rules.some((r: any) => r.repo === body.repo && r.status === body.status)) throw err("invalid_args", "đã có quy tắc cho cột này");
+        const mine = { repo: body.repo, status: body.status, workflow: body.workflow, prompt: body.prompt, rule: body.rule };
+        if (old) {
+          ruleOut(old);
+          Object.assign(old, mine);
+        } else {
+          rules.push({ ...mine, id: "", state: "waiting" });
+        }
+        return { rule: ruleOut(old ?? rules[rules.length - 1]) };
+      },
+      host_column_rule_approve: async (a) => {
+        ruleGate("host_column_rule_approve");
+        ruleSent("host_column_rule_approve", A(a));
+        await ruleWait();
+        const r = ruleById(A(a).id);
+        if (!r.rule?.permissions) throw err("invalid_args", "quy tắc chưa có quyền");
+        if (!r.rule.limits?.maxSeconds && !r.rule.limits?.maxBudgetUsd) throw err("invalid_args", "quy tắc cần giới hạn thời gian hoặc chi phí");
+        if (A(a).approvalHash !== ruleBody(r)) throw err("invalid_args", "quy tắc đã đổi từ lúc bạn xem, hãy xem lại rồi duyệt");
+        r.approvedBody = ruleBody(r);
+        r.approvedAt = "2026-12-14T10:00:00Z";
+        r.state = "armed";
+        delete r.void;
+        return { rule: ruleOut(r) };
+      },
+      host_column_rule_disable: (a) => {
+        ruleGate("host_column_rule_disable");
+        ruleSent("host_column_rule_disable", A(a));
+        const r = ruleById(A(a).id);
+        delete r.approvedBody;
+        delete r.approvedAt;
+        delete r.void;
+        r.state = "waiting";
+        return { rule: ruleOut(r) };
+      },
+      host_column_rule_delete: (a) => {
+        ruleGate("host_column_rule_delete");
+        ruleSent("host_column_rule_delete", A(a));
+        ruleById(A(a).id);
+        state.rules = state.rules.filter((r: any) => r.id !== A(a).id);
+        return null;
+      },
+      // the main worktree of a path as the host stores a Việc's repo (12.4); a path outside a repo answers null
+      repo_main_worktree: (a) => (state.mainWorktrees && a.path in state.mainWorktrees ? state.mainWorktrees[a.path] : a.path),
+    };
     const handlers: Record<string, (args: any) => unknown> = {
       ...viecHandlers,
+      ...ruleHandlers,
       load_config: () => ({
         presets: state.presets,
         worktreePostCreate: state.worktreePostCreate,
@@ -1192,6 +1315,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           reason: state.hostDown ?? null,
           workflows: state.hostWorkflows ?? false,
           itemStart: !!state.hostItemStart,
+          columnRules: state.hostDown ? null : (state.columnRules ?? false),
           api: !!state.api,
           sessions: state.hostSessions ?? [],
         };

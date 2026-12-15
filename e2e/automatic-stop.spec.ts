@@ -188,7 +188,7 @@ test.describe("AC27 and AC41: the banner", () => {
   test("the banner says what is blocked, what still runs, and that a linked run waits and goes on after re-arm", async ({ page }) => {
     await boot(page, { automatic: { local: stopped() } });
     const banner = (await runsView(page)).getByTestId("automatic-stop-banner");
-    await expect(banner).toContainText("quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord và bot hỏi đáp đều bị chặn");
+    await expect(banner).toContainText("quy tắc của monitor, quy tắc cột, extension, duyệt từ điện thoại hoặc Discord và bot hỏi đáp đều bị chặn");
     await expect(banner).toContainText(WORDS.still);
     await expect(banner).toContainText(WORDS.fetch);
     // AC41 / P2b: the full linked-run words of 3.10, ending with the restart clause
@@ -333,7 +333,7 @@ test.describe("AC27: the stop at the Desktop (D10)", () => {
     await view.getByTestId("automatic-stop").click();
     const text = await confirm(page, "Hủy");
     expect(text).toContain("Dừng việc tự chạy");
-    expect(text).toContain("Host sẽ dừng mọi việc tự chạy (quy tắc của monitor, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp)");
+    expect(text).toContain("Host sẽ dừng mọi việc tự chạy (quy tắc của monitor, quy tắc cột, extension, duyệt từ điện thoại hoặc Discord, bot hỏi đáp)");
     expect(text).toContain("Lần chạy bạn tự bấm vẫn chạy. Lần chạy nối với một Việc không bị hủy, dừng ở ranh giới giai đoạn, chạy tiếp khi bật lại.");
     expect(await callsTo(page, "automatic_stop")).toHaveLength(0);
     await expect(view.getByTestId("automatic-stop-banner")).toHaveCount(0);
