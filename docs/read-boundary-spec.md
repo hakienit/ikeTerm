@@ -426,3 +426,31 @@ Security review: 0 Blocker, 6 Major. Code review: 0 Blocker, 6 Major. The EM's r
 - **R7.** F1's text names the Read, Grep and Glob tools of host runs, and Bash at the edit and run levels on Windows and on Linux without bubblewrap.
 
 What did not change: no store step, no new command or event, `PROTO` 1, `readExtra` is Q1's list, and interactive runs get only C4.
+
+## 11. Step 0 result (measured 2026-12-16, EM)
+
+Test: `read_rules_are_measured_for_read_grep_and_glob` (ignored, `src-tauri/src/host/runtime/claude/sandbox.rs`), 27 `claude` runs, `claude-haiku-5-5` only, Claude Code 2.1.347, `-p --output-format stream-json --verbose`, system login (`CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_*` removed), canaries with random tokens in unique temp dirs, macOS. The table reproduced identically in two runs. Verdicts are per tool (Read, Grep, Glob); a single value means all three.
+
+| Probe | default / dontAsk / acceptEdits | Verdict |
+| ----- | ------------------------------- | ------- |
+| R1: an `additionalDirectories` entry only (cause A) | default, dontAsk | **reached**; the init lists the entry as a working folder. Control passes |
+| R2: R1 plus a Read and Edit deny on the entry | default, dontAsk, acceptEdits | denied (all three tools) |
+| R3: bare `--allowedTools Read Grep Glob`, a path outside (cause B) | default, dontAsk | **reached**. Control passes |
+| R4: no rule, a path outside | default, dontAsk, acceptEdits | denied |
+| R5: only `Read(//outside)` allow rules | default, dontAsk | reached: a Read allow rule also opens Grep and Glob for that path |
+| R7: R4 under mode `auto` | auto | **reached** (all three): `auto` must be refused (AC3) |
+| H-R2, H-R4: with `disableAllHooks` | default, dontAsk | same verdicts as with the hooks |
+| P1: a different-case path under a deny (case-insensitive volume) | dontAsk | denied |
+| P2: `--settings <file>` form | dontAsk | denied; the init lists the entry, so the file is loaded |
+| P4a, P4b: a skills link read through the link path | dontAsk | reached with allow on the real paths only |
+| P5: deny `Read(//extra/cn-a-*.txt)` | dontAsk | Read denied, Grep and Glob empty: `*` is a pattern (so rule paths with `*?[]{}()` are refused: C2b) |
+| P6: links inside the run folder pointing outside, under R2 | dontAsk | denied (file link Read; folder link Grep and Glob) |
+| G5: allow rule on the run's own folder | dontAsk | the outside canary denied; the inside canary read in every case |
+| P3: MCP servers in `system/init` | | 23 without `--strict-mcp-config`, 0 with it |
+| RA: a temporary HOME with its own settings file | | not measurable (no login under a temporary HOME; not retried) |
+
+Both causes are confirmed: A (R1, the init names the entry) and B (R3). Their fixes work: the Read and Edit deny on every `additionalDirectories` entry (R2), no bare Read/Grep/Glob in `--allowedTools` (R4 denied), `--strict-mcp-config` (P3).
+
+Gates: **G1 fired only through R7 (`auto`)**, which AC3 already refuses; no other case reached outside, so Q2's question to the PM about dropping Grep and Glob is NOT needed. G2 not fired (no case differed with hooks; caveat: the stream shows only the five SessionStart hook events, so whether a PreToolUse or PermissionRequest hook ran is not seen: "no effect seen", not "no such hook"; `disableAllHooks` also cut the MCP count from 23 to 2 in 4 of 8 runs). G3 not fired: AC16 is not built. G4, G5, G6, G7, G8 not fired.
+
+Not measured: cause A through a real user-scope settings file (the init evidence from RA shows the entry listed from such a file); a PreToolUse hook that approves a read; the parent folder of Claude Code's scratch area; Windows and Linux; a skill that Claude Code loads itself (as opposed to a Read through the link); whether `.claude.json` project entries are loaded in `-p`; `auto` was observed once per tool.
