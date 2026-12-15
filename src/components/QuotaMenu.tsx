@@ -130,13 +130,13 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
     : [];
 
   return (
-    <div ref={root} className="relative">
+    <div ref={root} className="relative min-w-0 shrink">
       <Button
         variant="ghost"
         size={chips.length ? "sm" : "icon-sm"}
         className={cn(
           "border-border",
-          chips.length > 0 && "gap-2 px-2 text-xs tabular-nums",
+          chips.length > 0 && "max-w-full min-w-0 shrink justify-start gap-2 overflow-hidden px-2 text-xs tabular-nums",
           // Same "on" look as the other top bar toggles while the popover is open;
           // aria-expanded: beats the ghost variant's own aria-expanded:bg-muted.
           "aria-expanded:border-primary/40 aria-expanded:bg-primary/20 aria-expanded:text-primary aria-expanded:hover:bg-primary/25",
@@ -146,7 +146,8 @@ export function QuotaMenu({ accounts, inUse, onDetails, onManage }: Props) {
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        <ChartColumn />
+        {/* a chip may be cut off on a narrow bar (the button shrinks, IKE-334): the icon carries the warning too */}
+        <ChartColumn className={cn(chips.some(([, win]) => win.usedPercent >= 80) && "text-destructive")} />
         {chips.map(([label, win]) => (
           <span key={label} className={cn("flex items-center gap-1 @max-2xl:hidden", win.usedPercent >= 80 && "text-destructive")}>
             <Ring percent={win.usedPercent} />

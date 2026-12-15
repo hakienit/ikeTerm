@@ -116,12 +116,12 @@ export function TopBar({
   needCount,
   busyCount,
 }: Props) {
-  // The bar's own width (a side panel takes the rest of the window): below 420 px four tools move into the menu. A
+  // The bar's own width (a side panel takes the rest of the window): below 460 px (at the interface size: the scale moves it) four tools move into the menu (IKE-334). A
   // container query cannot reach the menu, which opens outside the bar.
   const [narrow, setNarrow] = useState(false);
   const bar = useRef<HTMLElement>(null);
   useEffect(() => {
-    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 420));
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 460 * (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16)));
     ro.observe(bar.current!);
     return () => ro.disconnect();
   }, []);
@@ -154,12 +154,12 @@ export function TopBar({
           </div>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex min-w-0 shrink items-center gap-2">
         {(needCount > 0 || busyCount > 0) && (
           // The sidebar shows the same counts, so the counter is the first thing to go when a side panel narrows the bar.
           <span
             data-testid="agent-counter"
-            className="mr-1 flex items-center gap-2 text-xs tabular-nums @max-4xl:hidden"
+            className="mr-1 flex shrink-0 items-center gap-2 text-xs whitespace-nowrap tabular-nums @max-4xl:hidden"
             title={tr("Agent cần bạn / agent đang chạy")}
           >
             <span className={cn("rounded-full px-2.5 py-0.5", needCount > 0 ? "bg-state-waiting/15 font-medium text-state-waiting" : "text-muted-foreground")}>
@@ -170,6 +170,7 @@ export function TopBar({
         )}
         <Segmented
           label={tr("Chế độ xem")}
+          className="shrink-0 flex-nowrap"
           size="sm"
           value={view}
           onChange={onView}
@@ -284,7 +285,7 @@ export function TopBar({
           </>
         )}
         {/* Less used tools: inline on a wide bar, in a menu when a side panel narrows it. */}
-        <div className="flex items-center gap-2 @max-4xl:hidden">
+        <div className="flex min-w-0 items-center gap-2 @max-4xl:hidden">
           <Button
             variant="ghost"
             size="icon-sm"

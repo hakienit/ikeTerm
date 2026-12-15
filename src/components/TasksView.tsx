@@ -626,133 +626,136 @@ export function TasksView({
           />
         )}
         {layout === "board" && !viec && (
-          <section
-            aria-label={tr("Bảng việc")}
-            style={{ ["--cols" as string]: columns.length }}
-            className="grid min-w-0 grid-cols-1 items-start gap-2.5 @3xl:grid-cols-[14rem_repeat(var(--cols),minmax(11rem,1fr))]"
-          >
+          <section aria-label={tr("Bảng việc")} className="grid min-w-0 gap-2.5">
             {errors.map((e) => (
-              <Surface tone="error" key={e} role="alert" className="col-span-full rounded-lg px-2.5 py-1.5 text-xs text-state-error">
+              <Surface tone="error" key={e} role="alert" className="rounded-lg px-2.5 py-1.5 text-xs text-state-error">
                 {e}
               </Surface>
             ))}
-            <LooseSessions loose={loose} toLink={toLink} idOf={idOf} onLink={onLink} viec={false} />
-            {columns.map((col) => {
-              const list = visibleCards.filter((c) => colOf(c).id === col.id);
-              const h = col.handler;
-              return (
-                <div
-                  key={col.id}
-                  role="region"
-                  aria-label={tr(col.name)}
-                  data-column={col.id}
-                  onDragOver={(e) => {
-                    if (dragging) (e.preventDefault(), setOver(col.id));
-                  }}
-                  onDragLeave={() => setOver((o) => (o === col.id ? null : o))}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setOver(null);
-                    const card = dragging;
-                    setDragging(null);
-                    if (card && colOf(card).id !== col.id) onMove(card, col, columns);
-                  }}
-                  className={cn("rounded-xl bg-card/60 p-1.5", over === col.id && "outline-2 outline-dashed outline-ring bg-ring/8")}
-                >
-                  <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
-                    {tr(col.name)}
-                    <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
-                  </h3>
-                  <div className="flex flex-wrap gap-1 px-2 pb-1.5 empty:hidden">
-                    {h.kind === "workflow" && (
-                      <span className="rounded border border-state-busy/40 px-1.5 text-(length:--text-2xs) text-state-busy">
-                        ▶ {h.choice.source === "iketerm" ? workflowName(h.choice.id) : tr("lead")}
-                        {h.stage !== null && ` · ${tr("chặng {n}", { n: h.stage + 1 })}`}
-                      </span>
-                    )}
-                    {h.kind === "prompt" && (
-                      <span className="rounded border border-state-busy/40 px-1.5 text-(length:--text-2xs) text-state-busy">⌨ {tr("chỉ dẫn")}</span>
-                    )}
-                    {col.setStatus && (
-                      <span className="rounded-chip border px-1.5 text-(length:--text-2xs) text-muted-foreground">
-                        {tr("đặt: {status}", { status: col.setStatus })}
-                      </span>
-                    )}
-                    {col.statuses.length > 0 && (
-                      <span className="rounded-chip border px-1.5 text-(length:--text-2xs) text-muted-foreground">{col.statuses.join(", ")}</span>
-                    )}
-                    {col.auto && (
-                      <span className="rounded border border-state-waiting/45 px-1.5 text-(length:--text-2xs) text-state-waiting">{tr("tự động")}</span>
-                    )}
-                  </div>
-                  {list.length === 0 && (
-                    <Surface tone="dashed" className="rounded-lg px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
-                      {tr("Chưa có.")}
-                    </Surface>
-                  )}
-                  {list.map((c) => {
-                    const v = c.job ? jobView(c.job, jobRuns) : null;
-                    return (
-                      <Surface
-                        as="article"
-                        key={idOf(c.ticket) + c.repo}
-                        aria-label={`${c.ticket.key} ${c.ticket.title}`}
-                        data-ticket={c.ticket.key}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData("text/plain", c.ticket.key);
-                          setDragging(c);
-                        }}
-                        onDragEnd={() => (setDragging(null), setOver(null))}
-                        className={cn(
-                          "mb-1.5 grid cursor-grab gap-1.5 rounded-lg px-2.5 py-2 text-xs active:cursor-grabbing",
-                          c.needsYou && "border-state-waiting/60 bg-state-waiting/6",
-                        )}
-                      >
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="default"
-                          className="h-auto w-full flex-col items-start justify-start gap-0.5 p-0 text-left font-normal whitespace-normal hover:bg-transparent"
-                          onClick={() => (setPick(idOf(c.ticket)), pickLayout("list"))}
-                        >
-                          <span className="font-mono text-(length:--text-caption) text-muted-foreground">{c.ticket.key}</span>
-                          <span className="block text-(length:--text-compact) font-semibold">{c.ticket.title}</span>
-                        </Button>
-                        <span className="text-(length:--text-caption) text-muted-foreground">
-                          {c.fromRecord ? basename(c.repo) : `${SOURCE_NAME[c.ticket.source]} · ${basename(c.repo) || "—"}`}
-                          {c.ticket.labels.length > 0 && ` · ${c.ticket.labels.join(", ")}`}
-                        </span>
-                        {v && <JobBar v={v} />}
-                        {v && (
-                          <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption) text-muted-foreground">
-                            {c.flag === "failed" && <Badge variant="error">{tr("Lỗi")}</Badge>}
-                            <span className="truncate">{jobLabel(v)}</span>
+            {/* as the Việc board: the loose sessions above the columns until the view is wide (80rem); the columns wrap onto the next row rather than run past the window (IKE-334) */}
+            <div className="flex min-w-0 flex-col gap-2.5 @7xl:flex-row @7xl:items-start">
+              <div className="min-w-0 @7xl:w-56 @7xl:shrink-0">
+                <LooseSessions loose={loose} toLink={toLink} idOf={idOf} onLink={onLink} viec={false} />
+              </div>
+              <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @3xl:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] @7xl:flex-1">
+                {columns.map((col) => {
+                  const list = visibleCards.filter((c) => colOf(c).id === col.id);
+                  const h = col.handler;
+                  return (
+                    <div
+                      key={col.id}
+                      role="region"
+                      aria-label={tr(col.name)}
+                      data-column={col.id}
+                      onDragOver={(e) => {
+                        if (dragging) (e.preventDefault(), setOver(col.id));
+                      }}
+                      onDragLeave={() => setOver((o) => (o === col.id ? null : o))}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setOver(null);
+                        const card = dragging;
+                        setDragging(null);
+                        if (card && colOf(card).id !== col.id) onMove(card, col, columns);
+                      }}
+                      className={cn("rounded-xl bg-card/60 p-1.5", over === col.id && "outline-2 outline-dashed outline-ring bg-ring/8")}
+                    >
+                      <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
+                        {tr(col.name)}
+                        <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
+                      </h3>
+                      <div className="flex flex-wrap gap-1 px-2 pb-1.5 empty:hidden">
+                        {h.kind === "workflow" && (
+                          <span className="rounded border border-state-busy/40 px-1.5 text-(length:--text-2xs) text-state-busy">
+                            ▶ {h.choice.source === "iketerm" ? workflowName(h.choice.id) : tr("lead")}
+                            {h.stage !== null && ` · ${tr("chặng {n}", { n: h.stage + 1 })}`}
                           </span>
                         )}
-                        {!v && c.given && (
-                          <span className="text-(length:--text-caption) text-muted-foreground">
-                            {c.flag === "unknown" ? tr("Tab đã đóng, chưa rõ xong chưa") : tr("tab đang mở")}
+                        {h.kind === "prompt" && (
+                          <span className="rounded border border-state-busy/40 px-1.5 text-(length:--text-2xs) text-state-busy">⌨ {tr("chỉ dẫn")}</span>
+                        )}
+                        {col.setStatus && (
+                          <span className="rounded-chip border px-1.5 text-(length:--text-2xs) text-muted-foreground">
+                            {tr("đặt: {status}", { status: col.setStatus })}
                           </span>
                         )}
-                        <span className="flex gap-1.5">
-                          {!c.given ? (
-                            <Button size="xs" onClick={() => onAssign(c.ticket, null, c.repo)}>
-                              {tr("Giao…")}
+                        {col.statuses.length > 0 && (
+                          <span className="rounded-chip border px-1.5 text-(length:--text-2xs) text-muted-foreground">{col.statuses.join(", ")}</span>
+                        )}
+                        {col.auto && (
+                          <span className="rounded border border-state-waiting/45 px-1.5 text-(length:--text-2xs) text-state-waiting">{tr("tự động")}</span>
+                        )}
+                      </div>
+                      {list.length === 0 && (
+                        <Surface tone="dashed" className="rounded-lg px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
+                          {tr("Chưa có.")}
+                        </Surface>
+                      )}
+                      {list.map((c) => {
+                        const v = c.job ? jobView(c.job, jobRuns) : null;
+                        return (
+                          <Surface
+                            as="article"
+                            key={idOf(c.ticket) + c.repo}
+                            aria-label={`${c.ticket.key} ${c.ticket.title}`}
+                            data-ticket={c.ticket.key}
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.effectAllowed = "move";
+                              e.dataTransfer.setData("text/plain", c.ticket.key);
+                              setDragging(c);
+                            }}
+                            onDragEnd={() => (setDragging(null), setOver(null))}
+                            className={cn(
+                              "mb-1.5 grid cursor-grab gap-1.5 rounded-lg px-2.5 py-2 text-xs active:cursor-grabbing",
+                              c.needsYou && "border-state-waiting/60 bg-state-waiting/6",
+                            )}
+                          >
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="default"
+                              className="h-auto w-full flex-col items-start justify-start gap-0.5 p-0 text-left font-normal whitespace-normal hover:bg-transparent"
+                              onClick={() => (setPick(idOf(c.ticket)), pickLayout("list"))}
+                            >
+                              <span className="font-mono text-(length:--text-caption) text-muted-foreground">{c.ticket.key}</span>
+                              <span className="block text-(length:--text-compact) font-semibold">{c.ticket.title}</span>
                             </Button>
-                          ) : (
-                            <Button size="xs" variant="outline" onClick={() => onOpenJob(c)}>
-                              {tr("Mở")}
-                            </Button>
-                          )}
-                        </span>
-                      </Surface>
-                    );
-                  })}
-                </div>
-              );
-            })}
+                            <span className="text-(length:--text-caption) text-muted-foreground">
+                              {c.fromRecord ? basename(c.repo) : `${SOURCE_NAME[c.ticket.source]} · ${basename(c.repo) || "—"}`}
+                              {c.ticket.labels.length > 0 && ` · ${c.ticket.labels.join(", ")}`}
+                            </span>
+                            {v && <JobBar v={v} />}
+                            {v && (
+                              <span className="flex min-w-0 items-center gap-1.5 text-(length:--text-caption) text-muted-foreground">
+                                {c.flag === "failed" && <Badge variant="error">{tr("Lỗi")}</Badge>}
+                                <span className="truncate">{jobLabel(v)}</span>
+                              </span>
+                            )}
+                            {!v && c.given && (
+                              <span className="text-(length:--text-caption) text-muted-foreground">
+                                {c.flag === "unknown" ? tr("Tab đã đóng, chưa rõ xong chưa") : tr("tab đang mở")}
+                              </span>
+                            )}
+                            <span className="flex gap-1.5">
+                              {!c.given ? (
+                                <Button size="xs" onClick={() => onAssign(c.ticket, null, c.repo)}>
+                                  {tr("Giao…")}
+                                </Button>
+                              ) : (
+                                <Button size="xs" variant="outline" onClick={() => onOpenJob(c)}>
+                                  {tr("Mở")}
+                                </Button>
+                              )}
+                            </span>
+                          </Surface>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </section>
         )}
       </div>

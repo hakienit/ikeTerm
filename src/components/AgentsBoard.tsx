@@ -663,7 +663,7 @@ export function AgentsBoard(props: Props) {
           className="p-0 font-normal hover:bg-transparent aria-pressed:bg-transparent flex min-w-0 cursor-pointer flex-col items-stretch gap-1 text-left outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           <span className="flex min-w-0 items-center gap-2">
-            {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
+            {agent ? <StatusPill agent={agent} className="sr-only p-0" /> : null}
             <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
             <span className="truncate text-(length:--text-compact) font-semibold">{t.title}</span>
             <span className="mr-14 ml-auto shrink-0 text-(length:--text-caption) text-muted-foreground tabular-nums">{timeLabel(t, agent, now)}</span>
@@ -1039,7 +1039,7 @@ export function AgentsBoard(props: Props) {
                           className="p-0 font-normal hover:bg-transparent grid min-w-0 flex-1 basis-96 cursor-pointer after:absolute after:inset-0 after:rounded-lg after:content-[''] grid-cols-[minmax(6rem,9rem)_minmax(5rem,8rem)_minmax(4rem,12rem)_1fr_auto] items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:grid-cols-[1fr_auto]"
                         >
                           <span className="flex min-w-0 items-center gap-2">
-                            {agent ? <StatusPill agent={agent} className="sr-only" /> : null}
+                            {agent ? <StatusPill agent={agent} className="sr-only p-0" /> : null}
                             <span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotOf(t, agent))} />
                             <span className="truncate text-sm font-medium">{t.title}</span>
                           </span>

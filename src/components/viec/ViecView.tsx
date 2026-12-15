@@ -515,31 +515,31 @@ export function ViecView({
         </Alert>
       )}
       {inBoard ? (
-        <div
-          style={{ ["--cols" as string]: columns.length }}
-          className="grid min-w-0 grid-cols-1 items-start gap-2.5 @3xl:grid-cols-[14rem_repeat(var(--cols),minmax(11rem,1fr))]"
-        >
+        <div className="flex min-w-0 flex-col gap-2.5 @7xl:flex-row @7xl:items-start">
           {/* the loose sessions need no host: they stay reachable while the host is down at launch */}
-          {loose}
-          {(board.loaded ? columns : []).map((s) => {
-            const list = filterCards(shown, { status: s });
-            return (
-              <div key={s} role="region" aria-label={columnName(colSet, s, tr)} data-status={s} className="rounded-xl bg-card/60 p-1.5">
-                <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
-                  <span className="min-w-0 truncate">{columnName(colSet, s, tr)}</span>
-                  {ruleHead(s, columnName(colSet, s, tr))}
-                  <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
-                </h3>
-                {list.length === 0 && (
-                  <Surface tone="dashed" className="mb-1.5 rounded-lg px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
-                    {tr("Chưa có.")}
-                  </Surface>
-                )}
-                {list.map((c) => card(c, false))}
-                {capped(s)}
-              </div>
-            );
-          })}
+          <div className="min-w-0 @7xl:w-56 @7xl:shrink-0">{loose}</div>
+          {/* the loose sessions sit above the columns until the view is wide (80rem), and the columns wrap onto the next row when the width cannot hold them all at their least width: none is ever out of reach (IKE-334) */}
+          <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @3xl:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] @7xl:flex-1">
+            {(board.loaded ? columns : []).map((s) => {
+              const list = filterCards(shown, { status: s });
+              return (
+                <div key={s} role="region" aria-label={columnName(colSet, s, tr)} data-status={s} className="rounded-xl bg-card/60 p-1.5">
+                  <h3 className="sticky top-[3.25rem] z-10 flex items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-(length:--text-compact) font-semibold">
+                    <span className="min-w-0 truncate">{columnName(colSet, s, tr)}</span>
+                    {ruleHead(s, columnName(colSet, s, tr))}
+                    <span className="ml-auto font-normal text-muted-foreground">{list.length}</span>
+                  </h3>
+                  {list.length === 0 && (
+                    <Surface tone="dashed" className="mb-1.5 rounded-lg px-2 py-3 text-center text-(length:--text-caption) text-muted-foreground">
+                      {tr("Chưa có.")}
+                    </Surface>
+                  )}
+                  {list.map((c) => card(c, false))}
+                  {capped(s)}
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : board.loaded ? (
         <div className="grid min-w-0 gap-1">

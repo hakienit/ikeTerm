@@ -157,11 +157,17 @@ export async function agents(page: Page) {
 export async function scene(page: Page, extra: Fake = {}, data: object = {}) {
   await bootApp(page, { ...FAKE, ...extra });
   await setFake(page, { ...DATA, ...data } as any);
+  const spawned = async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).length;
   for (let i = 0; i < 4; i++) {
-    await page.keyboard.press("Meta+t");
-    await page.getByRole("option", { name: "Claude" }).first().click({ force: true });
+    // a key or a click that lands before the app is ready is lost: the tab is asked for again until it has spawned (never more than 4 tabs)
+    await expect(async () => {
+      if ((await spawned()) > i) return;
+      await page.keyboard.press("Meta+t");
+      await page.getByRole("option", { name: "Claude" }).first().click({ force: true, timeout: 3000 });
+      await expect.poll(spawned, { timeout: 4000 }).toBeGreaterThan(i);
+    }).toPass({ timeout: 20000 });
   }
-  await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).length).toBe(4);
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).length, { timeout: 15000 }).toBe(4);
   const ids = (await callsTo(page, "pty_spawn")).filter((c) => c.args.command.length > 0).map((c) => c.args.id as string);
   const say = (i: number, lines: string[]) => emit(page, `pty-data:${ids[i]}`, lines.join("\r\n") + "\r\n");
   await say(0, [
