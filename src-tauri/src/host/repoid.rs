@@ -65,7 +65,6 @@ pub fn path_ok(path: &str) -> bool {
         && path.len() <= crate::host::store::PATH_MAX
         && !path.chars().any(char::is_control)
         && !is_network(path)
-        && !path.starts_with(r"\\?\")
         && Path::new(path).is_absolute()
 }
 
@@ -268,7 +267,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         assert_eq!(repo_key(outside.to_str().unwrap()), None, "a folder outside any repo");
         let long = format!("{}/{}", r.display(), "x".repeat(crate::host::store::PATH_MAX));
-        for bad in ["", "relative/path", ".", "/tmp/a\nb", "/tmp/a\u{7}b", r"\\srv\share\repo", "//srv/share/repo", r"\\?\C:\repo", long.as_str()] {
+        for bad in ["", "relative/path", ".", "/tmp/a\nb", "/tmp/a\u{7}b", r"\\srv\share\repo", "//srv/share/repo", r"\\?\UNC\srv\share\repo", long.as_str()] {
             assert_eq!(repo_key(bad), None, "{bad:?}");
             assert!(!path_ok(bad), "{bad:?}");
         }
@@ -285,8 +284,8 @@ mod tests {
         for local in [r"\\?\C:\repo", r"C:\repo", "/home/me/repo", "/tmp/a//b"] {
             assert!(!is_network(local), "{local}");
         }
-        // the local verbatim form is for the canonical result only: a person does not type it
-        assert!(!path_ok(r"\\?\C:\repo"));
+        // the verbatim form of a local drive is a path like any other (a canonical path is one): only the network spellings are refused
+        assert_eq!(path_ok(r"\\?\C:\repo"), cfg!(windows), "absolute only where a verbatim drive is a drive");
     }
 
     #[test]
