@@ -502,6 +502,8 @@ pub const CAP_COLUMN_RULES: &str = "column_rules";
 pub const CAP_AGENT_DEFS: &str = "agent_defs";
 /// `monitor.rule_approve` carries `approvalHash` and the host checks it (V2-2): a Desktop sends the field only to a host that lists this.
 pub const CAP_MONITOR_RULE_HASH: &str = "monitor_rule_hash";
+/// `team.*` and `department.*` (V2-3): the Đội and the department records. Listed in `hello` only by a host that has the commands.
+pub const CAP_TEAMS: &str = "teams";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.

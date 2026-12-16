@@ -13,6 +13,7 @@ pub mod msg;
 pub mod phone;
 pub mod proof;
 pub mod task;
+pub mod team;
 pub mod workflow;
 
 pub use agent_def::*;
@@ -23,6 +24,7 @@ pub use frame::{encode, read_frame, split_output, write_frame, FrameError, Frame
 pub use msg::*;
 pub use phone::*;
 pub use task::*;
+pub use team::*;
 pub use workflow::*;
 
 #[cfg(test)]

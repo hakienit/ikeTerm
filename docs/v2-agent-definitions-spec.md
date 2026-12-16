@@ -1531,7 +1531,7 @@ Not applied: none. Built from the EM's wording without the spec text: Q13 (14.13
 
 ## 15. Step V2-3 in full: the Đội and department records on the host
 
-**Status: decided Q14 to Q18 (PM, 2026-12-16, section 15.11), ready for design.** Written 2026-12-16 by the analyst for IKE-339 and revised the same day for the answers. Sections 1 to 14 are not edited, except one pointer in the V2-3 row of 3.1; 15.6 lists every sentence of them that this step changes. Criteria are final, numbered AC78 to AC113 (36). **Nothing is open for V2-3.**
+**Status: decided Q14 to Q18 (PM, 2026-12-16, section 15.11), ready for design.** Written 2026-12-16 by the analyst for IKE-339 and revised the same day for the answers. Sections 1 to 14 are not edited, except one pointer in the V2-3 row of 3.1; 15.6 lists every sentence of them that this step changes. Criteria are final, numbered AC78 to AC114 (37). **Nothing is open for V2-3.** Revised 2026-12-16 for the PM's follow-up on Q16 (a save checks only the agents new in it; AC86, AC91, AC92, AC114) and for the PM's acceptance of the named exception of AC113.
 
 ### 15.1 Goal
 
@@ -1572,15 +1572,17 @@ A **repo id** here is exactly the 32 lowercase hex characters that `repoid::repo
 
 **Commands, under a new cap `teams`, all for the proven Desktop only.** `team.list`, `team.save`, `team.delete`, `department.list`, `department.save`, `department.delete`. The names and the cap are the analyst's proposal; the architect may rename them (as 12.12 point 5 did for V2-1) but keeps one cap and `Need::Desktop` for every one. Reading is Desktop only too: the records hold the owner's text. `save` with version 0 and no id creates; any other save names the id and the version the client saw. `delete` names the id and the version. A client never chooses an id, a version, a time or a decider.
 
-**What a save checks, in this order:** the decider (`item_check`); the shape and sizes; the secret check; that every agent it names is available; the name; the counts; the version; then one write that holds the record, its audit row and a second read of the agents' states (below). An unchanged save is checked like any other (the check comes before "equal to the stored record writes nothing").
+**What a save checks, in this order:** the decider (`item_check`); the shape and sizes, **the raw shape of every id included** (below); the secret check; that the lead is one of the members (an Đội only; it needs no read, so it comes before the agents); that every agent that is **new in this save** is available (below); the name; the counts; the department (a department id with no row is found at the version); the version; "equal to the stored record"; then one write that holds the record, its audit row and a second run of the same read checks in its own transaction (below). An unchanged save has no new agent, so it passes the availability check whatever the state of the agents it keeps (the checks come before "equal to the stored record writes nothing"), and **the version is compared before "equal"** (AC95, AC81). The item number `{n}` of a refusal is the position in the list **as the client sent it**, before the sort; the lead is item 1 of its own field, checked first, then the members in order.
 
-**A lead and a member must be available agents, at the time of every save (Q16 = b, PM, against the analyst's recommendation).** Each id of the lead and the members of an Đội, and the lead of a department, must name a record of the definition store (`agent_defs`) **whose stored state is `available` now**. Draft, configured, paused and terminated are each refused, whether the id is being added or was held already; so are a Role with no record, an unknown id, and a record whose state word the host does not know or whose content cannot be read. The rule runs on **create and on every change**, a rename and a change of department included. The check and the write are **one transaction**: an agent that is paused or terminated, or whose Role is deleted, between the check and the write leaves no row. A lead of a Đội is one of its members (Q15 = a), so removing the lead from the list without naming a new lead is refused; a department's lead needs no membership. One agent may be a member of several Đội and the lead of several, and the lead of a department as well (Q14 = a).
+**Shape, before any read and before the de-duplication (16.4 step 3).** More than 32 members as sent (a list of 33 with repeats is refused, though it would shrink to fewer); a lead or a member of more than 64 bytes or that is not a plain id (the id rule of a Role); more than 16 repos or a repo that is not exactly 32 lowercase hex characters; a lead that is empty; version 0 with an id, or a version above 0 with no id. A **name** refuses every control character, newline and tab included, and every character of the host's `steprun::is_format` set (the same set the workflow name already refuses; it covers the zero-width and direction characters, not a list picked for this step); a description refuses every control character but newline and tab.
 
-**What happens when a member or a lead is paused or terminated afterwards (no cascade).** The Đội record keeps the id; the host changes nothing in it, raises no version and writes no `team.*` event or audit row. The state is **not stored in the Đội**: `team.list` and `department.list` answer, beside each lead and member id, the state the definition has now, read from the definition store at the time of the list (the words of `agent_def.list`, plus `unreadable` for a record the host cannot read), so the owner sees it. The **next save** of that Đội (or department) is refused, naming the field and the item number, until the owner replaces or removes every agent that is not available (a lead is replaced by naming another available member as lead); a save that does so passes. **A delete is always allowed.** A lead that is paused or terminated is not replaced automatically; the Đội simply has a lead that cannot propose, shown as such, until the owner saves a new one. A consequence the owner will meet: a change of a member's runtime, ceiling or budget puts an available agent back to paused (Q3 = a), so that Đội's next save waits until the agent is made available again or is taken out (D41).
+**A lead and a member that are new in a save must be available agents (Q16 = b with the follow-up (a), PM, 2026-12-16, against the analyst's first recommendation).** An id is **new in a save** when the stored record does not hold it in that place: a member id that is not in the stored members, a lead id that differs from the stored lead (an Đội's or a department's). A **create** has no stored record, so every id is new and every id is checked. Each new id must name a record of the definition store (`agent_defs`) **whose stored state is `available` now**. Draft, configured, paused and terminated are each refused; so are a Role with no record, an unknown id, and a record whose state word the host does not know or whose bound content (`enforced`) cannot be parsed, exactly the reading of V2-2's start read. A broken `stored` (the six notes) alone is not "cannot be read" here. **An id the stored record already holds, and keeps, is not checked**: a member that was paused or terminated after it was saved does not block a save, so a rename, a change of repo labels, a change of department and the removal of members each succeed; replacing the lead with a different agent checks the new lead; a record whose own stored members cannot be read (a broken row rewritten by a change with its version, AC92) counts as holding none, so every id of that save is new. The check and the write are **one transaction**: a new agent that is paused or terminated, or whose Role is deleted, between the check and the write leaves no row. A lead of a Đội is one of its members (Q15 = a), so removing the lead from the list without naming a new lead is refused (this holds whatever the lead's state); a department's lead needs no membership. One agent may be a member of several Đội and the lead of several, and the lead of a department as well (Q14 = a).
+
+**What happens when a member or a lead is paused or terminated afterwards (no cascade).** The Đội record keeps the id; the host changes nothing in it, raises no version and writes no `team.*` event or audit row. The state is **not stored in the Đội**: `team.list` and `department.list` answer, beside each lead and member id, the state the definition has now, read from the definition store at the time of the list as the stored word (the words of `agent_def.list`, plus `unreadable` for a record whose state word is unknown or whose `enforced` does not parse, and for a missing row, which only SQL can cause), so the owner sees it. A draft is answered `draft`, with no split between draft and configured (a named record is a draft only after SQL corruption). **No later save is refused because of it** (the follow-up (a) of Q16): the agent stays listed and shown as it is, and the owner may keep it, rename the Đội, edit its repo labels, change its department, or remove it, in any save. Only an agent that is **new** in a save is checked (above). **A delete is always allowed.** A lead that is paused or terminated is not replaced automatically; the Đội simply has a lead that cannot propose, shown as such, until the owner saves a different lead (which is checked). A note the owner will meet: a change of a member's runtime, ceiling or budget puts an available agent back to paused (Q3 = a); the Đội keeps it and shows it paused, and the agent cannot be added to another Đội until it is made available again (D41).
 
 **A definition change never reaches an Đội, and an Đội never reaches a definition.** Making available, pausing, terminating and saving a definition are decided as in V2-1 and V2-2 and are **never refused or delayed because an Đội or a department names the agent**: only the busy checks of V2-1 and V2-2 apply to a terminate. Membership writes **no** definition, Role or workflow, raises no definition's version, and changes no standing approval's content hash or void state (AC94).
 
-**No guard on `role.delete`, and no change to V2-1 behaviour.** Only an available agent can be named, and no move leads from available or paused back to draft or configured, so a named record is never one that leaves with its Role: `role.delete` of an available or paused Role is refused by V2-1's rule, and `role.delete` of a terminated agent's Role removes the Role and **keeps the record as a tombstone, still in force** (AC13). The Đội keeps listing the id, now shown as terminated. The result: **no lead or member of any record can ever name an id that has no definition record** (AC113), with no new refusal and nothing for an older Desktop to notice.
+**No guard on `role.delete`, and no change to V2-1 behaviour.** Only an available agent can be named, and no move leads from available or paused back to draft or configured, so a named record is never one that leaves with its Role: `role.delete` of an available or paused Role is refused by V2-1's rule, and `role.delete` of a terminated agent's Role removes the Role and **keeps the record as a tombstone, still in force** (AC13). The Đội keeps listing the id, now shown as terminated. The result: **no lead or member of any record can ever name an id that has no definition record** (AC113), with no new refusal and nothing for an older Desktop to notice, **with one named exception**: a record whose `state` column was overwritten by SQL with `draft` and whose JSON is broken is sealed back to a draft by V2-2 (AC61), leaves with its Role, and the Đội then names an id with no row (16.8). The design keeps that hole with no guard.
 
 **A delete.** An Đội is removed at once, **whatever the state of its lead and members** (nothing names an Đội before V2-4 and V2-5); the record goes, the audit row and the event say who. Its id is never made again (ids come from a random source and a client cannot send one). A department is refused while any Đội names it ("the department still has Đội; move them first"). Whoever adds a reference to an Đội or a department (V2-4's use, V2-5's assignee) states in its own spec what deleting the target does; V2-3 does not guess it.
 
@@ -1589,8 +1591,17 @@ A **repo id** here is exactly the 32 lowercase hex characters that `repoid::repo
 | Cause | Code | Vietnamese | English |
 | ----- | ---- | ---------- | ------- |
 | a lead or member that is no definition | `NotFound` | {trường} (mục {n}) không phải định nghĩa agent | {field} (item {n}) is not an agent definition |
-| a lead or member that is not available (draft, configured, paused, terminated, unreadable), on any save | `InvalidArgs` | {trường} (mục {n}) chưa Sẵn sàng; hãy thay hoặc gỡ agent này rồi lưu lại | {field} (item {n}) is not available; replace or remove this agent and save again |
+| a lead or member that is **new in the save** and not available (draft, configured, paused, terminated, unreadable) | `InvalidArgs` | {trường} (mục {n}) chưa Sẵn sàng; hãy thay hoặc gỡ agent này rồi lưu lại | {field} (item {n}) is not available; replace or remove this agent and save again |
 | the lead is not a member | `InvalidArgs` | trưởng nhóm phải nằm trong danh sách thành viên | the lead must be one of the members |
+| a name of 0 or over 120 bytes | `InvalidArgs` | tên dài 1 đến 120 byte | a name is 1 to 120 bytes |
+| a description over 300 bytes | `InvalidArgs` | mô tả dài tối đa 300 byte | a description is at most 300 bytes |
+| a control character, or in a name a zero-width or direction character | `InvalidArgs` | có ký tự điều khiển trong {trường} | {field} holds a control character |
+| no lead | `InvalidArgs` | cần một trưởng nhóm | a lead is required |
+| more than 32 members, as sent | `InvalidArgs` | có tối đa 32 thành viên | at most 32 members |
+| more than 16 repos | `InvalidArgs` | có tối đa 16 repo | at most 16 repos |
+| a repo that is not a repo id | `InvalidArgs` | repo (mục {n}) không đúng dạng mã repo | repo (item {n}) is not a repo id |
+| a lead or member that is over 64 bytes or not a plain id | `InvalidArgs` | {trường} (mục {n}) không đúng dạng mã agent | {field} (item {n}) is not an agent id |
+| an id with a version 0, or a version with no id | `InvalidArgs` | lệnh này cần id cùng phiên bản đã xem, hoặc không id với phiên bản 0 | a change names the id and the version seen; a create names neither |
 | a name already used | `Exists` | đã có một Đội (hoặc phòng ban) mang tên này | an Đội (or a department) has this name already |
 | a department that does not exist | `NotFound` | không có phòng ban này | there is no such department |
 | a department that still has Đội | `Exists` | phòng ban còn Đội; hãy chuyển các Đội đi trước | the department still has Đội; move them first |
@@ -1599,7 +1610,7 @@ A **repo id** here is exactly the 32 lowercase hex characters that `repoid::repo
 
 `{trường}` is `trưởng nhóm`, `người đứng đầu` (a department's lead) or `thành viên`. **The Vietnamese words are the ones the PM saw in Q5 (5.2); the screens of V2-7 confirm them.** `role.delete` has no new text.
 
-**Events and audit.** `team.saved`, `team.deleted`, `department.saved`, `department.deleted`: the data holds the record's id, the version, the `decider` (the key fingerprint, an id) and, for an Đội, its department id when set. **Never a name, a description, a repo id or a member id.** Each change writes an **audit row in the same transaction** (kinds `team.saved`, `team.deleted`, `department.saved`, `department.deleted`; target kind `team` or `department`; the decider, the id, the version before and after and the hash of the whole stored content, as V2-1's rows). **No change here opens power**: the lead holds none, no hash binds an Đội, and no start reads one. Every change is therefore of the closing class: it is **never refused** because the audit key is unusable; on a host with a key store and an unusable key it writes an unchained row, and a host with no key store writes unchained rows, as V1-2 and V2-1 do. A save equal to the stored record, a failed save and a refused delete write nothing. If a later step lets a member decide something, that step moves the change that opens it into the opening class.
+**Events and audit.** `team.saved`, `team.deleted`, `department.saved`, `department.deleted`: the data holds the record's id, the version, the `decider` (the key fingerprint, an id) and, for an Đội, its department id when set, **on `team.saved` and on `team.deleted` alike** (the delete event carries the department the deleted row had). **Never a name, a description, a repo id or a member id.** Each change writes an **audit row in the same transaction** (kinds `team.saved`, `team.deleted`, `department.saved`, `department.deleted`; target kind `team` or `department`; the decider, the id, the version before and after and the hash of the whole stored content, as V2-1's rows). **No change here opens power**: the lead holds none, no hash binds an Đội, and no start reads one. Every change is therefore of the closing class: it is **never refused** because the audit key is unusable; on a host with a key store and an unusable key it writes an unchained row, and a host with no key store writes unchained rows, as V1-2 and V2-1 do. A save equal to the stored record, a failed save and a refused delete write nothing. The four kinds stay closing for ever: a later step that lets an Đội or a department open power gets a **new** audit kind that is refused for an unusable key (as `agent_def.widened` is in V2-1), and never moves these four.
 
 **The lead is a proposer only (D6, Q5 = a).** In V2-3 the lead field is data. **No command, rule, trigger, extension, API token, Plan or host-internal caller accepts a lead as the decider of anything**: a decider is the proven Desktop's key fingerprint or it is refused, and no code of the decider path, the run path or the compose reads the field (AC99, AC101). What a lead proposes, and through which existing flow (the Plan approval), is V2-8's.
 
@@ -1617,7 +1628,7 @@ A **repo id** here is exactly the 32 lowercase hex characters that `repoid::repo
 - As the owner, I name the repos an Đội or a department works in, so that the board can group by them, and I know the name gives it no right over the repo.
 - As the owner, I am sure a lead can only propose: nothing a lead is called ever approves, starts or assigns.
 - As the owner, I put only agents that are Sẵn sàng into an Đội or a department, so that a group never starts from an agent that cannot run.
-- As the owner, I pause or retire an agent whenever I want, and no Đội ever stands in the way; the Đội shows the agent's state, and asks me to replace or remove it the next time I save.
+- As the owner, I pause or retire an agent whenever I want, and no Đội ever stands in the way; the Đội shows the agent's state, and I can still rename the Đội, edit its repo labels or remove that agent, with no refusal.
 - As the owner, I delete an Đội or a department whenever I want, whatever the state of its agents.
 - As the owner, I find who created, changed or deleted an Đội or a department in the audit record, with the key that decided it.
 - As the owner of an older Desktop, I notice nothing wrong when the host is newer.
@@ -1628,13 +1639,13 @@ Checks are Rust tests named by the engineer (`cargo test --manifest-path src-tau
 
 **Store**
 
-- AC78: store step. One new numbered step, **the next free one at build time (35 today)**, tables only, no shipped step edited, **raising the floor to its own number** (D35). Check: a store test opens a store made by the code before (the style of AC37): `user_version` rises by one, every earlier row is unchanged, both tables are empty, the floor row equals the step, `team.list` and `department.list` answer empty lists, and a host that knows one step fewer refuses the store; `a_database_of_a_newer_host_is_refused_and_left_alone` is unedited. A real older host is **manual** (V2-9).
+- AC78: store step. One new numbered step, **the next free one at build time (35 today)**, tables only, no shipped step edited, **raising the floor to its own number** (decided by the EM, D35: `INSERT INTO store_floor VALUES (35, 35)`). Check: a store test opens a store made by the code before (the style of AC37): `user_version` rises by one, every earlier row is unchanged, both tables are empty, the floor row equals the step, `team.list` and `department.list` answer empty lists, and a host that knows one step fewer refuses the store; `a_database_of_a_newer_host_is_refused_and_left_alone` is unedited. A real older host is **manual** (V2-9).
 
 **The records**
 
 - AC79: creating. For each record, `save` with version 0 and no id returns a record with a host-made id (`tm-` or `dp-` and 12 lowercase hex), version 1, both times set, and the fields as saved; `team.list` and `department.list` answer it. A request with version 0 **and** an id, or a version above 0 with no id, is refused with `InvalidArgs`; a version above 0 with an id that does not exist is refused with `NotFound`; none writes. Check: Rust tests.
-- AC80: bounds and shape. A name that is empty after trim or over 120 bytes, a description over 300 bytes, a control character other than newline and tab in a text, more than 32 members, more than 16 repos, a repo that is not exactly 32 lowercase hex characters, and a lead that is empty (Q18 = a: required on both records) are each refused with `InvalidArgs` and write nothing; a text that fits only after `\r\n` becomes `\n` is accepted and stored with `\n`. **An unknown key never reaches `InvalidArgs`**: the request fails to decode and the connection is dropped, nothing is written; the keys `state`, `status`, `token`, `secret`, `env`, `dirs`, `gates`, `ceiling`, `budget`, `limits`, `decider`, `decidedBy` and `createdAt` are each tested at serde level in `host_proto/tests.rs`. Check: one Rust test per bound, per record where it applies, and one decode test per key.
-- AC81: one form. A save sorts and de-duplicates members and repos; a request whose lists differ only in order or repeats from the stored record answers the record and writes nothing (no version step, no audit row, no event); a save equal to the stored record does the same; the same request sent twice writes once. Check: Rust tests.
+- AC80: bounds and shape. A name that is empty after trim or over 120 bytes, a description over 300 bytes, a control character other than newline and tab in a description, **any** control character in a name (newline and tab included) and any character of the host's `steprun::is_format` set in a name (the one set the workflow name refuses too; the test takes its characters from that function, not from a list of its own), more than 32 members **as sent, before the de-duplication**, a lead or a member of more than 64 bytes or that is not a plain id (these two before any read of the definition store), more than 16 repos, a repo that is not exactly 32 lowercase hex characters, a version 0 with an id, a version above 0 with no id, and a lead that is empty (Q18 = a: required on both records) are each refused with `InvalidArgs` and write nothing; a text that fits only after `\r\n` becomes `\n` is accepted and stored with `\n`. **An unknown key never reaches `InvalidArgs`**: the request fails to decode and the connection is dropped, nothing is written; the keys `state`, `status`, `token`, `secret`, `env`, `dirs`, `gates`, `ceiling`, `budget`, `limits`, `decider`, `decidedBy` and `createdAt` are each tested at serde level in `host_proto/tests.rs`. Check: one Rust test per bound, per record where it applies, and one decode test per key. **Stated limit (also in 15.9):** a name is not normalised to NFC, so two names that differ only in normal form are both accepted.
+- AC81: one form. A save sorts and de-duplicates members and repos; a request whose lists differ only in order or repeats from the stored record answers the record and writes nothing (no version step, no audit row, no event); a save equal to the stored record, **with the version the client saw**, does the same (the version is compared before "equal", AC95); the same request sent twice writes once: **the second send of an applied change answers `Exists` ("changed; look again") and writes nothing**, because the first raised the version, and the same create sent twice answers `Exists` the second time (the name is taken). Check: Rust tests.
 - AC82: no secret in a text. A name or a description that holds a URL with any user part, a token as a query value or a private-key block (a PEM and a PGP block both) is refused with `InvalidArgs` naming the field and never its text, and writes nothing; a repo id that is not the 32-hex shape is refused by shape (a canary there is refused and not echoed). Check: Rust test with a canary in each text and in one repo; the canary is in no error text.
 - AC83: names are unique. For each record, a second name equal to the first after trim and lowercase is refused with `Exists` and writes nothing; the same record saved again under its own name passes; an Đội and a department may share a name. The error text echoes no name. Check: Rust test.
 - AC84: counts. The 65th Đội and the 17th department are refused with `InvalidArgs` and write nothing; saving an existing one at the cap passes. Check: Rust test.
@@ -1642,48 +1653,49 @@ Checks are Rust tests named by the engineer (`cargo test --manifest-path src-tau
 
 **Lead, members, department**
 
-- AC86 (Q16 = b): only an available agent is a lead or a member, at save time. On create and on every change of an Đội, each id of its lead and members, and on every save of a department its lead, must name a record of `agent_defs` whose stored state is `available`. A Role with no record and an unknown id are refused with `NotFound`; a record in each of draft, configured (a draft with its fields filled), paused and terminated, a state word the host does not know, and a record whose content cannot be read are each refused with `InvalidArgs` (the "not available" text of 15.3); every refusal names the field and the item number only and writes nothing. The rule holds for an id being added **and for one the record held already**, and for a save that changes only the name or the department. Check: table-driven Rust test over the six states, the missing id and the unreadable record, for lead, member and department lead, on create and on change.
-- AC87 (Q15 = a): the lead is a member. An Đội whose lead is not in its members is refused with `InvalidArgs`; a save that removes the lead from the members without naming another lead is refused; naming a new lead that is also a member passes. Check: Rust tests.
+- AC86 (Q16 = b with follow-up (a)): only an available agent is a lead or a member **when it is new in a save**. An id is new when the stored record does not hold it in that place (a member id not in the stored members; a lead id different from the stored lead); a create has no stored record, so all its ids are new. Each new id of an Đội's lead and members, and each new lead of a department, must name a record of `agent_defs` whose stored state is `available`. A Role with no record and an unknown id are refused with `NotFound`; a record in each of draft, configured (a draft with its fields filled), paused and terminated, a state word the host does not know, and a record whose `enforced` content cannot be parsed (exactly V2-2's start read; a broken `stored` alone is not this case) are each refused with `InvalidArgs` (the "not available" text of 15.3); every refusal names the field and the item number only and writes nothing. An id the stored record holds and the save keeps is **not** checked (AC114). A replaced lead is checked as a new lead, and a member that becomes the lead is a new lead id and is checked. Check: table-driven Rust test over the six states, the missing id and the unreadable record (the test corrupts `enforced`), for lead, member and department lead, on create (every id checked) and on change (only the new id checked).
+- AC87 (Q15 = a): the lead is a member. An Đội whose lead is not in its members is refused with `InvalidArgs`; a save that removes the lead from the members without naming another lead is refused; naming a new lead that is also a member (and available, AC86) passes. Check: Rust tests.
 - AC88 (Q18 = a): a lead is required. An Đội with no lead and a department with no lead are refused with `InvalidArgs`. Check: Rust test.
 - AC89: the department link. An Đội whose department id names no department is refused with `NotFound`; an Đội with no department is accepted; `department.delete` of a department that an Đội names is refused with `Exists` and writes nothing, and passes once no Đội names it. The text names no Đội. Check: Rust tests.
 - AC90 (Q14 = a): one agent in several Đội. The same available definition id is accepted as a member of two Đội, as the lead of two Đội, and as the lead of a department and of an Đội; a delete of one Đội leaves the other's membership as it was. Check: Rust test.
-- AC91: the check and the write are one transaction. With a test hook placed between the check of a lead or member and the write, an `agent_def.move` to paused and an `agent_def.move` to terminated each run inside the window: the save is refused with the "not available" text and leaves no row (nor a changed one); with nothing changed in the window the save passes. Check: Rust test with a hook (the style of V2-1's AC3 race).
-- AC92: no cascade, the state is shown, the next save asks. With an Đội whose lead and one member are available, after `agent_def.move` of the member to paused, then to terminated (and, in a second case, of the lead to paused): the Đội row, its version and its times are byte-equal and no `team.*` event or audit row was written; `team.list` answers each lead and member with its state now (`paused`, `terminated`, `available`; `unreadable` for a record corrupted by SQL) and the Đội table holds no state; a save of that Đội is refused with the "not available" text, naming the field and the item, whatever it changes, **an unchanged save included**; a save that replaces or removes each unavailable agent passes (for the lead, naming another available member as lead); `team.delete` passes in every case; a department whose lead is paused behaves the same through `department.list|save|delete`; nothing replaces a lead by itself. Check: Rust tests, one per case.
-- AC113 (added at the gate): no named id loses its record. After each of `role.delete` in each of the five states, `workflow.import`, an extension write, the seal of a corrupt record (AC61) and the tombstone cap, every id that any Đội names as lead or member and any department as lead still has a row in `agent_defs`, and `role.delete` of a terminated agent's Role answers exactly as before this step (the Role goes, the record stays as a tombstone, the Đội still lists the id and `team.list` answers it as `terminated`). Check: Rust store-level test over those paths, with an agent named by an Đội, and the unedited V2-1 delete tests.
+- AC91: the check and the write are one transaction. The check of the **new ids** runs twice: a pre-check, and again inside the write's own transaction, which is the authority; the new ids are those against the stored record read in that same transaction. With a test hook placed **between the pre-check and the store's transaction** (a hook inside the transaction could not run a definition write), an `agent_def.move` to paused and an `agent_def.move` to terminated of a **new** member each run inside the window: the save is refused with the "not available" text and leaves no row (nor a changed one); the same two moves of a member the record **already holds** and keeps do not refuse the save; with nothing changed in the window the save passes. Check: Rust test with a hook (the style of V2-1's AC3 race).
+- AC92: no cascade, the state is shown, no later save is refused for it. With an Đội whose lead and one member are available, after `agent_def.move` of the member to paused, then to terminated (and, in a second case, of the lead to paused): the Đội row, its version and its times are byte-equal and no `team.*` event or audit row was written; `team.list` answers each lead and member with its stored state word now (`paused`, `terminated`, `available`; `draft` for a draft, with no draft against configured split; `unreadable` for a state word the host does not know, an `enforced` that does not parse, or a missing row, all three caused by SQL only) and the Đội table holds no state; **a row whose `members` or `repos` JSON is broken is answered in `unreadable` by its id and version, the other rows are answered as usual, the broken row is deleted by its version (a delete reads no JSON), and a change made with its version rewrites it, every id of that rewrite counting as new (AC86)**; a save of that Đội that keeps the paused or terminated agents is **not** refused for them (AC114); a save that removes them passes, and one that replaces the lead names another member as lead, which is checked as a new lead; `team.delete` passes in every case; a department whose lead is paused behaves the same through `department.list|save|delete`; nothing replaces a lead by itself. Check: Rust tests, one per case.
+- AC114 (added with the follow-up of Q16): an unchanged unavailable member does not block a save. With an Đội whose lead and members were available when saved and one member is then paused (and in a second case terminated, and in a third the lead paused), each of these saves, made with the version seen, **succeeds**, writes one audit row and one event, and raises the version by one: a rename; an edit of the description; an edit of the repo labels; a change of the department; the removal of another member; the removal of the paused member itself. A save that adds a **new** paused member, or replaces the lead with a paused agent, is refused (AC86). The same holds for a department whose lead is paused (a rename passes; naming a different paused lead is refused). Check: table-driven Rust test over the three states and the six changes, for the Đội and the department.
+- AC113 (added at the gate): no named id loses its record. After each of `role.delete` in each of the five states, `workflow.import`, an extension write, the seal of a corrupt record (AC61) and the tombstone cap, every id that any Đội names as lead or member and any department as lead still has a row in `agent_defs`, and `role.delete` of a terminated agent's Role answers exactly as before this step (the Role goes, the record stays as a tombstone, the Đội still lists the id and `team.list` answers it as `terminated`). **One named exception, accepted by the PM on 2026-12-16 (SQL corruption only, 16.8):** a named record whose `state` column was overwritten with `draft` and whose JSON is broken is sealed back to a draft (AC61), leaves with its Role, and the Đội then names an id with no row; `team.list` answers that id `unreadable`; a save that keeps it is not refused for it (AC114), and a save that adds that id as new answers `NotFound`. No guard is added (D42); nothing wider is excepted. Check: Rust store-level test over those paths, with an agent named by an Đội, the seal for a record whose `state` stays non-draft, the exception by its own test, and the unedited V2-1 delete tests.
 - AC93: a definition change is never stopped by an Đội. With an agent that is the lead and a member of an Đội, `agent_def.move` to paused, to terminated and to available (from paused), and `agent_def.save` of any field, give the same answers as for an agent in no Đội, whatever the Đội or department that names it (a pause or a terminate is refused only by the busy checks of V2-1 and V2-2, never because of an Đội, and neither is a save or a move to available). Check: table-driven Rust test over the four commands, the agent in an Đội and in none, with the same stored literals for both.
 - AC94: the contract. Creating, changing and deleting an Đội or a department change **nothing outside** the two new tables, the audit table and the event log: every other table dumped by SQL before and after is byte-equal; each definition's version, state and `limitsHash` are equal; each Role and workflow is equal; the content hash of a monitor rule and of a column rule that use a Role of a member is byte-equal and no rule is void; no `agent_def.*` or `rule.*` event is written. Check: Rust test over a rule, a member's Role and four changes of membership.
 
 **Version, delete**
 
 - AC95: version and compare-and-set. Each change raises the version by exactly one; a client cannot set it; a save naming a version other than the stored one is refused with `Exists` ("changed; look again") and writes nothing, also for a change made in between by another save; the version of a delete is compared the same way. Check: Rust tests, one for save and one for delete, per record.
-- AC96: delete. `team.delete` and `department.delete` with the version seen remove the record, write the audit row and the event, and a later `save` of that id with a version above 0 answers `NotFound`; a second delete of the same id answers `NotFound`; two creates never give the same id, a deleted id included. An Đội is deleted whatever its members, its lead or its department. Check: Rust tests.
+- AC96: delete. `team.delete` and `department.delete` with the version seen remove the record, write the audit row and the event, and a later `save` of that id with a version above 0 answers `NotFound`; a second delete of the same id answers `NotFound`; two creates never give the same id, a deleted id included (ids are 48 random bits from `new_id`, as every host id, with no retry; the test asserts distinct ids over many creates and a delete, and a deleted id is not remembered, so "never again" is probabilistic). An Đội is deleted whatever its members, its lead or its department. Check: Rust tests.
 
 **Who decides**
 
 - AC97: every new command (`team.list|save|delete`, `department.list|save|delete`, cap `teams`) has a line in the `need` match of `host/roles.rs` and every one is `Need::Desktop`; none is `Need::Read`; none is allowed to a hook. Check: the test that enumerates every `Command` extended; `grep -nE "Command::(Team|Department)" src-tauri/src/host/roles.rs` lists each in the Desktop arm.
 - AC98: only the proven Desktop reads or changes them. For each of the six commands, a decider that is a rule, an extension, the chat bot, an API token, a Plan, a host-internal caller (the engine, a monitor, `reconcile`), a paired phone, empty, **an agent definition id, and `lead:<id>` or `agent:<id>` for the id of any lead or member that exists** is refused with `Forbidden` and writes nothing, and a Desktop key that is not accepted now is refused. Check: one table-driven Rust test over the six commands and the deciders.
-- AC99: a lead is a proposer only. A scan test over the source lists every file that names the types and accessors of the new records' `lead` (and `members`): they are the new commands' module, its store module, `host_proto` and the server arm, with their tests, and **no other file**; in particular none of `items.rs` (`item_check`), `desktops.rs`, `audit.rs`, `engine.rs`, `orchestrator.rs`, `plan.rs`, `monitors.rs`, `column_rules.rs`, `api.rs`, `phone_ops.rs`, `reactions.rs`, `grant.rs`, `ceiling.rs` and `steprun.rs`. Check: a scan test (the style of AC34), which fails for a file not listed.
+- AC99: a lead is a proposer only. Two kinds of scan. **(A) The decider pins**, in the test module of `switch.rs`: the production counts of `Decider::by(` and `Decider {` are pinned by file, so a new path that makes a decider fails until it is reviewed. **(B) The record scans**, in `agent_defs_tests.rs`: (1) the new type names (the request, answer and row types, `MemberState`) and the new store functions appear only in `tasks/teams.rs`, `tasks/teams_tests.rs`, `store/teams.rs`, `server.rs`, `roles.rs` and `tests.rs`, **not in `store.rs`** (it holds the step and its test, which counts rows by SQL); (2) the field `.members` appears only in those files (no scan of `.lead`: it is also a field of the runtime launcher); (3) a SQL statement on the two tables appears only in `store/teams.rs`, `store.rs` (the step and its test) and `tasks/teams_tests.rs`; (4) the new modules hold no `_decide(`, `_approve(` or `_reject(` call and no `Decider` as a whole word. In particular none of `items.rs` (`item_check`), `desktops.rs`, `audit.rs`, `engine.rs`, `orchestrator.rs`, `plan.rs`, `monitors.rs`, `column_rules.rs`, `api.rs`, `phone_ops.rs`, `reactions.rs`, `grant.rs`, `ceiling.rs` and `steprun.rs` names them. Check: those scan tests (the style of AC34), which fail for a file not listed.
 - AC100: no start (Gate C). The new modules contain no call of a start function (`wfrun_start*`, `execution_start`, `launch`, `start_run`, `start_terminal`, the Plan and run engines) and no `refuse_*` function. Check: a scan test over the new files (the style of AC25).
 - AC101: nobody on the run path reads an Đội. The names of the new record types and their accessors appear in no file of the run path or the compose (`engine.rs`, `orchestrator.rs`, `steprun.rs`, `grant.rs`, `ceiling.rs`, the runtime adapters), and no refusal of a start or a save of a definition depends on them. Check: a scan test over those files, added to the lists of AC34 and AC46.
 
 **Events, audit, no text**
 
-- AC102: events. Each change writes one event of `team.saved`, `team.deleted`, `department.saved` or `department.deleted` whose data holds the id, the version, the `decider` (the fingerprint of the key that proved the connection) and for an Đội its department id when set, and nothing else; a save that writes nothing (AC81) and a refused request write none. With two accepted Desktop keys, a change proved with key B holds B's fingerprint. Check: Rust tests, one per event kind.
+- AC102: events. Each change writes one event of `team.saved`, `team.deleted`, `department.saved` or `department.deleted` whose data holds the id, the version, the `decider` (the fingerprint of the key that proved the connection) and for an Đội its department id when set, **on `team.saved` and on `team.deleted` alike** (the department the deleted row had), and nothing else; a save that writes nothing (AC81) and a refused request write none. With two accepted Desktop keys, a change proved with key B holds B's fingerprint. Check: Rust tests, one per event kind.
 - AC103: audit. Each create, change and delete writes one audit row **in the same transaction** with the kinds of 15.3, the target kind, the decider, the id, the versions and the hash of the whole stored content; with the audit write made to fail, the record does not change; with the audit key unusable on a host that has a key store, the change **still succeeds** and writes an unchained row (nothing here opens power); a host with no key store writes unchained rows. Check: Rust tests with a fake key store (the V1-2 and AC22 style).
 - AC104: no text outside the answers. With a canary in a name, a description and a repo id, the canary is in no event, no host log line, no audit row (every table dumped by SQL, not by a byte scan of `host.db`) and no error text; it is only in the answers of `team.list|save` and `department.list|save`. Check: Rust test with the log file the test rig writes.
 
 **Compatibility, wire, scope, platforms**
 
 - AC105: the cap and the wire. `PROTO` is 1; `hello` lists the new cap after `CAP_MONITOR_RULE_HASH`; `msg.rs` gains one cap and the six `Command` variants with their types, no variant on an enum an older Desktop reads in an answer and no new `ErrorCode`. Check: `grep -n "pub const PROTO" src-tauri/src/host_proto/msg.rs` prints 1; the caps test at `host/tests.rs:1794` extended; the diff of `host_proto` reviewed for those lines.
-- AC106: old Desktop, new host. The answers of `role.list`, `role.save`, `role.delete`, `workflow.list`, `workflow.get`, `task.list`, `task.watch`, `agent_def.list` and `hello` equal stored literals captured **before** the change, except the new cap in `hello`; no answer changes and no refusal is new. Check: the stored literals (the style of AC40 and AC24) and `an_old_desktop_against_a_new_host_keeps_working` extended.
+- AC106: old Desktop, new host. The answers of `role.list`, `role.save`, `role.delete`, `workflow.list`, `workflow.get`, `task.list`, `task.watch`, `agent_def.list` and `hello` equal stored literals, except the new cap in `hello`; no answer changes and no refusal is new. Check: the existing tests of before, **unedited**, which already hold those literals (no new capture is made for this step), and `an_old_desktop_against_a_new_host_keeps_working` extended for the cap.
 - AC107: the forwarding. The six forwards are registered in `lib.rs` and in the command-name test of `pty_host.rs` (`VIEC_COMMANDS` goes from 22 to 28 names); each sends its command to a host that lists `teams`, answers `host_too_old` (text in the app language) to one that does not with **no frame sent**, and `not_local` for a remote host; none has a caller. Check: `pty_host.rs` tests with the fake host link (the `sent(...)` style of the V2-2 forwards).
 - AC108: new Desktop, old host. `a_new_desktop_against_an_old_host_keeps_working` is extended: a host without `teams` makes the six forwards answer `host_too_old`, no `team.*` or `department.*` frame is heard, and the link stays up. Check: that test.
 - AC109: no UI. The change touches no file under `src/`, `e2e/` or `e2e-real/`; `npx tsc --noEmit` is unchanged. Check (EM): `git diff --stat`.
-- AC110 (EM): `docs/guide/02-kien-truc.md` gets the `team.*` and `department.*` event kinds and the words Đội and phòng ban, each citing a name the code has; the glossary row "team" (`docs/v0-1-glossary-spec.md:49`) says it is built on the host in V2-3; the new text uses the glossary's words and no competitor name. Check: `node scripts/glossary.check.mjs` exits 0; the competitor grep of `docs/v0-1-glossary-spec.md` AC14 on the changed files returns nothing.
+- AC110 (EM, in two parts): **(a) with the host step (A2):** FR-H15 in `docs/frd/08-host.md` naming each of the six commands, its line in the list of the FRD, the no-screen row in `docs/design/manifest.js` and the regenerated `docs/design/flows.js` land in the same commit as the commands. Check: `node scripts/frd.mjs --check` and `node --experimental-strip-types scripts/design.mjs --check` exit 0. **(b) at the end (E):** `docs/guide/02-kien-truc.md` gets the `team.*` and `department.*` event kinds and the words Đội and phòng ban, each citing a name the code has; the glossary row "team" (`docs/v0-1-glossary-spec.md:49`) says it is built on the host in V2-3; the new text uses the glossary's words and no competitor name. Check: `node scripts/glossary.check.mjs` exits 0; the competitor grep of `docs/v0-1-glossary-spec.md` AC14 on the changed files returns nothing.
 - AC111 (EM): `node scripts/release-steps.check.mjs --self` exits 0 and the script run on the tree holding step 35 passes (no new pair rule: a release may hold step 35 only with step 34, which every release already holds). Check: those two commands.
 - AC112: the checks pass on macOS, Windows and Linux: `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` and `cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --lib --bin iketerm-host -- -D warnings` exit 0, and the neighbour suites pass: `--lib agent_defs`, `--lib roles`, `--lib store::tests`, `--lib host_proto`, `--lib audit`, `--lib items`, `--lib workflows`, and `pty_host` for the forwarding. **No e2e and no `npm run check` here** (CI).
 
-AC78 to AC113, 36 criteria in all (AC113 stands beside AC92, where it was added).
+AC78 to AC114, 37 criteria in all (AC113 stands beside AC92, where it was added; AC114 stands beside AC92 too).
 
 **Manual, for the phase QA round (V2-9):** AC78 (a real older host against the new store); the audit rows of AC103 with the real Keychain on macOS and the key-store behaviour on Windows and Linux.
 
@@ -1692,7 +1704,7 @@ AC78 to AC113, 36 criteria in all (AC113 stands beside AC92, where it was added)
 - **3.1, V2-3 row:** one pointer to this section.
 - **3.2, V2-3, "Tests it owns":** "deleting an Đội that a Việc's assignee names is refused or clears the assignee as Q (V2-5) decides" **moves to V2-5**: no Việc can name an Đội before the typed assignee exists. V2-3's test is AC96 (a delete is always allowed here), and the rule is "whoever adds a reference decides what deleting its target does".
 - **3.2, V2-3, "Controls":** "the membership of an Đội joins the content hash of any standing approval that names that Đội" is **only stated** here (15.3, "The contract for V9"): V2-3 builds no join, because none exists to join.
-- **3.2, V2-3, "Controls", "a lead and a member are agent definition ids that exist":** read as "that exist **and are available when the Đội or department is saved**" (Q16 = b). 3.2's test "a member that is not a definition is refused" is AC86.
+- **3.2, V2-3, "Controls", "a lead and a member are agent definition ids that exist":** read as "that exist **and are available when they are new in the Đội or department that is saved**" (Q16 = b with its follow-up). 3.2's test "a member that is not a definition is refused" is AC86.
 - **4.2 "Deleting a Role" and AC13:** **unchanged.** No guard is added (15.3): only an available agent can be named, and the V2-1 rules already refuse its Role's delete or keep its tombstone (AC113).
 - **5.2, the V2-3 heading list (line 339):** (a) the Vietnamese words for department and lead are taken as the PM saw them in Q5 and confirmed by V2-7 (D27); (b) one Role in several Đội is Q14 = a; (c) a department with no lead is Q18 = a (a lead is required).
 - **6.1, the Department row:** it lists "its repos (approved folder paths, the repo id as a label)". V2-3 stores repo ids as labels on **both** records and no folder path (Q17 = a, and the PM's confirmation of 2026-12-16); the approved folder paths a scope needs come with the workflow use of V2-4. 6.1's "Lead" row is unchanged: V2-3 builds the record, V2-8 the proposal.
@@ -1705,7 +1717,7 @@ AC78 to AC113, 36 criteria in all (AC113 stands beside AC92, where it was added)
 | Control (3.2) | Where it lands |
 | ------------- | -------------- |
 | only the proven Desktop creates, changes or deletes | AC97, AC98 |
-| a lead and a member are definition ids that exist (and, Q16 = b, are available at save) | AC86, AC91, AC92, AC113 |
+| a lead and a member are definition ids that exist (and, Q16 = b with its follow-up, are available when new in a save) | AC86, AC91, AC92, AC113, AC114 |
 | a lead holds no power: no command accepts a lead as the decider of anything | AC98, AC99, AC101 |
 | a change writes events and an audit row | AC102, AC103 |
 | membership changes no workflow, Role or definition; the hash join is a contract | AC94, 15.3 "The contract for V9", 15.6 |
@@ -1731,10 +1743,11 @@ AC78 to AC113, 36 criteria in all (AC113 stands beside AC92, where it was added)
 - **No new start path** (Gate C, AC100) and no new power: the host may only store and list; no compose, grant, ceiling or approval reads an Đội.
 - **A repo id is a label** (`repoid.rs:20-21`): no scope, grant or folder comes from it; the shape check keeps free text out of that field.
 - **No secret and no text leak** (AC82, AC104): the secret shapes are refused in the two texts, and no event, audit row, log line or error carries a name, a description or a repo id.
-- **Only an available agent is named** (AC86): the owner approved its limits by making it available, so an Đội never groups an agent that was not looked at. A later pause or terminate leaves the id in place and visible (AC92), never a silent swap.
-- **No id loses its record** (AC113): a named id never becomes a different agent under a reused id (the tombstone of V2-1 stops a terminated id from coming back).
+- **Only an available agent is added** (AC86): the owner approved its limits by making it available, so an Đội never takes in an agent that was not looked at; an agent already in is not re-checked on a later save (AC114), and its state is shown. A later pause or terminate leaves the id in place and visible (AC92).
+- **No id loses its record** (AC113): a named id never becomes a different agent under a reused id (the tombstone of V2-1 stops a terminated id from coming back), **except after the SQL corruption of 16.8, where a Role re-created under the same id and made available becomes that member with no word to the owner; V2-5 and V2-9 take the case.**
+- **Stated limit (a name):** a name is not normalised to NFC (16.1 decision 9), so two names that differ only in normal form are both accepted; a name is a label with no power, so the cost is a confusing list. A name refuses zero-width and direction characters (AC80).
 - **The floor** (AC78, D35): one way, as the brief asks; see 15.3 for why the rule alone would not force it.
-- **Audit class** (15.3): all changes are closing; if a later step lets membership grant anything, that step moves the opening change into the opening class and the audit key is asked.
+- **Audit class** (15.3): all four kinds are closing and stay closing for ever; a later step that lets an Đội or a department open power gets a **new** kind that asks the audit key (as `agent_def.widened` did in V2-1), and never moves `team.saved` or `department.saved` out of the closing class.
 - **Stated limit:** an Đội shows a terminated or paused lead as it is; the host removes nobody, so a Đội can hold a lead that cannot propose. V2-7 and V2-8 show it; no V2-3 code depends on it.
 
 ### 15.10 Defaults the analyst took, not asked
@@ -1745,16 +1758,16 @@ AC78 to AC113, 36 criteria in all (AC113 stands beside AC92, where it was added)
 - **D29. Names are unique** among Đội and among departments, compared after trim and lowercase, as a workflow's name is (`workflows.rs:83`); an Đội and a department may share one.
 - **D30. A delete is final and hard**: the record goes with an audit row; no tombstone, because an Đội holds no limit that a reused id could shed (the reason V2-1 keeps tombstones).
 - **D31. No cascade.** Pausing or terminating an agent changes no Đội; an Đội never removes a member by itself.
-- **D32. A paused or terminated member stays in the Đội** (no cascade); the state is read live, never stored in the Đội; the next save is refused until it is replaced or removed, a delete is always allowed, and nothing replaces a lead (AC92). An unchanged save is refused too, so the owner is told.
+- **D32. A paused or terminated member stays in the Đội** (no cascade); the state is read live, never stored in the Đội; no later save is refused because of it (only agents new in a save are checked, AC86, AC114), a delete is always allowed, and nothing replaces a lead (AC92).
 - **D33. The caps** (64 Đội, 16 departments, 32 members, 16 repos, 120-byte name, 300-byte description) come from the caps of a Role and of a ceiling list; the architect confirms.
 - **D34. The audit class is closing** for every change (15.3).
-- **D35. The floor is raised** (AC78), because the brief of this step asks for a one-way step. With no `role.delete` guard (D42), the rule above `MIGRATIONS` no longer forces it for two plain new tables; the architect may write `(35, 34)` in `store_floor` instead if the cost (an older host runs terminals only) outweighs the benefit. The EM decides; AC78 follows the choice.
+- **D35. The floor is raised to 35** (AC78), decided by the EM (16.1 decision 7, 16.10 h): one way, as V2-1 and V2-2 did. With no `role.delete` guard (D42), the rule above `MIGRATIONS` alone would not force it for two plain new tables; the cost is that an older host runs terminals only.
 - **D36. Repos are on both records**, as the request and the proposal both say; each is a list of repo ids and is not checked against the other (a label has no meaning to check).
 - **D37. One lead may lead several Đội**, and a department may have no Đội or an Đội no department; a department's lead needs no membership.
 - **D38. The cap, the commands and the event names** are the analyst's proposal; the architect may rename them, as 12.12 point 5 did.
 - **D39. Deleting an Đội is always allowed in V2-3**; V2-4 and V2-5 each state their own refusal when they add a reference (15.6).
-- **D40. The "is available" check runs at save time only** (create and every change, an unchanged save included), in the same transaction as the write; there is no check at read time, no background check and no cascade (the analyst's reading of what Q16 = b implies: AC86, AC91, AC92).
-- **D41. A ceiling, budget or runtime change of a member pauses it (Q3 = a), so that Đội's next save is refused until the agent is made available again or taken out.** Accepted as the price of Q16 = b; V2-7 shows it before the owner saves.
+- **D40. The "is available" check runs at save time only, on the agents new in the save** (a create: every id; a change: the new member ids and a changed lead), in the same transaction as the write; there is no check at read time, no background check and no cascade (Q16 = b with the PM's follow-up: AC86, AC91, AC92, AC114).
+- **D41 (a note, restated after the follow-up).** A ceiling, budget or runtime change of a member pauses it (Q3 = a). The Đội keeps it and shows it paused; **no save of the Đội is blocked** by it. The paused agent cannot be added to another Đội until it is made available again. V2-7 shows the state beside each member.
 - **D42. No guard on `role.delete`.** Only an available agent can be named; no move leads from available or paused back to draft or configured; V2-1 refuses the delete of an available or paused Role and keeps a terminated record as a tombstone (AC113). A named terminated agent therefore keeps its record, its id and its place in the list.
 
 ### 15.11 Decided by the PM, 2026-12-16 (the spec gate of V2-3), and the questions as asked
@@ -1765,7 +1778,7 @@ AC78 to AC113, 36 criteria in all (AC113 stands beside AC92, where it was added)
 | - | --------------------- | -------------- | ----- |
 | Q14 = a (as recommended) | One agent may be a member of several Đội, and lead of several | 15.3 | AC90 |
 | Q15 = a (as recommended) | The lead of an Đội is one of its members; a department's lead needs no membership | 15.3 | AC87 |
-| Q16 = **b**, against the analyst's recommendation (a) | **Only an `available` agent may be a member or a lead**: draft, configured, paused and terminated are refused when adding **and on every later save**. Later pause or terminate: no cascade, the state is shown, the next save asks for a replacement, a delete is always allowed (the analyst's reading of the consequence, D40 to D42) | 15.3 "A lead and a member must be available agents", "What happens … afterwards" | AC86, AC91, AC92, AC93, AC113 |
+| Q16 = **b**, against the analyst's recommendation (a), **with the follow-up (a)** (PM, 2026-12-16) | **Only an `available` agent may be a member or a lead, checked for the agents that are new in a save** (a create checks every id; a change checks a new member id or a different lead): draft, configured, paused and terminated are refused. A member already stored and kept never blocks a save (rename, repo labels, department and removals succeed); later pause or terminate: no cascade, the state is shown in the list, a delete is always allowed (D40 to D42) | 15.3 "A lead and a member that are new in a save must be available agents", "What happens … afterwards" | AC86, AC91, AC92, AC93, AC113, AC114 |
 | Q17 = a (as recommended) | Repos are labels: a 32-hex repo id, no check that the repo exists, no scope and no right; the label list is on **both** the Đội and the department; approved folder paths wait for V2-4 | 15.3 fields, 15.6 | AC80, AC82 |
 | Q18 = a (as recommended) | A lead is required on the Đội and on the department | 15.3 fields | AC80, AC88 |
 
@@ -1775,10 +1788,375 @@ AC78 to AC113, 36 criteria in all (AC113 stands beside AC92, where it was added)
 
 **Q15. Trưởng nhóm của một Đội có bắt buộc nằm trong danh sách thành viên của Đội không?** (a) Có: trưởng nhóm là một trong các thành viên; không thể bỏ trưởng nhóm khỏi danh sách mà không chọn người khác. **Khuyến nghị (a)**: một Đội luôn có ít nhất một người và "trưởng nhóm" không bao giờ là người ngoài nhóm; người đứng đầu phòng ban thì không cần thuộc Đội nào. (b) Không bắt buộc: trưởng nhóm có thể là agent ngoài Đội, linh hoạt hơn, nhưng màn hình phải giải thích một agent đứng đầu Đội mà không nằm trong Đội.
 
-**Q16. Agent đang Nháp, Đã cấu hình hoặc Tạm dừng có được làm thành viên hay trưởng nhóm không?** (a) Được, trừ agent Chấm dứt: bạn dựng Đội trước khi các agent Sẵn sàng; việc có chạy được hay không vẫn do trạng thái từng agent quyết (V2-2). Agent đã là thành viên rồi mới bị Chấm dứt vẫn nằm trong danh sách và hiện là Chấm dứt; host không tự gỡ ai. **Khuyến nghị (a)**: Tạm dừng là việc bạn làm thường xuyên và không được làm Đội "sai" hay bị host sửa ngầm. (b) Chỉ agent Sẵn sàng: Đội luôn gồm agent chạy được lúc thêm, nhưng sau đó một lần Tạm dừng khiến Đội chứa agent không chạy, nên vẫn phải có cách hiện; thêm luật mà không đạt mục đích. **Bạn chọn (b), chặt hơn khuyến nghị.**
+**Q16. Agent đang Nháp, Đã cấu hình hoặc Tạm dừng có được làm thành viên hay trưởng nhóm không?** (a) Được, trừ agent Chấm dứt: bạn dựng Đội trước khi các agent Sẵn sàng; việc có chạy được hay không vẫn do trạng thái từng agent quyết (V2-2). Agent đã là thành viên rồi mới bị Chấm dứt vẫn nằm trong danh sách và hiện là Chấm dứt; host không tự gỡ ai. **Khuyến nghị (a)**: Tạm dừng là việc bạn làm thường xuyên và không được làm Đội "sai" hay bị host sửa ngầm. (b) Chỉ agent Sẵn sàng: Đội luôn gồm agent chạy được lúc thêm, nhưng sau đó một lần Tạm dừng khiến Đội chứa agent không chạy, nên vẫn phải có cách hiện; thêm luật mà không đạt mục đích. **Bạn chọn (b), chặt hơn khuyến nghị. Decided (a) with the follow-up** (2026-12-16): the question that followed was whether a save checks every member or only the new ones; the PM answered (a), only the agents that are new in that save (a new member, a different lead, or every id of a create); a member already saved and still listed that is paused or terminated does not block a save, and the list shows its state.
 
 **Q17. Repo ghi trên Đội và phòng ban dùng để làm gì?** (a) Chỉ là nhãn: lưu mã repo (chuỗi 32 ký tự hex mà host đã tính cho Việc), không kiểm tra repo có thật, không cấp quyền hay phạm vi nào; phạm vi vẫn là đường dẫn thư mục bạn đã duyệt, thuộc V2-4. **Khuyến nghị (a)**: đúng quy tắc "mã repo chỉ là nhãn" của V1 và không mở thêm quyền nào. (b) Đường dẫn thư mục đã duyệt làm phạm vi ngay trong V2-3: host phải kiểm tra thư mục và phát sinh một quyền mới; trái với phần để dành cho V2-4. (c) Chưa lưu repo ở V2-3, thêm cùng cách dùng quy trình ở V2-4: gọn hơn nhưng bản ghi Đội thiếu trường "repos" bạn đã yêu cầu.
 
 **Q18. Đội và phòng ban có bắt buộc có trưởng nhóm không?** (a) Có, cả hai: lưu mà không có người đứng đầu bị từ chối. **Khuyến nghị (a)**: quyết định D6 là "phòng ban, trưởng nhóm"; mỗi bản ghi luôn trả lời được "ai đề xuất kế hoạch". (b) Phòng ban được phép chưa có người đứng đầu (dựng cơ cấu trước, chọn sau), Đội vẫn bắt buộc. (c) Không bắt buộc cả hai: tự do nhất, nhưng V2-8 phải xử lý Đội không có ai đề xuất kế hoạch.
 
 **Settled by earlier decisions and not asked** (D26 to D42): two records (Q5), the words, ids, unique names, closing audit class, a hard delete, no cascade on pause or terminate, the floor raise (the EM may choose otherwise, D35), no `role.delete` guard, the forwarding by this step. **Moved, not asked:** what deleting an Đội does to an assignee that names it (V2-5).
+
+## 16. Design of V2-3 (architect, 2026-12-16, IKE-339)
+
+**Read for this section** (working tree after V2-2; nothing was run):
+- `host/store.rs:455-468` (step 34 is the newest, floor 34: confirmed), `:547` (`new_id`), `:575` (`Decider::by`), `:2477` (`wf_roles_in`);
+- `host/store/agent_defs.rs:154-222` (`reads_in`, `agent_reads`, `agent_start_read`);
+- `host/tasks/agent_defs.rs` (`holds_secret` `:358`, `validate_def` `:374`, the start read `:328-329`, `agent_def_list` `:650-661`);
+- `host/tasks/items.rs:25-54`, `:220-224` (`ItemDecider`, `item_check`);
+- `host/server.rs:223-227` (`item_off`), `:351-352` (caps in `hello`), `:715-723`;
+- `host/roles.rs:141-143`;
+- `host/audit.rs:28-32`, `:263-265` (`DECISION_KINDS`, `stop_class`);
+- `host_proto/msg.rs:279-285`, `:517`;
+- `host/workflow.rs:7-11` (`ID_MAX` 64, `NAME_MAX` 120, `SUMMARY_MAX` 300), `tasks/workflows.rs:83`;
+- `pty_host.rs:568-679` (V2-2 state), `docs/frd/08-host.md:27-28, :513-533`, `docs/design/manifest.js:348-349`, `docs/design/flows.js:408-409`.
+- For the revision (16.14): `tasks/agent_defs.rs:327-331` (`now_of`, the start read's parse), `:706-719` (V2-1 save: equal, then version, then signer); `tasks/agent_defs_tests.rs:1186-1267` (`host_files`, `has_word`, `has_field`, the SQL lists, the `fn reads_in` cut, the run-path list); `tasks/switch.rs:935-990`; `tasks/items.rs:1580-1583`; `host/tests.rs:2864`, `:3603`; `server.rs:715-723`; `library.rs:592`; `scripts/frd.mjs:137-143`; `scripts/design.mjs:178-185`; `src-tauri/Cargo.toml` and `Cargo.lock` (no Unicode crate is a direct dependency; `icu_normalizer` 2.3.0 is in the lock through `idna_adapter`); `store.rs:19` (the `agent_defs` re-export).
+
+Names below are proposals; the shapes and places are the design.
+
+### 16.1 Decisions
+
+1. **Names kept as the analyst proposed**: cap `teams`, commands `team.list|save|delete` and `department.list|save|delete`, event and audit kinds `team.saved|deleted` and `department.saved|deleted`. Rust: `CAP_TEAMS`, `Command::{TeamList(Empty), TeamSave(TeamSave), TeamDelete(RecordDelete), DepartmentList(Empty), DepartmentSave(DepartmentSave), DepartmentDelete(RecordDelete)}`.
+2. **The available check is the store's, in the write's own transaction.** It is one function of `store/agent_defs.rs`, `available_in(c: &Connection, named: &[Named]) -> Result<Option<(Named, Off)>, String>`, with `Off::{Missing, NotAvailable}`. It is the one file the V2-1 scan lets read `agent_defs` (`agent_defs_tests.rs:1245-1247`). It reads each id through `reads_in` (`state`, `version`, `enforced`), in the order given, and stops at the first that is off.
+   - **One parse, the start read's (S1).** `AgentRead::state_now(&self) -> Option<AgentState>` (new, `store/agent_defs.rs`) is `AgentState::parse(&state)` and `serde_json::from_str::<AgentLimits>(&enforced)`; `None` when either fails. These are the two lines of V2-2's `now_of` (`tasks/agent_defs.rs:328-329`). `available` is `Some(Available)`. A missing row is `Missing`; `None` (a state word the host does not know, or broken `enforced`) and every other state are `NotAvailable`, which answers the "not available" text (AC86).
+   - The `stored` column (notes) is not read, as in the start read: a record whose `enforced` and state are good and whose `stored` is broken is `available` here and in a run, and `agent_def.list` lists it as unreadable. The two reads that can start or name an agent agree.
+   - `state_now` and `available_in` go **after** the line `/// A new record in draft`, or hold no word `stored`: the V2-1 scan cuts `fn reads_in` to that line and fails on the word (`agent_defs_tests.rs:1255-1256`).
+3. **Lock order: the new writes take only `conn`, once.**
+   - The team and department writes take no `self.lib()`. `available_in` takes the open transaction (`&Connection`), never `self.conn`, so no connection is locked twice.
+   - `agent_def.save|move` and `role.save|delete` take `lib`, then `conn`, and each makes its write in one transaction on that one `conn`.
+   - Since `conn` is one `Mutex<Connection>`, a definition write and a team write are ordered whole. A pause or terminate either lands before the team's transaction, which then sees it and refuses, or after it, which is the "afterwards, no cascade" case.
+   - Nobody takes `lib` while holding `conn`, so there is no cycle.
+4. **One check function, run twice: a pre-check, then the authority (S4).** `store/teams.rs` has `check_in(c: &Connection, req, record) -> Result<Due, TeamWrite>`. It runs the part of 15.3's order that reads the store:
+   1. **the stored record first:** for a change, `SELECT version, lead, members, … FROM teams WHERE id = ?1` on the same `c`. No row, or a create, is "no stored record". A `members` JSON that does not parse counts as holding no member (15.3);
+   2. **the new ids (PM, 2026-12-16, Q16 follow-up):** the submitted lead when it differs from the stored lead, then each submitted member, in the order sent, that is not in the stored members. With no stored record every id is new. Kept ids are **not** read;
+   3. the agents: `available_in(c, new ids)`, lead first;
+   4. the name, the count, the department, the version (`NotFound` for a change with no stored record, `Stale` for another version), then "equal to the stored content" (`Unchanged`).
+   - The command calls it first through `team_check(req)` / `department_check(req)`: **one lock of `conn`**, which reads the stored record and the new agents on one connection, with no write. A refusal or `Unchanged` answers there, **with no signer**: a no-op save never asks the key store (AC81).
+   - Only when the answer is `Due` does the command take `stop_signer()`. Then `team_save` runs `check_in` again inside its transaction, and writes. The transaction is the authority: it reads the stored record again, so the new ids are computed against the row it writes over, and anything that changed between the two calls is found there.
+   - The test hook of AC91 sits between the two calls. A hook inside the transaction could not run an `agent_def.move`, which needs the same `conn`.
+5. **Member states are read once per list, from the stored words (C12).** `Store::teams_read()` and `departments_read()` take the lock once and read:
+   - the rows, each parsed on its own (S5): a row whose `members` or `repos` JSON is broken is returned as `{id, version}` in an unreadable list, and the others are returned as usual;
+   - the ids the good rows name, **de-duplicated** first, through `reads_in` (made `pub(super)`) and `state_now`: one query per distinct id, so at most the number of records, not 64 × 33.
+   No Roles are read (`wf_roles_in` is dropped). `tasks/teams.rs` maps each id to `MemberState`: the state word as stored, and `unreadable` for `None` or a missing row. A named record is a draft only after SQL corruption (16.8), so a draft is shown as `draft`, with no draft against configured split. `tasks/agent_defs.rs` gains nothing for this.
+6. **Item numbers.** `{n}` is the 1-based position in the list **as the client sent it**, before the sort; the lead is item 1 of its own field. A new lead is checked first, then the new members in order. So a new paused lead is reported as `trưởng nhóm (mục 1)`, not as a member; a kept lead that is paused is not reported at all (AC114).
+7. **The floor is raised to 35** (the EM's ruling on D35): `INSERT INTO store_floor VALUES (35, 35)`, one way, as V2-1 and V2-2 did.
+8. **The version is compared before "equal" (C11a).** This keeps AC95 as written: a version other than the stored one is `Exists` and writes nothing, even when the content is equal. It is also the order 15.3 states ("the version; … the check comes before 'equal writes nothing'"). AC81 still holds: the second send of the same change finds the version raised by the first, answers `Exists` and writes nothing, so the request "writes once". The same create sent twice answers `Exists` the second time (the name is taken). V2-1's `agent_def_save` compares equal first (`tasks/agent_defs.rs:706-709`); the Đội does not copy it, because AC95 asks the other order and an Đội save has no retry that needs the record back. The stale answer is the same code as V2-1's: `ErrorCode::Exists`, with the 15.3 text "Đội (hoặc phòng ban) đã đổi; hãy xem lại" in the shape of V2-1's `changed()` (`tasks/agent_defs.rs:44`, "định nghĩa đã đổi; hãy xem lại"). No new code. **V2-6 note:** a Desktop that retries a save after a lost answer gets `Exists` for a change that did land; it re-reads the list before telling the owner the save failed.
+9. **Names are not normalised to NFC (S6).** No Unicode crate is a direct dependency (`Cargo.toml`). `icu_normalizer` 2.3.0 is in `Cargo.lock` through `idna` and `idna_adapter`, so making it direct would add no new crate to the tree; whether the host-only build already compiles it is not verified. **The EM decided (2026-12-16): no NFC dependency.** `name_key` stays `trim` + `to_lowercase`, and two names that differ only in normal form are both accepted. A name is a label with no power, so the limit is a confusing list, not a hole. A name refuses control characters (newline and tab included) and zero-width and direction characters (16.4 step 3). **V2-6 debt:** the Desktop normalises a name with `normalize("NFC")` before it sends it.
+
+### 16.2 Data: store step 35 (AC78)
+
+```
+// 35: the Đội and the departments (IKE-339, docs/v2-agent-definitions-spec.md 16.2). An Đội names its lead, its members (a sorted JSON
+// array of agent definition ids) and its department by text: no foreign key, as agent_defs. It RAISES the floor to 35 (the EM's ruling,
+// 15.10 D35): an older host must not open records it cannot show or protect, and V2-4 and V2-5 put guards on them.
+"CREATE TABLE teams (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    lead TEXT NOT NULL,
+    members TEXT NOT NULL,
+    repos TEXT NOT NULL,
+    department TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ CREATE INDEX teams_department ON teams (department);
+ CREATE TABLE departments (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    lead TEXT NOT NULL,
+    repos TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ INSERT INTO store_floor VALUES (35, 35);"
+```
+
+- **`name_key`** is `name.trim().to_lowercase()`, the compare of `workflows.rs:83`. The UNIQUE index makes a duplicate name a conflict inside the transaction, not a check that a parallel save can slip past.
+- **Ids:** `new_id("tm")` and `new_id("dp")` (`store.rs:547`), 48 random bits. No retry (C12): a primary-key conflict fails the save with the store error, as for every other host id.
+- **Caps confirmed:** 64 Đội, 16 departments, 32 members, 16 repos, name 120 bytes, description 300 bytes. Member ids are Role ids: `plain_id`, at most 64 bytes (`workflow.rs:9`). A lead or member id over 64 bytes or not plain is refused by shape, before any read (16.4 step 3, S3).
+- **Frame (AC85):** one worst-case Đội answer is about 6.5 KB:
+  - name 240 and description 600 bytes, with every character escaped;
+  - 32 members of 64 bytes, and the `states` map 32 × about 80 bytes;
+  - 16 repos × 34 bytes;
+  - ids and times.
+  So 64 Đội come to about 420 KB, and 16 departments to about 30 KB. Both are below `MAX_FRAME` (1 MiB). The test of AC85 holds the numbers.
+- **Store module** `host/store/teams.rs` (new). Its results are `TeamWrite::{Written(row), Unchanged(row), Deleted { department }, NotFound, Stale, NameTaken, Full, Agent(Named, Off), NoDepartment, DepartmentBusy}`:
+  - `team_check(req)` and `department_check(..)`: one read through `check_in`, no write (16.1 decision 4);
+  - `team_save(req, s, n)` and `department_save(..)`: one transaction, `check_in` again, then the write;
+  - `team_delete(id, version, s, n)` and `department_delete(..)`: one transaction; the answer is `Deleted { department: Option<String> }`, read from the `department` text column, so the event can name it (C4) and a row with broken JSON is still deleted (S5).
+  - `store.rs` declares `pub(in crate::host) mod teams;` with **no** `use` re-export (unlike `store.rs:19` for `agent_defs`): `tasks/teams.rs` reaches the types as `store::teams::…`, so `store.rs` names none of them (16.6 B 1).
+  `check_in`, in this order (15.3's, from the agents on):
+  1. the stored record, then `available_in` on the **new ids only** (16.1 decision 4). An unchanged save has no new id, so it passes whatever the state of the agents it keeps (AC114, D40);
+  2. the name: a row of the same table with the same `name_key` and another id is `NameTaken`;
+  3. for a create: the count is under the cap (`Full`);
+  4. for an Đội: the department exists (`NoDepartment`);
+  5. for a change: the row exists (`NotFound`) and its version is the one sent (`Stale`);
+  6. "equal to the stored content" is `Unchanged` (16.1 decision 8). A stored row whose JSON is broken is never equal, so a change with its version rewrites it (S5).
+  Then `team_save` writes the row and the audit row (the V2-1 `audit()` helper). The UNIQUE index on `name_key` stays as the schema's guarantee; step 2 finds the conflict first.
+  `department_delete` refuses with `DepartmentBusy` when `EXISTS (SELECT 1 FROM teams WHERE department = ?1)`, in its transaction.
+
+### 16.3 Wire (`host_proto/team.rs`, new; AC80, AC97, AC105)
+
+- **Requests** have `#[serde(rename_all = "camelCase", deny_unknown_fields)]`:
+  - `TeamSave { #[serde(default)] id: String, version: u32, name: String, #[serde(default)] description: String, #[serde(default)] lead: String, members: Vec<String>, #[serde(default)] repos: Vec<String>, #[serde(default)] department: Option<String> }`. `lead` has `#[serde(default)]` (C11b), so a request without it answers `InvalidArgs` "a lead is required" (AC88), not a dropped connection;
+  - `DepartmentSave { id, version, name, description, lead, repos }`, with the same attributes;
+  - `RecordDelete { id: String, version: u32 }`.
+- **Answers:**
+  - `Team { id, version, name, description, lead, members, repos, department?, createdAt, updatedAt, states: BTreeMap<String, MemberState> }`, where `states` is host-made and answer-only;
+  - `Department { id, version, name, description, lead, repos, createdAt, updatedAt, states }`;
+  - `TeamsOk { teams, unreadable }`, `TeamOk { team }`, `DepartmentsOk { departments, unreadable }`, `DepartmentOk { department }`; a delete answers `Empty`. `unreadable: Vec<RecordRef { id, version }>` has `#[serde(default, skip_serializing_if = "Vec::is_empty")]` (S5).
+- **`MemberState`** is a new `text_enum`: `draft`, `configured`, `available`, `paused`, `terminated`, `unreadable`. It is a new type, so no enum that an older Desktop reads gains a variant (AC68 and AC105 hold). The list answers the stored word (16.1 decision 5), so `configured` appears only if a record stores that word.
+- **Rules:**
+  - `CAP_TEAMS = "teams"` is listed in `hello` after `CAP_MONITOR_RULE_HASH` (`server.rs:352`).
+  - `roles.rs` puts the six commands in the `Need::Desktop` arm beside `:141-143`.
+  - `server.rs` gets six `item_off` arms like `:715-723`.
+  - `PROTO` stays 1, and no `ErrorCode` is added.
+- **Not verified:** that a frame with an unknown key drops the connection rather than answering an error (AC80 says so; the engineer checks `server.rs` decode).
+
+### 16.4 Commands (`host/tasks/teams.rs`, new; AC79 to AC96)
+
+**`team_save(&self, a: &TeamSave, by: &ItemDecider) -> Result<Team, ErrorBody>`**, `department_save` in the same shape. In order:
+1. `item_check(by, false)`.
+2. Normalise: `\r\n` becomes `\n`, the name is trimmed. The member and repo lists are kept as sent, for item numbers; their sorted, de-duplicated copies are what is stored and compared.
+3. Shape, each refused with `InvalidArgs` and no echo:
+   - **id and version:** version 0 with an id, or a version above 0 with no id;
+   - **name:** empty or over 120 bytes;
+   - **description:** over 300 bytes;
+   - **control characters:** any but `\n` and `\t` in a description; in a name, any control character, `\n` and `\t` included, and the zero-width and direction characters U+200B to U+200D, U+202A to U+202E, U+2066 to U+2069 and U+FEFF (S6), widened in A2 to every character of `steprun::is_format` (16.9 A2 (b), 16.10 q), with the control-character text;
+   - **lead:** empty;
+   - **ids, raw (S3), before any read and before the de-duplication:** more than 32 members as sent; a lead or a member over 64 bytes or not `plain_id` (`workflow.rs:32`);
+   - **repos:** more than 16, or one that is not exactly `[0-9a-f]{32}`.
+   The texts:
+   - "tên dài 1 đến 120 byte" / "a name is 1 to 120 bytes";
+   - "mô tả dài tối đa 300 byte" / "a description is at most 300 bytes";
+   - "có ký tự điều khiển trong {trường}" / "{field} holds a control character";
+   - "cần một trưởng nhóm" / "a lead is required";
+   - "có tối đa 32 thành viên" / "at most 32 members";
+   - "có tối đa 16 repo" / "at most 16 repos";
+   - "repo (mục {n}) không đúng dạng mã repo" / "repo (item {n}) is not a repo id";
+   - "{trường} (mục {n}) không đúng dạng mã agent" / "{field} (item {n}) is not an agent id" (S3, new);
+   - "lệnh này cần id cùng phiên bản đã xem, hoặc không id với phiên bản 0" / "a change names the id and the version seen; a create names neither".
+4. `holds_secret` (V2-1, made `pub(super)`) on the name and the description, naming the field, never the text.
+5. **For an Đội: the lead must be one of the members** (Q15 = a). This is checked before the agents, since it needs no read.
+6. **Pre-check (16.1 decision 4):** `store.team_check(&req)`, which runs `check_in` once under one lock of `conn`: it reads the stored record, computes the new ids and checks only those, with the item order of 16.1 decision 6. A refusal answers here; `Unchanged` answers the record with its `states` and writes nothing, with no signer and no event. Only `Due` goes on.
+7. `#[cfg(test)]` hook `teams.after_check` (AC91).
+8. `stop_signer()`, only now, and the `NewRow`:
+   - kind `team.saved`, target `team`; the target id is set by the store, because a create's row gets the id the store made;
+   - `rev_before` = `None` for a create, `rev_after`;
+   - `outcome` = `content_hash`, which is `sha256_hex` of `{name, description, lead, members(sorted), repos(sorted), department}` in key order.
+9. `store.team_save(..)`, whose transaction runs `check_in` again. Each result maps to the same answer in both calls:
+   - `Unchanged` answers the record, with no event (only when the content became equal between the calls);
+   - `Stale` is `Exists` "đã đổi; hãy xem lại";
+   - `NameTaken` is `Exists`;
+   - `Full` is `InvalidArgs`;
+   - `NotFound` and `NoDepartment` are `NotFound`;
+   - `Agent(_, Missing)` is `NotFound`; `Agent(_, NotAvailable)` is `InvalidArgs` with the "not available" text of 15.3, naming the field and the item. Only a new id can give either.
+10. `audit_flush(&s)`, then the event `team.saved` `{team, version, decider: by.id(), department?}`. The answer carries the `states` of one read.
+
+**`team_delete` and `department_delete`:** `item_check`, `stop_signer`, then the store call. `NotFound` gives `NotFound`, `Stale` gives `Exists`, and `DepartmentBusy` gives `Exists` "phòng ban còn Đội; hãy chuyển các Đội đi trước". The store returns the deleted row's department (C4). Then the event `team.deleted` `{team, version, decider, department?}`, with `department` when the row had one, or `department.deleted` `{department, version, decider}`. **No availability check** (a delete is always allowed). A delete reads no JSON column, so a row listed as unreadable (S5) is deleted by its version.
+
+**`team_list` and `department_list`:** `item_check`, then one store read (16.1 decision 5). No event.
+
+**What does not change:** `agent_def.save|move`, `role.save|delete`, `workflow.import` and the extension writes read no team row, and their code is untouched (AC93). AC99's scan pins it: `store/agent_defs.rs` and `tasks/agent_defs.rs` name no team type. `available_in` and `state_now` take ids and `AgentRead`, never a team type.
+
+### 16.5 Events, audit, no text (AC102 to AC104)
+
+- **Audit:** the four kinds join `DECISION_KINDS` (`audit.rs:28-32`) and `stop_class` (`:265`). They are closing: `stop_signer`, never refused for the key; with an unusable key the row is unchained.
+  - The row holds `by` `desktop`, `decider_id` = the fingerprint, the target kind and id, `rev_before` and `rev_after`, and `outcome` = the content hash.
+  - The V2-1 test `audit.rs:1335-1342` is extended by the four kinds.
+  - **The four kinds stay closing for ever (S7).** A later step that lets an Đội or a department open power (V2-5 and on) gets a new kind that is refused for the key, as `agent_def.widened` is in V2-1; it never moves `team.saved` or `department.saved` out of `stop_class`.
+- **Events:** the data is exactly `{team|department, version, decider}`, plus `department` for an Đội that has one, on `team.saved` **and** `team.deleted` (C4, AC102). There is no name, description, repo or member id.
+- **Canary (AC104):** a canary goes in the name, the description and a repo id. It is checked in the event files, the host log, every table dumped by SQL and every `ErrorBody`, and it must be found only in the `team.list|save` and `department.list|save` answers.
+  - A repo canary is refused by shape. Its text names the item number only.
+  - No `Word`-style type is needed: no error here echoes field text.
+
+### 16.6 Who decides, and the lead scan (AC97 to AC101)
+
+The six commands get their decider only from `item_off`, an `ItemDecider` made by `from_proven_key` (`items.rs:31`). `ItemDecider`'s fields are private to `items.rs`, so no other file can build one from an agent id.
+
+The scan is in two places, by what each helper can see.
+
+**A. The decider pins, in the test module of `switch.rs`** (C10). `prod_sources` (`:935`) reads all of `src/` and cuts test code; `calls` (`:947`) counts. The pinned list at `:980-990` gains `Decider::by(` and `Decider {`, each by file and production count, read from the tree when the test is written. `ItemDecider::from_proven_key(` and `ItemDecider::phone(` are pinned already (`items.rs:1580-1583`) and are not repeated. A new path that makes a decider fails until it is reviewed and added. No argument-text scan: the pins carry it.
+
+**B. The record scans, in `agent_defs_tests.rs`** (C3), beside the V2-1 scans at `:1231-1268`. `host_files` (`:1186`) reads `host/` only, tests included; `has_word` and `has_field` are private there. A scan over all of `src/` would hit `TeamSave` in `pty_host.rs` (after B) and "Team mode ON" in `library.rs:592`. The scans:
+1. **The new names only where allowed** (AC99), by `has_word`: the types `Team`, `TeamSave`, `TeamRow`, `TeamsOk`, `TeamShape`, `TeamField`, `Department`, `DepartmentSave`, `DepartmentRow`, `DepartmentsOk`, `MemberState`, and the store functions `teams_read`, `departments_read`, `team_check`, `department_check`, `team_save`, `department_save`, `team_delete`, `department_delete`. Allowed: `tasks/teams.rs`, `tasks/teams_tests.rs`, `store/teams.rs`, `server.rs`, `roles.rs`, `tests.rs`. **Not `store.rs`** (S2): it holds `mod teams;` with no re-export (16.2) and the step, and names none of them; its step test counts rows by SQL. It fails for every file of the AC99 list.
+2. **`.members`** (`has_field`, 0 hits in `host/` today) only in the same files. **No `.lead` field scan:** `launcher.lead` is a field of the runtime (`runtime/claude.rs:277`, `claude/interactive.rs:303`).
+3. **SQL on the two tables** (S2), as `:1245-1251` does for `agent_defs`: `SELECT`, `INSERT INTO`, `DELETE FROM`, `FROM`, `JOIN` or `UPDATE` followed by `teams` or `departments` only in `store/teams.rs`, `store.rs` (the step and the AC78 step test, which counts the rows by SQL) and `tasks/teams_tests.rs`.
+4. **No decision call in the new code** (S2). Decision paths take the decider as a plain string: `gate_decide` (`tasks.rs:568`), `api_request_approve` (`tasks/api.rs:481`), `monitor_rule_approve` (`tasks/monitors.rs:525`), `wfrun_start` (`tasks/engine.rs:193`), the store's `plan_decide` (`store.rs:1440`). So `tasks/teams.rs`, `store/teams.rs`, and the first line of each of the six `Command::Team…` and `Command::Department…` arms of `server.rs` (one line each, as `:715-723`) hold no `_decide(`, `_approve(` or `_reject(`, and no `Decider` as a whole word (`ItemDecider` passes `has_word`). `tasks/agent_defs.rs` and `store/agent_defs.rs` hold none of these today (grep, 0 hits).
+5. **The run path** (AC101): the list at `:1257` (`steprun.rs`, `tasks.rs`, `tasks/engine.rs`, `tasks/orchestrator.rs`, `grant.rs`, `plan.rs`, `ceiling.rs`) and the `runtime/` files gain the names of part 1 as banned words. `tasks.rs` holds `mod teams;` and the hook field, named with none of them.
+6. **AC100:** the test at `:1212-1220` gains `tasks/teams.rs` and `store/teams.rs`, and for them the words `start_run`, `start_terminal` and `refuse_`.
+
+The check that each handler starts with `item_check` is not a scan: AC98's table test sends every decider through all six commands.
+
+### 16.7 Tauri forwarding (AC107, AC108)
+
+- **`pty_host.rs`:**
+  - six methods `team_list|save|delete` and `department_list|save|delete`, each `self.viec(CAP_TEAMS, Command::…)`. `viec_ready` checks the local host, then the cap, and sends no frame without it;
+  - a `viec_ready` branch for `CAP_TEAMS` with the 15.3 text;
+  - six `#[tauri::command(async)] host_team_*` and `host_department_*` beside `host_agent_def_*`.
+  The two list forwards answer `host_too_old` too (AC107), not `None` as `column_rule_list` does.
+- **`lib.rs`:** the six commands are registered.
+- **Tests:**
+  - `VIEC_COMMANDS` goes from 22 to 28;
+  - `sent(...)`-style tests use a fake link with the cap (one frame of the right `cmd`), without it (`host_too_old`, no frame), and remote (`not_local`);
+  - `a_new_desktop_against_an_old_host_keeps_working` is extended.
+  No caller in `src/`.
+
+### 16.8 The interplay with definitions (AC92, AC93, AC113)
+
+- **AC92:** no code runs on a pause or terminate. The Đội row is untouched, by construction. `team.list` shows the state now (decision 5). A later save that keeps the agent is **not** refused for it: a kept id is not new, so `check_in` never reads it (AC114). Only a save that adds it as a new member, or names it as a new lead, is refused.
+- **AC93:** the definition commands are not edited. The test compares their stored answers for an agent in an Đội and in none.
+- **AC113**, the paths:
+  - `role.delete` of an available or paused Role is refused (V2-1);
+  - a terminated Role's delete keeps the tombstone, and `DefDelete::Full` refuses beyond 32;
+  - a draft or configured record is deleted with its Role, but such a record can never be named: an id is checked available when it is new, and no move leads from available or paused back to draft (16.1 decision 4).
+  - **One named exception, from SQL corruption only (C5; accepted by the PM, 2026-12-16):** a named record whose `state` column is overwritten with `draft` and whose JSON is broken is sealed back to a **draft** by V2-2 (14.1 decision 9). Its Role's delete then removes the record, and the Đội names an id with no row. Every other path of AC113 holds as AC113 states it; the exception is this one case and no wider.
+  - The design keeps that hole, with no guard, as D42 and the spec want. `team.list` answers that id `unreadable`. A save that keeps the id is not refused for it (it is not new); a save that adds that id as new answers `NotFound`.
+  - **What follows from it (S8):** a Role re-created under the same id gets a new record. If the Desktop makes it available, the Đội that still names the id has it as its member or lead, with no word to the user. So 15.9's "a named id never becomes a different agent under a reused id" holds except after this corruption (16.10 l). The case goes to V2-5 (the typed assignee, the first step that points work at an Đội) and to the V2-9 QA round.
+  - AC113's test covers the seal for a record whose `state` column stays non-draft, and the exception by its own test (16.13).
+
+### 16.9 Task split (serial: one rust-engineer on the crate, one cargo at a time; no `src/`, no `e2e/`)
+
+| Step | Files | Note |
+| ---- | ----- | ---- |
+| A1 wire types and pure (**built**, 49 `host_proto` tests pass) | `host_proto/team.rs` (new: the request and answer types, `MemberState`, `RecordRef`, the caps as `pub const`, `normalized()`, `shape() -> Result<(), TeamShape>` with `TeamField`, `name_key`, `sorted_unique`, with their unit tests), `host_proto/mod.rs`, `host_proto/msg.rs` (the cap **constant** only), `host_proto/tests.rs` (the AC80 unknown-key decodes, the AC88 decode without `lead`, the AC85 frame size on the types) | No `Command` variant yet: the `need` match (`roles.rs`) and the server's dispatch are exhaustive, so the variants come with their arms in A2. No `hello` change, no store step. **No A0** (C9): every answer AC106 names has a literal of before already (16.13, AC106), so no literal is added |
+| A2 store, commands, tests, FR-H15 | Code (rust-engineer): `host_proto/msg.rs` (the six variants), `host/roles.rs` (six lines in the Desktop arm), `host/store.rs` (step 35, `mod teams`), `host/store/teams.rs` (new), `host/store/agent_defs.rs` (`state_now`, `available_in`, `reads_in` made `pub(super)`), `host/audit.rs` (four kinds), `host/tasks/teams.rs` and `teams_tests.rs` (new), `host/tasks/agent_defs.rs` (`holds_secret` made `pub(super)`, nothing else), `host/tasks.rs` (`mod teams`, the cfg(test) hook field), `host/server.rs` (six arms, the cap in `hello`), `host/tests.rs` (caps test `:1794`, the AC98 wire cases), `tasks/agent_defs_tests.rs` (the scans of 16.6 B; `tasks/teams_tests.rs` added to both SQL lists at `:1247` and `:1250`, C7, and to the names list at `:1234`, since the AC93 and AC113 tests name `agent_def_get` or `AgentDef`), `tasks/switch.rs` test module (the pins of 16.6 A). **What A2 owes the A1 code** (`host_proto/team.rs`):
+(a) `agent_id` (`:171`) copies `host/workflow.rs:32` `plain_id` and `TEAM_ID_MAX` copies `ID_MAX` (`:9`), because `host_proto` cannot call `host`: a test in `teams_tests.rs` asserts the two agree on a table of ids (empty, 64 and 65 bytes, `-`, `_`, a dot, a space, a non-ASCII letter);
+(b) `hidden` (`:167`) is narrower than the host's `steprun::is_format` (`steprun.rs:52`), which also holds U+00AD, U+200E and U+200F (direction marks), U+2060 to U+2064 and U+206A to U+206F, and which workflow names already refuse (`workflow.rs:28`): A2 widens `hidden` to that set and a test asserts every `is_format` character is refused in a name;
+(c) `tasks/teams.rs` maps every `TeamShape` and `TeamField` to the 16.4 step 3 texts in one exhaustive `match` (no `_` arm), so a new variant fails to build until it has a text; `TeamShape` and `TeamField` join the names list of 16.6 B 1;
+(d) the server test of AC80: a `team.save` frame with an unknown key, sent over the socket (`host/tests.rs`), drops the connection or answers a decode error and writes nothing; the behaviour seen is written into 16.3, which marks it not verified.
+Docs, in the **same commit** (C8; `docs/frd/` is the analyst's, the design files the EM's): FR-H15 in `docs/frd/08-host.md` (a section after FR-H14 at `:523`, naming each of the six commands in backticks, with a "Giới hạn" line for 16.8's exception and 16.1 decision 9; and the list line at `:27-28`), the no-screen row in `docs/design/manifest.js` after `:349` ("the Đội and department records (commands team.* and department.*, store step 35) live on the host with no screen of their own: V2-3 has no Desktop caller; the screens come with V2-7"), and `docs/design/flows.js` regenerated by `node --experimental-strip-types scripts/design.mjs --flows` (never edited by hand) | The step, the commands and FR-H15 land together. `frd.mjs` (`:137-143`) fails a command name in no FRD, and `design.mjs` (`:178-181`) fails an FRD flow with no frame and no `NO_UI` row, so the manifest row cannot wait for E |
+| B forwarding | `pty_host.rs`, `lib.rs` | after A2 |
+| E (EM) | the guide and glossary of AC110 (`docs/guide/02-kien-truc.md`, `docs/v0-1-glossary-spec.md:49`), `node scripts/frd.mjs --check`, `node --experimental-strip-types scripts/design.mjs --check`, AC109 `git diff --stat`, AC111 release check, HANDOFF | after B |
+
+**Checks:**
+- the suites of AC112, plus `--lib teams` and `--lib switch` (the pins), and `pty_host` for B;
+- both clippy commands;
+- for A2's docs: `node scripts/frd.mjs --check` and `node --experimental-strip-types scripts/design.mjs --check`.
+**Not run here:** e2e, `npm run check`, a real older host, the real Keychain (V2-9).
+
+### 16.10 Where this section changes the spec (for the analyst)
+
+- a. **15.3 "Texts of a refusal"**: the shape texts of 16.4 step 3 are added (AC80 has no texts), with the new "{field} (item {n}) is not an agent id" (S3). The table is otherwise unchanged.
+- b. **AC113**: kept as stated, with **one named exception** (C5): a record whose `state` column was overwritten by SQL with `draft` and whose JSON is broken is sealed to a draft (V2-2) and leaves with its Role (16.8). No guard (D42). Nothing wider is narrowed. **For the PM** (through the EM).
+- c. **AC96** "two creates never give the same id, a deleted id included": ids are 48 random bits (`new_id`), as every host id, with no retry. The test asserts distinct ids over N creates and a delete. A deleted id is not remembered, so "never again" is probabilistic.
+- d. **AC91**: the hook sits between `team_check` and the store's transaction, which runs the same check again (16.1 decision 4). A hook inside the transaction cannot run a definition write.
+- e. **15.3 "What a save checks, in this order"**: kept, with three precisions:
+  - "the lead is a member" is checked before the agents (16.4 step 5), and the raw id shape with the other shape checks (S3);
+  - the department is checked after the counts, and an id with no row is found at the version (16.2 `check_in`);
+  - the item number is the position as sent, and the lead is item 1 (16.1 decision 6).
+- f. **AC92** and the list: a missing row (SQL only, 16.8) is answered `unreadable`; a draft is answered `draft`, with no draft against configured split (C12).
+- g. **AC99**: the scan is 16.6 A and B. "Accessors of `lead` and `members`" becomes type names, store functions and the field `.members`; `store.rs` is not an allowed file; `tasks/teams_tests.rs` and `tests.rs` are, with `server.rs` and `roles.rs`.
+- h. **15.10 D35** and **AC78**: decided by the EM, the floor is raised to 35.
+- i. **AC86 and AC92, "a record whose content cannot be read"** (S1): means a state word the host does not know or an `enforced` that does not parse, exactly V2-2's start read. A broken `stored` (notes) alone is not "cannot be read" here. AC86's test corrupts `enforced`.
+- j. **AC81 and AC95** (C11a): AC95 is unchanged. The version is compared before "equal" (16.1 decision 8). AC81 gains one line: the second send of an applied change answers `Exists` and writes nothing.
+- k. **The lists** (S5): a new sentence for AC85 or AC92: a row whose `members` or `repos` JSON is broken is answered in `unreadable` by its id and version; the other rows are answered; the row is deleted by its version, and a change with its version rewrites it.
+- l. **15.9 "No id loses its record"** (S8): "a named id never becomes a different agent under a reused id" gains "except after the SQL corruption of 16.8, where a Role re-created under the same id and made available becomes that member with no word; V2-5 and V2-9 take the case".
+- m. **AC80** (S3, S6): more than 32 members as sent (before de-duplication), and a lead or member over 64 bytes or not plain, are refused before any read; a name refuses `\n`, `\t`, the zero-width and direction characters of 16.4 step 3. A name is not normalised to NFC (16.1 decision 9): stated as a limit in 15.9 or 15.8.
+- n. **AC102**: `team.deleted` carries `department` when set (C4); 16.4 had it missing.
+- o. **AC106**: met by the tests of before, unedited (16.13); "stored literals captured before the change" are those. The A0 of 16.9 is dropped (C9).
+- p. **AC110**: FR-H15, its list line, the manifest row and `flows.js` land with A2 (16.9); the guide and glossary stay in E.
+
+**After the PM's follow-up of Q16 (2026-12-16), section 15 was rewritten by the analyst; items b, d, e, i to m are now in it.** b is accepted by the PM; m's NFC limit is in 15.9. What remains for the analyst:
+- q. **15.3 "Shape" and AC80**: the name's refused characters are widened in A2 to the host's `steprun::is_format` set (16.9 A2 (b)), which adds U+00AD, U+200E, U+200F, U+2060 to U+2064 and U+206A to U+206F to 15.3's list. The workflow name refuses that set already.
+- r. **15.9 "Audit class"** says a later step "moves the opening change into the opening class". 16.5 (S7) says the four kinds stay closing for ever and a later opening change gets a new kind, as `agent_def.widened`. 15.9 should say the same.
+
+### 16.11 Security (flag: yes; `security-reviewer` before the merge)
+
+Look at:
+1. The available check runs in the write's transaction, with no second lock and no `lib`, and parses as the start read does (16.1 decisions 2 to 4). It checks only ids new against the stored row read in that same transaction (PM, Q16 follow-up), so a kept member is never re-read.
+2. No decider can come from an agent id: the `Decider` pins, and no decision call and no `Decider` in the new code (16.6 A and B 4).
+3. No field text reaches an event, an audit row, a log or an error (canary, 16.5); `holds_secret` runs on both texts.
+4. The repo is a label: shape only, no scope (15.3).
+5. All four kinds are closing, for ever: none opens power, so none asks the key; a later opening change gets a new kind (16.5, S7).
+6. `deny_unknown_fields` on the three request types (AC80); ids are shape-checked raw, before any read (S3).
+7. The floor is raised, one way.
+8. The corruption exception of 16.8 and what follows from it (S8).
+9. The definition code is unchanged (AC93): no Đội can block a pause.
+10. Names are not NFC-normalised; zero-width and direction characters are refused (16.1 decision 9).
+
+### 16.12 Risks and not verified
+
+**Risks:**
+1. The scan of 16.6 pins decider constructors across the crate. Any later feature that adds a decider path edits that list on purpose, which is the point but costs a line each time.
+2. The list reads each distinct named id once under one lock: at most the number of records, cheap.
+3. The 16.8 exception (SQL only).
+4. Two names that differ only in Unicode normal form are both accepted (16.1 decision 9; V2-6 debt).
+5. `check_in` runs twice per written save: one more read under `conn`, the price of a no-op save that never asks the key.
+6. An Đội can hold agents that are paused or terminated for ever, since a kept id is never re-checked (PM's choice). V2-7 shows the state; V2-5 and V2-8 must check availability themselves before anything acts through an Đội.
+
+**Not verified:** the server's behaviour on an unknown key (16.3, A2 (d)); `ext_apply` and `workflow.import` never deleting an `agent_defs` row (the AC113 test covers it); `docs/guide/02-kien-truc.md` (EM); the exact production counts of the 16.6 A pins.
+
+### 16.13 Tests by criterion (C1)
+
+Files are under `src-tauri/src/`. "teams_tests" is `host/tasks/teams_tests.rs`. Each test must fail without the change; each scan asserts it found the files it scans, as `host_files` does (`agent_defs_tests.rs:1201`). Names are proposals.
+
+| AC | Test | File |
+| -- | ---- | ---- |
+| AC78 | `step_35_adds_two_empty_tables_raises_the_floor_and_keeps_every_row_of_a_store_of_34_steps`; `a_host_of_34_steps_refuses_a_store_with_the_teams_and_this_host_opens_it`; `a_database_of_a_newer_host_is_refused_and_left_alone` unedited | `host/store.rs` (beside `:3332`, `:3365`) |
+| AC79 | `a_create_gets_a_host_made_id_and_version_1_and_a_wrong_pair_of_id_and_version_writes_nothing` (both records; `NotFound` for a version above 0 with an unknown id) | teams_tests |
+| AC80 | `each_bound_of_a_save_is_refused_with_invalid_args_and_writes_nothing` (table: every bound per record, the raw count and id shape of S3, the name characters of S6); `a_text_that_fits_once_crlf_is_lf_is_stored_with_lf`; `an_unknown_key_of_a_team_or_department_request_fails_to_decode` (each of the 13 keys) | teams_tests; `host_proto/tests.rs` |
+| AC81 | `a_save_equal_after_sorting_or_unchanged_writes_nothing_and_asks_the_key_store_nothing` (a counting fake key store, S4); `the_same_change_sent_twice_writes_once_and_the_second_answers_exists` | teams_tests |
+| AC82 | `a_secret_in_a_name_or_description_is_refused_by_field_and_a_repo_canary_by_shape_and_no_text_echoes_it` | teams_tests |
+| AC83 | `a_name_equal_after_trim_and_lowercase_is_taken_and_a_team_and_a_department_may_share_one` | teams_tests |
+| AC84 | `the_65th_team_and_the_17th_department_are_refused_and_a_save_at_the_cap_passes` | teams_tests |
+| AC85 | `the_worst_case_team_and_department_lists_fit_one_frame` (every state answered, plus one unreadable row) | teams_tests |
+| AC86 | `only_a_new_agent_is_checked_and_it_must_be_available_over_each_state_a_missing_id_and_a_corrupt_enforced` (table: lead, member, department lead; on create every id is checked; on change only the added member, the replaced lead and a member made lead are checked; a stored row with broken `members` counts every id as new) | teams_tests |
+| AC87 | `the_lead_must_be_one_of_the_members_whatever_its_state_and_a_new_lead_is_checked` | teams_tests |
+| AC88 | `a_lead_is_required_on_both_records_and_a_request_without_the_key_answers_invalid_args` | teams_tests; `host_proto/tests.rs` (the decode) |
+| AC89 | `a_team_names_an_existing_department_or_none_and_a_named_department_is_not_deleted` | teams_tests |
+| AC90 | `one_agent_is_lead_and_member_of_two_teams_and_lead_of_a_department` | teams_tests |
+| AC91 | `a_pause_or_terminate_of_a_new_member_in_the_window_refuses_the_save_and_of_a_kept_member_does_not` (the hook; an empty window passes) | teams_tests |
+| AC92 | one test per case: a member paused, then terminated; the lead paused; a department lead paused (each: the row byte-equal, no event, the list shows the state, a save that keeps it passes, a delete passes); a record corrupted by SQL answered `unreadable`; a team row with broken JSON answered in `unreadable`, deleted by its version, and rewritten by a change with every id checked (S5) | teams_tests |
+| AC114 | `a_kept_paused_or_terminated_member_or_lead_never_blocks_a_save` (table: member paused, member terminated, lead paused; each of rename, description, repo labels, department, removal of another member, removal of the paused member: passes, one audit row, one event, version + 1; adding a new paused member or a paused new lead is refused; the department: a rename passes with a paused lead, a different paused lead is refused) | teams_tests |
+| AC93 | `a_definition_change_answers_the_same_for_an_agent_in_a_team_and_in_none` | teams_tests |
+| AC94 | `team_and_department_writes_change_nothing_outside_their_tables_the_audit_and_the_log` | teams_tests |
+| AC95 | `a_save_or_a_delete_with_another_version_is_refused_with_exists_even_with_equal_content` (per record) | teams_tests |
+| AC96 | `a_delete_removes_the_record_and_n_creates_and_a_delete_give_distinct_ids` | teams_tests |
+| AC97 | `every_command_has_a_role_and_the_read_only_ones_are_the_ones_the_spec_lists` extended | `host/roles.rs:198` |
+| AC98 | `every_decider_but_the_proven_desktop_is_refused_by_the_six_commands_and_nothing_is_written` | teams_tests |
+| AC99 | `the_team_records_are_named_read_and_written_only_by_their_own_files_and_hold_no_decision_call` (16.6 B 1 to 4); the pinned list at `switch.rs:980-990` extended by `Decider::by(` and `Decider {` (16.6 A) | `host/tasks/agent_defs_tests.rs`; `host/tasks/switch.rs` |
+| AC100 | `the_new_files_name_no_start_function_…` extended by the two new files | `host/tasks/agent_defs_tests.rs:1212` |
+| AC101 | the run-path list of `nobody_reads_a_stored_only_field_in_v2_…` extended (16.6 B 5) | `host/tasks/agent_defs_tests.rs:1257` |
+| AC102 | `each_change_writes_one_event_with_its_id_version_decider_and_department_and_a_no_op_writes_none` (one per kind); `a_change_proved_with_key_b_holds_the_fingerprint_of_b` | teams_tests |
+| AC103 | `each_write_has_its_audit_row_in_its_transaction_a_failed_audit_changes_nothing_and_an_unusable_key_still_writes`; the kinds test extended | teams_tests; `host/audit.rs:1335` |
+| AC104 | `a_canary_in_a_name_a_description_and_a_repo_is_only_in_the_list_and_save_answers` (the rig's log file, every table by SQL) | `host/tests.rs` |
+| AC105 | the caps test extended; `every_command_has_the_wire_shape_of_the_spec_and_comes_back_equal` extended by the six | `host/tests.rs:1794`; `host_proto/tests.rs:23` |
+| AC106 | unedited: `the_role_and_workflow_commands_answer_as_they_did_before_agent_definitions_and_the_new_commands_work_over_the_wire` (`role.list`, `role.save`, `role.delete`, `workflow.list`, `workflow.get`, `task.list`, `task.watch`, the `hello` fields); `the_answers_of_before_agent_definitions_enforced_decode_and_encode_to_the_same_json` (`agent_def.list`, `ErrorBody`); extended: `an_old_desktop_against_a_new_host_keeps_working` | `host/tests.rs:3603`, `:2864`, `:2751` |
+| AC107 | `VIEC_COMMANDS` 22 to 28; `the_team_and_department_forwards_send_one_frame_to_a_host_with_teams_and_none_to_one_without_or_remote` | `pty_host.rs:3369` |
+| AC108 | `a_new_desktop_against_an_old_host_keeps_working` extended | `pty_host.rs:2779` |
+| AC109 | EM: `git diff --stat` | — |
+| AC110 | EM: `node scripts/glossary.check.mjs`, the competitor grep | — |
+| AC111 | EM: `node scripts/release-steps.check.mjs --self` and on the tree | — |
+| AC112 | the suites and clippy of 16.9 | — |
+| AC113 | `no_path_but_sql_corruption_takes_the_record_of_a_named_id` (role.delete in the five states, `workflow.import`, an extension write, the seal of a non-draft corrupt record, the tombstone cap); `a_record_corrupted_to_draft_is_sealed_leaves_with_its_role_is_listed_unreadable_a_save_keeping_it_passes_and_adding_it_is_not_found` (the exception of 16.8, accepted by the PM); the V2-1 delete tests unedited | teams_tests |
+
+### 16.14 Revision after the design reviews (2026-12-16)
+
+Security S1 to S8 and code C1, C3 to C12 applied (C2 is S2). Each claim was checked in the code; all hold. Two are applied with a change:
+- **C8:** the manifest row cannot wait for E. `design.mjs:178-181` fails an FRD flow with no frame and no `NO_UI` row, so FR-H15, its manifest row and the regenerated `flows.js` land together with A2.
+- **C11a:** the version is compared first (16.1 decision 8), which keeps AC95 and 15.3's order; AC95 is unchanged, AC81 gains one line (16.10 j).
+- **C9:** confirmed: `host/tests.rs:1794` is the exact caps list in `hello`, `:2780-2782` the old-Desktop caps, `:3603` and `:2864` the literals of before.
+
+What changed:
+- S1/C6: one parse, `state_now`, as the start read (16.1 decision 2; 16.10 i).
+- S2: no decision call and no `Decider` in the new code, a SQL pin on the two tables (`store.rs` only for the step and its test), `store.rs` out of the names list with no re-export, the new names banned on the run path (16.6 B).
+- S3: raw count and id shape before any read (16.4 step 3).
+- S4: `check_in` twice; the signer only when a write is due (16.1 decision 4).
+- S5: per-row parse, `unreadable` in the list answers (16.1 decision 5, 16.3).
+- S6: name characters refused; no NFC without the EM's word on a dependency (16.1 decision 9).
+- S7: closing for ever (16.5). S8: 15.9's wording (16.8, 16.10 l).
+- C1: 16.13. C3: the record scans in `agent_defs_tests.rs`. C4: the delete event's department. C5: AC113 kept with one named exception. C7: both SQL lists. C9: A0 dropped. C10: only the `Decider` pins. C11b: `lead` defaults. C12: de-duplicated ids, no Roles in the list, no id retry.
+
+**Second pass, same day, after the PM's follow-up of Q16 and the EM's rulings:**
+- Only agents **new in a save** are checked: `check_in` reads the stored row first, on the same connection, then checks the submitted lead if it differs and the members not stored (16.1 decision 4, 16.2). A kept paused or terminated agent never blocks a save; "every save waits" (D41) and "the next save says `NotFound`" are gone (16.8, 16.12). Tests: AC86, AC87, AC91, AC92, AC113 rewritten, AC114 added (16.13).
+- AC113's exception is accepted by the PM (16.8).
+- No NFC dependency (EM): V2-6 debt, the Desktop sends `normalize("NFC")` (16.1 decision 9).
+- Version before "equal": the stale answer is `ErrorCode::Exists`, the code of V2-1's `changed()`; a V2-6 note on retried saves (16.1 decision 8).
+- A1 is built: A2 owes it the `plain_id` agreement test, a wider `hidden` set, the exhaustive `TeamShape` mapping and the server's unknown-key test (16.9 A2 (a) to (d)).
+- 16.10 q and r: what still differs from section 15.

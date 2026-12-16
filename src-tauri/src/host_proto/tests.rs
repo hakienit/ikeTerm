@@ -1311,3 +1311,191 @@ fn the_fields_of_agent_enforcement_are_absent_when_unset_and_round_trip_when_set
     assert_eq!(CAP_MONITOR_RULE_HASH, "monitor_rule_hash");
     assert_ne!(CAP_MONITOR_RULE_HASH, CAP_AGENT_DEFS);
 }
+
+fn team_save() -> TeamSave {
+    TeamSave { id: String::new(), version: 0, name: "Core".into(), description: "d".into(), lead: "dev".into(), members: vec!["dev".into(), "qa".into()], repos: vec!["a".repeat(32)], department: Some("dp-1".into()) }
+}
+
+fn department_save() -> DepartmentSave {
+    DepartmentSave { id: String::new(), version: 0, name: "Eng".into(), description: String::new(), lead: "dev".into(), repos: vec![] }
+}
+
+/// V2-3 (AC80, AC88, AC105): the request types have camelCase wire shapes, default what 16.3 says, and refuse a key they do not know (so such a request
+/// fails to decode, one per key, and nothing is written); the cap is one name that is not listed in `hello` yet and `PROTO` stays 1.
+#[test]
+fn the_team_and_department_requests_default_what_the_spec_says_and_refuse_a_key_they_do_not_know() {
+    assert_eq!((PROTO, CAP_TEAMS), (1, "teams"));
+    assert_ne!(CAP_TEAMS, CAP_AGENT_DEFS);
+    let v = serde_json::to_value(team_save()).unwrap();
+    assert_eq!(v["department"], "dp-1");
+    assert_eq!(serde_json::from_value::<TeamSave>(v.clone()).unwrap(), team_save());
+    // AC88: no `lead` decodes (the host answers invalid_args), and so do no id, description, repos and department
+    let bare: TeamSave = serde_json::from_value(json!({ "version": 0, "name": "x", "members": [] })).unwrap();
+    assert_eq!((bare.lead.as_str(), bare.id.as_str(), bare.description.as_str(), bare.repos.len(), bare.department.as_deref()), ("", "", "", 0, None));
+    assert_eq!(bare.shape(), Err(TeamShape::LeadMissing));
+    let bare: DepartmentSave = serde_json::from_value(json!({ "version": 0, "name": "x" })).unwrap();
+    assert_eq!((bare.lead.as_str(), bare.repos.len()), ("", 0));
+    assert!(serde_json::from_value::<TeamSave>(json!({ "version": 0, "name": "x" })).is_err(), "members have no default");
+    assert!(serde_json::from_value::<TeamSave>(json!({ "version": 0, "members": [] })).is_err(), "a name has no default");
+    // an unknown key, one of 13 for each of the three requests, answer-only keys among them
+    let keys = ["token", "secret", "env", "dirs", "gates", "password", "states", "createdAt", "updatedAt", "unreadable", "enforced", "limits", "Lead"];
+    let dep = serde_json::to_value(department_save()).unwrap();
+    let del = json!({ "id": "tm-1", "version": 1 });
+    for key in keys {
+        for (name, mut x) in [("team", v.clone()), ("department", dep.clone()), ("delete", del.clone())] {
+            x[key] = json!("CANARY");
+            let refused = match name {
+                "team" => serde_json::from_value::<TeamSave>(x).is_err(),
+                "department" => serde_json::from_value::<DepartmentSave>(x).is_err(),
+                _ => serde_json::from_value::<RecordDelete>(x).is_err(),
+            };
+            assert!(refused, "{key} in a {name} request");
+        }
+    }
+    // a department has no members or department key
+    for key in ["members", "department"] {
+        let mut x = dep.clone();
+        x[key] = json!([]);
+        assert!(serde_json::from_value::<DepartmentSave>(x).is_err(), "{key} in a department request");
+    }
+    assert!(serde_json::from_value::<RecordDelete>(json!({ "id": "tm-1" })).is_err(), "a delete names the version");
+}
+
+/// AC92, AC105: the answers round-trip; `department` and `unreadable` are absent when empty (the older shapes); the member states are the six words,
+/// and a seventh does not decode.
+#[test]
+fn the_team_and_department_answers_round_trip_and_leave_an_empty_department_and_unreadable_list_out() {
+    let states: BTreeMap<String, MemberState> = [("dev", MemberState::Available), ("qa", MemberState::Paused), ("old", MemberState::Terminated), ("gone", MemberState::Unreadable)].into_iter().map(|(k, s)| (k.to_string(), s)).collect();
+    let team = Team { id: "tm-1".into(), version: 2, name: "Core".into(), description: String::new(), lead: "dev".into(), members: vec!["dev".into()], repos: vec![], department: None, created_at: "a".into(), updated_at: "b".into(), states: states.clone() };
+    let v = serde_json::to_value(&team).unwrap();
+    assert!(v.get("department").is_none());
+    assert_eq!((v["createdAt"].as_str(), v["states"]["gone"].as_str(), v["states"]["qa"].as_str()), (Some("a"), Some("unreadable"), Some("paused")));
+    assert_eq!(serde_json::from_value::<Team>(v).unwrap(), team);
+    let held = Team { department: Some("dp-1".into()), ..team.clone() };
+    assert_eq!(serde_json::to_value(&held).unwrap()["department"], "dp-1");
+    let dep = Department { id: "dp-1".into(), version: 1, name: "Eng".into(), description: String::new(), lead: "dev".into(), repos: vec![], created_at: "a".into(), updated_at: "b".into(), states };
+    let ok = TeamsOk { teams: vec![team.clone()], unreadable: vec![] };
+    assert!(serde_json::to_value(&ok).unwrap().get("unreadable").is_none());
+    let bad = TeamsOk { unreadable: vec![RecordRef { id: "tm-9".into(), version: 4 }], ..ok };
+    let v = serde_json::to_value(&bad).unwrap();
+    assert_eq!(v["unreadable"], json!([{ "id": "tm-9", "version": 4 }]));
+    assert_eq!(serde_json::from_value::<TeamsOk>(v).unwrap(), bad);
+    let dps = DepartmentsOk { departments: vec![dep.clone()], unreadable: vec![] };
+    assert!(serde_json::to_value(&dps).unwrap().get("unreadable").is_none());
+    assert_eq!(serde_json::from_value::<DepartmentsOk>(serde_json::to_value(&dps).unwrap()).unwrap(), dps);
+    let one = TeamOk { team };
+    assert_eq!(serde_json::from_value::<TeamOk>(serde_json::to_value(&one).unwrap()).unwrap(), one);
+    let one = DepartmentOk { department: dep };
+    assert_eq!(serde_json::from_value::<DepartmentOk>(serde_json::to_value(&one).unwrap()).unwrap(), one);
+    for w in ["draft", "configured", "available", "paused", "terminated", "unreadable"] {
+        assert_eq!(MemberState::parse(w).map(MemberState::as_str), Some(w));
+    }
+    assert!(serde_json::from_value::<MemberState>(json!("sleepy")).is_err());
+}
+
+/// AC80, AC84, S3, S6: each bound of the pure shape check is refused with a typed reason, at its edge and one past it, and the item number is the
+/// position as sent (the lead is item 1). A save at every bound passes.
+#[test]
+fn the_shape_check_refuses_each_bound_with_its_reason_and_passes_a_save_at_every_bound() {
+    let ok = team_save();
+    assert_eq!(ok.shape(), Ok(()));
+    let edge = TeamSave {
+        name: "n".repeat(TEAM_NAME_MAX),
+        description: "d\n\t".repeat(100),
+        lead: "L".repeat(TEAM_ID_MAX),
+        members: (0..TEAM_MEMBERS_MAX).map(|i| format!("m{i}")).collect(),
+        repos: vec!["0123456789abcdef0123456789abcdef".into(); TEAM_REPOS_MAX],
+        ..ok.clone()
+    };
+    assert_eq!(edge.shape(), Ok(()));
+    let t = |f: &dyn Fn(&mut TeamSave)| {
+        let mut x = ok.clone();
+        f(&mut x);
+        x.shape()
+    };
+    assert_eq!(t(&|x| x.version = 1), Err(TeamShape::IdVersion), "a version with no id");
+    assert_eq!(t(&|x| x.id = "tm-1".into()), Err(TeamShape::IdVersion), "an id with version 0");
+    assert_eq!(t(&|x| {
+        x.id = "tm-1".into();
+        x.version = 3
+    }), Ok(()));
+    assert_eq!(t(&|x| x.name.clear()), Err(TeamShape::Name));
+    assert_eq!(t(&|x| x.name = "n".repeat(TEAM_NAME_MAX + 1)), Err(TeamShape::Name));
+    assert_eq!(t(&|x| x.description = "d".repeat(TEAM_DESCRIPTION_MAX + 1)), Err(TeamShape::Description));
+    assert_eq!(t(&|x| x.description = "d".repeat(TEAM_DESCRIPTION_MAX)), Ok(()));
+    assert_eq!(t(&|x| x.description = "a\rb".into()), Err(TeamShape::Control(TeamField::Description)), "a lone CR is control");
+    assert_eq!(t(&|x| x.name = "a\nb".into()), Err(TeamShape::Control(TeamField::Name)), "a name has no line break");
+    assert_eq!(t(&|x| x.name = "a\tb".into()), Err(TeamShape::Control(TeamField::Name)));
+    for c in ['\u{200b}', '\u{200c}', '\u{200d}', '\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}', '\u{feff}'] {
+        assert_eq!(t(&|x| x.name = format!("a{c}b")), Err(TeamShape::Control(TeamField::Name)), "U+{:04X}", c as u32);
+    }
+    assert_eq!(t(&|x| x.name = "Đội ngũ".into()), Ok(()), "letters of the app language pass");
+    assert_eq!(t(&|x| x.lead.clear()), Err(TeamShape::LeadMissing));
+    assert_eq!(t(&|x| x.lead = "l".repeat(TEAM_ID_MAX + 1)), Err(TeamShape::NotAgentId(TeamField::Lead, 1)));
+    assert_eq!(t(&|x| x.lead = "a/b".into()), Err(TeamShape::NotAgentId(TeamField::Lead, 1)));
+    // the count is of the list as sent, before any de-duplication, and comes before the shape of an id
+    assert_eq!(t(&|x| x.members = vec!["dev".into(); TEAM_MEMBERS_MAX + 1]), Err(TeamShape::TooManyMembers));
+    assert_eq!(t(&|x| x.members = vec!["a b".into(); TEAM_MEMBERS_MAX + 1]), Err(TeamShape::TooManyMembers));
+    assert_eq!(t(&|x| x.members = vec!["dev".into(), "ok".into(), "bad id".into()]), Err(TeamShape::NotAgentId(TeamField::Members, 3)));
+    assert_eq!(t(&|x| x.members = vec![String::new()]), Err(TeamShape::NotAgentId(TeamField::Members, 1)));
+    assert_eq!(t(&|x| x.members = vec!["m".repeat(TEAM_ID_MAX + 1)]), Err(TeamShape::NotAgentId(TeamField::Members, 1)));
+    assert_eq!(t(&|x| x.repos = vec!["a".repeat(32); TEAM_REPOS_MAX + 1]), Err(TeamShape::TooManyRepos));
+    for bad in ["A".repeat(32), "a".repeat(31), "a".repeat(33), "g".repeat(32), "a".repeat(31) + "é"] {
+        assert_eq!(t(&|x| x.repos = vec!["b".repeat(32), bad.clone()]), Err(TeamShape::NotRepoId(2)), "{bad}");
+    }
+    // a department: the same bounds with no members; its lead is an agent id too
+    let d = department_save();
+    assert_eq!(d.shape(), Ok(()));
+    assert_eq!(DepartmentSave { lead: String::new(), ..d.clone() }.shape(), Err(TeamShape::LeadMissing));
+    assert_eq!(DepartmentSave { lead: "x y".into(), ..d.clone() }.shape(), Err(TeamShape::NotAgentId(TeamField::Lead, 1)));
+    assert_eq!(DepartmentSave { name: "n".repeat(TEAM_NAME_MAX + 1), ..d.clone() }.shape(), Err(TeamShape::Name));
+    assert_eq!(DepartmentSave { repos: vec!["zz".into()], ..d.clone() }.shape(), Err(TeamShape::NotRepoId(1)));
+    assert_eq!(DepartmentSave { version: 2, ..d }.shape(), Err(TeamShape::IdVersion));
+}
+
+/// AC80, AC83: `\r\n` becomes `\n` in the description and the name is trimmed; the name key is trimmed and lower-cased; the stored lists are sorted
+/// with no duplicate.
+#[test]
+fn normalising_a_save_trims_the_name_turns_crlf_into_lf_and_sorts_the_lists() {
+    let n = TeamSave { name: "  Core \t".into(), description: "a\r\nb\r\n".into(), ..team_save() }.normalized();
+    assert_eq!((n.name.as_str(), n.description.as_str()), ("Core", "a\nb\n"));
+    assert_eq!(n.shape(), Ok(()), "a CRLF text fits once it is LF");
+    let raw = TeamSave { description: "a\r\nb".into(), ..team_save() };
+    assert_eq!(raw.shape(), Err(TeamShape::Control(TeamField::Description)), "before it is normalised the CR is control");
+    assert_eq!(DepartmentSave { name: " Eng ".into(), description: "x\r\ny".into(), ..department_save() }.normalized().description, "x\ny");
+    assert_eq!(name_key("  CORE "), name_key("core"));
+    assert_ne!(name_key("core"), name_key("cores"));
+    assert_eq!(sorted_unique(&["b".into(), "a".into(), "b".into()]), ["a", "b"]);
+    assert!(sorted_unique(&[]).is_empty());
+    // the lists stay as sent, so an item number is the client's
+    assert_eq!(n.members, ["dev", "qa"]);
+}
+
+/// AC85: the worst Đội and department lists (every bound at its cap, every character escaped, every state answered, plus one unreadable row) fit
+/// one frame, with room to spare.
+#[test]
+fn the_worst_case_team_and_department_lists_fit_one_frame() {
+    let ids: Vec<String> = (0..TEAM_MEMBERS_MAX).map(|i| format!("{i:02}{}", "m".repeat(TEAM_ID_MAX - 2))).collect();
+    let states: BTreeMap<String, MemberState> = ids.iter().map(|i| (i.clone(), MemberState::Unreadable)).collect();
+    let quotes = |n: usize| "\"".repeat(n);
+    let team = Team {
+        id: "tm-ffffffffffff".into(),
+        version: u32::MAX,
+        name: quotes(TEAM_NAME_MAX),
+        description: quotes(TEAM_DESCRIPTION_MAX),
+        lead: ids[0].clone(),
+        members: ids.clone(),
+        repos: vec!["f".repeat(32); TEAM_REPOS_MAX],
+        department: Some("dp-ffffffffffff".into()),
+        created_at: "2026-12-16T10:00:00.000000000Z".into(),
+        updated_at: "2026-12-16T10:00:00.000000000Z".into(),
+        states: states.clone(),
+    };
+    let unreadable = vec![RecordRef { id: "tm-ffffffffffff".into(), version: u32::MAX }];
+    let teams = TeamsOk { teams: vec![team.clone(); TEAMS_MAX], unreadable: unreadable.clone() };
+    let size = encode(&Frame::Res(Response::ok(u64::MAX, &teams))).expect("64 Đội fit one frame").len();
+    assert!(size < MAX_FRAME / 2, "{size} bytes leave half the frame free");
+    let dep = Department { id: "dp-ffffffffffff".into(), version: u32::MAX, name: team.name.clone(), description: team.description.clone(), lead: ids[0].clone(), repos: team.repos.clone(), created_at: team.created_at.clone(), updated_at: team.updated_at.clone(), states: [(ids[0].clone(), MemberState::Terminated)].into() };
+    let deps = DepartmentsOk { departments: vec![dep; DEPARTMENTS_MAX], unreadable };
+    assert!(encode(&Frame::Res(Response::ok(u64::MAX, &deps))).expect("16 departments fit one frame").len() < MAX_FRAME / 8);
+}
