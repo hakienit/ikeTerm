@@ -229,6 +229,103 @@ fn a_run_with_no_mode_or_default_runs_in_dont_ask_and_auto_is_refused() {
     }
 }
 
+/// IKE-338 A0 (AC40), captured on the code before `check_request` was taken out of `build`: the argument list a request makes, literally. The
+/// session id is the one mask; the folder, the PATH and the environment are not part of the list. A request that no Role definition touches
+/// must make exactly these arguments after V2-2 (`pinned` unset).
+#[test]
+fn the_argument_list_of_a_request_is_the_one_it_was_before_agent_definitions_enforced() {
+    let masked = |s: &CommandSpec| -> Vec<String> {
+        let at = s.args.iter().position(|a| a == "--session-id").expect("--session-id");
+        let mut a = s.args.clone();
+        assert_eq!(a[at + 1].len(), 36, "a UUID");
+        a[at + 1] = "<uuid>".into();
+        a
+    };
+    assert_eq!(
+        masked(&build(&launcher(), &request("p")).unwrap()),
+        words(&["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "user", "--session-id", "<uuid>", "--permission-mode", "dontAsk", "--strict-mcp-config"])
+    );
+    let mut req = request("p");
+    req.model = Some("claude-haiku-5-5".into());
+    req.effort = Some("high".into());
+    req.permissions = Permissions { mode: Some("acceptEdits".into()), allow: words(&["Read", "Edit", "Bash(git status:*)"]), deny: words(&["WebFetch"]) };
+    req.json_schema = Some(r#"{"type":"object"}"#.into());
+    req.agent = Some("reviewer".into());
+    req.append_system_prompt = Some("more".into());
+    req.mcp_config = Some(r#"{"mcpServers":{}}"#.into());
+    req.limits.max_turns = Some(7);
+    req.limits.max_budget_usd = Some(1.5);
+    let mut spec = build(&launcher(), &req).unwrap();
+    let at = spec.args.iter().position(|a| a == "--session-id").unwrap();
+    spec.args[at + 1] = "<uuid>".into();
+    assert_eq!(
+        spec.args,
+        words(&[
+            "-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "user", "--session-id", "<uuid>", "--model", "claude-haiku-5-5", "--effort", "high", "--permission-mode", "acceptEdits", "--allowedTools", "Edit", "Bash(git status:*)", "--disallowedTools", "WebFetch", "--json-schema", r#"{"type":"object"}"#, "--agent", "reviewer", "--append-system-prompt", "more", "--mcp-config", r#"{"mcpServers":{}}"#, "--strict-mcp-config", "--max-turns", "7", "--max-budget-usd", "1.5",
+        ])
+    );
+    req.resume = Some("abcdefgh-1".into());
+    let a = build(&launcher(), &req).unwrap().args;
+    assert_eq!(a[a.iter().position(|x| x == "--resume").unwrap() + 1], "abcdefgh-1");
+    assert!(!a.iter().any(|x| x == "--session-id"));
+}
+
+/// IKE-338 A0 (AC40): the text of every refusal that `check_request` takes over from `build`, literally, in both languages (the tests run in
+/// the language the process has; `tr` picks the pair's side). The first refusal is the same when a request has two (model, then mode, then
+/// the tools one by one: allow words, then deny words).
+#[test]
+fn the_texts_of_the_refusals_of_a_request_are_the_ones_they_were_before_the_check_was_shared() {
+    use crate::lang::tr;
+    let refused = |model: Option<&str>, mode: Option<&str>, allow: &[&str], deny: &[&str]| -> String {
+        let mut req = request("p");
+        req.model = model.map(String::from);
+        req.permissions = Permissions { mode: mode.map(String::from), allow: words(allow), deny: words(deny) };
+        match build(&launcher(), &req) {
+            Err(RuntimeError::Invalid(m)) => m,
+            other => panic!("{model:?} {mode:?} {allow:?} {deny:?}: {other:?}"),
+        }
+    };
+    assert_eq!(refused(Some("bad model"), None, &[], &[]), "the model is not valid");
+    assert_eq!(refused(Some("-x"), None, &[], &[]), "the model is not valid");
+    assert_eq!(refused(None, Some("bypassPermissions"), &[], &[]), "a run does not bypass permissions");
+    assert_eq!(refused(None, Some("auto"), &[], &[]), tr("lần chạy không dùng chế độ tự duyệt", "a run does not use the automatic approval mode"));
+    assert_eq!(refused(None, Some("nothing"), &[], &[]), "permission mode \"nothing\" is not one Claude Code has");
+    assert_eq!(refused(None, None, &["Read(\u{7})"], &[]), "a tool name is not valid");
+    assert_eq!(refused(None, None, &[], &["-x"]), "a tool name is not valid");
+    assert_eq!(
+        refused(None, None, &["Edit(//other-secret/**)"], &[]),
+        tr("một quy tắc cho phép Edit có đường dẫn ngoài thư mục lần chạy", "an allow rule for Edit names a path outside the run's folder")
+    );
+    assert_eq!(
+        refused(None, None, &["Bash(a(b),Read(//x/**),c)"], &[]),
+        tr(
+            "một quy tắc quyền (Bash) không có dấu phẩy, khoảng trắng ngoài ngoặc hay ngoặc lồng, và ngoặc phải đóng đủ",
+            "a permission rule (Bash) has no comma or space outside its parentheses and no nested parentheses, and its parentheses close"
+        )
+    );
+    // two faults: the first in the order of the checks
+    assert_eq!(refused(Some("bad model"), Some("auto"), &["Read(\u{7})"], &[]), "the model is not valid");
+    assert_eq!(refused(None, Some("auto"), &["Read(\u{7})"], &[]), tr("lần chạy không dùng chế độ tự duyệt", "a run does not use the automatic approval mode"));
+    assert_eq!(refused(None, None, &["Read(\u{7})", "Edit(//x/**)"], &[]), "a tool name is not valid");
+    assert_eq!(refused(None, None, &["Edit(//x/**)", "Bash(a),x"], &[]), tr("một quy tắc cho phép Edit có đường dẫn ngoài thư mục lần chạy", "an allow rule for Edit names a path outside the run's folder"));
+    // the effort is judged after the model and before the mode and the tools
+    let effort_refused = |model: Option<&str>, mode: Option<&str>, allow: &[&str]| -> String {
+        let mut req = request("p");
+        req.model = model.map(String::from);
+        req.effort = Some("not valid!".into());
+        req.permissions = Permissions { mode: mode.map(String::from), allow: words(allow), deny: vec![] };
+        match build(&launcher(), &req) {
+            Err(RuntimeError::Invalid(m)) => m,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(effort_refused(None, None, &[]), "the effort is not valid");
+    assert_eq!(effort_refused(Some("bad model"), None, &[]), "the model is not valid");
+    assert_eq!(effort_refused(None, Some("auto"), &[]), "the effort is not valid");
+    assert_eq!(effort_refused(None, None, &["Read(\u{7})"]), "the effort is not valid");
+    assert_eq!(refused(None, None, &["Bash(a),x"], &["-x"]), tr("một quy tắc quyền (Bash) không có dấu phẩy, khoảng trắng ngoài ngoặc hay ngoặc lồng, và ngoặc phải đóng đủ", "a permission rule (Bash) has no comma or space outside its parentheses and no nested parentheses, and its parentheses close"));
+}
+
 /// IKE-335 AC8: `--strict-mcp-config` once, after the `tools_only` / `mcp_config` branch, for a step run, a plain run and a proposal; with the
 /// request's own config it is the one `--mcp-config`; a proposal that carries a config still gets none.
 #[test]

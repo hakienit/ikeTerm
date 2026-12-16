@@ -416,6 +416,12 @@ pub struct Execution {
     /// for a terminal session; empty when nothing was left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env_dropped: Option<Vec<String>>,
+    /// The Role whose definition this run ran under, and the version it ran under (V2-2, docs/v2-agent-definitions-spec.md 14.2). None for a run of a
+    /// Role with no record, for a run that names no Role, and for every run from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_version: Option<u32>,
 }
 
 /// What `task.create` takes.

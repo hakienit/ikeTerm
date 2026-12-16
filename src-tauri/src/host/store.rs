@@ -1175,6 +1175,8 @@ impl Store {
             decided_by: by.map(String::from),
             fenced: None,
             env_dropped: None,
+            agent_id: None,
+            agent_version: None,
         };
         tx.execute(
             "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode, decided_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -2474,6 +2476,9 @@ fn execution_row(r: &Row) -> rusqlite::Result<Execution> {
         decided_by: r.get(22)?,
         fenced: r.get(23)?,
         env_dropped: r.get::<_, Option<String>>(24)?.and_then(|j| serde_json::from_str(&j).ok()),
+        // read from the columns of step 34 by the step that adds them
+        agent_id: None,
+        agent_version: None,
     })
 }
 

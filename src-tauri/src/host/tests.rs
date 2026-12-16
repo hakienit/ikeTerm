@@ -2856,6 +2856,35 @@ mod service {
         rt.wait();
     }
 
+    /// IKE-338 A0 (AC68), captured before the new `Execution`, `HostMonitor` and `agent_def.list` fields: what a Desktop of before reads. Each
+    /// literal decodes into today's type and encodes to the same JSON, so a field that V2-2 adds appears only when it is set (the Execution of
+    /// a Role with no record, a monitor with no hash, a list with no unreadable record), and an `ErrorBody` is the one an older Desktop decodes.
+    #[test]
+    fn the_answers_of_before_agent_definitions_enforced_decode_and_encode_to_the_same_json() {
+        fn same<T: serde::Serialize + serde::de::DeserializeOwned>(what: &str, literal: &str) {
+            let want: serde_json::Value = serde_json::from_str(literal).unwrap();
+            let got: T = serde_json::from_value(want.clone()).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(serde_json::to_value(&got).unwrap(), want, "{what}");
+        }
+        // the Execution of a step (the task.get literal of AC40, ids made plain)
+        same::<Execution>(
+            "execution",
+            r#"{"attempt":1,"claudeSession":null,"costUsd":null,"decidedBy":"desktop","denied":[],"desired":"running","endedAt":"2026-12-16T00:00:01Z","exitCode":null,"failure":null,"fenced":true,"id":"ex-a1","limitKind":null,"limitResetsAt":null,"mode":"headless","observed":"exited","outcome":"succeeded","result":"{}","runPhase":null,"runtime":"fake","runtimeSession":null,"session":"run:ex-a1","startedAt":"2026-12-16T00:00:00Z","taskId":"tk-a1","turns":null}"#,
+        );
+        // a monitor with a rule, as the host stored and shows it
+        same::<HostMonitor>(
+            "monitor",
+            r#"{"id":"hm-1","name":"Fix","repo":"/repo","on":true,"everySec":300,"kind":"custom","tool":"shell","params":{"a":"1"},"jiraHost":null,"requests":[],"workflow":"wf-fix","prompt":"{{events}}","lastRun":null,"lastError":null,"createdAt":"2026-12-01T00:00:00Z","rule":null,"ruleHash":"43f57188582fbfb95fca9ff9e1990f17852a2612c3e29d5d34a33eb214ee7b60","ruleOn":true,"ruleContent":"c","ruleVoid":null,"webhook":null,"webhookSecret":false,"webhookPort":null,"webhookError":null,"webhookAt":null,"webhookRefused":0}"#,
+        );
+        // the answer of `agent_def.list` of V2-1 and a refusal of any command
+        same::<AgentDefsOk>("agent_def.list", r#"{"agents":[],"fields":[{"name":"runtime","bound":true},{"name":"notes.memory","bound":false}]}"#);
+        same::<ErrorBody>("error", r#"{"code":"invalid_args","message":"the run asks for more"}"#);
+        // the command of before: `monitor.rule_approve` with the id only
+        assert!(matches!(serde_json::from_str::<Command>(r#"{"cmd":"monitor.rule_approve","args":{"id":"hm-1"}}"#), Ok(Command::MonitorRuleApprove(_))));
+        // and a literal that is not the shape of one is refused, not read as another
+        assert!(serde_json::from_str::<Execution>(r#"{"attempt":"one"}"#).is_err());
+    }
+
     /// A host with the real steps (the release back) over a store a host one step ahead made and left a Lượt giao in: it answers `hello`,
     /// `task.list` and `wfrun.list`, makes a Việc and a Lượt giao and runs it. Returns the folder the next host takes over, the two Task ids and
     /// the id of the Việc.

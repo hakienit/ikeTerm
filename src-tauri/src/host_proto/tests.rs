@@ -447,6 +447,8 @@ fn a_task_and_its_execution_are_camel_case_on_the_wire() {
         decided_by: None,
         fenced: None,
         env_dropped: None,
+        agent_id: None,
+        agent_version: None,
     };
     let v = serde_json::to_value(&e).unwrap();
     assert_eq!((v["taskId"].as_str(), v["observed"].as_str(), v["claudeSession"].is_null()), (Some("tk-1"), Some("lost"), true));
@@ -1221,7 +1223,7 @@ fn the_agent_def_commands_have_their_wire_shapes_and_refuse_a_field_they_do_not_
     let def = AgentDef { role: "dev".into(), version: 3, state: AgentState::Available, limits, notes, limits_hash: "h".repeat(64), decided_by: Some("desktop".into()), decider_id: Some("fp".into()), decided_at: Some("2026-12-15T10:00:00Z".into()), created_at: "a".into(), updated_at: "b".into() };
     let ok = AgentDefOk { agent: def.clone(), fields: agent_fields() };
     assert_eq!(serde_json::from_value::<AgentDefOk>(serde_json::to_value(&ok).unwrap()).unwrap(), ok);
-    let list = AgentDefsOk { agents: vec![def], fields: agent_fields() };
+    let list = AgentDefsOk { agents: vec![def], fields: agent_fields(), unreadable: vec![] };
     assert_eq!(serde_json::from_value::<AgentDefsOk>(serde_json::to_value(&list).unwrap()).unwrap(), list);
 }
 
@@ -1266,4 +1268,46 @@ fn the_agent_def_types_declare_no_field_for_a_credential_an_environment_value_or
     for w in ["token", "secret", "password", "env", "dirs", "gates"] {
         assert!(!text.contains(w), "`{w}` is in agent_def.rs");
     }
+}
+
+/// IKE-338 A1 (AC68): what V2-2 adds to the wire is additive. An Execution names its definition only when it has one; a monitor carries its
+/// `approvalHash` only when the host shows one; `agent_def.list` has `unreadable` only when a record cannot be read; `monitor.rule_approve`
+/// takes the id alone (an older Desktop) or with the hash; the cap has its own word.
+#[test]
+fn the_fields_of_agent_enforcement_are_absent_when_unset_and_round_trip_when_set() {
+    let base = r#"{"attempt":1,"claudeSession":null,"costUsd":null,"decidedBy":"desktop","denied":[],"desired":"running","endedAt":null,"exitCode":null,"failure":null,"id":"ex-1","limitKind":null,"limitResetsAt":null,"mode":"headless","observed":"exited","outcome":null,"result":null,"runPhase":null,"runtime":"fake","runtimeSession":null,"session":"s","startedAt":"2026-12-16T00:00:00Z","taskId":"tk-1","turns":null}"#;
+    let e: Execution = serde_json::from_str(base).unwrap();
+    assert_eq!((e.agent_id.as_deref(), e.agent_version), (None, None), "an Execution of before has no definition");
+    let v = serde_json::to_value(&e).unwrap();
+    assert!(v.get("agentId").is_none() && v.get("agentVersion").is_none(), "{v}");
+    let held = Execution { agent_id: Some("dev".into()), agent_version: Some(3), ..e };
+    let v = serde_json::to_value(&held).unwrap();
+    assert_eq!((v["agentId"].as_str(), v["agentVersion"].as_u64()), (Some("dev"), Some(3)));
+    assert_eq!(serde_json::from_value::<Execution>(v).unwrap(), held);
+
+    let m = HostMonitor { id: "hm-1".into(), ..Default::default() };
+    assert!(serde_json::to_value(&m).unwrap().get("approvalHash").is_none(), "a monitor with no hash says none");
+    let shown = HostMonitor { approval_hash: Some("abc".into()), ..m };
+    let v = serde_json::to_value(&shown).unwrap();
+    assert_eq!(v["approvalHash"], "abc");
+    assert_eq!(serde_json::from_value::<HostMonitor>(v).unwrap(), shown);
+
+    let none = AgentDefsOk { agents: vec![], fields: agent_fields(), unreadable: vec![] };
+    assert!(serde_json::to_value(&none).unwrap().get("unreadable").is_none(), "the V2-1 shape when every record reads");
+    let some = AgentDefsOk { unreadable: vec![AgentUnreadable { role: "dev".into(), version: 2 }], ..none };
+    let v = serde_json::to_value(&some).unwrap();
+    assert_eq!(v["unreadable"], json!([{ "role": "dev", "version": 2 }]));
+    assert_eq!(serde_json::from_value::<AgentDefsOk>(v).unwrap(), some);
+
+    // the command: the id alone decodes (an older Desktop), with the hash too; an unknown field is ignored as `IdRef` ignores it; no id is an error
+    let id_only: MonitorApprove = serde_json::from_value(json!({ "id": "hm-1" })).unwrap();
+    assert_eq!(id_only, MonitorApprove { id: "hm-1".into(), approval_hash: None });
+    assert_eq!(serde_json::to_value(&id_only).unwrap(), json!({ "id": "hm-1" }), "a Desktop that sends no hash sends the id alone");
+    let with: MonitorApprove = serde_json::from_value(json!({ "id": "hm-1", "approvalHash": "abc", "later": 1 })).unwrap();
+    assert_eq!(with.approval_hash.as_deref(), Some("abc"));
+    assert!(serde_json::from_value::<MonitorApprove>(json!({ "approvalHash": "abc" })).is_err());
+    let f = req(7, Command::MonitorRuleApprove(id_only));
+    assert_eq!(wire(&f), json!({ "t": "req", "id": 7, "cmd": "monitor.rule_approve", "args": { "id": "hm-1" } }));
+    assert_eq!(CAP_MONITOR_RULE_HASH, "monitor_rule_hash");
+    assert_ne!(CAP_MONITOR_RULE_HASH, CAP_AGENT_DEFS);
 }

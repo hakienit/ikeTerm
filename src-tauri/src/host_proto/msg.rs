@@ -236,7 +236,7 @@ pub enum Command {
     #[serde(rename = "monitor.secret_set")]
     MonitorSecretSet(MonitorSecret),
     #[serde(rename = "monitor.rule_approve")]
-    MonitorRuleApprove(IdRef),
+    MonitorRuleApprove(MonitorApprove),
     #[serde(rename = "monitor.test")]
     MonitorTest(HostMonitor),
     #[serde(rename = "monitor.webhook_secret")]
@@ -500,6 +500,8 @@ pub const CAP_AUTOMATIC_STOP: &str = "automatic.stop";
 pub const CAP_COLUMN_RULES: &str = "column_rules";
 /// `agent_def.*` (V2-1): agent definitions beside the Roles.
 pub const CAP_AGENT_DEFS: &str = "agent_defs";
+/// `monitor.rule_approve` carries `approvalHash` and the host checks it (V2-2): a Desktop sends the field only to a host that lists this.
+pub const CAP_MONITOR_RULE_HASH: &str = "monitor_rule_hash";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.
@@ -680,6 +682,10 @@ pub struct HostMonitor {
     pub webhook_at: Option<String>,
     #[serde(default)]
     pub webhook_refused: u64,
+    /// What a Desktop sends back to approve the rule it was shown (V2-2): said by the host when it shows a monitor with a rule, never stored, never
+    /// in the rule's hash, never taken from a save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_hash: Option<String>,
 }
 
 /// The secret a monitor's webhook is signed with: the one given (Linear makes its own), or a new one the host makes and gives back once.
@@ -848,6 +854,16 @@ pub struct ReviewOk {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct IdRef {
     pub id: String,
+}
+
+/// `monitor.rule_approve`: the monitor and, optionally, the `approvalHash` the Desktop was shown (V2-2): the host approves only when it is the hash
+/// computed now. Without it the approval is as it was (an older Desktop sends the id alone). Like `IdRef`, it ignores a field it does not know.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorApprove {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_hash: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]

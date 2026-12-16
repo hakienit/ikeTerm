@@ -6,6 +6,7 @@ pub mod agentwatch;
 pub mod audit;
 pub mod autostart;
 pub mod botread;
+pub mod ceiling;
 pub mod client;
 pub mod desktops;
 pub mod detach;

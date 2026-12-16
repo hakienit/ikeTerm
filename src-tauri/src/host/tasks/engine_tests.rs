@@ -2371,3 +2371,207 @@ fn pause_run(t: &Tasks, run: &str) {
 fn resume_run(run: &str) {
     super::engine::PAUSED_RUNS.lock().unwrap().retain(|r| r != run);
 }
+
+// ============================ IKE-338 A0: literals of what a run was before agent definitions were enforced ============================
+// Captured on the code of commit 370615f1 (the tree before step A1), before any change of V2-2. A Role with no record must make these bytes
+// after V2-2 too (AC40), the same stored deciders (AC54), the same Execution on the wire (AC68). Ids, times and the folder are masked; on
+// Windows the folder is written as the test made it and as `canonicalize` gives it (`\\?\`, long names), and backslashes become `/`.
+
+/// `v` as JSON with what changes from run to run taken out: the ids (`tk-`, `ex-`, `wr-`, `gt-`, `pl-` and hex), every `...At`, the folder.
+fn masked(v: &impl serde::Serialize, d: &std::path::Path) -> Value {
+    fn walk(v: &mut Value, forms: &[String]) {
+        match v {
+            Value::Object(m) => {
+                for (k, x) in m.iter_mut() {
+                    if k.ends_with("At") && x.is_string() {
+                        *x = "<time>".into();
+                    } else {
+                        walk(x, forms);
+                    }
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| walk(x, forms)),
+            Value::String(s) => {
+                let mut out = s.clone();
+                let mut in_folder = false;
+                for f in forms.iter().filter(|f| !f.is_empty()) {
+                    if out.contains(f.as_str()) {
+                        in_folder = true;
+                        out = out.replace(f.as_str(), "<cwd>");
+                    }
+                }
+                // an id is `<prefix>-` and hex, whole or inside a longer text (`run:ex-...`)
+                for p in ["tk", "ex", "wr", "gt", "pl"] {
+                    let key = format!("{p}-");
+                    let mut at = 0;
+                    while let Some(i) = out[at..].find(&key).map(|i| i + at) {
+                        let hex = out[i + key.len()..].chars().take_while(|c| c.is_ascii_hexdigit()).count();
+                        if hex >= 8 {
+                            out.replace_range(i..i + key.len() + hex, &format!("<{p}>"));
+                        }
+                        at = i + key.len();
+                    }
+                }
+                // a path written with backslashes is one with slashes (only a text that holds the folder: other text keeps its own)
+                *s = if in_folder { out.replace('\\', "/") } else { out };
+            }
+            _ => {}
+        }
+    }
+    let plain = d.to_string_lossy().into_owned();
+    let real = std::fs::canonicalize(d).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let forms: Vec<String> = [real.clone(), real.strip_prefix(r"\\?\").unwrap_or(&real).to_string(), plain].into_iter().collect();
+    let mut out = serde_json::to_value(v).unwrap();
+    walk(&mut out, &forms);
+    out
+}
+
+/// A masked answer equals its literal, as text.
+fn same_literal(name: &str, got: impl ToString, want: &str) {
+    let got = got.to_string();
+    assert_eq!(got, want, "{name}");
+}
+
+/// AC40: a workflow whose Roles have no record. The snapshot stored by the start, the answers of `wfrun.start`, `wfrun.get`, `wfrun.list`,
+/// `task.get`, `task.list` and the first event `task.watch` hears are the literals.
+#[test]
+fn a_run_of_roles_with_no_record_keeps_its_snapshot_and_its_answers_as_they_were_before_agent_definitions_enforced() {
+    let (t, _log, d) = rig("a0-ac40");
+    let fine = ok("done", json!({ "branch": "b1" }));
+    save(&t, "wf-lit", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", &fine), ("b", "qa", &fine)])]);
+    let rx = t.watch();
+    let started = begin(&t, &d, "wf-lit");
+    wait_for("the run to end", || run_state(&t, &started.id) == WfState::Done);
+    let snapshot: String = t.store.conn_for_tests().query_row("SELECT snapshot FROM wf_runs WHERE id = ?1", [&started.id], |r| r.get(0)).unwrap();
+    same_literal("ac40-snapshot", snapshot, A0_SNAPSHOT);
+    same_literal("ac40-wfrun-start", masked(&started, &d), A0_WFRUN_START);
+    same_literal("ac40-wfrun-get", masked(&t.wfrun_get(&started.id).unwrap(), &d), A0_WFRUN_GET);
+    same_literal("ac40-wfrun-list", masked(&t.wfrun_list(&WfRunList::default()).unwrap(), &d), A0_WFRUN_LIST);
+    let step = task_of(&t, &started.id, "s1", "a");
+    same_literal("ac40-task-get", masked(&t.get(&step.id).unwrap(), &d), A0_TASK_GET);
+    let mut listed: Vec<Value> = t.list(&TaskList::default()).unwrap().iter().map(|x| masked(x, &d)).collect();
+    listed.sort_by_key(|x| x.to_string());
+    same_literal("ac40-task-list", Value::Array(listed), A0_TASK_LIST);
+    // what a watcher is told when the run starts: the run, with no stages
+    let mut first = None;
+    while let Ok(ev) = rx.recv_timeout(Duration::from_secs(5)) {
+        if let Event::TaskEvent { kind, run: Some(r), .. } = ev
+            && kind == "wfrun.started"
+        {
+            first = Some(*r);
+            break;
+        }
+    }
+    same_literal("ac40-watch-started", masked(&first.expect("wfrun.started heard"), &d), A0_WATCH_STARTED);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC54: who decided is stored as it was for every decider kind (the Desktop, a rule, an extension, the phone's web page and bot, the chat):
+/// the run's `decided_by` and `origin`, and the `decided_by` of the root Task, the step's Task and its Execution; never empty.
+#[test]
+fn every_decider_kind_is_stored_on_the_run_its_tasks_and_executions_as_it_was_before_agent_definitions_enforced() {
+    let (t, _log, d) = rig("a0-ac54");
+    unfenced(&d);
+    let fine = ok("done", json!({}));
+    save(&t, "wf-by", vec![stage("s1", Arrangement::Sequence, &[("a", "dev", &fine)])]);
+    let mut stored: Vec<(String, Option<String>, String, String, String)> = vec![];
+    let kinds: [(&str, Option<&str>); 6] = [("desktop", None), ("rule:hm-1", None), ("extension:acme.react", None), ("phone:Ann", Some("phone-web:dev-1")), ("phone:Bob", Some("phone-bot")), ("discord", Some("api:req-1"))];
+    for (by, origin) in kinds {
+        let a = WfRunStart { workflow: "wf-by".into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+        let run = t.wfrun_start_by(&a, &crate::host::store::Decider { by: by.into(), origin: origin.map(String::from) }).unwrap();
+        wait_for("the run to end", || run_state(&t, &run.id) == WfState::Done);
+        let got = t.wfrun_get(&run.id).unwrap();
+        let root = t.task(&got.task_id).unwrap();
+        let step = task_of(&t, &run.id, "s1", "a");
+        let ex = run_of(&t, &step.id);
+        let (root, step, ex) = (root.decided_by.unwrap_or_default(), step.decided_by.unwrap_or_default(), ex.decided_by.unwrap_or_default());
+        assert!(!got.decided_by.is_empty() && !root.is_empty() && !step.is_empty() && !ex.is_empty(), "{by}: never empty");
+        stored.push((got.decided_by, got.origin, root, step, ex));
+    }
+    let want: Vec<(String, Option<String>, String, String, String)> = [
+        ("desktop", None, "desktop", "desktop", "desktop"),
+        ("rule:hm-1", None, "rule:hm-1", "rule:hm-1", "rule:hm-1"),
+        ("extension:acme.react", None, "extension:acme.react", "extension:acme.react", "extension:acme.react"),
+        ("phone:Ann", Some("phone-web:dev-1"), "phone:Ann", "phone:Ann", "phone:Ann"),
+        ("phone:Bob", Some("phone-bot"), "phone:Bob", "phone:Bob", "phone:Bob"),
+        ("discord", Some("api:req-1"), "discord", "discord", "discord"),
+    ]
+    .map(|(a, b, c, e, f)| (a.to_string(), b.map(String::from), c.to_string(), e.to_string(), f.to_string()))
+    .into();
+    assert_eq!(stored, want);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+const A0_SNAPSHOT: &str = r##"{"roles":[{"avoidMcp":[],"done":"","id":"dev","inputs":"","instruction":"SECRET-ROLE-WORDS write code","keys":[],"mcp":[],"name":"Dev","outputs":"","skills":[{"name":"mine","scope":"iketerm"},{"name":"ghost","scope":"iketerm"}],"summary":""},{"avoidMcp":[],"done":"","id":"qa","inputs":"","instruction":"You test.","keys":[],"mcp":[],"name":"QA","outputs":"","summary":""}],"workflow":{"description":"","id":"wf-lit","name":"Flow wf-lit","stages":[{"arrangement":"sequence","fixLoop":null,"gate":"","id":"s1","mode":"auto","name":"Stage s1","steps":[{"id":"a","role":"dev","task":"[{\"event\":\"started\"},{\"after_ms\":0,\"event\":\"finished\",\"outcome\":\"succeeded\",\"result\":\"{\\\"findings\\\":[],\\\"summary\\\":\\\"done\\\",\\\"trace\\\":{\\\"branch\\\":\\\"b1\\\"}}\"}]"},{"id":"b","role":"qa","task":"[{\"event\":\"started\"},{\"after_ms\":0,\"event\":\"finished\",\"outcome\":\"succeeded\",\"result\":\"{\\\"findings\\\":[],\\\"summary\\\":\\\"done\\\",\\\"trace\\\":{\\\"branch\\\":\\\"b1\\\"}}\"}]"}]}]}}"##;
+const A0_WFRUN_START: &str = r##"{"createdAt":"<time>","decidedBy":"desktop","id":"<wr>","name":"Flow wf-lit","progress":{"done":0,"total":1},"settings":{"maxParallel":2,"runtime":"fake"},"stages":[{"id":"s1","manual":false,"name":"Stage s1","round":0,"state":"pending","steps":[{"id":"a","role":"dev","state":"pending"},{"id":"b","role":"qa","state":"pending"}]}],"state":"running","taskId":"<tk>","ticket":"IKE-9","trace":{},"workflowId":"wf-lit"}"##;
+const A0_WFRUN_GET: &str = r##"{"createdAt":"<time>","decidedBy":"desktop","endedAt":"<time>","id":"<wr>","name":"Flow wf-lit","progress":{"done":1,"total":1},"settings":{"maxParallel":2,"runtime":"fake"},"stages":[{"id":"s1","manual":false,"name":"Stage s1","round":0,"state":"succeeded","steps":[{"id":"a","role":"dev","state":"succeeded","task":"<tk>"},{"id":"b","role":"qa","state":"succeeded","task":"<tk>"}]}],"state":"done","taskId":"<tk>","ticket":"IKE-9","trace":{"branch":"b1"},"workflowId":"wf-lit"}"##;
+const A0_WFRUN_LIST: &str = r##"[{"createdAt":"<time>","decidedBy":"desktop","endedAt":"<time>","id":"<wr>","name":"Flow wf-lit","progress":{"done":1,"total":1},"settings":{"maxParallel":2,"runtime":"fake"},"stages":[],"state":"done","taskId":"<tk>","ticket":"IKE-9","trace":{"branch":"b1"},"workflowId":"wf-lit"}]"##;
+const A0_TASK_GET: &str = r##"{"executions":[{"attempt":1,"claudeSession":null,"costUsd":null,"decidedBy":"desktop","denied":[],"desired":"running","endedAt":"<time>","exitCode":null,"failure":null,"fenced":true,"id":"<ex>","limitKind":null,"limitResetsAt":null,"mode":"headless","observed":"exited","outcome":"succeeded","result":"{\"findings\":[],\"summary\":\"done\",\"trace\":{\"branch\":\"b1\"}}","runPhase":null,"runtime":"fake","runtimeSession":null,"session":"run:<ex>","startedAt":"<time>","taskId":"<tk>","turns":null}],"task":{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"succeeded","prompt":"SECRET-ROLE-WORDS write code\n\n--- host: the task of this step ---\n[{\"event\":\"started\"},{\"after_ms\":0,\"event\":\"finished\",\"outcome\":\"succeeded\",\"result\":\"{\\\"findings\\\":[],\\\"summary\\\":\\\"done\\\",\\\"trace\\\":{\\\"branch\\\":\\\"b1\\\"}}\"}]\n--- host: end of the task ---\n\nReturn a short summary and every finding with a severity (blocker, high, medium or low). Return no findings when you found none.\n\nWhen your work made or found any of these, also return them in trace: branch (the git branch), commit (the hash), mr (the merge request number or URL), liveTest (pass or fail, only after a live test you ran), report (where the report is).","repo":null,"run":{"round":0,"run":"<wr>","stage":"s1","step":"a"},"title":"Flow wf-lit / Stage s1 / Dev","updatedAt":"<time>"}}"##;
+const A0_TASK_LIST: &str = r##"[{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"new","prompt":"","repo":null,"title":"Flow wf-lit: IKE-9","updatedAt":"<time>"},{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"succeeded","prompt":"","repo":null,"run":{"round":0,"run":"<wr>","stage":"s1","step":"a"},"title":"Flow wf-lit / Stage s1 / Dev","updatedAt":"<time>"},{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"succeeded","prompt":"","repo":null,"run":{"round":0,"run":"<wr>","stage":"s1","step":"b"},"title":"Flow wf-lit / Stage s1 / QA","updatedAt":"<time>"}]"##;
+const A0_WATCH_STARTED: &str = r##"{"createdAt":"<time>","decidedBy":"desktop","id":"<wr>","name":"Flow wf-lit","progress":{"done":0,"total":1},"settings":{"maxParallel":2,"runtime":"fake"},"stages":[],"state":"running","taskId":"<tk>","ticket":"IKE-9","trace":{},"workflowId":"wf-lit"}"##;
+
+/// The request a step hands the adapter: its fields as JSON, the Execution id and the folder masked. `git_common` and `interactive` are told as booleans.
+fn request_json(r: &RunRequest, d: &std::path::Path) -> Value {
+    masked(
+        &json!({
+            "execution": r.execution, "cwd": r.cwd, "prompt": r.prompt, "mode": r.mode.as_str(), "model": r.model, "effort": r.effort,
+            "permissions": { "mode": r.permissions.mode, "allow": r.permissions.allow, "deny": r.permissions.deny },
+            "resume": r.resume, "account": r.account,
+            "limits": { "maxTurns": r.limits.max_turns, "maxBudgetUsd": r.limits.max_budget_usd, "maxSeconds": r.limits.max_seconds },
+            "env": r.env, "envRemove": r.env_remove, "interactive": r.interactive.is_some(), "jsonSchema": r.json_schema.as_deref() == Some(steprun::RESULT_SCHEMA),
+            "toolsOnly": r.tools_only, "agent": r.agent, "mcpConfig": r.mcp_config, "appendSystemPrompt": r.append_system_prompt, "notes": r.notes, "gitCommon": r.git_common.is_some(),
+        }),
+        d,
+    )
+}
+
+/// AC40, the effective request of a step: what the engine hands the adapter for a Role with no record, with run settings (model, effort, permissions,
+/// limits, a repo agent), under a Grant that lists tools while the run names none (the Grant's fill stays for such a Role), and under a Grant that
+/// cuts what the run names; and the argument list `claude::build` makes of each. Captured after step A1, which changed no file of the start path
+/// (`engine.rs`, `tasks.rs`, `grant.rs`): the same code as the tree of commit 370615f1 for these requests.
+#[test]
+fn the_request_a_step_hands_the_adapter_for_a_role_with_no_record_is_the_one_it_was_before_agent_definitions_enforced() {
+    let d = std::env::temp_dir().join(format!("iketerm-engine-a0-request-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(Canned(seen.clone())));
+    let t = Tasks::with_registry(Store::open(&d).unwrap(), EventLog::open(&d.join("events"), 1).unwrap(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES)), registry);
+    t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
+    save(&t, "wf-req", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", "Check {{task}}")])]);
+    let words = |w: &[&str]| -> Vec<String> { w.iter().map(|x| x.to_string()).collect() };
+    let base = || WfRunStart { workflow: "wf-req".into(), task: "the job".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
+    let settings = WfRunStart {
+        model: Some("claude-haiku-5-5".into()),
+        effort: Some("high".into()),
+        permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: words(&["Edit", "Bash(ls:*)"]), deny: words(&["WebFetch"]) }),
+        limits: Some(LimitsArg { max_turns: Some(3), max_budget_usd: Some(0.5), max_seconds: Some(60) }),
+        agents: [("qa".to_string(), "reviewer".to_string())].into(),
+        ..base()
+    };
+    let grant = Grant { allow: words(&["Edit", "Bash(ls:*)"]), ..Default::default() };
+    let fill = WfRunStart { grant: Some(grant.clone()), ..base() };
+    let cut = WfRunStart { grant: Some(grant), permissions: Some(PermissionsArg { mode: None, allow: words(&["Edit", "Write"]), deny: vec![] }), ..base() };
+    let launcher = crate::host::runtime::claude::Launcher { program: "claude".into(), lead: vec![] };
+    for (name, start, want_request, want_argv) in [("settings", settings, A0_REQ_SETTINGS, A0_ARGV_SETTINGS), ("grant-fill", fill, A0_REQ_FILL, A0_ARGV_FILL), ("grant-cut", cut, A0_REQ_CUT, A0_ARGV_CUT)] {
+        seen.lock().unwrap().clear();
+        let r = t.wfrun_start(&start, "desktop").unwrap();
+        wait_for("the run to end", || run_state(&t, &r.id) == WfState::Done);
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{name}: one step");
+        same_literal(&format!("ac40-request-{name}"), request_json(&sent[0], &d), want_request);
+        let mut spec = crate::host::runtime::claude::build(&launcher, &sent[0]).unwrap();
+        let at = spec.args.iter().position(|a| a == "--session-id").unwrap();
+        spec.args[at + 1] = "<uuid>".into();
+        same_literal(&format!("ac40-argv-{name}"), json!(spec.args), want_argv);
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+const A0_REQ_SETTINGS: &str = r##"{"account":null,"agent":"reviewer","appendSystemPrompt":"If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides whether later runs get them.","cwd":"<cwd>","effort":"high","env":{},"envRemove":[],"execution":"<ex>","gitCommon":false,"interactive":false,"jsonSchema":true,"limits":{"maxBudgetUsd":0.5,"maxSeconds":60,"maxTurns":3},"mcpConfig":null,"mode":"headless","model":"claude-haiku-5-5","notes":null,"permissions":{"allow":["Edit","Bash(ls:*)"],"deny":["WebFetch"],"mode":"acceptEdits"},"prompt":"You test.\n\n--- host: the task of this step ---\nCheck the job\n--- host: end of the task ---\n\nReturn a short summary and every finding with a severity (blocker, high, medium or low). Return no findings when you found none.\n\nWhen your work made or found any of these, also return them in trace: branch (the git branch), commit (the hash), mr (the merge request number or URL), liveTest (pass or fail, only after a live test you ran), report (where the report is).","resume":null,"toolsOnly":false}"##;
+const A0_ARGV_SETTINGS: &str = r##"["-p","--output-format","stream-json","--verbose","--setting-sources","user","--session-id","<uuid>","--model","claude-haiku-5-5","--effort","high","--permission-mode","acceptEdits","--allowedTools","Edit","Bash(ls:*)","--disallowedTools","WebFetch","--json-schema","{\"type\":\"object\",\"properties\":{\"summary\":{\"type\":\"string\"},\"findings\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"severity\":{\"type\":\"string\",\"enum\":[\"blocker\",\"high\",\"medium\",\"low\"]},\"text\":{\"type\":\"string\"}},\"required\":[\"severity\",\"text\"]}},\"trace\":{\"type\":\"object\",\"properties\":{\"branch\":{\"type\":\"string\"},\"commit\":{\"type\":\"string\"},\"mr\":{\"type\":\"string\"},\"liveTest\":{\"type\":\"string\",\"enum\":[\"pass\",\"fail\"]},\"report\":{\"type\":\"string\"}}},\"subtasks\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"prompt\":{\"type\":\"string\"}},\"required\":[\"title\",\"prompt\"]}},\"notes\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"summary\",\"findings\"]}","--agent","reviewer","--append-system-prompt","If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides whether later runs get them.","--strict-mcp-config","--max-turns","3","--max-budget-usd","0.5"]"##;
+const A0_REQ_FILL: &str = r##"{"account":null,"agent":null,"appendSystemPrompt":"If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides whether later runs get them.","cwd":"<cwd>","effort":null,"env":{},"envRemove":[],"execution":"<ex>","gitCommon":false,"interactive":false,"jsonSchema":true,"limits":{"maxBudgetUsd":null,"maxSeconds":null,"maxTurns":null},"mcpConfig":null,"mode":"headless","model":null,"notes":null,"permissions":{"allow":["Edit","Bash(ls:*)"],"deny":[],"mode":null},"prompt":"You test.\n\n--- host: the task of this step ---\nCheck the job\n--- host: end of the task ---\n\nReturn a short summary and every finding with a severity (blocker, high, medium or low). Return no findings when you found none.\n\nWhen your work made or found any of these, also return them in trace: branch (the git branch), commit (the hash), mr (the merge request number or URL), liveTest (pass or fail, only after a live test you ran), report (where the report is).","resume":null,"toolsOnly":false}"##;
+const A0_ARGV_FILL: &str = r##"["-p","--output-format","stream-json","--verbose","--setting-sources","user","--session-id","<uuid>","--permission-mode","dontAsk","--allowedTools","Edit","Bash(ls:*)","--json-schema","{\"type\":\"object\",\"properties\":{\"summary\":{\"type\":\"string\"},\"findings\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"severity\":{\"type\":\"string\",\"enum\":[\"blocker\",\"high\",\"medium\",\"low\"]},\"text\":{\"type\":\"string\"}},\"required\":[\"severity\",\"text\"]}},\"trace\":{\"type\":\"object\",\"properties\":{\"branch\":{\"type\":\"string\"},\"commit\":{\"type\":\"string\"},\"mr\":{\"type\":\"string\"},\"liveTest\":{\"type\":\"string\",\"enum\":[\"pass\",\"fail\"]},\"report\":{\"type\":\"string\"}}},\"subtasks\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"prompt\":{\"type\":\"string\"}},\"required\":[\"title\",\"prompt\"]}},\"notes\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"summary\",\"findings\"]}","--append-system-prompt","If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides whether later runs get them.","--strict-mcp-config"]"##;
+const A0_REQ_CUT: &str = r##"{"account":null,"agent":null,"appendSystemPrompt":"If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides whether later runs get them.","cwd":"<cwd>","effort":null,"env":{},"envRemove":[],"execution":"<ex>","gitCommon":false,"interactive":false,"jsonSchema":true,"limits":{"maxBudgetUsd":null,"maxSeconds":null,"maxTurns":null},"mcpConfig":null,"mode":"headless","model":null,"notes":null,"permissions":{"allow":["Edit"],"deny":[],"mode":null},"prompt":"You test.\n\n--- host: the task of this step ---\nCheck the job\n--- host: end of the task ---\n\nReturn a short summary and every finding with a severity (blocker, high, medium or low). Return no findings when you found none.\n\nWhen your work made or found any of these, also return them in trace: branch (the git branch), commit (the hash), mr (the merge request number or URL), liveTest (pass or fail, only after a live test you ran), report (where the report is).","resume":null,"toolsOnly":false}"##;
+const A0_ARGV_CUT: &str = r##"["-p","--output-format","stream-json","--verbose","--setting-sources","user","--session-id","<uuid>","--permission-mode","dontAsk","--allowedTools","Edit","--json-schema","{\"type\":\"object\",\"properties\":{\"summary\":{\"type\":\"string\"},\"findings\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"severity\":{\"type\":\"string\",\"enum\":[\"blocker\",\"high\",\"medium\",\"low\"]},\"text\":{\"type\":\"string\"}},\"required\":[\"severity\",\"text\"]}},\"trace\":{\"type\":\"object\",\"properties\":{\"branch\":{\"type\":\"string\"},\"commit\":{\"type\":\"string\"},\"mr\":{\"type\":\"string\"},\"liveTest\":{\"type\":\"string\",\"enum\":[\"pass\",\"fail\"]},\"report\":{\"type\":\"string\"}}},\"subtasks\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"prompt\":{\"type\":\"string\"}},\"required\":[\"title\",\"prompt\"]}},\"notes\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"summary\",\"findings\"]}","--append-system-prompt","If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides whether later runs get them.","--strict-mcp-config"]"##;

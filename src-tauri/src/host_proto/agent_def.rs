@@ -129,11 +129,22 @@ pub struct AgentDefMove {
     pub to: AgentState,
 }
 
+/// A record `agent_def.list` could not read (V2-2, AC61): its Role and its version, which is an integer column that reads when the JSON does not.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUnreadable {
+    pub role: String,
+    pub version: u32,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentDefsOk {
     pub agents: Vec<AgentDef>,
     pub fields: Vec<AgentField>,
+    /// The records that could not be read, so one bad record does not hide the others. Absent when there is none (an older Desktop sees the V2-1 shape).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<AgentUnreadable>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

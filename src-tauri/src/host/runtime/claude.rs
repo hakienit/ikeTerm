@@ -11,6 +11,7 @@
 //! Three parts, each tested alone: `build` (the command), `Parser` (the lines, tolerant of what it does not know), and the process
 //! supervisor (`run_process`: start, feed, read, cancel in steps, time limit, the end).
 use super::*;
+use crate::host::ceiling::Word;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -149,9 +150,104 @@ pub struct CommandSpec {
 
 const PERMISSION_MODES: [&str; 6] = ["default", "acceptEdits", "plan", "auto", "dontAsk", "manual"];
 
+fn plain_ok(s: &str, max: usize) -> bool {
+    !(s.is_empty() || s.len() > max || s.starts_with('-') || s.chars().any(|c| c.is_control()))
+}
+
 fn plain(s: &str, what: &str, max: usize) -> Result<(), RuntimeError> {
-    if s.is_empty() || s.len() > max || s.starts_with('-') || s.chars().any(|c| c.is_control()) {
+    if !plain_ok(s, max) {
         return Err(RuntimeError::Invalid(format!("{what} is not valid")));
+    }
+    Ok(())
+}
+
+/// What `check_request` refused. `build` words its own error from it (`CheckError::text`); a start words a fixed text that names no word.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fault {
+    Model,
+    Bypass,
+    Auto,
+    UnknownMode,
+    ToolName,
+    /// An allow rule for this write tool names a path outside the run's folder.
+    EditOutside(&'static str),
+    NotOneRule,
+}
+
+/// A request the words of which Claude Code cannot be given (V2-2, docs/v2-agent-definitions-spec.md 14.1 decision 12): the fault, the bound path
+/// of an agent's ceiling it is about (`ceiling.model`, `ceiling.permissionModes`, `ceiling.allow`, `ceiling.deny`), and the word and its place in its list (from 1)
+/// where there is one. The word travels in a `Word`, which cannot be printed.
+#[derive(Debug)]
+pub struct CheckError {
+    pub fault: Fault,
+    pub path: &'static str,
+    pub word: Option<Word>,
+    pub pos: Option<usize>,
+}
+
+impl CheckError {
+    /// The text `build` fails a run with. The process that builds is the owner's, and the text goes to the run's own failure, so it is the one
+    /// that was written there before the check was shared. Private on purpose: a start words a fixed text, a save the owner's text.
+    fn text(&self) -> String {
+        let word = self.word.as_ref().map(Word::as_str).unwrap_or("");
+        match self.fault {
+            Fault::Model => "the model is not valid".into(),
+            Fault::Bypass => "a run does not bypass permissions".into(),
+            Fault::Auto => crate::lang::tr("lần chạy không dùng chế độ tự duyệt", "a run does not use the automatic approval mode"),
+            Fault::UnknownMode => format!("permission mode {word:?} is not one Claude Code has"),
+            Fault::ToolName => "a tool name is not valid".into(),
+            Fault::EditOutside(tool) => crate::lang::tr(format!("một quy tắc cho phép {tool} có đường dẫn ngoài thư mục lần chạy"), format!("an allow rule for {tool} names a path outside the run's folder")),
+            Fault::NotOneRule => sandbox::not_one_rule_text(word),
+        }
+    }
+}
+
+/// The one check of the words of a request: the model's characters, the permission mode (`auto` and `bypassPermissions` are never run, and a mode
+/// Claude Code does not have is refused), then each allow word and each deny word (`plain`; an allow word is one rule, and an `Edit` allow rule with a path is
+/// inside the folder). `folder` is the run's folder as written and as a real path; with none, the `Edit` rule is not judged (a save has no
+/// folder). Pure: it reads no disk. The first fault wins, in the order the words are listed.
+pub fn check_request(model: Option<&str>, mode: Option<&str>, allow: &[String], deny: &[String], folder: Option<(&Path, &Path)>) -> Result<(), CheckError> {
+    let fault = |fault, path, word: &str, pos| CheckError { fault, path, word: Some(Word::new(word)), pos };
+    if let Some(m) = model
+        && (m.is_empty() || m.len() > 100 || !m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-' | '[' | ']')) || m.starts_with('-'))
+    {
+        return Err(fault(Fault::Model, "ceiling.model", m, None));
+    }
+    if let Some(m) = mode {
+        let found = match m {
+            "bypassPermissions" => Some(Fault::Bypass),
+            "auto" => Some(Fault::Auto),
+            m if !PERMISSION_MODES.contains(&m) => Some(Fault::UnknownMode),
+            _ => None,
+        };
+        if let Some(f) = found {
+            return Err(fault(f, "ceiling.permissionModes", m, None));
+        }
+    }
+    for (i, t) in allow.iter().enumerate() {
+        let at = |f| fault(f, "ceiling.allow", t, Some(i + 1));
+        if !plain_ok(t, 200) {
+            return Err(at(Fault::ToolName));
+        }
+        // Claude Code takes each of these flags as a comma or space separated list: an entry with a separator outside its parentheses could
+        // carry a second rule (`Bash(ls),Read(//x/**)`, `Edit Read`) past the cut of the reads. A grant word and an extension's command pattern
+        // pass `plain`, so the refusal is here, for every entry, whatever its level.
+        // measured (IKE-335): an `Edit` allow rule with a path opens Read, Grep and Glob of that path; refused, like a Read allow rule, unless
+        // the path is inside the run's folder. A bare `Edit` carries no path and stays.
+        if let Some((written, real)) = folder
+            && let Some(tool) = sandbox::outside_edit_rule(t, &[written, real])
+        {
+            return Err(at(Fault::EditOutside(tool)));
+        }
+        // an allow entry that is not one rule could carry a second (`Bash(a(b),Read(//x/**),c)`); a split deny only adds denies, so deny is not checked
+        if !sandbox::one_rule(t) {
+            return Err(at(Fault::NotOneRule));
+        }
+    }
+    for (i, t) in deny.iter().enumerate() {
+        if !plain_ok(t, 200) {
+            return Err(fault(Fault::ToolName, "ceiling.deny", t, Some(i + 1)));
+        }
     }
     Ok(())
 }
@@ -192,16 +288,26 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         }
         None => args.extend(["--session-id".into(), new_uuid()?]),
     }
+    // The words of the permissions, the model and the mode are checked once, by the check the save of an agent's ceiling and the start of a run
+    // share (V2-2, 14.1 decision 12). The folder is passed as both paths: `canonicalize` reads the disk, which a pure check does not.
+    // The refusals keep their order of before: the model, then the effort, then the mode and the tools.
+    let cwd = (PathBuf::from(&req.cwd), std::fs::canonicalize(&req.cwd).unwrap_or_else(|_| PathBuf::from(&req.cwd)));
+    let checked = check_request(req.model.as_deref(), req.permissions.mode.as_deref(), &req.permissions.allow, &req.permissions.deny, Some((&cwd.0, &cwd.1)));
+    if let Err(e) = &checked
+        && e.fault == Fault::Model
+    {
+        return Err(RuntimeError::Invalid(e.text()));
+    }
+    if let Some(e) = &req.effort
+        && (e.is_empty() || e.len() > 20 || !e.chars().all(|c| c.is_ascii_alphanumeric()))
+    {
+        return Err(RuntimeError::Invalid("the effort is not valid".into()));
+    }
+    checked.map_err(|e| RuntimeError::Invalid(e.text()))?;
     if let Some(m) = &req.model {
-        if m.is_empty() || m.len() > 100 || !m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-' | '[' | ']')) || m.starts_with('-') {
-            return Err(RuntimeError::Invalid("the model is not valid".into()));
-        }
         args.extend(["--model".into(), m.clone()]);
     }
     if let Some(e) = &req.effort {
-        if e.is_empty() || e.len() > 20 || !e.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return Err(RuntimeError::Invalid("the effort is not valid".into()));
-        }
         args.extend(["--effort".into(), e.clone()]);
     }
     // Permissions are set before the run. Nothing said is `default`: what needs approval is refused, and told.
@@ -211,41 +317,10 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
         None | Some("default") => "dontAsk",
         Some(m) => m,
     };
-    if mode == "bypassPermissions" {
-        return Err(RuntimeError::Invalid("a run does not bypass permissions".into()));
-    }
-    if mode == "auto" {
-        return Err(RuntimeError::Invalid(crate::lang::tr("lần chạy không dùng chế độ tự duyệt", "a run does not use the automatic approval mode")));
-    }
-    if !PERMISSION_MODES.contains(&mode) {
-        return Err(RuntimeError::Invalid(format!("permission mode {mode:?} is not one Claude Code has")));
-    }
     args.extend(["--permission-mode".into(), mode.into()]);
     // IKE-335: no Read, Grep or Glob allow rule, bare or with a path, at any level: a bare name has no path. What a run reads outside its
     // folder is named by path rules in the host's `--settings` (`sandbox::headless`). `req.permissions.allow` itself is kept (`--tools`).
     let allowed: Vec<String> = req.permissions.allow.iter().filter(|t| sandbox::read_tool(t).is_none()).cloned().collect();
-    // the run's folder as written and as a real path: an `Edit` allow rule for it opens nothing outside
-    let cwd = (PathBuf::from(&req.cwd), std::fs::canonicalize(&req.cwd).unwrap_or_else(|_| PathBuf::from(&req.cwd)));
-    for t in req.permissions.allow.iter().chain(&req.permissions.deny) {
-        plain(t, "a tool name", 200)?;
-        // Claude Code takes each of these flags as a comma or space separated list: an entry with a separator outside its parentheses could
-        // carry a second rule (`Bash(ls),Read(//x/**)`, `Edit Read`) past the cut above. A grant word and an extension's command pattern
-        // pass `plain`, so the refusal is here, for every entry, whatever its level.
-        // measured (IKE-335): an `Edit` allow rule with a path opens Read, Grep and Glob of that path; refused, like a Read allow rule, unless
-        // the path is inside the run's folder. A bare `Edit` carries no path and stays.
-        if req.permissions.allow.contains(t)
-            && let Some(tool) = sandbox::outside_edit_rule(t, &[cwd.0.as_path(), cwd.1.as_path()])
-        {
-            return Err(RuntimeError::Invalid(crate::lang::tr(
-                format!("một quy tắc cho phép {tool} có đường dẫn ngoài thư mục lần chạy"),
-                format!("an allow rule for {tool} names a path outside the run's folder"),
-            )));
-        }
-        // an allow entry that is not one rule could carry a second (`Bash(a(b),Read(//x/**),c)`); a split deny only adds denies, so deny is not checked
-        if req.permissions.allow.contains(t) && !sandbox::one_rule(t) {
-            return Err(RuntimeError::Invalid(sandbox::not_one_rule_text(t)));
-        }
-    }
     for (flag, tools) in [("--allowedTools", &allowed), ("--disallowedTools", &req.permissions.deny)] {
         if tools.is_empty() {
             continue;
@@ -924,4 +999,52 @@ pub(crate) fn npm_style_claude(dir: &Path) -> (PathBuf, PathBuf) {
         p
     };
     (program, out)
+}
+
+/// The tests of `check_request`, beside it (the file of the adapter's other tests belongs to the step that captured them).
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    fn words(w: &[&str]) -> Vec<String> {
+        w.iter().map(|x| x.to_string()).collect()
+    }
+
+    fn request(prompt: &str) -> RunRequest {
+        RunRequest::new("ex-1", &std::env::temp_dir().to_string_lossy(), prompt, RunMode::Headless)
+    }
+
+    fn launcher() -> Launcher {
+        Launcher { program: "claude".into(), lead: vec![] }
+    }
+
+    /// IKE-338 A1: `check_request` is the one check `build`, the save of an agent's ceiling and the start of a run share: a typed error with the path,
+    /// the word and its place, a word that cannot be printed, the `Edit` rule judged only with a folder, and nothing for what is fine.
+    #[test]
+    fn check_request_returns_a_typed_error_with_the_path_the_word_and_its_place_and_never_prints_the_word() {
+        let cwd = std::env::temp_dir();
+        let inside = Some((cwd.as_path(), cwd.as_path()));
+        assert!(check_request(Some("claude-haiku-5-5"), Some("acceptEdits"), &words(&["Edit", "Bash(ls:*)"]), &words(&["WebFetch"]), inside).is_ok());
+        assert!(check_request(None, None, &[], &[], None).is_ok(), "nothing asked is nothing to refuse");
+        let of = |e: CheckError| (e.fault, e.path, e.word.map(|w| w.as_str().to_string()), e.pos);
+        assert_eq!(of(check_request(Some("bad model"), None, &[], &[], None).unwrap_err()), (Fault::Model, "ceiling.model", Some("bad model".into()), None));
+        assert_eq!(of(check_request(None, Some("auto"), &[], &[], None).unwrap_err()).0, Fault::Auto);
+        assert_eq!(of(check_request(None, Some("bypassPermissions"), &[], &[], None).unwrap_err()).0, Fault::Bypass);
+        assert_eq!(of(check_request(None, Some("nothing"), &[], &[], None).unwrap_err()), (Fault::UnknownMode, "ceiling.permissionModes", Some("nothing".into()), None));
+        assert_eq!(of(check_request(None, None, &words(&["Edit", "Bash(a),x"]), &[], None).unwrap_err()), (Fault::NotOneRule, "ceiling.allow", Some("Bash(a),x".into()), Some(2)));
+        assert_eq!(of(check_request(None, None, &words(&["Edit", "Read(\u{7})"]), &[], None).unwrap_err()), (Fault::ToolName, "ceiling.allow", Some("Read(\u{7})".into()), Some(2)));
+        assert_eq!(of(check_request(None, None, &[], &words(&["WebFetch", "-x"]), None).unwrap_err()), (Fault::ToolName, "ceiling.deny", Some("-x".into()), Some(2)));
+        // the `Edit` rule with a path is judged only when a folder is given
+        let rule = words(&["Bash(ls:*)", "Edit(//other-secret/**)"]);
+        assert!(check_request(None, None, &rule, &[], None).is_ok(), "a save has no folder");
+        assert_eq!(of(check_request(None, None, &rule, &[], inside).unwrap_err()), (Fault::EditOutside("Edit"), "ceiling.allow", Some("Edit(//other-secret/**)".into()), Some(2)));
+        // nothing prints the word: not the error, not its text of the kinds that name no word
+        let e = check_request(None, None, &words(&["Bash(CANARY-WORD),x"]), &[], None).unwrap_err();
+        assert!(!format!("{e:?}").contains("CANARY"), "{e:?}");
+        assert!(!e.text().contains("CANARY") && e.text().contains("Bash"));
+        // the text `build` gives is the text of the error
+        let mut req = request("p");
+        req.permissions.allow = words(&["Bash(CANARY-WORD),x"]);
+        assert_eq!(build(&launcher(), &req).unwrap_err(), RuntimeError::Invalid(e.text()));
+    }
 }

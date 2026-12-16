@@ -1039,6 +1039,33 @@ mod tests {
         assert_eq!(rule_hash(&HostMonitor { rule_content: Some("x".into()), rule_void: Some("workflow".into()), ..kept }), approved);
     }
 
+    /// IKE-338 A0 (AC63), captured on the code before `approvalHash`: the hash of a rule that was approved before is this literal, so a monitor
+    /// approved before V2-2 stays approved after it. A field added to the monitor later (`approvalHash`) is removed from the hash.
+    #[test]
+    fn the_hash_a_rule_was_approved_on_before_the_approval_hash_is_the_one_the_code_makes() {
+        let m = HostMonitor {
+            id: "hm-1".into(),
+            name: "Fix".into(),
+            repo: "/repo".into(),
+            on: true,
+            every_sec: 300,
+            kind: "custom".into(),
+            tool: "shell".into(),
+            params: [("a", "1"), ("b", "2")].map(|(k, v)| (k.to_string(), v.to_string())).into(),
+            requests: vec![MonitorRequest { argv: vec!["echo".into(), "[]".into()], ..Default::default() }],
+            workflow: "wf-fix".into(),
+            prompt: "Fix:\n{{events}}".into(),
+            created_at: "2026-12-01T00:00:00Z".into(),
+            rule: Some(MonitorRule::default()),
+            ..Default::default()
+        };
+        const WANT: &str = "43f57188582fbfb95fca9ff9e1990f17852a2612c3e29d5d34a33eb214ee7b60";
+        assert_eq!(rule_hash(&m), WANT);
+        // what the host keeps or says is not in it, as before
+        let kept = HostMonitor { name: "Renamed".into(), on: false, every_sec: 60, last_run: Some("x".into()), last_error: Some("y".into()), rule_hash: Some("z".into()), rule_on: true, rule_content: Some("c".into()), rule_void: Some("monitor".into()), ..m };
+        assert_eq!(rule_hash(&kept), WANT);
+    }
+
     #[test]
     fn the_host_runs_a_monitor_that_is_on_by_itself_and_stays_up_for_it() {
         let (t, log, d) = rig("schedule");

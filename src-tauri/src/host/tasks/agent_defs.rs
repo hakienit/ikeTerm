@@ -290,7 +290,7 @@ impl Tasks {
         self.item_check(by, false)?;
         let roles = self.store.wf_roles().map_err(from_store)?;
         let agents = self.store.agent_def_list().map_err(from_store)?.iter().map(|row| def_of(row, roles.iter().find(|r| r.id == row.role))).collect::<Result<Vec<_>, _>>()?;
-        Ok(AgentDefsOk { agents, fields: agent_fields() })
+        Ok(AgentDefsOk { agents, fields: agent_fields(), unreadable: vec![] })
     }
 
     /// Creates a draft (`version` 0) or changes a record from the version the client saw. A request equal to the stored one answers the record and

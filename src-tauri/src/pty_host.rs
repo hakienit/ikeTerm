@@ -462,7 +462,7 @@ impl LinkCore {
         c.call::<MonitorWebhookSecretOk>(Command::MonitorWebhookSecret(MonitorWebhookSecret { id, value })).map(|o| o.made).map_err(failed)
     }
     pub fn monitor_rule_approve(&self, id: &str) -> Result<HostMonitor, String> {
-        self.monitored()?.call::<HostMonitorOk>(Command::MonitorRuleApprove(IdRef { id: id.to_string() })).map(|o| o.monitor).map_err(failed)
+        self.monitored()?.call::<HostMonitorOk>(Command::MonitorRuleApprove(MonitorApprove { id: id.to_string(), approval_hash: None })).map(|o| o.monitor).map_err(failed)
     }
     /// A token of this machine, sent to a remote host as the user confirmed. This machine's host reads the same data folder: nothing to send.
     pub fn monitor_secret_push(&self, dir: &Path, name: &str) -> Result<(), String> {

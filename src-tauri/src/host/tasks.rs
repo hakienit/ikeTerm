@@ -1130,6 +1130,8 @@ mod tests {
             decided_by: None,
             fenced: None,
             env_dropped: None,
+            agent_id: None,
+            agent_version: None,
         }
     }
 
