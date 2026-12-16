@@ -44,9 +44,10 @@ mod notes;
 mod webhook;
 pub mod voice;
 mod workflows;
+use agent_defs::{AgentNow, At, CtxError, KeptAgent, Reason, Refusal, StartError, StartRead};
 use engine::RunCtx;
 use orchestrator::PlanRun;
-use super::store::{Decider, ExecutionPatch, Store};
+use super::store::{AgentPin, Decider, ExecutionPatch, PinnedDef, Store};
 use super::time::now_iso;
 use super::{valid_id, Host, Observer};
 use crate::host_proto::*;
@@ -427,7 +428,7 @@ impl Tasks {
         }
         match a.runtime.as_deref() {
             None | Some("terminal") => self.start_terminal(a),
-            Some(runtime) => self.start_run(a, runtime, Purpose::Plain),
+            Some(runtime) => self.start_run(a, runtime, Purpose::Plain, None).map_err(ErrorBody::from),
         }
     }
 
@@ -656,38 +657,42 @@ impl Tasks {
     ///
     /// `purpose` `Proposal`: the run is an agent proposing a Plan. Its answer must fit the Plan schema, and when it ends the answer is checked and
     /// the Plan made (`run_ended`).
-    fn start_run(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose) -> Result<Execution, ErrorBody> {
+    ///
+    /// `agent` is what a step of a workflow run was built from (V2-2): its Role and the definition it ran under, or none for a Role with no record.
+    /// The Task of a run step has a run link and must come with one (AC76); a start that names no Role passes none. With a definition, the Grant's
+    /// own allowed tools are cut back to the request's (`ceiling::after_grant`), the Execution records the pair, and the process is built `pinned`.
+    fn start_run(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose, agent: Option<&AgentPin>) -> Result<Execution, StartError> {
         let mode = a.mode.unwrap_or(RunMode::Headless);
         if mode == RunMode::Terminal {
-            return Err(err(ErrorCode::InvalidArgs, "a run of a runtime is headless or interactive"));
+            return Err(err(ErrorCode::InvalidArgs, "a run of a runtime is headless or interactive").into());
         }
         if self.host.is_stopping() {
-            return Err(err(ErrorCode::HostStopping, "the host is stopping"));
+            return Err(err(ErrorCode::HostStopping, "the host is stopping").into());
         }
         if mode == RunMode::Interactive && (a.model.is_some() || a.effort.is_some() || a.permissions.is_some() || a.limits.is_some() || a.resume.is_some() || a.prompt.is_some()) {
-            return Err(err(ErrorCode::InvalidArgs, "an interactive run takes its model, permissions and prompt from the command it starts, not from these options"));
+            return Err(err(ErrorCode::InvalidArgs, "an interactive run takes its model, permissions and prompt from the command it starts, not from these options").into());
         }
         let caps = self.registry.caps(runtime).ok_or_else(|| err(ErrorCode::InvalidArgs, format!("no runtime {runtime}")))?;
         if !caps.modes.contains(&mode) {
-            return Err(err(ErrorCode::InvalidArgs, format!("the {runtime} runtime does not run in {} mode", mode.as_str())));
+            return Err(err(ErrorCode::InvalidArgs, format!("the {runtime} runtime does not run in {} mode", mode.as_str())).into());
         }
         if a.resume.as_deref().is_some_and(|r| r != "last") {
-            return Err(err(ErrorCode::InvalidArgs, "resume is \"last\""));
+            return Err(err(ErrorCode::InvalidArgs, "resume is \"last\"").into());
         }
         if a.agent.as_ref().is_some_and(|n| !super::workflow::plain_word(n)) || (a.agent.is_some() && mode != RunMode::Headless) {
-            return Err(err(ErrorCode::InvalidArgs, "an agent is one plain word, for a headless run"));
+            return Err(err(ErrorCode::InvalidArgs, "an agent is one plain word, for a headless run").into());
         }
         if a.prompt.as_ref().is_some_and(|p| p.len() > super::store::PROMPT_MAX) {
-            return Err(err(ErrorCode::InvalidArgs, "the prompt is too long"));
+            return Err(err(ErrorCode::InvalidArgs, "the prompt is too long").into());
         }
         // An interactive run is a terminal session too: it needs the session, the size and the command as a terminal run does.
         let terminal = match mode {
             RunMode::Interactive => {
                 let (Some(session), Some(cols), Some(rows)) = (a.session.as_deref(), a.cols, a.rows) else {
-                    return Err(err(ErrorCode::InvalidArgs, "an interactive run needs a session, a size and a command"));
+                    return Err(err(ErrorCode::InvalidArgs, "an interactive run needs a session, a size and a command").into());
                 };
                 if !valid_id(session) || cols == 0 || rows == 0 || a.argv.is_empty() {
-                    return Err(err(ErrorCode::InvalidArgs, "a session id of letters, digits and - _ . : (1 to 128), a size above zero and a command"));
+                    return Err(err(ErrorCode::InvalidArgs, "a session id of letters, digits and - _ . : (1 to 128), a size above zero and a command").into());
                 }
                 Some((session.to_string(), cols, rows))
             }
@@ -695,12 +700,27 @@ impl Tasks {
         };
         let _one_at_a_time = self.starting.lock().unwrap();
         let task = self.startable(&a.task)?;
+        // a step of a run is started with what the run was built from, and never without it
+        if task.run.is_some() && agent.is_none() {
+            return Err(err(ErrorCode::Internal, crate::lang::tr("định nghĩa agent của bước này chưa được đọc nên chưa bắt đầu được lần chạy", "the agent definition of this step was not read, so no run starts")).into());
+        }
+        // a Task that ran as an agent (a sub-task) goes on only through the start that checks that agent: a hand `execution.start`, a resume or a
+        // Plan step on it would start unpinned and unchecked
+        if agent.is_none() && task.run.is_none() && self.store.executions_of(&task.id).map_err(from_store)?.iter().any(|e| e.agent_id.is_some()) {
+            return Err(err(ErrorCode::InvalidArgs, crate::lang::tr("Task này đã chạy dưới một agent; hãy duyệt lại đề xuất đã tạo ra nó", "this Task ran as an agent: approve the proposal that made it again")).into());
+        }
         self.refuse_unattended(Self::run_decider(&task).unwrap_or(""), "run")?;
-        let granted = self.admit(&task, a, runtime, mode)?;
+        let mut granted = self.admit(&task, a, runtime, mode)?;
+        let def = agent.and_then(|p| p.def.as_ref().map(|d| (p.role.as_str(), d.ran)));
+        if def.is_some()
+            && let Some(eff) = granted.as_mut()
+        {
+            super::ceiling::after_grant(a, eff);
+        }
         if let Some((session, _, _)) = &terminal
             && (self.host.is_running(session) || self.store.execution_open_on(session).map_err(from_store)?.is_some())
         {
-            return Err(err(ErrorCode::Exists, format!("session {session} is running")));
+            return Err(err(ErrorCode::Exists, format!("session {session} is running")).into());
         }
         let resume = match a.resume {
             None => None,
@@ -715,7 +735,23 @@ impl Tasks {
                     .ok_or_else(|| err(ErrorCode::InvalidArgs, format!("task {} has no earlier {runtime} run to go on from", task.id)))?,
             ),
         };
-        let e = self.store.execution_create_with(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task)).map_err(from_store)?;
+        // a run of a Role with a definition that is not a step (a sub-task) has its pin checked, and its row written, in the Execution's own transaction
+        let checked = match agent {
+            Some(pin) if purpose == Purpose::Plain && pin.def.is_some() => Some((pin, self.audit_signer(crate::host::audit::Class::Refused)?)),
+            _ => None,
+        };
+        let e = match self.store.execution_create_as(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task), def, checked.as_ref().map(|(p, s)| (*p, s))) {
+            Ok(e) => e,
+            Err(m) if m == crate::host::store::DEF_CHANGED => {
+                let r = Refusal::changed(agent.map(|p| p.role.as_str()));
+                self.refusal_event(&r, "", Self::run_decider(&task).unwrap_or(""));
+                return Err(StartError { body: r.body(), def: Some(Reason::Changed) });
+            }
+            Err(m) => return Err(from_store(m).into()),
+        };
+        if let Some((_, s)) = &checked {
+            self.audit_flush(s);
+        }
         // From here on the run exists: a database error before the adapter starts ends it, so it is never left `starting`.
         let announce = || -> Result<(), ErrorBody> {
             let started = self.execution(&e.id)?;
@@ -724,7 +760,7 @@ impl Tasks {
         };
         if let Err(failure) = announce() {
             let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Failed), failure: Some("the host could not start the run".into()), ended_at: Some(now_iso()), ..Default::default() }, "execution.exited");
-            return Err(failure);
+            return Err(failure.into());
         }
         // Under a grant the run is what the grant leaves of the request; without one, what was asked.
         let effective = granted.unwrap_or_else(|| Effective {
@@ -752,6 +788,7 @@ impl Tasks {
         req.git_common = task.repo.as_deref().and_then(|r| super::runtime::claude::sandbox::recorded_git(r, &req.cwd));
         req.agent = a.agent.clone();
         req.mcp_config = a.mcp_config.clone();
+        req.pinned = def.is_some();
         // every headless run reads the notes kept for its repo (IKE-242)
         if mode == RunMode::Headless {
             req.notes = self.notes_for(&req.cwd);
@@ -791,15 +828,15 @@ impl Tasks {
                         self.runs.lock().unwrap().remove(&e.id);
                     }
                 }
-                self.execution(&e.id)
+                self.execution(&e.id).map_err(StartError::from)
             }
             Err(failure) => {
                 // Nothing started and nothing will be said: the run ends here, failed, with the reason.
                 self.run_ended(&e.id, Outcome::Failed(failure.to_string()), None, None);
-                Err(match failure {
+                Err(StartError::from(match failure {
                     RuntimeError::Spawn(m) | RuntimeError::Unavailable(m) => err(ErrorCode::SpawnFailed, m),
                     RuntimeError::Invalid(m) => err(ErrorCode::InvalidArgs, m),
-                })
+                }))
             }
         }
     }
@@ -831,7 +868,7 @@ impl Tasks {
             return Err(err(ErrorCode::InvalidArgs, "a plan is proposed by a runtime, not a terminal"));
         }
         let runtime = run.runtime.clone().unwrap_or_default();
-        self.start_run(&run, &runtime, Purpose::Proposal)
+        self.start_run(&run, &runtime, Purpose::Proposal, None).map_err(ErrorBody::from)
     }
 
     pub fn plan_get(&self, id: &str) -> Result<Plan, ErrorBody> {

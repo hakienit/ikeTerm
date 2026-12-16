@@ -1,6 +1,6 @@
 //! Agent definitions in the store (V2-1, IKE-336, docs/v2-agent-definitions-spec.md 12.3): the rows of `agent_defs` and the writes of them. The
-//! store keeps the two JSON parts as the text the caller made and reads `enforced` only for `agent_limits_in_force`, which is what the content hash of
-//! a standing approval binds; `stored` (the six stored-only fields) is read by `agent_def_get` and `agent_def_list` alone.
+//! store keeps the two JSON parts as the text the caller made and reads `enforced` only for `reads_in`, which is what the content hash of
+//! a standing approval and a run's start bind; `stored` (the six stored-only fields) is read by `agent_def_get` and `agent_def_list` alone.
 //!
 //! Every write is one transaction with its audit row (`append`), made by the caller and given here. A write that names the version the client saw
 //! changes the row only when that version is still the stored one, so a stale request writes nothing. A Role is the record's key and there is no
@@ -8,7 +8,6 @@
 //!
 //! The callers are `host/tasks/agent_defs.rs` (the commands and the hash) and `host/tasks/workflows.rs` (a Role's save and delete, through it).
 use super::*;
-use std::collections::BTreeMap;
 
 /// One record as it is stored.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +68,38 @@ pub(in crate::host) struct DefPatch<'a> {
     pub check_busy: bool,
 }
 
+/// One record as a run's start reads it (V2-2, 14.3): the Role, the version, the state word and the bound JSON. Nothing else, so a start can
+/// never see a stored-only field.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::host) struct AgentRead {
+    pub role: String,
+    pub version: u32,
+    pub state: String,
+    pub enforced: String,
+}
+
+/// What a run was built from for one Role: `def` none is a Role that had no record when it was read (said outright, never a default); some is a
+/// definition. A Role missing from the run's map is refused, never read as "no definition" (AC76).
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::host) struct AgentPin {
+    pub role: String,
+    pub def: Option<PinnedDef>,
+}
+
+/// The definition a run was built from. `version` is what the run's transaction compares and the `rev_after` of its audit row (the version now);
+/// `ran` is what each Execution records (`agent_version`): at a start the two are equal, at a resume `ran` is the version the run began under.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::host) struct PinnedDef {
+    pub version: u32,
+    pub ran: u32,
+    /// The hash of the limits, the `outcome` of the audit row.
+    pub hash: String,
+    pub limits: AgentLimits,
+}
+
+/// The text a run's transaction fails with when a definition changed between the read and the run; the engine reads it back by equality.
+pub(in crate::host) const DEF_CHANGED: &str = "the agent definition changed during the start";
+
 const COLUMNS: &str = "role_id, version, state, enforced, stored, decided_by, decider_id, decided_at, created_at, updated_at";
 
 fn read(r: &Row) -> rusqlite::Result<AgentDefRow> {
@@ -90,8 +121,66 @@ fn get_in(c: &Connection, role: &str) -> Result<Option<AgentDefRow>, String> {
     c.query_row(&format!("SELECT {COLUMNS} FROM agent_defs WHERE role_id = ?1"), [role], read).optional().map_err(db_err)
 }
 
+/// Whether a move to terminated must wait for a run (AC60): a step row of the Role is `running` under any run (the V2-1 check, kept: a stale row
+/// under an ended run blocks it, fail closed), or a run in state `running` has a stage that is not finished and whose steps or fixer name the Role,
+/// read from the run's own snapshot (the steps of a fix round read `succeeded` while the fixer runs and run again after it). A snapshot that does
+/// not parse counts as busy.
 fn busy_in(c: &Connection, role: &str) -> Result<bool, String> {
-    c.query_row("SELECT EXISTS (SELECT 1 FROM wf_run_steps WHERE role = ?1 AND state = 'running')", [role], |r| r.get::<_, i64>(0)).map(|n| n != 0).map_err(db_err)
+    if c.query_row("SELECT EXISTS (SELECT 1 FROM wf_run_steps WHERE role = ?1 AND state = 'running')", [role], |r| r.get::<_, i64>(0)).map(|n| n != 0).map_err(db_err)? {
+        return Ok(true);
+    }
+    // a sub-task of the Role (an Execution of its own, with no step row) that is still going counts too
+    if c.query_row("SELECT EXISTS (SELECT 1 FROM executions WHERE agent_id = ?1 AND observed IN ('starting', 'running'))", [role], |r| r.get::<_, i64>(0)).map(|n| n != 0).map_err(db_err)? {
+        return Ok(true);
+    }
+    #[derive(serde::Deserialize)]
+    struct Snap {
+        workflow: Workflow,
+    }
+    let mut st = c
+        .prepare("SELECT r.snapshot, st.stage FROM wf_runs r JOIN wf_run_stages st ON st.run_id = r.id WHERE r.state = 'running' AND st.state IN ('pending', 'running')")
+        .map_err(db_err)?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db_err)?.collect::<Result<Vec<_>, _>>().map_err(db_err)?;
+    for (snapshot, stage) in rows {
+        let Ok(snap) = serde_json::from_str::<Snap>(&snapshot) else { return Ok(true) };
+        let Some(st) = snap.workflow.stages.iter().find(|s| s.id == stage) else { return Ok(true) };
+        if st.steps.iter().any(|p| p.role == role) || st.fix_loop.as_ref().is_some_and(|f| f.fixer == role) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn reads_in(c: &Connection, ids: &[String]) -> Result<Vec<AgentRead>, String> {
+    let mut out = Vec::new();
+    for id in ids {
+        let row = c.query_row("SELECT role_id, version, state, enforced FROM agent_defs WHERE role_id = ?1", [id], |r| Ok(AgentRead { role: r.get(0)?, version: r.get(1)?, state: r.get(2)?, enforced: r.get(3)? })).optional().map_err(db_err)?;
+        out.extend(row);
+    }
+    Ok(out)
+}
+
+/// In the transaction that makes a run or resumes one (V2-2, 14.2): every pin with a definition still has the version it was read at and is
+/// `available`, a pin with none still has no record, or the run is not made (`DEF_CHANGED`); then one audit row of kind `agent_def.run` for each
+/// definition, with the version checked and the hash of its limits, written by the start's decider before the run's own row.
+pub(in crate::host) fn pins_in(c: &rusqlite::Transaction, pins: &[AgentPin], by: &str, task: Option<&str>, s: &Signer) -> Result<(), String> {
+    for p in pins {
+        let now = c.query_row("SELECT version, state FROM agent_defs WHERE role_id = ?1", [&p.role], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?))).optional().map_err(db_err)?;
+        let holds = match (&p.def, &now) {
+            (Some(d), Some((v, state))) => *v == d.version && state == "available",
+            (None, None) => true,
+            _ => false,
+        };
+        if !holds {
+            return Err(DEF_CHANGED.to_string());
+        }
+    }
+    for p in pins {
+        let Some(d) = &p.def else { continue };
+        let row = NewRow { rev_after: Some(i64::from(d.version)), outcome: Some(d.hash.clone()), task_id: task.map(String::from), ..NewRow::new("agent_def.run", &crate::host::audit::actor(by), None, "agent_def", &p.role) };
+        append(c, &row, s)?;
+    }
+    Ok(())
 }
 
 /// The audit row of a write, in the write's transaction: a row that cannot be written fails the write, and the `Signer` forgets what it held.
@@ -119,20 +208,18 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
-    /// The bound fields of the records of `roles` that are in force: any state but `draft` (so a state added later is in force by default). Reads
-    /// `enforced` only, never `stored`. One row whose JSON does not parse fails the whole call, so a rule never reads as sound over a record it could
-    /// not read.
-    pub(in crate::host) fn agent_limits_in_force(&self, roles: &[String]) -> Result<BTreeMap<String, AgentLimits>, String> {
+    /// The records of `roles`, every state (a draft too), in the order of `roles`: a Role with no record adds nothing. Nothing is parsed here.
+    pub(in crate::host) fn agent_reads(&self, roles: &[String]) -> Result<Vec<AgentRead>, String> {
+        reads_in(&self.conn.lock().unwrap(), roles)
+    }
+
+    /// A run's start reads the Roles of its workflow and their records in one call under one lock, so a save of a Role between the two can never
+    /// give a Role text of one version beside the record of another (V2-2, AC55). The Roles are the ones in `used` that exist; the records are those
+    /// of every id in `used`, a tombstone whose Role is gone included.
+    pub(in crate::host) fn agent_start_read(&self, used: &[String]) -> Result<(Vec<Role>, Vec<AgentRead>), String> {
         let c = self.conn.lock().unwrap();
-        let mut out = BTreeMap::new();
-        for role in roles {
-            let json: Option<String> = c.query_row("SELECT enforced FROM agent_defs WHERE role_id = ?1 AND state <> 'draft'", [role], |r| r.get(0)).optional().map_err(db_err)?;
-            if let Some(json) = json {
-                let l: AgentLimits = serde_json::from_str(&json).map_err(|_| "host.db holds a definition it cannot read".to_string())?;
-                out.insert(role.clone(), l);
-            }
-        }
-        Ok(out)
+        let roles = wf_roles_in(&c)?.into_iter().filter(|r| used.contains(&r.id)).collect();
+        Ok((roles, reads_in(&c, used)?))
     }
 
     /// A new record in draft at version 1, only when the Role is there (one statement, so a Role deleted in between leaves no row) and has no record.
@@ -332,21 +419,48 @@ mod tests {
     }
 
     #[test]
-    fn only_a_record_that_is_not_a_draft_is_in_force_and_a_record_that_cannot_be_read_fails_the_whole_read() {
-        let (s, d) = open("force");
+    fn the_reads_carry_every_state_a_draft_included_and_parse_nothing_so_a_broken_record_does_not_fail_the_call() {
+        let (s, d) = open("reads");
         create(&s, "dev");
         create(&s, "qa");
         let ids = ["dev".to_string(), "qa".to_string(), "none".to_string()];
-        assert!(s.agent_limits_in_force(&ids).unwrap().is_empty(), "a draft binds nothing");
+        let got = s.agent_reads(&ids).unwrap();
+        assert_eq!(got.iter().map(|r| (r.role.as_str(), r.version, r.state.as_str())).collect::<Vec<_>>(), [("dev", 1, "draft"), ("qa", 1, "draft")], "a draft is read; a Role with no record adds nothing");
         s.agent_def_update("qa", 1, &patch("paused", &limits("fake")), &Signer::test(), &row("agent_def.paused", "qa", Some(1), 2)).unwrap();
-        let got = s.agent_limits_in_force(&ids).unwrap();
-        assert_eq!(got.keys().collect::<Vec<_>>(), ["qa"], "paused is in force; a Role with no record adds nothing");
-        assert_eq!(got["qa"].runtime, "fake");
-        s.conn.lock().unwrap().execute("UPDATE agent_defs SET state = 'terminated' WHERE role_id = 'dev'", []).unwrap();
+        let got = s.agent_reads(&ids).unwrap();
+        assert_eq!((got[1].state.as_str(), got[1].version), ("paused", 2));
+        assert!(got[1].enforced.contains("fake"));
         s.conn.lock().unwrap().execute("UPDATE agent_defs SET enforced = 'not json' WHERE role_id = 'dev'", []).unwrap();
-        let why = s.agent_limits_in_force(&ids).unwrap_err();
-        assert!(why.starts_with("host.db"), "{why}");
-        assert!(s.agent_limits_in_force(&["qa".to_string()]).unwrap().contains_key("qa"), "a Role the unreadable record does not belong to still reads");
+        assert_eq!(s.agent_reads(&ids).unwrap()[0].enforced, "not json", "the store reads the text; the caller parses it and fails closed");
+        let (roles, reads) = s.agent_start_read(&["qa".to_string(), "ghost".to_string()]).unwrap();
+        assert_eq!((roles.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), reads.len()), (vec!["qa"], 1), "the Roles that exist, and the records of the ids asked");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_pin_that_no_longer_holds_fails_the_transaction_and_a_pin_that_holds_writes_its_audit_row() {
+        let (s, d) = open("pins");
+        create(&s, "dev");
+        s.agent_def_update("dev", 1, &patch("available", &limits("claude")), &Signer::test(), &row("agent_def.available", "dev", Some(1), 2)).unwrap();
+        let pin = |role: &str, version: u32| AgentPin { role: role.into(), def: Some(PinnedDef { version, ran: version, hash: "h".into(), limits: AgentLimits::default() }) };
+        let none = |role: &str| AgentPin { role: role.into(), def: None };
+        let try_pins = |pins: &[AgentPin]| {
+            let mut c = s.conn.lock().unwrap();
+            let tx = c.transaction().unwrap();
+            let r = pins_in(&tx, pins, "rule:r1", Some("tk-1"), &Signer::test());
+            r.map(|_| tx.commit().unwrap())
+        };
+        assert_eq!(try_pins(&[pin("dev", 1)]), Err(DEF_CHANGED.to_string()), "a version that is not the stored one");
+        assert_eq!(try_pins(&[none("dev")]), Err(DEF_CHANGED.to_string()), "a Role that had no record and has one now");
+        assert_eq!(try_pins(&[pin("ghost", 1)]), Err(DEF_CHANGED.to_string()), "a record that is not there");
+        assert_eq!(kinds(&s), ["agent_def.saved", "agent_def.available"], "a refused pin writes no row");
+        assert_eq!(try_pins(&[pin("dev", 2), none("free")]), Ok(()));
+        let rows = s.audit_rows().unwrap();
+        let run = rows.last().unwrap();
+        assert_eq!((run.kind.as_str(), run.actor.as_str(), run.target_id.as_str(), run.rev_after, run.outcome.as_deref(), run.task_id.as_deref()), ("agent_def.run", "rule:r1", "dev", Some(2), Some("h"), Some("tk-1")), "one row, for the definition only");
+        assert_eq!(kinds(&s).iter().filter(|k| *k == "agent_def.run").count(), 1);
+        s.agent_def_update("dev", 2, &patch("paused", &limits("claude")), &Signer::test(), &row("agent_def.paused", "dev", Some(2), 3)).unwrap();
+        assert_eq!(try_pins(&[pin("dev", 3)]), Err(DEF_CHANGED.to_string()), "paused is not available");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -399,7 +513,7 @@ mod tests {
         assert_eq!(gone("off"), DefDelete::Deleted { kept: true });
         assert!(s.wf_role_get("off").unwrap().is_none(), "the Role is gone");
         assert_eq!(s.agent_def_get("off").unwrap().unwrap().state, "terminated", "the tombstone stays");
-        assert_eq!(s.agent_limits_in_force(&["off".to_string()]).unwrap().len(), 1, "and stays in force");
+        assert_eq!(s.agent_reads(&["off".to_string()]).unwrap().len(), 1, "and is still read");
         assert_eq!(gone("off"), DefDelete::NoRole);
         assert_eq!(kinds(&s).iter().filter(|k| *k == "agent_def.deleted").count(), 2, "one row for each delete that happened");
         // a state this host does not know is not a draft: the delete is refused and nothing goes

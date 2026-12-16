@@ -553,7 +553,7 @@ impl Tasks {
         // that hears events, which waits here for the mark (nothing `wfrun_start` does takes this lock)
         let mut by = self.reactor.started_by.lock().unwrap();
         // the user approved `actions: run` at install; who started this run is the extension, not the Desktop (IKE-194)
-        let run = self.wfrun_start_with(&a, &Decider::by(format!("extension:{}", ext.id)), Some(signer)).map_err(|e| e.message)?;
+        let run = self.wfrun_start_with(&a, &Decider::by(format!("extension:{}", ext.id)), Some(signer)).map_err(|e| e.body.message)?;
         by.insert(run.id.clone(), ext.id.clone());
         drop(by);
         let _ = self.log.append(None, "ext.run", json!({ "extension": ext.id, "run": run.id }));

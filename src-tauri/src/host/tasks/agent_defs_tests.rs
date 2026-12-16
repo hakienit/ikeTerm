@@ -708,7 +708,9 @@ fn a_content_that_cannot_be_read_is_empty_and_equals_no_approval_a_record_that_d
     r.t.store.conn_for_tests().execute("UPDATE agent_defs SET state = 'paused', enforced = 'not json' WHERE role_id = 'dev'", []).unwrap();
     let (hash, map) = r.t.content_now(&w, &roles);
     assert_eq!((hash.as_str(), map.len()), ("", 0), "fail closed: never a map with that row skipped");
-    assert_eq!(r.t.agent_def_list(&r.desk).unwrap_err().code, ErrorCode::Internal);
+    // V2-2 (AC61): the list no longer fails whole: it answers the record it cannot read by its Role and its version
+    let l = r.t.agent_def_list(&r.desk).unwrap();
+    assert_eq!((l.agents.len(), l.unreadable), (0, vec![AgentUnreadable { role: "dev".into(), version: d.version }]));
 }
 
 // ============================ AC8, AC9, AC10, AC11: availability ============================
@@ -844,7 +846,7 @@ fn running_step<'a>(r: &'a Rig, role: &str) -> crate::host::store::ForeignKeysOf
 }
 
 #[test]
-fn terminating_is_refused_while_a_step_of_the_role_runs_and_pausing_is_not_and_a_pending_step_does_not_block() {
+fn terminating_is_refused_while_a_step_of_the_role_runs_and_pausing_is_not_and_a_pending_step_of_no_running_run_does_not_block() {
     let r = rig("a10");
     let d = available(&r, "dev");
     let _fk = running_step(&r, "dev");
@@ -856,7 +858,7 @@ fn terminating_is_refused_while_a_step_of_the_role_runs_and_pausing_is_not_and_a
     assert_eq!(p.state, AgentState::Paused, "a pause changes nothing that goes");
     assert_eq!(r.t.store.conn_for_tests().query_row::<String, _, _>("SELECT state FROM wf_run_steps WHERE step = 'a'", [], |x| x.get(0)).unwrap(), "running", "the step is untouched");
     r.t.store.conn_for_tests().execute("UPDATE wf_run_steps SET state = 'succeeded' WHERE step = 'a'", []).unwrap();
-    assert_eq!(move_to(&r, &p, AgentState::Terminated).unwrap().state, AgentState::Terminated, "the pending step of that run does not block");
+    assert_eq!(move_to(&r, &p, AgentState::Terminated).unwrap().state, AgentState::Terminated, "the pending step of a run that is not going does not block (V2-2, AC60: the cases of a going run are in agent_runs_tests.rs)");
 }
 
 #[test]
@@ -1207,11 +1209,11 @@ fn has_word(text: &str, word: &str) -> bool {
 }
 
 #[test]
-fn the_new_files_name_no_start_function_and_no_refusal_function_because_v2_1_starts_nothing() {
+fn the_new_files_name_no_start_function_because_the_module_starts_nothing_it_builds_refusals_the_engine_calls() {
     let files = host_files();
     for file in ["tasks/agent_defs.rs", "store/agent_defs.rs"] {
         let text = &files.iter().find(|(p, _)| p == file).unwrap().1;
-        for w in ["wfrun_start", "execution_start", "launch(", "refuse_"] {
+        for w in ["wfrun_start", "execution_start", "launch("] {
             assert!(!text.contains(w), "{file} names {w}");
         }
     }
@@ -1229,7 +1231,7 @@ fn has_field(text: &str, field: &str) -> bool {
 #[test]
 fn nobody_reads_a_stored_only_field_in_v2_the_accessors_are_named_in_the_files_of_the_record_only() {
     let files = host_files();
-    let allowed = ["store.rs", "store/agent_defs.rs", "tasks/agent_defs.rs", "tasks/agent_defs_tests.rs", "server.rs", "tests.rs"];
+    let allowed = ["store.rs", "store/agent_defs.rs", "tasks/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "server.rs", "tests.rs"];
     for (path, text) in &files {
         let hits = ["AgentNotes", "AgentDefRow", "agent_def_get", "agent_def_list"].iter().filter(|w| has_word(text, w)).count() + usize::from(has_word(text, "AgentDef"));
         if hits > 0 {
@@ -1242,17 +1244,17 @@ fn nobody_reads_a_stored_only_field_in_v2_the_accessors_are_named_in_the_files_o
         // SQL on the table: the store's file and the migration; the tests that break a row by SQL, and nothing else
         let sql = ["SELECT", "INSERT INTO", "DELETE FROM", "FROM", "JOIN"].iter().any(|k| text.contains(&format!("{k} agent_defs")));
         if sql {
-            assert!(["store.rs", "store/agent_defs.rs", "tasks/agent_defs_tests.rs"].contains(&path.as_str()), "{path} reads the table of the records");
+            assert!(["store.rs", "store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs"].contains(&path.as_str()), "{path} reads the table of the records");
         }
         if text.contains("UPDATE agent_defs") {
-            assert!(["store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/monitors.rs", "tasks/column_rules/trigger_tests.rs"].contains(&path.as_str()), "{path} writes the table of the records");
+            assert!(["store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/monitors.rs", "tasks/column_rules/trigger_tests.rs"].contains(&path.as_str()), "{path} writes the table of the records");
         }
     }
     // the limit read of the hash never touches the stored-only column
     let store = &files.iter().find(|(p, _)| p == "store/agent_defs.rs").unwrap().1;
-    let read = store.split("fn agent_limits_in_force").nth(1).and_then(|t| t.split("/// A new record in draft").next()).unwrap();
-    assert!(!read.contains("stored"), "agent_limits_in_force reads `enforced` only");
-    for path in ["steprun.rs", "tasks.rs", "tasks/engine.rs", "tasks/orchestrator.rs", "grant.rs", "plan.rs"] {
+    let read = store.split("fn reads_in").nth(1).and_then(|t| t.split("/// A new record in draft").next()).unwrap();
+    assert!(!read.contains("stored"), "the start read reads `enforced` only");
+    for path in ["steprun.rs", "tasks.rs", "tasks/engine.rs", "tasks/orchestrator.rs", "grant.rs", "plan.rs", "ceiling.rs"] {
         let text = &files.iter().find(|(p, _)| p == path).unwrap_or_else(|| panic!("{path}")).1;
         assert!(!has_word(text, "AgentNotes") && !has_word(text, "AgentDef"), "{path}");
     }
@@ -1285,7 +1287,7 @@ fn a_state_word_the_host_does_not_know_is_an_unreadable_record_never_a_draft_and
     let d = make(&r, "dev");
     r.t.store.conn_for_tests().execute("UPDATE agent_defs SET state = 'sleeping' WHERE role_id = 'dev'", []).unwrap();
     let rows = kinds(&r).len();
-    assert_eq!(r.t.agent_def_list(&r.desk).unwrap_err().code, ErrorCode::Internal);
+    assert_eq!(r.t.agent_def_list(&r.desk).unwrap().unreadable, vec![AgentUnreadable { role: "dev".into(), version: d.version }], "V2-2: answered in a list of its own, not a failure");
     assert_eq!(save(&r, &AgentDefSave { version: d.version, notes: AgentNotes { memory: "m".into(), ..Default::default() }, ..req("dev") }).unwrap_err().code, ErrorCode::Internal);
     assert_eq!(move_to(&r, &d, AgentState::Available).unwrap_err().code, ErrorCode::Internal);
     assert_eq!(r.t.role_delete_by("dev", Some(&r.desk)).unwrap_err().code, ErrorCode::Internal, "a Role's delete does not take a record it cannot read");

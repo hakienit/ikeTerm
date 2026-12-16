@@ -1152,10 +1152,10 @@ fn every_other_way_to_start_a_run_refuses_an_id_and_makes_nothing() {
         assert_eq!(made(&r), before, "{what} made something");
     };
     // the monitor (`monitors.rs:417`), an extension's reaction (`reactions.rs:488`), the phone (`phone_ops.rs:767`), the API (`api.rs:510`)
-    guarded("monitor", r.t.wfrun_start_with(&a, &Decider::by("rule:r-1"), Some(key())).unwrap_err());
-    guarded("extension", r.t.wfrun_start_with(&a, &Decider::by("extension:ext-1"), Some(key())).unwrap_err());
-    guarded("phone", r.t.wfrun_start_by(&a, &Decider { by: "phone:Pixel 7".into(), origin: Some("phone-web:dev-1".into()) }).unwrap_err());
-    guarded("api", r.t.wfrun_start_by(&a, &Decider { by: "desktop".into(), origin: Some("api:bot".into()) }).unwrap_err());
+    guarded("monitor", r.t.wfrun_start_with(&a, &Decider::by("rule:r-1"), Some(key())).unwrap_err().into());
+    guarded("extension", r.t.wfrun_start_with(&a, &Decider::by("extension:ext-1"), Some(key())).unwrap_err().into());
+    guarded("phone", r.t.wfrun_start_by(&a, &Decider { by: "phone:Pixel 7".into(), origin: Some("phone-web:dev-1".into()) }).unwrap_err().into());
+    guarded("api", r.t.wfrun_start_by(&a, &Decider { by: "desktop".into(), origin: Some("api:bot".into()) }).unwrap_err().into());
     guarded("the Desktop's own path", r.t.wfrun_start(&a, "desktop").unwrap_err());
     // `wfrun.resume` and the start an extension's reaction reuses never copy the id
     assert_eq!(a.item.as_deref(), Some(it.id.as_str()));

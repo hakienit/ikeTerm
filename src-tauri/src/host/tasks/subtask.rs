@@ -1,6 +1,8 @@
 //! Sub-tasks an agent proposes (P9 C3; Linear IKE-234): a headless run that succeeded files what it proposed in the queue of proposals,
 //! under `agent:<task id>`, and the Desktop alone approves one. Approving makes the Task, with its parent's run as its ceiling, and runs it.
 use super::*;
+use crate::host::ceiling;
+use crate::host::runtime::claude;
 use crate::host::store::{Owner, AGENT_PREFIX};
 use crate::host::subtasks;
 
@@ -80,7 +82,9 @@ impl Tasks {
         let owner = Owner { id: &owner_id, name: &name };
         let mut made = 0;
         for p in kept {
-            let body = json!({ "title": p.title, "prompt": p.prompt, "cwd": offer.cwd, "task": task.id, "execution": e.id, "run": task.run.as_ref().map(|l| &l.run), "ceiling": offer.grant });
+            // `agent` is the Role the parent ran as (null for none), kept with the proposal: the check at the approval does not depend on the Execution
+            // still being there (a run that was deleted takes its Executions with it)
+            let body = json!({ "title": p.title, "prompt": p.prompt, "cwd": offer.cwd, "task": task.id, "execution": e.id, "run": task.run.as_ref().map(|l| &l.run), "ceiling": offer.grant, "agent": e.agent_id });
             match self.store.phone_proposal_add(&owner, "subtask", &body, None, PENDING_MAX) {
                 Ok(Some(_)) => made += 1,
                 _ => dropped += 1,
@@ -91,7 +95,7 @@ impl Tasks {
 
     /// The Desktop approves a proposed sub-task: the Task is made with the ceiling as its Grant, and run at once. The approver may lower what
     /// it runs with (more tools refused, smaller limits, the effort), never raise it: the Grant refuses more. Answers with the Task id.
-    pub(super) fn subtask_approve(&self, r: &ApiRequest, lower: Option<&WfRunStart>, decider: &Decider) -> Result<String, ErrorBody> {
+    pub(super) fn subtask_approve(&self, r: &ApiRequest, lower: Option<&WfRunStart>, decider: &Decider) -> Result<String, StartError> {
         let field = |k: &str| r.body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let grant: Grant = serde_json::from_value(r.body.get("ceiling").cloned().unwrap_or_default()).map_err(|_| err(ErrorCode::Internal, "the proposal has no ceiling"))?;
         let runtime = grant.runtimes.first().cloned().unwrap_or_else(|| "claude".into());
@@ -107,18 +111,72 @@ impl Tasks {
             mcp_config: Some(NO_MCP.into()),
             ..Default::default()
         };
+        // V2-2 (AC77): a sub-task of a step whose parent Execution names a definition is a step of that agent: its record is read now, must be
+        // available, and the request must be inside its ceiling, all before any Task is made, so a refusal leaves nothing behind
+        let workflow = r.body.get("run").and_then(Value::as_str).and_then(|id| self.store.wfrun_get(id).ok().flatten()).map(|w| w.workflow_id).unwrap_or_default();
+        let parent = self.subtask_role(&r.body).map_err(|_| self.def_refusal(&Refusal::changed(None), &workflow, &decider.by))?;
+        let pin = match parent {
+            Some(role) => Some(self.subtask_pin(&role, &mut start, &field("cwd"), &runtime, &workflow, &decider.by)?),
+            None => None,
+        };
         // checked before the Task is made, so a refusal leaves nothing behind
         let new = NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: Some(grant.clone()) };
         let probe = Task { id: "sub".into(), title: new.title.clone(), prompt: String::new(), cwd: new.cwd.clone(), repo: None, desired: TaskDesired::Active, observed: TaskObserved::New, created_at: String::new(), updated_at: String::new(), legacy: None, grant: None, plan: None, run: None, decided_by: None, origin: None };
         grant::compose(&probe, &grant, &start, &runtime, RunMode::Headless).map_err(|m| err(ErrorCode::InvalidArgs, m))?;
         let task = self.create_by(&new, decider)?;
         start.task = task.id.clone();
-        if let Err(e) = self.start_run(&start, &runtime, Purpose::Plain) {
+        if let Err(e) = self.start_run(&start, &runtime, Purpose::Plain, pin.as_ref()) {
             let _ = self.cancel_task(&task.id);
+            // the agent changed between the check and the Execution (V2-2): the Task is cancelled and the request waits again
+            if e.def.is_some() {
+                return Err(e);
+            }
             // the Task is made: asking again would make another, so the request ends failed
-            return Err(ErrorBody { code: if e.code == ErrorCode::InvalidArgs { ErrorCode::Internal } else { e.code }, ..e });
+            return Err(ErrorBody { code: if e.code == ErrorCode::InvalidArgs { ErrorCode::Internal } else { e.code }, ..e.body }.into());
         }
         Ok(task.id)
+    }
+
+    /// The Role with a definition that the step a proposal came from ran as, `None` when there is none to check. The Role is in the proposal
+    /// (`agent`, null for none). A proposal filed before V2-2 has no such key and its Execution has no `agent_id` either (step 34 left it NULL), so
+    /// the Role is read from the snapshot of its run: the step the parent Task is. A step whose Role cannot be found is `Err`, never "no Role".
+    pub(super) fn subtask_role(&self, body: &Value) -> Result<Option<String>, ()> {
+        if let Some(role) = body.get("agent") {
+            return Ok(role.as_str().map(String::from));
+        }
+        let Some(task_id) = body.get("run").and_then(Value::as_str).and(body.get("task").and_then(Value::as_str)) else { return Ok(None) };
+        #[derive(serde::Deserialize)]
+        struct Kept {
+            workflow: Workflow,
+        }
+        let link = self.task(task_id).ok().and_then(|t| t.run).ok_or(())?;
+        let kept: Kept = serde_json::from_str(&self.store.wfrun_snapshot(&link.run).map_err(|_| ())?).map_err(|_| ())?;
+        let stage = kept.workflow.stages.iter().find(|s| s.id == link.stage).ok_or(())?;
+        let role = if link.step == super::engine::FIXER { stage.fix_loop.as_ref().map(|f| f.fixer.clone()) } else { stage.steps.iter().find(|x| x.id == link.step).map(|x| x.role.clone()) }.ok_or(())?;
+        // a record of the Role in any state: the check of the approval reads it; a Role with none is a Role with no definition, as before
+        match self.store.agent_reads(std::slice::from_ref(&role)) {
+            Ok(rows) => Ok((!rows.is_empty()).then_some(role)),
+            Err(_) => Err(()),
+        }
+    }
+
+    /// The pin of a sub-task of a step of a Role with a definition (AC77): the definition now, available, the request composed with its ceiling
+    /// (`start` becomes what the ceiling leaves of it) and the words checked against the folder. Any refusal is a typed one, so the queue puts the
+    /// request back to pending.
+    fn subtask_pin(&self, role: &str, start: &mut ExecutionStart, cwd: &str, runtime: &str, workflow: &str, by: &str) -> Result<AgentPin, StartError> {
+        let refused = |r: Refusal| self.def_refusal(&r, workflow, by);
+        let n = self.agent_now(role).map_err(refused)?.ok_or_else(|| refused(Refusal::changed(Some(role))))?;
+        if n.state != AgentState::Available {
+            return Err(refused(Refusal::state(role, n.version, n.state)));
+        }
+        let out = ceiling::within(&n.limits, start, runtime, RunMode::Headless).map_err(|o| refused(Refusal::ceiling(role, n.version, o)))?;
+        if runtime == "claude" {
+            let real = std::fs::canonicalize(cwd).unwrap_or_else(|_| std::path::PathBuf::from(cwd));
+            let p = out.permissions.clone().unwrap_or_default();
+            claude::check_request(out.model.as_deref(), p.mode.as_deref(), &p.allow, &p.deny, Some((std::path::Path::new(cwd), &real))).map_err(|e| refused(Refusal::from_check(role, Some(n.version), e)))?;
+        }
+        *start = out;
+        Ok(AgentPin { role: role.into(), def: Some(PinnedDef { version: n.version, ran: n.version, hash: n.hash, limits: n.limits }) })
     }
 }
 

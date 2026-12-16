@@ -944,6 +944,145 @@ fn a_definition_made_available_after_the_approval_refuses_the_start_and_a_pause_
     assert_eq!(r.t.rule_content("wf-col"), "");
 }
 
+/// V2-2 (AC71, AC42): the typed reason of a refused start gives the word a card stores, whatever the text says (the text names the Role, so it
+/// could never match a fixed word), and a `changed` has none and stays `failed`.
+#[test]
+fn the_word_of_a_card_comes_from_the_typed_reason_for_each_cause() {
+    use super::super::agent_defs::{Reason, StartError};
+    let table = [
+        (Reason::NotAvailable, Some("agent_off")),
+        (Reason::Paused, Some("agent_off")),
+        (Reason::Terminated, Some("agent_off")),
+        (Reason::Unreadable, Some("agent_off")),
+        (Reason::Ceiling, Some("agent_ceiling")),
+        (Reason::AgentFile, Some("agent_ceiling")),
+        (Reason::Changed, None),
+    ];
+    for (reason, word) in table {
+        assert_eq!(reason.card(), word, "{reason:?}");
+        // the text is the Role's own and plain: only the reason decides
+        let e = StartError { body: err(ErrorCode::InvalidArgs, "the agent of qa is paused"), def: Some(reason) };
+        match (stop_of(&e), word) {
+            (Stop::Refuse(got), Some(want)) => assert_eq!(got, want, "{reason:?}"),
+            (Stop::Refuse(got), None) => assert_eq!(got, "failed", "{reason:?}: a changed one stays failed"),
+            (_, _) => panic!("{reason:?}: a skip"),
+        }
+    }
+    // no typed reason: the words of the text decide, as before
+    assert!(matches!(stop_of(&err(ErrorCode::InvalidArgs, "the agent of qa is paused").into()), Stop::Refuse("failed")));
+}
+
+/// V2-2 (AC71, AC42): a rule's start over a Role whose definition is not available stores `agent_off` on the Việc's card, makes nothing and
+/// tells no Role; a start that meets a change inside its window stays `failed` or `void`, never an agent word.
+#[test]
+fn a_rule_start_over_a_definition_that_is_not_available_stores_agent_off_and_one_that_changed_in_the_window_stores_no_agent_word() {
+    let r = rig("agent-off");
+    let i = viec(&r, ItemStatus::Doing);
+    let rule = arm(&r, ItemStatus::Doing, 5);
+    // a record that is a draft binds nothing in the rule's content, so the rule stays as approved and the start meets the definition
+    let ceiling = AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["acceptEdits".into()], allow: vec![], deny: vec![] };
+    let limits = AgentLimits { runtime: "claude".into(), ceiling, budget: AgentBudget { max_seconds: Some(600), ..Default::default() } };
+    r.t.agent_def_save(&AgentDefSave { role: "qa".into(), version: 0, limits, notes: Default::default() }, &r.desk).unwrap();
+    let before = (tasks(&r), runs(&r).len());
+    assert!(matches!(fire(&r, &rule, &i), Fired::Refused("agent_off")), "the word of the fire");
+    assert_eq!((tasks(&r), runs(&r).len()), before, "nothing was made");
+    assert_eq!(card_line(&r, &i.id).as_deref(), Some("agent_off"));
+    assert!(!audit_kinds(&r).iter().any(|k| k == "wfrun.started" || k == "agent_def.run"), "no row of a start");
+    // the card line is the fixed word; the one event of the refusal is the host's own (its data names the Role to the log, as for a run by hand)
+    let told: Vec<Value> = events(&r, "agent_def.refused");
+    assert_eq!(told.len(), 1, "told once: {told:?}");
+    // a change inside the window of the start is a `changed` or a `void`: the card never says the agent is off
+    let r = rig("agent-window");
+    let i = viec(&r, ItemStatus::Doing);
+    let rule = arm(&r, ItemStatus::Doing, 5);
+    let t = r.t.clone();
+    let desk = ItemDecider::raw("desktop", r.desk.id());
+    *r.t.column_rules.after_root.lock().unwrap() = Some(Box::new(move || {
+        let ceiling = AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["acceptEdits".into()], allow: vec![], deny: vec![] };
+        let limits = AgentLimits { runtime: "claude".into(), ceiling, budget: AgentBudget { max_seconds: Some(600), ..Default::default() } };
+        let d = t.agent_def_save(&AgentDefSave { role: "qa".into(), version: 0, limits, notes: Default::default() }, &desk).unwrap();
+        t.agent_def_move(&AgentDefMove { role: "qa".into(), version: d.version, to: AgentState::Available }, &desk).unwrap();
+    }));
+    let f = fire(&r, &rule, &i);
+    let word = match f {
+        Fired::Refused(w) => w,
+        other => panic!("a refusal was expected, got {other:?}"),
+    };
+    assert!(matches!(word, "failed" | "void"), "{word}");
+    assert_eq!(runs(&r).len(), 0, "no run");
+}
+
+/// V2-2 (AC71, AC42): a rule approved while its agent was paused (the approval skips a record that is not available), and fired once the agent is
+/// available again with a ceiling the rule's request is over, stores `agent_ceiling` on the card and makes nothing. The content hash holds the limits
+/// of every record that is not a draft, so the move to available does not void the rule.
+#[test]
+fn a_rule_approved_over_a_paused_agent_and_fired_over_its_ceiling_stores_agent_ceiling_on_the_card() {
+    let r = rig("agent-ceiling");
+    let i = viec(&r, ItemStatus::Doing);
+    // the ceiling allows `plan` only: the rule asks `acceptEdits`
+    let ceiling = AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec![] };
+    let limits = AgentLimits { runtime: "claude".into(), ceiling, budget: AgentBudget { max_seconds: Some(600), ..Default::default() } };
+    let d = r.t.agent_def_save(&AgentDefSave { role: "qa".into(), version: 0, limits, notes: Default::default() }, &r.desk).unwrap();
+    let live = r.t.agent_def_move(&AgentDefMove { role: "qa".into(), version: d.version, to: AgentState::Available }, &r.desk).unwrap();
+    let paused = r.t.agent_def_move(&AgentDefMove { role: "qa".into(), version: live.version, to: AgentState::Paused }, &r.desk).unwrap();
+    let rule = arm(&r, ItemStatus::Doing, 5);
+    assert_eq!(rule.state, "armed", "approved: a paused agent is not judged at the approval");
+    r.t.agent_def_move(&AgentDefMove { role: "qa".into(), version: paused.version, to: AgentState::Available }, &r.desk).unwrap();
+    let shown = r.t.column_rule_list(&ColumnRuleList::default(), &r.desk).unwrap().rules.remove(0);
+    assert_eq!((shown.state.as_str(), shown.void), ("armed", None), "the move to available is not a change of the content");
+    let before = (tasks(&r), runs(&r).len());
+    assert!(matches!(fire(&r, &rule, &i), Fired::Refused("agent_ceiling")));
+    assert_eq!((tasks(&r), runs(&r).len()), before, "nothing was made");
+    assert_eq!(card_line(&r, &i.id).as_deref(), Some("agent_ceiling"));
+}
+
+/// An available definition of `qa`, a `claude` one, that allows only `plan` and `Read`.
+fn narrow_qa(r: &Rig) {
+    let ceiling = AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into(), "acceptEdits".into()], allow: vec!["Read".into()], deny: vec![] };
+    let limits = AgentLimits { runtime: "claude".into(), ceiling, budget: AgentBudget { max_seconds: Some(600), ..Default::default() } };
+    let d = r.t.agent_def_save(&AgentDefSave { role: "qa".into(), version: 0, limits, notes: Default::default() }, &r.desk).unwrap();
+    r.t.agent_def_move(&AgentDefMove { role: "qa".into(), version: d.version, to: AgentState::Available }, &r.desk).unwrap();
+}
+
+/// V2-2 (AC52): a rule that asks over an available agent's ceiling is refused at its approval, to the owner naming the Role, with nothing stored
+/// and nothing told; the same rule inside the ceiling is approved.
+#[test]
+fn a_rule_over_the_ceiling_of_an_available_agent_is_refused_at_its_approval_and_one_inside_it_is_approved() {
+    let r = rig("approval-ceiling");
+    narrow_qa(&r);
+    let mut wide = rule_for(&r, ItemStatus::Doing, "wf-col", 5);
+    wide.rule.permissions = Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec!["Edit".into()], deny: vec![] });
+    let x = r.t.column_rule_save(&wide, &r.desk).unwrap();
+    let events = r.log.tail(0, 5000).len();
+    let e = r.t.column_rule_approve(&ColumnRuleApprove { id: x.id.clone(), approval_hash: x.approval_hash.clone() }, &r.desk).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert!(e.message.contains("qa"), "the owner is told which Role: {e:?}");
+    let now = r.t.column_rule_list(&ColumnRuleList::default(), &r.desk).unwrap().rules.remove(0);
+    assert_ne!(now.state, "armed", "nothing was approved");
+    assert_eq!(r.log.tail(0, 5000).len(), events, "no event");
+    assert!(!audit_kinds(&r).iter().any(|k| k == "column_rule.approved"), "no row of an approval");
+    // inside the ceiling: approved
+    let mut inside = rule_for(&r, ItemStatus::Todo, "wf-col", 5);
+    inside.rule.permissions = Some(PermissionsArg { mode: Some("acceptEdits".into()), allow: vec!["Read".into()], deny: vec![] });
+    let y = r.t.column_rule_save(&inside, &r.desk).unwrap();
+    assert_eq!(approve(&r, &y).state, "armed");
+}
+
+/// V2-2 (AC75): the word check of a request runs at the approval too, the very one the start and the building of the command make: a model word
+/// Claude Code cannot run refuses a rule over an available agent of the `claude` runtime.
+#[test]
+fn a_model_word_the_command_cannot_carry_refuses_a_rule_at_its_approval_for_an_agent_of_the_claude_runtime() {
+    let r = rig("approval-words");
+    narrow_qa(&r);
+    let mut odd = rule_for(&r, ItemStatus::Doing, "wf-col", 5);
+    odd.rule.model = Some("bad model!".into());
+    // the save of a rule does not know the word: it is the approval that does
+    let x = r.t.column_rule_save(&odd, &r.desk).unwrap();
+    let e = r.t.column_rule_approve(&ColumnRuleApprove { id: x.id.clone(), approval_hash: x.approval_hash.clone() }, &r.desk).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+    assert_ne!(r.t.column_rule_list(&ColumnRuleList::default(), &r.desk).unwrap().rules.remove(0).state, "armed");
+}
+
 /// V2-1 (AC20): a definition for a Role that the rule's workflow does not use is in no hash of the rule.
 #[test]
 fn a_definition_for_a_role_the_rules_workflow_does_not_use_changes_neither_its_content_nor_its_state() {
@@ -1046,7 +1185,7 @@ fn monitor(r: &Rig, per_hour: u32) -> HostMonitor {
         ..Default::default()
     };
     let saved = r.t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
-    r.t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap();
+    r.t.monitor_rule_approve(&saved.id, None, CLIENT_DESKTOP).unwrap();
     r.t.store.monitors().unwrap().into_iter().map(|(x, _)| x).find(|x| x.id == saved.id).unwrap()
 }
 

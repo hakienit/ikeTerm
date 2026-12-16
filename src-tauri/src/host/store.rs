@@ -15,8 +15,8 @@ mod items;
 mod switch;
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
-pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_GATE, RULE_REVOKED};
-pub(in crate::host) use agent_defs::{AgentDefRow, DefDelete, DefPatch, DefWrite};
+pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};
+pub(in crate::host) use agent_defs::{AgentDefRow, AgentPin, AgentRead, DefDelete, DefPatch, DefWrite, PinnedDef, DEF_CHANGED};
 #[cfg(test)]
 pub(in crate::host) use agent_defs::{ForeignKeysOff, TOMBSTONES_MAX};
 pub use audit::Pruned;
@@ -459,7 +459,13 @@ CREATE TABLE phone_web (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
  );
- INSERT INTO store_floor VALUES (33, 33);"];
+ INSERT INTO store_floor VALUES (33, 33);",
+// 34: the definition a lần chạy ran under (IKE-338, docs/v2-agent-definitions-spec.md 14.2). NULL for a run of a Role with no record and for every
+// row made before. It RAISES the floor to 34: a run's snapshot now holds the ceiling that a resume enforces, and an older host would resume without
+// it (rule above MIGRATIONS).
+"ALTER TABLE executions ADD COLUMN agent_id TEXT;
+ ALTER TABLE executions ADD COLUMN agent_version INTEGER;
+ INSERT INTO store_floor VALUES (34, 34);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -1134,6 +1140,16 @@ impl Store {
 
     /// The same for a run of `runtime` in `mode`. An empty `session` is the run's own name, `run:<id>`.
     pub fn execution_create_with(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>) -> Result<Execution, String> {
+        self.execution_create_as(task_id, session, runtime, mode, by, None, None)
+    }
+
+    /// The same, for a run made under a definition: `agent` is the Role and the version the run ran under (V2-2, 14.2), written by the INSERT itself.
+    /// Never a field of a request: only the host's own start path passes one.
+    ///
+    /// `check` is for a run that is not a step of a run (a sub-task, whose Execution is made on its own): the pin must still hold in the same
+    /// transaction as the INSERT, and the audit row of the definition is written there (`DEF_CHANGED` otherwise, nothing made).
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::host) fn execution_create_as(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>, agent: Option<(&str, u32)>, check: Option<(&AgentPin, &Signer)>) -> Result<Execution, String> {
         if runtime.is_empty() || runtime.len() > RUNTIME_MAX || !runtime.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err(format!("a runtime is 1 to {RUNTIME_MAX} letters, digits, - or _"));
         }
@@ -1142,6 +1158,9 @@ impl Store {
         let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)", [task_id], |r| r.get(0)).map_err(db_err)?;
         if !exists {
             return Err(format!("no task {task_id}"));
+        }
+        if let Some((pin, s)) = check {
+            agent_defs::pins_in(&tx, std::slice::from_ref(pin), by.unwrap_or(""), Some(task_id), s)?;
         }
         let attempt: u32 = tx
             .query_row("SELECT COALESCE(MAX(attempt), 0) + 1 FROM executions WHERE task_id = ?1", [task_id], |r| r.get(0))
@@ -1175,15 +1194,19 @@ impl Store {
             decided_by: by.map(String::from),
             fenced: None,
             env_dropped: None,
-            agent_id: None,
-            agent_version: None,
+            agent_id: agent.map(|a| a.0.to_string()),
+            agent_version: agent.map(|a| a.1),
         };
         tx.execute(
-            "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode, decided_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![e.id, e.task_id, e.attempt, e.session, e.desired.as_str(), e.observed.as_str(), e.started_at, e.runtime, e.mode.as_str(), e.decided_by],
+            "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode, decided_by, agent_id, agent_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![e.id, e.task_id, e.attempt, e.session, e.desired.as_str(), e.observed.as_str(), e.started_at, e.runtime, e.mode.as_str(), e.decided_by, e.agent_id, e.agent_version],
         )
         .map_err(db_err)?;
-        tx.commit().map_err(db_err)?;
+        // a row of the definition was appended in this transaction: `commit` settles it in the `Signer`, as every other writer of an audit row does
+        match check {
+            Some((_, s)) => commit(tx, s)?,
+            None => tx.commit().map_err(db_err)?,
+        }
         Ok(e)
     }
 
@@ -1461,13 +1484,13 @@ impl Store {
 
     /// Keeps a run with its stages and steps, all `pending`, together or not at all.
     pub fn wfrun_create(&self, n: &NewRun, s: &Signer) -> Result<WorkflowRun, String> {
-        self.wfrun_create_linked(n, None, s)
+        self.wfrun_create_linked(n, None, &[], s)
     }
 
     /// `wfrun_create` that also links the run's root to a Việc (V1-5), in the same transaction: the `item.linked` row comes before the
     /// `wfrun.started` row, so the start's own row carries the Việc. The caller holds the start lock and has checked the Việc; it is checked
     /// again here, and the whole transaction fails if it does not hold.
-    pub(in crate::host) fn wfrun_create_linked(&self, n: &NewRun, link: Option<&items::RunItemLink>, s: &Signer) -> Result<WorkflowRun, String> {
+    pub(in crate::host) fn wfrun_create_linked(&self, n: &NewRun, link: Option<&items::RunItemLink>, defs: &[AgentPin], s: &Signer) -> Result<WorkflowRun, String> {
         let id = new_id("wr")?;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
@@ -1481,6 +1504,9 @@ impl Store {
             }
             tx.execute("DELETE FROM column_rule_refusals WHERE item_id = ?1", [&e.item]).map_err(db_err)?;
         }
+        // V2-2: every definition the run was built from still has the version it was read at and is available (a Role that had none still has
+        // none), and one audit row for each, before the run's own `wfrun.started` row (14.2)
+        agent_defs::pins_in(&tx, defs, n.decided_by, Some(n.task_id), s)?;
         let now = now_iso();
         let trace = serde_json::to_string(&RunTrace::default()).map_err(|e| e.to_string())?;
         tx.execute(
@@ -1775,7 +1801,7 @@ impl Store {
     /// A run that ended goes on (`wfrun.resume`, IKE-233), together or not at all: it is `running` again with no end; the `stages` given are
     /// `pending` with no note, and so are their steps that did not succeed; the stage gates the host closed when the run ended are deleted,
     /// so they are asked again (those the user decided stay). False: the run was in none of the states `from`, and nothing changed.
-    pub fn wfrun_resume(&self, id: &str, from: &[RunState], stages: &[String], by: &str, s: &Signer) -> Result<bool, String> {
+    pub(in crate::host) fn wfrun_resume(&self, id: &str, from: &[RunState], stages: &[String], by: &str, defs: &[AgentPin], s: &Signer) -> Result<bool, String> {
         let list = from.iter().map(|s| format!("'{}'", s.as_str())).collect::<Vec<_>>().join(",");
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
@@ -1789,6 +1815,7 @@ impl Store {
         }
         tx.execute("DELETE FROM gates WHERE kind = 'stage' AND run_id = ?1 AND state = 'rejected' AND decided_by = 'host'", [id]).map_err(db_err)?;
         let (state, task) = was.ok_or("host.db: the run just resumed is not there")?;
+        agent_defs::pins_in(&tx, defs, by, Some(&task), s)?;
         append(&tx, &NewRow { from_state: Some(state), to_state: Some("running".into()), ..b_row(&tx, "wfrun.resumed", by, "run", id, Some(&task))? }, s)?;
         commit(tx, s)?;
         Ok(true)
@@ -1870,10 +1897,7 @@ impl Store {
 
     /// In the order they were first kept.
     pub fn wf_roles(&self) -> Result<Vec<Role>, String> {
-        let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT json FROM wf_roles ORDER BY rowid").map_err(db_err)?;
-        let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(db_err)?.collect::<Result<Vec<_>, _>>().map_err(db_err)?;
-        rows.iter().map(|j| parse_json(j)).collect()
+        wf_roles_in(&self.conn.lock().unwrap())
     }
 
     pub fn wf_role_delete(&self, id: &str) -> Result<bool, String> {
@@ -2187,7 +2211,7 @@ impl Store {
 
     /// What a monitor is stored as: the Desktop's fields, never what the host says (`lastRun`, `lastError`, `createdAt`, `ruleVoid`).
     fn monitor_body(m: &HostMonitor) -> Result<String, String> {
-        serde_json::to_string(&HostMonitor { last_run: None, last_error: None, created_at: String::new(), rule_void: None, ..m.clone() }).map_err(|e| e.to_string())
+        serde_json::to_string(&HostMonitor { last_run: None, last_error: None, created_at: String::new(), rule_void: None, approval_hash: None, ..m.clone() }).map_err(|e| e.to_string())
     }
 
     /// Saves what the Desktop gave; `fresh` forgets what the last run saw, so the next run is a baseline again. A row voided for the fence
@@ -2385,7 +2409,7 @@ const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observe
 const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label, push FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
-    outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by, fenced, env_dropped FROM executions";
+    outcome, failure, limit_kind, limit_resets_at, run_phase, decided_by, fenced, env_dropped, agent_id, agent_version FROM executions";
 
 /// The refused tool names as the column keeps them: a JSON list, at most `DENIED_MAX` names of `TOOL_NAME_MAX` bytes.
 fn denied_json(names: &[String]) -> String {
@@ -2449,6 +2473,13 @@ fn gate_row(r: &Row) -> rusqlite::Result<Gate> {
     })
 }
 
+/// `wf_roles` on a connection the caller holds, so a start reads the Roles and their definitions under one lock (V2-2, 14.1 decision 1).
+fn wf_roles_in(c: &Connection) -> Result<Vec<Role>, String> {
+    let mut st = c.prepare("SELECT json FROM wf_roles ORDER BY rowid").map_err(db_err)?;
+    let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(db_err)?.collect::<Result<Vec<_>, _>>().map_err(db_err)?;
+    rows.iter().map(|j| parse_json(j)).collect()
+}
+
 fn execution_row(r: &Row) -> rusqlite::Result<Execution> {
     Ok(Execution {
         id: r.get(0)?,
@@ -2476,9 +2507,8 @@ fn execution_row(r: &Row) -> rusqlite::Result<Execution> {
         decided_by: r.get(22)?,
         fenced: r.get(23)?,
         env_dropped: r.get::<_, Option<String>>(24)?.and_then(|j| serde_json::from_str(&j).ok()),
-        // read from the columns of step 34 by the step that adds them
-        agent_id: None,
-        agent_version: None,
+        agent_id: r.get(25)?,
+        agent_version: r.get(26)?,
     })
 }
 
@@ -3290,6 +3320,55 @@ mod tests {
         let old = Store::open_steps(&d, &MIGRATIONS[..32]).err().expect("a host that does not know step 33 is refused");
         assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()), "{old}");
         assert!(top_floor(&d) >= 33, "the store records a floor of 33 or more");
+        assert_eq!(kept(&d), before, "refused and left alone");
+        drop(Store::open(&d).expect("a host that knows its steps opens it"));
+        assert_eq!(kept(&d), before, "and runs no step");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Step 34 (IKE-338, docs/v2-agent-definitions-spec.md 14.2, AC37): a store of 33 steps with an Execution comes up to date: one step more,
+    /// the old row as it was and both new columns NULL, the floor raised to 34 and a host of 33 steps refuses it.
+    #[test]
+    fn step_34_adds_the_pair_to_executions_and_keeps_every_row_of_a_store_of_33_steps() {
+        let d = dir("step34");
+        let old_rows = |c: &Connection| -> Vec<String> {
+            let mut rows = Vec::new();
+            for q in ["SELECT id || '|' || task_id || '|' || session || '|' || observed || '|' || started_at FROM executions", "SELECT id || '|' || title FROM tasks"] {
+                rows.extend(c.prepare(q).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()));
+            }
+            rows
+        };
+        let before = {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..33] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 33).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode) VALUES ('ex-old', 'tk-old', 1, 'sess-old', 'running', 'exited', 'x', 'terminal', 'terminal')", []).unwrap();
+            old_rows(&c)
+        };
+        assert_eq!(before.len(), 2);
+        drop(Store::open(&d).expect("the store of 33 steps opens and is brought up to date"));
+        let c = Connection::open(db_path(&d)).unwrap();
+        let text = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(c.query_row::<usize, _, _>("PRAGMA user_version", [], |r| r.get(0)).unwrap(), MIGRATIONS.len());
+        assert!(MIGRATIONS.len() >= 34, "step 34 is in the list (a later step moves the length, not this test)");
+        assert_eq!(old_rows(&c), before, "every earlier row is as it was");
+        assert_eq!(text("SELECT COALESCE(agent_id, 'null') || '|' || COALESCE(CAST(agent_version AS TEXT), 'null') FROM executions WHERE id = 'ex-old'"), "null|null", "a run of an old host has no pair");
+        assert_eq!(text("SELECT step || '|' || floor FROM store_floor WHERE step = 34"), "34|34", "the step raises the floor to its own number");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC37: a host that knows 33 steps refuses a store that has step 34, leaves it as it was and says "newer"; a real older host is a manual check.
+    #[test]
+    fn a_host_of_33_steps_refuses_a_store_with_the_pair_and_this_host_opens_it() {
+        let d = dir("step34-floor");
+        drop(Store::open(&d).unwrap());
+        let before = kept(&d);
+        let old = Store::open_steps(&d, &MIGRATIONS[..33]).err().expect("a host that does not know step 34 is refused");
+        assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()), "{old}");
+        assert!(top_floor(&d) >= 34, "the store records a floor of 34 or more");
         assert_eq!(kept(&d), before, "refused and left alone");
         drop(Store::open(&d).expect("a host that knows its steps opens it"));
         assert_eq!(kept(&d), before, "and runs no step");

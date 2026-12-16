@@ -70,7 +70,12 @@ enum Stop {
 }
 
 /// A refusal word of the fire, or a skip, for the text of an error of the start.
-fn stop_of(e: &ErrorBody) -> Stop {
+fn stop_of(e: &StartError) -> Stop {
+    // a refusal because of an agent's definition has its own two words, read from the typed reason and never from the localised text, which names
+    // the Role and so can never match a fixed one (AC71); a `changed` stays `failed`
+    if let Some(word) = e.def.and_then(Reason::card) {
+        return Stop::Refuse(word);
+    }
     match rule_word(&e.message) {
         Some("") => Stop::Skip,
         Some(word) => Stop::Refuse(word),
@@ -94,6 +99,23 @@ struct Body {
     rule: MonitorRule,
 }
 
+/// What a rule's run is started with: one function for the trigger and the approval's ceiling check, so the check judges the very request the start makes.
+/// It carries no `agents` (no bound repo agent): AC74, the repo agent the host cannot inline, cannot be judged at the approval, only at a start that names one.
+fn rule_args(repo: &str, body: &Body, ticket: &str, item: Option<String>) -> WfRunStart {
+    WfRunStart {
+        workflow: body.workflow.clone(),
+        task: body.prompt.clone(),
+        ticket: ticket.into(),
+        cwd: repo.into(),
+        item,
+        permissions: body.rule.permissions.clone(),
+        limits: body.rule.limits.clone(),
+        model: body.rule.model.clone(),
+        effort: body.rule.effort.clone(),
+        ..Default::default()
+    }
+}
+
 fn bad(vi: &str, en: &str) -> ErrorBody {
     err(ErrorCode::InvalidArgs, tr(vi, en))
 }
@@ -114,7 +136,7 @@ fn column_rule_hash(repo: &str, status: &str, body: &str) -> String {
 
 /// What the Desktop sends back to approve: the rule's hash and the content hash of its workflow and roles together, so it goes stale when the
 /// rule, its workflow or a role changes.
-fn approval_hash(rule_hash: &str, content: &str) -> String {
+pub(super) fn approval_hash(rule_hash: &str, content: &str) -> String {
     super::api::sha256_hex(&json!({ "rule": rule_hash, "content": content }).to_string())
 }
 
@@ -187,14 +209,19 @@ impl Tasks {
             return Err(bad("một quy tắc nói rõ lần chạy được làm gì và dừng ở đâu (thời gian hoặc chi phí)", "a rule says what its runs may do and where they stop (a time or a cost)"));
         }
         self.workflow_known(&body.workflow)?;
-        let (hash, content) = (column_rule_hash(&row.repo, &row.status, &row.body), self.rule_content(&body.workflow));
-        // a content that could not be read binds nothing: no approval is taken on it (V2-1, fail closed)
-        if content.is_empty() {
-            return Err(bad("chưa đọc được quy trình và vai trò của quy tắc, nên chưa duyệt được", "the rule's workflow and roles could not be read, so it cannot be approved"));
-        }
-        if approval_hash(&hash, &content) != a.approval_hash {
+        let hash = column_rule_hash(&row.repo, &row.status, &row.body);
+        // the one read of the approval: a content that could not be read binds nothing, no approval is taken on it (V2-1, fail closed)
+        let unread = || bad("chưa đọc được quy trình và vai trò của quy tắc, nên chưa duyệt được", "the rule's workflow and roles could not be read, so it cannot be approved");
+        let w = self.workflow_get(&body.workflow)?;
+        let read = self.start_read(&w).map_err(|_| unread())?;
+        if approval_hash(&hash, &read.hash) != a.approval_hash {
             return Err(bad("quy tắc đã đổi từ lúc bạn xem, hãy xem lại rồi duyệt", "the rule changed since you looked at it: look again, then approve"));
         }
+        // AC52: a rule over an available agent's ceiling is refused here, before the audit key is asked: naming the item and, to the owner (Q13), the word
+        if let Err(r) = self.rule_check(&w, &read, &rule_args(&row.repo, &body, "", None), At::Approval) {
+            return Err(if r.reason() == Reason::Ceiling { err(ErrorCode::InvalidArgs, r.owner_text(false)) } else { r.body() });
+        }
+        let content = read.hash;
         let s = self.audit_signer(Class::Refused)?;
         let row = self.store.column_rule_approve(&a.id, &hash, &content, by.id(), &s).map_err(from_store)?.ok_or_else(|| not_found(&a.id))?;
         self.audit_flush(&s);
@@ -415,18 +442,7 @@ impl Tasks {
             return Err(Stop::Refuse("void"));
         }
         // the task is the owner's template as written and the ticket is the Việc's key, never its `source.key` and never its text (Q27, D5)
-        let start = WfRunStart {
-            workflow: body.workflow.clone(),
-            task: body.prompt.clone(),
-            ticket: item.key.clone(),
-            cwd: row.repo.clone(),
-            item: Some(item.id.clone()),
-            permissions: body.rule.permissions.clone(),
-            limits: body.rule.limits.clone(),
-            model: body.rule.model.clone(),
-            effort: body.rule.effort.clone(),
-            ..Default::default()
-        };
+        let start = rule_args(&row.repo, &body, &item.key, Some(item.id.clone()));
         self.wfrun_start_in(&start, &Decider::by(by), Some(signer), Some(StartLink::Rule(&link)), None).map(|run| run.id).map_err(|e| stop_of(&e))
     }
 }
@@ -885,10 +901,10 @@ mod tests {
         let off = crate::host_proto::msg::SandboxState { set: crate::host_proto::msg::SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }, ..sandbox::state(&r.d) };
         let text = sandbox::unattended_refusal(&off, "rule:cr-x").expect("a refusal");
         assert!(text.starts_with(UNFENCED_TEXT), "{text}");
-        assert!(matches!(stop_of(&err(ErrorCode::Forbidden, text)), Stop::Refuse("unfenced")));
+        assert!(matches!(stop_of(&err(ErrorCode::Forbidden, text).into()), Stop::Refuse("unfenced")));
         for other in ["the extension did not ask for the variable X", "the permissions are wider than the extension's"] {
-            assert!(matches!(stop_of(&err(ErrorCode::Forbidden, other)), Stop::Refuse("failed")), "{other}");
+            assert!(matches!(stop_of(&err(ErrorCode::Forbidden, other).into()), Stop::Refuse("failed")), "{other}");
         }
-        assert!(matches!(stop_of(&err(ErrorCode::InvalidArgs, "x")), Stop::Refuse("failed")));
+        assert!(matches!(stop_of(&err(ErrorCode::InvalidArgs, "x").into()), Stop::Refuse("failed")));
     }
 }

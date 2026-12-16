@@ -918,8 +918,10 @@ mod tests {
                 (&root.id, "running", "7.0"),
             ];
             for (n, (t, observed, cost)) in cases.iter().enumerate() {
-                let e = s.execution_create(t, &format!("sess-{n}"), None).unwrap();
-                sql(&s, &format!("UPDATE executions SET observed = '{observed}', cost_usd = {cost} WHERE id = ?1"), [&e.id]);
+                // in SQL, as the older host wrote them: this store has no column of a step after 29, which the code's own INSERT names
+                let id = format!("ex-{n}");
+                sql(&s, "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode) VALUES (?1, ?2, ?3, ?4, 'running', 'starting', '2026-12-12T10:00:00Z', 'terminal', 'terminal')", params![id, t, n as i64 + 1, format!("sess-{n}")]);
+                sql(&s, &format!("UPDATE executions SET observed = '{observed}', cost_usd = {cost} WHERE id = ?1"), [&id]);
             }
         }
         let rows = |s: &Store| -> Vec<(String, Option<String>, f64, i64, String)> {

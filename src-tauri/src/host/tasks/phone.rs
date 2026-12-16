@@ -1850,10 +1850,14 @@ mod tests {
     /// A host with a workflow, a card of a run and a card of a Task, both pending, where the phone may approve a run whatever the fence says.
     /// The two proposals and the profile revision the page would have shown.
     fn stopped_rig(name: &str) -> (Rig, ApiRequest, ApiRequest, String) {
+        stopped_rig_in(name, crate::host::runtime::Registry::new())
+    }
+
+    fn stopped_rig_in(name: &str, registry: crate::host::runtime::Registry) -> (Rig, ApiRequest, ApiRequest, String) {
         let dir = std::env::temp_dir().join(format!("iketerm-phone-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let run = json!({ "type": "run", "workflow": "wf-ship", "task": "ship it", "ticket": "IKE-9", "cwd": dir.to_string_lossy() });
-        let r = rig_in(name, proposer("", json!([run, task_action(&dir, "Fix the login bug")])), crate::host::runtime::Registry::new());
+        let r = rig_in(name, proposer("", json!([run, task_action(&dir, "Fix the login bug")])), registry);
         r.t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test.".into(), ..Default::default() }).unwrap();
         let step = WorkflowStep { id: "a".into(), role: "qa".into(), task: "{{task}}".into() };
         let stage = Stage { id: "s1".into(), name: "S1".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![step], fix_loop: None, gate: String::new(), push: false };
@@ -1891,6 +1895,36 @@ mod tests {
         // a rejection is a stop-class action: it still works
         assert!(r.t.phone_decide_request(&run_row, false, "phone:test", None).is_ok());
         assert_eq!(r.t.store.api_request(&run_row.id).unwrap().unwrap().state, "rejected");
+        r.t.phone_stop();
+    }
+
+    /// V2-2 (AC42): a run approved on the phone over a paused agent is not started and not marked failed: the proposal waits again with the fixed
+    /// text as its note, and the same approval runs it once the agent is available.
+    #[test]
+    fn a_paused_agent_leaves_a_phone_run_proposal_pending_with_the_fixed_text_and_it_runs_once_the_agent_is_available() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = crate::host::runtime::Registry::new();
+        registry.register(Arc::new(Recorder(seen.clone())));
+        let (r, run_row, _task_row, rev) = stopped_rig_in("agent-paused", registry);
+        let desk = crate::host::tasks::items::test_desktop(&r.dir);
+        let words = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let limits = AgentLimits {
+            runtime: "claude".into(),
+            ceiling: AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: words(&["default"]), allow: words(&["Read", "Grep", "Glob"]), deny: vec![] },
+            budget: AgentBudget { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) },
+        };
+        let d = r.t.agent_def_save(&AgentDefSave { role: "qa".into(), version: 0, limits, notes: Default::default() }, &desk).unwrap();
+        let live = r.t.agent_def_move(&AgentDefMove { role: "qa".into(), version: d.version, to: AgentState::Available }, &desk).unwrap();
+        let paused = r.t.agent_def_move(&AgentDefMove { role: "qa".into(), version: live.version, to: AgentState::Paused }, &desk).unwrap();
+        let said = r.t.phone_decide_request(&run_row, true, "phone:test", Some(&rev)).unwrap_err();
+        let row = r.t.store.api_request(&run_row.id).unwrap().unwrap();
+        assert_eq!(row.state, "pending", "it waits again, not failed");
+        assert_eq!(row.reason.as_deref(), Some(said.as_str()), "the fixed text is its note");
+        assert!(r.t.wfrun_list(&WfRunList::default()).unwrap().is_empty() && tasks_made(&r) == 0, "no run and no Task");
+        assert!(seen.lock().unwrap().is_empty(), "no process");
+        r.t.agent_def_move(&AgentDefMove { role: "qa".into(), version: paused.version, to: AgentState::Available }, &desk).unwrap();
+        r.t.phone_decide_request(&run_row, true, "phone:test", Some(&rev)).unwrap();
+        assert_eq!(r.t.wfrun_list(&WfRunList::default()).unwrap().len(), 1, "available: the same approval starts it");
         r.t.phone_stop();
     }
 

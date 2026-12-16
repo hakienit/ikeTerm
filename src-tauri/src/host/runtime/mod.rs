@@ -114,6 +114,9 @@ pub struct RunRequest {
     /// The common git folder of a linked worktree, from the host's own record of the Task's repo (IKE-274): read by a fenced run. Set only by
     /// the host, never from a field of the Desktop or a grant.
     pub git_common: Option<String>,
+    /// The run is a step of a Role that has a definition (V2-2, 14.1 decision 11): a repo agent that the host cannot read is refused, not left to
+    /// the command line tool to find by name. Set only by the host's own start path.
+    pub pinned: bool,
 }
 
 impl RunRequest {
@@ -140,6 +143,7 @@ impl RunRequest {
             append_system_prompt: None,
             notes: None,
             git_common: None,
+            pinned: false,
         }
     }
 }

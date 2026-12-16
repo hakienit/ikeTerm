@@ -74,6 +74,10 @@ fn read(r: &rusqlite::Row) -> rusqlite::Result<au::Row> {
 #[cfg(test)]
 static FAILING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
+/// The same for one kind of row only: the folders whose insert of that kind fails and no other (tests only).
+#[cfg(test)]
+static FAILING_KIND: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
 #[cfg(test)]
 pub(super) fn real(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
@@ -105,6 +109,10 @@ pub(in crate::host) fn append(tx: &Transaction, n: &NewRow, s: &Signer) -> Resul
     #[cfg(test)]
     if tx.path().is_some_and(|p| FAILING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|f| *f == real(Path::new(p)))) {
         return Err("host.db: the audit insert was made to fail".into());
+    }
+    #[cfg(test)]
+    if tx.path().is_some_and(|p| FAILING_KIND.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(f, k)| *f == real(Path::new(p)) && *k == n.kind)) {
+        return Err("host.db: the audit insert of this kind was made to fail".into());
     }
     if s.key().is_none() {
         if s.is_no_store() {
@@ -320,6 +328,17 @@ impl Store {
         f.retain(|x| *x != p);
         if on {
             f.push(p);
+        }
+    }
+
+    /// Makes the audit insert of the one `kind` fail from now on (`None` stops); every other kind is written as usual (tests only).
+    #[cfg(test)]
+    pub fn fail_audit_kind_for_tests(&self, kind: Option<&str>) {
+        let p = real(&db_path(&self.dir));
+        let mut f = FAILING_KIND.lock().unwrap_or_else(|e| e.into_inner());
+        f.retain(|x| x.0 != p);
+        if let Some(k) = kind {
+            f.push((p, k.to_string()));
         }
     }
 }

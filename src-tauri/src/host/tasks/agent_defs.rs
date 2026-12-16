@@ -2,16 +2,20 @@
 //! raises, an availability only the proven Desktop changes, the bound fields and six stored-only ones), its three commands, and the one path of the
 //! content hash a standing approval binds.
 //!
+//! V2-2 (IKE-338, 13 and 14) adds the start read, the typed refusal and the corrupt-record paths; the check itself is `ceiling.rs` and the engine's.
+//!
 //! Three rules hold here and are held by scan tests in `agent_defs_tests.rs`:
 //! - Nothing here starts work: no start function is named in this file or in `store/agent_defs.rs` (AC25).
 //! - Nothing reads a stored-only field in V2: the types that hold them are named in this file, `store/agent_defs.rs`, `server.rs` and the tests
 //!   only (AC34).
-//! - The hash has one path: `content_of` is private and every caller goes through `content_now`, which loads the in-force records first.
+//! - The hash has one path: `content_of` is private and every caller goes through `start_read` (the tests also through `content_now`), which loads the in-force records first.
 //!
 //! The event log gets ids, versions, states and the decider (the key's fingerprint, an id) only; the audit row holds the same and the hash of the
 //! bound fields. No text of a field, no tool name and no model name is in an event, a row, a log line or an error (AC21).
 use super::*;
 use crate::host::audit::{Class, NewRow, Signer};
+use crate::host::ceiling::{Outside, Word};
+use crate::host::runtime::claude::CheckError;
 use crate::host::store::{AgentDefRow, DefDelete, DefPatch, DefWrite};
 use crate::host::workflow::plain_word;
 use crate::lang::tr;
@@ -20,6 +24,10 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 #[path = "agent_defs_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "agent_runs_tests.rs"]
+mod run_tests;
 
 const SYSTEM_PROMPT_MAX: usize = 8 * 1024;
 const NOTE_MAX: usize = 2 * 1024;
@@ -64,6 +72,262 @@ fn terminated_text() -> ErrorBody {
 /// The reason a new Role under a terminated agent's id is refused (decision 9).
 fn tombstone() -> ErrorBody {
     invalid("mã này thuộc một agent đã chấm dứt; hãy chọn mã khác", "this id belonged to a terminated agent; pick another id")
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+// The start read and the refusal (V2-2, 13.3 and 14.3 to 14.6).
+
+/// `(Role, reason word, version)`: what a monitor's look was last refused on.
+pub(super) type SeenKey = (Option<String>, &'static str, Option<u32>);
+
+/// Why a start was refused because of a definition. The two reason words of a column rule come from here, never from a localised text (AC71).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reason {
+    NotAvailable,
+    Paused,
+    Terminated,
+    Ceiling,
+    Unreadable,
+    Changed,
+    AgentFile,
+}
+
+impl Reason {
+    /// The word of the event `agent_def.refused`.
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Reason::NotAvailable => "not_available",
+            Reason::Paused => "paused",
+            Reason::Terminated => "terminated",
+            Reason::Ceiling => "ceiling",
+            Reason::Unreadable => "unreadable",
+            Reason::Changed => "changed",
+            Reason::AgentFile => "agent_file",
+        }
+    }
+
+    /// The fixed word a column rule's card stores (AC71); a `changed` has none and stays `failed`.
+    pub(super) fn card(self) -> Option<&'static str> {
+        match self {
+            Reason::NotAvailable | Reason::Paused | Reason::Terminated | Reason::Unreadable => Some(crate::host::store::RULE_AGENT_OFF),
+            Reason::Ceiling | Reason::AgentFile => Some(crate::host::store::RULE_AGENT_CEILING),
+            Reason::Changed => None,
+        }
+    }
+}
+
+/// A start refused because of a definition: the Role and version when known, the reason, the bound path and the place in the request's list for a
+/// ceiling, and the word that is outside (a `Word`, which cannot be printed). Its fixed text names the Role, the list and the place and never the
+/// word; only `owner_text` shows it (Q13, AC73).
+#[derive(Debug)]
+pub(super) struct Refusal {
+    role: Option<String>,
+    version: Option<u32>,
+    reason: Reason,
+    path: Option<&'static str>,
+    word: Option<Word>,
+    pos: Option<usize>,
+    /// A resume found the definition changed since the run began (its own text).
+    began: bool,
+}
+
+impl Refusal {
+    fn new(role: Option<&str>, version: Option<u32>, reason: Reason) -> Refusal {
+        Refusal { role: role.map(String::from), version, reason, path: None, word: None, pos: None, began: false }
+    }
+
+    /// A record or the store could not be read: a read error is never "no definition".
+    pub(super) fn unreadable(role: Option<&str>) -> Refusal {
+        Refusal::new(role, None, Reason::Unreadable)
+    }
+
+    pub(super) fn changed(role: Option<&str>) -> Refusal {
+        Refusal::new(role, None, Reason::Changed)
+    }
+
+    /// The definition is not the one the run began under (a resume).
+    pub(super) fn changed_since_began(role: &str) -> Refusal {
+        Refusal { began: true, ..Refusal::new(Some(role), None, Reason::Changed) }
+    }
+
+    pub(super) fn state(role: &str, version: u32, state: AgentState) -> Refusal {
+        let reason = match state {
+            AgentState::Paused => Reason::Paused,
+            AgentState::Terminated => Reason::Terminated,
+            _ => Reason::NotAvailable,
+        };
+        Refusal::new(Some(role), Some(version), reason)
+    }
+
+    pub(super) fn ceiling(role: &str, version: u32, o: Outside) -> Refusal {
+        Refusal { path: Some(o.path), word: o.word, pos: o.pos, ..Refusal::new(Some(role), Some(version), Reason::Ceiling) }
+    }
+
+    /// The shared word check refused a word the process command would refuse: the same path and place.
+    pub(super) fn from_check(role: &str, version: Option<u32>, e: CheckError) -> Refusal {
+        Refusal { path: Some(e.path), word: e.word, pos: e.pos, ..Refusal::new(Some(role), version, Reason::Ceiling) }
+    }
+
+    pub(super) fn agent_file(role: &str, version: u32) -> Refusal {
+        Refusal::new(Some(role), Some(version), Reason::AgentFile)
+    }
+
+    pub(super) fn reason(&self) -> Reason {
+        self.reason
+    }
+
+    /// What a monitor's look compares to write its event once for each change: the Role, the reason word and the version.
+    pub(super) fn seen_key(&self) -> SeenKey {
+        (self.role.clone(), self.reason.word(), self.version)
+    }
+
+    fn who(&self) -> &str {
+        self.role.as_deref().unwrap_or_default()
+    }
+
+    /// " (mục {n})" for the two tool lists, nothing for the rest.
+    fn place(&self) -> String {
+        self.pos.map(|n| tr(format!(" (mục {n})"), format!(" (item {n})"))).unwrap_or_default()
+    }
+
+    fn label(&self) -> String {
+        let (vi, en) = match self.path.unwrap_or_default() {
+            "runtime" => ("runtime", "runtime"),
+            "ceiling.modes" => ("loại chạy", "run modes"),
+            "ceiling.model" => ("mô hình", "model"),
+            "ceiling.permissionModes" => ("chế độ quyền", "permission modes"),
+            "ceiling.allow" => ("công cụ được phép", "allowed tools"),
+            "ceiling.deny" => ("công cụ không bao giờ được phép", "never-allowed tools"),
+            "budget.maxTurns" => ("số lượt", "turns"),
+            "budget.maxBudgetUsd" => ("chi phí", "cost"),
+            "budget.maxSeconds" => ("thời gian", "time"),
+            _ => ("giới hạn", "limit"),
+        };
+        tr(vi, en)
+    }
+
+    pub(super) fn code(&self) -> ErrorCode {
+        match self.reason {
+            Reason::NotAvailable | Reason::Paused | Reason::Terminated | Reason::AgentFile => ErrorCode::Forbidden,
+            Reason::Ceiling => ErrorCode::InvalidArgs,
+            Reason::Unreadable => ErrorCode::Internal,
+            Reason::Changed => ErrorCode::Exists,
+        }
+    }
+
+    /// The fixed text of every channel but the three owner answers: the Role, the list and the place, never the word (13.3).
+    pub(super) fn text(&self) -> String {
+        let r = self.who();
+        match self.reason {
+            Reason::NotAvailable => tr(format!("agent «{r}» chưa Sẵn sàng nên chưa bắt đầu được lần chạy"), format!("agent {r} is not available yet, so no run starts")),
+            Reason::Paused => tr(format!("agent «{r}» đang Tạm dừng nên chưa bắt đầu được lần chạy"), format!("agent {r} is paused, so no run starts")),
+            Reason::Terminated => tr(format!("agent «{r}» đã Chấm dứt nên không bắt đầu được lần chạy"), format!("agent {r} is terminated, so no run starts")),
+            Reason::Ceiling => tr(format!("lần chạy xin vượt trần của agent «{r}»: {}{}", self.label(), self.place()), format!("the run asks for more than the ceiling of agent {r}: {}{}", self.label(), self.place())),
+            Reason::AgentFile => tr(
+                format!("agent «{r}» gắn với một agent của repo mà host không đọc được tệp, hoặc trần của nó đặt mô hình bên cạnh agent đó; lần chạy không bắt đầu"),
+                format!("agent {r} is bound to a repo agent whose file the host cannot read, or its ceiling sets a model beside that agent; no run starts"),
+            ),
+            Reason::Unreadable if self.role.is_some() => tr(format!("định nghĩa của agent «{r}» không đọc được nên chưa bắt đầu được lần chạy"), format!("the definition of agent {r} cannot be read, so no run starts")),
+            Reason::Unreadable => tr("định nghĩa agent không đọc được nên chưa bắt đầu được lần chạy", "the agent definitions cannot be read, so no run starts"),
+            Reason::Changed if self.began => tr("định nghĩa đã đổi từ lúc lần chạy bắt đầu; hãy bắt đầu lại", "a definition changed since the run began: start it again"),
+            Reason::Changed => tr("định nghĩa đã đổi; hãy xem lại", "the definition changed; look again"),
+        }
+    }
+
+    pub(super) fn body(&self) -> ErrorBody {
+        err(self.code(), self.text())
+    }
+
+    /// The text with the word, for the owner's own Desktop answer: an approval of a rule (`save` false) or the save of a definition (`save` true).
+    /// Called by `monitor_rule_approve`, `column_rule_approve` and `agent_def_save` and by no one else (AC73: a scan test pins it).
+    pub(super) fn owner_text(&self, save: bool) -> String {
+        if self.reason != Reason::Ceiling {
+            return self.text();
+        }
+        let (r, field, at) = (self.who(), self.label(), self.place());
+        let word = self.word.as_ref().map(|w| format!(" «{}»", w.as_str())).unwrap_or_default();
+        if save {
+            tr(format!("trần của agent «{r}» có {field}{at}{word} mà Claude Code không chạy được"), format!("the ceiling of agent {r} has {field}{at}{word} that Claude Code cannot run"))
+        } else {
+            tr(format!("quy tắc xin vượt trần của agent «{r}»: {field}{at}{word}"), format!("the rule asks for more than the ceiling of agent {r}: {field}{at}{word}"))
+        }
+    }
+}
+
+/// A start that failed: the error a client reads, and when it is because of a definition, why. `Deref` gives the readers of `.code` and `.message`
+/// what they had; a move out of a field is a compile error, never a silent one.
+#[derive(Debug)]
+pub(super) struct StartError {
+    pub body: ErrorBody,
+    pub def: Option<Reason>,
+}
+
+impl From<ErrorBody> for StartError {
+    fn from(body: ErrorBody) -> StartError {
+        StartError { body, def: None }
+    }
+}
+
+impl From<StartError> for ErrorBody {
+    fn from(e: StartError) -> ErrorBody {
+        e.body
+    }
+}
+
+impl std::ops::Deref for StartError {
+    type Target = ErrorBody;
+    fn deref(&self) -> &ErrorBody {
+        &self.body
+    }
+}
+
+/// Where a check is made: a start (every definition must be available) or the approval of a rule (only an available one is composed).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum At {
+    Start,
+    Approval,
+}
+
+/// What `run_ctx` can fail with: a client's error, or a refusal because of a definition.
+pub(super) enum CtxError {
+    Body(ErrorBody),
+    Refused(Refusal),
+}
+
+impl From<ErrorBody> for CtxError {
+    fn from(e: ErrorBody) -> CtxError {
+        CtxError::Body(e)
+    }
+}
+
+/// One definition as a start read it: the version, the state and the bound fields parsed, and the hash of the limits.
+#[derive(Clone)]
+pub(super) struct AgentNow {
+    pub version: u32,
+    pub state: AgentState,
+    pub limits: AgentLimits,
+    pub hash: String,
+}
+
+/// The one read of a start (14.3): the Roles of the workflow, the content hash of the workflow, the Roles and the definitions in force, and every
+/// record of the Roles it uses (a draft too), parsed. No later step of the same run reads a definition again (AC55).
+pub(super) struct StartRead {
+    pub roles: Vec<Role>,
+    pub hash: String,
+    pub now: BTreeMap<String, AgentNow>,
+}
+
+/// What a snapshot kept of a definition at a start (`agents` key), for a resume to compare against.
+#[derive(serde::Deserialize)]
+pub(super) struct KeptAgent {
+    pub version: u32,
+    pub limits: AgentLimits,
+}
+
+fn now_of(r: &crate::host::store::AgentRead) -> Result<AgentNow, Refusal> {
+    let state = AgentState::parse(&r.state).ok_or_else(|| Refusal::unreadable(Some(&r.role)))?;
+    let limits: AgentLimits = serde_json::from_str(&r.enforced).map_err(|_| Refusal::unreadable(Some(&r.role)))?;
+    Ok(AgentNow { version: r.version, state, hash: limits_hash(&limits), limits })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -167,6 +431,14 @@ fn validate_def(a: &AgentDefSave, runtime_known: &dyn Fn(&str) -> bool) -> Resul
     Ok(())
 }
 
+/// The words of a ceiling as `claude::check_request` reads them, with no folder (a save has none): the model, the allowed and never-allowed
+/// tools, each permission mode.
+fn ceiling_words(l: &AgentLimits) -> Result<(), CheckError> {
+    let c = &l.ceiling;
+    crate::host::runtime::claude::check_request(c.model.as_deref(), None, &c.allow, &c.deny, None)?;
+    c.permission_modes.iter().try_for_each(|m| crate::host::runtime::claude::check_request(None, Some(m), &[], &[], None))
+}
+
 fn subset(new: &[String], old: &[String]) -> bool {
     new.iter().all(|x| old.contains(x))
 }
@@ -196,9 +468,10 @@ fn narrows(old: &AgentLimits, new: &AgentLimits) -> bool {
         && no_larger(&old.budget.max_seconds, &new.budget.max_seconds)
 }
 
-/// The fields that make a draft "configured": an instruction in the Role, a runtime, a permission mode and a time or a cost.
+/// The fields that make a draft "configured": an instruction in the Role, a runtime, a run mode, a permission mode and a time or a cost (AC72: a run
+/// mode joined them in V2-2, because an empty list of run modes refuses every step).
 fn filled(role: Option<&Role>, l: &AgentLimits) -> bool {
-    role.is_some_and(|r| !r.instruction.trim().is_empty()) && !l.runtime.trim().is_empty() && !l.ceiling.permission_modes.is_empty() && (l.budget.max_seconds.is_some() || l.budget.max_budget_usd.is_some())
+    role.is_some_and(|r| !r.instruction.trim().is_empty()) && !l.runtime.trim().is_empty() && !l.ceiling.modes.is_empty() && !l.ceiling.permission_modes.is_empty() && (l.budget.max_seconds.is_some() || l.budget.max_budget_usd.is_some())
 }
 
 /// The state the owner reads. `configured` is read from the fields, never stored (decision 3): a stored draft whose required fields are filled.
@@ -264,7 +537,7 @@ fn def_row(kind: &str, role: &str, by: Option<&ItemDecider>, from: Option<AgentS
 
 /// The workflow, the roles it takes (in id order) and, for each of them whose definition is in force, its bound fields (V2-1). With no such
 /// definition the JSON has no "agents" key at all, so every hash made before V2-1 is byte-equal (AC19). Private: every caller goes through
-/// `content_now`, so none can hash without loading the limits.
+/// `start_read`, so none can hash without loading the limits.
 fn content_of(w: &Workflow, roles: &[Role], limits: &BTreeMap<String, AgentLimits>) -> String {
     let mut roles = roles.to_vec();
     roles.sort_by(|a, b| a.id.cmp(&b.id));
@@ -276,21 +549,116 @@ fn content_of(w: &Workflow, roles: &[Role], limits: &BTreeMap<String, AgentLimit
 }
 
 impl Tasks {
-    /// The content a standing approval binds, and the very limits it hashed: V2-2 builds the run's snapshot and its compose check from this map and
-    /// never from a second read. Fail closed: a store error, or a record that cannot be read, gives `""` and an empty map, which equals no approval.
+    /// The content a standing approval binds, and the very limits it hashed. Fail closed: a store error, or a record in force that cannot be read,
+    /// gives `""` and an empty map, which equals no approval. A draft binds nothing and is not read here. For a start use `start_read`.
+    ///
+    /// Tests only since V2-2: the hasher of production code is `start_read` (`rule_content` is its hash), and a test holds the two to the same hash.
+    #[cfg(test)]
     pub(super) fn content_now(&self, w: &Workflow, roles: &[Role]) -> (String, BTreeMap<String, AgentLimits>) {
+        let none = || (String::new(), BTreeMap::new());
         let ids: Vec<String> = roles.iter().map(|r| r.id.clone()).collect();
-        match self.store.agent_limits_in_force(&ids) {
-            Ok(l) => (content_of(w, roles, &l), l),
-            Err(_) => (String::new(), BTreeMap::new()),
+        let Ok(reads) = self.store.agent_reads(&ids) else { return none() };
+        let mut limits = BTreeMap::new();
+        for r in reads.into_iter().filter(|r| r.state != "draft") {
+            match serde_json::from_str::<AgentLimits>(&r.enforced) {
+                Ok(l) => limits.insert(r.role, l),
+                Err(_) => return none(),
+            };
         }
+        (content_of(w, roles, &limits), limits)
+    }
+
+    /// The one read of a start (14.3): every Role of the workflow and every record of them, in one store call under one lock, each parsed, a draft
+    /// included. A record that cannot be read, a state word the host does not know and a store error are refusals, never an empty result (AC45).
+    /// The hash is the V2-1 hash: the records in force of the Roles that exist.
+    pub(super) fn start_read(&self, w: &Workflow) -> Result<StartRead, Refusal> {
+        let used = crate::host::workflow::roles_used(w);
+        let (roles, reads) = self.store.agent_start_read(&used).map_err(|_| Refusal::unreadable(None))?;
+        let (mut now, mut hashed) = (BTreeMap::new(), BTreeMap::new());
+        for r in &reads {
+            // the tombstone of a Role that is gone binds nothing and no run needs it: not parsed, so a broken one cannot void a workflow's hash. A
+            // broken record of a Role the workflow uses, a draft too, still fails the read (14.3)
+            if !roles.iter().any(|x| x.id == r.role) {
+                continue;
+            }
+            let n = now_of(r)?;
+            if n.state != AgentState::Draft {
+                hashed.insert(r.role.clone(), n.limits.clone());
+            }
+            now.insert(r.role.clone(), n);
+        }
+        Ok(StartRead { hash: content_of(w, &roles, &hashed), roles, now })
+    }
+
+    /// The record of one Role as a check reads it now: none for a Role with no record. For a sub-task's approval (AC77).
+    pub(super) fn agent_now(&self, role: &str) -> Result<Option<AgentNow>, Refusal> {
+        let reads = self.store.agent_reads(&[role.to_string()]).map_err(|_| Refusal::unreadable(None))?;
+        reads.first().map(now_of).transpose()
+    }
+
+    /// A resume reads the definitions of the Roles of the stages that run again (AC44), and compares each with what the run kept: no record then
+    /// and none now passes; a record on one side only, or other bound limits, is a change; a state other than available is refused by its state.
+    /// A read error is the unreadable refusal.
+    pub(super) fn resume_read(&self, roles: &[String], kept: &BTreeMap<String, KeptAgent>) -> Result<BTreeMap<String, Option<AgentNow>>, Refusal> {
+        let reads = self.store.agent_reads(roles).map_err(|_| Refusal::unreadable(None))?;
+        let mut now: BTreeMap<String, Option<AgentNow>> = roles.iter().map(|r| (r.clone(), None)).collect();
+        for r in &reads {
+            now.insert(r.role.clone(), Some(now_of(r)?));
+        }
+        for role in roles {
+            match (kept.get(role), &now[role]) {
+                (None, None) => {}
+                (None, Some(_)) | (Some(_), None) => return Err(Refusal::changed_since_began(role)),
+                (Some(k), Some(n)) => {
+                    if n.state != AgentState::Available {
+                        return Err(Refusal::state(role, n.version, n.state));
+                    }
+                    if n.limits != k.limits {
+                        return Err(Refusal::changed_since_began(role));
+                    }
+                }
+            }
+        }
+        Ok(now)
+    }
+
+    /// The event of a start refused because of a definition (AC65): ids, the reason word, the path and the place, the workflow and the decider's
+    /// string. No field text, no tool word, no model name, no path of a folder, no word of a request.
+    pub(super) fn refusal_event(&self, r: &Refusal, workflow: &str, by: &str) {
+        let mut data = json!({ "reason": r.reason.word(), "workflow": workflow, "decider": by });
+        if let Some(x) = &r.role {
+            data["role"] = json!(x);
+        }
+        if let Some(v) = r.version {
+            data["version"] = json!(v);
+        }
+        if let Some(p) = r.path {
+            data["path"] = json!(p);
+        }
+        if let Some(n) = r.pos {
+            data["pos"] = json!(n);
+        }
+        let _ = self.log.append(None, "agent_def.refused", data);
+    }
+
+    /// Every start refusal goes through here: the event, and the error with the fixed text and the reason a column rule or a queue reads.
+    pub(super) fn def_refusal(&self, r: &Refusal, workflow: &str, by: &str) -> StartError {
+        self.refusal_event(r, workflow, by);
+        StartError { body: r.body(), def: Some(r.reason) }
     }
 
     pub fn agent_def_list(&self, by: &ItemDecider) -> Result<AgentDefsOk, ErrorBody> {
         self.item_check(by, false)?;
         let roles = self.store.wf_roles().map_err(from_store)?;
-        let agents = self.store.agent_def_list().map_err(from_store)?.iter().map(|row| def_of(row, roles.iter().find(|r| r.id == row.role))).collect::<Result<Vec<_>, _>>()?;
-        Ok(AgentDefsOk { agents, fields: agent_fields(), unreadable: vec![] })
+        // one record that cannot be read no longer hides the others (AC61): it is answered by its Role and its version, which is an integer column
+        let (mut agents, mut unreadable) = (vec![], vec![]);
+        for row in self.store.agent_def_list().map_err(from_store)? {
+            match def_of(&row, roles.iter().find(|r| r.id == row.role)) {
+                Ok(d) => agents.push(d),
+                Err(_) => unreadable.push(AgentUnreadable { role: row.role.clone(), version: row.version }),
+            }
+        }
+        Ok(AgentDefsOk { agents, fields: agent_fields(), unreadable })
     }
 
     /// Creates a draft (`version` 0) or changes a record from the version the client saw. A request equal to the stored one answers the record and
@@ -300,6 +668,13 @@ impl Tasks {
         let mut a = a.clone();
         normalize(&mut a);
         validate_def(&a, &|n| self.registry.caps(n).is_some()).map_err(|m| err(ErrorCode::InvalidArgs, m))?;
+        // the words of the ceiling are checked by the very function the start and the process command use (AC75), after the secret check of
+        // `validate_def` so a word that holds a secret is refused by its field and never echoed. The owner's own answer names the word.
+        if a.limits.runtime == "claude"
+            && let Err(e) = ceiling_words(&a.limits)
+        {
+            return Err(err(ErrorCode::InvalidArgs, Refusal::from_check(&a.role, None, e).owner_text(true)));
+        }
         self.not_owned(None, Some(&a.role))?;
         let role = self.store.wf_role_get(&a.role).map_err(from_store)?.ok_or_else(no_role)?;
         let (enforced, stored, hash) = (to_json(&a.limits)?, to_json(&a.notes)?, limits_hash(&a.limits));
@@ -374,7 +749,18 @@ impl Tasks {
             return Err(invalid("chỉ chuyển được sang Sẵn sàng, Tạm dừng hoặc Chấm dứt", "a move names available, paused or terminated"));
         }
         let role = self.store.wf_role_get(&a.role).map_err(from_store)?;
-        let stored_was = stored_state(&row)?;
+        // a record that cannot be read has one way out: a move to terminated seals it (AC61); every other change of it is refused as unreadable
+        let (stored_was, parsed) = (stored_state(&row), parse(&row));
+        let (Ok(stored_was), Ok(_)) = (&stored_was, &parsed) else {
+            if a.to != AgentState::Terminated {
+                return Err(unreadable());
+            }
+            if a.version != row.version {
+                return Err(changed());
+            }
+            return self.agent_def_seal(&row, a, by);
+        };
+        let stored_was = *stored_was;
         // the state it is in already: the record, and nothing is written (so the same request sent twice writes once)
         if stored_was == a.to {
             return def_of(&row, role.as_ref());
@@ -399,8 +785,8 @@ impl Tasks {
             // every move to available, from paused too: a save on a paused record may have removed a field
             if !filled(role.as_ref(), &limits) || self.registry.caps(&limits.runtime).is_none() {
                 return Err(invalid(
-                    "chỉ chuyển sang Sẵn sàng khi Role có chỉ dẫn, có runtime của host, ít nhất một chế độ quyền và một giới hạn thời gian hoặc chi phí",
-                    "an agent becomes available only with an instruction in the Role, a runtime the host has, a permission mode and a time or a cost limit",
+                    "chỉ chuyển sang Sẵn sàng khi Role có chỉ dẫn, có runtime của host, ít nhất một loại chạy, một chế độ quyền và một giới hạn thời gian hoặc chi phí",
+                    "an agent becomes available only with an instruction in the Role, a runtime the host has, a run mode, a permission mode and a time or a cost limit",
                 ));
             }
         }
@@ -423,6 +809,35 @@ impl Tasks {
             DefWrite::Written(done) => {
                 self.audit_flush(&s);
                 let _ = self.log.append(None, "agent_def.moved", json!({ "role": done.role, "version": done.version, "from": from.as_str(), "to": a.to.as_str(), "decider": by.id() }));
+                def_of(&done, role.as_ref())
+            }
+            DefWrite::Busy => Err(invalid("hãy dừng lần chạy trước", "stop the run first")),
+            DefWrite::NotFound => Err(no_def()),
+            DefWrite::Exists | DefWrite::Stale => Err(changed()),
+        }
+    }
+
+    /// The seal of a record that cannot be read (AC61, 14.9): its limits become a value that allows nothing and its stored-only texts go. A record
+    /// whose state column says `draft` (only its JSON is broken) is sealed back to an empty draft, so its Role can be saved and deleted again; any
+    /// other record, a state word the host does not know included, becomes a tombstone. The only write that does not parse the record first.
+    fn agent_def_seal(&self, row: &AgentDefRow, a: &AgentDefMove, by: &ItemDecider) -> Result<AgentDef, ErrorBody> {
+        let draft = row.state == "draft";
+        let empty = AgentLimits::default();
+        let (enforced, stored, hash) = (to_json(&empty)?, to_json(&AgentNotes::default())?, limits_hash(&empty));
+        let (kind, to) = if draft { ("agent_def.saved", AgentState::Draft) } else { ("agent_def.terminated", AgentState::Terminated) };
+        let n = def_row(kind, &a.role, Some(by), None, to, Some(row.version), Some(&hash));
+        let s = self.stop_signer();
+        let patch = DefPatch { state: to.as_str(), enforced: &enforced, stored: &stored, decided: (!draft).then(|| by.id()), check_busy: !draft };
+        let written = {
+            let _one = self.lib();
+            self.store.agent_def_update(&a.role, a.version, &patch, &s, &n).map_err(from_store)?
+        };
+        let role = self.store.wf_role_get(&a.role).map_err(from_store)?;
+        match written {
+            DefWrite::Written(done) if draft => self.def_saved(&s, &done, to, Some(by), role.as_ref()),
+            DefWrite::Written(done) => {
+                self.audit_flush(&s);
+                let _ = self.log.append(None, "agent_def.moved", json!({ "role": done.role, "version": done.version, "from": "unreadable", "to": to.as_str(), "decider": by.id() }));
                 def_of(&done, role.as_ref())
             }
             DefWrite::Busy => Err(invalid("hãy dừng lần chạy trước", "stop the run first")),

@@ -4,7 +4,7 @@
 //! (D2) both call them. Approval is a code the host checks, never the model: a proposal is a row of `api_requests` (so the app shows it too), the
 //! host writes the message the user reads, and a code names one proposal, once, for 30 minutes. Nothing here may panic: a release build aborts.
 use super::switch::{is_stop_text, unread_text};
-use super::{err, from_store, stopped_text, Tasks};
+use super::{err, from_store, stopped_text, StartError, Tasks};
 use crate::host::runtime::claude::sandbox;
 use crate::host::store::{Approved, Decider};
 use crate::host::store::{Owner, PHONE_TOKEN};
@@ -777,9 +777,9 @@ impl Tasks {
         let decider = Decider { by: by.into(), origin: Some(Self::origin_of(r)) };
         let field = |k: &str| r.body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let made = if !profile.dirs.contains(&field("cwd")) {
-            Err(err(ErrorCode::InvalidArgs, "the folder is no longer one the phone may use"))
+            Err(StartError::from(err(ErrorCode::InvalidArgs, "the folder is no longer one the phone may use")))
         } else if r.kind == "task" {
-            self.create_by(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }, &decider).map(|t| t.id)
+            self.create_by(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }, &decider).map(|t| t.id).map_err(StartError::from)
         } else {
             let s = profile.start;
             let start = WfRunStart { workflow: field("workflow"), task: field("task"), ticket: field("ticket"), cwd: field("cwd"), permissions: s.permissions, limits: s.limits, model: s.model, effort: s.effort, ..Default::default() };
@@ -800,7 +800,13 @@ impl Tasks {
             // the stop landed between the move and the start (the run insert refused): the request waits again, as it was (V1-7)
             Err(e) if is_stop_text(&e.message) => {
                 let _ = self.store.api_request_move(&r.id, "approved", "pending", None, None);
-                return Err(e.message);
+                return Err(e.body.message);
+            }
+            // a paused agent or a request over its ceiling (V2-2, AC42): the request waits again with the fixed text as its note, to be approved
+            // again once the agent is available; it is not marked failed. Only a person approves again, so nothing loops by itself.
+            Err(e) if e.def.is_some() => {
+                let _ = self.store.api_request_move(&r.id, "approved", "pending", None, Some(&e.message));
+                return Err(e.body.message);
             }
             Err(e) => {
                 let why: String = e.message.chars().take(200).collect();

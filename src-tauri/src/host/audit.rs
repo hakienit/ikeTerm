@@ -29,7 +29,7 @@ pub const DECISION_KINDS: &[&str] = &[
     "item.created", "item.moved", "item.cancelled", "item.reopened", "item.blocked", "item.unblocked", "item.linked", "item.unlinked", "item.edited", "gate.decided",
     "plan.approved", "plan.rejected", "plan.cancelled", "wfrun.started", "wfrun.cancelled", "wfrun.resumed", "wfrun.deleted", "wfrun.stage_done",
     "automatic.stopped", "automatic.rearmed", "monitor.rule_voided", "column_rule.approved", "column_rule.disabled", "column_rule.deleted", "column_rule.voided",
-    "agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted",
+    "agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted", "agent_def.run",
 ];
 const KEY_KINDS: &[&str] = &["key.created", "key.renewed", "audit.restarted", "audit.unvouched"];
 pub const CHECKPOINT: &str = "audit.checkpoint";
@@ -1332,13 +1332,14 @@ mod tests {
     /// close, so they are stop class; becoming available and a widening open (an unusable key refuses them).
     #[test]
     fn the_agent_def_kinds_are_decision_kinds_and_only_available_and_widened_are_not_stop_class() {
-        for k in ["agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted"] {
+        for k in ["agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted", "agent_def.run"] {
             assert!(DECISION_KINDS.contains(&k), "{k}");
         }
         for k in ["agent_def.saved", "agent_def.paused", "agent_def.terminated", "agent_def.deleted"] {
             assert!(stop_class(k, None) && stop_class(k, Some("abc")), "{k}");
         }
-        assert!(!stop_class("agent_def.widened", None) && !stop_class("agent_def.available", None));
+        // V2-2 (AC56): the row of a run that starts under a definition opens work, so it is not a stop
+        assert!(!stop_class("agent_def.widened", None) && !stop_class("agent_def.available", None) && !stop_class("agent_def.run", None));
         assert!(!stop_class("agent_def.moved", None) && !stop_class("agent_def", None), "no other kind of the family is a stop");
     }
 

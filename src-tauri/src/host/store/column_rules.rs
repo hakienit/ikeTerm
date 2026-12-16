@@ -74,6 +74,13 @@ pub(in crate::host) const RULE_CAP: &str = "the rule has used its runs of the ho
 pub(in crate::host) const RULE_FOLDER: &str = "a run still works in the folder";
 pub(in crate::host) const RULE_REVOKED: &str = "the rule is not approved as it is";
 
+/// The two words a column rule stores when a start is refused because of an agent's definition (V2-2, AC71): not available (draft, configured,
+/// paused, terminated, unreadable), and over the ceiling (the request outside it, or a model the Grant refuses). A rule never carries `agents`, so an
+/// unreadable repo agent file cannot make `agent_ceiling` for a rule. Read from a typed error, never from a localised text, which names the Role
+/// and so can never match. Today's card shows its generic line for them: no `src/` change.
+pub(in crate::host) const RULE_AGENT_OFF: &str = "agent_off";
+pub(in crate::host) const RULE_AGENT_CEILING: &str = "agent_ceiling";
+
 /// The reason word of a refusal text of `rule_expect_in`; `Some("")` for `RULE_MOVED` (no line), `None` for any other text.
 pub(in crate::host) fn rule_word(text: &str) -> Option<&'static str> {
     [(RULE_MOVED, ""), (RULE_GATE, "item_gate"), (RULE_GIVEN, "given"), (RULE_BUSY, "item_busy"), (RULE_CAP, "hour_cap"), (RULE_FOLDER, "folder_busy"), (RULE_REVOKED, "void")].into_iter().find(|(t, _)| *t == text).map(|(_, w)| w)
@@ -539,7 +546,7 @@ mod tests {
         fn start(&self, e: &RuleExpect) -> Result<WorkflowRun, String> {
             let by = format!("rule:{}", self.rule.id);
             let n = NewRun { workflow_id: "wf-1", name: "n", snapshot: "{}", task_id: &self.task, ticket: "VIEC-1", decided_by: &by, origin: None, settings: "{}", stages: &[] };
-            self.s.wfrun_create_linked(&n, Some(&RunItemLink { item: &self.item, by: &by, decider_id: &self.rule.id, rule: Some(e) }), &Signer::test())
+            self.s.wfrun_create_linked(&n, Some(&RunItemLink { item: &self.item, by: &by, decider_id: &self.rule.id, rule: Some(e) }), &[], &Signer::test())
         }
     }
 
@@ -691,6 +698,9 @@ mod tests {
         assert_eq!(texts.iter().collect::<std::collections::HashSet<_>>().len(), 7);
         assert_eq!(texts.map(rule_word), [Some(""), Some("item_gate"), Some("given"), Some("item_busy"), Some("hour_cap"), Some("folder_busy"), Some("void")]);
         assert_eq!(rule_word("a text of something else"), None);
+        // V2-2 (AC71): the two words of a refusal for an agent's definition are words of their own, and no fixed text of the store maps to them
+        assert_eq!((RULE_AGENT_OFF, RULE_AGENT_CEILING), ("agent_off", "agent_ceiling"));
+        assert!(texts.iter().all(|t| rule_word(t) != Some(RULE_AGENT_OFF) && rule_word(t) != Some(RULE_AGENT_CEILING)));
         let w = world("expect-order");
         let busy = w.s.task_create(&NewTask { title: "x".into(), prompt: "p".into(), cwd: "/tmp/r".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap().id;
         w.seed_run("wr-1", "rule:cr-x", &busy, false);

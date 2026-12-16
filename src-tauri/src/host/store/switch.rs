@@ -696,7 +696,7 @@ mod tests {
         s.set_stopped_for_tests(true);
         assert!(s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k).unwrap().ended);
         assert_eq!(s.wfrun_get(&a.id).unwrap().unwrap().end_reason.as_deref(), Some("stop"));
-        assert!(s.wfrun_resume(&a.id, &[RunState::Cancelled], &[], "desktop", &k).unwrap());
+        assert!(s.wfrun_resume(&a.id, &[RunState::Cancelled], &[], "desktop", &[], &k).unwrap());
         let got = s.wfrun_get(&a.id).unwrap().unwrap();
         assert_eq!((got.state, got.end_reason, got.decided_by.as_str()), (RunState::Running, None, "rule:x"), "the decider is never rewritten");
         let _ = std::fs::remove_dir_all(&d);

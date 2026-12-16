@@ -21,6 +21,8 @@
 use super::*;
 use crate::host::audit::Class;
 use crate::host::runtime::cut_text;
+use crate::host::ceiling;
+use crate::host::runtime::claude;
 use crate::host::steprun::{self, StepResult};
 use crate::host::store::{StopMark, STOP_REASON};
 use super::column_rules::RuleLink;
@@ -69,6 +71,9 @@ pub(super) struct RunCtx {
     extension: Option<String>,
     /// The Tasks a resumed run runs again (`wfrun_resume`): each gets a new Execution once, then leaves the set.
     retry: std::collections::BTreeSet<String>,
+    /// Role id to what the run was built from (V2-2): the definition read at the start, or none when the Role had no record. One entry for each Role
+    /// the run will launch; a Role missing from it fails its step (AC76). No step of the run reads a definition again (AC55).
+    pub(super) defs: BTreeMap<String, AgentPin>,
 }
 
 impl RunCtx {
@@ -86,6 +91,29 @@ impl RunCtx {
             limits: self.limits.clone(),
             ..Default::default()
         }
+    }
+
+    /// The request of the step of `role_id` as the step will make it: the run's settings, the repo agent of the Role, the extension's MCP servers
+    /// and the Role's own model and effort (the start, `launch_task`, the resume and both rule approvals use it, so a check never judges a different
+    /// request from the one the step runs).
+    pub(super) fn step_start(&self, task: &str, role_id: &str) -> ExecutionStart {
+        let mut start = self.start_for(task);
+        start.agent = self.agents.get(role_id).cloned();
+        // the extension's MCP servers of the role: approved with the extension, so their tools need no asking in a headless step
+        if let Some((cfg, names)) = self.mcp.get(role_id) {
+            start.mcp_config = Some(cfg.clone());
+            let p = start.permissions.get_or_insert_with(Default::default);
+            p.allow.extend(names.iter().map(|n| format!("mcp__{n}")));
+        }
+        // a role's own model holds when the run names none and no repo agent stands for the role
+        if start.model.is_none() && start.agent.is_none() {
+            start.model = self.roles.iter().find(|r| r.id == role_id).and_then(|r| r.model.clone());
+        }
+        // the same for effort: the run's choice holds over a role's, and a bound repo agent keeps its own
+        if start.effort.is_none() && start.agent.is_none() {
+            start.effort = self.roles.iter().find(|r| r.id == role_id).and_then(|r| r.effort.clone());
+        }
+        start
     }
 
     fn start_for(&self, task: &str) -> ExecutionStart {
@@ -166,19 +194,19 @@ impl Tasks {
         if client != CLIENT_DESKTOP {
             return Err(err(ErrorCode::Forbidden, "a workflow is started by the Desktop"));
         }
-        self.wfrun_start_by(a, &Decider::by(client))
+        self.wfrun_start_by(a, &Decider::by(client)).map_err(ErrorBody::from)
     }
 
     /// Everything of `wfrun.start` but the check of the client: the extension, Grant, env and path checks are here, so every way to start a run
     /// has them. `by` is who decided: `desktop`, or the channel (`discord`) the user approved on, with a code the host checked; with the queue
     /// the run waited in, if it did. The run's Tasks are decided as the run is (IKE-223).
-    pub(super) fn wfrun_start_by(&self, a: &WfRunStart, by: &Decider) -> Result<WorkflowRun, ErrorBody> {
+    pub(super) fn wfrun_start_by(&self, a: &WfRunStart, by: &Decider) -> Result<WorkflowRun, StartError> {
         self.wfrun_start_with(a, by, None)
     }
 
     /// `wfrun_start_by` with the record's `Signer` already taken by a caller that holds a lock of its own (the extension's `started_by`): the key
     /// store is then not asked again under that lock.
-    pub(super) fn wfrun_start_with(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>) -> Result<WorkflowRun, ErrorBody> {
+    pub(super) fn wfrun_start_with(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>) -> Result<WorkflowRun, StartError> {
         self.wfrun_start_in(a, by, signer, None, None)
     }
 
@@ -187,7 +215,7 @@ impl Tasks {
     pub fn wfrun_start_item(&self, a: &WfRunStart, by: &ItemDecider) -> Result<WorkflowRun, ErrorBody> {
         self.item_check(by, false)?;
         super::items::id_ok(a.item.as_deref().unwrap_or(""))?;
-        self.wfrun_start_in(a, &Decider::by(by.by()), None, Some(StartLink::Desktop(by)), None)
+        self.wfrun_start_in(a, &Decider::by(by.by()), None, Some(StartLink::Desktop(by)), None).map_err(ErrorBody::from)
     }
 
     /// The one start of a run. `link` is the Desktop that gave a Việc, or the column rule whose move this is: only then may `a.item` be set. Every
@@ -195,13 +223,13 @@ impl Tasks {
     /// place. A rule's link is for the one Việc its trigger names, and holds only if the rule's compare does (see below and `rule_expect_in`).
     /// `bound` is the content a monitor rule was approved on (V2-1, AC36): the run is refused unless the workflow and roles it is built from hash to it,
     /// as a column rule's link is (its own content); every other start passes none.
-    pub(super) fn wfrun_start_in(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>, link: Option<StartLink<'_>>, bound: Option<&str>) -> Result<WorkflowRun, ErrorBody> {
+    pub(super) fn wfrun_start_in(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>, link: Option<StartLink<'_>>, bound: Option<&str>) -> Result<WorkflowRun, StartError> {
         let item = match (a.item.as_deref(), link.as_ref()) {
             (None, None) => None,
-            (Some(i), Some(StartLink::Rule(r))) if r.expect().item != i => return Err(err(ErrorCode::Forbidden, crate::lang::tr("quy tắc cột chỉ giao Việc đã kích hoạt nó", "a column rule gives only the Việc that triggered it"))),
+            (Some(i), Some(StartLink::Rule(r))) if r.expect().item != i => return Err(StartError::from(err(ErrorCode::Forbidden, crate::lang::tr("quy tắc cột chỉ giao Việc đã kích hoạt nó", "a column rule gives only the Việc that triggered it")))),
             (Some(i), Some(l)) => Some((i, l)),
-            (Some(_), None) => return Err(err(ErrorCode::Forbidden, crate::lang::tr("chỉ Desktop đã được chấp nhận mới giao được Việc", "only an accepted Desktop may give a Việc"))),
-            (None, Some(_)) => return Err(bad("a start that links names a Việc")),
+            (Some(_), None) => return Err(StartError::from(err(ErrorCode::Forbidden, crate::lang::tr("chỉ Desktop đã được chấp nhận mới giao được Việc", "only an accepted Desktop may give a Việc")))),
+            (None, Some(_)) => return Err(StartError::from(bad("a start that links names a Việc"))),
         };
         self.refuse_unattended(&by.by, "workflow run")?;
         // The record's key, after the fence check and before anything is made (docs/v1-2-audit-spec.md 9.9): a start is refused while the record
@@ -211,23 +239,28 @@ impl Tasks {
             None => self.audit_signer(Class::Refused)?,
         };
         if self.host.is_stopping() {
-            return Err(err(ErrorCode::HostStopping, "the host is stopping"));
+            return Err(StartError::from(err(ErrorCode::HostStopping, "the host is stopping")));
         }
         let workflow = self.workflow_get(&a.workflow)?;
         let job = a.task.trim();
         if job.is_empty() || job.len() > TASK_MAX {
-            return Err(bad(format!("the task is 1 to {TASK_MAX} bytes")));
+            return Err(StartError::from(bad(format!("the task is 1 to {TASK_MAX} bytes"))));
         }
         let ticket = a.ticket.trim();
         if ticket.len() > TICKET_MAX || ticket.chars().any(|c| c.is_control()) {
-            return Err(bad(format!("the ticket is one line of up to {TICKET_MAX} bytes")));
+            return Err(StartError::from(bad(format!("the ticket is one line of up to {TICKET_MAX} bytes"))));
         }
         let path = std::path::Path::new(&a.cwd);
         if a.cwd.is_empty() || a.cwd.len() > 4096 || !path.is_absolute() || path.components().any(|x| matches!(x, std::path::Component::ParentDir)) {
-            return Err(bad("the folder of the steps is an absolute path without .. (at most 4096 bytes)"));
+            return Err(StartError::from(bad("the folder of the steps is an absolute path without .. (at most 4096 bytes)")));
         }
-        let used = wf::roles_used(&workflow);
-        let roles: Vec<Role> = self.store.wf_roles().map_err(from_store)?.into_iter().filter(|r| used.contains(&r.id)).collect();
+        // The one read of the definitions (V2-2, 14.3): for every start, by hand included. A read that fails refuses the start; it is never "no
+        // definition" (AC45). The same read is hashed for a rule's compare, checked for availability, composed with the request, written into the
+        // snapshot, recorded on each Execution and turned into the flags of each process (AC55).
+        let read = match self.start_read(&workflow) {
+            Ok(r) => r,
+            Err(r) => return Err(self.def_refusal(&r, &workflow.id, &by.by)),
+        };
         // S2 (V1-8): what a column rule runs is what its owner approved: the workflow and roles this run is built from (its snapshot is taken from these
         // very values) must hash to the approved content, so a library change after the approval never reaches the run.
         let approved = match item {
@@ -236,11 +269,17 @@ impl Tasks {
         };
         // an approval that bound no content (an empty one) never holds: the same fail-closed reading as a content that could not be hashed
         if let Some(want) = approved
-            && (want.is_empty() || self.content_now(&workflow, &roles).0 != want)
+            && (want.is_empty() || read.hash != want)
         {
-            return Err(err(ErrorCode::Exists, crate::host::store::RULE_REVOKED));
+            return Err(StartError::from(err(ErrorCode::Exists, crate::host::store::RULE_REVOKED)));
         }
-        let ctx = self.run_ctx(a, workflow.clone(), roles, job, ticket)?;
+        let used = wf::roles_used(&workflow);
+        let now: BTreeMap<String, Option<AgentNow>> = used.iter().map(|r| (r.clone(), read.now.get(r).cloned())).collect();
+        let ctx = match self.run_ctx(a, workflow.clone(), read.roles, job, ticket, &now, &used, At::Start) {
+            Ok(c) => c,
+            Err(CtxError::Body(e)) => return Err(e.into()),
+            Err(CtxError::Refused(r)) => return Err(self.def_refusal(&r, &workflow.id, &by.by)),
+        };
         if let Some(g) = &a.grant {
             grant::validate(g).map_err(|m| bad(format!("the grant is not sound: {m}")))?;
         }
@@ -257,7 +296,7 @@ impl Tasks {
             // starts are serialized here, and the second meets the first's run in the hour's count or the folder.
             Some((i, StartLink::Rule(r))) => {
                 if let Some(text) = self.store.rule_expect(r.expect()).map_err(from_store)? {
-                    return Err(err(ErrorCode::Exists, text));
+                    return Err(StartError::from(err(ErrorCode::Exists, text)));
                 }
                 self.item_start_gate(i).map_err(|_| err(ErrorCode::Exists, crate::host::store::RULE_GATE))?;
             }
@@ -270,16 +309,35 @@ impl Tasks {
         if let Some(f) = self.column_rules.after_root.lock().unwrap_or_else(|e| e.into_inner()).take() {
             f();
         }
-        // What can be checked now is, so that a run that could never start is not made: the steps compose with the Grant.
+        // What can be checked now is, so that a run that could never start is not made: the steps compose with the Grant. A Role with no record is
+        // sampled as it always was; a Role with a definition by the request its step will make after the ceiling, so a model the ceiling sets that the
+        // Grant refuses refuses the start and not a step later (AC53).
         if let Some(g) = &root.grant {
-            let sample = ctx.start_for(&root.id);
-            if let Err(m) = grant::compose(&root, g, &sample, &ctx.runtime, RunMode::Headless) {
-                drop(held.take());
-                let _ = self.cancel_task(&root.id);
-                return Err(bad(format!("the steps would not be allowed by the grant: {m}")));
+            let mut samples: Vec<ExecutionStart> = vec![];
+            if ctx.defs.is_empty() || ctx.defs.values().any(|p| p.def.is_none()) {
+                samples.push(ctx.start_for(&root.id));
+            }
+            for d in ctx.defs.values().filter_map(|p| p.def.as_ref().map(|d| (&p.role, d))) {
+                if let Ok(out) = ceiling::within(&d.1.limits, &ctx.step_start(&root.id, d.0), &ctx.runtime, RunMode::Headless) {
+                    samples.push(out);
+                }
+            }
+            for sample in &samples {
+                if let Err(m) = grant::compose(&root, g, sample, &ctx.runtime, RunMode::Headless) {
+                    drop(held.take());
+                    let _ = self.cancel_task(&root.id);
+                    return Err(StartError::from(bad(format!("the steps would not be allowed by the grant: {m}"))));
+                }
             }
         }
-        let snapshot = serde_json::to_string(&json!({ "workflow": ctx.workflow, "roles": ctx.roles })).map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+        // the definitions the run was built from go into the snapshot only when there are some: with none the bytes are what they always were (AC39)
+        let mut snap = json!({ "workflow": ctx.workflow, "roles": ctx.roles });
+        let kept: BTreeMap<&String, Value> = ctx.defs.values().filter_map(|p| p.def.as_ref().map(|d| (&p.role, json!({ "version": d.version, "limits": d.limits })))).collect();
+        if !kept.is_empty() {
+            snap["agents"] = json!(kept);
+        }
+        let snapshot = serde_json::to_string(&snap).map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+        let defs: Vec<AgentPin> = ctx.defs.values().cloned().collect();
         let stages: Vec<crate::host::store::RunStageSeed> = workflow
             .stages
             .iter()
@@ -302,12 +360,16 @@ impl Tasks {
             // the link is the rule's: its `by` is `rule:<id>` and its decider id the rule id
             StartLink::Rule(r) => crate::host::store::RunItemLink { item: i, by: &by.by, decider_id: &r.expect().rule, rule: Some(r.expect()) },
         });
-        let run = match self.store.wfrun_create_linked(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }, link_row.as_ref(), &signer) {
+        let run = match self.store.wfrun_create_linked(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }, link_row.as_ref(), &defs, &signer) {
             Ok(r) => r,
             Err(e) => {
                 drop(held.take());
                 let _ = self.cancel_task(&root.id);
-                return Err(from_store(e));
+                // a definition that changed between the read and the run's transaction: the root is made and is cancelled, as every refusal there is
+                if e == crate::host::store::DEF_CHANGED {
+                    return Err(self.def_refusal(&Refusal::changed(None), &workflow.id, &by.by));
+                }
+                return Err(StartError::from(from_store(e)));
             }
         };
         drop(held.take());
@@ -328,16 +390,21 @@ impl Tasks {
 
     /// How the steps of a run go, checked: against the extension the workflow came with as it is now (Phase 6, G1), and the runtime, effort
     /// and agents asked for. For a start and for a run that goes on.
-    fn run_ctx(&self, a: &WfRunStart, workflow: Workflow, roles: Vec<Role>, job: &str, ticket: &str) -> Result<RunCtx, ErrorBody> {
+    ///
+    /// V2-2 (14.1 decision 13): the start read `now` (one entry for each Role in `check`, none for a Role with no record) is a required argument, and
+    /// the check of the definitions is the last thing it does, so the map of pins it leaves in `ctx.defs` is what every step runs from and a run is
+    /// never built without the check. `cwd` is `a.cwd`: the folder the words of the request are judged against.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_ctx(&self, a: &WfRunStart, workflow: Workflow, roles: Vec<Role>, job: &str, ticket: &str, now: &BTreeMap<String, Option<AgentNow>>, check: &[String], at: At) -> Result<RunCtx, CtxError> {
         // a workflow that came with an extension runs within what the user approved for it
         let ext = self.store.extensions().map_err(from_store)?.into_iter().find(|e| e.workflows.contains(&workflow.id));
         if let Some(ext) = &ext {
             wf::within_extension(a.permissions.as_ref(), &ext.permissions).map_err(|e| err(ErrorCode::Forbidden, e))?;
             if a.grant.is_some() {
-                return Err(err(ErrorCode::Forbidden, "an extension's workflow runs under the permissions approved for it, not a Grant"));
+                return Err(err(ErrorCode::Forbidden, "an extension's workflow runs under the permissions approved for it, not a Grant").into());
             }
             if let Some(k) = a.env.keys().find(|k| !ext.permissions.env.contains(k)) {
-                return Err(err(ErrorCode::Forbidden, format!("the extension did not ask for the variable {k}")));
+                return Err(err(ErrorCode::Forbidden, format!("the extension did not ask for the variable {k}")).into());
             }
         }
         // the MCP servers of the extension, for the steps of a role that names them (G2)
@@ -348,7 +415,7 @@ impl Tasks {
                 roles.iter().filter_map(|r| wf::step_mcp_config(&e.mcp, r).map(|c| (r.id.clone(), (c, names(r))))).collect()
             })
             .unwrap_or_default();
-        let ctx = RunCtx {
+        let mut ctx = RunCtx {
             mcp,
             runtime: a.runtime.clone().unwrap_or_else(|| "claude".into()),
             model: a.model.clone(),
@@ -366,20 +433,70 @@ impl Tasks {
             ticket: ticket.to_string(),
             extension: ext.map(|e| e.id),
             retry: Default::default(),
+            defs: BTreeMap::new(),
         };
         if ctx.runtime == "terminal" || self.registry.caps(&ctx.runtime).is_none() {
-            return Err(bad(format!("no runtime {} to run the steps on", ctx.runtime)));
+            return Err(bad(format!("no runtime {} to run the steps on", ctx.runtime)).into());
         }
         if a.effort.as_deref().is_some_and(|e| e.is_empty() || e.len() > 20 || !e.chars().all(|c| c.is_ascii_alphanumeric())) {
-            return Err(bad("the effort is one plain word"));
+            return Err(bad("the effort is one plain word").into());
         }
         if a.agents.len() > wf::ROLES_MAX || a.agents.iter().any(|(r, n)| !wf::plain_id(r) || !wf::plain_word(n)) {
-            return Err(bad("an agent is one plain word, for a role id"));
+            return Err(bad("an agent is one plain word, for a role id").into());
         }
         if !a.agents.is_empty() && !matches!(ctx.runtime.as_str(), "claude" | "fake") {
-            return Err(bad(format!("the {} runtime does not work as a repo agent", ctx.runtime)));
+            return Err(bad(format!("the {} runtime does not work as a repo agent", ctx.runtime)).into());
         }
+        ctx.defs = self.agents_check(&ctx, now, check, &a.cwd, at).map_err(CtxError::Refused)?;
         Ok(ctx)
+    }
+
+    /// The ceiling check of a rule at its approval (V2-2, AC52): the rule's request, built as its start builds it, composed with the ceiling of each
+    /// Role of its workflow that is available, on the one read the approval stores. A definition that is not available does not refuse an approval
+    /// (the start does); the look of a monitor before a start composes at `At::Start`, with the availability. An error of `run_ctx` that is not about a definition is not judged earlier than today: the check is skipped.
+    pub(super) fn rule_check(&self, w: &Workflow, read: &StartRead, start: &WfRunStart, at: At) -> Result<(), Refusal> {
+        let used = wf::roles_used(w);
+        let now: BTreeMap<String, Option<AgentNow>> = used.iter().map(|r| (r.clone(), read.now.get(r).cloned())).collect();
+        match self.run_ctx(start, w.clone(), read.roles.clone(), "", "", &now, &used, at) {
+            Err(CtxError::Refused(r)) => Err(r),
+            _ => Ok(()),
+        }
+    }
+
+    /// The check of the definitions of the Roles in `roles` against the request each step will make (V2-2, 14.4), from the one start read `now`:
+    /// availability (a start needs `available`; an approval composes only an available record), then the ceiling (`ceiling::within`), then the words
+    /// of what the process would be given (`claude::check_request`, with the folder `cwd`), then the bound repo agent. The first refusal refuses the
+    /// whole workflow (D24). What comes back is one pin for each Role: its definition, or none for a Role with no record. Called by `run_ctx` only.
+    fn agents_check(&self, ctx: &RunCtx, now: &BTreeMap<String, Option<AgentNow>>, roles: &[String], cwd: &str, at: At) -> Result<BTreeMap<String, AgentPin>, Refusal> {
+        let mut pins = BTreeMap::new();
+        for role in roles {
+            // a Role the read does not hold is unreadable, never "no definition"
+            let Some(entry) = now.get(role) else { return Err(Refusal::unreadable(Some(role))) };
+            let Some(n) = entry else {
+                pins.insert(role.clone(), AgentPin { role: role.clone(), def: None });
+                continue;
+            };
+            if n.state != AgentState::Available {
+                if at == At::Approval {
+                    continue;
+                }
+                return Err(Refusal::state(role, n.version, n.state));
+            }
+            let out = ceiling::within(&n.limits, &ctx.step_start("", role), &ctx.runtime, RunMode::Headless).map_err(|o| Refusal::ceiling(role, n.version, o))?;
+            if ctx.runtime == "claude" {
+                let real = std::fs::canonicalize(cwd).unwrap_or_else(|_| std::path::PathBuf::from(cwd));
+                let p = out.permissions.clone().unwrap_or_default();
+                claude::check_request(out.model.as_deref(), p.mode.as_deref(), &p.allow, &p.deny, Some((std::path::Path::new(cwd), &real))).map_err(|e| Refusal::from_check(role, Some(n.version), e))?;
+                // a repo agent bound to the Role must be one the host reads, and a ceiling's model is not set beside it (14.1 decision 11)
+                if let Some(name) = ctx.agents.get(role)
+                    && (n.limits.ceiling.model.is_some() || claude::agentfile::inline_pinned(cwd, name).is_none())
+                {
+                    return Err(Refusal::agent_file(role, n.version));
+                }
+            }
+            pins.insert(role.clone(), AgentPin { role: role.clone(), def: Some(PinnedDef { version: n.version, ran: n.version, hash: n.hash.clone(), limits: n.limits.clone() }) });
+        }
+        Ok(pins)
     }
 
     /// The user lets a run that failed or was cancelled go on (IKE-233), from the Desktop only. The stages that succeeded stand; from the
@@ -423,6 +540,9 @@ impl Tasks {
         struct Kept {
             workflow: Workflow,
             roles: Vec<Role>,
+            /// The definitions the run was built from (V2-2); absent in a run made before, or with none.
+            #[serde(default)]
+            agents: BTreeMap<String, KeptAgent>,
         }
         let kept: Kept = serde_json::from_str(&self.store.wfrun_snapshot(id).map_err(from_store)?).map_err(|_| bad("the workflow this run kept cannot be read: start it again"))?;
         let root = self.task(&run.task_id)?;
@@ -440,7 +560,35 @@ impl Tasks {
             max_parallel: s.max_parallel,
             ..Default::default()
         };
-        let mut ctx = self.run_ctx(&a, kept.workflow, kept.roles, &a.task, &a.ticket)?;
+        // A resume is a start (AC44): the definitions of the Roles of the stages that run again are read once, and the run goes on only when each is as
+        // it began, or still has none. The check composes the limits the run kept; the Executions it makes record the version the run began under.
+        let again: Vec<String> = {
+            let ids: Vec<&String> = run.stages[si..].iter().map(|st| &st.id).collect();
+            let stages = kept.workflow.stages.iter().filter(|st| ids.contains(&&st.id));
+            let mut roles: Vec<String> = vec![];
+            for r in stages.flat_map(|st| st.steps.iter().map(|p| &p.role).chain(st.fix_loop.iter().map(|f| &f.fixer))) {
+                if !roles.contains(r) {
+                    roles.push(r.clone());
+                }
+            }
+            roles
+        };
+        let wid = kept.workflow.id.clone();
+        let now = match self.resume_read(&again, &kept.agents) {
+            Ok(n) => n,
+            Err(r) => return Err(self.def_refusal(&r, &wid, CLIENT_DESKTOP).into()),
+        };
+        let began: BTreeMap<String, u32> = kept.agents.iter().map(|(r, k)| (r.clone(), k.version)).collect();
+        let mut ctx = match self.run_ctx(&a, kept.workflow, kept.roles, &a.task, &a.ticket, &now, &again, At::Start) {
+            Ok(c) => c,
+            Err(CtxError::Body(e)) => return Err(e),
+            Err(CtxError::Refused(r)) => return Err(self.def_refusal(&r, &wid, CLIENT_DESKTOP).into()),
+        };
+        for p in ctx.defs.values_mut() {
+            if let Some(d) = p.def.as_mut() {
+                d.ran = began.get(&p.role).copied().unwrap_or(d.version);
+            }
+        }
         if ctx.extension != s.extension {
             return Err(err(ErrorCode::Forbidden, "the extension this workflow came with is not there as it was: start the run again"));
         }
@@ -460,7 +608,13 @@ impl Tasks {
             }
         }
         let stages: Vec<String> = run.stages[si..].iter().map(|st| st.id.clone()).collect();
-        if !self.store.wfrun_resume(id, &[WfState::Failed, WfState::Cancelled], &stages, client, &signer).map_err(from_store)? {
+        let defs: Vec<AgentPin> = ctx.defs.values().cloned().collect();
+        let resumed = match self.store.wfrun_resume(id, &[WfState::Failed, WfState::Cancelled], &stages, client, &defs, &signer) {
+            Ok(done) => done,
+            Err(e) if e == crate::host::store::DEF_CHANGED => return Err(self.def_refusal(&Refusal::changed(None), &wid, CLIENT_DESKTOP).into()),
+            Err(e) => return Err(from_store(e)),
+        };
+        if !resumed {
             return Err(err(ErrorCode::Exists, format!("run {id} is going already")));
         }
         self.audit_flush(&signer);
@@ -1136,6 +1290,17 @@ impl Tasks {
         if let Err(e) = self.item_start_refusal(&root.id) {
             return Launch::Failed(cut_text(&e.message, NOTE_MAX));
         }
+        // the run's map fails closed (AC76): a Role it does not hold is never read as "no definition"
+        let Some(pin) = ctx.defs.get(role_id) else { return Launch::Failed(cut_text(&Refusal::unreadable(Some(role_id)).text(), NOTE_MAX)) };
+        // the one compose of the step, as at the start, before any Task is made: what the ceiling leaves of the request is what the step runs with
+        // (the Task id is put on it below), and a step that would be refused makes no row of `tasks`
+        let composed = match &pin.def {
+            Some(d) => match ceiling::within(&d.limits, &ctx.step_start("", role_id), &ctx.runtime, RunMode::Headless) {
+                Ok(out) => Some(out),
+                Err(o) => return Launch::Failed(cut_text(&Refusal::ceiling(role_id, d.version, o).text(), NOTE_MAX)),
+            },
+            None => None,
+        };
         let round = stage.round;
         let child = match self.store.task_of_run_step(&run.id, &stage.id, step_id, round) {
             Ok(Some(t)) => t,
@@ -1174,23 +1339,9 @@ impl Tasks {
         if child.desired == TaskDesired::Cancelled {
             return Launch::Failed("the task of the step was cancelled".into());
         }
-        let mut start = ctx.start_for(&child.id);
-        start.agent = ctx.agents.get(role_id).cloned();
-        // the extension's MCP servers of the role: approved with the extension, so their tools need no asking in a headless step
-        if let Some((cfg, names)) = ctx.mcp.get(role_id) {
-            start.mcp_config = Some(cfg.clone());
-            let p = start.permissions.get_or_insert_with(Default::default);
-            p.allow.extend(names.iter().map(|n| format!("mcp__{n}")));
-        }
-        // a role's own model holds when the run names none and no repo agent stands for the role
-        if start.model.is_none() && start.agent.is_none() {
-            start.model = ctx.roles.iter().find(|r| r.id == role_id).and_then(|r| r.model.clone());
-        }
-        // the same for effort: the run's choice holds over a role's, and a bound repo agent keeps its own
-        if start.effort.is_none() && start.agent.is_none() {
-            start.effort = ctx.roles.iter().find(|r| r.id == role_id).and_then(|r| r.effort.clone());
-        }
-        let started = self.start_run(&start, &ctx.runtime, Purpose::Step);
+        let mut start = composed.unwrap_or_else(|| ctx.step_start(&child.id, role_id));
+        start.task = child.id.clone();
+        let started = self.start_run(&start, &ctx.runtime, Purpose::Step, Some(pin));
         // V1-7: the kill switch's refusal is a wait and not a failure (the sweep ends the run, or re-arm goes on with it); a refusal because the
         // state could not be read is a wait too, with a delayed kick. Read before the text is cut.
         let cause = started.as_ref().err().and_then(|e| stop_cause(&e.message));

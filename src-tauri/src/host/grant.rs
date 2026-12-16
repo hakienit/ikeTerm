@@ -161,7 +161,7 @@ pub fn compose(task: &Task, g: &Grant, a: &ExecutionStart, runtime: &str, mode: 
         cut
     };
     let model = match (&g.model, &a.model) {
-        (Some(m), Some(x)) if m != x => return Err(format!("the model {x} is outside the grant of task {}", task.id)),
+        (Some(m), Some(x)) if m != x => return Err(format!("the model of the run is outside the grant of task {}", task.id)),
         (Some(m), _) => Some(m.clone()),
         (None, x) => x.clone(),
     };

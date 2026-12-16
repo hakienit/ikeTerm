@@ -337,8 +337,11 @@ pub fn build(launcher: &Launcher, req: &RunRequest) -> Result<CommandSpec, Runti
     if let Some(agent) = &req.agent {
         plain(agent, "an agent name", 100)?;
         // the repo's own agent file is read by the host (see `agentfile`): `--agent` alone would not find it under `--setting-sources user`
-        if let Some(json) = agentfile::inline(&req.cwd, agent) {
-            args.extend(["--agents".into(), json]);
+        match if req.pinned { agentfile::inline_pinned(&req.cwd, agent) } else { agentfile::inline(&req.cwd, agent) } {
+            Some(json) => args.extend(["--agents".into(), json]),
+            // a step of a Role with a definition never runs an agent no layer saw (14.1 decision 11): the file may have been deleted after the start
+            None if req.pinned => return Err(RuntimeError::Invalid(crate::lang::tr("agent của repo gắn với Role này không đọc được tệp; lần chạy không bắt đầu", "the repo agent bound to this Role cannot be read from its file; the run does not start"))),
+            None => {}
         }
         args.extend(["--agent".into(), agent.clone()]);
     }
@@ -971,7 +974,7 @@ fn drop_go(go: &Option<PathBuf>) {
 }
 
 pub mod interactive;
-mod agentfile;
+pub mod agentfile;
 pub mod envallow;
 pub mod sandbox;
 #[cfg(test)]

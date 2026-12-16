@@ -1,7 +1,7 @@
 //! The host's own monitors (IKE-209, docs/monitor-host-spec.md): the Desktop saves a monitor with the fetch it built; the host runs that
 //! fetch on its interval or its cron, even with the app closed, reads it (`monitor_parse.rs`), and proposes what changed into its queue.
 //! A monitor is a command run on a schedule outside the sandbox: only a proven Desktop saves, runs or deletes one.
-use super::{err, from_store, Tasks};
+use super::{err, from_store, At, Reason, Tasks};
 use crate::host::monitor_parse::{diff, Change, Item, Kind, Snapshot};
 use crate::host::store::{Decider, Owner, MONITOR_PREFIX};
 use crate::host::runtime::claude::sandbox;
@@ -46,6 +46,8 @@ pub struct Monitors {
     pub(super) hooks: super::webhook::Hooks,
     /// The workflow a rule was found void on, by monitor (IKE-225): logged once each, not on every list.
     void_seen: Mutex<std::collections::HashMap<String, String>>,
+    /// The `(Role, reason word, version)` a rule's start was last found refused on, by monitor (V2-2, AC65): the event is written once for each change.
+    refused_seen: Mutex<std::collections::HashMap<String, super::agent_defs::SeenKey>>,
     /// Tests: run once by `rule_start` in the wait for the audit key, to change a Role or a definition in that window (V2-1, AC36).
     #[cfg(test)]
     pub(super) in_wait: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -217,13 +219,19 @@ fn check_fetch(m: &HostMonitor) -> Result<(), ErrorBody> {
     Ok(())
 }
 
+/// What a rule's run is started with: one function for the start and the approval's ceiling check, so the check judges the very request the start makes.
+/// It carries no `agents` (no bound repo agent): AC74, the repo agent the host cannot inline, cannot be judged at the approval, only at a start that names one.
+fn rule_start_args(m: &HostMonitor, rule: &MonitorRule, task: &str, ticket: &str) -> WfRunStart {
+    WfRunStart { workflow: m.workflow.clone(), task: task.into(), ticket: ticket.into(), cwd: m.repo.clone(), permissions: rule.permissions.clone(), limits: rule.limits.clone(), model: rule.model.clone(), effort: rule.effort.clone(), ..Default::default() }
+}
+
 /// What a rule is approved on: the whole monitor but its name, whether it is on, how often it runs, and what the host keeps of it. A
 /// field added later is bound too.
 fn rule_hash(m: &HostMonitor) -> String {
     let mut v = serde_json::to_value(m).unwrap_or_default();
     if let Some(o) = v.as_object_mut() {
         // a webhook only wakes the monitor sooner: what it does when it runs is the same
-        for k in ["name", "on", "everySec", "lastRun", "lastError", "createdAt", "ruleHash", "ruleOn", "ruleContent", "ruleVoid", "webhook", "webhookSecret", "webhookPort", "webhookError", "webhookAt", "webhookRefused"] {
+        for k in ["name", "on", "everySec", "lastRun", "lastError", "createdAt", "ruleHash", "ruleOn", "ruleContent", "ruleVoid", "webhook", "webhookSecret", "webhookPort", "webhookError", "webhookAt", "webhookRefused", "approvalHash"] {
             o.remove(k);
         }
         // in key order, whatever order the map gives them in
@@ -236,15 +244,20 @@ impl Tasks {
     /// What a rule's runs do beyond the monitor (IKE-225): its workflow and the roles the workflow takes, hashed. Files a role only names
     /// (skills, a repo's agents) are read as a step runs and are not bound. A workflow the host cannot read hashes as none.
     pub(super) fn rule_content(&self, workflow: &str) -> String {
+        // one hasher: the very read a start makes, so the approval, the void and the start can never disagree; a read that fails hashes none
         let Ok(w) = self.workflow_get(workflow) else { return String::new() };
-        let used = crate::host::workflow::roles_used(&w);
-        let roles: Vec<_> = self.store.wf_roles().unwrap_or_default().into_iter().filter(|r| used.contains(&r.id)).collect();
-        self.content_now(&w, &roles).0
+        self.start_read(&w).map(|r| r.hash).unwrap_or_default()
     }
 
     /// Why an approved rule no longer holds: `monitor` once the monitor changed, `workflow` once its workflow or a role did. The first
     /// time a workflow is found changed, it is logged.
     fn rule_void(&self, m: &HostMonitor) -> Option<&'static str> {
+        m.rule.as_ref()?;
+        self.rule_void_with(m, || self.rule_content(&m.workflow))
+    }
+
+    /// `rule_void` with the content read by the caller, so a list reads the content of a monitor once for the void and the approval hash (R8).
+    fn rule_void_with(&self, m: &HostMonitor, content: impl FnOnce() -> String) -> Option<&'static str> {
         m.rule.as_ref()?;
         // V1-7: voided because the host became fenced; the host's own mark (`fence_void`), stored, healed only by an approval
         if m.rule_void.as_deref() == Some("fence") {
@@ -255,7 +268,7 @@ impl Tasks {
         }
         // approved before rules bound their workflow: approved again once, as for a changed monitor
         let Some(approved) = m.rule_content.as_deref() else { return Some("monitor") };
-        let now = self.rule_content(&m.workflow);
+        let now = content();
         if approved == now {
             // put back as it was approved: a change after it is told again
             self.monitors.void_seen.lock().unwrap().remove(&m.id);
@@ -272,9 +285,13 @@ impl Tasks {
     }
 
     fn shown(&self, m: HostMonitor) -> HostMonitor {
-        let void = self.rule_void(&m).map(String::from).or_else(|| m.rule_void.clone());
+        // one content read for each monitor that has a rule: the void and the approval hash both use it (R8)
+        let content = (m.rule.is_some()).then(|| self.rule_content(&m.workflow));
+        let void = self.rule_void_with(&m, || content.clone().unwrap_or_default()).map(String::from).or_else(|| m.rule_void.clone());
         let rule_on = m.rule.is_some() && m.rule_hash.is_some() && void.is_none();
-        self.webhook_shown(HostMonitor { rule_on, rule_void: void, ..m })
+        // what the Desktop sends back to approve the rule it was shown (V2-2, AC62): never stored, never in the rule's hash
+        let approval_hash = content.filter(|c| !c.is_empty()).map(|c| super::column_rules::approval_hash(&rule_hash(&m), &c));
+        self.webhook_shown(HostMonitor { rule_on, rule_void: void, approval_hash, ..m })
     }
 
     /// Starts the thread that runs the host's monitors, once. It ends with the host.
@@ -429,7 +446,10 @@ impl Tasks {
                 // ponytail: no run with nobody watching where another still works, whoever started it; a worktree per run would let them overlap
                 return Err("a run still works in the folder".into());
             }
-            let start = WfRunStart { workflow: m.workflow.clone(), task: task.into(), ticket: ticket.into(), cwd: m.repo.clone(), permissions: rule.permissions.clone(), limits: rule.limits.clone(), model: rule.model.clone(), effort: rule.effort.clone(), ..Default::default() };
+            let start = rule_start_args(m, rule, task, ticket);
+            // V2-2: the agents of the workflow are looked at once before the key store is asked, so a paused agent does not make the key store wait on
+            // every pass. A guard only: the funnel's own read is the authority for the run (AC55).
+            self.rule_agents_look(m, &by)?;
             // The record's key only now that a run will start (docs/v1-2-audit-spec.md 3.4: no key before an audited write). The lookup is cached
             // by the key store's mark, so a failure is not asked again on the next pass; a first lookup can wait up to 5 s under `busy`.
             // ponytail: `busy` is held for that one lookup; the pass could release it around the start if a slow key store shows up in practice
@@ -451,6 +471,27 @@ impl Tasks {
             // a change of a Role or a definition inside the wait above never reaches the run
             self.wfrun_start_in(&start, &Decider::by(by), Some(signer), None, Some(m.rule_content.as_deref().unwrap_or(""))).map(|r| r.id).map_err(|e| format!("the run did not start: {}", e.message))
         })())
+    }
+
+    /// One look at the availability of the agents a rule's workflow uses (V2-2, 14.6). A refusal is the rule's reason, and its event is written once
+    /// for each change of `(Role, reason, version)`, not on every pass.
+    fn rule_agents_look(&self, m: &HostMonitor, by: &str) -> Result<(), String> {
+        // a workflow the host cannot read is the funnel's to answer
+        let Ok(w) = self.workflow_get(&m.workflow) else { return Ok(()) };
+        let Some(rule) = &m.rule else { return Ok(()) };
+        // the whole check of a start (availability, then the ceiling and the words), on the one read: a refusal that does not change is told once
+        let refusal = match self.start_read(&w).map_err(Some).and_then(|read| self.rule_check(&w, &read, &rule_start_args(m, rule, "", ""), At::Start).map_err(Some)) {
+            Err(Some(r)) => r,
+            _ => {
+                self.monitors.refused_seen.lock().unwrap().remove(&m.id);
+                return Ok(());
+            }
+        };
+        let key = refusal.seen_key();
+        if self.monitors.refused_seen.lock().unwrap().insert(m.id.clone(), key.clone()).as_ref() != Some(&key) {
+            self.refusal_event(&refusal, &w.id, by);
+        }
+        Err(format!("the run did not start: {}", refusal.text()))
     }
 
     /// What a monitor would see now, run once as the host runs it, with nothing kept: the Desktop's test of a monitor before it saves it.
@@ -478,7 +519,10 @@ impl Tasks {
     }
 
     /// The Desktop approves a monitor's rule as the monitor is now. A rule runs with no one watching: it says how far a run may go.
-    pub fn monitor_rule_approve(&self, id: &str, client: &str) -> Result<HostMonitor, ErrorBody> {
+    ///
+    /// `approval_hash` is what the Desktop was shown with the monitor (V2-2, AC62): when it is given, the approval is refused unless it is the hash
+    /// computed now from the same read the approval stores. Without it the approval is as it always was (an older Desktop sends the id alone).
+    pub fn monitor_rule_approve(&self, id: &str, approval_hash: Option<&str>, client: &str) -> Result<HostMonitor, ErrorBody> {
         if client != CLIENT_DESKTOP {
             return Err(forbidden());
         }
@@ -493,12 +537,22 @@ impl Tasks {
         // the approval is the one write that lifts a fence void; what it shows is the host's own, never stored
         m.rule_void = None;
         m.rule_hash = Some(rule_hash(&m));
-        let content = self.rule_content(&m.workflow);
-        // a content that could not be read binds nothing: no approval is taken on it (V2-1, fail closed)
-        if content.is_empty() {
-            return Err(bad(tr("chưa đọc được quy trình và vai trò của quy tắc, nên chưa duyệt được", "the rule's workflow and roles could not be read, so it cannot be approved")));
+        // the one read of the approval: its hash is what is stored, and the same read is what the ceiling check composes. A content that could not
+        // be read binds nothing: no approval is taken on it (V2-1, fail closed)
+        let unread = || bad(tr("chưa đọc được quy trình và vai trò của quy tắc, nên chưa duyệt được", "the rule's workflow and roles could not be read, so it cannot be approved"));
+        let w = self.workflow_get(&m.workflow).map_err(|_| unread())?;
+        let read = self.start_read(&w).map_err(|_| unread())?;
+        if approval_hash.is_some_and(|given| given != super::column_rules::approval_hash(&rule_hash(&m), &read.hash)) {
+            return Err(bad(tr("quy tắc đã đổi từ lúc bạn xem, hãy xem lại rồi duyệt", "the rule changed since you looked at it: look again, then approve")));
         }
-        m.rule_content = Some(content);
+        // AC52: a rule over an available agent's ceiling is refused here, naming the item and (to the owner, Q13) the word; nothing is stored and no
+        // event is written (an approval refused is not a start)
+        if let Some(rule) = &m.rule
+            && let Err(r) = self.rule_check(&w, &read, &rule_start_args(&m, rule, "approval", ""), At::Approval)
+        {
+            return Err(if r.reason() == Reason::Ceiling { bad(r.owner_text(false)) } else { r.body() });
+        }
+        m.rule_content = Some(read.hash);
         if !self.store.monitor_approve(&m).map_err(from_store)? {
             return Err(err(ErrorCode::NotFound, format!("no monitor {id}")));
         }
@@ -818,7 +872,7 @@ mod tests {
         let rule = MonitorRule { per_hour: 2, permissions: Some(PermissionsArg { mode: Some("acceptEdits".into()), ..Default::default() }), limits: Some(LimitsArg { max_turns: Some(7), ..Default::default() }), model: None, effort: None };
         let m = HostMonitor { name: "Feed".into(), repo: d.to_string_lossy().into(), every_sec: 60, kind: "custom".into(), tool: "shell".into(), requests: vec![MonitorRequest { argv: cat(&feed), ..Default::default() }], workflow: "wf-fix".into(), prompt: "{{events}}".into(), rule: Some(rule), ..Default::default() };
         let saved = t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
-        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
+        assert!(t.monitor_rule_approve(&saved.id, None, CLIENT_DESKTOP).unwrap().rule_on);
         t.monitor_run_now(&saved.id);
         t.store.set_stopped_for_tests(true);
         std::fs::write(&feed, r#"[{"id":"A","state":"open","title":"Alpha"}]"#).unwrap();
@@ -925,11 +979,11 @@ mod tests {
         assert_eq!(t.monitor_save(&HostMonitor { rule: Some(MonitorRule { per_hour: 21, ..rule.clone() }), ..m.clone() }, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs);
         let saved = t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
         assert!(!saved.rule_on && saved.rule_hash.is_none(), "a save never approves its own rule");
-        assert_eq!(t.monitor_rule_approve(&saved.id, "phone").unwrap_err().code, ErrorCode::Forbidden);
-        assert_eq!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs, "a rule with no limit");
+        assert_eq!(t.monitor_rule_approve(&saved.id, None, "phone").unwrap_err().code, ErrorCode::Forbidden);
+        assert_eq!(t.monitor_rule_approve(&saved.id, None, CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs, "a rule with no limit");
         let limits = LimitsArg { max_turns: Some(7), ..Default::default() };
         let saved = t.monitor_save(&HostMonitor { rule: Some(MonitorRule { limits: Some(limits.clone()), ..rule.clone() }), ..saved }, CLIENT_DESKTOP).unwrap();
-        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
+        assert!(t.monitor_rule_approve(&saved.id, None, CLIENT_DESKTOP).unwrap().rule_on);
         let now = || t.store.monitors().unwrap().into_iter().map(|(x, _)| x).find(|x| x.id == saved.id).unwrap();
         assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
         // renamed, turned off and on, run less often: still the rule that was approved
@@ -949,15 +1003,15 @@ mod tests {
         t.workflow_save(&Workflow { description: "Fix, then test".into(), ..wf }).unwrap();
         assert!(!t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on);
         assert_eq!(voids(), 2);
-        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
+        assert!(t.monitor_rule_approve(&saved.id, None, CLIENT_DESKTOP).unwrap().rule_on);
         t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test, then fix.".into(), ..Default::default() }).unwrap();
         assert_eq!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_void.as_deref(), Some("workflow"));
-        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
+        assert!(t.monitor_rule_approve(&saved.id, None, CLIENT_DESKTOP).unwrap().rule_on);
         // one approved before rules bound their workflow is approved again, as for a changed monitor, and nothing is logged
         t.store.monitor_put(&HostMonitor { rule_content: None, ..now() }, false).unwrap();
         assert_eq!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_void.as_deref(), Some("monitor"));
         assert_eq!(voids(), 3, "the workflow twice, then the role");
-        assert!(t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap().rule_on);
+        assert!(t.monitor_rule_approve(&saved.id, None, CLIENT_DESKTOP).unwrap().rule_on);
 
         if !sandbox::fences(&sandbox::state(&d)) {
             // this machine cannot fence a run: a rule starts nothing here, which is what it must do
@@ -989,7 +1043,7 @@ mod tests {
         // the second of the hour, once the first ended; the third waits for the next hour, also for a new host
         // another monitor of the folder waits for it too
         let other = t.monitor_save(&HostMonitor { id: String::new(), name: "Reviews".into(), ..now() }, CLIENT_DESKTOP).unwrap();
-        t.monitor_rule_approve(&other.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&other.id, None, CLIENT_DESKTOP).unwrap();
         let other = t.store.monitors().unwrap().into_iter().map(|(x, _)| x).find(|x| x.id == other.id).unwrap();
         assert_eq!(t.rule_start(&other, "x", ""), Some(Err("a run still works in the folder".into())));
         t.wfrun_cancel(&runs[0].id).unwrap();
@@ -1020,7 +1074,7 @@ mod tests {
         let changed = t.monitor_save(&HostMonitor { prompt: "Fix:\n{{events}}".into(), ..now() }, CLIENT_DESKTOP).unwrap();
         assert!(!changed.rule_on);
         assert_eq!(t2.rule_start(&now(), "x", ""), Some(Err("the rule is not approved for the monitor as it is".into())));
-        t.monitor_rule_approve(&saved.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&saved.id, None, CLIENT_DESKTOP).unwrap();
         // the sandbox turned off: nothing starts on its own
         sandbox::set(&d, &SandboxSet { off: true, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
         assert_eq!(t2.rule_start(&now(), "x", ""), Some(Err("the sandbox is off or missing".into())));
@@ -1337,7 +1391,7 @@ mod tests {
         let (t, log, d) = hang_rig("ac21");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        assert!(t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap().rule_on);
+        assert!(t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap().rule_on);
         assert_eq!(t.store.fence_get().unwrap(), "fenced", "the approval's look recorded the reading");
         sandbox_off(&t, true);
         assert_eq!(t.store.fence_get().unwrap(), "unfenced", "off is recorded at once");
@@ -1356,7 +1410,7 @@ mod tests {
         t.fence_look("rule");
         assert_eq!(voided_rows(&t), 1);
         // the owner approves again, and the rule starts
-        let again = t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        let again = t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         assert_eq!((again.rule_on, again.rule_void), (true, None), "what the approval answers is not void");
         assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_))));
         assert_eq!(voided_rows(&t), 1);
@@ -1371,14 +1425,14 @@ mod tests {
         let off = |off| sandbox::set(&d, &SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: false, env_extra: None, read_extra: None }).unwrap();
         off(true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         assert_eq!(t.store.fence_get().unwrap(), "unfenced");
         // edited between two passes: the rule start itself looks first, so the void is in effect before the next 5 s pass
         off(false);
         assert_eq!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Err(FENCE_VOID.into())));
         assert_eq!(stored(&t, &m.id).rule_void.as_deref(), Some("fence"));
         // edited while the host is down, then a host starts
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         off(true);
         t.fence_look("pass");
         assert_eq!(t.store.fence_get().unwrap(), "unfenced");
@@ -1396,7 +1450,7 @@ mod tests {
         let (t, log, d) = hang_rig("ac23");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         // one probe says "cannot", and every look after it reads that same cached probe: not recorded
         reading(&d, CANNOT, true);
         for _ in 0..3 {
@@ -1421,7 +1475,7 @@ mod tests {
         let (t, _log, d) = hang_rig("transient");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         for _ in 0..3 {
             reading(&d, CANNOT, true);
             t.fence_look("pass");
@@ -1449,7 +1503,7 @@ mod tests {
             "start" | "pass" => assert!(t.fence_look(at).is_empty()),
             "sandbox.set" => sandbox_off(&t, false),
             "rule" => assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_)))),
-            _ => assert!(t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap().rule_on),
+            _ => assert!(t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap().rule_on),
         }
         assert_eq!(t.store.fence_get().unwrap(), "fenced", "recorded at {at}");
         assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on && voided_rows(&t) == 0, "voided nothing at {at}");
@@ -1553,7 +1607,7 @@ mod tests {
         let (t, _log, d) = hang_rig("always-fenced");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         for at in ["pass", "rule", "start", "sandbox.set"] {
             assert!(t.fence_look(at).is_empty());
         }
@@ -1574,7 +1628,7 @@ mod tests {
         reading(&d, CANNOT, true);
         sandbox::allow_unfenced_for_tests(&d);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         reading(&d, CANNOT, true);
         t.fence_look("pass");
         assert_eq!(t.store.fence_get().unwrap(), "unfenced");
@@ -1586,7 +1640,7 @@ mod tests {
         let (t, _log, d) = hang_rig("cannot-off");
         reading(&d, CANNOT, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         sandbox_off(&t, true);
         sandbox_off(&t, false);
         assert!(t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on && voided_rows(&t) == 0);
@@ -1600,7 +1654,7 @@ mod tests {
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
         let waiting = t.monitor_save(&HostMonitor { id: String::new(), name: "Waiting".into(), ..stored(&t, &m.id) }, CLIENT_DESKTOP).unwrap();
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         sandbox_off(&t, true);
         sandbox_off(&t, false);
         assert_eq!(stored(&t, &m.id).rule_void.as_deref(), Some("fence"));
@@ -1620,7 +1674,7 @@ mod tests {
             (Tasks::new(Store::open(&d).unwrap(), log.clone(), Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES))), log, ())
         };
         assert_eq!(t.monitor_list(CLIENT_DESKTOP).unwrap().iter().find(|x| x.id == m.id).unwrap().rule_void.as_deref(), Some("fence"));
-        let on = t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        let on = t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         assert_eq!((on.rule_on, on.rule_void), (true, None));
         assert_eq!(voided_rows(&t), 1, "one void, one row");
         let _ = std::fs::remove_dir_all(&d);
@@ -1632,7 +1686,7 @@ mod tests {
         let (t, _log, d) = hang_rig("m1");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         let stale = stored(&t, &m.id);
         assert!(stale.rule_hash.is_some());
         sandbox_off(&t, true);
@@ -1655,7 +1709,7 @@ mod tests {
         let (t, _log, d) = hang_rig("s8");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         let held = stored(&t, &m.id);
         super::super::switch::LATE_VOID.set(true);
         let got = t.rule_start(&held, "x", "");
@@ -1671,7 +1725,7 @@ mod tests {
         let (t, log, d) = hang_rig("lookfails");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         t.store.fail_guard_for_tests(true);
         let why = "the host could not read whether it is fenced";
         assert_eq!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Err(why.into())));
@@ -1694,7 +1748,7 @@ mod tests {
         t.audit_source_for_tests(KeySource::Mem(mem.clone()));
         mem.answer(KeyMode::Locked);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         for _ in 0..3 {
             t.fence_look("pass");
         }
@@ -1712,7 +1766,7 @@ mod tests {
         let (t, log, d) = hang_rig("rowfails");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         sandbox_off(&t, true);
         t.store.fail_audit_for_tests(true);
         sandbox_off(&t, false);
@@ -1730,8 +1784,8 @@ mod tests {
         let (t, _log, d) = hang_rig("rearm-rule");
         reading(&d, CAN, true);
         let (m, voided) = (rule_monitor(&t, &d), rule_monitor(&t, &d));
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
-        t.monitor_rule_approve(&voided.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&voided.id, None, CLIENT_DESKTOP).unwrap();
         let feed = d.join("feed.json");
         t.monitor_run_now(&m.id);
         t.automatic_stop_and_wait(&super::super::switch::Stopper::Desktop).unwrap();
@@ -1763,7 +1817,7 @@ mod tests {
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
         let waiting = t.monitor_save(&HostMonitor { id: String::new(), name: "Waiting".into(), ..stored(&t, &m.id) }, CLIENT_DESKTOP).unwrap();
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         let on = |id: &str| t.monitor_list(CLIENT_DESKTOP).unwrap().into_iter().find(|x| x.id == id).unwrap().rule_on;
         t.automatic_stop_and_wait(&super::super::switch::Stopper::Desktop).unwrap();
         assert!(on(&m.id) && !on(&waiting.id), "stopped: the approval stays, the waiting rule waits");
@@ -1777,7 +1831,7 @@ mod tests {
 
     /// The record of a Role that makes it available: a ceiling, a time limit, a runtime the rig has.
     fn live_save(r: &str) -> AgentDefSave {
-        let ceiling = AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec![] };
+        let ceiling = AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into(), "acceptEdits".into()], allow: vec!["Read".into()], deny: vec![] };
         AgentDefSave { role: r.into(), version: 0, limits: AgentLimits { runtime: "claude".into(), ceiling, budget: AgentBudget { max_seconds: Some(600), ..Default::default() } }, notes: Default::default() }
     }
 
@@ -1791,7 +1845,7 @@ mod tests {
         let (t, _log, d) = hang_rig("ac36-role");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         let t2 = t.clone();
         *t.monitors.in_wait.lock().unwrap() = Some(Box::new(move || {
             t2.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test, and push.".into(), ..Default::default() }).unwrap();
@@ -1801,7 +1855,7 @@ mod tests {
         assert!(why.contains("the rule is not approved as it is"), "{why}");
         nothing_started(&t);
         // the rule is void by the overlay on the next pass, and approving it again starts it
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_))), "with nothing changed in the wait the run starts");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1811,11 +1865,12 @@ mod tests {
         let (t, _log, d) = hang_rig("ac36-def");
         reading(&d, CAN, true);
         let desk = crate::host::tasks::items::test_desktop(&d);
-        let draft = t.agent_def_save(&live_save("qa"), &desk).unwrap();
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         let t2 = t.clone();
+        // V2-2: a draft already refuses a start before the key wait, so the race is the record that is made and made available inside the wait
         *t.monitors.in_wait.lock().unwrap() = Some(Box::new(move || {
+            let draft = t2.agent_def_save(&live_save("qa"), &desk).unwrap();
             t2.agent_def_move(&AgentDefMove { role: "qa".into(), version: draft.version, to: AgentState::Available }, &desk).unwrap();
         }));
         let why = t.rule_start(&stored(&t, &m.id), "x", "").expect("a rule answers").unwrap_err();
@@ -1829,7 +1884,7 @@ mod tests {
         let (t, _log, d) = hang_rig("ac36-empty");
         reading(&d, CAN, true);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         // the rule itself refuses a rule that has no content (its void), and the start of the engine refuses an empty content too: this is the
         // second line, called directly because the first answers before the engine is reached
         let mut bare = stored(&t, &m.id);
@@ -1849,8 +1904,155 @@ mod tests {
         let desk = crate::host::tasks::items::test_desktop(&d);
         t.agent_def_save(&live_save("qa"), &desk).unwrap();
         t.store.conn_for_tests().execute("UPDATE agent_defs SET state = 'paused', enforced = 'not json' WHERE role_id = 'qa'", []).unwrap();
-        assert!(t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).is_err());
+        assert!(t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).is_err());
         assert!(t.store.monitors().unwrap().into_iter().map(|(x, _)| x).find(|x| x.id == m.id).is_some_and(|x| x.rule_content.as_deref() != Some("")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-2 (AC52): a rule that asks over the ceiling of an available agent of its workflow is refused at its approval, naming the Role and the
+    /// path to the owner; nothing is stored and no event is written.
+    #[test]
+    fn a_rule_over_the_ceiling_of_an_available_agent_is_refused_at_its_approval_and_nothing_is_stored() {
+        let (t, log, d) = hang_rig("ac52");
+        reading(&d, CAN, true);
+        let desk = crate::host::tasks::items::test_desktop(&d);
+        let m = rule_monitor(&t, &d);
+        let mut s = live_save("qa");
+        s.limits.ceiling.permission_modes = vec!["plan".into()];
+        let draft = t.agent_def_save(&s, &desk).unwrap();
+        t.agent_def_move(&AgentDefMove { role: "qa".into(), version: draft.version, to: AgentState::Available }, &desk).unwrap();
+        let events = log.tail(0, 5000).len();
+        let e = t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+        assert!(e.message.contains("qa"), "it names the Role: {e:?}");
+        let after = stored(&t, &m.id);
+        assert!(after.rule_hash.is_none() && after.rule_content.is_none(), "nothing was approved");
+        assert_eq!(log.tail(0, 5000).len(), events, "no event: an approval refused is not a start");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-2 (AC62): the Desktop approves what it was shown: a hash that is not the one now is refused, one that is takes the approval.
+    #[test]
+    fn an_approval_with_the_hash_it_was_shown_goes_through_and_one_with_a_stale_hash_is_refused() {
+        let (t, _log, d) = hang_rig("ac62");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        let shown = t.monitor_list(CLIENT_DESKTOP).unwrap().into_iter().find(|x| x.id == m.id).unwrap().approval_hash.expect("the Desktop is shown a hash");
+        let e = t.monitor_rule_approve(&m.id, Some("not the hash"), CLIENT_DESKTOP).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgs, "{e:?}");
+        assert!(stored(&t, &m.id).rule_hash.is_none(), "a refused approval stores nothing");
+        // a Role changes after the Desktop looked
+        t.role_save(&Role { id: "qa".into(), name: "QA".into(), instruction: "You test, and push.".into(), ..Default::default() }).unwrap();
+        assert_eq!(t.monitor_rule_approve(&m.id, Some(&shown), CLIENT_DESKTOP).unwrap_err().code, ErrorCode::InvalidArgs, "what it saw is not what is now");
+        let fresh = t.monitor_list(CLIENT_DESKTOP).unwrap().into_iter().find(|x| x.id == m.id).unwrap().approval_hash.unwrap();
+        assert_ne!(fresh, shown);
+        t.monitor_rule_approve(&m.id, Some(&fresh), CLIENT_DESKTOP).unwrap();
+        assert!(stored(&t, &m.id).rule_hash.is_some());
+        assert!(stored(&t, &m.id).approval_hash.is_none(), "the hash is never stored");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-2 (AC62, AC64): without the field the approval is what it always was (an older Desktop sends the id alone).
+    #[test]
+    fn an_approval_without_a_hash_approves_as_it_always_did() {
+        let (t, _log, d) = hang_rig("ac62-absent");
+        reading(&d, CAN, true);
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
+        let saved = stored(&t, &m.id);
+        assert!(saved.rule_hash.is_some() && saved.rule_content.is_some() && saved.approval_hash.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-2 (AC42, AC65): a monitor rule's start is refused while its agent is paused, with nothing made; its look writes one event for each change of
+    /// `(Role, reason, version)` and not on every pass; and it starts again once the agent is available.
+    #[test]
+    fn a_rule_start_over_a_paused_agent_makes_nothing_and_its_look_writes_one_event_for_each_change() {
+        let (t, log, d) = hang_rig("ac42-rule");
+        reading(&d, CAN, true);
+        let desk = crate::host::tasks::items::test_desktop(&d);
+        let draft = t.agent_def_save(&live_save("qa"), &desk).unwrap();
+        let live = t.agent_def_move(&AgentDefMove { role: "qa".into(), version: draft.version, to: AgentState::Available }, &desk).unwrap();
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
+        let refusals = || events_of(&log, "agent_def.refused");
+        let paused = t.agent_def_move(&AgentDefMove { role: "qa".into(), version: live.version, to: AgentState::Paused }, &desk).unwrap();
+        for _ in 0..3 {
+            let why = t.rule_start(&stored(&t, &m.id), "x", "").expect("a rule answers").unwrap_err();
+            assert!(why.contains("the run did not start"), "{why}");
+        }
+        nothing_started(&t);
+        assert_eq!((refusals().len(), refusals()[0]["data"]["reason"].as_str()), (1, Some("paused")), "one event for three looks");
+        let live = t.agent_def_move(&AgentDefMove { role: "qa".into(), version: paused.version, to: AgentState::Available }, &desk).unwrap();
+        let again = t.agent_def_move(&AgentDefMove { role: "qa".into(), version: live.version, to: AgentState::Paused }, &desk).unwrap();
+        t.rule_start(&stored(&t, &m.id), "x", "").expect("a rule answers").unwrap_err();
+        assert_eq!(refusals().len(), 2, "a new pause is a new change: one more event");
+        t.agent_def_move(&AgentDefMove { role: "qa".into(), version: again.version, to: AgentState::Available }, &desk).unwrap();
+        assert!(matches!(t.rule_start(&stored(&t, &m.id), "x", ""), Some(Ok(_))), "available again: the run starts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-2 (AC65): a rule approved while its agent was paused (so not composed) and whose agent is made available over a ceiling that refuses it:
+    /// the refusal is the ceiling's, found by the look before the key store is asked, and told once for the three looks that find it.
+    #[test]
+    fn a_ceiling_refusal_found_by_the_look_of_a_rule_is_told_once_and_the_key_store_is_not_asked() {
+        use crate::host::audit::{KeySource, MemKeys};
+        let (t, log, d) = hang_rig("ac65-ceiling");
+        reading(&d, CAN, true);
+        let desk = crate::host::tasks::items::test_desktop(&d);
+        let mut narrow = live_save("qa");
+        narrow.limits.ceiling.permission_modes = vec!["plan".into()];
+        let draft = t.agent_def_save(&narrow, &desk).unwrap();
+        let live = t.agent_def_move(&AgentDefMove { role: "qa".into(), version: draft.version, to: AgentState::Available }, &desk).unwrap();
+        let paused = t.agent_def_move(&AgentDefMove { role: "qa".into(), version: live.version, to: AgentState::Paused }, &desk).unwrap();
+        let m = rule_monitor(&t, &d);
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).expect("a paused agent is not composed at the approval");
+        t.agent_def_move(&AgentDefMove { role: "qa".into(), version: paused.version, to: AgentState::Available }, &desk).unwrap();
+        let mem = MemKeys::new();
+        t.audit_source_for_tests(KeySource::Mem(mem.clone()));
+        for _ in 0..3 {
+            let why = t.rule_start(&stored(&t, &m.id), "x", "").expect("a rule answers").unwrap_err();
+            assert!(why.contains("the run did not start"), "{why}");
+        }
+        nothing_started(&t);
+        assert!(mem.calls().is_empty(), "the key store is not asked for a start that is refused");
+        let found = events_of(&log, "agent_def.refused");
+        assert_eq!((found.len(), found[0]["data"]["reason"].as_str()), (1, Some("ceiling")), "one event for three looks");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-2 (AC65, AC73): the word of a rule's request outside a ceiling is told to the owner in the answer of the approval, and is in no event, no
+    /// row, no run, no monitor line and no file.
+    #[test]
+    fn the_word_a_rule_asks_over_a_ceiling_is_told_in_the_approval_answer_only() {
+        const WORD: &str = "CanaryRuleWord7f3a";
+        let (t, log, d) = hang_rig("ac65-canary");
+        reading(&d, CAN, true);
+        let desk = crate::host::tasks::items::test_desktop(&d);
+        let draft = t.agent_def_save(&live_save("qa"), &desk).unwrap();
+        t.agent_def_move(&AgentDefMove { role: "qa".into(), version: draft.version, to: AgentState::Available }, &desk).unwrap();
+        let m = rule_monitor(&t, &d);
+        let rule = MonitorRule { per_hour: 2, permissions: Some(PermissionsArg { mode: Some("plan".into()), allow: vec![WORD.into()], deny: vec![] }), limits: Some(LimitsArg { max_turns: Some(3), ..Default::default() }), model: None, effort: None };
+        t.monitor_save(&HostMonitor { rule: Some(rule), ..stored(&t, &m.id) }, CLIENT_DESKTOP).unwrap();
+        let e = t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap_err();
+        assert!(e.message.contains(WORD), "the owner's own answer names the word: {e:?}");
+        let mut files = String::new();
+        let mut stack = vec![d.clone()];
+        while let Some(dir) = stack.pop() {
+            for f in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = f.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if !f.file_name().to_string_lossy().starts_with("host.db") {
+                    files.push_str(&String::from_utf8_lossy(&std::fs::read(&p).unwrap_or_default()));
+                }
+            }
+        }
+        // the monitor's own rule holds what its owner wrote: what it must not hold is a line the host wrote about the refusal
+        let line = t.monitor_list(CLIENT_DESKTOP).unwrap().into_iter().find(|x| x.id == m.id).unwrap();
+        assert!(!format!("{:?}{:?}", line.last_error, line.rule_void).contains(WORD), "the monitor's own lines");
+        let seen = format!("{:?}{:?}{:?}{files}", log.tail(0, 5000), t.store.audit_rows().unwrap(), t.wfrun_list(&WfRunList::default()).unwrap());
+        assert!(!seen.contains(WORD), "the word is in an event, a row, a monitor line, a run or a file");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1862,7 +2064,7 @@ mod tests {
         reading(&d, CAN, true);
         let desk = crate::host::tasks::items::test_desktop(&d);
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         let on = |t: &Tasks| t.monitor_list(CLIENT_DESKTOP).unwrap()[0].rule_on;
         assert!(on(&t));
         let draft = t.agent_def_save(&live_save("qa"), &desk).unwrap();
@@ -1874,7 +2076,7 @@ mod tests {
         assert!(!on(&t) && !on(&t));
         assert_eq!(events_of(&log, "monitor.rule_void").len(), 1, "one event");
         assert_eq!(events_of(&log, "monitor.rule_void")[0]["data"]["workflow"], "wf-fix");
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         assert!(on(&t), "approved again as it is now");
         let paused = t.agent_def_move(&AgentDefMove { role: "qa".into(), version: live.version, to: AgentState::Paused }, &desk).unwrap();
         assert!(on(&t), "a pause leaves the bound fields as they are");
@@ -1894,7 +2096,7 @@ mod tests {
         let desk = crate::host::tasks::items::test_desktop(&d);
         t.role_save(&Role { id: "free".into(), name: "Free".into(), instruction: "You are used by no workflow.".into(), ..Default::default() }).unwrap();
         let m = rule_monitor(&t, &d);
-        t.monitor_rule_approve(&m.id, CLIENT_DESKTOP).unwrap();
+        t.monitor_rule_approve(&m.id, None, CLIENT_DESKTOP).unwrap();
         let approved = stored(&t, &m.id).rule_content;
         let same = |t: &Tasks| {
             let now = t.monitor_list(CLIENT_DESKTOP).unwrap().remove(0);

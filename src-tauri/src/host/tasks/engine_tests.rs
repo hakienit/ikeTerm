@@ -1600,7 +1600,7 @@ fn unfenced(d: &std::path::Path) {
 
 fn start_with(t: &Tasks, d: &std::path::Path, workflow: &str, by: &str) -> Result<WorkflowRun, ErrorBody> {
     let a = WfRunStart { workflow: workflow.into(), task: "t".into(), cwd: d.to_string_lossy().into(), runtime: Some("fake".into()), ..Default::default() };
-    t.wfrun_start_by(&a, &crate::host::store::Decider::by(by.to_string()))
+    t.wfrun_start_by(&a, &crate::host::store::Decider::by(by.to_string())).map_err(ErrorBody::from)
 }
 
 fn start_by(t: &Tasks, d: &std::path::Path, workflow: &str, by: &str) -> WorkflowRun {

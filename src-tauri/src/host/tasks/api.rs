@@ -3,7 +3,7 @@
 //!
 //! The server is std only: one thread per connection, at most `CONNS_MAX` at once, `Connection: close` always. What it reads is bounded by
 //! the bytes that came, not by what a header claims, and every connection has a deadline. Nothing here may panic: a release build aborts.
-use super::{err, from_store, Tasks};
+use super::{err, from_store, StartError, Tasks};
 use crate::host::store::{Decider, AGENT_PREFIX, MONITOR_PREFIX, PHONE_TOKEN, PHONE_WEB_PREFIX};
 use crate::host_proto::*;
 use serde::Deserialize;
@@ -491,7 +491,8 @@ impl Tasks {
         }
         // a request that will start a run waits when the record's key cannot be used (docs/v1-2-audit-spec.md 9.3): this is asked before the
         // request is consumed, never for the kinds that write no audited row
-        if !matches!(r.kind.as_str(), "task" | "subtask" | "note") {
+        // a sub-task of an agent writes the row of the definition it runs under (V2-2), so its key is asked now too
+        if !matches!(r.kind.as_str(), "task" | "subtask" | "note") || (r.kind == "subtask" && !matches!(self.subtask_role(&r.body), Ok(None))) {
             self.audit_signer(crate::host::audit::Class::Refused)?;
         }
         if !self.store.api_request_move(&r.id, "pending", "approved", None, None).map_err(from_store)? {
@@ -501,9 +502,9 @@ impl Tasks {
         // the Desktop approved it (checked above); where it waited is kept with what is made
         let decider = Decider { by: client.into(), origin: Some(Self::origin_of(&r)) };
         let made = match r.kind.as_str() {
-            "task" => self.create_by(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }, &decider).map(|t| t.id),
+            "task" => self.create_by(&NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: None }, &decider).map(|t| t.id).map_err(StartError::from),
             "subtask" => self.subtask_approve(&r, a.run.as_ref(), &decider),
-            "note" => self.note_approve(&r),
+            "note" => self.note_approve(&r).map_err(StartError::from),
             _ => {
                 let Some(mut s) = a.run.clone() else { return Err(err(ErrorCode::Internal, "no run settings")) };
                 (s.workflow, s.task, s.ticket, s.cwd) = (field("workflow"), field("task"), field("ticket"), field("cwd"));
@@ -516,19 +517,20 @@ impl Tasks {
                 let _ = self.log.append(None, "api.approved", json!({ "request": r.id, "made": id }));
                 self.api_request(&r.id)
             }
-            // refused as asked (the settings the user chose, a folder that is not there): it waits again, to approve otherwise or reject
-            Err(e) if e.code == ErrorCode::InvalidArgs => {
+            // refused as asked (the settings the user chose, a folder that is not there), or because of an agent's definition (a paused agent, a
+            // request over its ceiling): it waits again, to approve otherwise or reject. Only a person approves again, so nothing loops by itself.
+            Err(e) if e.code == ErrorCode::InvalidArgs || e.def.is_some() => {
                 let _ = self.store.api_request_move(&r.id, "approved", "pending", None, Some(&e.message));
                 // its token was revoked meanwhile: the revoke rejected what waited then, and this must not wait after it
                 if self.store.request_owner_gone(&r.token_id) {
                     let _ = self.store.api_request_move(&r.id, "pending", "rejected", None, Some("the token was revoked"));
                 }
-                Err(e)
+                Err(e.into())
             }
             Err(e) => {
                 let _ = self.store.api_request_move(&r.id, "approved", "failed", None, Some(&e.message));
                 let _ = self.log.append(None, "api.failed", json!({ "request": r.id }));
-                Err(e)
+                Err(e.into())
             }
         }
     }

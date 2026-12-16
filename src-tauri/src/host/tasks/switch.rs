@@ -669,7 +669,7 @@ mod tests {
         t.store.set_stopped_for_tests(true);
         for by in ["rule:hm-1", "extension:x", "phone:ph-1", "discord"] {
             let e = t.wfrun_start_by(&start, &Decider::by(by.to_string())).unwrap_err();
-            assert_eq!((e.code, e.message), (ErrorCode::Forbidden, stopped_text()), "{by}");
+            assert_eq!((e.code, e.message.clone()), (ErrorCode::Forbidden, stopped_text()), "{by}");
         }
         assert!(t.store.task_list(None, 50, None).unwrap().is_empty(), "no Task");
         assert!(t.wfrun_list(&WfRunList::default()).unwrap().is_empty(), "no run");
@@ -977,7 +977,7 @@ mod tests {
         // purpose together with the stop check on its path. `host/runtime/mod.rs` is left out: its one `.start(` is the registry handing a
         // started run to its adapter, below the check (`registry.start(` in tasks.rs is the caller that counts).
         let at = |list: &[(&str, usize)]| list.iter().map(|(p, n)| (p.to_string(), *n)).collect::<Vec<_>>();
-        let pinned: [(&str, Vec<(String, usize)>); 8] = [
+        let pinned: [(&str, Vec<(String, usize)>); 13] = [
             ("wfrun_start_by", at(&[("host/tasks/api.rs", 1), ("host/tasks/engine.rs", 1), ("host/tasks/phone_ops.rs", 1)])),
             ("wfrun_start_with", at(&[("host/tasks/engine.rs", 1), ("host/tasks/reactions.rs", 1)])),
             // V2-1 (AC36): the monitor rule's start calls `wfrun_start_in` itself, to pass the content it was approved on
@@ -987,11 +987,37 @@ mod tests {
             (".start", at(&[("host/server.rs", 1), ("host/tasks.rs", 1), ("host/tasks/orchestrator.rs", 1)])),
             ("registry.start", at(&[("host/tasks.rs", 1)])),
             ("claude_reply", at(&[("host/tasks/phone.rs", 1)])),
+            // V2-2 (AC55): a run of a Role with a definition is judged in one funnel, whatever starts it: the read of the start, the check against the
+            // ceiling, the check of the request, and the one place a run's request is made
+            ("run_ctx", at(&[("host/tasks/engine.rs", 3)])),
+            ("agents_check", at(&[("host/tasks/engine.rs", 1)])),
+            ("ceiling::within", at(&[("host/tasks/engine.rs", 3), ("host/tasks/subtask.rs", 1)])),
+            ("RunRequest::new", at(&[("host/tasks.rs", 1)])),
+            ("start_terminal", at(&[("host/tasks.rs", 1)])),
         ];
         for (name, want) in pinned {
             let mut got = calls(&files, name);
             got.sort();
             assert_eq!(got, want, "the callers of {name}( changed: update this list and the table of 2.4 on purpose, with the stop check on the new path");
+        }
+        // V2-2 (AC46, AC76): where a run's request is made, where its Execution gets its pair and where its row is inserted, counted as text (a
+        // `(` is not part of these): a new way to start a step, to make an Execution or to insert a run cannot skip the check unseen
+        for (pat, want) in [
+            ("Purpose::Step", at(&[("host/tasks.rs", 1), ("host/tasks/engine.rs", 1), ("host/tasks/subtask.rs", 1)])),
+            ("INSERT INTO wf_runs", at(&[("host/store.rs", 1)])),
+            // the list of the runs the engine drives: a run enters it where it starts and where it resumes, and nowhere else
+            ("wf_runs.lock().unwrap().insert(", at(&[("host/tasks/engine.rs", 2)])),
+            ("wfrun_create_linked(", at(&[("host/store.rs", 2), ("host/tasks/engine.rs", 1)])),
+            ("execution_create_as(", at(&[("host/store.rs", 2), ("host/tasks.rs", 1)])),
+        ] {
+            let mut got: Vec<(String, usize)> = files.iter().map(|(p, s)| (p.clone(), s.matches(pat).count())).filter(|(_, n)| *n > 0).collect();
+            got.sort();
+            assert_eq!(got, want, "the sites of {pat} changed: update this list on purpose, with the check on the new path");
+        }
+        // V2-2 (AC46): the phone's reply is no run of a Role: it reads no definition and starts nothing through the funnel, so a paused agent leaves it as it was
+        let reply = format!("{}{}", body_of(&files, "host/tasks/phone.rs", "claude_reply"), body_of(&files, "host/tasks/phone.rs", "claude_once"));
+        for word in ["agent", "start_read", "run_ctx", "start_run", "ceiling"] {
+            assert!(!reply.contains(word), "the phone's reply names {word}");
         }
         // the check: its callers and where they are
         let total: usize = calls(&files, "refuse_stopped").iter().map(|(_, n)| n).sum();
@@ -1006,7 +1032,7 @@ mod tests {
         assert_eq!(made, ["host/tasks/column_rules.rs"], "the rule's link is made in one place");
         let desktop: Vec<&str> = files.iter().filter(|(_, s)| s.contains("StartLink::Desktop(by)")).map(|(p, _)| p.as_str()).collect();
         assert_eq!(desktop, ["host/tasks/engine.rs"], "the Desktop's link is made in one place");
-        assert!(body_of(&files, "host/tasks/engine.rs", "wfrun_start_in").contains("(Some(_), None) => return Err(err(ErrorCode::Forbidden"), "an id with no link is refused");
+        assert!(body_of(&files, "host/tasks/engine.rs", "wfrun_start_in").contains("(Some(_), None) => return Err(StartError::from(err(ErrorCode::Forbidden"), "an id with no link is refused");
         assert!(text("host/tasks/column_rules.rs").contains("fn column_rule_fire"), "the cut kept the trigger");
         // Sec-3: the `stopped` stamp of an event is put on in one place, `reaction`; no caller writes the key itself
         assert!(body_of(&files, "host/tasks/reactions.rs", "reaction").contains("self.stamped("), "reaction stamps");
