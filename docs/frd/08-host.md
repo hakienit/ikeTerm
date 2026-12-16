@@ -25,6 +25,7 @@ Trong phạm vi:
 - Giao Việc cho lần chạy quy trình: `wfrun.start` mang mã Việc, kiểm và nối trong cùng lệnh (FR-H11).
 - Quy tắc cột: lần chuyển một Việc của Desktop bắt đầu một lần chạy dưới quy tắc đã duyệt, năm lệnh `column_rule.*`, `cause`, bước kho 32 (FR-H12).
 - Bản ghi định nghĩa agent: ba lệnh `agent_def.*`, bước kho 33, chưa có lần chạy nào bị giới hạn theo bản ghi (FR-H13).
+- Thi hành định nghĩa agent: mỗi lần chạy ghi định nghĩa và phiên bản, chỉ Sẵn sàng mới chạy, kiểm trần so đúng chữ, bước kho 34 (FR-H14).
 
 Ngoài phạm vi:
 
@@ -518,6 +519,17 @@ Spec: `docs/v2-agent-definitions-spec.md` mục 3, 4 (AC1 đến AC34 và AC36) 
 - Giới hạn: prompt 8192 byte, bốn văn bản 2048 byte, 16 luật, danh sách trần 32 từ mỗi từ 128 byte, bản ghi 12 KiB; CRLF thành LF trước khi kiểm và băm; mọi chuỗi bị kiểm dạng bí mật. Sự kiện và dòng kiểm toán mang mã, phiên bản, trạng thái và người quyết định (vân tay khóa), không mang chữ của bản ghi.
 - Một đường băm duy nhất (`content_now`) cho luật monitor, luật cột và phép so khi bắt đầu; khóa `agents` chỉ có khi bản đồ không rỗng nên mọi mã băm cũ không đổi. Luật monitor giờ cũng so nội dung đã duyệt lúc bắt đầu (AC36, một lỗ có từ trước).
 - Bước kho 33 (sàn 33), một chiều.
+
+### FR-H14. Thi hành định nghĩa agent trên lần chạy (V2-2, IKE-338)
+
+Spec: `docs/v2-agent-definitions-spec.md` mục 13 (AC37 đến AC77) và 14. `PROTO` vẫn là 1; không thêm mã lỗi. V2-2 vẫn chỉ có phía host: không có màn hình, không có người gọi ở Desktop (V2-6). Từ bước này bản ghi V2-1 không còn chỉ để lưu: V2-1 và V2-2 phát hành cùng nhau (`node scripts/release-steps.check.mjs`).
+
+- Mỗi lần chạy của một Role có định nghĩa ghi mã và phiên bản định nghĩa lúc bắt đầu vào Execution (`agent_id`, `agent_version`, bước kho 34, sàn 34). Role không có bản ghi chạy đúng như trước (các literal của A0 giữ nguyên từng byte).
+- Chỉ định nghĩa ở trạng thái Sẵn sàng mới bắt đầu được một lần chạy; Nháp, Đã cấu hình, Tạm dừng và Chấm dứt bị từ chối ở mọi đường bắt đầu (quy trình, luật monitor, luật cột, chạy tiếp, đề xuất qua API hay điện thoại, bước sửa lỗi, Lượt giao con). Một lần chạy được xét một lần lúc bắt đầu: Tạm dừng chỉ chặn lần chạy mới, các bước sau chạy tiếp với giới hạn lúc bắt đầu; Chấm dứt bị chặn khi còn lần chạy chưa xong.
+- Quyền hiệu lực là phần hẹp nhất của trần định nghĩa, Grant và cài đặt của lần chạy; đòi rộng hơn thì bị từ chối cả lần chạy, không bao giờ tự cắt. Ba giới hạn ngân sách (lượt, chi phí, thời gian) vượt trần cũng từ chối cả lần chạy. So từng chữ đúng y hệt. Một Role có định nghĩa không nhận công cụ nào từ Grant của Lượt giao khi lần chạy không xin. Agent của repo không đưa vào được lệnh (inline) thì bị từ chối, và cặp `ceiling.model` với agent gắn bị từ chối.
+- Luật monitor hay luật cột vượt trần của agent bị từ chối ngay lúc duyệt. Lý do hiện trên thẻ là một trong hai từ cố định (`agent_off`, `agent_ceiling`); chữ của trần chỉ nằm trong câu trả lời của lệnh Desktop duyệt hoặc lưu, không bao giờ ở sự kiện, dòng kiểm toán, log hay lỗi lưu.
+- `monitor.rule_approve` nhận thêm `approvalHash` tùy chọn (năng lực `monitor_rule_hash` trong `hello`): Desktop cũ không gửi thì vẫn duyệt được, so nội dung lúc bắt đầu vẫn là chốt.
+- `agent_def.list` trả thêm danh sách bản ghi không đọc được thay vì hỏng cả danh sách; bản nháp hỏng niêm phong về nháp trống.
 
 ## Giới hạn
 

@@ -33,6 +33,7 @@ if (process.argv.includes("--self")) {
     !missing(a + b + c + d2) &&
     !missing("// CREATE TABLE agent_defs (a comment, not code)\n" + d2) &&
     !!missing('x\n"CREATE TABLE IF NOT EXISTS agent_defs (id TEXT)"') &&
+    !!missing(d1 + "\n// ALTER TABLE executions ADD COLUMN agent_version (only a comment)\n") &&
     !missing("// ALTER TABLE executions ADD COLUMN agent_version\n");
   if (!ok) {
     console.error("release-steps self-check failed");
