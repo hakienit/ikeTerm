@@ -243,7 +243,9 @@ fn step_task(r: &Rig, run: &str, step: &str) -> Task {
     r.t.task(&id).unwrap()
 }
 
+/// The first Execution of a Task: its Task is made before it (a slower machine sees the Task first), so it is waited for.
 fn execution_of(r: &Rig, task: &str) -> Execution {
+    waiting("the Task's Execution", || !r.t.get(task).unwrap().executions.is_empty());
     r.t.get(task).unwrap().executions.remove(0)
 }
 
@@ -502,7 +504,8 @@ fn ac76_a_task_with_a_run_link_and_no_pin_is_refused_by_start_run() {
     let r = rig("ac76");
     flow(&r, "wf", &[&[("qa", HANG)]]);
     let run = begin(&r, "wf").unwrap();
-    step_task(&r, &run.id, "p00");
+    // the step's own Execution is made after its Task: waited for, so the count below is of this test's start and no other
+    execution_of(&r, &step_task(&r, &run.id, "p00").id);
     // a Task of that run that no step of the engine made: it carries the link and so needs the pin the engine would have made
     let link = RunLink { run: run.id.clone(), stage: "s0".into(), step: "p00".into(), round: 9 };
     let new = NewTask { title: "linked".into(), prompt: "p".into(), cwd: r.d.to_string_lossy().into(), repo: None, legacy: None, grant: None };
@@ -1409,6 +1412,8 @@ fn cancelled_run(r: &Rig) -> (String, String) {
     flow(r, "wf-res", &[&[("qa", HANG)]]);
     let run = begin(r, "wf-res").unwrap();
     let task = step_task(r, &run.id, "p00").id;
+    // the step's Execution is made after its Task: a cancel before it would leave a run with none to resume
+    execution_of(r, &task);
     r.t.wfrun_cancel(&run.id).unwrap();
     waiting("the run to be cancelled", || r.t.wfrun_get(&run.id).unwrap().state == WfState::Cancelled);
     waiting("the step's Execution to end", || r.t.get(&task).unwrap().executions.iter().all(|e| !matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)));
