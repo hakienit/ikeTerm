@@ -461,8 +461,12 @@ impl LinkCore {
         }
         c.call::<MonitorWebhookSecretOk>(Command::MonitorWebhookSecret(MonitorWebhookSecret { id, value })).map(|o| o.made).map_err(failed)
     }
-    pub fn monitor_rule_approve(&self, id: &str) -> Result<HostMonitor, String> {
-        self.monitored()?.call::<HostMonitorOk>(Command::MonitorRuleApprove(MonitorApprove { id: id.to_string(), approval_hash: None })).map(|o| o.monitor).map_err(failed)
+    /// `approval_hash` goes out only when the `hello` of this host lists `monitor_rule_hash` (V2-2): an older host would approve without comparing it,
+    /// so the field is left out there and the frame is the id alone, as an older Desktop sends it. A remote host's own `hello` decides.
+    pub fn monitor_rule_approve(&self, id: &str, approval_hash: Option<String>) -> Result<HostMonitor, String> {
+        let c = self.monitored()?;
+        let approval_hash = approval_hash.filter(|_| c.hello.caps.iter().any(|x| x == CAP_MONITOR_RULE_HASH));
+        c.call::<HostMonitorOk>(Command::MonitorRuleApprove(MonitorApprove { id: id.to_string(), approval_hash })).map(|o| o.monitor).map_err(failed)
     }
     /// A token of this machine, sent to a remote host as the user confirmed. This machine's host reads the same data folder: nothing to send.
     pub fn monitor_secret_push(&self, dir: &Path, name: &str) -> Result<(), String> {
@@ -603,6 +607,11 @@ impl LinkCore {
                         "host này chưa có bản ghi quyết định; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
                         "this host has no record of decisions yet; stop the terminals and open ikeTerm again to run a new host",
                     )
+                } else if cap == CAP_AGENT_DEFS {
+                    crate::lang::tr(
+                        "host này chưa có định nghĩa agent; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                        "this host has no agent definitions yet; stop the terminals and open ikeTerm again to run a new host",
+                    )
                 } else if cap == CAP_COLUMN_RULES {
                     crate::lang::tr(
                         "host này chưa có quy tắc cột; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
@@ -674,6 +683,18 @@ impl LinkCore {
     /// The host answers `{}`, which does not decode as `()`: it is read as `Empty`.
     pub fn column_rule_delete(&self, a: IdRef) -> Result<(), HostError> {
         self.viec::<Empty>(CAP_COLUMN_RULES, Command::ColumnRuleDelete(a)).map(|_| ())
+    }
+    /// Agent definitions (V2-2, Gate A: no Desktop caller yet). The three answer `host_too_old` on a host without the cap `agent_defs`, with no frame sent.
+    /// `unreadable` of the list reaches the page as the host wrote it.
+    pub fn agent_def_list(&self) -> Result<AgentDefsOk, HostError> {
+        self.viec(CAP_AGENT_DEFS, Command::AgentDefList(Empty {}))
+    }
+    pub fn agent_def_save(&self, a: AgentDefSave) -> Result<AgentDefOk, HostError> {
+        self.viec(CAP_AGENT_DEFS, Command::AgentDefSave(a))
+    }
+    /// The one approval-class command of the three (a move to `available`): the host reads the decider from the key this connection proved.
+    pub fn agent_def_move(&self, a: AgentDefMove) -> Result<AgentDefOk, HostError> {
+        self.viec(CAP_AGENT_DEFS, Command::AgentDefMove(a))
     }
     pub fn audit_list(&self, a: crate::host_proto::audit::AuditList) -> Result<crate::host_proto::audit::AuditListOk, HostError> {
         self.viec(CAP_AUDIT, Command::AuditList(a))
@@ -1611,8 +1632,8 @@ pub fn host_monitor_webhook_secret(link: State<HostLink>, host_id: Option<String
 }
 
 #[tauri::command(async)]
-pub fn host_monitor_rule_approve(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<HostMonitor, String> {
-    link.core_for(host_id.as_deref())?.monitor_rule_approve(&id)
+pub fn host_monitor_rule_approve(link: State<HostLink>, host_id: Option<String>, id: String, approval_hash: Option<String>) -> Result<HostMonitor, String> {
+    link.core_for(host_id.as_deref())?.monitor_rule_approve(&id, approval_hash)
 }
 
 /// Sends the token `name` of this machine to a remote host, once the user confirmed it in the monitor's form. The token never passes the page.
@@ -2129,6 +2150,19 @@ pub fn host_column_rule_disable(link: State<HostLink>, host_id: Option<String>, 
 #[tauri::command(async)]
 pub fn host_column_rule_delete(link: State<HostLink>, host_id: Option<String>, args: IdRef) -> Result<(), HostError> {
     local(&link, host_id.as_deref())?.column_rule_delete(args)
+}
+// ---- agent definitions (V2-1, forwarded in V2-2): this machine's host only, the cap first. No screen calls them yet (Gate A).
+#[tauri::command(async)]
+pub fn host_agent_def_list(link: State<HostLink>, host_id: Option<String>) -> Result<AgentDefsOk, HostError> {
+    local(&link, host_id.as_deref())?.agent_def_list()
+}
+#[tauri::command(async)]
+pub fn host_agent_def_save(link: State<HostLink>, host_id: Option<String>, args: AgentDefSave) -> Result<AgentDefOk, HostError> {
+    local(&link, host_id.as_deref())?.agent_def_save(args)
+}
+#[tauri::command(async)]
+pub fn host_agent_def_move(link: State<HostLink>, host_id: Option<String>, args: AgentDefMove) -> Result<AgentDefOk, HostError> {
+    local(&link, host_id.as_deref())?.agent_def_move(args)
 }
 
 /// The main worktree of `path`, as the host stores a Việc's repo (`host::repoid::repo_key`: the guards of a repo path first, then the same lookup
@@ -2792,6 +2826,12 @@ mod tests {
         let named = WfRunStart { workflow: "w".into(), task: "t".into(), cwd: "/x".into(), item: Some("wi-1".into()), ..Default::default() };
         assert!(core.wfrun_start(named).is_err());
         assert!(!core.has_item_start());
+        // V2-2 (AC69): the three agent definition forwards say `host_too_old`, no frame goes out, and the link stays up
+        assert_eq!(core.agent_def_list().unwrap_err().code, "host_too_old");
+        assert_eq!(core.agent_def_save(AgentDefSave { role: "dev".into(), version: 0, limits: AgentLimits::default(), notes: AgentNotes::default() }).unwrap_err().code, "host_too_old");
+        assert_eq!(core.agent_def_move(AgentDefMove { role: "dev".into(), version: 1, to: AgentState::Paused }).unwrap_err().code, "host_too_old");
+        assert!(core.monitor_rule_approve("hm-1", Some("abc".into())).is_err(), "a host with no monitors is refused in words");
+        core.write("old-1", "y").unwrap();
         let st = core.desktop_status(Some(&d));
         assert_eq!((st.state, st.roles, st.host_pid), ("accepted", false, Some(4242)));
         let r = core.client.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Graceful })).unwrap();
@@ -2802,6 +2842,7 @@ mod tests {
             assert!(heard.iter().any(|h| h == name), "{name} not sent: {heard:?}");
         }
         assert!(!heard.iter().any(|h| h == "wfrun.start"), "{heard:?}");
+        assert!(!heard.iter().any(|h| h.starts_with("agent_def.") || h == "monitor.rule_approve"), "{heard:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
     // ---- the Việc commands through the link (IKE-308) ----
@@ -3228,7 +3269,107 @@ mod tests {
         }
     }
 
-    const VIEC_COMMANDS: [&str; 19] = [
+    /// V2-2 (AC67, AC64): the three agent definition forwards. Against a host that lists `agent_defs` each sends one frame under its wire name
+    /// with its arguments untouched, and the `unreadable` list of the answer reaches the page; against a host without the cap each answers
+    /// `host_too_old` in the app's words with no frame sent; a remote host is `not_local`, with no frame either.
+    #[test]
+    fn the_agent_def_forwards_need_the_cap_and_carry_the_unreadable_list() {
+        let def = |state: AgentState| AgentDef { role: "dev".into(), version: 3, state, limits: AgentLimits::default(), notes: AgentNotes::default(), limits_hash: "h".repeat(64), decided_by: None, decider_id: None, decided_at: None, created_at: "a".into(), updated_at: "b".into() };
+        let answer = move |name: &str, _a: &Value| -> Result<Value, ErrorBody> {
+            Ok(match name {
+                "agent_def.list" => json!({ "agents": [serde_json::to_value(def(AgentState::Paused)).unwrap()], "fields": [], "unreadable": [{ "role": "qa", "version": 2 }] }),
+                "agent_def.save" | "agent_def.move" => json!({ "agent": serde_json::to_value(def(AgentState::Available)).unwrap(), "fields": [] }),
+                _ => json!({}),
+            })
+        };
+        let save = AgentDefSave { role: "dev".into(), version: 0, limits: AgentLimits { runtime: "claude".into(), ..Default::default() }, notes: AgentNotes::default() };
+        let mv = AgentDefMove { role: "dev".into(), version: 3, to: AgentState::Available };
+        let (d, heard) = fake_host("v22-new", &[CAP_TASKS, CAP_AGENT_DEFS], answer);
+        let core = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        let mut n = 0;
+        let mut sent = |name: &str, args: Value| {
+            n += 1;
+            let h = heard.lock().unwrap();
+            assert_eq!(h.len(), base + n, "one frame for each call: {h:?}");
+            assert_eq!(h[base + n - 1], json!({ "cmd": name, "args": args }), "{name}");
+        };
+        let listed = core.agent_def_list().unwrap();
+        assert_eq!((listed.agents.len(), listed.unreadable.clone()), (1, vec![AgentUnreadable { role: "qa".into(), version: 2 }]), "the unreadable record reaches the page");
+        assert_eq!(serde_json::to_value(&listed).unwrap()["unreadable"], json!([{ "role": "qa", "version": 2 }]), "the name the page reads");
+        sent("agent_def.list", json!({}));
+        assert_eq!(core.agent_def_save(save.clone()).unwrap().agent.state, AgentState::Available);
+        sent("agent_def.save", serde_json::to_value(&save).unwrap());
+        assert_eq!(core.agent_def_move(mv.clone()).unwrap().agent.version, 3);
+        sent("agent_def.move", json!({ "role": "dev", "version": 3, "to": "available" }));
+        let _ = std::fs::remove_dir_all(&d);
+        // a host without the cap: no frame, and the words the Desktop shows
+        let (d, heard) = fake_host("v22-old", &[CAP_TASKS, CAP_WORK_ITEMS, CAP_COLUMN_RULES], answer);
+        let old = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        let too_old = |e: HostError| {
+            assert_eq!(e.code, "host_too_old");
+            assert!(e.message.contains("định nghĩa agent") || e.message.contains("agent definitions"), "{}", e.message);
+        };
+        too_old(old.agent_def_list().unwrap_err());
+        too_old(old.agent_def_save(save.clone()).unwrap_err());
+        too_old(old.agent_def_move(mv.clone()).unwrap_err());
+        assert_eq!(heard.lock().unwrap().len(), base, "no frame was sent");
+        let _ = std::fs::remove_dir_all(&d);
+        // a remote host never gets one, whatever it lists
+        let (d, heard) = fake_host("v22-remote", &[CAP_TASKS, CAP_AGENT_DEFS], answer);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        let base = heard.lock().unwrap().len();
+        assert_eq!(remote.agent_def_list().unwrap_err().code, "not_local");
+        assert_eq!(remote.agent_def_move(mv).unwrap_err().code, "not_local");
+        assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-2 (AC64, AC69): `monitor.rule_approve` carries `approvalHash` only to a host whose own `hello` lists `monitor_rule_hash`. An older host, a call
+    /// with no hash and the id alone all send the frame an older Desktop sends; a remote host is judged by its own `hello`.
+    #[test]
+    fn the_monitor_approval_sends_its_hash_only_to_a_host_that_lists_the_cap() {
+        let answer = |name: &str, _a: &Value| -> Result<Value, ErrorBody> {
+            match name {
+                "monitor.rule_approve" => Ok(json!({ "monitor": serde_json::to_value(HostMonitor { id: "hm-1".into(), ..Default::default() }).unwrap() })),
+                _ => Ok(json!({})),
+            }
+        };
+        let last = |h: &Arc<Mutex<Vec<Value>>>| h.lock().unwrap().iter().rev().find(|f| f["cmd"] == "monitor.rule_approve").cloned().expect("a frame was sent");
+        // a host that lists the cap: the hash goes out, and a call with none sends the id alone
+        let (d, heard) = fake_host("v22-hash", &[CAP_MONITORS, CAP_MONITOR_RULE_HASH], answer);
+        let core = linked_to(&d);
+        assert_eq!(core.monitor_rule_approve("hm-1", Some("abc".into())).unwrap().id, "hm-1");
+        assert_eq!(last(&heard), json!({ "cmd": "monitor.rule_approve", "args": { "id": "hm-1", "approvalHash": "abc" } }));
+        core.monitor_rule_approve("hm-1", None).unwrap();
+        assert_eq!(last(&heard), json!({ "cmd": "monitor.rule_approve", "args": { "id": "hm-1" } }));
+        let _ = std::fs::remove_dir_all(&d);
+        // a host that does not: the field is left out, the approval still goes through as it did
+        let (d, heard) = fake_host("v22-nohash", &[CAP_MONITORS], answer);
+        let old = linked_to(&d);
+        assert_eq!(old.monitor_rule_approve("hm-1", Some("abc".into())).unwrap().id, "hm-1");
+        assert_eq!(last(&heard), json!({ "cmd": "monitor.rule_approve", "args": { "id": "hm-1" } }), "an old host gets the id alone");
+        let _ = std::fs::remove_dir_all(&d);
+        // a remote host decides by its own hello
+        let (d, heard) = fake_host("v22-remote-hash", &[CAP_MONITORS, CAP_MONITOR_RULE_HASH], answer);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        remote.monitor_rule_approve("hm-1", Some("abc".into())).unwrap();
+        assert_eq!(last(&heard)["args"]["approvalHash"], "abc");
+        let _ = std::fs::remove_dir_all(&d);
+        // a host without monitors is refused in words, with no frame
+        let (d, heard) = fake_host("v22-nomon", &[CAP_TASKS], answer);
+        let none = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        assert!(none.monitor_rule_approve("hm-1", Some("abc".into())).is_err());
+        assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    const VIEC_COMMANDS: [&str; 22] = [
+        "host_agent_def_list",
+        "host_agent_def_save",
+        "host_agent_def_move",
         "host_column_rule_list",
         "host_column_rule_save",
         "host_column_rule_approve",
@@ -3259,6 +3400,6 @@ mod tests {
             assert!(lib.contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
             assert!(this.contains(&format!("#[tauri::command(async)]\npub fn {name}(")), "{name} is not a Tauri command");
         }
-        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 19);
+        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 22);
     }
 }
