@@ -84,7 +84,7 @@ Size letters as in V1 (S one ticket, M 3 to 6, L one phase). Nine steps; each en
 | Step | Goal | Side | Depends on | Size |
 | ---- | ---- | ---- | ---------- | ---- |
 | **V2-1 (first)** | The definition record on the host: a record beside the Role, its version, availability C1, ceiling and budget as data, events and audit rows, the hash join and the void of rules, the store floor, one new cap. No Desktop caller, no enforcement. **Full spec in section 4.** | host only | V1 | M to L (top of the range: 19 fields, bounds, the secret shapes, the table tests of AC30 to AC34; if it does not fit one round the architect may cut it in two, the record, version, availability, hash and audit first, the six stored-only fields second, and release them together) |
-| **V2-2** | Enforcement: a lần chạy names its definition and version; the compose check (definition ceiling, Grant, run settings; widening refused); only an available definition starts; pause and terminate refuse new starts and never touch a lần chạy that is going; the kill switch and fence refusals apply as for any start; the run's snapshot holds the definition | host only | V2-1 | M |
+| **V2-2** | Enforcement: a lần chạy names its definition and version; the compose check (definition ceiling, Grant, run settings; widening refused); only an available definition starts; pause and terminate refuse new starts and never touch a lần chạy that is going; the kill switch and fence refusals apply as for any start; the run's snapshot holds the definition. **Full spec in section 13.** | host only | V2-1 | M |
 | **V2-3** | Đội and department records: name, lead, members, department, repos; events, audit rows, the lead is a proposer only | host only | V2-2 | S to M |
 | **V2-4** | The workflow use: a department's use of an ikeTerm workflow or a repo's own workflow (label and routing; a repo workflow is never started by the host); the run records the use, department and Đội | host only | V2-3 | S to M (may merge with V2-3) |
 | **V2-5** | The typed assignee of a Việc: person, agent, Đội or use; stored beside the old text so an older Desktop still reads it; starts nothing | host only | V2-3, V2-4 | S |
@@ -170,7 +170,7 @@ The **stored-only fields** are rows 7, 11, 14, 17, 18, 19 (six). The **bound fie
 - **No secret** (revised 2026-12-15 after the design reviews (12.12 point 11, S5)). No field has a credential type. The host refuses a save when **any string of the record** (the five texts, the runtime, the ceiling's model, every tool and permission-mode word, every rule name; the word rule of a Grant lets `:`, `/` and `@` into the words, and V2-2 reads them) holds a URL with any user part, a token as a query value, or a private-key block (`-----BEGIN ... PRIVATE KEY-----`, a PGP private key block included); it cannot find every secret, and the Desktop says under each free-text field not to paste a key or a password (AC31). Known limit, stated to the owner.
 - **The structure arrives with the phase that reads the field.** The six are plain text or a list of names, and the host interprets none of them. When a later phase first reads one, its spec (a) moves the field into the bound set, (b) adds it to the hash, which adds nothing while the field is empty (so no rule is voided at that upgrade for a definition that left it empty), and (c) puts every available definition whose value in that field is not empty back to paused, because the owner never approved the value in the meaning it now has. The same phase may need the owner to re-enter a value if its structure differs from plain text.
 
-**What "in force" means** (revised 2026-12-15 after the design reviews (12.16, S4)). A record is **in force** when its stored state is not draft, that is available, paused or terminated; a draft (shown as draft or configured) is not. A record whose stored content cannot be read (a parse error) fails the whole read: the content of every rule that uses any Role of that workflow then reads as unknown, so each such rule shows void and starts nothing until the read works (fail closed). A Role with no record, or a record not in force, runs as today. This is the only line between "as today" and "under a definition".
+**What "in force" means** (revised 2026-12-15 after the design reviews (12.16, S4)). A record is **in force** when its stored state is not draft, that is available, paused or terminated; a draft (shown as draft or configured) is not. A record whose stored content cannot be read (a parse error) fails the whole read: the content of every rule that uses any Role of that workflow then reads as unknown, so each such rule shows void and starts nothing until the read works (fail closed). A Role with no record runs as today. **From V2-2 a Role whose record is a draft or configured does not start a run at all: only `available` starts** (PM Q8 = a, 2026-12-16; 13.3, AC41); a record not in force still binds nothing in the hash. V2-1 alone refuses no start (4.6). This is the only line between "as today" and "under a definition".
 
 **Version.** An integer the host raises on every change of the record **and on every change of the Role itself** while a record exists (an older Desktop's `role.save` raises it too); the client never sets it. A client that changes the record names the version it saw; if it is not the stored one nothing is written and the answer says "the definition changed; look again" (the same rule as G5 of the Việc).
 
@@ -306,7 +306,7 @@ Checks are Rust tests named by the engineer (`cargo test --manifest-path src-tau
 - **D5. Imported Roles arrive without a record** (section 4.2).
 - **D6. The hash binds content, not version or availability.** Alternative: bind the version (a revert would then never heal the void) or the availability (a pause would void rules). Dropped for the reasons in section 4.2.
 - **D7. Hash at upgrade.** A rule approved before V2-1 stays approved (AC19). Alternative: void every rule once at upgrade, dropped because it re-approves rules for nothing: no definition exists yet.
-- **D8. A draft or configured record is not in force**, so saving a draft for a used Role voids nothing; the void happens when it becomes available. Alternative: any record voids (simpler, noisier). The EM may ask if the PM prefers it.
+- **D8. A draft or configured record is not in force**, so saving a draft for a used Role voids nothing; the void happens when it becomes available. Alternative: any record voids (simpler, noisier). The EM may ask if the PM prefers it. **Changed by V2-2 (PM Q8 = a, 2026-12-16):** D8 still holds for the hash (a draft or configured record voids nothing); it no longer means the Role "runs as today": a draft or configured record refuses the start until the owner makes it available (13.3, AC41, 13.6).
 - **D10. Bounds** (4.2; revised 2026-12-15 after the design, 12.12 point 1): the architect's numbers, from the caps of a Role and `grant::validate`: 8192 bytes for the system prompt, 2048 for each of four other texts, 16 rules, 32 words of 128 bytes per ceiling list, 12 KiB for the record. They replace the analyst's 8000 B, 50 x 200 B and 64 KiB.
 - **D11. Six fields are stored as plain text or a list of names**, interpreted by nobody. Reason: a structure chosen now for a field nobody reads is a guess the reading phase would have to undo; the cost is that the reading phase may ask the owner to re-enter a value.
 - **D12. The hash binds the bound fields only** (4.2, AC32; "bound", not "enforced", revised 2026-12-15 after the design reviews, S9). The version is the record's own count, so it rises on a stored-only change while the hash does not.
@@ -745,3 +745,575 @@ Code review (1 Blocker, 3 Major, 5 Minor) and security review (0 Blocker, 3 Majo
 - **S10:** the "V2-2 must" list is in 12.11.
 
 Not applied: none.
+
+## 13. Step V2-2 in full: enforcement of the definition on runs
+
+**Status: ready for design (2026-12-16); the design is section 14 and is applied to this text (2026-12-16, after 14.13).** The PM answered Q6 to Q11 on 2026-12-16 and Q12 the same day, all as recommended (13.11); the criteria are final (AC37 to AC72). **Everything is decided (Q6 to Q12); nothing is open for V2-2.**
+
+Written 2026-12-16 by the analyst for IKE-338, after V2-1 was built (`src-tauri/src/host/tasks/agent_defs.rs`, `host/store/agent_defs.rs`, store step 33). It follows the form of section 4. Sections 1 to 12 are not edited, except one pointer in the V2-2 row of 3.1; 13.6 lists every criterion and sentence of them that this step changes.
+
+### 13.1 Goal
+
+The host enforces, on every run of a Role whose definition exists, the nine bound paths that V2-1 stores (the runtime, the ceiling's tools allowed, tools never allowed, permission modes, run modes and model, and the budget's turns, cost and time). The owner's words are in the plan (`docs/product-goal-v3-plan.md:42`): "Role becomes a versioned Agent Definition with a permission ceiling and a budget", and in the ticket row of this spec: "Compose check: definition ceiling and Grant and run settings; refuse on widening" and "executions.agent_id, agent_version". After this step: a lần chạy of a Role records the definition and version it ran under; the run's effective permissions are the narrowest of the definition's ceiling, the Grant and the run's own settings; a request that is wider than the ceiling is refused and never trimmed; only an available definition starts a run; a pause or a terminate refuses new starts and never cuts a run that is going; and the Tauri layer carries the definition commands of V2-1 for the first Desktop caller. There is **no Desktop screen** (Gate A, V2-6) and no file under `src/` changes. Why now: V2-1 stores a ceiling that nothing enforces, and section 3.3 says no release may hold V2-1 without this step.
+
+### 13.2 Today (read in this session, `file:line` of the tree at commit c7b50924 plus the working tree; nothing was run)
+
+- **One funnel starts a quy trình.** `wfrun_start_in` (`host/tasks/engine.rs:198`) is the one place every start of a workflow passes. Its callers: the Desktop's `wfrun.start` (`wfrun_start`, `wfrun_start_item`, `:165`, `:187`), the monitor rule (`monitors.rs:452`, with the approved content as `bound`), the column rule (`column_rules.rs:430`, with its link), a queued proposal approved from the local API (`api.rs:510`), an approval from the phone (`phone_ops.rs:786`), and an extension's reaction (`reactions.rs:556`). The last three reach it through `wfrun_start_by` or `wfrun_start_with`. The callers are pinned by a test at `switch.rs:981-985` (the names `wfrun_start_by`, `wfrun_start_with`, `wfrun_start_in`, `wfrun_start_item` and the files that call them).
+- **The start reads the Roles once and checks the approved content once** (`engine.rs:229-242`): `content_now` hashes workflow, Roles and the bound fields of every in-force definition and returns the map it hashed. **Only a rule start has an approved content to compare** (`bound`, or the column rule's link). A start by hand has none, so with today's code a read error is invisible to it: `content_now` answers `("", empty map)` on a store or parse error (`agent_defs.rs:281-287`), and an empty map is also the answer for "no definition". That is the one fail-open place this step closes (AC45).
+- **The map holds limits only.** `agent_limits_in_force` (`store/agent_defs.rs:125`) returns `AgentLimits` for every record whose state is not `draft`. It carries no state and no version, and V2-1 does not read a draft at all. The record's state and version come only from `agent_def_get`, which a scan test bans from `engine.rs` (AC34). **The start read of this step (14.3) replaces it: it carries id, version, state and the bound fields, and it parses every record, a draft included. A draft whose stored JSON is broken fails the start read of every workflow that uses its Role (fail closed); V2-1 ignored such a draft.**
+- **A run's steps start later, one Task each.** Every step and the fix-loop fixer go through `launch_task` (`engine.rs:1134`) and `start_run` (`tasks.rs:659`, Purpose `Step`, `engine.rs:1193`). `RunCtx` (`engine.rs:50`) is kept in memory; a host restart ends a going run as failed (`lose_run`, `:1037`). The snapshot written at start holds the workflow and the Roles (`:282`); `wfrun_resume` (`:390`) rebuilds the run from that snapshot through `run_ctx` and does **not** pass `wfrun_start_in`, so a resume meets no definition check today.
+- **Starts that name no Role.** `execution.start` (`tasks.rs:430`, Purpose `Plain`), the proposal run (`tasks.rs:834`), the steps of a Plan (`orchestrator.rs:360`; `host_proto/task.rs:282` `Step` has no role field; `plan.rs` has no mention of a role), a sub-task (`subtask.rs:116`) and a terminal session (`start_terminal`, `tasks.rs:461`). The `agent` of an `ExecutionStart` is a repo agent's name, not a Role.
+- **The Grant's compose** (`host/grant.rs:95`): an empty `allow` of the Grant lets the run's own list through; a run's allowed tools are cut to the Grant's, refused only when nothing is left; limits are the smaller of the two; a mode or a model outside is refused; an empty permission-mode list reads as `default` only. V2-2 does not change any of it for a Role with no definition.
+- **How a run's settings reach the process.** `start_run` builds a `RunRequest` from the effective permissions, limits and model (`tasks.rs:729-747`); `claude::build` (`host/runtime/claude.rs:174`) turns them into `--permission-mode` (`dontAsk` for none or `default`; `auto` and `bypassPermissions` refused, `:210-222`), `--allowedTools`, `--disallowedTools` (`:249-255`), `--max-turns` and `--max-budget-usd` (`:284-292`). **The time limit has no flag**: it is the adapter's own timer (`:841`). The headless step prompt comes from `steprun::step_prompt` (not read).
+- **What a refusal looks like today.** A hand start returns the error to the Desktop. A step that is refused before its Task is made becomes `Launch::Failed(text)` and the step fails with that text as its note (`engine.rs:1136-1138`, `:1213`). A column rule's refusal is stored as `{item, reason word, at}`: the word comes from `rule_word` (fixed texts, `store/column_rules.rs:67-80`) and `stop_of` (`column_rules.rs:73`), and any text that is not one of them becomes the word `failed`. **The Desktop's list of reason words is closed** (`src/lib/columnRules.ts:84-113`): an unknown word is shown as "host không bắt đầu được lần chạy". A monitor rule's refusal is its `lastError` text.
+- **Approving a rule.** A column rule's approval carries `approvalHash` and is refused when it is not the hash the host computes now (`column_rules.rs:180-203`, `:117`). A monitor rule's approval is `monitor.rule_approve` with `IdRef { id }` only (`msg.rs:239`, `:849`; `monitors.rs:481-507`), and today's Desktop sends only the id (`pty_host.rs:465`, `:1614`, `src/lib/hostMonitors.ts:308`). `rule_hash` (`monitors.rs:222-233`) hashes **every field of `HostMonitor` that is not on its removal list**, so a new field on `HostMonitor` would change every stored rule hash and void every approved monitor rule at the upgrade unless it is put on that list.
+- **The Tauri layer.** `viec` and `viec_ready` (`pty_host.rs:572-615`) check the cap, refuse a remote host and map a missing cap to `host_too_old` with a text in the app language; commands are listed in `lib.rs:380-384` and in the name list test at `pty_host.rs:3232`. Nothing forwards `agent_def.*` yet (V2-1, Gate A).
+- **What V2-1 left, found in the code and not in section 12:** `TOMBSTONES_MAX` is 32, and `role.delete` of a terminated agent's Role is refused beyond it with "đã có quá nhiều agent chấm dứt mà Role đã xóa; hãy giữ Role này" (`store/agent_defs.rs:59`, `tasks/agent_defs.rs:495`); this step leaves it as it is. A move to terminated replaces the stored-only texts with empty ones (`agent_def_move`, `:416`). `agent_def_list` fails whole with `Internal` when any one record cannot be read (`:292`), and `agent_def_move` and `agent_def_save` parse the stored record first (`:330`, `:388`), so **a record whose stored JSON cannot be read cannot be repaired, terminated or deleted** from the Desktop today (AC61). `filled()` (`:200`) does not require a run mode, so a definition with `modes: []` can be made available and then refuses every headless step (AC50).
+- **IKE-335 has landed** (commit 76b2917d: read rules in `--settings`, `dontAsk`, strict MCP). The ticket itself was not read.
+
+**What a cancelled or failed run leaves in `wf_run_steps` (read 2026-12-16).** `wfrun_cancel_marked` (`store/switch.rs:276`) changes only `wf_runs`; then `wfrun_end` (`engine.rs:550-578`) sets every step that has not ended to `cancelled`, or to the state its Task reached, and the stage to `cancelled`, **except** when the run row cannot be read (then the steps keep their state). `fail_run` (`:1022`) and `lose_run` (`:1037`) mark later stages' steps `skipped`, and `lose_run` marks every unended step failed or skipped; whether a pending step of the failing stage itself is always set was not established. So a `pending` or `running` row can remain under a run that is not going. **AC60 therefore counts only steps of runs whose state is `running`**, which is exact whatever an ended run leaves.
+
+**Read since (the design, 14.10):** the stock `FakeAdapter` does **not** record the `RunRequest` it gets; the recording adapters of `engine_tests.rs` (`Canned`, `Looped`) do, and AC57 uses one.
+
+**Not checked.** `host/tasks/api.rs`, `phone_ops.rs`, `reactions.rs` (only the lines that call the funnel); `steprun.rs` (how a Role's text reaches the prompt); `src/components/*`; the remote-host path of `monitor.rule_approve`. No test was run.
+
+### 13.3 What changes (behaviour, in the form "what", never "how")
+
+**The start read.** Before a start, the host reads, **once**, for every Role the workflow uses (steps and fix-loop fixers), the definition as it is: Role id, version, state and the bound fields. This one read is hashed for a rule's compare, checked for availability, composed with the request, written into the run's snapshot, recorded on each Execution and turned into the flags of each process. **No later step of the same run reads a definition again** (AC55). A draft or configured record is read and parsed for its state too (it is not in the hash). A record that cannot be read (**a draft included**: a draft whose stored JSON is broken fails the read of every workflow that uses its Role), a state word the host does not know, or a store error, is an **error of the read, not an empty result**, and refuses the start whoever asks, by hand included (AC45).
+
+**Which starts are checked.**
+
+| Start | Reaches | Checked |
+| ----- | ------- | ------- |
+| Desktop `wfrun.start`, with or without a Việc | `wfrun_start_in` | at the start, all Roles of the workflow |
+| Monitor rule start | `wfrun_start_in` | same, after the content compare |
+| Column rule start | `wfrun_start_in` | same, after the content compare |
+| A proposal approved from the API queue; an approval from the phone or the chat; an extension's reaction | `wfrun_start_in` through `wfrun_start_by` or `_with` | same, **when the start happens, not when the proposal was queued** (a queued item waits unchanged; a paused agent refuses it when it is approved, and the item goes back to `pending` to wait again, AC42) |
+| `wfrun.resume` | does not reach the funnel | its own check (AC44) |
+| Each later step and each fix-loop fixer | `launch_task` then `start_run` | the compose is repeated from the start read, never a new read (AC53, AC55) |
+| `execution.start`, proposal run, Plan steps, sub-task, terminal session | `start_run` or `start_terminal` with no Role | none: they name no Role, so no definition applies (AC46); a scan test keeps the list closed |
+
+**Availability (C1).** Only `available` starts. For a Role with a definition, `draft`, `configured`, `paused`, `terminated` and a tombstone each refuse the start, before anything is written (no Task, no lần chạy, no run row, no gate, no audit start row, AC43; the one exception is a `changed` found in the run's own transaction, whose root Lượt giao is made and then cancelled, AC56). A Role with **no record** is unchanged (decided, section 1.2 and 4.2; AC40). The kill switch and the fence refusals come first, as for any start (`refuse_unattended`, `engine.rs:206`). The refusal is whole: a workflow with five Roles of which one is paused does not start (the question b of 5.2 for V2-2, taken as a default in D24: a run that could not finish is not made, as `engine.rs:273-280` already refuses a run whose steps the Grant would not allow).
+
+**Texts of a refusal** (app language through `tr(vi, en)`; existing error codes only, no new `ErrorCode`; the Role id is the Role's plain id; no tool word, model name or path, as AC21):
+
+| Cause | Code | Vietnamese | English |
+| ----- | ---- | ---------- | ------- |
+| draft or configured | `Forbidden` | agent «{role}» chưa Sẵn sàng nên chưa bắt đầu được lần chạy | agent {role} is not available yet, so no run starts |
+| paused | `Forbidden` | agent «{role}» đang Tạm dừng nên chưa bắt đầu được lần chạy | agent {role} is paused, so no run starts |
+| terminated or tombstone | `Forbidden` | agent «{role}» đã Chấm dứt nên không bắt đầu được lần chạy | agent {role} is terminated, so no run starts |
+| a request above the ceiling | `InvalidArgs` | lần chạy xin vượt trần của agent «{role}»: {mục} | the run asks for more than the ceiling of agent {role}: {field} |
+| record unreadable | `Internal` | định nghĩa của agent «{role}» không đọc được nên chưa bắt đầu được lần chạy | the definition of agent {role} cannot be read, so no run starts |
+| store error (no Role can be named) | `Internal` | định nghĩa agent không đọc được nên chưa bắt đầu được lần chạy | the agent definitions cannot be read, so no run starts |
+| record changed during the start | `Exists` | định nghĩa đã đổi; hãy xem lại (the text of V2-1) | the definition changed; look again |
+| a rule over the ceiling, at its approval | `InvalidArgs` | quy tắc xin vượt trần của agent «{role}»: {mục} | the rule asks for more than the ceiling of agent {role}: {field} |
+
+`{mục}` is one of these labels, one for each bound path (the event carries the path itself): `runtime` runtime; `ceiling.modes` loại chạy; `ceiling.model` mô hình; `ceiling.permissionModes` chế độ quyền; `ceiling.allow` công cụ được phép; `ceiling.deny` công cụ không bao giờ được phép; `budget.maxTurns` số lượt; `budget.maxBudgetUsd` chi phí; `budget.maxSeconds` thời gian.
+
+**Where the owner sees a refusal.**
+- A start by hand: the error returns to the Desktop that asked, with the text above.
+- A monitor rule: its `lastError` holds the text.
+- A column rule: the card's refusal line holds a fixed reason word. The host gives two new fixed words for these causes: `agent_off` for "the agent is not available" (draft, configured, paused, terminated, unreadable) and `agent_ceiling` for "over the ceiling" (PM Q9 = a, AC71); a `changed` stays the word `failed`. The word comes out of the start as a typed error, never out of the localised text. An older Desktop, and every Desktop before the screens of V2-6, shows its generic line "Quy tắc không chạy: host không bắt đầu được lần chạy" for a word it does not know (`columnRules.ts`, `asReason`), which is safe and not specific. This step changes no file under `src/`.
+- A step that reaches `launch_task` fails as a step with the same text as its note (but by PM Q7 = a a started run is never refused at a later step, so this only happens for a step whose start read was not the run's, which cannot occur: AC53).
+- An approval that is refused because a rule is over the ceiling (AC52): the error returns to the Desktop with the text above; no event, nothing stored.
+- A request waiting in the API queue: it goes back to `pending` for any refusal because of a definition, to be approved once the agent is available (AC42); it is not marked `failed`.
+- An event `agent_def.refused` in the log for every start refusal, from any path (AC65); the event of a store error has no Role id.
+
+**The compose check.** The result is the narrowest of the three layers, built from the start read. The definition's layer is new and is **not** today's reading of an empty list. The ceiling is a cap and never a gift: **a definition never adds a tool, a mode or a limit that the run would not have had**; it refuses or it lowers. **The order is fixed:** the run's own request is what was asked (the run's or rule's settings, with the MCP tool names an extension adds to a step and the Role's own model and effort), and it is checked against the ceiling **before** the Grant; a request outside is refused (13.3 table). Then the Grant applies as today (its cut of a tool list, its folder rule, its gate, its refusal of a mode, a model or a runtime). **After the Grant, a step with a definition never keeps the Grant's own allowed list when the request named none** (decided, PM Q12 = a, 2026-12-16): the Grant only cuts for such a step, it never adds. The owner names the tools in the run or in the rule. This is a visible change for people who give a Role with a definition a Task Grant (13.6, 13.9). A Role with no definition keeps today's `compose` byte for byte, including the Grant's fill. Comparison of words is by exact text, letter for letter: the host does not judge whether one rule pattern is narrower than another, so a pattern that is narrower than a ceiling word is still outside the ceiling.
+
+| Path | Request absent | Request inside | Request outside (refused, naming the path) |
+| ---- | -------------- | -------------- | ------------------------------------------ |
+| `runtime` | the run's runtime is `claude` when none is named (as today) | equal to the definition's runtime | any other runtime (one runtime for the whole run: a workflow whose Roles name two runtimes is refused at its start) |
+| `ceiling.modes` | the step's mode is headless (every step of a workflow is) | the mode is in the list | the mode is not in the list; **an empty list is outside for every mode** |
+| `ceiling.model` | the ceiling's model stands when it names one; else the Role's own model and effort stand, as today | the same word as the ceiling's, or the ceiling names none | a different word, whether the run names it or the Role does |
+| `ceiling.permissionModes` | the mode is `default` (sent as `dontAsk`, as today) and `default` must be in the list | the mode is in the list | not in the list; **an empty list is outside**; `bypassPermissions` and `auto` are outside every ceiling (the adapter refuses both: `claude.rs:210-222`) |
+| `ceiling.allow` | no tool: the effective list is empty, nothing is added, **the Grant's own list included** (PM Q12 = a) | every requested word is letter for letter a word of the list | any requested word not in the list, or in `ceiling.deny`; **an empty list is outside for every word** |
+| `ceiling.deny` | the ceiling's words are in the effective never-allowed list | (a request to deny more is always fine) | not applicable: a request cannot widen a deny list; a request to allow a word the ceiling denies is outside `ceiling.deny` |
+| `budget.maxTurns` | the ceiling's value is the effective one; none if the ceiling has none | at most the ceiling's value | above the ceiling's value |
+| `budget.maxBudgetUsd` | as turns | as turns | as turns |
+| `budget.maxSeconds` | as turns | as turns | as turns |
+
+The effective limit is the smallest of the layers that name one. **The budget is per lần chạy**, that is per step's Execution (a fix round and the fixer are Executions too), not per quy trình: a workflow of four steps may spend four times the cost cap.
+
+**What reaches the process.** The effective permissions, model and limits become the `RunRequest` of the step: turns and cost reach the process as `--max-turns` and `--max-budget-usd`; the time reaches the adapter as the request's `max_seconds` (its timer), so it is checked on the request and not on the argument list. A definition adds **no text to a prompt**: the Role's text, the system prompt and every stored-only field are untouched; the prompt and `append_system_prompt` of a step are byte-equal to a Role with no definition (AC58).
+
+**Pause, terminate, and the lần chạy that is going** (decided, 4.2: "never cut"; the part left open was Q7, answered). A pause or a terminate refuses new starts only. A running step is not stopped. **Decided (PM Q7 = a, 2026-12-16):** a run is judged once, at its start, from the start read; its later steps and its fix-loop fixer launch under the limits of that read, even when the definition has been paused or narrowed since. A **terminate** is refused while a run that is going (`running`) has a stage that is not finished and whose steps or fixer name the Role, read from the run's own snapshot: while a fixer runs, the stage's step rows read `succeeded` and run again after it, so the step rows alone would miss a Role that is about to run. A snapshot that cannot be read counts as busy (fail closed: the owner cancels the run). A failed or cancelled run does not block it (a resume is a start and is checked again, AC44). This **supersedes AC10**, which counts running steps only and left the pending step and the fixer as known gaps (12.13). The owner who wants everything to stop uses the kill switch (V1-7) or cancels the run.
+
+**One record that cannot be read.** `agent_def.list` answers every record it can read and, in a separate list, the Role id and the version of each one it cannot (the version is an integer column that reads even when the JSON does not, and the terminate needs it for its version compare); one bad record no longer hides the others (AC61). A record that cannot be read has one way out: `agent_def.move` to `terminated` works on it, replaces its limits by a value that allows nothing, writes the audit row of a termination, and from then on the record reads normally (a tombstone): its rules read void, its starts are refused as terminated, and the start read no longer fails. Every other change of it (save, available, paused) is refused with the unreadable text. A state word the host does not know is treated the same way.
+
+**Approving a monitor rule on its content** (wire change). A monitor rule shown by the host carries `approvalHash`, computed as a column rule's is (the rule's own hash and the content hash of its workflow, Roles and bound fields). `monitor.rule_approve` may carry `approvalHash`; when it does, the approval is refused unless it equals the hash computed now ("quy tắc đã đổi từ lúc bạn xem, hãy xem lại rồi duyệt", the text of the column rule). When it is absent, the approval is exactly today's (**decided by the form of this step: it changes no file under `src/`, and today's Desktop sends the id only**; PM Q10 = a, 2026-12-16: the field stays optional). A new cap in `hello` (`monitor_rule_hash`) says the host checks it; a Desktop sends the field only to a host that lists the cap, because an older host ignores an unknown field of `IdRef` and would approve with no check. Adding the field to `HostMonitor` **must change no stored rule hash** (AC63).
+
+**The Tauri layer.** V2-2 carries the forwarding of `agent_def.list`, `agent_def.save` and `agent_def.move` (section 3.1): three commands registered like `host_column_rule_*`, each checking the cap `agent_defs`, local host only, `host_too_old` text when the cap is missing, no caller in `src/` (Gate A). Without a caller they are dead code that a Rust test exercises against the fake host link; the first caller is V2-6. `host_monitor_rule_approve` gains an optional `approvalHash` argument that today's caller leaves out.
+
+**Events and audit.** Refusals: one event `agent_def.refused` with the Role id, the version read (when read), a fixed reason word (`not_available`, `paused`, `terminated`, `ceiling`, `unreadable`, `changed`), the bound path for a ceiling refusal, the workflow id and the decider's string (`desktop`, `rule:<id>`, `extension:<id>`, and so on). No field text, no tool word, no model name, no path. A refusal writes no audit row (it opens nothing, like `unattended.refused`). Starts: the audit transaction of a run's start (and of a resume) also holds **one row per definition the run uses**, kind `agent_def.run`, decider = the start's decider, target = the Role id, `rev_after` = the version read, outcome = the `limitsHash` (the audit table gets no new column). So the pair (Role id, version) of a run is observable in three places: its snapshot (all Roles), each Execution (`agent_id`, `agent_version`) and those audit rows.
+
+### 13.4 Stories (V2-2, owner's view)
+
+- As the owner, I make an agent available and every run of it stays inside the tools, modes, model and budget I gave it, whoever starts the run, so that a rule at night cannot do more than I approved.
+- As the owner, I see a refusal that names the agent and the one thing that was too much, so that I know whether to change the rule or the agent.
+- As the owner, I pause an agent and nothing new starts for it, while a run already going finishes, so that I never lose half a job.
+- As the owner, I terminate an agent only when no run still needs it, so that no run reaches a retired agent.
+- As the owner, I approve a monitor rule on what I saw, so that a change of its agent between my look and my click is caught.
+- As the owner of a Role with no definition, I notice no change at all.
+- As a reviewer, I find on every lần chạy and in the audit record which definition and version it ran under.
+- As the owner of an older Desktop, I notice nothing wrong on a newer host.
+
+### 13.5 Acceptance criteria
+
+Checks are Rust tests named by the engineer (`cargo test --manifest-path src-tauri/Cargo.toml --lib <name>`), one per criterion unless another check is named, each on a temporary data folder with a fake key store, no keychain, no sleep, the fake runtime. They run on the three CI legs. `agent_defs`, `engine`, `monitors` and `column_rules` suites are the neighbours to run.
+
+**Store and record**
+
+- AC37: store step. One new numbered step, **the next free one at build time (34 today: `MIGRATIONS` ends at step 33, `store.rs:444-462`)**, nullable columns only, no shipped step edited. It adds `executions.agent_id` and `executions.agent_version` (`ALTER TABLE executions ADD COLUMN agent_id TEXT;` and `ALTER TABLE executions ADD COLUMN agent_version INTEGER;`), **each statement at the start of a line of its own** (the release check of AC28 anchors on `^\s*"?ALTER TABLE executions ADD COLUMN agent_version `), and it **raises the store floor to its own number** (a run's snapshot now holds a ceiling that a resume enforces; an older host would resume without it). Check: a store test opens a store made by the code before (the style of V2-1's AC1 and AC2): `user_version` rises by one, every earlier row is unchanged, both new columns are NULL for old rows, the floor row equals the step, and a host of one step fewer refuses the store; the existing `a_database_of_a_newer_host_is_refused_and_left_alone` is unedited. EM check: `node scripts/release-steps.check.mjs --self` exits 0 and the script on the tree holding V2-1 and this step passes. A real older host is **manual** (V2-9).
+- AC38: each Execution names its definition. An Execution made for a step (or the fixer) of a Role whose definition is available holds `agent_id` = the Role id and `agent_version` = the version of the start read; the Execution of a Role with no record holds NULL in both; a run with two Roles records each Role's own pair; **a step that starts later, and the fixer, record the version of the start read, not the version now**. The wire `Execution` carries `agentId` and `agentVersion` only when set. Check: a Rust test with a workflow of two Roles and a fix loop, a `role.save` and a pause between the steps (the later steps still record the first pair), and a Role with no record.
+- AC39: the run's snapshot holds the definitions. The snapshot written at start holds, for each Role used that has a definition, its id, version and bound fields, and for the Roles with none, nothing; a run of Roles with no definition has a snapshot **byte-equal** to today's (a literal captured before the change). The audit transaction of the start holds one `agent_def.run` row per definition used (decider, Role id, version, `limitsHash`), and none for a Role with no record. Check: Rust test reading the snapshot, `wf_run_steps`/`executions` and `audit_log` by SQL.
+- AC40: a Role with no record is unchanged. For a workflow whose Roles have no record, the answers of `wfrun.start`, `wfrun.get`, `wfrun.list`, `task.get`, `task.list`, `task.watch`, the stored snapshot, the effective request of each step and the argument list that `claude::build` makes from it are equal to literals captured before the change. Check: Rust test with stored literals (the style of V2-1's AC24 b and AC19).
+
+**Availability and the start paths**
+
+- AC41: only available starts. For a Role with a definition in each of the stored states draft, configured (a draft with its fields filled), available, paused, terminated, and for a terminated record whose Role was deleted and whose id is used by a Role brought back by `workflow.import` or an extension, `wfrun_start_in` starts only for `available`; each other state is refused with the text and code of 13.3 and writes no Task, no Execution, no run row, no gate and no audit start row. Check: one table-driven Rust test over the six cases.
+- AC42: every start path is checked. For each row of the table in 13.3 that reaches the funnel (a hand start with and without a Việc, a monitor rule, a column rule, an approved queued proposal, a phone approval, an extension's reaction) one test shows a paused definition refuses the start with nothing written and an available definition starts. The proposal case also shows the queued item is back to `pending` after the refusal (not `failed`) and starts once the agent is available; this needs one change in the queue's own code (`api.rs:520`: a request goes back to `pending` for `InvalidArgs` today, and now for every refusal because of a definition as well), without which a paused agent ends the request `failed`. Check: one Rust test per path.
+- AC43: order and nothing written. With the kill switch on, the refusal is the switch's; with an unfenced host and no permission to run unfenced, it is the fence's; only then the definition's. A start refused for any cause found **before the root Lượt giao is made** (not available in any state, unreadable, over the ceiling) leaves the count of rows of `tasks`, `executions`, `wf_runs`, `gates` and `audit_log` unchanged. A `changed` found later, in the run's own transaction, is AC56. Check: Rust test over the three orders and a row count.
+- AC44: resume is a start. `wfrun.resume` of a failed or cancelled run reads the definitions again once, and is refused when a Role of the stages it would run again has a definition that is not available (the texts of 13.3), when a definition has been created for a Role the run began without, or when the **bound limits** of any definition differ from the limits the snapshot kept ("định nghĩa đã đổi từ lúc lần chạy bắt đầu; hãy bắt đầu lại" / "a definition changed since the run began: start it again", `Exists`, the precedent of `engine.rs:444`). **The comparison is on the limits, not on the version**: a `role.save` raises the version and changes nothing the run ran under (the resumed steps run the Role text the snapshot kept), so it does not refuse a resume. The Roles checked are those of the stages that run again, so a paused Role of a stage that succeeded does not refuse it. A resume that passes records the pair **of its read now** (the version now, with the limits of the snapshot) on the Executions it makes, and writes one `agent_def.run` row per definition. A run made before step 34 has no definitions in its snapshot and resumes only when none of its Roles has a record now. Check: Rust tests: paused, terminated, limits changed, version raised by a `role.save` only (passes), new definition, and a pass.
+- AC45: **no start fails open.** When the start read fails (a store error, or **any** record of a Role of the workflow whose stored JSON cannot be parsed, **a draft included**, or a state word the host does not know), **every** start is refused with the `Internal` text of 13.3, a start by hand included, and nothing is written; the same read error is never taken for "no definition". The text of a record that cannot be read names the Role; the text of a store error names none, and its event has no `role`. Check: Rust test that corrupts one row by SQL (once an in-force one, once a draft) and starts by hand, by a monitor rule and by a column rule (all refused), then seals it through AC61 (an in-force one) and starts; a test with a store error (no Role named in the text or the event).
+- AC46: the closed list of starts. A scan test lists the callers of `start_run` and `start_terminal` and of `wfrun_start_in` and its wrappers, as `switch.rs:981-985` does, and fails for a caller not listed: the Role-aware ones are `wfrun_start_in` and `launch_task`; the Role-less ones are `execution.start`, the proposal run, the Plan steps, the sub-task and the terminal session. A test also shows a Plan with a step, an `execution.start`, a proposal run and a sub-task start unchanged while a definition of **any** Role is paused (a paused agent does not stop a queued Plan: those paths name no Role). Check: Rust scan test and four behaviour tests.
+
+**The compose check**
+
+- AC47: the table of 13.3. For each of the nine bound paths, three tests (request absent, inside, outside), with the expected effective value or the refusal naming that path. Check: one table-driven Rust test per path, 27 cases.
+- AC48: the narrowest. For a seeded sweep of random ceilings, Grants and requests (no new crate), every composed result that is not refused is inside each of the three layers: each allowed tool is in the ceiling and in the Grant's list when it has one; the mode is in both lists; the model equals both when both name one; each limit is at most each layer's; the never-allowed list holds every layer's; and no result holds a tool, mode or limit that the request did not hold, except the ceiling's never-allowed words and the ceiling's limits. Check: one Rust property-style test, fixed seed, at least 1000 cases.
+- AC49: widening is refused, never trimmed (decided, spec line 12; PM Q6 = a, 2026-12-16, for the three limits: the whole run is refused and the message names the limit that exceeds, never a cut-down run). For each path, a request outside the ceiling, **the turns, cost and time limits included**, is refused with the cause `ceiling` and the path named; the Grant's own cut of an allowed-tool list for a Role with no definition is untouched. No Task, Execution, run row or gate is made (as AC43). Check: one Rust test per path, with one case where the Grant would have cut the same request, to show the refusal comes first.
+- AC50: an empty ceiling list allows nothing (the rule for an empty run-mode list at the move to available is AC72). For an available definition with each of `ceiling.modes`, `ceiling.permissionModes` and `ceiling.allow` empty (and a request that names a tool), the start is refused naming that path; with `ceiling.allow` empty and a request that names no tool, the run starts with an empty allowed list; `auto` and `bypassPermissions` are refused at the compose, before the adapter. Check: Rust test per case. A definition that is **already** available with `modes: []` (made so before AC72) stays available and refuses every step naming `ceiling.modes`; AC72 stops a new one.
+- AC51: the Grant layer is untouched, except its fill (PM Q12 = a, 2026-12-16). A Role with a definition under a Task Grant: the Grant's cut, its folder rule, its `before_run` gate and its refusal of a mode, a model or a runtime give the same answers as today for the same request; **the refusal by the ceiling comes before the Grant, and the removal of the Grant's own fill comes after it**. When the Grant lists allowed tools and the run names none, the step of a Role with a definition gets **no** allowed tool; when the run names tools inside the ceiling, the Grant cuts them as today. A Role with no definition under the same Grant keeps the Grant's fill (AC40). Check: the unedited tests of `grant.rs` pass; Rust tests with both layers: a refusal that the Grant would also have cut (the refusal text is the ceiling's), a request with no tool under a Grant that lists tools (no tool for the Role with a definition, the Grant's list for the Role with none), and a request the Grant cuts.
+- AC52: a rule over an agent's ceiling is refused **at approval** (PM Q11 = a, 2026-12-16). `monitor.rule_approve` and `column_rule.approve` are refused with `InvalidArgs`, and the text "quy tắc xin vượt trần của agent «{role}»: {mục}" (English: "the rule asks for more than the ceiling of agent {role}: {field}"; the item is the label of 13.3, for example "quy tắc xin vượt trần của agent «dev»: chi phí"), when the rule's own permissions, limits or model would be refused at its start by the definition of any Role of its workflow; nothing is approved, no `rule_hash` or content is stored, no audit row of an approval is written, and **no event** (an approval refused is not a start). The check uses the same compose as a start, with the request built by the same code as the rule's start, on the one read whose hash the approval stores, and runs before the audit key is asked. **Only an `available` record is composed at approval**: a definition that is not available (draft, configured, paused, terminated) does not refuse the approval (the rule may be approved while its agent is a draft; the start refuses it, AC41). **When the workflow's run settings cannot be built at approval** (for example an extension's limits), the check is skipped and the start refuses as before. It applies to the approval only: a rule approved earlier, or one whose agent is changed after the approval, is refused at its start by AC49, as before. A rule whose request fits every ceiling is approved as today. Check: Rust tests, per kind of rule (monitor and column): one that fits (approved), one over the ceiling for each path the rule can name (permission mode, allowed tools, model, turns, cost, time; refused, text names agent and item, nothing stored), one with a draft agent (approved), and one where the rule is approved and the ceiling then narrowed (starts refused by AC49).
+- AC53: the whole run is checked at its start and each step from the same read. The start refuses a workflow when **any** Role it uses (a fix-loop fixer included) fails availability or the compose, **built on the request of the step as the step will make it** (the run's settings, the repo agent, the extension's MCP names and the Role's own model and effort), and the Grant's own check at the start composes that same request, so a ceiling model that the Grant refuses refuses the start and not a step later; each later step's compose is repeated from the start read, with the same request, and gives the same answer as at the start. Check: Rust test with a workflow whose last stage's fixer is paused (refused at the start) and one whose steps all pass (every step records its pair).
+
+- AC54: the decider is unchanged. The run's `decided_by` and `origin`, and the `decided_by` of each of its Executions, are what they were before this step for each decider (`desktop`, `rule:<id>`, `extension:<id>`, the phone's and the chat's), with and without a definition; no start path writes an empty decider. Check: one Rust test per decider kind, comparing with the stored rows of AC40.
+
+**One read, budget, prompt**
+
+- AC55: **one read, no second one** (V2-1 S2). The run's snapshot, `executions.agent_id` and `agent_version`, the availability decision, the compose and the budget of the process all come from one read of the definitions, the one hashed for a rule's compare. With a test hook placed between the read and the creation of the run, a `agent_def.save` that widens the ceiling and a `agent_def.move` to available each run inside the window: the run is refused (AC56), or, when nothing changed, every record and flag shows the first read; never a mix of two. Check: Rust test with a hook in `wfrun_start_in` (the style of `after_root`, `column_rules.rs:32`).
+- AC56: a change during the start refuses it. The run row is made only when every definition it was built from still has the version and state it was read with (and a Role that had no record still has none); otherwise the start is refused with the `changed` text. **This check is made in the run's own transaction, after the root Lượt giao was made, so the refusal leaves that root made and cancelled, as every refusal at that point does today; it leaves no run row, no Execution and no audit start row.** (AC43's "nothing written" holds for every cause found before the root.) A `agent_def.move` to terminated and a start that race never leave a going run of a terminated Role: either the terminate is refused as busy, or the start is refused. Check: Rust tests with the hook: a move to terminated, a save, a `role.save` (which raises the version) inside the window; each checks the refusal text, no run row, no Execution, no `agent_def.run` row, and that the root Task is cancelled.
+- AC57: the budget reaches the process, per lần chạy. For an available definition with turns, cost and time, a step's `RunRequest` holds the smallest of the ceiling's, the Grant's and the run's limits, and the ceiling's alone when the run names none; `claude::build` of that request holds `--max-turns` and `--max-budget-usd` with those values; the time is on the request's `max_seconds` (not on argv); two steps of one run each get the full cap. Check: Rust test over a table of limit triples, reading the `RunRequest` that a recording adapter gets (`Canned` or `Looped` of `engine_tests.rs`: the stock fake adapter does not record it, 13.2) and the argument list from `claude::build`.
+- AC58: a definition adds no text and promises no confinement. For a Role with a definition, the step prompt and `append_system_prompt` are byte-equal to the same Role with no definition; none of the notes of V2-1 (the six stored-only fields) is read by any file of the run path (AC34's scan, kept); and no refusal text, event or Vietnamese line of this step says that a tool list or a permission mode keeps a run inside a folder (12.11 point 7 stands, IKE-335 having landed). Check: Rust test on the two prompts; a grep test over the new texts for the words "thư mục", "chỉ đọc", "folder" and "read-only".
+
+**Pause, terminate, going runs, corrupt records**
+
+- AC59: pause never cuts a run (PM Q7 = a, 2026-12-16: a run is checked once at its start; later steps and the fix step go on with the start limits; a pause blocks new runs only; a terminate waits for running runs). With a run going, three steps in a row, the Role of the second step paused (and, in a second case, its ceiling narrowed, which pauses it) while the first step runs: the first step is not cancelled, the second and the third launch and record the start read's pair and run under its limits, the run ends `done`; and a new start of the same workflow is refused. A terminate of that Role is refused while the run goes (AC60). Check: Rust test with the fake runtime.
+- AC60: terminate counts what a run still needs (supersedes V2-1's AC10). `agent_def.move` to terminated is refused with "hãy dừng lần chạy trước" (the text of V2-1) while a run in state `running` has **a stage that is not finished and whose steps or fixer name the Role**, read from that run's snapshot (every Role of an unfinished stage counts, whatever the state of its step rows: the steps of a fix round read `succeeded` while the fixer runs and run again after it); a snapshot that cannot be read counts as busy; it is allowed when the Role is only in runs that are failed, cancelled or done, however many (up to the 200 runs kept), whatever their step rows say; a pause is allowed in every case. The V2-1 test that asserts a pending step does not block a terminate (`agent_defs_tests.rs:847`) is rewritten in the same commit. Check: Rust tests: a running step, a pending step, a step of a later unfinished stage, **a terminate during the fixer of a step's Role (refused)**, a terminate during the fixer of another Role of the same stage (refused for the Role of the stage's steps, which run again), a snapshot that does not parse (refused), a failed run with a pending step row, a cancelled run with a pending step row, and 200 ended runs.
+- AC61: a corrupt record. `agent_def.list` returns every readable record and, in a list of their own, `{role, version}` of each one it could not read, instead of failing (the version is the stored integer column, which reads when the JSON does not; the terminate needs it for its version compare); `agent_def.move` to `terminated` of an unreadable record succeeds (one audit row, one version step, the limits replaced by a value that allows nothing, the stored-only texts dropped), and **afterwards** the start read works again (it returns a hash and the tombstone, no error), a start using the Role is refused as terminated (not as unreadable), and a rule that used the Role reads void; `agent_def.save`, a move to available or to paused of an unreadable record are refused with the unreadable text and write nothing; a record with an unknown state word is treated the same. Check: Rust test that corrupts `enforced` and, in a second case, `state` by SQL.
+
+**Approving a rule, the wire**
+
+- AC62: the monitor rule's approval hash. A monitor rule's answer carries `approvalHash`; `monitor.rule_approve` with the hash it showed approves; with another value (a change of the monitor, its workflow, a Role or a bound field of a definition since the look) it is refused with the text above and the rule stays unapproved; without the field it approves as today. Check: three Rust tests (match, mismatch after a definition change, absent).
+- AC63: no void at upgrade, and the new field is not in the rule's hash. A monitor rule approved before this step, with a stored `ruleHash` computed by the code before it (a literal), is still approved after it (`rule_hash` unchanged), and a `HostMonitor` carrying `approvalHash` gives the same `rule_hash` as one without. Check: Rust test with the literal.
+- AC64: the cap. `hello` lists the new cap; a Desktop of the code before this step against the new host approves a monitor rule by id only and it works (AC62's absent case); the new Desktop's forwarding sends `approvalHash` only to a host that lists the cap (a host without it gets the id only). Check: the caps test, `an_old_desktop_against_a_new_host_keeps_working` extended, and a `pty_host.rs` test with a fake host link with and without the cap.
+
+**Events and audit**
+
+- AC65: the refusal event. Every refusal of AC41 to AC45 and AC49 writes one `agent_def.refused` event with the Role id, the version when read, the reason word, the bound path for `ceiling`, the workflow id and the decider's string; with a canary in a tool word of the ceiling, in the request and in the Role's instruction, the canary is in no event, no host log line, no audit row (dumped by SQL), no error text and no test output. Check: Rust test with a canary (the style of V2-1's AC21), over every cause.
+- AC66: the start rows. A start (and a resume) whose audit rows cannot be written makes no run and no Execution; the `agent_def.run` rows are in the same transaction as the run's `wfrun.started` row; their decider is the start's decider (`desktop`, `rule:<id>`, `extension:<id>`), never empty. Check: Rust test with the audit write made to fail, and a test per decider kind.
+
+**Forwarding, upgrade, checks**
+
+- AC67: the forwarding. `host_agent_def_list`, `host_agent_def_save` and `host_agent_def_move` are registered in `lib.rs` and in the command-name test of `pty_host.rs`; each carries its command to a host that lists `agent_defs` and answers `host_too_old` (text in the app language) to one that does not, `not_local` for a remote host; `host_monitor_rule_approve` gains an optional `approvalHash` that its current caller leaves out; no file under `src/` changes and no new command offers an approval. Check: `pty_host.rs` tests with the fake host link (the `sent(...)` style), the name-list test, and `git diff --stat` shows no path under `src/`, `e2e/`, `e2e-real/` (EM).
+- AC68: old Desktop, new host. `PROTO` is 1; no variant is added to an enum, and no `ErrorCode` is added, that an older Desktop reads; the new `Execution` fields are absent when none, and the new `monitor` field and `agent_def.list` field are additive; the answers of AC40 decode into the types of the release before. A start refused for a definition returns an `ErrorBody` an older Desktop already decodes. Check: `an_old_desktop_against_a_new_host_keeps_working` extended; a decode test of the stored literals into a copy of the previous types.
+- AC69: new Desktop, old host. `a_new_desktop_against_an_old_host_keeps_working` (`pty_host.rs:2745`) extended: a host without `agent_defs` makes the three forwarding commands answer `host_too_old` and leaves the link up; a host without the monitor-hash cap gets `monitor.rule_approve` with the id only. Check: that test.
+- AC70: checks. `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` and `cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --lib --bin iketerm-host -- -D warnings` exit 0 on the three CI legs; the neighbour suites pass: `--lib agent_defs`, `--lib engine`, `--lib monitors`, `--lib column_rules`, `--lib items`, `--lib switch`, `--lib audit`, `--lib store::tests`, `--lib grant`, `--lib host_proto`, `--lib roles`. **No e2e and no `npm run check` here** (CI). Not run in this step: a real older host (AC37), the real Keychain (V2-9), a real `claude` run under a ceiling (manual, V2-9).
+
+**The two decisions that needed a criterion of their own**
+
+- AC71: the two fixed reason words (PM Q9 = a, 2026-12-16). A column rule's start that is refused because an agent is not available (any state but available, the unreadable record included) stores one fixed reason word, and one refused because the request is over a ceiling stores a second one; neither is stored as `failed`. The words are **`agent_off`** (not available: draft, configured, paused, terminated, unreadable) and **`agent_ceiling`**; they are constants beside `rule_word`, and the column rule reads them from a **typed error that `wfrun_start_in` returns** (an `ErrorBody` plus the reason of the definition), never from the localised text, which carries the Role id and so can never match a fixed text. A `changed` stays the word `failed`. One test pins both names with the other words (`store/column_rules.rs:690`), the stored line holds no agent name, tool word or path, and a monitor rule's `lastError` holds the text of 13.3. No file under `src/` changes: the card of today's Desktop shows its generic line for a word it does not know. Check: Rust tests: each cause stores its word and no other (not available, over the ceiling, changed = `failed`); the pin test is extended by the two constants; the tests that call the funnel and read its error (`monitors.rs:1814-1819`, `column_rules/trigger_tests.rs`) are updated for the typed error in the same commit; `git diff --stat` shows no path under `src/` (EM); a stored-literal decode into the previous Desktop's list gives its generic reason (the closed list `asReason`, read as text in a test of the Rust side that holds the old word list).
+- AC72: `filled()` requires a run mode (a V2-1 change made inside V2-2). The fields that make a record `configured`, and that every move to `available` re-checks (V2-1 AC8 and AC9), now include **at least one run mode in the ceiling** beside an instruction in the Role, a runtime, a permission mode and a time or a cost. A save of a ceiling with `modes: []` stays accepted and is shown as `draft`; a move to `available` of a record with no run mode, **from `paused` too**, is refused with the text of V2-1 for that move (the text names the run mode among the needed fields, in Vietnamese and English). A record already available with `modes: []` is not touched (AC50). Check: Rust tests: a ceiling with `modes: []` saved and shown as draft, a move to available refused, a paused record whose last run mode was saved away refused `available`, and the V2-1 tests that made a configured record by filling the four fields are updated in the same commit to fill the fifth.
+
+AC37 to AC72, 36 criteria in all.
+
+**Manual, for the phase QA round (V2-9):** AC37 (a real older host against the new store); a real `claude` run (model `claude-haiku-5-5` only) under a ceiling with turns and cost, to see the flags take effect; the refusal shown in the Dev app once V2-6 maps the words; Windows and Linux for the audit rows.
+
+### 13.6 What this step changes in sections 1 to 12
+
+- **4.2, "What 'in force' means"** ("A Role with no record, or a record not in force, runs as today"): from V2-2, **only a Role with no record runs as today**; a draft or configured record refuses a start (AC41, PM Q8 = a, 2026-12-16). **The sentence is edited in 4.2 itself, and D8 in 4.8 carries a note.** The hash join (what is in the hash) is unchanged: a draft is still not hashed.
+- **4.2 "Availability", AC8, AC9, 12.5 "Move" (`filled`)**: a configured record, and every move to available, now also needs a run mode in the ceiling (AC72, the analyst's recommendation, taken by the EM's instruction of 2026-12-16).
+- **4.3** ("a start for a Role whose definition is paused or terminated is refused"): extended to draft and configured, and to the unreadable record.
+- **AC10** (terminate refused while a step is running): superseded by AC60 (every Role of an unfinished stage of a going run, read from its snapshot). The V2-1 test at `agent_defs_tests.rs:847` is rewritten.
+- **AC34 and 12.10's scan of AC25 and AC34** (the words `AgentDef` and `agent_def_get` appear in no file of the run path, `engine.rs` included): the scan stays for `AgentNotes`, `AgentDef`, `agent_def_get`, every accessor of a stored-only field and `agent_def_list`, which stay banned in the run path. **The names newly allowed in the run path are `AgentRead`, `StartRead`, `Held` and `AgentPin`** (types that carry id, version, state and the bound fields, never a note). `agent_limits_in_force` is deleted, and the scan that cuts the store source at it (`agent_defs_tests.rs:1253`) cuts at its replacement, `fn reads_in`. The new pure file `ceiling.rs` joins the files that must not name `AgentNotes` or `AgentDef`. The V2-1 tests that read or corrupt a record by SQL are allowed only in the files the scan lists, so the V2-2 tests of that kind live in a new sibling test file added to those lists on purpose. AC25 (the new module calls no start function) keeps its start words; it loses the word `refuse_` **on purpose**, because the module now builds refusals (the engine calls the check, the check calls no start).
+- **AC61 and `agent_def.list`** (V2-1 AC3's neighbours, and the tests at `agent_defs_tests.rs:711` and `:1288`): the list no longer fails on one unreadable record; it answers it in a list of its own, `{role, version}`. The V2-1 tests that expected the failure now expect the answer.
+- **4.2 "Version" and the hash join**: unchanged. **13.2 "a draft is not read at all"** is no longer true after this step: a draft is parsed, and a broken one fails the start read (AC45).
+- **Q12 (PM, 2026-12-16): the Grant's meaning for a Role with a definition** (spec 1.1 "the Grant stays the ceiling", and 3.2 "May not change: the Grant's meaning for a Role with no record or a record not in force"): the 3.2 limit holds (a Role with no definition keeps the Grant's fill, AC40); for a Role **with** a definition, the Grant only cuts and never adds an allowed tool when the run names none (AC51). A visible change for people who run a Role with a definition under a Task Grant; they name the tools in the run or in the rule.
+- **12.9 and AC28** (the release check): the `agent_version` statement is the one the check anchors on (AC37); nothing else changes.
+- **12.13** ("AC10 covers steps only", "what a run does when it reaches a pending step"): answered by AC60 and PM Q7 = a.
+- **AC24 (b) and (c)** and **AC12** keep their form; their stored literals are the starting point of AC40 and AC68.
+- Not changed: the hash join, `narrows`, the audit kinds of V2-1, the tombstone and its cap (13.2).
+
+### 13.7 The "V2-2 must" list (12.11, security S10) and the other handovers, each mapped
+
+| Item | Where it lands |
+| ---- | -------------- |
+| Before **any** stored-only field is read, move it into `AgentLimits` and pause available definitions with a value | **Not triggered**: V2-2 reads no stored-only field; AC34's scan stays (13.6) and AC58 holds it |
+| For `memory` and any note that reaches a prompt: untrusted-text frame | Not triggered: no note reaches a prompt (AC58) |
+| Prompt text to the runtime as an argument or on stdin, never through a shell | Not triggered: a definition adds no text (AC58); the adapter's own rule stands |
+| Refuse bidirectional and zero-width characters in any note that reaches a prompt | Not triggered: same |
+| Build the snapshot and the compose check from the map `content_now` returns, never from a second read | AC55 (the map becomes the one read, with id, version and state), AC39 |
+| Land IKE-335 first and promise nothing of 12.11 point 7 | IKE-335 landed (76b2917d); AC58 (no text claims folder confinement) |
+| 12.16 S1 (monitor start compares content) | Built in V2-1 (AC36); this step adds the approval hash (AC62) |
+| 12.16 C7 / 12.9 (the `agent_version` column name, line start) | AC37 |
+| The ticket's "executions.agent_id, agent_version" | AC37, AC38 |
+| 12.13 gaps (pending step, fix round, "what the run does at a paused step") | AC60, AC59 (PM Q7 = a) |
+| Spec 3.2's controls for V2-2 (absent = nothing; narrowest of three; refused with the field named; interactive and terminal refused under a limit; no Task for a refused start; `decided_by` stays; pause never changes a going run; kill switch first) | AC50, AC48, AC49, AC47 (modes), AC43 (nothing written), AC54 (`decided_by`), AC59 (going run), AC43 (kill switch first). Interactive and terminal are covered by `ceiling.modes`: no Role-bearing start is anything but headless today |
+
+### 13.8 Out of scope
+
+- Any Desktop screen, the Role editor, the Agent Board, the card's own wording for the new reason words (V2-6 and V2-8; the host gives the words, AC71).
+- Đội, departments, leads, uses (V2-3, V2-4), the typed assignee (V2-5).
+- Reading any stored-only field (AC34); folders and gates in a ceiling; a stored agent instance; Giao lại.
+- A start path that carries a Role id on a Plan step, a proposal or `execution.start` (none exists; if one is added, its spec adds it to AC46's list).
+- Comparing rule patterns by meaning (a ceiling word and a narrower pattern): exact words only.
+- Changing V2-1's `narrows`, the audit kinds, the hash, the tombstone cap or `filled` (but AC72 adds one run mode to `filled`, the one V2-1 change this step makes).
+- Making the monitor rule's `approvalHash` mandatory (a later Desktop step with the cap; PM Q10 = a leaves it optional).
+- A budget over a whole quy trình (the budget is per lần chạy).
+- A real `claude` run (manual, V2-9) and any e2e.
+
+### 13.9 Security notes (for `security-reviewer`: flag yes)
+
+- **Fail closed everywhere the read can fail** (AC45): the one place today where a read error is the same as "no definition" is closed for starts by hand too.
+- **A definition cannot widen** a Grant or a request (AC48, AC49): the ceiling never adds anything; absent means nothing for tools, modes and permission modes.
+- **No start without a definition decision** for a Role that has one: availability and compose from one read (AC55), the version re-checked when the run row is made (AC56).
+- **Terminate cannot strand a run** (AC60) and a corrupt record cannot trap the owner (AC61).
+- **Words, not meaning:** the exact-word comparison can only refuse more than a smarter one, never allow more.
+- **The monitor's approval** binds what the owner looked at (AC62) once a Desktop sends the hash; until then the compare at start (V2-1 AC36) is the guard, a stated residual risk.
+- **Not covered, stated:** a repo's own agent file (its `tools` can only narrow a step's tools; its text is outside the hash, V1-8 3.4); the Role's text is in the hash.
+- **No claim about folders** (12.11 point 7, AC58).
+
+**Risks of this step (stated to the owner).**
+- **A visible change for Grant users (PM Q12 = a):** a Role with a definition, under a Task Grant that lists allowed tools, gets no tool from the Grant when the run or the rule names none. The step may then do less than before, and an owner who used the Grant's list as the run's list names the tools in the run or in the rule. The Grant of a Role with no definition is unchanged. The refusal is never silent: a request outside the ceiling is refused with the path named; only the absent request is left empty.
+- **A run that failed or was cancelled before the upgrade**, of a Role that has a definition now, can never resume ("start it again"); the same for a run whose Role got a definition later (AC44).
+- **A host restart in the middle of a run fails it** (`lose_run`); after a pause its resume is refused. This is by design.
+- **Monitor lists cost one content read for each monitor that has a rule** (the approval hash is computed when shown).
+- **`ceiling.model` beside a bound repo agent** sends `--model` beside `--agent`; how the CLI resolves the two was not checked (manual, V2-9).
+- **Exact-word comparison** refuses a narrower pattern (`Bash(git status)` under `Bash(git:*)`); the owner copies the ceiling's words.
+
+### 13.10 Defaults the analyst took, not asked
+
+- **D13. A Role with no record runs exactly as today** (decided, line 9; AC40).
+- **D14. Widening is refused, never trimmed** (decided by the PM's request, line 12). The limits too, by PM Q6 = a (refused whole, the exceeding limit named).
+- **D15. The start read is one read and carries state and version** (a need of AC38 and AC41; the map of V2-1 held limits only).
+- **D16. A paused agent does not stop a queued Plan or proposal run**: those paths name no Role, so no definition applies (AC46). A queued proposal for a workflow is checked when it is approved.
+- **D17. A resume is a start** (AC44): definitions are read again, and a changed or new definition means "start it again", as an extension mismatch does today.
+- **D18. A refusal writes an event and no audit row; a start writes one `agent_def.run` row per definition** (AC65, AC66), because the audit record is for decisions and a refusal decides nothing.
+- **D19. A corrupt record is ended by a terminate that seals its limits to "allows nothing"** (AC61); there is no repair of a corrupt record.
+- **D20. A runtime is one per run**, so a workflow whose Roles name two runtimes is refused at its start (AC47).
+- **D21. The forwarding is local-host only, as the Việc and the column rules are** (`viec_local`); a remote host answers `not_local`.
+- **D22. The new reason words and the cap names are the architect's**; their Vietnamese lines on the card wait for V2-6 (PM Q9 = a, AC71).
+- **D24. A workflow whose any Role is not available is refused whole at its start** (13.3), the second of the two V2-2 questions that 5.2 left as headings; the first (refuse or cut) is decided by the PM's request and by Q6 = a.
+- **D25. The ceiling is checked on the request as asked, before the Grant** (14.1 decision 4): a refusal then names the ceiling's path whatever the Grant would have cut; the Grant's fill is removed after it (Q12 = a).
+- **D23. `ceiling.modes: []` on an available definition refuses every step** (AC50); `filled` requires a run mode from now on (AC72), so a new such record cannot become available.
+
+### 13.11 Decided by the PM, 2026-12-16 (the spec gate of V2-2), and the questions as asked
+
+**Everything is decided (Q6 to Q12, all seven as recommended; no question is open for V2-2).** Each decision has the criteria that test it.
+
+| Q | Decision (2026-12-16) | Where it lands | Tests |
+| - | --------------------- | -------------- | ----- |
+| Q6 = a | A run that asks for more turns, cost or time than the agent's budget is refused whole, naming the limit that exceeds; it is never cut down and run | 13.3 table, 13.3 "Texts of a refusal", D14 | AC47 (budget rows), AC49 |
+| Q7 = a | A run is checked once, at its start; later steps and the fix step go on with the start limits; a pause blocks new runs only; a terminate waits for running runs | 13.3 "Pause, terminate", 13.6 (AC10 superseded) | AC53, AC55, AC59, AC60 |
+| Q8 = a | Only an `available` definition starts; draft and configured refuse; the sentence of 4.2 and D8 in 4.8 are edited | 13.3 "Availability", 4.2, D8, 13.6 | AC41, AC42, AC43 |
+| Q9 = a | The host sends two fixed reason words (not available; over the ceiling); the V2-6 screen translates them; until then the card shows its generic line; no `src/` change in V2-2 | 13.3 "Where the owner sees a refusal" | AC71, AC67 (no path under `src/`) |
+| Q10 = a | `approvalHash` is optional on `monitor.rule_approve`, with a new capability flag; the host checks it when the Desktop sends it; an older Desktop still approves | 13.3 "Approving a monitor rule" | AC62, AC63, AC64, AC69 |
+| Q11 = a | A rule (monitor or column) over the agent's ceiling is refused at approval, naming the agent and the item | 13.3, AC52 | AC52 |
+| Q12 = a (PM, 2026-12-16, asked by the architect, 14.13 l) | A Role with a definition under a Task Grant gets **no** tool from the Grant when the run names none: the Grant only cuts, never adds; the owner names the tools in the run or in the rule. A visible change for Grant users, in 13.6 and the risks of 13.9 | 13.3 "The compose check", 13.6, 13.9, D25 | AC50, AC51 |
+
+Two loose ends the EM asked the analyst to settle, taken as the analyst's recommendation (2026-12-16): **`filled()` requires at least one run mode** (AC72, a V2-1 change made in V2-2, listed in 13.6); **AC60 counts only steps of runs in state `running`**, because the code leaves a `pending` or `running` step row under a run that is not going in at least one case (13.2).
+
+#### The questions as asked (answered above; kept for the record, as 5.2 keeps its own)
+
+**Q12 (asked by the architect, answered (a))**: Một Lượt giao có Grant cho sẵn danh sách công cụ; lần chạy không xin công cụ nào; agent có trần: bước chạy được công cụ nào? (a) Không công cụ nào ("không xin thì không thêm"): Grant chỉ còn cắt bớt, không tự cho thêm với agent có định nghĩa; muốn có công cụ thì ghi rõ trong lần chạy hoặc trong quy tắc. **Khuyến nghị (a)**: đúng chữ "hẹp nhất của ba lớp", không cắt ngầm điều gì người dùng đã xin. (b) Coi danh sách của Grant như lời xin: vượt trần thì từ chối cả lần chạy (rõ ràng, nhưng một Grant rộng làm mọi lần chạy của agent hẹp bị từ chối). (c) Lấy phần chung của Grant và trần rồi chạy (tiện, nhưng là cắt ngầm, trái với "từ chối, không cắt"). Q6 to Q11 follow.
+
+**Q6. Một lần chạy xin giới hạn (số lượt, chi phí, thời gian) lớn hơn trần ngân sách của agent thì sao?** (Với danh sách công cụ, chế độ, mô hình, runtime: nới ra luôn bị từ chối, bạn đã quyết.) (a) Từ chối cả lần chạy, nói rõ giới hạn nào vượt: một quy tắc đã duyệt với 30 phút mà agent chỉ cho 10 phút sẽ không chạy cho đến khi bạn sửa một trong hai. **Khuyến nghị (a)**: không có chuyện chạy với giới hạn khác điều bạn đã đọc và duyệt. (b) Cắt xuống đúng trần rồi vẫn chạy, như Grant đang làm với giới hạn: quy tắc không bị kẹt, nhưng lần chạy ngắn hơn điều bạn đã duyệt mà không báo.
+
+**Q7. Một lần chạy đang đi dở, mà agent của bước sau bị Tạm dừng (hoặc bị thu hẹp trần, vốn tự đưa về Tạm dừng): các bước chưa chạy làm gì?** Bước đang chạy không bao giờ bị cắt (bạn đã quyết). (a) Lần chạy được xét một lần lúc bắt đầu: các bước sau và bước sửa lỗi vẫn chạy tiếp với giới hạn lúc bắt đầu; Tạm dừng chỉ chặn lần chạy mới; muốn Chấm dứt thì phải đợi lần chạy đang đi xong (host chặn). **Khuyến nghị (a)**: dễ đoán, không để dở dang công việc; muốn dừng ngay thì dùng nút dừng tự động hoặc hủy lần chạy. (b) Bước đang chạy xong, các bước sau không bắt đầu: lần chạy thất bại ở đó, bạn bấm "chạy tiếp" sau khi agent Sẵn sàng lại; Tạm dừng có hiệu lực ngay với việc chưa bắt đầu, nhưng một lần chạy có thể đứt giữa chừng. (c) Các bước sau chờ như khi bị nút dừng tự động, đến khi agent Sẵn sàng lại: không thất bại, nhưng lần chạy có thể treo không ai thấy.
+
+**Q8. Role đã có định nghĩa nhưng mới ở Nháp hoặc Đã cấu hình (chưa bấm "Sẵn sàng") thì có được chạy không?** (a) Không: chỉ Sẵn sàng mới chạy; nhược điểm: tạo định nghĩa nháp cho một Role mà quy tắc đang dùng sẽ làm quy tắc đó bị từ chối (có dòng lý do) cho đến khi bạn bấm Sẵn sàng. **Khuyến nghị (a)**: khớp chữ "chỉ định nghĩa Sẵn sàng mới chạy", và nguy hiểm duy nhất là quy tắc dừng chạy chứ không chạy quá quyền; màn sửa (V2-6) sẽ báo trước. Đổi một câu của mục 4.2. (b) Vẫn chạy như hôm nay cho đến khi Sẵn sàng (đúng chữ mục 4.2 và D8): nháp không làm hỏng gì, nhưng agent "chưa sẵn sàng" mà vẫn chạy, và giới hạn bạn đang nhập không có hiệu lực.
+
+**Q9. Dòng lý do trên thẻ Việc khi quy tắc cột bị từ chối vì agent?** Hôm nay thẻ chỉ hiện một dòng cố định "Quy tắc không chạy: <lý do>" trong danh sách đóng; V2-2 không sửa giao diện. (a) Host gửi hai từ mới (chưa Sẵn sàng; vượt trần), màn hình của V2-6 dịch thành "Quy tắc không chạy: agent chưa Sẵn sàng" và "Quy tắc không chạy: vượt trần của agent"; trước đó thẻ hiện dòng chung "host không bắt đầu được lần chạy"; chi tiết (tên agent, mục vượt) nằm trong sự kiện và lỗi. **Khuyến nghị (a)**: giữ danh sách lý do cố định, an toàn, không có chữ của bạn trên thẻ. (b) Cho phép sửa một file nhỏ `src/lib/columnRules.ts` ngay trong V2-2 để thẻ có đúng hai dòng trên ngay lúc phát hành (V2-2 không còn là "chỉ host", nhưng chưa có màn nào để tạo ra lý do đó). (c) Dòng ghi cả tên agent: cần thêm trường vào thẻ, tốn hơn nhiều.
+
+**Q10. Duyệt quy tắc theo dõi (monitor) từ Desktop hiện tại chỉ gửi mã quy tắc, không gửi mã băm nội dung: có chấp nhận không?** (Quy tắc cột đã gửi và đã kiểm tra mã băm.) (a) Có, như hôm nay: host kiểm tra khi Desktop gửi mã băm; Desktop cũ vẫn duyệt được; bước Desktop sau (V2-6) bắt đầu gửi. Giữa lúc xem và lúc bấm, một thay đổi của agent chưa bị chặn cho đến lúc đó, nhưng mọi lần chạy vẫn bị so nội dung lúc bắt đầu. **Khuyến nghị (a)**: không đụng `src/`, không làm Desktop cũ hỏng. (b) Bắt buộc ngay khi host có khả năng mới: an toàn hơn, nhưng Desktop hiện tại không duyệt được quy tắc theo dõi cho đến khi sửa màn hình, nên phải sửa `src/` cùng lúc.
+
+**Q11. Quy tắc (theo dõi hoặc cột) có yêu cầu quá trần của agent: từ chối lúc duyệt hay đến lúc chạy mới từ chối?** (a) Từ chối ngay lúc bạn bấm duyệt, nói rõ agent và mục vượt: quy tắc không bao giờ ở trạng thái "đã duyệt nhưng không bao giờ chạy được". **Khuyến nghị (a)**: bạn biết ngay lúc duyệt. (b) Chỉ từ chối khi lần chạy bắt đầu (một dòng lý do trên thẻ hoặc `lastError`): đơn giản hơn nhưng bạn chỉ biết khi quy tắc đã nằm đó chờ chạy, có thể là giữa đêm.
+
+(Cắt khỏi danh sách vì đã quyết: nới trần bị từ chối nói chung, Role không có định nghĩa chạy như cũ, lần chạy đang đi không bị cắt; "Tạm dừng có chặn kế hoạch đang xếp hàng không": không, vì Plan không có Role (D16, AC46).)
+
+## 14. Design of V2-2 (architect, 2026-12-16, IKE-338)
+
+Read for this section (tree at c7b50924 plus the working tree; nothing was run): `host/tasks/engine.rs:48-485, :1134-1215`, `host/tasks.rs:62-68, :499-520, :640-835`, `host/grant.rs:88-179`, `host/tasks/agent_defs.rs:255-432`, `host/store/agent_defs.rs:93-136`, `host/store.rs:436-462, :1460-1502`, `host/tasks/monitors.rs:215-278, :478-507`, `host/tasks/column_rules.rs:60-203, :405-431`, `host/store/column_rules.rs:67-80`, `host/tasks/api.rs:490-530`, `host/tasks/switch.rs:960-1009`, `host/tasks/agent_defs_tests.rs:700-712, :1184-1299`, `pty_host.rs:568-679, :2111-2132, :3231`, `host_proto/msg.rs:848-851, :1169`, `host_proto/agent_def.rs`, `scripts/release-steps.check.mjs`. Names below are proposals the engineer may change; the shapes and the places are the design.
+
+### 14.1 Decisions
+
+1. **One read, one store call.** `Store::agent_start_read(used) -> (Vec<Role>, Vec<AgentRead>)` reads the Roles of the workflow and their records **under one `conn.lock()`**, every state included (drafts too). Today the Roles (`engine.rs:230`) and the limits (`content_now`) are two reads, so a `role.save` between them gives a snapshot of one Role text beside the version of the next: a mix AC55 forbids.
+2. **The check is a pure module plus one method.** `host/ceiling.rs` (new, beside `grant.rs`, no store and no `Tasks`) holds the table of 13.3. `Tasks::agents_check` in `host/tasks/agent_defs.rs` is the one caller of `ceiling::within` before a run exists. Every Role-aware path calls it.
+3. **One builder of a step's request.** `RunCtx::step_start(task, role)` is lines `engine.rs:1177-1192` moved out of `launch_task`: the run's settings, the repo agent, the extension's MCP names and the Role's own model and effort. The start, `launch_task`, the resume and both rule approvals use it. `ctx.start_for(&root.id)` (`:275`) lacks the Role's model and the MCP names, so a check built on it could pass a run whose step is refused later (AC53).
+4. **Refuse before the Grant, then cut the Grant's fill.** The ceiling is checked on the request as asked, before `grant::compose` (AC49: the refusal comes first; AC43: before the root exists, and `compose` takes the `Task`). `compose` hands the Grant's own `allow` to a request that names none (`grant.rs:154-155`), which would add tools that the ceiling does not hold. So for a step with a definition, `start_run` cuts the effective allowed list to the request's after the Grant (`ceiling::after_grant`). A request with no tool then gets none, as in the table of 13.3. The Grant's other answers are unchanged (AC51).
+5. **The Execution's pair never comes from a client.** It is not a field of `ExecutionStart`, the wire type of `execution.start`, whose `agent` is already the repo agent. It travels as `start_run(.., agent: Option<&AgentPin>)` and is written by the `INSERT` of the Execution itself.
+6. **A typed refusal out of the funnel.** `wfrun_start_in` and `wfrun_start_by` return `Result<WorkflowRun, StartError>`, where `StartError { body: ErrorBody, def: Option<Reason> }` has `From<ErrorBody>` (so `?` works unchanged) and `From<StartError> for ErrorBody`. The column rule reads its word from `def`, never from the text (13.3 texts are localised and carry the Role id, so `rule_word`'s equality can never match them). The API queue reads it to put the request back to pending (14.6).
+7. **The terminate check reads the Roles of each unfinished stage from the run's snapshot.** It does not read `wf_run_steps` alone, for two reasons:
+   - `wf_run_steps` has no fixer row (`store.rs:1491` seeds steps only).
+   - While the fixer runs, the stage's step rows are `succeeded`, and they become `pending` again only after it (`wfstage_next_round`, `engine.rs:903-908`). A step row alone would miss a Role that runs again in the next round.
+   No new column: the snapshot is parsed inside the terminate's transaction.
+8. **The monitor's `approvalHash` is computed when shown and never stored.** Cap: `monitor_rule_hash`.
+9. **The seal of an unreadable record** writes `AgentLimits::default()` (runtime `""`, every list empty, no budget): under 13.3 it allows nothing.
+
+### 14.2 Data: store step 34 (AC37, AC38)
+
+`MIGRATIONS` ends at step 33 (`store.rs:444-462`): the step is **34**. The engineer re-checks the number at build time and the skill `host-store-step` applies.
+
+```
+// 34: the definition a lần chạy ran under (IKE-338, docs/v2-agent-definitions-spec.md 14.2). NULL for a run of a Role with no record and for
+// every row made before. It RAISES the floor to 34: a run's snapshot now holds the ceiling that a resume enforces, and an older host would resume
+// without it.
+"ALTER TABLE executions ADD COLUMN agent_id TEXT;
+ ALTER TABLE executions ADD COLUMN agent_version INTEGER;
+ INSERT INTO store_floor VALUES (34, 34);"
+```
+
+Each `ALTER` starts a line of its own (the release check, `release-steps.check.mjs:15`, matches the `agent_version` statement). Store code:
+
+- `Store::execution_create_as(task, session, runtime, mode, by, agent: Option<(&str, u32)>)` writes both columns in its `INSERT`. `execution_create_with` (`store.rs:1136`, about 20 callers, most in tests) becomes a wrapper that passes `None`. `execution_row` (`:2450`) reads both columns. The wire `Execution` (`host_proto/task.rs:361`) gains `agent_id: Option<String>` and `agent_version: Option<u32>`, both `#[serde(default, skip_serializing_if = "Option::is_none")]`.
+- **`NewRun` keeps its fields.** It has about 30 literals in tests across 15 files. `wfrun_create_linked` (`:1468`, one caller: `engine.rs:305`) gains a parameter `defs: &[DefPin]`, with `DefPin { role, version: Option<u32>, hash: Option<String> }` and one entry for each Role used. `wfrun_create` (`:1461`) passes `&[]`.
+- **The check and the rows** are one function of `store/agent_defs.rs`, `pins_in(tx, defs, by, s)`. That file is the one allowed to read `agent_defs`, by the V2-1 scan at `agent_defs_tests.rs:1243-1245`.
+  - It runs after `switch::refuse_in` (`:1473`), in the run's transaction.
+  - A pin with a version needs `SELECT version, state FROM agent_defs WHERE role_id = ?` to equal `(version, 'available')`. A pin with none needs no row.
+  - Otherwise it fails with the fixed text `DEF_CHANGED`, read back by equality as `RULE_REVOKED` is.
+  - It then appends one audit row for each pin with a version: `NewRow::new("agent_def.run", decided_by, None, "agent_def", role)`, with `rev_after` = the version and `outcome` = the hash. These rows come before the `wfrun.started` row (`:1499`).
+- **`wfrun_resume`** (store, `:1776`) keeps its signature as a wrapper with `&[]`, for its test caller at `store/switch.rs:699`. The new `wfrun_resume_pinned(.., defs, s)` calls `pins_in` in its transaction, and the engine calls it.
+- The old-data test: a store made by the code of step 33 (with a run, an Execution and an `agent_defs` row) is opened. `user_version` becomes 34, every earlier row is unchanged, both columns are NULL, the floor row is `(34, 34)`, a host of step 33 refuses the store, and `a_database_of_a_newer_host_is_refused_and_left_alone` is unedited.
+
+### 14.3 The start read
+
+- **Store** (`store/agent_defs.rs`): `AgentRead { role, version: u32, state: String, enforced: String }`, a type with no `stored` field. A private `reads_in(c, ids)` backs two functions: `agent_reads(ids)` (its own lock) and `agent_start_read(used)` (the Roles with `used.contains(id)` and the records, under one lock). `agent_limits_in_force` (`:125`) is deleted. Its store tests (`:340-402`) move to `agent_reads`, and the scan that cuts the source at `fn agent_limits_in_force` (`agent_defs_tests.rs:1253`) cuts at `fn reads_in`.
+- **Tasks** (`tasks/agent_defs.rs`): `start_read(&self, w: &Workflow) -> Result<StartRead, Refusal>`, where `StartRead { roles: Vec<Role>, hash: String, held: BTreeMap<String, Held> }` and `Held { version: u32, state: AgentState, limits: AgentLimits }`.
+  - Every row is parsed, drafts included.
+  - A state word the host does not know, or `enforced` that does not parse, gives `Refusal::unreadable(Some(role))`. A store error gives `Refusal::unreadable(None)`.
+  - **No error is ever an empty map** (AC45). `hash = content_of(w, roles, non-draft subset)`, so every hash stays byte-equal to V2-1's (AC19).
+  - `content_now(w, roles)` stays for the hash-only callers (`monitors.rs:242`, the V2-1 tests). It is re-based on `agent_reads` and the same parse, and still answers `("", empty)` on error: an approval refuses `""` already (`monitors.rs:498`, `column_rules.rs:192`).
+  - Change from V2-1: a draft whose JSON is broken now fails the read (V2-1 never read drafts). This fails closed (14.13 j).
+- **Snapshot** (AC39): `json!({workflow, roles})` gains `"agents": {role: {version, limits}}` only when at least one Role used has a record. With none, the bytes are those of today (`engine.rs:282`).
+- **`RunCtx`** gains `defs: BTreeMap<String, Held>`. The field `agents` is taken by the repo agents (`engine.rs:61`).
+
+### 14.4 The enforcement funnel
+
+**In one sentence:** every Role-aware start reads the definitions once (`start_read`), runs `agents_check` on that read with the request `RunCtx::step_start` builds for each Role the workflow uses, writes the pins it returns into the run's transaction (which checks the versions again), and each step re-applies `ceiling::within` to the same `Held` with the same builder.
+
+`ceiling.rs` (pure):
+- `within(l: &AgentLimits, req: &ExecutionStart, runtime: &str, mode: RunMode) -> Result<ExecutionStart, &'static str>` follows 13.3 row by row.
+  - **Runtime:** the runtime must equal `l.runtime`.
+  - **Modes:** `mode` must be in `l.ceiling.modes`.
+  - **Model:** a model asked must equal the ceiling's when it names one. When none is asked, the ceiling's model is set.
+  - **Permission mode:** the mode (or `default`) must be in `permission_modes`, and `auto` and `bypassPermissions` are refused always.
+  - **Allowed tools:** each word must be in `allow` and not in `deny`, by exact text. An empty `allow` refuses any word.
+  - **Never allowed:** `deny` is the request's list joined with the ceiling's.
+  - **Budget:** each limit above the ceiling's is refused. A limit absent takes the ceiling's.
+  - The error is the bound path (`"runtime"`, `"ceiling.modes"`, ..., `"budget.maxSeconds"`). It never refuses a request that is inside, and it never adds a tool, a mode or a permission mode.
+- `after_grant(asked: &ExecutionStart, eff: &mut Effective)` runs `eff.permissions.allow.retain(|t| asked allow contains t)`.
+
+`Tasks::agents_check(&self, ctx: &RunCtx, held: &BTreeMap<String, Held>, roles: &[String], at: At) -> Result<Vec<AgentPin>, Refusal>` (`At::{Start, Approval}`) goes over `roles`. That is `roles_used(&ctx.workflow)` (steps and fixers) for a start and an approval, and only the Roles of `run.stages[si..]` for a resume (AC44), so a paused Role of a stage that succeeded does not refuse it:
+- A Role with no record gets a pin with no version.
+- At `Start`, `held.state` must be `Available`: `draft` (shown configured or not) is `not_available`, then `paused`, then `terminated` (a tombstone is terminated).
+- At `Approval`, only `Available` records are composed (14.6).
+- Then `within(&held.limits, &ctx.step_start("", role), &ctx.runtime, Headless)` runs. Its `Err(path)` is `Refusal::ceiling(role, version, path)`.
+- The whole workflow is refused at the first refusal (D24).
+- `AgentPin { role, version, limits, hash }` is what the step and the run's transaction get.
+
+**Who calls it** (each pinned by the scan, 14.11):
+
+| Path | Where | What changes |
+| ---- | ----- | ------------ |
+| `wfrun_start_in` (Desktop with or without a Việc, monitor rule `monitors.rs:452`, column rule `column_rules.rs:430`, API queue `api.rs:510`, phone `phone_ops.rs:786`, reaction `reactions.rs:556`) | `engine.rs:229-243` | `start_read` replaces `:229-230` and runs for **every** start (today `content_now` runs only when `approved` is set, `:238`: the fail-open of AC45). The compare uses `read.hash`. After `run_ctx` (`:243`), `agents_check(At::Start)` runs **before** the lock and the root (`:249`, `:268`), so a refusal writes nothing (AC43). The Grant's pre-check (`:274-281`) composes, for each Role with a definition, that Role's `within` output instead of `ctx.start_for`. The ceiling may have set a model that the Grant refuses (`grant.rs:164`), and that must refuse the start, not the step (AC53). Roles with no record keep today's sample (AC40). The pins go to `wfrun_create_linked(.., defs)`, the `agents` key into the snapshot, and `Held` into `ctx.defs`. `DEF_CHANGED` becomes `Refusal::changed`. Its root was made before, and it is cancelled as today (`:307-310`, 14.13 b) |
+| `launch_task` (each step and the fixer, `engine.rs:890`, `:1129`) | `engine.rs:1134` | First, before the Task of the step is made: `step_start` and, for a Role in `ctx.defs`, `ceiling::within` (the same input as at start, so the same answer: AC53). Its error is `Launch::Failed(text)`. `start_run(&start, &ctx.runtime, Purpose::Step, pin)`. **No read of a definition.** |
+| `start_run` | `tasks.rs:659` | New parameter `agent: Option<&AgentPin>`. With a pin and a Grant, `after_grant` runs on the result of `admit` (`:699`). `execution_create_as` (`:718`) gets `(role, version)`. The other three callers pass `None` (`tasks.rs:430`, `:834`, `subtask.rs:116`) |
+| `wfrun_resume` | `engine.rs:390` | Its own read and compare (14.5), then `agents_check(At::Start)` on the snapshot's `Held` |
+| `monitor_rule_approve`, `column_rule_approve` | `monitors.rs:481`, `column_rules.rs:180` | `agents_check(At::Approval)` (14.6) |
+| `execution.start`, proposal run, Plan steps (`orchestrator.rs:360`), sub-task, `start_terminal` (`tasks.rs:461`) | | none: they name no Role (AC46) |
+
+### 14.5 Availability, the race, resume, terminate (AC41 to AC45, AC55, AC56, AC59, AC60)
+
+- **Only `available` starts**, decided once from the start read (Q7 = a). Later steps use `ctx.defs` and never look at the state again.
+- **The race with `agent_def.save|move` and `role.save`** (AC55, AC56):
+  - Those writes raise `version` in their own transaction (`store/agent_defs.rs`, under `self.lib()`).
+  - The run's transaction re-checks `(version, 'available')` and absence for every Role used (14.2).
+  - Both transactions take the one `conn` mutex, so one of them is first. The terminate is then refused as busy (the run's pending steps are in), or the start is refused with `changed`.
+  - The test hook is the existing `after_root` (`engine.rs:269-272`), so the window is between the read and the run's transaction.
+- **Terminate busy** (AC60): `busy_in` (`store/agent_defs.rs:93`) runs in the terminate's transaction, as it already does after the update there.
+  - The query: `SELECT r.snapshot, st.stage FROM wf_runs r JOIN wf_run_stages st ON st.run_id = r.id WHERE r.state = 'running' AND st.state IN ('pending','running')`.
+  - For each row: parse `{workflow: Workflow}`. The Role is busy when it is a step's Role or the `fix_loop.fixer` of that stage.
+  - This covers a running or pending step, the fixer, and the steps that run again after the fixer (decision 7).
+  - **A snapshot that does not parse counts as busy** (fail closed: the owner cancels the run).
+  - A pause stays unchecked.
+  - The V2-1 test `terminating_is_refused_while_a_step_of_the_role_runs_and_pausing_is_not_and_a_pending_step_does_not_block` (`agent_defs_tests.rs:847`) asserts the opposite of AC60 for a pending step and is rewritten.
+- **Resume** (AC44), in `wfrun_resume` after the extension check (`engine.rs:444`) and before `store.wfrun_resume` (`:463`):
+  1. The snapshot struct `Kept` (`:423`) gains `#[serde(default)] agents: BTreeMap<String, {version, limits}>`.
+  2. `agent_reads` runs for the Roles of `run.stages[si..]` (steps and fixers).
+  3. For each of those Roles: no record then and none now passes. A record now and none kept is `changed`. A record kept and none now is `changed`. Otherwise a state other than available is refused by its state, and `limits != kept.limits` is `changed`, with the AC44 text and code `Exists`.
+  4. The comparison is on the limits, not the version: a `role.save` raises the version, and the resumed steps run the Role text the snapshot kept.
+  5. `ctx.defs` = the kept limits with the version now. `agents_check(.., roles of stages[si..], At::Start)` runs, and the pins go into `store.wfrun_resume_pinned`, which re-checks them and writes the `agent_def.run` rows.
+  6. A run made before step 34 has no `agents` key, so it resumes only when none of its Roles has a record now (risk 1).
+
+### 14.6 Refusals, approval-time refusal, the reason words (AC45, AC49, AC52, AC65, AC71)
+
+- `Refusal { role: Option<String>, version: Option<u32>, reason: Reason, path: Option<&'static str> }`, with `Reason::{NotAvailable, Paused, Terminated, Ceiling, Unreadable, Changed}` (the six words of 13.3).
+- One method `def_refusal(&self, r: &Refusal, workflow: &str, by: &str) -> StartError` writes the event `agent_def.refused` `{role?, version?, reason, path?, workflow, decider: by}` and builds the `ErrorBody` with the text and code of 13.3 (labels by path). Every start refusal goes through it.
+- The V2-1 test `the_new_files_name_no_start_function_and_no_refusal_function_because_v2_1_starts_nothing` (`agent_defs_tests.rs:1210-1218`) loses its `refuse_` word **on purpose**: the module now builds refusals. The start words stay (AC25: the module starts nothing).
+- A store error has no Role: its text is "định nghĩa agent không đọc được nên chưa bắt đầu được lần chạy" / "the agent definitions cannot be read, so no run starts" (`Internal`; 14.13 f).
+- **Column rule words** (AC71): `RULE_AGENT_OFF = "agent_off"` (not available, paused, terminated, unreadable) and `RULE_AGENT_CEILING = "agent_ceiling"` (ceiling). Both are constants beside `rule_word` (`store/column_rules.rs:67-80`), pinned with the other words in the test at `:690`.
+  - `stop_of` (`column_rules.rs:73`) takes `&StartError` and maps `def` first; `changed` stays `failed`.
+  - The stored line holds the word only.
+  - Today's Desktop shows its generic line (`columnRules.ts` `asReason`): no `src/` change.
+- **Monitor rule:** `lastError` keeps "the run did not start: {text}" (`monitors.rs:452`, `.body.message`).
+- **API queue** (AC42): `api.rs:520` puts a request back to `pending` for `InvalidArgs` only, so a paused agent (`Forbidden`) would leave it `failed`. The match becomes `e.body.code == InvalidArgs || e.def.is_some()`: any definition refusal waits again, to be approved once the agent is available.
+- **Approval-time refusal** (AC52, Q11 = a), in both approvals:
+  - Where: in `monitor_rule_approve` after the rule check (`monitors.rs:492`), in `column_rule_approve` after the hash compare and **before** `audit_signer` (`column_rules.rs:198`).
+  - The read: `workflow_get` then `start_read` gives one read. Its `hash` is the content stored by the approval (it replaces `rule_content` at `monitors.rs:496` and `column_rules.rs:190`), and its `held` is what is checked.
+  - The request: the rule's start arguments, built by one function per file, shared with its start (`monitors.rs:432`, `column_rules.rs:418`). Then `run_ctx` and `agents_check(At::Approval)`.
+  - Only `available` records are composed. "A definition that is not available does not refuse the approval" is taken literally: a paused, draft or terminated record is left to the start.
+  - An error of `run_ctx` at approval is not an approval refusal. The check is skipped, and the start refuses as before (an extension's limits are not judged earlier than today).
+  - The refusal is `InvalidArgs`: "quy tắc xin vượt trần của agent «{role}»: {mục}" / "the rule asks for more than the ceiling of agent {role}: {field}". There is no event, nothing is stored, and no audit row is written.
+- **Events and audit:** `agent_def.run` is added to the decision kinds (`host/audit.rs`), written by the start's signer (`Class::Refused`). An event or row holds ids, versions, the reason word, the path, the workflow id and the decider string, and no tool word, model, path or text (canary test of AC65).
+
+### 14.7 Monitor `approvalHash` (AC62 to AC64)
+
+- **`HostMonitor`** (`msg.rs:629`) gains `approval_hash: Option<String>`, with `#[serde(default, skip_serializing_if = "Option::is_none")]`.
+  - It is set only in `shown` (`monitors.rs:274`): `approval_hash(&rule_hash(&m), &content)` when a rule is present and the content is not empty. `approval_hash` is the column rule's own function (`column_rules.rs:117`), made `pub(super)`.
+  - `"approvalHash"` is added to the removal list of `rule_hash` (`monitors.rs:226`), so no stored hash changes (AC63).
+  - `Store::monitor_body` writes it as `None`, so a client's value in `monitor.save` is never stored.
+- **The command:** `MonitorRuleApprove(IdRef)` (`msg.rs:239`) becomes `MonitorRuleApprove(MonitorApprove)`. `MonitorApprove { id, #[serde(default, skip_serializing_if = "Option::is_none")] approval_hash: Option<String> }` has no `deny_unknown_fields`, as `IdRef` has none (`msg.rs:848`).
+  - Today's Desktop sends `{id}` and it decodes.
+  - The host refuses a hash that is not the one computed now from the same `start_read` as the approval, with the column rule's text (`column_rules.rs:196`).
+- **The cap:** `CAP_MONITOR_RULE_HASH = "monitor_rule_hash"` beside `CAP_AGENT_DEFS` (`msg.rs:502`), listed in `hello`. PROTO stays 1, and no enum variant or `ErrorCode` is added.
+- **Cost:** `shown` reads the content once for each monitor that has a rule, for each list (risk 3).
+
+### 14.8 Tauri forwarding (AC67, AC69)
+
+- **`pty_host.rs`:**
+  - `agent_def_list`, `agent_def_save` and `agent_def_move` go through `self.viec(CAP_AGENT_DEFS, Command::AgentDef…)`, which checks the local host and the cap.
+  - `viec_ready` (`:596-615`) gets a branch for `CAP_AGENT_DEFS`: "host này chưa có định nghĩa agent; dừng các terminal rồi mở lại ikeTerm để chạy host mới" / "this host has no agent definitions yet; stop the terminals and open ikeTerm again to run a new host". Without it, the cap would get the "chưa có Việc" text.
+  - The three `#[tauri::command(async)] host_agent_def_list|save|move` follow `host_column_rule_*` (`:2111-2132`).
+  - `monitor_rule_approve(&self, id, approval_hash: Option<String>)` sends the hash only when the `hello` of **that** host lists `monitor_rule_hash`. The path is `monitored()`, so a remote host is reached too, and its own `hello` decides.
+  - `host_monitor_rule_approve` (`:1614`) gains `approval_hash: Option<String>`. Today's caller (`hostMonitors.ts:308`) leaves it out, so it is `None`.
+- **`lib.rs`:** the three commands are registered (beside `:380-384`).
+- **Tests:** `VIEC_COMMANDS` (`pty_host.rs:3231`) goes from 19 to 22. `sent(...)`-style tests use a fake link with and without each cap, and with a remote host (`not_local`). `a_new_desktop_against_an_old_host_keeps_working` (`:2745`) is extended. No file under `src/` changes (Gate A).
+
+### 14.9 Corrupt record, seal, `filled` (AC61, AC72)
+
+- **`agent_def.list`** (`tasks/agent_defs.rs:289-294`) splits the rows. A row that reads goes to `agents`. One that does not goes to `unreadable: Vec<AgentUnreadable { role, version }>`, a new field of `AgentDefsOk` (`host_proto/agent_def.rs:134`) with `#[serde(default, skip_serializing_if = "Vec::is_empty")]`. The version column is an integer that reads even when the JSON does not, and the move needs it for its compare (14.13 c).
+- **`agent_def.move`** (`:370`): `stored_state` (`:377`) and `parse` (`:388`) are read as one `Result`. On an error with `to == Terminated`, the seal is written:
+  - the version compare as today;
+  - `enforced = to_json(&AgentLimits::default())`, `stored` = empty notes;
+  - an audit row `agent_def.terminated` with `from_state` `None` and `outcome` the sealed hash;
+  - `Class::Stop`, `check_busy: true`;
+  - the event `moved` with `from: "unreadable"`.
+  On an error with any other target, the unreadable `Internal` text is returned, as today. `agent_def.save` is unchanged (`Internal`).
+- **V2-1 tests that change:**
+  - `agent_defs_tests.rs:711` and `:1288` now expect `Ok` with `unreadable == [{dev, v}]`.
+  - `:1290` stays (available refused).
+  - `:709-710` stay (paused, broken JSON: `("", empty)`).
+  - A new case seals and then reads.
+- **`filled()`** (`:200`) adds `!l.ceiling.modes.is_empty()`. The text at `:402-403` names the run mode: "chỉ chuyển sang Sẵn sàng khi Role có chỉ dẫn, có runtime của host, ít nhất một loại chạy, một chế độ quyền và một giới hạn thời gian hoặc chi phí" / "an agent becomes available only with an instruction in the Role, a runtime the host has, a run mode, a permission mode and a time or a cost limit". Every V2-1 test that builds a configured record fills a mode (`limits()` at `agent_defs_tests.rs:78` first).
+
+### 14.10 The fake adapter (AC57)
+
+`FakeAdapter` (`runtime/fake.rs:115`) **does not record** the `RunRequest` it gets. No new seam is needed. `engine_tests.rs` already registers adapters that record it (`Canned`, `:324`; `Looped` and `looped()`, `:579`, `:605`; also `Spy`, `tasks.rs:1561`). AC57 uses one of them, and `claude::build` (`runtime/claude.rs:174`, `pub`) is called on the recorded request for the argument list.
+
+### 14.11 Tests by criterion (Rust, one named test per row unless said)
+
+- AC37 old-data store test (14.2).
+- AC38 and AC39: two Roles, a fix loop, a `role.save` and a pause between steps; read the snapshot, the Executions and `audit_log` by SQL.
+- AC40, AC54, AC68: stored literals captured **before** the change (snapshot, answers, `claude::build` argv).
+- AC41: six-case table.
+- AC42: one test per path. The API case shows `pending` after the refusal and a start after `available`.
+- AC43: kill switch, fence, then definition; counts of `tasks`, `executions`, `wf_runs`, `gates` and `audit_log`.
+- AC44: five cases.
+- AC45: corrupt `enforced` by SQL, then hand, monitor and column starts, then a seal, then a start.
+- AC46: extend `switch.rs:980-990`:
+  - add `("start_terminal", …)`, `("agents_check", [engine.rs 2, monitors.rs 1, column_rules.rs 1])` and `("ceiling::within", [tasks/agent_defs.rs 1, tasks/engine.rs 1])`;
+  - `start_run` keeps its counts, and only `engine.rs` passes `Some(` for the pin.
+  Four behaviour tests.
+- AC47: 27 cases in `ceiling.rs`.
+- AC48: seeded sweep (`within`, then `grant::compose`, then `after_grant`), at least 1000 cases, in `ceiling.rs`.
+- AC49 to AC51: per path, plus the Grant cut case and the Grant fill case.
+- AC52: per rule kind (14.6).
+- AC53, AC55, AC56: with the `after_root` hook.
+- AC57 (14.10). AC58: two prompts byte-equal, plus a grep of the new texts.
+- AC59, AC60 (14.5). AC61 (14.9). AC62 to AC64 (14.7). AC65: canary over every cause. AC66: failing audit write, and one test per decider.
+- AC67, AC69 (14.8). AC71: each cause stores its word. AC72 (14.9).
+- Tests that change with the type of `StartError`: `monitors.rs:1814-1819` (`.body`) and `column_rules/trigger_tests.rs:906-908`, `:934` (`stop_of(&e)`).
+- **Where the V2-2 tests live.** The V2-1 scan allows `FROM agent_defs` (`agent_defs_tests.rs:1245`) and `UPDATE agent_defs` (`:1248`) in a few files only. So:
+  - the tests that corrupt or read a record by SQL (AC45, AC55, AC56, AC61) go in a new sibling `tasks/agent_runs_tests.rs`, added on purpose to both allowed lists;
+  - `ceiling.rs` is added to the files that must not name `AgentNotes` or `AgentDef` (`:1255`).
+
+### 14.12 Security (flag: yes, `security-reviewer` before the build is merged)
+
+Look at:
+- (1) no read error is "no definition", for any start (AC45, 14.3);
+- (2) `within` never adds, and `after_grant` removes the Grant's fill (14.1 decision 4);
+- (3) the version check in the run's and the resume's transactions (14.2);
+- (4) the seal path is the only bypass of `parse`, and it can only write allow-nothing limits to `terminated`;
+- (5) a fixer whose snapshot does not parse counts as busy;
+- (6) `approvalHash` is never stored, is outside `rule_hash`, and is sent by the cap of the host it goes to (remote included);
+- (7) the pair is never client-set (not on `ExecutionStart`);
+- (8) events and errors carry no field text (canary);
+- (9) the forwarding is local-only, with no new approval command;
+- (10) the API queue now waits again on a definition refusal; only the Desktop approves, so nothing loops by itself.
+
+### 14.13 Where this section changes the spec (for the analyst; sections 1 to 13 not edited by the architect)
+
+- a. **13.3 "The compose check"**:
+  - "A run's own request is what the run would hold after the Grant has been applied" becomes: the request as asked (with the step's MCP names and the Role's model and effort), checked **before** the Grant.
+  - After the Grant, a step with a definition never receives the Grant's own allowed list when it asked for none.
+  - **AC51** "the definition's layer is applied after it" becomes "the refusal before the Grant, the cut of the Grant's fill after it".
+- b. **AC56 "nothing is written"**: a refusal found in the run's transaction (`changed`) leaves the root Lượt giao made before it, cancelled, as every refusal there does today (`engine.rs:307-310`). There is no run row, Execution or audit start row. AC43's "no Task" holds for every cause found before the root (availability, unreadable, ceiling).
+- c. **AC61 and 13.3 "One record that cannot be read"**: the separate list holds `{role, version}`, not ids alone.
+- d. **AC71**:
+  - The words are `agent_off` and `agent_ceiling`, constants beside `rule_word`, mapped through a typed error and not through `rule_word`'s text.
+  - `changed` stays `failed`.
+  - "the word list of `rule_word` and its test are extended" becomes "the two constants and the pin test at `store/column_rules.rs:690`".
+- e. **AC52**:
+  - Only `available` records are composed at approval.
+  - The text is "quy tắc xin vượt trần của agent «{role}»: {mục}".
+  - No event.
+  - An error of `run_ctx` at approval skips the check.
+- f. **13.3 texts and AC45**: a store error has the Role-less text of 14.6, and its event has no `role`.
+- g. **AC42 (proposal case)** needs the change of `api.rs:520` (14.6). Without it, the paused case ends `failed`, not queued.
+- h. **13.6 (AC34 scan)**:
+  - The new names allowed in the run path are `AgentRead`, `StartRead`, `Held`, `AgentPin`.
+  - `agent_limits_in_force` is deleted, and the cut at `agent_defs_tests.rs:1253` moves to `fn reads_in`.
+  - `AgentNotes`, `AgentDef`, `agent_def_get` stay banned there.
+- i. **AC60**: "a step of the Role that is running or pending, or a stage whose fix loop names the Role" becomes "a stage of a going run that is not finished and whose steps or fixer name the Role", read from the run's snapshot. The reason: the steps of a fix round are `succeeded` while the fixer runs and run again after it (decision 7). A snapshot that does not parse counts as busy. The V2-1 test at `agent_defs_tests.rs:847` is rewritten, and AC60 gains a case "terminate during the fixer of a step's Role".
+- j. **13.2 ("a draft is not read at all")**: the start read parses drafts, and a draft whose JSON is broken fails the read for every start of a workflow that uses its Role (fail closed). V2-1 ignored such a draft.
+- k. **AC44**: the comparison is on the bound limits, not the version, and the Executions record the version now.
+- l. **Open: Q12 for the PM** (the spec does not settle it; 14.1 decision 4 builds option a).
+
+**Q12. Một Lượt giao có Grant cho sẵn danh sách công cụ; lần chạy không xin công cụ nào; agent có trần: bước chạy được công cụ nào?**
+- (a) Không công cụ nào, như bảng 13.3 ("không xin thì không thêm"). Grant chỉ còn cắt bớt, không tự cho thêm với agent có định nghĩa; muốn có công cụ thì ghi rõ trong lần chạy hoặc trong quy tắc. **Khuyến nghị (a)**: đúng chữ "hẹp nhất của ba lớp", không cắt ngầm điều gì người dùng đã xin.
+- (b) Coi danh sách của Grant như lời xin: vượt trần thì từ chối cả lần chạy. Rõ ràng, nhưng một Grant rộng làm mọi lần chạy của agent hẹp bị từ chối.
+- (c) Lấy phần chung của Grant và trần, rồi chạy. Tiện, nhưng là cắt ngầm, trái với "từ chối, không cắt".
+
+### 14.14 Risks
+
+1. A run that failed or was cancelled before the upgrade, of a Role that has a definition now, can never resume ("start it again"). The same holds for any run whose Role got a definition later.
+2. A host restart in the middle of a run fails it (`lose_run`); after a pause, its resume is refused. This is by design, and stated.
+3. Monitor lists cost one content read for each monitor that has a rule (14.7).
+4. A Role with a definition under a Task Grant no longer gets the Grant's allowed tools when the run names none: the owner names the tools in the run or the rule. This is a visible change for Grant users, and it waits for the PM's answer to Q12 (14.13 l).
+5. `ceiling.model` with a bound repo agent sends `--model` beside `--agent`. How the CLI resolves the two was not checked.
+6. Exact-word comparison refuses a narrower pattern (`Bash(git status)` under `Bash(git:*)`). The owner copies the ceiling's words.
+7. The `StartError` change touches every caller of `wfrun_start_in` and `wfrun_start_by` (6 files). A missed `.body` is a compile error, never a silent one.
+
+**Not verified:** `phone_ops.rs:786` and `reactions.rs:556` beyond the call (they map the error to their own answer); the V2-1 command variant names for the forwarding; whether `limits()` in the V2-1 tests sets a mode; `steprun.rs` (AC58 relies on no change there); the real CLI under a ceiling (V2-9).
+
+### 14.15 Task split (rust-engineer only; no `src/`, no `e2e/`)
+
+| Step | Owner | Files | Depends on |
+| ---- | ----- | ----- | ---------- |
+| A, first commit: wire, store, pure check | rust-engineer | `host_proto/msg.rs`, `host_proto/task.rs`, `host_proto/agent_def.rs`, `host_proto/tests.rs`, `host/store.rs`, `host/store/agent_defs.rs`, `host/store/column_rules.rs`, `host/audit.rs`, `host/ceiling.rs` (new), `host/mod.rs`. It also makes **the compile fixes those changes force** and nothing else: the `Execution` literal at `tasks.rs:1107`, the `AgentDefsOk` literal at `tasks/agent_defs.rs:293`, the `MonitorRuleApprove` arm at `server.rs:584`, the `IdRef` at `pty_host.rs:465`, and the empty `defs` at `engine.rs:305`. `agent_limits_in_force` stays until the second commit, so the commit builds and its tests pass | none |
+| A, second commit: funnel and paths | the same rust-engineer | `host/tasks/agent_defs.rs`, `agent_defs_tests.rs`, `agent_runs_tests.rs` (new), `engine.rs`, `engine_tests.rs`, `tasks.rs`, `subtask.rs`, `monitors.rs`, `column_rules.rs`, `column_rules/trigger_tests.rs`, `api.rs`, `phone_ops.rs`, `reactions.rs`, `switch.rs`, `audit_tests.rs`, `host/server.rs` (caps), `host/tests.rs`; deletes `agent_limits_in_force` and moves its tests | A's first commit |
+| B forwarding | second rust-engineer | `pty_host.rs`, `lib.rs` | A's first commit is in (types, caps, the line at `:465`); then **beside** A's second commit, with no shared file |
+| E | EM | `node scripts/release-steps.check.mjs --self` and on the tree; `git diff --stat` shows no path under `src/`, `e2e/`, `e2e-real/`; HANDOFF | A, B |
+
+Checks: the suites of AC70 (`--lib agent_defs`, `engine`, `monitors`, `column_rules`, `items`, `switch`, `audit`, `store::tests`, `grant`, `ceiling`, `host_proto`, `roles`, and `pty_host` for B), both clippy commands. Then `code-reviewer` and `security-reviewer` (14.12). Not run here: e2e, `npm run check`, a real older host, a real `claude` run (V2-9).
