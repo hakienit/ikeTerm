@@ -85,7 +85,7 @@ Size letters as in V1 (S one ticket, M 3 to 6, L one phase). Nine steps; each en
 | ---- | ---- | ---- | ---------- | ---- |
 | **V2-1 (first)** | The definition record on the host: a record beside the Role, its version, availability C1, ceiling and budget as data, events and audit rows, the hash join and the void of rules, the store floor, one new cap. No Desktop caller, no enforcement. **Full spec in section 4.** | host only | V1 | M to L (top of the range: 19 fields, bounds, the secret shapes, the table tests of AC30 to AC34; if it does not fit one round the architect may cut it in two, the record, version, availability, hash and audit first, the six stored-only fields second, and release them together) |
 | **V2-2** | Enforcement: a lần chạy names its definition and version; the compose check (definition ceiling, Grant, run settings; widening refused); only an available definition starts; pause and terminate refuse new starts and never touch a lần chạy that is going; the kill switch and fence refusals apply as for any start; the run's snapshot holds the definition. **Full spec in section 13.** | host only | V2-1 | M |
-| **V2-3** | Đội and department records: name, lead, members, department, repos; events, audit rows, the lead is a proposer only | host only | V2-2 | S to M |
+| **V2-3** | Đội and department records: name, lead, members, department, repos; events, audit rows, the lead is a proposer only. **Full spec in section 15.** | host only | V2-2 | S to M |
 | **V2-4** | The workflow use: a department's use of an ikeTerm workflow or a repo's own workflow (label and routing; a repo workflow is never started by the host); the run records the use, department and Đội | host only | V2-3 | S to M (may merge with V2-3) |
 | **V2-5** | The typed assignee of a Việc: person, agent, Đội or use; stored beside the old text so an older Desktop still reads it; starts nothing | host only | V2-3, V2-4 | S |
 | **V2-6** | The Desktop edits definitions: the Role editor gains the definition (ceiling, budget, runtime, version, availability), shows what a change voids; shipped Roles are offered as drafts | Desktop only | V2-2 | M to L (the editor shows 19 fields in groups: limits that are enforced, Role text, and the "Chưa dùng" group) |
@@ -1528,3 +1528,257 @@ Also fixed after a second look, before sending:
 - The save checks secrets before echoing a word.
 
 Not applied: none. Built from the EM's wording without the spec text: Q13 (14.13 n). The scan counts of AC46 are not verified against the tree.
+
+## 15. Step V2-3 in full: the Đội and department records on the host
+
+**Status: decided Q14 to Q18 (PM, 2026-12-16, section 15.11), ready for design.** Written 2026-12-16 by the analyst for IKE-339 and revised the same day for the answers. Sections 1 to 14 are not edited, except one pointer in the V2-3 row of 3.1; 15.6 lists every sentence of them that this step changes. Criteria are final, numbered AC78 to AC113 (36). **Nothing is open for V2-3.**
+
+### 15.1 Goal
+
+The host stores the owner's grouping of agents: a **Đội** (name, a lead, members, the repos it works in, an optional department) and a **department** (name, a lead, the repos it works in), each with a version the host raises, an event and an audit row for every change, and a delete. Both hold agent definition ids only; neither starts anything, holds a limit or changes a definition. The plan's words (`docs/product-goal-v3-plan.md:42`) are "Teams; assignee = person, agent, team or workflow", and goal 3.0 section 6.1 asks for a department, a team and a team lead. After this step the Desktop (V2-7) has one place to read and write them, and V2-4, V2-5 and V2-8 have records to point at. There is **no Desktop screen** and no file under `src/` changes. Why now: V2-4 (the workflow use) hangs on a department, V2-5 (the typed assignee) on an Đội, and both are host-only steps that cannot start without the records.
+
+### 15.2 Today (read in this session; nothing was compiled or run)
+
+- **No Đội, no department, no table.** `MIGRATIONS` ends at step **34** (`src-tauri/src/host/store.rs:463-468`: `executions.agent_id` and `agent_version`, floor 34). **The next free step is 35.** The glossary row for "team" says "none yet" (`docs/v0-1-glossary-spec.md:49`). The only grouping is the set of Roles one workflow uses (`host/workflow.rs`, `roles_used`).
+- **The pattern to follow is the definition record.** Types and cap: `host_proto/agent_def.rs`, `CAP_AGENT_DEFS` (`host_proto/msg.rs:502`), the three `Command` variants (`msg.rs:278-285`). Rules and tests: `host/roles.rs:141-145` (the Desktop arm of `need`). Server arms: `host/server.rs:715-723` (`item_off`, off the connection's thread). Commands: `host/tasks/agent_defs.rs` (`agent_def_list|save|move`; `item_check` first, normalise, validate, `holds_secret`, compare-and-set on `version`, a save equal to the stored one answers and writes nothing, the audit row and the event after the write, `stop_signer` for a closing change and `audit_signer(Class::Refused)` for an opening one, `tr(vi, en)` texts, existing error codes only). Store: `host/store/agent_defs.rs` (`DefWrite`, writes that take the record, the audit row and the signer together).
+- **Who may decide.** `item_check` (`host/tasks/items.rs:220`): only a Desktop whose key fingerprint is accepted now passes (`phone` is false for definitions); a rule, an extension, a plan, the chat, an API token, the engine, a monitor, a paired phone and an empty decider are refused. A lead has no way to reach it: an agent is a Role id, never a fingerprint.
+- **Ids and names.** `new_id(prefix)` (`store.rs:547`) makes `<prefix>-<12 hex>` from the system's random source. `workflow_save` refuses a second workflow with the same name after trim and lowercase (`tasks/workflows.rs:83`). Role caps: name 120 bytes, summary 300, 64 Roles (`host/workflow.rs:7-18`).
+- **A repo id is a label.** `repoid::repo_id` (`host/repoid.rs:22`): 32 lowercase hex characters, the same for every worktree of one repo, "an identifier of owner-written, copy-able text, not a proof of anything: no consumer may grant a right or a scope on it".
+- **Deleting a Role.** `role_delete_by` (`tasks/workflows.rs:59`) refuses while a workflow uses the Role; `wf_role_delete_def` (`store/agent_defs.rs:289`) removes the record of a draft or configured Role with it, keeps a terminated one as a tombstone and refuses the rest. Nothing there knows a Đội.
+- **The Tauri layer.** `viec(cap, command)` and `viec_ready` (`pty_host.rs:600`, with a branch for `CAP_AGENT_DEFS`); the three definition forwards (`pty_host.rs:687-697`, `host_agent_def_*` at `:2156-2165`, no caller in `src/`); `VIEC_COMMANDS` holds 22 names (`pty_host.rs:3369`). The forwarding is local host only.
+- **The caps in `hello`** end with `CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH` (`host/tests.rs:1794`).
+
+**Not checked.** `host/tasks/audit.rs` and `NewRow` beyond the calls above; `host/tasks/plan.rs` (how the Plan proposer is chosen; V2-8's question); `src/` (the Desktop's Role editor and Agents view); `docs/guide/02-kien-truc.md` (the EM's AC110); the V2-2 build beyond the commit list (the V2-2 tests were not run). The ticket IKE-339 itself was not read; this section follows the request that started it.
+
+### 15.3 What changes (behaviour, in the form "what", never "how")
+
+**Two records, not one field (decided, Q5 = a, 5.1; proposal T3).** The question "field or record" has one answer already: the PM confirmed "a department is a record of its own above Đội: name, lead, Đội, repos" (5.2, Q5 (a); 6.1). A field on the Đội cannot carry a lead of its own, cannot be one name shared by several Đội, and gives V2-4's workflow uses nothing to hang on. The cost is one more table and three more commands. The link is **one way**: an Đội names its department (an id, or none); the Đội of a department are read from the Đội, never stored twice. A department is never an assignee (6.1) and has no state of its own; an Đội has none either: it is active while it exists.
+
+**The fields.**
+
+| | Đội | Department |
+| - | --- | ---------- |
+| id | `tm-` and 12 hex, made by the host | `dp-` and 12 hex, made by the host |
+| version | raised by the host | raised by the host |
+| name | 1 to 120 bytes after trim; unique among Đội | the same; unique among departments |
+| description | up to 300 bytes, may be empty | the same |
+| lead | one agent definition id, required (Q18 = a) | one agent definition id, required (Q18 = a) |
+| members | up to 32 agent definition ids; the lead is one of them (Q15 = a) | none: its Đội are those that name it |
+| repos | up to 16 repo ids | up to 16 repo ids |
+| department | one department id, or none | none |
+| times | created, changed | created, changed |
+
+A **repo id** here is exactly the 32 lowercase hex characters that `repoid::repo_id` gives (Q17 = a): a label. The host checks the shape and **no more**: it does not check the repo exists, and no right, grant, scope or folder comes from it. Where the Desktop gets one is V2-7's (the Việc's `repoId` answer). The approved folder paths that a scope needs belong to the workflow use of V2-4 and are not here.
+
+**Commands, under a new cap `teams`, all for the proven Desktop only.** `team.list`, `team.save`, `team.delete`, `department.list`, `department.save`, `department.delete`. The names and the cap are the analyst's proposal; the architect may rename them (as 12.12 point 5 did for V2-1) but keeps one cap and `Need::Desktop` for every one. Reading is Desktop only too: the records hold the owner's text. `save` with version 0 and no id creates; any other save names the id and the version the client saw. `delete` names the id and the version. A client never chooses an id, a version, a time or a decider.
+
+**What a save checks, in this order:** the decider (`item_check`); the shape and sizes; the secret check; that every agent it names is available; the name; the counts; the version; then one write that holds the record, its audit row and a second read of the agents' states (below). An unchanged save is checked like any other (the check comes before "equal to the stored record writes nothing").
+
+**A lead and a member must be available agents, at the time of every save (Q16 = b, PM, against the analyst's recommendation).** Each id of the lead and the members of an Đội, and the lead of a department, must name a record of the definition store (`agent_defs`) **whose stored state is `available` now**. Draft, configured, paused and terminated are each refused, whether the id is being added or was held already; so are a Role with no record, an unknown id, and a record whose state word the host does not know or whose content cannot be read. The rule runs on **create and on every change**, a rename and a change of department included. The check and the write are **one transaction**: an agent that is paused or terminated, or whose Role is deleted, between the check and the write leaves no row. A lead of a Đội is one of its members (Q15 = a), so removing the lead from the list without naming a new lead is refused; a department's lead needs no membership. One agent may be a member of several Đội and the lead of several, and the lead of a department as well (Q14 = a).
+
+**What happens when a member or a lead is paused or terminated afterwards (no cascade).** The Đội record keeps the id; the host changes nothing in it, raises no version and writes no `team.*` event or audit row. The state is **not stored in the Đội**: `team.list` and `department.list` answer, beside each lead and member id, the state the definition has now, read from the definition store at the time of the list (the words of `agent_def.list`, plus `unreadable` for a record the host cannot read), so the owner sees it. The **next save** of that Đội (or department) is refused, naming the field and the item number, until the owner replaces or removes every agent that is not available (a lead is replaced by naming another available member as lead); a save that does so passes. **A delete is always allowed.** A lead that is paused or terminated is not replaced automatically; the Đội simply has a lead that cannot propose, shown as such, until the owner saves a new one. A consequence the owner will meet: a change of a member's runtime, ceiling or budget puts an available agent back to paused (Q3 = a), so that Đội's next save waits until the agent is made available again or is taken out (D41).
+
+**A definition change never reaches an Đội, and an Đội never reaches a definition.** Making available, pausing, terminating and saving a definition are decided as in V2-1 and V2-2 and are **never refused or delayed because an Đội or a department names the agent**: only the busy checks of V2-1 and V2-2 apply to a terminate. Membership writes **no** definition, Role or workflow, raises no definition's version, and changes no standing approval's content hash or void state (AC94).
+
+**No guard on `role.delete`, and no change to V2-1 behaviour.** Only an available agent can be named, and no move leads from available or paused back to draft or configured, so a named record is never one that leaves with its Role: `role.delete` of an available or paused Role is refused by V2-1's rule, and `role.delete` of a terminated agent's Role removes the Role and **keeps the record as a tombstone, still in force** (AC13). The Đội keeps listing the id, now shown as terminated. The result: **no lead or member of any record can ever name an id that has no definition record** (AC113), with no new refusal and nothing for an older Desktop to notice.
+
+**A delete.** An Đội is removed at once, **whatever the state of its lead and members** (nothing names an Đội before V2-4 and V2-5); the record goes, the audit row and the event say who. Its id is never made again (ids come from a random source and a client cannot send one). A department is refused while any Đội names it ("the department still has Đội; move them first"). Whoever adds a reference to an Đội or a department (V2-4's use, V2-5's assignee) states in its own spec what deleting the target does; V2-3 does not guess it.
+
+**Texts of a refusal** (app language through `tr(vi, en)`, existing error codes only, no new `ErrorCode`; no text echoes a name, a description or a repo id):
+
+| Cause | Code | Vietnamese | English |
+| ----- | ---- | ---------- | ------- |
+| a lead or member that is no definition | `NotFound` | {trường} (mục {n}) không phải định nghĩa agent | {field} (item {n}) is not an agent definition |
+| a lead or member that is not available (draft, configured, paused, terminated, unreadable), on any save | `InvalidArgs` | {trường} (mục {n}) chưa Sẵn sàng; hãy thay hoặc gỡ agent này rồi lưu lại | {field} (item {n}) is not available; replace or remove this agent and save again |
+| the lead is not a member | `InvalidArgs` | trưởng nhóm phải nằm trong danh sách thành viên | the lead must be one of the members |
+| a name already used | `Exists` | đã có một Đội (hoặc phòng ban) mang tên này | an Đội (or a department) has this name already |
+| a department that does not exist | `NotFound` | không có phòng ban này | there is no such department |
+| a department that still has Đội | `Exists` | phòng ban còn Đội; hãy chuyển các Đội đi trước | the department still has Đội; move them first |
+| the version is stale | `Exists` | Đội (hoặc phòng ban) đã đổi; hãy xem lại | the Đội (or department) changed; look again |
+| a count over its cap | `InvalidArgs` | có tối đa {n} Đội (hoặc phòng ban) | there are at most {n} |
+
+`{trường}` is `trưởng nhóm`, `người đứng đầu` (a department's lead) or `thành viên`. **The Vietnamese words are the ones the PM saw in Q5 (5.2); the screens of V2-7 confirm them.** `role.delete` has no new text.
+
+**Events and audit.** `team.saved`, `team.deleted`, `department.saved`, `department.deleted`: the data holds the record's id, the version, the `decider` (the key fingerprint, an id) and, for an Đội, its department id when set. **Never a name, a description, a repo id or a member id.** Each change writes an **audit row in the same transaction** (kinds `team.saved`, `team.deleted`, `department.saved`, `department.deleted`; target kind `team` or `department`; the decider, the id, the version before and after and the hash of the whole stored content, as V2-1's rows). **No change here opens power**: the lead holds none, no hash binds an Đội, and no start reads one. Every change is therefore of the closing class: it is **never refused** because the audit key is unusable; on a host with a key store and an unusable key it writes an unchained row, and a host with no key store writes unchained rows, as V1-2 and V2-1 do. A save equal to the stored record, a failed save and a refused delete write nothing. If a later step lets a member decide something, that step moves the change that opens it into the opening class.
+
+**The lead is a proposer only (D6, Q5 = a).** In V2-3 the lead field is data. **No command, rule, trigger, extension, API token, Plan or host-internal caller accepts a lead as the decider of anything**: a decider is the proven Desktop's key fingerprint or it is refused, and no code of the decider path, the run path or the compose reads the field (AC99, AC101). What a lead proposes, and through which existing flow (the Plan approval), is V2-8's.
+
+**The contract for V9 (stated, not built).** V2-1 says the membership of an Đội joins the content hash of any standing approval that names that Đội (3.2). V2-3 builds **no join and no hash** that binds an Đội, because no approval names one. It fixes only what V9 needs to build the join once: membership is a sorted list without duplicates, so equal membership is one value (AC81); the audit row of every change holds the hash of the content; the lead and the sorted member ids are what such a join will bind, and name, description, repos and department will not (a field nobody reads cannot change what an approval does, the reasoning of 4.2). V9's spec states the exact content.
+
+**Caps (the architect confirms the numbers).** At most 64 Đội and 16 departments; members at most 32 for each Đội (the list cap used for a ceiling); repos at most 16 for each record. The worst-case list of Đội and departments fits one frame (`MAX_FRAME`, 1 MiB; AC85). One form for one meaning, as V2-1: members and repos are sorted and de-duplicated by the save, and `\r\n` becomes `\n` in every text before it is checked, sized and hashed; every cap is in bytes; no control character but newline and tab. The secret check of V2-1 (`holds_secret`: a URL with a user part, a token as a query value, a private-key block) applies to the name and the description and names the field, never its text.
+
+**Old Desktop and new host, and the reverse.** A new cap `teams` in `hello`; `PROTO` stays 1; no variant is added to an enum or an error code an older Desktop reads in an answer; the six commands are new variants of `Command`, sent only by a client that saw the cap. The answers of every existing command are unchanged, without exception. A newer Desktop on a host without the cap offers nothing and shows no error. **Store:** one new numbered step, tables only, no foreign key (a record is named by text, as V2-1's), and **it raises the store floor to its own number** (D35). The rule above `MIGRATIONS` (`store.rs:36-46`) would not force this for two new tables that nothing reads as a guard; it is raised because the brief of this step asks for a one-way step, so that an older host does not open records it cannot show or protect, and V2-4 and V2-5 will put guards on them. A host of the release before refuses the store and runs terminals only; back up `~/.iketerm-dev` before the Dev app first opens it.
+
+**The Tauri forwarding is carried by this step (3.1).** Six forwards for the six commands, each checking the cap `teams`, local host only (`not_local` for a remote one), a `host_too_old` text in the app language when the cap is missing ("host này chưa có Đội và phòng ban; dừng các terminal rồi mở lại ikeTerm để chạy host mới" / "this host has no Đội and departments yet; stop the terminals and open ikeTerm again to run a new host"), registered like `host_agent_def_*`. They have no caller before V2-7: a Rust test exercises each against the fake host link. No file under `src/` changes.
+
+### 15.4 Stories (V2-3, owner's view)
+
+- As the owner, I group agents into an Đội with a lead and I put Đội under a department, so that V2-4 to V2-8 have something to route work to.
+- As the owner, I name the repos an Đội or a department works in, so that the board can group by them, and I know the name gives it no right over the repo.
+- As the owner, I am sure a lead can only propose: nothing a lead is called ever approves, starts or assigns.
+- As the owner, I put only agents that are Sẵn sàng into an Đội or a department, so that a group never starts from an agent that cannot run.
+- As the owner, I pause or retire an agent whenever I want, and no Đội ever stands in the way; the Đội shows the agent's state, and asks me to replace or remove it the next time I save.
+- As the owner, I delete an Đội or a department whenever I want, whatever the state of its agents.
+- As the owner, I find who created, changed or deleted an Đội or a department in the audit record, with the key that decided it.
+- As the owner of an older Desktop, I notice nothing wrong when the host is newer.
+
+### 15.5 Acceptance criteria
+
+Checks are Rust tests named by the engineer (`cargo test --manifest-path src-tauri/Cargo.toml --lib <name>`), one per criterion unless another check is named, each on a temporary data folder with a fake key store, no keychain, no sleep. "Each record" means the Đội and the department: one table-driven test over both. They run on the three CI legs.
+
+**Store**
+
+- AC78: store step. One new numbered step, **the next free one at build time (35 today)**, tables only, no shipped step edited, **raising the floor to its own number** (D35). Check: a store test opens a store made by the code before (the style of AC37): `user_version` rises by one, every earlier row is unchanged, both tables are empty, the floor row equals the step, `team.list` and `department.list` answer empty lists, and a host that knows one step fewer refuses the store; `a_database_of_a_newer_host_is_refused_and_left_alone` is unedited. A real older host is **manual** (V2-9).
+
+**The records**
+
+- AC79: creating. For each record, `save` with version 0 and no id returns a record with a host-made id (`tm-` or `dp-` and 12 lowercase hex), version 1, both times set, and the fields as saved; `team.list` and `department.list` answer it. A request with version 0 **and** an id, or a version above 0 with no id, is refused with `InvalidArgs`; a version above 0 with an id that does not exist is refused with `NotFound`; none writes. Check: Rust tests.
+- AC80: bounds and shape. A name that is empty after trim or over 120 bytes, a description over 300 bytes, a control character other than newline and tab in a text, more than 32 members, more than 16 repos, a repo that is not exactly 32 lowercase hex characters, and a lead that is empty (Q18 = a: required on both records) are each refused with `InvalidArgs` and write nothing; a text that fits only after `\r\n` becomes `\n` is accepted and stored with `\n`. **An unknown key never reaches `InvalidArgs`**: the request fails to decode and the connection is dropped, nothing is written; the keys `state`, `status`, `token`, `secret`, `env`, `dirs`, `gates`, `ceiling`, `budget`, `limits`, `decider`, `decidedBy` and `createdAt` are each tested at serde level in `host_proto/tests.rs`. Check: one Rust test per bound, per record where it applies, and one decode test per key.
+- AC81: one form. A save sorts and de-duplicates members and repos; a request whose lists differ only in order or repeats from the stored record answers the record and writes nothing (no version step, no audit row, no event); a save equal to the stored record does the same; the same request sent twice writes once. Check: Rust tests.
+- AC82: no secret in a text. A name or a description that holds a URL with any user part, a token as a query value or a private-key block (a PEM and a PGP block both) is refused with `InvalidArgs` naming the field and never its text, and writes nothing; a repo id that is not the 32-hex shape is refused by shape (a canary there is refused and not echoed). Check: Rust test with a canary in each text and in one repo; the canary is in no error text.
+- AC83: names are unique. For each record, a second name equal to the first after trim and lowercase is refused with `Exists` and writes nothing; the same record saved again under its own name passes; an Đội and a department may share a name. The error text echoes no name. Check: Rust test.
+- AC84: counts. The 65th Đội and the 17th department are refused with `InvalidArgs` and write nothing; saving an existing one at the cap passes. Check: Rust test.
+- AC85: the worst-case list fits one frame. With 64 Đội and 16 departments, each with every text at its cap, 32 members of 64 bytes **each answered with its state**, and 16 repos, `team.list` and `department.list` each encode below `MAX_FRAME`. Check: Rust test (the style of `the_list_of_the_worst_case_fits_one_frame`).
+
+**Lead, members, department**
+
+- AC86 (Q16 = b): only an available agent is a lead or a member, at save time. On create and on every change of an Đội, each id of its lead and members, and on every save of a department its lead, must name a record of `agent_defs` whose stored state is `available`. A Role with no record and an unknown id are refused with `NotFound`; a record in each of draft, configured (a draft with its fields filled), paused and terminated, a state word the host does not know, and a record whose content cannot be read are each refused with `InvalidArgs` (the "not available" text of 15.3); every refusal names the field and the item number only and writes nothing. The rule holds for an id being added **and for one the record held already**, and for a save that changes only the name or the department. Check: table-driven Rust test over the six states, the missing id and the unreadable record, for lead, member and department lead, on create and on change.
+- AC87 (Q15 = a): the lead is a member. An Đội whose lead is not in its members is refused with `InvalidArgs`; a save that removes the lead from the members without naming another lead is refused; naming a new lead that is also a member passes. Check: Rust tests.
+- AC88 (Q18 = a): a lead is required. An Đội with no lead and a department with no lead are refused with `InvalidArgs`. Check: Rust test.
+- AC89: the department link. An Đội whose department id names no department is refused with `NotFound`; an Đội with no department is accepted; `department.delete` of a department that an Đội names is refused with `Exists` and writes nothing, and passes once no Đội names it. The text names no Đội. Check: Rust tests.
+- AC90 (Q14 = a): one agent in several Đội. The same available definition id is accepted as a member of two Đội, as the lead of two Đội, and as the lead of a department and of an Đội; a delete of one Đội leaves the other's membership as it was. Check: Rust test.
+- AC91: the check and the write are one transaction. With a test hook placed between the check of a lead or member and the write, an `agent_def.move` to paused and an `agent_def.move` to terminated each run inside the window: the save is refused with the "not available" text and leaves no row (nor a changed one); with nothing changed in the window the save passes. Check: Rust test with a hook (the style of V2-1's AC3 race).
+- AC92: no cascade, the state is shown, the next save asks. With an Đội whose lead and one member are available, after `agent_def.move` of the member to paused, then to terminated (and, in a second case, of the lead to paused): the Đội row, its version and its times are byte-equal and no `team.*` event or audit row was written; `team.list` answers each lead and member with its state now (`paused`, `terminated`, `available`; `unreadable` for a record corrupted by SQL) and the Đội table holds no state; a save of that Đội is refused with the "not available" text, naming the field and the item, whatever it changes, **an unchanged save included**; a save that replaces or removes each unavailable agent passes (for the lead, naming another available member as lead); `team.delete` passes in every case; a department whose lead is paused behaves the same through `department.list|save|delete`; nothing replaces a lead by itself. Check: Rust tests, one per case.
+- AC113 (added at the gate): no named id loses its record. After each of `role.delete` in each of the five states, `workflow.import`, an extension write, the seal of a corrupt record (AC61) and the tombstone cap, every id that any Đội names as lead or member and any department as lead still has a row in `agent_defs`, and `role.delete` of a terminated agent's Role answers exactly as before this step (the Role goes, the record stays as a tombstone, the Đội still lists the id and `team.list` answers it as `terminated`). Check: Rust store-level test over those paths, with an agent named by an Đội, and the unedited V2-1 delete tests.
+- AC93: a definition change is never stopped by an Đội. With an agent that is the lead and a member of an Đội, `agent_def.move` to paused, to terminated and to available (from paused), and `agent_def.save` of any field, give the same answers as for an agent in no Đội, whatever the Đội or department that names it (a pause or a terminate is refused only by the busy checks of V2-1 and V2-2, never because of an Đội, and neither is a save or a move to available). Check: table-driven Rust test over the four commands, the agent in an Đội and in none, with the same stored literals for both.
+- AC94: the contract. Creating, changing and deleting an Đội or a department change **nothing outside** the two new tables, the audit table and the event log: every other table dumped by SQL before and after is byte-equal; each definition's version, state and `limitsHash` are equal; each Role and workflow is equal; the content hash of a monitor rule and of a column rule that use a Role of a member is byte-equal and no rule is void; no `agent_def.*` or `rule.*` event is written. Check: Rust test over a rule, a member's Role and four changes of membership.
+
+**Version, delete**
+
+- AC95: version and compare-and-set. Each change raises the version by exactly one; a client cannot set it; a save naming a version other than the stored one is refused with `Exists` ("changed; look again") and writes nothing, also for a change made in between by another save; the version of a delete is compared the same way. Check: Rust tests, one for save and one for delete, per record.
+- AC96: delete. `team.delete` and `department.delete` with the version seen remove the record, write the audit row and the event, and a later `save` of that id with a version above 0 answers `NotFound`; a second delete of the same id answers `NotFound`; two creates never give the same id, a deleted id included. An Đội is deleted whatever its members, its lead or its department. Check: Rust tests.
+
+**Who decides**
+
+- AC97: every new command (`team.list|save|delete`, `department.list|save|delete`, cap `teams`) has a line in the `need` match of `host/roles.rs` and every one is `Need::Desktop`; none is `Need::Read`; none is allowed to a hook. Check: the test that enumerates every `Command` extended; `grep -nE "Command::(Team|Department)" src-tauri/src/host/roles.rs` lists each in the Desktop arm.
+- AC98: only the proven Desktop reads or changes them. For each of the six commands, a decider that is a rule, an extension, the chat bot, an API token, a Plan, a host-internal caller (the engine, a monitor, `reconcile`), a paired phone, empty, **an agent definition id, and `lead:<id>` or `agent:<id>` for the id of any lead or member that exists** is refused with `Forbidden` and writes nothing, and a Desktop key that is not accepted now is refused. Check: one table-driven Rust test over the six commands and the deciders.
+- AC99: a lead is a proposer only. A scan test over the source lists every file that names the types and accessors of the new records' `lead` (and `members`): they are the new commands' module, its store module, `host_proto` and the server arm, with their tests, and **no other file**; in particular none of `items.rs` (`item_check`), `desktops.rs`, `audit.rs`, `engine.rs`, `orchestrator.rs`, `plan.rs`, `monitors.rs`, `column_rules.rs`, `api.rs`, `phone_ops.rs`, `reactions.rs`, `grant.rs`, `ceiling.rs` and `steprun.rs`. Check: a scan test (the style of AC34), which fails for a file not listed.
+- AC100: no start (Gate C). The new modules contain no call of a start function (`wfrun_start*`, `execution_start`, `launch`, `start_run`, `start_terminal`, the Plan and run engines) and no `refuse_*` function. Check: a scan test over the new files (the style of AC25).
+- AC101: nobody on the run path reads an Đội. The names of the new record types and their accessors appear in no file of the run path or the compose (`engine.rs`, `orchestrator.rs`, `steprun.rs`, `grant.rs`, `ceiling.rs`, the runtime adapters), and no refusal of a start or a save of a definition depends on them. Check: a scan test over those files, added to the lists of AC34 and AC46.
+
+**Events, audit, no text**
+
+- AC102: events. Each change writes one event of `team.saved`, `team.deleted`, `department.saved` or `department.deleted` whose data holds the id, the version, the `decider` (the fingerprint of the key that proved the connection) and for an Đội its department id when set, and nothing else; a save that writes nothing (AC81) and a refused request write none. With two accepted Desktop keys, a change proved with key B holds B's fingerprint. Check: Rust tests, one per event kind.
+- AC103: audit. Each create, change and delete writes one audit row **in the same transaction** with the kinds of 15.3, the target kind, the decider, the id, the versions and the hash of the whole stored content; with the audit write made to fail, the record does not change; with the audit key unusable on a host that has a key store, the change **still succeeds** and writes an unchained row (nothing here opens power); a host with no key store writes unchained rows. Check: Rust tests with a fake key store (the V1-2 and AC22 style).
+- AC104: no text outside the answers. With a canary in a name, a description and a repo id, the canary is in no event, no host log line, no audit row (every table dumped by SQL, not by a byte scan of `host.db`) and no error text; it is only in the answers of `team.list|save` and `department.list|save`. Check: Rust test with the log file the test rig writes.
+
+**Compatibility, wire, scope, platforms**
+
+- AC105: the cap and the wire. `PROTO` is 1; `hello` lists the new cap after `CAP_MONITOR_RULE_HASH`; `msg.rs` gains one cap and the six `Command` variants with their types, no variant on an enum an older Desktop reads in an answer and no new `ErrorCode`. Check: `grep -n "pub const PROTO" src-tauri/src/host_proto/msg.rs` prints 1; the caps test at `host/tests.rs:1794` extended; the diff of `host_proto` reviewed for those lines.
+- AC106: old Desktop, new host. The answers of `role.list`, `role.save`, `role.delete`, `workflow.list`, `workflow.get`, `task.list`, `task.watch`, `agent_def.list` and `hello` equal stored literals captured **before** the change, except the new cap in `hello`; no answer changes and no refusal is new. Check: the stored literals (the style of AC40 and AC24) and `an_old_desktop_against_a_new_host_keeps_working` extended.
+- AC107: the forwarding. The six forwards are registered in `lib.rs` and in the command-name test of `pty_host.rs` (`VIEC_COMMANDS` goes from 22 to 28 names); each sends its command to a host that lists `teams`, answers `host_too_old` (text in the app language) to one that does not with **no frame sent**, and `not_local` for a remote host; none has a caller. Check: `pty_host.rs` tests with the fake host link (the `sent(...)` style of the V2-2 forwards).
+- AC108: new Desktop, old host. `a_new_desktop_against_an_old_host_keeps_working` is extended: a host without `teams` makes the six forwards answer `host_too_old`, no `team.*` or `department.*` frame is heard, and the link stays up. Check: that test.
+- AC109: no UI. The change touches no file under `src/`, `e2e/` or `e2e-real/`; `npx tsc --noEmit` is unchanged. Check (EM): `git diff --stat`.
+- AC110 (EM): `docs/guide/02-kien-truc.md` gets the `team.*` and `department.*` event kinds and the words Đội and phòng ban, each citing a name the code has; the glossary row "team" (`docs/v0-1-glossary-spec.md:49`) says it is built on the host in V2-3; the new text uses the glossary's words and no competitor name. Check: `node scripts/glossary.check.mjs` exits 0; the competitor grep of `docs/v0-1-glossary-spec.md` AC14 on the changed files returns nothing.
+- AC111 (EM): `node scripts/release-steps.check.mjs --self` exits 0 and the script run on the tree holding step 35 passes (no new pair rule: a release may hold step 35 only with step 34, which every release already holds). Check: those two commands.
+- AC112: the checks pass on macOS, Windows and Linux: `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` and `cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --lib --bin iketerm-host -- -D warnings` exit 0, and the neighbour suites pass: `--lib agent_defs`, `--lib roles`, `--lib store::tests`, `--lib host_proto`, `--lib audit`, `--lib items`, `--lib workflows`, and `pty_host` for the forwarding. **No e2e and no `npm run check` here** (CI).
+
+AC78 to AC113, 36 criteria in all (AC113 stands beside AC92, where it was added).
+
+**Manual, for the phase QA round (V2-9):** AC78 (a real older host against the new store); the audit rows of AC103 with the real Keychain on macOS and the key-store behaviour on Windows and Linux.
+
+### 15.6 What this step changes in sections 1 to 14
+
+- **3.1, V2-3 row:** one pointer to this section.
+- **3.2, V2-3, "Tests it owns":** "deleting an Đội that a Việc's assignee names is refused or clears the assignee as Q (V2-5) decides" **moves to V2-5**: no Việc can name an Đội before the typed assignee exists. V2-3's test is AC96 (a delete is always allowed here), and the rule is "whoever adds a reference decides what deleting its target does".
+- **3.2, V2-3, "Controls":** "the membership of an Đội joins the content hash of any standing approval that names that Đội" is **only stated** here (15.3, "The contract for V9"): V2-3 builds no join, because none exists to join.
+- **3.2, V2-3, "Controls", "a lead and a member are agent definition ids that exist":** read as "that exist **and are available when the Đội or department is saved**" (Q16 = b). 3.2's test "a member that is not a definition is refused" is AC86.
+- **4.2 "Deleting a Role" and AC13:** **unchanged.** No guard is added (15.3): only an available agent can be named, and the V2-1 rules already refuse its Role's delete or keep its tombstone (AC113).
+- **5.2, the V2-3 heading list (line 339):** (a) the Vietnamese words for department and lead are taken as the PM saw them in Q5 and confirmed by V2-7 (D27); (b) one Role in several Đội is Q14 = a; (c) a department with no lead is Q18 = a (a lead is required).
+- **6.1, the Department row:** it lists "its repos (approved folder paths, the repo id as a label)". V2-3 stores repo ids as labels on **both** records and no folder path (Q17 = a, and the PM's confirmation of 2026-12-16); the approved folder paths a scope needs come with the workflow use of V2-4. 6.1's "Lead" row is unchanged: V2-3 builds the record, V2-8 the proposal.
+- **AC34 and AC46 scans:** gain the names of the new records (AC101); the V2-1 and V2-2 tests are otherwise untouched.
+- **The glossary row "team"** (EM, AC110).
+- Not changed: the hash join, `narrows`, the audit kinds of V2-1, V2-2's enforcement, the tombstone and its cap.
+
+### 15.7 The controls of 3.2 for V2-3, each mapped
+
+| Control (3.2) | Where it lands |
+| ------------- | -------------- |
+| only the proven Desktop creates, changes or deletes | AC97, AC98 |
+| a lead and a member are definition ids that exist (and, Q16 = b, are available at save) | AC86, AC91, AC92, AC113 |
+| a lead holds no power: no command accepts a lead as the decider of anything | AC98, AC99, AC101 |
+| a change writes events and an audit row | AC102, AC103 |
+| membership changes no workflow, Role or definition; the hash join is a contract | AC94, 15.3 "The contract for V9", 15.6 |
+| a Đội that a Việc's assignee names | moved to V2-5 (15.6) |
+| Gate C: no start path | AC100 |
+| the Tauri forwarding | AC107, AC108 |
+| the store floor, one way | AC78 |
+
+### 15.8 Out of scope
+
+- Any screen, picker or board (V2-7, V2-8); a caller of the six forwards in `src/`.
+- The workflow use, the department's approved folder paths, who runs a workflow (V2-4); the typed assignee and what a delete of an Đội does to it (V2-5); the lead's proposal through the Plan approval (V2-8).
+- Any power of a lead, a member or a department: starting, approving, assigning, delegating, a shared budget, a shared ceiling, a policy (V9).
+- A state machine of an Đội or a department; an archive state; moving a member automatically when an agent is paused or terminated; capability matching.
+- A repo check (that the id names a real repo, that an Đội's repos lie inside its department's), and a folder or a scope from a repo id.
+- Anything the host does by itself when an agent is paused or terminated: removing a member, replacing a lead, refusing the pause, writing an event for the Đội.
+- A join of an Đội into a content hash (V9); a stored history of versions (the audit row keeps the hash).
+- Phone and Discord paths (postponed by the PM).
+
+### 15.9 Security notes (for `security-reviewer`: flag yes)
+
+- **The lead is data, not a decider** (AC98, AC99, AC101): a decider is a Desktop key fingerprint; an agent id is not one, and nothing in the decider path or the run path reads the new records. Rule 2 of `docs/product-goal-v3-security.md` (a person decides) holds.
+- **No new start path** (Gate C, AC100) and no new power: the host may only store and list; no compose, grant, ceiling or approval reads an Đội.
+- **A repo id is a label** (`repoid.rs:20-21`): no scope, grant or folder comes from it; the shape check keeps free text out of that field.
+- **No secret and no text leak** (AC82, AC104): the secret shapes are refused in the two texts, and no event, audit row, log line or error carries a name, a description or a repo id.
+- **Only an available agent is named** (AC86): the owner approved its limits by making it available, so an Đội never groups an agent that was not looked at. A later pause or terminate leaves the id in place and visible (AC92), never a silent swap.
+- **No id loses its record** (AC113): a named id never becomes a different agent under a reused id (the tombstone of V2-1 stops a terminated id from coming back).
+- **The floor** (AC78, D35): one way, as the brief asks; see 15.3 for why the rule alone would not force it.
+- **Audit class** (15.3): all changes are closing; if a later step lets membership grant anything, that step moves the opening change into the opening class and the audit key is asked.
+- **Stated limit:** an Đội shows a terminated or paused lead as it is; the host removes nobody, so a Đội can hold a lead that cannot propose. V2-7 and V2-8 show it; no V2-3 code depends on it.
+
+### 15.10 Defaults the analyst took, not asked
+
+- **D26. Two records, a department above the Đội** (Q5 = a, 5.1; proposal T3). The Đội names its department; the department's Đội are derived.
+- **D27. The words** are the ones the PM saw in Q5: Đội, phòng ban, trưởng nhóm (an Đội's lead), người đứng đầu (a department's lead). The open question of V0-1 is answered by that; V2-7 confirms them on the screens.
+- **D28. Ids** are `tm-<12 hex>` and `dp-<12 hex>` (proposal T3), from the host's random source; a client never sends one.
+- **D29. Names are unique** among Đội and among departments, compared after trim and lowercase, as a workflow's name is (`workflows.rs:83`); an Đội and a department may share one.
+- **D30. A delete is final and hard**: the record goes with an audit row; no tombstone, because an Đội holds no limit that a reused id could shed (the reason V2-1 keeps tombstones).
+- **D31. No cascade.** Pausing or terminating an agent changes no Đội; an Đội never removes a member by itself.
+- **D32. A paused or terminated member stays in the Đội** (no cascade); the state is read live, never stored in the Đội; the next save is refused until it is replaced or removed, a delete is always allowed, and nothing replaces a lead (AC92). An unchanged save is refused too, so the owner is told.
+- **D33. The caps** (64 Đội, 16 departments, 32 members, 16 repos, 120-byte name, 300-byte description) come from the caps of a Role and of a ceiling list; the architect confirms.
+- **D34. The audit class is closing** for every change (15.3).
+- **D35. The floor is raised** (AC78), because the brief of this step asks for a one-way step. With no `role.delete` guard (D42), the rule above `MIGRATIONS` no longer forces it for two plain new tables; the architect may write `(35, 34)` in `store_floor` instead if the cost (an older host runs terminals only) outweighs the benefit. The EM decides; AC78 follows the choice.
+- **D36. Repos are on both records**, as the request and the proposal both say; each is a list of repo ids and is not checked against the other (a label has no meaning to check).
+- **D37. One lead may lead several Đội**, and a department may have no Đội or an Đội no department; a department's lead needs no membership.
+- **D38. The cap, the commands and the event names** are the analyst's proposal; the architect may rename them, as 12.12 point 5 did.
+- **D39. Deleting an Đội is always allowed in V2-3**; V2-4 and V2-5 each state their own refusal when they add a reference (15.6).
+- **D40. The "is available" check runs at save time only** (create and every change, an unchanged save included), in the same transaction as the write; there is no check at read time, no background check and no cascade (the analyst's reading of what Q16 = b implies: AC86, AC91, AC92).
+- **D41. A ceiling, budget or runtime change of a member pauses it (Q3 = a), so that Đội's next save is refused until the agent is made available again or taken out.** Accepted as the price of Q16 = b; V2-7 shows it before the owner saves.
+- **D42. No guard on `role.delete`.** Only an available agent can be named; no move leads from available or paused back to draft or configured; V2-1 refuses the delete of an available or paused Role and keeps a terminated record as a tombstone (AC113). A named terminated agent therefore keeps its record, its id and its place in the list.
+
+### 15.11 Decided by the PM, 2026-12-16 (the spec gate of V2-3), and the questions as asked
+
+**Everything is decided (Q14 to Q18; no question is open for V2-3).** Each decision has the criteria that test it.
+
+| Q | Decision (2026-12-16) | Where it lands | Tests |
+| - | --------------------- | -------------- | ----- |
+| Q14 = a (as recommended) | One agent may be a member of several Đội, and lead of several | 15.3 | AC90 |
+| Q15 = a (as recommended) | The lead of an Đội is one of its members; a department's lead needs no membership | 15.3 | AC87 |
+| Q16 = **b**, against the analyst's recommendation (a) | **Only an `available` agent may be a member or a lead**: draft, configured, paused and terminated are refused when adding **and on every later save**. Later pause or terminate: no cascade, the state is shown, the next save asks for a replacement, a delete is always allowed (the analyst's reading of the consequence, D40 to D42) | 15.3 "A lead and a member must be available agents", "What happens … afterwards" | AC86, AC91, AC92, AC93, AC113 |
+| Q17 = a (as recommended) | Repos are labels: a 32-hex repo id, no check that the repo exists, no scope and no right; the label list is on **both** the Đội and the department; approved folder paths wait for V2-4 | 15.3 fields, 15.6 | AC80, AC82 |
+| Q18 = a (as recommended) | A lead is required on the Đội and on the department | 15.3 fields | AC80, AC88 |
+
+#### The questions as asked (answered above; kept for the record, as 13.11 keeps its own)
+
+**Q14. Một agent có được thuộc nhiều Đội cùng lúc không?** (a) Có: một Role như "người duyệt" phục vụ nhiều Đội, cũng có thể làm trưởng nhóm của nhiều Đội. **Khuyến nghị (a)**: đúng đề xuất kiến trúc bạn đã duyệt ("thành viên của không hoặc nhiều Đội"), host không cần luật thêm; bảng Agent ở V2-8 sẽ quyết cách hiện một agent ở nhiều Đội. (b) Tối đa một Đội: mỗi agent có đúng một chỗ, bảng gọn hơn; nhưng muốn dùng chung một agent phải tạo thêm Role thứ hai, và host phải từ chối thêm vào Đội thứ hai.
+
+**Q15. Trưởng nhóm của một Đội có bắt buộc nằm trong danh sách thành viên của Đội không?** (a) Có: trưởng nhóm là một trong các thành viên; không thể bỏ trưởng nhóm khỏi danh sách mà không chọn người khác. **Khuyến nghị (a)**: một Đội luôn có ít nhất một người và "trưởng nhóm" không bao giờ là người ngoài nhóm; người đứng đầu phòng ban thì không cần thuộc Đội nào. (b) Không bắt buộc: trưởng nhóm có thể là agent ngoài Đội, linh hoạt hơn, nhưng màn hình phải giải thích một agent đứng đầu Đội mà không nằm trong Đội.
+
+**Q16. Agent đang Nháp, Đã cấu hình hoặc Tạm dừng có được làm thành viên hay trưởng nhóm không?** (a) Được, trừ agent Chấm dứt: bạn dựng Đội trước khi các agent Sẵn sàng; việc có chạy được hay không vẫn do trạng thái từng agent quyết (V2-2). Agent đã là thành viên rồi mới bị Chấm dứt vẫn nằm trong danh sách và hiện là Chấm dứt; host không tự gỡ ai. **Khuyến nghị (a)**: Tạm dừng là việc bạn làm thường xuyên và không được làm Đội "sai" hay bị host sửa ngầm. (b) Chỉ agent Sẵn sàng: Đội luôn gồm agent chạy được lúc thêm, nhưng sau đó một lần Tạm dừng khiến Đội chứa agent không chạy, nên vẫn phải có cách hiện; thêm luật mà không đạt mục đích. **Bạn chọn (b), chặt hơn khuyến nghị.**
+
+**Q17. Repo ghi trên Đội và phòng ban dùng để làm gì?** (a) Chỉ là nhãn: lưu mã repo (chuỗi 32 ký tự hex mà host đã tính cho Việc), không kiểm tra repo có thật, không cấp quyền hay phạm vi nào; phạm vi vẫn là đường dẫn thư mục bạn đã duyệt, thuộc V2-4. **Khuyến nghị (a)**: đúng quy tắc "mã repo chỉ là nhãn" của V1 và không mở thêm quyền nào. (b) Đường dẫn thư mục đã duyệt làm phạm vi ngay trong V2-3: host phải kiểm tra thư mục và phát sinh một quyền mới; trái với phần để dành cho V2-4. (c) Chưa lưu repo ở V2-3, thêm cùng cách dùng quy trình ở V2-4: gọn hơn nhưng bản ghi Đội thiếu trường "repos" bạn đã yêu cầu.
+
+**Q18. Đội và phòng ban có bắt buộc có trưởng nhóm không?** (a) Có, cả hai: lưu mà không có người đứng đầu bị từ chối. **Khuyến nghị (a)**: quyết định D6 là "phòng ban, trưởng nhóm"; mỗi bản ghi luôn trả lời được "ai đề xuất kế hoạch". (b) Phòng ban được phép chưa có người đứng đầu (dựng cơ cấu trước, chọn sau), Đội vẫn bắt buộc. (c) Không bắt buộc cả hai: tự do nhất, nhưng V2-8 phải xử lý Đội không có ai đề xuất kế hoạch.
+
+**Settled by earlier decisions and not asked** (D26 to D42): two records (Q5), the words, ids, unique names, closing audit class, a hard delete, no cascade on pause or terminate, the floor raise (the EM may choose otherwise, D35), no `role.delete` guard, the forwarding by this step. **Moved, not asked:** what deleting an Đội does to an assignee that names it (V2-5).
