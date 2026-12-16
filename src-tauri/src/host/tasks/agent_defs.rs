@@ -325,8 +325,8 @@ pub(super) struct KeptAgent {
 }
 
 fn now_of(r: &crate::host::store::AgentRead) -> Result<AgentNow, Refusal> {
-    let state = AgentState::parse(&r.state).ok_or_else(|| Refusal::unreadable(Some(&r.role)))?;
-    let limits: AgentLimits = serde_json::from_str(&r.enforced).map_err(|_| Refusal::unreadable(Some(&r.role)))?;
+    // the one parse (`AgentRead::parsed`), the same a Đội's check and a start read
+    let (state, limits) = r.parsed().ok_or_else(|| Refusal::unreadable(Some(&r.role)))?;
     Ok(AgentNow { version: r.version, state, hash: limits_hash(&limits), limits })
 }
 
@@ -355,7 +355,7 @@ fn normalize(a: &mut AgentDefSave) {
 
 /// A URL with a user part, a token as a query value or a private key block (a PEM block and a PGP private key block both count). It cannot find
 /// every secret: the Desktop says under each free-text field not to paste a key or a password.
-fn holds_secret(s: &str) -> bool {
+pub(super) fn holds_secret(s: &str) -> bool {
     crate::git::hardened::redact(s) != s || s.find("-----BEGIN").is_some_and(|i| s[i..].contains("PRIVATE KEY"))
 }
 

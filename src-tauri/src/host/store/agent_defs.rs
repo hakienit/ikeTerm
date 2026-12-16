@@ -151,7 +151,7 @@ fn busy_in(c: &Connection, role: &str) -> Result<bool, String> {
     Ok(false)
 }
 
-fn reads_in(c: &Connection, ids: &[String]) -> Result<Vec<AgentRead>, String> {
+pub(super) fn reads_in(c: &Connection, ids: &[String]) -> Result<Vec<AgentRead>, String> {
     let mut out = Vec::new();
     for id in ids {
         let row = c.query_row("SELECT role_id, version, state, enforced FROM agent_defs WHERE role_id = ?1", [id], |r| Ok(AgentRead { role: r.get(0)?, version: r.get(1)?, state: r.get(2)?, enforced: r.get(3)? })).optional().map_err(db_err)?;
@@ -184,7 +184,7 @@ pub(in crate::host) fn pins_in(c: &rusqlite::Transaction, pins: &[AgentPin], by:
 }
 
 /// The audit row of a write, in the write's transaction: a row that cannot be written fails the write, and the `Signer` forgets what it held.
-fn audit<'a>(tx: rusqlite::Transaction<'a>, n: &NewRow, s: &Signer) -> Result<rusqlite::Transaction<'a>, String> {
+pub(super) fn audit<'a>(tx: rusqlite::Transaction<'a>, n: &NewRow, s: &Signer) -> Result<rusqlite::Transaction<'a>, String> {
     match append(&tx, n, s) {
         Ok(()) => Ok(tx),
         Err(e) => {
@@ -311,6 +311,44 @@ impl Store {
         commit(tx, s)?;
         Ok(DefDelete::Deleted { kept })
     }
+}
+
+impl AgentRead {
+    /// The state a start reads (V2-2): the state word and the bound JSON must both parse. `None` is a record that cannot be read, which is never
+    /// available. One parse for every reader that decides on a record's state, so the Đội's check and a run's start agree (V2-3, 16.1 decision 2).
+    pub(in crate::host) fn state_now(&self) -> Option<AgentState> {
+        self.parsed().map(|(state, _)| state)
+    }
+
+    /// The one parse itself: the state and the bound limits, or `None` for a record that cannot be read.
+    pub(in crate::host) fn parsed(&self) -> Option<(AgentState, AgentLimits)> {
+        let state = AgentState::parse(&self.state)?;
+        let limits = serde_json::from_str::<AgentLimits>(&self.enforced).ok()?;
+        Some((state, limits))
+    }
+}
+
+/// Why an id is not an available agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::host) enum Off {
+    /// No record of this id.
+    Missing,
+    /// A record that is not `available` now, or that cannot be read.
+    NotAvailable,
+}
+
+/// The first of `ids`, in order, that is not an available agent in the transaction or connection `c`, with its place in `ids`. Nothing is written
+/// and nothing but ids is known here: the caller words the answer (V2-3, 16.1 decision 2).
+pub(in crate::host) fn available_in(c: &Connection, ids: &[&str]) -> Result<Option<(usize, Off)>, String> {
+    for (i, id) in ids.iter().enumerate() {
+        let read = reads_in(c, &[id.to_string()])?;
+        match read.first() {
+            None => return Ok(Some((i, Off::Missing))),
+            Some(r) if r.state_now() != Some(AgentState::Available) => return Ok(Some((i, Off::NotAvailable))),
+            Some(_) => {}
+        }
+    }
+    Ok(None)
 }
 
 /// Tests: foreign keys off for as long as the guard lives (a test that writes a run step of a run that is not there), then on again.

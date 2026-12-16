@@ -612,6 +612,11 @@ impl LinkCore {
                         "host này chưa có định nghĩa agent; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
                         "this host has no agent definitions yet; stop the terminals and open ikeTerm again to run a new host",
                     )
+                } else if cap == CAP_TEAMS {
+                    crate::lang::tr(
+                        "host này chưa có Đội và phòng ban; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                        "this host has no Đội and departments yet; stop the terminals and open ikeTerm again to run a new host",
+                    )
                 } else if cap == CAP_COLUMN_RULES {
                     crate::lang::tr(
                         "host này chưa có quy tắc cột; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
@@ -695,6 +700,26 @@ impl LinkCore {
     /// The one approval-class command of the three (a move to `available`): the host reads the decider from the key this connection proved.
     pub fn agent_def_move(&self, a: AgentDefMove) -> Result<AgentDefOk, HostError> {
         self.viec(CAP_AGENT_DEFS, Command::AgentDefMove(a))
+    }
+    /// Đội and departments (V2-3, no Desktop caller before V2-7). The six answer `host_too_old` on a host without the cap `teams`, with no frame sent; the
+    /// two lists too (not `None`, as `column_rule_list` does). `unreadable` of a list reaches the page as the host wrote it.
+    pub fn team_list(&self) -> Result<TeamsOk, HostError> {
+        self.viec(CAP_TEAMS, Command::TeamList(Empty {}))
+    }
+    pub fn team_save(&self, a: TeamSave) -> Result<TeamOk, HostError> {
+        self.viec(CAP_TEAMS, Command::TeamSave(a))
+    }
+    pub fn team_delete(&self, a: RecordDelete) -> Result<(), HostError> {
+        self.viec::<Empty>(CAP_TEAMS, Command::TeamDelete(a)).map(|_| ())
+    }
+    pub fn department_list(&self) -> Result<DepartmentsOk, HostError> {
+        self.viec(CAP_TEAMS, Command::DepartmentList(Empty {}))
+    }
+    pub fn department_save(&self, a: DepartmentSave) -> Result<DepartmentOk, HostError> {
+        self.viec(CAP_TEAMS, Command::DepartmentSave(a))
+    }
+    pub fn department_delete(&self, a: RecordDelete) -> Result<(), HostError> {
+        self.viec::<Empty>(CAP_TEAMS, Command::DepartmentDelete(a)).map(|_| ())
     }
     pub fn audit_list(&self, a: crate::host_proto::audit::AuditList) -> Result<crate::host_proto::audit::AuditListOk, HostError> {
         self.viec(CAP_AUDIT, Command::AuditList(a))
@@ -2164,6 +2189,31 @@ pub fn host_agent_def_save(link: State<HostLink>, host_id: Option<String>, args:
 pub fn host_agent_def_move(link: State<HostLink>, host_id: Option<String>, args: AgentDefMove) -> Result<AgentDefOk, HostError> {
     local(&link, host_id.as_deref())?.agent_def_move(args)
 }
+// ---- Đội and departments (V2-3): this machine's host only, the cap first. No screen calls them yet.
+#[tauri::command(async)]
+pub fn host_team_list(link: State<HostLink>, host_id: Option<String>) -> Result<TeamsOk, HostError> {
+    local(&link, host_id.as_deref())?.team_list()
+}
+#[tauri::command(async)]
+pub fn host_team_save(link: State<HostLink>, host_id: Option<String>, args: TeamSave) -> Result<TeamOk, HostError> {
+    local(&link, host_id.as_deref())?.team_save(args)
+}
+#[tauri::command(async)]
+pub fn host_team_delete(link: State<HostLink>, host_id: Option<String>, args: RecordDelete) -> Result<(), HostError> {
+    local(&link, host_id.as_deref())?.team_delete(args)
+}
+#[tauri::command(async)]
+pub fn host_department_list(link: State<HostLink>, host_id: Option<String>) -> Result<DepartmentsOk, HostError> {
+    local(&link, host_id.as_deref())?.department_list()
+}
+#[tauri::command(async)]
+pub fn host_department_save(link: State<HostLink>, host_id: Option<String>, args: DepartmentSave) -> Result<DepartmentOk, HostError> {
+    local(&link, host_id.as_deref())?.department_save(args)
+}
+#[tauri::command(async)]
+pub fn host_department_delete(link: State<HostLink>, host_id: Option<String>, args: RecordDelete) -> Result<(), HostError> {
+    local(&link, host_id.as_deref())?.department_delete(args)
+}
 
 /// The main worktree of `path`, as the host stores a Việc's repo (`host::repoid::repo_key`: the guards of a repo path first, then the same lookup
 /// the host makes): the Desktop maps its own folder paths to the Việc repo string with it. `None` outside a repo or for a bad path.
@@ -2830,6 +2880,15 @@ mod tests {
         assert_eq!(core.agent_def_list().unwrap_err().code, "host_too_old");
         assert_eq!(core.agent_def_save(AgentDefSave { role: "dev".into(), version: 0, limits: AgentLimits::default(), notes: AgentNotes::default() }).unwrap_err().code, "host_too_old");
         assert_eq!(core.agent_def_move(AgentDefMove { role: "dev".into(), version: 1, to: AgentState::Paused }).unwrap_err().code, "host_too_old");
+        // V2-3 (AC108): the six Đội and department forwards say `host_too_old` too, the two lists among them, and no frame goes out
+        let (team, dept) = (team_save_for_tests(), department_save_for_tests());
+        let del = RecordDelete { id: "tm-1".into(), version: 1 };
+        assert_eq!(core.team_list().unwrap_err().code, "host_too_old");
+        assert_eq!(core.team_save(team).unwrap_err().code, "host_too_old");
+        assert_eq!(core.team_delete(del.clone()).unwrap_err().code, "host_too_old");
+        assert_eq!(core.department_list().unwrap_err().code, "host_too_old");
+        assert_eq!(core.department_save(dept).unwrap_err().code, "host_too_old");
+        assert_eq!(core.department_delete(del).unwrap_err().code, "host_too_old");
         assert!(core.monitor_rule_approve("hm-1", Some("abc".into())).is_err(), "a host with no monitors is refused in words");
         core.write("old-1", "y").unwrap();
         let st = core.desktop_status(Some(&d));
@@ -2842,7 +2901,7 @@ mod tests {
             assert!(heard.iter().any(|h| h == name), "{name} not sent: {heard:?}");
         }
         assert!(!heard.iter().any(|h| h == "wfrun.start"), "{heard:?}");
-        assert!(!heard.iter().any(|h| h.starts_with("agent_def.") || h == "monitor.rule_approve"), "{heard:?}");
+        assert!(!heard.iter().any(|h| h.starts_with("agent_def.") || h.starts_with("team.") || h.starts_with("department.") || h == "monitor.rule_approve"), "{heard:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
     // ---- the Việc commands through the link (IKE-308) ----
@@ -3326,6 +3385,84 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    fn team_save_for_tests() -> TeamSave {
+        TeamSave { id: String::new(), version: 0, name: "Core".into(), description: String::new(), lead: "dev".into(), members: vec!["dev".into()], repos: vec![], department: None }
+    }
+
+    fn department_save_for_tests() -> DepartmentSave {
+        DepartmentSave { id: String::new(), version: 0, name: "Eng".into(), description: String::new(), lead: "dev".into(), repos: vec![] }
+    }
+
+    /// V2-3 (AC107): the six Đội and department forwards. Against a host that lists `teams` each sends one frame under its wire name with its arguments
+    /// untouched, and `unreadable` of a list reaches the page; against a host without the cap each answers `host_too_old` in the app's words (the two lists
+    /// too) with no frame sent; a remote host is `not_local`, with no frame either.
+    #[test]
+    fn the_team_and_department_forwards_send_one_frame_to_a_host_with_teams_and_none_to_one_without_or_remote() {
+        let team = |version: u32| Team { id: "tm-1".into(), version, name: "Core".into(), description: String::new(), lead: "dev".into(), members: vec!["dev".into()], repos: vec![], department: None, created_at: "a".into(), updated_at: "b".into(), states: [("dev".to_string(), MemberState::Available)].into() };
+        let dept = |version: u32| Department { id: "dp-1".into(), version, name: "Eng".into(), description: String::new(), lead: "dev".into(), repos: vec![], created_at: "a".into(), updated_at: "b".into(), states: [("dev".to_string(), MemberState::Available)].into() };
+        let answer = move |name: &str, _a: &Value| -> Result<Value, ErrorBody> {
+            Ok(match name {
+                "team.list" => json!({ "teams": [serde_json::to_value(team(2)).unwrap()], "unreadable": [{ "id": "tm-9", "version": 4 }] }),
+                "team.save" => json!({ "team": serde_json::to_value(team(1)).unwrap() }),
+                "department.list" => json!({ "departments": [serde_json::to_value(dept(2)).unwrap()], "unreadable": [{ "id": "dp-9", "version": 3 }] }),
+                "department.save" => json!({ "department": serde_json::to_value(dept(1)).unwrap() }),
+                _ => json!({}),
+            })
+        };
+        let (tsave, dsave) = (team_save_for_tests(), department_save_for_tests());
+        let del = RecordDelete { id: "tm-1".into(), version: 2 };
+        let (d, heard) = fake_host("v23-new", &[CAP_TASKS, CAP_TEAMS], answer);
+        let core = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        let mut n = 0;
+        let mut sent = |name: &str, args: Value| {
+            n += 1;
+            let h = heard.lock().unwrap();
+            assert_eq!(h.len(), base + n, "one frame for each call: {h:?}");
+            assert_eq!(h[base + n - 1], json!({ "cmd": name, "args": args }), "{name}");
+        };
+        let listed = core.team_list().unwrap();
+        assert_eq!((listed.teams.len(), listed.unreadable.clone()), (1, vec![RecordRef { id: "tm-9".into(), version: 4 }]), "the unreadable record reaches the page");
+        sent("team.list", json!({}));
+        assert_eq!(core.team_save(tsave.clone()).unwrap().team.version, 1);
+        sent("team.save", serde_json::to_value(&tsave).unwrap());
+        core.team_delete(del.clone()).unwrap();
+        sent("team.delete", json!({ "id": "tm-1", "version": 2 }));
+        let listed = core.department_list().unwrap();
+        assert_eq!((listed.departments.len(), listed.unreadable.clone()), (1, vec![RecordRef { id: "dp-9".into(), version: 3 }]));
+        sent("department.list", json!({}));
+        assert_eq!(core.department_save(dsave.clone()).unwrap().department.version, 1);
+        sent("department.save", serde_json::to_value(&dsave).unwrap());
+        core.department_delete(del.clone()).unwrap();
+        sent("department.delete", json!({ "id": "tm-1", "version": 2 }));
+        let _ = std::fs::remove_dir_all(&d);
+        // a host without the cap: no frame, and the words the Desktop shows, for the lists as well
+        let (d, heard) = fake_host("v23-old", &[CAP_TASKS, CAP_WORK_ITEMS, CAP_AGENT_DEFS], answer);
+        let old = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        let too_old = |e: HostError| {
+            assert_eq!(e.code, "host_too_old");
+            assert!(e.message.contains("Đội và phòng ban") || e.message.contains("Đội and departments"), "{}", e.message);
+        };
+        too_old(old.team_list().unwrap_err());
+        too_old(old.team_save(tsave.clone()).unwrap_err());
+        too_old(old.team_delete(del.clone()).unwrap_err());
+        too_old(old.department_list().unwrap_err());
+        too_old(old.department_save(dsave).unwrap_err());
+        too_old(old.department_delete(del.clone()).unwrap_err());
+        assert_eq!(heard.lock().unwrap().len(), base, "no frame was sent");
+        let _ = std::fs::remove_dir_all(&d);
+        // a remote host never gets one, whatever it lists
+        let (d, heard) = fake_host("v23-remote", &[CAP_TASKS, CAP_TEAMS], answer);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        let base = heard.lock().unwrap().len();
+        assert_eq!(remote.team_list().unwrap_err().code, "not_local");
+        assert_eq!(remote.department_delete(del).unwrap_err().code, "not_local");
+        assert_eq!(remote.team_save(tsave).unwrap_err().code, "not_local");
+        assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// V2-2 (AC64, AC69): `monitor.rule_approve` carries `approvalHash` only to a host whose own `hello` lists `monitor_rule_hash`. An older host, a call
     /// with no hash and the id alone all send the frame an older Desktop sends; a remote host is judged by its own `hello`.
     #[test]
@@ -3366,7 +3503,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    const VIEC_COMMANDS: [&str; 22] = [
+    const VIEC_COMMANDS: [&str; 28] = [
+        "host_team_list",
+        "host_team_save",
+        "host_team_delete",
+        "host_department_list",
+        "host_department_save",
+        "host_department_delete",
         "host_agent_def_list",
         "host_agent_def_save",
         "host_agent_def_move",
@@ -3400,6 +3543,6 @@ mod tests {
             assert!(lib.contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
             assert!(this.contains(&format!("#[tauri::command(async)]\npub fn {name}(")), "{name} is not a Tauri command");
         }
-        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 22);
+        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 28);
     }
 }

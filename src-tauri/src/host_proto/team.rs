@@ -152,6 +152,10 @@ pub enum TeamField {
 pub enum TeamShape {
     /// Version 0 with an id, or a version above 0 with no id.
     IdVersion,
+    /// An id of the record (a change or a delete) that is not the shape the host makes: its prefix and 12 hex digits. Refused before any read.
+    RecordId,
+    /// A department field of an Đội that is not an id shape (`plain_id`, 64 bytes at most).
+    DepartmentId,
     Name,
     Description,
     Control(TeamField),
@@ -163,13 +167,20 @@ pub enum TeamShape {
     NotRepoId(usize),
 }
 
-/// The characters a name refuses besides the control ones: zero-width, direction and byte-order marks (S6).
+/// The characters a name refuses besides the control ones (S6): the soft hyphen, zero-width, direction and byte-order marks and the invisible
+/// operators. It is the host's `steprun::is_format`, the set a workflow name refuses too, copied because this crate cannot call it; a test in
+/// `host/tasks/teams_tests.rs` holds the two equal over every character.
 fn hidden(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200d}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}')
 }
 
 fn agent_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= TEAM_ID_MAX && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The id the host makes for a record: `prefix` (`tm-` or `dp-`) and 12 lower-case hex digits.
+fn record_id(s: &str, prefix: &str) -> bool {
+    s.strip_prefix(prefix).is_some_and(|h| h.len() == 12 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
 fn repo_id(s: &str) -> bool {
@@ -194,9 +205,15 @@ fn crlf(s: &str) -> String {
 }
 
 #[allow(clippy::too_many_arguments)] // the fields of the two records, so one list of bounds serves both
-fn shape(id: &str, version: u32, name: &str, description: &str, lead: &str, members: &[String], repos: &[String]) -> Result<(), TeamShape> {
+fn shape(prefix: &str, id: &str, version: u32, department: Option<&str>, name: &str, description: &str, lead: &str, members: &[String], repos: &[String]) -> Result<(), TeamShape> {
     if id.is_empty() != (version == 0) {
         return Err(TeamShape::IdVersion);
+    }
+    if !id.is_empty() && !record_id(id, prefix) {
+        return Err(TeamShape::RecordId);
+    }
+    if department.is_some_and(|d| !agent_id(d)) {
+        return Err(TeamShape::DepartmentId);
     }
     if name.is_empty() || name.len() > TEAM_NAME_MAX {
         return Err(TeamShape::Name);
@@ -231,6 +248,17 @@ fn shape(id: &str, version: u32, name: &str, description: &str, lead: &str, memb
     Ok(())
 }
 
+impl RecordDelete {
+    /// The id of a delete is the shape the host makes for the record (`tm-` for an Đội, `dp-` for a department), checked before any read.
+    pub fn shape(&self, prefix: &str) -> Result<(), TeamShape> {
+        if record_id(&self.id, prefix) {
+            Ok(())
+        } else {
+            Err(TeamShape::RecordId)
+        }
+    }
+}
+
 impl TeamSave {
     /// `\r\n` becomes `\n` in the description, and the name is trimmed. The lists stay as sent, for the item numbers.
     pub fn normalized(mut self) -> Self {
@@ -240,7 +268,7 @@ impl TeamSave {
     }
     /// The shape check of 16.4 step 3, on a normalised request: no store, no echo.
     pub fn shape(&self) -> Result<(), TeamShape> {
-        shape(&self.id, self.version, &self.name, &self.description, &self.lead, &self.members, &self.repos)
+        shape("tm-", &self.id, self.version, self.department.as_deref(), &self.name, &self.description, &self.lead, &self.members, &self.repos)
     }
 }
 
@@ -251,6 +279,6 @@ impl DepartmentSave {
         self
     }
     pub fn shape(&self) -> Result<(), TeamShape> {
-        shape(&self.id, self.version, &self.name, &self.description, &self.lead, &[], &self.repos)
+        shape("dp-", &self.id, self.version, None, &self.name, &self.description, &self.lead, &[], &self.repos)
     }
 }

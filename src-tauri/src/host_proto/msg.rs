@@ -6,6 +6,7 @@ use super::api::{ApiRequestApprove, ApiRequestList, ApiTokenCreate};
 use super::audit::AuditList;
 use super::column_rule::{ColumnRule, ColumnRuleApprove, ColumnRuleList};
 use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemEvents, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
+use super::team::{DepartmentSave, RecordDelete, TeamSave};
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
 use super::workflow::{EvalStatsArgs, ExtInstall, HostLoadArgs, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
@@ -283,6 +284,20 @@ pub enum Command {
     AgentDefSave(AgentDefSave),
     #[serde(rename = "agent_def.move")]
     AgentDefMove(AgentDefMove),
+    /// Đội and departments (V2-3, cap "teams"), Desktop only: records of agent definition ids. `save` with version 0 and no id creates; any other
+    /// save names the id and the version the client saw. They start nothing and hold no limit.
+    #[serde(rename = "team.list")]
+    TeamList(Empty),
+    #[serde(rename = "team.save")]
+    TeamSave(TeamSave),
+    #[serde(rename = "team.delete")]
+    TeamDelete(RecordDelete),
+    #[serde(rename = "department.list")]
+    DepartmentList(Empty),
+    #[serde(rename = "department.save")]
+    DepartmentSave(DepartmentSave),
+    #[serde(rename = "department.delete")]
+    DepartmentDelete(RecordDelete),
     /// Where this host keeps its tokens, and the two things the owner may do about it (cap "secrets", IKE-276), the Desktop only.
     #[serde(rename = "secrets.store")]
     SecretStore(SecretStoreArgs),

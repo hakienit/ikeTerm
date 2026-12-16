@@ -1791,7 +1791,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2221,6 +2221,17 @@ mod service {
             std::io::Write::write_all(&mut &self.stream, &(bytes.len() as u32).to_be_bytes()).unwrap();
             std::io::Write::write_all(&mut &self.stream, &bytes).unwrap();
             self.read(id)
+        }
+
+        /// `send_json` that does not wait for an answer: for a frame the host may not answer at all.
+        fn send_json_unanswered(&mut self, json: serde_json::Value) {
+            let mut body = json;
+            body["t"] = "req".into();
+            body["id"] = self.next.into();
+            self.next += 1;
+            let bytes = serde_json::to_vec(&body).unwrap();
+            std::io::Write::write_all(&mut &self.stream, &(bytes.len() as u32).to_be_bytes()).unwrap();
+            std::io::Write::write_all(&mut &self.stream, &bytes).unwrap();
         }
 
         fn read(&mut self, id: u64) -> Response {
@@ -2778,8 +2789,9 @@ mod service {
         before.push(CAP_COLUMN_RULES);
         before.push(CAP_AGENT_DEFS);
         before.push(CAP_MONITOR_RULE_HASH);
+        before.push(CAP_TEAMS);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1) and `monitor_rule_hash` (V2-2)");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2) and `teams` (V2-3)");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -3649,6 +3661,66 @@ mod service {
         let moved = ok(raw.send_json(json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": 1, "to": "available" } })));
         assert_eq!((moved["agent"]["version"].clone(), moved["agent"]["state"].clone()), (json!(2), json!("available")));
         assert_eq!(refusal(&raw.send_json(json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": 1, "to": "paused" } }))).0, ErrorCode::Exists, "a stale version");
+        // V2-3: the six commands of the Đội and the departments answer over the same connection, and the cap is listed once
+        assert_eq!(caps.iter().filter(|c| **c == "teams").count(), 1);
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "team.list", "args": {} }))), json!({ "teams": [] }));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "department.list", "args": {} }))), json!({ "departments": [] }));
+        let dept = ok(raw.send_json(json!({ "cmd": "department.save", "args": { "version": 0, "name": "Eng", "lead": "dev", "repos": [] } })));
+        assert_eq!((dept["department"]["version"].clone(), dept["department"]["states"]["dev"].clone()), (json!(1), json!("available")));
+        let dept_id = dept["department"]["id"].as_str().unwrap().to_string();
+        let team = ok(raw.send_json(json!({ "cmd": "team.save", "args": { "version": 0, "name": "Core", "lead": "dev", "members": ["dev"], "department": dept_id } })));
+        assert_eq!((team["team"]["version"].clone(), team["team"]["department"].clone()), (json!(1), json!(dept_id)));
+        let team_id = team["team"]["id"].as_str().unwrap().to_string();
+        assert_eq!(refusal(&raw.send_json(json!({ "cmd": "department.delete", "args": { "id": dept_id, "version": 1 } }))).0, ErrorCode::Exists, "an Đội still names it");
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "team.delete", "args": { "id": team_id, "version": 1 } }))), json!({}));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "department.delete", "args": { "id": dept_id, "version": 1 } }))), json!({}));
+        let _ = &tasks;
+        rig.end();
+    }
+
+    /// V2-3 (AC80, 16.9 A2 (d)): a request of the Đội or the departments with a key the host does not know fails to decode. What the host does with such
+    /// a frame is the one it does with every undecodable frame: it ends the connection and answers nothing, and writes nothing. (Seen: no answer comes, the
+    /// connection ends; the test accepts an end or a read error, since a Windows pipe says it differently.)
+    #[test]
+    fn a_team_or_department_request_with_an_unknown_key_drops_the_connection_and_writes_nothing() {
+        use serde_json::json;
+        let keys = crate::host::audit::MemKeys::new();
+        let (rig, tasks, mut first) = raw_desktop_over_a_stand_in_key_store("teams-unknown-key", &keys);
+        let d = rig.d.clone();
+        let ok = |r: Response| -> serde_json::Value { assert!(r.ok, "{r:?}"); r.data.unwrap_or(json!({})) };
+        assert_eq!(ok(first.send_json(json!({ "cmd": "team.list", "args": {} }))), json!({ "teams": [] }), "a good frame answers");
+        for (cmd, key, args) in [
+            ("team.save", "state", json!({ "version": 0, "name": "Core", "lead": "dev", "members": ["dev"] })),
+            ("department.save", "token", json!({ "version": 0, "name": "Eng", "lead": "dev" })),
+            ("team.delete", "decidedBy", json!({ "id": "tm-0123456789ab", "version": 1 })),
+        ] {
+            let (mut raw, hello) = Raw::open(&d, "desktop", &host_token(&d));
+            let nonce = hello.data.unwrap()["nonce"].as_str().unwrap().to_string();
+            let k = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+            let proof = raw.send_json(json!({ "cmd": "desktop.prove", "args": { "publicKey": k.public(), "signature": k.sign(&nonce), "label": "old" } }));
+            assert_eq!(proof.data.unwrap()["accepted"], true);
+            let mut args = args;
+            args[key] = json!("CANARY");
+            raw.send_json_unanswered(json!({ "cmd": cmd, "args": args }));
+            // read until the connection ends (an event may come first): no answer to the request, and the end is the drop. The read blocks, so it runs
+            // on its own thread and the test waits for it with a deadline: a host that keeps the connection open fails here, it does not hang.
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut answered = false;
+                while let Ok(Some(frame)) = read_frame(&mut &raw.stream) {
+                    answered |= matches!(frame, Frame::Res(_));
+                }
+                let _ = tx.send(answered);
+            });
+            match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+                Ok(answered) => assert!(!answered, "{cmd} with {key} was answered"),
+                Err(_) => panic!("{cmd} with {key}: the connection was not dropped within 20 seconds"),
+            }
+        }
+        assert_eq!(ok(first.send_json(json!({ "cmd": "team.list", "args": {} }))), json!({ "teams": [] }), "nothing was written, and the other connection lives");
+        assert_eq!(ok(first.send_json(json!({ "cmd": "department.list", "args": {} }))), json!({ "departments": [] }));
+        let store = super::super::store::Store::open(&d).unwrap();
+        assert!(store.audit_rows().unwrap().iter().all(|x| !x.kind.starts_with("team.") && !x.kind.starts_with("department.")), "no row of the families");
         let _ = &tasks;
         rig.end();
     }

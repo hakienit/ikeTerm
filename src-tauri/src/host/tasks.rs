@@ -39,6 +39,7 @@ mod reactions;
 mod review;
 mod subtask;
 mod switch;
+mod teams;
 pub(in crate::host) use switch::{stopped_text, Stopper};
 mod notes;
 mod webhook;
@@ -107,6 +108,9 @@ pub struct Tasks {
     push: push::PushState,
     /// The kill switch's memory: the sweeps going, the delayed kicks and the outage flag (`switch.rs`, V1-7). Only memory.
     switch: switch::Switch,
+    /// Tests: a function that runs between the pre-check and the write of a save of an Đội or a department (`teams.rs`, V2-3, AC91).
+    #[cfg(test)]
+    teams: teams::TeamsState,
     /// The audit's key, its unavailable mark and the unchained rows this process wrote (`audit.rs`). Taken before every lock above.
     audit: super::audit::Keeper,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
@@ -225,7 +229,7 @@ impl Tasks {
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
         let audit = super::audit::Keeper::new(store.dir(), log.host_uid());
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), audit, me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), audit, me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.

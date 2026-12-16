@@ -1321,7 +1321,7 @@ fn department_save() -> DepartmentSave {
 }
 
 /// V2-3 (AC80, AC88, AC105): the request types have camelCase wire shapes, default what 16.3 says, and refuse a key they do not know (so such a request
-/// fails to decode, one per key, and nothing is written); the cap is one name that is not listed in `hello` yet and `PROTO` stays 1.
+/// fails to decode, one per key, and nothing is written); the cap is one name and `PROTO` stays 1.
 #[test]
 fn the_team_and_department_requests_default_what_the_spec_says_and_refuse_a_key_they_do_not_know() {
     assert_eq!((PROTO, CAP_TEAMS), (1, "teams"));
@@ -1337,8 +1337,11 @@ fn the_team_and_department_requests_default_what_the_spec_says_and_refuse_a_key_
     assert_eq!((bare.lead.as_str(), bare.repos.len()), ("", 0));
     assert!(serde_json::from_value::<TeamSave>(json!({ "version": 0, "name": "x" })).is_err(), "members have no default");
     assert!(serde_json::from_value::<TeamSave>(json!({ "version": 0, "members": [] })).is_err(), "a name has no default");
-    // an unknown key, one of 13 for each of the three requests, answer-only keys among them
-    let keys = ["token", "secret", "env", "dirs", "gates", "password", "states", "createdAt", "updatedAt", "unreadable", "enforced", "limits", "Lead"];
+    // an unknown key, each of the 13 AC80 names (and some more) in each of the three requests, answer-only keys among them
+    let keys = [
+        "state", "status", "token", "secret", "env", "dirs", "gates", "ceiling", "budget", "limits", "decider", "decidedBy", "createdAt", // the 13 of AC80
+        "password", "states", "updatedAt", "unreadable", "enforced", "Lead",
+    ];
     let dep = serde_json::to_value(department_save()).unwrap();
     let del = json!({ "id": "tm-1", "version": 1 });
     for key in keys {
@@ -1416,9 +1419,25 @@ fn the_shape_check_refuses_each_bound_with_its_reason_and_passes_a_save_at_every
     assert_eq!(t(&|x| x.version = 1), Err(TeamShape::IdVersion), "a version with no id");
     assert_eq!(t(&|x| x.id = "tm-1".into()), Err(TeamShape::IdVersion), "an id with version 0");
     assert_eq!(t(&|x| {
-        x.id = "tm-1".into();
+        x.id = "tm-0123456789ab".into();
         x.version = 3
     }), Ok(()));
+    // the id of a change is the shape the host makes: its prefix and 12 lower-case hex digits; the department of an Đội is an id shape (64 bytes at most)
+    for bad in ["tm-1", "dp-0123456789ab", "tm-0123456789AB", "tm-0123456789abc", "tm-0123456789a", "0123456789ab", "tm-../etc/passwd", "tm-0123456789a\u{e9}"] {
+        assert_eq!(t(&|x| {
+            x.id = bad.into();
+            x.version = 3
+        }), Err(TeamShape::RecordId), "{bad}");
+    }
+    assert_eq!(DepartmentSave { id: "tm-0123456789ab".into(), version: 2, ..department_save() }.shape(), Err(TeamShape::RecordId), "a department id has the `dp-` prefix");
+    assert_eq!(DepartmentSave { id: "dp-0123456789ab".into(), version: 2, ..department_save() }.shape(), Ok(()));
+    for bad in ["", "a b", "a/b", "../x", "d".repeat(TEAM_ID_MAX + 1).as_str()] {
+        assert_eq!(t(&|x| x.department = Some(bad.into())), Err(TeamShape::DepartmentId), "{bad:?}");
+    }
+    assert_eq!(t(&|x| x.department = Some("d".repeat(TEAM_ID_MAX))), Ok(()));
+    assert_eq!(t(&|x| x.department = None), Ok(()));
+    let del = |id: &str| RecordDelete { id: id.into(), version: 1 };
+    assert_eq!((del("tm-0123456789ab").shape("tm-"), del("dp-0123456789ab").shape("tm-"), del("").shape("dp-"), del("dp-0123456789ab").shape("dp-")), (Ok(()), Err(TeamShape::RecordId), Err(TeamShape::RecordId), Ok(())));
     assert_eq!(t(&|x| x.name.clear()), Err(TeamShape::Name));
     assert_eq!(t(&|x| x.name = "n".repeat(TEAM_NAME_MAX + 1)), Err(TeamShape::Name));
     assert_eq!(t(&|x| x.description = "d".repeat(TEAM_DESCRIPTION_MAX + 1)), Err(TeamShape::Description));
@@ -1498,4 +1517,24 @@ fn the_worst_case_team_and_department_lists_fit_one_frame() {
     let dep = Department { id: "dp-ffffffffffff".into(), version: u32::MAX, name: team.name.clone(), description: team.description.clone(), lead: ids[0].clone(), repos: team.repos.clone(), created_at: team.created_at.clone(), updated_at: team.updated_at.clone(), states: [(ids[0].clone(), MemberState::Terminated)].into() };
     let deps = DepartmentsOk { departments: vec![dep; DEPARTMENTS_MAX], unreadable };
     assert!(encode(&Frame::Res(Response::ok(u64::MAX, &deps))).expect("16 departments fit one frame").len() < MAX_FRAME / 8);
+}
+
+/// V2-3 (AC105): the six commands have their names and come back equal, and no variant is added to an enum an older Desktop reads in an answer.
+#[test]
+fn the_six_team_and_department_commands_have_their_wire_names_and_round_trip() {
+    let del = RecordDelete { id: "tm-1".into(), version: 3 };
+    for (c, name) in [
+        (Command::TeamList(Empty {}), "team.list"),
+        (Command::TeamSave(team_save()), "team.save"),
+        (Command::TeamDelete(del.clone()), "team.delete"),
+        (Command::DepartmentList(Empty {}), "department.list"),
+        (Command::DepartmentSave(department_save()), "department.save"),
+        (Command::DepartmentDelete(del.clone()), "department.delete"),
+    ] {
+        let w = wire(&req(1, c.clone()));
+        assert_eq!(w["cmd"], name);
+        roundtrip(req(1, c));
+    }
+    assert_eq!(wire(&req(2, Command::TeamDelete(del)))["args"], json!({ "id": "tm-1", "version": 3 }));
+    assert_eq!(wire(&req(3, Command::TeamSave(team_save())))["args"]["members"], json!(["dev", "qa"]));
 }

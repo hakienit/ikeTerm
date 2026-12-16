@@ -350,6 +350,7 @@ impl Server {
                         CAP_COLUMN_RULES.to_string(),
                         CAP_AGENT_DEFS.to_string(),
                         CAP_MONITOR_RULE_HASH.to_string(),
+                        CAP_TEAMS.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -721,6 +722,31 @@ impl Server {
                 Some(r) => r,
             },
             Command::AgentDefMove(a) => match self.item_off(out, id, key, name, move |t, d| t.agent_def_move(&a, d).map(|agent| AgentDefOk { agent, fields: agent_fields() })) {
+                None => return,
+                Some(r) => r,
+            },
+            // V2-3: the Đội and the departments, the proven Desktop only (the lists too); a save may wait on the key store
+            Command::TeamList(_) => match self.item_off(out, id, key, name, move |t, d| t.team_list(d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::TeamSave(a) => match self.item_off(out, id, key, name, move |t, d| t.team_save(&a, d).map(|team| TeamOk { team })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::TeamDelete(a) => match self.item_off(out, id, key, name, move |t, d| t.team_delete(&a, d).map(|_| Empty {})) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::DepartmentList(_) => match self.item_off(out, id, key, name, move |t, d| t.department_list(d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::DepartmentSave(a) => match self.item_off(out, id, key, name, move |t, d| t.department_save(&a, d).map(|department| DepartmentOk { department })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::DepartmentDelete(a) => match self.item_off(out, id, key, name, move |t, d| t.department_delete(&a, d).map(|_| Empty {})) {
                 None => return,
                 Some(r) => r,
             },

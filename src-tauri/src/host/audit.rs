@@ -30,6 +30,7 @@ pub const DECISION_KINDS: &[&str] = &[
     "plan.approved", "plan.rejected", "plan.cancelled", "wfrun.started", "wfrun.cancelled", "wfrun.resumed", "wfrun.deleted", "wfrun.stage_done",
     "automatic.stopped", "automatic.rearmed", "monitor.rule_voided", "column_rule.approved", "column_rule.disabled", "column_rule.deleted", "column_rule.voided",
     "agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted", "agent_def.run",
+    "team.saved", "team.deleted", "department.saved", "department.deleted",
 ];
 const KEY_KINDS: &[&str] = &["key.created", "key.renewed", "audit.restarted", "audit.unvouched"];
 pub const CHECKPOINT: &str = "audit.checkpoint";
@@ -262,7 +263,7 @@ pub enum Class {
 /// signer's callers, by the insert and by verify.
 pub fn stop_class(kind: &str, outcome: Option<&str>) -> bool {
     match kind {
-        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" | "agent_def.saved" | "agent_def.paused" | "agent_def.terminated" | "agent_def.deleted" => true,
+        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" | "agent_def.saved" | "agent_def.paused" | "agent_def.terminated" | "agent_def.deleted" | "team.saved" | "team.deleted" | "department.saved" | "department.deleted" => true,
         "gate.decided" => outcome == Some("rejected"),
         "wfrun.stage_done" => outcome == Some("failed"),
         _ => false,
@@ -1341,6 +1342,17 @@ mod tests {
         // V2-2 (AC56): the row of a run that starts under a definition opens work, so it is not a stop
         assert!(!stop_class("agent_def.widened", None) && !stop_class("agent_def.available", None) && !stop_class("agent_def.run", None));
         assert!(!stop_class("agent_def.moved", None) && !stop_class("agent_def", None), "no other kind of the family is a stop");
+    }
+
+    /// V2-3 (IKE-339, 16.5, AC103): the four kinds of the Đội and the departments are decisions, and every one is a stop class: no change of them opens
+    /// power, so an unusable key never refuses one. A later step that lets a record open power adds a kind that is not in `stop_class`; these four stay.
+    #[test]
+    fn the_team_and_department_kinds_are_decision_kinds_and_all_four_are_stop_class() {
+        for k in ["team.saved", "team.deleted", "department.saved", "department.deleted"] {
+            assert!(DECISION_KINDS.contains(&k), "{k}");
+            assert!(stop_class(k, None) && stop_class(k, Some("abc")), "{k}");
+        }
+        assert!(!stop_class("team.widened", None) && !stop_class("team", None) && !stop_class("department.approved", None), "no other kind of the families is a stop");
     }
 
     #[test]

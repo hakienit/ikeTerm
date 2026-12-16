@@ -141,6 +141,13 @@ pub fn need(cmd: &Command) -> Need {
         | Command::AgentDefList(_)
         | Command::AgentDefSave(_)
         | Command::AgentDefMove(_)
+        // V2-3: Đội and departments, every one the proven Desktop's (the lists too: a record holds the owner's text)
+        | Command::TeamList(_)
+        | Command::TeamSave(_)
+        | Command::TeamDelete(_)
+        | Command::DepartmentList(_)
+        | Command::DepartmentSave(_)
+        | Command::DepartmentDelete(_)
         | Command::AuditList(_)
         | Command::AuditVerify(_) => Need::Desktop,
     }
@@ -233,6 +240,13 @@ mod tests {
             serde_json::json!({ "cmd": "agent_def.list", "args": {} }),
             serde_json::json!({ "cmd": "agent_def.save", "args": { "role": "dev", "version": 0, "limits": { "runtime": "claude" } } }),
             serde_json::json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": 1, "to": "paused" } }),
+            // V2-3 (AC97): the six commands of the Đội and the departments, every one the proven Desktop's, the lists too
+            serde_json::json!({ "cmd": "team.list", "args": {} }),
+            serde_json::json!({ "cmd": "team.save", "args": { "version": 0, "name": "n", "lead": "dev", "members": ["dev"] } }),
+            serde_json::json!({ "cmd": "team.delete", "args": { "id": "tm-1", "version": 1 } }),
+            serde_json::json!({ "cmd": "department.list", "args": {} }),
+            serde_json::json!({ "cmd": "department.save", "args": { "version": 0, "name": "n", "lead": "dev" } }),
+            serde_json::json!({ "cmd": "department.delete", "args": { "id": "dp-1", "version": 1 } }),
         ];
         // IKE-306: the two commands of the audit record are the Desktop's too, and no other role reads a row
         let audit = [serde_json::json!({ "cmd": "audit.list", "args": {} }), serde_json::json!({ "cmd": "audit.verify", "args": {} })];

@@ -967,6 +967,38 @@ mod tests {
         lines[from..=to].join("\n")
     }
 
+    /// The files that hold `pat` as the text of the host's own `Decider` (an `ItemDecider` is another type) and how often, in production code.
+    fn decider_uses(files: &[(String, String)], pat: &str) -> Vec<(String, usize)> {
+        files
+            .iter()
+            .filter_map(|(p, s)| {
+                let n = s.match_indices(pat).filter(|(i, _)| !s[..*i].ends_with("Item")).count();
+                (n > 0).then(|| (p.clone(), n))
+            })
+            .collect()
+    }
+
+    /// V2-3 (IKE-339, 16.6, AC99): the Đội and the departments make no `Decider`, so no path of theirs starts work in a name that is not the proven
+    /// Desktop's. The places that make one are pinned (a new one fails here until it is added on purpose); none is in a file of the feature (the arms of
+    /// the server are scanned in `agent_defs_tests.rs`). The 4 of `store.rs` are the struct, its impl and its two constructors.
+    #[test]
+    fn no_file_of_the_teams_makes_a_decider_and_the_places_that_do_are_pinned() {
+        let files = prod_sources();
+        let by = decider_uses(&files, "Decider::by(");
+        let literal = decider_uses(&files, "Decider {");
+        for list in [&by, &literal] {
+            assert!(list.iter().all(|(p, _)| p != "host/tasks/teams.rs" && p != "host/store/teams.rs"), "the feature makes a Decider: {list:?}");
+        }
+        let mut by: Vec<(&str, usize)> = by.iter().map(|(p, n)| (p.as_str(), *n)).collect();
+        let mut literal: Vec<(&str, usize)> = literal.iter().map(|(p, n)| (p.as_str(), *n)).collect();
+        by.sort();
+        literal.sort();
+        assert_eq!((by, literal), (PIN_BY.to_vec(), PIN_LITERAL.to_vec()));
+    }
+
+    const PIN_BY: [(&str, usize); 5] = [("host/tasks/column_rules.rs", 1), ("host/tasks/engine.rs", 2), ("host/tasks/monitors.rs", 1), ("host/tasks/orchestrator.rs", 1), ("host/tasks/reactions.rs", 2)];
+    const PIN_LITERAL: [(&str, usize); 4] = [("host/store.rs", 4), ("host/tasks/api.rs", 1), ("host/tasks/engine.rs", 1), ("host/tasks/phone_ops.rs", 1)];
+
     /// V1-7 (AC34): every start that is not by hand is on a path that asks the stop check, and a new caller fails here until it is added on
     /// purpose (V1-8 and V3 will). The files of the table of docs/v1-7-kill-switch-spec.md 2.4.
     #[test]

@@ -13,6 +13,7 @@ mod column_rules;
 mod item_view;
 mod items;
 mod switch;
+pub(in crate::host) mod teams;
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};
@@ -465,7 +466,36 @@ CREATE TABLE phone_web (
 // it (rule above MIGRATIONS).
 "ALTER TABLE executions ADD COLUMN agent_id TEXT;
  ALTER TABLE executions ADD COLUMN agent_version INTEGER;
- INSERT INTO store_floor VALUES (34, 34);"];
+ INSERT INTO store_floor VALUES (34, 34);",
+// 35: the Đội and the departments (IKE-339, docs/v2-agent-definitions-spec.md 16.2). An Đội names its lead, its members (a sorted JSON array of
+// agent definition ids) and its department by text: no foreign key, as agent_defs. It RAISES the floor to 35 (the EM's ruling, 15.10 D35): an
+// older host must not open records it cannot show or protect, and V2-4 and V2-5 put guards on them. A store of the release before gets no row.
+"CREATE TABLE teams (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    lead TEXT NOT NULL,
+    members TEXT NOT NULL,
+    repos TEXT NOT NULL,
+    department TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ CREATE INDEX teams_department ON teams (department);
+ CREATE TABLE departments (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    lead TEXT NOT NULL,
+    repos TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ INSERT INTO store_floor VALUES (35, 35);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -3369,6 +3399,72 @@ mod tests {
         let old = Store::open_steps(&d, &MIGRATIONS[..33]).err().expect("a host that does not know step 34 is refused");
         assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()), "{old}");
         assert!(top_floor(&d) >= 34, "the store records a floor of 34 or more");
+        assert_eq!(kept(&d), before, "refused and left alone");
+        drop(Store::open(&d).expect("a host that knows its steps opens it"));
+        assert_eq!(kept(&d), before, "and runs no step");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Step 35 (IKE-339, docs/v2-agent-definitions-spec.md 16.2, AC78): a store of 34 steps with a Role, a definition, an Execution and an audit row comes
+    /// up to date: one step more, every old row as it was, both tables empty and working, the floor raised to 35.
+    #[test]
+    fn step_35_adds_two_empty_tables_raises_the_floor_and_keeps_every_row_of_a_store_of_34_steps() {
+        let d = dir("step35");
+        let old_rows = |c: &Connection| -> Vec<String> {
+            let mut rows = Vec::new();
+            for q in [
+                "SELECT id || '|' || json || '|' || updated_at FROM wf_roles",
+                "SELECT role_id || '|' || version || '|' || state || '|' || enforced || '|' || stored FROM agent_defs",
+                "SELECT id || '|' || title FROM tasks",
+                "SELECT id || '|' || task_id || '|' || session || '|' || observed FROM executions",
+                "SELECT step || '|' || floor FROM store_floor",
+            ] {
+                rows.extend(c.prepare(q).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()));
+            }
+            rows
+        };
+        let before = {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..34] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 34).unwrap();
+            c.execute("INSERT INTO wf_roles (id, json, updated_at) VALUES ('dev', '{\"id\":\"dev\"}', 'x')", []).unwrap();
+            c.execute("INSERT INTO agent_defs (role_id, version, state, enforced, stored, created_at, updated_at) VALUES ('dev', 2, 'paused', '{}', '{}', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, runtime, mode) VALUES ('ex-old', 'tk-old', 1, 'sess-old', 'running', 'exited', 'x', 'terminal', 'terminal')", []).unwrap();
+            old_rows(&c)
+        };
+        assert!(before.len() > 5, "{before:?}");
+        drop(Store::open(&d).expect("the store of 34 steps opens and is brought up to date"));
+        let c = Connection::open(db_path(&d)).unwrap();
+        let text = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(c.query_row::<usize, _, _>("PRAGMA user_version", [], |r| r.get(0)).unwrap(), MIGRATIONS.len());
+        assert!(MIGRATIONS.len() >= 35, "step 35 is in the list (a later step moves the length, not this test)");
+        assert_eq!(old_rows(&c)[..before.len()], before[..], "every earlier row is as it was, the floor of step 34 too");
+        assert_eq!(text("SELECT step || '|' || floor FROM store_floor WHERE step = 35"), "35|35", "the step raises the floor to its own number");
+        assert_eq!((text("SELECT CAST(COUNT(*) AS TEXT) FROM teams"), text("SELECT CAST(COUNT(*) AS TEXT) FROM departments")), ("0".to_string(), "0".to_string()), "an upgraded store gets none");
+        let put = |id: &str, name: &str| c.execute("INSERT INTO teams (id, version, name, name_key, description, lead, members, repos, created_at, updated_at) VALUES (?1, 1, ?2, ?2, '', 'dev', '[]', '[]', 'x', 'x')", params![id, name]);
+        put("tm-1", "a").unwrap();
+        assert!(put("tm-2", "a").is_err(), "one name for one Đội, by the index");
+        assert!(put("tm-1", "b").is_err(), "one row for one id");
+        let dep = |id: &str, name: &str| c.execute("INSERT INTO departments (id, version, name, name_key, description, lead, repos, created_at, updated_at) VALUES (?1, 1, ?2, ?2, '', 'dev', '[]', 'x', 'x')", params![id, name]);
+        dep("dp-1", "a").unwrap();
+        assert!(dep("dp-2", "a").is_err());
+        assert_eq!(text("SELECT COALESCE(department, 'null') FROM teams WHERE id = 'tm-1'"), "null");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC78: a host that knows 34 steps refuses a store that has step 35, leaves it as it was and says "newer"; this host opens it and runs no step. A real
+    /// older host is a manual check of the phase's QA round.
+    #[test]
+    fn a_host_of_34_steps_refuses_a_store_with_the_teams_and_this_host_opens_it() {
+        let d = dir("step35-floor");
+        drop(Store::open(&d).unwrap());
+        let before = kept(&d);
+        let old = Store::open_steps(&d, &MIGRATIONS[..34]).err().expect("a host that does not know step 35 is refused");
+        assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()), "{old}");
+        assert!(top_floor(&d) >= 35, "the store records a floor of 35 or more");
         assert_eq!(kept(&d), before, "refused and left alone");
         drop(Store::open(&d).expect("a host that knows its steps opens it"));
         assert_eq!(kept(&d), before, "and runs no step");

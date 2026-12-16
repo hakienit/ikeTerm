@@ -26,6 +26,7 @@ Trong phạm vi:
 - Quy tắc cột: lần chuyển một Việc của Desktop bắt đầu một lần chạy dưới quy tắc đã duyệt, năm lệnh `column_rule.*`, `cause`, bước kho 32 (FR-H12).
 - Bản ghi định nghĩa agent: ba lệnh `agent_def.*`, bước kho 33, chưa có lần chạy nào bị giới hạn theo bản ghi (FR-H13).
 - Thi hành định nghĩa agent: mỗi lần chạy ghi định nghĩa và phiên bản, chỉ Sẵn sàng mới chạy, kiểm trần so đúng chữ, bước kho 34 (FR-H14).
+- Bản ghi Đội và phòng ban: sáu lệnh `team.*` và `department.*`, trưởng nhóm chỉ đề xuất, bước kho 35 (FR-H15).
 
 Ngoài phạm vi:
 
@@ -530,6 +531,17 @@ Spec: `docs/v2-agent-definitions-spec.md` mục 13 (AC37 đến AC77) và 14. `P
 - Luật monitor hay luật cột vượt trần của agent bị từ chối ngay lúc duyệt. Lý do hiện trên thẻ là một trong hai từ cố định (`agent_off`, `agent_ceiling`); chữ của trần chỉ nằm trong câu trả lời của lệnh Desktop duyệt hoặc lưu, không bao giờ ở sự kiện, dòng kiểm toán, log hay lỗi lưu.
 - `monitor.rule_approve` nhận thêm `approvalHash` tùy chọn (năng lực `monitor_rule_hash` trong `hello`): Desktop cũ không gửi thì vẫn duyệt được, so nội dung lúc bắt đầu vẫn là chốt.
 - `agent_def.list` trả thêm danh sách bản ghi không đọc được thay vì hỏng cả danh sách; bản nháp hỏng niêm phong về nháp trống.
+
+### FR-H15. Bản ghi Đội và phòng ban (V2-3, IKE-339)
+
+Spec: `docs/v2-agent-definitions-spec.md` mục 15 (AC78 đến AC114) và 16. `PROTO` vẫn là 1; không thêm mã lỗi. V2-3 chỉ có phía host: không có màn hình, không có người gọi ở Desktop (V2-6 đến V2-9). Bản ghi không cấp quyền nào và không bắt đầu lần chạy nào.
+
+- Sáu lệnh dưới năng lực `teams`, chỉ Desktop đã chứng minh: `team.list`, `team.save`, `team.delete`, `department.list`, `department.save`, `department.delete`. Bước kho 35 thêm hai bảng và nâng sàn lên 35 (một chiều).
+- Một Đội có tên (duy nhất), mô tả, trưởng nhóm, thành viên (mã định nghĩa agent), nhãn repo (mã repo 32 hex, không cấp quyền hay phạm vi) và phòng ban tùy chọn; một phòng ban có tên, mô tả, trưởng nhóm và nhãn repo. Trưởng nhóm của Đội phải là một thành viên; cả Đội và phòng ban đều bắt buộc có trưởng nhóm. Một agent được thuộc nhiều Đội.
+- Chỉ agent ở trạng thái Sẵn sàng mới được thêm làm thành viên hoặc trưởng nhóm; host kiểm trong cùng giao dịch ghi, chỉ cho agent mới trong lần lưu. Thành viên cũ sau đó bị Tạm dừng hay Chấm dứt không chặn lần lưu nào và không bị host gỡ; danh sách hiện trạng thái từng thành viên. Xóa luôn được; tạm dừng hay chấm dứt một agent không bao giờ bị từ chối vì Đội.
+- Trưởng nhóm chỉ đề xuất: không lệnh nào nhận trưởng nhóm làm người quyết định; một phép quét trong test giữ điều đó.
+- Mỗi thay đổi ghi sự kiện (`team.saved`, `team.deleted`, `department.saved`, `department.deleted`) và một dòng kiểm toán loại đóng, chỉ mang mã, phiên bản và người quyết định, không bao giờ chữ của bản ghi.
+- Lớp chuyển tiếp Tauri (`host_team_*`, `host_department_*`): trả `host_too_old` mà không gửi khung khi host không có năng lực `teams`.
 
 ## Giới hạn
 

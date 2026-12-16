@@ -1217,6 +1217,13 @@ fn the_new_files_name_no_start_function_because_the_module_starts_nothing_it_bui
             assert!(!text.contains(w), "{file} names {w}");
         }
     }
+    // V2-3 (AC100, Gate C): the two files of the Đội and the departments start nothing and build no refusal of a start
+    for file in ["tasks/teams.rs", "store/teams.rs"] {
+        let text = &files.iter().find(|(p, _)| p == file).unwrap_or_else(|| panic!("{file}")).1;
+        for w in ["wfrun_start", "execution_start", "launch(", "start_run", "start_terminal", "refuse_"] {
+            assert!(!text.contains(w), "{file} names {w}");
+        }
+    }
 }
 
 /// `.field` read as a field: a dot, then the word, then no call and no longer word, and no second dot before it (`..field(` is a struct update).
@@ -1231,7 +1238,7 @@ fn has_field(text: &str, field: &str) -> bool {
 #[test]
 fn nobody_reads_a_stored_only_field_in_v2_the_accessors_are_named_in_the_files_of_the_record_only() {
     let files = host_files();
-    let allowed = ["store.rs", "store/agent_defs.rs", "tasks/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "server.rs", "tests.rs"];
+    let allowed = ["store.rs", "store/agent_defs.rs", "tasks/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs", "server.rs", "tests.rs"];
     for (path, text) in &files {
         let hits = ["AgentNotes", "AgentDefRow", "agent_def_get", "agent_def_list"].iter().filter(|w| has_word(text, w)).count() + usize::from(has_word(text, "AgentDef"));
         if hits > 0 {
@@ -1244,21 +1251,25 @@ fn nobody_reads_a_stored_only_field_in_v2_the_accessors_are_named_in_the_files_o
         // SQL on the table: the store's file and the migration; the tests that break a row by SQL, and nothing else
         let sql = ["SELECT", "INSERT INTO", "DELETE FROM", "FROM", "JOIN"].iter().any(|k| text.contains(&format!("{k} agent_defs")));
         if sql {
-            assert!(["store.rs", "store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs"].contains(&path.as_str()), "{path} reads the table of the records");
+            assert!(["store.rs", "store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs"].contains(&path.as_str()), "{path} reads the table of the records");
         }
         if text.contains("UPDATE agent_defs") {
-            assert!(["store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/monitors.rs", "tasks/column_rules/trigger_tests.rs"].contains(&path.as_str()), "{path} writes the table of the records");
+            assert!(["store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs", "tasks/monitors.rs", "tasks/column_rules/trigger_tests.rs"].contains(&path.as_str()), "{path} writes the table of the records");
         }
     }
     // the limit read of the hash never touches the stored-only column
     let store = &files.iter().find(|(p, _)| p == "store/agent_defs.rs").unwrap().1;
     let read = store.split("fn reads_in").nth(1).and_then(|t| t.split("/// A new record in draft").next()).unwrap();
     assert!(!read.contains("stored"), "the start read reads `enforced` only");
+    let records = record_words();
     for path in ["steprun.rs", "tasks.rs", "tasks/engine.rs", "tasks/orchestrator.rs", "grant.rs", "plan.rs", "ceiling.rs"] {
         let text = &files.iter().find(|(p, _)| p == path).unwrap_or_else(|| panic!("{path}")).1;
         assert!(!has_word(text, "AgentNotes") && !has_word(text, "AgentDef"), "{path}");
+        // V2-3 (AC101): nobody on the run path reads an Đội or a department
+        assert!(!records.iter().any(|w| has_word(text, w)), "{path} names a record of the Đội or the departments");
     }
     assert!(files.iter().filter(|(p, _)| p.starts_with("runtime/")).all(|(_, t)| !has_word(t, "AgentNotes") && !has_word(t, "AgentDef")), "no runtime adapter reads a definition");
+    assert!(files.iter().filter(|(p, _)| p.starts_with("runtime/")).all(|(_, t)| !records.iter().any(|w| has_word(t, w))), "no runtime adapter reads a record of the Đội or the departments");
     // the hash has one path: `content_of(` is private to the module and its tests (S2)
     for (path, text) in &files {
         if text.contains("content_of(") {
@@ -1458,4 +1469,146 @@ fn an_extension_write_that_brings_a_role_back_under_a_tombstoned_id_is_governed_
     r.t.store.ext_apply("ext-1", None, &[], &["dev".to_string()], &[], &[]).unwrap();
     assert!(r.t.store.wf_role_get("dev").unwrap().is_none());
     assert_eq!(current(&r, "dev").state, AgentState::Terminated);
+}
+
+// ============================ V2-3: the Đội and the departments (AC99, AC100, AC101) ============================
+
+/// The names of the records and of the store functions that read or write them. A dot after the first letter keeps each of them from being a whole
+/// word in this file, which the scan reads too.
+fn record_words() -> Vec<String> {
+    [
+        "T.eam", "T.eamSave", "T.eamRow", "T.eamsOk", "T.eamOk", "T.eamShape", "T.eamField", "T.eamWrite", "D.epartment", "D.epartmentSave", "D.epartmentRow", "D.epartmentsOk", "D.epartmentOk",
+        "M.emberState", "R.ecordDelete", "R.ecordRef", "t.eams_read", "d.epartments_read", "t.eam_check", "d.epartment_check", "t.eam_save", "d.epartment_save", "t.eam_delete", "d.epartment_delete",
+        "t.eam_list", "d.epartment_list",
+    ]
+    .iter()
+    .map(|w| w.replace('.', ""))
+    .collect()
+}
+
+/// The files of the feature: the only ones that name its records or hold its SQL (`tasks/teams_tests.rs` and `store.rs` hold SQL too, see `sql_on_records`).
+const TEAM_FILES: [&str; 6] = ["tasks/teams.rs", "tasks/teams_tests.rs", "store/teams.rs", "server.rs", "roles.rs", "tests.rs"];
+
+/// Whether `text` holds SQL on the two tables: any case, any run of white space (a line break too), a quoted name, and every verb that reaches a table
+/// (`from`, `join`, `into` which is `insert into`, `insert or replace into` and `replace into` alike, `update`, `table`, `on`). The name must end there.
+fn sql_on_records(text: &str) -> bool {
+    let flat: String = text.chars().filter(|c| !matches!(c, '"' | '`' | '[' | ']' | '\\')).collect::<String>().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    ["from", "join", "into", "update", "table", "on"].iter().any(|verb| {
+        ["teams", "departments"].iter().any(|table| {
+            let pat = format!("{verb} {table}");
+            flat.match_indices(&pat).any(|(i, _)| !flat[i + pat.len()..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') && !flat[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_'))
+        })
+    })
+}
+
+/// What the scan of the Đội and the departments finds wrong in `files` (path under `host/`, text); empty when clean. The checks of AC99 and AC101: the
+/// records and their store functions are named, and the SQL on their tables is written, only in the files of the feature; no file of it makes a decider
+/// or calls a decision.
+fn team_scan_findings(files: &[(String, String)]) -> Vec<String> {
+    let records = record_words();
+    let field = format!("{}{}", "mem", "bers");
+    let mut out = Vec::new();
+    for (path, text) in files {
+        let own = TEAM_FILES.contains(&path.as_str());
+        let named: Vec<&String> = records.iter().filter(|w| has_word(text, w)).collect();
+        if !named.is_empty() && !own {
+            out.push(format!("{path} names {named:?}"));
+        }
+        // the field of an Đội's agents is read by the files of the feature only (no scan of the lead: a launcher has a field of that name)
+        if has_field(text, &field) && !own {
+            out.push(format!("{path} reads the members of an Đội"));
+        }
+        if sql_on_records(text) && !["store/teams.rs", "store.rs", "tasks/teams_tests.rs"].contains(&path.as_str()) {
+            out.push(format!("{path} has SQL on the two tables"));
+        }
+        // `store.rs` holds the step and its test, which counts rows by SQL, and names no type or function of the feature
+        if path == "store.rs" && records.iter().any(|w| has_word(text, w)) {
+            out.push("store.rs names a record of the feature".to_string());
+        }
+        // no decision call and no decider in the new code: a decision path takes its decider as a text, and the feature neither makes one from a lead
+        // nor takes the one of another path (`ItemDecider::raw` and `from_proven_key` make one; the server hands it in)
+        if path == "tasks/teams.rs" || path == "store/teams.rs" {
+            for w in ["_decide(", "_approve(", "_reject(", "ItemDecider::raw(", "from_proven_key("] {
+                if text.contains(w) {
+                    out.push(format!("{path} holds {w}"));
+                }
+            }
+            if has_word(text, "Decider") {
+                out.push(format!("{path} names a Decider"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_team_records_are_named_read_and_written_only_by_their_own_files_and_hold_no_decision_call() {
+    let files = host_files();
+    for p in TEAM_FILES {
+        assert!(files.iter().any(|(f, _)| f == p), "the scan found {p}");
+    }
+    assert_eq!(team_scan_findings(&files), Vec::<String>::new());
+    // the first line of each of the six arms of the server holds no decision call and no decider (the one line that makes the decider, `item_off`, is the connection's)
+    let server = &files.iter().find(|(p, _)| p == "server.rs").unwrap().1;
+    let arms: Vec<&str> = server.lines().filter(|l| l.trim_start().starts_with("Command::T.eam".replace('.', "").as_str()) || l.trim_start().starts_with("Command::D.epartment".replace('.', "").as_str())).collect();
+    assert_eq!(arms.len(), 6, "the six arms: {arms:?}");
+    for l in arms {
+        assert!(l.contains("item_off("), "{l}");
+        for w in ["_decide(", "_approve(", "_reject(", "ItemDecider::raw(", "from_proven_key("] {
+            assert!(!l.contains(w), "{l}");
+        }
+        assert!(!has_word(l, "Decider"), "{l}");
+    }
+}
+
+/// The scan is only worth its name if it fails on an offending line: each case feeds it a fake file, with no file edited.
+#[test]
+fn the_team_scan_catches_a_fake_offending_line_of_each_kind_and_passes_a_clean_one() {
+    let (t, d) = (["tea", "ms"].concat(), ["depart", "ments"].concat());
+    let word = |a: &str, b: &str| [a, b].concat();
+    let fake = |path: &str, text: String| vec![(path.to_string(), text)];
+    let clean = fake("tasks/other.rs", "let x = agent_defs; // the teams of a football club, from teams_tests".to_string());
+    assert_eq!(team_scan_findings(&clean), Vec::<String>::new(), "prose that is no SQL passes");
+    for (what, path, text) in [
+        ("a record named in the run path", "tasks/engine.rs", format!("let r: {} = x;", word("T", "eamOk"))),
+        ("a read of the list in the run path", "steprun.rs", format!("self.store.{}();", word("team", "_list"))),
+        ("a delete answer type", "grant.rs", format!("fn f(a: {}) {{}}", word("Record", "Delete"))),
+        ("an unreadable entry", "plan.rs", format!("let u: {} = x;", word("Record", "Ref"))),
+        ("a write outcome", "ceiling.rs", format!("match w {{ {}::Stale => 1 }}", word("T", "eamWrite"))),
+        ("the members field", "tasks/orchestrator.rs", format!("let n = t.{};", word("mem", "bers"))),
+        ("SQL in lower case", "tasks/api.rs", format!("c.execute(\"delete from {d} where id = 1\")")),
+        ("SQL with a line break before the name", "tasks/api.rs", format!("let q = \"SELECT *\n   FROM\n\t{t}\";")),
+        ("SQL with a quoted name", "tasks/api.rs", format!("let q = \"SELECT * FROM \\\"{t}\\\"\";")),
+        ("INSERT OR REPLACE", "tasks/api.rs", format!("let q = \"INSERT OR REPLACE INTO {t} (id) VALUES (1)\";")),
+        ("REPLACE INTO", "tasks/api.rs", format!("let q = \"replace into {d}(id) VALUES (1)\";")),
+        ("an UPDATE", "tasks/api.rs", format!("let q = \"Update  {t} SET name = 'x'\";")),
+        ("a decider made in the feature", "tasks/teams.rs", "let by = ItemDecider::raw(\"x\", \"y\");".to_string()),
+        ("a decider from a proven key in the feature", "store/teams.rs", "let by = ItemDecider::from_proven_key(k);".to_string()),
+        ("a decision call in the feature", "tasks/teams.rs", "self.rule_approve(x);".to_string()),
+        ("a Decider in the feature", "store/teams.rs", "let by = Decider::desktop();".to_string()),
+    ] {
+        assert!(!team_scan_findings(&fake(path, text.clone())).is_empty(), "{what}: {text}");
+    }
+    // the same lines in a file of the feature pass where the feature may hold them
+    assert!(team_scan_findings(&fake("store/teams.rs", format!("let q = \"SELECT * FROM {t}\";"))).is_empty());
+    assert!(team_scan_findings(&fake("tasks/teams.rs", format!("fn f(a: {}) {{}}", word("Record", "Delete")))).is_empty());
+    // and the real tree plus one offending file is one finding
+    let mut files = host_files();
+    files.push(("tasks/engine.rs.fake".to_string(), format!("let u = {};", word("team", "_list()"))));
+    assert_eq!(team_scan_findings(&files).len(), 1);
+}
+
+#[test]
+fn the_record_scan_of_the_team_files_finds_a_name_only_as_a_whole_word_and_sql_by_its_verb_and_name_end() {
+    let w = record_words();
+    assert!(w.len() == 26 && w.iter().all(|x| !x.contains('.')));
+    let save = &w[1];
+    assert!(has_word(&format!("a {save} b"), save) && !has_word(&format!("{save}Ok"), save) && !has_word(&format!("my_{save}"), save));
+    let t = ["tea", "ms"].concat();
+    for yes in [format!("FROM {t}"), format!("from\n   {t} x"), format!("INSERT OR REPLACE INTO {t}(id)"), format!("DELETE FROM \"{t}\"")] {
+        assert!(sql_on_records(&yes), "{yes}");
+    }
+    for no in [format!("from {t}_tests"), format!("from my_{t}"), format!("{t} from here"), "from agent_defs".to_string(), format!("inton {t}")] {
+        assert!(!sql_on_records(&no), "{no}");
+    }
 }
