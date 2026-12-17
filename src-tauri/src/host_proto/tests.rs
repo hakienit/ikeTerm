@@ -1538,3 +1538,209 @@ fn the_six_team_and_department_commands_have_their_wire_names_and_round_trip() {
     assert_eq!(wire(&req(2, Command::TeamDelete(del)))["args"], json!({ "id": "tm-1", "version": 3 }));
     assert_eq!(wire(&req(3, Command::TeamSave(team_save())))["args"]["members"], json!(["dev", "qa"]));
 }
+
+fn use_save() -> WorkflowUseSave {
+    WorkflowUseSave { department: "dp-1".into(), workflow: Some("wf-1".into()), folders: vec!["/r/a".into()], ..Default::default() }
+}
+
+fn repo_use_save() -> WorkflowUseSave {
+    WorkflowUseSave { department: "dp-1".into(), repo_id: Some("a".repeat(32)), file_name: Some("build.yml".into()), ..Default::default() }
+}
+
+/// V2-4 (AC117, AC145): the request has camelCase keys, defaults what 18.3 says, and refuses each key it does not know (so it fails to decode and nothing
+/// is written); a wrong-typed known key fails too; the cap is one name and `PROTO` stays 1.
+#[test]
+fn the_use_request_defaults_what_the_spec_says_and_refuses_each_key_it_does_not_know_or_types_wrong() {
+    assert_eq!((PROTO, CAP_WORKFLOW_USES), (1, "workflow_uses"));
+    assert_ne!(CAP_WORKFLOW_USES, CAP_TEAMS);
+    let full = WorkflowUseSave { id: "wu-0123456789ab".into(), version: 2, team: Some("tm-1".into()), file_name: Some("f".into()), repo_id: Some("b".repeat(32)), ..use_save() };
+    let v = serde_json::to_value(&full).unwrap();
+    for k in ["id", "version", "department", "team", "workflow", "folders", "repoId", "fileName"] {
+        assert!(v.get(k).is_some(), "{k}");
+    }
+    assert_eq!(serde_json::from_value::<WorkflowUseSave>(v.clone()).unwrap(), full);
+    let bare: WorkflowUseSave = serde_json::from_value(json!({ "version": 0, "department": "dp-1" })).unwrap();
+    assert_eq!(bare, WorkflowUseSave { department: "dp-1".into(), ..Default::default() });
+    assert_eq!(bare.shape(), Err(UseShape::Kind));
+    assert!(serde_json::from_value::<WorkflowUseSave>(json!({ "department": "dp-1" })).is_err(), "the version is required");
+    assert!(serde_json::from_value::<WorkflowUseSave>(json!({ "version": 0 })).is_err(), "the department is required");
+    // the 14 keys of AC117 and some more, answer-only ones among them
+    for key in [
+        "name", "description", "grant", "dirs", "cwd", "env", "command", "script", "path", "ceiling", "state", "decider", "decidedBy", "createdAt", // the 14
+        "updatedAt", "workflowGone", "workflowUse", "workflow_use", "Folders",
+    ] {
+        let mut x = v.clone();
+        x[key] = json!("CANARY");
+        assert!(serde_json::from_value::<WorkflowUseSave>(x).is_err(), "{key}");
+    }
+    for (key, bad) in [("version", json!("1")), ("folders", json!("/r")), ("workflow", json!(3)), ("team", json!([])), ("id", json!(null)), ("fileName", json!({}))] {
+        let mut x = v.clone();
+        x[key] = bad;
+        assert!(serde_json::from_value::<WorkflowUseSave>(x).is_err(), "{key} of the wrong type");
+    }
+}
+
+/// AC117, AC118: each bound of the pure shape check is refused with a typed reason, at its edge and one past it; the kinds are never mixed (both kinds,
+/// one const list); the count of folders is of the list as sent and comes before the length of a folder; a save at every bound passes.
+#[test]
+fn the_use_shape_check_refuses_each_bound_and_a_mixed_kind_and_passes_a_save_at_every_bound() {
+    assert_eq!(use_save().shape(), Ok(()));
+    assert_eq!(repo_use_save().shape(), Ok(()));
+    let edge = WorkflowUseSave {
+        id: "wu-0123456789ab".into(),
+        version: 9,
+        department: "d".repeat(TEAM_ID_MAX),
+        team: Some("t".repeat(TEAM_ID_MAX)),
+        workflow: Some("w".repeat(TEAM_ID_MAX)),
+        folders: vec!["x".repeat(USE_FOLDER_MAX); USE_FOLDERS_MAX],
+        ..Default::default()
+    };
+    assert_eq!(edge.shape(), Ok(()));
+    let edge_repo = WorkflowUseSave { file_name: Some("n".repeat(USE_FILE_NAME_MAX)), ..repo_use_save() };
+    assert_eq!(edge_repo.shape(), Ok(()));
+    let t = |base: &WorkflowUseSave, f: &dyn Fn(&mut WorkflowUseSave)| {
+        let mut x = base.clone();
+        f(&mut x);
+        x.normalized().shape()
+    };
+    let (iku, repo) = (use_save(), repo_use_save());
+    for base in [&iku, &repo] {
+        assert_eq!(t(base, &|x| x.version = 1), Err(UseShape::IdVersion), "a version with no id");
+        assert_eq!(t(base, &|x| x.id = "wu-0123456789ab".into()), Err(UseShape::IdVersion), "an id with version 0");
+        for bad in ["wu-1", "tm-0123456789ab", "wu-0123456789AB", "wu-0123456789abc", "0123456789ab", "wu-../etc/passwd"] {
+            assert_eq!(t(base, &|x| {
+                x.id = bad.into();
+                x.version = 3
+            }), Err(UseShape::RecordId), "{bad}");
+        }
+        assert_eq!(t(base, &|x| {
+            x.id = "wu-0123456789ab".into();
+            x.version = 3
+        }), Ok(()));
+        for bad in ["", "a b", "a/b", "../x", &"d".repeat(TEAM_ID_MAX + 1)] {
+            assert_eq!(t(base, &|x| x.department = bad.into()), Err(UseShape::NotId(UseField::Department)), "{bad:?}");
+            assert_eq!(t(base, &|x| x.team = Some(bad.into())), Err(UseShape::NotId(UseField::Team)), "{bad:?}");
+        }
+        assert_eq!(t(base, &|x| x.team = Some("tm-1".into())), Ok(()));
+        for bad in ["A".repeat(32), "a".repeat(31), "a".repeat(33), "g".repeat(32), "a".repeat(31) + "é", String::new()] {
+            assert_eq!(t(base, &|x| x.repo_id = Some(bad.clone())), Err(UseShape::NotId(UseField::RepoId)), "{bad}");
+        }
+        assert_eq!(t(base, &|x| x.workflow = Some("a/b".into())), Err(UseShape::NotId(UseField::Workflow)));
+        assert_eq!(t(base, &|x| x.workflow = Some(String::new())), Err(UseShape::NotId(UseField::Workflow)));
+    }
+    // the count is of the list as sent, and comes before the length of a folder
+    assert_eq!(t(&iku, &|x| x.folders = vec!["/r".into(); USE_FOLDERS_MAX + 1]), Err(UseShape::TooManyFolders));
+    assert_eq!(t(&iku, &|x| x.folders = vec!["x".repeat(USE_FOLDER_MAX + 1); USE_FOLDERS_MAX + 1]), Err(UseShape::TooManyFolders));
+    assert_eq!(t(&iku, &|x| x.folders = vec!["/r".into(), "/s".into(), "x".repeat(USE_FOLDER_MAX + 1)]), Err(UseShape::FolderTooLong(3)));
+    assert_eq!(t(&iku, &|x| x.folders = vec!["é".repeat(USE_FOLDER_MAX / 2 + 1)]), Err(UseShape::FolderTooLong(1)), "bytes, not characters");
+    // the file name: trimmed, 1 to 120 bytes, no control character, none of the invisible ones
+    assert_eq!(t(&repo, &|x| x.file_name = Some(" \t ".into())), Err(UseShape::FileName), "empty after the trim");
+    assert_eq!(t(&repo, &|x| x.file_name = Some("n".repeat(USE_FILE_NAME_MAX + 1))), Err(UseShape::FileName));
+    assert_eq!(t(&repo, &|x| x.file_name = Some(format!("  {}  ", "n".repeat(USE_FILE_NAME_MAX)))), Ok(()), "the trim comes first");
+    assert_eq!(t(&repo, &|x| x.file_name = Some("a\nb".into())), Err(UseShape::Control(UseField::FileName)));
+    assert_eq!(t(&repo, &|x| x.file_name = Some("a\tb".into())), Err(UseShape::Control(UseField::FileName)));
+    assert_eq!(t(&repo, &|x| x.file_name = Some("a\u{7}b".into())), Err(UseShape::Control(UseField::FileName)));
+    for c in ['\u{ad}', '\u{200b}', '\u{202e}', '\u{2066}', '\u{feff}'] {
+        assert_eq!(t(&repo, &|x| x.file_name = Some(format!("a{c}b"))), Err(UseShape::Control(UseField::FileName)), "U+{:04X}", c as u32);
+    }
+    assert_eq!(t(&repo, &|x| x.file_name = Some("Quy trình.yml".into())), Ok(()), "letters of the app language pass");
+    // AC118: both kinds, one list; each wrong mix is refused and names no text
+    type Edit = dyn Fn(&mut WorkflowUseSave);
+    let cases: [(&str, &WorkflowUseSave, &Edit, UseShape); 10] = [
+        ("an ikeTerm use with no workflow", &iku, &|x| x.workflow = None, UseShape::Kind),
+        ("an ikeTerm use with no folder", &iku, &|x| x.folders.clear(), UseShape::Missing(UseField::Folders)),
+        ("an ikeTerm use with a repo id", &iku, &|x| x.repo_id = Some("a".repeat(32)), UseShape::Kind),
+        ("an ikeTerm use with a file name", &iku, &|x| x.file_name = Some("f".into()), UseShape::NotForKind(UseField::FileName)),
+        ("a repo use with no repo id", &repo, &|x| x.repo_id = None, UseShape::Kind),
+        ("a repo use with no file name", &repo, &|x| x.file_name = None, UseShape::Missing(UseField::FileName)),
+        ("a repo use with a workflow", &repo, &|x| x.workflow = Some("wf-1".into()), UseShape::Kind),
+        ("a repo use with a folder", &repo, &|x| x.folders = vec!["/r".into()], UseShape::NotForKind(UseField::Folders)),
+        ("a use of neither kind", &iku, &|x| x.workflow = None, UseShape::Kind),
+        ("both kinds", &repo, &|x| x.folders = vec!["/r".into()], UseShape::NotForKind(UseField::Folders)),
+    ];
+    for (what, base, f, want) in cases {
+        assert_eq!(t(base, f), Err(want), "{what}");
+    }
+}
+
+/// AC124: the file name is trimmed; the folders stay as sent, so an item number is the client's.
+#[test]
+fn normalising_a_use_trims_the_file_name_and_keeps_the_folders_as_sent() {
+    let n = WorkflowUseSave { file_name: Some("  a.yml \n".into()), folders: vec![" /b ".into(), "/a".into(), "/a".into()], ..repo_use_save() }.normalized();
+    assert_eq!(n.file_name.as_deref(), Some("a.yml"));
+    assert_eq!(n.folders, [" /b ", "/a", "/a"]);
+    assert_eq!(use_save().normalized().file_name, None);
+}
+
+/// AC117, AC145: the answers round-trip and leave the optional keys and an empty `unreadable` and a false `workflowGone` absent.
+#[test]
+fn the_use_answers_round_trip_and_leave_an_empty_optional_key_absent() {
+    let plain = WorkflowUse {
+        id: "wu-0123456789ab".into(),
+        version: 1,
+        department: "dp-1".into(),
+        team: None,
+        workflow: Some("wf-1".into()),
+        folders: vec![UseFolder { path: "/r".into(), repo_id: None }],
+        repo_id: None,
+        file_name: None,
+        created_at: "t".into(),
+        updated_at: "t".into(),
+        workflow_gone: false,
+    };
+    let v = serde_json::to_value(&plain).unwrap();
+    for k in ["team", "repoId", "fileName", "workflowGone"] {
+        assert!(v.get(k).is_none(), "{k} is absent");
+    }
+    assert!(v["folders"][0].get("repoId").is_none());
+    assert_eq!(serde_json::from_value::<WorkflowUse>(v).unwrap(), plain);
+    let full = WorkflowUse {
+        team: Some("tm-1".into()),
+        folders: vec![UseFolder { path: "/r".into(), repo_id: Some("a".repeat(32)) }],
+        workflow_gone: true,
+        ..plain.clone()
+    };
+    let v = serde_json::to_value(&full).unwrap();
+    assert_eq!((v["team"].as_str(), v["workflowGone"].as_bool(), v["folders"][0]["repoId"].as_str()), (Some("tm-1"), Some(true), Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")));
+    assert_eq!(serde_json::from_value::<WorkflowUse>(v).unwrap(), full);
+    let ok = WorkflowUsesOk { uses: vec![plain.clone()], unreadable: vec![] };
+    let v = serde_json::to_value(&ok).unwrap();
+    assert!(v.get("unreadable").is_none());
+    assert_eq!(serde_json::from_value::<WorkflowUsesOk>(v).unwrap(), ok);
+    let bad = WorkflowUsesOk { unreadable: vec![RecordRef { id: "wu-9".into(), version: 4 }], ..ok };
+    let v = serde_json::to_value(&bad).unwrap();
+    assert_eq!(v["unreadable"], json!([{ "id": "wu-9", "version": 4 }]));
+    assert_eq!(serde_json::from_value::<WorkflowUsesOk>(v).unwrap(), bad);
+    let one = WorkflowUseOk { workflow_use: plain };
+    let v = serde_json::to_value(&one).unwrap();
+    assert!(v.get("workflowUse").is_some());
+    assert_eq!(serde_json::from_value::<WorkflowUseOk>(v).unwrap(), one);
+}
+
+/// AC123: 64 uses of 4 folders of 1024 bytes each, made of characters JSON escapes to two bytes, each folder with a repo id, fit one frame with room to
+/// spare, and the caps are the spec's.
+#[test]
+fn the_worst_case_use_list_fits_one_frame() {
+    assert_eq!((USES_MAX, USE_FOLDERS_MAX, USE_FOLDER_MAX, USE_FILE_NAME_MAX), (64, 4, 1024, 120));
+    let ids = "i".repeat(TEAM_ID_MAX);
+    let uses: Vec<WorkflowUse> = (0..USES_MAX)
+        .map(|i| WorkflowUse {
+            id: format!("wu-{i:012x}"),
+            version: u32::MAX,
+            department: ids.clone(),
+            team: Some(ids.clone()),
+            workflow: Some(ids.clone()),
+            folders: vec![UseFolder { path: "\"".repeat(USE_FOLDER_MAX), repo_id: Some("f".repeat(32)) }; USE_FOLDERS_MAX],
+            repo_id: None,
+            file_name: None,
+            created_at: "2026-12-17T00:00:00.000000000+00:00".into(),
+            updated_at: "2026-12-17T00:00:00.000000000+00:00".into(),
+            workflow_gone: true,
+        })
+        .collect();
+    let unreadable = (0..USES_MAX).map(|i| RecordRef { id: format!("wu-{i:012x}"), version: u32::MAX }).collect();
+    let all = WorkflowUsesOk { uses, unreadable };
+    let size = encode(&Frame::Res(Response::ok(u64::MAX, &all))).expect("64 uses fit one frame").len();
+    assert!(size < MAX_FRAME * 6 / 10, "{size} bytes leave room in the frame");
+    assert!(size > USES_MAX * USE_FOLDERS_MAX * USE_FOLDER_MAX * 2, "the escapes are counted: {size}");
+}

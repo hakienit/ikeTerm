@@ -74,6 +74,50 @@ pub fn repo_key(path: &str) -> Option<String> {
     if path_ok(path) { main_worktree(Path::new(path)) } else { None }
 }
 
+/// Whether a path names a parent folder anywhere: refused before any read, so a `..` never walks out of a folder that was checked.
+fn has_parent_dir(path: &str) -> bool {
+    Path::new(path).components().any(|c| c == std::path::Component::ParentDir)
+}
+
+/// The canonical path as the host stores and compares it: the Windows `\\?\` prefix gone.
+fn canonical_text(canonical: &Path) -> Option<String> {
+    let t = canonical.to_str()?;
+    Some(if cfg!(windows) { strip_verbatim(t) } else { t.to_string() })
+}
+
+/// An approved folder of a workflow use (V2-4, spec 18.1 decision 11): the EXACT folder typed, in its canonical real path (the Windows `\\?\` prefix
+/// gone), never the repo's main worktree: approving `/r/sub` stores `/r/sub`. `None`, with no reason and no path, for a path that is not `path_ok`, holds
+/// `..`, is a network path in any spelling (typed or canonical), is missing, is not a folder, or is outside any git repo (the same hardened read as a
+/// Việc's repo; its result is not kept). Nothing is read when the typed text fails the first guards.
+pub fn approved_folder(path: &str) -> Option<String> {
+    if !path_ok(path) || has_parent_dir(path) {
+        return None;
+    }
+    let c = canonical_local(Path::new(path))?;
+    if !c.is_dir() {
+        return None;
+    }
+    main_worktree(&c)?;
+    canonical_text(&c)
+}
+
+/// The filter of a start from a use (spec 18.1 decision 6): the canonical `cwd` when it lies in `folder` (a text `approved_folder` made), else `None`.
+/// Fails closed: both must be `path_ok`, `cwd` holds no `..`, `folder` must still canonicalise to exactly the stored text (renamed, removed or replaced by
+/// a link since the save matches nothing), `cwd` must exist and be a folder, and the canonical `cwd` must start with the canonical folder by whole path
+/// components (`/a/b` does not hold `/a/bc`). No lowercasing: on a case-sensitive volume that could match another folder. `grant::within` is not
+/// reused: it falls back to a text compare when a path is missing.
+pub fn folder_holds(folder: &str, cwd: &str) -> Option<String> {
+    if !path_ok(folder) || !path_ok(cwd) || has_parent_dir(cwd) {
+        return None;
+    }
+    let f = canonical_local(Path::new(folder))?;
+    if canonical_text(&f)? != folder {
+        return None;
+    }
+    let c = canonical_local(Path::new(cwd))?;
+    (c.is_dir() && c.starts_with(&f)).then(|| canonical_text(&c)).flatten()
+}
+
 /// The canonical path as text: the Windows `\\?\` prefix gone, and lowercase where the file system ignores case (macOS and Windows).
 /// ponytail: on a case-sensitive APFS volume two folders that differ only in case get one id.
 fn path_key(canonical: &Path) -> String {
@@ -574,6 +618,170 @@ mod tests {
         std::fs::create_dir_all(&plain).unwrap();
         assert_eq!(main_worktree(&plain), None, "not a git folder");
         assert_eq!(main_worktree(&t.0.join("missing")), None, "not a folder");
+    }
+
+    /// The expected text of a path: canonical, the verbatim prefix gone (never a temp path as typed: macOS `/var` is `/private/var`).
+    fn canon(p: &Path) -> String {
+        strip_verbatim(&std::fs::canonicalize(p).unwrap().to_string_lossy())
+    }
+
+    /// V2-4 (AC119): the folder stored is the exact folder typed, canonical, never the main worktree; two spellings are one; and what a Việc's repo
+    /// refuses (a relative path, `..`, a control character, a network spelling, a missing path, a file, a folder outside any repo) is refused.
+    #[test]
+    fn approved_folder_keeps_the_folder_typed_and_refuses_what_a_viecs_repo_refuses() {
+        let t = Tmp::new("approved");
+        let r = t.repo("r", "");
+        std::fs::create_dir_all(r.join("sub").join("x")).unwrap();
+        std::fs::write(r.join("file.txt"), "x").unwrap();
+        let text = |p: &Path| p.to_str().unwrap().to_string();
+        assert_eq!(approved_folder(&text(&r)), Some(canon(&r)), "the root");
+        let sub = approved_folder(&text(&r.join("sub"))).unwrap();
+        assert_eq!(sub, canon(&r.join("sub")), "a subfolder stays a subfolder");
+        assert_ne!(Some(sub.clone()), main_worktree(&r.join("sub")), "never widened to the main worktree");
+        assert!(!sub.starts_with(r"\\?\"), "no verbatim prefix");
+        // two spellings of one folder: a trailing separator, a `.` component
+        for spelled in [format!("{}{}", r.join("sub").display(), std::path::MAIN_SEPARATOR), text(&r.join("sub").join("."))] {
+            assert_eq!(approved_folder(&spelled), Some(sub.clone()), "{spelled}");
+        }
+        // refused: nothing about the path in the answer, there is no answer
+        let outside = t.0.join("plain");
+        std::fs::create_dir_all(&outside).unwrap();
+        let long = format!("{}/{}", r.display(), "x".repeat(crate::host::store::PATH_MAX));
+        let dotdot = text(&r.join("sub").join("..").join("sub"));
+        let bad = [
+            "".to_string(),
+            "relative/path".into(),
+            ".".into(),
+            dotdot,
+            format!("{}/a\nb", r.display()),
+            r"\\srv\share\repo".into(),
+            "//srv/share/repo".into(),
+            r"\\?\UNC\srv\share\repo".into(),
+            long,
+            text(&r.join("missing")),
+            text(&r.join("file.txt")),
+            text(&outside),
+        ];
+        for b in &bad {
+            assert_eq!(approved_folder(b), None, "{b:?}");
+        }
+    }
+
+    /// V2-4 (AC119): a link to a folder gives the canonical folder, the same text as the folder itself.
+    #[cfg(unix)]
+    #[test]
+    fn approved_folder_resolves_a_link_to_the_real_folder_and_refuses_a_link_out_of_every_repo() {
+        let t = Tmp::new("approved-link");
+        let r = t.repo("r", "");
+        std::fs::create_dir_all(r.join("sub")).unwrap();
+        let link = t.0.join("link");
+        std::os::unix::fs::symlink(r.join("sub"), &link).unwrap();
+        assert_eq!(approved_folder(link.to_str().unwrap()), Some(canon(&r.join("sub"))));
+        let plain = t.0.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let out = r.join("out");
+        std::os::unix::fs::symlink(&plain, &out).unwrap();
+        assert_eq!(approved_folder(out.to_str().unwrap()), None, "a link inside the repo that leads outside any repo");
+    }
+
+    /// V2-4 (AC133): with a folder `R/sub` approved, the root and the sibling `R/sub2` are refused and `R/sub` and below pass, as the canonical text; a
+    /// sibling that shares the name as a prefix is refused (whole components); `..`, a missing `cwd`, a relative one and a network spelling are refused.
+    #[test]
+    fn a_folder_holds_its_own_path_and_below_by_whole_components_and_nothing_else() {
+        let t = Tmp::new("holds");
+        let r = t.repo("r", "");
+        for d in ["sub/x/deep", "sub2", "b", "bc"] {
+            std::fs::create_dir_all(r.join(d)).unwrap();
+        }
+        let text = |p: PathBuf| p.to_str().unwrap().to_string();
+        let sub = approved_folder(&text(r.join("sub"))).unwrap();
+        let root = approved_folder(&text(r.clone())).unwrap();
+        assert_eq!(folder_holds(&sub, &root), None, "the repo root, when only a subfolder is approved");
+        assert_eq!(folder_holds(&sub, &text(r.join("sub2"))), None, "the sibling R/sub2");
+        assert_eq!(folder_holds(&sub, &sub), Some(sub.clone()), "the folder itself");
+        for below in ["sub/x", "sub/x/deep"] {
+            assert_eq!(folder_holds(&sub, &text(r.join(below))), Some(canon(&r.join(below))), "{below}");
+        }
+        // the approved root holds every folder of the repo
+        assert_eq!(folder_holds(&root, &text(r.join("sub2"))), Some(canon(&r.join("sub2"))));
+        // whole components: `b` does not hold `bc`, and `bc` does not hold `b`
+        let b = approved_folder(&text(r.join("b"))).unwrap();
+        assert_eq!(folder_holds(&b, &text(r.join("bc"))), None, "/a/b is not /a/bc");
+        assert_eq!(folder_holds(&approved_folder(&text(r.join("bc"))).unwrap(), &b), None);
+        // `..` is refused whatever it resolves to, even back inside
+        assert_eq!(folder_holds(&sub, &text(r.join("sub").join("x").join(".."))), None);
+        assert_eq!(folder_holds(&sub, &text(r.join("sub").join("..").join("sub").join("x"))), None);
+        assert_eq!(folder_holds(&sub, &text(r.join("sub").join("..").join("sub2"))), None);
+        // not there now, a file, relative, empty, a network spelling
+        std::fs::write(r.join("sub").join("f"), "x").unwrap();
+        for bad in [text(r.join("sub").join("new")), text(r.join("sub").join("f")), "sub/x".to_string(), String::new(), "//srv/share/sub".into(), r"\\srv\share\sub".into(), format!("{sub}/a\nb")] {
+            assert_eq!(folder_holds(&sub, &bad), None, "{bad:?}");
+        }
+        // the stored text is checked as well: not absolute, `..`, a network spelling, a folder that is not canonical, or gone
+        for bad in ["sub", "", "//srv/share/sub", r"\\?\UNC\srv\share\sub"] {
+            assert_eq!(folder_holds(bad, &sub), None, "{bad:?}");
+        }
+        assert_eq!(folder_holds(&format!("{sub}{}", std::path::MAIN_SEPARATOR), &sub), None, "a text that is not its own canonical form");
+        assert_eq!(folder_holds(&format!("{sub}/."), &sub), None);
+        assert_eq!(folder_holds(&text(r.join("missing")), &text(r.join("missing"))), None, "a folder that is not there");
+        std::fs::remove_dir_all(r.join("sub")).unwrap();
+        assert_eq!(folder_holds(&sub, &sub), None, "a folder removed after the save matches nothing");
+    }
+
+    /// V2-4 (AC133): a linked worktree of the repo that lies outside the approved folder is refused; approved as its own folder it passes. The folder is
+    /// never matched by its repo id: a second repo with the same `origin` is refused.
+    #[test]
+    fn a_linked_worktree_outside_the_folder_and_a_repo_with_the_same_origin_are_refused() {
+        let t = Tmp::new("holds-wt");
+        let main = t.0.join("main");
+        std::fs::create_dir_all(main.join("sub")).unwrap();
+        git(&main, &["init", "-q"]);
+        git(&main, &["remote", "add", "origin", "https://h/o/r.git"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        let linked = t.0.join("linked");
+        git(&main, &["worktree", "add", "-q", linked.to_str().unwrap()]);
+        let text = |p: &Path| p.to_str().unwrap().to_string();
+        let folder = approved_folder(&text(&main)).unwrap();
+        assert_eq!(folder_holds(&folder, &text(&main.join("sub"))), Some(canon(&main.join("sub"))));
+        assert_eq!(folder_holds(&folder, &text(&linked)), None, "the linked worktree is its own path");
+        let own = approved_folder(&text(&linked)).unwrap();
+        assert_eq!(own, canon(&linked), "a linked worktree is approved as its own folder");
+        assert_eq!(folder_holds(&own, &text(&linked)), Some(own.clone()));
+        assert_eq!(folder_holds(&own, &text(&main)), None);
+        let copy = t.repo("copy", &origin("https://h/o/r.git"));
+        assert_eq!(repo_id(&copy), repo_id(&main), "the same id");
+        assert_eq!(folder_holds(&folder, &text(&copy)), None, "never matched by repo id");
+    }
+
+    /// V2-4 (AC133): a link inside the folder that leads out is refused and one that leads to a subfolder passes, as the canonical text; the same folder
+    /// typed through a link is not the stored canonical text; a link that leads out of the stored folder's parent is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_folder_is_refused_and_a_link_inside_resolves_to_the_real_folder() {
+        let t = Tmp::new("holds-link");
+        let r = t.repo("r", "");
+        for d in ["sub/x", "sub2"] {
+            std::fs::create_dir_all(r.join(d)).unwrap();
+        }
+        let text = |p: PathBuf| p.to_str().unwrap().to_string();
+        let sub = approved_folder(&text(r.join("sub"))).unwrap();
+        std::os::unix::fs::symlink(r.join("sub2"), r.join("sub").join("out")).unwrap();
+        std::os::unix::fs::symlink(r.join("sub").join("x"), r.join("sub").join("inside")).unwrap();
+        assert_eq!(folder_holds(&sub, &text(r.join("sub").join("out"))), None, "a link inside that leads out");
+        assert_eq!(folder_holds(&sub, &text(r.join("sub").join("inside"))), Some(canon(&r.join("sub").join("x"))), "a link to a subfolder");
+        // a cwd that is a link from elsewhere to a folder inside is the real folder
+        let outer = t.0.join("outer");
+        std::os::unix::fs::symlink(r.join("sub").join("x"), &outer).unwrap();
+        assert_eq!(folder_holds(&sub, &text(outer)), Some(canon(&r.join("sub").join("x"))));
+        // a stored folder that is a link is not its own canonical text
+        let via = t.0.join("via");
+        std::os::unix::fs::symlink(r.join("sub"), &via).unwrap();
+        assert_eq!(folder_holds(&text(via), &sub), None);
+        // the stored folder replaced by a link to another folder after the save matches nothing
+        std::fs::remove_dir_all(r.join("sub")).unwrap();
+        std::os::unix::fs::symlink(r.join("sub2"), r.join("sub")).unwrap();
+        assert_eq!(folder_holds(&sub, &text(r.join("sub2"))), None);
+        assert_eq!(folder_holds(&sub, &sub), None);
     }
 
     #[test]

@@ -170,20 +170,20 @@ pub enum TeamShape {
 /// The characters a name refuses besides the control ones (S6): the soft hyphen, zero-width, direction and byte-order marks and the invisible
 /// operators. It is the host's `steprun::is_format`, the set a workflow name refuses too, copied because this crate cannot call it; a test in
 /// `host/tasks/teams_tests.rs` holds the two equal over every character.
-fn hidden(c: char) -> bool {
+pub(super) fn hidden(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}')
 }
 
-fn agent_id(s: &str) -> bool {
+pub(super) fn agent_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= TEAM_ID_MAX && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The id the host makes for a record: `prefix` (`tm-` or `dp-`) and 12 lower-case hex digits.
-fn record_id(s: &str, prefix: &str) -> bool {
+pub(super) fn record_id(s: &str, prefix: &str) -> bool {
     s.strip_prefix(prefix).is_some_and(|h| h.len() == 12 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
-fn repo_id(s: &str) -> bool {
+pub(super) fn repo_id(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 

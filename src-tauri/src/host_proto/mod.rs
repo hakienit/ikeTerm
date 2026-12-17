@@ -15,6 +15,7 @@ pub mod proof;
 pub mod task;
 pub mod team;
 pub mod workflow;
+pub mod workflow_use;
 
 pub use agent_def::*;
 pub use api::*;
@@ -26,6 +27,7 @@ pub use phone::*;
 pub use task::*;
 pub use team::*;
 pub use workflow::*;
+pub use workflow_use::*;
 
 #[cfg(test)]
 mod tests;

@@ -519,6 +519,8 @@ pub const CAP_AGENT_DEFS: &str = "agent_defs";
 pub const CAP_MONITOR_RULE_HASH: &str = "monitor_rule_hash";
 /// `team.*` and `department.*` (V2-3): the Đội and the department records. Listed in `hello` only by a host that has the commands.
 pub const CAP_TEAMS: &str = "teams";
+/// `workflow_use.*` and the `workflowUse` argument of `wfrun.start` (V2-4): the workflow use of a department. Not listed in `hello` until the commands exist.
+pub const CAP_WORKFLOW_USES: &str = "workflow_uses";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.
