@@ -130,6 +130,7 @@ fn viec_in(r: &Rig, repo: &str, status: ItemStatus) -> WorkItem {
         assignee: None,
         source: Some(ItemSource { tracker: "jira".into(), key: "JIRA-9".into(), url: Some("https://example.com/CANARY-URL".into()) }),
         repo: Some(repo.into()),
+        assignee_target: None,
     };
     let mut i = r.t.item_create(&a, &r.desk).unwrap();
     let path: &[ItemTarget] = match status {

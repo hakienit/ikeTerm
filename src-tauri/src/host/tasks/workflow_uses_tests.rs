@@ -1091,7 +1091,7 @@ fn a_start_with_a_use_and_a_viec_links_as_v1_5_and_a_refused_use_leaves_the_viec
     let w = world(&r);
     let item = r
         .t
-        .item_create(&ItemCreate { title: "Ship it".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(w.root.clone()) }, &r.desk)
+        .item_create(&ItemCreate { title: "Ship it".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(w.root.clone()), assignee_target: None }, &r.desk)
         .map(|i| i.id)
         .unwrap_or_else(|e| panic!("{e:?}"));
     // a refused use leaves the Việc unlinked

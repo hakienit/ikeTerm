@@ -915,6 +915,7 @@ fn the_nine_commands_of_the_viec_have_their_wire_shape_and_refuse_a_field_they_d
         decided_at: "x".into(),
         created_at: "x".into(),
         updated_at: "x".into(),
+        assignee_target: None,
     };
     let back: WorkItem = serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
     assert_eq!(back, item);
@@ -989,6 +990,7 @@ fn the_three_reads_of_the_read_model_have_their_wire_shape_and_their_answers_com
         decided_at: "x".into(),
         created_at: "x".into(),
         updated_at: "x".into(),
+        assignee_target: None,
     };
     let card = ItemCard {
         item,
@@ -1806,4 +1808,137 @@ fn the_worst_case_use_list_fits_one_frame() {
     let size = encode(&Frame::Res(Response::ok(u64::MAX, &all))).expect("64 uses fit one frame").len();
     assert!(size < MAX_FRAME * 6 / 10, "{size} bytes leave room in the frame");
     assert!(size > USES_MAX * USE_FOLDERS_MAX * USE_FOLDER_MAX * 2, "the escapes are counted: {size}");
+}
+
+// ---- V2-5: the typed assignee of a Việc (IKE-344, docs/v2-agent-definitions-spec.md 20.3) ----
+
+fn typed(kind: AssigneeKind, id: &str) -> AssigneeRef {
+    AssigneeRef { kind, id: id.into() }
+}
+
+/// V2-5 (AC178, AC155): a request with no typed value encodes with no `assigneeTarget` key (the test fails if the skip is dropped); a well-typed one
+/// decodes and round-trips; `department` and `person` are no kind and each key inside the object that is not `kind` or `id` fails; the kind is a closed word list.
+#[test]
+fn the_typed_assignee_encodes_nothing_when_absent_and_decodes_only_a_closed_kind_and_two_keys() {
+    let create: ItemCreate = serde_json::from_value(json!({ "title": "x", "type": "task" })).unwrap();
+    assert!(serde_json::to_value(&create).unwrap().get("assigneeTarget").is_none(), "a create with no typed value encodes no key");
+    let edit: ItemEdit = serde_json::from_value(json!({ "id": "wi-1" })).unwrap();
+    assert!(serde_json::to_value(&edit).unwrap().get("assigneeTarget").is_none(), "an edit with no typed value encodes no key");
+    for kind in [AssigneeKind::Agent, AssigneeKind::Team, AssigneeKind::Use] {
+        let t = typed(kind, "id-1_a");
+        let with = ItemCreate { assignee_target: Some(t.clone()), ..create.clone() };
+        let v = serde_json::to_value(&with).unwrap();
+        assert_eq!(v["assigneeTarget"], json!({ "kind": kind.as_str(), "id": "id-1_a" }));
+        assert_eq!(serde_json::from_value::<ItemCreate>(v).unwrap(), with);
+        let with = ItemEdit { assignee_target: Some(t), ..edit.clone() };
+        assert_eq!(serde_json::from_value::<ItemEdit>(serde_json::to_value(&with).unwrap()).unwrap(), with);
+    }
+    for bad in ["department", "person", "Agent", "", "name"] {
+        assert!(serde_json::from_value::<AssigneeRef>(json!({ "kind": bad, "id": "a" })).is_err(), "{bad} is no kind");
+    }
+    for key in ["name", "state", "lead", "members", "decider", "decidedBy"] {
+        assert!(serde_json::from_value::<AssigneeRef>(json!({ "kind": "agent", "id": "a", key: "x" })).is_err(), "{key}");
+    }
+    assert!(serde_json::from_value::<AssigneeRef>(json!({ "kind": "agent" })).is_err(), "no id");
+    assert!(serde_json::from_value::<ItemEdit>(json!({ "id": "wi-1", "assigneeTarget": { "kind": "team", "id": 5 } })).is_err(), "a wrong-typed id");
+    assert!(serde_json::from_value::<ItemEdit>(json!({ "id": "wi-1", "assigneeTarget": { "kind": "team", "id": "a" }, "other": 1 })).is_err(), "an unknown key still fails");
+    assert_eq!(AssigneeKind::parse("use"), Some(AssigneeKind::Use));
+    assert_eq!(AssigneeKind::parse("department"), None);
+}
+
+/// V2-5 (20.1 decision 3): the shape is 1 to 64 bytes of ASCII letters, digits, `-` and `_`, for every kind.
+#[test]
+fn the_shape_of_a_typed_id_is_a_plain_id_of_at_most_64_bytes() {
+    let ok = |id: &str| typed(AssigneeKind::Agent, id).shape();
+    assert!(ok("dev") && ok("wu-0123456789ab") && ok("A_b-1") && ok(&"a".repeat(64)));
+    for bad in ["", " ", "a b", "a.b", "a/b", "é", "a\n", &"a".repeat(65)] {
+        assert!(!ok(bad), "{bad:?}");
+    }
+}
+
+/// V2-5 (AC162, 20.1 decision 7): the text is trimmed, cut to 80 characters (never bytes), trimmed again; a name that cannot be read is `None`.
+#[test]
+fn the_assignee_text_is_trimmed_cut_at_80_characters_and_trimmed_again_and_none_for_a_name_that_cannot_be_read() {
+    assert_eq!(ASSIGNEE_MAX, 80);
+    assert_eq!(assignee_text("  Dev  ").as_deref(), Some("Dev"));
+    let long = "a".repeat(120);
+    assert_eq!(assignee_text(&long).map(|t| t.chars().count()), Some(80));
+    // a cut that lands after a space: no outer space is left
+    let at_space = format!("{} {}", "b".repeat(79), "c".repeat(40));
+    let cut = assignee_text(&at_space).unwrap();
+    assert_eq!((cut.chars().count(), cut == cut.trim()), (79, true), "{cut:?}");
+    // characters, not bytes: 120 two-byte characters keep 80 of them
+    assert_eq!(assignee_text(&"é".repeat(120)).map(|t| (t.chars().count(), t.len())), Some((80, 160)));
+    for none in ["", "   ", "a\nb", "a\tb", "a\u{202e}b", "\u{200b}", "a\u{0}b", "\u{ad}x"] {
+        assert_eq!(assignee_text(none), None, "{none:?}");
+    }
+    // a control character past the cut is cut away with the rest: the text is what is kept
+    assert_eq!(assignee_text(&format!("{}\n", "z".repeat(80))).map(|t| t.len()), Some(80));
+}
+
+/// V2-5 (20.3): what each kind answers, and the key set of a Việc with none (the encode of a `WorkItem` with no typed value is what it was).
+#[test]
+fn the_assignee_answer_holds_what_the_kind_finds_and_a_viec_with_none_encodes_no_key() {
+    let enc = |n: AssigneeNow| serde_json::to_value(n).unwrap();
+    assert_eq!(enc(AssigneeNow::agent("dev", Some("available"))), json!({ "kind": "agent", "id": "dev", "state": "available" }));
+    assert_eq!(enc(AssigneeNow::agent("dev", Some("no-such-word"))), json!({ "kind": "agent", "id": "dev", "state": "unreadable" }));
+    assert_eq!(enc(AssigneeNow::agent("dev", None)), json!({ "kind": "agent", "id": "dev", "missing": true }));
+    assert_eq!(enc(AssigneeNow::team("tm-1", true)), json!({ "kind": "team", "id": "tm-1" }), "an Đội that exists encodes kind and id only");
+    assert_eq!(enc(AssigneeNow::team("tm-1", false)), json!({ "kind": "team", "id": "tm-1", "missing": true }));
+    assert_eq!(enc(AssigneeNow::of_use("wu-1", true, true)), json!({ "kind": "use", "id": "wu-1", "workflowMissing": true }));
+    assert_eq!(enc(AssigneeNow::of_use("wu-1", true, false)), json!({ "kind": "use", "id": "wu-1" }));
+    assert_eq!(enc(AssigneeNow::of_use("wu-1", false, true)), json!({ "kind": "use", "id": "wu-1", "missing": true }), "no row: missing, and no flag for a workflow of a use that is not there");
+    assert_eq!(enc(AssigneeNow::unreadable()), json!({ "unreadable": true }));
+    for n in [AssigneeNow::agent("a", Some("paused")), AssigneeNow::team("t", false), AssigneeNow::of_use("u", true, true), AssigneeNow::unreadable()] {
+        assert_eq!(serde_json::from_value::<AssigneeNow>(enc(n.clone())).unwrap(), n);
+    }
+}
+
+/// V2-5 (AC178): `PROTO` stays 1, the cap is one name after `workflow_uses`' constant, `Command` gains no variant for it and `WorkItem` carries the key
+/// only when set. The source is counted: the three new types and the cap are the whole diff of `msg.rs`.
+#[test]
+fn the_typed_assignee_adds_one_cap_one_optional_key_each_and_no_command() {
+    assert_eq!((PROTO, CAP_ITEM_ASSIGNEE), (1, "item_assignee"));
+    assert_ne!(CAP_ITEM_ASSIGNEE, CAP_WORKFLOW_USES);
+    let msg = include_str!("msg.rs");
+    assert_eq!(msg.matches("CAP_ITEM_ASSIGNEE").count(), 1, "one cap");
+    assert!(!msg.contains("rename = \"assignee"), "no command of its own");
+    let item = |target: Option<AssigneeNow>| WorkItem {
+        id: "wi-0123456789ab".into(),
+        key: "VIEC-1".into(),
+        item_type: ItemType::Task,
+        parent: None,
+        title: "t".into(),
+        description: String::new(),
+        criteria: String::new(),
+        status: ItemStatus::Backlog,
+        rev: 1,
+        priority: 0,
+        labels: vec![],
+        assignee: Some("Dev".into()),
+        source: None,
+        blocked: false,
+        blocked_reason: None,
+        repo: None,
+        repo_id: None,
+        decided_by: "desktop".into(),
+        decider_id: "f".repeat(64),
+        decided_at: "x".into(),
+        created_at: "x".into(),
+        updated_at: "x".into(),
+        assignee_target: target,
+    };
+    let plain = serde_json::to_value(item(None)).unwrap();
+    let mut keys: Vec<&str> = plain.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["assignee", "blocked", "blockedReason", "createdAt", "criteria", "decidedAt", "decidedBy", "deciderId", "description", "id", "key", "labels", "parent", "priority", "repo", "repoId", "rev", "source", "status", "title", "type", "updatedAt"],
+        "the exact keys of before"
+    );
+    let typed = serde_json::to_value(item(Some(AssigneeNow::agent("dev", Some("available"))))).unwrap();
+    assert_eq!(typed["assigneeTarget"], json!({ "kind": "agent", "id": "dev", "state": "available" }));
+    assert_eq!(typed["assignee"], "Dev", "the old text is still there");
+    // a copy of the key list of before decodes the new answer: an older Desktop drops the key, it does not fail
+    assert!(serde_json::from_value::<WorkItem>(typed).is_ok());
 }

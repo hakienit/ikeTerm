@@ -28,6 +28,7 @@ Trong phạm vi:
 - Thi hành định nghĩa agent: mỗi lần chạy ghi định nghĩa và phiên bản, chỉ Sẵn sàng mới chạy, kiểm trần so đúng chữ, bước kho 34 (FR-H14).
 - Bản ghi Đội và phòng ban: sáu lệnh `team.*` và `department.*`, trưởng nhóm chỉ đề xuất, bước kho 35 (FR-H15).
 - Cách dùng quy trình của phòng ban: ba lệnh `workflow_use.*`, thư mục đã duyệt chỉ để thu hẹp, bước kho 36 (FR-H16).
+- Người nhận có kiểu của Việc: khóa `assigneeTarget` của `item.create` và `item.edit` (agent, Đội hoặc cách dùng quy trình), năng lực `item_assignee`, bước kho 37 (FR-H17).
 
 Ngoài phạm vi:
 
@@ -554,6 +555,19 @@ Spec: `docs/v2-agent-definitions-spec.md` mục 17 (AC115 đến AC152) và 18. 
 - Chỉ người dùng Desktop đã chứng minh mới bắt đầu một lần chạy từ cách dùng, qua đường bắt đầu quy trình hiện có với một tham số tùy chọn; luật monitor, luật cột, điện thoại, trưởng nhóm và đường duyệt API không bắt đầu được. Lần chạy ghi mã cách dùng, phòng ban và Đội; xóa về sau không làm mất các mã đó.
 - Không xóa được một phòng ban hoặc Đội mà một cách dùng đang nêu tên, và không chuyển được Đội sang phòng ban khác khi đã có cách dùng gắn nó.
 - Mỗi thay đổi ghi sự kiện (`workflow_use.saved`, `workflow_use.deleted`) và một dòng kiểm toán loại đóng, chỉ mang mã, phiên bản, phòng ban và người quyết định, không bao giờ thư mục hay tên tệp.
+
+### FR-H17. Người nhận có kiểu của Việc (V2-5, IKE-344)
+
+Spec: `docs/v2-agent-definitions-spec.md` mục 19 (AC153 đến AC186) và 20. `PROTO` vẫn là 1; không thêm lệnh, không thêm mã lỗi. V2-5 chỉ có phía host: không có màn hình, không có người gọi ở Desktop (V2-7, V2-8).
+
+- `item.create` và `item.edit` nhận thêm khóa tùy chọn `assigneeTarget` (loại `agent`, `team` hoặc `use`, kèm mã) dưới năng lực `item_assignee`, chỉ Desktop đã chứng minh. Bước kho 37 thêm hai cột trống trên Việc và nâng sàn lên 37 (một chiều).
+- Khi mục là mới trong lần ghi: agent phải Sẵn sàng; Đội chỉ cần tồn tại; cách dùng phải tồn tại và, với quy trình của ikeTerm, quy trình đó còn. Kiểm và ghi trong cùng một giao dịch; mục giữ nguyên thì không bị kiểm lại.
+- Host ghi chữ người nhận cũ bằng tên mục lúc giao, cắt ở 80 ký tự, để Desktop cũ vẫn đọc được; đổi tên về sau không sửa chữ này. Chữ gõ tay khác chữ đang lưu thì xóa phần có kiểu; chữ trùng thì giữ.
+- Câu trả lời của Việc mang tình trạng hiện tại của mục (trạng thái agent, không còn bản ghi, quy trình không còn), tính lúc đọc, không lưu.
+- Giao Việc không bắt đầu gì ở bất kỳ trạng thái nào và không cho mục quyền nào; không đường bắt đầu nào đọc người nhận.
+- Không xóa được một Đội hoặc một cách dùng khi còn Việc giao cho nó, bất kể trạng thái của Việc.
+- Không thêm loại sự kiện; `item.edited` chỉ nêu tên trường; đổi người nhận không ghi dòng kiểm toán.
+- Lớp chuyển tiếp Tauri (`host_item_create`, `host_item_edit`): trả `host_too_old` mà không gửi khung khi yêu cầu có `assigneeTarget` mà host không có năng lực `item_assignee`.
 
 ## Giới hạn
 

@@ -1760,7 +1760,7 @@ mod tests {
     }
 
     fn new_item(title: &str, status: ItemStatus) -> ItemCreate {
-        ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(status), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }
+        ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(status), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }
     }
 
     impl Lab {
@@ -1923,6 +1923,8 @@ mod tests {
             let observed = ["new", "running", "succeeded", "failed", "cancelled", "new"][i];
             l.db().execute("UPDATE tasks SET observed = ?1 WHERE id = ?2", [observed, &task.id]).unwrap();
             l.db().execute("UPDATE work_items SET pr_url = 'https://example.com/o/r/pull/CANARY-pr' WHERE id = ?1", [&it.id]).unwrap();
+            // V2-5 (AC174): the Việc holds a typed assignee whose target id is a canary (a name is a canary too in `assignee_tests.rs`); the phone page has no field for it
+            l.db().execute("UPDATE work_items SET assignee_kind = 'agent', assignee_id = 'CANARYAGENTID' WHERE id = ?1", [&it.id]).unwrap();
             made.push((to, it));
         }
         let v = l.overview();

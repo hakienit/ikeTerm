@@ -127,6 +127,7 @@ fn write_error(w: UseWrite) -> ErrorBody {
         UseWrite::Stale => changed(),
         UseWrite::Full => invalid(&format!("có tối đa {USES_MAX} cách dùng quy trình"), &format!("at most {USES_MAX} uses")),
         UseWrite::NotFound => no_use(),
+        UseWrite::ItemNamed => super::items::still_assigned(),
         UseWrite::Written(_) | UseWrite::Unchanged(_) | UseWrite::Deleted { .. } => err(ErrorCode::Internal, "host.db: a write answered where a refusal was expected"),
     }
 }
@@ -191,7 +192,7 @@ impl Tasks {
         }
     }
 
-    /// Removes a use at once, whatever runs it made and whatever the state of its workflow, department or Đội. No other check.
+    /// Removes a use at once, whatever runs it made and whatever the state of its workflow, department or Đội. Only a Việc whose typed assignee names it stops the delete (V2-5, Q24).
     pub fn workflow_use_delete(&self, a: &RecordDelete, by: &ItemDecider) -> Result<(), ErrorBody> {
         self.item_check(by, false)?;
         if !use_id_ok(&a.id) {

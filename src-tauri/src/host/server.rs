@@ -352,6 +352,7 @@ impl Server {
                         CAP_MONITOR_RULE_HASH.to_string(),
                         CAP_TEAMS.to_string(),
                         CAP_WORKFLOW_USES.to_string(),
+                        CAP_ITEM_ASSIGNEE.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());

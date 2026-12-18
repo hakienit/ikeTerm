@@ -115,6 +115,9 @@ pub struct Tasks {
     /// Tests: the same for a save of a workflow use (`workflow_uses.rs`, V2-4, AC121).
     #[cfg(test)]
     workflow_uses: workflow_uses::UsesState,
+    /// Tests: a function that runs between the pre-check of a typed target of a Việc and the write that checks it again (`items.rs`, V2-5, AC161).
+    #[cfg(test)]
+    items: items::ItemsState,
     /// The audit's key, its unavailable mark and the unchained rows this process wrote (`audit.rs`). Taken before every lock above.
     audit: super::audit::Keeper,
     /// This `Tasks`, for the sinks it gives the adapters (they outlive the call that made them).
@@ -233,7 +236,7 @@ impl Tasks {
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
         let audit = super::audit::Keeper::new(store.dir(), log.host_uid());
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), audit, me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.

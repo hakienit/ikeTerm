@@ -1618,7 +1618,7 @@ fn link_to_item(t: &Tasks, d: &std::path::Path, task: &str) {
     std::fs::create_dir_all(repo_dir.join(".git")).unwrap();
     std::fs::write(repo_dir.join(".git").join("config"), "").unwrap();
     let repo = crate::host::repoid::main_worktree(&repo_dir).unwrap();
-    let new = ItemCreate { title: "Linked".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo) };
+    let new = ItemCreate { title: "Linked".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo), assignee_target: None };
     let item = t.item_create(&new, &by).unwrap();
     t.item_link(&ItemLink { item: item.id, task: task.into() }, &by).unwrap();
 }

@@ -62,7 +62,7 @@ pub struct WorkflowUse {
     pub workflow_gone: bool,
 }
 
-fn is_false(b: &bool) -> bool {
+pub(super) fn is_false(b: &bool) -> bool {
     !*b
 }
 

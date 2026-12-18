@@ -1246,7 +1246,7 @@ fn has_field(text: &str, field: &str) -> bool {
 #[test]
 fn nobody_reads_a_stored_only_field_in_v2_the_accessors_are_named_in_the_files_of_the_record_only() {
     let files = host_files();
-    let allowed = ["store.rs", "store/agent_defs.rs", "tasks/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs", "tasks/workflow_uses_tests.rs", "server.rs", "tests.rs"];
+    let allowed = ["store.rs", "store/agent_defs.rs", "tasks/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs", "tasks/workflow_uses_tests.rs", "tasks/assignee_tests.rs", "tasks/items_tests.rs", "tasks/audit_tests.rs", "server.rs", "tests.rs"];
     for (path, text) in &files {
         let hits = ["AgentNotes", "AgentDefRow", "agent_def_get", "agent_def_list"].iter().filter(|w| has_word(text, w)).count() + usize::from(has_word(text, "AgentDef"));
         if hits > 0 {
@@ -1259,10 +1259,10 @@ fn nobody_reads_a_stored_only_field_in_v2_the_accessors_are_named_in_the_files_o
         // SQL on the table: the store's file and the migration; the tests that break a row by SQL, and nothing else
         let sql = ["SELECT", "INSERT INTO", "DELETE FROM", "FROM", "JOIN"].iter().any(|k| text.contains(&format!("{k} agent_defs")));
         if sql {
-            assert!(["store.rs", "store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs"].contains(&path.as_str()), "{path} reads the table of the records");
+            assert!(["store.rs", "store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs", "tasks/assignee_tests.rs"].contains(&path.as_str()), "{path} reads the table of the records");
         }
         if text.contains("UPDATE agent_defs") {
-            assert!(["store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs", "tasks/monitors.rs", "tasks/column_rules/trigger_tests.rs"].contains(&path.as_str()), "{path} writes the table of the records");
+            assert!(["store/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs", "tasks/monitors.rs", "tasks/column_rules/trigger_tests.rs", "tasks/assignee_tests.rs"].contains(&path.as_str()), "{path} writes the table of the records");
         }
     }
     // the limit read of the hash never touches the stored-only column
@@ -1495,7 +1495,7 @@ fn record_words() -> Vec<String> {
 }
 
 /// The files of the feature: the only ones that name its records or hold its SQL (`tasks/teams_tests.rs` and `store.rs` hold SQL too, see `sql_on_records`).
-const TEAM_FILES: [&str; 9] = [
+const TEAM_FILES: [&str; 10] = [
     "tasks/teams.rs",
     "tasks/teams_tests.rs",
     "store/teams.rs",
@@ -1506,6 +1506,8 @@ const TEAM_FILES: [&str; 9] = [
     "tasks/workflow_uses.rs",
     "tasks/workflow_uses_tests.rs",
     "store/workflow_uses.rs",
+    // V2-5 (20.7): its tests make Đội and assign them
+    "tasks/assignee_tests.rs",
 ];
 
 /// Whether `text` holds SQL on the two tables: any case, any run of white space (a line break too), a quoted name, and every verb that reaches a table
@@ -1543,7 +1545,7 @@ fn team_scan_findings(files: &[(String, String)]) -> Vec<String> {
         if has_field(text, &field) && !own {
             out.push(format!("{path} reads the members of an Đội"));
         }
-        if sql_on_records(text) && !["store/teams.rs", "store.rs", "tasks/teams_tests.rs", "tasks/workflow_uses_tests.rs"].contains(&path.as_str()) {
+        if sql_on_records(text) && !["store/teams.rs", "store.rs", "tasks/teams_tests.rs", "tasks/workflow_uses_tests.rs", "tasks/assignee_tests.rs"].contains(&path.as_str()) {
             out.push(format!("{path} has SQL on the two tables"));
         }
         // `store.rs` holds the step and its test, which counts rows by SQL, and names no type or function of the feature
@@ -1653,13 +1655,52 @@ fn use_words() -> Vec<String> {
 }
 
 /// The files of the feature: the only ones that name its records or hold its SQL (`store.rs` holds the step, its test and the run insert).
-const USE_FILES: [&str; 7] = ["tasks/workflow_uses.rs", "tasks/workflow_uses_tests.rs", "store/workflow_uses.rs", "server.rs", "roles.rs", "tests.rs", "tasks/engine.rs"];
+const USE_FILES: [&str; 8] = ["tasks/workflow_uses.rs", "tasks/workflow_uses_tests.rs", "store/workflow_uses.rs", "server.rs", "roles.rs", "tests.rs", "tasks/engine.rs", "tasks/assignee_tests.rs"];
 
-/// The text of a file without its test module: cut at the `#[cfg(test)]` line that is followed by `mod` or `#[path` (a `#[cfg(test)]` on a statement is kept).
+/// The text of a file without its test modules (V2-5, 20.7: fixed; the V2-4 cut stopped at the first `#[cfg(test)]` that was followed by a `mod`, so a one-line
+/// `#[cfg(test)] mod x;` near the top of `tasks.rs` hid the rest of the file). An inline test module (`#[cfg(test)]`, then `mod name {`) is cut to its closing
+/// brace, which is the first later line that is exactly `}` and is not followed by an indented line (the module's own items are indented); a one-line declaration (`mod x;`, with or without a
+/// `#[path]`) is dropped alone and the rest of the file stays. A `#[cfg(test)]` on anything else (a `use`, a statement) is kept.
 fn without_test_module(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    let cut = (0..lines.len()).find(|&i| lines[i].trim() == "#[cfg(test)]" && lines.get(i + 1).is_some_and(|n| n.trim_start().starts_with("mod ") || n.trim_start().starts_with("#[path")));
-    lines[..cut.unwrap_or(lines.len())].join("\n")
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < lines.len() {
+        if lines[i].trim() == "#[cfg(test)]" {
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim_start().starts_with("#[") {
+                j += 1;
+            }
+            let decl = lines.get(j).map(|l| l.trim_start());
+            // a module, whatever its visibility (`pub`, `pub(crate)`, `pub(super)`, `pub(in path)`)
+            let module = |d: &str| {
+                let d = d.strip_prefix("pub").map_or(d, |r| r.strip_prefix('(').map_or(r, |r| r.split_once(')').map_or(r, |x| x.1)));
+                d.trim_start().starts_with("mod ")
+            };
+            if decl.is_some_and(module) {
+                let d = decl.unwrap_or("").trim_end();
+                if d.ends_with(';') {
+                    i = j + 1;
+                    continue;
+                }
+                if d.ends_with('{') {
+                    // the first line that is exactly `}` and is not followed by an indented line: a `}` at the start of a line inside the module (a raw
+                    // string, a macro) is followed by the module's own indented lines, so it does not close it
+                    // (a trailing comment after the brace, `} // mod tests`, is allowed)
+                    let closes = |k: usize| (lines[k] == "}" || lines[k].starts_with("} //")) && !lines.get(k + 1).is_some_and(|n| n.starts_with(' ') || n.starts_with('\t'));
+                    let end = (j + 1..lines.len()).find(|&k| closes(k)).map_or(lines.len(), |k| k + 1);
+                    // a module that is cut holds no item of its own at column 0: if the span does, the cut ran past the module's end and hides code
+                    if let Some(l) = lines[j + 1..end].iter().find(|l| ["fn ", "impl ", "pub "].iter().any(|k| l.starts_with(k))) {
+                        panic!("the cut of an inline test module ran over code at column 0: {l}");
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        out.push(lines[i]);
+        i += 1;
+    }
+    out.join("\n")
 }
 
 /// How many times `text` reads `.field` as a field (the count of `has_field`).
@@ -1673,6 +1714,13 @@ fn field_reads(text: &str, field: &str) -> usize {
         .count()
 }
 
+/// How many times each file of `prod` calls `name(`, a definition (`fn name(`) not counted; the files that call it only.
+fn production_callers(prod: &[(String, String)], name: &str) -> Vec<(String, usize)> {
+    let pat = format!("{name}(");
+    let one = |t: &str| t.matches(&pat).count() - t.matches(&format!("fn {pat}")).count();
+    prod.iter().map(|(p, t)| (p.clone(), one(t))).filter(|(_, n)| *n > 0).collect()
+}
+
 /// What the scan of the workflow use finds wrong in `files` (path under `host/`, text); empty when clean (AC141 1 to 3, AC139 d).
 fn use_scan_findings(files: &[(String, String)]) -> Vec<String> {
     let words = use_words();
@@ -1683,7 +1731,7 @@ fn use_scan_findings(files: &[(String, String)]) -> Vec<String> {
             out.push(format!("{path} names {named:?}"));
         }
         // SQL on the use table: the store file, the step and its test in `store.rs`, and the tests
-        if sql_on(text, &["workflow_uses"]) && !["store/workflow_uses.rs", "store.rs", "tasks/workflow_uses_tests.rs"].contains(&path.as_str()) {
+        if sql_on(text, &["workflow_uses"]) && !["store/workflow_uses.rs", "store.rs", "tasks/workflow_uses_tests.rs", "tasks/assignee_tests.rs"].contains(&path.as_str()) {
             out.push(format!("{path} has SQL on the use table"));
         }
         // no decision call and no decider in the new code
@@ -1718,11 +1766,7 @@ fn the_use_records_are_named_read_and_written_only_by_their_own_files_and_hold_n
     assert_eq!(use_scan_findings(&files), Vec::<String>::new());
     let prod: Vec<(String, String)> = files.iter().filter(|(p, _)| !p.ends_with("tests.rs")).map(|(p, t)| (p.clone(), without_test_module(t))).collect();
     // the three bridge functions have one caller file each, pinned by count (a definition is not a caller)
-    let callers = |name: &str| -> Vec<(String, usize)> {
-        let pat = format!("{name}(");
-        let one = |t: &str| t.matches(&pat).count() - t.matches(&format!("fn {pat}")).count();
-        prod.iter().map(|(p, t)| (p.clone(), one(t))).filter(|(_, n)| *n > 0).collect()
-    };
+    let callers = |name: &str| production_callers(&prod, name);
     assert_eq!(callers("use_start_check"), [("tasks/engine.rs".to_string(), 1)], "the one use check of a start");
     assert_eq!(callers("use_held_in"), [("store.rs".to_string(), 1)], "the re-read in the run's transaction");
     let mut naming = callers("uses_naming");
@@ -1790,7 +1834,11 @@ fn the_use_scan_catches_a_fake_offending_line_of_each_kind_and_passes_a_clean_on
 
 #[test]
 fn the_cut_of_the_test_module_and_the_field_count_read_what_they_say() {
-    assert_eq!(without_test_module("a\nb\n#[cfg(test)]\n#[path = \"x.rs\"]\nmod tests;\nc"), "a\nb");
+    assert_eq!(without_test_module("a\nb\n#[cfg(test)]\n#[path = \"x.rs\"]\nmod tests;\nc"), "a\nb\nc", "a one-line declaration is dropped alone and the rest stays");
+    assert_eq!(without_test_module("a\n#[cfg(test)]\nmod tests {\n    fn t() { let s = \"{\"; }\n}\nb"), "a\nb", "an inline module is cut to its closing brace, a brace in a string or not");
+    assert_eq!(without_test_module("a\n#[cfg(test)]\nmod tests {\n    fn t() {}\n} // mod tests\nfn kept() {}\nb"), "a\nfn kept() {}\nb", "a comment after the closing brace is allowed");
+    assert!(std::panic::catch_unwind(|| without_test_module("a\n#[cfg(test)]\nmod tests {\n    fn t() {}\n  }\nfn leaked() {}\n}\nb")).is_err(), "a cut that runs over a function at column 0 fails");
+    assert_eq!(without_test_module("a\n#[cfg(test)]\nmod tests {\n    let r = r#\"\n}\n    \"#;\n    let z = 1;\n}\nb"), "a\nb", "a closing brace at the start of a line inside the module does not close it");
     assert_eq!(without_test_module("a\n#[cfg(test)]\nlet x = 1;\nb"), "a\n#[cfg(test)]\nlet x = 1;\nb", "a test attribute on a statement is no module");
     assert_eq!(field_reads("a.f.is_some() || b.f.is_some() || c.f_list(x) || d..f() || e.f_x", "f"), 2);
 }
@@ -1816,4 +1864,423 @@ fn the_use_field_is_read_in_three_pinned_production_places() {
     with.sort();
     assert_ne!(with, got, "a fourth read is seen");
     assert_eq!(with.len(), 4);
+}
+
+// ============================ V2-5: the typed assignee (AC172, 20.7, 20.14) ============================
+//
+// What the scan guarantees, and how: the typed value of a Việc reaches a start only through a name. Every name of it (the two columns, the answer key, its
+// types, the store functions that read or write it) is allowed in a few files only (scan 1), and in those files only in the functions listed (the pins:
+// a function that is not listed fails, whatever it is called, so a neutral-named helper of `store/items.rs`, a method of `WorkItem` in `host_proto` or a
+// function of `tasks/items.rs` that reads the value is found when it is written). A file of the start path holds the word `assignee` in no case (scan 2),
+// so it can neither read the field nor name a type; it can only call a function, and each function that reads the value is a pinned one whose body
+// starts nothing and decides nothing (scan 3) and whose callers are pinned (scan 4). The two columns are named in `store.rs` only by the two lines of the
+// step. Every `DELETE` on the three tables a Việc may name is pinned by count (scan 5).
+
+/// The words of the typed assignee: the names that are its own (the dot after the first letter keeps each from being a whole word in this file, which the
+/// scans read too).
+fn assignee_words() -> Vec<String> {
+    ["a.ssignee_target", "A.ssigneeRef", "A.ssigneeNow", "A.ssigneeKind", "T.argetOff", "i.tems_naming", "i.tem_target_check", "a.ssignee_now"].iter().map(|w| w.replace('.', "")).collect()
+}
+
+/// The words, matched as written, that put a function in the pins: the words above, the helpers that read the value from a row or a bridge, and the three
+/// ways to reach the columns without naming them: the `SELECT` constant of the store of the Việc (`{SELECT}`, which `get` and `list_in` use), the `Pair` a row
+/// holds and its `.pair` field (a helper that reads a row through `raw` has the value without a word of its own).
+fn typed_words() -> Vec<String> {
+    let mut w = assignee_words();
+    w.extend(["t.arget_in", "s.tored_pair_in", "n.ow_of", "u.nread_now", "p.air_of", "t.eam_name_in", "u.se_label_in", "r.ole_name_in", "{S.ELECT}", "P.air"].iter().map(|x| x.replace('.', "")));
+    w
+}
+
+/// The two columns, matched in any case: a helper that selects `ASSIGNEE_ID` in capitals is found as one that writes it in small letters is.
+fn typed_columns() -> Vec<String> {
+    ["a.ssignee_kind", "a.ssignee_id"].iter().map(|x| x.replace('.', "")).collect()
+}
+
+/// The production text of the host files, no `*tests.rs` file, no test module in the others (`without_test_module`), and the wire file of the Việc (it is
+/// in `host_proto/`, not under `host/`, and holds the type of the answer).
+fn production(files: &[(String, String)]) -> Vec<(String, String)> {
+    files.iter().filter(|(p, _)| !p.ends_with("tests.rs")).map(|(p, t)| (p.clone(), without_test_module(t))).collect()
+}
+
+/// `host_files()` as production text, plus `host_proto/item.rs`.
+fn assignee_tree() -> Vec<(String, String)> {
+    let mut files = host_files();
+    let wire = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("host_proto").join("item.rs");
+    files.push(("host_proto/item.rs".to_string(), std::fs::read_to_string(wire).unwrap()));
+    production(&files)
+}
+
+/// The functions of `text`: name, first line, last line. A function ends at the first later line that is exactly its indent and a `}`; a one-line function
+/// and a signature that ends in `;` end on their own line.
+fn fn_spans(text: &str) -> Vec<(String, usize, usize)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim_start();
+        let Some(at) = t.find("fn ").filter(|_| !t.starts_with("//")) else { continue };
+        let prefix = &t[..at];
+        if !(prefix.is_empty() || (prefix.ends_with(' ') && prefix.chars().all(|c| c.is_alphanumeric() || " (_:)".contains(c)))) {
+            continue;
+        }
+        let name: String = t[at + 3..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let end = if t.trim_end().ends_with(';') || (t.trim_end().ends_with('}') && t.matches('{').count() == t.matches('}').count()) {
+            i
+        } else {
+            let close = format!("{}}}", &line[..line.len() - t.len()]);
+            (i + 1..lines.len()).find(|&k| lines[k] == close).unwrap_or(lines.len() - 1)
+        };
+        out.push((name, i, end));
+    }
+    out
+}
+
+/// The text of the function `name` in `text`; `None` when it is not there.
+fn fn_body(text: &str, name: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    fn_spans(text).into_iter().find(|(n, _, _)| n == name).map(|(_, a, b)| lines[a..=b].join("\n"))
+}
+
+/// The names of the functions of `text` with a code line (not a comment) that holds one of `words` as written, one of `columns` in any case, or the field
+/// `.pair`.
+fn fns_holding(text: &str, words: &[String], columns: &[String]) -> std::collections::BTreeSet<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let holds = |l: &str| {
+        let lower = l.to_lowercase();
+        words.iter().any(|w| has_word(l, w)) || columns.iter().any(|c| has_word(&lower, c)) || has_field(l, "pair")
+    };
+    fn_spans(text).into_iter().filter(|(_, a, b)| lines[*a..=*b].iter().any(|l| !l.trim_start().starts_with("//") && holds(l))).map(|(n, _, _)| n).collect()
+}
+
+/// The text of the function `name` in `text`, when `text` defines it exactly once: a second definition of a pinned name (a method of another type, with the
+/// same name) would borrow the pin, so it is a finding.
+fn fn_once(text: &str, name: &str) -> Result<String, String> {
+    match fn_spans(text).iter().filter(|(n, _, _)| n == name).count() {
+        1 => fn_body(text, name).ok_or_else(|| format!("fn {name} is missing")),
+        0 => Err(format!("fn {name} is missing")),
+        n => Err(format!("fn {name} is defined {n} times")),
+    }
+}
+
+/// The functions that may hold the typed value, by file (20.7 scan 1, 20.14): the store functions that read or write it, the functions of the commands
+/// that check, derive or label it, and the constructors of its answer. A function that holds a word of it and is not here is a finding; so is one here that
+/// holds none (the list stays what the code is).
+const ASSIGNEE_PINS: [(&str, &[&str]); 3] = [
+    ("store/items.rs", &["assignee_now", "cook", "from_text", "get", "item_create", "item_edit", "item_target_check", "items_naming", "list_in", "now_of", "pair_of", "raw", "stored_pair_in", "target_in", "text", "unread_now"]),
+    ("tasks/items.rs", &["edit_change", "item_create", "item_edit", "label_each", "target_off", "target_shape", "write_error"]),
+    ("host_proto/item.rs", &["agent", "named", "of_use", "team", "unreadable"]),
+];
+
+/// The words no function of the typed assignee may hold: a start, a refusal of a start, a decision, a decider.
+const ASSIGNEE_NO_START: [&str; 12] = ["wfrun_start", "execution_start", "launch(", "start_run", "start_terminal", "column_trigger(", "refuse_", "_decide(", "_approve(", "_reject(", "ItemDecider::raw(", "from_proven_key("];
+
+/// The functions the assignee adds, by file: each body is scanned for `ASSIGNEE_NO_START`, and a body that is not there is a finding.
+const ASSIGNEE_FNS: [(&str, &str); 12] = [
+    ("store/items.rs", "target_in"),
+    ("store/items.rs", "now_of"),
+    ("store/items.rs", "assignee_now"),
+    ("store/items.rs", "items_naming"),
+    ("store/items.rs", "item_create"),
+    ("store/items.rs", "item_edit"),
+    ("store/items.rs", "item_target_check"),
+    ("store/teams.rs", "team_name_in"),
+    ("store/workflow_uses.rs", "use_label_in"),
+    ("store.rs", "role_name_in"),
+    ("tasks/items.rs", "item_create"),
+    ("tasks/items.rs", "item_edit"),
+];
+
+/// The functions a start or a gate reads a Việc through, and the start check: none of them holds the word `assignee` in any case (the old text included).
+const ASSIGNEE_GATE_FNS: [(&str, &str); 11] = [
+    ("store/items.rs", "gate_in"),
+    ("store/items.rs", "item_going"),
+    ("store/items.rs", "item_gate"),
+    ("store/items.rs", "item_gate_of_task"),
+    ("store/items.rs", "item_status_write"),
+    ("store/item_view.rs", "phone_going"),
+    ("store/item_view.rs", "phone_going_in"),
+    ("tasks/items.rs", "item_move_by"),
+    ("tasks/items.rs", "item_close_by"),
+    ("tasks/items.rs", "item_block"),
+    ("tasks.rs", "startable"),
+];
+
+/// How often each file calls each function that reads or builds the typed value (20.7 scan 4); the constructors of the answer are called by the store of the
+/// Việc only, so a call from the engine, whatever it is named, is a finding.
+const ASSIGNEE_CALLERS: [(&str, &[(&str, usize)]); 12] = [
+    ("items_naming", &[("store/teams.rs", 2), ("store/workflow_uses.rs", 2)]),
+    ("team_name_in", &[("store/items.rs", 2)]),
+    ("use_label_in", &[("store/items.rs", 2)]),
+    ("assignee_now", &[("tasks/items.rs", 1)]),
+    ("role_name_in", &[("store/items.rs", 1)]),
+    ("item_target_check", &[("tasks/items.rs", 2)]),
+    ("label_each", &[("tasks/item_view.rs", 2), ("tasks/items.rs", 2)]),
+    ("labelled", &[("tasks/items.rs", 7)]),
+    ("AssigneeNow::agent", &[("store/items.rs", 3)]),
+    ("AssigneeNow::team", &[("store/items.rs", 2)]),
+    ("AssigneeNow::of_use", &[("store/items.rs", 4)]),
+    ("AssigneeNow::unreadable", &[("store/items.rs", 1)]),
+];
+
+/// The files of the start path (20.7 scan 2): the typed value is read in none of them, in any case of the word. The runtime adapters and the files under
+/// `tasks/column_rules/` are in it by their folder.
+const ASSIGNEE_START_PATH: [&str; 14] =
+    ["tasks.rs", "tasks/engine.rs", "tasks/orchestrator.rs", "steprun.rs", "grant.rs", "ceiling.rs", "tasks/column_rules.rs", "tasks/monitors.rs", "plan.rs", "tasks/reactions.rs", "tasks/subtask.rs", "tasks/api.rs", "tasks/phone_ops.rs", "tasks/phone_web.rs"];
+
+/// What the scan of the typed assignee finds wrong in `prod` (production text, path under `host/`, plus `host_proto/item.rs`); empty when clean. Every file,
+/// function and struct the scan names must be there: a thing that was moved or renamed fails the scan, it does not leave it with nothing to read.
+fn assignee_scan_findings(prod: &[(String, String)]) -> Vec<String> {
+    let words = assignee_words();
+    let (typed, columns) = (typed_words(), typed_columns());
+    let mut out = Vec::new();
+    for (path, text) in prod {
+        let lower = text.to_lowercase();
+        // scan 1: the two columns, in the step (`store.rs`, exactly the two lines of it) and in the store of the Việc
+        let (kind_col, id_col) = (lower.matches("assignee_kind").count(), lower.matches("assignee_id").count());
+        if path == "store.rs" {
+            if (kind_col, id_col) != (1, 1) {
+                out.push(format!("store.rs names the columns of the typed assignee {kind_col} and {id_col} times, not in the two lines of the step"));
+            }
+        } else if (kind_col + id_col > 0) && path != "store/items.rs" {
+            out.push(format!("{path} names a column of the typed assignee"));
+        }
+        // scan 1: the answer key, the types and the store functions only in their own files (the refusal type is re-exported by `store.rs`, the guard is
+        // called from the two bridges' delete functions)
+        for w in words.iter().filter(|w| has_word(text, w)) {
+            let ok: &[&str] = if w == "items_naming" {
+                &["store/items.rs", "store/teams.rs", "store/workflow_uses.rs"]
+            } else if w == "TargetOff" {
+                &["tasks/items.rs", "store/items.rs", "store.rs"]
+            } else {
+                &["tasks/items.rs", "store/items.rs", "host_proto/item.rs"]
+            };
+            if !ok.contains(&path.as_str()) {
+                out.push(format!("{path} names {w}"));
+            }
+        }
+        // scan 2: the start path reads none of it, in any case of the word
+        if (ASSIGNEE_START_PATH.contains(&path.as_str()) || path.starts_with("runtime/") || path.starts_with("tasks/column_rules/")) && lower.contains("assignee") {
+            out.push(format!("{path} is on the start path and holds `assignee`"));
+        }
+    }
+    // everything below reads a named file: it must be in the tree
+    let find = |p: &str| prod.iter().find(|(q, _)| q == p).map(|(_, t)| t.as_str());
+    let named: std::collections::BTreeSet<&str> = ASSIGNEE_START_PATH
+        .iter()
+        .copied()
+        .chain(["monitor_parse.rs"])
+        .chain(ASSIGNEE_PINS.iter().map(|(f, _)| *f))
+        .chain(ASSIGNEE_FNS.iter().map(|(f, _)| *f))
+        .chain(ASSIGNEE_GATE_FNS.iter().map(|(f, _)| *f))
+        .collect();
+    for f in named.iter().filter(|f| find(f).is_none()) {
+        out.push(format!("{f} is not in the tree the scan reads"));
+    }
+    // scan 1: in the three files that may hold the value, only the pinned functions do, each pinned name is defined once, and each pin is still in use
+    for (file, pinned) in ASSIGNEE_PINS {
+        let Some(text) = find(file) else { continue };
+        let holding = fns_holding(text, &typed, &columns);
+        for f in holding.iter().filter(|f| !pinned.contains(&f.as_str())) {
+            out.push(format!("{file}: fn {f} holds the typed assignee and is not pinned"));
+        }
+        for f in pinned {
+            if !holding.contains(*f) {
+                out.push(format!("{file}: the pin of fn {f} is stale"));
+            }
+            if let Err(why) = fn_once(text, f) {
+                out.push(format!("{file}: the pin of {why}"));
+            }
+        }
+    }
+    // the one older exception: the two JSON keys of a tracker's answer, pinned by count
+    if let Some(t) = find("monitor_parse.rs")
+        && (t.matches("\"assignee\"").count() != 2 || t.to_lowercase().matches("assignee").count() != 2)
+    {
+        out.push("monitor_parse.rs holds other than the two `\"assignee\"` keys of the tracker's answer".to_string());
+    }
+    if let Some(t) = find("store/items.rs") {
+        // `ItemGate`, the Việc a start check reads, has no such field
+        match t.split("struct ItemGate").nth(1).and_then(|t| t.split("\n}").next()) {
+            None => out.push("store/items.rs has no `struct ItemGate`".to_string()),
+            Some(g) if g.to_lowercase().contains("assignee") => out.push("ItemGate holds the assignee".to_string()),
+            Some(_) => {}
+        }
+        // the Đội is read only through one function that answers whether it exists: no lead and no member
+        for field in ["lead", "mem\u{62}ers"] {
+            if has_field(t, field) {
+                out.push(format!("store/items.rs reads `.{field}`"));
+            }
+        }
+    }
+    // scan 3: what the functions of the typed assignee call, and what the gate functions name
+    for (file, name) in ASSIGNEE_FNS {
+        let Some(text) = find(file) else { continue };
+        match fn_once(text, name) {
+            Err(why) => out.push(format!("{file}: {why}")),
+            Ok(body) => out.extend(ASSIGNEE_NO_START.iter().filter(|w| body.contains(**w)).map(|w| format!("{file}: {name} holds {w}"))),
+        }
+    }
+    for (file, name) in ASSIGNEE_GATE_FNS {
+        let Some(text) = find(file) else { continue };
+        match fn_once(text, name) {
+            Err(why) => out.push(format!("{file}: {why}")),
+            Ok(body) if body.to_lowercase().contains("assignee") => out.push(format!("{file}: {name} holds `assignee`")),
+            Ok(_) => {}
+        }
+    }
+    // scan 4: the callers of the functions that read or build the value
+    for (name, want) in ASSIGNEE_CALLERS {
+        let mut got = production_callers(prod, name);
+        got.sort();
+        let want: Vec<(String, usize)> = want.iter().map(|(p, n)| (p.to_string(), *n)).collect();
+        if got != want {
+            out.push(format!("the callers of {name} are {got:?}, not {want:?}"));
+        }
+    }
+    out
+}
+
+/// Each file with the `DELETE FROM` of the tables a Việc may name (the Role is a record of `agent_defs`) or a table given as a `format!` argument, and how
+/// many times, white space and case aside; sorted.
+fn delete_sites(prod: &[(String, String)]) -> Vec<(String, String, usize)> {
+    let mut out = Vec::new();
+    for (path, text) in prod {
+        let flat = text.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ").replace(['"', '`'], "");
+        for pat in delete_patterns() {
+            let n = flat.matches(pat.as_str()).count();
+            if n > 0 {
+                out.push((path.clone(), pat, n));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The statements `delete_sites` counts (the dot keeps each from being SQL on a table in this file, which the scans of the records read too).
+fn delete_patterns() -> Vec<String> {
+    ["delete from agent_d.efs", "delete from t.eams", "delete from workflow_u.ses", "delete from {"].iter().map(|w| w.replace('.', "")).collect()
+}
+
+/// The deletes, as the code has them: one for each record, in the file of the record, and the one that takes a table name (the rows of a run).
+fn assignee_deletes() -> Vec<(String, String, usize)> {
+    let p = delete_patterns();
+    vec![("store.rs".into(), p[3].clone(), 1), ("store/agent_defs.rs".into(), p[0].clone(), 1), ("store/teams.rs".into(), p[1].clone(), 1), ("store/workflow_uses.rs".into(), p[2].clone(), 1)]
+}
+
+#[test]
+fn the_typed_assignee_is_named_only_by_its_files_read_by_no_start_path_and_calls_no_start() {
+    let prod = assignee_tree();
+    // the cut hides no function: each anchor is in the production text of its file
+    for (path, anchor) in [("tasks.rs", "fn startable"), ("tasks/column_rules.rs", "fn column_trigger"), ("tasks/engine.rs", "fn wfrun_start_in"), ("tasks/items.rs", "fn item_create"), ("store/items.rs", "fn target_in")] {
+        let text = &prod.iter().find(|(p, _)| p == path).unwrap_or_else(|| panic!("{path}")).1;
+        assert!(text.contains(anchor), "the cut of {path} hides `{anchor}`");
+    }
+    // scan 2 judges a file only when it is in `prod`: each file it names is there, so the scan cannot pass for want of a file
+    for path in ASSIGNEE_START_PATH.iter().chain(["monitor_parse.rs"].iter()) {
+        assert!(prod.iter().any(|(p, _)| p == path), "the scan of the start path does not see {path}");
+    }
+    assert_eq!(assignee_scan_findings(&prod), Vec::<String>::new());
+    assert_eq!(delete_sites(&prod), assignee_deletes(), "the deletes on the records a Việc may name");
+    // the engine makes the deciders it made before: `the_use_records_are_named_read_and_written_only_by_their_own_files_and_hold_no_decision_call` pins the counts
+}
+
+/// The tree with one change: `text` appended to the file `path` (a file that is not there is made), or a line put into the body of the function `at`.
+fn changed(prod: &[(String, String)], path: &str, at: Option<&str>, text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = prod.to_vec();
+    match out.iter_mut().find(|(p, _)| p == path) {
+        None => out.push((path.to_string(), text.to_string())),
+        Some((_, t)) => match at {
+            None => *t = format!("{t}\n{text}"),
+            Some(f) => {
+                let spans = fn_spans(t);
+                let (_, a, _) = spans.iter().find(|(n, _, _)| n == f).unwrap_or_else(|| panic!("no fn {f} in {path}"));
+                let mut lines: Vec<String> = t.lines().map(String::from).collect();
+                lines.insert(a + 1, text.to_string());
+                *t = lines.join("\n");
+            }
+        },
+    }
+    out
+}
+
+/// The scan is only worth its name if it fails on an offending line: each case feeds it the real tree with one change, and the scan must say what it is.
+#[test]
+fn the_assignee_scan_catches_a_fake_offending_line_of_each_kind() {
+    let word = |a: &str, b: &str| [a, b].concat();
+    let prod = assignee_tree();
+    assert_eq!(assignee_scan_findings(&prod), Vec::<String>::new(), "the real tree is clean");
+    assert_eq!(assignee_scan_findings(&changed(&prod, "tasks/other.rs", None, &format!("let x = 1; // an {} of the department, and {}s", word("assign", "eeing"), word("item", "_naming_x")))), Vec::<String>::new(), "prose passes");
+    let team = ["Te", "am"].concat();
+    let column = word("assignee_", "kind");
+    // (what, the changed tree, how many findings, a word of one of them)
+    #[allow(clippy::type_complexity)]
+    let cases: Vec<(&str, Vec<(String, String)>, usize, &str)> = vec![
+        ("a column outside", changed(&prod, "tasks/other.rs", None, &format!("let q = \"{column}\";")), 1, "names a column"),
+        ("the other column, in upper case", changed(&prod, "tasks/other.rs", None, &format!("let q = \"{}\";", word("ASSIGNEE_", "ID"))), 1, "names a column"),
+        ("the columns in `store.rs` beyond the step", changed(&prod, "store.rs", None, &format!("let q = \"SELECT {column} FROM work_items\";")), 1, "not in the two lines"),
+        ("the answer key outside", changed(&prod, "tasks/item_view.rs", None, &format!("let n = i.{};", word("assignee_", "target"))), 1, "names assignee_target"),
+        ("a type outside", changed(&prod, "tasks/item_view.rs", None, &format!("let n: {};", word("Assignee", "Now"))), 1, "names AssigneeNow"),
+        ("the guard outside its three files", changed(&prod, "tasks/items.rs", None, &format!("{}(c, x);", word("items_", "naming"))), 2, "names items_naming"),
+        ("the refusal type in a bridge", changed(&prod, "store/teams.rs", None, &format!("let o: {};", word("Target", "Off"))), 1, "names TargetOff"),
+        // the start path: a field, a destructuring, an enum word, a type
+        ("the field on the start path", changed(&prod, "tasks/engine.rs", None, "let n = i.assignee;"), 1, "start path"),
+        ("a destructuring on the start path", changed(&prod, "tasks/engine.rs", None, &format!("let WorkItem {{ {}, .. }} = it;", word("assignee_", "target"))), 2, "start path"),
+        ("an enum word on the start path", changed(&prod, "tasks/engine.rs", None, &format!("let k = {}::{team};", word("Assignee", "Kind"))), 2, "start path"),
+        ("the typed value on the column rules path", changed(&prod, "tasks/column_rules/mod2.rs", None, "let n = i.Assignee;"), 1, "start path"),
+        ("a read in a runtime adapter", changed(&prod, "runtime/claude/mod.rs", None, "let n = i.Assignee;"), 1, "start path"),
+        ("a third key of the tracker", changed(&prod, "monitor_parse.rs", None, "n[\"assignee\"][\"c\"];"), 1, "monitor_parse.rs"),
+        ("the field in the gate", prod.iter().map(|(p, t)| (p.clone(), if p == "store/items.rs" { t.replacen("pub has_repo: bool,", "pub has_repo: bool,\n    pub assignee: u8,", 1) } else { t.clone() })).collect(), 1, "ItemGate"),
+        ("a lead read", changed(&prod, "store/items.rs", None, "let l = t.lead;"), 1, "`.lead`"),
+        // a method of another type with the name of a pin borrows no pin, and the constructors of the answer are called by the store of the Việc only
+        ("a method with the name of a pin, called from the engine", changed(&prod, "host_proto/item.rs", None, &format!("impl WorkItem {{\n    pub fn team(&self) -> Option<&str> {{\n        self.{}.as_ref().and_then(|t| t.id.as_deref())\n    }}\n}}", word("assignee_", "target"))), 1, "fn team is defined 2 times"),
+        ("a pinned name defined twice in the store", changed(&prod, "store/items.rs", None, &format!("fn raw(c: u8) {{ let q = \"{column}\"; }}")), 1, "fn raw is defined 2 times"),
+        ("a constructor of the answer called from the command file", changed(&prod, "tasks/items.rs", None, &format!("let n = {}::agent(i, None);", word("Assignee", "Now"))), 1, "callers of AssigneeNow::agent"),
+        // a function that is not pinned: a neutral name does not hide it, whatever it reads through
+        ("a neutral helper that reads a row through the SELECT constant and its pair", changed(&prod, "store/items.rs", None, &format!("fn who(c: &Connection, id: &str) -> Option<{}> {{\n    c.query_row(&format!(\"{{{}}} WHERE id = ?1\", ), [id], raw).ok()?.pair\n}}", word("Pa", "ir"), word("SEL", "ECT"))), 1, "fn who"),
+        ("a neutral helper that selects a column in capitals", changed(&prod, "store/items.rs", None, &format!("fn whom(c: &Connection) {{ let q = \"SELECT {} FROM work_items\"; }}", word("ASSIGNEE_", "ID"))), 1, "fn whom"),
+        ("a file the scan names is gone", prod.iter().filter(|(p, _)| p != "store/item_view.rs").cloned().collect(), 1, "store/item_view.rs is not in the tree"),
+        ("the gate struct is gone", prod.iter().map(|(p, t)| (p.clone(), if p == "store/items.rs" { t.replace("struct ItemGate", "struct ItemGat") } else { t.clone() })).collect(), 1, "no `struct ItemGate`"),
+        // a function that is not pinned: a neutral name does not hide it
+        ("a neutral helper of the store that reads a column", changed(&prod, "store/items.rs", None, &format!("fn neutral(c: u8) {{ let q = \"{column}\"; }}")), 1, "fn neutral"),
+        ("a neutral method of `WorkItem` in the wire file that reads the answer key", changed(&prod, "host_proto/item.rs", None, &format!("impl WorkItem {{\n    pub fn neutral_name(&self) -> bool {{\n        self.{}.is_some()\n    }}\n}}", word("assignee_", "target"))), 1, "fn neutral_name"),
+        ("a neutral function of the command file that reads the answer key", changed(&prod, "tasks/items.rs", None, &format!("fn neutral(i: &WorkItem) -> bool {{\n    i.{}.is_some()\n}}", word("assignee_", "target"))), 1, "fn neutral"),
+        ("a pinned function renamed (a stale pin, and a function that is not pinned)", prod.iter().map(|(p, t)| (p.clone(), if p == "store/items.rs" { t.replacen("fn pair_of(", "fn pair_off(", 1) } else { t.clone() })).collect(), 3, "stale"),
+        // a gate function and a start check
+        ("the old text read in the gate", changed(&prod, "store/items.rs", Some("item_gate"), "let a = row.assignee;"), 1, "item_gate"),
+        ("a read in the move", changed(&prod, "tasks/items.rs", Some("item_move_by"), &format!("self.{}(x);", word("assignee_", "now"))), 3, "item_move_by"),
+        ("a read in the start check", changed(&prod, "tasks.rs", Some("startable"), "let a = x.assignee;"), 2, "startable"),
+        // a start or a decision in a function of the feature
+        ("a start in a function of the feature", changed(&prod, "store/items.rs", Some("target_in"), "self.wfrun_start(x);"), 1, "target_in holds wfrun_start"),
+        ("a column trigger in the write", changed(&prod, "tasks/items.rs", Some("item_create"), "self.column_trigger(x);"), 1, "item_create holds column_trigger("),
+        ("a column trigger in the edit", changed(&prod, "tasks/items.rs", Some("item_edit"), "self.column_trigger(x);"), 1, "item_edit holds column_trigger("),
+        ("a decision in a bridge", changed(&prod, "store/teams.rs", Some("team_name_in"), "rule_approve(x);"), 1, "team_name_in holds _approve("),
+        // a missing anchor fails, it is not skipped
+        ("a function the scan names is gone", changed(&prod, "store/items.rs", Some("target_in"), "// x").iter().map(|(p, t)| (p.clone(), if p == "store/items.rs" { t.replace("fn target_in(", "fn target_inn(") } else { t.clone() })).collect(), 4, "fn target_in is missing"),
+        // the deletes are pinned by count
+        ("a delete of a team beyond its function", changed(&prod, "tasks/other.rs", None, &["c.execute(\"DELETE  FROM\n  te", "ams WHERE id = ?1\", []);"].concat()), 0, ""),
+    ];
+    let mut wrong: Vec<String> = vec![];
+    for (what, tree, n, needle) in cases {
+        let found = assignee_scan_findings(&tree);
+        if what.starts_with("a delete") {
+            assert_ne!(delete_sites(&tree), delete_sites(&prod), "{what}");
+            continue;
+        }
+        if found.len() != n || !found.iter().any(|f| f.contains(needle)) {
+            wrong.push(format!("{what}: wanted {n} with `{needle}`: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // the same names in the files that may hold them pass
+    assert!(assignee_scan_findings(&changed(&prod, "tasks/other.rs", None, "n[\"displayName\"]; // the text of the old field is `assignee`")).is_empty());
+    // the cut: a file with a test module passes through `production`, which the scan reads
+    let offending = format!("let q = \"{column}\";");
+    let through = |text: String| {
+        let mut tree = prod.clone();
+        tree.extend(production(&[("tasks/other.rs".to_string(), text)]));
+        assignee_scan_findings(&tree)
+    };
+    assert_eq!(through(format!("#[cfg(test)]\nmod x;\n{offending}")).len(), 1, "a one-line declaration does not hide the rest of the file");
+    assert_eq!(through(format!("#[cfg(test)]\nmod t {{\n    {offending}\n}}\nfn kept() {{}}")).len(), 0, "an inline test module is cut");
+    assert_eq!(through(format!("#[cfg(test)]\nmod t {{\n    let r = r#\"\n}}\n    \"#;\n    {offending}\n}}\n{offending}")).len(), 1, "a `}}` at the start of a line inside the module does not close it, and the code after it is read");
 }

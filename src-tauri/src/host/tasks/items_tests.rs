@@ -115,6 +115,7 @@ fn make(r: &Rig, status: Option<ItemStatus>, repo: bool) -> WorkItem {
         assignee: None,
         source: None,
         repo: repo.then(|| r.repo.to_string_lossy().into_owned()),
+        assignee_target: None,
     };
     r.t.item_create(&new, &r.desk).unwrap()
 }
@@ -1418,6 +1419,80 @@ fn a_start_that_names_a_viec_waits_for_the_start_lock_and_looks_again_once_it_ha
     };
     assert_eq!(answer.unwrap_err().code, ErrorCode::Forbidden);
     assert_eq!(made(&r), before, "a removed key does not write");
+}
+
+/// AC173 (V2-5): only the proven Desktop sets a typed assignee. Every decider of the closed list is refused with `Forbidden` on a typed create and a
+/// typed edit and writes nothing; a Desktop that is not accepted now is refused; a Desktop key removed while the edit waited for the start lock writes
+/// nothing. The target is an agent, which is the one a decider such as `agent:<id>` could be taken for.
+#[test]
+fn only_the_proven_desktop_sets_a_typed_assignee_and_a_key_removed_during_the_wait_writes_nothing() {
+    let r = rig("typed-only-desktop");
+    r.t.role_save(&Role { id: "dev".into(), name: "dev".into(), instruction: "You are dev.".into(), ..Default::default() }).unwrap();
+    let limits = AgentLimits {
+        runtime: "fake".into(),
+        ceiling: AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec![] },
+        budget: AgentBudget { max_seconds: Some(600), ..Default::default() },
+    };
+    r.t.agent_def_save(&AgentDefSave { role: "dev".into(), version: 0, limits, notes: AgentNotes::default() }, &r.desk).unwrap();
+    let version = r.t.agent_def_list(&r.desk).unwrap().agents[0].version;
+    r.t.agent_def_move(&AgentDefMove { role: "dev".into(), version, to: AgentState::Available }, &r.desk).unwrap();
+    let target = AssigneeRef { kind: AssigneeKind::Agent, id: "dev".into() };
+    let it = at(&r, ItemStatus::Todo);
+    let rows = |r: &Rig| -> Vec<String> {
+        let c = db(r);
+        let mut st = c.prepare("SELECT id || '|' || COALESCE(assignee, '~') || '|' || COALESCE(assignee_kind, '~') || '|' || COALESCE(assignee_id, '~') || '|' || rev FROM work_items ORDER BY id").unwrap();
+        st.query_map([], |x| x.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect()
+    };
+    let before = rows(&r);
+    let create = |d: &ItemDecider| {
+        let a = ItemCreate { title: "Typed".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: Some(target.clone()) };
+        r.t.item_create(&a, d)
+    };
+    let edit = |d: &ItemDecider| r.t.item_edit(&ItemEdit { id: it.id.clone(), assignee_target: Some(target.clone()), ..Default::default() }, d);
+    let phone = r.t.store.phone_device_add("Pixel 7", "hash-typed").unwrap();
+    let mut callers: Vec<(String, String)> = NOT_DESKTOP.iter().map(|b| (b.to_string(), r.desk.id().to_string())).collect();
+    callers.push((format!("phone:{}", phone.id), phone.id.clone()));
+    callers.push(("desktop".into(), "ab".repeat(32)));
+    // an agent definition id and the lead or a member of an Đội, as a decider
+    for by in ["dev", "lead:dev", "agent:dev", "lead:tm-1", "agent:qa"] {
+        callers.push((by.into(), r.desk.id().to_string()));
+        callers.push((by.into(), by.into()));
+    }
+    for (by, id) in &callers {
+        let d = ItemDecider::raw(by, id);
+        assert_eq!(create(&d).unwrap_err().code, ErrorCode::Forbidden, "create by {by:?} id {id:?}");
+        assert_eq!(edit(&d).unwrap_err().code, ErrorCode::Forbidden, "edit by {by:?} id {id:?}");
+    }
+    assert_eq!(rows(&r), before, "no decider but the proven Desktop wrote anything");
+    // the Desktop does
+    assert!(edit(&r.desk).is_ok());
+    assert_ne!(rows(&r), before);
+    // a Desktop key removed while the edit waited for the start lock writes nothing
+    let after = rows(&r);
+    let other = at(&r, ItemStatus::Todo);
+    let guard = r.t.starting.lock().unwrap_or_else(|e| e.into_inner());
+    let (t, desk, id, tg) = (r.t.clone(), ItemDecider::raw("desktop", r.desk.id()), other.id.clone(), target.clone());
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(t.item_edit(&ItemEdit { id, assignee_target: Some(tg), ..Default::default() }, &desk));
+    });
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the edit waited for the lock");
+    let second = crate::host_proto::proof::DesktopKey::ensure(&r.d.join("other-desktop"), "local").unwrap();
+    let nonce = crate::host_proto::proof::new_nonce().unwrap();
+    let proof = crate::host_proto::DesktopProve { public_key: second.public(), signature: second.sign(&nonce), label: "other".into() };
+    assert_eq!(crate::host::desktops::prove(&r.d, &nonce, &proof), Ok(false));
+    crate::host::desktops::accept(&r.d, &second.public()).unwrap();
+    let key = crate::host_proto::proof::DesktopKey::load(&r.d, "local").unwrap().unwrap();
+    crate::host::desktops::remove(&r.d, &key.public()).unwrap();
+    let was = rows(&r);
+    drop(guard);
+    let Ok(answer) = rx.recv_timeout(Duration::from_secs(10)) else {
+        std::mem::forget(r);
+        panic!("the edit did not go on once the lock was let go");
+    };
+    assert_eq!(answer.unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(rows(&r), was, "a removed key writes nothing");
+    assert_eq!(was.len(), after.len() + 1, "(the Việc made for it is the only change since)");
 }
 
 // ---- V1-6: what a phone may not close over (D14) ----

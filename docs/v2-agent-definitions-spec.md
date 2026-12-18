@@ -3470,3 +3470,14 @@ Each claim was checked against the code (read only). Every one holds, except the
 | C14 | Stale line references | Holds. `host/tests.rs` lines are now 1877, 2879-2880 and 3155; the `fenced` mask is `masked` at `engine_tests.rs:2381` | 20.9, 20.10, 20.11 |
 
 **The sentence on the read of target states, restated for the new place:** where an answer is built (`label_each`), the distinct pairs of the page are resolved once each, under one connection lock, by `assignee_now`, which cannot fail. C4's count (`trace_v2` on that call) and C9's map key (`as_str()`) both fit it.
+
+### 20.15 As built (EM, 2026-12-19, after the build reviews)
+
+- **AC166:** the tombstone cap only refuses (`Full`) and deletes nothing, so it is not run as a delete; the production `DELETE FROM agent_defs|teams|workflow_uses` sites are pinned by count in the AC172 scan instead. 20.10 reads so.
+- **AC179 and AC181:** the typed half of AC179 (`host/tests.rs`) and the `teams` + `workflow_uses` host of AC181 (`pty_host.rs`) are new tests beside the named ones; AC181 is also added to `a_new_desktop_against_an_old_host_keeps_working`. 20.11 reads so.
+- **AC182:** `step_30` in `store/items.rs` reads the title by SQL, because `item_get` now reads the step-37 columns; the old test is otherwise unedited.
+- **AC171:** compares the Grant, snapshot, settings and runtime request; it does not use `masked` (private to `engine_tests`).
+- **AC172:** the scan cut closes an inline test module at a `}` line not followed by an indented line (not by counting braces); about 27 self-test cases; a function that holds the typed value and is not pinned is a finding.
+- **An unreadable use row** answers `kind`, `id` and `unreadable` (as 20.3 says).
+- **Not run:** `cargo fmt --check` (the `rustfmt` component is not installed here), `tests/host_process.rs`, e2e, Windows and Linux (CI).
+- **After the delta review (2026-12-19):** the AC172 scan now also needs each pinned name defined exactly once in its file, pins the callers of the four `AssigneeNow` constructors to `store/items.rs`, matches the column words case-insensitively and bans `{SELECT}`, `Pair` and `.pair` outside the pinned functions, accepts `} // mod x` at the end of a test module and panics when the cut span holds a column-0 `fn`, `impl` or `pub` line, and fails (does not skip) when a listed file, function or `struct ItemGate` is missing. An unreadable record of any of the three kinds answers its kind and id with `unreadable`. The scan is a tripwire, not a proof: three review rounds each found a new way round it, and the EM (advisor, on the PM's delegation) stopped the loop here. A future reader of `assignee_target` on a start path must be caught in review, not only by the scan.

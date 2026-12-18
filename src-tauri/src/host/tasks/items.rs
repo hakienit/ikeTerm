@@ -14,7 +14,8 @@
 //! from `item.get`): the host passes it on as the task's text and builds nothing from it.
 use super::*;
 use crate::host::audit::Class;
-use crate::host::store::{clean_url, ItemChange, ItemGate, Linked, NewItem, StatusWrite};
+use std::collections::BTreeSet;
+use crate::host::store::{clean_url, ItemChange, ItemGate, Linked, NewItem, StatusWrite, TargetOff};
 use crate::lang::tr;
 use serde::Serialize;
 use std::path::Path;
@@ -71,7 +72,6 @@ const TITLE_MAX: usize = 200;
 const TEXT_MAX: usize = 16 * 1024;
 const LABELS_MAX: usize = 20;
 const LABEL_MAX: usize = 40;
-const ASSIGNEE_MAX: usize = 80;
 const REASON_MAX: usize = 200;
 const TRACKER_MAX: usize = 32;
 const KEY_MAX: usize = 64;
@@ -83,6 +83,40 @@ fn invalid(vi: &str, en: &str) -> ErrorBody {
 
 fn changed() -> ErrorBody {
     err(ErrorCode::Exists, tr("Việc đã đổi; hãy xem lại", "the Việc changed; look again"))
+}
+
+/// A delete of an Đội or a use that a Việc's typed assignee still names (V2-5, Q24): the one text both delete commands answer.
+pub(super) fn still_assigned() -> ErrorBody {
+    err(ErrorCode::Exists, tr("còn Việc giao cho mục này; hãy gỡ người nhận của các Việc đó trước", "a Việc is still assigned to this; clear its assignee first"))
+}
+
+/// The words of a typed assignee that is not to be set (V2-5, 19.3): a record that is not there is `NotFound`, one that is there and cannot be used is
+/// `InvalidArgs`. They name the kind and no id, name or state.
+fn target_off(off: TargetOff) -> ErrorBody {
+    match off {
+        TargetOff::NoAgent => err(ErrorCode::NotFound, tr("không có agent này", "there is no such agent")),
+        TargetOff::AgentOff => invalid("agent chưa Sẵn sàng; hãy chọn agent khác", "this agent is not available; choose another"),
+        TargetOff::NoTeam => err(ErrorCode::NotFound, tr("không có Đội này", "there is no such Đội")),
+        TargetOff::NoUse => err(ErrorCode::NotFound, tr("không có cách dùng quy trình này", "there is no such use")),
+        TargetOff::UseOff => invalid("quy trình của cách dùng này không còn dùng được", "the workflow of this use cannot be used"),
+    }
+}
+
+/// A store error of a write that holds a typed assignee: one of the five fixed texts of `TargetOff` read back by equality, else the store's own.
+fn write_error(e: String) -> ErrorBody {
+    TargetOff::from_text(&e).map_or_else(|| from_store(e), target_off)
+}
+
+fn target_shape(t: &AssigneeRef) -> Result<AssigneeRef, ErrorBody> {
+    if t.shape() {
+        Ok(t.clone())
+    } else {
+        Err(invalid("người nhận có kiểu không đúng dạng", "the typed assignee is not well formed"))
+    }
+}
+
+fn both_set() -> ErrorBody {
+    invalid("đặt người nhận bằng tên hoặc bằng mục có kiểu, không cùng lúc", "set the assignee as a name or as a typed target, not both")
 }
 
 fn not_allowed() -> ErrorBody {
@@ -173,19 +207,24 @@ fn without_text(mut i: WorkItem) -> WorkItem {
     i
 }
 
-/// The repo id, computed on read from the repo (a few file reads): never inside the store, which holds its mutex while it works, and never
-/// while the start lock is held.
-fn labelled(mut i: WorkItem) -> WorkItem {
-    i.repo_id = i.repo.as_deref().and_then(|p| crate::host::repoid::repo_id(Path::new(p)));
-    i
+/// Tests: a function that runs between the pre-check of a typed assignee and the write that checks it again (V2-5, AC161). Nothing else is kept.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct ItemsState {
+    after_check: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
-/// `labelled` for a page, whatever shape its Việc sit in (a list, a card): one `repo_id` is read for each distinct repo of the page, not one for
-/// each Việc. Never inside the store's mutex.
-pub(super) fn label_each<'a>(items: impl Iterator<Item = &'a mut WorkItem>) {
-    let mut seen: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
-    for i in items {
-        i.repo_id = i.repo.as_ref().and_then(|p| seen.entry(p.clone()).or_insert_with(|| crate::host::repoid::repo_id(Path::new(p))).clone());
+#[cfg(test)]
+impl ItemsState {
+    pub(super) fn set_after_check(&self, f: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self.after_check.lock().unwrap_or_else(|e| e.into_inner()) = f;
+    }
+
+    fn run_after_check(&self) {
+        let f = self.after_check.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(f) = f {
+            f();
+        }
     }
 }
 
@@ -213,6 +252,34 @@ pub(super) fn cut_page<T: Serialize>(items: Vec<T>, max: usize) -> (Vec<T>, bool
 }
 
 impl Tasks {
+    /// `label_each` for one Việc.
+    fn labelled(&self, mut i: WorkItem) -> WorkItem {
+        self.label_each(std::iter::once(&mut i));
+        i
+    }
+
+    /// What an answer of Việc adds to the stored row, for a page whatever shape its Việc sit in (a list, a card). The repo id is computed on read from the
+    /// repo (a few file reads): one for each distinct repo of the page. The typed assignee is what the store finds now, each distinct target read once,
+    /// in one hold of the store's connection (V2-5, 20.6). Never inside the store's mutex, and never while the start lock is held.
+    pub(super) fn label_each<'a>(&self, items: impl Iterator<Item = &'a mut WorkItem>) {
+        let mut items: Vec<&mut WorkItem> = items.collect();
+        let mut seen: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+        for i in items.iter_mut() {
+            i.repo_id = i.repo.as_ref().and_then(|p| seen.entry(p.clone()).or_insert_with(|| crate::host::repoid::repo_id(Path::new(p))).clone());
+        }
+        let key = |i: &WorkItem| i.assignee_target.as_ref().and_then(|t| Some((t.kind?.as_str().to_string(), t.id.clone()?)));
+        let pairs: BTreeSet<(String, String)> = items.iter().filter_map(|i| key(i)).collect();
+        if pairs.is_empty() {
+            return;
+        }
+        let now = self.store.assignee_now(&pairs);
+        for i in items.iter_mut() {
+            if let Some(n) = key(i).and_then(|k| now.get(&k)) {
+                i.assignee_target = Some(n.clone());
+            }
+        }
+    }
+
     /// Who may change a Việc. The Desktop passes only when its id is the fingerprint of a key `desktops.json` lists as accepted now (a key
     /// removed since the connection proved it loses its right at the next command); `phone:<id>` passes only where `phone` is true, and only
     /// when `<id>` is the id in `by` and is a device paired now. Everything else is refused: a rule, an extension, a plan, the chat, an API
@@ -261,6 +328,10 @@ impl Tasks {
             Some(ItemStatus::Todo) => ItemStatus::Todo,
             Some(_) => return Err(invalid("một Việc mới ở Chờ xếp hoặc Chưa giao", "a new Việc is in Chờ xếp or Chưa giao")),
         };
+        if a.assignee_target.is_some() && a.assignee.is_some() {
+            return Err(both_set());
+        }
+        let target = a.assignee_target.as_ref().map(target_shape).transpose()?;
         if let Some(p) = &a.parent {
             id_ok(p)?;
         }
@@ -276,11 +347,20 @@ impl Tasks {
             assignee: a.assignee.as_deref().map(|x| line(x, ASSIGNEE_MAX, "người nhận dài 1 đến 80 ký tự", "the assignee is 1 to 80 characters")).transpose()?,
             source: a.source.as_ref().map(source).transpose()?,
             repo: a.repo.as_deref().map(repo).transpose()?,
+            target,
         };
+        // the check with no write comes before the key is asked; the store checks again in its transaction, which is the authority
+        if let Some(t) = &new.target
+            && let Some(off) = self.store.item_target_check(None, t).map_err(from_store)?
+        {
+            return Err(target_off(off));
+        }
+        #[cfg(test)]
+        self.items.run_after_check();
         let s = self.audit_signer(Class::Refused)?;
         // the key store may have waited: a Desktop key removed meanwhile writes nothing
         self.item_check(by, false)?;
-        let item = labelled(self.store.item_create(&new, by.by(), by.id(), &s).map_err(from_store)?);
+        let item = self.labelled(self.store.item_create(&new, by.by(), by.id(), &s).map_err(write_error)?);
         self.audit_flush(&s);
         self.item_event("item.created", &item.id, json!({ "item": item.id, "status": item.status, "rev": item.rev, "decidedBy": item.decided_by }));
         Ok(item)
@@ -289,7 +369,7 @@ impl Tasks {
     pub fn item_get(&self, id: &str, by: &ItemDecider) -> Result<WorkItem, ErrorBody> {
         self.item_check(by, false)?;
         id_ok(id)?;
-        self.store.item_get(id).map_err(from_store)?.map(labelled).ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))
+        self.store.item_get(id).map_err(from_store)?.map(|i| self.labelled(i)).ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))
     }
 
     /// A page of Việc, newest change first, without the description and the criteria (one answer is one frame; `item.get` has them). The limit
@@ -298,7 +378,7 @@ impl Tasks {
         self.item_check(by, false)?;
         let items = self.store.item_list(a.status, a.parent.as_deref(), a.limit.unwrap_or(50).clamp(1, 200), a.before.as_deref()).map_err(from_store)?;
         let mut items: Vec<WorkItem> = items.into_iter().map(without_text).collect();
-        label_each(items.iter_mut());
+        self.label_each(items.iter_mut());
         let (items, cut) = cut_page(items, PAGE_BYTES);
         let next = if cut { items.last().map(|l| l.id.clone()) } else { None };
         Ok((items, next))
@@ -323,6 +403,14 @@ impl Tasks {
                 "repo" if a.repo.is_none() => (repo_, ch.repo) = (true, Some(None)),
                 _ => return Err(invalid("chỉ xóa được parent, assignee, source hoặc repo, và không cùng lúc đặt giá trị", "only parent, assignee, source or repo can be cleared, and not while setting it")),
             }
+        }
+        // V2-5: the typed target and the text are not set together, and a clear of the text beside a target is the same two ways at once
+        if let Some(t) = &a.assignee_target {
+            if a.assignee.is_some() || ch.assignee.is_some() {
+                return Err(both_set());
+            }
+            ch.target = Some(target_shape(t)?);
+            assignee = true;
         }
         if let Some(t) = &a.title {
             ch.title = Some(title(t)?);
@@ -379,13 +467,21 @@ impl Tasks {
         self.item_check(by, false)?;
         id_ok(&a.id)?;
         let (ch, fields) = Self::edit_change(a)?;
+        // a target the Việc holds already is not checked again (AC160); the store checks a new one again in its transaction
+        if let Some(t) = &ch.target
+            && let Some(off) = self.store.item_target_check(Some(&a.id), t).map_err(from_store)?
+        {
+            return Err(target_off(off));
+        }
+        #[cfg(test)]
+        self.items.run_after_check();
         // only an edit that sets or clears the repo is a decision (A change of where a start may work), so only it needs the key
         let s = if ch.repo.is_some() { Some(self.audit_signer(Class::Refused)?) } else { None };
-        let item = self.under_start_lock(by, false, || self.store.item_edit(&a.id, &ch, by.by(), by.id(), s.as_ref()).map_err(from_store)?.ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))))?;
+        let item = self.under_start_lock(by, false, || self.store.item_edit(&a.id, &ch, by.by(), by.id(), s.as_ref()).map_err(write_error)?.ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc"))))?;
         if let Some(s) = &s {
             self.audit_flush(s);
         }
-        let item = labelled(item);
+        let item = self.labelled(item);
         if !fields.is_empty() {
             self.item_event("item.edited", &item.id, json!({ "item": item.id, "fields": fields }));
         }
@@ -421,7 +517,7 @@ impl Tasks {
         id_ok(id)?;
         let kind = move_kind(shown, ItemStatus::Done).ok_or_else(not_allowed)?;
         let s = self.audit_signer(Class::Refused)?;
-        let item = labelled(self.item_written(id, by, true, true, || self.store.item_status_write(id, shown, rev, ItemStatus::Done, kind, by.by(), by.id(), &s))?);
+        let item = self.labelled(self.item_written(id, by, true, true, || self.store.item_status_write(id, shown, rev, ItemStatus::Done, kind, by.by(), by.id(), &s))?);
         self.audit_flush(&s);
         self.item_moved(kind, shown, &item);
         Ok(item)
@@ -434,7 +530,7 @@ impl Tasks {
         let to = ItemStatus::from(a.to);
         let kind = move_kind(a.shown_status, to).ok_or_else(not_allowed)?;
         let s = self.audit_signer(if to == ItemStatus::Cancelled { Class::Stop } else { Class::Refused })?;
-        let item = labelled(self.item_written(&a.id, by, false, to == ItemStatus::Cancelled, || self.store.item_status_write(&a.id, a.shown_status, a.shown_rev, to, kind, by.by(), by.id(), &s))?);
+        let item = self.labelled(self.item_written(&a.id, by, false, to == ItemStatus::Cancelled, || self.store.item_status_write(&a.id, a.shown_status, a.shown_rev, to, kind, by.by(), by.id(), &s))?);
         self.audit_flush(&s);
         let cause = self.item_moved(kind, a.shown_status, &item);
         // V1-8: the start a column rule makes for this move, on a thread of its own: the move is final and never waits for it (D7)
@@ -453,7 +549,7 @@ impl Tasks {
         };
         let s = self.audit_signer(Class::Stop)?;
         self.item_check(by, false)?;
-        let item = self.store.item_block(&a.id, a.blocked, reason.as_deref(), by.by(), by.id(), &s).map_err(from_store)?.map(labelled).ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))?;
+        let item = self.store.item_block(&a.id, a.blocked, reason.as_deref(), by.by(), by.id(), &s).map_err(from_store)?.map(|i| self.labelled(i)).ok_or_else(|| err(ErrorCode::NotFound, tr("không có Việc này", "no such Việc")))?;
         self.audit_flush(&s);
         self.item_event(if a.blocked { "item.blocked" } else { "item.unblocked" }, &item.id, json!({ "item": item.id }));
         Ok(item)
@@ -471,7 +567,7 @@ impl Tasks {
             Linked::Done(item) => {
                 self.audit_flush(&s);
                 self.item_event("item.linked", &item.id, json!({ "item": item.id, "task": a.task }));
-                Ok(labelled(*item))
+                Ok(self.labelled(*item))
             }
             Linked::NoTask => Err(err(ErrorCode::NotFound, tr("không có Lượt giao này", "no such Lượt giao"))),
             Linked::NotRoot => Err(invalid("chỉ Lượt giao gốc mới nối được với Việc, không phải một bước của kế hoạch hay quy trình", "only a root Lượt giao links to a Việc, not a step of a plan or a run")),
@@ -529,6 +625,10 @@ impl Tasks {
 }
 
 #[cfg(test)]
+#[path = "assignee_tests.rs"]
+mod assignee_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::host::eventlog::Limits;
@@ -568,7 +668,7 @@ mod tests {
     }
 
     fn new_item(title: &str) -> ItemCreate {
-        ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }
+        ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }
     }
 
     fn made(r: &Rig, a: ItemCreate) -> WorkItem {

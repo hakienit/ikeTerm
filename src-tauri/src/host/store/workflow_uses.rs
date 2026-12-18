@@ -10,6 +10,7 @@
 //! No file is read here and no path is compared: the start re-reads a use by id and version only (`use_held_in`).
 use super::agent_defs::audit;
 use super::audit::commit;
+use super::items::items_naming;
 use super::teams::{department_exists_in, team_department_in};
 use super::*;
 use crate::host::audit::{NewRow, Signer};
@@ -55,6 +56,8 @@ pub(in crate::host) enum UseWrite {
     /// An Đội that exists and is not of the use's department.
     TeamElsewhere,
     NoWorkflow,
+    /// A delete of a use that a Việc's typed assignee names (V2-5, Q24).
+    ItemNamed,
 }
 
 /// What a use is named by, for the guards of a delete or a move of a department or an Đội (Q21).
@@ -230,6 +233,36 @@ pub(in crate::host) fn uses_naming(c: &Connection, by: UsedBy) -> Result<bool, S
     Ok(count(c, sql, [id])? > 0)
 }
 
+/// What a use is, for the typed assignee of a Việc (V2-5): the one row, its kind and the name its Việc text is made of. A use has no name of its own: an
+/// ikeTerm use is named by its workflow, a repo use by its file name.
+pub(in crate::host) enum UseLabel {
+    NoRow,
+    /// A row that does not read, by the caps and shapes of a list.
+    Unreadable,
+    /// An ikeTerm use. `workflow_name` is `None` when no workflow has the use's id now, or its name is not text.
+    Iketerm { workflow_name: Option<String> },
+    Repo { file_name: String },
+}
+
+/// The one read of a use for the typed assignee: the row as a list reads it, and for an ikeTerm use the workflow's name, read leniently from
+/// `wf_workflows.name`. Nothing is written and no folder is returned.
+pub(in crate::host) fn use_label_in(c: &Connection, id: &str) -> Result<UseLabel, String> {
+    let Some(r) = get(c, id)? else { return Ok(UseLabel::NoRow) };
+    let Ok(u) = r.parse() else { return Ok(UseLabel::Unreadable) };
+    match (u.workflow, u.file_name) {
+        (Some(w), _) => {
+            let name = c
+                .query_row("SELECT name FROM wf_workflows WHERE id = ?1", [&w], |r| Ok(cell_text(r, 0).flatten()))
+                .optional()
+                .map_err(db_err)?
+                .flatten();
+            Ok(UseLabel::Iketerm { workflow_name: name })
+        }
+        (None, Some(file_name)) => Ok(UseLabel::Repo { file_name }),
+        (None, None) => Ok(UseLabel::Unreadable),
+    }
+}
+
 /// A start's re-read inside the run's own transaction: the use is still at `version` and is an ikeTerm use. It returns the department and the Đội to copy
 /// into the run. Nothing but the id, the version and the kind is read, and no path.
 pub(in crate::host) fn use_held_in(c: &Connection, id: &str, version: u32) -> Result<(String, Option<String>), String> {
@@ -292,16 +325,22 @@ impl Store {
     /// The check of a delete, with no write: `None` when it is due. It reads the version only, so the key store is asked only for a delete that is made.
     pub(in crate::host) fn use_delete_check(&self, id: &str, version: u32) -> Result<Option<UseWrite>, String> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        delete_due(&c, id, version)
+        if let Some(out) = delete_due(&c, id, version)? {
+            return Ok(Some(out));
+        }
+        Ok(items_naming(&c, "use", id)?.then_some(UseWrite::ItemNamed))
     }
 
     /// A delete from the version the client saw, checked again in its own transaction. The folder list is never parsed, so a row that does not parse
-    /// is deleted too; nothing else is checked, whatever the use's runs and links.
+    /// is deleted too. Only a Việc whose typed assignee names the use stops it (V2-5, Q24); nothing else is checked, whatever the use's runs and links.
     pub(in crate::host) fn use_delete(&self, id: &str, version: u32, s: &Signer, template: &NewRow) -> Result<UseWrite, String> {
         let mut c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = c.transaction().map_err(db_err)?;
         if let Some(out) = delete_due(&tx, id, version)? {
             return Ok(out);
+        }
+        if items_naming(&tx, "use", id)? {
+            return Ok(UseWrite::ItemNamed);
         }
         let Some(r) = get(&tx, id)? else { return Ok(UseWrite::NotFound) };
         tx.execute("DELETE FROM workflow_uses WHERE id = ?1", [id]).map_err(db_err)?;

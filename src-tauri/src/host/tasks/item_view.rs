@@ -2,7 +2,7 @@
 //! All three are the Desktop's alone (`item_check`) and are pure: they write no row, no event and no audit row, call no key store and run no
 //! process. The store assembles the cards from one hold of its mutex (`store/item_view.rs`); here the repo labels are read, outside that mutex,
 //! and each answer is held to the frame (512 KiB).
-use super::items::{cut_page, id_ok, label_each, PAGE_BYTES};
+use super::items::{cut_page, id_ok, PAGE_BYTES};
 use super::*;
 use crate::lang::tr;
 use serde::Serialize;
@@ -91,7 +91,7 @@ impl Tasks {
     pub fn item_board(&self, a: &ItemList, by: &ItemDecider) -> Result<ItemBoardOk, ErrorBody> {
         self.item_check(by, false)?;
         let mut cards = self.store.item_board(a.status, a.parent.as_deref(), a.limit.unwrap_or(50).clamp(1, 200), a.before.as_deref()).map_err(from_store)?;
-        label_each(cards.iter_mut().map(|c| &mut c.item));
+        self.label_each(cards.iter_mut().map(|c| &mut c.item));
         let (cards, cut) = cut_page(cards, PAGE_BYTES);
         let next = if cut { cards.last().map(|c| c.item.id.clone()) } else { None };
         Ok(ItemBoardOk { cards, next })
@@ -103,7 +103,7 @@ impl Tasks {
         self.item_check(by, false)?;
         id_ok(id)?;
         let mut d = self.store.item_detail(id).map_err(from_store)?.ok_or_else(not_found)?;
-        label_each(std::iter::once(&mut d.card.item));
+        self.label_each(std::iter::once(&mut d.card.item));
         let mut cut = std::mem::take(&mut d.cut);
         d.tasks = fit(d.tasks, TASKS_BYTES, "tasks", &mut cut);
         d.runs = fit(d.runs, RUNS_BYTES, "runs", &mut cut);
@@ -174,7 +174,7 @@ mod tests {
         std::fs::create_dir_all(r.d.join("repo").join(".git")).unwrap();
         std::fs::write(r.d.join("repo").join(".git").join("config"), "").unwrap();
         let repo = crate::host::repoid::main_worktree(&r.d.join("repo")).unwrap();
-        let a = ItemCreate { title: title.into(), item_type: ItemType::Task, description: "DESC".into(), criteria: "CRIT".into(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo) };
+        let a = ItemCreate { title: title.into(), item_type: ItemType::Task, description: "DESC".into(), criteria: "CRIT".into(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo), assignee_target: None };
         r.t.item_create(&a, &r.by).unwrap()
     }
 
@@ -402,7 +402,7 @@ mod tests {
         let keys = crate::host::audit::MemKeys::new();
         r.t.audit_source_for_tests(crate::host::audit::KeySource::Mem(keys.clone()));
         let ids: Vec<String> = (0..200)
-            .map(|i| r.t.store.item_create(&crate::host::store::NewItem { title: format!("v{i}"), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: None }, "desktop", "fp", &k).unwrap().id)
+            .map(|i| r.t.store.item_create(&crate::host::store::NewItem { title: format!("v{i}"), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: None, target: None }, "desktop", "fp", &k).unwrap().id)
             .collect();
         {
             let c = sql(&r);

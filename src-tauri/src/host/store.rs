@@ -16,7 +16,7 @@ mod switch;
 pub(in crate::host) mod teams;
 pub(in crate::host) mod workflow_uses;
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
-pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
+pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite, TargetOff};
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};
 pub(in crate::host) use agent_defs::{AgentDefRow, AgentPin, AgentRead, DefDelete, DefPatch, DefWrite, PinnedDef, DEF_CHANGED};
 #[cfg(test)]
@@ -517,7 +517,13 @@ CREATE TABLE phone_web (
  ALTER TABLE wf_runs ADD COLUMN use_id TEXT;
  ALTER TABLE wf_runs ADD COLUMN department_id TEXT;
  ALTER TABLE wf_runs ADD COLUMN team_id TEXT;
- INSERT INTO store_floor VALUES (36, 36);"];
+ INSERT INTO store_floor VALUES (36, 36);",
+// 37: the typed assignee of a Việc (IKE-344, docs/v2-agent-definitions-spec.md 20.2). Two nullable columns, no foreign key: a kind word (agent, team,
+// use) and an id, both NULL or both set. `assignee` keeps the text an older Desktop reads. It RAISES the floor to 37 (D71): the two delete guards read the
+// new columns, which makes them inputs of a link guard, and an older host's text-only edit would leave a typed value that disagrees with the text.
+"ALTER TABLE work_items ADD COLUMN assignee_kind TEXT;
+ ALTER TABLE work_items ADD COLUMN assignee_id TEXT;
+ INSERT INTO store_floor VALUES (37, 37);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -2543,6 +2549,27 @@ fn gate_row(r: &Row) -> rusqlite::Result<Gate> {
     })
 }
 
+/// One column read leniently, for the typed assignee (V2-5): `Some(None)` is NULL, `Some(Some(t))` is text that is UTF-8, and `None` is anything else (a
+/// blob, a number, bad UTF-8). Never an error, so a value written by SQL cannot fail a read of a Việc.
+fn cell_text(r: &Row, i: usize) -> Option<Option<String>> {
+    match r.get_ref(i) {
+        Ok(rusqlite::types::ValueRef::Null) => Some(None),
+        Ok(rusqlite::types::ValueRef::Text(t)) => String::from_utf8(t.to_vec()).ok().map(Some),
+        _ => None,
+    }
+}
+
+/// The name of the Role `id`, read for the typed assignee of a Việc (V2-5): one row's `json`, read leniently (a value that is not text is no name) and
+/// parsed. `None`: no row, a `json` that is not text, or one that does not parse (a Role deleted with its record left as a tombstone has no row).
+fn role_name_in(c: &Connection, id: &str) -> Result<Option<String>, String> {
+    let json = c
+        .query_row("SELECT json FROM wf_roles WHERE id = ?1", [id], |r| Ok(cell_text(r, 0).flatten()))
+        .optional()
+        .map_err(db_err)?
+        .flatten();
+    Ok(json.and_then(|j| parse_json::<Role>(&j).ok()).map(|r| r.name))
+}
+
 /// `wf_roles` on a connection the caller holds, so a start reads the Roles and their definitions under one lock (V2-2, 14.1 decision 1).
 fn wf_roles_in(c: &Connection) -> Result<Vec<Role>, String> {
     let mut st = c.prepare("SELECT json FROM wf_roles ORDER BY rowid").map_err(db_err)?;
@@ -3557,6 +3584,49 @@ mod tests {
         assert!(put("wu-2", "wf-1", "").is_err(), "one use for one department, workflow and Đội, by the index (the empty text is a value)");
         assert!(put("wu-1", "wf-2", "").is_err(), "one row for one id");
         put("wu-3", "wf-1", "tm-1").unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC153 (V2-5): a store made by the code before (36 steps) comes up with two empty typed-assignee columns on every old Việc, the old `assignee`
+    /// text and every other column as they were, and the floor at the step's own number; a host that knows one step fewer refuses it and leaves it as it
+    /// was. The old rows are compared on five columns (id, key, title, assignee, rev) before and after; that no earlier step is edited is `scripts/release-steps.check.mjs`.
+    #[test]
+    fn step_37_adds_two_empty_assignee_columns_to_every_old_viec_and_raises_the_floor() {
+        let d = dir("step37");
+        let viec = |c: &Connection, id: &str, key: &str, assignee: Option<&str>| {
+            c.execute(
+                "INSERT INTO work_items (id, key, type, title, status, rev, assignee, decided_by, decider_id, decided_at, created_at, updated_at) VALUES (?1, ?2, 'task', 't', 'todo', 1, ?3, 'desktop', 'fp', 'x', 'x', 'x')",
+                rusqlite::params![id, key, assignee],
+            )
+            .unwrap();
+        };
+        let old_rows = |c: &Connection| -> Vec<String> {
+            c.prepare("SELECT id || '|' || key || '|' || title || '|' || COALESCE(assignee, '~') || '|' || rev FROM work_items ORDER BY id").unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect()
+        };
+        let before = {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..36] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 36).unwrap();
+            viec(&c, "wi-a", "VIEC-1", Some("Lan"));
+            viec(&c, "wi-b", "VIEC-2", None);
+            old_rows(&c)
+        };
+        assert_eq!(before.len(), 2);
+        drop(Store::open(&d).expect("the store of 36 steps opens and is brought up to date"));
+        let c = Connection::open(db_path(&d)).unwrap();
+        assert_eq!(c.query_row::<usize, _, _>("PRAGMA user_version", [], |r| r.get(0)).unwrap(), MIGRATIONS.len());
+        assert!(MIGRATIONS.len() >= 37, "step 37 is in the list (a later step moves the length, not this test)");
+        assert_eq!(old_rows(&c), before, "every old Việc and its text are as they were");
+        let nulls: i64 = c.query_row("SELECT COUNT(*) FROM work_items WHERE assignee_kind IS NULL AND assignee_id IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(nulls, 2, "both typed columns are NULL on every old Việc");
+        assert_eq!(c.query_row::<String, _, _>("SELECT step || '|' || floor FROM store_floor WHERE step = 37", [], |r| r.get(0)).unwrap(), "37|37", "the step raises the floor to its own number");
+        drop(c);
+        let kept_now = kept(&d);
+        let old = Store::open_steps(&d, &MIGRATIONS[..36]).err().expect("a host that does not know step 37 is refused");
+        assert!(old.contains("newer"), "{old}");
+        assert_eq!(kept(&d), kept_now, "refused and left alone");
         let _ = std::fs::remove_dir_all(&d);
     }
 

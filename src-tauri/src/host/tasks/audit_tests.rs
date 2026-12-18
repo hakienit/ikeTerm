@@ -223,6 +223,7 @@ fn new_item(r: &Rig, title: &str, status: Option<ItemStatus>, repo: bool) -> Wor
         assignee: None,
         source: None,
         repo: repo.then(|| r.repo.clone()),
+        assignee_target: None,
     };
     r.t.item_create(&a, &r.desk).unwrap()
 }
@@ -781,7 +782,7 @@ fn locked_every_other_decision_is_refused_with_the_fixed_text_and_nothing_is_wri
     let rows_before = rows(&n);
     let tasks_before: i64 = db(&n).query_row("SELECT COUNT(*) FROM tasks", [], |x| x.get(0)).unwrap();
     let it = n.t.item_get(&s.todo.id, &n.desk).unwrap();
-    let new_item_a = ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None };
+    let new_item_a = ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None };
     let refused: Vec<(&str, Result<(), ErrorBody>)> = vec![
         ("create", n.t.item_create(&new_item_a, &n.desk).map(|_| ())),
         ("move", n.t.item_move_by(&ItemMove { id: it.id.clone(), to: ItemTarget::Doing, shown_status: it.status, shown_rev: it.rev }, &n.desk).map(|_| ())),
@@ -1196,7 +1197,7 @@ fn a_failed_save_after_a_renewal_leaves_an_orphan_row_and_the_next_renewal_names
     n.keys.remove(&chain_name(&r));
     n.keys.fail_sets(true);
     let items_before = db(&n).query_row::<i64, _, _>("SELECT COUNT(*) FROM work_items", [], |x| x.get(0)).unwrap();
-    let e = n.t.item_create(&ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }, &n.desk).unwrap_err();
+    let e = n.t.item_create(&ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }, &n.desk).unwrap_err();
     assert_eq!(e.code, ErrorCode::Forbidden, "refused: the process does not sign with a key it could not save: {e:?}");
     assert_eq!(db(&n).query_row::<i64, _, _>("SELECT COUNT(*) FROM work_items", [], |x| x.get(0)).unwrap(), items_before);
     let orphan = last(&n);
@@ -1231,7 +1232,7 @@ fn a_key_item_that_is_not_a_key_is_refused_with_a_fixed_text_never_the_item() {
     // the spec lists three refusal texts; the built code has a fourth (the key item is damaged). Reported, and checked to leak nothing.
     let r = rig("ac12h-damaged");
     r.keys.put(&chain_name(&r), "NOT-A-KEY-CANARY");
-    let e = r.t.item_create(&ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }, &r.desk).unwrap_err();
+    let e = r.t.item_create(&ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }, &r.desk).unwrap_err();
     assert_eq!(e.code, ErrorCode::Forbidden, "{e:?}");
     assert!(!e.message.contains("CANARY"), "{:?}", e.message);
     assert_eq!(count(&r), 0, "nothing written");
@@ -1263,7 +1264,7 @@ fn a_failed_audit_insert_writes_no_decision_of_any_kind() {
     let r = rig("ac5");
     let s = setup(&r);
     let spare_task = root_task(&r);
-    let new_a = ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None };
+    let new_a = ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None };
     let todo = r.t.item_get(&s.todo.id, &r.desk).unwrap();
     let before = dump(&r, &s.plan_cancel.id);
     let (n_audit, n_heads) = (count(&r), heads(&r).len());
@@ -1415,6 +1416,7 @@ fn no_viec_text_reaches_the_audit_table_the_answers_or_the_events() {
                 assignee: Some("ASSIGNEE-CANARY".into()),
                 source: Some(ItemSource { tracker: "jira".into(), key: "KEY-CANARY".into(), url: Some("https://h/o/URL-CANARY".into()) }),
                 repo: Some(repo),
+                assignee_target: None,
             },
             &r.desk,
         )
@@ -1449,7 +1451,7 @@ fn a_hundred_decisions_from_four_threads_are_numbered_without_a_gap_and_verify_i
             std::thread::spawn(move || {
                 let by = ItemDecider::raw("desktop", &id);
                 for i in 0..25 {
-                    let a = ItemCreate { title: format!("T{k}-{i}"), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None };
+                    let a = ItemCreate { title: format!("T{k}-{i}"), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None };
                     t.item_create(&a, &by).unwrap();
                 }
             })
@@ -1506,7 +1508,7 @@ fn recheck_after_the_wait(name: &str, act: impl FnOnce(&Tasks, &ItemDecider, &Wo
 
 #[test]
 fn create_block_and_unlink_check_the_decider_again_after_the_wait_for_the_key() {
-    recheck_after_the_wait("ac12n-create", |t, by, _, _| t.item_create(&ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }, by).map(|_| ()));
+    recheck_after_the_wait("ac12n-create", |t, by, _, _| t.item_create(&ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }, by).map(|_| ()));
     recheck_after_the_wait("ac12n-block", |t, by, it, _| t.item_block(&ItemBlock { id: it.id.clone(), blocked: true, reason: Some("r".into()) }, by).map(|_| ()));
     recheck_after_the_wait("ac12n-unlink", |t, by, _, task| t.item_unlink(&ItemUnlink { task: task.into() }, by));
 }
@@ -2069,4 +2071,52 @@ fn the_stop_the_command_line_wrote_with_no_host_is_unchained_and_verify_says_can
     assert_eq!(v.status, AuditStatus::CannotVerify, "{v:?}");
     assert!(v.ranges.iter().any(|x| x.why == "unvouched" && x.from as i64 == stop.num), "{:?}", v.ranges);
     assert_ne!(v.status, AuditStatus::Broken);
+}
+
+/// AC176 (V2-5): the typed assignee is not a decision. An edit whose only change is the assignee, typed or not, writes no audit row, asks the key store
+/// nothing and still succeeds with a key that cannot be used; a create with a typed value writes the same one `item.created` row as the same create
+/// without one (it asks the key, as every create does).
+#[test]
+fn an_assignee_edit_writes_no_audit_row_asks_no_key_and_passes_with_an_unusable_key() {
+    let r = rig("typed-audit");
+    r.t.role_save(&Role { id: "dev".into(), name: "Dev".into(), instruction: "x".into(), ..Default::default() }).unwrap();
+    let limits = AgentLimits {
+        runtime: "fake".into(),
+        ceiling: AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec![] },
+        budget: AgentBudget { max_seconds: Some(600), ..Default::default() },
+    };
+    r.t.agent_def_save(&AgentDefSave { role: "dev".into(), version: 0, limits, notes: AgentNotes::default() }, &r.desk).unwrap();
+    let version = r.t.agent_def_list(&r.desk).unwrap().agents[0].version;
+    r.t.agent_def_move(&AgentDefMove { role: "dev".into(), version, to: AgentState::Available }, &r.desk).unwrap();
+    let target = AssigneeRef { kind: AssigneeKind::Agent, id: "dev".into() };
+    let typed_create = |r: &Rig| {
+        let a = ItemCreate { title: "Typed".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: Some(target.clone()) };
+        r.t.item_create(&a, &r.desk)
+    };
+    let shape = |c: &Row| (c.kind.clone(), c.actor.clone(), c.decider_id.clone(), c.target_kind.clone(), c.from_state.clone(), c.to_state.clone(), c.rev_before, c.rev_after, c.outcome.clone());
+    // a create: one row, the same as the create without a typed value
+    let n = count(&r);
+    let plain = new_item(&r, "Plain", Some(ItemStatus::Todo), false);
+    let plain_row = last(&r);
+    typed_create(&r).unwrap();
+    assert_eq!(count(&r), n + 2, "one row for each create");
+    assert_eq!(shape(&last(&r)), shape(&plain_row), "the same row, with no target in it");
+    assert_eq!(last(&r).item_id.is_some(), plain_row.item_id.is_some());
+    // edits of the assignee alone: no row, no call to the key store
+    let (n, calls) = (count(&r), r.keys.calls().len());
+    let edit = |a: ItemEdit| r.t.item_edit(&ItemEdit { id: plain.id.clone(), ..a }, &r.desk);
+    edit(ItemEdit { assignee_target: Some(target.clone()), ..Default::default() }).unwrap();
+    edit(ItemEdit { assignee: Some("Lan".into()), ..Default::default() }).unwrap();
+    edit(ItemEdit { assignee_target: Some(target.clone()), ..Default::default() }).unwrap();
+    edit(ItemEdit { clear: vec!["assignee".into()], ..Default::default() }).unwrap();
+    assert_eq!((count(&r), r.keys.calls().len()), (n, calls), "no row and no call");
+    // the key cannot be used: the same edits still pass, and a create is refused the way a create without a typed value is
+    r.keys.answer(KeyMode::Locked);
+    edit(ItemEdit { assignee_target: Some(target.clone()), ..Default::default() }).unwrap();
+    edit(ItemEdit { assignee: Some("Lan".into()), ..Default::default() }).unwrap();
+    edit(ItemEdit { clear: vec!["assignee".into()], ..Default::default() }).unwrap();
+    assert_eq!(count(&r), n);
+    let plain_create = r.t.item_create(&ItemCreate { assignee_target: None, title: "Plain 2".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }, &r.desk);
+    let (a, b) = (typed_create(&r).map(|_| ()).map_err(|e| (e.code, e.message)), plain_create.map(|_| ()).map_err(|e| (e.code, e.message)));
+    assert_eq!(a, b, "a create meets the key the same way with or without a typed value");
 }

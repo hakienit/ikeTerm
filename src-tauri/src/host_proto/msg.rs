@@ -531,6 +531,8 @@ pub const CAP_MONITOR_RULE_HASH: &str = "monitor_rule_hash";
 pub const CAP_TEAMS: &str = "teams";
 /// `workflow_use.*` and the `workflowUse` argument of `wfrun.start` (V2-4): the workflow use of a department.
 pub const CAP_WORKFLOW_USES: &str = "workflow_uses";
+/// `assigneeTarget` of `item.create` and `item.edit` and of a Việc's answer (V2-5): the typed assignee. A host without it drops the link on the key.
+pub const CAP_ITEM_ASSIGNEE: &str = "item_assignee";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.

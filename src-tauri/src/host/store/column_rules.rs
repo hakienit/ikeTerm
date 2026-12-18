@@ -511,7 +511,7 @@ mod tests {
     fn world(name: &str) -> World {
         let (s, d) = open(name);
         let k = Signer::test();
-        let n = NewItem { title: "v".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: Some("/tmp/r".into()) };
+        let n = NewItem { title: "v".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: Some("/tmp/r".into()), target: None };
         let item = s.item_create(&n, "desktop", "fp", &k).unwrap().id;
         s.conn.lock().unwrap().execute("UPDATE work_items SET status = 'doing', rev = 2 WHERE id = ?1", [&item]).unwrap();
         let rule = save(&s, "/tmp/r", "doing");

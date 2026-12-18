@@ -966,7 +966,7 @@ fn a_real_login_keychain_holds_the_audit_chain_key_of_a_fresh_data_folder() {
     let _item = Item(account, login);
     let d = TestDir(path);
     let exe = Path::new(env!("CARGO_BIN_EXE_iketerm-host"));
-    let new_item = |title: &str| ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None };
+    let new_item = |title: &str| ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None };
     // what the table holds: number, kind, keyed, and nothing else
     let table = |d: &Path| -> Vec<(i64, String, i64)> {
         let db = rusqlite::Connection::open(d.join("host.db")).unwrap();

@@ -630,6 +630,11 @@ impl LinkCore {
                         "host này chưa có cách dùng quy trình; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
                         "this host has no workflow uses yet; stop the terminals and open ikeTerm again to run a new host",
                     )
+                } else if cap == CAP_ITEM_ASSIGNEE {
+                    crate::lang::tr(
+                        "host này chưa có người nhận có kiểu; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                        "this host has no typed assignee yet; stop the terminals and open ikeTerm again to run a new host",
+                    )
                 } else if cap == CAP_TEAMS {
                     crate::lang::tr(
                         "host này chưa có Đội và phòng ban; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
@@ -649,6 +654,11 @@ impl LinkCore {
     }
 
     pub fn item_create(&self, a: ItemCreate) -> Result<ItemOk, HostError> {
+        // a typed assignee (V2-5) goes to this machine's host only, and only to one that lists `item_assignee`: a host that does not would refuse the frame
+        // (the key is unknown to it) and drop the link, so the words are the app's and no frame goes out
+        if a.assignee_target.is_some() {
+            self.viec_ready(CAP_ITEM_ASSIGNEE)?;
+        }
         self.viec(CAP_WORK_ITEMS, Command::ItemCreate(a))
     }
     pub fn item_get(&self, a: ItemGet) -> Result<ItemOk, HostError> {
@@ -658,6 +668,9 @@ impl LinkCore {
         self.viec(CAP_WORK_ITEMS, Command::ItemList(a))
     }
     pub fn item_edit(&self, a: ItemEdit) -> Result<ItemOk, HostError> {
+        if a.assignee_target.is_some() {
+            self.viec_ready(CAP_ITEM_ASSIGNEE)?;
+        }
         self.viec(CAP_WORK_ITEMS, Command::ItemEdit(a))
     }
     pub fn item_move(&self, a: ItemMove) -> Result<ItemOk, HostError> {
@@ -2944,6 +2957,12 @@ mod tests {
         let why = core.wfrun_start(used).unwrap_err();
         assert!(why.contains("cách dùng quy trình") || why.contains("workflow uses"), "{why}");
         assert!(core.monitor_rule_approve("hm-1", Some("abc".into())).is_err(), "a host with no monitors is refused in words");
+        // V2-5 (AC181): a typed create and edit say `host_too_old` in the app's words, no frame goes out, and the link stays up (the host with `teams` and
+        // `workflow_uses` and no `item_assignee` is `a_new_desktop_against_a_host_without_item_assignee_says_so_and_sends_no_frame`)
+        for e in [core.item_create(typed_create()).unwrap_err(), core.item_edit(typed_edit()).unwrap_err()] {
+            assert_eq!(e.code, "host_too_old");
+            assert!(e.message.contains("người nhận có kiểu") || e.message.contains("typed assignee"), "{}", e.message);
+        }
         core.write("old-1", "y").unwrap();
         let st = core.desktop_status(Some(&d));
         assert_eq!((st.state, st.roles, st.host_pid), ("accepted", false, Some(4242)));
@@ -2955,7 +2974,7 @@ mod tests {
             assert!(heard.iter().any(|h| h == name), "{name} not sent: {heard:?}");
         }
         assert!(!heard.iter().any(|h| h == "wfrun.start"), "{heard:?}");
-        assert!(!heard.iter().any(|h| h.starts_with("agent_def.") || h.starts_with("team.") || h.starts_with("department.") || h.starts_with("workflow_use.") || h == "monitor.rule_approve"), "{heard:?}");
+        assert!(!heard.iter().any(|h| h.starts_with("agent_def.") || h.starts_with("team.") || h.starts_with("department.") || h.starts_with("workflow_use.") || h.starts_with("item.") || h == "monitor.rule_approve"), "{heard:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
     // ---- the Việc commands through the link (IKE-308) ----
@@ -3026,6 +3045,7 @@ mod tests {
             decided_at: "x".into(),
             created_at: "x".into(),
             updated_at: "x".into(),
+            assignee_target: None,
         }
     }
 
@@ -3070,7 +3090,7 @@ mod tests {
             assert_eq!(h[base + n - 1], json!({ "cmd": name, "args": args }), "{name}");
             assert!(!h[base + n - 1].to_string().contains("\"decide"), "{name}: the layer sends no decider key");
         };
-        let create = ItemCreate { title: "t".into(), item_type: ItemType::Bug, description: "d".into(), criteria: "c".into(), status: Some(ItemStatus::Todo), parent: Some("wi-p".into()), priority: Some(2), labels: vec!["a".into()], assignee: Some("x".into()), source: None, repo: Some("/r".into()) };
+        let create = ItemCreate { title: "t".into(), item_type: ItemType::Bug, description: "d".into(), criteria: "c".into(), status: Some(ItemStatus::Todo), parent: Some("wi-p".into()), priority: Some(2), labels: vec!["a".into()], assignee: Some("x".into()), source: None, repo: Some("/r".into()), assignee_target: None };
         assert_eq!(core.item_create(create.clone()).unwrap().item.id, "wi-0123456789ab");
         sent("item.create", serde_json::to_value(&create).unwrap());
         core.item_get(ItemGet { id: "wi-1".into() }).unwrap();
@@ -3117,7 +3137,7 @@ mod tests {
             assert_eq!(e.code, "host_too_old");
             assert!(e.message.contains("Việc") || e.message.contains("quyết định") || e.message.contains("decisions"), "{}", e.message);
         };
-        old(core.item_create(ItemCreate { title: "t".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }).unwrap_err());
+        old(core.item_create(ItemCreate { title: "t".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }).unwrap_err());
         old(core.item_get(ItemGet { id: "x".into() }).unwrap_err());
         old(core.item_list(ItemList::default()).unwrap_err());
         old(core.item_edit(ItemEdit::default()).unwrap_err());
@@ -3615,6 +3635,62 @@ mod tests {
         let why = remote.wfrun_start(start(Some("wu-0123456789ab"))).unwrap_err();
         assert!(why.contains("máy này") || why.contains("this machine"), "{why}");
         assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn typed_create() -> ItemCreate {
+        ItemCreate { title: "t".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: Some(AssigneeRef { kind: AssigneeKind::Team, id: "tm-0123456789ab".into() }) }
+    }
+
+    fn typed_edit() -> ItemEdit {
+        ItemEdit { id: "wi-1".into(), assignee_target: Some(AssigneeRef { kind: AssigneeKind::Use, id: "wu-0123456789ab".into() }), ..Default::default() }
+    }
+
+    /// V2-5 (AC180): a typed assignee goes to this machine's host only, and only to one whose `hello` lists `item_assignee`; the frame carries the key exactly
+    /// as given, and a request with no typed assignee leaves it out. A host without the cap and a remote host get no frame.
+    #[test]
+    fn a_typed_assignee_is_sent_only_to_a_local_host_that_lists_item_assignee() {
+        let (d, heard) = fake_host("v25-new", &[CAP_WORK_ITEMS, CAP_ITEM_ASSIGNEE], viec_answers);
+        let core = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        core.item_create(typed_create()).unwrap();
+        core.item_edit(typed_edit()).unwrap();
+        core.item_create(ItemCreate { assignee_target: None, ..typed_create() }).unwrap();
+        let h = heard.lock().unwrap();
+        assert_eq!(h.len(), base + 3, "one frame for each call: {h:?}");
+        assert_eq!(h[base]["args"]["assigneeTarget"], json!({ "kind": "team", "id": "tm-0123456789ab" }));
+        assert_eq!(h[base + 1]["args"]["assigneeTarget"], json!({ "kind": "use", "id": "wu-0123456789ab" }));
+        assert!(h[base + 2]["args"].as_object().unwrap().get("assigneeTarget").is_none(), "no typed assignee, no key");
+        drop(h);
+        let _ = std::fs::remove_dir_all(&d);
+        // a remote host never gets one, whatever it lists
+        let (d, heard) = fake_host("v25-remote", &[CAP_WORK_ITEMS, CAP_ITEM_ASSIGNEE], viec_answers);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        let base = heard.lock().unwrap().len();
+        assert_eq!(remote.item_create(typed_create()).unwrap_err().code, "not_local");
+        assert_eq!(remote.item_edit(typed_edit()).unwrap_err().code, "not_local");
+        assert_eq!(heard.lock().unwrap().len(), base, "no frame was sent");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-5 (AC181): against a host with `teams` and `workflow_uses` but no `item_assignee`, a typed create or edit says `host_too_old` in the app's words
+    /// and no frame goes out; a request with no typed assignee goes as before and the link stays up.
+    #[test]
+    fn a_new_desktop_against_a_host_without_item_assignee_says_so_and_sends_no_frame() {
+        let (d, heard) = fake_host("v25-old", &[CAP_WORK_ITEMS, CAP_TEAMS, CAP_WORKFLOW_USES], viec_answers);
+        let core = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        for e in [core.item_create(typed_create()).unwrap_err(), core.item_edit(typed_edit()).unwrap_err()] {
+            assert_eq!(e.code, "host_too_old");
+            assert!(e.message.contains("người nhận có kiểu") || e.message.contains("typed assignee"), "{}", e.message);
+        }
+        assert_eq!(heard.lock().unwrap().len(), base, "no frame was sent");
+        // the link is up: a request with no typed assignee reaches the host, and any frame sent earlier would have been logged before it
+        core.item_create(ItemCreate { assignee_target: None, ..typed_create() }).unwrap();
+        core.item_edit(ItemEdit { assignee_target: None, ..typed_edit() }).unwrap();
+        let h = heard.lock().unwrap();
+        assert_eq!(h[base..].iter().map(|w| w["cmd"].as_str().unwrap()).collect::<Vec<_>>(), ["item.create", "item.edit"]);
+        drop(h);
         let _ = std::fs::remove_dir_all(&d);
     }
 

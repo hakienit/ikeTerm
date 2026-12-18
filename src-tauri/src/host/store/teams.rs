@@ -9,6 +9,7 @@
 //! here), the versions and the hash of the whole content. Nothing here starts work, reads a decider or opens power.
 pub(in crate::host) use super::agent_defs::Off;
 use super::agent_defs::{audit, available_in, reads_in};
+use super::items::items_naming;
 use super::workflow_uses::{uses_naming, UsedBy};
 use super::audit::commit;
 use super::*;
@@ -75,6 +76,8 @@ pub(in crate::host) enum TeamWrite<R> {
     DepartmentBusy,
     /// A department or an Đội that a workflow use names (V2-4, Q21): it is not deleted, and an Đội is not moved to another department.
     UseNamed,
+    /// A delete of an Đội that a Việc's typed assignee names (V2-5, Q24).
+    ItemNamed,
 }
 
 /// A save that passed every check and is to be written: the version it changes (none for a create).
@@ -320,6 +323,12 @@ pub(super) fn department_exists_in(c: &Connection, id: &str) -> Result<bool, Str
     Ok(count(c, "SELECT COUNT(*) FROM departments WHERE id = ?1", id)? > 0)
 }
 
+/// The name of an Đội for the typed assignee of a Việc (V2-5): the name column only (no lead, no member, no parse of a row), read leniently. `None`: no
+/// row; `Some(None)`: a name that is not text.
+pub(super) fn team_name_in(c: &Connection, id: &str) -> Result<Option<Option<String>>, String> {
+    c.query_row("SELECT name FROM teams WHERE id = ?1", [id], |r| Ok(cell_text(r, 0).flatten())).optional().map_err(db_err)
+}
+
 /// The department of an Đội: `None` when there is no such Đội, `Some(None)` when it names no department.
 pub(super) fn team_department_in(c: &Connection, id: &str) -> Result<Option<Option<String>>, String> {
     c.query_row("SELECT department FROM teams WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0)).optional().map_err(db_err)
@@ -428,6 +437,7 @@ impl Store {
         Ok(match delete_due(&c, "teams", id, version)? {
             Some(out) => Some(out),
             None if uses_naming(&c, UsedBy::Team(id))? => Some(TeamWrite::UseNamed),
+            None if items_naming(&c, "team", id)? => Some(TeamWrite::ItemNamed),
             None => None,
         })
     }
@@ -452,6 +462,10 @@ impl Store {
         }
         if uses_naming(&tx, UsedBy::Team(id))? {
             return Ok(TeamWrite::UseNamed);
+        }
+        // V2-5 (Q24): after the use's refusal, so an Đội that both a use and a Việc name answers the use text first
+        if items_naming(&tx, "team", id)? {
+            return Ok(TeamWrite::ItemNamed);
         }
         let Some(raw) = get_team(&tx, id)? else { return Ok(TeamWrite::NotFound) };
         tx.execute("DELETE FROM teams WHERE id = ?1", [id]).map_err(db_err)?;

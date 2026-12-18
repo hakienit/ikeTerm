@@ -688,7 +688,7 @@ fn ac42_a_start_over_a_viec_and_an_extension_reactions_start_are_refused_while_t
     let repo = crate::host::repoid::main_worktree(&folder).unwrap();
     let item = r
         .t
-        .item_create(&ItemCreate { title: "Do it".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo.clone()) }, &r.desk)
+        .item_create(&ItemCreate { title: "Do it".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo.clone()), assignee_target: None }, &r.desk)
         .unwrap();
     let mut a = start_args(&r, "wf");
     (a.cwd, a.item) = (repo, Some(item.id.clone()));

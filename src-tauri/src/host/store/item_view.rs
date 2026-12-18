@@ -636,7 +636,7 @@ mod tests {
         let s = Store::open(d).unwrap();
         let k = Signer::test();
         for i in 0..n {
-            let item = s.item_create(&NewItem { title: format!("v{i}"), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: None }, "desktop", "fp", &k).unwrap();
+            let item = s.item_create(&NewItem { title: format!("v{i}"), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: None, target: None }, "desktop", "fp", &k).unwrap();
             let t = s.task_create(&NewTask { title: format!("t{i}"), prompt: "p".into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None }, &Decider::desktop()).unwrap();
             s.conn.lock().unwrap().execute("UPDATE tasks SET work_item_id = ?1 WHERE id = ?2", params![item.id, t.id]).unwrap();
             let e = s.execution_create(&t.id, &format!("sess-{i}"), None).unwrap();
@@ -710,7 +710,7 @@ mod tests {
     fn of_two_roots_made_in_one_second_the_one_written_later_is_the_newest() {
         let d = dir("tie-roots");
         let s = board_of(&d, 0);
-        let item = s.item_create(&NewItem { title: "v".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: None }, "desktop", "fp", &Signer::test()).unwrap().id;
+        let item = s.item_create(&NewItem { title: "v".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: None, target: None }, "desktop", "fp", &Signer::test()).unwrap().id;
         {
             let c = s.conn.lock().unwrap();
             for (id, observed) in [("tk-zzzz", "failed"), ("tk-aaaa", "running")] {

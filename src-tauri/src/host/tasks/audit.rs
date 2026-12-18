@@ -222,7 +222,7 @@ mod tests {
     }
 
     fn new_item(title: &str) -> ItemCreate {
-        ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }
+        ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }
     }
 
     fn repo(r: &Rig, name: &str) -> String {

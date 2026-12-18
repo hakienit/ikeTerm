@@ -6,7 +6,11 @@
 use super::audit::{append, commit};
 use super::*;
 use crate::host::audit::{NewRow, Signer};
-use crate::host_proto::{ItemSource, ItemStatus, ItemType, WorkItem};
+use super::agent_defs::{available_in, reads_in, Off};
+use super::teams::team_name_in;
+use super::workflow_uses::{use_label_in, UseLabel};
+use crate::host_proto::{assignee_text, AssigneeKind, AssigneeNow, AssigneeRef, ItemSource, ItemStatus, ItemType, WorkItem};
+use std::collections::{BTreeMap, BTreeSet};
 use crate::lang::tr;
 
 /// The audit row of a Việc's decision: its actor and decider id are the ones the status row holds.
@@ -28,6 +32,8 @@ pub(in crate::host) struct NewItem {
     pub source: Option<ItemSource>,
     /// The main worktree's path.
     pub repo: Option<String>,
+    /// The typed assignee (V2-5), already shaped. The store checks it again in the write's transaction and derives the text from its name.
+    pub target: Option<AssigneeRef>,
 }
 
 /// What an edit changes, already checked: `None` leaves a field; for the four that may be emptied, `Some(None)` empties it.
@@ -43,6 +49,37 @@ pub(in crate::host) struct ItemChange {
     pub assignee: Option<Option<String>>,
     pub source: Option<Option<ItemSource>>,
     pub repo: Option<Option<String>>,
+    /// The typed assignee to set (V2-5). Never beside `assignee`: `tasks/items.rs` refuses both.
+    pub target: Option<AssigneeRef>,
+}
+
+/// Why a typed assignee is not set (V2-5, 19.3). The store answers one as an `Err(String)` equal to `text()`, and `tasks/items.rs` reads it back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::host) enum TargetOff {
+    NoAgent,
+    AgentOff,
+    NoTeam,
+    NoUse,
+    UseOff,
+}
+
+impl TargetOff {
+    pub(in crate::host) const ALL: [TargetOff; 5] = [TargetOff::NoAgent, TargetOff::AgentOff, TargetOff::NoTeam, TargetOff::NoUse, TargetOff::UseOff];
+
+    /// The fixed text the store answers with; the words the client reads are made from the variant.
+    pub(in crate::host) fn text(self) -> &'static str {
+        match self {
+            TargetOff::NoAgent => "typed assignee: there is no such agent",
+            TargetOff::AgentOff => "typed assignee: the agent is not available",
+            TargetOff::NoTeam => "typed assignee: there is no such team",
+            TargetOff::NoUse => "typed assignee: there is no such use",
+            TargetOff::UseOff => "typed assignee: the use cannot be used",
+        }
+    }
+
+    pub(in crate::host) fn from_text(s: &str) -> Option<TargetOff> {
+        TargetOff::ALL.into_iter().find(|o| o.text() == s)
+    }
 }
 
 /// What the one status write did.
@@ -118,7 +155,7 @@ impl ItemChange {
 }
 
 const SELECT: &str = "SELECT id, key, type, parent_id, title, description, criteria, status, rev, priority, labels, assignee, source_tracker, source_key, source_url, \
-    blocked, blocked_reason, repo, decided_by, decider_id, decided_at, created_at, updated_at FROM work_items";
+    blocked, blocked_reason, repo, decided_by, decider_id, decided_at, created_at, updated_at, assignee_kind, assignee_id FROM work_items";
 
 /// A row as the database holds it; `cook` makes the answer, so a value that does not read is an error and never a panic.
 struct Raw {
@@ -143,6 +180,7 @@ struct Raw {
     decided_at: String,
     created_at: String,
     updated_at: String,
+    pair: Pair,
 }
 
 fn raw(r: &Row) -> rusqlite::Result<Raw> {
@@ -168,7 +206,26 @@ fn raw(r: &Row) -> rusqlite::Result<Raw> {
         decided_at: r.get(20)?,
         created_at: r.get(21)?,
         updated_at: r.get(22)?,
+        pair: pair_of(r),
     })
+}
+
+/// The two typed columns as a row holds them, read leniently so a value that is not text is a pair that does not read, never a failed read.
+enum Pair {
+    Empty,
+    Reads(AssigneeKind, String),
+    Broken,
+}
+
+fn pair_of(r: &Row) -> Pair {
+    match (cell_text(r, 23), cell_text(r, 24)) {
+        (Some(None), Some(None)) => Pair::Empty,
+        (Some(Some(k)), Some(Some(id))) => match AssigneeKind::parse(&k) {
+            Some(kind) if AssigneeRef { kind, id: id.clone() }.shape() => Pair::Reads(kind, id),
+            _ => Pair::Broken,
+        },
+        _ => Pair::Broken,
+    }
 }
 
 fn cook(r: Raw) -> Result<WorkItem, String> {
@@ -201,6 +258,12 @@ fn cook(r: Raw) -> Result<WorkItem, String> {
         decided_at: r.decided_at,
         created_at: r.created_at,
         updated_at: r.updated_at,
+        // the two columns alone; what the target is now is filled where an answer is built (`tasks/items.rs`), never here
+        assignee_target: match r.pair {
+            Pair::Empty => None,
+            Pair::Reads(kind, id) => Some(AssigneeNow { kind: Some(kind), id: Some(id), ..Default::default() }),
+            Pair::Broken => Some(AssigneeNow::unreadable()),
+        },
     })
 }
 
@@ -251,6 +314,94 @@ pub(super) fn list_in(c: &Connection, status: Option<ItemStatus>, parent: Option
     rows.into_iter().map(cook).collect()
 }
 
+/// The two typed columns as text, with nothing parsed: `None` is NULL, and a value that is not text is an empty text that no target equals.
+fn stored_pair_in(c: &Connection, id: &str) -> Result<(Option<String>, Option<String>), String> {
+    // NULL is `None`; a value that is not text reads as an empty text that no target equals
+    let read = |r: &Row, i: usize| cell_text(r, i).unwrap_or_else(|| Some(String::new()));
+    Ok(c.query_row("SELECT assignee_kind, assignee_id FROM work_items WHERE id = ?1", [id], |r| Ok((read(r, 0), read(r, 1)))).optional().map_err(db_err)?.unwrap_or((None, None)))
+}
+
+/// The target of a typed assignee and the old text its name makes (V2-5, 20.3), read on the connection or transaction `c`. With `check`, a target that is
+/// not to be set is refused with why (`TargetOff`), and the name that cannot be read refuses it with its kind's text; without it nothing is refused and a
+/// name that cannot be read is `None`. Every bridge reads leniently, so only a store error is the outer `Err`. Nothing is written.
+pub(super) fn target_in(c: &Connection, t: &AssigneeRef, check: bool) -> Result<Result<Option<String>, TargetOff>, String> {
+    let id = t.id.as_str();
+    let (name, off) = match t.kind.as_str() {
+        "agent" => {
+            if check {
+                match available_in(c, &[id])? {
+                    Some((_, Off::Missing)) => return Ok(Err(TargetOff::NoAgent)),
+                    Some((_, Off::NotAvailable)) => return Ok(Err(TargetOff::AgentOff)),
+                    None => {}
+                }
+            }
+            (super::role_name_in(c, id)?.and_then(|n| assignee_text(&n)), TargetOff::AgentOff)
+        }
+        "team" => {
+            let name = team_name_in(c, id)?;
+            if check && name.is_none() {
+                return Ok(Err(TargetOff::NoTeam));
+            }
+            (name.flatten().and_then(|n| assignee_text(&n)), TargetOff::NoTeam)
+        }
+        _ => {
+            let label = use_label_in(c, id)?;
+            if check && matches!(label, UseLabel::NoRow) {
+                return Ok(Err(TargetOff::NoUse));
+            }
+            let name = match label {
+                UseLabel::Iketerm { workflow_name } => workflow_name,
+                UseLabel::Repo { file_name } => Some(file_name),
+                UseLabel::NoRow | UseLabel::Unreadable => None,
+            };
+            (name.and_then(|n| assignee_text(&n)), TargetOff::UseOff)
+        }
+    };
+    if check && name.is_none() {
+        return Ok(Err(off));
+    }
+    Ok(Ok(name))
+}
+
+/// Whether a Việc names the record `id` of `kind` ("team" or "use") as its typed assignee: the guard of the two deletes. A pair that does not read names
+/// nothing.
+pub(super) fn items_naming(c: &Connection, kind: &str, id: &str) -> Result<bool, String> {
+    c.query_row("SELECT EXISTS (SELECT 1 FROM work_items WHERE assignee_kind = ?1 AND assignee_id = ?2)", [kind, id], |r| r.get::<_, i64>(0)).map(|n| n != 0).map_err(db_err)
+}
+
+/// A pair that reads whose record cannot be read: kind and id stay (the Desktop still names the record), and the answer says it does not read: an agent by
+/// its state word `unreadable`, a Đội or a use by the flag.
+fn unread_now(kind: &str, id: &str) -> AssigneeNow {
+    match kind {
+        "agent" => AssigneeNow::agent(id, Some("unreadable")),
+        "team" => AssigneeNow { unreadable: true, ..AssigneeNow::team(id, true) },
+        _ => AssigneeNow { unreadable: true, ..AssigneeNow::of_use(id, true, false) },
+    }
+}
+
+/// What one typed assignee is now, for an answer. A read that fails is `unreadable`, never an error.
+fn now_of(c: &Connection, kind: &str, id: &str) -> Result<AssigneeNow, String> {
+    Ok(match kind {
+        // a record that cannot be read at all (the strict read of `reads_in` fails on a column that is not what it should be) is an agent in the state
+        // `unreadable`, as one whose content does not parse: the pair still reads, so kind and id stay
+        "agent" => match reads_in(c, &[id.to_string()]) {
+            Err(_) => unread_now(kind, id),
+            Ok(rows) => match rows.first() {
+                None => AssigneeNow::agent(id, None),
+                Some(r) => AssigneeNow::agent(id, Some(r.state_now().map_or("unreadable", |s| s.as_str()))),
+            },
+        },
+        "team" => AssigneeNow::team(id, team_name_in(c, id)?.is_some()),
+        _ => match use_label_in(c, id)? {
+            UseLabel::NoRow => AssigneeNow::of_use(id, false, false),
+            // the pair reads and the row does not: kind and id stay (the Desktop still names the record), `unreadable` says the rest
+            UseLabel::Unreadable => unread_now(kind, id),
+            UseLabel::Iketerm { workflow_name } => AssigneeNow::of_use(id, true, workflow_name.is_none()),
+            UseLabel::Repo { .. } => AssigneeNow::of_use(id, true, false),
+        },
+    })
+}
+
 impl Store {
     /// Makes a Việc: its status row holds the decider from the first write (A1), and the counter goes up in the same transaction.
     pub(in crate::host) fn item_create(&self, n: &NewItem, by: &str, decider_id: &str, s: &Signer) -> Result<WorkItem, String> {
@@ -266,6 +417,14 @@ impl Store {
         if let Some(p) = &n.parent {
             check_parent(&tx, None, p)?;
         }
+        // V2-5: the typed assignee is checked here again, in the transaction that writes it (the authority); its name is the old text
+        let (text, kind, target_id) = match &n.target {
+            None => (n.assignee.clone(), None, None),
+            Some(t) => match target_in(&tx, t, true)? {
+                Err(off) => return Err(off.text().to_string()),
+                Ok(name) => (name, Some(t.kind.as_str()), Some(t.id.as_str())),
+            },
+        };
         let next: i64 = tx.query_row("SELECT next FROM work_item_counter WHERE id = 1", [], |r| r.get(0)).map_err(db_err)?;
         tx.execute("UPDATE work_item_counter SET next = next + 1 WHERE id = 1", []).map_err(db_err)?;
         let (st, sk, su) = match &n.source {
@@ -274,15 +433,33 @@ impl Store {
         };
         tx.execute(
             "INSERT INTO work_items (id, key, type, parent_id, title, description, criteria, status, rev, priority, labels, assignee, source_tracker, source_key, source_url, \
-             blocked, repo, decided_by, decider_id, decided_at, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12, ?13, ?14, 0, ?15, ?16, ?17, ?18, ?18, ?18)",
-            params![id, format!("VIEC-{next}"), n.item_type.as_str(), n.parent, n.title, n.description, n.criteria, n.status.as_str(), n.priority, labels, n.assignee, st, sk, su, n.repo, by, decider_id, now],
+             blocked, repo, decided_by, decider_id, decided_at, created_at, updated_at, assignee_kind, assignee_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12, ?13, ?14, 0, ?15, ?16, ?17, ?18, ?18, ?18, ?19, ?20)",
+            params![id, format!("VIEC-{next}"), n.item_type.as_str(), n.parent, n.title, n.description, n.criteria, n.status.as_str(), n.priority, labels, text, st, sk, su, n.repo, by, decider_id, now, kind, target_id],
         )
         .map_err(db_err)?;
         let item = get(&tx, &id)?.ok_or("host.db: the Việc just made is not there")?;
         append(&tx, &NewRow { to_state: Some(n.status.as_str().into()), rev_after: Some(1), ..item_row("item.created", by, decider_id, &id) }, s)?;
         commit(tx, s)?;
         Ok(item)
+    }
+
+    /// The check of a typed assignee with no write, before any key is asked: `None` when it is to be set or is kept (an edit of a Việc that already holds
+    /// it, not checked again), else why not. `item_create` and `item_edit` check again in their transaction, which is the authority.
+    pub(in crate::host) fn item_target_check(&self, item: Option<&str>, t: &AssigneeRef) -> Result<Option<TargetOff>, String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(id) = item
+            && stored_pair_in(&c, id)? == (Some(t.kind.as_str().to_string()), Some(t.id.clone()))
+        {
+            return Ok(None);
+        }
+        Ok(target_in(&c, t, true)?.err())
+    }
+
+    /// What each typed assignee in `pairs` is now, under one hold of the connection: a pair whose read fails is `unreadable` and the others still answer.
+    pub(in crate::host) fn assignee_now(&self, pairs: &BTreeSet<(String, String)>) -> BTreeMap<(String, String), AssigneeNow> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        pairs.iter().map(|(k, id)| ((k.clone(), id.clone()), now_of(&c, k, id).unwrap_or_else(|_| unread_now(k, id)))).collect()
     }
 
     pub(in crate::host) fn item_get(&self, id: &str) -> Result<Option<WorkItem>, String> {
@@ -304,6 +481,30 @@ impl Store {
             check_parent(&tx, Some(id), p)?;
         }
         let repo_before = it.repo.clone();
+        // V2-5: what the two typed columns become. `None` leaves them as they are, byte for byte (a pair that does not read stays so)
+        let stored_pair = stored_pair_in(&tx, id)?;
+        let stored_text = it.assignee.clone();
+        let mut pair: Option<(Option<&str>, Option<&str>)> = None;
+        match (&ch.target, &ch.assignee) {
+            (Some(t), _) => {
+                if stored_pair == (Some(t.kind.as_str().to_string()), Some(t.id.clone())) {
+                    // a kept target is not checked again: the text is refreshed only when the name reads now
+                    if let Ok(Some(name)) = target_in(&tx, t, false)? {
+                        it.assignee = Some(name);
+                    }
+                } else {
+                    match target_in(&tx, t, true)? {
+                        Err(off) => return Err(off.text().to_string()),
+                        Ok(name) => it.assignee = name,
+                    }
+                    pair = Some((Some(t.kind.as_str()), Some(t.id.as_str())));
+                }
+            }
+            // the text of an older Desktop: equal to the stored one it changes nothing, any other text ends the typed value
+            (None, Some(Some(text))) if Some(text) != stored_text.as_ref() => pair = Some((None, None)),
+            (None, Some(None)) => pair = Some((None, None)),
+            _ => {}
+        }
         ch.apply(&mut it);
         let labels = ch.labels.as_ref().map(|l| serde_json::to_string(l).map_err(|e| format!("host.db: {e}"))).transpose()?;
         let (st, sk, su) = match &it.source {
@@ -312,8 +513,9 @@ impl Store {
         };
         tx.execute(
             "UPDATE work_items SET type = ?2, parent_id = ?3, title = ?4, description = ?5, criteria = ?6, priority = ?7, labels = COALESCE(?8, labels), \
-             assignee = ?9, source_tracker = ?10, source_key = ?11, source_url = ?12, repo = ?13, updated_at = ?14 WHERE id = ?1",
-            params![id, it.item_type.as_str(), it.parent, it.title, it.description, it.criteria, it.priority, labels, it.assignee, st, sk, su, it.repo, now_iso()],
+             assignee = ?9, source_tracker = ?10, source_key = ?11, source_url = ?12, repo = ?13, updated_at = ?14, \
+             assignee_kind = CASE WHEN ?15 THEN ?16 ELSE assignee_kind END, assignee_id = CASE WHEN ?15 THEN ?17 ELSE assignee_id END WHERE id = ?1",
+            params![id, it.item_type.as_str(), it.parent, it.title, it.description, it.criteria, it.priority, labels, it.assignee, st, sk, su, it.repo, now_iso(), pair.is_some(), pair.and_then(|p| p.0), pair.and_then(|p| p.1)],
         )
         .map_err(db_err)?;
         let item = get(&tx, id)?;
@@ -651,7 +853,7 @@ mod tests {
 
     /// A Việc that a Lượt giao may be linked to (Chưa giao, with a repo).
     fn viec(s: &Store, k: &Signer) -> WorkItem {
-        let n = NewItem { title: "v".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: Some("/tmp/r".into()) };
+        let n = NewItem { title: "v".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: Some("/tmp/r".into()), target: None };
         s.item_create(&n, "desktop", "fp", k).unwrap()
     }
 
@@ -743,7 +945,7 @@ mod tests {
         };
         let s = Store::open_steps(&d, &m[..30]).unwrap();
         assert_eq!(s.task_get(&id).unwrap().unwrap().title, "old", "what was there stays");
-        assert_eq!(s.item_get("wi-old").unwrap().unwrap().title, "older");
+        // read by SQL: `item_get` reads the two assignee columns of step 37, which a store of step 30 does not have yet
         let one = |q: &str| -> String {
             match s.conn.lock().unwrap().query_row(q, [], |r| r.get::<_, rusqlite::types::Value>(0)).unwrap() {
                 rusqlite::types::Value::Text(t) => t,
@@ -751,6 +953,7 @@ mod tests {
                 other => format!("{other:?}"),
             }
         };
+        assert_eq!(one("SELECT title FROM work_items WHERE id = 'wi-old'"), "older");
         assert_eq!((one("SELECT group_concat(id || title || prompt || cwd || desired || observed || created_at || updated_at) FROM tasks"), one("SELECT group_concat(id || key || title || status || rev || decided_at) FROM work_items")), snapshot);
         assert_eq!(count(&s, "PRAGMA user_version"), 30);
         assert_eq!(one("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('item_costs', 'item_costs_item')"), "2");

@@ -102,6 +102,7 @@ fn write_error<R>(w: TeamWrite<R>, department: bool) -> ErrorBody {
         TeamWrite::Full => invalid(&format!("có tối đa {TEAMS_MAX} Đội"), &format!("there are at most {TEAMS_MAX} Đội")),
         TeamWrite::NoDepartment => err(ErrorCode::NotFound, tr("không có phòng ban này", "there is no such department")),
         TeamWrite::DepartmentBusy => err(ErrorCode::Exists, tr("phòng ban còn Đội; hãy chuyển các Đội đi trước", "the department still has Đội; move them first")),
+        TeamWrite::ItemNamed => super::items::still_assigned(),
         TeamWrite::UseNamed => err(ErrorCode::Exists, tr("còn cách dùng quy trình trỏ tới mục này; hãy xóa chúng trước", "a use still names this; delete the use first")),
         TeamWrite::Stale => err(ErrorCode::Exists, tr("Đội (hoặc phòng ban) đã đổi; hãy xem lại", "the Đội (or department) changed; look again")),
         TeamWrite::NotFound if department => err(ErrorCode::NotFound, tr("không có phòng ban này", "there is no such department")),

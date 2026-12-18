@@ -563,6 +563,20 @@ mod tests {
     use crate::host::store::Store;
     use crate::host::{Host, NoObserver, RING_BYTES};
 
+    /// AC174 (V2-5): the API has no field for the typed assignee of a Việc, so a body that sends one fails to decode, on a run and on a Task.
+    #[test]
+    fn an_api_run_body_with_a_typed_assignee_does_not_decode() {
+        let run = |extra: &str| format!(r#"{{"workflow":"w","task":"t","cwd":"/x"{extra}}}"#);
+        let task = |extra: &str| format!(r#"{{"title":"t","prompt":"p","cwd":"/x"{extra}}}"#);
+        assert!(serde_json::from_slice::<RunAsk>(run("").as_bytes()).is_ok(), "the body without it decodes");
+        assert!(serde_json::from_slice::<TaskAsk>(task("").as_bytes()).is_ok());
+        for key in ["assigneeTarget", "assignee", "item"] {
+            let extra = format!(r#","{key}":{{"kind":"agent","id":"dev"}}"#);
+            assert!(serde_json::from_slice::<RunAsk>(run(&extra).as_bytes()).is_err(), "{key} on a run");
+            assert!(serde_json::from_slice::<TaskAsk>(task(&extra).as_bytes()).is_err(), "{key} on a Task");
+        }
+    }
+
     fn rig(name: &str) -> (Arc<Tasks>, Arc<EventLog>, std::path::PathBuf) {
         let d = std::env::temp_dir().join(format!("iketerm-api-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

@@ -511,7 +511,7 @@ mod tests {
         let s = Store::open(&d).unwrap();
         let k = Signer::test();
         let item = |by: &str| {
-            let n = crate::host::store::items::NewItem { title: "t".into(), item_type: crate::host_proto::ItemType::Task, description: String::new(), criteria: String::new(), status: crate::host_proto::ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: None };
+            let n = crate::host::store::items::NewItem { title: "t".into(), item_type: crate::host_proto::ItemType::Task, description: String::new(), criteria: String::new(), status: crate::host_proto::ItemStatus::Todo, parent: None, priority: 0, labels: vec![], assignee: None, source: None, repo: None, target: None };
             s.item_create(&n, by, "dec", &k).unwrap();
         };
         item("phone:Ike's iPhone");

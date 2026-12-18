@@ -88,6 +88,7 @@ fn make(r: &Rig, status: Option<ItemStatus>, description: &str, criteria: &str) 
         assignee: None,
         source: None,
         repo: Some(r.repo.to_string_lossy().into_owned()),
+        assignee_target: None,
     };
     r.t.item_create(&new, &r.desk).unwrap()
 }
@@ -1602,7 +1603,7 @@ fn the_board_pages_450_viec_and_filters_like_item_list() {
     let epic = r
         .t
         .item_create(
-            &ItemCreate { title: "An epic".into(), item_type: ItemType::Epic, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None },
+            &ItemCreate { title: "An epic".into(), item_type: ItemType::Epic, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None },
             &r.desk,
         )
         .unwrap();
@@ -1620,6 +1621,7 @@ fn the_board_pages_450_viec_and_filters_like_item_list() {
             assignee: None,
             source: None,
             repo: None,
+            assignee_target: None,
         };
         made.push(r.t.item_create(&new, &r.desk).unwrap().id);
     }
@@ -1701,6 +1703,7 @@ fn a_cut_board_page_gives_next_and_the_next_page_continues_without_a_gap() {
             assignee: Some("a".repeat(80)),
             source: Some(ItemSource { tracker: "jira".into(), key: format!("K-{i}"), url: Some(format!("https://example.com/{}", "a".repeat(380))) }),
             repo: Some(r.repo.to_string_lossy().into_owned()),
+            assignee_target: None,
         };
         let it = r.t.item_create(&new, &r.desk).unwrap();
         let root = root_at(&r, &t(i));

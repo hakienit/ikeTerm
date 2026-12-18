@@ -1,7 +1,9 @@
 //! The Việc on the host (IKE-305, docs/v1-work-item-spec.md section 8.3 and 8.7): a piece of work with a status of its own, which Lượt giao
 //! may be linked to. These types appear only in the new `item.*` commands and their answers, which only a client with the cap
 //! `work_items` sends. Every args type refuses a field it does not know, so a guard field of a newer Desktop is never silently dropped.
+use super::team::{agent_id, hidden, MemberState};
 use super::task::{text_enum, ExecutionDesired, ExecutionObserved, GateKind, GateState, PlanState, RunMode, RunOutcome, RunPhase, RunState, StepState, TaskDesired, TaskObserved};
+use super::workflow_use::is_false;
 use serde::{Deserialize, Serialize};
 
 text_enum!(
@@ -16,6 +18,87 @@ text_enum!(
     /// What kind of work a Việc is.
     ItemType { Epic = "epic", Story = "story", Task = "task", Bug = "bug", Research = "research" }
 );
+
+text_enum!(
+    /// What a Việc's typed assignee names (V2-5): an agent (a Role id), an Đội or a use of a workflow. A person is the old text, not a kind, and a
+    /// department is never an assignee, so any other word does not decode.
+    AssigneeKind { Agent = "agent", Team = "team", Use = "use" }
+);
+
+/// The longest text a Việc's assignee holds, in characters (the old text and the name the host derives from a typed target).
+pub const ASSIGNEE_MAX: usize = 80;
+
+/// The old assignee text the host derives from a target's name (V2-5, D61): trimmed, cut to the first `ASSIGNEE_MAX` characters (never bytes), trimmed
+/// again, so it equals its own trim. `None` for a name that cannot be read: empty once trimmed, or holding a control or hidden format character.
+pub fn assignee_text(name: &str) -> Option<String> {
+    let cut: String = name.trim().chars().take(ASSIGNEE_MAX).collect();
+    let text = cut.trim_end();
+    (!text.is_empty() && !text.chars().any(|c| c.is_control() || hidden(c))).then(|| text.to_string())
+}
+
+/// The typed assignee a client asks for. The id is a plain id of at most 64 bytes (`shape`); the host never takes a name, a state or a decider from it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssigneeRef {
+    pub kind: AssigneeKind,
+    pub id: String,
+}
+
+impl AssigneeRef {
+    /// The raw shape, checked before any read: 1 to 64 bytes of ASCII letters, digits, `-` and `_`.
+    pub fn shape(&self) -> bool {
+        agent_id(&self.id)
+    }
+}
+
+/// The typed assignee as an answer: what the host finds now, computed on each read and stored nowhere. A pair that reads holds `kind` and `id`; one that
+/// does not read holds `unreadable` only; a pair that reads whose use row does not parse holds `kind`, `id` and `unreadable`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AssigneeNow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AssigneeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// An agent only: the state word of V2-3's list. Absent when `missing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<MemberState>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub missing: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub workflow_missing: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unreadable: bool,
+}
+
+impl AssigneeNow {
+    fn named(kind: AssigneeKind, id: &str) -> AssigneeNow {
+        AssigneeNow { kind: Some(kind), id: Some(id.to_string()), ..Default::default() }
+    }
+
+    /// An agent: `None` is a record with no row (`missing`); a word is the state of the record now, and a word that is not one of the states reads as
+    /// `unreadable`.
+    pub fn agent(id: &str, word: Option<&str>) -> AssigneeNow {
+        let mut n = AssigneeNow::named(AssigneeKind::Agent, id);
+        match word {
+            None => n.missing = true,
+            Some(w) => n.state = Some(MemberState::parse(w).unwrap_or(MemberState::Unreadable)),
+        }
+        n
+    }
+
+    pub fn team(id: &str, exists: bool) -> AssigneeNow {
+        AssigneeNow { missing: !exists, ..AssigneeNow::named(AssigneeKind::Team, id) }
+    }
+
+    pub fn of_use(id: &str, exists: bool, workflow_missing: bool) -> AssigneeNow {
+        AssigneeNow { missing: !exists, workflow_missing: exists && workflow_missing, ..AssigneeNow::named(AssigneeKind::Use, id) }
+    }
+
+    pub fn unreadable() -> AssigneeNow {
+        AssigneeNow { unreadable: true, ..Default::default() }
+    }
+}
 
 impl From<ItemTarget> for ItemStatus {
     fn from(t: ItemTarget) -> ItemStatus {
@@ -68,6 +151,9 @@ pub struct WorkItem {
     pub decided_at: String,
     pub created_at: String,
     pub updated_at: String,
+    /// The typed assignee (V2-5) with what the host finds now; absent when the Việc has none, so the answer of a Việc with a name is as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_target: Option<AssigneeNow>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -101,6 +187,9 @@ pub struct ItemCreate {
     pub source: Option<ItemSource>,
     #[serde(default)]
     pub repo: Option<String>,
+    /// A typed assignee (V2-5), under the cap `item_assignee`. Skipped when absent, so a request without one is byte-equal to what an older host reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_target: Option<AssigneeRef>,
 }
 
 /// Each field is changed when given; `clear` names the fields to empty (`parent`, `assignee`, `source`, `repo`). Never the status.
@@ -130,6 +219,9 @@ pub struct ItemEdit {
     pub repo: Option<String>,
     #[serde(default)]
     pub clear: Vec<String>,
+    /// A typed assignee (V2-5); skipped when absent, as on `ItemCreate`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_target: Option<AssigneeRef>,
 }
 
 /// A page, newest change first. `limit` is 50 when absent and at most 200; `before` is the id of the last Việc of the page before.

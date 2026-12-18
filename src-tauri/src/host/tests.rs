@@ -1878,7 +1878,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2882,8 +2882,9 @@ mod service {
         before.push(CAP_MONITOR_RULE_HASH);
         before.push(CAP_TEAMS);
         before.push(CAP_WORKFLOW_USES);
+        before.push(CAP_ITEM_ASSIGNEE);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2), `teams` (V2-3) and `workflow_uses` (V2-4)");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2), `teams` (V2-3), `workflow_uses` (V2-4) and `item_assignee` (V2-5)");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -3008,7 +3009,7 @@ mod service {
         assert!(c.call::<WfRunListOk>(Command::WfRunList(WfRunList::default())).unwrap().runs.is_empty());
         let mine = make_task(&c, "mine");
         let viec: ItemOk = c
-            .call(Command::ItemCreate(ItemCreate { title: "mine".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }))
+            .call(Command::ItemCreate(ItemCreate { title: "mine".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }))
             .unwrap();
         start_run(&c, &mine.id, "back-1", exits_with(0)).unwrap();
         wait_until(20, "the run to end", || state_of(&c, &mine.id).1.first().is_some_and(|e| e.1 == ExecutionObserved::Exited));
@@ -3055,7 +3056,7 @@ mod service {
     /// The Desktop's commands of a Việc as a client sends them: made in Chưa giao, moved to Đang làm, closed.
     fn viec_closed_by(c: &HostClient, title: &str) -> WorkItem {
         let created: ItemOk = c
-            .call(Command::ItemCreate(ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None }))
+            .call(Command::ItemCreate(ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None }))
             .unwrap();
         let doing: ItemOk = c.call(Command::ItemMove(ItemMove { id: created.item.id.clone(), to: ItemTarget::Doing, shown_status: ItemStatus::Todo, shown_rev: created.item.rev })).unwrap();
         c.call::<ItemOk>(Command::ItemClose(ItemClose { id: created.item.id, shown_status: ItemStatus::Doing, shown_rev: doing.item.rev })).unwrap().item
@@ -3063,7 +3064,7 @@ mod service {
 
     /// A Việc made through a connection (IKE-308 tests).
     fn viec_on(c: &HostClient, title: &str) -> WorkItem {
-        c.call::<ItemOk>(Command::ItemCreate(ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None })).unwrap().item
+        c.call::<ItemOk>(Command::ItemCreate(ItemCreate { title: title.into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None })).unwrap().item
     }
 
     fn events_of_viec(c: &HostClient, item: &str) -> Result<ItemEventsOk, ClientError> {
@@ -3169,6 +3170,62 @@ mod service {
             let r = raw.send_json(serde_json::json!({ "cmd": cmd, "args": args }));
             assert_eq!(refusal(&r).0, ErrorCode::Forbidden, "{cmd}");
         }
+        let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC179 (V2-5): a Việc with a typed assignee answers every key an older Desktop knew, the old text among them, plus the one new key; a Việc with none
+    /// answers the keys of before, unedited. The host lists the cap, and the typed key is accepted on the wire.
+    #[test]
+    fn a_viec_with_a_typed_assignee_answers_the_old_keys_and_the_old_text_plus_one_key_on_the_wire() {
+        let d = dir("typed-wire");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        assert!(c.hello.caps.iter().any(|x| x == CAP_ITEM_ASSIGNEE));
+        let keys = |v: &serde_json::Value| -> Vec<String> {
+            let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        let old = ["assignee", "blocked", "blockedReason", "createdAt", "criteria", "decidedAt", "decidedBy", "deciderId", "description", "id", "key", "labels", "parent", "priority", "repo", "repoId", "rev", "source", "status", "title", "type", "updatedAt"];
+        let _: RoleOk = c.call(Command::RoleSave(Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() })).unwrap();
+        let limits = AgentLimits {
+            runtime: "fake".into(),
+            ceiling: AgentCeiling { modes: vec![RunMode::Headless], model: None, permission_modes: vec!["plan".into()], allow: vec!["Read".into()], deny: vec![] },
+            budget: AgentBudget { max_seconds: Some(600), ..Default::default() },
+        };
+        let saved: AgentDefOk = c.call(Command::AgentDefSave(AgentDefSave { role: "dev".into(), version: 0, limits, notes: AgentNotes::default() })).unwrap();
+        let _: AgentDefOk = c.call(Command::AgentDefMove(AgentDefMove { role: "dev".into(), version: saved.agent.version, to: AgentState::Available })).unwrap();
+        let plain = viec_on(&c, "Plain");
+        let typed = c
+            .call::<ItemOk>(Command::ItemCreate(ItemCreate {
+                title: "Typed".into(),
+                item_type: ItemType::Task,
+                description: String::new(),
+                criteria: String::new(),
+                status: Some(ItemStatus::Todo),
+                parent: None,
+                priority: None,
+                labels: vec![],
+                assignee: None,
+                source: None,
+                repo: None,
+                assignee_target: Some(AssigneeRef { kind: AssigneeKind::Agent, id: "dev".into() }),
+            }))
+            .unwrap()
+            .item;
+        assert_eq!(typed.assignee.as_deref(), Some("Dev"), "the old text is the name");
+        let get = |id: &str| c.request(Command::ItemGet(ItemGet { id: id.into() })).unwrap().data.unwrap()["item"].clone();
+        assert_eq!(keys(&get(&plain.id)), old, "a Việc with none answers the keys of before");
+        let mut with = old.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        with.push("assigneeTarget".into());
+        with.sort();
+        let (t, list) = (get(&typed.id), c.request(Command::ItemList(ItemList::default())).unwrap().data.unwrap());
+        assert_eq!(keys(&t), with);
+        assert_eq!(t["assigneeTarget"], serde_json::json!({ "kind": "agent", "id": "dev", "state": "available" }));
+        assert_eq!(t["assignee"], "Dev");
+        assert!(list["items"].as_array().unwrap().iter().any(|i| i["id"] == typed.id.as_str() && keys(i) == with));
         let _: Empty = c.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
         rt.wait();
         let _ = std::fs::remove_dir_all(&d);
@@ -3280,7 +3337,7 @@ mod service {
         std::fs::write(repo.join(".git").join("config"), "").unwrap();
         let c = HostClient::connect(&d).unwrap();
         assert!(c.hello.caps.iter().any(|x| x == CAP_WFRUN_ITEM), "the host lists the cap");
-        let item = c.call::<ItemOk>(Command::ItemCreate(ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo.to_string_lossy().into()) })).unwrap().item;
+        let item = c.call::<ItemOk>(Command::ItemCreate(ItemCreate { title: "T".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo.to_string_lossy().into()), assignee_target: None })).unwrap().item;
         let _: RoleOk = c.call(Command::RoleSave(Role { id: "dev".into(), name: "Dev".into(), instruction: "You build.".into(), ..Default::default() })).unwrap();
         let stage = Stage { id: "s1".into(), name: "S".into(), arrangement: Arrangement::Sequence, mode: StageMode::Manual, steps: vec![WorkflowStep { id: "a".into(), role: "dev".into(), task: "by hand".into() }], fix_loop: None, gate: String::new(), push: false };
         let _: WorkflowOk = c.call(Command::WorkflowSave(Workflow { id: "wf-w".into(), name: "W".into(), description: String::new(), stages: vec![stage], builtin: None })).unwrap();
