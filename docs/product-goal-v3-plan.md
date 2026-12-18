@@ -86,11 +86,11 @@ PM request (2026-12-18): "ikeTerm has an internal bot agent; research the compet
 
 1. **Operate ikeTerm by voice or text** (no pointer, no keyboard control): read host state through the V6 tools, propose plan, cancel, assign; every consequential step still goes through the existing approval (PIN or in the app).
 2. **Screen-aware inside ikeTerm's own windows**: the agent sees ikeTerm's windows, never other apps, never ikeTerm's approval, PIN or push controls.
-3. **Whole-computer control, as the competitor does.** Against D1 to D5 today: a pointer-and-keyboard agent can press an approve button or type a PIN. Not planned.
+3. **Whole-computer control, as the competitor does.** Against D1 to D5 today: a pointer-and-keyboard agent can press an approve button or type a PIN. **Chosen by the owner on 2026-12-18 (D16 = c), against the recommendation.** It stays behind the hard rules below, and its design needs a dedicated security review before any build (section 2.3 decisions).
 
 **Hard rules for V11** (from existing decisions, none new): the operator never approves, pushes, releases, types a PIN, or types `/team ON` on the owner's behalf; ikeTerm's own approval and push controls are outside its reach; no key or token in any prompt, event or log; the fence and Grant decide what a run may reach, not the operator; macOS, Windows and Linux are all in the long-term target, so a macOS-only first step needs the owner's word.
 
-**Decisions for the owner (open; answers asked one at a time before V11 starts)**
+**Decisions for the owner (decided 2026-12-18, see below the table)**
 
 | # | Decision | Options | Recommendation |
 | --- | --- | --- | --- |
@@ -99,7 +99,11 @@ PM request (2026-12-18): "ikeTerm has an internal bot agent; research the compet
 | D18 | Voice input | (a) local speech recognition in Rust (a new dependency and model file, runs offline); (b) the operating system's recognition; (c) typed only for now | (a) after a size and licence check; (c) is acceptable for the first step |
 | D19 | Interrupt and pause | (a) Stop button, shortcut, and any physical input by the owner pauses; the host also pauses before the never-pre-approved steps; (b) Stop button only | (a) |
 
-**Order.** V11 waits for V6 (the Internal Agent with tools) and for the four answers. Nothing here changes source code; no step is opened until the owner answers D16 to D19.
+**Decided 2026-12-18 (owner).** D16 = (c) whole-computer control, against the recommendation (a). D17 = (a) keep the command-line login only and measure first, no API key. D18 = (a) typed text first, voice later. D19 = (a) Stop button, shortcut, any physical input by the owner pauses, and the host pauses before the never-pre-approved steps.
+
+**What D16 = (c) obliges the design to answer (the owner's choice does not lift the hard rules; they are listed above).** The architect must show, before any build, how the operator is kept away from ikeTerm's own approval, PIN and push controls and from the key store while it can drive every other window: for example an operating-system level exclusion of ikeTerm's windows from both its view and its input, approval only on a second channel (the phone page with a PIN), and a host-side check that blocks input events aimed at those windows. If the design cannot give that guarantee on a platform, V11 is not built there and the owner is asked again. Also to design: the macOS Screen Recording and Accessibility permissions and their wording; what happens on Windows and Linux; blackout zones for sensitive windows (the competitor has none; a gap to close); what the host records of a session (actions, not video; nothing kept by default); usage limits and a pause at a share of them. With D17 = (a) there is no live video: the first step is a fast screenshot-and-turn loop through the existing login, measured against the same tasks; "similar to the competitor" is therefore a later target, not the first deliverable.
+
+**Order.** V11 waits for V6 (the Internal Agent with tools) and the security design above. Nothing here changes source code; no step is opened without a spec gate and the owner's word.
 
 **Not verified.** The competitor's numbers (vendor only); how a local model compares for latency and accuracy on the owner's laptop; whether the command-line login can carry audio or images fast enough for a live loop (D17); whether the ikeTerm window can be captured without the Screen Recording permission.
 
