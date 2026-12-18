@@ -285,6 +285,13 @@ pub fn run() {
             });
             // Resolve PATH in the background so the first tab does not wait for the login shell.
             std::thread::spawn(pty::login_path);
+            // Old pasted pictures go at start, not only at the next paste (IKE-343, S12).
+            {
+                let app = handle.clone();
+                std::thread::spawn(move || {
+                    let _ = state::clean_paste_dir(&app);
+                });
+            }
             bridge::start(handle);
             // Every terminal runs in the ikeTerm host. Starting it may take a moment, so it is done off this thread; the first terminal command
             // waits for it.
@@ -454,6 +461,7 @@ pub fn run() {
             state::load_session,
             state::save_session,
         state::save_clipboard_image,
+            state::save_picture,
             git::repo_root,
             git::worktree_list,
             git::worktree_add,

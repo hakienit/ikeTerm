@@ -63,6 +63,8 @@ pub struct LoadedConfig {
     pub snippets: Vec<Snippet>,
     /// Run `claude` tabs in Claude Code's fullscreen renderer, which pins the input box to the bottom of the pane.
     pub claude_fullscreen: bool,
+    /// Draw inline images (the inline image protocol and pasted pictures) in terminals. The page reads it; no Rust code path uses it.
+    pub terminal_images: bool,
     /// What quitting does while the host runs sessions: `ask` (the default), `keep` them running in the background, or `stop` them all.
     pub quit_action: String,
     /// The host is registered to start when the user logs in (see `host::autostart`). Off unless the user turns it on.
@@ -103,6 +105,8 @@ struct ConfigFile {
     snippets: Vec<Snippet>,
     #[serde(default = "default_true")]
     claude_fullscreen: bool,
+    #[serde(default = "default_true")]
+    terminal_images: bool,
     #[serde(default)]
     quit_action: Option<String>,
     #[serde(default)]
@@ -174,6 +178,7 @@ fn default_config() -> ConfigFile {
         max_busy_agents: default_max_busy(),
         snippets: vec![],
         claude_fullscreen: true,
+        terminal_images: true,
         quit_action: None,
         host_autostart: None,
         claude_args: vec![],
@@ -237,6 +242,7 @@ pub fn load_config(app: AppHandle) -> LoadedConfig {
         max_busy_agents: file.max_busy_agents,
         snippets: file.snippets,
         claude_fullscreen: file.claude_fullscreen,
+        terminal_images: file.terminal_images,
         quit_action: file.quit_action.unwrap_or_else(|| "ask".into()),
         host_autostart: file.host_autostart.unwrap_or(false),
         claude_args: file.claude_args,
@@ -392,6 +398,19 @@ mod tests {
         assert_eq!(ask.timeout_secs, 30);
         assert!(ask.drop_api_key);
         assert_eq!(ask.model.as_deref(), Some("claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn terminal_images_is_on_unless_config_turns_it_off_and_a_wrong_type_is_an_error() {
+        assert!(default_config().terminal_images);
+        assert!(parse_config(r#"{"presets":[{"name":"Shell"}]}"#).unwrap().terminal_images);
+        assert!(parse_config(r#"{"presets":[{"name":"Shell"}],"terminalImages":true}"#).unwrap().terminal_images);
+        assert!(!parse_config(r#"{"presets":[{"name":"Shell"}],"terminalImages":false}"#).unwrap().terminal_images);
+        // the page's patch is merged into the file as a plain top-level key
+        let patch = serde_json::json!({ "terminalImages": false });
+        let merged = merge_config(Some(r#"{"presets":[{"name":"Shell"}]}"#), patch.as_object().cloned().unwrap_or_default()).unwrap();
+        assert!(!parse_config(&merged).unwrap().terminal_images);
+        assert!(parse_config(r#"{"presets":[{"name":"Shell"}],"terminalImages":"yes"}"#).is_err());
     }
 
     #[test]
