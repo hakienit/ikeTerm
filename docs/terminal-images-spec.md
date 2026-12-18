@@ -97,7 +97,7 @@ Fixtures: a Shell tab that prints a fixed sequence (a 2x2 px PNG placed over 10 
 - AC25. A picture sequence that never ends is dropped after 8 MB, and ordinary output after it is read as text. A picture sent in several parts (the inline image protocol's multipart form) is not drawn at all. Check: e2e prints `ESC ] 1337;File=inline=1:` and 20 MB of `A` with no terminator, then a line break and the word `AFTER`; the page shows `AFTER`. A second case first draws a single-sequence inline image (the control), then sends a complete multipart picture (`MultipartFile=`, two `FilePart=`, `FileEnd`) and finds the held total unchanged after it.
 - AC26. An animated image shows its first frame only. Check: e2e prints a 2-frame GIF over the inline-image protocol; the layer's pixels are equal after 1 s.
 - AC27. A sequence that names a file, a temporary file, shared memory or a URL (kitty `t=f`, `t=t`, `t=s`, which the terminal ignores like every kitty sequence; an inline image with `inline=0`, or whose name is a path or a URL) draws nothing, opens no file, saves nothing and makes no request. Check: e2e first draws an inline image (the control), then records the page's network requests, downloads and `invoke` calls (none beyond the `pty_*` ones) while a canary file's path is sent in each form, and finds no picture added.
-- AC28. What the terminal types back to a program about a picture is only numbers: the size reports (`CSI 4 ; <h> ; <w> t`, `CSI 6 ; <h> ; <w> t`, `CSI 8 ; <rows> ; <cols> t`, the SIXEL graphics answer `CSI ? <n> ; <s> ; <v…> S`, and the inline image protocol's cell size `ESC ] 1337 ; ReportCellSize=<n>;<n>[;<n>] ESC \`, numbers with at most 3 decimals; the forms come from the beta's record, and S0' confirms them for 0.9.0); no byte of the picture or of its metadata. Check: e2e first draws a picture (the control), then captures the `pty_write` payloads while a hostile sequence (name and parameters filled with a command text) is printed and each size query is sent; each payload matches one of those forms.
+- AC28. What the terminal types back to a program about a picture is only numbers: the size reports (`CSI 4 ; <h> ; <w> t`, `CSI 6 ; <h> ; <w> t`, `CSI 8 ; <rows> ; <cols> t`, and the SIXEL graphics answer `CSI ? <n> ; <s> ; <v…> S`: digits and `;` only, no CR or LF; the forms come from the beta's record, and S0' confirms them for 0.9.0); the inline image protocol's cell-size query gets no answer; a terminal whose image addon is off or disposed answers none of them; no byte of the picture or of its metadata. Check: e2e first draws a picture (the control), then captures the `pty_write` payloads while a hostile sequence (name and parameters filled with a command text) is printed and each size query and `OSC 1337 ; ReportCellSize` is sent; each payload matches one of those forms; then the same size queries in a second tab with the setting off give no payload.
 
 **The host, the replay, the log**
 
@@ -241,6 +241,8 @@ Names below are proposals; the shapes, the places and the order are the design.
      - Returning `true` vetoes the sequence. The core then calls the addon's handler with a failure (`end(false)` / `unhook(false)`: "we always have to call .end for proper cleanup", verified in `lib/xterm.mjs.map`), so the addon stores nothing.
      - Returning `false` lets the addon draw.
      - **Limit of a veto:** every active handler gets the data as it streams (`put` loops over all of them, verified), so the addon's SIXEL decoder works while the sequence runs, and the veto only stops the store. The addon's own limits bound that work: `pixelLimit` 6 000 000, `sixelSizeLimit` and `iipSizeLimit` at 8 MiB, below the core's 10 MB payload limit. Beyond 10 MB the public handler stops seeing the payload and falls through, so the page's 8 MiB cut of (b) must come first.
+     - **The wrapper's limit is in UTF-16 units (revised, 11.16).** `OscHandler.put` and `DcsHandler.put` append to a JS string and compare `this._data.length > PAYLOAD_LIMIT` (10 000 000, `Constants.ts:58`); past it, `end`/`unhook` return `false` **without calling our function** (`OscParser.ts:207-221`, `DcsParser.ts:164-175`), so the next handler, the addon's, receives the sequence. The guard's 8 MiB cut therefore counts UTF-16 units (JS `length`), never code points: 5 M emoji are 10 M units.
+     - **Fail closed (revised, 11.16).** A handler's `false` hands the sequence to the addon, so every path that is not a strict pass returns `true`. The IIP handler returns `false` only for a strictly parsed `File=` with `inline=1`, single sequence, whose decoded bytes `imageSize` reads as a known type (PNG, JPEG, GIF, WebP) within the limits. Everything else returns `true`: shell-integration keys, multipart forms, `ReportCellSize`, unknown keys, malformed parameters. Nothing else in `src/` registers an OSC 1337 handler (grep), so refusing them changes nothing the owner sees today. Each handler body is wrapped in `try`/`catch`, and a throw returns `true`. **Why:** the earlier `"ignore"` verdict returned `false`, which gave the addon every sequence our parse did not recognise, so a looser parse in the addon could draw what ours did not see as a picture.
      - The handlers are registered again each time the addon is loaded (decision 6).
    - **(b) `PictureGuard`, a stream scanner in front of `term.write`, for what the core cannot see.** It is a pure class in `src/lib/termImages.ts`, fed from the one `pty-data` listener (`TerminalView.tsx:199`), **before** the `held` resize buffer. It never decodes pixels and reads no key of any sequence. It has two jobs only (fallback, 11.15):
      - the 8 MiB cut of every string sequence (AC25). It only counts characters between an introducer and a terminator, with the core's terminator rules (11.3); it does not classify OSC, DCS or APC;
@@ -319,12 +321,13 @@ Names below are proposals; the shapes, the places and the order are the design.
    - **Liveness, by anchor, not by "drop the oldest":** an entry goes when its marker is disposed (its line left the scrollback), and the alternate-buffer entries go when the buffer switches back (`term.buffer.onBufferChange`; the addon erases those pictures on a switch, per its README). No reading of `storageUsage` decides which entry is gone.
    - **Units:** `storageUsage` and `storageLimit` are in units of 10^6 bytes, as floats (beta record: five 1 MiB pictures read 5.243; S0' confirms). The page converts with `USAGE_UNIT`.
    - **The addon's own limit is a backstop, not the budget:** `storageLimit` is built at twice the terminal budget (128 MiB in its unit), so the addon never evicts before `fitBudget` does. If it ever does (the registry under-counted), the next `fitBudget` sees `storageUsage * USAGE_UNIT` below the program entries' sum by more than the newest entry, and drops the oldest program entries until it is not.
+   - **The charge never trusts the list alone (revised, 11.16).** A drawn picture can leave the list while it stays in the addon's storage: a program prints a space over the picture's top-left cell in the same write (the anchor then reads nothing), or `CSI S` scrolls the alternate buffer. So a terminal's program charge is **`max(sum of its program entries, storageUsage × USAGE_UNIT)`**, and the app's total is the sum of those charges plus the pasted bytes. When `storageUsage` is above the list's sum, the difference is pictures the list cannot name; `fitBudget` evicts them by lowering that terminal's `storageLimit` (the addon drops its oldest first) until the charge fits, then sets the backstop again and drops the entries whose anchor no longer reads a picture. Without this, one `cat` could hold 128 MiB in one terminal and about 2 GiB over 16 panes, far past AC24.
    - **`fitBudget`** is a pure function in `termImages.ts`. It runs after each such write and after each paste, never on a timer. It charges each picture at least 64 KiB, so many tiny pictures still count (S4). It returns the pictures to evict, in this order:
      1. while a terminal is over 64 MiB, or over 256 pictures: that terminal's oldest;
      2. while the app is over 192 MiB: the app's oldest, in whichever terminal it is.
      Program and pasted pictures are in one order of age (PM, AC51).
    - **Evicting** a pasted picture closes its bitmap (`close()`), and its tile becomes the placeholder. Evicting a program picture lowers that terminal's `storageLimit` to its usage minus that picture's measured bytes, so the addon drops its oldest, and then sets the limit back. On the beta a lower limit evicts at once (synchronously) and oldest first; S0' confirms it on 0.9.0. If it does not, the addon's own order is used, and the risk is listed (11.12).
-   - **The hook's `total`** is the sum `fitBudget` reads: each program entry's charge (its canvas bytes, at least `MIN_CHARGE`) plus the pasted bytes (C4).
+   - **The hook's `total`** is the sum `fitBudget` reads: per terminal `max(program entries' charges, storageUsage × USAGE_UNIT)`, plus the pasted bytes (C4).
    - Closing a tab runs the existing clean-up: `term.dispose()` disposes the addon, and the new lines close the bitmaps and delete the registry entries (AC57).
    - **Idle ceiling:** 16 empty panes with the addon add at most 32 MB of JS heap and no timer. On the beta they added under 1 MB and no timer, so the addon is loaded eagerly. S0' measures 0.9.0; if it is over, the addon is loaded on the first picture sequence of that terminal, not at start.
 7. **The decoders (T11, T12); revised for C7 and S11.**
@@ -332,7 +335,9 @@ Names below are proposals; the shapes, the places and the order are the design.
    - **Pasted pictures:** the page decodes them with `createImageBitmap`, the first frame only, so a GIF does not animate.
      - **Size first.** A clipboard file over 50 MiB (`file.size`) is refused before `arrayBuffer()` is read: nothing is saved, no path is typed, and the tab shows the AC54-style error line (S12, D11).
      - The source is the `ArrayBuffer` read once from the clipboard `File`, the same bytes passed to `save_clipboard_image`. The Rust side writes the body unchanged (`state.rs:144`), so AC44 is the hash of those bytes (`crypto.subtle.digest`, in the page).
-     - It is decoded only after the save returned a path (AC54, AC55), only when the switch is on (AC56), and only after `imageSize` read the declared size from the header (AC50). `imageSize` is in the same pure lib and covers PNG IHDR, GIF screen, WebP VP8/VP8L/VP8X and the JPEG SOF segments.
+     - It is decoded only after the save returned a path (AC54, AC55), only when the switch is on (AC56), and only after `imageSize` read the declared size from the header (AC50). `imageSize` is in the same pure lib and covers PNG IHDR, GIF screen, WebP VP8/VP8L/VP8X and JPEG.
+     - **JPEG is walked segment by segment (revised, 11.16).** From `FF D8`, each marker's two-byte length skips its segment; `APPn` (`FF E0` to `FF EF`) are skipped whole, so an EXIF thumbnail's own SOF inside `APP1` is never read; the size is taken from the first `SOF0` to `SOF15` (`FF C0` to `FF CF`) except `C4` (DHT), `C8` (JPG) and `CC` (DAC). A JPEG with no such SOF before `SOS` (`FF DA`) or the end, or a length that runs past the bytes, returns `null`, which refuses. A byte scan for `FF C0` would find the thumbnail's 160x120 and let `createImageBitmap` decode a 60000x60000 picture.
+     - The same `imageSize` runs in the IIP veto on the decoded payload (11.3), so a JPEG bomb sent by a program is refused before the addon decodes it.
      - The header must match the MIME type. When the magic differs, nothing is drawn and no line is shown. The existing test pastes 3 bytes as a PNG and must still pass (AC38).
      - After the hash and the decode, the page drops the `ArrayBuffer`. It keeps only the `ImageBitmap`, its size and its hash.
      - This is a second decoding path, so the security reviewer looks at it (11.8).
@@ -345,6 +350,8 @@ Names below are proposals; the shapes, the places and the order are the design.
    - The larger view shows no path and has no "open file". "Lưu ảnh…" and "Chép ảnh" use the page's bitmap. Nothing implies that the file exists.
 9. **Cell size, replies and notices (T5, AC28); revised for S6, S9 and S10.**
    - The addon's `enableSizeReports` stays on, so programs that scale a SIXEL can learn the cell size. **Revised (fallback):** on the beta, `enableSizeReports` also turns on the core's `windowOptions` `getWinSizePixels`, `getCellSizePixels` and `getWinSizeChars`, so the core answers `CSI 14 t`, `CSI 16 t` and `CSI 18 t`; the addon answers XTSMGRAPHICS `CSI ? Pi ; Pa ; Pv S` and IIP `ReportCellSize`. Every one of these is numbers only (AC28). S0' records what 0.9.0 turns on and answers. The earlier line "the core's `windowOptions` stay off" is withdrawn.
+   - **Each `Terminal` gets its own `windowOptions: {}` (revised, 11.16).** The core's `DEFAULT_OPTIONS.windowOptions` is one object, shallow-copied into every terminal (`OptionsService.ts:51`, `:76`: `{ ...DEFAULT_OPTIONS }`), and the getter returns that same object. If the addon writes into it (the beta set three flags), every pane would answer `CSI 14/16/18 t`, also with the switch off and after the addon is disposed. So `new Terminal({ …, windowOptions: {} })` in `TerminalView.tsx:92`; S0' item 10 checks that a second terminal with no addon, and a terminal whose addon was disposed, stay silent.
+   - **Notes (security re-review, no action):** the size replies are digits and `;` only, with no CR or LF, the same class as today's device-attribute and cursor-position replies; the title reports (`CSI 20 t`, `CSI 21 t`) stay off; an unterminated APC, SOS or PM, and the UTF-8 C1 characters U+0098, U+009E and U+009F, already hide text until the next ESC in 6.0.0 (a later ticket may have the guard replace UTF-8 C1 characters before `term.write`); the Claude status detector reads process ids and session files, not terminal bytes, so none of this reaches it.
    - **`strip_queries` gains `CSI ? … S`** (params starting with `?`, final `S`, no intermediates), so a replay carries no XTSMGRAPHICS query. The window size queries are stripped already (`replay.rs:71`). The ring filter removes every APC and every OSC 1337, `ReportCellSize` included (AC32).
    - **No kitty reply exists** (no kitty handler), so `q=2` and `kittyReply` are dropped (fallback, 11.15).
    - **Notices** (the AC22, AC25, AC31 and AC35 lines):
@@ -479,35 +486,36 @@ The items:
 4. **The page** is the S0 spike page (not committed) with its base switched to the scratch folder, the copied CSP `<meta>` kept, WebGL on and then again after `webgl.dispose()`. The addon is built with the design's options: `pixelLimit: 6_000_000`, `sixelSizeLimit` and `iipSizeLimit` at 8 MiB, `storageLimit` at twice the terminal's 64 MiB in the addon's unit (the backstop of 11.1 decision 6), `enableSizeReports: true`, `showPlaceholder: true`.
 
 *The items* (letters follow the record's rows):
-1. **The package:** the peer range (it must include 6.0.0); the licence; the unpacked and wasm sizes; it loads beside webgl 0.19.0 with no console error and no policy violation; a grep of its `lib/` for `fetch(`, `XMLHttpRequest`, `WebSocket`, `importScripts`, `new Worker(`, `file:`, `eval(`, `new Function`, `import(`, `sendBeacon`, `http`.
+1. **The package:** it loads on `@xterm/xterm` 6.0.0 with no error (0.9.0 declares no peer, so the range proves nothing, 11.16); the licence; the unpacked and wasm sizes; it loads beside webgl 0.19.0 with no console error and no policy violation; a grep of its `lib/` for `fetch(`, `XMLHttpRequest`, `WebSocket`, `importScripts`, `new Worker(`, `file:`, `eval(`, `new Function`, `import(`, `sendBeacon`, `http`.
 2. **(c) IIP:** `File=inline=1;width=10;height=4` over 10x4 cells; `width=100;height=30` in an 80x24 grid (fitted or not, for decision 11); `width=auto` on a 1600x400 picture (fitted to the grid width or not); `width=500px;height=500px` (the drawn size and the growth of `storageUsage`, which AC23 uses); a complete multipart picture (`MultipartFile=`, two `FilePart=`, `FileEnd`) with no veto (drawn or not) and with the veto (must draw nothing).
 3. **(d) SIXEL:** the 2x2 sequence of S0 item 5; a SIXEL that paints past its declared raster (`"1;1;10;6` then 200 px wide): clipped or not.
 4. **(f) IIP `inline=0`, and `inline` absent:** nothing drawn, no download event, no request, nothing typed.
-5. **(g) Other OSC 1337 keys** (`SetMark`, `SetUserVar=`, `CurrentDir=`, `RemoteHost=`, `RequestAttention=`, `ClearScrollback`, `Copy=`, `StealFocus`, an unknown key): nothing drawn, printed or typed; and `ReportCellSize`: the exact reply bytes.
+5. **(g) Other OSC 1337 keys** (`SetMark`, `SetUserVar=`, `CurrentDir=`, `RemoteHost=`, `RequestAttention=`, `ClearScrollback`, `Copy=`, `StealFocus`, an unknown key): nothing drawn, printed or typed; and `ReportCellSize`: the exact reply bytes with no veto, and nothing typed with the veto (the design refuses it, 11.3).
 6. **The veto handlers** of 11.1 decision 2, registered after the addon: a `true` for an IIP (single and each multipart form) and for a SIXEL stops the store (`storageUsage` growth 0, no pixel drawn); a `false` lets it draw; **the anchor**: the absolute row is taken inside the handler (`buffer.active.baseY + cursorY` at that moment, or a marker's `line`), never recomputed later, because a picture on the bottom row scrolls the buffer; `getImageAtBufferCell(cursorX, that row)` after the write's callback returns the picture, also for a picture drawn on the last row (decision 13); the canvas's `width × height × 4` against the growth of `storageUsage * 1e6`, and the time of one read on WebGL and on DOM.
 7. **`storageLimit` eviction:** the names and units of `storageUsage` and the `storageLimit` setter; five pictures of 1 MiB, then the limit set to 2.5: is it evicted at once, oldest first.
 8. **Idle memory:** `performance.memory.usedJSHeapSize` of 16 empty terminals with and without the addon, after GC, and the timers it starts in 3 s.
-9. **Size bombs**, each with the options of step 4: IIP 20000x20000 (a valid small PNG, and a header-only one); a 7000x7000 JPEG IIP; a SIXEL whose raster declares 20000x20000; a SIXEL with no raster attributes that paints 20000 px wide and 400 px high (8 Mpx, over the 6 Mpx limit). For each: what draws, and the renderer's peak memory growth (the browser's task manager or `performance.memory`).
-10. **Replies:** `CSI > q` and `CSI > 0 q` on 6.0.0 (AC5); which `windowOptions` are on after the addon loads; the reply bytes to `CSI 14 t`, `CSI 16 t`, `CSI 18 t` and `CSI ? 2 ; 1 S`.
+9. **Size bombs**, each with the options of step 4: IIP 20000x20000 (a valid small PNG, and a header-only one); a 7000x7000 JPEG IIP; a SIXEL whose raster declares 20000x20000; a SIXEL with no raster attributes that paints 20000 px wide and 400 px high (8 Mpx, over the 6 Mpx limit). For each: what draws, and the renderer's peak memory growth (the browser's task manager or `performance.memory`). **Added (11.16):** several SIXELs of 5.9 Mpx each (just under the limit, so each passes the veto) in **one** `term.write`, with the peak read **before** the write's callback, not after; and a JPEG whose `APP1` EXIF thumbnail declares 160x120 while its real SOF declares 60000x60000, sent with the veto (must draw nothing and decode nothing).
+10. **Replies:** `CSI > q` and `CSI > 0 q` on 6.0.0 (AC5); which `windowOptions` are on after the addon loads; the reply bytes to `CSI 14 t`, `CSI 16 t`, `CSI 18 t`, the XTSMGRAPHICS read forms `CSI ? 1 ; 1 S` and `CSI ? 2 ; 1 S`, and the set forms `CSI ? 1 ; 3 ; N S` and `CSI ? 2 ; 3 ; W ; H S`. **Added (11.16):** the same `CSI 14/16/18 t` sent to a second terminal with no addon, and to a terminal whose addon was disposed, both built with their own `windowOptions: {}`: both stay silent. A grep of the addon's `lib/` for every `register*Handler` (`registerCsiHandler`, `registerDcsHandler`, `registerEscHandler`, `registerOscHandler`) and for `triggerDataEvent`, so every reply the addon can type is listed and checked against AC28.
 11. **The surface:** the names of `getImageAtBufferCell` (absolute `y`, copy on each call), `storageUsage`, `storageLimit`, the constructor-only limits, `showPlaceholder`, and whether `onImageAdded` exists; the layer's element and class under WebGL and the DOM renderer, and after `webgl.dispose()`; what a resize to fewer columns does to a drawn picture.
 12. **An unterminated IIP:** `ESC ] 1337;File=inline=1:` and 20 MB of `A`, then `\r\nAFTER`: does the core swallow `AFTER` (it is why the guard cuts at 8 MiB).
+13. **The budget escapes (added, 11.16):** (a) a program draws an IIP and prints a space over its top-left cell in the same write; (b) in the alternate buffer, a program draws an IIP and sends `CSI S`. For each: does `getImageAtBufferCell` at the anchor still return the picture, and does `storageUsage` keep its bytes (expected yes: the case `fitBudget`'s `max` covers).
 
 *Pass condition.*
 - **Must hold**, under WebGL and DOM alike:
-  - item 1: the peer includes 6.0.0; MIT; no install script and no dependency; the grep finds no network, `eval`, `new Function` or dynamic `import(` path; no policy violation under the copied CSP; the metadata equals step 1;
+  - item 1: it loads on 6.0.0 with no error; MIT; no install script and no dependency; the grep finds no network, `eval`, `new Function` or dynamic `import(` path; no policy violation under the copied CSP; the metadata equals step 1;
   - item 2's first case and item 3's first case draw;
   - item 4 saves, offers and types nothing;
-  - item 5: nothing drawn or printed for the other keys, and every byte typed back matches a form of AC28;
+  - item 5: nothing drawn or printed for the other keys, and nothing typed for `ReportCellSize` with the veto;
   - item 6: a `true` stops the store for the IIP, each multipart form and the SIXEL, and the anchor returns the picture (the bytes comparison and the read time are recorded, not judged);
-  - item 9: nothing is drawn for any bomb, and no bomb grows the renderer by more than 64 MiB at its peak;
-  - item 10: no reply names another terminal product (AC5), and every reply is numbers only (AC28).
-- **Record only** (it sets names and choices, not the verdict): item 2's fit cases (decision 11 and AC8), the `px` size (AC23's check), item 3's overshoot, item 7 (decision 6's way of evicting), item 8 (eager or lazy loading), item 11 (the names F2 and QA use), item 12.
+  - item 9: nothing is drawn for any bomb over 6 Mpx, and no such bomb grows the renderer by more than 64 MiB at its peak (the EXIF-thumbnail JPEG counts here only if the spike page carries a segment walk; otherwise it is recorded, and `termImages.check.ts` proves the walk);
+  - item 10: no reply names another terminal product (AC5); every reply is numbers only (AC28); the second terminal and the disposed one stay silent; the grep lists no reply path outside AC28's forms.
+- **Record only** (it sets names and choices, not the verdict): item 2's fit cases (decision 11 and AC8), the `px` size (AC23's check), item 3's overshoot, item 7 (decision 6's way of evicting), item 8 (eager or lazy loading), item 9's several-SIXEL peak (if one write peaks above 192 MiB, the architect adds a per-write SIXEL cap before G), item 11 (the names F2 and QA use), item 12, item 13 (it confirms the case the `max` charge covers).
 - **On a pass**, the EM tells the PM, in Vietnamese: the exact version `0.9.0`, the licence, the unpacked and wasm sizes and the integrity; that Claude Code's pictures will not show; whether an inline image larger than the grid is refused (AC8, 11.13); that Windows will likely show nothing (11.12 item 2). The PM's word on the exact version opens step G.
 - **On a fail:**
   - of item 1: the step stops until the security reviewer and the PM decide;
   - of item 4, or of item 6 for IIP: the IIP part is not built; of item 6 for SIXEL: the SIXEL part is not built; the EM tells the PM;
   - of item 9: the protocol of the failing bomb is not built until the design adds a check for it in the veto handler (the architect writes it here), and the EM tells the PM;
-  - of item 5 or 10 (a reply that is not numbers, or names a product): the architect adds a filter on `onData` for that one reply before G, and the EM tells the PM.
+  - of item 5 or 10 (a reply that is not numbers, names a product, or comes from a terminal with no addon): the architect adds a filter on `onData` for that one reply before G, and the EM tells the PM.
 
 ### 11.3 The grammar (revised for S1, S2, S3, S5 and C12)
 
@@ -555,7 +563,7 @@ Nothing else ends a string. So the core alone swallows a picture with no end up 
   - intermediates are `0x20` to `0x2F`, and the final is `0x40` to `0x7E`.
 - **SIXEL** is a DCS with final `q` and no intermediate. `$q` and `+q` are queries, already in `strip_queries`.
 
-**Every string sequence**, a picture or not, is counted from its introducer to its terminator. At 8 MiB of characters it is cut:
+**Every string sequence**, a picture or not, is counted from its introducer to its terminator. In the page the count is in UTF-16 units (JS `length`, the unit of the core's 10 000 000 limit, 11.1 decision 2); in the host it is in Rust `char`s, which only decides where the host stops dropping. At 8 MiB (8 388 608 units) it is cut:
 - **the page** writes `CAN` (which makes the core abort it), then once the line "[ảnh vượt giới hạn: không hiện]" (11.1 decision 9), and passes the rest through as text (AC25);
 - **the host** stops dropping and keeps the rest as text in the ring.
 
@@ -594,16 +602,15 @@ Kitty rules (not built):
 4. **Declared size over 6 000 000 px:** drop the command, show the AC22 line, and drop the rest of its transmission. Both kitty `s`×`v` **and** the PNG IHDR in the first 48 decoded bytes of the first chunk are checked. A PNG with no IHDR there is refused silently.
 5. **Rebuild.** Write a new command holding only the allowed keys in a fixed order, with `q=2` (unless step 0b shows a reply is needed, 11.1 decision 9). When `U` is not 1, `c` and `r` are scaled to the grid (11.1 decision 11). The payload is passed unchanged.
 
-**The veto handlers** (11.1 decision 2) decide, with the whole payload. Each verdict is one of three: `"ignore"` (not a picture: return `false`, no line), `"pass"` (a picture the addon may draw: return `false`), or a refusal (return `true`), silent or with a line.
+**The veto handlers** (11.1 decision 2) decide, with the whole payload. Each verdict is `"pass"` (return `false`: the addon may draw it) or a refusal (return `true`), silent (`"refuse"`) or with a line (a `Notice`). **There is no `"ignore"` any more (11.16):** a `false` hands the sequence to the addon, so only a strict pass returns it, and a throw returns `true`.
 - **IIP:**
-  - **not a picture**, `"ignore"`: a payload that does not start with `File=`, `MultipartFile=`, `FilePart=` or `FileEnd`. Shell integrations send `CurrentDir=`, `SetMark` or `SetUserVar=` on every prompt, and those must show nothing;
-  - **refused silently** (S3): `File=` without `inline=1`, and the three multipart forms;
-  - **refused with the AC22 line:** a declared size (the PNG IHDR, or the GIF or WebP header, in the first 48 decoded bytes) over 6 000 000 px; more cells than the grid (the beta did not fit such a picture; refused unless S0' item 2 shows that 0.9.0 fits it, 11.1 decision 11);
-  - otherwise `"pass"`.
+  - **`"pass"` only when all hold:** the payload is `File=` + `key=value` pairs separated by `;` (keys from `name`, `size`, `width`, `height`, `preserveAspectRatio`, `inline`; each at most once; values with no control character), then `:` and base64; `inline=1`; the decoded bytes are a known type by `imageSize` (decision 7: PNG, JPEG walked segment by segment, GIF, WebP) with a size of at most 6 000 000 px; the cells asked for fit the grid (the beta did not fit a larger request; refused unless S0' item 2 shows that 0.9.0 fits it, 11.1 decision 11);
+  - **refused with the AC22 line:** a known type over 6 000 000 px; more cells than the grid;
+  - **refused silently:** everything else: shell-integration keys (`CurrentDir=`, `SetMark`, `SetUserVar=`, …), `ReportCellSize` (not wanted: no program ikeTerm targets needs it, and refusing it keeps one reply form out of AC28), the multipart forms, `inline=0`, an unknown type, a JPEG with no SOF, a malformed payload.
   - The multipart refusal matters: the beta drew a complete multipart picture, which skips the size check of a single `File=` (S0' item 2 checks the veto on 0.9.0).
 - **SIXEL:** refused with the AC22 line when its raster attributes `"Pan;Pad;Ph;Pv` declare more than 6 000 000 px; otherwise `"pass"`.
-- **Switch off:** no addon is loaded. A picture (an IIP `File=` with `inline=1`, or a SIXEL) is refused with the AC35 line. `"ignore"` stays `"ignore"`.
-- A JPEG's size and an unsized SIXEL are left to the addon's own `pixelLimit` (11.12).
+- **Switch off:** no addon is loaded, and the handlers stay registered. A sequence that would pass is refused with the AC35 line; everything else is refused silently.
+- Only an unsized SIXEL (no raster attributes) is left to the addon's own `pixelLimit` and `sixelSizeLimit` (11.12 item 6, S0' item 9).
 
 **Where the count of pictures comes from (S4).** Each picture is counted when it completes:
 - the handlers count each IIP or SIXEL they `"pass"` (no kitty count: fallback).
@@ -641,11 +648,11 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), with its a
 5. **The `termImages.ts` exports**, pure, with no Tauri and no `tr` import (the texts come in as options):
    - **Limits:** `PIXEL_LIMIT = 6_000_000`, `TERMINAL_BYTES = 64 * 1024 * 1024`, `APP_BYTES = 192 * 1024 * 1024`, `SEQUENCE_LIMIT = 8 * 1024 * 1024`, `PASTED_MAX = { cols: 20, rows: 6 }`, `REPLAY_MARK`.
    - **The guard:** `class PictureGuard { feed(text: string): { out: string; notices: Notice[] } }`, where `type Notice = "tooBig" | "off" | "notKept"` (the guard itself raises only `"tooBig"` for the 8 MiB cut and `"notKept"` for the mark; it needs no option after the fallback). The guard returns notices; `TerminalView` shows them as 11.1 decision 9 says, with the texts through `tr`.
-   - **The veto helpers**, called by the handlers: `iipVerdict(payload: string, grid: { cols: number; rows: number }, on: boolean): Verdict` and `sixelVerdict(payload: string, on: boolean): Verdict`, where `type Verdict = "ignore" | "pass" | "refuse" | Notice` (`"refuse"` is silent; a `Notice` refuses and names the line).
+   - **The veto helpers**, called by the handlers: `iipVerdict(payload: string, grid: { cols: number; rows: number }, on: boolean): Verdict` and `sixelVerdict(payload: string, on: boolean): Verdict`, where `type Verdict = "pass" | "refuse" | Notice` (`"refuse"` is silent; a `Notice` refuses and names the line). The handlers return `verdict !== "pass"`, inside a `try` whose `catch` returns `true` (11.16).
    - **Helpers** (`kittyReply` and `stripPlaceholders` are dropped by the fallback):
      - `imageSize(bytes: Uint8Array, mime?: string): { width: number; height: number } | null`;
      - `USAGE_UNIT = 1e6` (bytes per unit of `storageUsage` and `storageLimit`; S0' confirms);
-     - `fitBudget(terminals: { tab: string; pictures: { at: number; source: "program" | "pasted"; bytes: number }[] }[]): { tab: string; at: number }[]`, which returns the pictures to evict, in order (11.1 decision 6).
+     - `fitBudget(terminals: { tab: string; usage: number; pictures: { at: number; source: "program" | "pasted"; bytes: number }[] }[]): { evict: { tab: string; at: number }[]; limits: { tab: string; bytes: number }[] }`, where `usage` is `storageUsage × USAGE_UNIT`; it returns the listed pictures to evict, in order, and, for a terminal whose usage is above its list, the `storageLimit` (in bytes) to set so the addon drops the unlisted ones (11.1 decision 6).
    - **Limits** also include `MAX_PICTURES = 256`, `MIN_CHARGE = 64 * 1024` and `PASTE_FILE_MAX = 50 * 1024 * 1024`.
 6. **The test hook (T8)**, set only when `import.meta.env.DEV`. e2e runs on the Vite dev server (`playwright.config.ts:24`), and a built app has no hook.
    ```ts
@@ -653,7 +660,7 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), with its a
    type HeldPicture = { tab: string; source: "program" | "pasted"; cols: number; rows: number; bytes: number; sha256: string | null };
    ```
    - `held()` reads the `pictures` registry of 11.1 decision 6, oldest first. Its `bytes` is the decoded size: `width * height * 4` of the bitmap for a pasted picture, and of the drawn canvas for a program's.
-   - `total` is the sum `fitBudget` reads: the program entries' charges plus the pasted bytes (C4, 11.1 decision 6).
+   - `total` is the sum `fitBudget` reads: per terminal `max(program entries' charges, storageUsage × USAGE_UNIT)`, plus the pasted bytes (C4, 11.1 decision 6).
    - `sha256` is lowercase hex for a pasted picture, and `null` for a program's.
    - A program picture's `cols` and `rows` come from its anchor (11.1 decision 13), and are `0` for a picture no longer in the buffer.
    - QA asserts against `64 * 1024 * 1024` and `192 * 1024 * 1024`.
@@ -698,6 +705,7 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), with its a
 - **`src/lib/stackTrace.ts`, `src/lib/fileLinks.ts`: not changed** (fallback: no `stripPlaceholders`).
 - **`src/components/TerminalView.tsx`:**
   - the outer `div` gains `relative` (`:343`);
+  - `new Terminal` (`:92`) gets its own `windowOptions: {}` (11.1 decision 9);
   - loads `@xterm/addon-image` 0.9.0 when the switch is on, with `pixelLimit: 6_000_000`, `storageLimit: 2 * TERMINAL_BYTES / USAGE_UNIT` (the backstop of 11.1 decision 6), `sixelSizeLimit` and `iipSizeLimit` at 8 MiB, `enableSizeReports: true` and `showPlaceholder: true` (names as S0' item 11 confirms); then registers the two veto handlers, which record each passed picture's anchor;
   - the guard on the listener;
   - no change to `onData` or to the copy paths;
@@ -875,7 +883,10 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), with its a
     - The Settings switch is the switch at run time: off, no addon is loaded, and the guard and the veto handlers drop every picture.
     - Dropping the addon is one `loadAddon` line. The guard, the host filter and the pasted strip stand on their own.
     - 0.9.0, the stable release, is what ships (fallback); a kitty-capable version later is a new step with its own spike and the kitty rules of 11.3.
-15. **The size bombs (fallback):** with no guard reading IIP or SIXEL headers beyond the veto's 48 decoded bytes, a JPEG and an unsized SIXEL rely on the addon's `pixelLimit` and size limits. S0' item 9 must show that each bomb draws nothing and grows the renderer by at most 64 MiB, or the protocol waits for a check in the veto handler.
+15. **The size bombs (revised, 11.16):** the IIP veto runs `imageSize` on the decoded payload, with the JPEG walked segment by segment, so a PNG, JPEG, GIF or WebP over 6 Mpx, an unknown type and a JPEG with no SOF are refused before the addon decodes them. Only an unsized SIXEL relies on the addon's `pixelLimit` and `sixelSizeLimit`. S0' item 9 must show that each bomb draws nothing and grows the renderer by at most 64 MiB, or the protocol waits for a check in the veto handler.
+16. **The veto fails closed (11.16):** only a strict `File=` … `inline=1` with a known type returns `false`; everything else, and any throw, returns `true`. The guard's cut counts UTF-16 units, below the core's 10 000 000-unit limit, past which the core would skip our handler and give the sequence to the addon.
+17. **Budget escapes (11.16):** a terminal is charged `max(its list, storageUsage)`, so a picture overwritten or scrolled away in the same write still counts and is evicted through `storageLimit`.
+18. **Shared `windowOptions` (11.16):** each `Terminal` gets its own object, so the addon cannot turn on size reports in other panes.
 
 ### 11.9 Tests by criterion
 
@@ -883,7 +894,7 @@ Each test fails without the change, except the regression guards, which hold tod
 - "ti" is `e2e/terminal-images.spec.ts`.
 - "app" is `e2e/app.spec.ts`.
 - Rust files are under `src-tauri/src/`.
-- `termImages.check.ts` covers the guard (the 8 MiB cut and the mark), the veto verdicts, `imageSize` and `fitBudget` underneath these, on the shared fixtures. It names no AC.
+- `termImages.check.ts` covers the guard (the 8 MiB cut and the mark, counted in UTF-16 units: a run of emoji is cut at 8 388 608 units), the veto verdicts (every non-pass is a refusal; a throw is a refusal), `imageSize` (with a JPEG whose `APP1` thumbnail declares 160x120 and whose real SOF declares 60000x60000: it reads 60000x60000; a JPEG with no SOF: `null`) and `fitBudget` (with `usage` above the list: it returns a limit) underneath these, on the shared fixtures. It names no AC.
 - **Fallback (11.15):** the rows of AC1, AC4, AC6, AC20 and AC36 are deleted with their criteria; no kitty drawing test is written.
 - **Positive controls (C4):** every test that asserts only an absence (AC13, AC27, AC28, AC50) first asserts the presence of a drawn picture in the same tab, so it cannot pass with no addon loaded.
 - **The seam (C5):** "session" is the `mod tests` of `host/session.rs`. Its tests feed text through `store` and `replay` with no child process, so they run the same on the three systems. Only AC29 and AC33 run through a PTY.
@@ -916,6 +927,7 @@ Each test fails without the change, except the regression guards, which hold tod
 | AC22 | `a picture over 6 million pixels is not drawn and the tab says so` | ti |
 | AC23 | `one terminal never holds more than 64 MB or 256 pictures and its oldest is evicted first` | ti |
 | AC24 | `sixteen panes together never hold more than 192 MB and the oldest picture of the app is evicted first` | ti |
+| (11.16) | `a picture overwritten or scrolled away in the same write still counts against the budget` (an IIP then a space over its top-left cell; an IIP then `CSI S` in the alternate buffer; the hook's `total` and `storageUsage` stay within 64 MB over 100 such writes) | ti |
 | AC25 | `a picture sequence that never ends is dropped after 8 MB and the text after it shows`; `a picture sent in several parts is not drawn` | ti |
 | AC26 | `an animated picture shows only its first frame` | ti |
 | AC27 | `a picture that names a file, shared memory or a URL draws nothing and reads nothing` | ti |
@@ -1004,6 +1016,10 @@ Edited for the fallback to 0.9.0 (2026-12-18, 11.15). Items b, k, l and z above 
 - az. **11.4 item 7:** the switch's description drops the sentence about new Claude tabs.
 - ba. **AC24** (check): pictures sized for a narrow pane, as AC23. **T10:** AC20 marked deleted. **The ownership line** (top of the file): what has been run and built.
 
+Edited after the security re-review of the fallback (2026-12-18, 11.16):
+- bb. **AC28:** `ReportCellSize` gets no answer (the veto refuses it); the replies are digits and `;` only, with no CR or LF; a terminal with the addon off or disposed answers no size query; the check adds `ReportCellSize` and a second tab with the setting off. Item ar above is replaced by this one.
+- bc. **11.9:** one Q1 test for the budget escapes, and the `termImages.check.ts` cases (UTF-16 count, fail-closed verdicts, the EXIF-thumbnail JPEG, `fitBudget` with usage above the list).
+
 Earlier items, kept for the record. Items f to n are all edited into the spec now, by items o to af; item j's "clip" is replaced by item o.
 - e. **AC48 against AC51: decided by the PM, 2026-12-18; both lines edited in this commit.** The two could not both hold: for the 17th paste of 4 MiB, AC48 said it is not drawn and a line shows, and AC51 said it is drawn and the oldest becomes a placeholder.
   - **AC51 wins.** When the 64 MB of a terminal or the 192 MB of the app is full, the oldest picture is evicted and replaced by the placeholder, as for a program's picture (AC23).
@@ -1043,7 +1059,7 @@ Earlier items, kept for the record. Items f to n are all edited into the spec no
 3. **The guard counts string sequences in front of the core,** and the host copies the core's OSC and DCS rules. A disagreement on where a sequence ends would show bytes as text or eat text. The page judges IIP and SIXEL inside the core's parser (no copy there). After the fallback the guard reads no keys; it only counts, injects `CAN` at 8 MiB and replaces the mark, and the shared fixtures pin both copies. A future xterm that changes its parser table needs the fixtures read again.
 4. **Eviction of a program picture goes through the addon.** Lowering `storageLimit` must evict at once and oldest first (it did on the beta; S0' item 7 checks 0.9.0). If it does not, "the oldest of the app" holds for pasted pictures and only approximately for program pictures, and AC24's "oldest" assertion is narrowed to what the spike shows.
 5. **Scan cost: gone.** The key reads the registry's anchors, not the buffer (11.1 decision 13). Left: a `getImageAtBufferCell` hit copies the picture (8.6 ms for 200 hits on WebGL, 87 ms on DOM, beta), so the larger view reads one picture at a time.
-6. **JPEG and unsized SIXEL.** The veto cannot read their size in its 48 bytes, so they rely on the addon's `pixelLimit` and size limits. S0' item 9 must show it (11.8 item 15).
+6. **Unsized SIXEL.** The veto cannot read the size of a SIXEL with no raster attributes, so it relies on the addon's `pixelLimit` and size limits. S0' item 9 must show it (11.8 item 15). A JPEG is no longer in this risk: the veto walks it (11.16). Cost left: the veto decodes the whole base64 payload (at most 6 MiB after the cut) to walk it.
 7. **Notices in a full-screen program** are overlay tiles, so they cover cells like the strip does (S10).
 8. **`package.json` is in flight on another ticket.** G waits for that work to be committed (procedure in 11.6).
 9. **Kitty memory outside the budget: gone** with the fallback (no kitty store). It comes back with any kitty addon: the beta kept unplaced transmissions outside `storageUsage`.
@@ -1085,7 +1101,7 @@ With one precision:
 - **S1:** the veto works as claimed: the most recent handler runs first, and a `true` makes the core end the others with a failure. But the core streams the data to **every** active handler while the sequence runs (`put` loops over all of them), so the addon's SIXEL decoder works before the veto. A veto stops the store, not the decode (11.1 decision 2, 11.12 item 12).
 - **S1 also:** a handler cannot rewrite a payload. So the IIP grid clamp becomes a pass when the addon fits the picture itself, and a refusal when it does not (11.1 decision 11).
 - **Second pass (advisor):**
-  - the verdicts gained `"ignore"`, so non-picture OSC 1337 keys show nothing;
+  - the verdicts gained `"ignore"`, so non-picture OSC 1337 keys show nothing (withdrawn in 11.16: they are now refused, which also shows nothing);
   - malformed kitty commands are refused silently;
   - `f` and `t` are checked only on a first chunk;
   - a dropped transmission is freed with an empty final chunk;
@@ -1141,7 +1157,7 @@ What changed:
 **Changed by facts the spike measured (on the beta; S0' confirms each on 0.9.0).**
 - `getImageAtBufferCell` takes an absolute row and returns a new copy each call, so pictures are keyed by an anchor recorded when the veto handler passes them (11.1 decision 13). The buffer scan and its cost risk are gone.
 - The addon counts a picture at its drawn size, in units of 10^6 bytes, so the budget reads each new picture's canvas once at its anchor after the write, an entry lives as long as its anchor, the addon's own limit is only a backstop at twice the budget (11.1 decision 6), and AC23's check draws 500 by 500 px pictures.
-- `enableSizeReports` turns on the core's window size reports, so decision 9's "the core's `windowOptions` stay off" is withdrawn; AC28 lists every numeric form, `ReportCellSize` included.
+- `enableSizeReports` turns on the core's window size reports, so decision 9's "the core's `windowOptions` stay off" is withdrawn; AC28 lists every numeric form (`ReportCellSize` was listed here, then refused in 11.16).
 - IIP over the grid was not fitted, so it is refused (AC8, 11.13 item 6).
 - Idle cost was under 1 MB for 16 panes, so the addon loads eagerly.
 
@@ -1152,3 +1168,26 @@ What changed:
 - nothing of ikeTerm's reads a JPEG's or an unsized SIXEL's size before the addon decodes it; the addon's `pixelLimit` and size limits are the only bound, which S0' item 9 must show;
 - the budget is measured after the draw (11.1 decision 6), with the addon's `storageLimit` as a 128 MiB backstop per terminal;
 - the guard no longer reads kitty keys; the S2, S3 and S9 rules are not built.
+
+(The security re-review that followed is in 11.16; it changed the second and third points.)
+
+### 11.16 Revision after the security re-review of the fallback (2026-12-18)
+
+Two Majors, three Minors, no Blocker. Each claim was checked in the installed `node_modules/@xterm/xterm` 6.0.0 sources, read only, and **holds**. One precision on Major 1: the line numbers are `OscParser.ts:207-221` (`put` and `end` of `OscHandler`) and `DcsParser.ts:164-175`, and `PAYLOAD_LIMIT` is `10000000` in `Constants.ts:58`; `DcsParser.ts:140`'s comment says 50 MB, but the code uses the same constant. Minor 3's mutation depends on how 0.9.0 writes `windowOptions` (in place, or by assigning a new object); the fix is cheap either way, and S0' item 10 records which.
+
+**Major 1, the wrapper's limit and fail-open verdicts.** The core's handler wrapper counts the payload in UTF-16 units and, past 10 000 000, returns `false` without calling our function, so the addon gets the sequence. Changed:
+- the guard counts UTF-16 units (JS `length`), not code points (11.3);
+- the IIP veto returns `false` only for a strict `File=` … `inline=1` single sequence with a known type within the limits; everything else returns `true`, `ReportCellSize` included; a throw returns `true`; the `"ignore"` verdict is gone, because its `false` handed any sequence our parse did not recognise to a looser parse in the addon (11.1 decision 2, 11.3, 11.4 item 5);
+- AC28 loses the `ReportCellSize` form (11.10 bb).
+
+**Major 2, pictures that escape the list.** A picture overwritten in the same write, or scrolled away by `CSI S` in the alternate buffer, stays in the addon but leaves the list. Changed: a terminal is charged `max(list sum, storageUsage × USAGE_UNIT)`, and when the usage is above the list `fitBudget` returns a `storageLimit` that makes the addon drop its oldest (11.1 decision 6, 11.4 item 5). S0' item 13 and a Q1 test (11.9) cover both cases.
+
+**Minor 3, shared `windowOptions`.** Each `Terminal` gets its own `windowOptions: {}` (11.1 decision 9, 11.5). AC28 and S0' item 10 check a second terminal and a disposed addon stay silent.
+
+**Minor 4, JPEG thumbnails.** `imageSize` walks a JPEG segment by segment, skips `APPn`, takes the first `SOF0` to `SOF15` except `C4`, `C8` and `CC`, and refuses when there is none. It runs in the IIP veto too, so only an unsized SIXEL is left to the addon's decoder (11.1 decision 7, 11.8 item 15, 11.12 item 6). `termImages.check.ts` gains the EXIF-thumbnail case.
+
+**Minor 5, S0'.** Item 1 checks that 0.9.0 loads on 6.0.0 with no error (it declares no peer). Item 9 adds several 5.9 Mpx SIXELs in one write, with the peak read before the write's callback, and the EXIF-thumbnail JPEG. Item 10 adds the XTSMGRAPHICS set forms, the second and disposed terminals, and a grep for every `register*Handler` and `triggerDataEvent`. Item 13 is new (Major 2). **S0' is running now**: the EM forwards items 1, 5, 9, 10 and 13, and the changed pass condition, to the frontend-engineer.
+
+**Notes recorded, no action** (11.1 decision 9): the size replies are digits and `;` only; the title reports stay off; an unterminated APC, SOS or PM, and the UTF-8 C1 characters U+0098, U+009E and U+009F, already hide text until the next ESC in 6.0.0 (a later ticket may have the guard replace them); the Claude status detector reads process ids and session files, not terminal bytes.
+
+**What changes for the security reviewer's earlier points (11.15):** a JPEG is now checked by ikeTerm before the addon decodes it; the budget no longer trusts the list alone.
