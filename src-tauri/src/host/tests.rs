@@ -127,7 +127,8 @@ fn an_attached_client_gets_the_replay_then_every_new_byte_once_in_order() {
     while got.matches("tick").count() < 4 && Instant::now() < end {
         if let Ok(Event::Output { seq, end, text, .. }) = rx.recv_timeout(Duration::from_millis(200)) {
             assert_eq!(seq, next, "no gap and no repeat");
-            assert!(end >= seq + text.len() as u64, "end covers the text, and more when questions were taken out");
+            // (`end - seq` is what the ring took: less than the text when a read ended inside an escape sequence, ConPTY prints them)
+            assert!(end >= seq, "an event does not end before it starts");
             next = end;
             got.push_str(&text);
         }
@@ -136,6 +137,7 @@ fn an_attached_client_gets_the_replay_then_every_new_byte_once_in_order() {
     h.stop_all(Duration::from_secs(10));
     let (_, all) = replay(&h, "tick", 0);
     assert!(all.starts_with(&got), "what the client saw is the start of what the host kept");
+    assert!(next <= info(&h, "tick").next_seq, "the events end inside the stream the host stored");
     assert!(got.matches("tick").count() >= 4, "{got:?}");
 }
 
@@ -642,6 +644,91 @@ mod log {
         let raw = std::fs::read_to_string(d.join("2026-12-02.jsonl")).unwrap();
         assert!(!raw.contains("secret-token-123") && !raw.contains("do-not-log-me"), "no terminal output, no environment, in the log");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Reads `rx` into `got` until it holds `needle`, or fails after `secs`. Each event must start where the one before ended.
+    fn read_until(rx: &mpsc::Receiver<Event>, got: &mut String, next: &mut u64, needle: &str, secs: u64) {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while !got.contains(needle) {
+            assert!(Instant::now() < end, "gave up waiting for {needle} ({} bytes came)", got.len());
+            if let Ok(Event::Output { seq, end, text, .. }) = rx.recv_timeout(Duration::from_millis(200)) {
+                assert_eq!(seq, *next, "no gap and no repeat");
+                *next = end;
+                got.push_str(&text);
+            }
+        }
+    }
+
+    /// AC29 and AC33 (IKE-343). A picture of 3 MB (more than `OUTPUT_CHUNK` and than `MAX_FRAME`) printed in a host terminal reaches a
+    /// client that is attached from the start whole and in order; the host then keeps none of it in its ring, its replay or its event
+    /// log. The picture comes from a file with no line feed (not a 3 MB argument), and the program prints it only after the client
+    /// has attached. On Windows, ConPTY may rewrite or drop picture sequences: there the text around the picture is asserted and
+    /// whether the picture came through is printed (AC41 is a finding there, not a failure).
+    #[test]
+    fn a_picture_of_3_mb_reaches_an_attached_client_whole_and_in_order() {
+        let (d, now) = (dir("picture"), clock(at(2026, 12, 2)));
+        let log = open(&d, Limits::default(), &now);
+        let files = dir("picture-files");
+        std::fs::create_dir_all(&files).unwrap();
+        let h = Host::new(log.clone(), RING_BYTES);
+        let base64: String = ('A'..='Z').chain('a'..='z').chain('0'..='9').chain(['+', '/']).collect();
+        let sixel_chars: String = ('?'..='~').collect();
+        assert_eq!((base64.len(), sixel_chars.len()), (64, 64));
+        let pictures = [
+            ("kitty", format!("\x1b_Ga=T,f=100;{base64}{}\x1b\\", "A".repeat(3 << 20)), base64),
+            ("sixel", format!("\x1bPq#0;2;0;0;0{sixel_chars}{}\x1b\\", "~".repeat(3 << 20)), sixel_chars),
+        ];
+        let argv = on(
+            &["sh", "-c", "printf READY; read x; cat \"$PICTURE_FILE\""],
+            &["powershell", "-NoProfile", "-Command", "[Console]::Out.Write('READY'); [void][Console]::ReadLine(); [Console]::Out.Write([IO.File]::ReadAllText($env:PICTURE_FILE))"],
+        );
+        for (kind, picture, prefix) in &pictures {
+            let (before, after) = (format!("BEFORE-{kind}"), format!("AFTER-{kind}"));
+            let content = format!("{before}{picture}{after}");
+            assert!(!content.contains('\n') && content.len() > 3 << 20);
+            let file = files.join(format!("{kind}.txt"));
+            std::fs::write(&file, &content).unwrap();
+            let mut a = spawn_args(kind, &argv);
+            a.env.insert("PICTURE_FILE".into(), file.to_string_lossy().into_owned());
+            h.spawn(&a).unwrap();
+            let (tx, rx) = mpsc::channel();
+            h.attach(kind, 7, 0, false, tx).unwrap();
+            let (mut got, mut next) = (String::new(), 0u64);
+            read_until(&rx, &mut got, &mut next, "READY", 30);
+            h.write(kind, "go\r").unwrap();
+            read_until(&rx, &mut got, &mut next, &after, 90);
+            let start = got.find(&before).expect("the text before the picture came");
+            let stop = got.rfind(&after).expect("the text after the picture came") + after.len();
+            assert!(start < stop);
+            let whole = got[start..stop] == content;
+            if cfg!(windows) {
+                println!("AC41 record: the {kind} picture came through ConPTY whole: {whole}");
+            } else {
+                assert!(whole, "the {kind} picture arrived changed: {} bytes of {}", stop - start, content.len());
+            }
+            // the host kept none of it
+            let (_, kept) = replay(&h, kind, 0);
+            assert!(kept.contains("READY"), "{kind}: the replay holds what came before");
+            if !cfg!(windows) {
+                // (conhost may print the body of a sequence it does not know as text: only Unix is asserted)
+                assert!(!kept.contains(prefix.as_str()), "{kind}: the replay holds no picture");
+                assert!(info(&h, kind).buffer_bytes < 4096, "{kind}: the ring holds {} bytes", info(&h, kind).buffer_bytes);
+                assert!(kept.contains(&before) && kept.contains(&after) && kept.find(&before) < kept.find(&after));
+                assert!(kept.ends_with(crate::host::replay::REPLAY_MARK), "{kind}: the replay says a picture was left out");
+            }
+            // AC33: nor the event log
+            log.sync();
+            let mut raw = String::new();
+            for entry in std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "jsonl")) {
+                raw.push_str(&std::fs::read_to_string(entry.path()).unwrap());
+            }
+            assert!(raw.contains("session.spawned"), "the log was read");
+            assert!(!raw.contains(prefix.as_str()), "{kind}: the log holds no picture bytes");
+        }
+        h.stop_all(Duration::from_secs(10));
+        log.close();
+        std::fs::remove_dir_all(&d).unwrap();
+        std::fs::remove_dir_all(&files).unwrap();
     }
 
     fn fake_claude(root: &std::path::Path, pid: u32, status: &str, waiting: Option<&str>) {

@@ -1220,7 +1220,8 @@ pub struct ErrorBody {
 
 /// Pushed by the host without a request. `output` goes only to a client attached to that session. `seq` is where the chunk starts in
 /// the session's output and `end` where it ends there: a client keeps `end` as the place to resume from, because the text of a replay
-/// may be shorter than `end - seq` (the questions in old output are taken out of it).
+/// may be shorter or longer than `end - seq`: the questions in old output are taken out of a replay, and a picture or a held `ESC` is
+/// left out of what the ring takes (the live text is what the program printed, `end - seq` is what was stored).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {

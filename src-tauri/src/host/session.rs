@@ -1,4 +1,4 @@
-use super::replay::{count_cursor_queries, strip_queries};
+use super::replay::{count_cursor_queries, strip_queries, PictureFilter, REPLAY_MARK};
 use super::ring::Ring;
 use super::time::now_iso;
 use super::Observer;
@@ -15,6 +15,9 @@ struct Sub {
     tx: Sender<Event>,
     /// Its terminal answers the questions programs ask (see `Attach::answers_queries`).
     answers: bool,
+    /// It attached while the picture filter held something the ring does not (inside a picture): until the filter is clear it is sent
+    /// what was kept, not what the program printed, or it would get the tail of a sequence whose head it never saw.
+    catching_up: bool,
 }
 
 struct Inner {
@@ -27,6 +30,11 @@ struct Inner {
     cols: u16,
     rows: u16,
     ring: Ring,
+    /// Takes the pictures out of what `ring` stores (IKE-343).
+    pictures: PictureFilter,
+    /// Where in the stored stream the last picture was dropped, and where the stream stood when the piece that told was stored: a
+    /// replay that starts at or before the first, and is not a resume from the second on, ends with the mark.
+    picture: Option<(u64, u64)>,
     subs: Vec<Sub>,
     master: Option<Box<dyn MasterPty + Send>>,
     reader_done: bool,
@@ -119,6 +127,8 @@ impl Session {
                 cols: a.cols,
                 rows: a.rows,
                 ring: Ring::new(ring_cap),
+                pictures: PictureFilter::new(),
+                picture: None,
                 subs: Vec::new(),
                 master: Some(pair.master),
                 reader_done: false,
@@ -192,18 +202,10 @@ impl Session {
         self.cv.notify_all();
     }
 
-    /// Keeps `text` in the ring and sends it to every attached client. True when an attached client's terminal answers queries.
+    /// Keeps `text` in the ring (without its pictures) and sends it to every attached client. True when an attached client's terminal
+    /// answers queries.
     fn push_output(&self, text: &str) -> bool {
-        let mut i = self.inner.lock().unwrap();
-        let seq = i.ring.next_seq();
-        i.ring.append(text);
-        if i.subs.is_empty() {
-            return false;
-        }
-        for event in split_output(&self.id, seq, text, OUTPUT_CHUNK) {
-            i.subs.retain(|s| s.tx.send(event.clone()).is_ok());
-        }
-        i.subs.iter().any(|s| s.answers)
+        push(&mut self.inner.lock().unwrap(), &self.id, text)
     }
 
     fn broadcast(&self, i: &mut Inner, event: Event) {
@@ -305,27 +307,11 @@ impl Session {
     }
 
     /// Replays what the client missed (from `since`), then sends it everything new. The questions in old output are taken out of the
-    /// replay: its terminal would answer them again and type the answers into the program.
+    /// replay: its terminal would answer them again and type the answers into the program. A replay that lost a picture ends with one
+    /// mark (see `replay`).
     /// ponytail: a query cut exactly at a 128 KiB replay boundary is not recognised and stays.
     pub fn attach(&self, sub: u64, since: u64, answers: bool, tx: Sender<Event>) -> AttachOk {
-        let mut i = self.inner.lock().unwrap();
-        i.subs.retain(|s| s.id != sub);
-        let replay = i.ring.read_from(since);
-        for event in split_output(&self.id, replay.from_seq, &replay.text, OUTPUT_CHUNK) {
-            if let Event::Output { session, seq, end, text } = event {
-                let text = strip_queries(&text);
-                if !text.is_empty() {
-                    let _ = tx.send(Event::Output { session, seq, end, text });
-                }
-            }
-        }
-        if i.observed == Observed::Exited {
-            let _ = tx.send(Event::Exit { session: self.id.clone(), code: i.exit_code, signal: i.exit_signal.clone() });
-            let _ = tx.send(Event::State { session: self.id.clone(), desired: i.desired, observed: Observed::Exited });
-        } else {
-            i.subs.push(Sub { id: sub, tx, answers });
-        }
-        AttachOk { from_seq: replay.from_seq, truncated: replay.truncated, next_seq: replay.next_seq }
+        subscribe(&mut self.inner.lock().unwrap(), &self.id, sub, since, answers, tx)
     }
 
     pub fn detach(&self, sub: u64) {
@@ -333,9 +319,127 @@ impl Session {
     }
 }
 
+/// One piece of live output, after it was stored.
+struct Piece {
+    /// Where the piece starts in the stored stream, and where it ends: `end - seq` is the bytes the ring took (`kept`), which is less
+    /// than `text` when a picture was left out.
+    seq: u64,
+    end: u64,
+    /// What the program printed.
+    text: String,
+    /// What was stored.
+    kept: String,
+    /// The picture filter holds something the ring does not, after this piece.
+    holding: bool,
+    /// This piece told the filter that a picture is being dropped (`picture_at` was set).
+    picture: bool,
+}
+
+/// Stores `text` in `ring` through `filter`, in pieces of at most `max` bytes cut between characters, and records in `picture` where a
+/// picture was dropped. It needs no child process: the session calls it under its lock, and the tests call it alone.
+fn store(ring: &mut Ring, filter: &mut PictureFilter, picture: &mut Option<(u64, u64)>, text: &str, max: usize) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    for event in split_output("", 0, text, max) {
+        let Event::Output { text, .. } = event else { continue };
+        let seq = ring.next_seq();
+        let fed = filter.feed(&text);
+        ring.append(&fed.kept);
+        let end = ring.next_seq();
+        if let Some(at) = fed.picture_at {
+            *picture = Some((seq + at as u64, end));
+        }
+        pieces.push(Piece { seq, end, text, kept: fed.kept, holding: filter.holding(), picture: fed.picture_at.is_some() });
+    }
+    pieces
+}
+
+/// What one client is sent of `piece`: the whole text, or, while it is catching up, what was kept (nothing when that is empty).
+fn deliver(catching_up: &mut bool, piece: &Piece, session: &str) -> Option<Event> {
+    let text = if *catching_up {
+        if !piece.holding {
+            *catching_up = false;
+        }
+        &piece.kept
+    } else {
+        &piece.text
+    };
+    (!text.is_empty()).then(|| Event::Output { session: session.to_string(), seq: piece.seq, end: piece.end, text: text.clone() })
+}
+
+/// Everything one client is sent for `piece`. A client that was catching up (it attached while the filter held an undecided head, so
+/// its replay had no mark) and whose piece turned out to hold a picture gets `REPLAY_MARK` after the kept text, as a replay would
+/// have: else the picture vanishes with no line. The mark's `seq` and `end` are the end of the piece, so the next event meets it.
+fn deliver_all(catching_up: &mut bool, piece: &Piece, session: &str) -> Vec<Event> {
+    let was_catching_up = *catching_up;
+    let mut events: Vec<Event> = deliver(catching_up, piece, session).into_iter().collect();
+    if was_catching_up && piece.picture {
+        events.push(Event::Output { session: session.to_string(), seq: piece.end, end: piece.end, text: REPLAY_MARK.to_string() });
+    }
+    events
+}
+
+/// Keeps `text` in the ring (without its pictures) and sends it to every attached client. True when an attached client's terminal
+/// answers queries.
+fn push(i: &mut Inner, session: &str, text: &str) -> bool {
+    for piece in store(&mut i.ring, &mut i.pictures, &mut i.picture, text, OUTPUT_CHUNK) {
+        i.subs.retain_mut(|s| deliver_all(&mut s.catching_up, &piece, session).into_iter().all(|event| s.tx.send(event).is_ok()));
+    }
+    i.subs.iter().any(|s| s.answers)
+}
+
+/// What a client that attaches at `since` is sent first, and then every new event (`Sub`). The one place that decides whether it
+/// is still catching up.
+fn subscribe(i: &mut Inner, session: &str, sub: u64, since: u64, answers: bool, tx: Sender<Event>) -> AttachOk {
+    i.subs.retain(|s| s.id != sub);
+    let holding = i.pictures.holding();
+    let (events, ok) = replay(&i.ring, i.picture, since, holding, session);
+    for event in events {
+        let _ = tx.send(event);
+    }
+    if i.observed == Observed::Exited {
+        let _ = tx.send(Event::Exit { session: session.to_string(), code: i.exit_code, signal: i.exit_signal.clone() });
+        let _ = tx.send(Event::State { session: session.to_string(), desired: i.desired, observed: Observed::Exited });
+    } else {
+        i.subs.push(Sub { id: sub, tx, answers, catching_up: holding });
+    }
+    ok
+}
+
+/// What a client that attaches at `since` is sent first. When the filter is inside a sequence it dropped, a page that kept its terminal
+/// is still inside it (the terminator went with the sequence): one `CAN` first ends it, and a new page takes it as nothing. Then the
+/// stored text in events of at most `OUTPUT_CHUNK`, without the questions a terminal would answer. Then, when a picture was dropped at
+/// or after the first byte replayed, and the client is not resuming after it (`since` at or past the end of the piece that told, and not
+/// the start of the stream), one more event: `REPLAY_MARK`, with `seq` and `end` at the end of the stream, so it comes after the replay
+/// and the next live event meets it.
+// ponytail: two limits. A client that resumes (`since` at or past the end of the piece that told) right before a piece that holds only a
+// picture is sent no line: its replay has nothing after `since`, and `push` marks only a client that was catching up. And a client that
+// attached inside a picture already decided gets the mark once, with its replay; a second picture in the same stretch marks again.
+// Upgrade path: a per-client "told" flag and a cursor of the last picture each client saw.
+fn replay(ring: &Ring, picture: Option<(u64, u64)>, since: u64, holding: bool, session: &str) -> (Vec<Event>, AttachOk) {
+    let replay = ring.read_from(since);
+    let mut events = Vec::new();
+    let mut event = |seq: u64, end: u64, text: &str| events.push(Event::Output { session: session.to_string(), seq, end, text: text.to_string() });
+    if holding {
+        event(replay.from_seq, replay.from_seq, "\x18");
+    }
+    for e in split_output(session, replay.from_seq, &replay.text, OUTPUT_CHUNK) {
+        if let Event::Output { seq, end, text, .. } = e {
+            let text = strip_queries(&text);
+            if !text.is_empty() {
+                event(seq, end, &text);
+            }
+        }
+    }
+    if picture.is_some_and(|(at, end)| at >= replay.from_seq && (since < end || since == 0)) {
+        event(replay.next_seq, replay.next_seq, REPLAY_MARK);
+    }
+    (events, AttachOk { from_seq: replay.from_seq, truncated: replay.truncated, next_seq: replay.next_seq })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::cut_argument;
+    use super::*;
+    use crate::host::RING_BYTES;
 
     #[test]
     fn what_a_client_is_told_of_a_command_stays_small_and_cuts_at_a_character() {
@@ -347,5 +451,290 @@ mod tests {
         let thai = "ก".repeat(400); // three bytes each
         let cut = cut_argument(&thai);
         assert!(cut.ends_with('…') && cut.chars().filter(|c| *c == 'ก').count() == 170);
+    }
+
+    // ---- pictures in the ring (IKE-343, AC30 to AC32b, S8): no child process, so they run the same on every system
+
+    fn kitty(bytes: usize) -> String {
+        format!("\x1b_Ga=T,f=100;{}\x1b\\", "A".repeat(bytes))
+    }
+    fn sixel(bytes: usize) -> String {
+        format!("\x1bPq#0;2;0;0;0{}\x1b\\", "~".repeat(bytes))
+    }
+    fn iip(bytes: usize) -> String {
+        format!("\x1b]1337;File=inline=1:{}\x07", "A".repeat(bytes))
+    }
+
+    /// The ring, the filter and the position of the last picture, as a session holds them.
+    struct Seam {
+        ring: Ring,
+        filter: PictureFilter,
+        picture: Option<(u64, u64)>,
+    }
+
+    impl Seam {
+        fn new(cap: usize) -> Seam {
+            Seam { ring: Ring::new(cap), filter: PictureFilter::new(), picture: None }
+        }
+        fn print(&mut self, text: &str) -> Vec<Piece> {
+            store(&mut self.ring, &mut self.filter, &mut self.picture, text, OUTPUT_CHUNK)
+        }
+        fn replay(&self, since: u64) -> (Vec<Event>, AttachOk) {
+            replay(&self.ring, self.picture, since, self.filter.holding(), "s")
+        }
+        /// The replay's text, without the mark, and whether it ends with the mark.
+        fn replayed(&self, since: u64) -> (String, bool) {
+            let (events, _) = self.replay(since);
+            let texts: Vec<&str> = events.iter().filter_map(|e| if let Event::Output { text, .. } = e { Some(text.as_str()) } else { None }).collect();
+            let marked = texts.last() == Some(&REPLAY_MARK);
+            let n = texts.len() - usize::from(marked);
+            (texts[..n].concat().trim_start_matches('\x18').to_string(), marked)
+        }
+    }
+
+    fn texts(events: &[Event]) -> Vec<String> {
+        events.iter().filter_map(|e| if let Event::Output { text, .. } = e { Some(text.clone()) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_picture_of_1_mb_adds_less_than_1_kb_to_the_ring() {
+        for (kind, picture) in [("kitty", kitty(1 << 20)), ("sixel", sixel(1 << 20)), ("inline image", iip(1 << 20))] {
+            let mut seam = Seam::new(RING_BYTES);
+            seam.print("before");
+            let before = seam.ring.len();
+            let pieces = seam.print(&picture);
+            assert!(pieces.len() > 1, "{kind}: the picture is in several pieces");
+            seam.print("after");
+            assert!(seam.ring.len() - before < 1024, "{kind}: the ring grew by {}", seam.ring.len() - before);
+            assert_eq!(seam.ring.len(), "before".len() + "after".len(), "{kind}");
+            // the same, printed a few hundred bytes at a time
+            let mut slow = Seam::new(RING_BYTES);
+            for part in picture.as_bytes().chunks(777) {
+                slow.print(std::str::from_utf8(part).unwrap());
+            }
+            assert_eq!(slow.ring.len(), 0, "{kind}, in small pieces");
+        }
+    }
+
+    #[test]
+    fn the_text_before_and_after_a_picture_is_replayed_in_order() {
+        let mut seam = Seam::new(RING_BYTES);
+        seam.print(&format!("before\r\n{}after\r\n", kitty(5000)));
+        seam.print(&format!("{}{}end", sixel(100), iip(100)));
+        let (text, marked) = seam.replayed(0);
+        assert_eq!(text, "before\r\nafter\r\nend");
+        assert!(marked);
+    }
+
+    #[test]
+    fn a_replay_ends_with_one_mark_after_a_picture_and_none_after_a_query() {
+        let mut seam = Seam::new(RING_BYTES);
+        seam.print(&format!("a{}b{}c{}d", kitty(10), sixel(10), iip(10)));
+        let (events, ok) = seam.replay(0);
+        let texts = texts(&events);
+        assert_eq!(texts.iter().filter(|t| *t == REPLAY_MARK).count(), 1, "three pictures, one mark");
+        assert_eq!(texts.last().map(String::as_str), Some(REPLAY_MARK), "the mark is last");
+        assert_eq!(texts[..texts.len() - 1].concat(), "abcd");
+        if let Some(Event::Output { seq, end, .. }) = events.last() {
+            assert_eq!((*seq, *end), (ok.next_seq, ok.next_seq), "it covers no byte, so the next live event meets it");
+        }
+        // a client that is past the picture has nothing to be told
+        assert!(!seam.replayed(seam.ring.next_seq()).1);
+        // a support query, a delete, a size query and shell marks are not pictures
+        for quiet in ["\x1b_Ga=q,i=31,s=1,v=1,t=d,f=24;AAAA\x1b\\", "\x1b_Ga=d,d=a\x1b\\", "\x1b[?1;1;0S", "\x1b]1337;SetMark\x07", "\x1b_iketerm;pictures-not-kept\x1b\\"] {
+            let mut seam = Seam::new(RING_BYTES);
+            seam.print(&format!("a{quiet}b"));
+            let (text, marked) = seam.replayed(0);
+            assert!(!marked, "{quiet:?}");
+            assert_eq!(strip_queries(&text), "ab", "{quiet:?}");
+        }
+        // a picture whose place the ring has already dropped is not reported
+        let mut small = Seam::new(16);
+        small.print(&format!("x{}", kitty(10)));
+        assert!(small.replayed(0).1);
+        small.print(&"y".repeat(100));
+        assert!(!small.replayed(0).1, "the ring no longer reaches back to it");
+    }
+
+    #[test]
+    fn a_replay_after_a_picture_and_its_queries_holds_nothing_a_terminal_answers() {
+        let mut seam = Seam::new(RING_BYTES);
+        let sent = format!(
+            "before{}\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[?1;1;0S\x1b[?2;1;0S\x1b[?3;1;0S\x1b[14t\x1b[16t\x1b[18t\x1b[c\x1b[>q\x1b[6n{}after",
+            kitty(100),
+            sixel(100)
+        );
+        // in pieces of every awkward size, as a reader hands it over
+        for part in sent.as_bytes().chunks(13) {
+            seam.print(std::str::from_utf8(part).unwrap());
+        }
+        let (events, _) = seam.replay(0);
+        let all = texts(&events).concat();
+        let body = all.strip_suffix(REPLAY_MARK).expect("one mark at the end");
+        assert!(body.contains("before") && body.contains("after") && body.find("before") < body.find("after"));
+        assert!(!body.contains("\x1b_") && !body.contains("\x1bPq"), "no picture, no graphics command: {body:?}");
+        assert_eq!(strip_queries(body), body, "nothing is left for strip_queries to take out");
+        for asked in ["[?1;1;0S", "[?2;1;0S", "[14t", "[16t", "[18t", "[c", "[>q", "[6n"] {
+            assert!(!body.contains(asked), "{asked}");
+        }
+    }
+
+    #[test]
+    fn the_stored_stream_is_numbered_without_gaps_and_without_the_pictures() {
+        let mut seam = Seam::new(RING_BYTES);
+        let mut pieces = seam.print(&format!("one{}two", kitty(300_000)));
+        pieces.extend(seam.print(&format!("{}three", sixel(10))));
+        let mut next = 0;
+        for p in &pieces {
+            assert_eq!(p.seq, next, "each piece starts where the one before ended");
+            assert_eq!(p.end - p.seq, p.kept.len() as u64, "the numbers count what is stored");
+            next = p.end;
+        }
+        assert_eq!(next, "onetwothree".len() as u64);
+        let printed = "one".len() + kitty(300_000).len() + "two".len() + sixel(10).len() + "three".len();
+        assert_eq!(pieces.iter().map(|p| p.text.len()).sum::<usize>(), printed, "the live text is whole");
+    }
+
+    #[test]
+    fn a_client_that_attaches_inside_a_picture_gets_only_the_text_after_it() {
+        let mut seam = Seam::new(RING_BYTES);
+        seam.print("before");
+        let first = seam.print("\x1b_Ga=T,f=100;AAAA");
+        assert!(first[0].holding, "the filter is inside the picture");
+        // a client attaches now: its replay has no head for what comes next
+        let mut late = seam.filter.holding();
+        assert!(late);
+        let (replayed, _) = seam.replayed(0);
+        assert_eq!(replayed, "before");
+        let mut got = vec![replayed];
+        let mut next = seam.ring.next_seq();
+        for text in ["AAAA", "AAAA\x1b\\after", "!more"] {
+            for p in seam.print(text) {
+                if let Some(Event::Output { seq, end, text, .. }) = deliver(&mut late, &p, "s") {
+                    assert_eq!(seq, next, "its events meet the replay");
+                    next = end;
+                    got.push(text);
+                }
+            }
+        }
+        assert_eq!(got.concat(), "beforeafter!more");
+        assert!(!late, "it is sent whole pieces again once the picture ended");
+        assert!(seam.replayed(0).0 == got.concat());
+        // a client that attached before the picture is sent it whole
+        let mut early = false;
+        let p = seam.print("x\x1b_Ga=T;ZZ\x1b\\y");
+        assert_eq!(deliver(&mut early, &p[0], "s").and_then(|e| if let Event::Output { text, .. } = e { Some(text) } else { None }).as_deref(), Some("x\x1b_Ga=T;ZZ\x1b\\y"));
+    }
+
+    #[test]
+    fn a_client_that_attaches_after_a_lone_esc_gets_the_whole_sequence() {
+        // a lone ESC is held, not stored: the client is sent it with what follows
+        let mut seam = Seam::new(RING_BYTES);
+        seam.print("a\x1b");
+        let mut late = seam.filter.holding();
+        let p = seam.print("[31mred");
+        let sent = deliver(&mut late, &p[0], "s");
+        assert!(matches!(sent, Some(Event::Output { ref text, .. }) if text == "\x1b[31mred"));
+        assert!(!late);
+    }
+
+    /// A session's state with no PTY behind it: what `push` and `subscribe` work on.
+    fn inner(cap: usize) -> Inner {
+        Inner {
+            desired: Desired::Running,
+            observed: Observed::Running,
+            pid: None,
+            exit_code: None,
+            exit_signal: None,
+            exited_at: None,
+            cols: 80,
+            rows: 24,
+            ring: Ring::new(cap),
+            pictures: PictureFilter::new(),
+            picture: None,
+            subs: Vec::new(),
+            master: None,
+            reader_done: false,
+            killing: false,
+        }
+    }
+
+    fn drain(rx: &std::sync::mpsc::Receiver<Event>) -> Vec<String> {
+        texts(&rx.try_iter().collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn attaching_inside_a_picture_makes_the_client_catch_up_and_cancels_what_its_terminal_is_inside() {
+        let mut i = inner(RING_BYTES);
+        push(&mut i, "s", "before\x1b_Ga=T,f=100;AAAA");
+        let (tx, rx) = std::sync::mpsc::channel();
+        subscribe(&mut i, "s", 1, 0, false, tx);
+        assert!(i.subs[0].catching_up, "the filter holds a picture: the client catches up");
+        assert_eq!(drain(&rx), ["\x18", "before", REPLAY_MARK], "a CAN first, then the replay, then the mark");
+        // what the program prints next reaches it without the tail of the picture it never saw the head of
+        push(&mut i, "s", "AAAA\x1b\\after");
+        assert_eq!(drain(&rx), ["after"]);
+        assert!(!i.subs[0].catching_up);
+        push(&mut i, "s", "\x1b_Ga=T;ZZ\x1b\\!");
+        assert_eq!(drain(&rx), ["\x1b_Ga=T;ZZ\x1b\\!"], "whole again once the picture ended");
+        // a client that attaches when nothing is held is not caught up and is sent no CAN
+        let (tx, rx) = std::sync::mpsc::channel();
+        subscribe(&mut i, "s", 2, 0, false, tx);
+        assert!(!i.subs[1].catching_up);
+        assert!(!drain(&rx).iter().any(|t| t == "\x18"));
+        // an exited session is told, and keeps no subscriber
+        i.observed = Observed::Exited;
+        let (tx, rx) = std::sync::mpsc::channel();
+        subscribe(&mut i, "s", 3, 0, false, tx);
+        assert_eq!(i.subs.len(), 2);
+        assert!(rx.try_iter().any(|e| matches!(e, Event::Exit { .. })));
+    }
+
+    #[test]
+    fn a_client_that_attaches_before_the_filter_decides_a_picture_is_told_when_it_does() {
+        let mut i = inner(RING_BYTES);
+        push(&mut i, "s", "x\x1b]13");
+        let (tx, rx) = std::sync::mpsc::channel();
+        subscribe(&mut i, "s", 1, 0, false, tx);
+        assert!(i.subs[0].catching_up, "the head is undecided: the client catches up");
+        assert_eq!(drain(&rx), ["\x18", "x"], "the replay has no picture and no mark yet");
+        // the next piece decides it: nothing is kept, so the client gets the mark alone, where the stream ends
+        push(&mut i, "s", "37;File=inline=1:AAAA\x07");
+        let events: Vec<Event> = rx.try_iter().collect();
+        let [Event::Output { seq, end, text, .. }] = events.as_slice() else { panic!("one event: {events:?}") };
+        assert_eq!((text.as_str(), *seq, *end), (REPLAY_MARK, 1, 1));
+        assert_eq!(i.ring.next_seq(), 1);
+        // a client that was not catching up is sent the live text whole and no mark of its own
+        let (tx, rx) = std::sync::mpsc::channel();
+        subscribe(&mut i, "s", 2, 0, false, tx);
+        assert!(!i.subs[1].catching_up);
+        let _ = drain(&rx);
+        push(&mut i, "s", "\x1b]1337;File=inline=1:BBBB\x07z");
+        assert_eq!(drain(&rx), ["\x1b]1337;File=inline=1:BBBB\x07z"]);
+        // an undecided head that is no picture sends no mark
+        let mut j = inner(RING_BYTES);
+        push(&mut j, "s", "\x1b]13");
+        let (tx, rx) = std::sync::mpsc::channel();
+        subscribe(&mut j, "s", 1, 0, false, tx);
+        let _ = drain(&rx);
+        push(&mut j, "s", "370;x\x07");
+        assert!(!drain(&rx).iter().any(|t| t == REPLAY_MARK));
+    }
+
+    #[test]
+    fn a_client_that_resumes_after_it_saw_the_picture_is_not_told_it_was_not_kept() {
+        let mut seam = Seam::new(RING_BYTES);
+        seam.print(&format!("a{}", kitty(100)));
+        let end = seam.ring.next_seq();
+        assert!(!seam.replayed(end).1, "it resumes at the end of the stream, where the picture was the last output");
+        assert!(seam.replayed(0).1, "a new page is told");
+        // text on both sides of a picture: a client that resumes before it is told, one that resumes after it is not
+        let mut seam = Seam::new(RING_BYTES);
+        seam.print("a");
+        seam.print("bb");
+        seam.print(&kitty(100));
+        seam.print("c");
+        assert!(seam.replayed(1).1);
+        assert!(!seam.replayed(seam.ring.next_seq()).1);
     }
 }
