@@ -2713,7 +2713,7 @@ A Việc can name, as its assignee, an **agent**, an **Đội** or a **use of a 
 - **Who can write it today: the proven Desktop only.** `item.create` and `item.edit` are `Need::Desktop` (`host/roles.rs:122-125`) and call `item_check(by, false)`: `phone` is false, so a paired phone, a rule, an extension, a plan, the chat, an API token and the engine are refused (`tasks/items.rs:220-235`). `item.edit` takes the start lock and checks the decider again once it is held (`:384`, `:397-401`). No other path creates or edits a Việc: a crate-wide search for `.item_create(` and `.item_edit(` finds, outside test files, only the `server.rs:630-636` arms, the Desktop forwards (`pty_host.rs:651`, `:660`, `:2143`, `:2155`) and the store's own functions. The phone page reads seven fields of a Việc and no assignee (`phone_web.rs:1893-1937`); the API approve and `/v1` have no Việc edit.
 - **An edit is a plain write.** `Store::item_edit` (`store/items.rs:299-335`) applies the fields given in one transaction; **there is no compare on `rev` or on a version**: a later edit wins. It writes an audit row for a change of the repo only (`:321-329`); V1-2 says an edit of the assignee "is not a decision and writes no row" (`docs/v1-2-audit-spec.md:36`, `:44`, `:113`). The event is `item.edited` with `fields`, the **names** of the fields changed (`tasks/items.rs:389-391`), never a value.
 - **What reads the assignee on the host: nothing that decides.** In non-test code the word appears in `tasks/items.rs`, `store/items.rs`, `host_proto/item.rs`, the step 28 SQL and `monitor_parse.rs:128` (a tracker's own assignee, read as a ticket's author, unrelated). `column_rules.rs`, `monitors.rs`, `engine.rs`, `orchestrator.rs`, `plan.rs`, `reactions.rs`, the phone and the API do not name it. `column_trigger` receives a whole `WorkItem` (`tasks/column_rules.rs:323`), so the field is within reach of the start path even though nothing reads it. `ItemGate` (the start check's view of a Việc) holds a status and a repo flag only (`store/items.rs:79-82`).
-- **The old answer is pinned.** `host/tests.rs:3072` asserts the exact keys of `item.get` and `item.list` rows as an older Desktop reads them, `assignee` among them; `WorkItem` rides inside the board card and the detail (`host_proto/item.rs:192-272`).
+- **The old answer is pinned.** `host/tests.rs:3155` (3072 when written) asserts the exact keys of `item.get` and `item.list` rows as an older Desktop reads them, `assignee` among them; `WorkItem` rides inside the board card and the detail (`host_proto/item.rs:192-272`).
 - **The Desktop's readers and writers (not changed here).** `src/lib/viec.ts:34` (the `assignee: string | null` type), `:177`, `:190`, `:290`, `:306` (`createArgs`), `:328-338` (`editArgs`: the text is sent **only when it differs from the stored one**, and an emptied one goes in `clear`), `src/components/viec/ViecDialogs.tsx:73-113`, `:237` (a text box), `src/components/viec/ViecDetail.tsx:376` (shown as text, "—" when none). `TasksView.tsx:487`, `:550`, `linear.ts`, `tickets.ts` and `monitor.ts` read a **tracker's** assignee, not a Việc's. The ticket import sends none (`viecImport.ts`, V1-4 AC23).
 - **The targets.** An agent is a Role id with a record in `agent_defs` (`store/agent_defs.rs:199`, `agent_def_get`); its name is the Role's (one line, at most `NAME_MAX` characters, `host/workflow.rs:55`). An Đội is `tm-<12 hex>` with a name of 1 to 120 bytes and no control character (`store/teams.rs`, V2-3). A use is `wu-<12 hex>` with **no name** (D43): an ikeTerm use points at a workflow (name: one line, `workflow.rs:105`), a repo use holds a repo id and a file name (V2-4). A department is never an assignee (6.1).
 - **What V2-3 and V2-4 left to this step.** 15.6 moved "deleting an Đội that a Việc's assignee names" here; 17.8 moved "what deleting a use does to a Việc that names it"; 16.8 (S8) and 16.12 risk 6 hand over the re-created Role under a reused id and "check availability themselves before anything acts through an Đội". The guards to extend: `uses_naming` and `UsedBy` (`store/workflow_uses.rs:60-64`, `:225`) run inside V2-3's `team.delete` and `department.delete`; `workflow_use.delete` has no guard (AC126).
@@ -2736,11 +2736,11 @@ A Việc can name, as its assignee, an **agent**, an **Đội** or a **use of a 
 - **A department** has no kind: a request that names one does not decode (the kind is a closed word list), and nothing is written.
 The check and the write are **one transaction**: a target that is paused, terminated, deleted or whose workflow is removed between the pre-check and the write leaves no change (the style of AC91).
 
-**What the text is.** On every write of a typed target the host writes the old text as **the target's name at that moment, cut to the first 80 characters**: an agent's Role name; an Đội's name; for a use, the workflow's name (an ikeTerm use) or the file name (a repo use). The text is **trimmed, cut, then trimmed again**, so it equals its own trim: the Desktop compares the trimmed form value to the stored text (`viec.ts:328-333`), and a text with an outer space would make an older Desktop send the text again on every edit, which Q25 reads as a text write. These names are one line already: no control character and no character of `steprun::is_format` (`host/workflow.rs:27`, used for the Role name at `:55` and the workflow name at `:105`; an Đội name by V2-3 and a file name by V2-4, which refuse the same set), so the text passes the Việc's own line rule and the write never fails for its length. **The text is not kept in step with a rename** (Q22 = a): `team.save`, a Role rename or a workflow rename change nothing in `work_items` (V2-3's AC94 and V2-4's AC129 say those commands change nothing outside their own tables, and stay true). The typed id answers the target as it is now; the owner may **send the same target again** to refresh the text, which is not checked again (above). **When the name cannot be read** (an ikeTerm use whose workflow is gone; a terminated agent whose Role was deleted and whose record stays as a tombstone), sending the same target again **succeeds and keeps the stored text as it is**; a different target is checked as new and needs its name.
+**What the text is.** On every write of a typed target the host writes the old text as **the target's name at that moment, cut to the first 80 characters**: an agent's Role name; an Đội's name; for a use, the workflow's name (an ikeTerm use) or the file name (a repo use). The text is **trimmed, cut, then trimmed again**, so it equals its own trim: the Desktop compares the trimmed form value to the stored text (`viec.ts:328-333`), and a text with an outer space would make an older Desktop send the text again on every edit, which Q25 reads as a text write. These names are one line already: no control character and no character of `steprun::is_format` (`host/workflow.rs:27`, used for the Role name at `:55` and the workflow name at `:105`; an Đội name by V2-3 and a file name by V2-4, which refuse the same set), so the text passes the Việc's own line rule and the write never fails for its length. **The text is not kept in step with a rename** (Q22 = a): `team.save`, a Role rename or a workflow rename change nothing in `work_items` (V2-3's AC94 and V2-4's AC129 say those commands change nothing outside their own tables, and stay true). The typed id answers the target as it is now; the owner may **send the same target again** to refresh the text, which is not checked again (above). **When the name cannot be read** (an ikeTerm use whose workflow is gone; a terminated agent whose Role was deleted and whose record stays as a tombstone), sending the same target again **succeeds and keeps the stored text as it is**; a different target is checked as new and needs its name. A name that is empty once trimmed or holds a control character, a Role row that does not parse and an Đội row that does not parse are names that cannot be read too; a new target with one is refused with its kind's text (an agent "not available", an Đội "no such Đội", a use "cannot be used"; 20.1 decision 7).
 
 **The older Desktop that writes the text only (Q25 = a).** The host cannot tell an older Desktop from a newer one; it reads the **shape of the request**. A request that sets the old text with no typed key **clears the typed value** and stores the new text: the text is then what the owner typed, and no typed target is claimed beside it. **Exceptions that change nothing:** a request whose text equals the stored text (after trim) leaves the typed value as it is (it re-states what the Việc already says); a request that does not touch `assignee` at all leaves **both** as they are (the Desktop sends the text only when it differs, `viec.ts:328-338`). `item.create` with a text and no typed key makes a Việc with a name and no typed value.
 
-**What the answers say.** `WorkItem` gains **one optional key** (proposal: `assigneeTarget`), **absent when the Việc has no typed value**, so the answer of every Việc made before, and of every Việc with a name, is as it is today (AC179). When present it holds the kind, the id and what the host finds **now**: for an agent, the state word of V2-3's list (`draft`, `available`, `paused`, `terminated`, or `unreadable`); `missing: true` when the record named has no row; for a use, `workflowMissing: true` when it is an ikeTerm use whose workflow is gone. These are **computed on each read and stored nowhere**: a Việc's row is byte-equal after the agent is paused (AC164). The key rides in `item.get`, `item.list`, the board card and the detail, so V2-8 needs no second command. A list or a board page reads each distinct target once, not once per Việc.
+**What the answers say.** `WorkItem` gains **one optional key** (proposal: `assigneeTarget`), **absent when the Việc has no typed value**, so the answer of every Việc made before, and of every Việc with a name, is as it is today (AC179). When present it holds the kind, the id and what the host finds **now**: for an agent, the state word of V2-3's list (`draft`, `available`, `paused`, `terminated`, or `unreadable`); `missing: true` when the record named has no row; for a use, `workflowMissing: true` when it is an ikeTerm use whose workflow is gone. These are **computed on each read and stored nowhere**: a Việc's row is byte-equal after the agent is paused (AC164). The key rides in `item.get`, `item.list`, the board card and the detail, so V2-8 needs no second command. A list or a board page reads each distinct target once, not once per Việc. A stored value that does not read (a kind word the host does not know, one of the two columns set, an id of a wrong shape, a value that is not text; SQL only) answers `unreadable: true` with no kind and no id, beside the old text as stored: never a failed read (20.3).
 
 **A target that changes afterwards (no cascade).** Pausing or terminating an agent changes no Việc: the Việc keeps the id, and the read shows the state. A Role of a terminated agent may be deleted, and its record stays as a tombstone (AC13), so an assigned agent still has a row. A use whose workflow is removed stays assigned and the read says `workflowMissing` (V2-4: workflows are not guarded). **A Đội or a use cannot disappear while a Việc names it** (Q24 = a): `team.delete` and `workflow_use.delete` are refused while any Việc's typed assignee names the record, whatever the Việc's status; the owner clears or changes the assignee first. The texts of V2-3 and V2-4 come first, this guard follows, and it runs in the same transaction as the delete (the style of AC127). Because of the three rules above, **a typed assignee is never dangling by a command**.
 
@@ -2763,7 +2763,7 @@ The check and the write are **one transaction**: a target that is paused, termin
 | an ikeTerm use that is new in the write and whose workflow is gone, or a use row that does not read | `InvalidArgs` | quy trình của cách dùng này không còn dùng được | the workflow of this use cannot be used |
 | `team.delete` or `workflow_use.delete` of a record that a Việc names | `Exists` | còn Việc giao cho mục này; hãy gỡ người nhận của các Việc đó trước | a Việc is still assigned to this; clear its assignee first |
 
-**Old Desktop and new host, and the reverse.** A new cap **`item_assignee`** in `hello`, after `workflow_uses`; `PROTO` stays 1. **Why a new cap and not `teams` or `workflow_uses`:** `ItemCreate` and `ItemEdit` are `deny_unknown_fields`, so a host that has `workflow_uses` and not this step drops the connection on the new key; the Desktop must tell the two hosts apart (the reasoning of D47). A release may hold V2-4 without V2-5. `WorkItem` gains one optional key, absent when empty; the two requests gain one optional key, absent when unset (a request with no typed value encodes none, so an older host never sees one); no variant on an enum an older Desktop reads; no new `ErrorCode`; **no new `Command`** (`VIEC_COMMANDS` stays 31). An older Desktop never sends the key and reads the old text and every key it knew. A newer Desktop on a host without the cap offers nothing, shows the old text field, and **a request that carries the typed key is refused in the app's language with no frame sent** (the guard of V2-4's start forward). **Store:** one new numbered step (37 today), two nullable columns of an old table, and it **raises the floor to its own number**. **This is a chosen default, not one the rule above `MIGRATIONS` forces** (`store.rs:38-48`: a nullable column needs no raise, and a delete guard is not among the rule's cases of a start refusal, a decider check or a link guard). The reason: an older host that opened the store would keep writing the old text alone and leave a typed value that disagrees with it, which the older host cannot see (Q25's rule belongs to the newer host; the older one has none), and it would delete an Đội or a use that a Việc names (Q24), which the newer host refuses. The cost is that an older host runs terminals only, as after steps 35 and 36 (D35, D48). A host of the release before refuses the store and runs terminals only; back up `~/.iketerm-dev` before the Dev app first opens it.
+**Old Desktop and new host, and the reverse.** A new cap **`item_assignee`** in `hello`, after `workflow_uses`; `PROTO` stays 1. **Why a new cap and not `teams` or `workflow_uses`:** `ItemCreate` and `ItemEdit` are `deny_unknown_fields`, so a host that has `workflow_uses` and not this step drops the connection on the new key; the Desktop must tell the two hosts apart (the reasoning of D47). A release may hold V2-4 without V2-5. `WorkItem` gains one optional key, absent when empty; the two requests gain one optional key, absent when unset (a request with no typed value encodes none, so an older host never sees one); no variant on an enum an older Desktop reads; no new `ErrorCode`; **no new `Command`** (`VIEC_COMMANDS` stays 31). An older Desktop never sends the key and reads the old text and every key it knew. A newer Desktop on a host without the cap offers nothing, shows the old text field, and **a request that carries the typed key is refused in the app's language with no frame sent** (the guard of V2-4's start forward). **Store:** one new numbered step (37 today), two nullable columns of an old table, and it **raises the floor to its own number**. **The rule above `MIGRATIONS` forces it** (`store.rs:46-47`, revised by 20.1 decision 9): the two delete guards read the new columns, which makes them inputs of a link guard. The reason beside it: an older host that opened the store would keep writing the old text alone and leave a typed value that disagrees with it, which the older host cannot see (Q25's rule belongs to the newer host; the older one has none), and it would delete an Đội or a use that a Việc names (Q24), which the newer host refuses. The cost is that an older host runs terminals only, as after steps 35 and 36 (D35, D48). A host of the release before refuses the store and runs terminals only; back up `~/.iketerm-dev` before the Dev app first opens it.
 
 **The Tauri forwarding is carried by this step (3.1).** The existing `host_item_create` and `host_item_edit` forwards gain the argument. No new forward. A request that carries the typed key to a host that does not list `item_assignee` answers `host_too_old` (text in the app language; the same wording pattern as the other caps: "host này chưa có người nhận có kiểu; dừng các terminal rồi mở lại ikeTerm để chạy host mới" / "this host has no typed assignee yet; stop the terminals and open ikeTerm again to run a new host"), `not_local` for a remote host, and sends no frame; a request without the key goes exactly as before. No caller exists before V2-7: a Rust test exercises the forwards against the fake host link.
 
@@ -2788,7 +2788,7 @@ Checks are Rust tests named by the engineer (`cargo test --manifest-path src-tau
 **Setting it**
 
 - AC154: setting. `item.create` and `item.edit` with the typed key, for each kind, return a Việc whose typed value is the kind and id given and whose old `assignee` text is the target's name at that moment (AC162); `item.get`, `item.list`, the board card and the detail answer the same value for it. A create sets it; an edit sets, replaces and (with `clear: ["assignee"]`) removes it. Check: Rust tests over the four reads.
-- AC155: shape and unknown keys. Each is refused with `InvalidArgs` and writes nothing: an id of more than 64 bytes or not a plain id, an empty id (these before any read), the typed key together with a text `assignee`, the typed key together with `clear: ["assignee"]`. A kind that is not `agent`, `team` or `use` (`department` and `person` included) and any unknown key never reach `InvalidArgs`: the request fails to decode and the connection is dropped, nothing is written; each of `department`, `person`, `name`, `state`, `lead`, `members`, `decider` and `decidedBy` is tested at serde level in `host_proto/tests.rs`, and a well-typed key decodes and round-trips (the test fails without the field). Check: one Rust test per refusal and one decode test per key.
+- AC155: shape and unknown keys. Each is refused with `InvalidArgs` and writes nothing: an id of more than 64 bytes or not a plain id, an empty id (these before any read), the typed key together with a text `assignee`, the typed key together with `clear: ["assignee"]`. A kind that is not `agent`, `team` or `use` (`department` and `person` included) and any unknown key never reach `InvalidArgs`: the request fails to decode and the connection is dropped, nothing is written; each of `department`, `person`, `name`, `state`, `lead`, `members`, `decider` and `decidedBy` is tested at serde level, and a well-typed key decodes and round-trips (the test fails without the field). Check: one table-driven Rust test (20.11).
 - AC156: one assignee. A Việc moves between no assignee, a name, an agent, an Đội and a use in every order; after each write it holds exactly one of them (the typed columns are both NULL or both set; a typed value never sits beside a name that the host did not derive). Check: table-driven Rust test over all 25 ordered pairs.
 
 **Validation (Q23)**
@@ -2818,7 +2818,7 @@ Checks are Rust tests named by the engineer (`cargo test --manifest-path src-tau
 
 **Assigning starts nothing**
 
-- AC170: no start in any status. For each kind and for each status of a Việc (Chờ xếp, Chưa giao, Đang làm, Chờ duyệt, Xong, Đã hủy), `item.create` or `item.edit` that sets a typed assignee makes **no Task, no Plan, no execution, no lần chạy, no link to a Lượt giao, no run and no `item.linked`**: the tables `tasks`, `executions`, `wf_runs`, `plans`, the Việc's links and the column-rule state dumped by SQL before and after are byte-equal, the fake runtime spawns nothing, `column_trigger` is not called, the status and `rev` are equal, and the only new log lines are the `item.created` or `item.edited` of AC175. The same for an Đội whose lead is available: no proposal and no Plan is made. Check: table-driven Rust test over 3 kinds x 6 statuses, with the fake runtime and a counter on the start functions.
+- AC170: no start in any status. For each kind and for each status of a Việc (Chờ xếp, Chưa giao, Đang làm, Chờ duyệt, Xong, Đã hủy), `item.create` or `item.edit` that sets a typed assignee makes **no Task, no Plan, no execution, no lần chạy, no link to a Lượt giao, no run and no `item.linked`**: the tables `tasks`, `executions`, `wf_runs`, `plans`, the Việc's links and the column-rule state dumped by SQL before and after are byte-equal, the fake runtime spawns nothing, `column_trigger` is not called, the status and `rev` are equal, and the only new log lines are the `item.created` or `item.edited` of AC175. The same for an Đội whose lead is available: no proposal and no Plan is made. Check: table-driven Rust test over 3 kinds x 6 statuses, with the fake runtime and `join_triggers` after each write (a move under the same rule is shown to fire first).
 - AC171: a start is as before. A Việc given to an agent, to an Đội and to a use, moved out of Chờ xếp under an approved column rule, and the same Việc started by hand, give **the same code and text of every refusal** (G6's three, D-V1-2 for Chờ xếp, Xong and Đã hủy included) and, when it passes, **the same Task, prompt, Grant, ceiling and snapshot** as the same Việc with no typed assignee (equal but for the Việc's id); an assigned agent that is paused or terminated changes none of this. Check: table-driven Rust test over both starts and the three kinds.
 - AC172: no start path reads it (Gate C). Scan tests: (1) the names of the two columns, of the answer key and of its type, and the new store functions appear only in `tasks/items.rs`, `tasks/item_view.rs`, `store/items.rs`, `store/item_view.rs`, `store.rs` (the step and its test), `host_proto/item.rs`, `server.rs`, `tests.rs`, the two guard bridges (one caller file each, pinned by count: `store/teams.rs` for the Đội, `store/workflow_uses.rs` for the use) and the tests; (2) the **field** of the typed value is read, as a field, in no file of the start path: `tasks.rs` (`startable`, `item_start_refusal`), `engine.rs`, `orchestrator.rs`, `steprun.rs`, `grant.rs`, `ceiling.rs`, `column_rules.rs` (which holds a whole `WorkItem`), `monitors.rs`, `plan.rs`, `reactions.rs`, `subtask.rs`, `api.rs`, `phone_ops.rs`, `phone_web.rs`, the runtime adapters; `ItemGate` has no such field; (3) the new code holds no call of a start function (`wfrun_start*`, `execution_start`, `launch`, `start_run`, `start_terminal`, the Plan and run engines), no `refuse_*` function, no `_decide(`, `_approve(` or `_reject(` call, and reads an Đội only through one store function that answers whether it exists (no `.lead`, no `.members`); the production counts of `Decider::by(` and `Decider {` are unchanged; each scan's self-test feeds a fault. Check: those scan tests, added to the lists of AC34, AC46, AC99, AC101 and AC141.
 
@@ -2830,16 +2830,16 @@ Checks are Rust tests named by the engineer (`cargo test --manifest-path src-tau
 **Events, audit, no text**
 
 - AC175: events. `item.created` and `item.edited` hold **exactly the data they hold today** for a request that sets, replaces or clears a typed value: `item.edited`'s `fields` lists `assignee` and nothing new, and no event holds a kind, an id, a state or a name of the target; **an edit that names the assignee writes `item.edited` even when the value does not change** (the same-text write of AC163 and the same-target resend of AC160 each write one, as an edit that names a field does today, `tasks/items.rs:356-358`, `:389-391`), and a refused request writes no event. Check: Rust tests comparing the data to stored literals.
-- AC176: audit. An assignee write, typed or not, writes **no audit row** (the audit table dumped by SQL is byte-equal), asks the key store nothing (a counting fake key store) and **still succeeds with an audit key that cannot be used**; a refused delete of AC167 or AC168 writes no row either. Check: Rust tests.
+- AC176: audit. An `item.edit` whose only change is the assignee, typed or not, writes **no audit row** (the audit table dumped by SQL is byte-equal), asks the key store nothing (a counting fake key store) and **still succeeds with an audit key that cannot be used**; an `item.create` with a typed value writes the same one `item.created` row as the same create without one (the row holds no target; every create asks the key, as today: 20.10); a refused delete of AC167 or AC168 writes no row either. Check: Rust tests.
 - AC177: no text outside the answers. With a canary in a Role name, an Đội name, a workflow name, a file name and in each target's id (set through SQL where a command would refuse it), the canary is in no event, no host log line, no audit row (every table dumped by SQL, not a byte scan of `host.db`) and no error text; it is only in the answers of the item commands and the record commands, and in `work_items.assignee` (the Việc's own text, by design) and the new columns. Check: Rust test with the log file the test rig writes.
 
 **Compatibility, wire, scope, platforms**
 
 - AC178: the cap and the wire. `PROTO` is 1; `hello` lists `item_assignee` after `workflow_uses`; `msg.rs` gains one cap and no `Command` variant (`VIEC_COMMANDS` stays 31); `ItemCreate` and `ItemEdit` gain one optional key each, and `WorkItem` one optional key, all skipped when absent; no variant on an enum an older Desktop reads and no `ErrorCode`. Check: `grep -n "pub const PROTO" src-tauri/src/host_proto/msg.rs` prints 1; the caps test at `host/tests.rs` extended; the diff of `host_proto` reviewed for those lines.
-- AC179: old Desktop, new host. For a Việc with no typed value, `item.get` and `item.list` answer the exact keys of `host/tests.rs:3072`, **unedited**, and the answers of `item.create`, `item.edit`, `item.move`, `item.close`, `item.board`, `item.detail` equal stored literals; for a Việc **with** a typed value, the answer holds every key an older Desktop knew, with the same types, **the old text among them**, plus the one new key (a test decodes it with a copy of the previous key list). Check: the existing tests of before, unedited, and `an_old_desktop_against_a_new_host_keeps_working` extended for the cap.
-- AC180: the forwarding. `host_item_create` and `host_item_edit` with the typed key send their command to a host that lists `item_assignee`, answer `host_too_old` (text in the app language) to one that does not **with no frame sent**, and `not_local` for a remote host; without the key they behave as before (the existing `old(...)` tests of `pty_host.rs` are unedited); none has a caller in `src/`. Check: `pty_host.rs` tests with the fake host link.
+- AC179: old Desktop, new host. For a Việc with no typed value, `item.get` and `item.list` answer the exact keys of `host/tests.rs:3155`, **unedited**, and the answers of `item.create`, `item.edit`, `item.move`, `item.close`, `item.board`, `item.detail` equal stored literals; for a Việc **with** a typed value, the answer holds every key an older Desktop knew, with the same types, **the old text among them**, plus the one new key (a test decodes it with a copy of the previous key list). Check: the existing tests of before, unedited, and `an_old_desktop_against_a_new_host_keeps_working` extended for the cap.
+- AC180: the forwarding. `host_item_create` and `host_item_edit` with the typed key send their command to a host that lists `item_assignee`, answer `host_too_old` (text in the app language) to one that does not **with no frame sent**, and `not_local` for a remote host; without the key they behave as before (the existing `old(...)` tests of `pty_host.rs` are unedited except the `ItemCreate` literal of AC182); none has a caller in `src/`. Check: `pty_host.rs` tests with the fake host link.
 - AC181: new Desktop, old host. `a_new_desktop_against_an_old_host_keeps_working` is extended: a host without `item_assignee` (one with `teams` and `workflow_uses` and no assignee included, which would drop the connection on the new key) makes a typed create and edit answer `host_too_old`, no frame is heard, a request without the key goes as before, and the link stays up. Check: that test.
-- AC182: the literals. Every struct literal of `ItemCreate`, `ItemEdit`, `NewItem` and `WorkItem` in a test (about fifteen, in `items_tests.rs`, `audit_tests.rs`, `item_view_tests.rs`, `phone_web.rs`, `host/tests.rs`, `host_proto/tests.rs`, `pty_host.rs` and the store's own tests) gains the new field with no value, and **no assertion of any test changes**. Check: the diff of the test files holds no changed `assert`; every existing test of AC179 passes (code-reviewer).
+- AC182: the literals. Every struct literal of `ItemCreate`, `ItemEdit`, `NewItem` and `WorkItem` in a test (about thirty, listed in 20.9 A1 by file) gains the new field with no value, and **no assertion of any test changes**. Check: the diff of the test files holds no changed `assert`; every existing test of AC179 passes (code-reviewer).
 - AC183: no UI. The change touches no file under `src/`, `e2e/` or `e2e-real/`; `npx tsc --noEmit` is unchanged. Check (EM): `git diff --stat`.
 - AC184 (EM, in two parts): **(a) with the host step:** the next FR-H number in `docs/frd/08-host.md` naming the typed assignee, the cap and the two new delete refusals, its line in the FRD's list, the no-screen row in `docs/design/manifest.js` and the regenerated `docs/design/flows.js` land in the same commit. Check: `node scripts/frd.mjs --check` and `node --experimental-strip-types scripts/design.mjs --check` exit 0. **(b) at the end:** `docs/guide/02-kien-truc.md` says what the typed assignee is (agent, Đội, use; a person is the name), and the glossary row "work item" (`docs/v0-1-glossary-spec.md:44`) no longer says "assignee" is text alone; no competitor name. Check: `node scripts/glossary.check.mjs` exits 0; the competitor grep of the glossary spec AC14 on the changed files returns nothing.
 - AC185 (EM): `node scripts/release-steps.check.mjs --self` exits 0 and the script run on the tree holding step 37 passes (no new pair rule: a release holds step 37 only with step 36, which every release already holds). Check: those two commands.
@@ -2918,7 +2918,7 @@ AC153 to AC186, 34 criteria in all.
 - **D68. Assigning is allowed in every status**, closed ones included, and moves nothing (AC170).
 - **D69. No audit row and no new audit kind**: V1-2 holds (AC176). The event is `item.edited` with the same field name (AC175).
 - **D70. A new cap `item_assignee`**, after `workflow_uses` (19.3); the names of the cap, the key and the answer are the analyst's proposal, and the architect may rename them.
-- **D71. The floor is raised to 37** (AC153), as a chosen default and not because the rule above `MIGRATIONS` forces it: an older host's text-only edit would leave a typed value that disagrees with the text, and it would delete an Đội or a use that a Việc names. The cost is an older host that runs terminals only. It is the EM's call, as D35 was.
+- **D71. The floor is raised to 37** (AC153). The rule above `MIGRATIONS` forces it (20.1 decision 9, S7): the two delete guards read the new columns, which makes them inputs of a link guard. The reason beside it: an older host's text-only edit would leave a typed value that disagrees with the text, and it would delete an Đội or a use that a Việc names. The cost is an older host that runs terminals only. It is the EM's call, as D35 was.
 - **D72. No new command, no new forward**: the two Việc commands and their two forwards gain a key (`VIEC_COMMANDS` stays 31).
 
 ### 19.11 Decided by the PM, 2026-12-18 (the spec gate of V2-5), and the questions as asked
@@ -2945,3 +2945,528 @@ AC153 to AC186, 34 criteria in all.
 **Settled by the code and earlier decisions, and not asked** (D57 to D72): a person is the text; one assignee; a new cap (not `teams` or `workflow_uses`) because the two requests deny unknown keys; the floor at 37; a department is never an assignee; no audit row and no event field (V1-2); the new answer key is absent when empty (the old test stays unedited); no new command; assigning starts nothing in any status (V1 G6, D-V1-2, D3); a kept target is never rechecked (V2-3's rule).
 
 **Could not be decided from the code:** how many Việc a real store holds (Q24's cost); whether a Role's name can hold a secret shape (the text goes to a Việc's own field only); what V2-8's board needs beyond the state word (the architect and V2-8 may ask for more keys on the answer).
+
+## 20. Design of V2-5 (architect, 2026-12-18, IKE-344)
+
+**Status: design, revised after the security and code design reviews (20.14).** This section says how section 19 is built. It does not change what section 19 asks, except the lines listed in 20.10, which the code read for this design shows cannot be built as written or are not said. Read in this session: `host_proto/item.rs`, `host_proto/team.rs`, `host/tasks/items.rs` (non-test part), `host/store/items.rs` (lines 1 to 345), `host/store/agent_defs.rs` (lines 70 to 370), `host/store/workflow_uses.rs`, `host/store/teams.rs` (lines 290 to 490), `host/tasks/teams.rs` (head and the refusal texts), `host/tasks/workflow_uses.rs` (lines 20 to 250), `host/tasks/column_rules.rs` (what it reads of a `WorkItem`), the V2-3 and V2-4 scans in `host/tasks/agent_defs_tests.rs` (lines 1184 to 1760), `pty_host.rs` (`viec_ready`, the item forwards, the `wfrun_start` guard), `docs/frd/08-host.md`, `docs/design/manifest.js:350-351` and `scripts/frd.mjs:136-160`. Nothing was compiled or run.
+
+### 20.1 Decisions
+
+1. **No new command, one new cap.** `item.create` and `item.edit` each gain one optional key `assigneeTarget`, and `WorkItem` gains one optional key with the same JSON name. The cap is `CAP_ITEM_ASSIGNEE = "item_assignee"`, listed in `hello` after `workflow_uses`. `PROTO` stays 1, `VIEC_COMMANDS` stays 31, and there is no new `ErrorCode`. The analyst's names (D70) are kept.
+2. **Three wire types in `host_proto/item.rs`.** The request key and the answer key have different types:
+   - `AssigneeKind`: a closed `text_enum!` with `Agent = "agent"`, `Team = "team"` and `Use = "use"`. Any other word does not decode (AC155).
+   - `AssigneeRef { kind, id }`: the request value, `deny_unknown_fields`.
+   - `AssigneeNow`: the answer value (20.3).
+   Each new field is `#[serde(default, skip_serializing_if = "Option::is_none")]`. The neighbouring fields of `ItemCreate` and `ItemEdit` have `default` with no skip, so they encode `null`. If the new key copied them, every create and edit of a newer Desktop would carry `"assigneeTarget":null`, and a host without the cap would drop the link on it (`deny_unknown_fields`). The skip is what makes the request with no typed value byte-equal to today's (AC181).
+3. **Raw shape, before any read.** `AssigneeRef::shape()` uses `team::agent_id`: 1 to 64 bytes of ASCII letters, digits, `-` and `_`. It is the same rule for the three kinds. A well-formed id of the wrong prefix (`dev` as a team) reaches the store and is `NotFound`, as AC158 asks for an unknown Đội. Only the empty id, an id longer than 64 bytes and an id with another character are `InvalidArgs` ("the typed assignee is not well formed").
+4. **The check and the write are one transaction in the store (`store/items.rs`).** It runs once with no write (`Store::item_target_check`, which answers before any key is asked) and once more inside `Store::item_create` and `Store::item_edit`, which is the authority (AC161). The store holds its connection lock only, never the library lock. Every read is SQL, and no file is read.
+5. **The target travels in the store's own structs.**
+   - `NewItem` gains `target: Option<AssigneeRef>`.
+   - `ItemChange` gains `target: Option<AssigneeRef>`.
+   - The two store signatures do not change, so their callers in the tests do not either.
+   A refusal of the target leaves the store as `Err(String)` equal to one of five fixed texts of `TargetOff`: `NoAgent`, `AgentOff`, `NoTeam`, `NoUse` and `UseOff`. `tasks/items.rs` reads the text back by equality (`TargetOff::from_text`), before `from_store`. This is the precedent of `DEF_CHANGED` and `USE_CHANGED`.
+6. **Each owner reads its own record, through one `&Connection` function in its own file** (a bridge). This keeps every SQL allow-list of V2-1, V2-3 and V2-4 as it is. Every bridge reads the name column **leniently**: `get_ref`, text only, as `workflow_uses::text` does. A value of the wrong type is "a name that cannot be read", never an `Err`. Each bridge says what its "unreadable" is:
+   - **Agent:** the existing `agent_defs::available_in` for the check and `agent_defs::reads_in` with `AgentRead::state_now` for the read. `reads_in` reads its columns strictly, so a wrong-typed `agent_defs` column written by SQL is an `Err`. In a write that `Err` fails the write, which is correct: the target cannot be checked. In a read it becomes `unreadable` (20.6).
+   - **Role name:** new `role_name_in(c, id) -> Result<Option<String>, String>` in `store.rs`, next to `wf_roles_in`. It reads one row's `json`, leniently, and parses the `Role`. `None` means no row, a `json` that is not text, or one that does not parse.
+   - **Đội:** new `team_name_in(c, id) -> Result<Option<Option<String>>, String>` in `store/teams.rs`. It is one statement, `SELECT name FROM teams WHERE id = ?1`, and reads **the name only**: no lead, no member, no `RawTeam::parse`.
+     - `None`: no row.
+     - `Some(None)`: a name that is not text.
+     - `Some(Some(name))`: the stored name.
+   - **Use:** new `use_label_in(c, id) -> Result<UseLabel, String>` in `store/workflow_uses.rs`. `UseLabel` is one of:
+     - `NoRow`.
+     - `Unreadable`: the existing lenient `raw` plus `Raw::parse` fails.
+     - `Iketerm { workflow_name: Option<String> }`: the name is read leniently from `wf_workflows.name`. `None` means no workflow row, or a name that is not text.
+     - `Repo { file_name }`.
+   - **Guard:** new `items_naming(c, kind: &str, id) -> Result<bool, String>` in `store/items.rs`: `SELECT EXISTS (SELECT 1 FROM work_items WHERE assignee_kind = ?1 AND assignee_id = ?2)`. It is called by the V2-3 and V2-4 delete paths (20.5) with the kind word `"team"` or `"use"`.
+   - **No file outside the V2-3 files names the variant `AssigneeKind::Team`.** `Team` is a V2-3 record word, and `has_word` would find it. `store/items.rs` and `tasks/items.rs` match on `kind.as_str()` (`"agent"`, `"team"`, `"use"`). `host_proto` is not scanned, so the enum itself is free (C2).
+7. **The text (D61).** `host_proto/item.rs` gains `pub const ASSIGNEE_MAX: usize = 80` and `pub fn assignee_text(name: &str) -> Option<String>`. It trims, keeps the first 80 **characters** (`chars()`, never bytes), and trims the end again. It answers `None` when:
+   - the result is empty;
+   - it holds a control character;
+   - it holds a hidden format character (`team::hidden`, `host_proto/team.rs:173`, the copy of `steprun::is_format`; S4).
+   Stored names are not re-checked by the bridges. A name written by SQL or by an older build may hold U+202E, and this check keeps it out of the Việc text. `tasks/items.rs` drops its private `ASSIGNEE_MAX` and uses this one, so the line rule and the derived text share one number.
+   A name that answers `None` is "a name that cannot be read". So is:
+   - a bridge's `None` name of 6;
+   - a Role with no row (a tombstone);
+   - an ikeTerm use whose workflow is gone.
+   What follows:
+   - **A kept target:** the stored text stays (AC160).
+   - **A new target is refused:**
+     - an agent with `AgentOff` ("not available");
+     - an Đội with `NoTeam`;
+     - a use with `UseOff` ("cannot be used").
+   Only SQL, an older build, or a whitespace-only name makes these cases.
+8. **No index.** The guard counts the Việc of one target at a delete, once in the check and once in the transaction. A store holds thousands of Việc, not millions. Add `(assignee_kind, assignee_id)` as an index when a store is measured to be slow there.
+9. **Floor 37, one way** (the EM's ruling, D71). Step 37 is two `ALTER TABLE … ADD COLUMN` statements and the floor row. **The rule above `MIGRATIONS` forces this raise** (S7). `store.rs:46-47` names "any table or column that a start refusal, a decider check or a link guard reads … including the inputs of such a guard". The two delete guards of 20.5 read the new columns to keep a Việc's link to its target from dangling, so the columns are inputs of a link guard. 19.3 and D71 said "chosen, not forced"; 20.10 corrects both.
+10. **No audit row and no new event word** (D69). An edit whose only change is the assignee takes no signer: today's rule at `tasks/items.rs:383` is that only a change of the repo asks for one, and it is kept. `item.create` keeps its one `item.created` row, which holds no assignee (20.10, AC176).
+11. **Nothing that starts work reads the target.** `column_trigger` gets the whole `WorkItem`, and `column_rules.rs` reads only `id`, `key`, `rev`, `status`, `repo` and `decided_by` (lines 323 to 445). The field `assignee_target` is added to that struct and is read there by nothing; scan (2) of 20.7 holds this. Monitor rules make no Việc and read none. `ItemGate` gains no field.
+
+### 20.2 Data: step 37
+
+```sql
+-- 37: the typed assignee of a Việc (IKE-344, docs/v2-agent-definitions-spec.md 20.2). Two nullable columns, no foreign key: a kind word
+-- (agent, team, use) and an id, both NULL or both set. `assignee` keeps the text an older Desktop reads. It RAISES the floor to 37 (D71).
+ALTER TABLE work_items ADD COLUMN assignee_kind TEXT;
+ALTER TABLE work_items ADD COLUMN assignee_id TEXT;
+INSERT INTO store_floor VALUES (37, 37);
+```
+
+- **Reads.** `SELECT` of `store/items.rs` gains the two columns, at indexes 23 and 24.
+  - The two new columns are read **leniently**, with `get_ref` and text only, like `workflow_uses::text`. A blob or a number there gives an unreadable pair, never a failed row or a failed list.
+  - The columns of before keep their strict read: a status word the host does not know still fails the read, as today. That is not V2-5's to change.
+- **`get` and `list_in` stay raw.** `cook` sets `assignee_target` from the two columns alone: `{kind, id}`, `unreadable()` or `None`. It reads **no other table**. So the status write, the block, the link, the column rule's read (`tasks/column_rules.rs:366`) and every other caller of `get` (`store/items.rs:282`, `:302`, `:319`, `:355`, `:370`, `:392`) cannot fail because of a target (S1). The state now is added only where an answer is built (20.6).
+- **When a stored pair reads.** Both columns are text, the kind word is one of the three, and the id passes `AssigneeRef::shape()`. Both NULL: no typed value. Anything else is unreadable.
+- **Writes.**
+  - The `INSERT` of `item_create` gains `assignee_kind` and `assignee_id`.
+  - The `UPDATE` of `item_edit` writes them **only when the transaction decides a change of the pair**: `assignee_kind = CASE WHEN ?15 THEN ?16 ELSE assignee_kind END`, and the same for `assignee_id` with `?17`. `?15` is the "pair changes" flag; NULL is a value it may write. So an edit of the title leaves a pair that does not read (written by SQL) byte-equal, and never turns it into NULL, NULL (C5). It is the precedent of `labels = COALESCE(?8, labels)`.
+  - No other statement writes the two columns. `item_status_write`, `item_block`, `item_link` and `item_unlink` leave them as they are.
+
+### 20.3 Wire
+
+```rust
+text_enum!(AssigneeKind { Agent = "agent", Team = "team", Use = "use" });
+
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssigneeRef { pub kind: AssigneeKind, pub id: String }
+
+/// The answer. A pair that reads: `kind` and `id`, plus what the host finds now. A pair that does not read: `unreadable` only.
+#[serde(rename_all = "camelCase")]
+pub struct AssigneeNow {
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub kind: Option<AssigneeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub id: Option<String>,
+    /// An agent only: the state word of V2-3's list (`MemberState`). Absent when `missing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub state: Option<MemberState>,
+    #[serde(default, skip_serializing_if = "is_false")] pub missing: bool,
+    #[serde(default, skip_serializing_if = "is_false")] pub workflow_missing: bool,
+    #[serde(default, skip_serializing_if = "is_false")] pub unreadable: bool,
+}
+```
+
+- `ItemCreate.assignee_target: Option<AssigneeRef>`, `ItemEdit.assignee_target: Option<AssigneeRef>` and `WorkItem.assignee_target: Option<AssigneeNow>`. Each is skipped when `None`.
+- `WorkItem` is not `deny_unknown_fields`, so an older Tauri side decodes the new answer and drops the key.
+- `is_false` is private at `host_proto/workflow_use.rs:65`. A1 makes it `pub(super)`, and `item.rs` imports it, so the code is not copied (C9). `text_enum!` derives no `Ord`, so no map is keyed on `AssigneeKind`: every map key is `(kind.as_str(), id)`, a pair of `String`s.
+- **The constructors are in `host_proto/item.rs`, so no host file names `MemberState`.** That word is in the V2-3 `record_words`, and naming it in `store/items.rs` would need a `TEAM_FILES` edit.
+  - `AssigneeNow::agent(id, word: Option<&str>)`: `None` is `missing`. A word is parsed with `MemberState::parse`, else `Unreadable`. The store passes the word of `AgentRead::state_now()` (or `"unreadable"` when that is `None`), **never the raw `state` column**: a record with broken bound JSON must answer `unreadable`, not `available`.
+  - `AssigneeNow::team(id, exists: bool)`.
+  - `AssigneeNow::of_use(id, exists: bool, workflow_missing: bool)`.
+  - `AssigneeNow::unreadable()`.
+- **What each kind answers:**
+
+| Kind | Read | Answer |
+| ---- | ---- | ------ |
+| agent | `reads_in(c, [id])`, then `state_now` | `state` = the stored word (`draft`, `available`, `paused`, `terminated`); `unreadable` for a word or bound JSON that does not parse; no row: `missing: true` |
+| team | `team_name_in` | a row (whatever its name): no extra key; no row: `missing: true` |
+| use | `use_label_in` | `Iketerm` with no workflow: `workflowMissing: true`; `NoRow`: `missing: true`; `Unreadable` and `Repo`: no extra key |
+| any kind whose bridge answers `Err` (a wrong-typed column written by SQL) | the bridge | `{ "unreadable": true }` for that pair only (20.6) |
+| a pair that does not read | none | `{ "unreadable": true }`; the old text is answered as stored |
+
+- **Encode tests (A1, `host_proto/tests.rs`).**
+  - An `ItemCreate` and an `ItemEdit` with no typed value encode with no `assigneeTarget` key. This is the test that fails if the skip is dropped.
+  - A `WorkItem` with none encodes the exact key set of before.
+  - `AssigneeNow` for an Đội that exists encodes `{kind, id}` only.
+  - The decode of `department` and `person` as a kind, and of each key AC155 names inside the object, fails.
+
+### 20.4 Commands and the order of checks
+
+**`item.create`** (`tasks/items.rs`). The order:
+1. `item_check(by, false)`.
+2. The status, as today.
+3. **Both-set:** `assignee_target` with `assignee` gives `InvalidArgs` ("set the assignee as a name or as a typed target, not both").
+4. **`AssigneeRef::shape()`.**
+5. The existing field checks, which build `NewItem` (`target: Some(t)`).
+6. **The pre-check** `self.store.item_target_check(None, &t)`: a `TargetOff` is answered here, before any key is asked.
+7. `#[cfg(test)] self.items.run_after_check()`.
+8. `audit_signer(Class::Refused)`, unchanged: a create always writes `item.created`.
+9. `item_check` again.
+10. `store.item_create`. In its transaction it runs, in order: the parent, then `target_in(&tx, t, true)`, then the `INSERT` with the derived text and the pair, then the audit row and the commit.
+
+**`item.edit`.** The order:
+1. `item_check(by, false)`.
+2. `id_ok`.
+3. In `edit_change` (pure), first:
+   - Both-set: `assignee_target` with `assignee`, or with `"assignee"` in `clear`, gives the same `InvalidArgs`.
+   - `shape()`.
+   - Then the existing fields. `assignee_target` sets `ch.target` and marks `assignee` as touched, so `fields` lists `assignee` (AC175: no new word).
+4. **The pre-check** `item_target_check(Some(&a.id), &t)`. It answers `None` when the stored pair equals `t` (kept, no check) and otherwise checks `t` as new. An unknown Việc with a bad target answers the target's refusal. An unknown Việc with a good target answers `NotFound` from the transaction.
+5. `#[cfg(test)] run_after_check()`.
+6. A signer only when the repo changes, as today.
+7. `under_start_lock` (the decider is checked again), then `store.item_edit`.
+
+**Inside `Store::item_edit`, after `get(&tx, id)`.** The stored pair is `it.assignee_target`. The pair and text to write are decided **in the transaction**:
+
+| Request | Pair written | Text written |
+| ------- | ------------ | ------------ |
+| `ch.target = t`, stored pair equals `t` (kept) | unchanged | `target_in(&tx, t, false)`: the name now when it reads, else the stored text |
+| `ch.target = t`, otherwise (new) | `t` | `target_in(&tx, t, true)`: a `TargetOff` rolls back and answers |
+| `ch.assignee = Some(Some(x))` and `x` equals the stored text (Q25) | unchanged | unchanged |
+| `ch.assignee = Some(Some(x))`, another text | NULL, NULL | `x` |
+| `ch.assignee = Some(None)` (clear) | NULL, NULL | NULL |
+| none of these | unchanged (the `CASE` flag of 20.2 is false; a pair that does not read stays byte-equal) | unchanged |
+
+The kept compare reads the raw columns. A stored pair that does not read equals no request, so a resend of any target over it is checked as new.
+
+**`target_in(c, t, check)`.** One function, one call of each bridge, in `store/items.rs`, matching on `t.kind.as_str()`. It answers `Result<Result<Option<String>, TargetOff>, String>`.
+- With `check`:
+  - agent: `available_in(c, &[id])`. `Off::Missing` gives `NoAgent`, `NotAvailable` gives `AgentOff`.
+  - Đội: `team_name_in`. `None` or `Some(None)` gives `NoTeam`.
+  - use: `use_label_in`. `NoRow` gives `NoUse`. `Unreadable` and `Iketerm` with no workflow give `UseOff`. `Repo` passes.
+  - Then the name through `assignee_text`. A name that does not read refuses per kind (20.1 decision 7).
+- Without `check`, nothing refuses: it answers the name or `None`.
+
+**The texts** (`tasks/items.rs`, `tr`) are the full Vietnamese and English rows of the 19.3 table, word for word; the table below names each row by a short English key:
+
+| `TargetOff` | Code | Text |
+| ----------- | ---- | ---- |
+| `NoAgent` | `NotFound` | "there is no such agent" |
+| `AgentOff` | `InvalidArgs` | "not available" |
+| `NoTeam` | `NotFound` | "there is no such Đội" |
+| `NoUse` | `NotFound` | "there is no such use" |
+| `UseOff` | `InvalidArgs` | "cannot be used" |
+
+The text of the delete refusal is one function, `pub(super) fn still_assigned() -> ErrorBody` in `tasks/items.rs`. `tasks/teams.rs` and `tasks/workflow_uses.rs` call it, so the words live in one place. No text holds a kind, an id or a name.
+
+**The hook.** `Tasks` gains `#[cfg(test)] items: items::ItemsState`, a copy of `TeamsState` (`tasks.rs:113-117`, and the initialiser at `:236`).
+
+### 20.5 Delete guards (Q24) and their order (19.6)
+
+| Command | Pre-check (`*_delete_check`) and transaction (`*_delete`), same order in both | New variant |
+| ------- | ----------------------------------------------------------------------------- | ----------- |
+| `team.delete` (`store/teams.rs:426`, `:447`) | `delete_due`, then `uses_naming(Team)` (`UseNamed`), then **`items_naming(Team, id)` (`ItemNamed`)** | `TeamWrite::ItemNamed` |
+| `workflow_use.delete` (`store/workflow_uses.rs:293`, `:300`) | `delete_due`, then **`items_naming(Use, id)` (`ItemNamed`)** | `UseWrite::ItemNamed` |
+| `department.delete`, `team.save` (a move), `workflow_use.save` | unchanged | none |
+
+- Both refusals map to `still_assigned()` (`Exists`), in the closed matches of `tasks/teams.rs:109` and `tasks/workflow_uses.rs:130` (no `_` arm, so they do not build without the arm).
+- The guard is in the pre-check, so a refused delete asks no key store (AC176).
+- The doc comments that say no other check exists change with the code: "No other check" (`tasks/workflow_uses.rs:194`) and "nothing else is checked" (`store/workflow_uses.rs:298-299`).
+- The `uses_naming` pin of the V2-4 scan stays `("store/teams.rs", 5)`.
+
+### 20.6 The read of target states
+
+**Where an answer is built, and only there, the distinct (kind, id) pairs of the Việc being answered are resolved once each, under one connection lock, by one store call that cannot fail. A bridge that fails for one pair makes that pair `unreadable`. The store's row reads (`get`, `list_in`) stay raw, so no write, move, stop, link or rule start ever reads a target (S1).**
+
+- **The place.** `tasks/items.rs::label_each` already runs once for every page of every answer, outside the store's mutex and outside the start lock. `labelled` becomes `label_each` over one Việc. It gains a second pass:
+  - It collects the pairs that read (a `BTreeSet<(String, String)>` keyed on `as_str()`).
+  - It calls `self.store.assignee_now(&pairs)` once.
+  - It replaces each row's raw `{kind, id}` with the answer for its pair.
+  `label_each` becomes a `Tasks` method (it needs the store), and its callers in `tasks/items.rs` and `tasks/item_view.rs` (`:94`, `:106`) are edited to call it as one.
+- **Which answers.** Every `item.*` answer goes through `labelled` or `label_each`: create, get, list, edit, move, close, block and link, plus the board and the detail. A move or a close still answers when every bridge fails, because `assignee_now` cannot fail.
+- **`Store::assignee_now(&self, pairs) -> BTreeMap<(String, String), AssigneeNow>`** (`store/items.rs`). It takes the connection lock once, recovering it if poisoned (`unwrap_or_else(into_inner)`). It calls `reads_in`, `team_name_in` or `use_label_in` once per pair, and maps an `Err` to `AssigneeNow::unreadable()`. It returns no `Result`. It reads nothing for an empty set.
+- **What does not go through it.** `phone_items` (its own seven-field SQL), `item_gate`, `item_gate_of_task`, the column rule's `store.item_get` (`tasks/column_rules.rs:366`) and the store's own writes call no bridge. The column rule sees the raw pair and reads none of it (20.7 scan 2).
+- **Statement count.** The board's trace test (`store/item_view.rs:661`, `a_board_read_runs_the_same_statements_for_10_and_200_viec`) is unedited and still true: the store read is unchanged. AC165 counts the statements of `assignee_now` with `conn_for_tests().trace_v2` (`store/switch.rs:417`): one read per distinct pair.
+- **The worst case** is a page of 200 distinct targets: at most 200 agent reads, 200 Đội reads, or 200 use reads (each with one workflow-name read), under one lock. It is bounded by the store's own caps (`TEAMS_MAX` 64, `USES_MAX`, and the Role count).
+- **What an older Desktop reads:** every key of before with the same types, the old text among them, and one key it ignores. A Việc with no typed value answers exactly the keys of `host/tests.rs:3155`.
+
+### 20.7 Scans (AC172), in `tasks/agent_defs_tests.rs`, section "V2-5"
+
+The scans read **production text only**: files not ending in `tests.rs`, cut by `without_test_module`. This is because about 30 test literals gain `assignee_target: None` (20.9 A1). Each name below is written with the dot trick of `record_words`.
+
+**The cut is fixed first (S2, C1).** `without_test_module` (`agent_defs_tests.rs:1659`) cuts a file at its **first** `#[cfg(test)]` line that is followed by `mod` or `#[path`. In `tasks.rs` that is the one-line `mod items_tests;` at `:23-24`. The rest of the file (about 2730 lines, `startable` included) never reaches the V2-4 scan, and would not reach V2-5's either.
+- A2 changes `without_test_module` to cut only an **inline** test module: an attribute run that holds `#[cfg(test)]`, followed by a line `mod name {`, cut to its closing brace by brace count.
+- A one-line `mod name;` declaration, with or without `#[path`, is dropped as one line and the cut goes on after it.
+- This is the per-item rule of `without_tests` (`tasks/items.rs:1507`), written again here. That function is private to another test module, and the V2-4 callers already use this one.
+- It widens what the V2-4 scan reads, which is the point. The V2-4 tests must still pass on the real tree, and A2 runs them.
+- **Every absence scan first asserts its anchor is found** in the cut text:
+  - `fn startable` in `tasks.rs`;
+  - `fn column_trigger` in `tasks/column_rules.rs`;
+  - `fn wfrun_start_in` in `tasks/engine.rs`;
+  - `fn item_create` in `tasks/items.rs`;
+  - `fn target_in` in `store/items.rs`.
+  So a cut that drops the code fails the test instead of passing it empty. Every caller pin asserts the same of its definition.
+- **The self-test gains two cases.** A fake file whose `#[cfg(test)] mod x;` sits at the top, followed by an offending line, gives one finding. A fake `store/items.rs` whose `target_in` is missing gives one finding too.
+- The new `#[cfg(test)] #[path = "assignee_tests.rs"] mod assignee_tests;` line goes **after the production code** of `tasks/items.rs`, beside its `mod tests` at `:531`, even though the fixed cut no longer needs it. The `ItemsState` struct is a `#[cfg(test)]` item followed by `#[derive`, so it cuts nothing.
+
+1. **Names.**
+   - The column words `assignee_kind` and `assignee_id` are matched with `has_word` on the **lower-cased** text. They appear only in `store.rs` (the step) and `store/items.rs`.
+   - `assignee_target`, `AssigneeRef`, `AssigneeNow`, `AssigneeKind`, `TargetOff`, `items_naming`, `item_target_check` and `assignee_now` appear only in these files:
+     - `tasks/items.rs` and `store/items.rs`;
+     - `store.rs`: the re-export of `TargetOff` at `:19`, because `mod items` is private (`store.rs:14`; C6);
+     - `store/teams.rs` and `store/workflow_uses.rs`, for `items_naming` only.
+2. **No start path reads the target.** In the files below, the production text holds **no `assignee` in any case** (S3). That catches a field read, a destructuring and a renamed helper alike. Verified on 2026-12-18: none of these files holds the word in production code today (`tasks/phone_web.rs` holds it in its test module only, `:1763` and `:1905`).
+   - `tasks.rs`, `tasks/engine.rs`, `tasks/orchestrator.rs`, `steprun.rs`, `grant.rs`, `ceiling.rs`;
+   - `tasks/column_rules.rs` and every file under `tasks/column_rules/`;
+   - `tasks/monitors.rs`, `plan.rs`, `tasks/reactions.rs`, `tasks/subtask.rs`, `tasks/api.rs`, `tasks/phone_ops.rs`, `tasks/phone_web.rs`;
+   - every file under `runtime/`.
+   - `monitor_parse.rs` is the one exception. Its production text holds exactly two `"assignee"` JSON keys of a tracker's ticket (`:128`), pinned by count, and no other `assignee`.
+   The text of `struct ItemGate` (from its line to the next `}`) holds no `assignee`.
+3. **No start, no decision.**
+   - The bodies of `target_in`, `assignee_now`, `items_naming`, `team_name_in`, `use_label_in` and `role_name_in` hold none of `wfrun_start`, `execution_start`, `launch(`, `start_run`, `start_terminal`, `column_trigger(`, `refuse_`, `_decide(`, `_approve(`, `_reject(`, `ItemDecider::raw(` or `from_proven_key(`. Neither do `item_create`, `item_edit` and `item_target_check` of both files. A body runs from `fn name(` to the first line that closes at the indent of the `fn`.
+   - `.lead` and `.members` are not read in `store/items.rs`.
+   - The production `Decider` is pinned by the existing test of `tasks/switch.rs` (`PIN_BY` and `PIN_LITERAL` at `:1046-1047`, through `decider_uses`), which stays **unedited**: V2-5 adds no `Decider::by(` and no `Decider {`. The earlier count of four in `tasks/items.rs` was wrong (C10): a raw text count also matches the `impl` line and the return types. No new count is pinned.
+4. **Caller pins (prod).**
+   - `callers("items_naming")`: `[("store/teams.rs", 2), ("store/workflow_uses.rs", 2)]`.
+   - `callers("team_name_in")`: `[("store/items.rs", 2)]` (`target_in` and `assignee_now`).
+   - `callers("use_label_in")`: `[("store/items.rs", 2)]`.
+   - `callers("assignee_now")`: `[("tasks/items.rs", 1)]` (in `label_each`).
+   - `callers("role_name_in")`: `[("store/items.rs", 1)]`.
+   - `callers("item_target_check")`: `[("tasks/items.rs", 2)]`.
+   - `uses_naming` stays `("store/teams.rs", 5)`.
+   - The `callers` closure of the V2-4 test is lifted to a module function so both tests use it.
+5. **Self-test.** One fake offending line per finding kind feeds the scan:
+   - a column word in `tasks/engine.rs`, written in upper case and with a line break;
+   - `.assignee_target` in `tasks/column_rules.rs`, and `let WorkItem { assignee_target: x, .. } = i;` in `tasks/engine.rs`;
+   - `AssigneeKind::Team` in `store/items.rs` (the V2-3 scan's finding);
+   - `items_naming(` in `tasks/api.rs`;
+   - `wfrun_start` inside a fake `target_in` body;
+   - a third `"assignee"` in `monitor_parse.rs`;
+   - the two cases of the cut above.
+   Each gives exactly one finding. The real tree plus one fake file gives one.
+
+**Edits to the scan lists of V2-1, V2-3 and V2-4.** The AC172 tests that create an Đội and a use and corrupt records by SQL live in a **new test file `tasks/assignee_tests.rs`**, declared from `tasks/items.rs` as `#[cfg(test)] #[path = "assignee_tests.rs"] mod assignee_tests;`. That file is added to:
+- `TEAM_FILES` (`:1498`, from 9 to 10, with the comment "V2-5 (20.7): its tests make Đội and assign them");
+- the teams SQL allow-list at `:1546`;
+- `USE_FILES` (`:1656`, from 7 to 8);
+- the use-table SQL allow-list at `:1686`;
+- the `agent_defs` SQL lists at `:1262` and `:1265` (AC157 and AC164 corrupt a record).
+
+No other list changes. **`store/items.rs` is in none of them** (C2):
+- It reaches the three tables only through the bridges.
+- It matches on `kind.as_str()`, never on the variant `AssigneeKind::Team`.
+- Its own test module holds no test of V2-5: AC165 is in `tasks/assignee_tests.rs` (C4; `cut_page` is `pub(super)` in `tasks/items.rs:202`).
+
+`tasks/audit_tests.rs`, `tasks/phone_web.rs` and `tasks/items_tests.rs` make an available agent through the **commands** (`role_save`, `agent_def_save`, `agent_def_move`), never by SQL on `agent_defs`. They name no Đội or use word, so they join no list (C8).
+- The V1 scan of `tasks/items.rs:1598-1605` (writes of a Việc only in `store/items.rs`; the table made by step 28 only) holds as it is: step 37 is `ALTER TABLE`, which that scan does not match, and `tasks/assignee_tests.rs` is a test file, which `prod_sources` drops.
+- The step tests of `store.rs` read the step count with `>=` (`:3550`, `:3572`), so no earlier step test changes.
+
+### 20.8 Tauri forwarding (block B, `pty_host.rs`)
+
+- `LinkCore::item_create` and `LinkCore::item_edit` first run `if a.assignee_target.is_some() { self.viec_ready(CAP_ITEM_ASSIGNEE)?; }` and then `self.viec(CAP_WORK_ITEMS, …)` as today.
+- `viec_ready` runs `viec_local` first, so a remote host answers `not_local` before the cap is looked at.
+- `viec_ready` gains one branch with the 19.3 text: "host này chưa có người nhận có kiểu; dừng các terminal rồi mở lại ikeTerm để chạy host mới" / "this host has no typed assignee yet; stop the terminals and open ikeTerm again to run a new host".
+- `host_item_create` and `host_item_edit` (`:2143`, `:2155`) are unchanged.
+- No frame leaves for a host that has `teams` and `workflow_uses` and not `item_assignee`, which is the one that would drop the link.
+- A request without the key goes exactly as before. The `old(...)` tests at `:3112` stay unedited **except the one `ItemCreate` literal at `:3120`**, which A1 gives `assignee_target: None` (C13; AC180 is edited to say so).
+
+### 20.9 Split (serial; one owner per file at a time)
+
+**A1, rust-engineer: wire and pure.** It must build on its own.
+- **Files:**
+  - `host_proto/item.rs`: the three types, the constructors, `ASSIGNEE_MAX`, `assignee_text` and the three fields.
+  - the `host_proto` re-exports;
+  - `host_proto/msg.rs`: `CAP_ITEM_ASSIGNEE`, **not** listed in `hello` yet.
+  - `host_proto/tests.rs`: the encode, decode and text tests of 20.3, and `assignee_text` over a 120-character name, a cut at a space, outer spaces, an all-space name and a control character.
+- **Literals.** Every full literal gains `assignee_target: None`, the C3 lesson. All the `ItemCreate { … }` sites, counted on 2026-12-18:
+
+| File | `ItemCreate` sites |
+| ---- | ------------------ |
+| `tasks/agent_runs_tests.rs` | 1 |
+| `tasks/audit.rs` (test module) | 1 |
+| `tasks/audit_tests.rs` | 8 |
+| `tasks/column_rules/trigger_tests.rs` | 1 |
+| `tasks/engine_tests.rs` | 1 |
+| `tasks/item_view.rs` (test module) | 1 |
+| `tasks/item_view_tests.rs` | 4 |
+| `tasks/items.rs` (test `new_item`) | 1 |
+| `tasks/items_tests.rs` | 1 |
+| `tasks/phone_web.rs` (test) | 1 |
+| `tasks/workflow_uses_tests.rs` | 1 |
+| `host/tests.rs` | 4 |
+| `pty_host.rs` | 2 |
+| `src-tauri/tests/host_process.rs:969` (an integration test outside `src/`; C3) | 1 |
+
+  - The literal sits inside a `#[cfg(target_os = "macos")]` test (`:936`), so it builds on the macOS leg only. A miss breaks only that leg's `clippy --all-targets`, and a Linux-only local run would not show it.
+  - `ItemEdit` has no full literal: every site uses `..Default::default()`.
+  - The `WorkItem { … }` literals, four: `cook` (`store/items.rs:180`, set to `None` here), `host_proto/tests.rs:895` and `:969`, and `pty_host.rs:3006`. The other grep hits are return types.
+  - The `NewItem { … }` literals are A2's, because the field comes with A2. There are eight:
+    - one production literal, `tasks/items.rs:267`;
+    - seven in tests: `store/audit.rs:514`, `store/column_rules.rs:514`, `store/item_view.rs:639` and `:713`, `store/items.rs:654`, and `tasks/item_view.rs:405` (C3).
+- **`is_false`:** `host_proto/workflow_use.rs:65` becomes `pub(super)`.
+- **Check:** `cargo clippy --all-targets -D warnings`, `--lib host_proto`.
+- **A1 and A2 land in one commit** (S5). The EM commits them together, so no build of A1 alone exists. A host of A1 alone would decode `assigneeTarget`, drop it, and not list the cap. Refusing the key in A1 was not chosen: that refusal is code A2 deletes at once.
+
+**A2, rust-engineer: store, commands, guards, scans** (after A1).
+- **Files:**
+  - `store.rs`: step 37, `role_name_in`, the re-export of `TargetOff` at `:19`, and the step test.
+  - `store/items.rs`:
+    - the lenient read of the pair, the `SELECT`, the `INSERT`, and the `UPDATE` with its `CASE` flag (20.2);
+    - `target_in`, `assignee_now`, `item_target_check`, `items_naming` and `TargetOff`;
+    - `NewItem.target` and `ItemChange.target`.
+    It holds no test of V2-5.
+  - `store/teams.rs`: `team_name_in`, `TeamWrite::ItemNamed` and the two guard calls.
+  - `store/workflow_uses.rs`: `use_label_in` with `UseLabel`, `UseWrite::ItemNamed`, the two guard calls and the doc comment.
+  - `tasks/items.rs`: the order of 20.4, `still_assigned`, the `TargetOff` texts, `label_each` as a method with the resolution pass of 20.6, and the module line of `assignee_tests`.
+  - `tasks/item_view.rs`: its two calls of `label_each` (`:94`, `:106`).
+  - `tasks/teams.rs` and `tasks/workflow_uses.rs`: one arm each, plus the doc comment.
+  - `tasks.rs`: `ItemsState`.
+  - `server.rs`: the cap in `hello` after `CAP_WORKFLOW_USES`.
+  - `host/tests.rs`: the caps lists at `:1877` and `:2879-2880` (and the message at `:2882`), and the AC179 extension (C14).
+  - **new** `tasks/assignee_tests.rs`.
+  - `tasks/items_tests.rs` (AC173, which loops its private `NOT_DESKTOP`).
+  - `tasks/audit_tests.rs` (AC176, the `item.edit` part and the create row only; the refused-delete clause is tested in AC167 and AC168; C8).
+  - `tasks/phone_web.rs` (AC174, the phone part).
+  - `tasks/api.rs`, test module only (AC174, the decode of a `RunAsk` body with `assigneeTarget`; `RunAsk` is private at `:197`; C7).
+  - `tasks/agent_defs_tests.rs` (20.7: the cut fix and the exact list edits named there).
+  - The eight `NewItem` literals of A1's list: `target: None`.
+- **The EM, in the same commit as A2** (`design.mjs` needs the frame or row with the FRD entry):
+  - `docs/frd/08-host.md`, list line after line 30: `- Người nhận có kiểu của Việc: khóa \`assigneeTarget\` của \`item.create\` và \`item.edit\` (agent, Đội hoặc cách dùng quy trình), năng lực \`item_assignee\`, bước kho 37 (FR-H17).`
+  - Section `### FR-H17. Người nhận có kiểu của Việc (V2-5, IKE-344)` before `## Giới hạn`:
+    > Spec: `docs/v2-agent-definitions-spec.md` mục 19 (AC153 đến AC186) và 20. `PROTO` vẫn là 1; không thêm lệnh, không thêm mã lỗi. V2-5 chỉ có phía host: không có màn hình, không có người gọi ở Desktop (V2-7, V2-8).
+    >
+    > - `item.create` và `item.edit` nhận thêm khóa tùy chọn `assigneeTarget` (loại `agent`, `team` hoặc `use`, kèm mã) dưới năng lực `item_assignee`, chỉ Desktop đã chứng minh. Bước kho 37 thêm hai cột trống trên Việc và nâng sàn lên 37 (một chiều).
+    > - Khi mục là mới trong lần ghi: agent phải Sẵn sàng; Đội chỉ cần tồn tại; cách dùng phải tồn tại và, với quy trình của ikeTerm, quy trình đó còn. Kiểm và ghi trong cùng một giao dịch; mục giữ nguyên thì không bị kiểm lại.
+    > - Host ghi chữ người nhận cũ bằng tên mục lúc giao, cắt ở 80 ký tự, để Desktop cũ vẫn đọc được; đổi tên về sau không sửa chữ này. Chữ gõ tay khác chữ đang lưu thì xóa phần có kiểu; chữ trùng thì giữ.
+    > - Câu trả lời của Việc mang tình trạng hiện tại của mục (trạng thái agent, không còn bản ghi, quy trình không còn), tính lúc đọc, không lưu.
+    > - Giao Việc không bắt đầu gì ở bất kỳ trạng thái nào và không cho mục quyền nào; không đường bắt đầu nào đọc người nhận.
+    > - Không xóa được một Đội hoặc một cách dùng khi còn Việc giao cho nó, bất kể trạng thái của Việc.
+    > - Không thêm loại sự kiện; `item.edited` chỉ nêu tên trường; đổi người nhận không ghi dòng kiểm toán.
+    > - Lớp chuyển tiếp Tauri (`host_item_create`, `host_item_edit`): trả `host_too_old` mà không gửi khung khi yêu cầu có `assigneeTarget` mà host không có năng lực `item_assignee`.
+  - The `docs/design/manifest.js` row after `:351`: `["frd/08-host", "FR-H17", "the typed assignee of a Việc (the assigneeTarget key of item.create and item.edit, the item_assignee cap, the two delete refusals, store step 37) lives on the host with no screen of its own: V2-5 has no Desktop caller; the screens come with the Agents steps of the V2 phase (docs/v2-agent-definitions-spec.md)"],`
+  - Then `node --experimental-strip-types scripts/design.mjs --flows`.
+  - No backticked name in these lines has three underscores (`frd.mjs:158`), and no command is new (`frd.mjs:143`).
+- **Check:** `--lib items`, `--lib assignee`, `--lib teams`, `--lib workflow_uses`, `--lib agent_defs` (the V2-4 scans run with the widened cut), `--lib store::tests`, `--lib audit`, `--lib phone_web`, `--lib api`, `--lib item_view`, `--lib switch` and clippy (both lines); the two docs checks.
+
+**B, rust-engineer: the forwarding guard, `pty_host.rs` only** (after A1; it shares no file with A2 and may run beside it). It covers 20.8 and the AC180 and AC181 tests. Check: `--lib pty_host`, clippy.
+
+**E, the EM, at the end:**
+- AC183: `git diff --stat`.
+- AC184 (b): `docs/guide/02-kien-truc.md`, the glossary row at `docs/v0-1-glossary-spec.md:44`, `node scripts/glossary.check.mjs`.
+- AC185: `node scripts/release-steps.check.mjs --self` and the run on the tree.
+- `HANDOFF.md`, Linear.
+- code-reviewer on every block. security-reviewer once on A2+B (19.9).
+
+### 20.10 Where this section changes the spec
+
+- **AC176 cannot be built for `item.create` as written.**
+  - Every create takes `audit_signer(Class::Refused)` and writes `item.created` (`tasks/items.rs:280-285`, `store/items.rs:283`). So a create is refused on an unusable key and writes one row, with or without an assignee.
+  - AC176 now says: an `item.edit` whose only change is the assignee writes no row, asks no key and passes on an unusable key; a create with a typed value writes the same one `item.created` row as one without, which holds no target.
+  - Edited in place.
+- **AC182: "about fifteen" literals is about thirty.** They are listed in 20.9 A1 and edited by A1, not with the step. Edited in place.
+- **AC155: the decode cases are tested at serde level inside the one named test of 20.11.** That gives one named test per criterion. A1's encode and decode tests in `host_proto/tests.rs` (20.3) are additional wire tests and are not AC155's check. The phrase "in `host_proto/tests.rs`" and the check "one Rust test per refusal and one decode test per key" become "one table-driven Rust test". Edited in place.
+- **19.3 "What the answers say" gains one sentence:** a stored pair that does not read (an unknown kind word, one column set, an id of a bad shape, a non-text value) answers `{unreadable: true}` with no kind or id, and the old text as stored. It is never a failed read. Edited in place.
+- **19.3 "What the text is" gains one sentence** (revised after the reviews): a name is one that cannot be read when it is empty once trimmed, holds a control or hidden format character, or is stored in a value that is not text, or when its Role row does not parse. A new target with such a name is refused with its kind's text: an agent "not available", an Đội "no such Đội", a use "cannot be used". Edited in place.
+- **Revised after the reviews:**
+  - **19.3, store paragraph, and D71 (S7).** "This is a chosen default, not one the rule above `MIGRATIONS` forces" becomes "forced by the rule above `MIGRATIONS`: the two delete guards read the new columns, and those columns are inputs of a link guard (`store.rs:46-47`)". The reason given for the older host stays. Edited in place.
+  - **AC170 (C12).** "a counter on the start functions" becomes "`join_triggers` after each write (`tasks/column_rules.rs:349`, which waits without a poll), with a move under the same rule shown to fire first". Edited in place.
+  - **AC180 (C13).** "the existing `old(...)` tests of `pty_host.rs` are unedited" becomes "unedited except the `ItemCreate` literal of AC182". Edited in place.
+  - **AC179 (C14).** `host/tests.rs:3072` becomes `:3155` in AC179, 19.2 and 20.6. Edited in place.
+- Nothing in sections 1 to 18 changes beyond 19.6. The decisions in `PLAN.md` section 6 are unchanged.
+
+### 20.11 Tests by criterion (one named test each; file under `src-tauri/src/host/` unless said)
+
+| AC | Test | File |
+| -- | ---- | ---- |
+| AC153 | `step_37_adds_two_empty_assignee_columns_to_every_old_viec_and_raises_the_floor` | `store.rs` |
+| AC154 | `a_typed_assignee_of_each_kind_is_set_replaced_and_cleared_and_every_read_answers_it` | `tasks/assignee_tests.rs` |
+| AC155 | `a_typed_assignee_of_a_bad_shape_or_beside_the_text_is_refused_before_any_read_and_a_bad_key_does_not_decode` | same |
+| AC156 | `a_viec_holds_exactly_one_assignee_after_each_of_the_25_ordered_writes` | same |
+| AC157 | `an_agent_new_in_the_write_must_be_available_and_every_other_state_is_refused` | same |
+| AC158 | `a_team_needs_only_to_exist_whatever_its_lead_and_members` | same |
+| AC159 | `a_use_must_exist_and_an_iketerm_use_needs_its_workflow_while_a_repo_use_passes` | same |
+| AC160 | `a_kept_target_is_not_checked_again_and_a_resend_refreshes_the_text_only_when_the_name_reads` | same |
+| AC161 | `a_change_of_the_target_in_the_window_refuses_the_write_and_leaves_the_viec_as_it_was` | same |
+| AC162 | `the_text_is_the_name_trimmed_cut_at_80_characters_and_trimmed_again_and_a_rename_rewrites_no_viec` | same |
+| AC163 | `an_older_desktops_text_clears_the_typed_value_unless_it_equals_the_stored_text` | same |
+| AC164 | `the_answer_shows_the_target_as_it_is_now_and_the_viec_row_stays_byte_equal` | same |
+| AC165 | `a_page_of_200_typed_viec_fits_one_frame_and_reads_each_distinct_target_once` (statements of `assignee_now` counted with `conn_for_tests().trace_v2`; C4) | `tasks/assignee_tests.rs` |
+| AC166 | `no_command_leaves_a_typed_assignee_naming_a_record_with_no_row_except_the_sealed_draft` | `tasks/assignee_tests.rs` |
+| AC167 | `a_team_a_viec_names_is_not_deleted_in_any_status_and_the_use_text_comes_first` | same |
+| AC168 | `a_use_a_viec_names_is_not_deleted_in_any_status_and_its_save_is_never_refused_for_it` | same |
+| AC169 | `no_command_but_the_two_deletes_answers_differently_for_an_assigned_record` | same |
+| AC170 | `assigning_in_any_status_starts_nothing_and_changes_no_table_but_the_viec` | same |
+| AC171 | `a_start_of_a_typed_viec_by_hand_or_by_a_column_rule_equals_the_start_of_an_untyped_one` | same |
+| AC172 | `the_typed_assignee_is_named_only_by_its_files_read_by_no_start_path_and_calls_no_start`, with its self-test `the_assignee_scan_catches_a_fake_offending_line_of_each_kind` | `tasks/agent_defs_tests.rs` |
+| AC173 | `only_the_proven_desktop_sets_a_typed_assignee_and_a_key_removed_during_the_wait_writes_nothing` (assigns an agent only, so the file names no Đội or use word) | `tasks/items_tests.rs` |
+| AC174 | `the_phone_reads_only_the_seven_fields_of_a_viec_and_no_canary` (extended: a typed target, an agent, with a canary name), and the decode case `an_api_run_body_with_a_typed_assignee_does_not_decode` (C7) | `tasks/phone_web.rs`; the decode case in the test module of `tasks/api.rs` |
+| AC175 | `the_item_events_hold_the_data_of_before_and_name_no_target` | `tasks/assignee_tests.rs` |
+| AC176 | `an_assignee_edit_writes_no_audit_row_asks_no_key_and_passes_with_an_unusable_key` (agents only; the refused-delete clause is asserted in AC167 and AC168; C8) | `tasks/audit_tests.rs` |
+| AC177 | `a_canary_in_a_target_name_or_id_reaches_no_event_log_line_audit_row_or_error` | `tasks/assignee_tests.rs` |
+| AC178 | `the_typed_assignee_adds_one_cap_one_optional_key_each_and_no_command` | `host_proto/tests.rs` (A1; `hello` in A2 through the caps lists of `host/tests.rs`) |
+| AC179 | `an_old_desktop_against_a_new_host_keeps_working` (extended) | `host/tests.rs` |
+| AC180 | `a_typed_assignee_is_sent_only_to_a_local_host_that_lists_item_assignee` | `pty_host.rs` |
+| AC181 | `a_new_desktop_against_an_old_host_keeps_working` (extended with a `teams` and `workflow_uses` host) | `pty_host.rs` |
+| AC182 to AC186 | review, EM and CI checks, as written | none |
+
+**Two store-level guard tests that call the guards directly (lesson), in `tasks/assignee_tests.rs`, which is in the V2-3 and V2-4 scan lists.** In `store/items.rs` they would name `team_delete` and `use_delete`, which are record words.
+- `items_naming_answers_whether_a_viec_names_the_record_and_reads_a_broken_pair_as_naming_nothing`;
+- `the_team_and_use_deletes_refuse_inside_their_transaction_while_a_viec_names_the_record`. It calls `r.t.store.team_delete` and `r.t.store.use_delete` directly, past the pre-check, with the pair set through `r.t.store.item_edit`.
+
+**Three more named tests from the reviews, in `tasks/assignee_tests.rs`:**
+- `a_target_record_that_does_not_read_never_fails_a_move_a_cancel_a_close_a_link_or_a_rule_start` (S1). With a Việc given to an agent, `agent_defs.version` is set to a text by SQL, so `reads_in` fails. Then:
+  - `item.move`, `item.move` to Đã hủy, `item.close` and `item.link` each pass;
+  - a column-rule start passes, after `join_triggers`;
+  - each answer shows `assigneeTarget: {unreadable: true}`;
+  - `item.get` and `item.list` pass too.
+- `an_edit_of_another_field_leaves_a_pair_that_does_not_read_byte_equal` (C5). A pair is broken by SQL; then a title edit, a labels edit and a same-text assignee write are made, and each leaves both columns byte-equal.
+- `a_name_with_a_hidden_format_character_is_a_name_that_cannot_be_read` (S4). A Role name and a workflow name holding U+202E, set through SQL:
+  - as a new target, each is refused with its kind's text;
+  - as a kept target, a resend keeps the stored text.
+
+**Test rules for every new test:**
+- **Closed sets are looped state by state,** with an exhaustive `match` that fails to build when a variant is added:
+  - `AgentState` with an unknown word and broken JSON (AC157, AC164);
+  - `ItemStatus`, all six (AC167, AC168, AC170);
+  - `AssigneeKind` (AC154, AC170);
+  - the five `TargetOff` (AC157 to AC161).
+- **Background effects are waited on, with no poll** (C12):
+  - AC170 calls `join_triggers` (`tasks/column_rules.rs:349`) after each write, then dumps the tables.
+  - In the same test a move under the same rule is shown to make a run after `join_triggers`. Only then is the "nothing" of an assignment trusted.
+  - No counter on a start function is added: A2 has no seam for one.
+- **Runs are ended or hung first.** Before any table dump or row compare of AC170, AC171 and AC164, every run is ended, or hung with `HANG` and compared after the hang is reached.
+- **No platform literal.** AC171's Task and snapshot compares mask `fenced` with the `masked` helper of `engine_tests.rs:2381` (C14) and read paths through the helpers, never a written separator.
+- **A deadline on every socket read.** In AC179, AC180 and AC181, "no frame heard" is a read with a deadline, never a blocking read.
+- **AC161 places its change through the `ItemsState` hook,** and checks the "nothing in the window" case too.
+
+### 20.12 Security (for `security-reviewer`; flag: yes, as 19.9 says)
+
+- **The typed value opens nothing.** No start, Grant, ceiling, folder, budget or decider reads it (20.1 decision 11, 20.7 scans 2 and 3). The lead of an Đội is never read: `team_name_in` selects the name only.
+- **A label never blocks a stop (S1).** The store's row reads stay raw. The state is resolved only where an answer is built, by `assignee_now`, which cannot fail. So a record broken by SQL never fails a move, a cancel, a close, a link or a rule start.
+- **No hidden text (S4).** A derived name with a control or hidden format character is refused, so no bidirectional override reaches the Việc's text from a name stored by SQL or by an older build.
+- **The floor raise is forced (S7)**, not chosen: 20.1 decision 9.
+- **Who can set it:**
+  - `item.create` and `item.edit` stay `Need::Desktop`.
+  - `item_check(by, false)` runs first, and again before the write: after the signer on a create, under the start lock on an edit.
+  - The `ItemsState` hook is `#[cfg(test)]` only.
+- **Nothing leaks:**
+  - No event, audit row, log line or error carries a kind, an id or a name.
+  - The `TargetOff` texts are fixed and carry no value, and the `Err(String)` sentinels are the same fixed texts.
+  - The derived name goes only into `work_items.assignee`, which V1 already keeps out of every event and log.
+- **Bounds:**
+  - The id is checked for shape before any read.
+  - Every SQL value is a bound parameter.
+  - A page answer grows by at most about 150 bytes per Việc, inside `cut_page`.
+- **Stated, not closed:**
+  - the S8 re-created Role (19.9);
+  - a stale text after a rename (Q22);
+  - a closed Việc that blocks a delete without saying which (Q24);
+  - no secret-shape check of a Role name (19.9; review S8: kept as is).
+- **Handed over to V2-8 (S6):** nothing ties a target to the Việc's repo. A Việc of repo A may name a use of repo B, or a repo use whose file name then becomes the Việc's text. It is a label with no power. V2-8, which acts through the assignee, must check that the target fits the Việc before it acts.
+
+### 20.13 Risks
+
+1. **A1's literal churn.** About 30 `ItemCreate` sites in 14 files, plus the wire literals. One that is missed breaks the build of every later block, which is the C3 mistake again.
+   - A1's check is `clippy --all-targets`, and the table in 20.9 is the list to tick.
+   - The literal in `tests/host_process.rs` builds on the macOS leg only, so a Linux-only local check misses it.
+2. **The sentinel strings.** A typo between `TargetOff::text` and `from_text` turns a refusal into `Internal`. The loop over the five `TargetOff` (20.11) catches it.
+3. **The read cost under the store lock.** It is at most one statement per distinct target on a page (two for a use), in one `assignee_now` call. A board of 200 Việc given to 200 different uses is the worst case. It is bounded by the record caps, and AC165 counts the one-target case.
+4. **The widened cut (S2).** Fixing `without_test_module` makes the V2-4 scan read about 2730 more lines of `tasks.rs` and every file with a top-of-file test module. A V2-4 finding that the narrow cut hid may surface in A2. If one does, it is a real finding, and A2 reports it rather than narrowing the cut again.
+5. **Floor 37.** An older host runs terminals only, and the Dev store must be backed up before the Dev app opens it (D71). A release of V2-4 without V2-5 stays possible: the cap is separate.
+6. **Q24's cost.** An Đội with many closed Việc must be cleared Việc by Việc, and nothing lists them until V2-7.
+7. **A new test file (`tasks/assignee_tests.rs`) in five scan lists.** It is a test file, so it is read by no production scan. The lists name it explicitly, so a production file never rides on the exemption.
+
+### 20.14 Revision log (2026-12-18, after the security and code design reviews)
+
+Each claim was checked against the code (read only). Every one holds, except the parts marked below.
+
+| Id | Claim | Result | Where |
+| -- | ----- | ------ | ----- |
+| S1 | Target reads inside `get` would make a label fail a move, a stop, a close, a link or a rule start | Holds (`store/items.rs:282-392`, `reads_in` strict at `agent_defs.rs:157`, `column_rules.rs:366`). `get`/`list_in` stay raw; resolution moves to `label_each` through `assignee_now`, which cannot fail; new S1 test | 20.2, 20.6, 20.11, 20.12 |
+| S2 = C1 | `without_test_module` cuts `tasks.rs` at `mod items_tests;` | Holds (`tasks.rs:23-24`). The cut skips one-line `mod x;`; anchors asserted; self-test case | 20.7 |
+| S3 | Ban the substring `assignee` in start-path files; add `monitor_parse.rs` | Holds for the start-path files: none holds the word in production code. **Partly wrong for `monitor_parse.rs`**, which holds it today as a tracker's JSON key (`:128`, two occurrences). It is pinned by count instead of banned | 20.7 |
+| S4 | Refuse hidden format characters in the derived text | Holds (`team::hidden`, `host_proto/team.rs:173`) | 20.1 decision 7, 19.3, 20.11 |
+| S5 | A1 alone drops the key | Holds. A1 and A2 land in one commit | 20.9 |
+| S6 | No tie of a target to the Việc's repo | Holds. Stated as a handover to V2-8 | 20.12 |
+| S7 | The floor raise is forced | Accepted (`store.rs:46-47`, "inputs of such a guard"). 19.3 and D71 edited | 20.1 decision 9, 20.10 |
+| S8 | No secret-shape check of a Role name | Kept, no change | 20.12 |
+| C2 | `AssigneeKind::Team` trips the V2-3 scan in `store/items.rs` | Holds (`record_words` holds `Team`). The code matches on `kind.as_str()`; the file stays off `TEAM_FILES`; self-test case | 20.1 decision 6, 20.7 |
+| C3 | Literals missed | Holds: `tests/host_process.rs:969` (inside a `cfg(target_os = "macos")` test at `:936`) and `tasks/item_view.rs:405`. The `NewItem` count is eight with the production one | 20.9 |
+| C4 | AC165 cannot sit in `store/items.rs` | Holds (`cut_page` is `pub(super)`, `tasks/items.rs:202`). Moved; counted with `conn_for_tests().trace_v2` | 20.6, 20.11 |
+| C5 | An edit rewrites a pair that does not read as NULL, NULL | Holds (`store/items.rs:313-316`). Written only on a decided change, with a `CASE` flag; test added | 20.2, 20.4, 20.11 |
+| C6 | `TargetOff` needs a re-export through private `mod items` | Holds (`store.rs:14`, `:19`). `store.rs` allowed in scan 1 and in A2 | 20.7, 20.9 |
+| C7 | `RunAsk` is private to `api.rs` | Holds (`api.rs:197`). The decode case moves to `api.rs`'s test module, which A2 owns | 20.9, 20.11 |
+| C8 | AC176's delete clause and SQL on `agent_defs` would trip scans | Holds. The clause stays in AC167 and AC168; agents are made through commands | 20.7, 20.9, 20.11 |
+| C9 | No `Ord` on `text_enum!`; `is_false` is private | Holds (`workflow_use.rs:65`). Keys are on `as_str()`; `is_false` becomes `pub(super)` | 20.3, 20.9 |
+| C10 | The count of four for `Decider {` is wrong | Holds. The pin is dropped; the existing `PIN_BY` and `PIN_LITERAL` of `tasks/switch.rs:1046-1047` hold it, unedited | 20.7 |
+| C11 | `team_name_in` contradicts itself; a blob name is a DB error | Holds. It reads the name only, leniently; each bridge's "unreadable" is defined | 20.1 decision 6 |
+| C12 | AC170's counter has no seam | Holds. `join_triggers` (`column_rules.rs:349`), with no poll; AC170 edited | 20.11, 20.10 |
+| C13 | AC180 says unedited, but AC182 edits `:3120` | Holds. AC180 says "except the literal" | 20.8, 20.10 |
+| C14 | Stale line references | Holds. `host/tests.rs` lines are now 1877, 2879-2880 and 3155; the `fenced` mask is `masked` at `engine_tests.rs:2381` | 20.9, 20.10, 20.11 |
+
+**The sentence on the read of target states, restated for the new place:** where an answer is built (`label_each`), the distinct pairs of the page are resolved once each, under one connection lock, by `assignee_now`, which cannot fail. C4's count (`trace_v2` on that call) and C9's map key (`as_str()`) both fit it.
