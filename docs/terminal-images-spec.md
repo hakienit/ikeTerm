@@ -1,6 +1,6 @@
 # Images in the terminal (IKE-343)
 
-Status: Q1 to Q5 decided by the PM on 2026-12-18 (section 10); the acceptance criteria are final under those answers, except those marked `[T1]`, which stand only if the spike of T1 passes. Owner of the file: `product-analyst`. The design belongs to `solution-architect`; this file says what, not how. Nothing was built or run for it.
+Status: Q1 to Q5 decided by the PM on 2026-12-18 (section 10). **The spike of T1 failed (2026-12-18, `docs/ui-sandbox/2026-12-18-terminal-images-spike-record.md`), and the PM chose the fallback: the stable image addon 0.9.0 on the shipped core.** The terminal draws inline images (OSC 1337) and SIXEL from programs, and the pasted picture. Claude Code's own pictures do not show in ikeTerm. AC1, AC4, AC6, AC20 and AC36 are deleted (section 11.15). Owner of the file: `product-analyst`. The design belongs to `solution-architect`; this file says what, not how. Run so far: the spike S0; built so far: the host part R1 (section 11.6).
 
 Module: Terminal (`docs/terminal.html` is the flow page, `docs/frd/01-terminal.md` its generated FRD). After the PM's answers, the EM adds the new flows to `docs/terminal.html` (skill `docs-sync`); this spec does not edit them.
 
@@ -10,9 +10,9 @@ The terminal shows a picture that a program draws inside its output, in the cell
 
 The PM's request (2026-12-18, with a screenshot of a Claude Code session in another product's terminal, where the pictures of a browser tool were a row of small thumbnails in thin frames inside the output, and a short line after the tool call named one more image): "add a feature: images in the terminal; [that product] can show it like this".
 
-The PM decided the scope on 2026-12-18: the terminal shows the pictures a program draws itself (all three protocols) **and** the picture the owner pastes from the clipboard, drawn inside the terminal. ikeTerm makes no thumbnail of its own from tool results or transcripts.
+The PM decided the scope on 2026-12-18: the terminal shows the pictures a program draws itself (all three protocols; after the failed spike, the inline image protocol and SIXEL only, section 11.15) **and** the picture the owner pastes from the clipboard, drawn inside the terminal. ikeTerm makes no thumbnail of its own from tool results or transcripts.
 
-Why it is not only a switch: Claude Code does not draw a tool's picture in most terminals; it draws one only when the terminal says it can (section 3). So the step has two halves: the terminal can draw, and a Claude tab is able to learn that it can.
+Why it is not only a switch: Claude Code does not draw a tool's picture in most terminals; it draws one only when the terminal says it can (section 3). So the step has two halves: the terminal can draw, and a Claude tab is able to learn that it can. After the failed spike (2026-12-18) only the first half is built: Claude Code draws in the kitty protocol, which the stable addon does not speak, so no Claude tab is told it can (section 11.15).
 
 ## 2. Today (what the code allows)
 
@@ -43,7 +43,7 @@ Sources, used only for these claims:
 - The image addon of xterm.js draws SIXEL and the inline-image protocol (`OSC 1337 ; File=`); 0.9.0 targets xterm.js 6; options include `pixelLimit`, `storageLimit`, `sixelPaletteLimit`, `showPlaceholder`; it does not animate; its README calls the inline-image protocol alpha and SIXEL beta; it has no serialization (so a serialize/replay loses images); a 0.10 beta adds part of the kitty graphics protocol; a page policy needs `wasm-unsafe-eval` and `blob:` images. https://www.npmjs.com/package/@xterm/addon-image, https://github.com/stablyai/orca/pull/19201, https://github.com/microsoft/vscode/pull/182442
 - Claude Code draws no tool-result picture inline in most terminals (it shows a text placeholder); it enables picture output when the terminal's reply to the version query `XTVERSION` names kitty (0.28 or later) or Ghostty; the variable `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` forces it and skips its tmux check; the protocol it speaks is the kitty graphics protocol with Unicode placeholders; plugins add thumbnails (at most about 50 columns by 15 rows) and the full size on unfold. https://github.com/anthropics/claude-code/issues/29254, https://github.com/crnkyunicorn/claude-code-inline-images, https://github.com/natsukium/claude-code-figures-plugin
 
-**What follows, and must be verified, not assumed (T1, T2):** SIXEL and the inline-image protocol alone do not show Claude Code's pictures; a terminal must speak the kitty protocol including Unicode placeholders and be recognised by Claude Code. Those two protocols still serve other programs (an image viewer run in a Shell tab).
+**What follows, and must be verified, not assumed (T1, T2):** SIXEL and the inline-image protocol alone do not show Claude Code's pictures; a terminal must speak the kitty protocol including Unicode placeholders and be recognised by Claude Code. Those two protocols still serve other programs (an image viewer run in a Shell tab). **Result of the spike (2026-12-18):** the 0.10 beta needs a 6.1 beta core and has no Unicode placeholders, so the PM chose the stable addon 0.9.0 with those two protocols only (section 11.15).
 
 ## 4. Stories
 
@@ -56,21 +56,21 @@ Sources, used only for these claims:
 
 ## 5. Acceptance criteria
 
-Fixtures: a Shell tab that prints a fixed sequence (a 2x2 px PNG placed over 10 columns by 4 rows, sent in each protocol); a script file of the e2e folder writes it. Real Claude, Windows and Linux are `manual` (listed for the phase QA round; a real Claude test uses `--model claude-haiku-5-5`). `[T1]` and `[T2]` mean the criterion depends on that technical question. If the spike of T1 fails, the PM's answer to Q2 says to fall back to the inline-image and SIXEL protocols: the EM then deletes AC1, AC4, AC6, AC20 and AC36 with a note in the ticket (AC5 stays: it is a guard that holds either way), and tells the PM that Claude Code's own pictures will not show (AC2, AC3 and the pasted picture are not affected).
+Fixtures: a Shell tab that prints a fixed sequence (a 2x2 px PNG placed over 10 columns by 4 rows, sent as an inline image and as SIXEL); a script file of the e2e folder writes it. Real Claude, Windows and Linux are `manual` (listed for the phase QA round; a real Claude test uses `--model claude-haiku-5-5`). `[T1]` and `[T2]` mean the criterion depends on that technical question. **The spike of T1 failed and the PM chose the fallback (2026-12-18):** AC1, AC4, AC6, AC20 and AC36 are deleted below (AC5 stays: it is a guard that holds either way), and Claude Code's own pictures will not show (AC2, AC3 and the pasted picture are not affected).
 
 **Drawing**
 
-- AC1. In a Shell tab, the fixed kitty-protocol sequence (direct transmission of a PNG, placed over 10x4 cells) draws a picture over exactly those cells. Check: e2e reads the pixels of the picture layer over the 10x4 cells and finds them not transparent. `[T1]`
-- AC2. The fixed inline-image sequence (`OSC 1337 ; File=`) draws over the cells it asks for. Check: e2e, as AC1.
-- AC3. The fixed SIXEL sequence draws a picture at the cursor. Check: e2e, as AC1.
-- AC4. A picture transmitted with Unicode placeholders (the program writes placeholder cells and the picture fills them) is drawn over those cells, scaled to their columns and rows. Check: e2e, as AC1. `[T1]`
-- AC5. A program in a Shell tab that sends `CSI > q` (`XTVERSION`) reads back no reply that names another terminal product (no `kitty`, no `ghostty`, any case): T2 chose the force variable, and ikeTerm adds no version answer (section 11.1, decision 3). Check: e2e captures the `pty_write` payloads after the query; none holds either name. `[T2]`
-- AC6. `manual`. In a Claude tab on a Claude Code release of the tested list (`claude.rs` `TESTED`), where a tool returns a picture, the picture is drawn in the output, not as the text placeholder. Check: manual in the Dev app, on each of macOS, Windows, Linux. `[T2]`
+- AC1. Deleted (2026-12-18): kitty pictures; the spike of T1 failed and the PM chose the fallback (section 11.15).
+- AC2. The fixed inline-image sequence (`OSC 1337 ; File=inline=1`) draws over the cells it asks for. Check: e2e reads the pixels of the picture layer (`canvas.xterm-image-layer-top` on the beta; S0' confirms it for 0.9.0) over the 10x4 cells and finds them not transparent.
+- AC3. The fixed SIXEL sequence draws a picture at the cursor. Check: e2e, as AC2.
+- AC4. Deleted (2026-12-18): kitty Unicode placeholders; the beta addon has no support for them, and the fallback has no kitty at all (section 11.15).
+- AC5. A program in a Shell tab that sends `CSI > q` (`XTVERSION`) reads back no reply that names another terminal product (no `kitty`, no `ghostty`, any case): ikeTerm adds no version answer (section 11.1, decision 3). Check: e2e captures the `pty_write` payloads after the query; none holds either name.
+- AC6. Deleted (2026-12-18): Claude Code's own pictures do not show in ikeTerm after the fallback (section 11.15).
 - AC7. Output with no picture sequence draws and searches as before. Check: the existing test "search finds text in the scrollback and reports a miss" (`e2e/app.spec.ts:1859`) passes unchanged.
 
 **Size, enlarge, copy, save** (Q3)
 
-- AC8. A picture is never drawn over more cells than the pane's grid. A kitty-protocol sequence that asks for 500 columns by 500 rows in an 80x24 pane is drawn over at most 80 columns and 24 rows, keeping its shape. An inline-image sequence that asks for more cells than the grid is drawn over at most the grid if the addon fits it; otherwise it is not drawn, and the tab shows the line of AC22 (decided by the spike, section 11.1 decision 11; the refusal is for the PM). A picture sized in pixels (SIXEL, or an inline image with no cell size) is at most the grid's width and scrolls like text when it is taller than the screen (section 11.1, decision 11). Check: e2e reads the held picture's width and height in cells through the test hook (T8) for the kitty case, and finds the line for the inline-image case.
+- AC8. A picture is never drawn over more cells than the pane's grid. An inline-image sequence that asks for more cells than the grid (`width=100;height=30` in an 80x24 pane) is drawn over at most the grid if the addon fits it; otherwise it is not drawn, and the tab shows the line of AC22 (the beta addon did not fit it; S0' decides for 0.9.0, section 11.1 decision 11; the refusal is for the PM). A picture sized in pixels (SIXEL, or an inline image with `width=auto`) is at most the grid's width and scrolls like text when it is taller than the screen. Check: e2e finds the line, or reads the held picture's size in cells through the test hook (T8), for the inline-image case; and reads the size for a `width=auto` picture wider than the pane.
 - AC9. A click on a picture with no text selected, when the program has not turned mouse tracking on, opens a larger view of that picture; Esc closes it and returns focus to the terminal. When the program has turned mouse tracking on, the same click opens nothing and reaches the program. Check: e2e, both cases in one test, the first asserts the view, the second asserts the mouse report reached `pty_write`.
 - AC10. ⌘⇧O on macOS, Ctrl+Shift+O on Windows and Linux, opens the larger view of the most recent picture of the focused terminal, and Left/Right move between the pictures still held. The key is listed in the Settings shortcuts. Check: e2e with that key.
 - AC11. The larger view has "Chép ảnh", and it puts a PNG of the picture on the clipboard, encoded again from the drawn picture. Check: e2e in the mock reads `navigator.clipboard` and finds `image/png`; `manual` on macOS (WKWebView) and Linux (WebKitGTK).
@@ -86,26 +86,26 @@ Fixtures: a Shell tab that prints a fixed sequence (a 2x2 px PNG placed over 10 
 - AC18. A picture is still drawn after the WebGL context is lost (the page then uses the DOM renderer, `TerminalView.tsx:154`). Check: e2e with WebGL on (the software renderer of `e2e/webgl.spec.ts:5`; the other specs turn WebGL off, `playwright.config.ts:20`) draws a picture, forces the loss through `WEBGL_lose_context`, and reads the pixels of the layer.
 - AC18b. `manual`. A picture is drawn with the WebGL renderer active (the e2e browser may have none). Check: manual in the built app on each platform.
 - AC19. Cmd/Ctrl+F finds a word printed beside a picture and marks it at the right cell; a search for words that are only inside the picture reports no match. Check: e2e.
-- AC20. Selecting rows that cover a picture and copying (the copy-on-select path, `TerminalView.tsx:162`) puts only the visible text on the clipboard: no placeholder character (U+10EEEE) and no combining mark of it. Check: e2e reads what the copy put on the clipboard (the copy path strips the placeholders; `term.getSelection()` is the core's own and is not changed). `[T1]`
+- AC20. Deleted (2026-12-18): placeholder characters come only with kitty Unicode placeholders, which the fallback does not draw (section 11.15).
 - AC21. A file path on a line beside a picture still offers "open with" on Cmd/Ctrl+click. Check: e2e.
 
 **Limits** (Q4; values are the recommended ones)
 
 - AC22. A picture of more than 6 million pixels is not drawn, and the tab shows the line "[ảnh vượt giới hạn: không hiện]". Check: e2e with a small file that claims 20000x20000 finds that line.
-- AC23. One terminal holds at most 64 MB of decoded pictures and at most 256 pictures: printing 100 pictures of 1 million pixels never takes the held total above 64 MB; when it is full, that terminal's oldest picture (a program's or a pasted one) is evicted and shows the placeholder. Check: e2e reads the total through the test hook after each picture, and finds the first picture evicted and the last held.
-- AC24. All terminals together hold at most 192 MB of decoded pictures; when that is full, the oldest picture of the app is evicted, in whichever terminal it is. Check: e2e with 16 panes that print pictures; the sum read through the hook never passes 192 MB, and the picture evicted is the oldest of the app.
-- AC25. A picture sequence that never ends is dropped after 8 MB, and ordinary output after it is read as text. A transmission in many chunks is dropped once its chunks together pass 8 MB. Check: e2e prints `ESC _ G` and 20 MB of `A` with no terminator, then the word `AFTER`; the page shows `AFTER`. A second case sends 3000 kitty chunks of 4 KiB each with `m=1` and finds the held total unchanged after them.
+- AC23. One terminal holds at most 64 MB of decoded pictures and at most 256 pictures: printing pictures that together take 100 MB never takes the held total above 64 MB; when it is full, that terminal's oldest picture (a program's or a pasted one) is evicted and shows the placeholder. Check: e2e prints 100 inline images each drawn at 500 by 500 px (1 MB each, at 4 bytes a pixel; the addon counts a picture at the size it is drawn, section 11.1 decision 6), reads the total through the test hook after each picture, and finds the first picture evicted and the last held.
+- AC24. All terminals together hold at most 192 MB of decoded pictures; when that is full, the oldest picture of the app is evicted, in whichever terminal it is. Check: e2e with 16 panes that print pictures (sized in pixels that fit a narrow pane, since the addon counts the drawn size, as AC23); the sum read through the hook never passes 192 MB, and the picture evicted is the oldest of the app.
+- AC25. A picture sequence that never ends is dropped after 8 MB, and ordinary output after it is read as text. A picture sent in several parts (the inline image protocol's multipart form) is not drawn at all. Check: e2e prints `ESC ] 1337;File=inline=1:` and 20 MB of `A` with no terminator, then a line break and the word `AFTER`; the page shows `AFTER`. A second case first draws a single-sequence inline image (the control), then sends a complete multipart picture (`MultipartFile=`, two `FilePart=`, `FileEnd`) and finds the held total unchanged after it.
 - AC26. An animated image shows its first frame only. Check: e2e prints a 2-frame GIF over the inline-image protocol; the layer's pixels are equal after 1 s.
-- AC27. A sequence that names a file, a temporary file, shared memory or a URL (kitty `t=f`, `t=t`, `t=s`, an inline-image URL) draws nothing, opens no file and makes no request. Check: e2e first draws a picture sent directly (the control), then records the page's network requests and its `invoke` calls (none beyond the `pty_*` ones) while a canary file's path is sent in each form, and finds no picture added.
-- AC28. What the terminal types back to a program about a picture is only a fixed reply: for the kitty protocol, nothing (ikeTerm asks for no replies), or at most `ESC _ G i=<1 to 10 digits> ; OK ESC \` or an error code of 1 to 10 capital letters; no byte of the picture or of its metadata. Check: e2e first draws a picture (the control), then captures the `pty_write` payloads while a hostile sequence (name and parameters filled with a command text) is printed; each payload matches that pattern.
+- AC27. A sequence that names a file, a temporary file, shared memory or a URL (kitty `t=f`, `t=t`, `t=s`, which the terminal ignores like every kitty sequence; an inline image with `inline=0`, or whose name is a path or a URL) draws nothing, opens no file, saves nothing and makes no request. Check: e2e first draws an inline image (the control), then records the page's network requests, downloads and `invoke` calls (none beyond the `pty_*` ones) while a canary file's path is sent in each form, and finds no picture added.
+- AC28. What the terminal types back to a program about a picture is only numbers: the size reports (`CSI 4 ; <h> ; <w> t`, `CSI 6 ; <h> ; <w> t`, `CSI 8 ; <rows> ; <cols> t`, the SIXEL graphics answer `CSI ? <n> ; <s> ; <v…> S`, and the inline image protocol's cell size `ESC ] 1337 ; ReportCellSize=<n>;<n>[;<n>] ESC \`, numbers with at most 3 decimals; the forms come from the beta's record, and S0' confirms them for 0.9.0); no byte of the picture or of its metadata. Check: e2e first draws a picture (the control), then captures the `pty_write` payloads while a hostile sequence (name and parameters filled with a command text) is printed and each size query is sent; each payload matches one of those forms.
 
 **The host, the replay, the log**
 
-- AC29. A picture sequence of 3 MB (above `OUTPUT_CHUNK` and above `MAX_FRAME`) printed in a host terminal reaches an attached client complete and in order: the `Output` texts joined equal what was printed. Check: Rust test in the host tests, for the kitty and the SIXEL fixture, printed from a fixture file with no line feed (not a command argument); on Windows the result is recorded, not asserted (section 11.9, the T4 seam).
+- AC29. A picture sequence of 3 MB (above `OUTPUT_CHUNK` and above `MAX_FRAME`) printed in a host terminal reaches an attached client complete and in order: the `Output` texts joined equal what was printed. Check: Rust test in the host tests, for the kitty and the SIXEL fixture (the kitty one is an APC the host still drops, 11.15), printed from a fixture file with no line feed (not a command argument); on Windows the result is recorded, not asserted (section 11.9, the T4 seam).
 - AC30. The ring keeps no picture bytes: after a session takes one 1 MB picture, the ring grows by less than 1 KB. Check: Rust test through the session's output seam, with no child process (section 11.5).
 - AC30b. The text printed before and after a picture is in the replay, intact. Check: Rust test through the same seam: the replay of `before`, a picture, `after` contains both words in order.
-- AC31. After a window attaches to a live host terminal (a reload), nothing is decoded from the replay, and when the replayed output held a picture the tab shows once, at the end of the replay, the line "[ảnh: không giữ lại khi nối lại]" (the line is not put where the picture was: with Unicode placeholders the bytes and the cells are in different places of the stream, T9). A replay that held only a support query shows no line. A host older than this step, left running, still replays pictures until it restarts (section 11.1, decision 5). Check: Rust test through the seam that the replay ends with one mark after a picture and none after a query; e2e with `host: "live"` emits that replay, finds the line once, and the held total read through the hook is 0.
-- AC32. The replay carries no graphics query: a session that once printed a kitty query (`a=q`) or a SIXEL graphics query (`CSI ? Pi ; Pa ; Pv S`) is replayed without it. Check: Rust test of the ring's picture filter and of `strip_queries` (`host/replay.rs`, section 11.3) on the query fixtures.
+- AC31. After a window attaches to a live host terminal (a reload), nothing is decoded from the replay, and when the replayed output held a picture the tab shows once, at the end of the replay, the line "[ảnh: không giữ lại khi nối lại]" (the line is not put where the picture was). A replay that held only a support query shows no line. A kitty picture, which this terminal does not draw, still counts as a picture for the line (11.15). A host older than this step, left running, still replays pictures until it restarts (section 11.1, decision 5). Check: Rust test through the seam that the replay ends with one mark after a picture and none after a query; e2e with `host: "live"` emits that replay, finds the line once, and the held total read through the hook is 0.
+- AC32. The replay carries no graphics query: a session that once printed a kitty query (`a=q`), a SIXEL graphics query (`CSI ? Pi ; Pa ; Pv S`) or an inline-image cell-size query (`OSC 1337 ; ReportCellSize`) is replayed without it. Check: Rust test of the ring's picture filter and of `strip_queries` (`host/replay.rs`, section 11.3) on the query fixtures.
 - AC32b. After an attach, the terminal types nothing into the program on account of pictures. Check: Rust test through the seam: the replay of a session that printed a picture, a kitty query and the size queries holds nothing a terminal answers.
 - AC33. The event log holds no picture bytes: after a session prints a picture, no `events/*.jsonl` file of that day contains the first 64 base64 characters of it. Check: Rust test over the log directory, in the same PTY test as AC29, after the picture reached the client.
 - AC34. The host process decodes no image: the dependency list of the host build (`--no-default-features --lib --bin iketerm-host`) gains no image or SIXEL decoding package. Check: `cargo tree` of that build before and after; the two lists differ by no such package.
@@ -113,14 +113,14 @@ Fixtures: a Shell tab that prints a fixed sequence (a 2x2 px PNG placed over 10 
 **Setting, environment, regressions**
 
 - AC35. Settings has a switch "Hiện ảnh trong terminal", on by default. With it off, a printed picture sequence draws nothing and the tab shows "[ảnh: đang tắt]" (written into the terminal in the normal screen, shown over the pane in a full-screen program, section 11.3). Check: e2e.
-- AC36. With the switch on, a Claude tab starts with `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` (T2, section 11.1 decision 3), unless the Settings variables set it otherwise; with it off, not. Check: Rust test of `claude_launch` and `launch_env` together: the variable is in `env` only when on. `[T2]`
-- AC36b. In both cases the inherited `CLAUDECODE` and `CLAUDE_CODE_*` variables are still removed. Check: Rust test of `launch_env`: `env_remove` lists an inherited `CLAUDE_CODE_ENTRYPOINT` and `CLAUDECODE`.
-- AC37. A Shell tab and a `claude auth` sign-in start with no variable of AC36. Check: Rust test of `claude_launch` and `launch_env` for a shell command and a sign-in.
+- AC36. Deleted (2026-12-18): no Claude tab is told it may draw, because the fallback cannot show Claude Code's pictures (section 11.15).
+- AC36b. The inherited `CLAUDECODE` and `CLAUDE_CODE_*` variables are still removed from every tab, with the switch on or off. Check: the existing Rust test `a_terminal_environment_is_the_changes_the_old_code_made_in_the_same_order_of_precedence` (`pty.rs:209`) passes unchanged.
+- AC37. ikeTerm sets `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` on no tab: a Claude tab forced to draw kitty pictures that the terminal ignores would lose today's text placeholder. Check: EM, `grep -rn CLAUDE_CODE_FORCE_TERMINAL_IMAGES src src-tauri/src` finds nothing.
 - AC38. Pasting an image still saves it under `~/.iketerm/paste/` and pastes the quoted path. Check: the existing test "pasting a clipboard image saves it and types its quoted path, without Enter" (`e2e/app.spec.ts:1882`) passes unchanged.
 - AC39. The `csp` line of `tauri.conf.json` is unchanged; if the architect shows a need to change it, the change waits for the security reviewer's approval and this criterion is rewritten with the PM's word. Check: `git diff -U0 src-tauri/tauri.conf.json` shows no change on the `csp` line.
 - AC39b. `manual`. In a built app (not dev: `devCsp` is null, so dev has no policy) a picture draws and the console shows no policy violation. Check: manual, phase QA round.
 - AC40. Every new text has an English entry. Check: `node --experimental-strip-types src/lib/i18n.check.ts` exits 0.
-- AC41. `manual`. AC1 passes in the built app on macOS (WKWebView), Windows (WebView2, on Windows 10 and 11) and Linux (WebKitGTK). Check: manual, phase QA round. A platform where the host's PTY drops the sequences is recorded as a finding, not fixed here.
+- AC41. `manual`. AC2 and AC3 pass in the built app on macOS (WKWebView), Windows (WebView2, on Windows 10 and 11) and Linux (WebKitGTK). Check: manual, phase QA round. A platform where the host's PTY drops the sequences is recorded as a finding, not fixed here.
 - AC42. `manual`. On the reference laptop, with another tab open, 10 pictures of 1 million pixels arriving in one second in one pane leave a typed key in the other tab echoing within 200 ms. Check: manual, screen recording read frame by frame. (200 ms is a default of this spec; the architect may change it before the build.)
 
 - AC57. Closing a tab releases every picture it held, a program's and a pasted one. Check: e2e closes the tab and reads the app-wide held total through the hook: it falls by that tab's total.
@@ -150,7 +150,8 @@ Fixtures: a Shell tab that prints a fixed sequence (a 2x2 px PNG placed over 10 
 - Animation, video, and pictures larger than the caps.
 - Storing a picture on disk by ikeTerm, except "Lưu ảnh…" on the owner's click. No picture history, gallery or search inside pictures.
 - The protocols' other features (the kitty keyboard protocol, graphics-protocol animation and layers, SIXEL in a headless run).
-- Changing how Claude Code decides what to draw; ikeTerm only lets it learn that the tab can.
+- Changing how Claude Code decides what to draw. After the fallback, ikeTerm does not tell it that the tab can draw either (section 11.15); a later step with a kitty-capable addon may.
+- The kitty graphics protocol (fallback, PM 2026-12-18): the terminal ignores it as it does today.
 - Headless runs of the host (`claude -p`): they have no terminal.
 
 ## 7. Security notes (for the architect, `security-reviewer`, `code-reviewer`)
@@ -161,7 +162,7 @@ A picture in the output is untrusted data from the agent and from any file the o
 - **Limits** (AC22 to AC25): pixels per picture, decoded bytes per terminal and in all, and an unfinished sequence. A picture's declared size is checked before memory is taken, never after. A "bomb" is a tiny file that claims a huge size, or a sequence with no end.
 - **No reading from an escape sequence** (AC27): no path, no temporary file, no shared memory, no URL, no fetch, ever. The page has no file access of its own; the criterion guards against a later move of the decoding.
 - **No executable content and no label from the picture** (AC13): its text fields are never shown; the larger view and the placeholders use only ikeTerm's wording, so a picture cannot imitate a dialog of ikeTerm.
-- **What the terminal types back** (AC28, AC32): a replay or a hostile `cat` must not make the terminal type into the program. Replies are fixed text and one number. The replay strips old queries (APC included).
+- **What the terminal types back** (AC28, AC32): a replay or a hostile `cat` must not make the terminal type into the program. Replies are numbers only (AC28). The replay strips old queries (APC included).
 - **The event log** holds no picture bytes (AC33) and, as before, no terminal contents. What it may hold about pictures is nothing: no count, no size, no file name (a count would still tell that a screenshot was taken). The ring holds no picture bytes (Q5 a, AC30).
 - **The pasted picture** is data from the clipboard (a copy from a web page may be hostile): the same decoding limits as a program's (AC48, AC50, AC51), no executable content. It is never sent anywhere but the existing save and the path that already goes to the program (AC45, AC46); it never enters the PTY stream, the ring or the event log.
 - **Memory is the other leak.** Pictures live in the page's memory only and go with the tab. A screenshot may show the owner's screen: "Lưu ảnh…" and "Chép ảnh" are the only ways out, each an explicit click.
@@ -186,19 +187,19 @@ A picture in the output is untrusted data from the agent and from any file the o
 
 ## 9. Technical questions for the architect (not for the PM)
 
-- **T1. Does the 0.10 beta of the addon draw Unicode placeholders**, and how does it keep the placeholder cells in the buffer (AC4, AC20)? The sources say "part of the kitty protocol", not which part. First step: a spike that runs AC1, AC4 and AC20 on the beta, and returns the licence, the package and wasm size, and whether the stable 0.9.0 and the beta can both load with xterm 6.0. If AC4 fails, Q2 falls back to option (b) and this spec says so.
-- **T2. How a Claude tab learns it may draw.** (i) ikeTerm sets `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` on Claude tabs it starts when the switch is on: no identity statement, and `launch_env` already sets such variables after the removal (section 2); it does not reach a `claude` typed by hand in a Shell tab. (ii) The terminal answers `XTVERSION` with a text that names kitty or Ghostty: it reaches every `claude`, but it makes the program assume other features that xterm 6 may not have (for instance the kitty keyboard protocol: keys could break), and it names another product. Whether xterm 6 answers `XTVERSION` today is **not determined**: `src/` has no handler, and a search of the installed `lib/` for a reply string found none, but the bundle is minified; `strip_queries` removes `CSI > q` from replays, which suggests some terminal does answer it. With no window attached nothing answers the version query at all (the host answers only `CSI 6 n`, `session.rs:171-182`), which favours (i). The analyst leans to (i) for the first step, unproven; if (ii) is chosen, a test with a real Claude tab must show that keys still work.
+- **T1. Does the 0.10 beta of the addon draw Unicode placeholders**, and how does it keep the placeholder cells in the buffer (AC4, AC20)? The sources say "part of the kitty protocol", not which part. First step: a spike that runs AC1, AC4 and AC20 on the beta, and returns the licence, the package and wasm size, and whether the stable 0.9.0 and the beta can both load with xterm 6.0. If AC4 fails, Q2 falls back to option (b) and this spec says so. **Settled 2026-12-18:** it failed; fallback (section 11.15).
+- **T2. How a Claude tab learns it may draw.** (i) ikeTerm sets `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` on Claude tabs it starts when the switch is on: no identity statement, and `launch_env` already sets such variables after the removal (section 2); it does not reach a `claude` typed by hand in a Shell tab. (ii) The terminal answers `XTVERSION` with a text that names kitty or Ghostty: it reaches every `claude`, but it makes the program assume other features that xterm 6 may not have (for instance the kitty keyboard protocol: keys could break), and it names another product. Whether xterm 6 answers `XTVERSION` today is **not determined**: `src/` has no handler, and a search of the installed `lib/` for a reply string found none, but the bundle is minified; `strip_queries` removes `CSI > q` from replays, which suggests some terminal does answer it. With no window attached nothing answers the version query at all (the host answers only `CSI 6 n`, `session.rs:171-182`), which favours (i). The analyst leans to (i) for the first step, unproven; if (ii) is chosen, a test with a real Claude tab must show that keys still work. **Settled 2026-12-18:** neither; after the fallback no Claude tab is told it can draw (section 11.15).
 - **T3. The ring and the sequence numbers.** The live chunk's `seq` is the ring's byte count at the moment (`push_output`, `session.rs:198`). A ring that stores less than the live path sends where a picture was breaks the arithmetic of `since_seq` (`attach`, `ring.read_from`). The design must keep the two consistent (AC30, AC30b, AC31).
 - **T4. ConPTY** may drop or rewrite APC, OSC 1337 and DCS; AC41 will tell, but the design should say whether the host can detect it.
 - **T5. Cell size.** A graphics protocol sizes a picture from the cell's pixel size; xterm answers that only with `windowOptions` on (off now). Which queries are turned on, and how AC28 covers their answers.
 - **T6. Cost per pane.** Up to 16 panes: one decoder instance per terminal or one shared; the idle memory of 16 empty panes with the addon, measured before and after; the same for the idle CPU of the layer. The architect sets a ceiling and records it here.
 - **T7. The addon's maturity** (alpha and beta by its own README) and who maintains it; a pinned version and a way back if it is dropped.
 - **T8. The test hook** of AC8, AC14, AC15, AC23, AC24, AC31, AC43 to AC52 and AC57: per held picture, its source ("program" or "pasted"), its size in cells, its decoded bytes and the hash of its bytes; the count and the total; no production effect.
-- **T10. Where a pasted picture is drawn (architect decides; the PM said "inside the terminal").** Candidates: (i) written locally into xterm as an image sequence with `term.write` (never `pty_write`) at the cursor line, so it scrolls with the text, but a full-screen program that repaints (Claude Code does) may draw over it or leave it stale, and it would sit in the buffer, so AC20 applies to it; (ii) an overlay layer of the pane, anchored to the cursor's buffer line at the time of the paste and moved with the scroll, independent of the buffer; (iii) a strip docked at the bottom of the pane. Whatever is chosen must keep AC45, AC46, AC47 and AC52, and must say what happens on a resize (AC15), a repaint, and when the tab is hidden and shown (AC17). Decided in section 11.1 decision 4: (iii), a strip over the top-right corner of the pane; (i) and (ii) fail in a full-screen program.
+- **T10. Where a pasted picture is drawn (architect decides; the PM said "inside the terminal").** Candidates: (i) written locally into xterm as an image sequence with `term.write` (never `pty_write`) at the cursor line, so it scrolls with the text, but a full-screen program that repaints (Claude Code does) may draw over it or leave it stale, and it would sit in the buffer, so AC20 (deleted since) applied to it; (ii) an overlay layer of the pane, anchored to the cursor's buffer line at the time of the paste and moved with the scroll, independent of the buffer; (iii) a strip docked at the bottom of the pane. Whatever is chosen must keep AC45, AC46, AC47 and AC52, and must say what happens on a resize (AC15), a repaint, and when the tab is hidden and shown (AC17). Decided in section 11.1 decision 4: (iii), a strip over the top-right corner of the pane; (i) and (ii) fail in a full-screen program.
 - **T11. The source of the pasted picture.** AC44 needs the bytes drawn to equal the saved file's. Draw from the `File` the page already holds, or read the saved file back; if the save fails nothing is drawn (AC54). The picture is shown only after the save has returned its path.
 - **T12. What counts a pasted picture:** the same per-picture, per-terminal and app-wide budgets as a program's (AC48, AC51), and the same decoder limits; the declared size is read from the header before any decoding (AC50). Whether the page's own image decoder (`createImageBitmap`, an `<img>`) is allowed or the addon's decoder is the only one: the decoder for a clipboard file is a second decoding path and goes to the security reviewer.
 - **T13. The file may outlive or be outlived by its picture:** `save_clipboard_image` deletes files older than a day on the next save (`state.rs:133-139`), so a picture still drawn after a day may no longer have its file; the larger view must not imply the path still exists.
-- **T9. After a replay,** what do the cells of a Unicode-placeholder picture show once the picture is gone (blank, or the placeholder characters as tofu), and does the program re-send its pictures when the grid is resized after an attach (the page sends `pty_resize` on attach, `TerminalView.tsx:214`; a resize to the same size may raise no signal)? Also: what a program that asks for more cells than the grid gets (scroll or clip, AC8).
+- **T9. After a replay,** what do the cells of a Unicode-placeholder picture show once the picture is gone (blank, or the placeholder characters as tofu), and does the program re-send its pictures when the grid is resized after an attach (the page sends `pty_resize` on attach, `TerminalView.tsx:214`; a resize to the same size may raise no signal)? Also: what a program that asks for more cells than the grid gets (scroll or clip, AC8). **After the fallback** only the last question remains (11.1 decision 11).
 
 ## 10. Decided by the PM, 2026-12-18 (the spec gate), and the questions as asked
 
@@ -206,8 +207,8 @@ A picture in the output is untrusted data from the agent and from any file the o
 
 | Q | Decision (2026-12-18) | Tests |
 | - | --------------------- | ----- |
-| Q1 = **c**, against the analyst's recommendation (a) | The terminal shows the pictures a program draws itself **and** the picture the owner pastes from the clipboard, drawn inside the terminal. Not (b): ikeTerm makes no thumbnail of its own from tool results or transcripts. Drag and drop is not part of it (D13) | AC1 to AC4 (program), AC43 to AC56 (pasted) |
-| Q2 = a (as recommended) | All three protocols through the addon; kitty first via a spike of the 0.10 beta (T1); if the spike fails, fall back to the inline image protocol (OSC 1337) and SIXEL | AC1 to AC4, section 5 note on the fallback |
+| Q1 = **c**, against the analyst's recommendation (a) | The terminal shows the pictures a program draws itself **and** the picture the owner pastes from the clipboard, drawn inside the terminal. Not (b): ikeTerm makes no thumbnail of its own from tool results or transcripts. Drag and drop is not part of it (D13) | AC2, AC3 (program; AC1 and AC4 deleted by the fallback), AC43 to AC56 (pasted) |
+| Q2 = a (as recommended) | All three protocols through the addon; kitty first via a spike of the 0.10 beta (T1); if the spike fails, fall back to the inline image protocol (OSC 1337) and SIXEL. **The spike failed; the PM chose the fallback to the stable 0.9.0 (2026-12-18, section 11.15)** | AC2, AC3, section 5 note on the fallback |
 | Q3 = a (as recommended) | A click opens a large view with "Chép ảnh" and "Lưu ảnh…", reusing the Chat zoom, only when the program is not capturing the mouse; saved only on the owner's choice | AC9 to AC13, AC53 |
 | Q4 = a (as recommended) | 6 Mpx per picture, 64 MB per terminal, 192 MB app-wide, 8 MB for an unfinished sequence; a placeholder past a limit | AC22 to AC25, AC48 to AC51 |
 | Q5 = a (as recommended) | Program pictures are lost on a replay after a reconnect or restart, and one line says so | AC30 to AC32b, AC52 |
@@ -232,7 +233,7 @@ Names below are proposals; the shapes, the places and the order are the design.
 
 ### 11.1 Decisions
 
-1. **The kitty half is not buildable on the installed core as it stands; step 0 decides it (T1).** xterm 6.0.0 has no APC handler: its parser table sends `ESC _` (and C1 `0x9F`) to `SOS_PM_APC_STRING` with the action `IGNORE` until ST, and the typings offer `registerDcsHandler` and `registerOscHandler` only. So a kitty handler in the 0.10 beta either reaches into the core's internals or needs a newer core. The spike (11.2) records the beta's `peerDependencies` on `@xterm/xterm` **first**. If it needs a newer or beta core, the step stops: replacing the core under every terminal is a PM decision, larger than "a beta addon" (11.13). IIP and SIXEL use public DCS and OSC handlers and do not depend on this.
+1. **The stable addon 0.9.0 on the shipped core 6.0.0; no kitty (fallback, PM 2026-12-18; 11.15).** xterm 6.0.0 has no APC handler: its parser table sends `ESC _` (and C1 `0x9F`) to `SOS_PM_APC_STRING` with the action `IGNORE` until a terminator, and the typings offer `registerDcsHandler` and `registerOscHandler` only. The spike (11.2, S0) showed that the 0.10 beta needs a 6.1 beta core and has no Unicode placeholders, so the PM chose the fallback. `@xterm/addon-image@0.9.0` draws IIP and SIXEL through the public DCS and OSC handlers. A kitty APC is ignored by the core as it is today: nothing is drawn, nothing is buffered (the action is `IGNORE`), nothing is answered. S0' (11.2) repeats the checks on 0.9.0 before step G.
 2. **Two gates in the page (T5, T9, T11, AC13, AC22, AC25, AC27, AC35); revised after the security review (S1).** No hand-written parser classifies an OSC or a DCS in the page: the core's own parser does it.
    - **(a) Veto handlers for the inline image protocol (IIP, OSC 1337) and SIXEL (DCS `q`).**
      - The page registers `registerOscHandler(1337, …)` and `registerDcsHandler({ final: "q" }, …)` **after** the addon is loaded, so they run first: "the most recently added handler is tried first" (`xterm.d.ts:1832`, `:1861`).
@@ -241,14 +242,15 @@ Names below are proposals; the shapes, the places and the order are the design.
      - Returning `false` lets the addon draw.
      - **Limit of a veto:** every active handler gets the data as it streams (`put` loops over all of them, verified), so the addon's SIXEL decoder works while the sequence runs, and the veto only stops the store. The addon's own limits bound that work: `pixelLimit` 6 000 000, `sixelSizeLimit` and `iipSizeLimit` at 8 MiB, below the core's 10 MB payload limit. Beyond 10 MB the public handler stops seeing the payload and falls through, so the page's 8 MiB cut of (b) must come first.
      - The handlers are registered again each time the addon is loaded (decision 6).
-   - **(b) `PictureGuard`, a stream scanner in front of `term.write`, for what the core cannot see.** It is a pure class in `src/lib/termImages.ts`, fed from the one `pty-data` listener (`TerminalView.tsx:199`), **before** the `held` resize buffer. It never decodes pixels. Its jobs:
-     - kitty APC: the core has no APC handler. The guard rebuilds each command from an allow-list of keys (11.3, S3), caps a transmission's chunks together at 8 MiB (S2), and refuses `t=f|t=t|t=s` (AC27);
-     - the 8 MiB cut of every string sequence (AC25). It only counts characters between an introducer and a terminator, with the core's terminator rules (11.3); it does not classify OSC or DCS;
-     - the host's replay mark, turned into the AC31 line (decision 5);
-     - placeholder cells, blanked when no picture can fill them (decision 5).
-   - Why not only the addon: the core swallows an unterminated APC until the next ESC, so AC25's `AFTER` never shows without a cut in front. AC22, AC35 and AC31 need ikeTerm's own lines, and the addon reports none of them.
-3. **How a Claude tab learns it may draw (T2): the force variable, no XTVERSION answer.**
-   - **Chosen:** (i) `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` is set on Claude tabs when the switch is on.
+   - **(b) `PictureGuard`, a stream scanner in front of `term.write`, for what the core cannot see.** It is a pure class in `src/lib/termImages.ts`, fed from the one `pty-data` listener (`TerminalView.tsx:199`), **before** the `held` resize buffer. It never decodes pixels and reads no key of any sequence. It has two jobs only (fallback, 11.15):
+     - the 8 MiB cut of every string sequence (AC25). It only counts characters between an introducer and a terminator, with the core's terminator rules (11.3); it does not classify OSC, DCS or APC;
+     - the host's replay mark, turned into the AC31 line (decision 5).
+   - Why not only the addon: the core swallows an unterminated string sequence until its terminator (an OSC even ignores line breaks), so AC25's `AFTER` never shows without a cut in front. AC22, AC35 and AC31 need ikeTerm's own lines, and the addon reports none of them.
+   - **Kitty APC in the page (fallback):** no rule. The core ignores the body without buffering it, so the only cost is the text an unterminated one swallows, which the 8 MiB cut bounds like any string sequence. The kitty rebuild (S3), the chunk caps (S2), `q=2` and `kittyReply` (S9) are dropped: with no kitty handler there is no kitty store and no kitty reply.
+3. **How a Claude tab learns it may draw (T2): it does not, after the fallback (11.15).**
+   - **No variable and no version answer are built.** Claude Code draws in the kitty protocol only, which 0.9.0 does not speak. A Claude tab forced to draw would send kitty pictures that the terminal ignores, and lose today's text placeholder. So `claude_launch` and `pty.rs` are not changed, and AC36 is deleted. AC37 guards that no tab gets the variable.
+   - The analysis below was written for the kitty plan and is kept for a later step with a kitty-capable addon. Its reasons against (ii) still hold, which is why AC5 stays.
+   - **Was chosen:** (i) `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` set on Claude tabs when the switch is on.
      - It is set in `claude_launch` (`pty.rs:39`), which already returns the variables only a Claude command gets. It goes into that list **before** the Settings `claude_env` entries, so an owner's own value in Settings wins. `launch_env` then sets it after the removal of the inherited `CLAUDE_CODE_*`, as it does `CLAUDE_CODE_NO_FLICKER` ("set wins over remove", `pty.rs:84-96`). The inherited ones are still removed (AC36b).
      - `claude auth …` gets no variable (`pty.rs:44`), and a Shell tab gets none (AC37).
      - The other two callers of `build_launch` get it too, by the same code: a Task's terminal (`pty_host.rs:1986`) and an execution's terminal (`:2023`). Both are Claude terminals shown in a tab.
@@ -259,14 +261,14 @@ Names below are proposals; the shapes, the places and the order are the design.
      - It makes programs assume that product's other features. The kitty **keyboard** protocol is the dangerous one: programs that see kitty may send `CSI > 1 u` and expect kitty key reports, which xterm 6 does not produce, so keys could break.
      - With no window attached nothing answers it anyway (`session.rs:171-182`).
      - The core has no XTVERSION reply today. A search of the bundle and its source map for `XTVERSION` or `>|` found none; it answers only device attributes (`[>0;276;0c`).
-   - **AC5 is rewritten to a guard against (ii)** (11.10 a).
-   - **Not verified:** that the variable makes Claude Code draw. This is an outside claim (section 3). Step 0b captures it.
+   - **AC5 is rewritten to a guard against (ii)** (11.10 a). S0' records whether 6.0.0 answers `CSI > q` at all.
+   - Step 0b (the capture of Claude Code's bytes) is not run: nothing in the fallback depends on it.
 4. **The pasted picture is drawn in a strip of thumbnails laid over the top-right corner of the pane's terminal area, made of page elements, never written into the terminal (T10).**
    - **What tips the choice: the alternate buffer.** A Claude tab runs full-screen by default (`claudeFullscreen` is true by default, `config.rs:176`), and that is where a paste happens. Not verified: that Claude Code's full-screen renderer uses the alternate buffer.
    - (i) **A local `term.write` of an image sequence, rejected.**
      - It moves the cursor under a program that keeps its own model of the screen, so Claude Code's next repaint lands on the wrong rows.
      - The repaint also draws over the picture.
-     - It puts the picture in the buffer, so AC20 and search apply to it.
+     - It puts the picture in the buffer, so search and copy apply to it.
    - (ii) **An xterm decoration anchored to a marker, rejected.**
      - `registerMarker` works on the normal buffer only, and `registerDecoration` "returns undefined if the alt buffer is active" (`xterm.d.ts:1143-1157`). So it fails exactly in the main case.
      - In the normal buffer, the anchored line is the prompt line, and a full-screen program redraws it.
@@ -281,7 +283,10 @@ Names below are proposals; the shapes, the places and the order are the design.
      - **AC48's line goes in the strip, not in the terminal.** "[ảnh dán vượt giới hạn: chỉ dán đường dẫn]" is a text tile there, shown once per refused paste and removed by "Ẩn ảnh đã dán". Written into a full-screen tab, the repaint that the typed path causes would erase it at once.
      - The strip is React state of `TerminalView`. So a reload or reattach loses it (AC52), and closing the tab frees it (AC57).
    - **Spec change:** this replaces the analyst's note "anchored to the cursor line at the moment of the paste" (T10). See 11.10 f.
-5. **The host strips pictures from the ring and marks the replay in the stream (T3, Q5 a, AC30 to AC32).**
+5. **The host strips pictures from the ring and marks the replay in the stream (T3, Q5 a, AC30 to AC32).** **Fallback (11.15): R1 is kept as built, kitty parts included, with no edit.**
+   - **Why keep the APC drop.** The core ignores an APC, so in the ring it is only junk: a 1 MiB kitty picture would push a quarter of the text out of the 4 MiB ring, and a ring cut inside one leaves a tail that swallows text at the replay. A later page with a kitty-capable addon may attach to this host left running (decision 5's older-host case), and this host then replays no kitty picture or query. The filter is built and tested; removing the kitty rules would be a second Rust pass for no gain.
+   - **Why keep kitty's `picture_at`.** A kitty transmission in the ring still sets the AC31 line. The page never drew it, but "not kept at reconnect" is still true, and it only happens when the owner forces a program to send kitty. Accepted (AC31 says so).
+   - **Why keep the placeholder rule.** U+10EEEE plus marks become a space in the ring. Without a kitty addon those cells are ordinary text live; in the replay they are blank. A program prints them only when forced to send kitty. Harmless, and the same reason as above.
    - **The filter.** `host/replay.rs` gains `PictureFilter`, a state machine over **characters** (not bytes: in UTF-8, `0x9E` and `0x9F` are continuation bytes, as in "Ở" = `E1 BB 9E`; S5), with state across reads. It classifies with the core's rules (11.3). `Inner` gains `pictures: PictureFilter` and `picture_at: Option<u64>`, the stored position of the last dropped picture.
    - **`picture_at`** is set only for a dropped picture: a SIXEL; an OSC 1337 whose payload starts with `File=`; or a kitty APC whose action is a transmission or a placement (`a` absent, `T`, `t` or `p`), or a continuation chunk of one. A support query (`a=q`) or a delete (`a=d`) does not set it, so a support check shows no line at a reload (C2).
    - **The seam (C5).** The logic is two free functions in `session.rs`, which `Session` calls under its lock. They are tested with no child process:
@@ -299,31 +304,31 @@ Names below are proposals; the shapes, the places and the order are the design.
      - An older Desktop's xterm ignores the APC.
      - No count goes anywhere: not into `AttachOk`, not into the `client.attached` log line (`host/mod.rs:124`), not into the event log.
    - **Placeholder cells.** U+10EEEE and the at most 3 following combining marks become **one space** in the ring, not nothing, so columns do not shift. Without this, a replayed full-screen screen would show placeholder characters with no picture: the page sends `pty_resize` at the same size on attach (`TerminalView.tsx:214`), so no repaint comes.
-   - **Placeholders on the live path after a reload (T9).** A running program whose picture was transmitted before the reload may keep repainting placeholder cells. The new page has no image for them. What those cells show is what the addon draws for an orphan placeholder, which spike item 3 records.
-     - If the addon draws them blank, nothing more is done.
-     - If it draws a visible glyph, F1 adds one rule to the guard: while the terminal has seen no kitty transmission since this page attached, U+10EEEE plus at most 3 diacritics becomes one space. That covers the reload. A mix of old and new pictures after a new transmission is left as the addon draws it.
-     - With the switch off, the guard always turns placeholders into spaces, so the cells are blank. AC35's text is written where the transmission came.
+   - **Placeholders on the live path (T9): dropped by the fallback.** The page has no kitty addon, so a placeholder cell is ordinary text live, as today. The guard has no placeholder rule.
    - **No protocol change:** `PROTO`, `Event::Output` and `AttachOk` are unchanged.
    - **An older host** that outlives a Desktop of this step:
      - still keeps and replays picture bytes, so the page decodes them again (AC31 does not hold);
-     - replays kitty queries, which the guard drops (11.3), and SIXEL graphics queries (`CSI ? … S`), which the addon answers into the program with numbers (AC32b does not hold).
+     - replays kitty queries, which the core ignores (no kitty handler), and SIXEL graphics queries (`CSI ? … S`), which the addon answers into the program with numbers (AC32b does not hold).
      Both hold once the host restarts on this version. This is accepted, not mitigated: a mitigation would need a new cap in `hello` and a check in the page, for a window that ends at the host's next restart. It is listed for the security reviewer (11.8 item 13).
 6. **Who counts memory, and what is evicted (T6, AC23, AC24, AC51, AC57); revised for C8, S4 and C4.**
    - Each terminal has its own addon instance (one per `Terminal`; the addon cannot be shared). With the switch off, no addon is loaded; turning it on loads one and registers the veto handlers again (decision 2).
    - **The registry** is in `src/lib/terminals.ts`, beside `terminals` and `searches`:
      - `images`: the addon per tab;
      - `pictures` (not `held`, which is the resize buffer of `TerminalView.tsx:198`): per tab, every held picture in order of age, `{ at, source: "program" | "pasted", bytes }`, plus, for a pasted one, its `ImageBitmap`, its size and its hash. No raw file bytes are kept (C7, S11).
-   - **Program pictures enter the list** one entry per completed picture, counted by the guard and the handlers (11.3, "Where the count of pictures comes from"). An entry's `bytes` is the declared size, or `MIN_CHARGE`. After the write completes (`term.write(data, callback)`), the entries are reconciled with the addon's `storageUsage`: when the usage falls below the sum of the program entries (a picture left the scrollback, or the addon evicted one itself), the oldest program entries are dropped until the two agree.
+   - **Program pictures enter the list** one entry per completed picture, counted by the veto handlers when they `"pass"` (11.3, "Where the count of pictures comes from"), with its anchor (decision 13). **What an entry costs (fallback, revised):** the addon counts a picture at the size it is **drawn** (its scaled canvas), not at its declared size (beta record; S0' confirms). So an entry's `bytes` is measured, not declared: after the write completes (`term.write(data, callback)`), each new entry is read **once** at its anchor (`getImageAtBufferCell`). Nothing there: the addon did not draw it, and the entry is dropped. Otherwise its `bytes` is the canvas's `width × height × 4`. `fitBudget` charges each at least `MIN_CHARGE`.
+   - **Liveness, by anchor, not by "drop the oldest":** an entry goes when its marker is disposed (its line left the scrollback), and the alternate-buffer entries go when the buffer switches back (`term.buffer.onBufferChange`; the addon erases those pictures on a switch, per its README). No reading of `storageUsage` decides which entry is gone.
+   - **Units:** `storageUsage` and `storageLimit` are in units of 10^6 bytes, as floats (beta record: five 1 MiB pictures read 5.243; S0' confirms). The page converts with `USAGE_UNIT`.
+   - **The addon's own limit is a backstop, not the budget:** `storageLimit` is built at twice the terminal budget (128 MiB in its unit), so the addon never evicts before `fitBudget` does. If it ever does (the registry under-counted), the next `fitBudget` sees `storageUsage * USAGE_UNIT` below the program entries' sum by more than the newest entry, and drops the oldest program entries until it is not.
    - **`fitBudget`** is a pure function in `termImages.ts`. It runs after each such write and after each paste, never on a timer. It charges each picture at least 64 KiB, so many tiny pictures still count (S4). It returns the pictures to evict, in this order:
      1. while a terminal is over 64 MiB, or over 256 pictures: that terminal's oldest;
      2. while the app is over 192 MiB: the app's oldest, in whichever terminal it is.
      Program and pasted pictures are in one order of age (PM, AC51).
-   - **Evicting** a pasted picture closes its bitmap (`close()`), and its tile becomes the placeholder. Evicting a program picture lowers that terminal's `storageLimit` to its usage minus that picture's bytes, so the addon drops its oldest, and then sets the limit back. Spike item 7 checks that a lower limit evicts at once, oldest first. If it does not, the addon's own order is used, and the risk is listed (11.12).
-   - **The hook's `total`** is the addon's `storageUsage` plus the pasted bytes: the number `fitBudget` reads (C4).
+   - **Evicting** a pasted picture closes its bitmap (`close()`), and its tile becomes the placeholder. Evicting a program picture lowers that terminal's `storageLimit` to its usage minus that picture's measured bytes, so the addon drops its oldest, and then sets the limit back. On the beta a lower limit evicts at once (synchronously) and oldest first; S0' confirms it on 0.9.0. If it does not, the addon's own order is used, and the risk is listed (11.12).
+   - **The hook's `total`** is the sum `fitBudget` reads: each program entry's charge (its canvas bytes, at least `MIN_CHARGE`) plus the pasted bytes (C4).
    - Closing a tab runs the existing clean-up: `term.dispose()` disposes the addon, and the new lines close the bitmaps and delete the registry entries (AC57).
-   - **Idle ceiling:** 16 empty panes with the addon add at most 32 MB of JS heap and no timer. The spike measures it (11.2 item 9). If the spike is over, the addon is loaded on the first picture sequence of that terminal, not at start.
+   - **Idle ceiling:** 16 empty panes with the addon add at most 32 MB of JS heap and no timer. On the beta they added under 1 MB and no timer, so the addon is loaded eagerly. S0' measures 0.9.0; if it is over, the addon is loaded on the first picture sequence of that terminal, not at start.
 7. **The decoders (T11, T12); revised for C7 and S11.**
-   - **Program pictures:** only the addon decodes them (WebAssembly for SIXEL; the addon's own path for IIP and kitty PNG).
+   - **Program pictures:** only the addon decodes them (WebAssembly for SIXEL; the addon's own path for IIP).
    - **Pasted pictures:** the page decodes them with `createImageBitmap`, the first frame only, so a GIF does not animate.
      - **Size first.** A clipboard file over 50 MiB (`file.size`) is refused before `arrayBuffer()` is read: nothing is saved, no path is typed, and the tab shows the AC54-style error line (S12, D11).
      - The source is the `ArrayBuffer` read once from the clipboard `File`, the same bytes passed to `save_clipboard_image`. The Rust side writes the body unchanged (`state.rs:144`), so AC44 is the hash of those bytes (`crypto.subtle.digest`, in the page).
@@ -339,39 +344,33 @@ Names below are proposals; the shapes, the places and the order are the design.
    - The drawn picture never reads the file, so the file may go while the picture stays.
    - The larger view shows no path and has no "open file". "Lưu ảnh…" and "Chép ảnh" use the page's bitmap. Nothing implies that the file exists.
 9. **Cell size, replies and notices (T5, AC28); revised for S6, S9 and S10.**
-   - The addon's `enableSizeReports` stays on. It answers the pixel-size queries (`CSI 14 t`, `CSI 16 t`, and XTSMGRAPHICS `CSI ? Pi ; Pa ; Pv S` for SIXEL) with numbers only.
-   - The core's `windowOptions` stay off.
-   - **`strip_queries` gains `CSI ? … S`** (params starting with `?`, final `S`, no intermediates), so a replay carries no XTSMGRAPHICS query. The other size queries are stripped already (`replay.rs:71`). The ring filter removes every APC, kitty queries included (AC32).
-   - **Kitty replies are not asked for.** The guard sets `q=2` on every kitty command it passes, and drops `a=q`, unless step 0b shows that Claude Code needs a reply (then `a=q` passes and `q` is left as sent).
-   - **`kittyReply`** in `term.onData`, before `pty_write`, rewrites only a whole reply `ESC _ G … ESC \` to the fixed form `ESC _ G i=<1 to 10 digits> ; <OK or an error code of 1 to 10 capital letters> ESC \`. Everything else passes unchanged, so the owner's own Alt+_ (`ESC _`) still reaches the program.
+   - The addon's `enableSizeReports` stays on, so programs that scale a SIXEL can learn the cell size. **Revised (fallback):** on the beta, `enableSizeReports` also turns on the core's `windowOptions` `getWinSizePixels`, `getCellSizePixels` and `getWinSizeChars`, so the core answers `CSI 14 t`, `CSI 16 t` and `CSI 18 t`; the addon answers XTSMGRAPHICS `CSI ? Pi ; Pa ; Pv S` and IIP `ReportCellSize`. Every one of these is numbers only (AC28). S0' records what 0.9.0 turns on and answers. The earlier line "the core's `windowOptions` stay off" is withdrawn.
+   - **`strip_queries` gains `CSI ? … S`** (params starting with `?`, final `S`, no intermediates), so a replay carries no XTSMGRAPHICS query. The window size queries are stripped already (`replay.rs:71`). The ring filter removes every APC and every OSC 1337, `ReportCellSize` included (AC32).
+   - **No kitty reply exists** (no kitty handler), so `q=2` and `kittyReply` are dropped (fallback, 11.15).
    - **Notices** (the AC22, AC25, AC31 and AC35 lines):
      - in the normal buffer, they are written into the terminal, after a `\r\n` when the cursor is not at the start of a line (`buffer.active.cursorX > 0`), and followed by `\r\n`;
      - in the alternate buffer, they are notice tiles of the overlay (decision 4), never written into the terminal. `ESC 7`/`ESC 8` would overwrite the program's own saved cursor.
 10. **Search, copy and resize; revised for C6.**
-    - **Search** reads the cells' text. A picture has none, and a placeholder cell holds U+10EEEE, which matches no word. So search finds the text beside a picture and nothing inside it (AC19), with no code.
-    - **Every reader of buffer text** goes through one helper, `stripPlaceholders` (U+10EEEE plus at most 3 combining marks become one space, so columns stay right). The readers are:
-      - both copy paths (`TerminalView.tsx:164`, `:173`);
-      - "Hỏi Claude" with the selection (`App.tsx:543`);
-      - `tail` (`terminals.ts:19`);
-      - the stack-trace scan (`stackTrace.ts:30`);
-      - the file-link scan (`fileLinks.ts:84`).
-    - **On a resize**, program pictures stay on their cells as the core reflows the lines. Spike item 3 records whether a picture then breaks across rows. The pasted strip caps its thumbnails to the new grid.
+    - **Search** reads the cells' text. An IIP or SIXEL picture has none. So search finds the text beside a picture and nothing inside it (AC19), with no code.
+    - **Readers of buffer text are not changed (fallback, 11.15).** The `stripPlaceholders` helper of C6 is dropped: with no kitty addon, no cell of a picture holds a placeholder character, and a U+10EEEE a program prints is ordinary text, as today. So `stackTrace.ts`, `fileLinks.ts`, `tail` and `openAsk`'s selection are not touched.
+    - **On a resize**, program pictures stay on their cells as the core reflows the lines (on the beta a narrower grid clips a picture and a wider one restores it; S0' records 0.9.0). The pasted strip caps its thumbnails to the new grid.
 11. **Program pictures larger than the grid (T9, AC8); revised for C3 and S1.**
-    - **Kitty, not `U=1`:** the guard rebuilds `c` and `r` scaled by `min(1, cols / c, rows / r)`, so the picture fits the grid and keeps its shape.
-    - **Kitty with `U=1`:** never clamped (C3). The diacritics of the placeholder cells name the picture's own rows and columns, and a changed `c`/`r` would break that link. Cells outside the grid do not exist, so the core clips them.
-    - **IIP with a cell size** (a bare number for `width` or `height`): the veto handler cannot rewrite a payload. Spike item 4 records whether the addon fits such a picture to the grid itself.
-      - If it does, the picture passes.
-      - If it does not, an IIP asking for more cells than the grid is **refused** with the AC22 line, not clamped. This fails closed, and an image viewer's usual `auto` size never hits it. This narrows AC8 and goes to the PM (11.13).
-    - **Sized in pixels** (SIXEL, IIP `auto`, `px` or `%`): left to the addon, which fits the width (spike item 4 records it). The height scrolls like text (`sixelScrolling` on).
+    - **Kitty:** not drawn (fallback).
+    - **IIP with a cell size** (a bare number for `width` or `height`): the veto handler cannot rewrite a payload. The beta did **not** fit such a picture to the grid (`width=100;height=30` in 80x24 drew 800x400 px, clipped). S0' item (c) repeats it on 0.9.0.
+      - If 0.9.0 fits it, the picture passes.
+      - If it does not (expected), an IIP asking for more cells than the grid is **refused** with the AC22 line, not clamped. This fails closed, and an image viewer's usual `auto` size never hits it. This narrows AC8 and goes to the PM (11.13).
+    - **Sized in pixels** (SIXEL, IIP `auto`, `px` or `%`): left to the addon. On the beta, `width=auto` was fitted to the grid's width, and a SIXEL that paints past its declared raster was clipped to it; S0' confirms both. The height scrolls like text (`sixelScrolling` on).
 12. **The keyboard path (AC10): ⌘⇧O on macOS, Ctrl+Shift+O elsewhere** ("O" for *open*).
     - It is not taken today (grep of `src/`). It follows the app's modifier rule (`useAppKeys.ts:61`).
     - It is handled in `TerminalView`'s `attachCustomKeyEventHandler`, beside copy and paste, so it opens the newest picture **of the focused terminal**. Left and Right move between the held pictures.
     - It is added to `SHORTCUTS` in `Prefs.tsx` (the copy that `Prefs.tsx:21` says must follow the handler).
     - ⌘⇧I was rejected: Ctrl+Shift+I opens the web inspector in a debug build.
-13. **Where the larger view finds pictures.**
-    - A click: the cell under the mouse, through the addon's picture-at-cell call (11.2 item 7). It runs in the existing capture-phase `onUp`, after the link lookup (a link wins). It runs only when there is no selection and `term.modes.mouseTrackingMode === "none"` (AC9).
-    - The key: a scan up the buffer from the bottom with the same call. Distinct pictures are told apart by the object the call returns. Pasted pictures come first when the strip has any.
-    - The scan runs only on the key, never on a timer. **Risk:** its cost on 10 000 lines (11.12).
+13. **Where the larger view finds pictures (revised for the spike: pictures are keyed by position).**
+    - The picture-at-cell call is `getImageAtBufferCell(x, y)`, with `y` an **absolute** buffer row (`baseY + row`). It returns a **new canvas copy on every call**, so the object it returns cannot tell two pictures apart (beta record; S0' confirms the name and the behaviour on 0.9.0).
+    - **The anchor.** When a veto handler passes a picture, the cursor is where the addon will place its top-left cell. The registry entry keeps that anchor: in the normal buffer a `term.registerMarker(0)` (it follows the line as the scrollback trims, and is disposed with the line, which also drops the entry), and in the alternate buffer the row and column as they are (no scrollback there). S0' checks that `getImageAtBufferCell` at the anchor returns the picture after the write.
+    - A click: the cell under the mouse, through the same call. It runs in the existing capture-phase `onUp`, after the link lookup (a link wins). It runs only when there is no selection and `term.modes.mouseTrackingMode === "none"` (AC9).
+    - The key: the registry's entries, newest first, each read at its anchor; an entry whose anchor returns nothing is skipped. Pasted pictures come first when the strip has any. No buffer scan, so the scan-cost risk is gone (11.12 item 5).
+    - The hook's `cols` and `rows` for a program picture are the returned canvas's size divided by the cell size.
 14. **"Lưu ảnh…" (AC12): a new Rust command that opens the dialog itself.**
     - `save_picture` takes the PNG bytes, opens the system save dialog from Rust (`tauri-plugin-dialog`, already a dependency) and writes only to the path chosen there. The page never sends a path.
     - Rejected: the precedent of `framework_export`, a JS `save()` and then a write to a path the page sends (`FrameworkSection.tsx:111-114`). That would be a write-any-bytes-to-any-path command.
@@ -379,6 +378,8 @@ Names below are proposals; the shapes, the places and the order are the design.
     - `save_picture` gets the same re-encoded PNG.
 
 ### 11.2 Step 0: the spike (frontend-engineer; the install is approved)
+
+**Status (2026-12-18): S0 was run on the beta and FAILED** (record: `docs/ui-sandbox/2026-12-18-terminal-images-spike-record.md`): the beta's peer is a 6.1 beta core, and it has no Unicode placeholders. The PM chose the fallback. S0 and step 0b below are kept for the record; **the step that gates the build is S0', at the end of this section.**
 
 **The install (approved by the PM, 2026-12-18; supply chain revised for S7).**
 1. **Record first, before installing:** `npm view @xterm/addon-image versions`, then for the chosen exact 0.10 beta `npm view @xterm/addon-image@<v> peerDependencies dependencies scripts license dist.unpackedSize dist.integrity`.
@@ -390,7 +391,7 @@ Names below are proposals; the shapes, the places and the order are the design.
    - `--no-save` is required: `package.json` carries uncommitted work of another ticket (git status at 3024216a), and the spike must not touch it or the lock file.
    - No version is written here from memory.
 
-**Step 0b (EM, manual, before the verdict).** Capture what Claude Code really sends:
+**Step 0b (EM, manual, before the verdict). Not run, and not needed after the fallback.** Capture what Claude Code really sends:
 1. In a Shell tab of ikeTerm Dev, run `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1 script -q <scratch>/claude-picture.bin claude --model claude-haiku-5-5`.
 2. In a scratch repo, ask it to read a small PNG.
 3. Run `/exit`.
@@ -457,7 +458,7 @@ The items:
   - Install `@xterm/addon-image` 0.9.0, the stable release, exact, after the same checks of item 1.
   - Delete AC1, AC4, AC6, AC20 and AC36, with a note in the ticket, and tell the PM that Claude Code's pictures will not show. AC5 stays (a guard that holds either way).
   - **The fallback sets no variable.** `claude_launch` is not changed. A Claude tab forced to draw kitty pictures that ikeTerm then drops would be worse than today's text placeholder.
-  - The veto handlers, the host filter, the pasted strip and the rest of this design are unchanged. The guard then drops every kitty APC instead of rebuilding it.
+  - The veto handlers, the host filter, the pasted strip and the rest of this design are unchanged. The guard has no kitty rule at all (revised in 11.15: the core ignores a kitty APC by itself).
 - **On a fail of item 1:** this is not a fallback by itself.
   - The peer goes to the PM: accept a newer core, or fall back (11.13).
   - A licence, script, dependency or network finding stops the step until the security reviewer and the PM decide.
@@ -469,12 +470,51 @@ The items:
   - item 7's eviction result decides 11.1 decision 6's way of evicting;
   - item 9 decides eager against lazy loading.
 
+**Step S0': the spike repeated on 0.9.0 (frontend-engineer; added 2026-12-18 for the fallback, 11.15).** Every fact the design takes from the beta's record is a claim about 0.9.0 until S0' has run. S0' gates step G.
+
+*The install.*
+1. **Record first, before installing:** `npm view @xterm/addon-image@0.9.0 peerDependencies dependencies scripts license dist.unpackedSize dist.integrity`. It must equal what the record already read: MIT, no dependency, no install script, unpacked size 718554 B, integrity `sha512-oYWA8/QAr5/Emwl1xL7WCoOqeG3IZfpzEz/OVq1j4Oi9934TQmHiyubClikRf0D/jL3JNiNuz/Lsqx0kXQ02BA==`. Any difference stops S0' before the install.
+2. **Install into a scratch folder outside the repo** (`<scratch>/s0prime`, never under the repo: `--no-save` in the repo would replace the shipped core): `npm install --no-save --ignore-scripts @xterm/addon-image@0.9.0`, plus the repo's own `@xterm/xterm@6.0.0` and `@xterm/addon-webgl@0.19.0`, exact, with the same flags, so the page runs the shipped pair.
+3. The repo's `package.json` and `package-lock.json` are unchanged: their sha256 before and after go in the record.
+4. **The page** is the S0 spike page (not committed) with its base switched to the scratch folder, the copied CSP `<meta>` kept, WebGL on and then again after `webgl.dispose()`. The addon is built with the design's options: `pixelLimit: 6_000_000`, `sixelSizeLimit` and `iipSizeLimit` at 8 MiB, `storageLimit` at twice the terminal's 64 MiB in the addon's unit (the backstop of 11.1 decision 6), `enableSizeReports: true`, `showPlaceholder: true`.
+
+*The items* (letters follow the record's rows):
+1. **The package:** the peer range (it must include 6.0.0); the licence; the unpacked and wasm sizes; it loads beside webgl 0.19.0 with no console error and no policy violation; a grep of its `lib/` for `fetch(`, `XMLHttpRequest`, `WebSocket`, `importScripts`, `new Worker(`, `file:`, `eval(`, `new Function`, `import(`, `sendBeacon`, `http`.
+2. **(c) IIP:** `File=inline=1;width=10;height=4` over 10x4 cells; `width=100;height=30` in an 80x24 grid (fitted or not, for decision 11); `width=auto` on a 1600x400 picture (fitted to the grid width or not); `width=500px;height=500px` (the drawn size and the growth of `storageUsage`, which AC23 uses); a complete multipart picture (`MultipartFile=`, two `FilePart=`, `FileEnd`) with no veto (drawn or not) and with the veto (must draw nothing).
+3. **(d) SIXEL:** the 2x2 sequence of S0 item 5; a SIXEL that paints past its declared raster (`"1;1;10;6` then 200 px wide): clipped or not.
+4. **(f) IIP `inline=0`, and `inline` absent:** nothing drawn, no download event, no request, nothing typed.
+5. **(g) Other OSC 1337 keys** (`SetMark`, `SetUserVar=`, `CurrentDir=`, `RemoteHost=`, `RequestAttention=`, `ClearScrollback`, `Copy=`, `StealFocus`, an unknown key): nothing drawn, printed or typed; and `ReportCellSize`: the exact reply bytes.
+6. **The veto handlers** of 11.1 decision 2, registered after the addon: a `true` for an IIP (single and each multipart form) and for a SIXEL stops the store (`storageUsage` growth 0, no pixel drawn); a `false` lets it draw; **the anchor**: the absolute row is taken inside the handler (`buffer.active.baseY + cursorY` at that moment, or a marker's `line`), never recomputed later, because a picture on the bottom row scrolls the buffer; `getImageAtBufferCell(cursorX, that row)` after the write's callback returns the picture, also for a picture drawn on the last row (decision 13); the canvas's `width × height × 4` against the growth of `storageUsage * 1e6`, and the time of one read on WebGL and on DOM.
+7. **`storageLimit` eviction:** the names and units of `storageUsage` and the `storageLimit` setter; five pictures of 1 MiB, then the limit set to 2.5: is it evicted at once, oldest first.
+8. **Idle memory:** `performance.memory.usedJSHeapSize` of 16 empty terminals with and without the addon, after GC, and the timers it starts in 3 s.
+9. **Size bombs**, each with the options of step 4: IIP 20000x20000 (a valid small PNG, and a header-only one); a 7000x7000 JPEG IIP; a SIXEL whose raster declares 20000x20000; a SIXEL with no raster attributes that paints 20000 px wide and 400 px high (8 Mpx, over the 6 Mpx limit). For each: what draws, and the renderer's peak memory growth (the browser's task manager or `performance.memory`).
+10. **Replies:** `CSI > q` and `CSI > 0 q` on 6.0.0 (AC5); which `windowOptions` are on after the addon loads; the reply bytes to `CSI 14 t`, `CSI 16 t`, `CSI 18 t` and `CSI ? 2 ; 1 S`.
+11. **The surface:** the names of `getImageAtBufferCell` (absolute `y`, copy on each call), `storageUsage`, `storageLimit`, the constructor-only limits, `showPlaceholder`, and whether `onImageAdded` exists; the layer's element and class under WebGL and the DOM renderer, and after `webgl.dispose()`; what a resize to fewer columns does to a drawn picture.
+12. **An unterminated IIP:** `ESC ] 1337;File=inline=1:` and 20 MB of `A`, then `\r\nAFTER`: does the core swallow `AFTER` (it is why the guard cuts at 8 MiB).
+
+*Pass condition.*
+- **Must hold**, under WebGL and DOM alike:
+  - item 1: the peer includes 6.0.0; MIT; no install script and no dependency; the grep finds no network, `eval`, `new Function` or dynamic `import(` path; no policy violation under the copied CSP; the metadata equals step 1;
+  - item 2's first case and item 3's first case draw;
+  - item 4 saves, offers and types nothing;
+  - item 5: nothing drawn or printed for the other keys, and every byte typed back matches a form of AC28;
+  - item 6: a `true` stops the store for the IIP, each multipart form and the SIXEL, and the anchor returns the picture (the bytes comparison and the read time are recorded, not judged);
+  - item 9: nothing is drawn for any bomb, and no bomb grows the renderer by more than 64 MiB at its peak;
+  - item 10: no reply names another terminal product (AC5), and every reply is numbers only (AC28).
+- **Record only** (it sets names and choices, not the verdict): item 2's fit cases (decision 11 and AC8), the `px` size (AC23's check), item 3's overshoot, item 7 (decision 6's way of evicting), item 8 (eager or lazy loading), item 11 (the names F2 and QA use), item 12.
+- **On a pass**, the EM tells the PM, in Vietnamese: the exact version `0.9.0`, the licence, the unpacked and wasm sizes and the integrity; that Claude Code's pictures will not show; whether an inline image larger than the grid is refused (AC8, 11.13); that Windows will likely show nothing (11.12 item 2). The PM's word on the exact version opens step G.
+- **On a fail:**
+  - of item 1: the step stops until the security reviewer and the PM decide;
+  - of item 4, or of item 6 for IIP: the IIP part is not built; of item 6 for SIXEL: the SIXEL part is not built; the EM tells the PM;
+  - of item 9: the protocol of the failing bomb is not built until the design adds a check for it in the veto handler (the architect writes it here), and the EM tells the PM;
+  - of item 5 or 10 (a reply that is not numbers, or names a product): the architect adds a filter on `onData` for that one reply before G, and the EM tells the PM.
+
 ### 11.3 The grammar (revised for S1, S2, S3, S5 and C12)
 
 **Who reads what.**
 - In the page:
   - the core's own parser classifies every OSC and DCS, and the veto handlers act on IIP and SIXEL (11.1 decision 2);
-  - `PictureGuard` reads only the kitty APC, counts the length of every string sequence, and turns the replay mark and orphan placeholders into text.
+  - `PictureGuard` counts the length of every string sequence and turns the replay mark into text; nothing else (fallback, 11.15).
 - In the host, `PictureFilter` follows the same core rules as a state machine over characters.
 - **Shared fixtures:** `src-tauri/src/host/picture_fixtures.json` (C12). Its cases are each `{ name, input, host_kept, page_out }`:
   - the terminators;
@@ -487,6 +527,7 @@ The items:
   - Vietnamese text with "Ở" and "ở" (S5).
   The Rust tests read it with `include_str!`, and `termImages.check.ts` reads it with `readFileSync`. The 8 MiB cases are made by code, not stored.
   - **Who writes it:** R1 writes the file from this section. Its `page_out` column is the frontend's contract, so F1 reads it before R1 commits, and a disagreement comes back to the architect, who settles it in this section.
+  - **The `page_out` column after the fallback (settled here):** the guard changes nothing below 8 MiB except the replay mark. So `page_out` equals `input` in every row, except the row "the replay mark is dropped like any APC", whose `page_out` stays `"ab"` (with a `notKept` notice). The built file still holds the kitty plan's values in every kitty and placeholder row (`null` in most; `"ab"` or `"z"` in the kitty query, the chunked query, `t=f` and `o=z` rows). R2 rewrites that column, and adds one row for AC32: "OSC 1337 cell size query", input `a\u001b]1337;ReportCellSize\u0007b`, `host_kept` `"ab"`, `page_out` the input, `picture` false. No Rust test reads `page_out` (`grep page_out src-tauri/src` finds no `.rs` file), and the R1 tests that loop over the rows assert `host_kept`, which the new row satisfies by R1's existing OSC 1337 rule; R2 runs `--lib replay` to show it.
 
 **Introducers.**
 - ESC forms: `ESC _` (APC), `ESC P` (DCS), `ESC ]` (OSC), `ESC X` (SOS), `ESC ^` (PM).
@@ -530,7 +571,9 @@ Nothing else ends a string. So the core alone swallows a picture with no end up 
 - U+10EEEE plus at most 3 following combining marks become one space.
 - `strip_queries` gains `CSI ? … S` (11.1 decision 9).
 
-**What the guard does with a kitty APC** (`ESC _ G <keys> ; <payload> ESC \`). It holds the keys, at most 4 KiB, beyond which the command is refused. It also holds the first 64 characters of the payload. Then:
+**What the guard does with a kitty APC: nothing beyond the 8 MiB count (fallback, 11.15).** The core ignores it. The rules below were written for the kitty plan, are **not built**, and are kept for a later step with a kitty-capable addon (the spike record adds one: an empty final chunk does not free a pending transmission, so the guard would have to hold the chunks itself).
+
+Kitty rules (not built):
 1. **Switch off:** drop it, and show "[ảnh: đang tắt]" (AC35).
 2. **Parse the keys strictly (S3).** Every command is refused **silently** (no line: it is malformed, not too big) when:
    - a key is repeated;
@@ -555,20 +598,20 @@ Nothing else ends a string. So the core alone swallows a picture with no end up 
 - **IIP:**
   - **not a picture**, `"ignore"`: a payload that does not start with `File=`, `MultipartFile=`, `FilePart=` or `FileEnd`. Shell integrations send `CurrentDir=`, `SetMark` or `SetUserVar=` on every prompt, and those must show nothing;
   - **refused silently** (S3): `File=` without `inline=1`, and the three multipart forms;
-  - **refused with the AC22 line:** a declared size (the PNG IHDR, or the GIF or WebP header, in the first 48 decoded bytes) over 6 000 000 px; more cells than the grid (only if spike item 4 shows that the addon does not fit such a picture itself; if it does, it passes, 11.1 decision 11);
+  - **refused with the AC22 line:** a declared size (the PNG IHDR, or the GIF or WebP header, in the first 48 decoded bytes) over 6 000 000 px; more cells than the grid (the beta did not fit such a picture; refused unless S0' item 2 shows that 0.9.0 fits it, 11.1 decision 11);
   - otherwise `"pass"`.
+  - The multipart refusal matters: the beta drew a complete multipart picture, which skips the size check of a single `File=` (S0' item 2 checks the veto on 0.9.0).
 - **SIXEL:** refused with the AC22 line when its raster attributes `"Pan;Pad;Ph;Pv` declare more than 6 000 000 px; otherwise `"pass"`.
 - **Switch off:** no addon is loaded. A picture (an IIP `File=` with `inline=1`, or a SIXEL) is refused with the AC35 line. `"ignore"` stays `"ignore"`.
 - A JPEG's size and an unsized SIXEL are left to the addon's own `pixelLimit` (11.12).
 
 **Where the count of pictures comes from (S4).** Each picture is counted when it completes:
-- the guard counts each kitty transmission whose last chunk it forwarded;
-- the handlers count each IIP or SIXEL they `"pass"`.
-Each count is one entry of the `pictures` registry (11.1 decision 6), so a write that carries 200 tiny pictures makes 200 entries. An entry's `bytes` is its declared `width × height × 4` when known, else `MIN_CHARGE`. The entries are then reconciled with `storageUsage`, as 11.1 decision 6 says.
+- the handlers count each IIP or SIXEL they `"pass"` (no kitty count: fallback).
+Each count is one entry of the `pictures` registry (11.1 decision 6), with its anchor (decision 13), so a write that carries 200 tiny pictures makes 200 entries. An entry's `bytes` is its canvas read once at its anchor after the write, charged at least `MIN_CHARGE`; liveness follows its anchor, as 11.1 decision 6 says.
 
 **The replay mark** `REPLAY_MARK` is replaced by the line "[ảnh: không giữ lại khi nối lại]".
 
-**Placeholders.** With the switch off, and, if spike item 3 shows orphans draw a glyph, while the terminal has had no kitty transmission since this page attached, U+10EEEE plus at most 3 combining marks become one space.
+**Placeholders:** no rule in the page (fallback, 11.1 decision 5).
 
 **How a line is shown:** 11.1 decision 9 (normal buffer: written; alternate buffer: an overlay tile).
 
@@ -593,16 +636,15 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
    - Saved by `save_config` with `{ patch: { terminalImages } }`.
    - `App.applyConfig` calls `setImagesOn(config.terminalImages)`.
    - Mock: `load_config` answers `terminalImages: state.terminalImages ?? true`.
-3. **The variable:** `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`, from `claude_launch(command, args, env, images: bool)`, where `images` is `config.terminal_images`. 11.1 decision 3 says where.
+3. **The variable: not built (fallback, 11.15).** `claude_launch` keeps its signature; no tab gets `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` (AC37).
 4. **The replay mark:** `REPLAY_MARK = "\u001b_iketerm;pictures-not-kept\u001b\\"`, the same text as a Rust `pub const` in `host/replay.rs` and an exported `const` in `termImages.ts`. Each side has a test that asserts the literal.
 5. **The `termImages.ts` exports**, pure, with no Tauri and no `tr` import (the texts come in as options):
    - **Limits:** `PIXEL_LIMIT = 6_000_000`, `TERMINAL_BYTES = 64 * 1024 * 1024`, `APP_BYTES = 192 * 1024 * 1024`, `SEQUENCE_LIMIT = 8 * 1024 * 1024`, `PASTED_MAX = { cols: 20, rows: 6 }`, `REPLAY_MARK`.
-   - **The guard:** `class PictureGuard { constructor(o: { on(): boolean; grid(): { cols: number; rows: number }; replies: boolean }); feed(text: string): { out: string; notices: Notice[] } }`, where `type Notice = "tooBig" | "off" | "notKept"`. The guard returns notices; `TerminalView` shows them as 11.1 decision 9 says, with the texts through `tr`.
+   - **The guard:** `class PictureGuard { feed(text: string): { out: string; notices: Notice[] } }`, where `type Notice = "tooBig" | "off" | "notKept"` (the guard itself raises only `"tooBig"` for the 8 MiB cut and `"notKept"` for the mark; it needs no option after the fallback). The guard returns notices; `TerminalView` shows them as 11.1 decision 9 says, with the texts through `tr`.
    - **The veto helpers**, called by the handlers: `iipVerdict(payload: string, grid: { cols: number; rows: number }, on: boolean): Verdict` and `sixelVerdict(payload: string, on: boolean): Verdict`, where `type Verdict = "ignore" | "pass" | "refuse" | Notice` (`"refuse"` is silent; a `Notice` refuses and names the line).
-   - **Helpers:**
-     - `kittyReply(data: string): string` (unchanged unless `data` is a whole `ESC _ G … ESC \` reply);
-     - `stripPlaceholders(text: string): string` (`/\u{10EEEE}\p{M}{0,3}/gu`, each match becomes one space);
+   - **Helpers** (`kittyReply` and `stripPlaceholders` are dropped by the fallback):
      - `imageSize(bytes: Uint8Array, mime?: string): { width: number; height: number } | null`;
+     - `USAGE_UNIT = 1e6` (bytes per unit of `storageUsage` and `storageLimit`; S0' confirms);
      - `fitBudget(terminals: { tab: string; pictures: { at: number; source: "program" | "pasted"; bytes: number }[] }[]): { tab: string; at: number }[]`, which returns the pictures to evict, in order (11.1 decision 6).
    - **Limits** also include `MAX_PICTURES = 256`, `MIN_CHARGE = 64 * 1024` and `PASTE_FILE_MAX = 50 * 1024 * 1024`.
 6. **The test hook (T8)**, set only when `import.meta.env.DEV`. e2e runs on the Vite dev server (`playwright.config.ts:24`), and a built app has no hook.
@@ -610,10 +652,10 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
    window.__ikeTermImages = { held(tab?: string): HeldPicture[]; total(tab?: string): number };
    type HeldPicture = { tab: string; source: "program" | "pasted"; cols: number; rows: number; bytes: number; sha256: string | null };
    ```
-   - `held()` reads the `pictures` registry of 11.1 decision 6, oldest first. Its `bytes` is the decoded size, `width * height * 4` for a pasted picture, and the usage growth for a program's.
-   - `total` is the addon's `storageUsage` (converted to bytes) plus the pasted bytes: the number `fitBudget` reads (C4).
+   - `held()` reads the `pictures` registry of 11.1 decision 6, oldest first. Its `bytes` is the decoded size: `width * height * 4` of the bitmap for a pasted picture, and of the drawn canvas for a program's.
+   - `total` is the sum `fitBudget` reads: the program entries' charges plus the pasted bytes (C4, 11.1 decision 6).
    - `sha256` is lowercase hex for a pasted picture, and `null` for a program's.
-   - A program picture's `cols` and `rows` come from the cell scan of 11.1 decision 13, and are `0` for a picture no longer in the buffer.
+   - A program picture's `cols` and `rows` come from its anchor (11.1 decision 13), and are `0` for a picture no longer in the buffer.
    - QA asserts against `64 * 1024 * 1024` and `192 * 1024 * 1024`.
    - **The mock is the host.** e2e has no real host, so the AC31 test emits the replay as the new host sends it: the text with the picture taken out, then `REPLAY_MARK`. Whether the host really sends that is the Rust tests' job (AC30 to AC32b).
 7. **New texts** (Vietnamese in code, English in `en.ts`, ikeTerm's own words): those of D6, plus:
@@ -629,7 +671,7 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
    - "Ảnh đã bỏ để giữ bộ nhớ" (the `aria-label` of an evicted tile);
    - "Ảnh dán quá lớn (trên 50 MB): không dán" (the paste cap, 11.1 decision 7);
    - "Đóng thông báo" (the X of a notice tile);
-   - the switch's description "Ảnh do chương trình vẽ ra và ảnh bạn dán. Tab Claude mới mới nhận được.";
+   - the switch's description "Ảnh do chương trình vẽ ra và ảnh bạn dán." (the fallback drops the sentence about new Claude tabs: no tab is told anything);
    - the shortcut row "Mở ảnh mới nhất trong terminal".
 
 ### 11.5 Changes by file
@@ -646,27 +688,25 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
   - the final flush in `read_loop` goes through `push_output` as before;
   - the seam tests in its `mod tests`.
 - **`src-tauri/src/host/tests.rs`:** only the PTY test of AC29 and AC33, printing a fixture file with no line feed (`cat` on Unix; `[Console]::Out.Write([IO.File]::ReadAllText(...))` in PowerShell on Windows), never a 3 MB argument (C5).
-- **`src-tauri/src/pty.rs`:** `claude_launch` gains `images: bool`; `build_launch` passes `config.terminal_images`; the tests of AC36, AC36b and AC37.
-- **`src-tauri/src/config.rs`:** the key (11.4 item 2), and its default in the config test.
+- R1's four host files above are **built** (working tree, uncommitted) and stay as they are after the fallback (11.1 decision 5).
+- **`src-tauri/src/pty.rs`: not changed (fallback).** AC36b's existing test stands; AC37 is a grep.
+- **`src-tauri/src/config.rs`:** the key (11.4 item 2), and its default in the config test. The page reads it; no Rust code path uses it.
 - **`src-tauri/src/state.rs`:** `save_picture`; `save_clipboard_image`'s cap and folder mode; `clean_paste_dir`; their unit tests.
 - **`src-tauri/src/lib.rs`:** registers `save_picture`; calls `clean_paste_dir` once in the setup.
 - **`src/lib/termImages.ts` and `termImages.check.ts`** (new): 11.4 item 5; the check reads the shared fixtures.
-- **`src/lib/terminals.ts`:**
-  - the `images` and `pictures` registries, `imagesOn()` and `setImagesOn()`;
-  - `tail` goes through `stripPlaceholders`.
-- **`src/lib/stackTrace.ts`** (`:30`) and **`src/lib/fileLinks.ts`** (`:84`): through `stripPlaceholders`. Their own `.check.ts` gain one placeholder case each.
+- **`src/lib/terminals.ts`:** the `images` and `pictures` registries, `imagesOn()` and `setImagesOn()`. `tail` is not changed.
+- **`src/lib/stackTrace.ts`, `src/lib/fileLinks.ts`: not changed** (fallback: no `stripPlaceholders`).
 - **`src/components/TerminalView.tsx`:**
   - the outer `div` gains `relative` (`:343`);
-  - loads the addon when the switch is on, with `pixelLimit: 6_000_000`, `storageLimit: 64` (in the addon's unit, per spike item 7), `sixelSizeLimit` and `iipSizeLimit` at 8 MiB, and `showPlaceholder: true`; then registers the two veto handlers;
+  - loads `@xterm/addon-image` 0.9.0 when the switch is on, with `pixelLimit: 6_000_000`, `storageLimit: 2 * TERMINAL_BYTES / USAGE_UNIT` (the backstop of 11.1 decision 6), `sixelSizeLimit` and `iipSizeLimit` at 8 MiB, `enableSizeReports: true` and `showPlaceholder: true` (names as S0' item 11 confirms); then registers the two veto handlers, which record each passed picture's anchor;
   - the guard on the listener;
-  - `kittyReply` on `onData`;
-  - `stripPlaceholders` on both copy paths (`:164`, `:173`);
+  - no change to `onData` or to the copy paths;
   - the click and the ⌘⇧O key;
   - the paste: the 50 MiB check, save, then path (as today), then header, decode, hash, registry and `fitBudget`;
   - `term.write(data, callback)` to record program pictures, then `fitBudget`;
   - the clean-up;
   - the DEV hook.
-- **`src/App.tsx`:** `applyConfig` calls `setImagesOn`; `openAsk`'s selection (`:543`) goes through `stripPlaceholders`.
+- **`src/App.tsx`:** `applyConfig` calls `setImagesOn`. `openAsk` is not changed.
 - **`src/components/PictureView.tsx`** (new): the larger view.
   - It follows the Chat zoom's pattern (`Chat.tsx:243-247`): fixed overlay, Esc, a click outside closes it.
   - It is built from `ui/dialog`, so focus is trapped and goes back to the terminal (AC9).
@@ -679,14 +719,15 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
 - **`src/components/settings/Prefs.tsx`:** the shortcut row.
 - **`src/lib/en.ts`:** the English of every new text.
 - **`e2e/terminal-images.spec.ts` and `e2e/fixtures/terminal-images.ts`** (new):
-  - the sequences of 11.2 items 2 to 6 as builders, a 2-frame GIF, and hostile forms;
+  - the IIP and SIXEL sequences of S0' items 2 to 5 and 9 as builders, a 2-frame GIF, the hostile forms, and the kitty `t=f|t=t|t=s` forms of AC27 (sent only to show that nothing happens);
   - the AC18 test in its own `test.describe` with the software WebGL of `e2e/webgl.spec.ts:5`.
 - **`e2e/mock.ts`:** `terminalImages` in `load_config` (`:766`), `save_picture`, and a spy on `navigator.clipboard.write`.
 - **`e2e/design-frame.ts`** (`:40`): before the body is cloned, each `<canvas>` is replaced in the clone by an `<img>` holding its `toDataURL()`, so a frame keeps the pictures of J2 and J3 (C10).
 - **`e2e/capture-design-terminal.spec.ts` and `e2e/capture-design-settings.spec.ts`:** captures of the new frames (11.6 E2).
 - **Not changed:**
   - `tauri.conf.json` (AC39): `script-src 'wasm-unsafe-eval'`, `img-src blob:`, `worker-src blob:` and `connect-src` with no outside host are there already;
-  - `ring.rs`, `host_proto/*`, `pty_host.rs`;
+  - `ring.rs`, `host_proto/*`, `pty_host.rs`, `pty.rs`;
+  - `stackTrace.ts`, `fileLinks.ts` and their checks;
   - `Cargo.toml` and `Cargo.lock` (AC34);
   - `Chat.tsx`.
 
@@ -694,19 +735,20 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
 
 | Step | Owner | Files | Covers | Tier | Security | After |
 | ---- | ----- | ----- | ------ | ---- | -------- | ----- |
-| S0 spike | frontend-engineer | `docs/ui-sandbox/2026-12-18-terminal-images-spike.html` (not committed; granted by the EM) | T1, T6, the record of 11.2 (exact version, MIT licence, size, integrity, no scripts) | critical | yes (reads a beta package's code) | none: `npm install --no-save --ignore-scripts` of the beta is approved (PM, 2026-12-18) |
-| S0b capture | EM (manual) | scratch only | T2, 11.2 item 3, whether Claude Code needs kitty replies (11.1 decision 9) | — | no | — |
-| P0 preview | EM | `docs/ui-sandbox/2026-12-18-terminal-images.html`, its row in `docs/ui-sandbox/README.md` | D8: larger view, strip, notice tiles, the switch row | — | no | with S0 |
-| R1 host | rust-engineer | `host/picture_fixtures.json` (new), `host/replay.rs`, `host/session.rs`, `host/tests.rs` | AC29, AC30, AC30b, AC31 (host), AC32, AC32b, AC33 | critical | yes (untrusted bytes, ring, replay) | none (needs nothing of the addon; starts at once) |
-| R2 launch and save | rust-engineer | `pty.rs`, `config.rs`, `state.rs`, `lib.rs` | AC36, AC36b, AC37, AC12 (command), D11's cap, the folder mode and the start clean-up | standard | yes (environment of `claude`; file write) | R1 (one cargo). **The `pty.rs` part (the variable) only after a passing S0 and S0b**; on the fallback it is not built (11.2) |
-| G gate | EM, then the PM | `package.json` (the dependency line only) and `package-lock.json` | Q2 version | — | yes (dependency) | a passing S0 and S0b, then the PM's word on the exact version; **and, still, the other ticket's (H6) `package.json` work committed first** (see "package.json" below) |
-| F1 pure lib | frontend-engineer | `src/lib/termImages.ts`, `src/lib/termImages.check.ts` (the EM adds its `check` entry to `package.json` in the code commit, see below) | the guard, the veto verdicts and `fitBudget` behind AC8, AC13, AC22 to AC25, AC27, AC28, AC31 (page), AC35, AC48, AC50, AC51 | critical | yes (parser of untrusted bytes) | S0; R1's fixture file (or F1 starts on a copy of 11.3 and switches to the file) |
-| F2 terminal and UI | frontend-engineer | `src/components/TerminalView.tsx`, `src/components/PictureView.tsx`, `src/components/PictureOverlay.tsx`, `src/lib/terminals.ts`, `src/lib/stackTrace.ts` and its `.check.ts`, `src/lib/fileLinks.ts` and its `.check.ts`, `src/components/settings/ConfigSections.tsx`, `form.ts`, `SettingsPage.tsx`, `Prefs.tsx`, `src/types.ts`, `src/App.tsx`, `src/lib/en.ts` | AC1 to AC5 (AC5: no version answer is added), AC7 to AC28, AC35, AC38, AC40, AC43 to AC57 | critical | yes (clipboard, decoding, save) | F1, G, P0; R2's contract (11.4) is enough to start |
-| Q1 e2e | qa-engineer | `e2e/terminal-images.spec.ts`, `e2e/fixtures/terminal-images.ts`, `e2e/mock.ts` | every e2e row of 11.9 | standard | no | the contract (11.4) and S0 items 7 and 8; with F1 |
+| S0 spike | frontend-engineer | `docs/ui-sandbox/2026-12-18-terminal-images-spike.html` (not committed; granted by the EM) | T1, T6, the record of 11.2 | critical | yes | **done 2026-12-18: failed** (record in `docs/ui-sandbox/`) |
+| S0b capture | EM (manual) | scratch only | T2 | — | no | **dropped** by the fallback |
+| S0' spike on 0.9.0 | frontend-engineer | the same spike page (not committed), a scratch folder **outside the repo**, and the record `docs/ui-sandbox/2026-12-18-terminal-images-spike-record.md` (a new section; granted by the EM) | 11.2 S0' items 1 to 12: the facts F1, F2 and Q1 build on | critical | yes (reads the package's code; size bombs) | none: `npm install --no-save --ignore-scripts @xterm/addon-image@0.9.0` outside the repo is approved (PM, 2026-12-18) |
+| P0 preview | EM | `docs/ui-sandbox/2026-12-18-terminal-images.html`, its row in `docs/ui-sandbox/README.md` | D8: larger view, strip, notice tiles, the switch row (no kitty or Claude picture in it) | — | no | with S0' |
+| R1 host | rust-engineer | `host/picture_fixtures.json` (new), `host/replay.rs`, `host/session.rs`, `host/tests.rs` | AC29, AC30, AC30b, AC31 (host), AC32, AC32b, AC33 | critical | yes (untrusted bytes, ring, replay) | **built; no code change for the fallback** (11.1 decision 5; R2 rewrites only the fixture file's `page_out` column). Its checks are run once more before the code commit (11.7) |
+| R2 save, setting, fixtures | rust-engineer | `config.rs`, `state.rs`, `lib.rs` (**not `pty.rs`**); in `host/picture_fixtures.json` only the `page_out` column and one `ReportCellSize` row (11.3) | AC12 (`save_picture`), D11's 50 MiB cap, the folder mode `0700` and the start clean-up (S12), the `terminalImages` key (AC35); the page's fixture contract | standard | yes (file write, save dialog) | starts at once; the fixture column first, so F1 can read it |
+| G gate | EM, then the PM | `package.json` (the dependency line `"@xterm/addon-image": "0.9.0"`, exact) and `package-lock.json` | Q2 version | — | yes (dependency) | a passing S0', then the PM's word on the exact version; **and, still, the other ticket's (H6) `package.json` work committed first** (see "package.json" below). The command: `npm install --save-exact --ignore-scripts @xterm/addon-image@0.9.0`. The EM checks that the lock's integrity equals S0' step 1, that the lock diff adds only the addon's entry, and that `@xterm/xterm` stays `6.0.0` |
+| F1 pure lib | frontend-engineer | `src/lib/termImages.ts`, `src/lib/termImages.check.ts` (the EM adds its `check` entry to `package.json` in the code commit, see below) | the guard (8 MiB cut and the mark only), the veto verdicts (multipart refused), `imageSize` and `fitBudget` behind AC8, AC13, AC22 to AC25, AC27, AC28, AC31 (page), AC35, AC48, AC50, AC51 | critical | yes (parser of untrusted bytes) | S0'; R1's fixture file (the `page_out` column) |
+| F2 terminal and UI | frontend-engineer | `src/components/TerminalView.tsx`, `src/components/PictureView.tsx`, `src/components/PictureOverlay.tsx`, `src/lib/terminals.ts`, `src/components/settings/ConfigSections.tsx`, `form.ts`, `SettingsPage.tsx`, `Prefs.tsx`, `src/types.ts`, `src/App.tsx`, `src/lib/en.ts` | AC2, AC3, AC5 (no version answer is added), AC7 to AC19, AC21 to AC28, AC35, AC38, AC40, AC43 to AC57 | critical | yes (clipboard, decoding, save) | F1, G, P0; R2's contract (11.4) is enough to start |
+| Q1 e2e | qa-engineer | `e2e/terminal-images.spec.ts`, `e2e/fixtures/terminal-images.ts`, `e2e/mock.ts` | every e2e row of 11.9 (no kitty drawing test; the kitty forms appear only in AC27 as "nothing happens") | standard | no | the contract (11.4) and S0' items 2, 5, 10 and 11 (sizes, reply forms, names); with F1 |
 | Q2 capture | qa-engineer | `e2e/design-frame.ts` (the canvas snapshot), `e2e/capture-design-terminal.spec.ts`, `e2e/capture-design-settings.spec.ts`; running them writes the new `docs/design/frames/*.html`, which the EM commits in E2 and nobody edits by hand | the frames of J2, J3 and the switch | standard | no | F2 |
 | E1 docs (code commit) | EM | `config.example.json` (`"terminalImages": true`), `README.md` and `README.vi.md` (the key in the "Main keys" line) | — | — | no | R2 |
 | E2 docs (flows) | EM | see the list after this table | the FRD | — | no | the code commit; Q2's frames |
-| E3 | EM | `HANDOFF.md`; the ticket; `PLAN.md` section 6 (the PM's two answers, and that ikeTerm sets `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` on Claude tabs, S13); the manual list for the phase QA round | AC6, AC11 (macOS, Linux), AC12, AC18b, AC39b, AC41, AC42 (manual); AC34, AC39 (git diff) | — | no | last |
+| E3 | EM | `HANDOFF.md`; the ticket (the note on the deleted ACs); `PLAN.md` section 6: the PM's answers, the fallback decision, and **the sentence about `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` revised**: ikeTerm sets it on no tab (S13, 11.15); the manual list for the phase QA round | AC11 (macOS, Linux), AC12, AC18b, AC39b, AC41, AC42 (manual); AC34, AC37, AC39 (grep and git diff) | — | no | last |
 
 **What the EM writes in E2, in this order:**
 
@@ -746,10 +788,10 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
 - `git diff --cached package.json` is read before each commit.
 - `termImages.check.ts` is never named in `check` before the commit that adds the file.
 
-**Order.**
-1. S0, S0b, P0 and R1 together.
-2. R2 after R1. G after S0 and S0b, the PM's word and H6.
-3. F1 and Q1 together, after S0.
+**Order** (revised for the fallback; S0 is done and R1 is built).
+1. S0', P0 and R2 together.
+2. G after S0', the PM's word and H6.
+3. F1 and Q1 together, after S0'.
 4. F2.
 5. Q2.
 6. The code commit (with E1).
@@ -762,36 +804,34 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
   - `cargo test --manifest-path src-tauri/Cargo.toml --lib replay`;
   - `--lib session` (the seam tests);
   - `--lib host::tests` with the AC29 name;
-  - `--lib pty`;
+  - `--lib pty` (AC36b's existing test, unchanged);
   - `--lib state`;
   - `--lib config`;
   - both clippy commands (`--all-targets`, and the host binary with `--no-default-features --lib --bin iketerm-host`), because R1 is host code.
-- **TypeScript:** `npx tsc --noEmit`, then `node --experimental-strip-types src/lib/<name>.check.ts` for `termImages`, `stackTrace`, `fileLinks` and `i18n` (AC40).
+- **TypeScript:** `npx tsc --noEmit`, then `node --experimental-strip-types src/lib/<name>.check.ts` for `termImages` and `i18n` (AC40).
 - **e2e:** `npx playwright test e2e/terminal-images.spec.ts --workers=1`, one `-g` at a time while building, plus the two unchanged tests of AC7 and AC38 in `e2e/app.spec.ts`.
 - **Format:** `npx prettier --check` of the touched `src/` and `e2e/` files, read through `rtk proxy`; then `npm run lint`.
 - **EM:**
   - AC34: `git diff --stat src-tauri/Cargo.toml src-tauri/Cargo.lock` is empty;
   - AC39: `git diff -U0 src-tauri/tauri.conf.json` is empty;
+  - AC37: `grep -rn CLAUDE_CODE_FORCE_TERMINAL_IMAGES src src-tauri/src` finds nothing;
   - the two docs checks;
   - `git diff --cached package.json` before G and before the code commit (C11).
-- **Not run here:** `npm run check`, the full e2e, `e2e-real`, the built app (CSP, WebKit, WebView2, WebKitGTK), real Claude except S0b.
+- **Not run here:** `npm run check`, the full e2e, `e2e-real`, the built app (CSP, WebKit, WebView2, WebKitGTK), real Claude.
 
 ### 11.8 Security (flag: yes; `security-reviewer` before the merge, on F1, F2, R1, R2 and the dependency)
 
-1. **The dependency:** a beta package, pinned exactly (no caret). Before any use, the reviewer checks:
+1. **The dependency:** `@xterm/addon-image` 0.9.0, the stable release (fallback), pinned exactly (no caret). Before any use, the reviewer checks:
    - the licence and size;
-   - the grep of S0 item 1;
-   - `dist.integrity` recorded before the install, and the integrity entry in the lock file at G;
+   - the grep of S0' item 1;
+   - `dist.integrity` recorded before the install (S0' step 1), and the integrity entry in the lock file at G;
    - no install script and no runtime dependency (`--ignore-scripts` in both installs).
-   The spike installs with `--no-save --ignore-scripts`, on the PM's approval (2026-12-18).
+   S0' installs with `--no-save --ignore-scripts` into a folder outside the repo, on the PM's approval (2026-12-18).
 2. **The gates (11.1 decision 2, 11.3).**
    - **IIP and SIXEL** are judged by veto handlers inside the core's own parser, so there is no second parser for them (S1).
      - The handlers check the declared size, `inline=1` and the grid, and refuse every IIP multipart form.
      - A veto stops the store; the addon's streaming decode before it is bounded by its own limits (6 Mpx, 8 MiB, its palette limit).
-   - **Kitty** goes through the guard:
-     - the keys are rebuilt from an allow-list, with no duplicate, no `o`, and `t=d` and `f=100` only (S3);
-     - both `s`×`v` and the PNG IHDR are checked;
-     - one transmission is in flight per terminal, its chunks capped at 8 MiB together, and an orphan continuation is dropped (S2).
+   - **Kitty:** no handler exists, so the core ignores the APC body without buffering it and answers nothing. The S2 and S3 rules are not built (fallback, 11.15). Note for a later kitty step: the beta decompressed `o=z` with no cap (196 KB to 201 MB) and an empty final chunk did not free a pending transmission (record), so those rules come back with any kitty addon.
    - **Every string sequence** is cut at 8 MiB by a length counter that follows the core's terminators (11.3).
    - **At most 256 pictures per terminal**, each charged at least 64 KiB (S4).
    **To review:**
@@ -799,15 +839,14 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
    - that the host filter's OSC and DCS rules equal the core's (leading zeros, ignored control characters, `:` parameters, the 256-character head that fails closed).
    The shared fixtures cover each (C12).
 3. **No reading from a sequence.**
-   - Kitty `t=f|t=t|t=s` is refused in the guard, before the addon.
-   - IIP is refused unless `inline=1`, and spike item 6 checks that `inline=0` saves nothing.
+   - Kitty `t=f|t=t|t=s` reaches no handler (fallback).
+   - IIP is refused unless `inline=1`, and S0' item 4 checks that `inline=0` saves nothing.
    - The page has no file API.
    - `connect-src` allows no outside host, in a built app only: dev has no CSP (`devCsp` null), which is why AC27's e2e records requests itself, and why the spike page carries the CSP as a `<meta>` (S7).
-   - S0 item 1 greps the addon for fetch, `eval` and dynamic-import paths.
+   - S0' item 1 greps the addon for fetch, `eval` and dynamic-import paths.
 4. **Replies:**
-   - The guard sets `q=2` on every kitty command and drops `a=q` (unless step 0b shows a need), so no kitty reply is asked for.
-   - `kittyReply` rewrites only a whole `ESC _ G … ESC \` reply to the fixed form, so the owner's Alt+_ still works (S9).
-   - Size reports are numbers made by the addon. No reply carries picture or metadata bytes (AC28).
+   - No kitty reply exists (no handler), so `q=2` and `kittyReply` are dropped (S9 no longer applies).
+   - Size reports (`CSI 14/16/18 t` from the core, with the `windowOptions` the addon turns on; XTSMGRAPHICS and IIP `ReportCellSize` from the addon) are numbers only. No reply carries picture or metadata bytes (AC28). S0' item 10 confirms the forms on 0.9.0.
    - A replay carries no APC (the host filter) and no size query (`strip_queries`, now with `CSI ? … S`, S6).
    - A client that attaches mid-sequence gets the filtered text until the filter is back in ground (S8).
 5. **No text from a picture:** no IIP name, no title, no label is shown. The view's texts and `alt` are ikeTerm's.
@@ -827,36 +866,38 @@ Each count is one entry of the `pictures` registry (11.1 decision 6), so a write
    - it is async;
    - an error text carries no bytes.
 9. **The ring and the log:** no picture bytes in the ring (filtered as scanned, by characters, O(1) state with a head of at most 256 characters). The event log and the `client.attached` line are unchanged (no count).
-10. **The environment:** the variable goes only to Claude tabs, only when the switch is on, and a Settings override wins. The inherited `CLAUDECODE` and `CLAUDE_CODE_*` are still removed. There is no identity answer (decision 3).
+10. **The environment: unchanged (fallback).** No tab gets `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` (AC37), the inherited `CLAUDECODE` and `CLAUDE_CODE_*` are still removed (AC36b), and there is no identity answer (decision 3). `pty.rs` is not touched.
 11. **The clipboard** is written only by "Chép ảnh" and the existing copy, each on a click.
 12. **The host decodes nothing** and gains no crate (AC34).
-13. **An older host left running** replays picture bytes, kitty queries and SIXEL graphics queries until it restarts (11.1 decision 5). This is accepted for that window: the guard drops the kitty queries, and the addon answers the SIXEL query with numbers only.
+13. **An older host left running** replays picture bytes, kitty queries and SIXEL graphics queries until it restarts (11.1 decision 5). This is accepted for that window: the core ignores the kitty queries, and the addon answers the SIXEL query with numbers only.
 14. **The way back (T7).** The addon is the xterm.js project's own, from its monorepo (`addons/addon-image`). Its README calls IIP alpha and SIXEL beta.
     - It is pinned exactly.
     - The Settings switch is the switch at run time: off, no addon is loaded, and the guard and the veto handlers drop every picture.
     - Dropping the addon is one `loadAddon` line. The guard, the host filter and the pasted strip stand on their own.
-    - The fallback is 0.9.0, the stable release.
+    - 0.9.0, the stable release, is what ships (fallback); a kitty-capable version later is a new step with its own spike and the kitty rules of 11.3.
+15. **The size bombs (fallback):** with no guard reading IIP or SIXEL headers beyond the veto's 48 decoded bytes, a JPEG and an unsized SIXEL rely on the addon's `pixelLimit` and size limits. S0' item 9 must show that each bomb draws nothing and grows the renderer by at most 64 MiB, or the protocol waits for a check in the veto handler.
 
 ### 11.9 Tests by criterion
 
-Each test fails without the change, except the regression guards, which hold today and must keep holding: AC5 (nothing answers today), AC7 and AC38 (unchanged tests), AC29 (the host passes text through today), AC33 (the log holds no output today), AC36b (the removal exists today), and AC45 and AC46 (a paste sends only the path today). Names are proposals.
+Each test fails without the change, except the regression guards, which hold today and must keep holding: AC5 (nothing answers today), AC7 and AC38 (unchanged tests), AC29 (the host passes text through today), AC33 (the log holds no output today), AC36b (the removal exists today), AC37 (no file sets the variable today), and AC45 and AC46 (a paste sends only the path today). Names are proposals.
 - "ti" is `e2e/terminal-images.spec.ts`.
 - "app" is `e2e/app.spec.ts`.
 - Rust files are under `src-tauri/src/`.
-- `termImages.check.ts` covers the guard, the veto verdicts, `kittyReply`, `stripPlaceholders`, `imageSize` and `fitBudget` underneath these, on the shared fixtures. It names no AC.
+- `termImages.check.ts` covers the guard (the 8 MiB cut and the mark), the veto verdicts, `imageSize` and `fitBudget` underneath these, on the shared fixtures. It names no AC.
+- **Fallback (11.15):** the rows of AC1, AC4, AC6, AC20 and AC36 are deleted with their criteria; no kitty drawing test is written.
 - **Positive controls (C4):** every test that asserts only an absence (AC13, AC27, AC28, AC50) first asserts the presence of a drawn picture in the same tab, so it cannot pass with no addon loaded.
 - **The seam (C5):** "session" is the `mod tests` of `host/session.rs`. Its tests feed text through `store` and `replay` with no child process, so they run the same on the three systems. Only AC29 and AC33 run through a PTY.
 
 | AC | Test | File |
 | -- | ---- | ---- |
-| AC1 | `a kitty picture sent directly is drawn over the 10 by 4 cells it asks for` | ti |
+| AC1 | deleted (fallback) | — |
 | AC2 | `an inline image sequence is drawn over the cells it asks for` | ti |
 | AC3 | `a SIXEL picture is drawn at the cursor` | ti |
-| AC4 | `a kitty picture with Unicode placeholders fills the placeholder cells` | ti |
+| AC4 | deleted (fallback) | — |
 | AC5 | `a version query gets no reply that names another terminal` | ti |
-| AC6 | manual (phase QA round, three platforms, `--model claude-haiku-5-5`) | — |
+| AC6 | deleted (fallback) | — |
 | AC7 | `search finds text in the scrollback and reports a miss` (unchanged) | app |
-| AC8 | `a kitty picture that asks for 500 by 500 cells fits the grid and an inline image that asks for more cells is refused` | ti |
+| AC8 | `an inline image that asks for more cells than the grid is refused and one sized auto fits the width` (or "is fitted", if S0' item 2 shows 0.9.0 fits it) | ti |
 | AC9 | `a click on a picture opens the larger view unless the program tracks the mouse` | ti |
 | AC10 | `the picture key opens the newest picture and the arrows move between pictures` | ti |
 | AC11 | `Chép ảnh puts a PNG of the picture on the clipboard`; manual on macOS and Linux (C9) | ti |
@@ -870,15 +911,15 @@ Each test fails without the change, except the regression guards, which hold tod
 | AC18 | `a picture is still drawn after the WebGL context is lost` (own `test.describe` with the software WebGL of `e2e/webgl.spec.ts:5`; `WEBGL_lose_context`) | ti |
 | AC18b | manual | — |
 | AC19 | `search finds a word beside a picture and nothing inside it` | ti |
-| AC20 | `copying rows over a picture copies only the visible text` | ti |
+| AC20 | deleted (fallback) | — |
 | AC21 | `a file path beside a picture still offers open with` | ti |
 | AC22 | `a picture over 6 million pixels is not drawn and the tab says so` | ti |
 | AC23 | `one terminal never holds more than 64 MB or 256 pictures and its oldest is evicted first` | ti |
 | AC24 | `sixteen panes together never hold more than 192 MB and the oldest picture of the app is evicted first` | ti |
-| AC25 | `a picture sequence that never ends is dropped after 8 MB and the text after it shows`; `kitty chunks that never end are dropped after 8 MB together` | ti |
+| AC25 | `a picture sequence that never ends is dropped after 8 MB and the text after it shows`; `a picture sent in several parts is not drawn` | ti |
 | AC26 | `an animated picture shows only its first frame` | ti |
 | AC27 | `a picture that names a file, shared memory or a URL draws nothing and reads nothing` | ti |
-| AC28 | `what the terminal types back about a picture is only a fixed reply` | ti |
+| AC28 | `what the terminal types back about a picture is only numbers` | ti |
 | AC29 | `a_picture_of_3_mb_reaches_an_attached_client_whole_and_in_order` (kitty and SIXEL, printed from a fixture file with no line feed; **the T4 seam**: on Unix the joined texts equal the file; on Windows ConPTY may rewrite or drop sequences, so the test asserts `before` and `after` in order and prints whether the picture came through, for the record of AC41) | `host/tests.rs` |
 | AC30 | `a_picture_of_1_mb_adds_less_than_1_kb_to_the_ring` | session |
 | AC30b | `the_text_before_and_after_a_picture_is_replayed_in_order` | session |
@@ -889,9 +930,9 @@ Each test fails without the change, except the regression guards, which hold tod
 | (S8) | `a_client_that_attaches_inside_a_picture_gets_only_the_text_after_it` | session |
 | AC34 | EM: `git diff --stat src-tauri/Cargo.toml src-tauri/Cargo.lock` is empty | — |
 | AC35 | `with the setting off a picture draws nothing and says it is off` | ti |
-| AC36 | `a_claude_tab_gets_the_image_variable_only_when_pictures_are_on_and_settings_can_override_it` | `pty.rs` |
-| AC36b | `the_inherited_claude_variables_are_removed_whether_pictures_are_on_or_off` | `pty.rs` |
-| AC37 | `a_shell_tab_and_a_sign_in_never_get_the_image_variable` | `pty.rs` |
+| AC36 | deleted (fallback) | — |
+| AC36b | `a_terminal_environment_is_the_changes_the_old_code_made_in_the_same_order_of_precedence` (existing, unchanged; it asserts the removal of `CLAUDECODE` and `CLAUDE_CODE_ENTRYPOINT`) | `pty.rs` |
+| AC37 | EM: `grep -rn CLAUDE_CODE_FORCE_TERMINAL_IMAGES src src-tauri/src` finds nothing | — |
 | AC38 | `pasting a clipboard image saves it and types its quoted path, without Enter` (unchanged) | app |
 | AC39 | EM: `git diff -U0 src-tauri/tauri.conf.json` is empty | — |
 | AC39b, AC41, AC42 | manual | — |
@@ -941,6 +982,28 @@ Edited after the design reviews (2026-12-18, 11.14); each line is now as this se
 - af. **Section 10, Q2 (the decision row and the question as asked):** the product name of the inline image protocol is replaced by the protocol's own name (C14).
 - ag. **Section 5, the fallback note:** AC5 is no longer deleted on a fallback (it is a guard that holds either way), and the fallback sets no variable (11.2).
 
+Edited for the fallback to 0.9.0 (2026-12-18, 11.15). Items b, k, l and z above are void (their criteria are deleted or rewritten), and item o is replaced by item an:
+- ah. **The status line** (top of the file): the spike failed and the PM chose the fallback; the five deleted ACs are named.
+- ai. **Section 1:** the scope line names the two protocols left, and "Why it is not only a switch" says only the first half is built.
+- aj. **Section 3:** the spike's result after "What follows".
+- ak. **Section 5, the fixture and fallback note:** the fixture is an inline image and a SIXEL; the fallback is taken, not conditional.
+- al. **AC1, AC4, AC6, AC20, AC36:** deleted, each with a one-line reason.
+- am. **AC2, AC3, AC5:** AC2 names the layer the check reads (beta class; S0' confirms); AC3 points to AC2; AC5 loses its `[T2]` tag and its reference to the force variable.
+- an. **AC8:** no kitty case; an IIP that asks for more cells than the grid is refused with the AC22 line unless S0' shows that 0.9.0 fits it; an `auto` picture fits the width.
+- ao. **AC23** (check): pictures drawn at 500 by 500 px, because the addon counts the drawn size (11.1 decision 6).
+- ap. **AC25:** the unterminated sequence is an IIP; a multipart picture is not drawn, with a positive control.
+- aq. **AC27:** kitty forms are ignored like every kitty sequence; IIP `inline=0` and names that are paths or URLs; downloads recorded too.
+- ar. **AC28:** numbers only, with the size-report forms and `ReportCellSize` (beta forms; S0' confirms).
+- as. **AC29** (the kitty fixture is an APC the host still drops), **AC31** (the placeholder remark removed; a kitty picture still sets the line, accepted), **AC32** (`ReportCellSize` added).
+- at. **AC36b** (check: the existing test), **AC37** (no tab gets the variable; a grep).
+- au. **AC41:** AC2 and AC3 instead of AC1.
+- av. **Section 6:** two lines: ikeTerm does not tell Claude Code the tab can draw; the kitty protocol is out.
+- aw. **Section 7, replies:** numbers only.
+- ax. **T1, T2, T9:** each ends with what settled it.
+- ay. **Section 10, the Q1 and Q2 rows:** the tests and the fallback.
+- az. **11.4 item 7:** the switch's description drops the sentence about new Claude tabs.
+- ba. **AC24** (check): pictures sized for a narrow pane, as AC23. **T10:** AC20 marked deleted. **The ownership line** (top of the file): what has been run and built.
+
 Earlier items, kept for the record. Items f to n are all edited into the spec now, by items o to af; item j's "clip" is replaced by item o.
 - e. **AC48 against AC51: decided by the PM, 2026-12-18; both lines edited in this commit.** The two could not both hold: for the 17th paste of 4 MiB, AC48 said it is not drawn and a line shows, and AC51 said it is drawn and the oldest becomes a placeholder.
   - **AC51 wins.** When the 64 MB of a terminal or the 192 MB of the app is full, the oldest picture is evicted and replaced by the placeholder, as for a program's picture (AC23).
@@ -958,8 +1021,9 @@ Earlier items, kept for the record. Items f to n are all edited into the spec no
 
 ### 11.11 Not verified
 
-- Every name of the addon's surface (11.2 item 7), its layer (item 8), its peer, licence and size.
-- That the force variable makes Claude Code draw, and the exact bytes Claude Code sends (S0b).
+- **Everything about 0.9.0 itself** until S0' runs: the record measured the 0.10 beta on the 6.1 beta core. The surface names, the layer class, the `10^6`-byte unit, eviction through `storageLimit`, the reply forms, the fit of IIP, the veto, `inline=0` and idle memory are beta facts the design uses as expected values for 0.9.0. Only 0.9.0's npm metadata (licence, no dependency, no script, size, integrity) was read.
+- Whether the 6.0.0 core answers `CSI > q` (S0' item 10).
+- That the force variable makes Claude Code draw (no longer needed: fallback).
 - That Claude Code's full-screen renderer uses the alternate buffer.
 - That Vite serves a module script from `docs/ui-sandbox/`.
 - That `ClipboardItem` with `image/png` works in WKWebView and WebKitGTK (AC11 runs in Chromium only).
@@ -969,26 +1033,27 @@ Earlier items, kept for the record. Items f to n are all edited into the spec no
   - that WKWebView refuses a clipboard write after an awaited `toBlob` (C9);
   - how the addon handles `o=z` (S3: refused anyway);
   - the Linux limit of 128 KiB per argument (C5: avoided anyway).
-- That an empty final kitty chunk frees what the addon held (spike item 6).
+- That an empty final kitty chunk frees what the addon held: settled by S0, it does not (moot after the fallback).
 - What ConPTY on windows-latest and on Windows 10 does with APC, DCS and OSC 1337. `portable-pty` does not turn on ConPTY's passthrough mode (not read).
 
 ### 11.12 Risks
 
-1. **The beta may need a newer core.** It reaches internals or a beta `@xterm/xterm` (11.1 decision 1). This is a PM decision, and it may end in the fallback.
+1. **Happened: the beta needs a 6.1 beta core,** and the PM chose the fallback (11.1 decision 1). The risk now is that 0.9.0 differs from the beta in a fact the design took from the record; S0' checks each before G.
 2. **Windows will likely show nothing.** ConPTY without passthrough probably drops APC and DCS. AC41 records it as a finding; enabling passthrough would be a change to `portable-pty` and is out of this step.
-3. **The guard still parses kitty APC in front of the core,** and the host copies the core's OSC and DCS rules. A disagreement on where a sequence ends would show bytes as text or eat text. The page judges IIP and SIXEL inside the core's parser (no copy there). The guard only deletes, rebuilds kitty commands or injects `CAN`, and the shared fixtures pin both copies. A future xterm that changes its parser table needs the fixtures read again.
-4. **Eviction of a program picture goes through the addon.** Lowering `storageLimit` must evict at once and oldest first (spike item 7). If it does not, "the oldest of the app" holds for pasted pictures and only approximately for program pictures, and AC24's "oldest" assertion is narrowed to what the spike shows.
-5. **Scan cost.** The scan behind ⌘⇧O and the hook can be slow on a full 10 000-line scrollback. It runs only on the key.
-6. **JPEG and unsized SIXEL.** The guard cannot read their size in what it holds, so they rely on the addon's `pixelLimit`. S0 item 6 checks that.
+3. **The guard counts string sequences in front of the core,** and the host copies the core's OSC and DCS rules. A disagreement on where a sequence ends would show bytes as text or eat text. The page judges IIP and SIXEL inside the core's parser (no copy there). After the fallback the guard reads no keys; it only counts, injects `CAN` at 8 MiB and replaces the mark, and the shared fixtures pin both copies. A future xterm that changes its parser table needs the fixtures read again.
+4. **Eviction of a program picture goes through the addon.** Lowering `storageLimit` must evict at once and oldest first (it did on the beta; S0' item 7 checks 0.9.0). If it does not, "the oldest of the app" holds for pasted pictures and only approximately for program pictures, and AC24's "oldest" assertion is narrowed to what the spike shows.
+5. **Scan cost: gone.** The key reads the registry's anchors, not the buffer (11.1 decision 13). Left: a `getImageAtBufferCell` hit copies the picture (8.6 ms for 200 hits on WebGL, 87 ms on DOM, beta), so the larger view reads one picture at a time.
+6. **JPEG and unsized SIXEL.** The veto cannot read their size in its 48 bytes, so they rely on the addon's `pixelLimit` and size limits. S0' item 9 must show it (11.8 item 15).
 7. **Notices in a full-screen program** are overlay tiles, so they cover cells like the strip does (S10).
 8. **`package.json` is in flight on another ticket.** G waits for that work to be committed (procedure in 11.6).
-9. **Kitty memory outside the budget.** Unplaced kitty transmissions may sit outside the addon's usage (S0 item 7). If they do, the guard refuses `a=t` with no placement. Claude Code's form (from S0b) decides whether that is safe.
+9. **Kitty memory outside the budget: gone** with the fallback (no kitty store). It comes back with any kitty addon: the beta kept unplaced transmissions outside `storageUsage`.
 10. **The strip covers terminal cells.** It hides the top-right cells and takes their clicks until "Ẩn ảnh đã dán", which is worst in a 16-pane grid with small panes.
 11. **An older host left running** breaks AC31 and AC32b until it restarts (11.1 decision 5).
 12. **The addon decodes a SIXEL while it streams,** before the veto handler can refuse it; only its own limits bound that work (11.1 decision 2).
 13. **The veto handlers buffer a whole IIP or SIXEL payload** as a string (at most 8 MiB, because of the guard's cut) on top of the addon's own buffering.
-14. **Pending kitty chunks sit outside the budget:** at most 8 MiB per terminal, 128 MiB for 16 panes (11.3).
-15. **Kitty works only where it is forced.** With `a=q` dropped and `q=2` forced (S9), a program that probes for kitty support gets no answer and will likely decide there is none. Kitty pictures then show in Claude tabs (forced by the variable) and in programs that draw without asking, not in programs that probe first. IIP and SIXEL are not affected. If step 0b shows that Claude Code probes too, `a=q` passes with the fixed reply (11.1 decision 9).
+14. **Pending kitty chunks: gone** with the fallback.
+15. **Claude Code's pictures do not show** (fallback). The PM's screenshot showed exactly that case, so the feature the PM asked for is met only for other programs and pasted pictures. A later step needs a kitty-capable addon on a stable core.
+16. **Budget measured after the fact.** A program picture's cost is known only after the addon drew it (its canvas, read at the anchor), so one write can pass 64 MiB before `fitBudget` evicts at the end of it. The addon's backstop `storageLimit` (128 MiB) bounds one terminal in the meantime, so the overshoot is at most 64 MiB per terminal until the write ends.
 
 ### 11.13 What needs the PM (through the EM)
 
@@ -999,13 +1064,15 @@ Earlier items, kept for the record. Items f to n are all edited into the spec no
   - The addon goes into `package.json` only after a passing spike **and** the PM's word on that exact version (step G).
 - **AC51 wins over AC48** (11.10 e).
 
+- **The fallback to 0.9.0** (S0 failed; PM, 2026-12-18): AC1, AC4, AC6, AC20 and AC36 deleted; Claude Code's pictures will not show; no variable is set. The EM adds it to `PLAN.md` section 6 and **revises the sentence there about `CLAUDE_CODE_FORCE_TERMINAL_IMAGES`** (it now says ikeTerm sets it on no tab).
+
 Still open:
-1. **The exact pinned version,** after S0. If S0 shows the beta needs a newer or beta `@xterm/xterm`, it is a second, larger decision: a beta core under every terminal, against the fallback to 0.9.0 with no Claude Code pictures.
+1. **The exact pinned version,** after S0': the PM's word on `@xterm/addon-image` `0.9.0` exact, with the facts S0' records (11.2, "On a pass").
 2. **AC48 against AC51:** decided (above).
-3. **If S0b shows that the force variable does nothing:** Claude Code's pictures cannot show without an identity answer, which 11.1 decision 3 refuses. Fall back, or accept no Claude pictures.
+3. **The force variable:** closed by the fallback (11.1 decision 3).
 4. **Windows will likely show nothing** (11.12 item 2): ConPTY without passthrough probably drops the picture sequences. The PM should know before the build that AC41 on Windows is expected to be a finding, not a pass.
 5. **D11 reversed (11.10 ac):** a clipboard image over 50 MB is no longer saved or pasted as a path (security review S12). This changes a default the PM saw; the PM confirms it or keeps D11 (then the cap is on drawing only).
-6. **AC8 narrowed if the spike says so (11.1 decision 11):** an inline image that asks for more cells than the grid would be refused, not drawn smaller.
+6. **AC8 narrowed (11.1 decision 11):** the beta did not fit an inline image that asks for more cells than the grid, so it is refused with the AC22 line, not drawn smaller, unless S0' shows that 0.9.0 fits it. The EM tells the PM with the result of S0'.
 
 ### 11.14 Revision after the design reviews (2026-12-18)
 
@@ -1054,3 +1121,34 @@ What changed:
   - C12: one fixture file.
   - C13: `relative`, the keyboard path, `aria-label`, overflow.
   - C14: the protocol names, the spec lines edited now, Windows in 11.13, and the eviction check in the spike.
+
+### 11.15 Revision for the fallback to 0.9.0 (2026-12-18)
+
+**Why.** S0 ran the 0.10 beta (record: `docs/ui-sandbox/2026-12-18-terminal-images-spike-record.md`). Its peer is a 6.1 beta core, so it throws on the shipped 6.0.0 (`registerApcHandler is not a function`), and it has no Unicode placeholders, which Claude Code uses. The PM chose the fallback written in section 5 and Q2: the stable `@xterm/addon-image` 0.9.0 on the shipped core 6.0.0, with the inline image protocol and SIXEL from programs, and the pasted picture. Claude Code's own pictures will not show.
+
+**What xterm 6.0.0 does with an APC that has no handler** (`lib/xterm.mjs.map`, read in 11.14). `ESC _`, C1 `U+009F`, and likewise SOS and PM, enter `SOS_PM_APC_STRING`, whose action is `IGNORE`: the body is neither stored nor printed. Any `ESC`, `CAN`, `SUB` or C1 code ends it. So a kitty sequence draws nothing, costs no memory and gets no answer. An unterminated one swallows the text up to the next `ESC` (S0 saw `AFTER` swallowed), which any terminal without kitty does too. The page's 8 MiB cut bounds that like any string sequence, so the guard needs no APC rule of its own.
+
+**Deleted:** AC1, AC4, AC6, AC20 and AC36, each with a reason in section 5 and a deleted row in 11.9. AC5 stays: no reply that names another product, which holds either way.
+
+**What stays of the kitty handling, and why.**
+- **The host filter R1: kept as built, no edit** (11.1 decision 5). It drops every APC from the ring. That saves ring space (one 1 MiB kitty picture is a quarter of the ring), keeps a ring cut from leaving a swallowing tail, and protects a later kitty-capable page that attaches to this host left running. A kitty picture still sets the AC31 line, which is accepted: it happens only when the owner forces a program to send kitty, and "not kept" stays true. Its placeholder rule stays too: harmless, and blank cells are better than tofu in a replay. Removing these rules would be a second Rust pass and a second review for no gain. One data edit is needed: the `page_out` column of the fixture file held the kitty plan's page output, and now equals the input in every row but the mark (11.3); R2 rewrites it, and no Rust test reads it.
+- **The page guard:** only the 8 MiB count of every string sequence and the replay mark. The kitty rebuild (S3), the chunk caps (S2), `q=2` and `kittyReply` (S9) are **dropped**: with no handler there is no kitty store and no kitty reply. 11.3 keeps the kitty rules as "not built" for a later step, with the two beta findings that would change them (`o=z` is a real bomb; an empty final chunk frees nothing).
+- **IIP multipart:** refused by the veto handler (it was already in 11.3). The beta drew a complete multipart picture, so the refusal is needed, and AC25 now tests it with a positive control.
+- **`stripPlaceholders` (C6): dropped.** No picture cell holds a placeholder any more; a U+10EEEE a program prints is ordinary text, as today. F2 no longer touches `stackTrace.ts`, `fileLinks.ts`, `tail` or `openAsk`.
+- **The force variable: not built.** `pty.rs` is not changed, R2 loses it, AC36 is deleted and AC37 becomes a grep. The sentence in `PLAN.md` section 6 that says ikeTerm sets it must be revised by the EM (E3).
+- **The P0 preview: kept.** The larger view, the pasted strip, the notice tiles and the switch row do not depend on kitty. It shows no Claude Code picture.
+
+**Changed by facts the spike measured (on the beta; S0' confirms each on 0.9.0).**
+- `getImageAtBufferCell` takes an absolute row and returns a new copy each call, so pictures are keyed by an anchor recorded when the veto handler passes them (11.1 decision 13). The buffer scan and its cost risk are gone.
+- The addon counts a picture at its drawn size, in units of 10^6 bytes, so the budget reads each new picture's canvas once at its anchor after the write, an entry lives as long as its anchor, the addon's own limit is only a backstop at twice the budget (11.1 decision 6), and AC23's check draws 500 by 500 px pictures.
+- `enableSizeReports` turns on the core's window size reports, so decision 9's "the core's `windowOptions` stay off" is withdrawn; AC28 lists every numeric form, `ReportCellSize` included.
+- IIP over the grid was not fitted, so it is refused (AC8, 11.13 item 6).
+- Idle cost was under 1 MB for 16 panes, so the addon loads eagerly.
+
+**The split after the fallback** (11.6): S0' (frontend-engineer), P0 (EM) and R2 (rust-engineer: `config.rs`, `state.rs`, `lib.rs` and the fixture file's `page_out` column; the save cap, the folder mode, the start clean-up, `save_picture` and the `terminalImages` key; not `pty.rs`) start together. Then G after S0', the PM's word and H6, with the C11 procedure unchanged. Then F1 and Q1, then F2, Q2, the code commit, E2 and E3. R1 is built and is not touched again.
+
+**Security flag:** still yes, on F1, F2, R1, R2 and the dependency, plus the size bombs of S0' (11.8 item 15). What moved since the security review, for `security-reviewer` to look at again:
+- decision 9's "the core's `windowOptions` stay off" is withdrawn: the core's size reports are on, and AC28 now admits every numeric form, `ReportCellSize` included;
+- nothing of ikeTerm's reads a JPEG's or an unsized SIXEL's size before the addon decodes it; the addon's `pixelLimit` and size limits are the only bound, which S0' item 9 must show;
+- the budget is measured after the draw (11.1 decision 6), with the addon's `storageLimit` as a 128 MiB backstop per terminal;
+- the guard no longer reads kitty keys; the S2, S3 and S9 rules are not built.
