@@ -1791,7 +1791,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2155,6 +2155,10 @@ mod service {
             ("column_rule.approve", serde_json::json!({ "id": "x-1", "approvalHash": "h" })),
             ("column_rule.disable", id.clone()),
             ("column_rule.delete", id.clone()),
+            // V2-4: the uses of a workflow by a department are the proven Desktop's, the read too
+            ("workflow_use.list", serde_json::json!({})),
+            ("workflow_use.save", serde_json::json!({ "version": 0, "department": "dp-0123456789ab", "workflow": "wf-x", "folders": ["/r"] })),
+            ("workflow_use.delete", serde_json::json!({ "id": "wu-0123456789ab", "version": 1 })),
         ];
         let mut bad = Vec::new();
         let cmds: Vec<Command> = rows
@@ -2790,8 +2794,9 @@ mod service {
         before.push(CAP_AGENT_DEFS);
         before.push(CAP_MONITOR_RULE_HASH);
         before.push(CAP_TEAMS);
+        before.push(CAP_WORKFLOW_USES);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2) and `teams` (V2-3)");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2), `teams` (V2-3) and `workflow_uses` (V2-4)");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));
@@ -3722,6 +3727,202 @@ mod service {
         let store = super::super::store::Store::open(&d).unwrap();
         assert!(store.audit_rows().unwrap().iter().all(|x| !x.kind.starts_with("team.") && !x.kind.starts_with("department.")), "no row of the families");
         let _ = &tasks;
+        rig.end();
+    }
+
+    /// V2-4 (AC117): a use request with a key the host does not know, or a start with a key of a wrong type, ends the connection with no answer and writes
+    /// nothing; a good frame on another connection still answers. The read waits with a deadline.
+    #[test]
+    fn a_use_request_with_an_unknown_key_drops_the_connection_and_writes_nothing() {
+        use serde_json::json;
+        let keys = crate::host::audit::MemKeys::new();
+        let (rig, tasks, mut first) = raw_desktop_over_a_stand_in_key_store("uses-unknown-key", &keys);
+        let d = rig.d.clone();
+        let ok = |r: Response| -> serde_json::Value { assert!(r.ok, "{r:?}"); r.data.unwrap_or(json!({})) };
+        assert_eq!(ok(first.send_json(json!({ "cmd": "workflow_use.list", "args": {} }))), json!({ "uses": [] }), "a good frame answers");
+        for (cmd, args) in [
+            ("workflow_use.save", json!({ "version": 0, "department": "dp-0123456789ab", "workflow": "wf-1", "folders": ["/r"], "state": "CANARY" })),
+            ("workflow_use.delete", json!({ "id": "wu-0123456789ab", "version": 1, "decidedBy": "CANARY" })),
+            ("workflow_use.save", json!({ "version": "0", "department": "dp-0123456789ab" })),
+            ("wfrun.start", json!({ "workflow": "wf-1", "task": "t", "ticket": "", "cwd": "/r", "workflowUse": 5 })),
+        ] {
+            let (mut raw, hello) = Raw::open(&d, "desktop", &host_token(&d));
+            let nonce = hello.data.unwrap()["nonce"].as_str().unwrap().to_string();
+            let k = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+            let proof = raw.send_json(json!({ "cmd": "desktop.prove", "args": { "publicKey": k.public(), "signature": k.sign(&nonce), "label": "old" } }));
+            assert_eq!(proof.data.unwrap()["accepted"], true);
+            raw.send_json_unanswered(json!({ "cmd": cmd, "args": args }));
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut answered = false;
+                while let Ok(Some(frame)) = read_frame(&mut &raw.stream) {
+                    answered |= matches!(frame, Frame::Res(_));
+                }
+                let _ = tx.send(answered);
+            });
+            match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+                Ok(answered) => assert!(!answered, "{cmd} {args} was answered"),
+                Err(_) => panic!("{cmd}: the connection was not dropped within 20 seconds"),
+            }
+        }
+        assert_eq!(ok(first.send_json(json!({ "cmd": "workflow_use.list", "args": {} }))), json!({ "uses": [] }), "nothing was written, and the other connection lives");
+        let store = super::super::store::Store::open(&d).unwrap();
+        assert!(store.audit_rows().unwrap().iter().all(|x| !x.kind.starts_with("workflow_use.")), "no row of the family");
+        assert!(tasks.wfrun_list(&WfRunList::default()).unwrap().is_empty(), "no run was started");
+        rig.end();
+    }
+
+    /// Every file under `d` that is not the database (the tables are dumped by SQL), as text: the event log, the audit files, any log the rig writes.
+    fn files_but_the_database(d: &std::path::Path) -> Vec<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                    continue;
+                }
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if name.starts_with("host.db") || name.ends_with(".key") {
+                    continue;
+                }
+                if let Ok(bytes) = std::fs::read(&p) {
+                    out.push((p.display().to_string(), String::from_utf8_lossy(&bytes).into_owned()));
+                }
+            }
+        }
+        let mut out = vec![];
+        walk(d, &mut out);
+        out
+    }
+
+    /// V2-4 (AC144, S2): a canary in a folder name, a file name and a repo id is only in the answers of `workflow_use.save|list`, in the Task's `cwd` and,
+    /// for the folder, in the sender's own answer to a start that a Grant refuses. It is in no event, no file the host wrote, no audit row, no other table
+    /// and no error text of another kind. (A frame is read with `read`, which has the connection's own deadline: the host answers or the test fails.)
+    #[test]
+    fn a_canary_in_a_folder_and_a_file_name_is_only_in_the_use_answers_the_tasks_cwd_and_the_senders_own_refusal() {
+        use serde_json::json;
+        let keys = crate::host::audit::MemKeys::new();
+        let (rig, tasks, mut raw) = raw_desktop_over_a_stand_in_key_store("use-canary", &keys);
+        let d = rig.d.clone();
+        let (folder_canary, file_canary, repo_canary) = ("canaryfolder9f3a", "canaryfile9f3a.yml", "deadbeef".repeat(4));
+        let repo = d.join(folder_canary);
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git").join("config"), "").unwrap();
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::create_dir_all(repo.join("sub2")).unwrap();
+        let canon = |p: &std::path::Path| crate::host::repoid::approved_folder(p.to_str().unwrap()).unwrap();
+        let (root, sub, sub2) = (canon(&repo), canon(&repo.join("sub")), canon(&repo.join("sub2")));
+        let ok = |r: Response| -> serde_json::Value { assert!(r.ok, "{r:?}"); r.data.unwrap_or(json!({})) };
+        // the world: a Role with an available definition, a department, a workflow that hangs
+        ok(raw.send_json(json!({ "cmd": "role.save", "args": { "id": "dev", "name": "dev", "instruction": "x" } })));
+        let limits = json!({ "runtime": "fake", "ceiling": { "modes": ["headless"], "model": null, "permissionModes": ["plan", "default"], "allow": ["Read"], "deny": [] }, "budget": { "maxTurns": null, "maxBudgetUsd": null, "maxSeconds": 600 } });
+        let made = ok(raw.send_json(json!({ "cmd": "agent_def.save", "args": { "role": "dev", "version": 0, "limits": limits, "notes": {} } })));
+        let v = made["agent"]["version"].clone();
+        ok(raw.send_json(json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": v, "to": "available" } })));
+        let dept = ok(raw.send_json(json!({ "cmd": "department.save", "args": { "version": 0, "name": "Eng", "lead": "dev", "repos": [] } })));
+        let dept_id = dept["department"]["id"].as_str().unwrap().to_string();
+        let script = json!([{ "event": "started" }, { "event": "hang" }]).to_string();
+        let stage = Stage { id: "s0".into(), name: "S0".into(), arrangement: Arrangement::Sequence, mode: StageMode::Auto, steps: vec![WorkflowStep { id: "p00".into(), role: "dev".into(), task: script }], fix_loop: None, gate: String::new(), push: false };
+        let flow = Workflow { id: "wf-c".into(), name: "C".into(), description: String::new(), stages: vec![stage], builtin: None };
+        ok(raw.send_json(json!({ "cmd": "workflow.save", "args": serde_json::to_value(&flow).unwrap() })));
+        ok(raw.send_json(json!({ "cmd": "workflow.save", "args": serde_json::to_value(Workflow { id: "wf-n".into(), name: "N".into(), ..flow.clone() }).unwrap() })));
+        // the use of the folder (the repo itself) and a repo use with the canary file name and repo id
+        let saved = ok(raw.send_json(json!({ "cmd": "workflow_use.save", "args": { "version": 0, "department": dept_id, "workflow": "wf-c", "folders": [repo.to_string_lossy()] } })));
+        let use_id = saved["workflowUse"]["id"].as_str().unwrap_or_else(|| panic!("{saved}")).to_string();
+        assert!(saved.to_string().contains(folder_canary), "the save answer names the folder");
+        let repo_use = ok(raw.send_json(json!({ "cmd": "workflow_use.save", "args": { "version": 0, "department": dept_id, "repoId": repo_canary, "fileName": file_canary } })));
+        assert!(repo_use.to_string().contains(file_canary) && repo_use.to_string().contains(&repo_canary), "the save answer names the file and the repo");
+        let listed = ok(raw.send_json(json!({ "cmd": "workflow_use.list", "args": {} }))).to_string();
+        assert!(listed.contains(folder_canary) && listed.contains(file_canary), "the list answers with them");
+        // a second connection that watches the Tasks: what the host pushes to it is not an answer to the sender, so it never holds a refusal text
+        let (mut watcher, _) = Raw::open(&d, "desktop", &host_token(&d));
+        ok(watcher.send_json(json!({ "cmd": "task.watch", "args": {} })));
+        let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = heard.clone();
+        std::thread::spawn(move || {
+            while let Ok(Some(frame)) = read_frame(&mut &watcher.stream) {
+                log.lock().unwrap().push(serde_json::to_string(&frame).unwrap_or_default());
+            }
+        });
+        // a use that holds `sub` only: a start in `sub2` is the use's own refusal, and its text holds no folder
+        let narrow = ok(raw.send_json(json!({ "cmd": "workflow_use.save", "args": { "version": 0, "department": dept_id, "workflow": "wf-n", "folders": [repo.join("sub").to_string_lossy()] } })));
+        let narrow_id = narrow["workflowUse"]["id"].as_str().unwrap().to_string();
+        let outside = raw.send_json(json!({ "cmd": "wfrun.start", "args": { "workflow": "wf-n", "task": "t", "ticket": "", "cwd": sub2, "runtime": "fake", "workflowUse": narrow_id } }));
+        let (code, text) = refusal(&outside);
+        assert_eq!(code, ErrorCode::Forbidden, "{text}");
+        for c in [folder_canary, file_canary, repo_canary.as_str()] {
+            assert!(!text.contains(c), "the use's own refusal names no folder: {text}");
+        }
+        // the refused start: a Grant that does not allow the run's runtime. The Grant texts that name a folder (`grant.rs`) are reached by no headless start
+        // from a use (the Task's own folder is always inside its Grant), so this text holds none; if one did name the folder it would be only the sender's
+        // own cwd, in this answer, and the scans below would still find it nowhere else
+        let refused = raw.send_json(json!({ "cmd": "wfrun.start", "args": { "workflow": "wf-c", "task": "t", "ticket": "", "cwd": sub, "runtime": "fake", "workflowUse": use_id, "grant": { "runtimes": ["claude"], "dirs": [sub2] } } }));
+        let (code, text) = refusal(&refused);
+        assert_eq!(code, ErrorCode::InvalidArgs, "{text}");
+        assert!(text.replace(&sub, "").replace(&sub2, "").replace(&root, "").matches(folder_canary).count() == 0, "nothing but the sender's own spelling: {text}");
+        assert!(tasks.wfrun_list(&WfRunList::default()).unwrap().is_empty(), "no refused start made a run");
+        let (outside_text, grant_text) = (refusal(&outside).1, text);
+        // the passing start
+        let started = ok(raw.send_json(json!({ "cmd": "wfrun.start", "args": { "workflow": "wf-c", "task": "t", "ticket": "", "cwd": sub, "runtime": "fake", "workflowUse": use_id } })));
+        let run_id = started["run"]["id"].as_str().unwrap().to_string();
+        let task_id = started["run"]["taskId"].as_str().unwrap().to_string();
+        // the watcher heard of the passing start's Task (so the pushes had time to come), and no frame it was sent holds a refusal text
+        wait_value("the watcher to hear of the Task of the passing start", || heard.lock().unwrap().iter().any(|f| f.contains(&task_id)).then_some(()));
+        for f in heard.lock().unwrap().iter() {
+            assert!(!f.contains(&outside_text) && !f.contains(&grant_text), "a pushed frame holds a refusal text: {f}");
+        }
+        assert!(!started["run"].to_string().contains(folder_canary), "the run's answer holds ids only: {started}");
+        ok(raw.send_json(json!({ "cmd": "wfrun.cancel", "args": { "id": run_id } })));
+        wait_value("the run to end", || (tasks.wfrun_get(&run_id).unwrap().state != RunState::Running).then_some(()));
+        // nothing outside: every table by SQL but `tasks` (the Task's cwd) and `workflow_uses` (the use), the files the host wrote, the events
+        let store = super::super::store::Store::open(&d).unwrap();
+        let dump = |table: &str| -> String {
+            use rusqlite::types::ValueRef;
+            let c = store.conn_for_tests();
+            let mut st = c.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let n = st.column_count();
+            let rows = st
+                .query_map([], |row| {
+                    let mut out = String::new();
+                    for i in 0..n {
+                        match row.get_ref(i)? {
+                            ValueRef::Text(b) | ValueRef::Blob(b) => out.push_str(&String::from_utf8_lossy(b)),
+                            ValueRef::Integer(x) => out.push_str(&x.to_string()),
+                            _ => {}
+                        }
+                        out.push('|');
+                    }
+                    Ok(out)
+                })
+                .unwrap();
+            rows.map(|x| x.unwrap()).collect::<Vec<_>>().join("\n")
+        };
+        let names: Vec<String> = {
+            let c = store.conn_for_tests();
+            let mut st = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").unwrap();
+            st.query_map([], |x| x.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect()
+        };
+        for table in names {
+            if table == "tasks" || table == "workflow_uses" {
+                continue;
+            }
+            let rows = dump(&table);
+            for c in [folder_canary, file_canary, repo_canary.as_str()] {
+                assert!(!rows.contains(c), "{c} is in the table {table}");
+            }
+        }
+        let audit = store.audit_rows().unwrap();
+        assert!(audit.iter().any(|a| a.kind.starts_with("workflow_use.")), "the changes were audited");
+        let files = files_but_the_database(&d);
+        let all: String = files.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(all.contains("wfrun.started") && all.contains(&run_id) && all.contains("workflow_use.saved"), "the scan reads the events of the start and of the saves");
+        for (path, text) in files {
+            for c in [folder_canary, file_canary, repo_canary.as_str()] {
+                assert!(!text.contains(c), "{c} is in {path}");
+            }
+        }
+        let task_cwd = dump("tasks");
+        assert!(task_cwd.contains(folder_canary), "the Task keeps its cwd, by design");
         rig.end();
     }
 

@@ -179,3 +179,8 @@ impl WorkflowUseSave {
         Ok(())
     }
 }
+
+/// Whether `s` is the shape of an id the host makes for a use: `wu-` and 12 lower-case hex digits. Checked before any read.
+pub fn use_id_ok(s: &str) -> bool {
+    record_id(s, "wu-")
+}

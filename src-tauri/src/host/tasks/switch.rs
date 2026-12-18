@@ -956,6 +956,53 @@ mod tests {
     }
 
 
+    /// V2-4 (AC139 a, S8): the files of the host as they are pinned for the string `"workflows"` (JSON keys and a folder name in a list), by file and count.
+    const WORKFLOWS_WORD: [(&str, usize); 5] = [("host/runtime/claude/sandbox.rs", 1), ("host/tasks/api.rs", 2), ("host/tasks/phone.rs", 1), ("host/tasks/workflows.rs", 2), ("host_proto/msg.rs", 1)];
+
+    /// What the scan finds wrong in `files` (production text of the host and its wire crate): a read of a repo's workflow folder in any spelling.
+    fn repo_workflow_findings(files: &[(String, String)]) -> Vec<String> {
+        let mut out = vec![];
+        let word = ["\"work", "flows\""].concat();
+        let mut counted: Vec<(String, usize)> = vec![];
+        for (p, s) in files {
+            for bad in [".claude/workflows".to_string(), ".claude\\workflows".to_string(), ".claude\\\\workflows".to_string(), format!(".join({word})"), format!("join(\".claude\").join({word}")] {
+                if s.contains(&bad) {
+                    out.push(format!("{p} holds {bad}"));
+                }
+            }
+            let n = s.matches(&word).count();
+            if n > 0 {
+                counted.push((p.clone(), n));
+            }
+        }
+        counted.sort();
+        let want: Vec<(String, usize)> = WORKFLOWS_WORD.iter().map(|(p, n)| (p.to_string(), *n)).collect();
+        if counted != want {
+            out.push(format!("the string {word} is pinned by file and count: {counted:?} is not {want:?}"));
+        }
+        out
+    }
+
+    #[test]
+    fn no_host_code_reads_a_repo_workflow_by_any_spelling() {
+        let files: Vec<(String, String)> = prod_sources().into_iter().filter(|(p, _)| p.starts_with("host")).collect();
+        assert!(files.len() > 60 && files.iter().any(|(p, _)| p == "host/tasks/engine.rs") && files.iter().any(|(p, _)| p == "host_proto/workflow.rs"), "the scan found the files of the host and its wire crate");
+        assert_eq!(repo_workflow_findings(&files), Vec::<String>::new());
+        // the scan fails on a fake offending line of each kind (no file is edited)
+        let join = ["\"work", "flows\""].concat();
+        for (what, line) in [
+            ("the folder in one string", "let p = repo.join(\".claude/workflows\");".to_string()),
+            ("the folder as two parts", format!("let p = repo.join(\".claude\").join({join});")),
+            ("a join of the name", format!("let p = base.join({join});")),
+            ("a Windows spelling", "let p = \"x\\\\.claude\\\\workflows\\\\a.js\";".to_string()),
+            ("a new use of the word", format!("let k = {join};")),
+        ] {
+            let mut fake = files.clone();
+            fake.push(("host/tasks/fake.rs".to_string(), line.clone()));
+            assert!(!repo_workflow_findings(&fake).is_empty(), "{what}: {line}");
+        }
+    }
+
     /// The text of function `name` in a production source: from its line to the closing brace at the same indent.
     fn body_of(files: &[(String, String)], file: &str, name: &str) -> String {
         let src = &files.iter().find(|(p, _)| p == file).unwrap_or_else(|| panic!("{file} was not found")).1;
@@ -1039,7 +1086,9 @@ mod tests {
             ("INSERT INTO wf_runs", at(&[("host/store.rs", 1)])),
             // the list of the runs the engine drives: a run enters it where it starts and where it resumes, and nowhere else
             ("wf_runs.lock().unwrap().insert(", at(&[("host/tasks/engine.rs", 2)])),
-            ("wfrun_create_linked(", at(&[("host/store.rs", 2), ("host/tasks/engine.rs", 1)])),
+            ("wfrun_create_linked(", at(&[("host/store.rs", 2)])),
+            // V2-4: the engine makes a run through `wfrun_create_in`, which `wfrun_create_linked` wraps (the use is read again inside its transaction)
+            ("wfrun_create_in(", at(&[("host/store.rs", 2), ("host/tasks/engine.rs", 1)])),
             ("execution_create_as(", at(&[("host/store.rs", 2), ("host/tasks.rs", 1)])),
         ] {
             let mut got: Vec<(String, usize)> = files.iter().map(|(p, s)| (p.clone(), s.matches(pat).count())).filter(|(_, n)| *n > 0).collect();
@@ -1064,7 +1113,7 @@ mod tests {
         assert_eq!(made, ["host/tasks/column_rules.rs"], "the rule's link is made in one place");
         let desktop: Vec<&str> = files.iter().filter(|(_, s)| s.contains("StartLink::Desktop(by)")).map(|(p, _)| p.as_str()).collect();
         assert_eq!(desktop, ["host/tasks/engine.rs"], "the Desktop's link is made in one place");
-        assert!(body_of(&files, "host/tasks/engine.rs", "wfrun_start_in").contains("(Some(_), None) => return Err(StartError::from(err(ErrorCode::Forbidden"), "an id with no link is refused");
+        assert!(body_of(&files, "host/tasks/engine.rs", "wfrun_start_in").contains("(Some(_), None, None) => return Err(StartError::from(err(ErrorCode::Forbidden"), "an id with no link is refused");
         assert!(text("host/tasks/column_rules.rs").contains("fn column_rule_fire"), "the cut kept the trigger");
         // Sec-3: the `stopped` stamp of an event is put on in one place, `reaction`; no caller writes the key itself
         assert!(body_of(&files, "host/tasks/reactions.rs", "reaction").contains("self.stamped("), "reaction stamps");
@@ -1085,7 +1134,7 @@ mod tests {
         assert!(check.find("by_hand(").unwrap() < check.find("guard_stopped(").unwrap());
         // the phone's late refusal and the stores' own
         assert_eq!(calls(&files, "api_request_approve_unless_stopped"), [("host/tasks/phone_ops.rs".to_string(), 1)]);
-        for (name, file) in [("wfrun_create_linked", "host/store.rs"), ("gate_decide", "host/store.rs"), ("gate_decide_push", "host/store.rs")] {
+        for (name, file) in [("wfrun_create_in", "host/store.rs"), ("gate_decide", "host/store.rs"), ("gate_decide_push", "host/store.rs")] {
             assert!(body_of(&files, file, name).contains("switch::refuse_in("), "fn {name} refuses a blocked by inside its transaction");
         }
         assert!(body_of(&files, "host/store/switch.rs", "refuse_in").contains("by_hand("));

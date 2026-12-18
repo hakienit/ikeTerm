@@ -148,6 +148,10 @@ pub fn need(cmd: &Command) -> Need {
         | Command::DepartmentList(_)
         | Command::DepartmentSave(_)
         | Command::DepartmentDelete(_)
+        // V2-4: the workflow uses, every one the proven Desktop's (the list too: a use holds the owner's folders)
+        | Command::WorkflowUseList(_)
+        | Command::WorkflowUseSave(_)
+        | Command::WorkflowUseDelete(_)
         | Command::AuditList(_)
         | Command::AuditVerify(_) => Need::Desktop,
     }

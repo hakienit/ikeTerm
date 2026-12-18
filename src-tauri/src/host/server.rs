@@ -351,6 +351,7 @@ impl Server {
                         CAP_AGENT_DEFS.to_string(),
                         CAP_MONITOR_RULE_HASH.to_string(),
                         CAP_TEAMS.to_string(),
+                        CAP_WORKFLOW_USES.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -523,7 +524,7 @@ impl Server {
             Command::ExtensionRemove(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.extension_remove(&a.id))).map(|_| Empty {})),
             Command::FrameworkImport(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.framework_import(&a)))),
             // a start that names a Việc: only a connection that proved an accepted Desktop key, and the key is the decider of the link (V1-5)
-            Command::WfRunStart(a) if a.item.is_some() => match self.item_off(out, id, key, name, move |t, d| t.wfrun_start_item(&a, d).map(|run| WfRunOk { run })) {
+            Command::WfRunStart(a) if a.item.is_some() || a.workflow_use.is_some() => match self.item_off(out, id, key, name, move |t, d| t.wfrun_start_item(&a, d).map(|run| WfRunOk { run })) {
                 None => return,
                 Some(r) => r,
             },
@@ -747,6 +748,19 @@ impl Server {
                 Some(r) => r,
             },
             Command::DepartmentDelete(a) => match self.item_off(out, id, key, name, move |t, d| t.department_delete(&a, d).map(|_| Empty {})) {
+                None => return,
+                Some(r) => r,
+            },
+            // V2-4: the workflow uses, the proven Desktop only (the list too: a use holds the owner's folders); a save may wait on the key store
+            Command::WorkflowUseList(_) => match self.item_off(out, id, key, name, move |t, d| t.workflow_use_list(d)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::WorkflowUseSave(a) => match self.item_off(out, id, key, name, move |t, d| t.workflow_use_save(&a, d).map(|workflow_use| WorkflowUseOk { workflow_use })) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::WorkflowUseDelete(a) => match self.item_off(out, id, key, name, move |t, d| t.workflow_use_delete(&a, d).map(|_| Empty {})) {
                 None => return,
                 Some(r) => r,
             },

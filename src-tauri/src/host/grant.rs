@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// A Grant is carried by every `task.get`: it is kept small.
 const GRANT_MAX_BYTES: usize = 4096;
-const LIST_MAX: usize = 32;
+pub(in crate::host) const LIST_MAX: usize = 32;
 const WORD_MAX: usize = 128;
 
 /// What a run is allowed after the Grant is applied: what the host gives the adapter.

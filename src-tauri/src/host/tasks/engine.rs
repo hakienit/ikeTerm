@@ -214,7 +214,10 @@ impl Tasks {
     /// run's root to the Việc in one command (see `wfrun_start_in`). One non-test caller, the `wfrun.start` arm of `server.rs` (a scan test holds it).
     pub fn wfrun_start_item(&self, a: &WfRunStart, by: &ItemDecider) -> Result<WorkflowRun, ErrorBody> {
         self.item_check(by, false)?;
-        super::items::id_ok(a.item.as_deref().unwrap_or(""))?;
+        // a start of a use only (V2-4) has no Việc: the one `match` of `wfrun_start_in` decides what a start with neither is, and this reads no use
+        if let Some(i) = &a.item {
+            super::items::id_ok(i)?;
+        }
         self.wfrun_start_in(a, &Decider::by(by.by()), None, Some(StartLink::Desktop(by)), None).map_err(ErrorBody::from)
     }
 
@@ -224,12 +227,25 @@ impl Tasks {
     /// `bound` is the content a monitor rule was approved on (V2-1, AC36): the run is refused unless the workflow and roles it is built from hash to it,
     /// as a column rule's link is (its own content); every other start passes none.
     pub(super) fn wfrun_start_in(&self, a: &WfRunStart, by: &Decider, signer: Option<crate::host::audit::Signer>, link: Option<StartLink<'_>>, bound: Option<&str>) -> Result<WorkflowRun, StartError> {
-        let item = match (a.item.as_deref(), link.as_ref()) {
-            (None, None) => None,
-            (Some(i), Some(StartLink::Rule(r))) if r.expect().item != i => return Err(StartError::from(err(ErrorCode::Forbidden, crate::lang::tr("quy tắc cột chỉ giao Việc đã kích hoạt nó", "a column rule gives only the Việc that triggered it")))),
-            (Some(i), Some(l)) => Some((i, l)),
-            (Some(_), None) => return Err(StartError::from(err(ErrorCode::Forbidden, crate::lang::tr("chỉ Desktop đã được chấp nhận mới giao được Việc", "only an accepted Desktop may give a Việc")))),
-            (None, Some(_)) => return Err(StartError::from(bad("a start that links names a Việc"))),
+        // The one place a use is decided (V2-4, 18.1 decisions 3 and 4): every caller but the proven Desktop meets the one refusal, and the check of the
+        // use comes before the fence and the audit key, so a refused use start asks no key store and writes nothing.
+        let (item, pin) = match (a.item.as_deref(), a.workflow_use.as_deref(), link.as_ref()) {
+            (None, None, None) => (None, None),
+            (Some(i), None, Some(StartLink::Rule(r))) if r.expect().item != i => return Err(StartError::from(err(ErrorCode::Forbidden, crate::lang::tr("quy tắc cột chỉ giao Việc đã kích hoạt nó", "a column rule gives only the Việc that triggered it")))),
+            (Some(i), None, Some(l)) => (Some((i, l)), None),
+            (Some(_), None, None) => return Err(StartError::from(err(ErrorCode::Forbidden, crate::lang::tr("chỉ Desktop đã được chấp nhận mới giao được Việc", "only an accepted Desktop may give a Việc")))),
+            (None, None, Some(_)) => return Err(StartError::from(bad("a start that links names a Việc or a use"))),
+            (i, Some(u), Some(l @ StartLink::Desktop(_))) => (i.map(|i| (i, l)), Some(self.use_start_check(u, a)?)),
+            (_, Some(_), _) => return Err(StartError::from(err(ErrorCode::Forbidden, crate::lang::tr("chỉ Desktop đã được chấp nhận mới chạy được từ một cách dùng quy trình", "only an accepted Desktop may start from a use")))),
+        };
+        // the run works in the canonical spelling the filter checked, and its Grant holds the canonical `dirs` (decision 7)
+        let pinned;
+        let a = match &pin {
+            Some(p) => {
+                pinned = WfRunStart { cwd: p.cwd.clone(), grant: a.grant.clone().map(|g| Grant { dirs: p.dirs.clone(), ..g }), ..a.clone() };
+                &pinned
+            }
+            None => a,
         };
         self.refuse_unattended(&by.by, "workflow run")?;
         // The record's key, after the fence check and before anything is made (docs/v1-2-audit-spec.md 9.9): a start is refused while the record
@@ -300,7 +316,12 @@ impl Tasks {
                 }
                 self.item_start_gate(i).map_err(|_| err(ErrorCode::Exists, crate::host::store::RULE_GATE))?;
             }
-            None => {}
+            // a use with no Việc: a key removed while this waited does not write either (S4)
+            None => {
+                if let Some(StartLink::Desktop(d)) = link.as_ref() {
+                    self.item_check(d, false)?;
+                }
+            }
         }
         let what = if ticket.is_empty() { job.lines().next().unwrap_or("").trim() } else { ticket };
         let title = cut_text(&format!("{}: {what}", workflow.name), 200);
@@ -360,11 +381,15 @@ impl Tasks {
             // the link is the rule's: its `by` is `rule:<id>` and its decider id the rule id
             StartLink::Rule(r) => crate::host::store::RunItemLink { item: i, by: &by.by, decider_id: &r.expect().rule, rule: Some(r.expect()) },
         });
-        let run = match self.store.wfrun_create_linked(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }, link_row.as_ref(), &defs, &signer) {
+        let run = match self.store.wfrun_create_in(&crate::host::store::NewRun { workflow_id: &workflow.id, name: &workflow.name, snapshot: &snapshot, task_id: &root.id, ticket, decided_by: &by.by, origin: by.origin.as_deref(), settings: &settings, stages: &stages }, link_row.as_ref(), &defs, pin.as_ref().map(|p| (p.id.as_str(), p.version)), &signer) {
             Ok(r) => r,
             Err(e) => {
                 drop(held.take());
                 let _ = self.cancel_task(&root.id);
+                // a use that was saved or deleted between the check and the run's transaction: the root is cancelled, nothing else is made (AC135)
+                if e == crate::host::store::workflow_uses::USE_CHANGED {
+                    return Err(StartError::from(err(ErrorCode::Exists, crate::lang::tr("cách dùng quy trình đã đổi; hãy xem lại", "the use changed; look again"))));
+                }
                 // a definition that changed between the read and the run's transaction: the root is made and is cancelled, as every refusal there is
                 if e == crate::host::store::DEF_CHANGED {
                     return Err(self.def_refusal(&Refusal::changed(None), &workflow.id, &by.by));

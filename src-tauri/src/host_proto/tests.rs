@@ -404,6 +404,9 @@ fn the_task_commands_have_the_wire_shape_of_the_spec_and_come_back_equal() {
             Command::RuntimeEvent(RuntimeEventArgs { execution: "ex-1".into(), event: "Notification".into(), session_id: Some("s".into()), notification_type: Some("idle_prompt".into()) }),
             json!({ "cmd": "runtime.event", "args": { "execution": "ex-1", "event": "Notification", "sessionId": "s", "notificationType": "idle_prompt" } }),
         ),
+        // V2-4 (AC145): the three use commands, and a start that names a use
+        (Command::WorkflowUseList(Empty {}), json!({ "cmd": "workflow_use.list", "args": {} })),
+        (Command::WorkflowUseDelete(RecordDelete { id: "wu-0123456789ab".into(), version: 3 }), json!({ "cmd": "workflow_use.delete", "args": { "id": "wu-0123456789ab", "version": 3 } })),
     ];
     for (cmd, expected) in cases {
         let frame = req(7, cmd);
@@ -675,6 +678,9 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         decided_by: "desktop".into(),
         origin: None,
         end_reason: None,
+        workflow_use: None,
+        department: None,
+        team: None,
         trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
         settings: Some(RunSettings { model: Some("haiku".into()), effort: Some("low".into()), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), ..Default::default() }),
         progress: Some(RunProgress { done: 0, total: 1 }),
@@ -1537,6 +1543,63 @@ fn the_six_team_and_department_commands_have_their_wire_names_and_round_trip() {
     }
     assert_eq!(wire(&req(2, Command::TeamDelete(del)))["args"], json!({ "id": "tm-1", "version": 3 }));
     assert_eq!(wire(&req(3, Command::TeamSave(team_save())))["args"]["members"], json!(["dev", "qa"]));
+}
+
+/// V2-4 (AC139 c, AC145): the three use commands have their wire names and come back equal; none of the names is a start or a run, and `Command` has no
+/// other variant of the family (the source is counted).
+#[test]
+fn the_three_use_commands_have_their_wire_names_round_trip_and_none_is_a_start() {
+    let del = RecordDelete { id: "wu-0123456789ab".into(), version: 3 };
+    let names = ["workflow_use.list", "workflow_use.save", "workflow_use.delete"];
+    for (c, name) in [(Command::WorkflowUseList(Empty {}), names[0]), (Command::WorkflowUseSave(use_save()), names[1]), (Command::WorkflowUseDelete(del.clone()), names[2])] {
+        assert_eq!(wire(&req(1, c.clone()))["cmd"], name);
+        roundtrip(req(1, c));
+    }
+    assert_eq!(wire(&req(2, Command::WorkflowUseDelete(del)))["args"], json!({ "id": "wu-0123456789ab", "version": 3 }));
+    assert!(names.iter().all(|n| !n.contains("start") && !n.contains("run")), "no use command is a start");
+    let msg = include_str!("msg.rs");
+    assert_eq!(msg.matches("#[serde(rename = \"workflow_use.").count(), 3, "Command gains only these three variants of the family");
+    assert_eq!(msg.matches("CAP_WORKFLOW_USES").count(), 1, "one cap");
+}
+
+/// V2-4 (AC117 r, AC131, AC145): `WfRunStart` has the optional key `workflowUse`: a well-typed one decodes and round-trips, one of the wrong type fails,
+/// a start with none encodes no such key; and `WorkflowRun` has three optional keys that are skipped when empty and read back when there.
+#[test]
+fn a_start_names_a_use_by_workflow_use_and_a_run_says_it_in_three_optional_keys() {
+    let base = json!({ "workflow": "wf-1", "task": "t", "cwd": "/r" });
+    let none: WfRunStart = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(none.workflow_use, None);
+    assert!(serde_json::to_value(&none).unwrap().get("workflowUse").is_none(), "a start with no use encodes no key");
+    let mut with = base.clone();
+    with["workflowUse"] = json!("wu-0123456789ab");
+    let a: WfRunStart = serde_json::from_value(with.clone()).unwrap();
+    assert_eq!(a.workflow_use.as_deref(), Some("wu-0123456789ab"));
+    let back = serde_json::to_value(&a).unwrap();
+    assert_eq!(back["workflowUse"], "wu-0123456789ab");
+    assert_eq!(serde_json::from_value::<WfRunStart>(back).unwrap(), a, "it comes back as it went in");
+    let c = Command::WfRunStart(a);
+    assert_eq!(wire(&req(1, c.clone()))["args"]["workflowUse"], "wu-0123456789ab");
+    roundtrip(req(1, c));
+    for bad in [json!(3), json!([]), json!({}), json!(true)] {
+        let mut x = base.clone();
+        x["workflowUse"] = bad;
+        assert!(serde_json::from_value::<WfRunStart>(x).is_err(), "a use of the wrong type");
+    }
+    let run = |v: serde_json::Value| -> WorkflowRun {
+        let mut r = json!({ "id": "wr-1", "workflowId": "wf-1", "name": "n", "taskId": "tk-1", "state": "running", "ticket": "", "createdAt": "t", "decidedBy": "desktop", "stages": [] });
+        for (k, x) in v.as_object().unwrap() {
+            r[k] = x.clone();
+        }
+        serde_json::from_value(r).unwrap()
+    };
+    let plain = run(json!({}));
+    assert_eq!((plain.workflow_use.clone(), plain.department.clone(), plain.team.clone()), (None, None, None), "a run from before reads as none");
+    let w = serde_json::to_value(&plain).unwrap();
+    assert!(["workflowUse", "department", "team"].iter().all(|k| w.get(k).is_none()), "skipped when empty");
+    let used = run(json!({ "workflowUse": "wu-1", "department": "dp-1", "team": "tm-1" }));
+    assert_eq!((used.workflow_use.as_deref(), used.department.as_deref(), used.team.as_deref()), (Some("wu-1"), Some("dp-1"), Some("tm-1")));
+    let w = serde_json::to_value(&used).unwrap();
+    assert_eq!((w["workflowUse"].as_str(), w["department"].as_str(), w["team"].as_str()), (Some("wu-1"), Some("dp-1"), Some("tm-1")));
 }
 
 fn use_save() -> WorkflowUseSave {

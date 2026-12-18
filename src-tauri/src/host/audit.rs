@@ -31,6 +31,7 @@ pub const DECISION_KINDS: &[&str] = &[
     "automatic.stopped", "automatic.rearmed", "monitor.rule_voided", "column_rule.approved", "column_rule.disabled", "column_rule.deleted", "column_rule.voided",
     "agent_def.saved", "agent_def.widened", "agent_def.available", "agent_def.paused", "agent_def.terminated", "agent_def.deleted", "agent_def.run",
     "team.saved", "team.deleted", "department.saved", "department.deleted",
+    "workflow_use.saved", "workflow_use.deleted",
 ];
 const KEY_KINDS: &[&str] = &["key.created", "key.renewed", "audit.restarted", "audit.unvouched"];
 pub const CHECKPOINT: &str = "audit.checkpoint";
@@ -263,7 +264,7 @@ pub enum Class {
 /// signer's callers, by the insert and by verify.
 pub fn stop_class(kind: &str, outcome: Option<&str>) -> bool {
     match kind {
-        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" | "agent_def.saved" | "agent_def.paused" | "agent_def.terminated" | "agent_def.deleted" | "team.saved" | "team.deleted" | "department.saved" | "department.deleted" => true,
+        "item.cancelled" | "item.blocked" | "item.unblocked" | "item.unlinked" | "plan.rejected" | "plan.cancelled" | "wfrun.cancelled" | "automatic.stopped" | "monitor.rule_voided" | "column_rule.disabled" | "column_rule.deleted" | "column_rule.voided" | "agent_def.saved" | "agent_def.paused" | "agent_def.terminated" | "agent_def.deleted" | "team.saved" | "team.deleted" | "department.saved" | "department.deleted" | "workflow_use.saved" | "workflow_use.deleted" => true,
         "gate.decided" => outcome == Some("rejected"),
         "wfrun.stage_done" => outcome == Some("failed"),
         _ => false,
@@ -1353,6 +1354,17 @@ mod tests {
             assert!(stop_class(k, None) && stop_class(k, Some("abc")), "{k}");
         }
         assert!(!stop_class("team.widened", None) && !stop_class("team", None) && !stop_class("department.approved", None), "no other kind of the families is a stop");
+    }
+
+    /// V2-4 (IKE-340, 18.6, AC143): the two kinds of the workflow use are decisions of the closing class: a use only narrows a start a person can make
+    /// without it, so an unusable key never refuses a change. A later step that lets a use open power adds a new kind that is not a stop.
+    #[test]
+    fn the_workflow_use_kinds_are_decision_kinds_and_both_are_stop_class() {
+        for k in ["workflow_use.saved", "workflow_use.deleted"] {
+            assert!(DECISION_KINDS.contains(&k), "{k}");
+            assert!(stop_class(k, None) && stop_class(k, Some("abc")), "{k}");
+        }
+        assert!(!stop_class("workflow_use.run", None) && !stop_class("workflow_use", None), "no other kind of the family is a stop");
     }
 
     #[test]

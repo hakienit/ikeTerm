@@ -7,6 +7,7 @@ use super::audit::AuditList;
 use super::column_rule::{ColumnRule, ColumnRuleApprove, ColumnRuleList};
 use super::item::{ItemBlock, ItemClose, ItemCreate, ItemEdit, ItemEvents, ItemGet, ItemLink, ItemList, ItemMove, ItemUnlink};
 use super::team::{DepartmentSave, RecordDelete, TeamSave};
+use super::workflow_use::WorkflowUseSave;
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
 use super::workflow::{EvalStatsArgs, ExtInstall, HostLoadArgs, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
@@ -298,6 +299,15 @@ pub enum Command {
     DepartmentSave(DepartmentSave),
     #[serde(rename = "department.delete")]
     DepartmentDelete(RecordDelete),
+    /// The workflow use of a department (V2-4, cap "workflow_uses"), Desktop only: a record that links a department (and an Đội) to an ikeTerm workflow
+    /// with the folders the owner approved, or to a repo's own workflow as a label. `save` with version 0 and no id creates; any other save names the id
+    /// and the version the client saw. They start nothing: a run from a use is `wfrun.start` with `workflowUse`.
+    #[serde(rename = "workflow_use.list")]
+    WorkflowUseList(Empty),
+    #[serde(rename = "workflow_use.save")]
+    WorkflowUseSave(WorkflowUseSave),
+    #[serde(rename = "workflow_use.delete")]
+    WorkflowUseDelete(RecordDelete),
     /// Where this host keeps its tokens, and the two things the owner may do about it (cap "secrets", IKE-276), the Desktop only.
     #[serde(rename = "secrets.store")]
     SecretStore(SecretStoreArgs),
@@ -519,7 +529,7 @@ pub const CAP_AGENT_DEFS: &str = "agent_defs";
 pub const CAP_MONITOR_RULE_HASH: &str = "monitor_rule_hash";
 /// `team.*` and `department.*` (V2-3): the Đội and the department records. Listed in `hello` only by a host that has the commands.
 pub const CAP_TEAMS: &str = "teams";
-/// `workflow_use.*` and the `workflowUse` argument of `wfrun.start` (V2-4): the workflow use of a department. Not listed in `hello` until the commands exist.
+/// `workflow_use.*` and the `workflowUse` argument of `wfrun.start` (V2-4): the workflow use of a department.
 pub const CAP_WORKFLOW_USES: &str = "workflow_uses";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";

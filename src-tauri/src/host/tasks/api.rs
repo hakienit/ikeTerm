@@ -484,6 +484,10 @@ impl Tasks {
         if a.run.as_ref().is_some_and(|r| r.item.is_some()) {
             return Err(err(ErrorCode::InvalidArgs, crate::lang::tr("một yêu cầu không mang Việc", "a request does not carry a Việc")));
         }
+        // nor a workflow use (V2-4): refused with `Forbidden` before the request is read, so the request stays as it was
+        if a.run.as_ref().is_some_and(|r| r.workflow_use.is_some()) {
+            return Err(err(ErrorCode::Forbidden, crate::lang::tr("chỉ Desktop đã được chấp nhận mới chạy được từ một cách dùng quy trình", "only an accepted Desktop may start from a use")));
+        }
         let r = self.api_request(&a.id)?;
         // a run runs as the user chose when approving: never on defaults nobody picked
         if r.kind == "run" && a.run.is_none() {
@@ -842,6 +846,27 @@ mod tests {
             t.wfrun_cancel(id).unwrap();
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V2-4 (AC140): a request of the queue carries no use: a body with the key fails to decode (the body type refuses a key it does not know), and a
+    /// request the Desktop approves with a use in how it runs is refused with `Forbidden` and waits as it was.
+    #[test]
+    fn a_run_request_with_a_use_in_its_body_is_refused_to_decode_and_an_approval_naming_a_use_leaves_it_waiting() {
+        let (t, _, d) = rig("runs-use");
+        t.api_enable();
+        let run = token(&t, &["run", "task"]);
+        let p = port(&t);
+        let cwd = d.to_string_lossy().to_string();
+        let body = json!({ "workflow": "wf-x", "task": "t", "cwd": cwd, "workflowUse": "wu-0123456789ab" });
+        assert_eq!(call(p, "POST", "/v1/runs", Some(&run), Some(body)).0, 400);
+        assert!(t.store.api_requests(None).unwrap().is_empty(), "nothing was queued");
+        let (st, queued) = call(p, "POST", "/v1/tasks", Some(&run), Some(json!({ "title": "x", "prompt": "p", "cwd": cwd })));
+        assert_eq!(st, 202);
+        let id = queued["request"]["id"].as_str().unwrap().to_string();
+        let how = WfRunStart { workflow: "w".into(), task: "t".into(), cwd: cwd.clone(), workflow_use: Some("wu-0123456789ab".into()), ..Default::default() };
+        let refused = t.api_request_approve(&ApiRequestApprove { id: id.clone(), run: Some(how) }, CLIENT_DESKTOP).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Forbidden);
+        assert_eq!(t.store.api_request(&id).unwrap().unwrap().state, "pending", "it still waits");
     }
 
     #[test]

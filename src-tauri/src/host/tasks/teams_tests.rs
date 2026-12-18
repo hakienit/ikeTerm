@@ -280,7 +280,11 @@ fn a_store_made_by_the_code_before_comes_up_with_empty_lists_and_both_commands_a
     assert_eq!(r.t.team_list(&r.desk).unwrap(), TeamsOk { teams: vec![], unreadable: vec![] });
     assert_eq!(r.t.department_list(&r.desk).unwrap(), DepartmentsOk { departments: vec![], unreadable: vec![] });
     assert_eq!(dump(&r, "wf_roles"), "dev|{\"id\":\"dev\"}|x|", "the earlier row is as it was");
-    assert_eq!(dump(&r, "store_floor").lines().last(), Some("35|35|"), "the floor is the step's own number");
+    // the store of 34 steps is taken up by this build through every later step (V2-4 added 36): step 35 records its own floor
+    assert!(dump(&r, "store_floor").lines().any(|l| l == "35|35|"), "the floor is the step's own number");
+    // and the floor row is the newest one: the highest floor of the store is the step count of this build (36, V2-4), so the guard is no weaker
+    let top = r.t.store.conn_for_tests().query_row("SELECT MAX(floor) FROM store_floor", [], |x| x.get::<_, i64>(0)).unwrap();
+    assert_eq!(top as usize, crate::host::store::migrations().len(), "the newest floor is the step count");
     let old = Store::open_steps(&d, &crate::host::store::migrations()[..34]).err().expect("a host that does not know step 35 is refused");
     assert!(old.contains("newer"), "{old}");
 }

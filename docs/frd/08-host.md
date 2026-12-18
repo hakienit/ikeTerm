@@ -27,6 +27,7 @@ Trong phạm vi:
 - Bản ghi định nghĩa agent: ba lệnh `agent_def.*`, bước kho 33, chưa có lần chạy nào bị giới hạn theo bản ghi (FR-H13).
 - Thi hành định nghĩa agent: mỗi lần chạy ghi định nghĩa và phiên bản, chỉ Sẵn sàng mới chạy, kiểm trần so đúng chữ, bước kho 34 (FR-H14).
 - Bản ghi Đội và phòng ban: sáu lệnh `team.*` và `department.*`, trưởng nhóm chỉ đề xuất, bước kho 35 (FR-H15).
+- Cách dùng quy trình của phòng ban: ba lệnh `workflow_use.*`, thư mục đã duyệt chỉ để thu hẹp, bước kho 36 (FR-H16).
 
 Ngoài phạm vi:
 
@@ -542,6 +543,17 @@ Spec: `docs/v2-agent-definitions-spec.md` mục 15 (AC78 đến AC114) và 16. `
 - Trưởng nhóm chỉ đề xuất: không lệnh nào nhận trưởng nhóm làm người quyết định; một phép quét trong test giữ điều đó.
 - Mỗi thay đổi ghi sự kiện (`team.saved`, `team.deleted`, `department.saved`, `department.deleted`) và một dòng kiểm toán loại đóng, chỉ mang mã, phiên bản và người quyết định, không bao giờ chữ của bản ghi.
 - Lớp chuyển tiếp Tauri (`host_team_*`, `host_department_*`): trả `host_too_old` mà không gửi khung khi host không có năng lực `teams`.
+
+### FR-H16. Cách dùng quy trình của phòng ban (V2-4, IKE-340)
+
+Spec: `docs/v2-agent-definitions-spec.md` mục 17 (AC115 đến AC152) và 18. `PROTO` vẫn là 1; không thêm mã lỗi. V2-4 chỉ có phía host: không có màn hình, không có người gọi ở Desktop (V2-6 đến V2-9).
+
+- Ba lệnh dưới năng lực `workflow_uses`, chỉ Desktop đã chứng minh: `workflow_use.list`, `workflow_use.save`, `workflow_use.delete`. Bước kho 36 thêm bảng cách dùng và ba cột trống trên lần chạy quy trình (mã cách dùng, phòng ban, Đội), nâng sàn lên 36 (một chiều).
+- Một cách dùng nối một phòng ban với một quy trình: quy trình của ikeTerm (kèm các thư mục đã duyệt) hoặc quy trình riêng của một repo (chỉ là nhãn: mã repo và tên tệp). Host không bao giờ khởi chạy hay đọc quy trình của repo, và ikeTerm không bao giờ ghi vào `.claude/` của repo.
+- Thư mục đã duyệt chỉ để thu hẹp: lưu đúng thư mục đã nhập (đường dẫn thật của nó, không nới ra cả repo); một lần chạy từ cách dùng bị từ chối nếu thư mục chạy hoặc bất kỳ thư mục cấp thêm nào nằm ngoài các thư mục đã duyệt (so từng thành phần đường dẫn, không theo mã repo, không theo liên kết đi ra ngoài). Không cấp thêm quyền hay thư mục nào.
+- Chỉ người dùng Desktop đã chứng minh mới bắt đầu một lần chạy từ cách dùng, qua đường bắt đầu quy trình hiện có với một tham số tùy chọn; luật monitor, luật cột, điện thoại, trưởng nhóm và đường duyệt API không bắt đầu được. Lần chạy ghi mã cách dùng, phòng ban và Đội; xóa về sau không làm mất các mã đó.
+- Không xóa được một phòng ban hoặc Đội mà một cách dùng đang nêu tên, và không chuyển được Đội sang phòng ban khác khi đã có cách dùng gắn nó.
+- Mỗi thay đổi ghi sự kiện (`workflow_use.saved`, `workflow_use.deleted`) và một dòng kiểm toán loại đóng, chỉ mang mã, phiên bản, phòng ban và người quyết định, không bao giờ thư mục hay tên tệp.
 
 ## Giới hạn
 

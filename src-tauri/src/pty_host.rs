@@ -117,6 +117,15 @@ fn not_local() -> HostError {
     host_error("not_local", crate::lang::tr("Việc chỉ có trên host của máy này", "Việc are kept by this machine's host only"))
 }
 
+/// The words of a refused `api.request_approve` whose run names a workflow use (V2-4): a host with `teams` and no `workflow_uses` would drop the link on
+/// the new key, and the host's own `Forbidden` says the same.
+fn request_no_use() -> String {
+    crate::lang::tr(
+        "một yêu cầu không mang cách dùng quy trình; hãy chạy từ cách dùng ở Desktop",
+        "a request does not carry a workflow use; start from the use at the Desktop",
+    )
+}
+
 /// What a refused `api.request_approve` says when its run names a Việc (the host's words).
 fn request_no_viec() -> String {
     crate::lang::tr("một yêu cầu không mang Việc", "a request does not carry a Việc")
@@ -551,6 +560,10 @@ impl LinkCore {
         if a.run.as_ref().is_some_and(|r| r.item.is_some()) {
             return Err(request_no_viec());
         }
+        // nor a workflow use (V2-4): refused here, with no frame, whatever the host lists
+        if a.run.as_ref().is_some_and(|r| r.workflow_use.is_some()) {
+            return Err(request_no_use());
+        }
         let client = self.queued()?;
         if let Some(run) = &a.run {
             self.runtime_known(run.runtime.as_deref().unwrap_or("claude"))?;
@@ -611,6 +624,11 @@ impl LinkCore {
                     crate::lang::tr(
                         "host này chưa có định nghĩa agent; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
                         "this host has no agent definitions yet; stop the terminals and open ikeTerm again to run a new host",
+                    )
+                } else if cap == CAP_WORKFLOW_USES {
+                    crate::lang::tr(
+                        "host này chưa có cách dùng quy trình; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                        "this host has no workflow uses yet; stop the terminals and open ikeTerm again to run a new host",
                     )
                 } else if cap == CAP_TEAMS {
                     crate::lang::tr(
@@ -720,6 +738,17 @@ impl LinkCore {
     }
     pub fn department_delete(&self, a: RecordDelete) -> Result<(), HostError> {
         self.viec::<Empty>(CAP_TEAMS, Command::DepartmentDelete(a)).map(|_| ())
+    }
+    /// The workflow uses of a department (V2-4, no Desktop caller before V2-7). The three answer `host_too_old` on a host without the cap
+    /// `workflow_uses`, with no frame sent (a host with `teams` and no uses would drop the link on the new command), and `not_local` for a remote host.
+    pub fn workflow_use_list(&self) -> Result<WorkflowUsesOk, HostError> {
+        self.viec(CAP_WORKFLOW_USES, Command::WorkflowUseList(Empty {}))
+    }
+    pub fn workflow_use_save(&self, a: WorkflowUseSave) -> Result<WorkflowUseOk, HostError> {
+        self.viec(CAP_WORKFLOW_USES, Command::WorkflowUseSave(a))
+    }
+    pub fn workflow_use_delete(&self, a: RecordDelete) -> Result<(), HostError> {
+        self.viec::<Empty>(CAP_WORKFLOW_USES, Command::WorkflowUseDelete(a)).map(|_| ())
     }
     pub fn audit_list(&self, a: crate::host_proto::audit::AuditList) -> Result<crate::host_proto::audit::AuditListOk, HostError> {
         self.viec(CAP_AUDIT, Command::AuditList(a))
@@ -881,6 +910,11 @@ impl LinkCore {
 
     /// Starts a workflow; the host takes the start from this link only (it said `desktop`). The runtime the steps run on must be one the host has.
     pub fn wfrun_start(&self, mut a: WfRunStart) -> Result<WorkflowRun, String> {
+        // a workflow use (V2-4) goes to this machine's host only, and only to one that lists `workflow_uses`: a host that does not would silently
+        // drop the field or refuse the frame, so the words are the app's and no frame goes out
+        if a.workflow_use.is_some() {
+            self.viec_ready(CAP_WORKFLOW_USES).map_err(|e| e.message)?;
+        }
         // a Việc id (V1-5) goes to this machine's host only, and only to one that knows the field; a host that does not refuses the whole start
         if a.item.is_some() {
             if self.remote() {
@@ -2189,6 +2223,19 @@ pub fn host_agent_def_save(link: State<HostLink>, host_id: Option<String>, args:
 pub fn host_agent_def_move(link: State<HostLink>, host_id: Option<String>, args: AgentDefMove) -> Result<AgentDefOk, HostError> {
     local(&link, host_id.as_deref())?.agent_def_move(args)
 }
+// ---- The workflow uses of a department (V2-4): this machine's host only, the cap first. No screen calls them yet.
+#[tauri::command(async)]
+pub fn host_workflow_use_list(link: State<HostLink>, host_id: Option<String>) -> Result<WorkflowUsesOk, HostError> {
+    local(&link, host_id.as_deref())?.workflow_use_list()
+}
+#[tauri::command(async)]
+pub fn host_workflow_use_save(link: State<HostLink>, host_id: Option<String>, args: WorkflowUseSave) -> Result<WorkflowUseOk, HostError> {
+    local(&link, host_id.as_deref())?.workflow_use_save(args)
+}
+#[tauri::command(async)]
+pub fn host_workflow_use_delete(link: State<HostLink>, host_id: Option<String>, args: RecordDelete) -> Result<(), HostError> {
+    local(&link, host_id.as_deref())?.workflow_use_delete(args)
+}
 // ---- Đội and departments (V2-3): this machine's host only, the cap first. No screen calls them yet.
 #[tauri::command(async)]
 pub fn host_team_list(link: State<HostLink>, host_id: Option<String>) -> Result<TeamsOk, HostError> {
@@ -2889,6 +2936,13 @@ mod tests {
         assert_eq!(core.department_list().unwrap_err().code, "host_too_old");
         assert_eq!(core.department_save(dept).unwrap_err().code, "host_too_old");
         assert_eq!(core.department_delete(del).unwrap_err().code, "host_too_old");
+        // V2-4 (AC148): the three use forwards and a start that names a use say `host_too_old` too, no frame goes out, and the link stays up
+        let used = WfRunStart { workflow: "w".into(), task: "t".into(), cwd: "/x".into(), workflow_use: Some("wu-0123456789ab".into()), ..Default::default() };
+        assert_eq!(core.workflow_use_list().unwrap_err().code, "host_too_old");
+        assert_eq!(core.workflow_use_save(use_save_for_tests()).unwrap_err().code, "host_too_old");
+        assert_eq!(core.workflow_use_delete(RecordDelete { id: "wu-0123456789ab".into(), version: 1 }).unwrap_err().code, "host_too_old");
+        let why = core.wfrun_start(used).unwrap_err();
+        assert!(why.contains("cách dùng quy trình") || why.contains("workflow uses"), "{why}");
         assert!(core.monitor_rule_approve("hm-1", Some("abc".into())).is_err(), "a host with no monitors is refused in words");
         core.write("old-1", "y").unwrap();
         let st = core.desktop_status(Some(&d));
@@ -2901,7 +2955,7 @@ mod tests {
             assert!(heard.iter().any(|h| h == name), "{name} not sent: {heard:?}");
         }
         assert!(!heard.iter().any(|h| h == "wfrun.start"), "{heard:?}");
-        assert!(!heard.iter().any(|h| h.starts_with("agent_def.") || h.starts_with("team.") || h.starts_with("department.") || h == "monitor.rule_approve"), "{heard:?}");
+        assert!(!heard.iter().any(|h| h.starts_with("agent_def.") || h.starts_with("team.") || h.starts_with("department.") || h.starts_with("workflow_use.") || h == "monitor.rule_approve"), "{heard:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
     // ---- the Việc commands through the link (IKE-308) ----
@@ -3389,6 +3443,10 @@ mod tests {
         TeamSave { id: String::new(), version: 0, name: "Core".into(), description: String::new(), lead: "dev".into(), members: vec!["dev".into()], repos: vec![], department: None }
     }
 
+    fn use_save_for_tests() -> WorkflowUseSave {
+        WorkflowUseSave { department: "dp-0123456789ab".into(), workflow: Some("wf-1".into()), folders: vec!["/r/a".into()], ..Default::default() }
+    }
+
     fn department_save_for_tests() -> DepartmentSave {
         DepartmentSave { id: String::new(), version: 0, name: "Eng".into(), description: String::new(), lead: "dev".into(), repos: vec![] }
     }
@@ -3463,6 +3521,103 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// V2-4 (AC147, AC148): the three use forwards and a start that names a use. Against a host that lists `workflow_uses` each sends one frame, with its
+    /// arguments untouched (a start without a use leaves the key out); against a host without the cap, one with `teams` and workflows included, each
+    /// answers `host_too_old` in the app's words with no frame; a remote host is `not_local`, with no frame. An approval of a run that names a use is
+    /// refused here whatever the host lists, and the link stays up.
+    #[test]
+    fn the_use_forwards_and_a_use_start_send_one_frame_to_a_host_with_uses_and_none_to_one_without_or_remote() {
+        let usage = |version: u32| WorkflowUse {
+            id: "wu-0123456789ab".into(),
+            version,
+            department: "dp-0123456789ab".into(),
+            team: None,
+            workflow: Some("wf-1".into()),
+            folders: vec![UseFolder { path: "/r/a".into(), repo_id: None }],
+            repo_id: None,
+            file_name: None,
+            created_at: "a".into(),
+            updated_at: "b".into(),
+            workflow_gone: false,
+        };
+        let answer = move |name: &str, _a: &Value| -> Result<Value, ErrorBody> {
+            Ok(match name {
+                "workflow_use.list" => json!({ "uses": [serde_json::to_value(usage(2)).unwrap()], "unreadable": [{ "id": "wu-9", "version": 4 }] }),
+                "workflow_use.save" => json!({ "workflowUse": serde_json::to_value(usage(1)).unwrap() }),
+                "wfrun.start" => return Err(ErrorBody { code: ErrorCode::InvalidArgs, message: "the host's own".into(), host_proto: None }),
+                _ => json!({}),
+            })
+        };
+        let start = |use_id: Option<&str>| WfRunStart { workflow: "wf-1".into(), task: "t".into(), cwd: "/x".into(), runtime: Some("claude".into()), workflow_use: use_id.map(String::from), ..Default::default() };
+        let (save, del) = (use_save_for_tests(), RecordDelete { id: "wu-0123456789ab".into(), version: 2 });
+        let caps = [CAP_TASKS, CAP_RUNTIME, CAP_WORKFLOWS, CAP_QUEUE, CAP_WORK_ITEMS, CAP_AGENT_DEFS, CAP_TEAMS, CAP_WORKFLOW_USES];
+        let linked = |d: &std::path::Path| {
+            let mut client = HostClient::connect(d).unwrap();
+            client.hello.runtimes = vec!["claude".into()];
+            LinkCore::start(client, Arc::new(Page::default()), false)
+        };
+        let (d, heard) = fake_host("v24-new", &caps, answer);
+        let core = linked(&d);
+        let sent: Mutex<usize> = Mutex::new(heard.lock().unwrap().len());
+        let once = |name: &str, args: Value| {
+            let mut n = sent.lock().unwrap();
+            *n += 1;
+            let h = heard.lock().unwrap();
+            assert_eq!(h.len(), *n, "one frame for each call: {h:?}");
+            assert_eq!(h[*n - 1], json!({ "cmd": name, "args": args }), "{name}");
+        };
+        let listed = core.workflow_use_list().unwrap();
+        assert_eq!((listed.uses.len(), listed.unreadable.clone()), (1, vec![RecordRef { id: "wu-9".into(), version: 4 }]), "the unreadable record reaches the page");
+        once("workflow_use.list", json!({}));
+        assert_eq!(core.workflow_use_save(save.clone()).unwrap().workflow_use.version, 1);
+        once("workflow_use.save", serde_json::to_value(&save).unwrap());
+        core.workflow_use_delete(del.clone()).unwrap();
+        once("workflow_use.delete", json!({ "id": "wu-0123456789ab", "version": 2 }));
+        assert_eq!(core.wfrun_start(start(Some("wu-0123456789ab"))).unwrap_err(), "the host's own");
+        once("wfrun.start", json!({ "workflow": "wf-1", "task": "t", "ticket": "", "cwd": "/x", "workflowUse": "wu-0123456789ab", "runtime": "claude", "env": {}, "envRemove": [], "agents": {}, "account": null, "grant": null, "limits": null, "maxParallel": null, "model": null, "permissions": null }));
+        // a start with no use leaves the key out, so a host that does not know it takes it
+        assert_eq!(core.wfrun_start(start(None)).unwrap_err(), "the host's own");
+        assert!(heard.lock().unwrap().last().unwrap()["args"].as_object().unwrap().get("workflowUse").is_none());
+        *sent.lock().unwrap() += 1;
+        // the approval of a run that names a use is refused here with the app's words, and no frame goes out
+        let before = heard.lock().unwrap().len();
+        let why = core.api_request_approve(ApiRequestApprove { id: "r".into(), run: Some(start(Some("wu-0123456789ab"))) }).unwrap_err();
+        assert!(why.contains("cách dùng quy trình") || why.contains("workflow use"), "{why}");
+        assert_eq!(heard.lock().unwrap().len(), before, "no frame was sent");
+        let _ = std::fs::remove_dir_all(&d);
+        // a host with workflows and teams and no `workflow_uses`: no frame, the words the Desktop shows, and the link is still up
+        let (d, heard) = fake_host("v24-old", &[CAP_TASKS, CAP_RUNTIME, CAP_WORKFLOWS, CAP_QUEUE, CAP_WORK_ITEMS, CAP_AGENT_DEFS, CAP_TEAMS], answer);
+        let old = linked(&d);
+        let base = heard.lock().unwrap().len();
+        let too_old = |e: HostError| {
+            assert_eq!(e.code, "host_too_old");
+            assert!(e.message.contains("cách dùng quy trình") || e.message.contains("workflow uses"), "{}", e.message);
+        };
+        too_old(old.workflow_use_list().unwrap_err());
+        too_old(old.workflow_use_save(save.clone()).unwrap_err());
+        too_old(old.workflow_use_delete(del.clone()).unwrap_err());
+        let why = old.wfrun_start(start(Some("wu-0123456789ab"))).unwrap_err();
+        assert!(why.contains("cách dùng quy trình") || why.contains("workflow uses"), "{why}");
+        assert_eq!(heard.lock().unwrap().len(), base, "no frame was sent");
+        // the link is up: a start with no use still reaches the host
+        assert_eq!(old.wfrun_start(start(None)).unwrap_err(), "the host's own");
+        assert_eq!(heard.lock().unwrap().len(), base + 1);
+        let _ = std::fs::remove_dir_all(&d);
+        // a remote host never gets one, whatever it lists
+        let (d, heard) = fake_host("v24-remote", &caps, answer);
+        let mut client = HostClient::connect(&d).unwrap();
+        client.hello.runtimes = vec!["claude".into()];
+        let remote = LinkCore::over(Arc::new(client), "host-2", Arc::new(Page::default()));
+        let base = heard.lock().unwrap().len();
+        assert_eq!(remote.workflow_use_list().unwrap_err().code, "not_local");
+        assert_eq!(remote.workflow_use_save(save).unwrap_err().code, "not_local");
+        assert_eq!(remote.workflow_use_delete(del).unwrap_err().code, "not_local");
+        let why = remote.wfrun_start(start(Some("wu-0123456789ab"))).unwrap_err();
+        assert!(why.contains("máy này") || why.contains("this machine"), "{why}");
+        assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// V2-2 (AC64, AC69): `monitor.rule_approve` carries `approvalHash` only to a host whose own `hello` lists `monitor_rule_hash`. An older host, a call
     /// with no hash and the id alone all send the frame an older Desktop sends; a remote host is judged by its own `hello`.
     #[test]
@@ -3503,7 +3658,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    const VIEC_COMMANDS: [&str; 28] = [
+    const VIEC_COMMANDS: [&str; 31] = [
+        "host_workflow_use_list",
+        "host_workflow_use_save",
+        "host_workflow_use_delete",
         "host_team_list",
         "host_team_save",
         "host_team_delete",
@@ -3543,6 +3701,6 @@ mod tests {
             assert!(lib.contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
             assert!(this.contains(&format!("#[tauri::command(async)]\npub fn {name}(")), "{name} is not a Tauri command");
         }
-        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 28);
+        assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 31);
     }
 }

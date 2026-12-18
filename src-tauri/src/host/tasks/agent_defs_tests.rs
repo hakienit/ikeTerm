@@ -1224,6 +1224,14 @@ fn the_new_files_name_no_start_function_because_the_module_starts_nothing_it_bui
             assert!(!text.contains(w), "{file} names {w}");
         }
     }
+    // V2-4 (AC139 b, Gate C): the files of the workflow use, and its wire types, start nothing and build no refusal of a start. The scan is a `contains`,
+    // so a doc comment that names one of these words trips it too
+    let wire = include_str!("../../host_proto/workflow_use.rs");
+    for (file, text) in [("tasks/workflow_uses.rs", &files.iter().find(|(p, _)| p == "tasks/workflow_uses.rs").expect("tasks/workflow_uses.rs").1), ("store/workflow_uses.rs", &files.iter().find(|(p, _)| p == "store/workflow_uses.rs").expect("store/workflow_uses.rs").1), ("host_proto/workflow_use.rs", &wire.to_string())] {
+        for w in ["wfrun_start", "execution_start", "launch(", "start_run", "start_terminal", "refuse_"] {
+            assert!(!text.contains(w), "{file} names {w}");
+        }
+    }
 }
 
 /// `.field` read as a field: a dot, then the word, then no call and no longer word, and no second dot before it (`..field(` is a struct update).
@@ -1238,7 +1246,7 @@ fn has_field(text: &str, field: &str) -> bool {
 #[test]
 fn nobody_reads_a_stored_only_field_in_v2_the_accessors_are_named_in_the_files_of_the_record_only() {
     let files = host_files();
-    let allowed = ["store.rs", "store/agent_defs.rs", "tasks/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs", "server.rs", "tests.rs"];
+    let allowed = ["store.rs", "store/agent_defs.rs", "tasks/agent_defs.rs", "tasks/agent_defs_tests.rs", "tasks/agent_runs_tests.rs", "tasks/teams_tests.rs", "tasks/workflow_uses_tests.rs", "server.rs", "tests.rs"];
     for (path, text) in &files {
         let hits = ["AgentNotes", "AgentDefRow", "agent_def_get", "agent_def_list"].iter().filter(|w| has_word(text, w)).count() + usize::from(has_word(text, "AgentDef"));
         if hits > 0 {
@@ -1487,14 +1495,31 @@ fn record_words() -> Vec<String> {
 }
 
 /// The files of the feature: the only ones that name its records or hold its SQL (`tasks/teams_tests.rs` and `store.rs` hold SQL too, see `sql_on_records`).
-const TEAM_FILES: [&str; 6] = ["tasks/teams.rs", "tasks/teams_tests.rs", "store/teams.rs", "server.rs", "roles.rs", "tests.rs"];
+const TEAM_FILES: [&str; 9] = [
+    "tasks/teams.rs",
+    "tasks/teams_tests.rs",
+    "store/teams.rs",
+    "server.rs",
+    "roles.rs",
+    "tests.rs",
+    // V2-4 (18.7 3): the files of the workflow use reuse the delete and unreadable-entry types of the records, and its tests make departments and Đội
+    "tasks/workflow_uses.rs",
+    "tasks/workflow_uses_tests.rs",
+    "store/workflow_uses.rs",
+];
 
 /// Whether `text` holds SQL on the two tables: any case, any run of white space (a line break too), a quoted name, and every verb that reaches a table
 /// (`from`, `join`, `into` which is `insert into`, `insert or replace into` and `replace into` alike, `update`, `table`, `on`). The name must end there.
 fn sql_on_records(text: &str) -> bool {
+    sql_on(text, &["teams", "departments"])
+}
+
+/// The same for any tables: the scan of the workflow use (V2-4) reads `workflow_uses` with it. A longer name that starts with the table's (an index
+/// `workflow_uses_one`) is not the table.
+fn sql_on(text: &str, tables: &[&str]) -> bool {
     let flat: String = text.chars().filter(|c| !matches!(c, '"' | '`' | '[' | ']' | '\\')).collect::<String>().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
     ["from", "join", "into", "update", "table", "on"].iter().any(|verb| {
-        ["teams", "departments"].iter().any(|table| {
+        tables.iter().any(|table| {
             let pat = format!("{verb} {table}");
             flat.match_indices(&pat).any(|(i, _)| !flat[i + pat.len()..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') && !flat[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_'))
         })
@@ -1518,7 +1543,7 @@ fn team_scan_findings(files: &[(String, String)]) -> Vec<String> {
         if has_field(text, &field) && !own {
             out.push(format!("{path} reads the members of an Đội"));
         }
-        if sql_on_records(text) && !["store/teams.rs", "store.rs", "tasks/teams_tests.rs"].contains(&path.as_str()) {
+        if sql_on_records(text) && !["store/teams.rs", "store.rs", "tasks/teams_tests.rs", "tasks/workflow_uses_tests.rs"].contains(&path.as_str()) {
             out.push(format!("{path} has SQL on the two tables"));
         }
         // `store.rs` holds the step and its test, which counts rows by SQL, and names no type or function of the feature
@@ -1611,4 +1636,184 @@ fn the_record_scan_of_the_team_files_finds_a_name_only_as_a_whole_word_and_sql_b
     for no in [format!("from {t}_tests"), format!("from my_{t}"), format!("{t} from here"), "from agent_defs".to_string(), format!("inton {t}")] {
         assert!(!sql_on_records(&no), "{no}");
     }
+}
+
+// ============================ V2-4: the workflow use (AC139 d, AC141) ============================
+
+/// The names of the use records and of the store functions that read or write them (18.7 1). A dot after the first letter keeps each of them from being a
+/// whole word in this file, which the scan reads too.
+fn use_words() -> Vec<String> {
+    [
+        "W.orkflowUse", "W.orkflowUseSave", "W.orkflowUsesOk", "W.orkflowUseOk", "U.seFolder", "U.seShape", "U.seField", "U.seWrite", "U.seRow", "U.sePin", "u.se_check", "u.se_save", "u.se_delete", "u.se_delete_check",
+        "u.ses_read", "u.se_start_read", "w.orkflow_use_list", "w.orkflow_use_save", "w.orkflow_use_delete",
+    ]
+    .iter()
+    .map(|w| w.replace('.', ""))
+    .collect()
+}
+
+/// The files of the feature: the only ones that name its records or hold its SQL (`store.rs` holds the step, its test and the run insert).
+const USE_FILES: [&str; 7] = ["tasks/workflow_uses.rs", "tasks/workflow_uses_tests.rs", "store/workflow_uses.rs", "server.rs", "roles.rs", "tests.rs", "tasks/engine.rs"];
+
+/// The text of a file without its test module: cut at the `#[cfg(test)]` line that is followed by `mod` or `#[path` (a `#[cfg(test)]` on a statement is kept).
+fn without_test_module(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let cut = (0..lines.len()).find(|&i| lines[i].trim() == "#[cfg(test)]" && lines.get(i + 1).is_some_and(|n| n.trim_start().starts_with("mod ") || n.trim_start().starts_with("#[path")));
+    lines[..cut.unwrap_or(lines.len())].join("\n")
+}
+
+/// How many times `text` reads `.field` as a field (the count of `has_field`).
+fn field_reads(text: &str, field: &str) -> usize {
+    let pat = format!(".{field}");
+    text.match_indices(&pat)
+        .filter(|(i, _)| {
+            let after = text[i + pat.len()..].chars().next();
+            !text[..*i].ends_with('.') && !after.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '(')
+        })
+        .count()
+}
+
+/// What the scan of the workflow use finds wrong in `files` (path under `host/`, text); empty when clean (AC141 1 to 3, AC139 d).
+fn use_scan_findings(files: &[(String, String)]) -> Vec<String> {
+    let words = use_words();
+    let mut out = Vec::new();
+    for (path, text) in files {
+        let named: Vec<&String> = words.iter().filter(|w| has_word(text, w)).collect();
+        if !named.is_empty() && !USE_FILES.contains(&path.as_str()) {
+            out.push(format!("{path} names {named:?}"));
+        }
+        // SQL on the use table: the store file, the step and its test in `store.rs`, and the tests
+        if sql_on(text, &["workflow_uses"]) && !["store/workflow_uses.rs", "store.rs", "tasks/workflow_uses_tests.rs"].contains(&path.as_str()) {
+            out.push(format!("{path} has SQL on the use table"));
+        }
+        // no decision call and no decider in the new code
+        if path == "tasks/workflow_uses.rs" || path == "store/workflow_uses.rs" {
+            for w in ["_decide(", "_approve(", "_reject(", "ItemDecider::raw(", "from_proven_key("] {
+                if text.contains(w) {
+                    out.push(format!("{path} holds {w}"));
+                }
+            }
+            if has_word(text, "Decider") {
+                out.push(format!("{path} names a Decider"));
+            }
+        }
+        // the use store reads the Đội and the department only through the functions of `store/teams.rs`
+        if path == "store/workflow_uses.rs" && sql_on_records(text) {
+            out.push(format!("{path} has SQL on the Đội or the departments"));
+        }
+        // the run path names no record of the use
+        if (["orchestrator.rs", "steprun.rs", "grant.rs", "ceiling.rs", "plan.rs"].iter().any(|f| path.ends_with(f)) || path.starts_with("runtime/")) && !named.is_empty() {
+            out.push(format!("{path} is on the run path and names {named:?}"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_use_records_are_named_read_and_written_only_by_their_own_files_and_hold_no_decision_call() {
+    let files = host_files();
+    for p in USE_FILES {
+        assert!(files.iter().any(|(f, _)| f == p), "the scan found {p}");
+    }
+    assert_eq!(use_scan_findings(&files), Vec::<String>::new());
+    let prod: Vec<(String, String)> = files.iter().filter(|(p, _)| !p.ends_with("tests.rs")).map(|(p, t)| (p.clone(), without_test_module(t))).collect();
+    // the three bridge functions have one caller file each, pinned by count (a definition is not a caller)
+    let callers = |name: &str| -> Vec<(String, usize)> {
+        let pat = format!("{name}(");
+        let one = |t: &str| t.matches(&pat).count() - t.matches(&format!("fn {pat}")).count();
+        prod.iter().map(|(p, t)| (p.clone(), one(t))).filter(|(_, n)| *n > 0).collect()
+    };
+    assert_eq!(callers("use_start_check"), [("tasks/engine.rs".to_string(), 1)], "the one use check of a start");
+    assert_eq!(callers("use_held_in"), [("store.rs".to_string(), 1)], "the re-read in the run's transaction");
+    let mut naming = callers("uses_naming");
+    naming.sort();
+    assert_eq!(naming, [("store/teams.rs".to_string(), 5)], "the guards of the Q21 deletes and moves: four commands' pre-check and write, and the move");
+    // the names of the use records are in no file of the run path and `store.rs` names none (no re-export)
+    for (path, text) in &prod {
+        if path == "store.rs" {
+            assert!(!use_words().iter().any(|w| has_word(text, w)), "store.rs names a use record");
+        }
+    }
+    // the three arms of the server hold no decision call and no decider (the one line that makes the decider, `item_off`, is the connection's)
+    let server = &files.iter().find(|(p, _)| p == "server.rs").unwrap().1;
+    let arms: Vec<&str> = server.lines().filter(|l| l.trim_start().starts_with("Command::W.orkflowUse".replace('.', "").as_str())).collect();
+    assert_eq!(arms.len(), 3, "the three arms: {arms:?}");
+    for l in arms {
+        assert!(l.contains("item_off("), "{l}");
+        for w in ["_decide(", "_approve(", "_reject(", "ItemDecider::raw(", "from_proven_key("] {
+            assert!(!l.contains(w), "{l}");
+        }
+        assert!(!has_word(l, "Decider"), "{l}");
+    }
+    // the production counts of the deciders are what they were before this step (a use start makes no decider of its own)
+    let count = |pat: &str| -> usize { prod.iter().map(|(_, t)| t.matches(pat).count()).sum() };
+    let (by, lit) = (count("Decider::by("), count("Decider {"));
+    assert!(by > 0 && lit > 0, "the counts were read: {by} {lit}");
+    let engine = &prod.iter().find(|(p, _)| p == "tasks/engine.rs").unwrap().1;
+    assert_eq!((engine.matches("Decider::by(").count(), engine.matches("Decider {").count()), (2, 1), "engine.rs makes the deciders it made before: a use start makes none");
+}
+
+/// The scan is only worth its name if it fails on an offending line: each case feeds it a fake file, with no file edited.
+#[test]
+fn the_use_scan_catches_a_fake_offending_line_of_each_kind_and_passes_a_clean_one() {
+    let word = |a: &str, b: &str| [a, b].concat();
+    let (t, tbl) = (word("workflow_", "uses"), word("workflow_", "uses_one"));
+    let fake = |path: &str, text: String| vec![(path.to_string(), text)];
+    let clean = fake("tasks/other.rs", format!("let x = 1; // a {} of the department; index {tbl} on nothing", word("W", "orkflowUsed")));
+    assert_eq!(use_scan_findings(&clean), Vec::<String>::new(), "prose and a longer name pass");
+    assert!(!sql_on(&format!("CREATE UNIQUE INDEX {tbl} ON x"), &[&t]), "an index of the table is not the table");
+    for (what, path, text) in [
+        ("a record named outside", "tasks/api.rs", format!("let u: {} = x;", word("Workflow", "UseOk"))),
+        ("a store function named outside", "tasks/orchestrator.rs", format!("self.store.{}();", word("uses", "_read"))),
+        ("a record on the run path", "steprun.rs", format!("let p: {};", word("Use", "Pin"))),
+        ("a check function on the run path", "runtime/claude/mod.rs", format!("{}();", word("use", "_check"))),
+        ("SQL in lower case", "tasks/api.rs", format!("c.execute(\"delete from {t} where id = 1\")")),
+        ("SQL with a line break before the name", "tasks/api.rs", format!("let q = \"SELECT *\n   FROM\n\t{t}\";")),
+        ("SQL with a quoted name", "tasks/api.rs", format!("let q = \"SELECT * FROM \\\"{t}\\\"\";")),
+        ("INSERT OR REPLACE", "tasks/api.rs", format!("let q = \"INSERT OR REPLACE INTO {t} (id) VALUES (1)\";")),
+        ("CREATE INDEX ... ON the table", "tasks/api.rs", format!("let q = \"CREATE INDEX i ON {t} (id)\";")),
+        ("a decider made in the feature", "tasks/workflow_uses.rs", "let by = ItemDecider::raw(\"x\", \"y\");".to_string()),
+        ("a decision call in the feature", "store/workflow_uses.rs", "self.rule_approve(x);".to_string()),
+        ("a Decider in the feature", "tasks/workflow_uses.rs", "let by = Decider::desktop();".to_string()),
+        ("SQL on the teams in the use store", "store/workflow_uses.rs", format!("let q = \"SELECT department FROM {} WHERE id = 1\";", word("tea", "ms"))),
+    ] {
+        assert!(!use_scan_findings(&fake(path, text.clone())).is_empty(), "{what}: {text}");
+    }
+    // the same lines in a file of the feature pass where the feature may hold them
+    assert!(use_scan_findings(&fake("store/workflow_uses.rs", format!("let q = \"SELECT * FROM {t}\"; let r: {};", word("Use", "Row")))).is_empty());
+    assert!(use_scan_findings(&fake("tasks/engine.rs", format!("let p: {};", word("Use", "Pin")))).is_empty());
+    // and the real tree plus one offending file is one finding
+    let mut files = host_files();
+    files.push(("tasks/engine.rs.fake".to_string(), format!("let u = {};", word("uses", "_read()"))));
+    assert_eq!(use_scan_findings(&files).len(), 1);
+}
+
+#[test]
+fn the_cut_of_the_test_module_and_the_field_count_read_what_they_say() {
+    assert_eq!(without_test_module("a\nb\n#[cfg(test)]\n#[path = \"x.rs\"]\nmod tests;\nc"), "a\nb");
+    assert_eq!(without_test_module("a\n#[cfg(test)]\nlet x = 1;\nb"), "a\n#[cfg(test)]\nlet x = 1;\nb", "a test attribute on a statement is no module");
+    assert_eq!(field_reads("a.f.is_some() || b.f.is_some() || c.f_list(x) || d..f() || e.f_x", "f"), 2);
+}
+
+/// AC139 (d): the argument of the start is decided in one place and routed and refused early in two others: `.workflow_use` is read as a field in the
+/// three production places and nowhere else, `wfrun_start_item` reads none.
+#[test]
+fn the_use_field_is_read_in_three_pinned_production_places() {
+    let files = host_files();
+    let prod: Vec<(String, String)> = files.iter().filter(|(p, _)| !p.ends_with("tests.rs")).map(|(p, t)| (p.clone(), without_test_module(t))).collect();
+    let mut got: Vec<(String, usize)> = prod.iter().map(|(p, t)| (p.clone(), field_reads(t, "workflow_use"))).filter(|(_, n)| *n > 0).collect();
+    got.sort();
+    assert_eq!(got, [("server.rs".to_string(), 1), ("tasks/api.rs".to_string(), 1), ("tasks/engine.rs".to_string(), 1)], "the route, the approve guard and the one `match`");
+    // `wfrun_start_item` reads no use: its body holds no `.workflow_use`
+    let engine = &prod.iter().find(|(p, _)| p == "tasks/engine.rs").unwrap().1;
+    let from = engine.find("fn wfrun_start_item(").expect("the function");
+    let body: String = engine[from..].lines().take_while(|l| !l.starts_with("    }")).collect::<Vec<_>>().join("\n");
+    assert!(body.contains("wfrun_start_in(") && field_reads(&body, "workflow_use") == 0, "{body}");
+    // the self-test: a fourth read fails the pin
+    let mut fake = prod.clone();
+    fake.push(("tasks/phone_ops.rs".to_string(), "if a.workflow_use.is_some() {}".to_string()));
+    let mut with: Vec<(String, usize)> = fake.iter().map(|(p, t)| (p.clone(), field_reads(t, "workflow_use"))).filter(|(_, n)| *n > 0).collect();
+    with.sort();
+    assert_ne!(with, got, "a fourth read is seen");
+    assert_eq!(with.len(), 4);
 }

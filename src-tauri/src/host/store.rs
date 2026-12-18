@@ -14,6 +14,7 @@ mod item_view;
 mod items;
 mod switch;
 pub(in crate::host) mod teams;
+pub(in crate::host) mod workflow_uses;
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite};
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};
@@ -495,7 +496,28 @@ CREATE TABLE phone_web (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
  );
- INSERT INTO store_floor VALUES (35, 35);"];
+ INSERT INTO store_floor VALUES (35, 35);",
+// 36: the workflow use of a department (IKE-340, docs/v2-agent-definitions-spec.md 18.2). A use names its department, an Đội or '' , and either an
+// ikeTerm workflow with its approved folders (a sorted JSON array of the canonical folders typed) or a repo id and a file name (labels). '' is "none" in
+// the four optional columns so the UNIQUE index holds. A run made from a use keeps the use, the department and the Đội as text: no foreign key.
+// It RAISES the floor to 36 (D48): a start refusal reads the table (rule above MIGRATIONS).
+"CREATE TABLE workflow_uses (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    department TEXT NOT NULL,
+    team TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    folders TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+ );
+ CREATE UNIQUE INDEX workflow_uses_one ON workflow_uses (department, workflow, repo, file_name, team);
+ ALTER TABLE wf_runs ADD COLUMN use_id TEXT;
+ ALTER TABLE wf_runs ADD COLUMN department_id TEXT;
+ ALTER TABLE wf_runs ADD COLUMN team_id TEXT;
+ INSERT INTO store_floor VALUES (36, 36);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -629,7 +651,7 @@ pub struct NewRun<'a> {
 }
 
 const RUN_SELECT: &str = "SELECT id, workflow_id, name, task_id, state, ticket, created_at, ended_at, decided_by, trace, settings,
-    (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id), origin, end_reason FROM wf_runs";
+    (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id AND state = 'succeeded'), (SELECT COUNT(*) FROM wf_run_stages WHERE run_id = wf_runs.id), origin, end_reason, use_id, department_id, team_id FROM wf_runs";
 
 fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
     let trace: String = r.get(9)?;
@@ -646,6 +668,9 @@ fn run_row(r: &Row) -> rusqlite::Result<WorkflowRun> {
         decided_by: r.get(8)?,
         origin: r.get(13)?,
         end_reason: r.get(14)?,
+        workflow_use: r.get(15)?,
+        department: r.get(16)?,
+        team: r.get(17)?,
         trace: serde_json::from_str(&trace).map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into()))?,
         // a value that does not read is as good as none: the run shows "not recorded"
         settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
@@ -1521,6 +1546,13 @@ impl Store {
     /// `wfrun.started` row, so the start's own row carries the Việc. The caller holds the start lock and has checked the Việc; it is checked
     /// again here, and the whole transaction fails if it does not hold.
     pub(in crate::host) fn wfrun_create_linked(&self, n: &NewRun, link: Option<&items::RunItemLink>, defs: &[AgentPin], s: &Signer) -> Result<WorkflowRun, String> {
+        self.wfrun_create_in(n, link, defs, None, s)
+    }
+
+    /// `wfrun_create_linked` for a start from a workflow use (V2-4): `used` is the use's id and the version the start's check read. Inside the
+    /// transaction the use is read again by id and version only (no path is read under the lock); a use that is gone, changed or of a repo is
+    /// `USE_CHANGED`, and the run's three columns are copied from the row.
+    pub(in crate::host) fn wfrun_create_in(&self, n: &NewRun, link: Option<&items::RunItemLink>, defs: &[AgentPin], used: Option<(&str, u32)>, s: &Signer) -> Result<WorkflowRun, String> {
         let id = new_id("wr")?;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db_err)?;
@@ -1537,11 +1569,19 @@ impl Store {
         // V2-2: every definition the run was built from still has the version it was read at and is available (a Role that had none still has
         // none), and one audit row for each, before the run's own `wfrun.started` row (14.2)
         agent_defs::pins_in(&tx, defs, n.decided_by, Some(n.task_id), s)?;
+        // V2-4: the use the start named still has the version it was read at (the Task the start made is cancelled by the caller otherwise)
+        let (use_id, department, team) = match used {
+            Some((u, v)) => {
+                let (d, t) = workflow_uses::use_held_in(&tx, u, v)?;
+                (Some(u), Some(d), t)
+            }
+            None => (None, None, None),
+        };
         let now = now_iso();
         let trace = serde_json::to_string(&RunTrace::default()).map_err(|e| e.to_string())?;
         tx.execute(
-            "INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at, settings, origin) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![id, n.workflow_id, n.name, n.snapshot, n.task_id, n.ticket, trace, n.decided_by, now, n.settings, n.origin],
+            "INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at, settings, origin, use_id, department_id, team_id) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![id, n.workflow_id, n.name, n.snapshot, n.task_id, n.ticket, trace, n.decided_by, now, n.settings, n.origin, use_id, department, team],
         )
         .map_err(db_err)?;
         for (i, st) in n.stages.iter().enumerate() {
@@ -2601,7 +2641,8 @@ mod tests {
         ("host/store.rs", "gate_decide_push"),
         ("host/store.rs", "plan_decide"),
         ("host/store.rs", "plan_cancel"),
-        ("host/store.rs", "wfrun_create_linked"),
+        // `wfrun_create_linked` wraps it (V2-4); the writes and the row are here
+        ("host/store.rs", "wfrun_create_in"),
         ("host/store/switch.rs", "wfrun_cancel_marked"),
         ("host/store.rs", "wfrun_resume"),
         ("host/store.rs", "wfstage_end"),
@@ -3465,6 +3506,70 @@ mod tests {
         let old = Store::open_steps(&d, &MIGRATIONS[..34]).err().expect("a host that does not know step 35 is refused");
         assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()), "{old}");
         assert!(top_floor(&d) >= 35, "the store records a floor of 35 or more");
+        assert_eq!(kept(&d), before, "refused and left alone");
+        drop(Store::open(&d).expect("a host that knows its steps opens it"));
+        assert_eq!(kept(&d), before, "and runs no step");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Step 36 (IKE-340, docs/v2-agent-definitions-spec.md 18.2, AC115): a store of 35 steps with a Role, a run and a Đội comes up to date: one step more,
+    /// every old row as it was, the use table empty and working, the three new columns of a run NULL on the old run, the floor raised to 36.
+    #[test]
+    fn step_36_adds_the_use_table_and_three_null_run_columns_raises_the_floor_and_keeps_every_row_of_a_store_of_35_steps() {
+        let d = dir("step36");
+        let old_rows = |c: &Connection| -> Vec<String> {
+            let mut rows = Vec::new();
+            for q in [
+                "SELECT id || '|' || json || '|' || updated_at FROM wf_roles",
+                "SELECT id || '|' || name || '|' || lead FROM teams",
+                "SELECT id || '|' || title FROM tasks",
+                "SELECT id || '|' || workflow_id || '|' || task_id || '|' || state FROM wf_runs",
+                "SELECT step || '|' || floor FROM store_floor",
+            ] {
+                rows.extend(c.prepare(q).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()));
+            }
+            rows
+        };
+        let before = {
+            let c = Connection::open(db_path(&d)).unwrap();
+            for step in &MIGRATIONS[..35] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", 35).unwrap();
+            c.execute("INSERT INTO wf_roles (id, json, updated_at) VALUES ('dev', '{\"id\":\"dev\"}', 'x')", []).unwrap();
+            c.execute("INSERT INTO teams (id, version, name, name_key, description, lead, members, repos, created_at, updated_at) VALUES ('tm-1', 1, 'a', 'a', '', 'dev', '[]', '[]', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-old', 't', 'p', '/', 'active', 'new', 'x', 'x')", []).unwrap();
+            c.execute("INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at) VALUES ('wr-old', 'wf-1', 'n', '{}', 'tk-old', 'running', '', '{}', 'desktop', 'x')", []).unwrap();
+            old_rows(&c)
+        };
+        assert!(before.len() > 5, "{before:?}");
+        drop(Store::open(&d).expect("the store of 35 steps opens and is brought up to date"));
+        let c = Connection::open(db_path(&d)).unwrap();
+        let text = |sql: &str| -> String { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(c.query_row::<usize, _, _>("PRAGMA user_version", [], |r| r.get(0)).unwrap(), MIGRATIONS.len());
+        assert!(MIGRATIONS.len() >= 36, "step 36 is in the list (a later step moves the length, not this test)");
+        assert_eq!(old_rows(&c)[..before.len()], before[..], "every earlier row is as it was, the floor of step 35 too");
+        assert_eq!(text("SELECT step || '|' || floor FROM store_floor WHERE step = 36"), "36|36", "the step raises the floor to its own number");
+        assert_eq!(text("SELECT CAST(COUNT(*) AS TEXT) FROM workflow_uses"), "0", "an upgraded store gets none");
+        assert_eq!(text("SELECT COALESCE(use_id, 'null') || '|' || COALESCE(department_id, 'null') || '|' || COALESCE(team_id, 'null') FROM wf_runs WHERE id = 'wr-old'"), "null|null|null", "the old run has no use");
+        let put = |id: &str, workflow: &str, team: &str| c.execute("INSERT INTO workflow_uses (id, version, department, team, workflow, folders, repo, file_name, created_at, updated_at) VALUES (?1, 1, 'dp-1', ?3, ?2, '[]', '', '', 'x', 'x')", params![id, workflow, team]);
+        put("wu-1", "wf-1", "").unwrap();
+        assert!(put("wu-2", "wf-1", "").is_err(), "one use for one department, workflow and Đội, by the index (the empty text is a value)");
+        assert!(put("wu-1", "wf-2", "").is_err(), "one row for one id");
+        put("wu-3", "wf-1", "tm-1").unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC115: a host that knows 35 steps refuses a store that has step 36, leaves it as it was and says "newer"; this host opens it and runs no step. A
+    /// real older host is a manual check of the phase's QA round.
+    #[test]
+    fn a_host_of_35_steps_refuses_a_store_with_the_uses_and_this_host_opens_it() {
+        let d = dir("step36-floor");
+        drop(Store::open(&d).unwrap());
+        let before = kept(&d);
+        let old = Store::open_steps(&d, &MIGRATIONS[..35]).err().expect("a host that does not know step 36 is refused");
+        assert!(old.contains("newer") && old.contains(&top_floor(&d).to_string()), "{old}");
+        assert!(top_floor(&d) >= 36, "the store records a floor of 36 or more");
         assert_eq!(kept(&d), before, "refused and left alone");
         drop(Store::open(&d).expect("a host that knows its steps opens it"));
         assert_eq!(kept(&d), before, "and runs no step");

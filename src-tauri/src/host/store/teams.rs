@@ -9,6 +9,7 @@
 //! here), the versions and the hash of the whole content. Nothing here starts work, reads a decider or opens power.
 pub(in crate::host) use super::agent_defs::Off;
 use super::agent_defs::{audit, available_in, reads_in};
+use super::workflow_uses::{uses_naming, UsedBy};
 use super::audit::commit;
 use super::*;
 use crate::host::audit::{NewRow, Signer};
@@ -72,6 +73,8 @@ pub(in crate::host) enum TeamWrite<R> {
     NoDepartment,
     /// A department that an Đội still names.
     DepartmentBusy,
+    /// A department or an Đội that a workflow use names (V2-4, Q21): it is not deleted, and an Đội is not moved to another department.
+    UseNamed,
 }
 
 /// A save that passed every check and is to be written: the version it changes (none for a create).
@@ -256,6 +259,10 @@ fn team_check_in(c: &Connection, req: &TeamSave) -> Result<Result<Due, TeamWrite
         if seen(s.version) != req.version {
             return Ok(Err(TeamWrite::Stale));
         }
+        // V2-4 (Q21): an Đội that a use names stays in the department the use names
+        if s.department != req.department && uses_naming(c, UsedBy::Team(&req.id))? {
+            return Ok(Err(TeamWrite::UseNamed));
+        }
         let same = held_members.as_deref() == Some(members.as_slice()) && list_of(&s.repos).as_deref() == Some(repos.as_slice()) && s.name == req.name && s.description == req.description && s.lead == req.lead && s.department == req.department;
         if same && let Some(row) = stored.and_then(|r| r.parse().ok()) {
             return Ok(Err(TeamWrite::Unchanged(row)));
@@ -306,6 +313,16 @@ fn delete_due<R>(c: &Connection, table: &str, id: &str, version: u32) -> Result<
         Some(v) if seen(v) != version => Some(TeamWrite::Stale),
         Some(_) => None,
     })
+}
+
+/// Whether a department exists. The workflow use store reads the department only through here (V2-3 keeps every statement on its two tables in this file).
+pub(super) fn department_exists_in(c: &Connection, id: &str) -> Result<bool, String> {
+    Ok(count(c, "SELECT COUNT(*) FROM departments WHERE id = ?1", id)? > 0)
+}
+
+/// The department of an Đội: `None` when there is no such Đội, `Some(None)` when it names no department.
+pub(super) fn team_department_in(c: &Connection, id: &str) -> Result<Option<Option<String>>, String> {
+    c.query_row("SELECT department FROM teams WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0)).optional().map_err(db_err)
 }
 
 impl Store {
@@ -408,7 +425,11 @@ impl Store {
     /// reads the version only, so the key store is asked only for a delete that is to be made.
     pub(in crate::host) fn team_delete_check(&self, id: &str, version: u32) -> Result<Option<TeamWrite<TeamRow>>, String> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        delete_due(&c, "teams", id, version)
+        Ok(match delete_due(&c, "teams", id, version)? {
+            Some(out) => Some(out),
+            None if uses_naming(&c, UsedBy::Team(id))? => Some(TeamWrite::UseNamed),
+            None => None,
+        })
     }
 
     pub(in crate::host) fn department_delete_check(&self, id: &str, version: u32) -> Result<Option<TeamWrite<DepartmentRow>>, String> {
@@ -416,6 +437,7 @@ impl Store {
         Ok(match delete_due(&c, "departments", id, version)? {
             Some(out) => Some(out),
             None if count(&c, "SELECT COUNT(*) FROM teams WHERE department = ?1", id)? > 0 => Some(TeamWrite::DepartmentBusy),
+            None if uses_naming(&c, UsedBy::Department(id))? => Some(TeamWrite::UseNamed),
             None => None,
         })
     }
@@ -427,6 +449,9 @@ impl Store {
         let tx = c.transaction().map_err(db_err)?;
         if let Some(out) = delete_due(&tx, "teams", id, version)? {
             return Ok(out);
+        }
+        if uses_naming(&tx, UsedBy::Team(id))? {
+            return Ok(TeamWrite::UseNamed);
         }
         let Some(raw) = get_team(&tx, id)? else { return Ok(TeamWrite::NotFound) };
         tx.execute("DELETE FROM teams WHERE id = ?1", [id]).map_err(db_err)?;
@@ -445,6 +470,9 @@ impl Store {
         }
         if count(&tx, "SELECT COUNT(*) FROM teams WHERE department = ?1", id)? > 0 {
             return Ok(TeamWrite::DepartmentBusy);
+        }
+        if uses_naming(&tx, UsedBy::Department(id))? {
+            return Ok(TeamWrite::UseNamed);
         }
         let Some(raw) = get_department(&tx, id)? else { return Ok(TeamWrite::NotFound) };
         tx.execute("DELETE FROM departments WHERE id = ?1", [id]).map_err(db_err)?;

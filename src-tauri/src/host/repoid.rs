@@ -98,7 +98,8 @@ pub fn approved_folder(path: &str) -> Option<String> {
         return None;
     }
     main_worktree(&c)?;
-    canonical_text(&c)
+    // the canonical text must pass the same guards as the typed one: a Windows volume-GUID path (`\\?\Volume{..}\x`) is not absolute once the prefix is gone
+    canonical_text(&c).filter(|t| path_ok(t))
 }
 
 /// The filter of a start from a use (spec 18.1 decision 6): the canonical `cwd` when it lies in `folder` (a text `approved_folder` made), else `None`.
@@ -255,6 +256,15 @@ fn normalize_remote(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_canonical_text_that_is_no_local_absolute_path_is_refused_like_a_typed_one() {
+        // what `canonical_text` makes of a Windows volume-GUID path: the prefix is gone, the rest is not absolute
+        for t in [super::strip_verbatim(r"\\?\Volume{0f1e2d3c-0000-0000-0000-000000000000}\repo"), super::strip_verbatim(r"\\?\UNC\srv\share\r")] {
+            assert!(!super::path_ok(&t), "{t}");
+        }
+        assert_eq!(super::strip_verbatim(r"\\?\Volume{0f1e2d3c-0000-0000-0000-000000000000}\repo"), r"Volume{0f1e2d3c-0000-0000-0000-000000000000}\repo");
+    }
+
     use super::*;
     use std::path::PathBuf;
 
