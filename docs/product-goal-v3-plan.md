@@ -68,10 +68,40 @@ Later phases take: checks whose output feeds the retry, with loop caps (V4); a c
 | **V8** Multi-host control | Health per host, merged timeline, placement by rule, worktrees made on the host | L | V0, V3 |
 | **V9** Policies and delegation | Governance modes as policies; delegation during a run through a host tool | L | V2, V4, D1, D9 |
 | **V10** Extension integrity and runtime contract | Content hash and permission diff; adapter conformance test; a second runtime only if decided | M to L | D8 |
+| **V11** Realtime operator (voice, optional screen) | The Internal Agent as a streaming, interruptible conversation by voice or text, with a visible Stop and a host-enforced pause before consequential steps (section 2.3). **Provisional, plan only** | L | V6, D16 to D19 |
 
 V6, V7 and V8 are **provisional**: the discovery report mapped bots, framework, infrastructure and security with a lighter read than planned (two helper audits were cut off). Each is re-read at its start.
 
 Every phase keeps the existing rules: the app keeps working, one QA round at phase end, a ticket per step created before the work, the owner approves between phases.
+
+### 2.3 V11 Realtime operator: an ikeTerm answer to the live computer-use agents (added 2026-12-18, IKE-342)
+
+PM request (2026-12-18): "ikeTerm has an internal bot agent; research the competitor's Skydive in ChatGPT/Codex; I want an ikeTerm bot that is similar and faster, with Rust; add it to the goal v3 plan." Research: `docs/competitors/2026-12-18-realtime-operator-skydive.md` (ideas in our words, sources listed, vendor numbers untested).
+
+**What it is.** A live agent that watches the screen as a video stream and listens to the voice, so it reacts while the person speaks and while the target application changes, instead of the old loop of picture, model, action, picture. Reported by the vendor as 17 to 26 times faster to react; Mac only; metered.
+
+**What ikeTerm builds.** V6 gives the Internal Agent read tools and proposals. V11 puts a **streaming conversation** on top of it: voice or text in, an answer that can be interrupted or changed while it works, one always-visible operator control with Stop, a shortcut, and "any physical input by the owner pauses it". The host (Rust) owns what is fast and local: speech recognition on the machine, the event stream to the agent, the pause rule, usage counting. The model's own round trip stays the biggest part of the wait; "faster" is promised only for what the host controls and is measured on the same task before it is claimed.
+
+**Three scopes, in order. Only the first is in the plan; the others are for the owner to decide.**
+
+1. **Operate ikeTerm by voice or text** (no pointer, no keyboard control): read host state through the V6 tools, propose plan, cancel, assign; every consequential step still goes through the existing approval (PIN or in the app).
+2. **Screen-aware inside ikeTerm's own windows**: the agent sees ikeTerm's windows, never other apps, never ikeTerm's approval, PIN or push controls.
+3. **Whole-computer control, as the competitor does.** Against D1 to D5 today: a pointer-and-keyboard agent can press an approve button or type a PIN. Not planned.
+
+**Hard rules for V11** (from existing decisions, none new): the operator never approves, pushes, releases, types a PIN, or types `/team ON` on the owner's behalf; ikeTerm's own approval and push controls are outside its reach; no key or token in any prompt, event or log; the fence and Grant decide what a run may reach, not the operator; macOS, Windows and Linux are all in the long-term target, so a macOS-only first step needs the owner's word.
+
+**Decisions for the owner (open; answers asked one at a time before V11 starts)**
+
+| # | Decision | Options | Recommendation |
+| --- | --- | --- | --- |
+| D16 | Scope of the operator | (a) operate ikeTerm by voice or text only; (b) (a) plus screen view of ikeTerm's own windows; (c) whole-computer control | (a) first, (b) after a security review; (c) not planned |
+| D17 | How the agent reaches a model | (a) keep: the owner's command-line login only, so no live video or audio stream, a fast screenshot-and-turn loop; (b) allow one optional API key in the key store for a realtime model; (c) wait until the login gains a realtime interface | (a), measured; (b) only if (a) is too slow, and it changes the standing rule "no API key" (the owner's word needed) |
+| D18 | Voice input | (a) local speech recognition in Rust (a new dependency and model file, runs offline); (b) the operating system's recognition; (c) typed only for now | (a) after a size and licence check; (c) is acceptable for the first step |
+| D19 | Interrupt and pause | (a) Stop button, shortcut, and any physical input by the owner pauses; the host also pauses before the never-pre-approved steps; (b) Stop button only | (a) |
+
+**Order.** V11 waits for V6 (the Internal Agent with tools) and for the four answers. Nothing here changes source code; no step is opened until the owner answers D16 to D19.
+
+**Not verified.** The competitor's numbers (vendor only); how a local model compares for latency and accuracy on the owner's laptop; whether the command-line login can carry audio or images fast enough for a live loop (D17); whether the ikeTerm window can be captured without the Screen Recording permission.
 
 ## 3. Decisions for the owner
 
