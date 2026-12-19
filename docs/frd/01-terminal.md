@@ -343,6 +343,44 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Lưới bật tắt, thứ tự pane và vị trí thanh chia được lưu, rồi khôi phục khi mở lại.
 - Test e2e: `the split layout survives a restart: grid on, pane order, and divider position`
 
+### FR-J. Ảnh trong terminal
+
+**J1. Chương trình vẽ ảnh**
+
+- Khi: Chương trình trong tab gửi một ảnh theo dạng inline (OSC 1337, \`File=inline=1\` có \`size=\` đúng)
+- Kết quả: Ảnh hiện đúng ô nó xin, giữ trong lịch sử cuộn, và bị bỏ khi cuộn khỏi lịch sử. Ảnh thiếu \`size=\`, sai cỡ, hỏng, nhiều phần, tên tệp hay URL thì không vẽ và tab báo một dòng. Kitty và SIXEL không hỗ trợ: không vẽ gì, không trả lời gì.
+- Test e2e: `an inline image sequence is drawn over the cells it asks for`; `an inline image with no size or a wrong size is not drawn and the tab says so`; `a sequence that names a file, shared memory or a URL never makes the terminal read or fetch it`; `a SIXEL draws nothing, holds nothing and types nothing`; `a picture the browser cannot decode draws nothing, holds nothing, and the next picture draws`
+
+**J2. Xem lớn, chép, lưu ảnh**
+
+- Khi: Bấm vào ảnh trong terminal hoặc bấm ⌘⇧O
+- Kết quả: Mở xem lớn ảnh đó (bấm không mở khi chương trình đang bắt chuột). Mũi tên chuyển giữa các ảnh. "Chép ảnh" đưa PNG của ảnh vào clipboard, "Lưu ảnh…" mở hộp chọn tệp rồi ghi PNG. Ảnh đã bị bỏ thì không mở gì và không xuất PNG trắng.
+- Test e2e: `a click on a picture opens the larger view unless the program tracks the mouse`; `a click on a picture that is gone opens nothing and does not open the newest picture`; `the picture key opens the newest picture and the arrows move between pictures`; `Chép ảnh puts a PNG of the picture on the clipboard`; `Lưu ảnh… hands a PNG to save_picture and shows what came back`; `a picture opened from the conversation in the Agents drawer does not close the drawer when clicked`
+
+**J3. Ảnh dán**
+
+- Khi: Dán một ảnh từ clipboard vào tab
+- Kết quả: Ảnh hiện trong pane (tối đa 20 cột x 6 hàng, giữ tỉ lệ) và ở dải ảnh dán; terminal nhận đường dẫn đã lưu, trong dấu nháy, rồi một dấu cách. Ảnh lớn hơn 6 triệu điểm ảnh không vẽ nhưng vẫn gõ đường dẫn; ảnh trên 50 MB không lưu, không gõ đường dẫn và báo lỗi. Bấm ảnh dán mở xem lớn có Chép và Lưu.
+- Test e2e: `a pasted PNG is drawn in the pane and listed as pasted`; `a paste types only the quoted path and a space`; `a pasted picture is at most 20 columns by 6 rows and keeps its shape`; `a refused pasted picture still types its path`; `a pasted image over 50 MB types no path and shows the error`; `a click on a pasted picture opens the larger view with copy and save`; `a failed save draws no pasted picture and shows the error`
+
+**J4. Giới hạn ảnh**
+
+- Khi: Chương trình hoặc người dùng đưa nhiều ảnh, ảnh lớn, hoặc đổi cỡ chữ
+- Kết quả: Mỗi tab giữ tối đa 64 MB và 256 ảnh, cả ứng dụng 192 MB; ảnh cũ nhất của cả ứng dụng bị bỏ trước, ô giữ mẫu và dải báo "ảnh cũ đã bỏ để giữ bộ nhớ". Quá 256 ảnh thì ảnh mới bị từ chối kèm một dòng báo. Đổi cỡ chữ hạ trước hạn mức để bộ nhớ không vọt lên trong một khung hình. Ảnh từ 6 triệu điểm ảnh hoặc cao hơn bốn pane không vẽ.
+- Test e2e: `one terminal never holds more than 64 MB or 256 pictures and its oldest is evicted first`; `sixteen panes together never hold more than 192 MB and the oldest picture of the app is evicted first`; `a picture over 6 million pixels is not drawn and the tab says so`; `a flood of 400 tiny pictures leaves at most 256 in the addon and shows a notice for the surplus`; `a font zoom does not let the addon hold more than the budget in the frame after the zoom`; `a tab hidden while the font is zoomed in does not let its addon pass 192 MiB when it is shown`; `pasted and program pictures share one age order and the oldest is evicted in the terminal and in the app`
+
+**J5. Nối lại: ảnh không giữ**
+
+- Khi: Tải lại trang hoặc nối lại tab của host
+- Kết quả: Chỗ ảnh cũ chỉ còn một dòng "\[ảnh: không giữ lại khi nối lại\]"; không có ảnh nào được giữ lại, kể cả ảnh dán.
+- Test e2e: `a reload shows one line where pictures were and holds none`; `a reload after a paste draws no pasted picture`
+
+**J6. Tắt ảnh**
+
+- Khi: Tắt công tắc "Hiện ảnh trong terminal" trong Cài đặt
+- Kết quả: Không giải mã ảnh nào nữa; ảnh đang giữ được giải phóng và bật lại không khôi phục gì. Chỗ ảnh chỉ có dòng "\[ảnh: đang tắt\]". Dán ảnh chỉ gõ đường dẫn.
+- Test e2e: `with the setting off a picture draws nothing and says it is off`; `with the setting off a paste draws nothing and types the path`
+
 <!-- flows:end -->
 
 ## Giới hạn

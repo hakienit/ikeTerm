@@ -23,6 +23,8 @@ const FRAMES = [
   ["terminal.jump", "Terminal", "Jump to a tab", "terminal", ["H4"]],
   ["terminal.search", "Terminal", "Search the scrollback", "terminal", ["H5"]],
   ["terminal.claude", "Terminal", "Busy Claude pane", "terminal", ["I1", "I3", "I4"]],
+  ["terminal.picture-view", "Terminal", "Picture: large view", "terminal", ["J2"]],
+  ["terminal.pasted-pictures", "Terminal", "Pasted pictures: strip, dropped picture and notice", "terminal", ["J3"]],
   ["agents.notes", "Agents", "Notes", "agents-view", ["L6"]],
   ["agents.overview.board", "Agents", "Overview: board", "agents-view", ["B1","B10","B11","B2","B3","B4","B5","B7","B8","B9"]],
   ["agents.overview.empty", "Agents", "Overview: empty", "agents-view", ["B15"]],
@@ -245,6 +247,7 @@ const FRAMES = [
   ["settings.quick-actions", "Settings", "Quick actions", "settings", ["M5"]],
   ["settings.quick-actions.edit", "Settings", "Quick actions, edit mode", "settings", ["M2", "M3", "M4"]],
   ["settings.quick-actions.add", "Settings", "Quick actions, add", "settings", ["M1"]],
+  ["settings.terminal-images", "Settings", "Pictures in the terminal: the switch", "settings", ["E6"]],
 
 
 
@@ -329,6 +332,10 @@ const FRAMES = [
 
 ];
 const NO_UI = [
+  ["terminal", "J1", "a picture drawn inside the terminal canvas, which a frame does not keep"],
+  ["terminal", "J4", "a line of text in the terminal canvas, not a screen"],
+  ["terminal", "J5", "a line of text in the terminal canvas, not a screen"],
+  ["terminal", "J6", "with the switch off, a line of text in the terminal canvas; the switch itself is framed by settings.terminal-images"],
   ["browser", "L4", "The app window is hidden or minimised, so there is nothing on screen: the file check pauses and starts again when the window returns (the Watching chip in browser.preview-log-tail is what pauses)."],
   ["terminal", "B3", "an idle tab closes at once, with no dialog: the screen is only the tab gone"],
   ["terminal", "H1", "a key (Cmd 1 to 9) that selects a tab; the result is the tab on screen"],

@@ -142,6 +142,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 - Kết quả: save\_config với claudeFullscreen
 - Test e2e: không có riêng: công tắc fullscreen cho tab Claude chỉ được tìm thấy qua ô tìm, chưa được bật hay tắt trong test.
 
+**E6. Bật/tắt ảnh trong terminal**
+
+- Khi: Switch "Hiện ảnh trong terminal" trong Settings › Agent
+- Kết quả: save\_config với terminalImages; tắt thì ảnh đang giữ được giải phóng và ảnh mới không giải mã, bật lại không khôi phục gì
+- Test e2e: `with the setting off a picture draws nothing and says it is off`
+
 ### FR-F. Tài khoản (Accounts)
 
 **F1. Thêm tài khoản mới**
