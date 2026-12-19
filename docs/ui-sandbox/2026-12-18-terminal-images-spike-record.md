@@ -610,6 +610,8 @@ Cost per call on this 80x64 picture: tile 0.015 ms, full read 0.013 ms (WebGL); 
 3. The veto refuses a `px` or `%` width larger than the pane (item 4); `width=auto` and cell widths over the grid were settled in S0'.
 4. WebP is not drawn; GIF is (as a still picture), so AC26 stays.
 5. F2's `unhandledrejection` handler targets `InvalidStateError` with that message; the `error` event of the same failure is also raised.
+
+Note added 2026-12-19 (spec 11.21): the cheap probe of item 6b has a side effect. `extractTileAtBufferCell` calls the addon's `_rescaleImage`, which keeps a second rescaled canvas when the cell size differs, and `storageUsage` counts both (`ImageStorage.ts:180`). The e2e run saw the total rise 1.7 MB past the 64 MiB limit in 3 of 6 runs. F2 now probes with `getImageAtBufferCell` only when the listed bytes exceed `storageUsage`.
 6. The PM's word on `0.9.0` exact can be asked.
 
 ## How it was run (S0'')
