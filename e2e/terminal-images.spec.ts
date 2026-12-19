@@ -975,14 +975,22 @@ test("a pasted picture's bytes go only to the save", async ({ page }) => {
   await paste(page, id, file);
   await expect.poll(() => heldCount(page, id), { timeout: READY }).toBe(1);
   const others = await page.evaluate(
-    ([from, b64, list]) => {
+    ([from, b64, list, bytes]) => {
       const calls = (window as any).__fake.calls.slice(from) as { cmd: string; args: unknown }[];
+      // a raw byte argument (the Dock icon is one) counts only when it holds the picture's bytes
+      const holds = (v: ArrayBufferView) => {
+        const u = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+        for (let i = 0; i + bytes.length <= u.length; i++) if (bytes.every((x, j) => u[i + j] === x)) return true;
+        return false;
+      };
       return calls
         .filter((c) => c.cmd !== "save_clipboard_image")
-        .filter((c) => ArrayBuffer.isView(c.args) || JSON.stringify(c.args ?? null).includes(b64) || JSON.stringify(c.args ?? null).includes(list))
+        .filter((c) =>
+          ArrayBuffer.isView(c.args) ? holds(c.args) : JSON.stringify(c.args ?? null).includes(b64) || JSON.stringify(c.args ?? null).includes(list),
+        )
         .map((c) => c.cmd);
     },
-    [calls0, fx.b64(file), [...file].join(",")] as const,
+    [calls0, fx.b64(file), [...file].join(","), [...file]] as const,
   );
   expect(others).toEqual([]);
   expect((await sent(page, "save_clipboard_image")).length).toBe(1);
