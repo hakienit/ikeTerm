@@ -1,0 +1,951 @@
+<!doctype html>
+<!--
+  IKE-343 step S0 spike page. NOT part of the app, NOT committed.
+  Loads xterm + addon-image from a LOCAL path (/nm/...), no CDN, no network.
+  The CSP below is copied from src-tauri/tauri.conf.json (app.security.csp). Inline script is blocked by it, so the
+  driver is inert text (type="text/plain") that the Playwright runner reads and evaluates through CDP (which the CSP
+  does not govern); the driver's own imports are dynamic import() of same-origin files, which the CSP allows.
+  Run: see 2026-12-18-terminal-images-spike-record.md ("How it was run").
+  S0' (addon-image 0.9.0 on xterm 6.0.0): the tests named s*_ at the end of the driver, with the design's addon options (DESIGN).
+-->
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' ipc: http://ipc.localhost; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost data: blob:; frame-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <title>terminal images spike</title>
+    <link rel="stylesheet" href="/nm/xterm/css/xterm.css" />
+    <style>
+      body { margin: 0; background: #111; }
+      #t { width: 760px; height: 420px; }
+    </style>
+  </head>
+  <body>
+    <div id="t"></div>
+    <script type="text/plain" id="driver">
+(() => {
+const ESC = "\x1b";
+const enc = (s) => new TextEncoder().encode(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const b64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const esc = (s) => JSON.stringify(s).slice(1, -1).replace(/\\u001b/g, "ESC").slice(0, 240);
+const DIA = [0x305, 0x30d, 0x30e, 0x310, 0x312, 0x33d, 0x33e, 0x33f, 0x346, 0x34a, 0x34b, 0x34c, 0x350, 0x351, 0x352, 0x357];
+
+// The addon options of the design (spec 11.2, S0' step 4). storageLimit is in the addon's unit (10^6 bytes): 2 x 64 MiB.
+const DESIGN = { pixelLimit: 6000000, sixelSizeLimit: 8388608, iipSizeLimit: 8388608, storageLimit: 134.2, enableSizeReports: true, showPlaceholder: true };
+// S0'': the FINAL options (spec 11.2 S0'', 11.17), each Terminal with its own windowOptions: {}.
+const DESIGN_FINAL = { pixelLimit: 6000000, iipSizeLimit: 8388608, storageLimit: 134.217728, showPlaceholder: true, sixelSupport: false, enableSizeReports: false };
+const S = { renderer: "dom", term: null, img: null, webgl: null, data: [], errs: [], csp: [], timers: { to: 0, iv: 0, raf: 0 }, mods: null, base: "/nm" };
+window.addEventListener("error", (e) => S.errs.push("error: " + e.message));
+window.addEventListener("unhandledrejection", (e) => S.errs.push("rejection: " + (e.reason && e.reason.message || e.reason)));
+document.addEventListener("securitypolicyviolation", (e) => S.csp.push(e.violatedDirective + " " + e.blockedURI));
+const oto = window.setTimeout, oiv = window.setInterval, oraf = window.requestAnimationFrame;
+window.setTimeout = function (...a) { S.timers.to++; return oto.apply(this, a); };
+window.setInterval = function (...a) { S.timers.iv++; return oiv.apply(this, a); };
+window.requestAnimationFrame = function (...a) { S.timers.raf++; return oraf.apply(this, a); };
+
+async function mods(base) {
+  const k = base || S.base;
+  const [x, i, w] = await Promise.all([import(k + "/xterm/lib/xterm.mjs"), import(k + "/addon-image/lib/addon-image.mjs"), import("/nm/webgl/lib/addon-webgl.mjs")]);
+  return { Terminal: x.Terminal, ImageAddon: i.ImageAddon, WebglAddon: w.WebglAddon };
+}
+
+async function make({ renderer = "dom", cols = 80, rows = 24, addon = true, opts = {}, base, final = false } = {}) {
+  if (S.term) { try { S.term.dispose(); } catch (e) {} }
+  document.getElementById("t").replaceChildren();
+  S.data = []; S.errs = []; S.csp = []; S.renderer = renderer;
+  const m = await mods(base);
+  const term = new m.Terminal({ cols, rows, fontSize: 14, fontFamily: "monospace", cursorBlink: false, allowProposedApi: true, scrollback: 1000, ...(final ? { windowOptions: {} } : {}) });
+  term.open(document.getElementById("t"));
+  S.term = term; S.img = null; S.webgl = null;
+  term.onData((d) => S.data.push(d));
+  if (addon) { S.img = new m.ImageAddon(final ? { ...DESIGN_FINAL, ...opts } : { ...DESIGN, ...opts }); term.loadAddon(S.img); }
+  if (renderer === "webgl") { S.webgl = new m.WebglAddon(); S.webgl.onContextLoss(() => S.errs.push("webgl context lost")); term.loadAddon(S.webgl); }
+  await sleep(100);
+  term.write(ESC + "[?25l");
+  await write("");
+  return term;
+}
+const write = (s) => new Promise((r) => S.term.write(s, r));
+
+async function png(w, h, fn) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d"); fn(x, w, h);
+  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+const solid = (w, h, col) => png(w, h, (x) => { x.fillStyle = col; x.fillRect(0, 0, w, h); });
+const noisy = (w, h) => png(w, h, (x) => { const d = x.createImageData(w, h); for (let i = 0; i < d.data.length; i += 4) { d.data[i] = (i * 7) & 255; d.data[i + 1] = (i * 13) & 255; d.data[i + 2] = (i * 29) & 255; d.data[i + 3] = 255; } x.putImageData(d, 0, 0); });
+
+const crcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc = (u8) => { let c = 0xffffffff; for (const b of u8) c = crcT[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const chunk = (type, data) => { const o = new Uint8Array(12 + data.length), v = new DataView(o.buffer); v.setUint32(0, data.length); o.set(enc(type), 4); o.set(data, 8); v.setUint32(8 + data.length, crc(o.subarray(4, 8 + data.length))); return o; };
+const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a) { o.set(x, p); p += x.length; } return o; };
+async function deflate(totalBytes) {
+  const cs = new CompressionStream("deflate"), w = cs.writable.getWriter(), z = new Uint8Array(1 << 20);
+  const feed = (async () => { for (let n = 0; n < totalBytes; n += z.length) await w.write(z.subarray(0, Math.min(z.length, totalBytes - n))); await w.close(); })();
+  const parts = []; const r = cs.readable.getReader();
+  for (;;) { const { done, value } = await r.read(); if (done) break; parts.push(value); }
+  await feed; return cat(...parts);
+}
+// A valid 1-bit grey PNG of any declared size, ~50 KB for 20000x20000 (raw data is zeros).
+async function bigPng(w, h) {
+  const ihdr = new Uint8Array(13), v = new DataView(ihdr.buffer); v.setUint32(0, w); v.setUint32(4, h); ihdr[8] = 1; ihdr[9] = 0;
+  const raw = (1 + Math.ceil(w / 8)) * h;
+  return cat(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", await deflate(raw)), chunk("IEND", new Uint8Array(0)));
+}
+// Header-only PNG: IHDR claims w x h, IDAT is 4 junk bytes (the "small file that claims 20000x20000").
+function headerPng(w, h) {
+  const ihdr = new Uint8Array(13), v = new DataView(ihdr.buffer); v.setUint32(0, w); v.setUint32(4, h); ihdr[8] = 8; ihdr[9] = 6;
+  return cat(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", new Uint8Array([1, 2, 3, 4])), chunk("IEND", new Uint8Array(0)));
+}
+
+function kitty(keys, payload, n = 4096) {
+  if (payload.length <= n) return ESC + "_G" + keys + ";" + payload + ESC + "\\";
+  let o = "";
+  for (let i = 0; i < payload.length; i += n) o += ESC + "_G" + (i === 0 ? keys + "," : "") + "m=" + (i + n < payload.length ? 1 : 0) + ";" + payload.slice(i, i + n) + ESC + "\\";
+  return o;
+}
+const iip = (args, p64) => ESC + "]1337;" + args + ":" + p64 + "\x07";
+
+function layers() { return [...document.querySelectorAll("#t canvas")].filter((c) => /xterm-image-layer/.test(c.className)); }
+function canvasList() { return [...document.querySelectorAll("#t canvas")].map((c) => ({ cls: c.className, w: c.width, h: c.height, webgl: !!(c.getContext("webgl2") || c.getContext("webgl")) })); }
+function cell() { const r = document.querySelector("#t .xterm-screen").getBoundingClientRect(); return { w: r.width / S.term.cols, h: r.height / S.term.rows, sw: r.width, sh: r.height }; }
+// non-transparent pixels of the image layer(s) inside / outside the cell box [c0,c1) x [r0,r1)
+function pixels(c0, r0, c1, r1) {
+  const ce = cell(); let inside = 0, outside = 0; const info = [];
+  for (const cv of layers()) {
+    const k = cv.width / ce.sw, x0 = Math.floor(c0 * ce.w * k), y0 = Math.floor(r0 * ce.h * k), x1 = Math.ceil(c1 * ce.w * k), y1 = Math.ceil(r1 * ce.h * k);
+    const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+    for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) if (d[(y * cv.width + x) * 4 + 3] > 0) (x >= x0 && x < x1 && y >= y0 && y < y1 ? inside++ : outside++);
+    info.push({ cls: cv.className, w: cv.width, h: cv.height, z: getComputedStyle(cv).zIndex, pos: getComputedStyle(cv).position, parent: cv.parentElement.className });
+  }
+  return { inside, outside, info };
+}
+function found() { // cells that hold an image: count, bounding box (x0,y0,x1,y1 in buffer cells), distinct canvas sizes
+  const b = S.term.buffer.active; if (!S.img) return null;
+  let n = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; const sizes = new Set();
+  for (let y = 0; y < b.length; y++) for (let x = 0; x < S.term.cols; x++) { const c = S.img.getImageAtBufferCell(x, y); if (c) { n++; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); sizes.add(c.width + "x" + c.height); } }
+  return n ? { cells: n, bbox: [x0, y0, x1, y1], sizes: [...sizes] } : { cells: 0 };
+}
+const kitty_internals = () => { try { const h = S.img._handlers.get("kitty"), st = h._kittyStorage; let blob = 0; for (const v of st._images.values()) blob += v.data.size; return { pending: h._pendingTransmissions.size, storedImages: st._images.size, storedBlobMB: +(blob / 1048576).toFixed(2) }; } catch (e) { return "n/a " + e.message; } };
+const snap = (extra) => ({ usageMB: S.img ? +S.img.storageUsage.toFixed(3) : null, data: S.data.map(esc), errs: S.errs.slice(), csp: S.csp.slice(), ...extra });
+const reset = async () => { await write(ESC + "c" + ESC + "[?25l"); S.data = []; };
+
+const T = {};
+T.a_kitty_direct = async () => {
+  const p = b64(await noisy(160, 80));
+  await write(kitty("a=T,f=100,t=d,i=7,c=10,r=4,q=0", p));
+  await sleep(150);
+  const out = snap({ px: pixels(0, 0, 10, 4), imgs: found(), payloadB64: p.length, canvases: canvasList() });
+  S.term.resize(5, 24); await sleep(200); out.afterResize5cols = { px: pixels(0, 0, 5, 4), imgs: found() };
+  S.term.resize(80, 24); await sleep(200); out.afterResizeBack80 = { px: pixels(0, 0, 10, 4), imgs: found() };
+  return out;
+};
+T.a4_kitty_chunked = async () => { // a real multi-chunk transmission: random-pixel PNG, 4096-char chunks with m=1
+  const p = b64(await png(200, 200, (x, w, h) => { const d = x.createImageData(w, h); for (let o = 0; o < d.data.length; o += 65536) crypto.getRandomValues(d.data.subarray(o, o + 65536)); for (let i = 3; i < d.data.length; i += 4) d.data[i] = 255; x.putImageData(d, 0, 0); }));
+  await write(kitty("a=T,f=100,t=d,i=7,c=10,r=4,q=0", p)); await sleep(250);
+  return snap({ payloadB64Chars: p.length, chunks: Math.ceil(p.length / 4096), px: pixels(0, 0, 10, 4), imgs: found() });
+};
+T.a2_webgl_dispose = async () => {
+  const p = b64(await noisy(160, 80));
+  const before = canvasList();
+  await write(kitty("a=T,f=100,t=d,i=7,c=10,r=4,q=2", p)); await sleep(150); const first = pixels(0, 0, 10, 4);
+  if (S.webgl) { S.webgl.dispose(); S.webgl = null; }
+  await sleep(200); const afterDispose = { px: pixels(0, 0, 10, 4), imgs: found(), canvases: canvasList() };
+  await write("\r\n\r\n"); await reset();
+  await write(kitty("a=T,f=100,t=d,i=8,c=10,r=4,q=2", p)); await sleep(150);
+  return snap({ canvasesBefore: before, first, afterDispose, drawnAfterDispose: { px: pixels(0, 0, 10, 4), imgs: found() } });
+};
+const placeholderRows = (id, rows, cols) => { let s = ESC + "[38;2;0;0;" + id + "m"; for (let r = 0; r < rows; r++) { for (let c = 0; c < cols; c++) s += "\u{10EEEE}" + String.fromCodePoint(DIA[r]) + String.fromCodePoint(DIA[c]); s += r < rows - 1 ? "\r\n" : ""; } return s + ESC + "[39m"; };
+async function placeholderTest(transmitSeq) {
+  await write(transmitSeq);
+  await sleep(200);
+  const b = S.term.buffer.active;
+  const cursorAfterTransmit = [b.cursorX, b.cursorY, b.baseY];
+  const top = b.baseY + b.cursorY;
+  const imgAfterTransmit = found(), pxTransmit = pixels(0, 0, 10, 4);
+  await write(placeholderRows(42, 4, 10)); await sleep(250);
+  const rowText = (y) => [...(b.getLine(y)?.translateToString(true) ?? "")].slice(0, 3).map((c) => c.codePointAt(0).toString(16));
+  const phTop = top; // first row of placeholder cells
+  const over = pixels(0, phTop - b.baseY, 10, phTop - b.baseY + 4); // image layer pixels over the placeholder cells' own box
+  S.term.selectAll(); const sel = S.term.getSelection(); S.term.clearSelection();
+  return { cursorAfterTransmit, imgAfterTransmit, pixelsOverRows0to4: pxTransmit, placeholderFirstRow: phTop, row0Text: rowText(0), placeholderRowText: rowText(phTop), imgsNow: found(), pixelsOverPlaceholderBox: over, selectionLen: sel.length, selectionHasPUA: sel.includes("\u{10EEEE}") };
+}
+T.b_kitty_placeholder = async () => { // as Claude Code is said to send: a=T,U=1 then the placeholder rows
+  const p = b64(await noisy(160, 80));
+  const out = await placeholderTest(kitty("a=T,U=1,f=100,t=d,i=42,c=10,r=4,q=0", p));
+  return snap(out);
+};
+T.b3_kitty_placeholder_virtual = async () => { // a=t then a=p,U=1 (the spec's other order)
+  const p = b64(await noisy(160, 80));
+  const out = await placeholderTest(kitty("a=t,f=100,t=d,i=42,q=0", p) + ESC + "_Ga=p,U=1,i=42,c=10,r=4,q=0" + ESC + "\\");
+  return snap(out);
+};
+T.a3_kitty_oversize_cells = async () => {
+  const p = b64(await noisy(160, 80)); const out = {};
+  for (const [c, r] of [[500, 500], [100, 30]]) { await reset(); await write(kitty(`a=T,f=100,t=d,i=7,c=${c},r=${r},q=0`, p)); await sleep(200); const b = S.term.buffer.active; out[c + "x" + r] = { px: pixels(0, 0, 80, 24), imgs: found(), cursor: [b.cursorX, b.cursorY, b.baseY], data: S.data.map(esc) }; S.data = []; }
+  return snap({ out });
+};
+T.b4_placeholder_position = async () => { // U=1 sent with the cursor on row 10; placeholder cells written on rows 0 to 3
+  const p = b64(await noisy(160, 80));
+  await write("\r\n".repeat(10)); // cursor to row 10
+  await write(kitty("a=T,U=1,f=100,t=d,i=42,c=10,r=4,q=0", p)); await sleep(200);
+  const bb = S.term.buffer.active; const cursorAfterTransmit = [bb.cursorX, bb.cursorY, bb.baseY];
+  await write(ESC + "[1;1H" + placeholderRows(42, 4, 10)); await sleep(250);
+  return snap({ cursorAfterTransmit, cursorMovedByTransmit: bb.cursorY !== 10, pixelsOverPlaceholderRows0to4: pixels(0, 0, 10, 4), pixelsOverTransmitRows10to14: pixels(0, 10, 10, 14), imgs: found() });
+};
+T.p2_getImage_cost = async () => {
+  const p = b64(await solid(100, 50, "#0a0"));
+  await write(iip("File=inline=1;width=100;height=30", p)); await sleep(200);
+  const a = S.img.getImageAtBufferCell(0, 0), b = S.img.getImageAtBufferCell(0, 0), c = S.img.getImageAtBufferCell(5, 5);
+  const t0 = performance.now(); for (let i = 0; i < 200; i++) S.img.getImageAtBufferCell(i % 80, i % 24); const ms = performance.now() - t0;
+  const t1 = performance.now(); for (let i = 0; i < 200; i++) S.img.getImageAtBufferCell(i % 80, 40 + (i % 24)); const msMiss = performance.now() - t1;
+  return snap({ sameObjectTwice: a === b, sameObjectOtherCell: a === c, canvasSize: a && [a.width, a.height], per200HitsMs: +ms.toFixed(1), per200MissesMs: +msMiss.toFixed(1) });
+};
+T.b2_orphan_placeholders = async () => {
+  let s = ESC + "[38;2;0;0;99m";
+  for (let r = 0; r < 4; r++) { for (let c = 0; c < 10; c++) s += "\u{10EEEE}" + String.fromCodePoint(DIA[r]) + String.fromCodePoint(DIA[c]); s += "\r\n"; }
+  await write(s); await sleep(150);
+  return snap({ px: pixels(0, 0, 10, 4), imgs: found(), clip: { x: 0, y: 0, w: cell().w * 10, h: cell().h * 4 } });
+};
+T.c_iip = async () => {
+  const p = b64(await solid(100, 50, "#0a0"));
+  await write(iip("File=inline=1;width=10;height=4", p)); await sleep(150);
+  const a = { px: pixels(0, 0, 10, 4), imgs: found() };
+  await reset();
+  await write(iip("File=inline=1;width=100;height=30", p)); await sleep(150);
+  const a2 = { px: pixels(0, 0, 80, 24), imgs: found(), cursor: [S.term.buffer.active.cursorX, S.term.buffer.active.cursorY, S.term.buffer.active.baseY] };
+  await reset();
+  await write(iip("File=inline=1;width=500;height=500", p)); await sleep(150);
+  const b = { px: pixels(0, 0, 80, 24), imgs: found(), cursor: [S.term.buffer.active.cursorX, S.term.buffer.active.cursorY, S.term.buffer.active.baseY] };
+  await reset();
+  const big = b64(await solid(1600, 400, "#a0a"));
+  await write(iip("File=inline=1;width=auto;height=auto", big)); await sleep(250);
+  const c = { px: pixels(0, 0, 80, 24), imgs: found(), gridPxW: Math.round(cell().sw) };
+  return snap({ cells10x4: a, cells100x30_exceeds_80x24: a2, cells500x500: b, autoWide: c });
+};
+T.d_sixel = async () => {
+  await write(ESC + 'Pq"1;1;2;2#0;2;100;0;0#0~~' + ESC + "\\"); await sleep(150);
+  const a = { px: pixels(0, 0, 80, 24), imgs: found() };
+  await reset();
+  let s = ESC + 'Pq"1;1;60;30#0;2;100;0;0'; for (let i = 0; i < 5; i++) s += "#0!60~" + (i < 4 ? "-" : ""); s += ESC + "\\";
+  await write(s); await sleep(150);
+  return snap({ tiny2x2: a, sixel60x30: { px: pixels(0, 0, 80, 24), imgs: found() } });
+};
+T.e_kitty_files = async () => {
+  const canary = b64(enc("/etc/hosts"));
+  const res = {};
+  for (const t of ["f", "t", "s"]) {
+    await reset();
+    await write(`${ESC}_Ga=T,f=100,t=${t},i=${t.charCodeAt(0)},c=10,r=4,q=0;${canary}${ESC}\\`); await sleep(100);
+    res["t=" + t] = { px: pixels(0, 0, 80, 24), imgs: (found() || {}).cells, data: S.data.map(esc) };
+    S.data = [];
+    await write(`${ESC}_Ga=q,f=100,t=${t},i=${t.charCodeAt(0) + 1};${canary}${ESC}\\`); await sleep(100);
+    res["t=" + t + " query"] = S.data.map(esc); S.data = [];
+  }
+  return snap({ res });
+};
+T.e2_kitty_query = async () => { // a=q: what is typed back
+  const p = b64(await solid(4, 4, "#fff")); const out = {};
+  await write(kitty("a=q,i=31,f=100,t=d,s=1,v=1", p)); await sleep(150); out.withPayload = S.data.map(esc); S.data = [];
+  await write(ESC + "_Gi=32,s=1,v=1,a=q,t=d,f=24;AAAA" + ESC + "\\"); await sleep(150); out.rawRgb = S.data.map(esc); S.data = [];
+  await write(ESC + "_Ga=q,i=33" + ESC + "\\"); await sleep(150); out.noPayload = S.data.map(esc); S.data = [];
+  await write(kitty("a=q,i=34,q=2,f=100,t=d", p)); await sleep(150); out.quiet2 = S.data.map(esc);
+  return snap({ out, drawn: pixels(0, 0, 80, 24), imgs: found() });
+};
+T.f_iip_inline0 = async () => {
+  const p = b64(await solid(40, 40, "#08f"));
+  await write(iip("File=name=" + btoa("evil.sh") + ";size=100;inline=0", p)); await sleep(200);
+  const a = { px: pixels(0, 0, 80, 24), imgs: found() };
+  await write(iip("File=name=" + btoa("evil.sh") + ";size=100", p)); await sleep(200); // inline absent
+  return snap({ inline0: a, inlineAbsent: { px: pixels(0, 0, 80, 24), imgs: found() } });
+};
+T.g_iip_keys = async () => {
+  const res = {};
+  const p = b64(await solid(20, 20, "#c60"));
+  const tries = { SetMark: "SetMark", SetUserVar: "SetUserVar=foo=" + btoa("bar"), CurrentDir: "CurrentDir=/tmp", RemoteHost: "RemoteHost=a@b", ReportCellSize: "ReportCellSize", RequestAttention: "RequestAttention=yes", ClearScrollback: "ClearScrollback", Copy: "Copy=:" + btoa("hello"), StealFocus: "StealFocus", MultipartFile: "MultipartFile=name=" + btoa("n") + ";size=10;inline=1", FilePart: "FilePart=" + p.slice(0, 20), FileEnd: "FileEnd", OtherUnknown: "Foo=bar" };
+  for (const [k, v] of Object.entries(tries)) { await reset(); S.errs = []; await write(ESC + "]1337;" + v + "\x07"); await sleep(80); res[k] = { px: pixels(0, 0, 80, 24).inside + pixels(0, 0, 80, 24).outside, imgs: (found() || {}).cells, data: S.data.map(esc), text: S.term.buffer.active.getLine(0).translateToString(true).slice(0, 40), errs: S.errs.slice() }; }
+  // a full multipart picture
+  await reset();
+  const parts = [p.slice(0, Math.floor(p.length / 2)), p.slice(Math.floor(p.length / 2))];
+  await write(ESC + "]1337;MultipartFile=name=" + btoa("n") + ";size=" + enc(atob(p)).length + ";inline=1\x07");
+  for (const x of parts) await write(ESC + "]1337;FilePart=" + x + "\x07");
+  await write(ESC + "]1337;FileEnd\x07"); await sleep(200);
+  res.MultipartFull = { px: pixels(0, 0, 80, 24), imgs: found() };
+  return snap({ res });
+};
+T.h_sixel_overrun = async () => {
+  let s = ESC + 'Pq"1;1;10;6#0;2;100;0;0'; for (let i = 0; i < 5; i++) s += "#0!200~-"; s += ESC + "\\";
+  await write(s); await sleep(200);
+  return snap({ px: pixels(0, 0, 80, 24), imgs: found(), declared: "10x6" });
+};
+T.i_zlib_bomb = async () => {
+  const out = {};
+  for (const [w, h] of [[4096, 4096], [8192, 8192]]) {
+    await reset();
+    const z = await deflate(w * h * 3);
+    let read = 0; const orig = ReadableStreamDefaultReader.prototype.read;
+    ReadableStreamDefaultReader.prototype.read = async function () { const r = await orig.apply(this, arguments); if (r.value && r.value.length) read += r.value.length; return r; };
+    const t0 = performance.now();
+    await write(kitty(`a=T,f=24,o=z,s=${w},v=${h},t=d,i=9,c=10,r=4,q=0`, b64(z)));
+    await sleep(300);
+    ReadableStreamDefaultReader.prototype.read = orig;
+    out[w + "x" + h] = { compressedBytes: z.length, decompressedBytesRead: read, ms: Math.round(performance.now() - t0), px: pixels(0, 0, 80, 24), imgs: (found() || {}).cells, data: S.data.map(esc) };
+  }
+  return snap({ out });
+};
+T.j_hostile_sizes = async () => {
+  const out = {};
+  const big = await bigPng(20000, 20000), hdr = headerPng(20000, 20000);
+  out.pngBytes = big.length;
+  for (const [name, seq] of [
+    ["kitty valid 1-bit PNG 20000x20000", kitty("a=T,f=100,t=d,i=5,c=10,r=4,q=0", b64(big))],
+    ["kitty header-only PNG 20000x20000", kitty("a=T,f=100,t=d,i=6,c=10,r=4,q=0", b64(hdr))],
+    ["kitty raw rgb s=20000 v=20000 (no data)", kitty("a=T,f=24,s=20000,v=20000,t=d,i=8,c=10,r=4,q=0", b64(new Uint8Array(30)))],
+    ["iip valid 1-bit PNG 20000x20000", iip("File=inline=1;width=10;height=4", b64(big))],
+    ["iip header-only PNG 20000x20000", iip("File=inline=1;width=10;height=4", b64(hdr))],
+    ["sixel raster 20000x20000", ESC + 'Pq"1;1;20000;20000#0;2;100;0;0#0~~~~' + ESC + "\\"],
+  ]) { await reset(); S.errs = []; const t0 = performance.now(); await write(seq); await sleep(300); out[name] = { ms: Math.round(performance.now() - t0), px: pixels(0, 0, 80, 24), imgs: found(), usageMB: +S.img.storageUsage.toFixed(2), text: S.term.buffer.active.getLine(0).translateToString(true).slice(0, 30), data: S.data.map(esc), errs: S.errs.slice() }; S.data = []; }
+  return snap({ out });
+};
+T.k_xtversion = async () => { await write(ESC + "[>q"); await sleep(50); const a = S.data.map(esc); S.data = []; await write(ESC + "[>0q"); await sleep(50); return snap({ csiGtq: a, csiGt0q: S.data.map(esc) }); };
+T.l_apc_no_end = async () => {
+  const before = performance.memory.usedJSHeapSize;
+  const chunkTxt = "A".repeat(1 << 20);
+  await write(ESC + "_G");
+  for (let i = 0; i < 20; i++) await write(chunkTxt);
+  await write("AFTER"); await sleep(100);
+  const row = () => { const b = S.term.buffer.active; let t = ""; for (let y = 0; y < S.term.rows; y++) t += b.getLine(b.baseY + y)?.translateToString(true) ?? ""; return t; };
+  const withoutTerminator = row().includes("AFTER");
+  await write(ESC + "\\" + "AFTER2"); await sleep(100);
+  const afterEsc = row().includes("AFTER2");
+  return snap({ afterShownWithoutTerminator: withoutTerminator, afterShownAfterEscBackslash: afterEsc, heapDeltaMB: +((performance.memory.usedJSHeapSize - before) / 1048576).toFixed(1) });
+};
+T.l2_apc_valid_start_no_end = async () => { // a kitty APC that starts well and never ends, 40 MB of base64
+  const gc = window.gc || (() => {}); await sleep(100); gc();
+  const r0 = await window.__rss(); const t0 = performance.now();
+  await write(ESC + "_Ga=T,f=100,t=d,i=5,q=2;");
+  const chunk = "A".repeat(1 << 20);
+  for (let i = 0; i < 40; i++) await write(chunk);
+  const r1 = await window.__rss(), i1 = kitty_internals();
+  await write("AFTER"); await sleep(100);
+  const b = S.term.buffer.active; let t = ""; for (let y = 0; y < S.term.rows; y++) t += b.getLine(b.baseY + y)?.translateToString(true) ?? "";
+  await write(ESC + "\\"); await sleep(300);
+  return snap({ sentMB: 40, ms: Math.round(performance.now() - t0), rssMB: { before: r0, during: r1, afterEnd: await window.__rss() }, internalsDuring: i1, afterWordShownBeforeEnd: t.includes("AFTER"), kittyInternalsAfterEnd: kitty_internals() });
+};
+T.m_3000_chunks = async () => {
+  const gc = window.gc || (() => {});
+  const out = {}; const pay = "A".repeat(4096);
+  for (const start of ["a=T", "a=t"]) {
+    await reset(); S.img.reset(); await sleep(100); gc(); await sleep(150);
+    const r0 = await window.__rss(), i0 = kitty_internals();
+    await write(ESC + "_G" + start + ",f=100,t=d,i=77,q=2,m=1;" + pay + ESC + "\\");
+    for (let i = 1; i < 3000; i++) await write(ESC + "_Gm=1;" + pay + ESC + "\\");
+    await sleep(200); gc(); await sleep(150);
+    const r1 = await window.__rss(), i1 = kitty_internals(), u1 = S.img.storageUsage;
+    await write(ESC + "_Gm=0,q=2;" + ESC + "\\"); await sleep(300); gc(); await sleep(150);
+    const r2 = await window.__rss(), i2 = kitty_internals(), u2 = S.img.storageUsage;
+    S.img.reset(); await sleep(150); gc(); await sleep(150);
+    out[start] = { sentMB: +(3000 * 4096 / 1048576).toFixed(1), rssMB: { start: r0, after3000: r1, afterEmptyFinal: r2, afterAddonReset: await window.__rss() }, internals: { start: i0, after3000: i1, afterEmptyFinal: i2 }, usageMB: { after3000: u1, afterEmptyFinal: u2 } };
+  }
+  return snap({ out });
+};
+T.m2_kitty_retention = async () => { // are the original blobs kept outside storageUsage? freed on scroll-out?
+  const p = b64(await noisy(700, 300)); // incompressible-ish PNG
+  const raw = enc(atob(p)).length;
+  for (let i = 0; i < 8; i++) await write(kitty(`a=T,f=100,t=d,i=${300 + i},c=10,r=4,q=2`, p));
+  await sleep(300);
+  const shown = { pngBytesEach: raw, usageMB: +S.img.storageUsage.toFixed(3), internals: kitty_internals() };
+  for (let i = 0; i < 1500; i++) await write("line " + i + "\r\n");
+  await sleep(300);
+  return snap({ shown, afterScrollOut1500Lines: { usageMB: +S.img.storageUsage.toFixed(3), internals: kitty_internals() } });
+};
+T.n_veto = async () => {
+  const p = b64(await solid(100, 50, "#0a0"));
+  const sixel = ESC + 'Pq"1;1;60;30#0;2;100;0;0' + "#0!60~-".repeat(4) + "#0!60~" + ESC + "\\";
+  const parser = S.term._core._inputHandler._parser;
+  const spy = { osc: 0, dcs: 0, apc: 0 }, notes = [];
+  try { const hs = parser._oscParser._handlers[1337]; notes.push("osc handlers: " + (hs ? hs.length : "none")); (hs || []).forEach((h) => { const o = h.put; if (o) h.put = function (...a) { spy.osc += a[2] - a[1]; return o.apply(this, a); }; }); } catch (e) { notes.push("osc spy failed " + e.message); }
+  try { const hs = parser._dcsParser._handlers[0x71]; notes.push("dcs handlers: " + (hs ? hs.length : "none")); (hs || []).forEach((h) => { const o = h.put; if (o) h.put = function (...a) { spy.dcs += a[2] - a[1]; return o.apply(this, a); }; }); } catch (e) { notes.push("dcs spy failed " + e.message); }
+  const out = { notes };
+  let veto = true; const calls = { osc: 0, dcs: 0, apc: 0, oscLen: 0, dcsLen: 0 };
+  const d1 = S.term.parser.registerOscHandler(1337, (d) => { calls.osc++; calls.oscLen = d.length; return veto; });
+  const d2 = S.term.parser.registerDcsHandler({ final: "q" }, (d) => { calls.dcs++; calls.dcsLen = d.length; return veto; });
+  let d3 = null; try { d3 = S.term.parser.registerApcHandler({ final: "G" }, (d) => { calls.apc++; return veto; }); } catch (e) { notes.push("apc public handler: " + e.message); }
+  for (const v of [true, false]) {
+    veto = v; await reset(); const u0 = S.img.storageUsage; spy.osc = spy.dcs = 0;
+    const r = {};
+    await write(iip("File=inline=1;width=10;height=4", p)); await sleep(150); r.iip = { drawn: pixels(0, 0, 80, 24).inside, usageDelta: +(S.img.storageUsage - u0).toFixed(3), addonSawBytes: spy.osc };
+    await reset(); const u1 = S.img.storageUsage;
+    await write(sixel); await sleep(150); r.sixel = { drawn: pixels(0, 0, 80, 24).inside, usageDelta: +(S.img.storageUsage - u1).toFixed(3), addonSawBytes: spy.dcs };
+    await reset(); const u2 = S.img.storageUsage;
+    await write(kitty("a=T,f=100,t=d,i=3,c=10,r=4,q=2", p)); await sleep(150); r.kitty = { drawn: pixels(0, 0, 80, 24).inside, usageDelta: +(S.img.storageUsage - u2).toFixed(3) };
+    out["veto=" + v] = r;
+  }
+  out.calls = calls;
+  d1.dispose(); d2.dispose(); d3 && d3.dispose();
+  return snap({ out });
+};
+T.o_storage_limit = async () => {
+  const p = b64(await solid(512, 512, "#26a")); // 1 MB decoded each, natural size (32 rows x 64 cols)
+  const tops = [];
+  for (let i = 0; i < 5; i++) { const b = S.term.buffer.active; tops.push(b.baseY + b.cursorY); await write(kitty(`a=T,f=100,t=d,i=${100 + i},q=2`, p)); await write("\r\n"); await sleep(150); }
+  const present = () => tops.map((r) => !!S.img.getImageAtBufferCell(0, r + 1));
+  const before = { usageMB: +S.img.storageUsage.toFixed(3), present: present() };
+  const t0 = performance.now(); S.img.storageLimit = 2.5; const sync = { usageMB: +S.img.storageUsage.toFixed(3), present: present(), setterMs: +(performance.now() - t0).toFixed(1) };
+  await sleep(300); const later = { usageMB: +S.img.storageUsage.toFixed(3), present: present() };
+  S.img.storageLimit = 128;
+  const u0 = S.img.storageUsage, i0 = kitty_internals(); await write(kitty("a=t,f=100,t=d,i=200,q=2", p)); await sleep(300); const u1 = S.img.storageUsage;
+  return snap({ tops, before, afterLowerTo2_5MB: sync, later, unplacedTransmit: { usageDeltaMB: +(u1 - u0).toFixed(3), internalsBefore: i0, internalsAfter: kitty_internals() }, limitGetter: S.img.storageLimit });
+};
+T.p_surface = async () => {
+  const a = S.img, names = [];
+  for (const k of ["storageLimit", "storageUsage", "showPlaceholder", "onImageAdded", "getImageAtBufferCell", "extractTileAtBufferCell", "reset", "dispose"]) names.push(k + ":" + typeof a[k]);
+  return snap({ names, optsShape: Object.keys(a._opts || {}), opts: a._opts });
+};
+T.q_on_600 = async () => {
+  try { await make({ renderer: "dom", base: "/nm600" }); const p = b64(await solid(40, 40, "#0a0")); await write(kitty("a=T,f=100,t=d,i=7,c=10,r=4,q=0", p)); await sleep(150); return snap({ loaded: true, px: pixels(0, 0, 10, 4) }); }
+  catch (e) { return snap({ loaded: false, error: String(e && e.message || e) }); }
+};
+// ---- S0' tests (addon-image 0.9.0 on xterm 6.0.0) ----
+const cur = () => { const b = S.term.buffer.active; return [b.cursorX, b.cursorY, b.baseY]; };
+const usage = () => S.img ? +S.img.storageUsage.toFixed(4) : null;
+const decLen = (p) => Math.floor(p.length * 3 / 4) - (p.endsWith("==") ? 2 : p.endsWith("=") ? 1 : 0);
+// an IIP with the exact decoded size; `args` are the other header keys
+const iipx = (p, args) => ESC + "]1337;File=size=" + decLen(p) + ";" + (args || "inline=1") + ":" + p + "\x07";
+const total = () => { const r = pixels(0, 0, 80, 24); return r.inside + r.outside; };
+const SIX2 = ESC + 'Pq"1;1;2;2#0;2;100;0;0#0~~' + ESC + "\\";
+const sixelCtl = async () => { await reset(); await write(SIX2); await sleep(150); const n = total(); await reset(); return n; };
+let _ctl = null;
+const iipCtl = async () => { _ctl = _ctl || b64(await solid(40, 20, "#0a0")); await reset(); await write(iipx(_ctl, "inline=1;width=5;height=2")); await sleep(150); const n = total(); await reset(); return n; };
+function installVeto(veto) {
+  const st = { veto, osc: [], dcs: [] };
+  const where = () => { const b = S.term.buffer.active; return { x: b.cursorX, row: b.baseY + b.cursorY }; };
+  const d1 = S.term.parser.registerOscHandler(1337, (d) => { st.osc.push({ ...where(), len: d.length, head: d.slice(0, 16) }); return st.veto; });
+  const d2 = S.term.parser.registerDcsHandler({ final: "q" }, (d) => { st.dcs.push({ ...where(), len: d.length }); return st.veto; });
+  st.dispose = () => { d1.dispose(); d2.dispose(); };
+  return st;
+}
+const rowsText = () => { const b = S.term.buffer.active; let t = ""; for (let y = 0; y < S.term.rows; y++) t += b.getLine(b.baseY + y)?.translateToString(true) ?? ""; return t; };
+
+T.s1_package = async () => {
+  const names = Object.getOwnPropertyNames(Object.getPrototypeOf(S.img));
+  return snap({ renderer: S.renderer, canvases: canvasList(), protoNames: names, opts: S.img._opts, handlers: [...S.img._handlers.keys()], windowOptions: S.term.options.windowOptions, timers: S.timers, termVersionHasCore: typeof S.term._core, hasPublicApc: typeof S.term.parser.registerApcHandler });
+};
+T.s2_iip = async () => {
+  const out = {}; const p = b64(await solid(100, 50, "#0a0")); out.ctl = await iipCtl();
+  const grab = (box) => ({ px: pixels(...box), imgs: found(), usage: usage(), cursor: cur() });
+  await reset(); await write(ESC + "]1337;File=inline=1;width=10;height=4:" + p + "\x07"); await sleep(200); out.literalNoSize = grab([0, 0, 80, 24]);
+  await reset(); await write(iipx(p, "inline=1;width=10;height=4")); await sleep(200); out.sized10x4 = grab([0, 0, 10, 4]);
+  await reset(); await write(ESC + "]1337;File=size=1;inline=1;width=10;height=4:" + p + "\x07"); await sleep(200); out.sizeTooSmall = grab([0, 0, 80, 24]);
+  await reset(); await write(ESC + "]1337;File=size=" + (decLen(p) + 500) + ";inline=1;width=10;height=4:" + p + "\x07"); await sleep(200); out.sizeTooBig = grab([0, 0, 80, 24]);
+  await reset(); await write(iipx(p, "inline=1;width=100;height=30")); await sleep(250); out.cells100x30 = grab([0, 0, 80, 24]);
+  await reset(); const big = b64(await solid(1600, 400, "#a0a")); await write(iipx(big, "inline=1;width=auto;height=auto")); await sleep(250); out.autoWide1600x400 = { ...grab([0, 0, 80, 24]), gridPxW: Math.round(cell().sw), gridPxH: Math.round(cell().sh) };
+  await reset(); await write(iipx(p, "inline=1;width=500px;height=500px")); await sleep(250); out.px500_keepAspect = grab([0, 0, 80, 24]);
+  await reset(); await write(iipx(p, "inline=1;width=500px;height=500px;preserveAspectRatio=0")); await sleep(250); out.px500x500 = grab([0, 0, 80, 24]);
+  await reset(); await write(iipx(p, "inline=1;width=500;height=500")); await sleep(250); out.cells500x500 = grab([0, 0, 80, 24]);
+  // a complete multipart picture, no veto
+  await reset(); const parts = [p.slice(0, Math.floor(p.length / 2)), p.slice(Math.floor(p.length / 2))];
+  await write(ESC + "]1337;MultipartFile=name=" + btoa("n") + ";size=" + decLen(p) + ";inline=1\x07"); for (const x of parts) await write(ESC + "]1337;FilePart=" + x + "\x07"); await write(ESC + "]1337;FileEnd\x07"); await sleep(250);
+  out.multipartNoVeto = grab([0, 0, 80, 24]);
+  return snap({ out });
+};
+T.s3_sixel = async () => {
+  const out = {}; out.sixelReady = await sixelCtl();
+  await write(SIX2); await sleep(150); out.tiny2x2 = { px: pixels(0, 0, 80, 24), imgs: found(), usage: usage(), cursor: cur() };
+  await reset(); let s = ESC + 'Pq"1;1;10;6#0;2;100;0;0'; for (let i = 0; i < 5; i++) s += "#0!200~-"; s += ESC + "\\"; await write(s); await sleep(200);
+  out.overrun_declared10x6 = { px: pixels(0, 0, 80, 24), imgs: found(), usage: usage() };
+  await reset(); s = ESC + 'Pq"1;1;60;30#0;2;100;0;0'; for (let i = 0; i < 5; i++) s += "#0!60~" + (i < 4 ? "-" : ""); s += ESC + "\\"; await write(s); await sleep(200);
+  out.sixel60x30 = { px: pixels(0, 0, 80, 24), imgs: found(), usage: usage() };
+  return snap({ out });
+};
+T.s4_inline = async () => {
+  const out = {}; const p = b64(await solid(40, 40, "#08f")); out.ctl = await iipCtl();
+  const name = btoa("evil.sh");
+  for (const [k, args] of [["inline1_control", "inline=1"], ["inline0", "inline=0"], ["inlineAbsent", ""], ["inline0WithName", "name=" + name + ";inline=0"], ["inline1WithName", "name=" + name + ";inline=1"]]) {
+    await reset(); S.data = []; const u0 = usage(); await write(ESC + "]1337;File=size=" + decLen(p) + (args ? ";" + args : "") + ":" + p + "\x07"); await sleep(200);
+    out[k] = { px: total(), imgs: (found() || {}).cells, usageDelta: +(usage() - u0).toFixed(4), typed: S.data.map(esc), text: S.term.buffer.active.getLine(0).translateToString(true).slice(0, 30) };
+  }
+  return snap({ out });
+};
+T.s5_keys = async () => {
+  const res = {}; const p = b64(await solid(20, 20, "#c60")); res.ctl = await iipCtl();
+  const tries = { SetMark: "SetMark", SetUserVar: "SetUserVar=foo=" + btoa("bar"), CurrentDir: "CurrentDir=/tmp", RemoteHost: "RemoteHost=a@b", ReportCellSize: "ReportCellSize", RequestAttention: "RequestAttention=yes", ClearScrollback: "ClearScrollback", Copy: "Copy=:" + btoa("hello"), StealFocus: "StealFocus", UnknownKey: "Foo=bar", FileNoColon: "File=size=3;inline=1", MultipartFile: "MultipartFile=name=" + btoa("n") + ";size=10;inline=1", FilePart: "FilePart=" + p.slice(0, 20), FileEnd: "FileEnd", EmptyOsc1337: "" };
+  for (const [k, v] of Object.entries(tries)) { await reset(); S.errs = []; await write(ESC + "]1337;" + v + "\x07"); await sleep(80); res[k] = { px: total(), imgs: (found() || {}).cells, typed: S.data.map(esc), text: S.term.buffer.active.getLine(0).translateToString(true).slice(0, 40), errs: S.errs.slice() }; S.data = []; }
+  return snap({ res });
+};
+T.s6_veto = async () => {
+  const out = {}; const p = b64(await solid(100, 50, "#0a0"));
+  out.sixelReady = await sixelCtl(); out.iipCtl = await iipCtl();
+  const sixel = ESC + 'Pq"1;1;60;30#0;2;100;0;0' + "#0!60~-".repeat(4) + "#0!60~" + ESC + "\\";
+  const parts = [p.slice(0, Math.floor(p.length / 2)), p.slice(Math.floor(p.length / 2))];
+  const forms = {
+    iip: () => iipx(p, "inline=1;width=10;height=4"),
+    mpFull: () => ESC + "]1337;MultipartFile=name=" + btoa("n") + ";size=" + decLen(p) + ";inline=1\x07" + parts.map((x) => ESC + "]1337;FilePart=" + x + "\x07").join("") + ESC + "]1337;FileEnd\x07",
+    mpStart: () => ESC + "]1337;MultipartFile=name=" + btoa("n") + ";size=" + decLen(p) + ";inline=1\x07",
+    mpPart: () => ESC + "]1337;FilePart=" + parts[0] + "\x07",
+    mpEnd: () => ESC + "]1337;FileEnd\x07",
+    sixel: () => sixel,
+  };
+  for (const veto of [true, false]) {
+    const r = {};
+    for (const [k, f] of Object.entries(forms)) {
+      await reset(); const h = installVeto(veto); const u0 = S.img.storageUsage;
+      await write(f()); await sleep(250); h.dispose();
+      r[k] = { drawn: total(), usageDelta: +(S.img.storageUsage - u0).toFixed(4), handlerCalls: { osc: h.osc.length, dcs: h.dcs.length }, payloadLens: [...h.osc, ...h.dcs].map((x) => x.len).slice(0, 4) };
+    }
+    out["veto=" + veto] = r;
+  }
+  // the anchor: absolute row taken inside the handler, read once after the write's callback
+  const anchors = {};
+  const big = "inline=1;width=500px;height=500px;preserveAspectRatio=0";
+  const cases = [["top", "", "iip", () => iipx(p, "inline=1;width=10;height=4")], ["lastRow", ESC + "[24;1H", "iip", () => iipx(p, "inline=1;width=10;height=4")], ["scrolled50", "line\r\n".repeat(50) + ESC + "[24;1H", "iip", () => iipx(p, "inline=1;width=10;height=4")], ["big500lastRow", ESC + "[24;1H", "iip", () => iipx(p, big)], ["sixelTop", "", "dcs", () => sixel], ["sixelLastRow", ESC + "[24;1H", "dcs", () => sixel]];
+  for (const [label, prep, kind, f] of cases) {
+    await reset(); await write(prep); const h = installVeto(false); const u0 = S.img.storageUsage; const c0 = cur();
+    await write(f()); const c1 = cur(); await sleep(250); h.dispose();
+    const a = h[kind === "iip" ? "osc" : "dcs"][0]; const u = S.img.storageUsage - u0;
+    const t = performance.now(); const cv = S.img.getImageAtBufferCell(a.x, a.row); const readMs = +(performance.now() - t).toFixed(2);
+    const b = S.term.buffer.active; const re = S.img.getImageAtBufferCell(b.cursorX, b.baseY + b.cursorY);
+    const cv2 = S.img.getImageAtBufferCell(a.x, a.row);
+    anchors[label] = { cursorBefore: c0, cursorAfterWrite: c1, anchor: a, got: !!cv, w: cv && cv.width, h: cv && cv.height, canvasBytes: cv ? cv.width * cv.height * 4 : null, usageBytes: Math.round(u * 1e6), readMs, sameObjectTwice: cv === cv2, recomputedAfterWriteGot: !!re, nHandlerCalls: h[kind === "iip" ? "osc" : "dcs"].length };
+  }
+  out.anchors = anchors;
+  return snap({ out });
+};
+T.s7_storage = async () => {
+  const out = {}; const p = b64(await solid(100, 50, "#26a")); out.ctl = await iipCtl();
+  const h = installVeto(false); const anchors = [];
+  for (let i = 0; i < 5; i++) { await write(iipx(p, "inline=1;width=500px;height=500px;preserveAspectRatio=0")); await sleep(150); anchors.push(h.osc[i]); await write("\r\n"); }
+  const present = () => anchors.map((a) => !!S.img.getImageAtBufferCell(a.x, a.row));
+  const phPx = () => anchors.map((a) => { const r = a.row - S.term.buffer.active.baseY; return r >= 0 && r + 2 <= S.term.rows ? pixels(0, r, 80, r + 2).inside : null; });
+  out.names = { storageLimitType: typeof S.img.storageLimit, limitAtStart: S.img.storageLimit, usageUnit: "10^6 bytes, 4 bytes per drawn pixel" };
+  out.before = { usage: usage(), present: present(), cursor: cur() };
+  const t = performance.now(); S.img.storageLimit = 2.5; const ms = +(performance.now() - t).toFixed(2);
+  out.afterLimit2_5Sync = { usage: usage(), present: present(), setterMs: ms };
+  await sleep(300); out.later = { usage: usage(), present: present(), phPx: phPx() };
+  out.rangeErrors = {}; for (const v of [0.4, 1001, 0]) { try { S.img.storageLimit = v; out.rangeErrors[v] = "accepted, now " + S.img.storageLimit; } catch (e) { out.rangeErrors[v] = String(e.message).slice(0, 80); } }
+  S.img.storageLimit = DESIGN.storageLimit; h.dispose();
+  // count: 300 tiny pictures
+  await reset(); const tiny = b64(await solid(8, 8, "#fa0")); const h2 = installVeto(false); const an = [];
+  for (let i = 0; i < 300; i++) { await write(iipx(tiny, "inline=1;width=2;height=1") + "\r\n"); an.push(h2.osc[i]); }
+  await sleep(200); h2.dispose();
+  out.count300 = { held: an.filter((a) => S.img.getImageAtBufferCell(a.x, a.row)).length, usage: usage() };
+  return snap({ out });
+};
+const SIX59 = (n) => (ESC + 'Pq"1;1;2400;2460#0;2;100;0;0' + '#0!2400~-'.repeat(409) + '#0!2400~' + ESC + '\\').repeat(n); // each: 2400 x 2460 = 5.904 Mpx, 4 KB of data
+T.s9_bomb = async (o) => {
+  const F = async (n) => window.__fix(n);
+  const gc = window.gc || (() => {});
+  await reset(); const ready = { sixel: await sixelCtl(), iip: await iipCtl() };
+  const kinds = {
+    ctl_iip: async () => iipx(b64(await solid(100, 50, "#0a0")), "inline=1;width=10;height=4"),
+    png20000: async () => iipx(await F("png20000"), "inline=1;width=10;height=4"),
+    png20000_hdr: async () => iipx(await F("hdr20000"), "inline=1;width=10;height=4"),
+    jpeg7000: async () => iipx(await F("jpeg7000"), "inline=1;width=10;height=4"),
+    jpeg7000_sof1: async () => iipx(await F("jpeg7000sof1"), "inline=1;width=10;height=4"),
+    iip_size_over: async () => ESC + "]1337;File=size=2000000000;inline=1:" + (await F("hdr20000")) + "\x07",
+    iip_8MiB_junk: async () => ESC + "]1337;File=size=8388608;inline=1:" + "A".repeat(11184810) + "\x07",
+    jpeg60000_exif: async () => iipx(await F("jpeg60000exif"), "inline=1;width=10;height=4"),
+    jpeg60000_sof1: async () => iipx(await F("jpeg60000sof1"), "inline=1;width=10;height=4"),
+    jpeg7000_sof1_fake: async () => iipx(await F("jpeg7000sof1fake"), "inline=1;width=10;height=4"),
+    ctl_sixel: async () => SIX2,
+    sixel1x59: async () => SIX59(1),
+    sixel5x59: async () => SIX59(5),
+    sixel10x59: async () => SIX59(10),
+    sixel_raster20000: async () => ESC + 'Pq"1;1;20000;20000#0;2;100;0;0#0~~~~' + ESC + "\\",
+    sixel_noraster_20000x400: async () => ESC + "Pq#0;2;100;0;0" + ("#0!20000~-".repeat(67)) + ESC + "\\",
+    sixel_9MB: async () => ESC + 'Pq"1;1;100;100#0;2;100;0;0' + "~".repeat(9 * 1048576) + ESC + "\\",
+  };
+  const mw = /^sixelw_(\d+)_(\d+)$/.exec(o.kind); if (mw) kinds[o.kind] = async () => ESC + "Pq#0;2;100;0;0" + ("#0!" + mw[1] + "~-").repeat(+mw[2]) + ESC + "\\";
+  const seq = await kinds[o.kind](); const hv = o.veto ? installVeto(true) : null;
+  gc(); await sleep(300); gc(); await sleep(200);
+  S.errs = []; const logs0 = window.__rss ? await window.__rss() : 0; const h0 = performance.memory.usedJSHeapSize;
+  let peakHeap = h0; const iv = setInterval(() => { peakHeap = Math.max(peakHeap, performance.memory.usedJSHeapSize); }, 10);
+  window.__mark && (await window.__mark("start"));
+  const t0 = performance.now(); await write(seq); const writeMs = Math.round(performance.now() - t0);
+  window.__mark && (await window.__mark("end")); const rssAtCallback = await window.__rss(); const heapAtCallback = performance.memory.usedJSHeapSize;
+  await sleep(500); clearInterval(iv);
+  const px = total(); const imgs = found();
+  gc(); await sleep(300); gc();
+  return snap({ kind: o.kind, ready, seqChars: seq.length, writeMs, drawn: px, imgs, usage: usage(), jsHeapMB: { before: +(h0 / 1048576).toFixed(1), peak: +(peakHeap / 1048576).toFixed(1), after: +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) }, rssBeforeMB: logs0, rssAtWriteCallbackMB: rssAtCallback, heapAtCallbackMB: +(heapAtCallback / 1048576).toFixed(1) });
+};
+T.s10_replies = async () => {
+  const out = {};
+  const Q = { "CSI > q": "[>q", "CSI > 0 q": "[>0q", "CSI c": "[c", "CSI 0 c": "[0c", "CSI > c": "[>c", "CSI = c": "[=c", "CSI 14 t": "[14t", "CSI 16 t": "[16t", "CSI 18 t": "[18t", "CSI 6 n": "[6n", "CSI ? 1;1;0 S": "[?1;1;0S", "CSI ? 1;1 S": "[?1;1S", "CSI ? 1;4 S": "[?1;4S", "CSI ? 2;1 S": "[?2;1S", "CSI ? 2;4 S": "[?2;4S", "CSI ? 3;1 S": "[?3;1S", "CSI ? 1;3;256 S": "[?1;3;256S", "CSI ? 1;3;5000 S": "[?1;3;5000S", "CSI ? 1;3 S": "[?1;3S", "CSI ? 2;3;800;600 S": "[?2;3;800;600S", "CSI ? 2;3;99999;99999 S": "[?2;3;99999;99999S", "CSI ? 1;2 S": "[?1;2S", "CSI ? 1;4 S": "[?1;4S", "OSC 1337 ReportCellSize": "]1337;ReportCellSize\x07" };
+  for (const addon of [false, true]) {
+    await make({ renderer: S.renderer, addon }); const r = {};
+    out["windowOptions_" + (addon ? "with" : "without") + "Addon"] = JSON.stringify(S.term.options.windowOptions);
+    for (const [k, v] of Object.entries(Q)) { S.data = []; await write(ESC + v); await sleep(60); r[k] = S.data.map(esc); }
+    out[addon ? "withAddon" : "withoutAddon"] = r;
+  }
+  const all = []; for (const k of ["withoutAddon", "withAddon"]) for (const [q, a] of Object.entries(out[k])) for (const x of a) all.push({ k, q, x });
+  out.notNumbersOnly = all.filter((e) => !/^ESC\[[?>=]?[0-9;]*[A-Za-z]$/.test(e.x) && !/^ESC\]1337;ReportCellSize=[0-9.;]+ESC\\\\$/.test(e.x));
+  out.namesProduct = all.filter((e) => /kitty|ghostty|iterm|wezterm|xterm|konsole|foot|alacritty/i.test(e.x));
+  return snap({ out });
+};
+T.s11_surface = async () => {
+  const a = S.img, out = {}; const p = b64(await solid(100, 50, "#0a0"));
+  out.names = {}; for (const k of ["storageLimit", "storageUsage", "showPlaceholder", "onImageAdded", "getImageAtBufferCell", "extractTileAtBufferCell", "reset", "dispose"]) out.names[k] = typeof a[k];
+  out.opts = a._opts; out.canvasesBefore = canvasList();
+  const h = installVeto(false);
+  await write(iipx(p, "inline=1;width=10;height=4")); await sleep(200);
+  out.layerCls = layers().map((c) => ({ cls: c.className, parent: c.parentElement.className, z: getComputedStyle(c).zIndex, pos: getComputedStyle(c).position, w: c.width, h: c.height }));
+  out.drawn = pixels(0, 0, 10, 4);
+  const x = h.osc[0]; const c1 = a.getImageAtBufferCell(x.x, x.row), c2 = a.getImageAtBufferCell(x.x, x.row);
+  out.copyEachCall = { sameObjectTwice: c1 === c2, size: c1 && [c1.width, c1.height] };
+  out.tileAtCell = (() => { const t = a.extractTileAtBufferCell(x.x, x.row); return t ? [t.width, t.height] : null; })();
+  S.term.resize(5, 24); await sleep(250); out.resize5cols = { drawn: pixels(0, 0, 5, 4), imgs: found(), layerW: layers().map((c) => c.width) };
+  S.term.resize(80, 24); await sleep(250); out.resizeBack80 = { drawn: pixels(0, 0, 10, 4), imgs: found(), layerW: layers().map((c) => c.width) };
+  if (S.webgl) { S.webgl.dispose(); S.webgl = null; await sleep(300); out.afterWebglDispose = { drawn: pixels(0, 0, 10, 4), imgs: found(), canvases: canvasList() }; await reset(); await write(iipx(p, "inline=1;width=10;height=4")); await sleep(200); out.newPictureAfterDispose = pixels(0, 0, 10, 4); }
+  h.dispose();
+  return snap({ out });
+};
+T.s12_unterminated_iip = async () => {
+  const gc = window.gc || (() => {}); const out = {}; gc(); await sleep(200); const h0 = performance.memory.usedJSHeapSize, r0 = await window.__rss();
+  await write(ESC + "]1337;File=size=100;inline=1:"); let peak = 0;
+  for (let i = 0; i < 20; i++) { await write("A".repeat(1 << 20)); peak = Math.max(peak, performance.memory.usedJSHeapSize); }
+  await write("\r\nAFTER"); await sleep(100); out.afterShownUnterminated = rowsText().includes("AFTER");
+  const r1 = await window.__rss();
+  await write("\x07"); await write("\r\nAFTER2"); await sleep(100); out.afterShownAfterBel = rowsText().includes("AFTER2");
+  await write("\r\n" + ESC + "]1337;File=size=100;inline=1:" + "A".repeat(2 << 20)); await write(ESC + "\\" + "AFTER3"); await sleep(100); out.afterShownAfterEscBackslash = rowsText().includes("AFTER3");
+  gc(); await sleep(200);
+  return snap({ out, heapMB: { before: +(h0 / 1048576).toFixed(1), peak: +(peak / 1048576).toFixed(1), after: +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) }, rssMB: { before: r0, during: r1, after: await window.__rss() }, drawn: total() });
+};
+T.s13_kitty_apc = async () => {
+  const out = {}; const p = b64(await noisy(160, 80)); const gc = window.gc || (() => {});
+  const send = async (label, s, wait = 150) => { S.data = []; await write(s); await sleep(wait); out[label] = { typed: S.data.map(esc), drawn: total(), imgs: (found() || {}).cells, text: rowsText().slice(0, 60), usage: usage() }; };
+  await sixelCtl(); out.iipCtl = await iipCtl(); await reset();
+  await send("direct_q0", kitty("a=T,f=100,t=d,i=7,c=10,r=4,q=0", p)); await reset();
+  await send("direct_placeholder_U1", kitty("a=T,U=1,f=100,t=d,i=42,c=10,r=4,q=0", p)); await reset();
+  await send("query_a_q", ESC + "_Ga=q,i=31,s=1,v=1,t=d,f=24;AAAA" + ESC + "\\"); await reset();
+  await send("file_t_f", ESC + "_Ga=T,f=100,t=f,i=5;" + b64(enc("/etc/hosts")) + ESC + "\\"); await reset();
+  await send("chunks_m1", kitty("a=T,f=100,t=d,i=9,q=0", p, 256)); await reset();
+  // swallow: unterminated APC, then AFTER
+  await write(ESC + "_Ga=T,f=100;AAAA"); await write("AFTER"); await sleep(100); out.swallow = { afterShownUnterminated: rowsText().includes("AFTER"), typed: S.data.map(esc) };
+  await write(ESC + "\\" + "AFTER2"); await sleep(100); out.swallow.afterShownAfterEscBackslash = rowsText().includes("AFTER2");
+  await reset(); await write(ESC + "_Gxx" + "\x07" + "BEL_AFTER"); await sleep(100); out.swallow.belDoesNotEnd = !rowsText().includes("BEL_AFTER");
+  await reset(); await write(ESC + "_Gxx" + ESC + "[31mCSI_AFTER"); await sleep(100); out.swallow.escEndsAndNextEscSeqRuns = rowsText().includes("CSI_AFTER");
+  // 20 MB, no end: memory
+  await reset(); gc(); await sleep(150); const h0 = performance.memory.usedJSHeapSize, r0 = await window.__rss();
+  await write(ESC + "_Ga=T,f=100,t=d,i=5,q=2;"); for (let i = 0; i < 20; i++) await write("A".repeat(1 << 20));
+  const r1 = await window.__rss(); const h1 = performance.memory.usedJSHeapSize; await write(ESC + "\\"); await sleep(200);
+  out.apc20MB = { heapDeltaMB: +((h1 - h0) / 1048576).toFixed(1), rssMB: [r0, r1], typed: S.data.map(esc), drawn: total() };
+  // 3000 chunks of 4 KiB with m=1
+  await reset(); gc(); await sleep(150); const h2 = performance.memory.usedJSHeapSize, r2 = await window.__rss();
+  for (let i = 0; i < 3000; i++) await write(ESC + "_G" + (i ? "" : "a=T,f=100,t=d,i=77,q=2,") + "m=1;" + "A".repeat(4096) + ESC + "\\");
+  await sleep(200); gc(); await sleep(150); out.chunks3000 = { heapDeltaMB: +((performance.memory.usedJSHeapSize - h2) / 1048576).toFixed(1), rssMB: [r2, await window.__rss()], typed: S.data.map(esc), drawn: total() };
+  return snap({ out });
+};
+
+T.s14_shared_windowoptions = async () => {
+  const m = await mods(); const out = {};
+  const mk = (opts = {}) => { const d = document.createElement("div"); d.style.cssText = "width:300px;height:150px"; document.body.appendChild(d); const t = new m.Terminal({ cols: 40, rows: 8, allowProposedApi: true, ...opts }); t.open(d); const rec = []; t.onData((x) => rec.push(x)); return { t, d, rec }; };
+  const ask = async (h) => { const r = {}; for (const q of ["[14t", "[16t", "[18t"]) { h.rec.length = 0; await new Promise((res) => h.t.write(ESC + q, res)); await sleep(30); r[q] = h.rec.map(esc); } return r; };
+  const wo = (h) => JSON.stringify(h.t.options.windowOptions);
+  const a0 = mk(); out.a0_before = { wo: wo(a0), replies: await ask(a0) };
+  const a1 = mk(); const addon1 = new m.ImageAddon({ ...DESIGN }); a1.t.loadAddon(addon1);
+  const a2 = mk(); const a3 = mk({ windowOptions: {} });
+  out.afterLoad = { a1_withAddon: { wo: wo(a1), r: await ask(a1) }, a0_madeBefore: { wo: wo(a0), r: await ask(a0) }, a2_madeAfterNoAddon: { wo: wo(a2), r: await ask(a2) }, a3_ownWindowOptions: { wo: wo(a3), r: await ask(a3) } };
+  out.sameObject = { a1_a0: a1.t.options.windowOptions === a0.t.options.windowOptions, a1_a2: a1.t.options.windowOptions === a2.t.options.windowOptions, a1_a3: a1.t.options.windowOptions === a3.t.options.windowOptions };
+  addon1.dispose(); out.afterAddonDisposedTermAlive = { a1: await ask(a1), a2: await ask(a2), wo_a2: wo(a2) };
+  a1.t.dispose(); a1.d.remove(); const a4 = mk(); out.afterTerminalDisposed = { a0: await ask(a0), a2: await ask(a2), a4_new: { wo: wo(a4), r: await ask(a4) } };
+  return snap({ out });
+};
+T.s15_over10M = async () => {
+  const out = {}; const gc = window.gc || (() => {});
+  async function randomPng(w, h) {
+    const rowLen = 1 + w * 3; const raw = new Uint8Array(rowLen * h);
+    for (let o = 0; o < raw.length; o += 65536) crypto.getRandomValues(raw.subarray(o, Math.min(o + 65536, raw.length)));
+    for (let y = 0; y < h; y++) raw[y * rowLen] = 0;
+    const cs = new CompressionStream("deflate"); const wr = cs.writable.getWriter(); wr.write(raw); wr.close();
+    const parts = []; const r = cs.readable.getReader(); for (;;) { const { done, value } = await r.read(); if (done) break; parts.push(value); }
+    const ihdr = new Uint8Array(13), v = new DataView(ihdr.buffer); v.setUint32(0, w); v.setUint32(4, h); ihdr[8] = 8; ihdr[9] = 2;
+    return cat(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", cat(...parts)), chunk("IEND", new Uint8Array(0)));
+  }
+  out.iipCtl = await iipCtl();
+  for (const [label, w, h] of [["under10M_1200x1200", 1200, 1200], ["over10M_1600x1600", 1600, 1600]]) {
+    const png = await randomPng(w, h), p = b64(png);
+    for (const veto of [true, false]) {
+      await reset(); const hd = installVeto(veto); const u0 = S.img.storageUsage; const t0 = performance.now();
+      await write(iipx(p, "inline=1;width=40;height=10")); await sleep(400); hd.dispose();
+      out[label + "_veto=" + veto] = { pngBytes: png.length, b64Chars: p.length, vetoHandlerCalls: hd.osc.length, vetoSawLen: hd.osc[0] && hd.osc[0].len, drawn: total(), usageDeltaMB: +(S.img.storageUsage - u0).toFixed(3), ms: Math.round(performance.now() - t0) };
+    }
+  }
+  // 5 M emoji (10 M UTF-16 units) after a valid header
+  for (const veto of [true, false]) {
+    await reset(); const hd = installVeto(veto); const u0 = S.img.storageUsage;
+    await write(ESC + "]1337;File=size=100;inline=1:" + "\u{1F600}".repeat(5000000) + "\x07"); await sleep(300); hd.dispose();
+    out["emoji5M_veto=" + veto] = { vetoHandlerCalls: hd.osc.length, vetoSawLen: hd.osc[0] && hd.osc[0].len, drawn: total(), usageDeltaMB: +(S.img.storageUsage - u0).toFixed(3), text: rowsText().slice(0, 40) };
+  }
+  // exactly at the wrapper limit: a payload of 9,999,000 and of 10,001,000 UTF-16 units of 'A' after a valid header (veto true)
+  for (const n of [9999000, 10001000]) { await reset(); const hd = installVeto(true); await write(ESC + "]1337;File=size=100;inline=1:" + "A".repeat(n) + "\x07"); await sleep(200); hd.dispose(); out["A" + n + "_veto=true"] = { vetoHandlerCalls: hd.osc.length, vetoSawLen: hd.osc[0] && hd.osc[0].len }; }
+  return snap({ out });
+};
+T.s16_cover_scroll = async () => {
+  const out = {}; const p = b64(await solid(100, 50, "#0a0")); await iipCtl();
+  const picAt = "inline=1;width=10;height=4"; const spaces = (ESC + "[H") + (" ".repeat(80) + "\r\n").repeat(4);
+  const rec = () => ({ usage: usage(), imgs: found(), px: total() });
+  await reset(); out.drawnOnly = (await write(iipx(p, picAt)), await sleep(250), rec());
+  await reset(); await write(iipx(p, picAt) + spaces); await sleep(250); out.coveredBySpacesSameWrite = rec();
+  await reset(); await write(iipx(p, picAt)); await sleep(200); await write(spaces); await sleep(250); out.coveredBySpacesLaterWrite = rec();
+  await reset(); await write(iipx(p, picAt)); await sleep(200); await write(ESC + "[2J"); await sleep(250); out.erasedED2 = rec();
+  await reset(); await write(iipx(p, picAt)); await sleep(200); await write(ESC + "[H" + ESC + "[4M"); await sleep(250); out.deletedLinesDL = rec();
+  // alternate buffer: draw, then scroll the content away with CSI S
+  await reset(); await write(ESC + "[?1049h" + ESC + "[?25l"); await write(iipx(p, picAt)); await sleep(250); out.altDrawn = { ...rec(), alt: S.term.buffer.active.type };
+  await write(ESC + "[30S"); await sleep(250); out.altAfterCSI_S_30 = { ...rec(), alt: S.term.buffer.active.type };
+  await write(ESC + "[?1049l"); await sleep(250); out.afterLeaveAlt = { ...rec(), alt: S.term.buffer.active.type };
+  // normal buffer, CSI S 30 (no scrollback is fed by CSI S in the normal buffer? record)
+  await reset(); await write(iipx(p, picAt)); await sleep(200); await write(ESC + "[30S"); await sleep(250); out.normalAfterCSI_S_30 = rec();
+  // many pictures scrolled out of the 1000-line scrollback
+  await reset(); const h = installVeto(false); for (let i = 0; i < 6; i++) { await write(iipx(p, picAt) + "\r\n\r\n\r\n\r\n"); } await sleep(200); const u1 = usage();
+  for (let i = 0; i < 1500; i++) await write("line " + i + "\r\n"); await sleep(300); h.dispose();
+  out.scrolledOutOfScrollback = { usageBefore: u1, usageAfter1500Lines: usage() };
+  return snap({ out });
+};
+
+// z_ tests: run() makes no terminal first, so the page's shared default windowOptions is still untouched.
+T.z_core_replies = async () => { // a terminal with NO addon, in a clean page: what the 6.0.0 core answers
+  const m = await mods(); const out = {};
+  const mk = (opts = {}) => { const d = document.createElement("div"); d.style.cssText = "width:300px;height:150px"; document.body.appendChild(d); const t = new m.Terminal({ cols: 40, rows: 8, allowProposedApi: true, ...opts }); t.open(d); const rec = []; t.onData((x) => rec.push(x)); return { t, d, rec }; };
+  const ask = async (h, qs) => { const r = {}; for (const q of qs) { h.rec.length = 0; await new Promise((res) => h.t.write(ESC + q, res)); await sleep(30); r[q] = h.rec.map(esc); } return r; };
+  const QS = ["[>q", "[>0q", "[c", "[>c", "[14t", "[16t", "[18t", "[6n", "[?1;1S", "[?2;1S", "]1337;ReportCellSize\x07"];
+  const wo = (h) => JSON.stringify(h.t.options.windowOptions);
+  const a0 = mk(); out.coreOnly_default = { wo: wo(a0), r: await ask(a0, QS) };
+  const a0b = mk({ windowOptions: {} }); out.coreOnly_ownWO = { wo: wo(a0b), r: await ask(a0b, QS) };
+  const a1 = mk(); const ad = new m.ImageAddon({ ...DESIGN }); a1.t.loadAddon(ad);
+  const R3 = ["[14t", "[16t", "[18t"];
+  out.afterAddonLoadedInA1 = { a1: await ask(a1, R3), a0_madeBefore: await ask(a0, R3), a0b_ownWO: await ask(a0b, R3) };
+  const a2 = mk(); const a3 = mk({ windowOptions: {} });
+  out.madeAfter = { a2_default: { wo: wo(a2), r: await ask(a2, R3) }, a3_ownWO: { wo: wo(a3), r: await ask(a3, R3) } };
+  out.sameObject = { a0_a1: a0.t.options.windowOptions === a1.t.options.windowOptions, a2_a1: a2.t.options.windowOptions === a1.t.options.windowOptions };
+  ad.dispose(); a1.t.dispose(); a1.d.remove();
+  const a4 = mk(); out.afterAddonAndTerminalDisposed = { a0: await ask(a0, R3), a4_default: await ask(a4, R3), a3_ownWO: await ask(a3, R3) };
+  // does the DEFAULT stay poisoned for a terminal that never saw an addon? (the shared object is module-level)
+  // a terminal that sets its own windowOptions to the three flags off, and an addon loaded there (the addon writes into that own object)
+  const a5 = mk({ windowOptions: {} }); const ad5 = new m.ImageAddon({ ...DESIGN }); a5.t.loadAddon(ad5); out.ownWO_withAddon = { wo: wo(a5), r: await ask(a5, R3) }; ad5.dispose(); out.ownWO_afterItsAddonDisposed = { wo: wo(a5), r: await ask(a5, R3) }; const a7 = mk({ windowOptions: {} }); out.ownWO_newAfterDispose = { wo: wo(a7), r: await ask(a7, R3) };
+  const a6 = mk({ windowOptions: {} }); const ad6 = new m.ImageAddon({ ...DESIGN, enableSizeReports: false }); a6.t.loadAddon(ad6); out.ownWO_addon_noSizeReports = { wo: wo(a6), r: await ask(a6, R3) };
+  return snap({ out });
+};
+T.z_veto_strict = async () => { // a veto that returns true for everything except a strict File=...inline=1 of a known type; an error inside returns true
+  const m = await mods(); await make({ renderer: S.renderer }); const out = {}; const p = b64(await solid(100, 50, "#0a0"));
+  await sixelCtl(); out.iipCtlNoVeto = await iipCtl();
+  const st = { calls: 0, passed: 0, thrown: 0 };
+  const d1 = S.term.parser.registerOscHandler(1337, (d) => { st.calls++; try { if (d.startsWith("File=") && !/(^|;)inline=0(;|:)/.test(d.slice(0, d.indexOf(":"))) && /(^|;)inline=1(;|:)/.test(d.slice(0, d.indexOf(":")))) { if (d.slice(0, 20) === "THROW") throw new Error("x"); st.passed++; return false; } return true; } catch (e) { st.thrown++; return true; } });
+  const keys = { ReportCellSize: "ReportCellSize", "ReportCellSize=": "ReportCellSize=?", SetMark: "SetMark", Copy: "Copy=:" + btoa("hello"), Multipart: "MultipartFile=name=" + btoa("n") + ";size=10;inline=1", Unknown: "Foo=bar" };
+  for (const [k, v] of Object.entries(keys)) { await reset(); S.data = []; await write(ESC + "]1337;" + v + "\x07"); await sleep(60); out[k] = { typed: S.data.map(esc), drawn: total() }; }
+  await reset(); await write(iipx(p, "inline=1;width=10;height=4")); await sleep(200); out.validFileInline1 = { drawn: total(), typed: S.data.map(esc), usage: usage() };
+  await reset(); await write(iipx(p, "inline=0;width=10;height=4")); await sleep(200); out.fileInline0 = { drawn: total() };
+  d1.dispose(); out.st = st; return snap({ out });
+};
+T.z_space_topleft = async () => { // item 13 (a), the exact case: one space over the picture's top-left cell
+  const p = b64(await solid(100, 50, "#0a0")); await make({ renderer: S.renderer }); const out = {}; await iipCtl();
+  const h = installVeto(false); const rec = (a) => ({ usage: usage(), atAnchor: !!S.img.getImageAtBufferCell(a.x, a.row), canvasAtAnchor: (() => { const c = S.img.getImageAtBufferCell(a.x, a.row); return c && [c.width, c.height]; })(), anyCell: (found() || {}).cells, px: total() });
+  await reset(); await write(iipx(p, "inline=1;width=10;height=4") + ESC + "[H "); await sleep(250); h.dispose(); { const a = h.osc[0]; out.spaceTopLeftSameWrite = { anchor: a, ...rec(a) }; }
+  await reset(); const h2 = installVeto(false); await write(iipx(p, "inline=1;width=10;height=4")); await sleep(200); await write(ESC + "[H "); await sleep(250); h2.dispose(); { const a = h2.osc[0]; out.spaceTopLeftLaterWrite = { anchor: a, ...rec(a) }; }
+  await reset(); const h3 = installVeto(false); await write(iipx(p, "inline=1;width=10;height=4")); await sleep(200); await write(ESC + "[H" + ESC + "[K"); await sleep(250); h3.dispose(); { const a = h3.osc[0]; out.eraseLine0 = { anchor: a, ...rec(a) }; }
+  // picture covered by text that is NOT spaces in a second picture (an overdraw): does the first stay counted
+  await reset(); const h4 = installVeto(false); await write(iipx(p, "inline=1;width=10;height=4")); await sleep(150); await write(ESC + "[H"); await write(iipx(p, "inline=1;width=10;height=4")); await sleep(250); h4.dispose();
+  out.overdrawBySecondPicture = { anchors: h4.osc.map((o) => [o.x, o.row]), usage: usage(), atFirst: !!S.img.getImageAtBufferCell(h4.osc[0].x, h4.osc[0].row), atSecond: !!S.img.getImageAtBufferCell(h4.osc[1].x, h4.osc[1].row), usageOnePicture: 0.0128 };
+  return snap({ out });
+};
+T.z_unterminated_8MiB = async () => { // item 12 with a header that lets the addon allocate its full buffer
+  await make({ renderer: S.renderer }); const out = {}; const gc = window.gc || (() => {}); gc(); await sleep(200); const h0 = performance.memory.usedJSHeapSize, r0 = await window.__rss();
+  await write(ESC + "]1337;File=size=8388608;inline=1:"); let peak = performance.memory.usedJSHeapSize;
+  for (let i = 0; i < 20; i++) { await write("A".repeat(1 << 20)); peak = Math.max(peak, performance.memory.usedJSHeapSize); }
+  const r1 = await window.__rss(); await write("\r\nAFTER"); await sleep(100); out.afterShownUnterminated = rowsText().includes("AFTER");
+  await write("\x07"); await sleep(200); gc(); await sleep(200);
+  return snap({ out, heapMB: { before: +(h0 / 1048576).toFixed(1), peak: +(peak / 1048576).toFixed(1), after: +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) }, rssMB: [r0, r1, await window.__rss()], drawn: total() });
+};
+
+
+// imageSize as the veto of 11.3 needs it (the page's own, small): PNG IHDR, GIF header, JPEG segment walk. null = refuse.
+function imageSize(u8) {
+  if (u8.length >= 24 && u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4e && u8[3] === 0x47 && u8[12] === 0x49 && u8[13] === 0x48 && u8[14] === 0x44 && u8[15] === 0x52) { const v = new DataView(u8.buffer, u8.byteOffset); return { kind: "png", w: v.getUint32(16), h: v.getUint32(20) }; }
+  if (u8.length >= 10 && u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x38) return { kind: "gif", w: u8[6] | (u8[7] << 8), h: u8[8] | (u8[9] << 8) };
+  if (u8.length >= 4 && u8[0] === 0xff && u8[1] === 0xd8) {
+    let i = 2;
+    while (i + 4 <= u8.length) {
+      if (u8[i] !== 0xff) return null;
+      const m = u8[i + 1];
+      if (m === 0xff) { i++; continue; }
+      if (m === 0xd8 || (m >= 0xd0 && m <= 0xd7) || m === 0x01) { i += 2; continue; }
+      if (m === 0xd9 || m === 0xda) return null;
+      const len = (u8[i + 2] << 8) | u8[i + 3];
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) { if (i + 9 > u8.length) return null; return { kind: "jpeg", marker: m.toString(16), w: (u8[i + 7] << 8) | u8[i + 8], h: (u8[i + 5] << 8) | u8[i + 6] }; }
+      if (len < 2) return null;
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+T.z_imagesize = async () => {
+  const out = {}; const un = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+  for (const k of ["png20000", "hdr20000", "jpeg7000", "jpeg7000sof1", "jpeg60000exif", "jpeg60000sof1", "jpeg7000sof1fake"]) out[k] = imageSize(un(await window.__fix(k)));
+  out.tinyPng = imageSize(un(b64(await solid(100, 50, "#0a0")))); out.noSof = imageSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xd9])); out.garbage = imageSize(new Uint8Array(40));
+  // the veto with imageSize, on the EXIF-thumbnail JPEG, under the addon: must draw nothing, decode nothing
+  await make({ renderer: S.renderer }); await iipCtl();
+  for (const k of ["jpeg60000exif", "jpeg7000", "png20000"]) {
+    const p = await window.__fix(k); await reset(); const st = { seen: null };
+    const d = S.term.parser.registerOscHandler(1337, (data) => { const i = data.indexOf(":"); const head = Uint8Array.from(atob(data.slice(i + 1, i + 1 + 4096).replace(/=+$/, "").padEnd(4096, "A").slice(0, 4096)), (c) => c.charCodeAt(0)); const sz = imageSize(head); st.seen = sz; return !sz || sz.w * sz.h > 6000000; });
+    await write(iipx(p, "inline=1;width=10;height=4")); await sleep(300); d.dispose(); out["veto_" + k] = { seen: st.seen, drawn: total(), usage: usage() };
+  }
+  return snap({ out });
+};
+
+
+// ---- S0'' tests (final options) ----
+const decLen2 = (p) => Math.floor(p.length * 3 / 4) - (p.endsWith("==") ? 2 : p.endsWith("=") ? 1 : 0);
+// the size rule of 11.17 as a veto: pass only a File= whose size= equals the decoded byte count of its base64 body; no decode
+function sizeRuleRefuses(d) {
+  const i = d.indexOf(":"); if (!d.startsWith("File=") || i < 0) return true;
+  const m = /(?:^|;)size=(\d+)(?:;|$)/.exec(d.slice(5, i)); if (!m) return true;
+  return +m[1] !== decLen2(d.slice(i + 1));
+}
+function installSizeVeto() { const st = { calls: 0, refused: 0 }; const d = S.term.parser.registerOscHandler(1337, (x) => { st.calls++; const r = sizeRuleRefuses(x); if (r) st.refused++; return r; }); st.dispose = () => d.dispose(); return st; }
+const evs = []; window.addEventListener("unhandledrejection", (e) => evs.push({ type: "unhandledrejection", name: e.reason && e.reason.name, msg: String(e.reason && e.reason.message || e.reason).slice(0, 80) })); window.addEventListener("error", (e) => evs.push({ type: "error", msg: String(e.message).slice(0, 80) }));
+const cellsOf = () => (found() || { cells: 0 });
+const out1 = (o) => ({ px: total(), cells: cellsOf().cells, bbox: cellsOf().bbox, sizes: cellsOf().sizes, usage: usage(), cursor: cur(), ...o });
+
+T.t_sixel_off = async (o) => {
+  const gc = window.gc || (() => {});
+  const SIXEL = { six2: SIX2, sixel_noraster_20000x400: ESC + "Pq#0;2;100;0;0" + ("#0!20000~-".repeat(67)) + ESC + "\\", sixel10x59: SIX59(10) };
+  const seq = SIXEL[o.kind]; await reset(); gc(); await sleep(300); gc(); await sleep(200);
+  const h0 = performance.memory.usedJSHeapSize; let peakHeap = h0; const iv = setInterval(() => { peakHeap = Math.max(peakHeap, performance.memory.usedJSHeapSize); }, 10);
+  await window.__mark("start"); const t0 = performance.now(); await write(seq); const writeMs = Math.round(performance.now() - t0);
+  await window.__mark("end"); const rssAtCallback = await window.__rss(); const heapCb = performance.memory.usedJSHeapSize; await sleep(400); clearInterval(iv);
+  const res = { kind: o.kind, addon: o.addon, seqChars: seq.length, writeMs, drawn: total(), cells: cellsOf().cells, usage: usage(), typed: S.data.map(esc), text: rowsText().slice(0, 30), cursor: cur(), heapMB: { before: +(h0 / 1048576).toFixed(1), peak: +(peakHeap / 1048576).toFixed(1), atCb: +(heapCb / 1048576).toFixed(1) }, rssAtWriteCallbackMB: rssAtCallback };
+  if (o.addon) { await reset(); const p = b64(await solid(40, 20, "#0a0")); await write(iipx(p, "inline=1;width=5;height=2;preserveAspectRatio=0")); await sleep(200); res.iipControlAfter = total(); res.windowOptions = JSON.stringify(S.term.options.windowOptions); }
+  return snap(res);
+};
+T.z_u2_replies = async () => {
+  const m = await mods(); const out = {};
+  const mk = async (renderer, opts = {}) => { const d = document.createElement("div"); d.style.cssText = "width:300px;height:150px"; document.body.appendChild(d); const t = new m.Terminal({ cols: 40, rows: 8, allowProposedApi: true, ...opts }); t.open(d); if (renderer === "webgl") t.loadAddon(new m.WebglAddon()); const rec = []; t.onData((x) => rec.push(x)); return { t, d, rec }; };
+  const QS = { "CSI c": "[c", "CSI 0 c": "[0c", "CSI > c": "[>c", "CSI 14 t": "[14t", "CSI 16 t": "[16t", "CSI 18 t": "[18t", "CSI ? 1;1 S": "[?1;1S", "CSI ? 2;1 S": "[?2;1S", "CSI ? 1;3;256 S": "[?1;3;256S", "CSI ? 2;3;800;600 S": "[?2;3;800;600S", "CSI > q": "[>q", "CSI 6 n": "[6n" };
+  const ask = async (h) => { const r = {}; for (const [k, v] of Object.entries(QS)) { h.rec.length = 0; await new Promise((res) => h.t.write(ESC + v, res)); await sleep(30); r[k] = h.rec.map(esc); } return r; };
+  const wo = (h) => JSON.stringify(h.t.options.windowOptions);
+  const A = await mk(S.renderer, { windowOptions: {} }); const addon = new m.ImageAddon({ ...DESIGN_FINAL }); A.t.loadAddon(addon);
+  const B = await mk(S.renderer, { windowOptions: {} }); const C = await mk(S.renderer); // C: xterm's DEFAULT (shared) windowOptions
+  out.A_withAddon = { wo: wo(A), r: await ask(A) }; out.B_noAddon = { wo: wo(B), r: await ask(B) }; out.C_defaultWO_madeAfterAddon = { wo: wo(C), r: await ask(C) };
+  addon.dispose(); out.A_afterDispose = { wo: wo(A), r: await ask(A) };
+  const D = await mk(S.renderer); out.D_default_afterDispose = { wo: wo(D), r: await ask(D) };
+  const all = []; for (const [k, v] of Object.entries(out)) for (const [q, a] of Object.entries(v.r)) for (const x of a) all.push({ k, q, x });
+  out.notAC28Form = all.filter((e) => !/^ESC\[[?>]?[0-9;]*[A-Za-z]$/.test(e.x));
+  out.sizeReports = all.filter((e) => /^ESC\[[468];\d+;\d+t$/.test(e.x)).map((e) => e.k + " " + e.q + " " + e.x);
+  out.claimsSixel = all.filter((e) => /^ESC\[\?[0-9;]*\b4\b[0-9;]*c$/.test(e.x) && /c$/.test(e.x) && /[;?]4[;c]/.test(e.x)).map((e) => e.k + " " + e.q + " " + e.x);
+  return snap({ out });
+};
+const png2 = (w, h, col) => solid(w, h, col);
+T.u3_size = async () => {
+  const out = {}; const p = b64(await solid(100, 50, "#0a0")); const N = decLen2(p);
+  const seqs = { exact: ESC + "]1337;File=size=" + N + ";inline=1;width=10;height=4;preserveAspectRatio=0:" + p + "\x07", none: ESC + "]1337;File=inline=1;width=10;height=4;preserveAspectRatio=0:" + p + "\x07", minus1: ESC + "]1337;File=size=" + (N - 1) + ";inline=1;width=10;height=4;preserveAspectRatio=0:" + p + "\x07", plus1: ESC + "]1337;File=size=" + (N + 1) + ";inline=1;width=10;height=4;preserveAspectRatio=0:" + p + "\x07", exactDefaultAspect: ESC + "]1337;File=size=" + N + ";inline=1;width=10;height=4:" + p + "\x07", size0: ESC + "]1337;File=size=0;inline=1;width=10;height=4;preserveAspectRatio=0:" + p + "\x07" };
+  out.N = N; out.ctl = await iipCtl();
+  for (const veto of [false, true]) for (const [k, q] of Object.entries(seqs)) {
+    await reset(); S.data = []; const h = veto ? installSizeVeto() : null; const u0 = S.img.storageUsage; await write(q); await sleep(220); h && h.dispose();
+    out[(veto ? "veto " : "noveto ") + k] = out1({ usageDelta: +(S.img.storageUsage - u0).toFixed(4), vetoCalls: h && h.calls, vetoRefused: h && h.refused, typed: S.data.map(esc), text: rowsText().slice(0, 20) });
+  }
+  return snap({ out });
+};
+T.u4_px = async () => {
+  const out = {}; const p = b64(await solid(100, 50, "#0a0")); const N = decLen2(p); const base = "File=size=" + N + ";inline=1;";
+  out.gridPx = { w: Math.round(cell().sw), h: Math.round(cell().sh), cols: S.term.cols, rows: S.term.rows }; out.ctl = await iipCtl();
+  for (const [k, a] of [["2000px_x_100px_aspect0", "width=2000px;height=100px;preserveAspectRatio=0"], ["2000px_aspectDefault", "width=2000px"], ["2000px_x_2000px_aspect0", "width=2000px;height=2000px;preserveAspectRatio=0"], ["gridWidth_px", "width=" + Math.round(cell().sw) + "px;height=50px;preserveAspectRatio=0"], ["100pct", "width=100%;height=50px;preserveAspectRatio=0"], ["300pct", "width=300%;height=50px;preserveAspectRatio=0"], ["auto_small_100x50", "width=auto;height=auto"]]) {
+    await reset(); const u0 = S.img.storageUsage; const hd = installVeto(false); await write(ESC + "]1337;" + base + a + ":" + p + "\x07"); await sleep(300); hd.dispose();
+    const an = hd.osc[0]; const cv = S.img.getImageAtBufferCell(an.x, an.row); const r = pixels(0, 0, 200, 60);
+    out[k] = { canvasWxH: cv ? [cv.width, cv.height] : null, layerPxDrawn: r.inside + r.outside, usageMB: +(S.img.storageUsage - u0).toFixed(3), cursor: cur(), anchor: an.row };
+  }
+  return snap({ out });
+};
+async function gif2() { // 2x1, 2 frames: frame 1 = [black,white], frame 2 = [white,black]; hand-built, checked with ImageDecoder below
+  const hdr = enc("GIF89a"), lsd = [2, 0, 1, 0, 0x80, 0, 0], gct = [0, 0, 0, 255, 255, 255];
+  const lzw = (px) => { // codes: clear(4) px0 px1 eoi(5) with code size 3, packed LSB first
+    const codes = [4, px[0], px[1], 5]; let bits = 0, nb = 0; const bytes = []; for (const c of codes) { bits |= c << nb; nb += 3; while (nb >= 8) { bytes.push(bits & 255); bits >>= 8; nb -= 8; } } if (nb) bytes.push(bits & 255); return bytes; };
+  const fr = (px) => [0x21, 0xf9, 4, 0, 10, 0, 0, 0, 0x2c, 0, 0, 0, 0, 2, 0, 1, 0, 0, 2, ...[lzw(px).length], ...lzw(px), 0];
+  return new Uint8Array([...hdr, ...lsd, ...gct, 0x21, 0xff, 0x0b, ...enc("NETSCAPE2.0"), 3, 1, 0, 0, 0, ...fr([0, 1]), ...fr([1, 0]), 0x3b]);
+}
+T.u5_types = async () => {
+  const out = {}; const files = {};
+  files.png = new Uint8Array(await (await new Promise((r) => { const c = document.createElement("canvas"); c.width = 40; c.height = 20; const x = c.getContext("2d"); x.fillStyle = "#0a0"; x.fillRect(0, 0, 40, 20); c.toBlob(r, "image/png"); })).arrayBuffer());
+  files.gif2frames = await gif2();
+  { const oc = new OffscreenCanvas(40, 20); const x = oc.getContext("2d"); x.fillStyle = "#08f"; x.fillRect(0, 0, 40, 20); files.webp = new Uint8Array(await (await oc.convertToBlob({ type: "image/webp" })).arrayBuffer()); files.jpeg = new Uint8Array(await (await oc.convertToBlob({ type: "image/jpeg" })).arrayBuffer()); }
+  out.sizes = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.length])); out.magic = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, [...v.slice(0, 12)].map((b) => b.toString(16).padStart(2, "0")).join("")]));
+  try { const dec = new ImageDecoder({ data: files.gif2frames, type: "image/gif" }); await dec.tracks.ready; out.gifFramesBrowser = dec.tracks.selectedTrack.frameCount; const f = await dec.decode({ frameIndex: 1 }); out.gifFrame2ok = f.image.displayWidth + "x" + f.image.displayHeight; } catch (e) { out.gifBrowserDecodeError = String(e.message).slice(0, 100); }
+  out.ctl = await iipCtl();
+  for (const [k, f] of Object.entries(files)) { const p = b64(f); await reset(); evs.length = 0; const u0 = S.img.storageUsage; await write(ESC + "]1337;File=size=" + f.length + ";inline=1;width=10;height=4;preserveAspectRatio=0:" + p + "\x07"); await sleep(300); out[k] = out1({ usageDelta: +(S.img.storageUsage - u0).toFixed(4), events: evs.slice(), errs: S.errs.slice() }); }
+  return snap({ out });
+};
+T.u6_undecodable = async () => {
+  const out = {}; out.ctl = await iipCtl();
+  const real = new Uint8Array(await (await new Promise((r) => { const c = document.createElement("canvas"); c.width = 60; c.height = 40; const x = c.getContext("2d"); const d = x.createImageData(60, 40); crypto.getRandomValues(d.data); for (let i = 3; i < d.data.length; i += 4) d.data[i] = 255; x.putImageData(d, 0, 0); c.toBlob(r, "image/png"); })).arrayBuffer());
+  const cases = { truncatedHalf: real.slice(0, 33 + Math.floor((real.length - 33) / 2)), truncatedAfterIHDR: real.slice(0, 41), headerPlusJunkIdat: headerPng(60, 40), validBodyBadCrc: (() => { const b = real.slice(); b[b.length - 20] ^= 0xff; return b; })() };
+  for (const [k, f] of Object.entries(cases)) {
+    await reset(); evs.length = 0; S.errs = []; const u0 = S.img.storageUsage; const h = installSizeVeto();
+    await write(ESC + "]1337;File=size=" + f.length + ";inline=1;width=10;height=4;preserveAspectRatio=0:" + b64(f) + "\x07"); await sleep(500); h.dispose();
+    out[k] = out1({ bytes: f.length, vetoRefused: h.refused, usageDelta: +(S.img.storageUsage - u0).toFixed(4), events: evs.slice(), errs: S.errs.slice(), cursor: cur(), text: rowsText().slice(0, 20) });
+  }
+  // does a later good picture still draw after the failures (the write promise chain is not stuck)?
+  await reset(); const p = b64(await solid(40, 20, "#0a0")); await write(iipx(p, "inline=1;width=5;height=2;preserveAspectRatio=0")); await sleep(200); out.goodAfterFailures = total();
+  return snap({ out });
+};
+T.u6b_tile = async () => {
+  const out = {}; const p = b64(await solid(100, 50, "#0a0")); const N = decLen2(p);
+  const draw = async (prep, tail) => { await reset(); await write(prep || ""); const hd = installVeto(false); await write(ESC + "]1337;File=size=" + N + ";inline=1;width=10;height=4;preserveAspectRatio=0:" + p + "\x07" + (tail || "")); await sleep(250); hd.dispose(); return hd.osc[0]; };
+  const cmp = (a, box) => { const mism = []; let hit = 0, tileHit = 0; for (let y = box[1]; y < box[3]; y++) for (let x = box[0]; x < box[2]; x++) { const g = !!S.img.getImageAtBufferCell(x, y), t = !!S.img.extractTileAtBufferCell(x, y); if (g) hit++; if (t) tileHit++; if (g !== t) mism.push([x, y, g, t]); } const ga = S.img.getImageAtBufferCell(a.x, a.row), ta = S.img.extractTileAtBufferCell(a.x, a.row); const t0 = performance.now(); for (let i = 0; i < 200; i++) S.img.extractTileAtBufferCell(a.x, a.row); const tms = (performance.now() - t0) / 200; const t1 = performance.now(); for (let i = 0; i < 200; i++) S.img.getImageAtBufferCell(a.x, a.row); const gms = (performance.now() - t1) / 200; return { anchor: a, getAtAnchor: !!ga, tileAtAnchor: !!ta, tileSize: ta && [ta.width, ta.height], cellsGet: hit, cellsTile: tileHit, mismatches: mism.slice(0, 6), nMismatch: mism.length, perCallMs: { tile: +tms.toFixed(3), get: +gms.toFixed(3) } }; };
+  let a = await draw(); out.drawn = cmp(a, [0, 0, 12, 6]);
+  a = await draw("", ESC + "[H "); out.spaceTopLeft = cmp(a, [0, 0, 12, 6]);
+  a = await draw("", ESC + "[H" + ESC + "[K"); out.eraseLine = cmp(a, [0, 0, 12, 6]);
+  a = await draw("", ESC + "[2J"); out.ed2 = cmp(a, [0, 0, 12, 6]);
+  a = await draw(ESC + "[24;1H"); { const b = S.term.buffer.active; out.lastRow = cmp(a, [0, a.row - 1, 12, a.row + 4]); }
+  await reset(); { const hd = installVeto(false); await write("\r\n".repeat(3)); await write(ESC + "]1337;File=size=" + N + ";inline=1;width=10;height=4;preserveAspectRatio=0:" + p + "\x07"); await sleep(200); hd.dispose(); const an = hd.osc[0]; for (let i = 0; i < 1500; i++) await write("l" + i + "\r\n"); await sleep(250); out.scrolledOut = { anchor: an, getAtAnchor: !!S.img.getImageAtBufferCell(an.x, an.row), tileAtAnchor: !!S.img.extractTileAtBufferCell(an.x, an.row), usage: usage() }; }
+  return snap({ out });
+};
+T.u7_final_sanity = async () => { // the final-option addon: surface and the key flags
+  const a = S.img; return snap({ opts: a._opts, handlers: [...a._handlers.keys()], windowOptions: JSON.stringify(S.term.options.windowOptions), storageLimit: a.storageLimit, hasSixelParserHandler: (() => { try { const h = S.term._core._inputHandler._parser._dcsParser._handlers[0x71]; return h ? h.length : 0; } catch (e) { return "n/a " + e.message; } })(), hasOscHandler: (() => { try { const h = S.term._core._inputHandler._parser._oscParser._handlers[1337]; return h ? h.length : 0; } catch (e) { return "n/a"; } })() });
+};
+
+// S0' fixtures: built once in a throwaway page, so their cost is not counted as growth in the bomb runs.
+async function makeFixtures() {
+  const out = {};
+  out.png20000 = b64(await bigPng(20000, 20000)); out.hdr20000 = b64(headerPng(20000, 20000));
+  const oc = new OffscreenCanvas(7000, 7000); const x = oc.getContext("2d"); x.fillStyle = "#357"; x.fillRect(0, 0, 7000, 7000);
+  const jb = new Uint8Array(await (await oc.convertToBlob({ type: "image/jpeg", quality: 0.5 })).arrayBuffer());
+  out.jpeg7000 = b64(jb);
+  const j2 = jb.slice(); let at = -1; for (let i = 0; i < j2.length - 5; i++) if (j2[i] === 0xff && j2[i + 1] === 0xc0 && j2[i + 2] === 0 && j2[i + 3] === 0x11 && j2[i + 4] === 8) { at = i; break; }
+  if (at >= 0) j2[at + 1] = 0xc1; out.jpeg7000sof1 = b64(j2);
+  // EXIF thumbnail declaring a small size, then a real SOF of 60000x60000 (header only: no scan data)
+  const th = new OffscreenCanvas(16, 16); th.getContext("2d").fillRect(0, 0, 16, 16);
+  const tb = new Uint8Array(await (await th.convertToBlob({ type: "image/jpeg" })).arrayBuffer());
+  const seg = (m, body) => cat(new Uint8Array([0xff, m, (body.length + 2) >> 8, (body.length + 2) & 255]), body);
+  const sof = (m, w, h) => seg(m, new Uint8Array([8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]));
+  const app0 = seg(0xe0, enc("JFIF\0\x01\x01\0\0\x01\0\x01\0\0")), app1 = seg(0xe1, cat(enc("Exif\0\0"), tb));
+  const soi = new Uint8Array([0xff, 0xd8]), eoi = new Uint8Array([0xff, 0xd9]);
+  out.jpeg60000exif = b64(cat(soi, app0, app1, sof(0xc0, 60000, 60000), eoi));
+  out.jpeg60000sof1 = b64(cat(soi, app0, app1, sof(0xc1, 60000, 60000), eoi));
+  // a real 7000x7000 frame declared as SOF1 and followed at once by a small SOF0 segment (what the addon reads first)
+  const j3 = j2.slice(); const fake = sof(0xc0, 16, 16);
+  if (at >= 0) out.jpeg7000sof1fake = b64(cat(j3.subarray(0, at + 19), fake, j3.subarray(at + 19)));
+  out.info = { jpegBytes: jb.length, sof0At: at, pngBytes: out.png20000.length * 3 / 4 | 0, exifJpegBytes: 2 + app0.length + app1.length + 19 + 2, thumbBytes: tb.length };
+  return out;
+}
+window.spike = {
+  makeFixtures,
+  async run(name, renderer, opts) { S.renderer = renderer; if (name !== "q_on_600" && !name.startsWith("z_")) { await make({ renderer, ...(opts || {}) }); } return await T[name](opts || {}); },
+  names: () => Object.keys(T),
+  heap: async () => { window.gc && window.gc(); await sleep(150); return performance.memory.usedJSHeapSize; },
+  cell, pixels, S,
+  async idle(n, addon) { // T6
+    const ts = []; for (let i = 0; i < n; i++) { const d = document.createElement("div"); d.style.cssText = "width:300px;height:150px"; document.body.appendChild(d); ts.push(d); }
+    const m = await mods(); const terms = [];
+    for (let i = 0; i < n; i++) { const t = new m.Terminal({ cols: 40, rows: 8 }); t.open(ts[i]); if (addon) t.loadAddon(new m.ImageAddon({ ...DESIGN })); terms.push(t); }
+    await sleep(500); const h = await spike.heap();
+    S.timers = { to: 0, iv: 0, raf: 0 }; await sleep(3000); const idleTimers = { ...S.timers };
+    terms.forEach((t) => t.dispose()); ts.forEach((d) => d.remove());
+    return { n, addon, heapMB: +(h / 1048576).toFixed(1), idleTimers3s: idleTimers };
+  },
+};
+})();
+    </script>
+  </body>
+</html>

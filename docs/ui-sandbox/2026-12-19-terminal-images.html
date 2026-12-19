@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ảnh trong terminal (IKE-343, P0)</title>
+<style>
+/* Values copied from src/index.css (.dark) and src/lib/themes.ts (midnight). No other colour. */
+:root {
+  --background:#0e0e13; --foreground:#ececf1; --card:#17171e; --popover:#17171e;
+  --primary:oklch(0.58 0.2 277); --primary-foreground:oklch(0.99 0 0);
+  --secondary:#202029; --muted:#202029; --muted-foreground:#9a9aa8; --accent:#202029;
+  --destructive:oklch(0.704 0.191 22.216);
+  --border:oklch(1 0 0 / 9%); --input:oklch(1 0 0 / 13%); --ring:oklch(0.64 0.17 277);
+  --terminal:#08080b; --term-fg:#cfcfd9;
+  --state-waiting:#f5a524; --state-busy:#3ecf8e; --state-shell:#8b8bf7; --state-error:#f87171;
+  --radius:0.625rem; --radius-sm:calc(var(--radius)*.6); --radius-md:calc(var(--radius)*.8); --radius-xl:calc(var(--radius)*1.4);
+  --text-2xs:0.625rem; --text-caption:0.6875rem; --text-compact:0.8125rem;
+  --duration-fast:120ms; --duration-base:180ms; --ease-out:cubic-bezier(0.2,0,0,1);
+  --font-sans:"Geist Variable",ui-sans-serif,system-ui,sans-serif; --font-mono:ui-monospace,Menlo,monospace;
+}
+* { box-sizing:border-box; }
+html,body { margin:0; background:var(--background); color:var(--foreground); font:14px/1.5 var(--font-sans); }
+main { max-width:980px; margin:0 auto; padding:20px 16px 64px; }
+h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:14px; margin:0; font-weight:600; }
+p { margin:0; } .mut { color:var(--muted-foreground); font-size:var(--text-compact); }
+section { margin-top:32px; }
+.hdr { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.tag { border:1px solid var(--border); border-radius:999px; padding:0 8px; font-size:var(--text-caption); color:var(--muted-foreground); }
+.note { color:var(--muted-foreground); font-size:var(--text-caption); margin-top:6px; max-width:760px; }
+.ctl { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:8px 0; font-size:var(--text-compact); color:var(--muted-foreground); }
+.ctl input[type=number] { width:56px; background:color-mix(in oklch,var(--input) 100%,transparent); color:var(--foreground); border:1px solid var(--input); border-radius:var(--radius-md); padding:2px 6px; font:inherit; }
+svg.i { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+/* Button, same classes as ui/button.tsx (outline, secondary, ghost; sizes default, xs, icon-sm) */
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 12px; border-radius:var(--radius); border:1px solid transparent; background:transparent; color:inherit; font:inherit; font-size:14px; font-weight:500; white-space:nowrap; cursor:pointer; transition:background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out); outline:none; }
+.btn:focus-visible, .tile:focus-visible, .sw:focus-visible, .term:focus-visible { border-color:var(--ring); box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 50%,transparent); }
+.btn.outline { border-color:var(--input); background:color-mix(in oklch,var(--input) 30%,transparent); } .btn.outline:hover { background:color-mix(in oklch,var(--input) 50%,transparent); }
+.btn.ghost:hover { background:color-mix(in oklch,var(--muted) 50%,transparent); }
+.btn.xs { height:24px; padding:0 10px; font-size:12px; border-radius:var(--radius-md); } .btn.xs svg.i { width:12px; height:12px; }
+.btn.icon { width:28px; height:28px; padding:0; border-radius:var(--radius-md); } .btn.icon.xs { width:24px; height:24px; }
+.btn:active { transform:translateY(1px); }
+kbd { display:inline-flex; align-items:center; height:20px; min-width:20px; padding:0 6px; justify-content:center; border-radius:var(--radius-sm); background:var(--muted); color:var(--muted-foreground); font:500 12px var(--font-sans); }
+/* Terminal mock */
+.term { position:relative; background:var(--terminal); color:var(--term-fg); border:1px solid var(--border); border-radius:var(--radius-xl); padding:8px; font:12px/17px var(--font-mono); overflow:hidden; outline:none; }
+.term pre { margin:0; font:inherit; white-space:pre-wrap; }
+.term .dim { color:var(--muted-foreground); } .term .ok { color:var(--state-busy); } .term .wait { color:var(--state-waiting); }
+.term .note-line { color:var(--muted-foreground); }
+.sp { min-height:200px; }
+.pane-h { font:12px var(--font-sans); color:var(--muted-foreground); margin:0 0 4px; display:flex; gap:8px; }
+.w-wide { width:720px; max-width:100%; } .w-narrow { width:360px; max-width:100%; }
+/* Strip: overlay, top-right, over the terminal's padding box; page elements only */
+.strip { position:absolute; top:8px; right:8px; max-width:calc(100% - 16px); display:flex; flex-direction:column; align-items:flex-end; gap:4px; background:color-mix(in oklch,var(--popover) 92%,transparent); border-radius:var(--radius-md); box-shadow:0 0 0 1px color-mix(in oklch,var(--foreground) 10%,transparent); padding:4px; font-family:var(--font-sans); }
+.tiles { display:flex; gap:4px; align-items:flex-end; }
+.tile { border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--terminal); padding:0; color:var(--muted-foreground); cursor:pointer; display:grid; place-items:center; overflow:hidden; font:500 var(--text-compact) var(--font-sans); outline:none; }
+.tile canvas { display:block; }
+.tile.gone { cursor:default; border-style:dashed; width:44px; height:36px; }
+.tile.more { width:44px; height:36px; }
+.notice { display:flex; align-items:center; gap:6px; max-width:330px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--terminal); padding:2px 2px 2px 8px; font-size:var(--text-caption); color:var(--foreground); }
+.notice span { flex:1; }
+.notices { display:flex; flex-direction:column; gap:4px; align-items:flex-end; }
+/* Hatch stands for the addon's own placeholder (not ikeTerm's) */
+.hatch { display:block; border:1px dashed var(--muted-foreground); background:repeating-linear-gradient(45deg,transparent 0 6px,color-mix(in oklch,var(--muted-foreground) 25%,transparent) 6px 7px); }
+.cells { display:block; width:80px; height:68px; border-radius:2px; }
+.cells.prog { cursor:pointer; } .cells.nomouse { cursor:default; }
+.pic-row { display:block; height:68px; margin:0; }
+/* Large view: ui/dialog content, with the Chat zoom's black/70 backdrop */
+.ov { position:fixed; inset:0; z-index:50; background:rgb(0 0 0 / 70%); display:grid; place-items:center; padding:24px; }
+.dlg { position:relative; width:min(760px,100%); max-height:calc(100dvh - 32px); display:grid; gap:12px; border-radius:var(--radius-xl); background:var(--popover); color:var(--foreground); padding:16px; box-shadow:0 0 0 1px color-mix(in oklch,var(--foreground) 10%,transparent); outline:none; }
+.dlg .close { position:absolute; top:12px; right:12px; z-index:2; background:color-mix(in oklch,var(--popover) 80%,transparent); }
+.dlg .pic { display:grid; place-items:center; background:var(--terminal); border-radius:var(--radius-md); min-height:120px; overflow:hidden; }
+.dlg canvas { display:block; max-width:100%; max-height:52vh; }
+.dlg .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+.dlg .grp { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.dlg .cnt { color:var(--muted-foreground); font-size:var(--text-compact); min-width:40px; text-align:center; font-variant-numeric:tabular-nums; }
+.dlg .status { min-height:20px; font-size:var(--text-compact); color:var(--muted-foreground); }
+.dlg .status.err { color:var(--destructive); }
+/* Settings */
+.set { border:1px solid var(--border); border-radius:var(--radius-xl); background:var(--card); max-width:640px; }
+.set .row { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:14px 16px; border-top:1px solid var(--border); }
+.set .row:first-child { border-top:0; } .set .t { font-size:14px; font-weight:500; display:block; } .set .d { font-size:var(--text-compact); color:var(--muted-foreground); }
+.sw { position:relative; width:36px; height:20px; border-radius:999px; border:1px solid transparent; background:var(--input); padding:0; cursor:pointer; outline:none; flex:none; transition:background-color var(--duration-base) var(--ease-out); }
+.sw[aria-checked=true] { background:var(--primary); }
+.sw::after { content:""; position:absolute; top:1px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform var(--duration-base) var(--ease-out); }
+.sw[aria-checked=true]::after { transform:translateX(16px); }
+.ctx { opacity:.6; }
+[hidden] { display:none !important; }
+@media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="dl" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+  <symbol id="prev" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="off" viewBox="0 0 24 24"><path d="M2 2l20 20"/><path d="M10.41 10.41a2 2 0 1 1-2.83-2.83"/><path d="M13.5 13.5 6 21"/><path d="m18 12 3 3"/><path d="M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.05-.22 1.41-.59"/><path d="M21 15V5a2 2 0 0 0-2-2H9"/></symbol>
+  <symbol id="eyeoff" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
+</svg>
+<main>
+  <h1>Ảnh trong terminal</h1>
+  <p class="mut">IKE-343, bước P0. Bản nháp tĩnh, mở bằng trình duyệt, không mạng. Nguồn: <code>docs/terminal-images-spec.md</code> mục 11.17 và 11.16 thắng, D8 liệt kê màn hình. Màu và bo góc chép từ <code>src/index.css</code> (.dark) và <code>src/lib/themes.ts</code> (midnight). Ảnh mẫu vẽ bằng canvas, không phải ảnh thật.</p>
+
+  <section id="s1" aria-labelledby="h1a">
+    <div class="hdr"><span class="tag">Trạng thái 1</span><h2 id="h1a">Dải ảnh đã dán (phủ góc trên bên phải của pane)</h2></div>
+    <div class="ctl">
+      <label>Số ảnh đã dán <input type="number" id="cnt" min="1" max="30" value="4"></label>
+      <label><input type="checkbox" id="gone" checked> 2 ảnh cũ nhất đã bị bỏ để giữ bộ nhớ</label>
+      <span>Pane:</span>
+      <button class="btn outline xs" id="wWide" aria-pressed="true">Rộng 720</button>
+      <button class="btn outline xs" id="wNarrow" aria-pressed="false">Hẹp 360</button>
+      <button class="btn outline xs" id="again">Dán lại ảnh mẫu</button>
+    </div>
+    <div class="term sp w-wide" id="paneA" tabindex="0" aria-label="Terminal (mẫu)"></div>
+    <p class="note">Tile ảnh nằm trong padding box của pane, không làm lưới co lại, không có resize gửi tới chương trình. Mới nhất ở bên phải; dải chỉ hiện số tile vừa trong nửa bề rộng pane, tile "+n" ở đầu trái gom phần cũ hơn và mở khung xem lớn (mũi tên đi tới phần còn lại). Tile bị bỏ vì đầy bộ nhớ là ô nét đứt, biểu tượng <code>ImageOff</code>, không chữ, <code>aria-label</code> "Ảnh đã bỏ để giữ bộ nhớ". Dải che các ô phía sau cho tới khi bấm "Ẩn ảnh đã dán".</p>
+    <p class="note"><b>Bàn phím:</b> Tab ở lại trong terminal (xterm giữ Tab), nên đường phím là <kbd>⌘</kbd><kbd>⇧</kbd><kbd>O</kbd> (Ctrl+Shift+O trên Windows, Linux): mở khung xem lớn ở ảnh dán mới nhất, trong đó có nút "Ẩn ảnh đã dán". Trong bản nháp này Tab còn đi qua được các tile để thử nhìn vòng focus; bấm vào terminal mẫu rồi nhấn phím để thử đường phím thật.</p>
+  </section>
+
+  <section id="s2" aria-labelledby="h2a">
+    <div class="hdr"><span class="tag">Trạng thái 2</span><h2 id="h2a">Khung xem lớn</h2></div>
+    <p class="mut">Mở bằng một trong ba cách: bấm tile ở trạng thái 1, bấm ảnh của chương trình ở trạng thái 5, hoặc phím tắt khi terminal mẫu có focus. Esc, bấm ra ngoài, hoặc nút đóng sẽ đóng; focus trả về chỗ đã mở. Trái và Phải đổi ảnh.</p>
+    <div class="ctl"><button class="btn outline" id="openNewest">Mở ảnh mới nhất (khung dán)</button><label><input type="checkbox" id="simErr"> Mô phỏng lỗi chép và lưu</label></div>
+    <p class="note">Khung dựng từ <code>ui/dialog</code> (khoá focus, trả focus), nền đen 70% như khung xem ảnh của Chat. Canvas có <code>aria-label</code> "Ảnh", không hiện tên tệp hay nhãn từ chuỗi ảnh (AC13). "Ẩn ảnh đã dán" chỉ có khi tab đang giữ ảnh dán. Dòng trạng thái là vùng <code>role=status</code>; lỗi dùng màu destructive.</p>
+  </section>
+
+  <section id="s3" aria-labelledby="h3a">
+    <div class="hdr"><span class="tag">Trạng thái 3</span><h2 id="h3a">Dòng thông báo trong terminal</h2></div>
+    <p class="pane-h">3a. Màn hình thường: dòng chữ được ghi vào terminal (xuống dòng trước nếu con trỏ không ở đầu dòng, và sau nó).</p>
+    <div class="term w-wide"><pre><span class="ok">$</span> in-anh chup-man-hinh.png
+<span class="note-line">[ảnh không hiện: thiếu kích thước tệp]</span>
+<span class="ok">$</span> in-anh anh-rong.png
+<span class="note-line">[ảnh vượt giới hạn: không hiện]</span>
+<span class="dim">(đã tắt công tắc ở Cài đặt)</span>
+<span class="ok">$</span> in-anh cap-nhat.png
+<span class="note-line">[ảnh: đang tắt]</span>
+<span class="dim">-- cửa sổ nối lại: phần phát lại kết thúc --</span>
+<span class="note-line">[ảnh: không giữ lại khi nối lại]</span>
+<span class="ok">$</span> <span style="background:var(--term-fg);color:var(--terminal)"> </span></pre></div>
+    <p class="note">Mỗi dòng hiện một lần, là chữ thường trong terminal (tìm kiếm và chép dùng được). Dòng "không giữ lại khi nối lại" nằm cuối phần phát lại, không đặt đúng chỗ ảnh cũ. Màu chữ ở đây là chữ phụ của token, vì spec không nói màu riêng cho dòng.</p>
+
+    <p class="pane-h" style="margin-top:14px">3b. Ảnh của chương trình bị bỏ vì đầy bộ nhớ (AC23, AC51): ô ảnh thành ô giữ chỗ.</p>
+    <div class="term w-wide"><pre><span class="ok">$</span> in-anh nhieu-anh/
+</pre><span class="pic-row hatch cells" style="width:80px;margin:2px 0" aria-hidden="true"></span><pre><span class="ok">$</span> <span style="background:var(--term-fg);color:var(--terminal)"> </span></pre></div>
+    <p class="note">Spec không cho dòng chữ riêng cho ảnh chương trình bị bỏ: ô thành ô giữ chỗ do bộ máy vẽ ảnh tạo (<code>showPlaceholder: true</code>), nên hình trên là ước lượng, không chữ. Chữ duy nhất cho ảnh bị bỏ trong spec là <code>aria-label</code> của tile dán.</p>
+
+    <p class="pane-h" style="margin-top:14px">3c. Chương trình toàn màn hình (màn hình phụ): dòng chữ thành tile chữ trong dải, tối đa 3, giữ cái mới nhất, mỗi cái có nút X; "Ẩn ảnh đã dán" đóng hết.</p>
+    <div class="term sp w-wide" id="paneN" tabindex="0" aria-label="Terminal (mẫu)"></div>
+    <p class="note">Dòng "[ảnh dán vượt giới hạn: chỉ dán đường dẫn]" (AC48) luôn nằm trong dải, không bao giờ ghi vào terminal, vì lần vẽ lại của chương trình sẽ xoá nó ngay. Bấm X (aria-label "Đóng thông báo") bỏ từng cái.</p>
+  </section>
+
+  <section id="s4" aria-labelledby="h4a">
+    <div class="hdr"><span class="tag">Trạng thái 4</span><h2 id="h4a">Cài đặt: công tắc ảnh trong terminal</h2></div>
+    <div class="set">
+      <div class="row ctx"><div><span class="t">Fullscreen cho tab Claude</span><span class="d">Chạy claude ở chế độ fullscreen. Áp dụng cho tab mới.</span></div><span class="sw" style="pointer-events:none" aria-hidden="true"></span></div>
+      <div class="row"><div><label class="t" for="swImg">Hiện ảnh trong terminal</label><span class="d">Ảnh do chương trình vẽ ra và ảnh bạn dán.</span></div><button class="sw" id="swImg" role="switch" aria-checked="true"></button></div>
+      <div class="row"><div><span class="t">Mở ảnh mới nhất trong terminal</span><span class="d">Phím tắt</span></div><span><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>O</kbd></span></div>
+    </div>
+    <p class="note" id="swNote">Bật (mặc định). Hàng nằm cạnh "Fullscreen" trong thẻ Terminal, dùng <code>SettingRow</code> và <code>ui/switch</code>. Hàng phía dưới là hàng phím tắt ở <code>Prefs.tsx</code> (⌘⇧O trên macOS, Ctrl+Shift+O nơi khác). Thử bấm công tắc.</p>
+  </section>
+
+  <section id="s5" aria-labelledby="h5a">
+    <div class="hdr"><span class="tag">Trạng thái 5</span><h2 id="h5a">Ảnh do chương trình vẽ, trong terminal</h2></div>
+    <div class="ctl"><label><input type="checkbox" id="mouseOn"> Chương trình đang bật theo dõi chuột</label></div>
+    <div class="term w-wide" id="paneP" tabindex="0" aria-label="Terminal (mẫu)"><pre><span class="ok">$</span> in-anh bieu-do.png --rong 10 --cao 4
+</pre><span class="pic-row"><canvas class="cells prog" id="prog" width="80" height="68" aria-hidden="true"></canvas></span><pre><span class="ok">$</span> echo xong
+xong
+<span class="ok">$</span> <span style="background:var(--term-fg);color:var(--terminal)"> </span></pre></div>
+    <p class="note">Ảnh phủ đúng các ô nó xin (10 cột x 4 hàng ở đây). Rê chuột lên ảnh: con trỏ đổi thành bàn tay; bấm (khi không có chữ nào đang chọn) mở khung xem lớn của trạng thái 2, có "Chép ảnh" và "Lưu ảnh…" nhưng không có "Ẩn ảnh đã dán" (không phải ảnh dán). Khi chương trình bật theo dõi chuột (kiểu toàn màn hình), con trỏ giữ nguyên, bấm không mở gì và đi tới chương trình. Đường phím: terminal có focus, nhấn ⌘⇧O hoặc Ctrl+Shift+O.</p>
+    <p class="mut" id="mouseMsg" role="status" style="min-height:20px"></p>
+  </section>
+</main>
+
+<div class="ov" id="ov" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-label="Ảnh" tabindex="-1" id="dlg">
+    <button class="btn ghost icon close" id="cls" aria-label="Đóng"><svg class="i"><use href="#x"/></svg></button>
+    <div class="pic"><canvas id="big" role="img" aria-label="Ảnh"></canvas></div>
+    <div class="bar">
+      <div class="grp">
+        <button class="btn outline icon" id="pv" aria-label="Ảnh trước"><svg class="i"><use href="#prev"/></svg></button>
+        <span class="cnt" id="ct" aria-live="polite"></span>
+        <button class="btn outline icon" id="nx" aria-label="Ảnh sau"><svg class="i"><use href="#next"/></svg></button>
+      </div>
+      <div class="grp">
+        <button class="btn ghost" id="hid"><svg class="i"><use href="#eyeoff"/></svg>Ẩn ảnh đã dán</button>
+        <button class="btn outline" id="cp"><svg class="i"><use href="#copy"/></svg>Chép ảnh</button>
+        <button class="btn outline" id="sv"><svg class="i"><use href="#dl"/></svg>Lưu ảnh…</button>
+      </div>
+    </div>
+    <p class="status" id="st" role="status"></p>
+  </div>
+</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const CW = 8, CH = 17, PAL = ['#8b8bf7', '#3ecf8e', '#f5a524', '#5ad1e6', '#c084fc', '#f87171'];
+const ICON = (id) => `<svg class="i" aria-hidden="true"><use href="#${id}"/></svg>`;
+function paint(c, w, h, seed) {
+  c.width = w; c.height = h; const g = c.getContext('2d');
+  let s = seed * 9301 + 49297; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  g.fillStyle = '#17171e'; g.fillRect(0, 0, w, h); g.fillStyle = '#202029'; g.fillRect(0, 0, w, h * 0.1);
+  for (let i = 0; i < 5; i++) { g.globalAlpha = 0.85; g.fillStyle = PAL[(seed + i) % 6]; g.fillRect(r() * w * 0.6, h * 0.18 + r() * h * 0.6, w * (0.15 + r() * 0.3), h * (0.06 + r() * 0.2)); }
+  g.globalAlpha = 1; g.fillStyle = '#3a3a4a'; for (let i = 0; i < 4; i++) g.fillRect(w * 0.06, h * (0.14 + i * 0.04) , w * (0.3 + r() * 0.3), 2);
+}
+const SIZES = [[1600, 1000], [900, 1200], [1280, 720], [1000, 1000], [2000, 900]];
+let pasted = [], notices = [];
+function mkPasted(n, gone) { pasted = Array.from({ length: n }, (_, i) => { const [w, h] = SIZES[i % SIZES.length]; return { w, h, seed: i + 1, gone: gone && i < Math.min(2, n - 1) }; }); }
+function thumb(p) { const k = Math.min(20 * CW / p.w, 6 * CH / p.h, 1); return [Math.max(24, Math.round(p.w * k)), Math.max(16, Math.round(p.h * k))]; }
+
+const BG = `<pre><span class="ok">$</span> chay-kiem-thu --theo-doi
+<span class="dim">PASS  src/lib/termImages.check.ts</span>
+<span class="dim">PASS  src/lib/paste.check.ts</span>
+<span class="wait">WAIT  e2e/terminal-images.spec.ts  (đang chạy)</span>
+<span class="dim">Các ô ở góc trên bên phải nằm dưới dải ảnh và bị che cho tới khi ẩn nó, nên một dòng dài như dòng này chạy ngay phía dưới dải.</span>
+<span class="ok">$</span> </pre>`;
+
+function renderStrip(pane, opts) {
+  pane.querySelector('.strip')?.remove();
+  const pics = opts.pics || [], notes = opts.notes || [];
+  if (!pics.length && !notes.length) return;
+  const half = Math.max(80, pane.clientWidth / 2 - 24), plus = 44, gap = 4;
+  const widths = pics.map(p => p.gone ? 44 : thumb(p)[0]);
+  const fit = (budget) => { let used = 0, k = 0; for (let i = pics.length - 1; i >= 0; i--) { const need = widths[i] + gap; if (used + need > budget && k > 0) break; used += need; k++; } return k; };
+  let shown = fit(half); if (shown < pics.length) shown = fit(half - plus - gap);
+  const hidden = pics.length - shown;
+  const strip = document.createElement('div'); strip.className = 'strip';
+  if (notes.length) {
+    const nb = document.createElement('div'); nb.className = 'notices';
+    notes.slice(-3).forEach((t) => { const d = document.createElement('div'); d.className = 'notice'; d.innerHTML = `<span>${t}</span><button class="btn ghost icon xs" aria-label="Đóng thông báo">${ICON('x')}</button>`; d.querySelector('button').onclick = () => { opts.onClose(t); }; nb.append(d); });
+    strip.append(nb);
+  }
+  if (pics.length) {
+    const row = document.createElement('div'); row.className = 'tiles';
+    if (hidden > 0) { const b = document.createElement('button'); b.className = 'tile more'; b.textContent = '+' + hidden; b.setAttribute('aria-label', 'Mở ảnh đã dán ' + (pics.length - shown)); b.onclick = () => openView(pics.length - shown - 1, b); row.append(b); }
+    pics.slice(pics.length - shown).forEach((p, j) => {
+      const idx = pics.length - shown + j + 1;
+      if (p.gone) { const d = document.createElement('div'); d.className = 'tile gone'; d.setAttribute('role', 'img'); d.setAttribute('aria-label', 'Ảnh đã bỏ để giữ bộ nhớ'); d.innerHTML = ICON('off'); row.append(d); return; }
+      const b = document.createElement('button'); b.className = 'tile'; b.setAttribute('aria-label', 'Mở ảnh đã dán ' + idx);
+      const c = document.createElement('canvas'); const [tw, th] = thumb(p); paint(c, tw, th, p.seed); b.append(c); b.onclick = () => openView(idx - 1, b); row.append(b);
+    });
+    strip.append(row);
+  }
+  const hide = document.createElement('button'); hide.className = 'btn ghost xs'; hide.innerHTML = ICON('eyeoff') + 'Ẩn ảnh đã dán'; hide.onclick = () => { opts.onHide(); pane.focus(); }; strip.append(hide);
+  pane.append(strip);
+}
+const paneA = $('#paneA'), paneN = $('#paneN');
+function drawA() { paneA.innerHTML = BG; renderStrip(paneA, { pics: pasted, onHide() { pasted = []; drawA(); } }); }
+function drawN() { paneN.innerHTML = BG.replace('chay-kiem-thu --theo-doi', 'chương-trình-toàn-màn-hình'); renderStrip(paneN, { pics: pasted.slice(0, 0), notes: notices, onClose(t) { notices = notices.filter(x => x !== t); drawN(); }, onHide() { notices = []; drawN(); } }); }
+const NOTES = ['[ảnh dán vượt giới hạn: chỉ dán đường dẫn]', '[ảnh không hiện: thiếu kích thước tệp]', '[ảnh vượt giới hạn: không hiện]', '[ảnh: đang tắt]'];
+function resetN() { notices = NOTES.slice(); drawN(); }
+function resetA() { mkPasted(+$('#cnt').value || 1, $('#gone').checked); drawA(); }
+$('#cnt').oninput = resetA; $('#gone').onchange = resetA; $('#again').onclick = () => { resetA(); resetN(); };
+$('#wWide').onclick = () => setW('wide'); $('#wNarrow').onclick = () => setW('narrow');
+function setW(k) { paneA.className = 'term sp w-' + k; $('#wWide').setAttribute('aria-pressed', k === 'wide'); $('#wNarrow').setAttribute('aria-pressed', k === 'narrow'); drawA(); }
+new ResizeObserver(drawA).observe(paneA);
+resetA(); resetN();
+
+/* Large view */
+let items = [], cur = 0, opener = null, showHide = false;
+const ov = $('#ov'), dlg = $('#dlg'), big = $('#big'), st = $('#st');
+function say(t, err) { st.textContent = t; st.className = 'status' + (err ? ' err' : ''); }
+function showAt(i) {
+  cur = (i + items.length) % items.length; const p = items[cur];
+  const k = Math.min(1, 1200 / p.w); paint(big, Math.round(p.w * k), Math.round(p.h * k), p.seed);
+  $('#ct').textContent = (cur + 1) + ' / ' + items.length; $('#pv').disabled = $('#nx').disabled = items.length < 2; say('');
+}
+function openView(i, from, list, hideOk = true) {
+  if (list) items = list;
+  else { items = pasted.filter(p => !p.gone); const t = pasted[Math.min(i, pasted.length - 1)]; i = items.indexOf(t); if (i < 0) i = items.length - 1; }
+  if (!items.length) return;
+  opener = from || document.activeElement; showHide = hideOk && !list; $('#hid').hidden = !showHide;
+  ov.hidden = false; showAt(i); dlg.focus();
+}
+function closeView() { ov.hidden = true; opener?.focus(); }
+$('#cls').onclick = closeView; ov.onclick = (e) => { if (e.target === ov) closeView(); };
+$('#pv').onclick = () => showAt(cur - 1); $('#nx').onclick = () => showAt(cur + 1);
+$('#cp').onclick = () => say($('#simErr').checked ? 'Không chép được ảnh: bộ nhớ tạm từ chối ghi' : 'Đã chép ảnh.', $('#simErr').checked);
+$('#sv').onclick = () => say($('#simErr').checked ? 'Không lưu được ảnh: không ghi được vào thư mục đã chọn' : 'Đã lưu ảnh.', $('#simErr').checked);
+$('#hid').onclick = () => { pasted = []; ov.hidden = true; drawA(); paneA.focus(); };
+ov.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); closeView(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); showAt(cur - 1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); showAt(cur + 1); }
+  else if (e.key === 'Tab') { const f = [...dlg.querySelectorAll('button:not([disabled]):not([hidden])')]; const a = document.activeElement, i = f.indexOf(a); const n = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i === f.length - 1 ? 0 : i + 1); e.preventDefault(); f[n].focus(); }
+});
+$('#openNewest').onclick = (e) => openView(Infinity, e.currentTarget);
+/* The shortcut: Cmd+Shift+O (macOS) or Ctrl+Shift+O, on the focused terminal */
+document.addEventListener('keydown', (e) => {
+  const t = e.target.closest?.('.term'); if (!t || !ov.hidden) return;
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); if (t.id === 'paneP') openView(0, t, [PROG]); else openView(Infinity, t); }
+});
+
+/* State 5 */
+const PROG = { w: 1280, h: 720, seed: 7 };
+paint($('#prog'), 80, 68, 7);
+$('#prog').onclick = () => { if ($('#mouseOn').checked) { $('#mouseMsg').textContent = 'Bấm chuột được gửi cho chương trình; khung xem lớn không mở.'; return; } $('#mouseMsg').textContent = ''; openView(0, $('#paneP'), [PROG]); };
+$('#mouseOn').onchange = () => { $('#prog').className = 'cells ' + ($('#mouseOn').checked ? 'nomouse' : 'prog'); $('#mouseMsg').textContent = ''; };
+
+/* State 4 */
+$('#swImg').onclick = (e) => { const on = e.currentTarget.getAttribute('aria-checked') !== 'true'; e.currentTarget.setAttribute('aria-checked', on);
+  $('#swNote').innerHTML = on ? 'Bật (mặc định). Hàng nằm cạnh "Fullscreen" trong thẻ Terminal, dùng <code>SettingRow</code> và <code>ui/switch</code>. Hàng phía dưới là hàng phím tắt ở <code>Prefs.tsx</code>. Thử bấm công tắc.' : 'Tắt: ảnh in ra không hiện và tab ghi "[ảnh: đang tắt]" (AC35); dán ảnh vẫn lưu tệp và dán đường dẫn như trước, không có tile nào (AC56).'; };
+</script>
+</body>
+</html>

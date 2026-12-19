@@ -486,3 +486,132 @@ save(); console.log("saved", SCR + "/s0prime-results-" + tag + ".json", Object.k
 ```
 
 Cleanup: the scratch install folder, the runner, the test fragments, the result files, the log and the fixtures file were deleted (by exact name; other agents' files in the scratchpad were not touched); `test-results/` holds only a `.last-run.json` dated 16 Dec, not from this step (the runner uses the Playwright library, not the test runner), left as is; the repo's `node_modules`, `package.json` and `package-lock.json` are unchanged.
+
+
+---
+
+# S0'' (final options) (2026-12-18)
+
+**Verdict: PASS.** Both must-hold items pass under WebGL and DOM (item 1: SIXEL off allocates nothing; item 2: no size report in any terminal). Four recorded items change the design: DA1 does not claim SIXEL (so no DA1 handler), a `px` or `%` width wider than the pane is drawn past it (not fitted), WebP does not draw (the veto passes PNG, JPEG and GIF), and a broken body raises two page events (an `error` and an `unhandledrejection`). **Recommendation: the PM may be asked for `0.9.0` exact (step G).** One thing to put in AC28: the addon still answers `CSI ? 1;1 S` and `CSI ? 2;1 S` with `sixelSupport: false` (item 2).
+
+## What was run
+
+- Addon `@xterm/addon-image@0.9.0` re-installed with `npm install --ignore-scripts --save-exact` in a NEW scratch folder outside the repo (the S0' one was deleted). Registry metadata read again before the install: MIT, no dependency, no install script, no peer, `dist.unpackedSize` 718554, `dist.integrity` `sha512-oYWA8/QAr5/Emwl1xL7WCoOqeG3IZfpzEz/OVq1j4Oi9934TQmHiyubClikRf0D/jL3JNiNuz/Lsqx0kXQ02BA==`: all equal to S0'. The core and webgl are the repo's own 6.0.0 and 0.19.0, read by path. Repo `package.json` 42fc8d81e95f5d5bcab280f27f31582e883b14597013d0879689ede159fe535d and `package-lock.json` 905d7180b7ff54b6d713dc73eb8c8bdfb99afbe02da26d940ad06d4c591edb8c: identical before and after; `npm ls` in the repo shows only xterm 6.0.0.
+- Final options in the page (`DESIGN_FINAL`): `sixelSupport: false`, `enableSizeReports: false`, `pixelLimit: 6000000`, `iipSizeLimit: 8388608`, `storageLimit: 134.217728`, `showPlaceholder: true`; each `Terminal` with its own `windowOptions: {}` (except where a row says "default"). Confirmed on the built addon: `_opts` holds those values, the addon's handlers are `["iip"]` only, no DCS `q` handler is registered (0), one OSC 1337 handler, `windowOptions` stays `{}`.
+- Same browser, harness and CSP as S0' (Chromium 156, swiftshader WebGL and DOM, page through `page.route`). 51 runs in a fresh page each, one at a time (the first `u4_px` WebGL run timed out because the page's own scan copied a 2000x2000 canvas per cell; the test was changed to read one canvas at the anchor, then both renderers re-run). In every run: 0 other requests, 0 blocked, 0 downloads, 0 CSP events, 0 crashes. Page errors: only the item 6 ones.
+- Not run: the real Tauri WebView, Windows, a real viewer program, the `sixelSupport: false` with `iipSupport` off.
+
+## Item 1: SIXEL off (must hold) (3 runs each; growth = renderer RSS peak between the write's start and its callback, in MB, "run/at-callback")
+
+| Write | Drawn | `storageUsage` | Typed | With addon (final options) | No addon at all | Difference | Result |
+| ----- | ----- | -------------- | ----- | -------------------------- | --------------- | ---------- | ------ |
+| the 2x2 SIXEL | 0 px (WebGL and DOM) | 0 | nothing | WebGL 0, 0, 0; DOM 0, 1, 0 | WebGL 0, 0, 0; DOM 0, 0, 0 | at most 1 | **PASS** |
+| unsized 20000 px wide, 67 bands (8 Mpx) | 0 | 0 | nothing | WebGL 0, 0, 0; DOM 1, 0, 0 | WebGL 0, 0, 0; DOM 0, 0, 0 | at most 1 | **PASS** |
+| ten 5.9 Mpx SIXELs in one write | 0 | 0 | nothing | WebGL 0, 0, 1 (at callback 1, 1, 1); DOM 0, 0, 0 (at callback 4, 0, 0) | WebGL 1, 0, 0; DOM 1, 2, 1 | at most 4 (S0' with SIXEL on: +173 to +281) | **PASS** |
+
+- JS heap peak growth: 0 to 1.0 MB with the addon, 0 to 1.0 MB with no addon, for all three. The limit is 8 MiB. No console warning (`SIXEL: …`), no page error: the core ignores the DCS and nothing decodes it.
+- Positive control, in the same terminals after each measurement: an IIP with `size=` draws (1280 px WebGL, 1344 DOM), so the addon was alive while SIXEL was off.
+
+## Item 2: replies (must hold). Terminals with their own `windowOptions: {}`: A with the addon, B with no addon, A again after `addon.dispose()`; plus C and D with the DEFAULT `windowOptions` made after the addon was loaded and after it was disposed. Same bytes under WebGL and DOM (the pixel numbers below are from a 300x150 box)
+
+| Query | A with addon | B no addon | A after dispose | C, D (default `windowOptions`) |
+| ----- | ------------ | ---------- | --------------- | ------------------------------ |
+| `CSI c`, `CSI 0 c` | `ESC[?1;2c` | `ESC[?1;2c` | `ESC[?1;2c` | `ESC[?1;2c` |
+| `CSI > c` | `ESC[>0;276;0c` | same | same | same |
+| `CSI 14 t`, `CSI 16 t`, `CSI 18 t` | **none** | **none** | **none** | **none** |
+| `CSI ? 1;1 S` | `ESC[?1;0;256S` | none | none | none |
+| `CSI ? 2;1 S` | `ESC[?2;0;360;136S` | none | none | none |
+| `CSI ? 1;3;256 S` | `ESC[?1;0;256S` | none | none | none |
+| `CSI ? 2;3;800;600 S` | `ESC[?2;2S` | none | none | none |
+| `CSI > q` | none | none | none | none |
+| `CSI 6 n` | `ESC[1;1R` | same | same | same |
+
+- **No size report in any of the three terminals: PASS.** The addon with `enableSizeReports: false` writes nothing into `windowOptions` (it stays `{}`), even into the shared default: terminals C and D, which took xterm's default, stay silent too. No reset on dispose is needed.
+- **Every reply matches AC28's form** (`ESC [`, optional `?` or `>`, digits and `;`, one final letter): 0 outside; none names a product: **PASS.**
+- **DA1 does not claim SIXEL** (record only): with `sixelSupport: false` the addon's DA1 handler declines and the core answers its own `ESC[?1;2c` (no `4`), identical with and without the addon. **So no DA1 handler is needed (11.1 decision 9's `da1Reply` is not built).**
+- **The XTSMGRAPHICS handler is registered whatever `sixelSupport` says** (it is not conditional in the source): with the addon, `CSI ? 1;1 S` and `CSI ? 2;1 S` are answered (palette size and the pane's pixel size `ESC[?2;0;<w>;<h>S`), and the two set forms are answered with a status. They match AC28's form but the geometry one is a pixel size report that `enableSizeReports: false` does not switch off. Not a must-hold failure (item 2's list is `CSI 14/16/18 t`). If the PM wants "no size report" to cover it, the page needs an `onData` filter or a veto for `CSI ? 2;1 S`; they vanish after `dispose()` (the handlers go with it).
+
+## Item 3: `size=` with the final options (record only; PNG 100x50, 337 bytes; `width=10;height=4`), WebGL / DOM
+
+| Sequence | No veto | With the 11.17 size rule as the veto |
+| -------- | ------- | ------------------------------------ |
+| `size=337` (exact) | drawn: 5120 px / 5376 | passes, drawn: same |
+| no `size=` | **nothing** | refused (`true`), nothing |
+| `size=336` (one less) | **nothing** | refused, nothing |
+| `size=338` (one more) | **nothing** | refused, nothing |
+| `size=0` | nothing | refused, nothing |
+
+- As in S0': only the exact byte count draws, so a veto that refuses every other case loses nothing the addon would have drawn. The rule needs no decode: it compares `size=` with `floor(len x 3/4)` minus the padding of the body's base64.
+- **`preserveAspectRatio=0` is needed for the fit:** with it the 100x50 picture fills 10x4 cells (80x64 px WebGL, 84x64 DOM, `storageUsage` 0.0205 / 0.0215, 40 cells); without it the aspect is kept (80x40, 10x3 cells, 30 cells). Nothing typed back, no page error, in every case.
+
+## Item 4: a `px` or `%` width wider than the pane (record only; the grid is 640 px WebGL / 672 px DOM, 80 columns), `size=` exact, `preserveAspectRatio=0` unless stated
+
+| `width`, `height` | Canvas drawn (W x H) | Result |
+| ----------------- | -------------------- | ------ |
+| `2000px`, `100px` | 2000x100 | **drawn past the grid** (clipped by the layer at the pane's width); `storageUsage` 0.8 |
+| `2000px` (aspect kept) | 2000x1000 | past the grid and 40 rows tall (buffer scrolled); 8.0 |
+| `2000px`, `2000px` | 2000x2000 | past the grid, 4 Mpx (under `pixelLimit`); 16.0 |
+| the grid width in px (640 / 672), `50px` | 640x50 / 672x50 | fits exactly |
+| `100%`, `50px` | 640x50 / 672x50 | fits exactly |
+| `300%`, `50px` | 1920x50 / 2016x50 | past the grid |
+| `auto`, `auto` (100x50 source) | 100x50 | its own size |
+
+**A `px` or `%` width larger than the pane is not fitted by 0.9.0** (unlike `width=auto`, which S0' found fitted to the grid width). Decision 11's refusal must cover `px` and `%`: parse the `width` value and refuse when `px` exceeds the pane width or `%` exceeds 100 (the 4 Mpx case shows `pixelLimit` alone does not stop a picture far wider than the pane).
+
+## Item 5: other types through IIP (record only; each with its exact `size=`, no veto; `width=10;height=4;preserveAspectRatio=0`)
+
+| Type | Result |
+| ---- | ------ |
+| PNG (138 B, 40x20) | drawn (5120 px WebGL / 5376 DOM) |
+| **GIF, 2 frames** (85 B, 2x1 px, hand-built: two graphic-control blocks and two image descriptors; `ImageDecoder` does not exist in this headless build, so the frame count is by the bytes, and the browser decodes it because the addon drew it) | **drawn**, as a still picture (one picture, 5120 px / 5376; the addon does no animation) |
+| **WebP** (518 B, made by the browser) | **nothing drawn**, no error, nothing typed (the addon's type sniffing knows PNG, JPEG and GIF only; `unsupported` is dropped) |
+| JPEG (773 B) | drawn |
+
+The veto passes only the types that draw (PNG, JPEG, GIF): **GIF draws, so AC26 stays.** A WebP is silently ignored by the addon, so the veto's type check can refuse it with a line or let it fall through.
+
+## Item 6: an undecodable body (record only; `size=` exact, `width=10;height=4`, the size rule passed each one)
+
+| Body | Drawn | Events raised |
+| ---- | ----- | ------------- |
+| PNG, valid IHDR 60x40, body truncated in the middle (4229 B) | nothing, `storageUsage` 0 | 2 |
+| PNG cut right after IHDR (41 B) | nothing | 2 |
+| valid IHDR + 4 junk bytes of IDAT (61 B) | nothing | 2 |
+| a whole valid PNG with one flipped byte (bad CRC, 8425 B) | nothing | 2 |
+
+- **The rejection is an uncaught promise rejection, and also an `error` event.** Per failing picture, two window events: `error` with the message `Uncaught InvalidStateError: The source image could not be decoded.`, then `unhandledrejection` with `reason.name` `InvalidStateError` and `reason.message` `The source image could not be decoded.` (Playwright counts them as 2 page errors; 16 in all for 4 cases x 2 renderers x 2 events). The addon's `createImageBitmap` call has no `catch`. **The handler of decision 7 must swallow `unhandledrejection` whose `reason.name` is `InvalidStateError` and whose message is that text, and `preventDefault()` it; the matching `error` event is raised for the same failure** (not tested whether `preventDefault()` on the rejection stops the `error` event; the test for it is a Q1 check).
+- The addon recovers: a good picture drawn after the four failures drew (1280 px WebGL / 1344 DOM). The cursor did not move and nothing was typed or printed for a failed picture.
+
+## Item 6b: the cheap liveness probe (record only)
+
+`extractTileAtBufferCell(x, y)` returns a canvas 8x16 (a tile) or `undefined`, and **it returns `undefined` exactly when `getImageAtBufferCell` does**: compared on every cell of a 12x6 box (and the anchor) in 6 cases, 0 mismatches in both renderers:
+
+| Case | Cells with a picture (get / tile) | At the anchor |
+| ---- | --------------------------------- | ------------- |
+| picture drawn | 40 / 40 | both return it |
+| a space over the top-left cell | 39 / 39 | both `undefined` |
+| `EL 0` from the top-left cell | 30 / 30 | both `undefined` |
+| `ED 2` | 0 / 0 | both `undefined` |
+| a picture on the last row | 40 / 40 | both return it |
+| scrolled out of the 1000-line scrollback | none | both `undefined`, `storageUsage` 0 |
+
+Cost per call on this 80x64 picture: tile 0.015 ms, full read 0.013 ms (WebGL); 0.014 / 0.017 (DOM): no difference on a small picture, so the gain is for large ones (S0': 0.1 to 0.5 ms for a 500x500 copy of 1 MB). **PASS for the use in 11.17** (it answers "does a picture still exist at the anchor" exactly as the full read does).
+
+## Pass condition (11.2 S0'')
+
+| Must hold, under WebGL and DOM | Result |
+| ------------------------------ | ------ |
+| Item 1: draws nothing, adds 0 to `storageUsage`, peak renderer growth at most 8 MiB above the same write with no addon | **PASS** (at most 4 MB above; 0 drawn; usage 0) |
+| Item 2: no `CSI 14/16/18 t` answer in the three terminals; every reply matches AC28's form | **PASS** |
+
+**Verdict: PASS.** For the architect and the PM:
+
+1. DA1 carries no `4` (the core's `ESC[?1;2c`): no DA1 handler is needed.
+2. The XTSMGRAPHICS answers stay with the addon even with SIXEL off (item 2): decide whether `CSI ? 2;1 S`'s pixel size is acceptable under "no size report", or filter it.
+3. The veto refuses a `px` or `%` width larger than the pane (item 4); `width=auto` and cell widths over the grid were settled in S0'.
+4. WebP is not drawn; GIF is (as a still picture), so AC26 stays.
+5. F2's `unhandledrejection` handler targets `InvalidStateError` with that message; the `error` event of the same failure is also raised.
+6. The PM's word on `0.9.0` exact can be asked.
+
+## How it was run (S0'')
+
+Runner: the S0' runner of the section above with the scratch path changed to the new folder, the job lists replaced (`sixel`: the three SIXEL writes with and without the addon, 3 runs each; `ztests`: item 2; `tests`: items 3 to 6b), and the tests `t_sixel_off`, `z_u2_replies`, `u3_size`, `u4_px`, `u5_types`, `u6_undecodable`, `u6b_tile`, `u7_final_sanity` added to the page (`DESIGN_FINAL`, `make({ final: true })`, `installSizeVeto`). The page keeps the S0' tests. Cleanup: the new scratch install folder, the runner, the result files, the log and the helper scripts were deleted by exact name; the repo's `node_modules`, `package.json` and `package-lock.json` are unchanged.
