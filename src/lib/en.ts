@@ -3320,6 +3320,8 @@ export const en: Record<string, string> = {
   "Việc đã đổi repo hoặc chưa có repo": "the Task changed repo or has none",
   "khóa ghi kiểm toán chưa dùng được": "the audit key cannot be used yet",
   "host đang tắt": "the host is shutting down",
+  "agent chưa Sẵn sàng": "the agent is not Ready",
+  "vượt trần của agent": "over the ceiling of the agent",
   "host không bắt đầu được lần chạy": "the host could not start the run",
   "Quy tắc không chạy: {reason}": "The rule did not run: {reason}",
   "Chọn một workflow của host.": "Pick a workflow of the host.",

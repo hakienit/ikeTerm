@@ -21,6 +21,8 @@ export type RuleReason =
   | "item_gate"
   | "audit_key"
   | "host_stopping"
+  | "agent_off"
+  | "agent_ceiling"
   | "failed";
 export type ColumnRule = {
   id: string;
@@ -66,7 +68,7 @@ export function voidSentence(v: RuleVoid | undefined, say: Say = plain): string 
       : say("Quy tắc mất hiệu lực: quy tắc đã đổi từ lúc duyệt, duyệt lại");
 }
 
-const REASONS: RuleReason[] = [
+export const REASONS: RuleReason[] = [
   "void",
   "not_approved",
   "stopped",
@@ -78,6 +80,8 @@ const REASONS: RuleReason[] = [
   "item_gate",
   "audit_key",
   "host_stopping",
+  "agent_off",
+  "agent_ceiling",
   "failed",
 ];
 /** A word the host sent, read as one of ours: anything else is `failed`. */
@@ -107,6 +111,10 @@ export function reasonWord(reason: RuleReason, say: Say = plain): string {
       return say("khóa ghi kiểm toán chưa dùng được");
     case "host_stopping":
       return say("host đang tắt");
+    case "agent_off":
+      return say("agent chưa Sẵn sàng");
+    case "agent_ceiling":
+      return say("vượt trần của agent");
     default:
       return say("host không bắt đầu được lần chạy");
   }

@@ -36,6 +36,8 @@ export type HostMonitor = {
   createdAt?: string;
   rule?: MonitorRule | null;
   ruleHash?: string | null;
+  /** The digest of the rule text the host shows for approval; sent back with the approval so a changed rule is refused. */
+  approvalHash?: string | null;
   ruleOn?: boolean;
   /** Why an approved rule is void, said by the host (IKE-225): the monitor changed, or its workflow or a role did, or the host became fenced (V1-7). */
   ruleVoid?: "monitor" | "workflow" | "fence" | null;
@@ -304,9 +306,13 @@ export function useHostMonitors(epoch: number) {
       await invoke("host_monitor_run", { ...hostArgs(hostId), id });
       setTimeout(() => void again(hostId), 3000);
     },
-    async approveRule(hostId: string, id: string) {
-      await invoke("host_monitor_rule_approve", { ...hostArgs(hostId), id });
-      await again(hostId);
+    /** `approvalHash` is the one of the row as the owner saw it; a refusal (the rule changed) also reads the list again. */
+    async approveRule(hostId: string, id: string, approvalHash?: string | null) {
+      try {
+        await invoke("host_monitor_rule_approve", { ...hostArgs(hostId), id, ...(approvalHash ? { approvalHash } : {}) });
+      } finally {
+        await again(hostId);
+      }
     },
   };
 }

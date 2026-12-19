@@ -3,6 +3,7 @@ import { newColumn, type BoardColumn } from "./boardColumns.ts";
 import { en } from "./en.ts";
 import {
   PROMPT_MAX,
+  REASONS,
   approveWhy,
   budgetOf,
   sawCapAfter,
@@ -71,20 +72,11 @@ eq(refusalLine("hour_cap"), "Quy tắc không chạy: hết lượt trong giờ"
 eq(asReason("something the host invented"), "failed", "an unknown reason is `failed`");
 eq(asReason(undefined), "failed", "no reason is `failed`");
 eq(reasonWord("unknown" as RuleReason), reasonWord("failed"), "an unknown word never reaches the screen");
-const REASONS: RuleReason[] = [
-  "void",
-  "not_approved",
-  "stopped",
-  "unfenced",
-  "hour_cap",
-  "given",
-  "item_busy",
-  "folder_busy",
-  "item_gate",
-  "audit_key",
-  "host_stopping",
-  "failed",
-];
+eq(reasonWord("agent_off"), "agent chưa Sẵn sàng", "agent_off word");
+eq(reasonWord("agent_ceiling"), "vượt trần của agent", "agent_ceiling word");
+eq(refusalLine("agent_off"), "Quy tắc không chạy: agent chưa Sẵn sàng", "agent_off line");
+eq(refusalLine("agent_ceiling"), "Quy tắc không chạy: vượt trần của agent", "agent_ceiling line");
+eq(asReason("agent_off"), "agent_off", "agent_off is a known reason");
 eq(new Set(REASONS.map((r) => reasonWord(r))).size, REASONS.length, "each reason has its own word");
 
 // ---- the rules of a repo ----

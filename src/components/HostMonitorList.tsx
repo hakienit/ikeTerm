@@ -154,7 +154,7 @@ export function HostMonitorList({ hm, onEdit }: { hm: HostMonitors; onEdit: (row
                     model: m.rule!.model ?? tr("theo role"),
                   })}
                 </span>
-                <Button size="xs" variant="outline" onClick={() => act(() => hm.approveRule(row.hostId, m.id))}>
+                <Button size="xs" variant="outline" onClick={() => act(() => hm.approveRule(row.hostId, m.id, m.approvalHash))}>
                   <ShieldCheck />
                   {tr("Duyệt quy tắc")}
                 </Button>
