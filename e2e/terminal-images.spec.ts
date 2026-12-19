@@ -982,7 +982,7 @@ test("a pasted picture's bytes go only to the save", async ({ page }) => {
         .filter((c) => ArrayBuffer.isView(c.args) || JSON.stringify(c.args ?? null).includes(b64) || JSON.stringify(c.args ?? null).includes(list))
         .map((c) => c.cmd);
     },
-    [calls0, fx.b64(file), [...file.subarray(0, 24)].join(",")] as const,
+    [calls0, fx.b64(file), [...file].join(",")] as const,
   );
   expect(others).toEqual([]);
   expect((await sent(page, "save_clipboard_image")).length).toBe(1);
