@@ -49,6 +49,7 @@ export function initial(config: LoadedConfig) {
     compare: config.compareCommand,
     maxBusy: String(config.maxBusyAgents),
     fullscreen: config.claudeFullscreen,
+    terminalImages: config.terminalImages,
     quitAction: config.quitAction,
     hostAutostart: config.hostAutostart,
     claudeArgs: joinArgs(config.claudeArgs),

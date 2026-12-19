@@ -8,20 +8,26 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { terminalTrace } from "../lib/stackTrace";
-import { fontSize, hosts, terminalFont, isDragging, searches, terminals } from "../lib/terminals";
+import { fontSize, hosts, terminalFont, isDragging, pictures, searches, terminals } from "../lib/terminals";
 import { terminalSeeThrough, terminalTheme } from "../lib/themes";
 import { shellQuote } from "../lib/shellQuote";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { fileLinks, linkAt } from "@/lib/fileLinks";
 import { OpenWithMenu, type OpenTarget } from "@/components/OpenWithMenu";
+import { saveClipboardImage } from "@/lib/paste";
+import type { Notice } from "@/lib/termImages";
+import { PictureOverlay } from "@/components/PictureOverlay";
+import { TerminalPictureView } from "@/components/PictureView";
+import { TerminalImages, type Strip, type ViewItem } from "@/components/terminalPictures";
 
 const isMac = navigator.platform.startsWith("Mac");
 
-/** Saves a pasted image to a file and pastes its path, since Claude Code reads images by path. */
-async function pasteImage(term: Terminal, file: File) {
-  const path = await invoke<string>("save_clipboard_image", new Uint8Array(await file.arrayBuffer()), { headers: { type: file.type } });
+/** Saves a pasted image to a file and pastes its path, since Claude Code reads images by path. The picture is drawn in the strip after that. */
+async function pasteImage(term: Terminal, pics: TerminalImages, file: File) {
+  const { path, bytes } = await saveClipboardImage(file);
   term.paste(shellQuote(path, !isMac) + " ");
+  void pics.paste(bytes, file.type).catch(() => {});
 }
 
 /** Line spacing of every terminal: 1 is the font's own, 1.25 leaves room between a prompt and its answer. */
@@ -68,7 +74,13 @@ export function TerminalView({
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  const openViewRef = useRef<((target: "newest" | { pasted: number } | { at: number }, opener: HTMLElement | null) => void) | null>(null);
   const [openAt, setOpenAt] = useState<OpenTarget | null>(null);
+  const picsRef = useRef<TerminalImages | null>(null);
+  const hideRef = useRef<HTMLButtonElement>(null);
+  const [strip, setStrip] = useState<Strip | null>(null);
+  /** The larger view: the pictures it can move between, the one it opens on, and what gets the focus back. */
+  const [view, setView] = useState<{ items: ViewItem[]; start: number; opener: HTMLElement | null } | null>(null);
   const base = useRef<string | null>(null);
   base.current = liveCwd ?? cwd;
 
@@ -105,7 +117,39 @@ export function TerminalView({
       allowTransparency: terminalSeeThrough(),
       cursorBlink: true,
       scrollback: 10000,
+      // Its own object: the core's default one is shared by every terminal, and a size report switched on there answers in all of them.
+      windowOptions: {},
     });
+    const pics = new TerminalImages(term, id, setStrip);
+    picsRef.current = pics;
+    /** Opens the larger view on the newest picture ("newest"), a pasted one by its place in the strip, or a program's. */
+    const openView = (target: "newest" | { pasted: number } | { at: number }, opener: HTMLElement | null) => {
+      const items = pics.viewItems();
+      if (items.length === 0) {
+        // No picture, but a text tile or a dropped-picture tile may be there: Tab stays in the terminal, so the key brings the focus to the strip.
+        if (target === "newest" && ((pictures.get(id)?.pasted.length ?? 0) > 0 || pics.notices.length > 0)) hideRef.current?.focus();
+        return;
+      }
+      let start = items.length - 1;
+      if (target === "newest") {
+        // pasted pictures come first when the strip has any
+        for (let i = items.length - 1; i >= 0; i--)
+          if (items[i].key.startsWith("p")) {
+            start = i;
+            break;
+          }
+      } else if ("pasted" in target) {
+        const at = pictures.get(id)?.pasted[target.pasted]?.at ?? 0;
+        start = 0;
+        for (let i = 0; i < items.length; i++) if (items[i].at <= at) start = i;
+      } else {
+        const k = items.findIndex((x) => x.key === `g${target.at}`);
+        if (k < 0) return; // the picture is gone: open nothing, not the newest
+        start = k;
+      }
+      setView({ items, start, opener });
+    };
+    openViewRef.current = openView;
     termRef.current = term;
     terminals.set(id, term);
     hosts.set(id, host);
@@ -143,10 +187,23 @@ export function TerminalView({
       down = null;
       if (e.button !== 0 || !d || Math.abs(d.clientX - e.clientX) > 3 || Math.abs(d.clientY - e.clientY) > 3) return;
       if (term.hasSelection()) return;
-      void linkAt(term, e, base.current).then((hit) => hit && !shown && show(e, hit.text, hit.url));
+      void linkAt(term, e, base.current).then((hit) => {
+        if (shown) return;
+        if (hit) show(e, hit.text, hit.url);
+        // a link wins; otherwise a click on a picture a program drew opens it (not while the program tracks the mouse)
+        else {
+          const picture = pics.pictureAt(e, true);
+          if (picture) openView({ at: picture.at }, null);
+        }
+      });
+    };
+    // A pointer over a picture the program drew, when the click would open it
+    const onMove = (e: MouseEvent) => {
+      if (term.element) term.element.style.cursor = pics.pictureAt(e) ? "pointer" : "";
     };
     host.addEventListener("mousedown", onDown, true);
     host.addEventListener("mouseup", onUp, true);
+    host.addEventListener("mousemove", onMove);
     term.open(host);
     try {
       const webgl = new WebglAddon();
@@ -157,6 +214,8 @@ export function TerminalView({
       // WebGL unavailable: xterm keeps its DOM renderer.
     }
     fit.fit();
+    // After the renderer: the picture layer sits in the screen the renderer sized.
+    pics.start();
 
     // Copy on select: releasing the mouse over a selection copies it, as in most terminals.
     const copyOnSelect = () => {
@@ -169,6 +228,12 @@ export function TerminalView({
     term.attachCustomKeyEventHandler((e) => {
       const modifier = isMac ? e.metaKey : e.ctrlKey && e.shiftKey;
       if (e.type !== "keydown" || !modifier) return true;
+      // The newest picture in the larger view (⌘⇧O, Ctrl+Shift+O): Tab stays in the terminal, so the strip has no keyboard path of its own.
+      if (e.code === "KeyO" && e.shiftKey) {
+        e.preventDefault();
+        openView("newest", null);
+        return false;
+      }
       if (e.code === "KeyC" && term.hasSelection()) {
         void navigator.clipboard.writeText(term.getSelection()).catch((e) => toast.error(tr("Không chép được: {error}", { error: String(e) })));
         return false;
@@ -187,7 +252,7 @@ export function TerminalView({
         if (!image) return;
         e.preventDefault();
         e.stopPropagation();
-        pasteImage(term, image).catch((err) => term.write(`\r\n\x1b[31m${String(err)}\x1b[0m\r\n`));
+        pasteImage(term, pics, image).catch((err) => term.write(`\r\n\x1b[31m${String(err)}\x1b[0m\r\n`));
       },
       true,
     );
@@ -195,9 +260,20 @@ export function TerminalView({
     let disposed = false;
     // Listen before spawning, so the shell's first output is not lost.
     // Output held back while the terminal waits for its repaint after a resize (see refitNow).
-    let held: string[] | null = null;
-    const listening = listen<string>(`pty-data:${id}`, (e) => (held ? held.push(e.payload) : term.write(e.payload)));
+    let held: { out: string; notices: Notice[] }[] | null = null;
+    // The guard is in front of everything the host sends, the replay included, and in front of the resize hold.
+    const listening = listen<string>(`pty-data:${id}`, (e) => {
+      const { out, notices } = pics.filter(e.payload);
+      if (held) held.push({ out, notices });
+      else pics.write(out, notices);
+    });
     const listeningExit = listen(`pty-exit:${id}`, () => {
+      const rest = pics.flush();
+      if (rest) {
+        if (held)
+          held.push({ out: rest, notices: [] }); // keep the order while a resize holds the output
+        else pics.write(rest);
+      }
       term.write(`\r\n\x1b[2m[${tr("Process đã thoát")}]\x1b[0m\r\n`);
       onExit();
     });
@@ -290,9 +366,14 @@ export function TerminalView({
       clearTimeout(holdTimer);
       holdTimer = setTimeout(() => {
         term.resize(size.cols, size.rows);
-        const out = (held ?? []).join("");
+        const parts = held ?? [];
         held = null;
-        if (out) term.write(out);
+        const out = parts.map((x) => x.out).join("");
+        if (out || parts.some((x) => x.notices.length > 0))
+          pics.write(
+            out,
+            parts.flatMap((x) => x.notices),
+          );
       }, 80);
     };
     const refit = () => {
@@ -316,6 +397,7 @@ export function TerminalView({
       host.removeEventListener("contextmenu", onContext);
       host.removeEventListener("mousedown", onDown, true);
       host.removeEventListener("mouseup", onUp, true);
+      host.removeEventListener("mousemove", onMove);
       observer.disconnect();
       window.removeEventListener("iketerm:font-size", refit);
       window.removeEventListener("iketerm:drag-end", refit);
@@ -329,6 +411,9 @@ export function TerminalView({
       hosts.delete(id);
       searches.delete(id);
       termRef.current = null;
+      picsRef.current = null;
+      openViewRef.current = null;
+      pics.dispose();
       term.dispose();
     };
   }, []);
@@ -340,8 +425,41 @@ export function TerminalView({
   // Padding sits on the outer div. FitAddon measures its parent without subtracting padding,
   // so the div that xterm opens in must have none, or the last rows spill under the status bar.
   return (
-    <div className="h-full overflow-hidden p-3">
+    <div className="relative h-full overflow-hidden p-3">
       <div ref={hostRef} className="h-full" />
+      <PictureOverlay
+        pictures={strip?.pasted ?? []}
+        cell={strip?.cell ?? { width: 0, height: 0 }}
+        grid={strip?.grid ?? { cols: 0, rows: 0 }}
+        notices={strip?.notices ?? []}
+        hideRef={hideRef}
+        onOpen={(index, opener) => openViewRef.current?.({ pasted: index }, opener)}
+        onCloseNotice={(index) => {
+          picsRef.current?.closeNotice(index);
+          // the strip goes when its last tile closes: the focus goes to the terminal, not to the page
+          if (picsRef.current?.notices.length === 0 && (pictures.get(id)?.pasted.length ?? 0) === 0) termRef.current?.focus();
+        }}
+        onHide={() => {
+          picsRef.current?.hide();
+          termRef.current?.focus();
+        }}
+      />
+      {view && (
+        <TerminalPictureView
+          items={view.items}
+          start={view.start}
+          canHide={(strip?.pasted.length ?? 0) > 0}
+          onHide={() => {
+            picsRef.current?.hide();
+            setView(null);
+          }}
+          onClose={() => setView(null)}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            (view.opener?.isConnected ? view.opener : termRef.current)?.focus();
+          }}
+        />
+      )}
       <OpenWithMenu target={openAt} onClose={() => setOpenAt(null)} />
     </div>
   );

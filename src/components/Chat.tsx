@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { hosts, terminals } from "@/lib/terminals";
 import { shellQuote } from "@/lib/shellQuote";
+import { saveClipboardImage } from "@/lib/paste";
+import { PictureView } from "@/components/PictureView";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
@@ -214,12 +216,6 @@ export function ChatLog({
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [tail.length, last, busy]);
-  useEffect(() => {
-    if (!zoom) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setZoom(null));
-    window.addEventListener("keydown", esc, true);
-    return () => window.removeEventListener("keydown", esc, true);
-  }, [zoom]);
   return (
     <>
       <div ref={log} role="log" aria-label={tr("Hội thoại")} className="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 py-4 text-xs">
@@ -241,9 +237,9 @@ export function ChatLog({
         {busy && <Typing />}
       </div>
       {zoom && safeImage(zoom) && (
-        <div role="dialog" aria-label={tr("Ảnh")} className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-6" onClick={() => setZoom(null)}>
-          <img src={zoom} alt={tr("Ảnh đính kèm")} className="max-h-full max-w-full rounded-lg shadow-2xl" />
-        </div>
+        <PictureView onClose={() => setZoom(null)}>
+          <img src={zoom} alt={tr("Ảnh đính kèm")} className="max-h-[80vh] max-w-full justify-self-center rounded-lg" />
+        </PictureView>
       )}
     </>
   );
@@ -262,7 +258,7 @@ export function Composer({ title, disabled, onSend }: { title: string; disabled:
     for (const f of files.filter((x) => /^image\/(png|jpeg|gif|webp)$/.test(x.type))) {
       try {
         // Claude Code reads a picture by its path: it is saved in ikeTerm's paste folder, as a terminal paste is
-        const path = await invoke<string>("save_clipboard_image", new Uint8Array(await f.arrayBuffer()), { headers: { type: f.type } });
+        const { path } = await saveClipboardImage(f);
         setPics((ps) => [...ps, { path, url: URL.createObjectURL(f) }]);
       } catch (e) {
         setError(String(e));

@@ -84,7 +84,7 @@ import { agentPid, attachCommand, attachTabFor, attachTitle, attachable, repoOfC
 import { jobInTab, jobStages, manualPrompt, prevResult, rejectPrompt, stagePrompt, type Job, type JobDo, type RunLike } from "@/lib/jobs";
 import { stageScript } from "@/lib/stageScript";
 import { shellQuote } from "@/lib/shellQuote";
-import { terminals } from "@/lib/terminals";
+import { setImagesOn, terminals } from "@/lib/terminals";
 import { useAgents, useSessionInfo, useSessionActivity, useShellInfo, useTabUsage } from "@/lib/tracking";
 import { withLabels } from "@/lib/tabName";
 import { cn } from "@/lib/utils";
@@ -487,6 +487,7 @@ export default function App() {
     setPostCreate(config.worktreePostCreate);
     setMaxBusy(config.maxBusyAgents);
     setSnippets(config.snippets);
+    setImagesOn(config.terminalImages !== false);
     if (config.error) setError(`config.json: ${config.error}`);
   }
 

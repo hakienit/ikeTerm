@@ -1,5 +1,7 @@
-import type { Terminal } from "@xterm/xterm";
+import type { IMarker, Terminal } from "@xterm/xterm";
 import type { SearchAddon } from "@xterm/addon-search";
+import type { ImageAddon } from "@xterm/addon-image";
+import type { Held, PastedPicture } from "./termImages";
 
 /** Live terminals by tab id, so the app can read a selection or paste into a tab. */
 export const terminals = new Map<string, Terminal>();
@@ -9,6 +11,46 @@ export const hosts = new Map<string, HTMLElement>();
 
 /** Search addon of each live terminal, by tab id. */
 export const searches = new Map<string, SearchAddon>();
+
+/** Image addon of each live terminal that draws pictures, by tab id (none while the setting is off). */
+export const images = new Map<string, ImageAddon>();
+
+/** A picture a program drew, kept by where it was drawn: its anchor (the cursor cell at the draw), not by the addon's own copy. */
+export type ProgramPicture = Held & {
+  source: "program";
+  /** The id the addon gives this picture (`_lastId + 1` when the veto passed it); it names the picture in the addon's own table. */
+  id: number;
+  /** Column of the top-left cell, and its absolute row (alternate buffer only: the normal buffer follows `marker`). */
+  x: number;
+  y: number;
+  alt: boolean;
+  /** `term.options.fontSize` when it was stored: the addon rescales a picture from the cell size of that moment. */
+  fontSize: number;
+  marker: IMarker | null;
+  /** Drawn size in pixels, read once after the write; 0 until then. */
+  width: number;
+  height: number;
+};
+
+/** Every picture a tab holds, oldest first. A pasted one the budget dropped stays listed (`evicted`) so its tile can show a placeholder. */
+export type TabPictures = { program: ProgramPicture[]; pasted: PastedPicture<ImageBitmap>[] };
+export const pictures = new Map<string, TabPictures>();
+
+/** One app-wide counter that orders every picture, program and pasted, by age. */
+let age = 0;
+export const nextAge = () => ++age;
+
+/**
+ * The setting "Hiện ảnh trong terminal". Each terminal loads or drops its image addon when it changes. It is off until
+ * `load_config` answers, so a tab restored at launch never decodes a picture while the saved setting is still unknown.
+ */
+let imagesEnabled = false;
+export const imagesOn = () => imagesEnabled;
+export function setImagesOn(on: boolean) {
+  if (on === imagesEnabled) return;
+  imagesEnabled = on;
+  window.dispatchEvent(new Event("iketerm:images"));
+}
 
 /** Last `n` non-empty lines of a tab's screen and scrollback. Empty when the tab has no live terminal. Every tab keeps its terminal while hidden. */
 export function tail(id: string, n: number): string[] {
@@ -33,9 +75,29 @@ export function fontSize(): number {
   return saved >= MIN_FONT_SIZE && saved <= MAX_FONT_SIZE ? saved : DEFAULT_FONT_SIZE;
 }
 
+/**
+ * Called with the new font size just before any font change (size, or family, which moves the cell width). A picture
+ * the addon draws at a new cell size is kept a second time, rescaled from the size it was stored at: the picture budget
+ * must be lowered before the render, not after (TerminalImages does so, with growLimit).
+ */
+export const beforeFontChange = new Set<(nextFont: number) => void>();
+
+/** Tells every listener, one throw never reaches the others (a font change must still be applied). */
+function announceFontChange(next: number) {
+  for (const f of beforeFontChange) {
+    try {
+      f(next);
+    } catch {
+      // the listener's own tab loses its early eviction at worst
+    }
+  }
+}
+
 /** Sets the size on every live terminal. Each terminal's own ResizeObserver refits it. `delta` 0 resets. */
 export function zoomFont(delta: number) {
-  const next = delta === 0 ? DEFAULT_FONT_SIZE : Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, fontSize() + delta));
+  const before = fontSize();
+  const next = delta === 0 ? DEFAULT_FONT_SIZE : Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, before + delta));
+  if (next !== before) announceFontChange(next);
   localStorage.setItem(SIZE_KEY, String(next));
   for (const term of terminals.values()) term.options.fontSize = next;
   // Each terminal refits its columns and rows to the new size (see TerminalView).
@@ -64,6 +126,8 @@ export function terminalFont(): string {
 }
 
 export function setTerminalFont(id: string) {
+  if (id === terminalFontId()) return; // the one already chosen: nothing changes, nothing is evicted
+  announceFontChange(fontSize());
   localStorage.setItem(FONT_KEY, id);
   for (const term of terminals.values()) term.options.fontFamily = terminalFont();
   window.dispatchEvent(new Event("iketerm:font-size"));

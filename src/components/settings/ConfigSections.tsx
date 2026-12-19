@@ -103,6 +103,14 @@ export function AgentSection({ form, set }: FormProps) {
           <Switch id="set-full" checked={form.fullscreen} onCheckedChange={(on) => set({ fullscreen: on })} />
         </SettingRow>
         <SettingRow
+          htmlFor="set-images"
+          title={tr("Hiện ảnh trong terminal")}
+          description={tr("Ảnh do chương trình vẽ ra và ảnh bạn dán.")}
+          keywords="image picture paste terminal"
+        >
+          <Switch id="set-images" checked={form.terminalImages} onCheckedChange={(on) => set({ terminalImages: on })} />
+        </SettingRow>
+        <SettingRow
           title={tr("Khi thoát app mà terminal còn chạy")}
           description={tr("Hỏi mỗi lần, hoặc luôn giữ chạy nền, hoặc luôn dừng tất cả.")}
           keywords="quit exit background keep stop host"

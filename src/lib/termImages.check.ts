@@ -13,14 +13,22 @@ import {
   PASTE_TEXT,
   PictureGuard,
   REPLAY_MARK,
+  addonStore,
   SEQUENCE_LIMIT,
   TERMINAL_BYTES,
+  cellsOf,
+  chargeOf,
   fitBudget,
+  growLimit,
+  tabShares,
   imageSize,
   iipCheck,
   iipVerdict,
+  limitUnits,
+  noticeQueue,
   pasteFileOk,
   planPaste,
+  terminalCost,
   thumbCells,
   type BudgetTerminal,
   type Held,
@@ -470,8 +478,13 @@ test("AC22: more than 6 million pixels, or more than 8 MiB, is the tooBig line, 
   eq(v(iip(png(2999, 2000))).verdict, "pass", "5 998 000 px");
   eq(v(iip(gif(5000, 5000))).verdict, "tooBig", "GIF screen");
   eq(v(iip(bomb)), { verdict: "tooBig", reason: "pixels" }, "the JPEG whose EXIF thumbnail says 160 x 120 and whose SOF says 60000 x 60000");
-  eq(v(bigPng(IIP_BYTES_MAX + 1, 10, 10)), { verdict: "tooBig", reason: "too-large" }, "8 MiB + 1 byte (size exact)");
-  eq(v(bigPng(IIP_BYTES_MAX - 2, 10, 10)).verdict, "pass", "8 MiB - 2 bytes");
+  // 7e6 bytes are 9.33 M base64 characters: under the core's 10 M limit, so the veto always sees what the addon would take.
+  eq(Math.ceil(IIP_BYTES_MAX / 3) * 4 + 6400 < 10_000_000, true, "IIP_BYTES_MAX stays inside the core's handler limit");
+  // bigPng needs a decoded size that is a multiple of 3: the first one above the limit, the last one within it.
+  const over = IIP_BYTES_MAX + 3 - (IIP_BYTES_MAX % 3);
+  const under = IIP_BYTES_MAX - (IIP_BYTES_MAX % 3);
+  eq(v(bigPng(over, 10, 10)), { verdict: "tooBig", reason: "too-large" }, "just over IIP_BYTES_MAX (size exact)");
+  eq(v(bigPng(under, 10, 10)).verdict, "pass", "just within IIP_BYTES_MAX");
   eq(NOTICE_TEXT.tooBig, "[ảnh vượt giới hạn: không hiện]", "the AC22 line");
 });
 
@@ -964,6 +977,72 @@ test("fitBudget: an evicted pasted picture counts nothing; a bytes value that is
   eq(fitBudget([{ tab: "a", usage: 0, pictures: many }]).evict.length, 44, "still counted: 300 pictures at 64 KiB are over 64 MiB, and over 256");
 });
 
+test("the cost helpers the page shares with fitBudget", () => {
+  eq(chargeOf(0), 64 * 1024, "zero is charged the minimum");
+  eq(chargeOf(NaN), 64 * 1024, "NaN too");
+  eq(chargeOf(5_000_000), 5_000_000, "a large one costs its bytes");
+  const pics: Held[] = [
+    { at: 1, source: "program", bytes: 1_000_000 },
+    { at: 2, source: "pasted", bytes: 2_000_000 },
+    { at: 3, source: "pasted", bytes: 9_000_000, evicted: true },
+  ];
+  eq(terminalCost({ tab: "a", usage: 0, pictures: pics }), 3_000_000, "program plus pasted, an evicted one skipped");
+  eq(terminalCost({ tab: "a", usage: 4_000_000, pictures: pics }), 6_000_000, "usage above the list wins over the program sum");
+  eq(limitUnits(1), 0.5, "clamped up to the setter's floor");
+  eq(limitUnits(64e6), 64, "bytes to units");
+  eq(limitUnits(5e9), 1000, "clamped down to the setter's ceiling");
+});
+
+test("addonStore reads the addon's picture table and fails closed", () => {
+  const bmp = (w: number, h: number) => ({ width: w, height: h });
+  const addon = {
+    _storage: {
+      _images: new Map<number, unknown>([
+        [3, { orig: bmp(10, 20), actual: bmp(5, 5) }],
+        [4, { orig: { width: "x", height: 1 } }],
+        [5, {}],
+      ]),
+      _lastId: 5,
+    },
+  };
+  const store = addonStore(addon)!;
+  eq(store !== null, true, "the shape of 0.9.0 passes");
+  eq([store.live(3), store.live(4), store.live(5), store.live(6)], [true, false, false, false], "live: only an id whose orig has a numeric size");
+  eq(store.size(3), { width: 10, height: 20 }, "the size comes from orig, not from actual");
+  eq(store.size(4), null, "a bad orig has no size");
+  eq(store.count(), 3, "the count is the table's size");
+  eq(store.nextId(), 6, "the next id is _lastId + 1");
+  eq(store.bitmap(3), bmp(10, 20), "the bitmap is orig itself");
+  eq(store.bitmap(9), null, "no bitmap for an unknown id");
+  // the table changes under it: answers follow
+  addon._storage._images.delete(3);
+  addon._storage._lastId = 7;
+  eq([store.live(3), store.count(), store.nextId()], [false, 2, 8], "answers follow the live table");
+  // shapes that are not 0.9.0's
+  for (const [name, a] of [
+    ["no addon", undefined],
+    ["null", null],
+    ["no _storage", {}],
+    ["_images not a Map", { _storage: { _images: {}, _lastId: 1 } }],
+    ["_lastId not an integer", { _storage: { _images: new Map(), _lastId: 1.5 } }],
+    ["_lastId missing", { _storage: { _images: new Map() } }],
+    [
+      "a throwing getter",
+      {
+        get _storage() {
+          throw new Error("x");
+        },
+      },
+    ],
+  ] as [string, unknown][])
+    eq(addonStore(a), null, `${name}: null`);
+  // the shape goes away after the accessor was made: nothing is live, the table counts as full
+  const late = { _storage: { _images: new Map([[1, { orig: bmp(1, 1) }]]), _lastId: 1 } as { _images?: unknown; _lastId?: unknown } };
+  const lateStore = addonStore(late)!;
+  late._storage._images = undefined;
+  eq([lateStore.live(1), lateStore.count() >= 256, lateStore.size(1)], [false, true, null], "a vanished shape is not live and counts as full");
+});
+
 // ---- the pasted picture ------------------------------------------------------------------------------------------
 test("AC48, AC49, AC50: a refused paste is read from the header and leaves the held total unchanged", () => {
   const held: Held[] = [];
@@ -1020,27 +1099,99 @@ test("AC47: a pasted picture is at most 20 columns by 6 rows and keeps its shape
   eq(thumbCells(100, 100, cell, { cols: Infinity, rows: 24 }), safe, "an infinite grid");
 });
 
+// ---- font change, notice queue, cells -------------------------------------------------------------------------------
+test("growLimit: the budget over the worst rescale factor; nothing usable gives the budget", () => {
+  const B = 64;
+  eq(growLimit(B, [8], 32), B / 17, "8 to 32 is 16 times the area, plus the original");
+  eq(growLimit(B, [8, 32], 32), B / 17, "the smallest stored font decides");
+  eq(growLimit(B, [32], 8), B / (1 + 1 / 16), "a shrink still keeps a smaller copy");
+  eq(growLimit(B, [13], 13), B / 2.3, "the same size is a font family change: 1.3 times the area");
+  eq(growLimit(B, [13, 8], 13), B / (1 + (13 / 8) ** 2), "a smaller stored font is the worse case");
+  eq(growLimit(B, [], 32), B, "no pictures");
+  eq(growLimit(B, [0, -1, NaN, Infinity], 32), B, "no usable stored size");
+  eq(growLimit(B, [8], NaN), B, "a NaN next size");
+  eq(growLimit(B, [8], 0), B, "a zero next size");
+  eq(growLimit(B, [0, 16], 32), B / 5, "an unusable one is skipped, not counted");
+  eq(
+    [limitUnits(NaN), limitUnits(-Infinity), limitUnits(0), limitUnits(Infinity), limitUnits(64e6)],
+    [0.5, 0.5, 0.5, 1000, 64],
+    "limitUnits: NaN is the floor, not a pass",
+  );
+});
+
+test("tabShares: one snapshot, order free, never more than the app has", () => {
+  const MB = 1024 * 1024;
+  const t = (tab: string, mb: number, pastedMb = 0) => ({
+    tab,
+    usage: mb * MB,
+    pictures: [{ at: 1, source: "program" as const, bytes: mb * MB }, ...(pastedMb ? [{ at: 2, source: "pasted" as const, bytes: pastedMb * MB }] : [])],
+  });
+  const four = [t("a", 48), t("b", 48), t("c", 48), t("d", 48)];
+  const shares = tabShares(four, 64 * MB, 192 * MB);
+  eq([...shares.values()], [48 * MB, 48 * MB, 48 * MB, 48 * MB], "four panes of 48 MiB fill the app: no slack");
+  eq([...tabShares([...four].reverse(), 64 * MB, 192 * MB).values()], [48 * MB, 48 * MB, 48 * MB, 48 * MB], "the order of the list changes nothing");
+  const some = tabShares([t("a", 40), t("b", 10)], 64 * MB, 100 * MB);
+  eq(some.get("a"), 64 * MB, "slack 50 shared by 2: 40 + 25 = 65, capped at 64");
+  eq(some.get("b"), 35 * MB, "10 + 25");
+  const withPasted = tabShares([t("a", 10, 30)], 64 * MB, 192 * MB);
+  eq(withPasted.get("a"), 34 * MB, "own pasted pictures count toward the terminal budget");
+  eq([...tabShares([], 64 * MB, 192 * MB)], [], "no terminals");
+  eq(tabShares([t("a", 80)], 64 * MB, 192 * MB).get("a"), 64 * MB, "never over the terminal budget");
+});
+
+test("noticeQueue: capped, 'tooMany' once per batch, constant time", () => {
+  const q = noticeQueue(4);
+  q.queue("tooMany");
+  q.queue("tooMany");
+  q.queue("noSize");
+  q.settle(["tooBig"]);
+  eq(q.take(), ["tooMany", "noSize", "tooBig"], "one tooMany, queued first, then the write's own");
+  q.queue("tooMany");
+  q.settle([]);
+  eq(q.take(), ["tooMany"], "take starts a new batch: tooMany is allowed again");
+  eq(q.take(), [], "an empty batch");
+  for (let i = 0; i < 100; i++) q.queue("noSize");
+  q.settle(["off", "off", "off"]);
+  eq(q.take().length, 4, "the cap holds queued and own together");
+  const big = noticeQueue(64);
+  const t0 = Date.now();
+  for (let i = 0; i < 200_000; i++) big.queue(i % 2 ? "tooMany" : "noSize");
+  big.settle(Array.from({ length: 200_000 }, () => "off" as const));
+  eq(big.take().length, 64, "a flood keeps 64");
+  eq(Date.now() - t0 < 1000, true, "a flood costs no scan per notice");
+  const held = noticeQueue(2);
+  held.queue("noSize");
+  held.settle([]);
+  held.queue("tooMany");
+  held.queue("off"); // queued + held = 2 + 1: over the cap
+  held.settle([]);
+  eq(held.take(), ["noSize", "tooMany"], "held counts against the cap of a later queue");
+});
+
+test("cellsOf: a hair over a whole number is not one more cell", () => {
+  const canvas = 1016;
+  const cell = canvas / 113;
+  eq(cellsOf(canvas, cell), 113, "the whole canvas on 113 columns");
+  eq(cellsOf(canvas + 1, cell), 114, "a real extra pixel is a column");
+  eq(cellsOf(1, 8), 1, "a part of a cell is a cell");
+  eq(cellsOf(16, 8), 2, "exact");
+  eq([cellsOf(10, 0), cellsOf(10, NaN), cellsOf(NaN, 8), cellsOf(-5, 8), cellsOf(0, 8)], [0, 0, 0, 0, 0], "no usable size");
+});
+
 // ---- strings ------------------------------------------------------------------------------------------------------
 test("AC40: the texts are Vietnamese, NFC, and the lib has no translation call", () => {
   for (const t of [...Object.values(NOTICE_TEXT), ...Object.values(PASTE_TEXT)]) {
     eq(t, t.normalize("NFC"), `NFC: ${t}`);
     eq(/[\u00e0-\u1ef9]/.test(t), true, `Vietnamese: ${t}`);
   }
-  eq(Object.keys(NOTICE_TEXT).sort(), ["noSize", "notKept", "off", "tooBig"], "one text per notice");
+  eq(Object.keys(NOTICE_TEXT).sort(), ["noAddon", "noSize", "notKept", "off", "tooBig", "tooMany"], "one text per notice");
   const source = readFileSync(new URL("./termImages.ts", import.meta.url), "utf8");
   eq(/\btr\(/.test(source), false, "the i18n check scans src/ for the translation call: the lib has none");
   eq(REPLAY_MARK, "\u001b_iketerm;pictures-not-kept\u001b\\", "the mark literal (the same text as host/replay.rs)");
   // Each text needs an English entry in en.ts (i18n.check cannot see them: the page passes them to tr() by a variable).
   // PENDING_EN lists the ones F2 has not added yet. F2 adds each entry and empties the list: until then the check
   // stays green, and once an entry exists the check fails if its text is still listed.
-  const PENDING_EN = [
-    "[ảnh vượt giới hạn: không hiện]",
-    "[ảnh: đang tắt]",
-    "[ảnh: không giữ lại khi nối lại]",
-    "[ảnh không hiện: thiếu kích thước tệp]",
-    "[ảnh dán vượt giới hạn: chỉ dán đường dẫn]",
-    "Ảnh dán quá lớn (trên 50 MB): không dán",
-  ];
+  const PENDING_EN: string[] = [];
   const missing = [...Object.values(NOTICE_TEXT), ...Object.values(PASTE_TEXT)].filter((t) => !(t in en));
   eq(missing.sort(), [...PENDING_EN].sort(), "texts with no entry in en.ts equal PENDING_EN (add the entry, then remove the text from the list)");
 });

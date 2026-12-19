@@ -1354,6 +1354,8 @@ function SessionFlow(p: FlowProps) {
     if (!open) return;
     const away = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
+      // a picture opened from the conversation is a dialog in a portal, outside the drawer
+      if (t.closest("[data-slot=dialog-content], [data-slot=dialog-overlay]")) return;
       if (!drawer.current?.contains(t) && !t.closest("[data-flow-card], [data-link-node], [data-drawer-toggle], svg g")) close();
     };
     const esc = (e: KeyboardEvent) => e.key === "Escape" && close();

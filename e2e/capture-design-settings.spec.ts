@@ -111,6 +111,13 @@ test("settings.agent", async ({ page }) => {
   });
 });
 
+// the switch sits in Agent, under the fullscreen row (AC35); the flow id is the one the EM gives it in docs/settings.html
+test("settings.terminal-images", async ({ page }) => {
+  await settings(page, "Agent");
+  await expect(page.locator("#set-images")).toBeChecked();
+  await saveFrame(page, "settings.terminal-images", { E6: page.locator("#set-images") });
+});
+
 test("settings.agent.dirty", async ({ page }) => {
   await settings(page, "Agent");
   await page.locator("#set-args").fill("--model claude-haiku-5-5");

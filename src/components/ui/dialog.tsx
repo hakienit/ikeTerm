@@ -68,16 +68,19 @@ function useHeightVar(name: string) {
 
 function DialogContent({
   className,
+  overlayClassName,
   children,
   showCloseButton = true,
   onOpenAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
+  /** Replaces the backdrop's colour for one dialog (a picture view wants it darker). */
+  overlayClassName?: string;
 }) {
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(

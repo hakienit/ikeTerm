@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { callsTo, emit, setFake } from "./mock";
 import { bootApp, saveFrame, t } from "./design-frame";
+import * as fx from "./fixtures/terminal-images";
+import { hookReady, paste, spawnedId } from "./terminal-images-helpers";
 
 /**
  * Not a test: IKE-238. Saves the frames of the Terminal module (docs/design/manifest.js) from mock data only; a frame is saved only
@@ -196,6 +198,64 @@ test("terminal.claude", async ({ page }) => {
     I3: page.locator("[data-context-bar]"),
     I4: header(page).getByText(/12% · 340 MB/),
   });
+});
+
+// IKE-343: the pictures of a pane. They are pasted, as the owner does, so every frame has page elements only (a picture a program draws
+// is inside the terminal canvas: J1 and the rest have no frame). The canvases of the strip and of the larger view are kept as images.
+const READY = 15_000;
+const tile = (page: Page, id: string, n?: number) =>
+  page.locator(`[data-pane="${id}"]`).getByRole("button", { name: n ? t("Mở ảnh đã dán {n}", { n }) : new RegExp(`^${t("Mở ảnh đã dán {n}", { n: "" })}`) });
+async function pasted(page: Page, id: string, file: Buffer, count: number) {
+  await paste(page, id, file);
+  await expect(tile(page, id)).toHaveCount(count, { timeout: READY });
+}
+async function bootPictures(page: Page) {
+  await bootApp(page);
+  await hookReady(page);
+  const id = await spawnedId(page);
+  await expect(page.locator(`[data-pane="${id}"]`)).toBeVisible();
+  return id;
+}
+
+test("terminal.picture-view", async ({ page }) => {
+  const id = await bootPictures(page);
+  await pasted(page, id, fx.png(640, 360, fx.BLUE), 1);
+  await pasted(page, id, fx.png(360, 360, fx.GREEN), 2);
+  await tile(page, id).first().click();
+  const view = page.getByRole("dialog", { name: t("Ảnh") });
+  await expect(view).toBeVisible({ timeout: READY });
+  // the picture is on the canvas before the frame is taken
+  await expect
+    .poll(
+      () =>
+        view.getByRole("img", { name: t("Ảnh") }).evaluate((c: HTMLCanvasElement) => c.getContext("2d")!.getImageData(c.width / 2, c.height / 2, 1, 1).data[3]),
+      { timeout: READY },
+    )
+    .toBe(255);
+  await view.getByRole("button", { name: t("Chép ảnh") }).click();
+  await expect(view.getByRole("status")).toContainText(t("Đã chép ảnh."));
+  await saveFrame(page, "terminal.picture-view", { J2: view.getByRole("button", { name: t("Lưu ảnh…") }) });
+});
+
+test("terminal.pasted-pictures", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1800, height: 1100 });
+  const id = await bootPictures(page);
+  // three 5.76 Mpx pictures are over the terminal's 64 MiB: the oldest is dropped, its tile and the notice stay
+  const big = [fx.RED, fx.GREEN, fx.BLUE];
+  for (const color of big) {
+    const file = fx.png(2400, 2400, color);
+    await paste(page, id, file);
+    await expect
+      .poll(() => page.evaluate((t) => (window as any).__ikeTermImages.held(t).map((h: { sha256: string }) => h.sha256), id), { timeout: READY })
+      .toContain(fx.sha256(file));
+  }
+  const pane = page.locator(`[data-pane="${id}"]`);
+  const dropped = pane.getByRole("img", { name: t("Ảnh đã bỏ để giữ bộ nhớ") });
+  await expect(dropped).toHaveCount(1, { timeout: READY });
+  await pasted(page, id, fx.png(90, 160, fx.colorOf(7)), 3);
+  await expect(pane.getByText(t(fx.LINE.evicted), { exact: true })).toBeVisible();
+  await saveFrame(page, "terminal.pasted-pictures", { J3: tile(page, id).first() });
 });
 
 void setFake;

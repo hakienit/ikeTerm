@@ -162,6 +162,14 @@ export type Fake = {
   hostSessions?: { session: string; pid: number | null; desired: string; observed: string; argv: string[]; cwd: string | null }[];
   /** What `pty_attach` says of the replay. */
   hostTruncated?: boolean;
+  /** IKE-343: the Settings switch "Hiện ảnh trong terminal" (`load_config` answers `true` when absent). */
+  terminalImages?: boolean;
+  /** IKE-343: `load_config` does not answer until `releaseConfig(page)` is called (the app starts before its config is known). */
+  holdConfig?: boolean;
+  /** IKE-343: `save_clipboard_image` refuses with this text (as the Rust side does for an unknown type or a write error). Absent: it saves. */
+  imageSaveError?: string;
+  /** IKE-343: what `save_picture` answers: `true` (saved, the default), `false` (the owner cancelled the dialog) or an error text it throws. */
+  savePicture?: boolean | string;
   /** The host holds workflows (Phase 4): `host_status` says so, and the `workflow_list` / `wfrun_*` / `gate_list` commands answer from the three below. */
   hostWorkflows?: boolean;
   /** What `workflow_list` returns; `framework_import` fills it from what it is given. */
@@ -420,6 +428,40 @@ export async function installTauri(page: Page, fake: Fake = {}) {
 
     function emit(event: string, payload: unknown) {
       for (const id of listeners[event] ?? []) callbacks[id]?.({ event, id, payload });
+    }
+
+    // IKE-343: what the picture commands were given. `invoke` keeps its third argument (the `type` header of a raw body) for the handler.
+    let lastOptions: { headers?: Record<string, string> } | undefined;
+    let pasteSeq = 0;
+    const sent: { cmd: string; type: string; size: number; b64: string | null }[] = [];
+    const bodyOf = (a: any): Uint8Array => (a instanceof Uint8Array ? a : a instanceof ArrayBuffer ? new Uint8Array(a) : new Uint8Array(0));
+    const bytesToBase64 = (b: Uint8Array) => {
+      let bin = "";
+      for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+      return btoa(bin);
+    };
+    // The clipboard, as far as pictures go: what the page writes. `write` is replaced (it needs a permission a test cannot give); `writeText` still runs.
+    const clipboardWrites: { kind: "write" | "text"; types: string[]; png: { size: number; head: number[]; b64: string } | null; text?: string }[] = [];
+    if (navigator.clipboard) {
+      navigator.clipboard.write = async (items: ClipboardItems) => {
+        for (const item of items) {
+          const entry: (typeof clipboardWrites)[number] = { kind: "write", types: [...item.types], png: null };
+          if (item.types.includes("image/png")) {
+            const blob = await item.getType("image/png");
+            entry.png = {
+              size: blob.size,
+              head: [...new Uint8Array(await blob.slice(0, 8).arrayBuffer())],
+              b64: bytesToBase64(new Uint8Array(await blob.arrayBuffer())),
+            };
+          }
+          clipboardWrites.push(entry);
+        }
+      };
+      const writeText = navigator.clipboard.writeText?.bind(navigator.clipboard);
+      navigator.clipboard.writeText = (text: string) => {
+        clipboardWrites.push({ kind: "text", types: ["text/plain"], png: null, text });
+        return writeText ? writeText(text) : Promise.resolve();
+      };
     }
 
     /** Delivers one Channel message, the shape Tauri's Rust side sends. */
@@ -753,28 +795,32 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       // the main worktree of a path as the host stores a Việc's repo (12.4); a path outside a repo answers null
       repo_main_worktree: (a) => (state.mainWorktrees && a.path in state.mainWorktrees ? state.mainWorktrees[a.path] : a.path),
     };
+    let releaseConfig: () => void = () => {};
+    const configGate = new Promise<void>((resolve) => (releaseConfig = resolve));
+    const config = () => ({
+      presets: state.presets,
+      worktreePostCreate: state.worktreePostCreate,
+      compareCommand: state.compareCommand,
+      maxBusyAgents: state.maxBusyAgents,
+      snippets: state.snippets,
+      worktreeRoot: state.worktreeRoot ?? null,
+      claudeFullscreen: state.claudeFullscreen ?? true,
+      terminalImages: state.terminalImages ?? true,
+      quitAction: state.quitAction ?? "ask",
+      hostAutostart: state.hostAutostart ?? false,
+      claudeArgs: state.claudeArgs ?? [],
+      claudeEnv: state.claudeEnv ?? {},
+      claudeAccounts: state.claudeAccounts ?? false,
+      claudeAccount: state.claudeAccount ?? null,
+      jira: state.jira ?? null,
+      sentry: state.sentry ?? null,
+      ask: {},
+      error: null,
+    });
     const handlers: Record<string, (args: any) => unknown> = {
       ...viecHandlers,
       ...ruleHandlers,
-      load_config: () => ({
-        presets: state.presets,
-        worktreePostCreate: state.worktreePostCreate,
-        compareCommand: state.compareCommand,
-        maxBusyAgents: state.maxBusyAgents,
-        snippets: state.snippets,
-        worktreeRoot: state.worktreeRoot ?? null,
-        claudeFullscreen: state.claudeFullscreen ?? true,
-        quitAction: state.quitAction ?? "ask",
-        hostAutostart: state.hostAutostart ?? false,
-        claudeArgs: state.claudeArgs ?? [],
-        claudeEnv: state.claudeEnv ?? {},
-        claudeAccounts: state.claudeAccounts ?? false,
-        claudeAccount: state.claudeAccount ?? null,
-        jira: state.jira ?? null,
-        sentry: state.sentry ?? null,
-        ask: {},
-        error: null,
-      }),
+      load_config: () => (state.holdConfig ? configGate.then(config) : config()),
       // Like the Rust side: the patch's keys replace the saved ones, and the result is what load_config now returns.
       save_config: (a) => {
         // the system refusing the registration saves nothing
@@ -1312,7 +1358,25 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return a.command.length > 0 ? nextPid++ : nextShellPid++;
       },
       pty_write: () => null,
-      save_clipboard_image: () => "/h/.iketerm/paste/clipboard-1.png",
+      // IKE-343: like the Rust side it refuses a body over 50 MiB and a type that is not PNG, JPEG, GIF or WebP; it records the body
+      // (`__fake.sent`, base64) so a test can hash what the save was given. The paths are clipboard-1.png, clipboard-2.png, ...
+      save_clipboard_image: (a) => {
+        const bytes = bodyOf(a);
+        const type = String(lastOptions?.headers?.type ?? "");
+        sent.push({ cmd: "save_clipboard_image", type, size: bytes.length, b64: bytes.length <= 4 * 1024 * 1024 ? bytesToBase64(bytes) : null });
+        if (state.imageSaveError) throw state.imageSaveError;
+        if (bytes.length > 50 * 1024 * 1024) throw "Ảnh quá lớn";
+        if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(type)) throw `Không hỗ trợ ảnh dạng "${type}"`;
+        return `/h/.iketerm/paste/clipboard-${++pasteSeq}.png`;
+      },
+      // IKE-343: "Lưu ảnh…": records the PNG it is given and answers as the dialog would (saved, cancelled, or an error)
+      save_picture: (a) => {
+        const bytes = bodyOf(a);
+        sent.push({ cmd: "save_picture", type: "", size: bytes.length, b64: bytes.length <= 4 * 1024 * 1024 ? bytesToBase64(bytes) : null });
+        const answer = state.savePicture ?? true;
+        if (typeof answer === "string") throw answer;
+        return answer;
+      },
       pty_resize: () => null,
       pty_kill: () => null,
       host_status: () => {
@@ -1882,7 +1946,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         calls.push({ cmd: "notification", args: { title, ...options } });
       }
     };
-    w.__fake = { calls, state, emit, finishDownload: release };
+    w.__fake = { calls, state, emit, finishDownload: release, sent, clipboardWrites, releaseConfig: () => ((state.holdConfig = false), releaseConfig()) };
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     w.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
@@ -1898,7 +1962,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         delete callbacks[id];
       },
       convertFileSrc: (p: string) => p,
-      async invoke(cmd: string, args: any = {}) {
+      async invoke(cmd: string, args: any = {}, options?: { headers?: Record<string, string> }) {
+        lastOptions = options;
         calls.push({ cmd, args });
         const handler = handlers[cmd];
         if (!handler) throw `unmocked command: ${cmd}`;
@@ -1975,6 +2040,11 @@ export function setFake(page: Page, patch: Fake) {
 /** Merges `patch` into the fake's `viec` (`setFake` would replace the whole object). */
 export function setViec(page: Page, patch: Partial<NonNullable<Fake["viec"]>>) {
   return page.evaluate((p) => Object.assign(((window as any).__fake.state.viec ??= { cards: [] }), p), patch);
+}
+
+/** Lets a held `load_config` (`holdConfig`) answer. */
+export function releaseConfig(page: Page) {
+  return page.evaluate(() => (window as any).__fake.releaseConfig());
 }
 
 /** Lets a held update download finish. */

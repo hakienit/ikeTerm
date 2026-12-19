@@ -155,6 +155,7 @@ export function SettingsPage({
           compareCommand: form.compare.trim(),
           maxBusyAgents: Number(form.maxBusy.trim()),
           claudeFullscreen: form.fullscreen,
+          terminalImages: form.terminalImages,
           quitAction: form.quitAction,
           hostAutostart: form.hostAutostart,
           claudeArgs: splitArgs(form.claudeArgs),

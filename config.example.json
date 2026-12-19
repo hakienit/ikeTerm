@@ -13,6 +13,7 @@
     "dropApiKey": true
   },
   "claudeFullscreen": true,
+  "terminalImages": true,
   "snippets": [
     {
       "name": "Review diff",

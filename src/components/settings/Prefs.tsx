@@ -30,6 +30,7 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
       ["Chia pane với một shell", mod("D")],
       ["Pane mới: chọn repo, worktree, loại tab", mod("D", true)],
       ["Tìm trong terminal", mod("F")],
+      ["Mở ảnh mới nhất trong terminal", mod("O", true)],
     ],
   },
   {

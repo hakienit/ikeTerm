@@ -40,6 +40,23 @@ export async function saveFrame(page: Page, id: string, shows: Record<string, Lo
     // a scripted app (xterm and the like) is not kept: the frame is the picture of one state
     const body = document.body.cloneNode(true) as HTMLElement;
     body.querySelectorAll("script").forEach((n) => n.remove());
+    // a canvas keeps its pixels in memory, not in its markup: each is replaced in the clone by an <img> of the same attributes that
+    // holds them (the pictures of the terminal's strip and larger view). An empty or unreadable canvas stays as it is.
+    const live = [...document.body.querySelectorAll("canvas")];
+    body.querySelectorAll("canvas").forEach((copy, i) => {
+      const c = live[i];
+      if (!c.width || !c.height) return;
+      let src = "";
+      try {
+        src = c.toDataURL("image/png");
+      } catch {
+        return;
+      }
+      const img = document.createElement("img");
+      for (const a of copy.attributes) img.setAttribute(a.name, a.value);
+      img.setAttribute("src", src);
+      copy.replaceWith(img);
+    });
     const root = document.documentElement;
     return { css, body: body.outerHTML, cls: root.className, style: root.getAttribute("style") ?? "" };
   });

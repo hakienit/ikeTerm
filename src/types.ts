@@ -131,6 +131,8 @@ export type LoadedConfig = {
   presets: Preset[];
   worktreeRoot: string | null;
   claudeFullscreen: boolean;
+  /** Pictures a program draws in the terminal and pictures pasted into it. */
+  terminalImages: boolean;
   /** Terminals run in the ikeTerm host, their own process, not in this app. Takes effect when the app is opened again. */
   /** What quitting does while the host runs terminals: ask, keep them running, or stop them. */
   quitAction: "ask" | "keep" | "stop";

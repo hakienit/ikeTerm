@@ -7,7 +7,14 @@ export const PIXEL_LIMIT = 6_000_000;
 export const TERMINAL_BYTES = 64 * 1024 * 1024;
 export const APP_BYTES = 192 * 1024 * 1024;
 export const SEQUENCE_LIMIT = 8 * 1024 * 1024;
-export const IIP_BYTES_MAX = 8 * 1024 * 1024;
+/**
+ * The most decoded bytes an inline image may carry (`size=`), and the addon's own `iipSizeLimit`. Kept below what the
+ * core hands to a handler: past 10 000 000 UTF-16 units the core skips every handler of a string, ours included, and the
+ * addon then draws what the veto never saw, so the addon's limit must refuse it first (7 000 000 bytes are 9.33 M base64
+ * characters). The page's own cut is the guard's SEQUENCE_LIMIT, which is lower still. Every writer of program bytes
+ * must go through `filter` (src/components/terminalPictures.ts): a write that skips the guard skips the cut.
+ */
+export const IIP_BYTES_MAX = 7_000_000;
 export const PASTE_FILE_MAX = 50 * 1024 * 1024;
 export const PASTED_MAX = { cols: 20, rows: 6 };
 export const MAX_PICTURES = 256;
@@ -21,7 +28,7 @@ export const LIMIT_MIN = 0.5 * USAGE_UNIT;
 /** The host sends this after a replay that held a picture. The same text is a `const` in host/replay.rs. */
 export const REPLAY_MARK = "\u001b_iketerm;pictures-not-kept\u001b\\";
 
-export type Notice = "tooBig" | "off" | "notKept" | "noSize";
+export type Notice = "tooBig" | "off" | "notKept" | "noSize" | "tooMany" | "noAddon";
 export type Verdict = "pass" | "refuse" | Notice;
 
 export const NOTICE_TEXT: Record<Notice, string> = {
@@ -29,6 +36,10 @@ export const NOTICE_TEXT: Record<Notice, string> = {
   off: "[ảnh: đang tắt]",
   notKept: "[ảnh: không giữ lại khi nối lại]",
   noSize: "[ảnh không hiện: thiếu kích thước tệp]",
+  /** The addon already holds MAX_PICTURES pictures: nothing is drawn until some leave the scrollback. */
+  tooMany: "[quá nhiều ảnh trong terminal: không hiện thêm]",
+  /** The installed addon is not the version ikeTerm was built for (its private shape is gone): pictures stay off. */
+  noAddon: "[ảnh: bộ vẽ ảnh không dùng được]",
 };
 export const PASTE_TEXT = {
   /** In the strip, once per refused paste (AC48). */
@@ -619,9 +630,102 @@ export type PastedPicture<H = unknown> = Held & {
 export type BudgetTerminal = { tab: string; usage: number; pictures: Held[] };
 export type Budget = { evict: { tab: string; at: number }[]; limits: { tab: string; bytes: number }[] };
 
-/** At least MIN_CHARGE; a bytes value that is not a finite positive number is charged MIN_CHARGE too. */
+/** What one picture of `bytes` costs: at least MIN_CHARGE; a value that is not a finite positive number is charged MIN_CHARGE too. */
+export const chargeOf = (bytes: number) => Math.max(Number.isFinite(bytes) && bytes > 0 ? bytes : 0, MIN_CHARGE);
 const own = (p: Held) => (Number.isFinite(p.bytes) && p.bytes > 0 ? p.bytes : 0);
-const charge = (p: Held) => Math.max(own(p), MIN_CHARGE);
+const charge = (p: Held) => chargeOf(p.bytes);
+
+/** The three sums of a terminal: its program pictures, its pasted pictures (evicted ones skipped) and the addon's usage. */
+function costParts(t: BudgetTerminal) {
+  const list = t.pictures.filter((p) => !p.evicted);
+  const sum = (src: Held["source"]) => list.filter((p) => p.source === src).reduce((n, p) => n + charge(p), 0);
+  return { list, program: sum("program"), pasted: sum("pasted"), usage: Number.isFinite(t.usage) ? Math.max(0, Math.round(t.usage)) : 0 };
+}
+
+/** What a terminal costs: max(its program pictures, usage) plus its pasted pictures (the sum `fitBudget` reads; the hook's `total`). */
+export function terminalCost(t: BudgetTerminal): number {
+  const { program, pasted, usage } = costParts(t);
+  return Math.max(program, usage) + pasted;
+}
+
+/**
+ * How many cells a length in pixels covers. A picture the addon fits to the pane is `floor(canvas width)` wide and the
+ * cell is `canvas width / cols`, so the quotient can come out a hair over a whole number (113.00000000000001): the
+ * hair is not a column. A non-finite or non-positive cell size covers 0.
+ */
+export function cellsOf(px: number, cell: number): number {
+  if (!(cell > 0) || !Number.isFinite(px) || px <= 0) return 0;
+  return Math.ceil(px / cell - 1e-6);
+}
+
+/** The worst area factor of a font family change at one size (line heights differ up to about 13%, widths about as much). */
+const SAME_FONT_FACTOR = 1.3;
+
+/**
+ * What each terminal's addon may hold while a font change is pending, from ONE snapshot of every terminal: its own
+ * program allowance (max of its program pictures and usage) plus an equal part of the slack the app has left, and never
+ * more than TERMINAL_BYTES minus its pasted pictures. The shares add up to at most `appBytes` minus the pasted
+ * pictures (or to what the terminals already hold, when they are over). Order does not matter.
+ */
+export function tabShares(terminals: BudgetTerminal[], terminalBytes: number, appBytes: number): Map<string, number> {
+  const parts = terminals.map((t) => ({ tab: t.tab, ...costParts(t) }));
+  const used = parts.reduce((n, x) => n + Math.max(x.program, x.usage) + x.pasted, 0);
+  const slack = Math.max(0, appBytes - used) / Math.max(1, parts.length);
+  return new Map(parts.map((x) => [x.tab, Math.max(0, Math.min(terminalBytes - x.pasted, Math.max(x.program, x.usage) + slack))]));
+}
+
+/**
+ * The limit to give the addon just before the terminal font changes to `nextFont`. A picture is rescaled, on its next
+ * draw, from the cell size it was STORED at (`storedFonts`, one per picture) and the copy is kept next to it, so usage
+ * can reach orig x (1 + (next / stored)^2), and a rescale never checks the limit. The limit is `budget` divided by
+ * that worst factor, which makes the addon evict its oldest first. Nothing usable in the list gives `budget`.
+ */
+export function growLimit(budget: number, storedFonts: number[], nextFont: number): number {
+  if (!(nextFont > 0) || !Number.isFinite(nextFont)) return budget;
+  let worst = 0;
+  for (const stored of storedFonts) {
+    if (!(stored > 0) || !Number.isFinite(stored)) continue;
+    // The same size is a font family change: the cell width and the line height move (up to about 30% of the area).
+    worst = Math.max(worst, stored === nextFont ? SAME_FONT_FACTOR : (nextFont / stored) ** 2);
+  }
+  return worst > 0 ? budget / (1 + worst) : budget;
+}
+
+/**
+ * Notices raised while a write is parsed. `queue` (from the veto) and `settle` (the write callback) keep at most `cap`
+ * together and drop the rest; "tooMany" is kept once per batch. `take` hands over the batch, and a new one starts.
+ * Every call is constant time per notice.
+ */
+export function noticeQueue(cap: number) {
+  let queued: Notice[] = [];
+  let held: Notice[] = [];
+  let tooMany = false;
+  return {
+    queue(n: Notice) {
+      if (queued.length + held.length >= cap) return;
+      if (n === "tooMany") {
+        if (tooMany) return;
+        tooMany = true;
+      }
+      queued.push(n);
+    },
+    /** Moves what the veto queued, then `own` (what the guard found in this write), to the held list. */
+    settle(own: Notice[]) {
+      for (const n of queued) if (held.length < cap) held.push(n);
+      for (const n of own) if (held.length < cap) held.push(n);
+      queued = [];
+    },
+    take(): Notice[] {
+      const out = held;
+      held = [];
+      tooMany = false;
+      return out;
+    },
+  };
+}
+
+/** A byte count as the addon's `storageLimit` (units of USAGE_UNIT), inside the setter's range 0.5 to 1000. */
+export const limitUnits = (bytes: number) => Math.min(1000, Math.max(0.5, bytes / USAGE_UNIT || 0.5));
 
 /**
  * A terminal costs max(its program pictures, usage) + its pasted pictures. Each listed picture is charged at least
@@ -639,9 +743,8 @@ const charge = (p: Held) => Math.max(own(p), MIN_CHARGE);
 export function fitBudget(terminals: BudgetTerminal[]): Budget {
   const evict: Budget["evict"] = [];
   const s = terminals.map((t) => {
-    const list = t.pictures.filter((p) => !p.evicted).sort((a, b) => a.at - b.at);
-    const sum = (src: Held["source"]) => list.filter((p) => p.source === src).reduce((n, p) => n + charge(p), 0);
-    return { tab: t.tab, list, usage: Number.isFinite(t.usage) ? Math.max(0, Math.round(t.usage)) : 0, program: sum("program"), pasted: sum("pasted"), cut: 0 };
+    const { list, ...parts } = costParts(t);
+    return { tab: t.tab, list: list.sort((a, b) => a.at - b.at), ...parts, cut: 0 };
   });
   type S = (typeof s)[number];
   const cost = (x: S) => Math.max(x.program, x.usage) + x.pasted;
@@ -687,6 +790,67 @@ export function fitBudget(terminals: BudgetTerminal[]): Budget {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// 4b. The addon's own store, read-only.
+
+/** What the page may read of a picture the addon holds: a bitmap or a canvas with a size. */
+export type StoredBitmap = { width: number; height: number };
+export type AddonStore = {
+  /** The addon holds picture `id` (and its decoded `orig` has a size). */
+  live(id: number): boolean;
+  /** The size of the decoded picture, or null when it is not held. */
+  size(id: number): { width: number; height: number } | null;
+  /** How many pictures the addon holds now. */
+  count(): number;
+  /** The id the addon gives its next picture. */
+  nextId(): number;
+  /** The decoded picture itself, to draw from. Never a copy: do not keep it, a later eviction closes it. */
+  bitmap(id: number): StoredBitmap | null;
+};
+
+/**
+ * The ONE private-API exception to docs/terminal-images-spec.md 11.18 (granted by the PM's delegation): ikeTerm reads
+ * the image addon's picture table instead of asking the public `getImageAtBufferCell` / `extractTileAtBufferCell`.
+ * Why: those two copy a whole picture (the first) or rescale it into a second canvas the addon keeps and counts (the
+ * second), so a probe of many stale entries could allocate gigabytes; the public API has no picture count either.
+ * What it reads: `addon._storage._images` (a Map of id to `{ orig, actual, … }`) and `_lastId`, nothing else, nothing
+ * of xterm's core, and it writes nothing. The names survive minification in `lib/addon-image.mjs`; class names do not, so
+ * the shape is detected, never the class.
+ * Safe because the addon is pinned to exactly 0.9.0 (`src/lib/addonShape.check.ts` fails when the version or any of
+ * the literals this reads changes) and because it fails closed: a shape that is not this returns null, and the page then
+ * disposes the addon and shows no pictures at all.
+ * When the addon version changes: read its ImageStorage again, update this accessor and the literals in
+ * addonShape.check.ts together, and re-run the e2e of the picture budget. Do not widen what it reads.
+ */
+export function addonStore(addon: unknown): AddonStore | null {
+  type Storage = { _images?: unknown; _lastId?: unknown };
+  type Spec = { orig?: { width?: unknown; height?: unknown } } | undefined;
+  // Read again at every call, so a shape that goes away later is seen as "not live", never as a stale answer.
+  const storage = () => {
+    try {
+      const s = (addon as { _storage?: Storage } | null | undefined)?._storage;
+      return s && s._images instanceof Map && Number.isInteger(s._lastId) ? { images: s._images as Map<unknown, Spec>, lastId: s._lastId as number } : null;
+    } catch {
+      return null;
+    }
+  };
+  if (!storage()) return null;
+  const orig = (id: number) => {
+    const o = storage()?.images.get(id)?.orig;
+    return o && typeof o.width === "number" && typeof o.height === "number" ? (o as StoredBitmap) : null;
+  };
+  return {
+    live: (id) => orig(id) !== null,
+    size: (id) => {
+      const o = orig(id);
+      return o ? { width: o.width, height: o.height } : null;
+    },
+    count: () => storage()?.images.size ?? Number.POSITIVE_INFINITY, // a vanished shape counts as full: nothing more is drawn
+    nextId: () => (storage()?.lastId ?? -1) + 1,
+    bitmap: (id) => orig(id),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // 5. The pasted picture (AC22 to AC25 share the budget above; this is AC47 to AC50).
 
 export type PastePlan = { ok: true; width: number; height: number; type: ImageType; bytes: number } | { ok: false; reason: "type" | "pixels" };
@@ -715,5 +879,5 @@ export function thumbCells(width: number, height: number, cell: { width: number;
   const scale = Math.min(1, (maxCols * cell.width) / width, (maxRows * cell.height) / height);
   const w = Math.max(1, Math.floor(width * scale));
   const h = Math.max(1, Math.floor(height * scale));
-  return { width: w, height: h, cols: Math.min(maxCols, Math.ceil(w / cell.width)), rows: Math.min(maxRows, Math.ceil(h / cell.height)) };
+  return { width: w, height: h, cols: Math.min(maxCols, cellsOf(w, cell.width)), rows: Math.min(maxRows, cellsOf(h, cell.height)) };
 }
