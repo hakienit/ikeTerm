@@ -471,6 +471,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Mỗi repo có bộ cột riêng của bảng Việc: sáu trạng thái, mỗi trạng thái nhiều nhất một cột với tên bạn đặt, thứ tự và dấu hiện hay ẩn; có nút khôi phục bộ mẫu, một hộp xác nhận khi lưu, dùng được bằng bàn phím. Chỉ ghi vào tệp riêng của Desktop, host không lưu cột; Desktop thứ hai của cùng host có bộ cột riêng và hộp nói vậy. Repo chưa có bộ, Việc không có repo và "Mọi repo" dùng bộ mẫu; ở "Mọi repo" nút chỉnh tắt và nói vì sao. Đổi tên, đổi thứ tự, ẩn hay hiện không đổi Việc, trạng thái hay quy tắc nào. Việc ở trạng thái không có cột không hiện trên bảng: một dòng "n Việc ở trạng thái không có cột" dẫn tới danh sách lọc theo trạng thái đó, menu thẻ vẫn cho chuyển tới trạng thái ấy. Quy tắc trên cột ẩn vẫn bật và hiện ở dải "Quy tắc của cột đã ẩn"; hộp lưu nói tên quy tắc trước khi ẩn cột. Trên host có cap, "Cột ticket…" mở hộp này cho repo đang chọn ở bảng Việc; host không có cap thì hộp cột cũ và bảng cũ như trước.
 - Test e2e: `the board shows the picked repo's own column set, the sample set under Mọi repo, and a move by the menu writes the status and revision it showed`; `a hidden column moves no Việc and no rule: the board counts the Việc with no column, links to their list, and keeps the armed rule in a strip`; `the column editor writes only the Desktop's file after one confirm, names an armed rule it would hide, and Cột ticket… edits the repo picked on the board`; `a host without column rules shows no column set, no rule box and no offer`
 
+**T23. Hai lý do mới trên thẻ: agent chưa Sẵn sàng, vượt trần của agent (IKE-346)**
+
+- Khi: Việc bạn chuyển vào cột có quy tắc mà quy tắc không chạy vì agent của Role (thẻ và hộp "Quy tắc của cột")
+- Kết quả: Thẻ và hộp hiện thêm hai dòng: "Quy tắc không chạy: agent chưa Sẵn sàng" và "Quy tắc không chạy: vượt trần của agent". Host ghi lý do vượt trần cả cho tệp agent của repo; thẻ nói cùng một câu. Một lý do Desktop không biết vẫn hiện dòng chung "host không bắt đầu được lần chạy". Hai câu không nêu tên agent nào. Việc vẫn chuyển; không xếp hàng, không chạy lại khi bật lại (như T20).
+- Test e2e: không có riêng: lý do chỉ kiểm bằng check thuần columnRules.check.ts (mỗi lý do có chữ riêng, lý do lạ vẫn là dòng chung) và test Rust ac71\_ đọc danh sách lý do của Desktop như văn bản
+
 ### FR-Q. Chất lượng và trace
 
 **Q1. Cửa sổ và repo**

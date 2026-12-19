@@ -137,7 +137,8 @@ const FLOW_IDS = {
   "L4",
   "L5",
   "L6",
-  "L7"
+  "L7",
+  "T23"
  ],
  "framework": [
   "A1",
@@ -187,7 +188,14 @@ const FLOW_IDS = {
   "G4",
   "H1",
   "H2",
-  "H3"
+  "H3",
+  "I1",
+  "I2",
+  "I3",
+  "I4",
+  "I5",
+  "I6",
+  "I7"
  ],
  "source-control": [
   "A1",
@@ -278,7 +286,8 @@ const FLOW_IDS = {
   "H6",
   "H7",
   "H8",
-  "H9"
+  "H9",
+  "H10"
  ],
  "browser": [
   "A1",

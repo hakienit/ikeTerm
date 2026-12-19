@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
 import { Card } from "@/components/ui/card";
-import { useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,10 @@ import { cn } from "@/lib/utils";
 import { useConfirmLeave, useDraft } from "@/components/settings/draftGuard";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { SEED_ROLES, SEED_WORKFLOWS } from "@/lib/frameworkSeed";
+import { AgentDefRows, AgentDefSection } from "@/components/settings/AgentDefSection";
+import { SecretHint } from "@/components/settings/AgentDefForm";
+import { roleSync } from "@/lib/agentDefs";
+import { useAgentDefs, type AgentDefsApi } from "@/lib/useAgentDefs";
 
 type Kind = "workflow" | "agent";
 type Props = {
@@ -131,6 +135,10 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
   const hidden = current && !items.includes(current) && !role && !wf ? current : null;
   const run = (p: Promise<void>) => p.catch((e) => onError(String(e)));
   const [restored, setRestored] = useState<string | null>(null);
+  // the host's definitions of this machine's host: read only while the Roles part is open, and nothing is sent by a mount (V2-6)
+  const defs = useAgentDefs(kind === "agent");
+  const defDirty = useRef(false);
+  const onDefDirty = useCallback((d: boolean) => void (defDirty.current = d), []);
   const confirmLeave = useConfirmLeave();
   const guarded = (move: () => void) => void confirmLeave().then((ok) => ok && move());
 
@@ -148,10 +156,23 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
   const deleteRole = async (id: string) => {
     const name = fw.roles.find((r) => r.id === id)?.name ?? "";
     const using = fw.workflows.filter((w) => w.stages.some((s) => s.steps.some((p) => p.role === id) || s.fixLoop?.fixer === id)).map((w) => w.name);
+    const gone = fw.roles.find((r) => r.id === id);
+    // the Desktop's file only (D85): the host keeps the Role and its definition, and an unsaved definition goes with the editor
+    const onHost = !!gone && defs.phase === "ready" && defs.hostRoles !== null && roleSync(gone, defs.hostRoles) !== "absent";
+    const extra = [
+      onHost ? tr("Role và định nghĩa trên host vẫn giữ nguyên và vẫn chạy.") : "",
+      defDirty.current ? tr("Thay đổi chưa lưu của định nghĩa sẽ mất.") : "",
+    ].filter(Boolean);
     const ok = await confirmDialog(
-      using.length > 0
-        ? tr("Xoá role {name}? Workflow đang dùng nó: {list}. Các bước đó sẽ báo thiếu role cho tới khi bạn chọn role khác.", { name, list: using.join(", ") })
-        : tr("Xoá role {name}?", { name }),
+      [
+        using.length > 0
+          ? tr("Xoá role {name}? Workflow đang dùng nó: {list}. Các bước đó sẽ báo thiếu role cho tới khi bạn chọn role khác.", {
+              name,
+              list: using.join(", "),
+            })
+          : tr("Xoá role {name}?", { name }),
+        ...extra,
+      ].join("\n"),
       { title: tr("Framework"), kind: "warning", okLabel: tr("Xoá"), cancelLabel: tr("Hủy") },
     ).catch(() => false);
     if (ok)
@@ -213,29 +234,32 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
         )}
       </div>
       <div className="grid grid-cols-[minmax(14rem,19rem)_1fr] items-start gap-3 max-md:grid-cols-1">
-        <Card as="ul" className="overflow-hidden" aria-label={tr("Danh sách")}>
-          {hidden && (
-            <li className="border-b bg-muted/70 px-3 py-2 text-xs text-muted-foreground shadow-[inset_2px_0_var(--color-ring)]">
-              {tr("Đang sửa: {name} (ẩn bởi bộ lọc)", { name: hidden.name || tr("(chưa đặt tên)") })}
-            </li>
-          )}
-          {items.length === 0 && <li className="px-3 py-3 text-xs text-muted-foreground">{q ? tr("Không mục nào khớp.") : tr("Không có mục nào.")}</li>}
-          {items.map((i) => (
-            <li key={i.id} className="border-b last:border-b-0">
-              <Button
-                type="button"
-                variant="row"
-                size="row"
-                aria-current={i.id === current?.id}
-                onClick={() => i.id !== current?.id && guarded(() => (setRole(null), setWf(null), setPicked(i.id)))}
-                className={cn("flex flex-col items-stretch gap-0.5", i.id === current?.id && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
-              >
-                <span className="truncate text-(length:--text-compact) font-semibold">{i.name || tr("(chưa đặt tên)")}</span>
-                <span className="truncate text-xs text-muted-foreground">{i.text}</span>
-              </Button>
-            </li>
-          ))}
-        </Card>
+        <div className="flex min-w-0 flex-col gap-3">
+          <Card as="ul" className="overflow-hidden" aria-label={tr("Danh sách")}>
+            {hidden && (
+              <li className="border-b bg-muted/70 px-3 py-2 text-xs text-muted-foreground shadow-[inset_2px_0_var(--color-ring)]">
+                {tr("Đang sửa: {name} (ẩn bởi bộ lọc)", { name: hidden.name || tr("(chưa đặt tên)") })}
+              </li>
+            )}
+            {items.length === 0 && <li className="px-3 py-3 text-xs text-muted-foreground">{q ? tr("Không mục nào khớp.") : tr("Không có mục nào.")}</li>}
+            {items.map((i) => (
+              <li key={i.id} className="border-b last:border-b-0">
+                <Button
+                  type="button"
+                  variant="row"
+                  size="row"
+                  aria-current={i.id === current?.id}
+                  onClick={() => i.id !== current?.id && guarded(() => (setRole(null), setWf(null), setPicked(i.id)))}
+                  className={cn("flex flex-col items-stretch gap-0.5", i.id === current?.id && "bg-muted/70 shadow-[inset_2px_0_var(--color-ring)]")}
+                >
+                  <span className="truncate text-(length:--text-compact) font-semibold">{i.name || tr("(chưa đặt tên)")}</span>
+                  <span className="truncate text-xs text-muted-foreground">{i.text}</span>
+                </Button>
+              </li>
+            ))}
+          </Card>
+          {kind === "agent" && <AgentDefRows api={defs} roles={fw.roles} />}
+        </div>
         {shownRole && (
           <RoleEditor
             key={shownRole.id}
@@ -246,6 +270,8 @@ export function FrameworkPanel({ fw, kind, query, mcpNames, skillChoices, save, 
             onSave={saveRole}
             onDelete={deleteRole}
             onCancel={() => setRole(null)}
+            defs={defs}
+            onDefDirty={onDefDirty}
             others={fw.roles}
             original={shipped(
               SEED_ROLES,
@@ -336,6 +362,8 @@ function RoleEditor({
   onCancel,
   original,
   others,
+  defs,
+  onDefDirty,
 }: {
   initial: Role;
   /** Every saved role: a name one of them has is taken. */
@@ -349,7 +377,16 @@ function RoleEditor({
   onSave: (r: Role) => void;
   onDelete: (id: string) => void;
   onCancel: () => void;
+  /** The host's definitions: with the cap, each text control says not to paste a secret and the definition sits under the buttons. */
+  defs: AgentDefsApi;
+  onDefDirty: (dirty: boolean) => void;
 }) {
+  const hid = useId();
+  const confirmLeave = useConfirmLeave();
+  const hinted = defs.phase === "ready";
+  /** The hint under a text control, and the id its control points at (AC209). */
+  const hint = (k: string) => (hinted ? <SecretHint id={`${hid}-${k}`} /> : null);
+  const about = (k: string) => (hinted ? `${hid}-${k}` : undefined);
   const [r, setR] = useState(initial);
   const reset = original && (() => void backToShipped(r.name).then((ok) => ok && (setR(original), onSave(original))));
   const set = (p: Partial<Role>) => setR((x) => ({ ...x, ...p }));
@@ -367,33 +404,51 @@ function RoleEditor({
         {r.builtin && <span className={cn(pill, "font-normal text-muted-foreground")}>{original ? tr("mẫu đã sửa") : tr("mẫu")}</span>}
       </h3>
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-        <label className={field}>
-          {tr("Tên")}
-          <Input value={r.name} onChange={(e) => set({ name: e.target.value })} />
-        </label>
-        <label className={field}>
-          {tr("Mô tả một dòng")}
-          <Input value={r.summary} onChange={(e) => set({ summary: e.target.value })} />
-        </label>
+        <div className="grid content-start gap-1">
+          <label className={field}>
+            {tr("Tên")}
+            <Input aria-describedby={about("name")} value={r.name} onChange={(e) => set({ name: e.target.value })} />
+          </label>
+          {hint("name")}
+        </div>
+        <div className="grid content-start gap-1">
+          <label className={field}>
+            {tr("Mô tả một dòng")}
+            <Input aria-describedby={about("summary")} value={r.summary} onChange={(e) => set({ summary: e.target.value })} />
+          </label>
+          {hint("summary")}
+        </div>
       </div>
-      <label className={field}>
-        {tr("Chỉ dẫn")}
-        <Textarea rows={6} value={r.instruction} onChange={(e) => set({ instruction: e.target.value })} />
-      </label>
+      <div className="grid content-start gap-1">
+        <label className={field}>
+          {tr("Chỉ dẫn")}
+          <Textarea aria-describedby={about("instruction")} rows={6} value={r.instruction} onChange={(e) => set({ instruction: e.target.value })} />
+        </label>
+        {hint("instruction")}
+      </div>
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-        <label className={field}>
-          {tr("Đầu vào")}
-          <Input value={r.inputs} onChange={(e) => set({ inputs: e.target.value })} />
-        </label>
-        <label className={field}>
-          {tr("Đầu ra")}
-          <Input value={r.outputs} onChange={(e) => set({ outputs: e.target.value })} />
-        </label>
+        <div className="grid content-start gap-1">
+          <label className={field}>
+            {tr("Đầu vào")}
+            <Input aria-describedby={about("inputs")} value={r.inputs} onChange={(e) => set({ inputs: e.target.value })} />
+          </label>
+          {hint("inputs")}
+        </div>
+        <div className="grid content-start gap-1">
+          <label className={field}>
+            {tr("Đầu ra")}
+            <Input aria-describedby={about("outputs")} value={r.outputs} onChange={(e) => set({ outputs: e.target.value })} />
+          </label>
+          {hint("outputs")}
+        </div>
       </div>
-      <label className={field}>
-        {tr("Tiêu chí xong")}
-        <Input value={r.done} onChange={(e) => set({ done: e.target.value })} />
-      </label>
+      <div className="grid content-start gap-1">
+        <label className={field}>
+          {tr("Tiêu chí xong")}
+          <Input aria-describedby={about("done")} value={r.done} onChange={(e) => set({ done: e.target.value })} />
+        </label>
+        {hint("done")}
+      </div>
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
         <label className={field}>
           {tr("Model (khi chưa ghép với agent của repo)")}
@@ -436,10 +491,13 @@ function RoleEditor({
         {tr("MCP không dùng (dặn trong prompt)")}
         <Chips all={mcpNames} on={r.avoidMcp} onChange={(avoidMcp) => set({ avoidMcp })} />
       </div>
-      <label className={field}>
-        {tr("Từ khoá tìm agent cùng vai trò trong repo (cách nhau bằng dấu phẩy)")}
-        <Input value={r.keys.join(", ")} onChange={(e) => set({ keys: list(e.target.value) })} placeholder="qa, quality" />
-      </label>
+      <div className="grid content-start gap-1">
+        <label className={field}>
+          {tr("Từ khoá tìm agent cùng vai trò trong repo (cách nhau bằng dấu phẩy)")}
+          <Input aria-describedby={about("keys")} value={r.keys.join(", ")} onChange={(e) => set({ keys: list(e.target.value) })} placeholder="qa, quality" />
+        </label>
+        {hint("keys")}
+      </div>
       {taken && (
         <Alert variant="error" role="alert" className="text-xs text-state-error">
           {tr("Đã có role tên này.")}
@@ -463,7 +521,8 @@ function RoleEditor({
               // the saved role is copied, never a draft
               disabled={dirty}
               title={dirty ? tr("Lưu hoặc hủy thay đổi trước khi nhân đôi.") : undefined}
-              onClick={() => onSave({ ...initial, id: newId(), name: copyName(initial.name, others), builtin: false })}
+              // the copy replaces this editor: an unsaved definition (its own draft) is asked about first
+              onClick={() => void confirmLeave().then((ok) => ok && onSave({ ...initial, id: newId(), name: copyName(initial.name, others), builtin: false }))}
             >
               {tr("Nhân đôi")}
             </Button>
@@ -478,6 +537,7 @@ function RoleEditor({
           </>
         )}
       </div>
+      {defs.phase !== "off" && defs.phase !== "old" && <AgentDefSection role={initial} isNew={isNew} roleDirty={dirty} api={defs} onDefDirty={onDefDirty} />}
     </Card>
   );
 }

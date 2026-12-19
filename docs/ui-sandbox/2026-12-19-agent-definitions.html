@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Định nghĩa agent trong màn hình Role (V2-6, IKE-346)</title>
+<style>
+:root { --bg:#0e0e13; --card:#17171e; --line:#26263a; --text:#ececf1; --mut:#8a8aa3; --acc:#7c7cf5; --waiting:#f5a524; --error:#f87171; --ok:#4ade80; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:13px/1.5 ui-sans-serif,system-ui,sans-serif; }
+header { padding:12px 16px; border-bottom:1px solid var(--line); }
+header p { margin:2px 0 0; color:var(--mut); font-size:12px; max-width:90ch; }
+.tabs { display:flex; flex-wrap:wrap; gap:6px; padding:8px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+.tabs button, button { font:inherit; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; padding:3px 10px; font-size:12px; cursor:pointer; }
+.tabs button[aria-pressed="true"] { background:var(--card); border-color:var(--acc); }
+button.main { background:var(--acc); border-color:var(--acc); color:#fff; }
+button.bad { color:var(--error); }
+button:disabled { opacity:.5; cursor:not-allowed; }
+.stage { max-width:760px; margin:16px; }
+.note { color:var(--mut); font-size:12px; margin:0 0 10px; }
+.card { border:1px solid var(--line); background:var(--card); border-radius:12px; padding:14px; display:grid; gap:12px; }
+.card h3 { margin:0; font-size:15px; }
+.btns { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+section.def { border-top:1px solid var(--line); padding-top:12px; display:grid; gap:12px; }
+section.def h4 { margin:0; font-size:14px; }
+.mut { color:var(--mut); font-size:11px; }
+.badge { border:1px solid var(--line); border-radius:999px; padding:0 8px; font-size:11px; }
+.badge.ok { border-color:color-mix(in srgb,var(--ok) 55%,transparent); color:var(--ok); }
+.badge.w { border-color:color-mix(in srgb,var(--waiting) 55%,transparent); color:var(--waiting); }
+.badge.e { border-color:color-mix(in srgb,var(--error) 55%,transparent); color:var(--error); }
+.alert { border:1px solid color-mix(in srgb,var(--error) 40%,transparent); background:color-mix(in srgb,var(--error) 8%,transparent); color:var(--error); border-radius:8px; padding:8px 10px; font-size:12px; display:grid; gap:6px; }
+.warn { border:1px solid color-mix(in srgb,var(--waiting) 45%,transparent); background:color-mix(in srgb,var(--waiting) 8%,transparent); border-radius:8px; padding:8px 10px; font-size:12px; display:grid; gap:6px; }
+.sum { border:1px solid var(--line); background:color-mix(in srgb,var(--card) 60%,var(--bg)); border-radius:8px; padding:8px 12px; }
+.sum h5, h5 { margin:0 0 4px; font-size:12px; color:var(--mut); }
+.sum ul { margin:0; padding:0; list-style:none; font-size:12px; display:grid; gap:2px; }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.f { display:grid; gap:3px; color:var(--mut); font-size:12px; align-content:start; }
+.f input[type=text], .f textarea { width:100%; background:transparent; border:1px solid var(--line); border-radius:8px; color:var(--text); padding:5px 10px; font:inherit; }
+.f textarea { min-height:56px; }
+.f .err { color:var(--error); font-size:11px; }
+.modes { display:flex; gap:14px; color:var(--text); }
+details.unused { border:1px dashed var(--line); border-radius:8px; padding:6px 10px; }
+details.unused summary { cursor:pointer; font-size:12px; }
+.rows { border:1px solid var(--line); background:var(--card); border-radius:12px; padding:10px 12px; display:grid; gap:8px; margin-top:12px; }
+.confirm { border:1px solid var(--line); border-radius:12px; background:var(--card); padding:16px; max-width:520px; display:grid; gap:10px; margin-top:12px; }
+.confirm p { margin:0; white-space:pre-line; }
+.confirm .foot { display:flex; justify-content:flex-end; gap:8px; }
+@media (max-width:640px) { .grid2 { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <strong>Định nghĩa agent trong màn hình Role</strong> (V2-6, IKE-346, <code>docs/v2-agent-definitions-spec.md</code> 21 và 22).
+  <p>Bản nháp bố cục, dựng bằng token của ikeTerm, chưa phải bằng chứng về bàn phím hay trình duyệt. Mục định nghĩa nằm trong thẻ Role, sau hàng nút của Role. Mọi chữ có sẵn một dòng tiếng Anh trong <code>src/lib/en.ts</code>.</p>
+</header>
+<div class="tabs" id="tabs"></div>
+<div class="stage" id="stage"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const hint = '<span class="mut">Đừng dán khóa API, mật khẩu hay token vào đây.</span>';
+const box = (label, value = '', o = {}) => `<div class="f"><label>${label}</label>${o.rows ? `<textarea ${o.dis ? 'disabled' : ''}>${value}</textarea>` : `<input type="text" value="${value}" ${o.dis ? 'disabled' : ''}>`}${hint}${o.extra ? `<span class="mut">${o.extra}</span>` : ''}${o.err ? `<span class="err">${o.err}</span>` : ''}</div>`;
+const role = (inner) => `<div class="card"><h3>Dev <span class="badge">ikeTerm</span></h3><p class="mut">Các ô Tên, Chỉ dẫn... của Role giữ nguyên; mỗi ô chữ có thêm dòng nhắc không dán khóa.</p><div class="btns"><button class="main">Lưu role</button><button>Nhân đôi</button><button>Xoá</button></div>${inner}</div>`;
+const sec = (inner) => `<section class="def" aria-label="Định nghĩa agent"><h4>Định nghĩa agent</h4>${inner}</section>`;
+const sync = (w, cls, push) => `<div class="btns"><span class="badge ${cls}">${w}</span>${push || ''}</div>`;
+const state = (w, cls, extra = '') => `<div class="btns"><span class="badge ${cls}">${w}</span><span class="mut">Phiên bản 3</span><span class="mut">Đổi trạng thái lần cuối: 19/12/2026 10:00</span>${extra}</div>`;
+const summary = `<section class="sum" aria-label="Agent được phép"><h5>Agent được phép</h5><ul><li>Runtime: claude</li><li>Cách chạy: headless; terminal</li><li>Trần model: sonnet</li><li>Chế độ quyền: plan</li><li>Công cụ được dùng: Bash(git log --format=%h,%s); Read</li><li>Công cụ không bao giờ dùng: chưa nêu công cụ nào</li><li>Số lượt tối đa (mỗi lần chạy): 20</li><li>Chi phí tối đa (USD) (mỗi lần chạy): không đặt trần</li><li>Thời gian tối đa (giây) (mỗi lần chạy): 600</li><li>Một lần chạy còn bị cắt bởi Grant của nó và bởi cài đặt riêng của nó.</li></ul></section>`;
+const unused = `<details class="unused"><summary>Chưa dùng</summary><p class="mut">Lưu sẵn cho bước sau. Host chưa đọc, chưa giới hạn gì.</p><div class="grid2" style="margin-top:8px">${box('Lời nhắc hệ thống', '', { rows: 1 })}${box('Bộ nhớ', '', { rows: 1 })}${box('Giao lại việc', '', { rows: 1 })}${box('Mẫu đầu ra', '', { rows: 1 })}${box('Cách đánh giá', '', { rows: 1 })}<div class="f"><span>Quy tắc kèm theo</span><div class="btns"><select aria-label="Phạm vi mục 1"><option>ikeTerm</option></select><input type="text" aria-label="Mục quy tắc 1" value=""><button aria-label="Bỏ mục quy tắc 1">×</button></div>${hint}<div><button>+ Thêm mục quy tắc</button></div></div></div></details>`;
+const bound = (o = {}) => `<h5>Trần quyền và ngân sách</h5>${o.notice ? `<div class="warn" role="status">${o.notice}</div>` : ''}<div class="grid2">${box('Runtime', 'claude', o)}<div class="f"><span>Cách chạy</span><div class="modes"><label><input type="checkbox" checked> terminal</label><label><input type="checkbox" checked> headless</label><label><input type="checkbox"> interactive</label></div></div>${box('Trần model', 'sonnet', o)}${box('Chế độ quyền', 'plan', { rows: 1, extra: 'Mỗi dòng một từ.', ...o })}${box('Công cụ được dùng', 'Read\nBash(git log --format=%h,%s)', { rows: 1, extra: 'Mỗi dòng một từ.', ...o })}${box('Công cụ không bao giờ dùng', '', { rows: 1, extra: 'Mỗi dòng một từ.', ...o })}${box('Số lượt tối đa', '20', { extra: 'Để trống là không đặt trần. Tính cho mỗi lần chạy.', ...o })}${box('Chi phí tối đa (USD)', '', { extra: 'Để trống là không đặt trần. Tính cho mỗi lần chạy.', ...o })}${box('Thời gian tối đa (giây)', o.badNumber || '600', { extra: 'Để trống là không đặt trần. Tính cho mỗi lần chạy.', err: o.badNumber ? 'Nhập số nguyên từ 1 đến 9007199254740991.' : '', ...o })}</div>`;
+const saveRow = (o = {}) => `<div class="btns"><button class="main" ${o.dis ? 'disabled' : ''}>Lưu định nghĩa</button>${o.cancel ? '<button>Hủy sửa định nghĩa</button>' : ''}${o.why ? `<span class="mut">${o.why}</span>` : ''}</div>`;
+const moves = (list, reason) => `<div class="btns">${list.join('')}</div>${reason ? `<span class="mut">${reason}</span>` : ''}`;
+const GO = '<button>▶ Cho Sẵn sàng</button>', PAUSE = '<button>❚❚ Tạm dừng</button>', END = '<button class="bad">⊘ Chấm dứt</button>';
+const dialog = (title, text, ok, kind) => `<div class="confirm" role="dialog" aria-label="${title}"><strong>${title}</strong><p>${text}</p><div class="foot"><button>Hủy</button><button class="${kind || 'main'}">${ok}</button></div></div>`;
+const HEAL = 'Các quy tắc dùng Role này sẽ mất duyệt; nếu nội dung trở về đúng bản đã duyệt, quy tắc đó chạy lại mà không hỏi.';
+const S = {
+  'Đang đọc': ['Đang đọc: dòng trạng thái, Role vẫn sửa được.', role(sec('<p class="mut" role="status">Đang đọc định nghĩa agent…</p>'))],
+  'Lỗi': ['Lỗi khác (no_host, proto_mismatch, internal): một dòng và Thử lại; form Role vẫn dùng được. Host cũ (host_too_old, not_local): không có mục nào, không có chữ nào.', role(sec('<div class="alert" role="alert"><span>Không đọc được định nghĩa</span><span><button>Thử lại</button></span></div>'))],
+  'Chưa được nhận': ['Mã forbidden: chữ của host kèm chỉ dẫn tới Cài đặt › Agent › "Desktop được nhận", và Thử lại.', role(sec('<div class="alert" role="alert"><span>Desktop này chưa được host nhận. Hãy vào Cài đặt › Agent › Desktop được nhận để nhận Desktop này.</span><span><button>Thử lại</button></span></div>'))],
+  'Role chưa lên host': ['Role chưa có trên host: chỉ có dòng trạng thái và nút đưa lên; nút bị khoá kèm lý do bằng chữ khi form Role chưa lưu.', role(sec(sync('Chưa có trên host', 'w', '<button>⇧ Đưa lên host</button>') + '<p class="mut">Định nghĩa cần Role có trên host. Đưa Role này lên host trước.</p>'))],
+  'Chưa có định nghĩa': ['Role có trên host, chưa có bản ghi: chỉ có "Tạo định nghĩa"; mở màn hình, chọn Role hay mở form không gửi gì.', role(sec(sync('Khớp host', 'ok') + '<p class="mut">Role này chưa có định nghĩa trên host.</p><div><button class="main">Tạo định nghĩa</button></div>'))],
+  'Form mới': ['Form định nghĩa mới: runtime điền sẵn claude, ô khác để trống; lưu lần đầu hiện thông báo và hỏi trước.', role(sec(sync('Khớp host', 'ok') + bound({ notice: 'Từ lần lưu này, không workflow nào dùng Role này bắt đầu được lần chạy và không quy tắc nào dùng nó chạy, cho tới khi agent Sẵn sàng. Không có lệnh nào xoá định nghĩa, nên bạn không hoàn tác được lần lưu này.' }) + unused + saveRow({ cancel: true })))],
+  'Sẵn sàng': ['Bản ghi Sẵn sàng: trạng thái, các nút chuyển, tóm tắt "Agent được phép" (chỉ trường host đang giữ), form, "Chưa dùng" đóng.', role(sec(sync('Khớp host', 'ok') + state('Sẵn sàng', 'ok') + moves([PAUSE, END]) + summary + bound() + unused + saveRow({ dis: true })))],
+  'Sửa giới hạn': ['Đổi một trường của agent Sẵn sàng: thông báo hiện ngay cạnh ô; Lưu hỏi lại; số sai hiện lỗi dưới ô và khoá Lưu.', role(sec(sync('Khớp host', 'ok') + state('Sẵn sàng', 'ok') + moves([PAUSE, END], '') + summary + bound({ notice: 'Agent đang Sẵn sàng sẽ quay về Tạm dừng. ' + HEAL, badNumber: '6o0' }) + unused + saveRow({ cancel: true, why: 'Có ô nhập chưa hợp lệ.', dis: true })))],
+  'Tạm dừng, khác host': ['Tạm dừng và Role khác host: Cho Sẵn sàng khoá kèm lý do bằng chữ; Tạm dừng, Chấm dứt không bao giờ bị khoá bởi form chưa lưu.', role(sec(sync('Khác host', 'w', '<button>⇧ Đưa lên host</button>') + state('Tạm dừng', 'w') + moves(['<button disabled>▶ Cho Sẵn sàng</button>', END], 'Host đang chạy một bản khác của Role này, không phải bản bạn thấy ở đây, nên chưa cho Sẵn sàng được.') + summary))],
+  'Đổi ở nơi khác': ['Một lần đọc lại mang bản ghi đã đổi ở nơi khác trong khi form có thay đổi chưa lưu: nêu tên ô (không nêu giá trị); Lưu chờ lựa chọn.', role(sec(sync('Khớp host', 'ok') + state('Sẵn sàng', 'ok') + moves([PAUSE, END]) + '<div class="warn" role="status"><span>Định nghĩa đã đổi ở nơi khác: Thời gian tối đa (giây)</span><span class="btns"><button>Dùng bản trên host</button><button>Giữ bản của tôi</button></span></div>' + bound() + unused + saveRow({ dis: true, why: 'Chọn một trong hai nút ở trên trước.' })))],
+  'Từ chối': ['Host từ chối khi lưu: chữ của host, đúng như nó nói, một chỗ gần nút Lưu; giữ nguyên những gì đã gõ.', role(sec(sync('Khớp host', 'ok') + state('Tạm dừng', 'w') + moves([GO, END]) + bound() + '<div class="alert" role="alert">trần hoặc ngân sách không hợp lệ: the limits of a grant are above zero</div>' + saveRow({ cancel: true })))],
+  'Hộp hỏi': ['Hộp hỏi dùng ConfirmHost: Hủy đứng trước nên Enter không xác nhận; nút xác nhận đặt tên hành động.', dialog('Cho Sẵn sàng', 'Agent sẽ Sẵn sàng với những gì host đang giữ:\nRuntime: claude\nCách chạy: headless; terminal\n...\n\n' + HEAL, 'Cho Sẵn sàng') + dialog('Chấm dứt agent', 'Chấm dứt là vĩnh viễn. Mã của Role không dùng lại được, và không workflow hay quy tắc nào dùng Role này bắt đầu được lần chạy nữa.', 'Chấm dứt', 'bad') + dialog('Đưa Role lên host', 'Role trên host đổi ngay. Khác nhau ở: Chỉ dẫn, Từ khoá tìm agent.\nPhiên bản của định nghĩa tăng.\n' + HEAL + '\nAgent Sẵn sàng vẫn Sẵn sàng và lần bắt đầu kế tiếp dùng bản mới.', 'Đưa lên host')],
+  'Đã chấm dứt': ['Chấm dứt: mọi ô khoá, không có Lưu, không có nút chuyển.', role(sec(state('Chấm dứt', 'e') + '<p class="mut">Agent này đã chấm dứt, vĩnh viễn. Mã của Role không dùng lại được.</p>' + bound({ dis: true }) + unused))],
+  'Không đọc được': ['Bản ghi host không đọc được: chỉ có Chấm dứt.', role(sec('<p class="mut">Định nghĩa của Role này (phiên bản 4) không đọc được. Chỉ chấm dứt được.</p><div><button class="bad">⊘ Chấm dứt</button></div>'))],
+  'Role đã xoá': ['Hàng cho agent của Role không còn trong Desktop, dưới danh sách: chỉ Tạm dừng và Chấm dứt, không bao giờ Sẵn sàng.', '<div class="rows" role="region" aria-label="Agent của Role không còn trong Desktop"><strong>Agent của Role không còn trong Desktop</strong><span class="mut">Role này không còn trong Desktop: ở đây chỉ dừng hoặc chấm dứt được.</span><div class="btns"><code>qa-old</code><span class="badge ok">Sẵn sàng</span>' + PAUSE + END + '</div><div class="btns"><code>bad</code><span class="mut">Không đọc được (phiên bản 4)</span>' + END + '</div></div>'],
+};
+const tabs = $('tabs'), stage = $('stage');
+const show = (k) => { stage.innerHTML = `<p class="note">${S[k][0]}</p>${S[k][1]}`; [...tabs.children].forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === k))); };
+Object.keys(S).forEach((k) => { const b = document.createElement('button'); b.textContent = k; b.onclick = () => show(k); tabs.append(b); });
+show('Sẵn sàng');
+</script>
+</body>
+</html>

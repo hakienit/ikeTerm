@@ -66,6 +66,37 @@ export type Fake = {
    * with `state: "armed"`) is kept until the next approval lifts it. `setFake` replaces the whole array: it forgets what was approved.
    */
   rules?: any[];
+  /**
+   * V2-6 (docs/v2-agent-definitions-spec.md 22.5): the agent definitions this machine's host holds, as `AgentDefsOk` (`agents`, `fields`, `unreadable`).
+   * Absent: a host without the cap `agent_defs`, so `host_agent_def_list`, `_save` and `_move` throw `{ code: "host_too_old" }` and the Roles screen stays
+   * the old one. A fixture may hold what the host leaves out (empty lists, `null` values, `unreadable: []`); every answer drops it. `fields` absent: the host's 15
+   * paths (the first 9 bound). `state: "configured"` in a fixture is a stored draft: the answer computes `configured` as the host does (a Role in `hostRoles`
+   * with an instruction, a runtime, a run mode, a permission mode and a time or a cost), so a fixture that must read Đã cấu hình needs those. A state word of
+   * the five is passed through when it is stored `available`, `paused` or `terminated`; any other word is passed through as it is (the screen's unknown-word case).
+   * The mock is not the host's checker: it does not judge a tool word (`claude::check_request`), use `agentDefsFail` for such a refusal; `limitsHash` is a fake
+   * 64-hex digest of the limits, not SHA-256.
+   */
+  agentDefs?: { agents: any[]; fields?: { name: string; bound: boolean }[]; unreadable?: { role: string; version: number }[] };
+  /** V2-6: `host_agent_def_list` throws this every time (e.g. `forbidden`, `no_host`, `internal`), even with `agentDefs` absent. */
+  agentDefsError?: { code: string; message: string };
+  /** V2-6: `host_agent_def_list` answers this many milliseconds late, so the loading line can be seen. */
+  agentDefsDelayMs?: number;
+  /** V2-6 (addition to 22.5): `host_agent_def_save`, `_move` and `role_save` answer this many milliseconds late (a write in flight). */
+  agentDefsWriteDelayMs?: number;
+  /** V2-6: by command (`host_agent_def_list`, `_save`, `_move`): the next call throws this once. */
+  agentDefsFail?: Record<string, { code: string; message: string }>;
+  /** V2-6: as `agentDefsFail`, but every call of the command throws it. */
+  agentDefsFailAlways?: Record<string, { code: string; message: string }>;
+  /** V2-6: Roles that have a run going: a move of their record to `terminated` is refused "hãy dừng lần chạy trước". */
+  agentDefsBusy?: string[];
+  /** V2-6: the Roles this machine's host holds, as `role_list` answers them. Absent: an old host (`role_list` and `role_save` throw its text). `role_save` and `framework_import` fill it. */
+  hostRoles?: any[];
+  /** V2-6: by command (`role_list`, `role_save`): the next call throws this plain string once (the host's `role_*` errors have no code). */
+  roleFail?: Record<string, string>;
+  /** V2-6: as `roleFail`, but every call throws it. */
+  roleFailAlways?: Record<string, string>;
+  /** V2-6 (AC213): `host_monitor_rule_approve` throws this (the host's stale text) when set; the call is still recorded. */
+  monitorApproveRefusal?: string;
   /** V1-8: the next successful `framework_save` changes the prompt of the rule of this status (the rule's hash changes while the page saves), then waits for the page to read the rules again. */
   frameworkSaveTouchesRule?: { status: string; prompt: string };
   /** V1-8: `host_column_rule_list` throws this every time until the test clears it (a dev build reads twice, so a once-only failure would not hold). */
@@ -817,9 +848,433 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       ask: {},
       error: null,
     });
+    // V2-6 (docs/v2-agent-definitions-spec.md 22.5): the agent definitions and the Roles of this machine's host, answered as the host does
+    // (`host_proto/agent_def.rs`, `host/tasks/agent_defs.rs`): an empty list, an unset value and an unset decider are left out of a record, `unreadable` is
+    // left out when empty, a request with an unknown key or a `null` list fails to decode (a plain string), the version is compared, the refusals have the
+    // host's codes and Vietnamese texts. `host_agent_def_*` carry no `hostId`; a call that carries one is a bug of the page, the mock does not read it.
+    const AGENT_FIELDS = [
+      ...[
+        "runtime",
+        "ceiling.modes",
+        "ceiling.model",
+        "ceiling.permissionModes",
+        "ceiling.allow",
+        "ceiling.deny",
+        "budget.maxTurns",
+        "budget.maxBudgetUsd",
+        "budget.maxSeconds",
+      ].map((name) => ({ name, bound: true })),
+      ...["notes.systemPrompt", "notes.rules", "notes.memory", "notes.delegation", "notes.outputContract", "notes.evaluation"].map((name) => ({
+        name,
+        bound: false,
+      })),
+    ];
+    const RUN_MODES = ["terminal", "headless", "interactive"];
+    const KNOWN_RUNTIMES = ["claude"];
+    const ROLES_MAX = 64;
+    const OLD_HOST_ROLES = "host này chưa hỗ trợ workflow (vai trò, quy trình, lần chạy); dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới";
+    const defSleep = (ms?: number) => (ms ? new Promise((r) => setTimeout(r, ms)) : undefined);
+    const defClock = () =>
+      new Date(Date.UTC(2026, 11, 19, 10, (state.agentDefsClock = (state.agentDefsClock ?? 0) + 1), 0)).toISOString().replace(".000Z", "Z");
+    /** A fake 64-hex digest: it changes when the limits change, which is all a test reads of it. */
+    const fakeHash = (s: string) =>
+      Array.from({ length: 8 }, (_, i) => {
+        let h = (2166136261 ^ Math.imul(i + 1, 16777619)) >>> 0;
+        for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+        return h.toString(16).padStart(8, "0");
+      }).join("");
+    const defErr = (code: string, vi: string) => err(code, vi);
+    const defInvalid = (vi: string) => defErr("invalid_args", vi);
+    const defChanged = () => defErr("exists", "định nghĩa đã đổi; hãy xem lại");
+    const defNoRole = () => defErr("not_found", "không có Role này");
+    const defNoDef = () => defErr("not_found", "Role này chưa có định nghĩa");
+    const defTerminated = () => defInvalid("agent này đã chấm dứt và không đổi được nữa; hãy tạo Role mới với mã khác");
+    /** What Tauri does with a request the host's types do not accept: a plain string, never an `invalid_args` answer. */
+    const decoder = (cmd: string, arg: string) => {
+      const bad = (m: string, at: string): never => {
+        throw `invalid args \`${arg}\` for command \`${cmd}\`: ${m} at ${at}`;
+      };
+      const str = (v: any, at: string): string => (typeof v === "string" ? v : bad("invalid type, expected a string", at));
+      return {
+        str,
+        map: (o: any, at: string, keys: string[], need: string[] = []) => {
+          if (!o || typeof o !== "object" || Array.isArray(o)) bad("invalid type, expected a map", at);
+          const k = Object.keys(o).find((x) => !keys.includes(x));
+          if (k) bad(`unknown field \`${k}\``, at);
+          const m = need.find((x) => o[x] === undefined);
+          if (m) bad(`missing field \`${m}\``, at);
+          return o;
+        },
+        // a list the host reads as `Vec`: absent is empty, `null` does not decode
+        strs: (v: any, at: string): string[] => {
+          if (v === undefined) return [];
+          if (!Array.isArray(v)) bad("invalid type, expected a sequence", at);
+          v.forEach((x: any, i: number) => str(x, `${at}[${i}]`));
+          return v;
+        },
+        opt: <T>(v: any, at: string, read: (v: any, at: string) => T): T | null => (v === undefined || v === null ? null : read(v, at)),
+        num: (v: any, at: string, int: boolean, max: number): number =>
+          typeof v === "number" && (!int || Number.isInteger(v)) && v >= (int ? 0 : -Infinity) && v <= max
+            ? v
+            : bad("invalid value, expected a number in range", at),
+      };
+    };
+    /** The limits in the host's JSON form and key order (`skip_serializing_if`: no empty list, no unset value). `sort` is the host's `normalize`. */
+    const limitsCanon = (l: any, sort: boolean) => {
+      const lst = (x: any) => {
+        const a = Array.isArray(x) ? [...x] : [];
+        return sort ? [...new Set(a.sort())] : a;
+      };
+      const c = l?.ceiling ?? {};
+      const b = l?.budget ?? {};
+      const ceiling: any = {};
+      for (const [key, v] of [
+        ["modes", lst(c.modes)],
+        ["model", c.model ?? null],
+        ["permissionModes", lst(c.permissionModes)],
+        ["allow", lst(c.allow)],
+        ["deny", lst(c.deny)],
+      ] as const) {
+        if (v !== null && !(Array.isArray(v) && !v.length)) ceiling[key] = v;
+      }
+      const budget: any = {};
+      for (const key of ["maxTurns", "maxBudgetUsd", "maxSeconds"]) if (b[key] != null) budget[key] = b[key];
+      return { runtime: l?.runtime ?? "", ceiling, budget };
+    };
+    /** The six stored-only fields, all present (`AgentNotes` skips none). */
+    const notesCanon = (n: any, sort: boolean) => {
+      const text = (t: any) => (sort && typeof t === "string" ? t.replace(/\r\n/g, "\n") : (t ?? ""));
+      let rules = (n?.rules ?? []).map((r: any) => ({ scope: r.scope, name: r.name }));
+      if (sort) {
+        rules.sort((x: any, y: any) => (x.scope < y.scope ? -1 : x.scope > y.scope ? 1 : x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+        rules = rules.filter((r: any, i: number) => !i || r.scope !== rules[i - 1].scope || r.name !== rules[i - 1].name);
+      }
+      return {
+        systemPrompt: text(n?.systemPrompt),
+        rules,
+        memory: text(n?.memory),
+        delegation: text(n?.delegation),
+        outputContract: text(n?.outputContract),
+        evaluation: text(n?.evaluation),
+      };
+    };
+    const hostRoleOf = (id: string) => (state.hostRoles ?? []).find((r: any) => r.id === id);
+    /** `filled()`: an instruction in the Role, a runtime, a run mode, a permission mode and a time or a cost. */
+    const defFilled = (role: any, l: any) =>
+      !!role &&
+      !!String(role.instruction ?? "").trim() &&
+      !!l.runtime.trim() &&
+      !!l.ceiling.modes?.length &&
+      !!l.ceiling.permissionModes?.length &&
+      (l.budget.maxSeconds != null || l.budget.maxBudgetUsd != null);
+    const shownState = (stored: string, role: any, l: any) =>
+      stored === "draft" || stored === "configured" ? (defFilled(role, l) ? "configured" : "draft") : stored;
+    const storedOf = (rec: any) => (rec.state === "configured" ? "draft" : rec.state);
+    /** The record as the host answers it. */
+    const defOut = (rec: any) => {
+      const limits = limitsCanon(rec.limits, false);
+      const out: any = {
+        role: rec.role,
+        version: rec.version ?? 1,
+        state: shownState(storedOf(rec), hostRoleOf(rec.role), limits),
+        limits,
+        notes: notesCanon(rec.notes, false),
+        limitsHash: fakeHash(JSON.stringify(limits)),
+      };
+      for (const k of ["decidedBy", "deciderId", "decidedAt"]) if (rec[k] != null) out[k] = rec[k];
+      out.createdAt = rec.createdAt ?? "2026-12-19T09:00:00Z";
+      out.updatedAt = rec.updatedAt ?? out.createdAt;
+      return clone(out);
+    };
+    const defFields = () => clone(state.agentDefs.fields ?? AGENT_FIELDS);
+    const defGate = (cmd: string) => {
+      const fail = state.agentDefsFail?.[cmd];
+      if (state.agentDefsFailAlways?.[cmd]) throw state.agentDefsFailAlways[cmd];
+      if (fail) {
+        delete state.agentDefsFail[cmd];
+        throw fail;
+      }
+    };
+    const defCap = () => {
+      if (!state.agentDefs) throw defErr("host_too_old", "host này chưa có định nghĩa agent");
+    };
+    const defDecided = () => ({ decidedBy: "desktop", deciderId: "mock-desktop-key", decidedAt: defClock() });
+    const defSaveDecode = (a: any) => {
+      const d = decoder("host_agent_def_save", "args");
+      d.map(a, "args", ["role", "version", "limits", "notes"], ["role", "version", "limits"]);
+      const role = d.str(a.role, "role");
+      const version = d.num(a.version, "version", true, 4294967295);
+      d.map(a.limits, "limits", ["runtime", "ceiling", "budget"], ["runtime"]);
+      const runtime = d.str(a.limits.runtime, "limits.runtime");
+      const c = a.limits.ceiling === undefined ? {} : d.map(a.limits.ceiling, "limits.ceiling", ["modes", "model", "permissionModes", "allow", "deny"]);
+      const b = a.limits.budget === undefined ? {} : d.map(a.limits.budget, "limits.budget", ["maxTurns", "maxBudgetUsd", "maxSeconds"]);
+      const modes = d.strs(c.modes, "limits.ceiling.modes");
+      const unknown = modes.find((m) => !RUN_MODES.includes(m));
+      if (unknown)
+        throw `invalid args \`args\` for command \`host_agent_def_save\`: unknown variant \`${unknown}\`, expected one of \`terminal\`, \`headless\`, \`interactive\` at limits.ceiling.modes`;
+      const limits = {
+        runtime,
+        ceiling: {
+          modes,
+          model: d.opt(c.model, "limits.ceiling.model", d.str),
+          permissionModes: d.strs(c.permissionModes, "limits.ceiling.permissionModes"),
+          allow: d.strs(c.allow, "limits.ceiling.allow"),
+          deny: d.strs(c.deny, "limits.ceiling.deny"),
+        },
+        budget: {
+          maxTurns: d.opt(b.maxTurns, "limits.budget.maxTurns", (v, at) => d.num(v, at, true, 4294967295)),
+          maxBudgetUsd: d.opt(b.maxBudgetUsd, "limits.budget.maxBudgetUsd", (v, at) => d.num(v, at, false, Infinity)),
+          maxSeconds: d.opt(b.maxSeconds, "limits.budget.maxSeconds", (v, at) => d.num(v, at, true, Number.MAX_SAFE_INTEGER)),
+        },
+      };
+      const n = a.notes === undefined ? {} : d.map(a.notes, "notes", ["systemPrompt", "rules", "memory", "delegation", "outputContract", "evaluation"]);
+      const rules = (n.rules === undefined ? [] : Array.isArray(n.rules) ? n.rules : d.strs(n.rules, "notes.rules")).map((r: any, i: number) => {
+        d.map(r, `notes.rules[${i}]`, ["scope", "name"], ["scope", "name"]);
+        return { scope: d.str(r.scope, `notes.rules[${i}].scope`), name: d.str(r.name, `notes.rules[${i}].name`) };
+      });
+      const text = (k: string) => (n[k] === undefined ? "" : d.str(n[k], `notes.${k}`));
+      const notes = {
+        systemPrompt: text("systemPrompt"),
+        rules,
+        memory: text("memory"),
+        delegation: text("delegation"),
+        outputContract: text("outputContract"),
+        evaluation: text("evaluation"),
+      };
+      return { role, version, limits: limitsCanon(limits, true), notes: notesCanon(notes, true) };
+    };
+    const SECRET = [/[a-z][a-z0-9+.-]*:\/\/[^\s/?#'"<>`)\]]*@/i, /[?&](access_token|private_token|oauth_token|token)=/i, /-----BEGIN[\s\S]*PRIVATE KEY/];
+    /** `validate_def`: the bounds and shapes of a save. A message names the field and never holds its text. */
+    const defValidate = (l: any, n: any): string | null => {
+      if (!l.runtime.trim()) return "runtime không được để trống";
+      if (!l.runtime || /[/\\:]/.test(l.runtime) || /^[-.]/.test(l.runtime) || /[\r\n]/.test(l.runtime)) return "runtime phải là một từ đơn giản";
+      if (!KNOWN_RUNTIMES.includes(l.runtime)) return "host không có runtime này";
+      const sound = (m: string) => `trần hoặc ngân sách không hợp lệ: ${m}`;
+      if (l.ceiling.permissionModes?.includes("bypassPermissions")) return sound("a grant never allows bypassPermissions");
+      const { maxTurns, maxBudgetUsd, maxSeconds } = l.budget;
+      if (maxTurns === 0 || maxSeconds === 0 || (maxBudgetUsd != null && !(Number.isFinite(maxBudgetUsd) && maxBudgetUsd > 0)))
+        return sound("the limits of a grant are above zero");
+      const texts: [string, string, number][] = [
+        ["notes.systemPrompt", n.systemPrompt, 8 * 1024],
+        ["notes.memory", n.memory, 2 * 1024],
+        ["notes.delegation", n.delegation, 2 * 1024],
+        ["notes.outputContract", n.outputContract, 2 * 1024],
+        ["notes.evaluation", n.evaluation, 2 * 1024],
+      ];
+      for (const [name, t, max] of texts) {
+        if (new TextEncoder().encode(t).length > max) return `${name} dài tối đa ${max} byte`;
+        if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(t)) return `${name} không có ký tự điều khiển trừ xuống dòng và tab`;
+      }
+      if (n.rules.length > 16) return "notes.rules có tối đa 16 mục";
+      if (n.rules.some((r: any) => (r.scope !== "iketerm" && r.scope !== "global") || !r.name || /[/\\:]/.test(r.name) || /^[-.]/.test(r.name)))
+        return "mỗi mục của notes.rules có phạm vi iketerm hoặc global và một tên đơn giản";
+      const strings: [string, string][] = [
+        ...texts.map(([name, t]) => [name, t] as [string, string]),
+        ["runtime", l.runtime],
+        ...(l.ceiling.model != null ? ([["ceiling.model", l.ceiling.model]] as [string, string][]) : []),
+        ...(l.ceiling.permissionModes ?? []).map((m: string) => ["ceiling.permissionModes", m] as [string, string]),
+        ...(l.ceiling.allow ?? []).map((m: string) => ["ceiling.allow", m] as [string, string]),
+        ...(l.ceiling.deny ?? []).map((m: string) => ["ceiling.deny", m] as [string, string]),
+        ...n.rules.map((r: any) => ["notes.rules", r.name] as [string, string]),
+      ];
+      const hit = strings.find(([, s]) => SECRET.some((re) => re.test(s)));
+      return hit ? `${hit[0]} có địa chỉ kèm tên người dùng, mã truy cập hoặc khóa riêng: hãy bỏ phần đó đi` : null;
+    };
+    const defRecord = (role: string) => (state.agentDefs.agents ??= []).find((x: any) => x.role === role);
+    const defUnreadable = (role: string) => (state.agentDefs.unreadable ?? []).find((x: any) => x.role === role);
+    const roleGate = (cmd: string) => {
+      if (state.roleFailAlways?.[cmd]) throw state.roleFailAlways[cmd];
+      if (state.roleFail?.[cmd]) {
+        const e = state.roleFail[cmd];
+        delete state.roleFail[cmd];
+        throw e;
+      }
+    };
+    const ROLE_KEYS = ["id", "name", "summary", "instruction", "model", "effort", "mcp", "avoidMcp", "inputs", "outputs", "done", "keys", "skills", "builtin"];
+    /** A `Role` as the host's serde reads it (`deny_unknown_fields`; a missing string is "", a missing list is `[]`, a missing `model`, `effort`, `skills` or `builtin` is none). */
+    const roleDecode = (raw: any) => {
+      const d = decoder("role_save", "role");
+      d.map(raw, "role", ROLE_KEYS, ["id", "name"]);
+      const skills = d.opt(raw.skills, "skills", (v: any, at: string) => {
+        if (!Array.isArray(v)) throw `invalid args \`role\` for command \`role_save\`: invalid type, expected a sequence at ${at}`;
+        return v.map((s: any, i: number) => {
+          d.map(s, `${at}[${i}]`, ["scope", "name"], ["scope", "name"]);
+          return { scope: d.str(s.scope, `${at}[${i}].scope`), name: d.str(s.name, `${at}[${i}].name`) };
+        });
+      });
+      const text = (k: string) => (raw[k] === undefined ? "" : d.str(raw[k], k));
+      const r: any = { id: d.str(raw.id, "id"), name: d.str(raw.name, "name"), summary: text("summary"), instruction: text("instruction") };
+      const model = d.opt(raw.model, "model", d.str);
+      const effort = d.opt(raw.effort, "effort", d.str);
+      if (model !== null) r.model = model;
+      if (effort !== null) r.effort = effort;
+      Object.assign(r, {
+        mcp: d.strs(raw.mcp, "mcp"),
+        avoidMcp: d.strs(raw.avoidMcp, "avoidMcp"),
+        inputs: text("inputs"),
+        outputs: text("outputs"),
+        done: text("done"),
+        keys: d.strs(raw.keys, "keys"),
+      });
+      if (skills !== null) r.skills = skills;
+      if (raw.builtin !== undefined && raw.builtin !== null) {
+        if (typeof raw.builtin !== "boolean") throw "invalid args `role` for command `role_save`: invalid type, expected a boolean at builtin";
+        r.builtin = raw.builtin;
+      }
+      return r;
+    };
+    /** What `role_list` and `role_save` answer: the stored Role in the host's form (no unset `model`, `effort`, `skills` or `builtin`; every list and text present). */
+    const roleOut = (r: any) => clone(roleDecode(r));
+    /** `validate_role`: sizes and plainness only; the host checks no secret shape in a Role. */
+    const roleValidate = (r: any): string | null => {
+      const bytes = (s: string) => new TextEncoder().encode(s).length;
+      const oneLine = (s: string) => !/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/.test(s);
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(r.id)) return "a role id is letters, digits, - and _ (1 to 64)";
+      if (!r.name.trim() || [...r.name].length > 120 || !oneLine(r.name)) return `the name of role ${r.id} is 1 to 120 characters on one line`;
+      if ([...r.summary].length > 300 || !oneLine(r.summary)) return `the summary of role ${r.id} is at most 300 characters on one line`;
+      if (bytes(r.instruction) > 8 * 1024) return `the instruction of role ${r.id} is at most ${8 * 1024} bytes`;
+      for (const k of ["inputs", "outputs", "done"]) if (bytes(r[k]) > 2 * 1024) return `${k} of role ${r.id} is at most ${2 * 1024} bytes`;
+      for (const k of ["model", "effort"])
+        if (r[k] != null && !/^(?!-)[A-Za-z0-9_.[\]-]{1,64}$/.test(r[k])) return `the ${k} of role ${r.id} is not a plain word`;
+      const hint = (s: string) => !!s.trim() && bytes(s) <= 100 && oneLine(s) && !s.startsWith("-");
+      for (const k of ["mcp", "avoidMcp", "keys"]) {
+        if (r[k].length > 32) return `role ${r.id}: ${k} has at most 32 entries`;
+        if (r[k].some((s: string) => !hint(s))) return `role ${r.id}: ${k} has an entry that is not plain`;
+      }
+      if (r.skills) {
+        if (r.skills.length > 16) return `role ${r.id} has at most 16 skills`;
+        if (r.skills.some((s: any) => s.scope !== "iketerm" && s.scope !== "global")) return `a skill of role ${r.id} is of the scope iketerm or global`;
+        if (r.skills.some((s: any) => !s.name || /[/\\:]/.test(s.name) || /^[-.]/.test(s.name) || !oneLine(s.name)))
+          return `a skill of role ${r.id} has a name that is not plain`;
+      }
+      return bytes(JSON.stringify(r)) > 12 * 1024 ? `role ${r.id} is more than ${12 * 1024} bytes` : null;
+    };
+    const agentDefHandlers: Record<string, (a: any) => unknown> = {
+      host_agent_def_list: async () => {
+        await defSleep(state.agentDefsDelayMs);
+        if (state.agentDefsError) throw state.agentDefsError;
+        defCap();
+        defGate("host_agent_def_list");
+        const un = state.agentDefs.unreadable ?? [];
+        return { agents: (state.agentDefs.agents ?? []).map(defOut), fields: defFields(), ...(un.length ? { unreadable: clone(un) } : {}) };
+      },
+      host_agent_def_save: async (a) => {
+        defCap();
+        defGate("host_agent_def_save");
+        await defSleep(state.agentDefsWriteDelayMs);
+        const q = defSaveDecode(A(a));
+        const bad = defValidate(q.limits, q.notes);
+        if (bad) throw defInvalid(bad);
+        if (!hostRoleOf(q.role)) throw defNoRole();
+        const old = defRecord(q.role);
+        const now = defClock();
+        if (q.version === 0) {
+          if (old || defUnreadable(q.role)) throw defErr("exists", "Role này đã có định nghĩa");
+          const rec = { role: q.role, version: 1, state: "draft", limits: q.limits, notes: q.notes, createdAt: now, updatedAt: now };
+          state.agentDefs.agents.push(rec);
+          return { agent: defOut(rec), fields: defFields() };
+        }
+        if (!old) throw defNoDef();
+        if (storedOf(old) === "terminated") throw defTerminated();
+        const same = JSON.stringify([limitsCanon(old.limits, false), notesCanon(old.notes, false)]) === JSON.stringify([q.limits, q.notes]);
+        if (same) return { agent: defOut(old), fields: defFields() };
+        if (q.version !== (old.version ?? 1)) throw defChanged();
+        const limitsChanged = JSON.stringify(limitsCanon(old.limits, false)) !== JSON.stringify(q.limits);
+        // a change of a bound field of an available agent puts it back to paused in the same write
+        const pause = storedOf(old) === "available" && limitsChanged;
+        Object.assign(
+          old,
+          { limits: q.limits, notes: q.notes, version: (old.version ?? 1) + 1, updatedAt: now, state: pause ? "paused" : storedOf(old) },
+          pause ? defDecided() : {},
+        );
+        return { agent: defOut(old), fields: defFields() };
+      },
+      host_agent_def_move: async (a) => {
+        defCap();
+        defGate("host_agent_def_move");
+        await defSleep(state.agentDefsWriteDelayMs);
+        const d = decoder("host_agent_def_move", "args");
+        d.map(A(a), "args", ["role", "version", "to"], ["role", "version", "to"]);
+        const role = d.str(A(a).role, "role");
+        const version = d.num(A(a).version, "version", true, 4294967295);
+        const to = d.str(A(a).to, "to");
+        if (!["draft", "configured", "available", "paused", "terminated"].includes(to))
+          throw `invalid args \`args\` for command \`host_agent_def_move\`: unknown variant \`${to}\` at to`;
+        const rec = defRecord(role);
+        const unread = defUnreadable(role);
+        if (!rec && !unread) throw defNoDef();
+        if (!["available", "paused", "terminated"].includes(to)) throw defInvalid("chỉ chuyển được sang Sẵn sàng, Tạm dừng hoặc Chấm dứt");
+        const busy = () => defInvalid("hãy dừng lần chạy trước");
+        // a record that cannot be read has one way out: a move to terminated seals it
+        if (unread) {
+          if (to !== "terminated") throw defErr("internal", "host.db có một định nghĩa không đọc được");
+          if (version !== unread.version) throw defChanged();
+          if (state.agentDefsBusy?.includes(role)) throw busy();
+          state.agentDefs.unreadable = state.agentDefs.unreadable.filter((x: any) => x.role !== role);
+          const now = defClock();
+          const sealed = {
+            role,
+            version: version + 1,
+            state: "terminated",
+            limits: limitsCanon({ runtime: "" }, false),
+            notes: notesCanon({}, false),
+            createdAt: now,
+            updatedAt: now,
+            ...defDecided(),
+          };
+          (state.agentDefs.agents ??= []).push(sealed);
+          return { agent: defOut(sealed), fields: defFields() };
+        }
+        const stored = storedOf(rec);
+        if (stored === to) return { agent: defOut(rec), fields: defFields() };
+        if (stored === "terminated") throw defTerminated();
+        if (version !== (rec.version ?? 1)) throw defChanged();
+        const limits = limitsCanon(rec.limits, false);
+        const from = shownState(stored, hostRoleOf(role), limits);
+        const allowed = to === "available" ? from === "configured" || from === "paused" : to === "paused" ? stored === "available" : true;
+        if (!allowed) throw defInvalid("agent không đi từ trạng thái này sang trạng thái kia được");
+        if (to === "available" && (!defFilled(hostRoleOf(role), limits) || !KNOWN_RUNTIMES.includes(limits.runtime))) {
+          throw defInvalid(
+            "chỉ chuyển sang Sẵn sàng khi Role có chỉ dẫn, có runtime của host, ít nhất một loại chạy, một chế độ quyền và một giới hạn thời gian hoặc chi phí",
+          );
+        }
+        if (to === "terminated" && state.agentDefsBusy?.includes(role)) throw busy();
+        // terminated is final: the stored-only texts go with it
+        Object.assign(
+          rec,
+          { state: to, version: (rec.version ?? 1) + 1, updatedAt: defClock(), ...defDecided() },
+          to === "terminated" ? { notes: notesCanon({}, false) } : {},
+        );
+        return { agent: defOut(rec), fields: defFields() };
+      },
+      // the host's Roles (plain-string errors, no code): `role_list` and `role_save` as `pty_host.rs` forwards them, with no `hostId`
+      role_list: async () => {
+        roleGate("role_list");
+        if (!state.hostRoles) throw OLD_HOST_ROLES;
+        return state.hostRoles.map(roleOut);
+      },
+      role_save: async (a) => {
+        roleGate("role_save");
+        await defSleep(state.agentDefsWriteDelayMs);
+        if (!state.hostRoles) throw OLD_HOST_ROLES;
+        const r = roleDecode(a.role);
+        const bad = roleValidate(r);
+        if (bad) throw bad;
+        const rec = state.agentDefs ? defRecord(r.id) : undefined;
+        const known = hostRoleOf(r.id);
+        if (state.hostRoles.length >= ROLES_MAX && !known) throw `there are at most ${ROLES_MAX} roles`;
+        if (rec && storedOf(rec) === "terminated" && !known) throw "mã này thuộc một agent đã chấm dứt; hãy chọn mã khác";
+        // a Role with a record: the record's version rises, its limits and availability stay (AC5)
+        if (rec) Object.assign(rec, { version: (rec.version ?? 1) + 1, updatedAt: defClock() });
+        if (known) state.hostRoles[state.hostRoles.indexOf(known)] = r;
+        else state.hostRoles.push(r);
+        return roleOut(r);
+      },
+    };
     const handlers: Record<string, (args: any) => unknown> = {
       ...viecHandlers,
       ...ruleHandlers,
+      ...agentDefHandlers,
       load_config: () => (state.holdConfig ? configGate.then(config) : config()),
       // Like the Rust side: the patch's keys replace the saved ones, and the result is what load_config now returns.
       save_config: (a) => {
@@ -1266,12 +1721,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       host_monitor_run: () => null,
       host_monitor_test: () => state.hostMonitorTest ?? [],
-      host_monitor_rule_approve: (a) =>
-        Object.assign(
+      host_monitor_rule_approve: (a) => {
+        if (state.monitorApproveRefusal) throw state.monitorApproveRefusal;
+        return Object.assign(
           hostMon(a).find((m: any) => m.id === a.id),
           // like the host: the approval lifts a void, a fence void too (V1-7 3.8)
           { ruleHash: "approved", ruleOn: true, ruleVoid: null },
-        ),
+        );
+      },
       host_monitor_secret_push: () => {
         if (state.hostSecretPushError) throw state.hostSecretPushError;
         return null;
@@ -1716,6 +2173,22 @@ export async function installTauri(page: Page, fake: Fake = {}) {
             builtin: !!x.builtin,
           })),
         ];
+        // V2-6: a fresh host takes the Roles too (22.5); a remote host's Roles are not mocked
+        if (!a.hostId) {
+          const held = (state.hostRoles ??= []);
+          for (const r of a.import.roles) {
+            const i = held.findIndex((x: any) => x.id === r.id);
+            // a Role the strict decode refuses is kept as sent: this handler served the old specs before the Role types were mocked
+            let kept: any;
+            try {
+              kept = roleOut(r);
+            } catch {
+              kept = clone(r);
+            }
+            if (i < 0) held.push(kept);
+            else held[i] = kept;
+          }
+        }
         return { roles: a.import.roles.length, workflows: a.import.workflows.length };
       },
       // like the host: a list has no stages, but says how far each run got

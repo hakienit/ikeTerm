@@ -557,3 +557,137 @@ test("framework.leave-guard", async ({ page }) => {
     A9: confirm(page).getByText(t("Bỏ thay đổi chưa lưu của {name}?", { name: "Feature delivery (edited)" })),
   });
 });
+
+// ---- the agent definition of a Role: I1–I6 (V2-6, IKE-346). The mock host holds the Roles and the definitions (e2e/mock.ts, `agentDefs` and `hostRoles`).
+
+test.describe("agent definition", () => {
+  // the time of the last availability change is shown in the machine's zone: the frames fix it
+  test.use({ viewport: { width: 1360, height: 1700 }, timezoneId: "UTC" });
+
+  /** What `framework_import` sends for a Role: the form the host holds when the Desktop's copy is equal (`hostImport`, src/lib/workflows.ts). */
+  const sent = (id: string, over: Record<string, unknown> = {}) => {
+    const r = SEED_ROLES.find((x) => x.id === id) as any;
+    const own = {
+      id: r.id,
+      name: r.name,
+      summary: r.summary,
+      instruction: r.instruction,
+      model: r.model || undefined,
+      effort: r.effort || undefined,
+      mcp: r.mcp,
+      avoidMcp: r.avoidMcp,
+      inputs: r.inputs,
+      outputs: r.outputs,
+      done: r.done,
+      keys: r.keys,
+      skills: r.skills,
+      builtin: r.builtin,
+    };
+    return { ...Object.fromEntries(Object.entries(own).filter(([, v]) => v !== undefined)), ...over };
+  };
+  const LIMITS = {
+    runtime: "claude",
+    ceiling: { modes: ["headless", "terminal"], model: "sonnet", permissionModes: ["plan"], allow: ["Read", "Grep"], deny: ["Bash(rm:*)"] },
+    budget: { maxTurns: 20, maxBudgetUsd: 1.5, maxSeconds: 600 },
+  };
+  const rec = (id: string, over: Record<string, unknown> = {}) => ({
+    role: id,
+    version: 4,
+    state: "draft",
+    limits: LIMITS,
+    notes: {},
+    createdAt: "2026-12-18T09:00:00Z",
+    updatedAt: "2026-12-18T09:00:00Z",
+    ...over,
+  });
+  const live = (id: string, state: string, over: Record<string, unknown> = {}) =>
+    rec(id, { state, decidedBy: "desktop", deciderId: "fp-1", decidedAt: "2026-12-19T08:30:00Z", ...over });
+  const defs = (agents: any[], over: Fake = {}): Fake => ({ hostRoles: [sent("po"), sent("qa")], agentDefs: { agents }, ...over });
+  const section = (page: Page) => page.getByRole("region", { name: t("Định nghĩa agent"), exact: true });
+
+  test("framework.role.def", async ({ page }) => {
+    await open(page, defs([rec("po", { notes: { memory: "Keep the backlog short." } })]), "Framework", "Role");
+    const s = section(page);
+    await expect(s.getByRole("button", { name: t("Cho Sẵn sàng"), exact: true })).toBeEnabled();
+    await saveFrame(page, "framework.role.def", {
+      I1: s.getByText(t("Khớp host"), { exact: true }),
+      I2: page.getByRole("region", { name: t("Agent được phép"), exact: true }),
+    });
+  });
+
+  test("framework.role.def.state", async ({ page }) => {
+    await open(
+      page,
+      defs([], { agentDefs: undefined, agentDefsError: { code: "forbidden", message: "This Desktop is not accepted by the host yet." } }),
+      "Framework",
+      "Role",
+    );
+    const s = section(page);
+    await expect(s.getByRole("alert")).toBeVisible();
+    await saveFrame(page, "framework.role.def.state", { I1: s.getByRole("button", { name: t("Thử lại"), exact: true }) });
+  });
+
+  test("framework.role.def.notice", async ({ page }) => {
+    await open(page, defs([live("po", "available")]), "Framework", "Role");
+    const s = section(page);
+    await s.getByLabel(t("Số lượt tối đa"), { exact: true }).fill("10");
+    await expect(s.getByRole("status")).toBeVisible();
+    await saveFrame(page, "framework.role.def.notice", { I2: s.getByRole("status") });
+  });
+
+  test("framework.role.def.moves", async ({ page }) => {
+    await open(page, defs([live("po", "paused")]), "Framework", "Role");
+    const s = section(page);
+    await expect(s.getByRole("button", { name: t("Cho Sẵn sàng"), exact: true })).toBeEnabled();
+    await saveFrame(page, "framework.role.def.moves", {
+      I4: s.getByRole("button", { name: t("Cho Sẵn sàng"), exact: true }),
+      I5: s.getByRole("button", { name: t("Chấm dứt"), exact: true }),
+    });
+  });
+
+  test("framework.role.def.unused", async ({ page }) => {
+    const notes = {
+      systemPrompt: "Answer in short steps.",
+      rules: [{ scope: "iketerm", name: "spec-writing" }],
+      memory: "Keep the backlog short.",
+      delegation: "",
+      outputContract: "",
+      evaluation: "",
+    };
+    await open(page, defs([rec("po", { notes })]), "Framework", "Role");
+    const s = section(page);
+    const trigger = s.getByRole("button", { name: new RegExp(`^${esc(t("Chưa dùng"))}`) });
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await saveFrame(page, "framework.role.def.unused", { I2: s.getByText(t("Lưu sẵn cho bước sau. Host chưa đọc, chưa giới hạn gì."), { exact: true }) });
+  });
+
+  test("framework.role.def.elsewhere", async ({ page }) => {
+    await open(page, defs([live("po", "available")]), "Framework", "Role");
+    const s = section(page);
+    await s.getByRole("button", { name: new RegExp(`^${esc(t("Chưa dùng"))}`) }).click();
+    await s.getByLabel(t("Bộ nhớ"), { exact: true }).fill("Keep the backlog short.");
+    // another window narrowed the turns and raised the version: the save meets `exists`, and the re-read shows the change
+    await page.evaluate(() => {
+      const a = (window as any).__fake.state.agentDefs.agents[0];
+      Object.assign(a, { limits: { ...a.limits, budget: { ...a.limits.budget, maxTurns: 5 } }, version: 5 });
+    });
+    await s.getByRole("button", { name: t("Lưu định nghĩa"), exact: true }).click();
+    await expect(s.getByText(t("Định nghĩa đã đổi ở nơi khác:"))).toBeVisible();
+    await saveFrame(page, "framework.role.def.elsewhere", { I6: s.getByRole("button", { name: t("Dùng bản trên host"), exact: true }) });
+  });
+
+  test("framework.role.def.rows", async ({ page }) => {
+    await open(page, defs([live("ghost-a", "available"), live("ghost-b", "paused")]), "Framework", "Role");
+    const rows = page.getByRole("region", { name: t("Agent của Role không còn trong Desktop"), exact: true });
+    await expect(rows.getByText(t("Role này không còn trong Desktop: ở đây chỉ dừng hoặc chấm dứt được.")).first()).toBeVisible();
+    await saveFrame(page, "framework.role.def.rows", { I5: rows.getByRole("button", { name: t("Chấm dứt"), exact: true }).first() });
+  });
+
+  test("framework.role.push", async ({ page }) => {
+    await open(page, defs([rec("po")], { hostRoles: [sent("po", { instruction: "An older text of the Role." })] }), "Framework", "Role");
+    const s = section(page);
+    await expect(s.getByText(t("Khác host"), { exact: true })).toBeVisible();
+    await saveFrame(page, "framework.role.push", { I3: s.getByRole("button", { name: t("Đưa lên host"), exact: true }) });
+  });
+});

@@ -326,6 +326,12 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC: khi nào, kết quả g�
 - Kết quả: Dòng "Khi host không rào được lần chạy, một lần chạy có thể sửa tệp của chính host…" dưới rule chờ hoặc void, và cạnh công tắc "Cho chạy tự động khi không có hàng rào" trong Settings › Agent
 - Test e2e: `the residual text is in the row of a rule that waits or is void while the host does not fence, and in no other row`; `Settings > Agent shows the residual text beside the allow-unfenced option while sandbox_get says the host does not fence, and not while it fences`
 
+**H10. Duyệt quy tắc gửi kèm dấu băm đã thấy (IKE-346)**
+
+- Khi: Monitor trên host có quy tắc chờ duyệt: nút "Duyệt quy tắc" trên thẻ
+- Kết quả: Nút gửi kèm approvalHash của chính hàng đó như đã hiện lúc bạn bấm (không phải bản đọc lại sau đó), nên bạn chỉ duyệt đúng nội dung đã thấy. Hàng không có approvalHash (host cũ) thì duyệt theo mã như trước; host không có cap monitor\_rule\_hash thì Desktop vẫn gửi và đường chuyển tiếp bỏ khóa này. Khi host từ chối vì quy tắc đã đổi, chữ của host hiện qua thông báo sẵn có, Desktop đọc lại các monitor và không tự duyệt lại: quy tắc vẫn chờ duyệt. approvalHash là một dấu băm host hiện ra, không phải bí mật. Quy tắc cột của bảng Việc đã gửi dấu băm của nó từ trước.
+- Test e2e: `a monitor rule is approved with the hash it showed`; `a changed rule is not approved and is shown again`
+
 <!-- flows:end -->
 
 ## Giới hạn
