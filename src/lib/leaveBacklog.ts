@@ -8,8 +8,8 @@ import type { AssigneeNow, ItemStatus, WorkItem } from "./viec.ts";
 
 /** What a column rule is for this question: the plain shape of the rules the Desktop read (a rule row of the host, its repo, its column and its word). */
 export type RuleRow = { repo: string; status: string; state: string };
-/** `armed`: a rule for the Chưa giao column of the repo is approved and on. `row`: a rule for it exists in another state. `none`: the rules are read, fresh, and hold none. `unknown`: not known. */
-export type RuleState = "armed" | "row" | "none" | "unknown";
+/** `armed`: a rule for the Chưa giao column of the repo is approved and on. `row`: a rule for it exists in another state. `none`: the rules are read, fresh, and hold none. `unknown`: not known. `noCap`: the host holds no column rules at all (not known to hold none, so the give stays off). */
+export type RuleState = "armed" | "row" | "none" | "unknown" | "noCap";
 
 /** A typed target is present when the host names a kind, or answers the pair `unreadable` alone. */
 const typed = (now: AssigneeNow | undefined): now is AssigneeNow =>
@@ -22,10 +22,11 @@ export const leaveAsks = (item: Pick<WorkItem, "assigneeTarget">, from: ItemStat
 /**
  * What the Desktop's read of the rules says about the Chưa giao column of a Việc's repo. The host takes the row for the repo and the column whatever its state and decides the state
  * only when it fires, so only "no row" is `none`, and only when the read is fresh: `rules` is `null` while loading, failed, not read, or a reload is in flight (the caller passes it
- * only while it is settled). A Việc with no repo fires nothing; a host that answered it holds no column rules has none.
+ * only while it is settled). A Việc with no repo fires nothing; a host that answered it holds no column rules is `noCap` (the give from the question stays off, with its own reason).
  */
 export function ruleState(rules: RuleRow[] | null, o: { repo: string | null; noCap: boolean }): RuleState {
-  if (!o.repo || o.noCap) return "none";
+  if (o.noCap) return "noCap"; // a host without column rules is not a host known to hold none: "Chuyển và giao…" stays off (PLAN.md, narrowing of Q39 a)
+  if (!o.repo) return "none";
   if (rules === null) return "unknown";
   const rows = rules.filter((r) => r.repo === o.repo && r.status === "todo");
   if (rows.length === 0) return "none";
@@ -52,9 +53,11 @@ export function leaveWords(item: Pick<WorkItem, "key" | "assignee" | "assigneeTa
       : say("Người nhận không còn trên host, không đọc được hoặc đã mất quy trình.")
     : rule === "armed" || rule === "row"
       ? say("Cột Chưa giao có quy tắc: chuyển trước, rồi giao từ thẻ khi thẻ cho thấy quy tắc đã làm gì.")
-      : rule === "unknown"
-        ? say("Chưa đọc được các quy tắc cột: chuyển trước, rồi giao từ thẻ.")
-        : null;
+      : rule === "noCap"
+        ? say("Host này chưa có quy tắc cột: chuyển trước, rồi giao từ thẻ.")
+        : rule === "unknown"
+          ? say("Chưa đọc được các quy tắc cột: chuyển trước, rồi giao từ thẻ.")
+          : null;
   return {
     title: say("Chuyển {key} ra khỏi Chờ xếp?", { key: item.key }),
     target,

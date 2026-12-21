@@ -244,8 +244,15 @@ export type Fake = {
    * A window or a grouping not named here answers today's `evals[by]`. `evals: null` still answers `null` (no cap `eval.stats`).
    */
   evalsByDays?: Record<number, Record<string, any[]> & { oldest?: string | null }>;
+  /**
+   * V2-8 (Q2): `eval_stats` waits this many milliseconds, one entry for each call in the order the calls are made (an entry is used once; an answer is built when the call is made, so it is
+   * the answer of that moment even when it arrives late). `[1500]`: the first call is answered 1.5 s late, the next ones at once, so an older answer can arrive after a newer one.
+   */
+  evalsDelays?: number[];
   /** V2-8: `eval_stats` throws this plain string (the host's errors are plain strings, not `{ code }`) every time until the test clears it (a dev build reads twice). */
   evalsError?: string | null;
+  /** V2-8: the host has the column-rule cap but holds no rules: `host_column_rule_list` answers `null` while `host_status` still lists the cap. */
+  ruleListNull?: boolean;
   /** V2-8: `host_column_rule_list` answers this many milliseconds late (the rule read of the leave question is then "in flight"). */
   ruleListDelayMs?: number;
   /** The runs the host holds, with their stages (`wfrun_list` leaves the stages out, like the host). */
@@ -567,6 +574,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     // V1-4: the Việc of this machine's host. Answers are cloned, as Tauri serialises them. Writes change `state.viec` (13.6); the mock checks no pair of statuses.
     let viecSeq = 900;
     const clone = (x: any) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+    /** `eval_stats` as the host answers it now (V2-7 Q1, V2-8): a window of its own, `null` for a host with no cap, the host's refusal of a window or grouping it does not know. */
+    const evalAnswer = (a: any) => {
+      if (state.evals === null) return null;
+      if (![7, 30, 90].includes(a.days) && a.days !== undefined) throw "the range is 7, 30 or 90 days";
+      if (!["workflow", "role", "model"].includes(a.by)) throw "the figures are by workflow, role or model";
+      const win = state.evalsByDays?.[a.days];
+      const groups = win?.[a.by] ?? state.evals?.[a.by] ?? [];
+      return { since: "2026-11-08T00:00:00Z", oldest: win?.oldest ?? state.evals?.oldest ?? null, groups };
+    };
     const err = (code: string, message: string) => ({ code, message });
     /** What a `host_item_*` or `host_audit_*` call meets before its own answer: no caps, then down, internal, null, fail (each fail key is used once). */
     /** The first two checks of `viecGate`: no caps, then down (the forward's `viec_local` and the link). */
@@ -870,7 +886,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     const ruleHandlers: Record<string, (a: any) => unknown> = {
       host_column_rule_list: async (a) => {
         if (state.ruleListDelayMs) await new Promise((r) => setTimeout(r, state.ruleListDelayMs));
-        if (!state.columnRules) return null;
+        if (!state.columnRules || state.ruleListNull) return null;
         if (state.ruleListFail) throw state.ruleListFail;
         const repo = A(a).repo;
         return { rules: (state.rules ?? []).filter((r: any) => !repo || r.repo === repo).map(ruleOut) };
@@ -2439,14 +2455,18 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       // the host groups and counts (IKE-241): the mock keeps one answer for each `by`, and null for a host that cannot
       // V2-8: a window of its own (`evalsByDays`), a plain-string failure (`evalsError`), and the host's refusal of a window or a grouping it does not know (plain strings, like `failed()`)
-      eval_stats: (a) => {
-        if (state.evalsError) throw state.evalsError;
-        if (state.evals === null) return null;
-        if (![7, 30, 90].includes(a.days) && a.days !== undefined) throw "the range is 7, 30 or 90 days";
-        if (!["workflow", "role", "model"].includes(a.by)) throw "the figures are by workflow, role or model";
-        const win = state.evalsByDays?.[a.days];
-        const groups = win?.[a.by] ?? state.evals?.[a.by] ?? [];
-        return { since: "2026-11-08T00:00:00Z", oldest: win?.oldest ?? state.evals?.oldest ?? null, groups };
+      eval_stats: async (a) => {
+        const wait = state.evalsDelays?.shift();
+        const answer = await (async () => {
+          if (state.evalsError) throw state.evalsError;
+          return evalAnswer(a);
+        })().then(
+          (ok) => ({ ok }),
+          (bad) => ({ bad }),
+        );
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        if ("bad" in answer) throw answer.bad;
+        return answer.ok;
       },
       events_page: (a) => {
         if (state.timeline === null) return null;

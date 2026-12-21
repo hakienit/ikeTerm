@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, ChevronRight, ListX, MessageSquare, Play, Plus, Square, SquareTerminal, X as XIcon } from "lucide-react";
 import { StatusPill, elapsed, queueNote, statusLabel, useNow } from "@/components/AgentStatus";
+import { AgentBoard, boardTabOffered } from "@/components/agents/AgentBoard";
 import { LINE_COLORS, LinkGraph, WorkflowLines } from "@/components/agents/FlowLines";
 import { basename, branchOf, tabDir } from "@/lib/worktrees";
 import { tail } from "@/lib/terminals";
@@ -27,6 +28,7 @@ import {
   type FlowColumn,
 } from "@/lib/agentFlow";
 import { tr } from "@/lib/i18n";
+import { useAgentList } from "@/lib/useAgentBoard";
 import { toast } from "@/lib/toast";
 import { QualityPanel } from "@/components/QualityPanel";
 import { ConversationPane } from "@/components/Chat";
@@ -310,10 +312,16 @@ export function AgentsBoard(props: Props) {
       // not kept
     }
   };
-  const [layout, setLayout] = useState<"list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "notes" | "extensions">(() => {
+  // the Agent Board tab is offered once the first read of the agent list answered a list, `forbidden` or another error; never while it is going and never for an old host (AC263)
+  const agentList = useAgentList(true, { names: false });
+  const offered = boardTabOffered(agentList.phase);
+  const [savedLayout, setLayout] = useState<
+    "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "notes" | "extensions" | "agents"
+  >(() => {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       return saved === "list" ||
+        saved === "agents" ||
         saved === "quality" ||
         saved === "tasks" ||
         saved === "runs" ||
@@ -328,7 +336,9 @@ export function AgentsBoard(props: Props) {
       return "board";
     }
   });
-  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "notes" | "extensions") => {
+  // a saved "agents" that is not offered shows the board for now and keeps what is saved
+  const layout = savedLayout === "agents" && !offered ? "board" : savedLayout;
+  const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "notes" | "extensions" | "agents") => {
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -512,6 +522,11 @@ export function AgentsBoard(props: Props) {
           </Button>
         )}
         <div role="group" aria-label={tr("Cách xem")} className="flex gap-2">
+          {offered && (
+            <Button type="button" size="sm" variant="outline" onClick={() => pickLayout("agents")}>
+              {tr("Bảng agent")}
+            </Button>
+          )}
           {props.tasks && (
             <Button size="sm" variant="outline" onClick={() => pickLayout("tasks")}>
               {tr("Việc")}
@@ -895,6 +910,7 @@ export function AgentsBoard(props: Props) {
                     {badge("board", shown.filter((t) => columnOf(t) === "you").length, "waiting")}
                   </>,
                 ],
+                ...(offered ? [["agents", tr("Bảng agent")] as const] : []),
                 [
                   "tasks",
                   <>
@@ -925,6 +941,7 @@ export function AgentsBoard(props: Props) {
               ]}
             />
             {layout !== "tasks" &&
+              layout !== "agents" &&
               layout !== "runs" &&
               layout !== "hosttasks" &&
               layout !== "timeline" &&
@@ -958,7 +975,11 @@ export function AgentsBoard(props: Props) {
             )}
           </div>
           {layout === "list" && groups.length === 0 && <p className="text-sm text-muted-foreground">{tr("Không có session nào khớp bộ lọc.")}</p>}
+          {(layout === "list" || layout === "board") && (
+            <p className="text-xs text-muted-foreground">{tr("Quy trình riêng của repo hiện đúng như repo định nghĩa; ikeTerm không ép trình tự.")}</p>
+          )}
           {layout === "board" && board()}
+          {layout === "agents" && <AgentBoard />}
           {layout === "tasks" && props.tasks}
           {layout === "runs" && props.runs}
           {layout === "hosttasks" && props.hostTasks}

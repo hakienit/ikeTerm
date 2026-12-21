@@ -3,6 +3,8 @@ import { bootApp, saveFrame, t } from "./design-frame";
 import { setViec, type Fake } from "./mock";
 import { FAKE } from "./design-agents";
 import { AG, AGENTS, HOST_ROLES, ID, ikeUse, repoUse, team, dept, WORKFLOWS } from "./org";
+import { boardWorld, giveDlg, grp, toAgent, toTeam, v15, viec } from "./board";
+import { ownName } from "./org";
 
 /**
  * Not a test: IKE-238, V1-4 (IKE-310). The Việc screen of the Agents module: the board, the detail page, the import dialog and the
@@ -415,4 +417,191 @@ test("agents.viec.picker.fallback", async ({ page }) => {
   await expect(d.getByText(t("host này chưa có người nhận có kiểu; dừng các terminal rồi mở lại ikeTerm để chạy host mới"))).toBeVisible();
   await rest(page);
   await saveFrame(page, "agents.viec.picker.fallback", { T25: d.getByLabel(t("Người làm"), { exact: true }) });
+});
+
+// ---- the Agent Board, the give from it, the question on leaving Chờ xếp, the card mark and the Roles in the V1-5 dialog (V2-8, IKE-350). Frame names are the QA's; the flow
+// ids are placeholders the EM maps in docs/design/manifest.js: B1 the board (groups, rows, figures, held Việc), B2 its window and refresh, B3 the state line of a host that
+// does not accept the Desktop, B4 the give dialog with its list, B5 the write done with "Giao để chạy…", B6 the question with a rule line, B7 the question with "Chuyển và giao…"
+// off, B8 the mark on a card, B9 the Roles of each workflow in the V1-5 dialog.
+
+// the frames run in English: the locators of e2e/board.ts speak Vietnamese, these go through `t`
+const giveBtn = (page: Page, name: string) => page.getByRole("button", { name: t("Giao Việc cho {name}", { name }), exact: true }).first();
+const readChooser = async (page: Page) => {
+  await giveDlg(page)
+    .getByRole("button", { name: t("Đọc danh sách"), exact: true })
+    .click();
+  await expect(chooser(page)).toBeVisible();
+};
+const chooser = (page: Page) => giveDlg(page).getByRole("listbox");
+const viecOption = (page: Page, key: string) => chooser(page).getByRole("option", { name: new RegExp(`\\b${key}\\b`) });
+const question = (page: Page, key: string) => page.getByRole("dialog", { name: t("Chuyển {key} ra khỏi Chờ xếp?", { key }), exact: true });
+
+const boardHost = (over: Record<string, unknown> = {}) => ({
+  ...FAKE,
+  jobs: null,
+  ...boardWorld({
+    evals: {
+      oldest: "2026-12-01T00:00:00Z",
+      role: [
+        grp(AG.avail, { runs: 12, succeeded: 9, failed: 2, costUsd: 3.4, costed: 12 }),
+        grp(AG.avail2, { runs: 3, succeeded: 3, costUsd: 0.6, costed: 3 }),
+      ],
+    },
+    uses: [ikeUse()],
+    wfFull: {
+      "feature-delivery": {
+        id: "feature-delivery",
+        name: "Giao tính năng",
+        description: "",
+        stages: [
+          {
+            id: "build",
+            steps: [
+              { id: "a", role: AG.avail },
+              { id: "b", role: AG.paused },
+            ],
+          },
+        ],
+      },
+    },
+    ...over,
+  }),
+});
+async function openBoardFrame(page: Page, fake: Record<string, unknown>, layout = "tasks") {
+  await page.addInitScript((l) => {
+    localStorage.setItem("iketerm.agentsLayout", l);
+    localStorage.setItem("iketerm.tasksLayout", "board");
+    localStorage.setItem("iketerm.viecSeen", "1");
+  }, layout);
+  await bootApp(page, fake as Fake);
+  await page
+    .getByRole("group", { name: t("Chế độ xem") })
+    .getByRole("button", { name: "Agents" })
+    .click();
+}
+const boardCards = () => [
+  viec(1, "doing", { ...toAgent(AG.avail), title: "Fix the date filter" }),
+  viec(2, "review", { ...toTeam(), title: "Update the sidebar CSS" }, { needsYou: true }),
+  viec(3, "backlog", { ...toAgent(AG.avail), title: "Draft the release notes" }),
+  viec(4, "todo", { title: "Plan the next sprint" }),
+];
+
+test("agents.board", async ({ page }) => {
+  await openBoardFrame(page, boardHost({ viec: { hostRules: true, cards: boardCards() } }));
+  await page
+    .getByRole("group", { name: t("Cách xem"), exact: true })
+    .getByRole("button", { name: t("Bảng agent"), exact: true })
+    .click();
+  const dept = page.getByRole("region", { name: "Kỹ thuật", exact: true });
+  await expect(dept).toContainText("VIEC-1", { timeout: 15000 });
+  await rest(page);
+  await saveFrame(page, "agents.board", {
+    T29: dept,
+    T30: page.getByRole("group", { name: t("Khoảng thời gian của số liệu"), exact: true }),
+    T31: dept.getByTestId("board-held"),
+    T32: page.getByRole("button", { name: t("Làm mới"), exact: true }),
+  });
+});
+
+test("agents.board.state", async ({ page }) => {
+  await openBoardFrame(page, boardHost({ agentDefsError: { code: "forbidden", message: "This Desktop is not accepted by the host yet." } }));
+  await page
+    .getByRole("group", { name: t("Cách xem"), exact: true })
+    .getByRole("button", { name: t("Bảng agent"), exact: true })
+    .click();
+  await expect(page.getByText("This Desktop is not accepted by the host yet.")).toBeVisible({ timeout: 15000 });
+  await rest(page);
+  await saveFrame(page, "agents.board.state", { T28: page.getByRole("button", { name: t("Thử lại"), exact: true }) });
+});
+
+test("agents.board.give", async ({ page }) => {
+  await openBoardFrame(page, boardHost({ viec: { hostRules: true, cards: boardCards() } }));
+  await page
+    .getByRole("group", { name: t("Cách xem"), exact: true })
+    .getByRole("button", { name: t("Bảng agent"), exact: true })
+    .click();
+  await giveBtn(page, ownName(AG.avail2)).click();
+  await readChooser(page);
+  await viecOption(page, "VIEC-4").click();
+  await rest(page);
+  await saveFrame(page, "agents.board.give", { T33: chooser(page) });
+});
+
+test("agents.board.given", async ({ page }) => {
+  await openBoardFrame(page, boardHost({ viec: { hostRules: true, cards: boardCards() } }));
+  await page
+    .getByRole("group", { name: t("Cách xem"), exact: true })
+    .getByRole("button", { name: t("Bảng agent"), exact: true })
+    .click();
+  await giveBtn(page, ownName(AG.avail2)).click();
+  await readChooser(page);
+  await viecOption(page, "VIEC-4").click();
+  await giveDlg(page)
+    .getByRole("button", { name: t("Giao"), exact: true })
+    .click();
+  const run = giveDlg(page).getByRole("button", { name: t("Giao để chạy…"), exact: true });
+  await expect(run).toBeVisible({ timeout: 15000 });
+  await rest(page);
+  await saveFrame(page, "agents.board.given", { T33: chooser(page), T35: run });
+});
+
+async function openQuestion(page: Page, over: Record<string, unknown>, target: Record<string, unknown> = toAgent(AG.avail)) {
+  const cards = [viec(1, "backlog", { ...target, title: "Draft the release notes" }), viec(2, "todo", { title: "Plan the next sprint" })];
+  await open(page, { cards, hostRules: true }, true, boardHost({ ...over, viec: { hostRules: true, cards } }));
+  await page
+    .getByRole("switch", { name: t("Cột Chờ xếp"), exact: true })
+    .or(page.getByRole("button", { name: t("Cột Chờ xếp"), exact: true }))
+    .first()
+    .click();
+  await page.getByRole("button", { name: t("Thao tác của {key}", { key: "VIEC-1" }), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("Chuyển sang {status}", { status: t("Chưa giao") }) }).click();
+}
+
+test("agents.viec.leave", async ({ page }) => {
+  await openQuestion(page, { rules: [rule("armed")] });
+  const q = question(page, "VIEC-1");
+  await expect(q).toContainText(t("Cột Chưa giao có quy tắc đã duyệt: chuyển có thể bắt đầu một lần chạy."), { timeout: 15000 });
+  await rest(page);
+  await saveFrame(page, "agents.viec.leave", { T37: q, T38: q.getByTestId("leave-backlog-rule") });
+});
+
+test("agents.viec.leave.off", async ({ page }) => {
+  await openQuestion(page, { rules: [] }, toAgent(AG.paused));
+  const go = question(page, "VIEC-1").getByRole("button", { name: t("Chuyển và giao…"), exact: true });
+  await expect(go).toBeDisabled({ timeout: 15000 });
+  await rest(page);
+  await saveFrame(page, "agents.viec.leave.off", { T38: go });
+});
+
+test("agents.viec.mark", async ({ page }) => {
+  const cards = [
+    viec(1, "todo", { ...toAgent(AG.paused), title: "Fix the date filter" }),
+    viec(2, "todo", { assignee: "Old", assigneeTarget: { kind: "agent", id: "ghost-role" }, title: "Plan the next sprint" }),
+  ];
+  await open(page, { cards, hostRules: true }, true, boardHost({ viec: { hostRules: true, cards } }));
+  const c = page.locator('[data-testid="viec-card"][data-id="wi-1"]');
+  await expect(c.getByTestId("viec-card-mark")).toContainText(t("Tạm dừng"), { timeout: 15000 });
+  await rest(page);
+  await saveFrame(page, "agents.viec.mark", { T39: c });
+});
+
+test("agents.viec.give.roles", async ({ page }) => {
+  const cards = [viec(1, "todo", { ...toAgent(AG.avail), title: "Fix the date filter" })];
+  await open(page, { cards, hostRules: true }, true, boardHost({ viec: { hostRules: true, cards } }));
+  await page.getByRole("button", { name: t("Thao tác của {key}", { key: "VIEC-1" }), exact: true }).click();
+  await page.getByTestId("viec-give").click();
+  const d = v15(page);
+  await expect(d).toContainText(t("Lượt giao này không có Role, nên không chạy dưới giới hạn của agent."), { timeout: 15000 });
+  await expect(d.getByTestId("viec-give-roles")).toContainText(t("Tạm dừng"), { timeout: 15000 });
+  await rest(page);
+  await saveFrame(page, "agents.viec.give.roles", { T36: d });
+});
+
+const rule = (state: string) => ({
+  repo: "/r/app",
+  status: "todo",
+  workflow: "feature-delivery",
+  prompt: "go",
+  rule: { permissions: { allow: ["Read"] }, limits: { maxSeconds: 60 } },
+  state,
 });

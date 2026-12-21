@@ -224,7 +224,6 @@ export function useWorkflowRoles(on: boolean, ids: string[]): Record<string, Rol
     void (async () => {
       for (const id of key.split("\n")) {
         if (done.current.has(id)) continue;
-        done.current.add(id);
         if (!live) return;
         setGot((g) => ({ ...g, [id]: { state: "loading" } }));
         let next: RolesRead;
@@ -233,10 +232,8 @@ export function useWorkflowRoles(on: boolean, ids: string[]): Record<string, Rol
         } catch {
           next = { state: "error" };
         }
-        if (!live) {
-          done.current.delete(id);
-          return;
-        }
+        if (!live) return; // not marked done: the run that follows reads it
+        done.current.add(id);
         setGot((g) => ({ ...g, [id]: next }));
       }
     })();

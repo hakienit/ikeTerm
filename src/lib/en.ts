@@ -3598,7 +3598,6 @@ export const en: Record<string, string> = {
   "Không đọc được bảng agent.": "The agent board could not be read.",
   "Số liệu cộng dồn của lần chạy headless; chưa có kết quả gần nhất.": "Totals of the headless runs; no latest result yet.",
   "chưa có số liệu": "no figures yet",
-  "Xong tốt": "Ended well",
   "host này chưa báo hoạt động": "this host does not report activity yet",
   "Ngoài phòng ban": "Outside departments",
   "Chưa thuộc Đội": "Not in a team",
@@ -3639,4 +3638,12 @@ export const en: Record<string, string> = {
   "Chưa đọc được các quy tắc cột: chuyển trước, rồi giao từ thẻ.": "The column rules could not be read yet: move first, then give from the card.",
   "Agent này chưa Sẵn sàng: {state}.": "This agent is not Ready: {state}.",
   "Người nhận không còn trên host, không đọc được hoặc đã mất quy trình.": "The assignee is no longer on the host, cannot be read, or lost its workflow.",
+  "Host đang chạy là bản cũ, chưa nhận người nhận kiểu agent hay Đội.":
+    "The running host is an old version; it does not take an agent or a team as the assignee.",
+  "Không đọc được Việc này để mở hộp giao: thử lại sau.": "Could not read this Task to open the give dialog: try again later.",
+  "Khoảng thời gian của số liệu": "Window of the figures",
+  "Host chưa có agent nào.": "The host has no agents yet.",
+  "Thành công": "Succeeded",
+  "Việc này đã đóng: không giao được.": "This Task is closed: it cannot be given.",
+  "Host này chưa có quy tắc cột: chuyển trước, rồi giao từ thẻ.": "This host has no column rules: move first, then give from the card.",
 };

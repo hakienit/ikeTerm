@@ -11,6 +11,7 @@ import { RadioCard, RadioGroup, RadioGroupItem } from "@/components/ui/radio-gro
 import { Textarea } from "@/components/ui/textarea";
 import { RunSettingsFields } from "@/components/RunSettingsFields";
 import { SandboxWarning } from "@/components/SandboxGuard";
+import { GiveRoles, NoRoleLine } from "@/components/agents/GiveRoles";
 import { focusBack } from "@/components/viec/ViecDialogs";
 import { tr } from "@/lib/i18n";
 import type { Task } from "@/lib/tasks";
@@ -384,6 +385,7 @@ export function ViecGive({
           </Alert>
         )}
         <SandboxWarning hostId={LOCAL_HOST} />
+        <GiveRoles item={item ?? card.item} flows={flows} />
 
         <div className="grid gap-1.5 text-sm">
           <span className="font-semibold">{tr("Cách chạy")}</span>
@@ -394,6 +396,8 @@ export function ViecGive({
                 <span className="font-semibold">{tr("Không dùng quy trình")}</span>
                 <br />
                 <span className="text-xs text-muted-foreground">{tr("Một Lượt giao chạy ngay trong thư mục đã chọn.")}</span>
+                {/* mandatory (Q36 a): shown for every Việc with a typed assignee, plain text, never collapsed */}
+                <NoRoleLine item={item ?? card.item} />
               </span>
             </RadioCard>
             {(flows ?? []).map((w) => (

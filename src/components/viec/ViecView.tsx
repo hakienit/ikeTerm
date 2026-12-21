@@ -17,6 +17,7 @@ import { ColumnRulesConvert } from "@/components/viec/ColumnRulesConvert";
 import { ViecDetail } from "@/components/viec/ViecDetail";
 import { BlockDialog, ViecForm } from "@/components/viec/ViecDialogs";
 import { ViecGive } from "@/components/viec/ViecGive";
+import { LeaveBacklogDialog, type LeaveAnswer } from "@/components/agents/LeaveBacklogDialog";
 import { NEED_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
 import { tr } from "@/lib/i18n";
 import { safeUrl } from "@/lib/trace";
@@ -52,6 +53,8 @@ import {
 import type { ColumnRulesApi } from "@/lib/useColumnRules";
 import type { Framework } from "@/lib/framework";
 import { canGive } from "@/lib/viecGive";
+import { cardMark, giveBlockWords } from "@/lib/agentBoard";
+import { leaveAsks, ruleState } from "@/lib/leaveBacklog";
 import { cn } from "@/lib/utils";
 import { basename } from "@/lib/worktrees";
 
@@ -84,6 +87,7 @@ function ViecCard({
   const n = c.newest;
   // offered for a Việc that can be given; off while the host is not ready; hidden for the other reasons
   const give = canGive(c, !off);
+  const mark = cardMark(it, tr);
   return (
     <Surface
       as="article"
@@ -150,6 +154,12 @@ function ViecCard({
           </DropdownMenuContent>
         </DropdownMenu>
       </span>
+      {mark && (
+        // the host says the typed assignee is not available, gone or unreadable (AC275): one text line from the card's own answer, no read
+        <span data-testid="viec-card-mark" className="break-words text-(length:--text-caption) text-state-waiting">
+          {mark}
+        </span>
+      )}
       <span className="line-clamp-2 text-(length:--text-compact) font-semibold break-words">{it.title}</span>
       <span className="truncate text-(length:--text-caption) text-muted-foreground">{it.repo ? basename(it.repo) : tr("chưa có repo")}</span>
       {it.blocked && (
@@ -248,6 +258,7 @@ export function ViecView({
   const [refusal, setRefusal] = useState<string | null>(null);
   const [ruleDlg, setRuleDlg] = useState<{ status: RuleStatus; back: HTMLElement | null } | null>(null);
   const [converting, setConverting] = useState<{ back: HTMLElement | null } | null>(null);
+  const [leave, setLeave] = useState<{ card: ItemCard; back: HTMLElement | null; busy: boolean } | null>(null);
 
   const mine = filterCards(board.cards, { repo: prefs.repo || undefined });
   const needing = filterCards(board.cards, { repo: prefs.repo || undefined, need: true }).length;
@@ -261,16 +272,18 @@ export function ViecView({
   const hideError = off && board.error && (board.error.code === "no_host" || board.error.code === "host_stopping");
 
   /** A write: after it, refused or not, the Việc leaves the on-demand pages and one cycle reads at once. A refusal shows the host's message. */
-  async function run(id: string, f: () => Promise<unknown>) {
+  async function run<T>(id: string, f: () => Promise<T>): Promise<T | null> {
     setRefusal(null);
     try {
-      await f();
+      const answer = await f();
       board.afterWrite(id);
       rulesApi.reload(); // a move may have been refused by a rule: its box reads the latest refusal
+      return answer;
     } catch (e) {
       const h = asHostError(e);
       setRefusal(h.message);
       if (h.code !== "not_ready") board.afterWrite();
+      return null;
     }
   }
   function act(a: Act, c: ItemCard, from: HTMLElement | null) {
@@ -281,7 +294,30 @@ export function ViecView({
     else if (a.kind === "block") setDlg({ d: { kind: "block", item: it }, back: from });
     else if (a.kind === "unblock") void run(it.id, () => itemBlock(blockArgs(it.id, false, "")!));
     else if (a.kind === "close") void run(it.id, () => itemClose(closeArgs(it)));
-    else void run(it.id, () => itemMove(moveArgs(it, a.to)));
+    else if (leaveAsks(it, it.status, a.to)) {
+      // the one question on leaving Chờ xếp (Q39 a): the rules are read again as it opens
+      rulesApi.reload();
+      setLeave({ card: c, back: from, busy: false });
+    } else void run(it.id, () => itemMove(moveArgs(it, a.to)));
+  }
+  /** The answer of the question. A refused move opens nothing and makes no give call; "Chuyển và giao…" opens the give dialog only after the move answered and only when `canGive` says so. */
+  async function answerLeave(a: LeaveAnswer) {
+    if (!leave) return;
+    const { card: c, back } = leave;
+    if (a === "cancel") {
+      setLeave(null);
+      return;
+    }
+    setLeave({ ...leave, busy: true });
+    const moved = await run(c.item.id, () => itemMove(moveArgs(c.item, "todo")));
+    setLeave(null);
+    if (a !== "moveGive" || moved === null) return;
+    const next = { ...c, item: moved.item };
+    const g = canGive(next, !off);
+    if (g.ok) setDlg({ d: { kind: "give", card: next }, back });
+    else
+      // the move was written; the give is not offered, and the reason is said once as text
+      setRefusal(giveBlockWords(g.why, tr));
   }
   const openPr = (url: string) => void Promise.resolve(openLink(url)).catch((e) => setRefusal(String(e)));
   /** A dialog wrote: it closes, the Việc it wrote leaves the on-demand pages (AC42) and one cycle reads at once. */
@@ -578,6 +614,19 @@ export function ViecView({
       )}
       {dlg?.d.kind === "give" && (
         <ViecGive card={liveCard(board.cards, dlg.d.card)} off={off} onClose={() => setDlg(null)} after={(id) => board.afterWrite(id)} returnTo={dlg.back} />
+      )}
+      {leave && (
+        <LeaveBacklogDialog
+          item={leave.card.item}
+          // only a read of the rules that is fresh counts: while it is out, failed or the host has no cap the state is unknown, never "none"
+          rule={ruleState(rulesApi.settled && rulesApi.rules !== null ? rulesApi.rules : null, {
+            repo: leave.card.item.repo,
+            noCap: rulesApi.noCap,
+          })}
+          busy={leave.busy}
+          onAnswer={(a) => void answerLeave(a)}
+          returnTo={leave.back}
+        />
       )}
       {dlg?.d.kind === "detail" && (
         <ViecDetail

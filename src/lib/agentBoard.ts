@@ -261,6 +261,22 @@ export const usesTargetRole = (workflowRolesOf: string[], mine: string[]): boole
 
 // ---- the words ----
 
+/** Why "Giao…" is not offered (the union of `GiveBlock` in viecGive.ts, written out: a pure lib of the board imports no lib off its list) for a Việc (the five answers of `canGive`), each in one sentence; the board's give and the card menu's question say the same words. */
+export function giveBlockWords(why: "parked" | "closed" | "no_repo" | "going" | "not_ready", say: Say): string {
+  switch (why) {
+    case "parked":
+      return say("Việc đang ở Chờ xếp: chưa chạy gì cho đến khi bạn chuyển nó ra.");
+    case "closed":
+      return say("Việc này đã đóng: không giao được.");
+    case "going":
+      return say("Việc này đang có lần chạy đang diễn ra: chưa giao thêm được cho tới khi nó xong.");
+    case "not_ready":
+      return say("Host chưa sẵn sàng. Chưa giao được cho tới khi host trả lời.");
+    default:
+      return say("Mã Việc không hợp lệ hoặc Việc chưa có repo: không giao được.");
+  }
+}
+
 /** Every sentence of the board, its two dialogs and the lines of the give dialog, through `say`. A lead is named with its state and nothing it may do. */
 export function boardWords(say: Say) {
   return {
@@ -275,7 +291,7 @@ export function boardWords(say: Say) {
     noFigures: say("chưa có số liệu"),
     figuresFailed: (why: string) => say("Không đọc được số liệu: {why}", { why }),
     runs: say("Lần chạy"),
-    succeeded: say("Xong tốt"),
+    succeeded: say("Thành công"),
     failed: say("Hỏng"),
     cost: say("Chi phí"),
     activity: say("host này chưa báo hoạt động"),
@@ -310,6 +326,19 @@ export function boardWords(say: Say) {
     giveToRun: say("Giao để chạy…"),
     parked: say("Việc đang ở Chờ xếp: chưa chạy gì cho đến khi bạn chuyển nó ra."),
     notReady: say("Host chưa sẵn sàng. Đợi host nối lại rồi thử lại."),
+    typedOff: say("Host đang chạy là bản cũ, chưa nhận người nhận kiểu agent hay Đội."),
+    runUnread: say("Không đọc được Việc này để mở hộp giao: thử lại sau."),
+    windowLabel: say("Khoảng thời gian của số liệu"),
+    empty: say("Host chưa có agent nào."),
+    retry: say("Thử lại"),
+    reading: say("Đang đọc…"),
+    noBoard: say("Host này không có bảng Việc."),
+    noRows: say("Chưa có."),
+    readMore: say("Đọc tiếp"),
+    needYou: say("Cần bạn"),
+    noRun: say("Chưa có Lượt giao"),
+    // forbidden: the host's text is followed by this pointer to the place that lets the host accept this Desktop
+    forbiddenPointer: say("Hãy vào Cài đặt › Agent › {name} để nhận Desktop này.", { name: say("Desktop được nhận") }),
     // the lines of the give dialog (V1-5), for a Việc with a typed assignee
     noRole: say("Lượt giao này không có Role, nên không chạy dưới giới hạn của agent."),
     rolesOf: say("Role của quy trình"),

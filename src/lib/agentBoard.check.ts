@@ -8,6 +8,7 @@ import {
   agentIds,
   boardGroups,
   boardWords,
+  giveBlockWords,
   capLines,
   cardMark,
   daysOf,
@@ -459,6 +460,16 @@ const grab = (k: string, p?: Record<string, string | number>) => (sentences.add(
   w.replaces("a");
   w.already("a");
   w.done("a");
+  for (const why of ["parked", "closed", "no_repo", "going", "not_ready"] as const) giveBlockWords(why, grab);
+  for (const [why, want] of [
+    ["parked", "Việc đang ở Chờ xếp: chưa chạy gì cho đến khi bạn chuyển nó ra."],
+    ["closed", "Việc này đã đóng: không giao được."],
+    ["no_repo", "Mã Việc không hợp lệ hoặc Việc chưa có repo: không giao được."],
+    ["going", "Việc này đang có lần chạy đang diễn ra: chưa giao thêm được cho tới khi nó xong."],
+    ["not_ready", "Host chưa sẵn sàng. Chưa giao được cho tới khi host trả lời."],
+  ] as const)
+    eq(giveBlockWords(why, plain), want, `the reason a give is not offered: ${why}`);
+  eq(giveBlockWords("parked", plain), boardWords(plain).parked, "the parked reason is the board's own sentence");
   stateText("weird", grab);
   roleWord("ghost", defs, grab);
   roleWord("qa", defs, grab);
@@ -682,9 +693,20 @@ const MOUNTS: Record<string, Pins> = {
 };
 // ViecGive is imported only by the Việc board, the detail and (F2) the Agent Board; F2 turns "within" into "exactly"
 const VIEC_GIVE_IMPORTERS = ["src/components/viec/ViecView.tsx", "src/components/viec/ViecDetail.tsx", "src/components/agents/AgentBoard.tsx"];
-const VIEC_GIVE_EXACT = false;
-// the new components of F2 and the buttons each holds at least; F2 fills it. Empty at F1: no component exists yet
-const NEW_COMPONENTS: Record<string, number> = {};
+const VIEC_GIVE_EXACT = true;
+// the new components of F2 and the buttons each holds at least (decision 13: GiveRoles holds none)
+const NEW_COMPONENTS: Record<string, number> = {
+  "src/components/agents/AgentBoard.tsx": 3,
+  "src/components/agents/BoardGive.tsx": 3,
+  "src/components/agents/LeaveBacklogDialog.tsx": 3,
+  "src/components/agents/GiveRoles.tsx": 0,
+};
+
+/**
+ * A `workflowUse` key built in code: `workflowUse:`, the shorthand `{ workflowUse }` or `, workflowUse,`, and the quoted forms (single, double, backtick, so also a computed `["workflowUse"]`). The bare
+ * word is not banned: `workflowUses.ts` reads `.workflowUse` of a host answer, and a property read is no key.
+ */
+const WORKFLOW_USE_KEY = /\bworkflowUse\s*:|[{,]\s*workflowUse\s*[,}]|["'`]workflowUse["'`]/;
 
 /** An import source as one name: `@/lib/x` for a source inside `src/` however it is spelled (alias, relative, with or without `.ts`); a package keeps its name. */
 function canon(from: string, file: string): string {
@@ -734,7 +756,7 @@ function scan(source: string, file: string, tier: Tier, pins?: Pins): string[] {
   if (/\.innerHTML\b/.test(body)) out.push(`${file}: .innerHTML`);
   if (tier !== "sibling" && /\bfileName\b/.test(body)) out.push(`${file}: a fileName token (a use is shown only through useLabel)`);
   if (v8 && /\bhostId\b/.test(body)) out.push(`${file}: a hostId token`);
-  if (/\bworkflowUse\s*:|["']workflowUse["']/.test(body)) out.push(`${file}: a workflowUse key`);
+  if (WORKFLOW_USE_KEY.test(body)) out.push(`${file}: a workflowUse key`);
   if (tier !== "mount" && starts.test(body)) out.push(`${file}: a start command`);
   // imports
   for (const { clause, from, raw } of imports) {
@@ -822,7 +844,25 @@ const read = (file: string): string => readFileSync(new URL(`../../${file}`, imp
 /** The files of `files` that import `ViecGive`, however spelled. */
 const viecGiveImporters = (files: string[], reader: (f: string) => string): string[] =>
   files.filter((f) => [...code(reader(f)).matchAll(IMPORT)].some((m) => /(^|\/)ViecGive$/.test(canon(m[3], f))));
-const workflowUseKeys = (source: string): boolean => /\bworkflowUse\s*:|["']workflowUse["']/.test(code(source));
+const workflowUseKeys = (source: string): boolean => WORKFLOW_USE_KEY.test(code(source));
+
+/**
+ * The commands the allowed `useViec` exports send (decision 12): the scan pins the import names, so a changed body would change what BoardGive's "Giao" does without any component changing. Each
+ * export must read as written here once whitespace is one space; the reasons of a source that does not, none for the real file.
+ */
+const VIEC_BODIES: Record<string, RegExp> = {
+  itemEdit: /export const itemEdit = \(a: ItemEdit\) => write<ItemOk>\("host_item_edit", a\);/,
+  itemGet: /export const itemGet = \(a: ItemGet\) => call<ItemOk>\("host_item_get", a\);/,
+  itemDetail: /export const itemDetail = \(a: ItemGet\) => call<ItemDetailOk \| null>\("host_item_detail", a\);/,
+  readDetail:
+    /export const readDetail = \(id: string\): Promise<ItemDetailOk \| null> => detailFlights\.run\(id, writeCount, \(\) => itemDetail\(\{ id \}\)\);/,
+};
+const viecBodyProblems = (source: string): string[] => {
+  const flat = code(source).replace(/\s+/g, " ");
+  return Object.entries(VIEC_BODIES)
+    .filter(([, re]) => !re.test(flat))
+    .map(([name]) => `src/lib/useViec.ts: the body of ${name} is not the pinned one`);
+};
 
 // the real files first, so a self-test below can offend a copy of one
 const real = { gv: read(VIEC_GIVE), ab: read(AGENTS_BOARD), vv: read(VIEC_VIEW) };
@@ -959,6 +999,19 @@ const real = { gv: read(VIEC_GIVE), ab: read(AGENTS_BOARD), vv: read(VIEC_VIEW) 
     workflowUseKeys("const a = { workflowUse: 1 };") && workflowUseKeys("x['workflowUse']") && !workflowUseKeys("// workflowUse: 1\nconst a = workflowUses;"),
     "self-test: the search over src/ for a workflowUse key",
   );
+  for (const [what, line] of [
+    ["shorthand", "const a = { workflowUse };"],
+    ["shorthand after a key", "const a = { id, workflowUse, x };"],
+    ["shorthand last", "const a = { id, workflowUse };"],
+    ["backtick key", "const a = { `workflowUse`: 1 };"],
+    ["computed backtick key", "const a = { [`workflowUse`]: 1 };"],
+    ["computed quoted key", 'const a = { ["workflowUse"]: 1 };'],
+  ] as const) {
+    yes(hit(line, "src/components/agents/Other.tsx", "strict"), `self-test: a workflowUse ${what} in a strict file`);
+    yes(hit(line, VIEC_VIEW, "mount", { commands: {}, imports: [] }), `self-test: a workflowUse ${what} in a mount file`);
+    yes(workflowUseKeys(line), `self-test: the search over src/ finds a workflowUse ${what}`);
+  }
+  yes(!workflowUseKeys("const x = u.workflowUse;\nconst y = row?.workflowUse ?? null;"), "self-test: reading .workflowUse of an answer is no key");
   yes(hit('console.log("p")', "src/lib/agentBoard.ts", "pure"), "self-test: console");
   yes(hit("const c = console;", "src/components/agents/Other.tsx", "strict"), "self-test: the bare console token");
   yes(hit("<div dangerouslySetInnerHTML={{ __html: x }} />", "src/components/agents/Other.tsx", "strict"), "self-test: dangerouslySetInnerHTML");
@@ -970,6 +1023,35 @@ const real = { gv: read(VIEC_GIVE), ab: read(AGENTS_BOARD), vv: read(VIEC_VIEW) 
   yes(untypedButtons("<Button onClick={() => x}>a</Button>").bad.length === 1, "self-test: a Button without type");
   yes(untypedButtons('<Button type="button" onClick={() => x}>a</Button>').bad.length === 0, "self-test: a typed Button passes");
 }
+
+// the bodies of the useViec exports the components may take
+const viecSrc = read("src/lib/useViec.ts");
+eq(viecBodyProblems(viecSrc), [], "the allowed useViec exports send the commands they are pinned to");
+eq(viecBodyProblems("").length, Object.keys(VIEC_BODIES).length, "self-test: a useViec with none of them is found, each by name");
+yes(
+  viecBodyProblems(viecSrc.replace('write<ItemOk>("host_item_edit", a)', 'write<ItemOk>("wfrun_start", a)')).length === 1,
+  "self-test: itemEdit sending another command",
+);
+yes(
+  viecBodyProblems(viecSrc.replace('call<ItemOk>("host_item_get", a)', 'write<ItemOk>("host_item_get", a)')).length === 1,
+  "self-test: itemGet through write",
+);
+yes(
+  viecBodyProblems(viecSrc.replace('call<ItemDetailOk | null>("host_item_detail", a)', 'call<ItemDetailOk | null>("host_item_edit", a)')).length === 1,
+  "self-test: itemDetail sending another command",
+);
+yes(
+  viecBodyProblems(viecSrc.replace("() => itemDetail({ id })", "() => itemEdit({ id } as never)")).length === 1,
+  "self-test: readDetail calling another export",
+);
+
+// every module of the system's own components: none holds a call or the Tauri core (a strict file may import any of them)
+for (const f of walk("src/components/ui/")) eq(scan(read(f), f, "sibling"), [], `Gate C scan of ${f} (a ui module)`);
+yes(
+  scan(`import { invoke } from "${CORE}";`, "src/components/ui/x.tsx", "sibling").length > 0 &&
+    scan("invoke('role_list');", "src/components/ui/x.tsx", "sibling").length > 0,
+  "self-test: a ui module with the Tauri core or an invoke",
+);
 
 // the files that exist at F1: three new ones, the three the step edits, every other file of the agents folder, and every unnamed lib that imports a V2-8 lib
 for (const f of PURE) eq(scan(read(f), f, "pure"), [], `Gate C scan of ${f}`);

@@ -220,3 +220,15 @@ test("the column-rule list answers late with ruleListDelayMs and holds rows of e
   ]);
   expect((await call(page, "host_column_rule_list", { args: { repo: "/r/b" } })).ok.rules).toHaveLength(2);
 });
+
+test("evalsDelays answers an older eval_stats call after a newer one, each with the answer of its own moment", async ({ page }) => {
+  await boot(page, {
+    evals: { role: [GROUP] },
+    evalsByDays: { 7: { role: [{ ...GROUP, runs: 1 }] }, 90: { role: [{ ...GROUP, runs: 9 }] } },
+    evalsDelays: [600],
+  });
+  const order: number[] = [];
+  const ask = (days: number) => call(page, "eval_stats", { days, by: "role" }).then((r) => order.push(r.ok.groups[0].runs));
+  await Promise.all([ask(7), ask(90)]);
+  expect(order).toEqual([9, 1]);
+});

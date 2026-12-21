@@ -54,8 +54,9 @@ const target = (assigneeTarget?: AssigneeNow) => ({ assigneeTarget });
   eq(at([row("armed", { repo: "/work/other" })]), "none", "another repo");
   eq(at([]), "none", "read, fresh, no row");
   eq(at(null), "unknown", "rules not read (loading, failed, not settled)");
-  eq(at(null, { noCap: true }), "none", "a host that holds no column rules");
-  eq(at([row("armed")], { noCap: true }), "none", "no cap wins over a stale list");
+  eq(at(null, { noCap: true }), "noCap", "a host that holds no column rules is not known to hold none: the give stays off");
+  eq(at([row("armed")], { noCap: true }), "noCap", "no cap wins over a stale list");
+  eq(at([], { noCap: true, repo: null }), "noCap", "no cap, even with no repo");
   eq(at(null, { repo: null }), "none", "a Việc with no repo fires nothing, even with the rules unknown");
   eq(at([row("armed")], { repo: null }), "none", "no repo, with a rule for another repo");
   eq(at([row("armed")], { repo: "" }), "none", "an empty repo");
@@ -100,8 +101,14 @@ const target = (assigneeTarget?: AssigneeNow) => ({ assigneeTarget });
     "Cột Chưa giao có quy tắc (chưa bật lúc này): chuyển có thể bắt đầu một lần chạy khi quy tắc bật.",
     "a rule in another state",
   );
+  eq(
+    leaveWords(item(A), "noCap", plain).giveOff,
+    "Host này chưa có quy tắc cột: chuyển trước, rồi giao từ thẻ.",
+    "a host with no column rules: its own reason",
+  );
+  eq(leaveWords(item(A), "noCap", plain).ruleLine, null, "and no rule line");
   eq(leaveWords(item(A), "unknown", plain).ruleLine, null, "unknown rules: no line, and the D108 sentence still stands");
-  for (const r of ["armed", "row", "unknown"] as const)
+  for (const r of ["armed", "row", "unknown", "noCap"] as const)
     yes(leaveWords(item(A), r, plain).giveOff !== null, `Chuyển và giao… is off for a ${r} rule, with its reason as text`);
   eq(leaveWords(item(A), "none", plain).giveOff, null, "only none leaves it on");
   yes(
@@ -130,7 +137,8 @@ const grab = (k: string, p?: Record<string, string | number>) => (sentences.add(
     { kind: "use", id: "u" },
     { unreadable: true },
   ];
-  for (const s of states) for (const r of ["armed", "row", "none", "unknown"] as const) leaveWords({ key: "K-1", assignee: null, assigneeTarget: s }, r, grab);
+  for (const s of states)
+    for (const r of ["armed", "row", "none", "unknown", "noCap"] as const) leaveWords({ key: "K-1", assignee: null, assigneeTarget: s }, r, grab);
   const lead = /trưởng nhóm|người đứng đầu|\blead\b|\bhead\b/i;
   const power = /duyệt|bắt đầu|khởi chạy|chạy|giao|đề xuất|quyết định|điều phối|approve|start|run|assign|propos|decid|dispatch/i;
   for (const s of sentences) {
