@@ -7,7 +7,8 @@ import { matchBoards, type ColumnRule, type ColumnRulesOk, type RuleSave } from 
 import { asHostError } from "@/lib/viec";
 import type { WorkflowSummary } from "@/lib/workflows";
 
-type Read = { repo: string; rules: ColumnRule[] } | { repo: string; error: string };
+// `tick` is the number of the read that was sent (the value of `reload`'s counter then), so a screen can tell the newest read from the one it kept while a reload is out
+type Read = { repo: string; tick: number; rules: ColumnRule[] } | { repo: string; tick: number; error: string };
 
 export type ColumnRulesApi = {
   /** `null` until the first read of this repo, and when the host answers that it has no column rules. */
@@ -16,6 +17,8 @@ export type ColumnRulesApi = {
   loading: boolean;
   /** The host answered that it holds no column rules (the cap went away): the screens hide. */
   noCap: boolean;
+  /** The newest read of this repo has answered (a rule list or an error): false while a read sent by `reload` is out, though `rules` still holds the read before it. */
+  settled: boolean;
   /** The host's workflows; `null` until read, and after a failed read (`flowsError`; the next reload reads again). */
   flows: WorkflowSummary[] | null;
   flowsError: boolean;
@@ -57,9 +60,9 @@ export function useColumnRules({ cap, repo, boards }: { cap: boolean; repo: stri
       (r) => {
         if (me !== seq.current) return;
         setNoCap(r === null);
-        setRead(r === null ? null : { repo, rules: r.rules });
+        setRead(r === null ? null : { repo, tick, rules: r.rules });
       },
-      (e) => me === seq.current && setRead({ repo, error: asHostError(e).message }),
+      (e) => me === seq.current && setRead({ repo, tick, error: asHostError(e).message }),
     );
   }, [cap, repo, tick]);
   useEffect(() => {
@@ -119,6 +122,7 @@ export function useColumnRules({ cap, repo, boards }: { cap: boolean; repo: stri
     error: mine && "error" in mine ? mine.error : null,
     loading: cap && !noCap && mine === null,
     noCap,
+    settled: read !== null && read.repo === repo && read.tick === tick,
     flows,
     flowsError,
     keysReady: folders.every((k) => k in mains),
