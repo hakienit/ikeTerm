@@ -454,7 +454,7 @@ describe("ikeTerm agent definitions on a real host", function () {
     await until("the hand run to end", 60000, async () => (await call(browser, "wfrun_get", { id: byHand.ok.id })).state !== "running");
   });
 
-  it("the audit rows of the agent_def family are written with no key (unchained) and nothing is refused on a host with no key store (R42, host half)", async () => {
+  it("the audit rows of the agent_def family are written unchained on a host with no key store and keyed on one with a key store, and nothing is refused either way (R42, host half)", async () => {
     await open();
     await give([role("xr", "Xr")], []);
     const made = await available("xr");
