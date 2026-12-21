@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { bootApp, saveFrame, t } from "./design-frame";
 import { setViec, type Fake } from "./mock";
 import { FAKE } from "./design-agents";
+import { AG, AGENTS, HOST_ROLES, ID, ikeUse, repoUse, team, dept, WORKFLOWS } from "./org";
 
 /**
  * Not a test: IKE-238, V1-4 (IKE-310). The Việc screen of the Agents module: the board, the detail page, the import dialog and the
@@ -346,4 +347,72 @@ test("agents.viec.left-open", async ({ page }) => {
   await saveFrame(page, "agents.viec.left-open", {
     T19: detail.getByTestId("viec-run-left-open"),
   });
+});
+
+// ---- the typed assignee (V2-7, IKE-347). Flow ids as in docs/design/manifest.js: T24 the picker and its kinds, T25 the fallback to the text box on a host
+// without `item_assignee`, T26 the detail of a typed assignee.
+
+const host = (over: Record<string, unknown> = {}) => ({
+  hostRoles: HOST_ROLES,
+  agentDefs: { agents: AGENTS },
+  teams: [team()],
+  departments: [dept()],
+  uses: [ikeUse(), ikeUse({ id: ID.use3, workflow: "lost-workflow", team: undefined, folders: ["/r/web"] }), repoUse()],
+  wfWorkflows: WORKFLOWS,
+  ...over,
+});
+const groupOf = (d: ReturnType<Page["getByRole"]>) => d.getByRole("group", { name: t("Người nhận"), exact: true });
+const kindBtn = (d: ReturnType<Page["getByRole"]>, vi: string) =>
+  groupOf(d)
+    .getByRole("radio", { name: t(vi), exact: true })
+    .or(groupOf(d).getByRole("button", { name: t(vi), exact: true }))
+    .first();
+
+test("agents.viec.picker", async ({ page }) => {
+  await open(page, { cards: [card("wi-a", "todo", { title: "Fix the date filter" })] }, false, host());
+  await page.getByRole("button", { name: t("Việc mới…"), exact: true }).click();
+  const d = page.getByRole("dialog");
+  await expect(groupOf(d)).toBeVisible();
+  await kindBtn(d, "Agent").click();
+  await expect(d).toContainText(t("chưa Sẵn sàng"));
+  await rest(page);
+  await saveFrame(page, "agents.viec.picker", { T24: groupOf(d) });
+});
+
+test("agents.viec.picker.use", async ({ page }) => {
+  await open(page, { cards: [card("wi-a", "todo", { title: "Fix the date filter" })] }, false, host());
+  await page.getByRole("button", { name: t("Việc mới…"), exact: true }).click();
+  const d = page.getByRole("dialog");
+  await kindBtn(d, "Cách dùng quy trình").click();
+  await expect(d).toContainText(t("quy trình đã mất"));
+  await rest(page);
+  await saveFrame(page, "agents.viec.picker.use", { T24: groupOf(d) });
+});
+
+test("agents.viec.assignee", async ({ page }) => {
+  const a = card("wi-a", "doing", { title: "Fix the date filter", assignee: "UX/UI Designer", assigneeTarget: { kind: "agent", id: AG.paused } });
+  await open(page, { cards: [a] }, false, host());
+  await page.getByRole("button", { name: t("Thao tác của {key}", { key: "VIEC-A" }), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("Mở chi tiết") }).click();
+  const detail = page.getByTestId("viec-detail");
+  await expect(detail).toBeVisible({ timeout: 15000 });
+  await expect(detail).toContainText(t("Tạm dừng"));
+  await rest(page);
+  await saveFrame(page, "agents.viec.assignee", { T26: detail.getByText(t("Tạm dừng")).first() });
+});
+
+test("agents.viec.picker.fallback", async ({ page }) => {
+  await open(page, { cards: [card("wi-a", "todo", { title: "Fix the date filter" })], typedOff: true }, false, host());
+  await page.getByRole("button", { name: t("Việc mới…"), exact: true }).click();
+  const d = page.getByRole("dialog");
+  await d.getByLabel(t("Tiêu đề"), { exact: true }).fill("Try the picker");
+  await kindBtn(d, "Agent").click();
+  await d
+    .getByText(/Product Owner/)
+    .first()
+    .click();
+  await d.getByRole("button", { name: t("Lưu"), exact: true }).click();
+  await expect(d.getByText(t("host này chưa có người nhận có kiểu; dừng các terminal rồi mở lại ikeTerm để chạy host mới"))).toBeVisible();
+  await rest(page);
+  await saveFrame(page, "agents.viec.picker.fallback", { T25: d.getByLabel(t("Người làm"), { exact: true }) });
 });

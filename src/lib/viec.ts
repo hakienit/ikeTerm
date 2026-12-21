@@ -350,10 +350,10 @@ export function editArgs(before: WorkItem, f: ItemForm): ItemEdit | null {
     // a typed choice sends the one key and never the text; the same target as the stored one sends nothing (D92)
     const now = before.assigneeTarget;
     if (now?.kind !== f.assigneeTarget.kind || now.id !== f.assigneeTarget.id) a.assigneeTarget = { kind: f.assigneeTarget.kind, id: f.assigneeTarget.id };
-  } else if (f.assignee !== undefined && f.assignee.trim() === "") {
-    // "Không giao": the host ends the text and the typed value together, so one clear when either is stored
+  } else if (f.assigneeTarget === null && f.assignee !== undefined && f.assignee.trim() === "") {
+    // "Không giao", chosen in the picker: the host ends the text and the typed value together, so one clear when either is stored
     if (before.assignee !== null || before.assigneeTarget != null) clear.push("assignee");
-  } else text("assignee", f.assignee);
+  } else text("assignee", f.assignee); // the box (no picker): only a difference from the stored text counts, so a typed Việc with no text is left alone
   if (f.source !== undefined && !sameSource(before.source, f.source)) {
     if (f.source) a.source = f.source;
     else clear.push("source");

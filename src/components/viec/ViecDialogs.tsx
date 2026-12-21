@@ -8,12 +8,15 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { PickSelect } from "@/components/PickSelect";
+import { AssigneePick } from "@/components/viec/AssigneePick";
 import { TYPE_WORD } from "@/components/viec/words";
 import type { Card } from "@/lib/taskBoard";
 import type { Task } from "@/lib/tasks";
 import type { Ticket } from "@/lib/tickets";
 import { tr } from "@/lib/i18n";
-import { itemCreate, itemEdit, itemGet, itemBlock, itemLink, itemList, readLoadedCards, taskRoots } from "@/lib/useViec";
+import { assigneeFields, pickerErrors, pickerState, type PickValue } from "@/lib/assignee";
+import { useOrg } from "@/lib/useOrg";
+import { itemCreate, itemEdit, itemGet, itemBlock, itemLink, itemList, readLoadedCards, taskRoots, useTypedOff } from "@/lib/useViec";
 import {
   ITEM_TYPES,
   STATUS_WORD,
@@ -71,6 +74,11 @@ export function ViecForm({
   const [priority, setPriority] = useState("");
   const [labels, setLabels] = useState("");
   const [assignee, setAssignee] = useState("");
+  // the picker of typed assignees: its lists are read when the dialog opens, and it shows only when the host has answered the agent, Đội and use lists and has not refused a typed write
+  const typedOff = useTypedOff();
+  // an old host (typed assignee off) never shows the picker, so its lists are not read at all
+  const org = useOrg(!off && !typedOff, "picker");
+  const [pick, setPick] = useState<PickValue | null>(null);
   const [repo, setRepo] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +109,9 @@ export function ViecForm({
     };
   }, [id]);
 
+  // Today's box until the picker can show; if the owner typed in it by then, the picker arrives on Người with that text, otherwise on the stored value
+  const value: PickValue | null = org.picker && !typedOff ? (pick ?? pickerState(before, assignee)) : null;
+  const pickBlocked = value !== null && Object.keys(pickerErrors(value, before, tr)).length > 0;
   const form = () => ({
     title,
     type,
@@ -110,12 +121,12 @@ export function ViecForm({
     parent,
     priority: priority.trim() === "" ? null : Number(priority),
     labels: labelsFrom(labels, before?.labels ?? []),
-    assignee,
+    ...assigneeFields(value, assignee),
     repo,
   });
   const problem = titleProblem(title);
   const prio = priority.trim() === "" || /^[0-4]$/.test(priority.trim());
-  const ready = !off && !busy && !problem && prio && (!editing || before !== null);
+  const ready = !off && !busy && !problem && prio && !pickBlocked && (!editing || before !== null);
   const parentOptions = [
     ["", tr("Không có")] as const,
     ...(before?.parent && !parents.some((c) => c.item.id === before.parent) ? [[before.parent, before.parent] as const] : []),
@@ -133,21 +144,30 @@ export function ViecForm({
   async function save() {
     setBusy(true);
     setError(null);
+    let typed = false;
     try {
       // `wrote`: a call was made. An edit with nothing changed sends nothing and closes, so no on-demand card is dropped for it.
       let wrote = true;
       if (editing && before) {
         const args = editArgs(before, form());
         wrote = args !== null;
+        typed = args?.assigneeTarget != null;
         if (args) await itemEdit(args);
       } else {
         const args = createArgs(form());
         if (!args) return;
+        typed = args.assigneeTarget != null;
         await itemCreate(args);
       }
       onDone(wrote);
     } catch (e) {
-      setError(asHostError(e).message);
+      const h = asHostError(e);
+      setError(h.message);
+      if (typed && h.code === "host_too_old") {
+        // the host has no typed assignee: back to the one text box with everything else kept; an edit shows the stored name again (an empty box would clear it)
+        setPick(null);
+        setAssignee(before?.assignee ?? "");
+      } else if (typed) void org.again(); // the host's refusal stays; the lists are read again, nothing is sent again by itself
     } finally {
       setBusy(false);
     }
@@ -232,10 +252,14 @@ export function ViecForm({
                 {tr("Ưu tiên (0 đến 4)")}
                 <Input type="number" min={0} max={4} value={priority} onChange={(e) => setPriority(e.target.value)} aria-invalid={!prio} />
               </label>
-              <label className="grid gap-1.5">
-                {tr("Người làm")}
-                <Input value={assignee} onChange={(e) => setAssignee(e.target.value)} />
-              </label>
+              {value ? (
+                <AssigneePick value={value} onChange={setPick} before={before} org={org} disabled={busy} />
+              ) : (
+                <label className="grid gap-1.5">
+                  {tr("Người làm")}
+                  <Input value={assignee} onChange={(e) => setAssignee(e.target.value)} />
+                </label>
+              )}
             </div>
             <label className="grid gap-1.5">
               {tr("Nhãn (cách nhau bằng dấu phẩy)")}

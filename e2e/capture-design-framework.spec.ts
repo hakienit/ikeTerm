@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { bootApp, saveFrame, t } from "./design-frame";
 import type { Fake } from "./mock";
 import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
+import { AG, ID, PATH, REPO, agent, card, dept, ikeUse, repoUse, team, world } from "./org";
 
 /**
  * Not a test: IKE-238. Saves the frames of the Framework module (docs/design/manifest.js) from mock data only; a frame is saved only
@@ -690,4 +691,135 @@ test.describe("agent definition", () => {
     await expect(s.getByText(t("Khác host"), { exact: true })).toBeVisible();
     await saveFrame(page, "framework.role.push", { I3: s.getByRole("button", { name: t("Đưa lên host"), exact: true }) });
   });
+});
+
+// ---- the Đội, departments and uses of the host (V2-7, IKE-347). The mock host holds them (e2e/mock.ts: `teams`, `departments`, `uses`).
+// Flow ids as in docs/design/manifest.js (J1 to J11).
+
+test.describe("Đội, department and use", () => {
+  test.use({ viewport: { width: 1360, height: 1700 }, timezoneId: "UTC" });
+
+  const org = (over: Fake = {}): Fake => ({ ...(world({ library: (base as any).library, ...over }) as Fake) });
+  const teamsR = (page: Page) => page.getByRole("region", { name: t("Đội"), exact: true });
+  const deptsR = (page: Page) => page.getByRole("region", { name: t("Phòng ban"), exact: true });
+  const usesR = (page: Page) => page.getByRole("region", { name: t("Cách dùng quy trình"), exact: true });
+  const b = (page: Page, vi: string) => page.getByRole("button", { name: t(vi), exact: true });
+  // a record is an article named by its own name; its buttons are inside it
+  const rec = (r: ReturnType<typeof teamsR>, name: string) => r.getByRole("article", { name: new RegExp(name) }).first();
+  const edit = (r: ReturnType<typeof teamsR>, name: string) =>
+    rec(r, name)
+      .getByRole("button", { name: t("Sửa"), exact: true })
+      .click();
+
+  test("framework.team", async ({ page }) => {
+    const all = [AG.avail, AG.avail2, AG.paused, AG.draft, AG.terminated];
+    await open(page, org({ teams: [team({ members: all, lead: AG.paused })] }), "Framework", "Đội và phòng ban");
+    await expect(teamsR(page)).toContainText(t("Trưởng nhóm này chưa Sẵn sàng."));
+    await saveFrame(page, "framework.team", { J2: teamsR(page), J4: deptsR(page) });
+  });
+
+  test("framework.team.form", async ({ page }) => {
+    await open(page, org(), "Framework", "Đội và phòng ban");
+    await edit(teamsR(page), "Đội Alpha");
+    const members = page.getByRole("group", { name: t("Thành viên"), exact: true });
+    await expect(members).toBeVisible();
+    await saveFrame(page, "framework.team.form", { J3: members });
+  });
+
+  test("framework.team.confirm", async ({ page }) => {
+    await open(page, org(), "Framework", "Đội và phòng ban");
+    await rec(teamsR(page), "Đội Alpha")
+      .getByRole("button", { name: t("Xoá"), exact: true })
+      .click();
+    await expect(confirm(page)).toBeVisible();
+    await saveFrame(page, "framework.team.confirm", { J6: confirm(page) });
+  });
+
+  test("framework.team.unreadable", async ({ page }) => {
+    await open(page, org({ orgUnreadable: { teams: [{ id: ID.team3, version: 5 }] } }), "Framework", "Đội và phòng ban");
+    const row = teamsR(page).locator("li, [role='listitem'], tr, article").filter({ hasText: ID.team3 }).last();
+    await expect(row).toBeVisible();
+    await saveFrame(page, "framework.team.unreadable", { J2: row });
+  });
+
+  test("framework.team.state", async ({ page }) => {
+    const e = { code: "forbidden", message: "This Desktop is not accepted by the host yet." };
+    await open(page, org({ orgErrorAlways: { host_team_list: e, host_department_list: e } }), "Framework", "Đội và phòng ban");
+    await expect(page.getByRole("alert")).toBeVisible();
+    await saveFrame(page, "framework.team.state", { J1: b(page, "Thử lại") });
+  });
+
+  test("framework.team.items", async ({ page }) => {
+    const rows = Array.from({ length: 26 }, (_, i) =>
+      card(
+        `wi-${String(i).padStart(4, "0")}`,
+        i === 3 ? "done" : "todo",
+        i === 3 ? { title: "Update the sidebar CSS", assigneeTarget: { kind: "team", id: ID.team } } : {},
+      ),
+    );
+    await open(page, org({ viec: { cards: rows, listCut: { size: 1 } } }), "Framework", "Đội và phòng ban");
+    await rec(teamsR(page), "Đội Alpha")
+      .getByRole("button", { name: t("Việc đang giao"), exact: true })
+      .click();
+    await expect(page.getByText(t("Danh sách chưa đủ: mới đọc {n} Việc.", { n: 25 }))).toBeVisible();
+    await saveFrame(page, "framework.team.items", { J8: b(page, "Đọc tiếp") });
+  });
+
+  test("framework.team.elsewhere", async ({ page }) => {
+    await open(page, org(), "Framework", "Đội và phòng ban");
+    await edit(teamsR(page), "Đội Alpha");
+    await page.getByLabel(t("Tên"), { exact: true }).fill("Alpha squad");
+    await page.evaluate((id) => {
+      const x = (window as any).__fake.state.teams.find((r: any) => r.id === id);
+      Object.assign(x, { description: "Changed on the host.", version: x.version + 1 });
+    }, ID.team);
+    await b(page, "Lưu").click();
+    await expect(page.getByText(t("Đã đổi ở nơi khác:"))).toBeVisible();
+    await saveFrame(page, "framework.team.elsewhere", { J5: b(page, "Dùng bản trên host") });
+  });
+
+  test("framework.use", async ({ page }) => {
+    const uses = [ikeUse(), ikeUse({ id: ID.use3, workflow: "lost-workflow", team: undefined, folders: [PATH.web] }), repoUse()];
+    await open(page, org({ uses, orgUnreadable: { uses: [{ id: "wu-00000000b009", version: 3 }] } }), "Framework", "Cách dùng quy trình");
+    await expect(usesR(page)).toContainText(t("quy trình đã mất"));
+    await saveFrame(page, "framework.use", { J9: usesR(page) });
+  });
+
+  test("framework.use.form", async ({ page }) => {
+    await open(page, org(), "Framework", "Cách dùng quy trình");
+    await b(page, "Cách dùng mới").click();
+    await page
+      .getByRole("group", { name: t("Loại cách dùng"), exact: true })
+      .getByRole("button", { name: t("Quy trình của ikeTerm") })
+      .click();
+    await page.getByLabel(t("Thư mục {n}", { n: 1 }), { exact: true }).fill(PATH.app);
+    await expect(page.getByLabel(t("Thư mục {n}", { n: 1 }), { exact: true })).toHaveValue(PATH.app);
+    await saveFrame(page, "framework.use.form", { J10: b(page, "Chọn thư mục") });
+  });
+
+  test("framework.use.repo", async ({ page }) => {
+    await open(page, org(), "Framework", "Cách dùng quy trình");
+    await b(page, "Cách dùng mới").click();
+    await page
+      .getByRole("group", { name: t("Loại cách dùng"), exact: true })
+      .getByRole("button", { name: t("Quy trình riêng của repo") })
+      .click();
+    const f = page.getByLabel(t("Tên file quy trình"), { exact: true });
+    await f.fill("release.md");
+    await saveFrame(page, "framework.use.repo", { J11: f });
+  });
+
+  test("framework.department", async ({ page }) => {
+    await open(
+      page,
+      org({ departments: [dept({ lead: AG.draft }), dept({ id: ID.dept2, name: "Infrastructure", repos: [REPO.web] })] }),
+      "Framework",
+      "Đội và phòng ban",
+    );
+    await edit(deptsR(page), "Infrastructure");
+    await expect(page.getByLabel(t("Người đứng đầu"), { exact: true })).toBeVisible();
+    await saveFrame(page, "framework.department", { J4: page.getByLabel(t("Người đứng đầu"), { exact: true }) });
+  });
+
+  void agent;
 });

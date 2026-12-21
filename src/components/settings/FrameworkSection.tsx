@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -10,14 +10,17 @@ import { FrameworkPanel } from "@/components/settings/FrameworkPanel";
 import { GateRules } from "@/components/settings/GateRules";
 import { RoleBindings } from "@/components/settings/RoleBindings";
 import { RoleSkills } from "@/components/settings/RoleSkills";
+import { TeamsPart } from "@/components/settings/TeamsPart";
+import { UsesPart } from "@/components/settings/UsesPart";
 import { mergeById, mergeFramework, readBundle, type Bundle, type Framework } from "@/lib/framework";
 import type { GateRule } from "@/lib/gates";
 import { tr } from "@/lib/i18n";
+import { useOrg } from "@/lib/useOrg";
 import { basename } from "@/lib/worktrees";
 import type { Library } from "@/types";
 import { useConfirmLeave } from "@/components/settings/draftGuard";
 
-export type FrameworkPart = "workflow" | "role" | "repo" | "gate";
+export type FrameworkPart = "workflow" | "role" | "repo" | "gate" | "team" | "use";
 
 type Props = {
   part: FrameworkPart;
@@ -47,7 +50,7 @@ const names = (lib: Library, kind: string) => lib.items.filter((i) => i.kind ===
  * on a repo's workflows. All of it is kept in ikeTerm's data folder; nothing is written into a repo.
  */
 export function FrameworkSection({
-  part,
+  part: wanted,
   onPart,
   picked,
   repos,
@@ -62,11 +65,29 @@ export function FrameworkSection({
   openJobs,
 }: Props) {
   const [query, setQuery] = useState("");
+  // the Đội and use lists are read when the section opens; their tabs show only once the first read has answered and the host has them (24.1 decisions 4, 5 and 14)
+  const org = useOrg(true, "all", wanted === "team" || wanted === "use" ? wanted : null);
+  const showTeam = org.first && org.teamPart.phase !== "old";
+  const showUse = org.first && org.usePart.phase !== "old";
+  // a remembered part with no tab shows Workflow, without changing the remembered part
+  const part: FrameworkPart = (wanted === "team" && !showTeam) || (wanted === "use" && !showUse) ? "workflow" : wanted;
   const [target, setTarget] = useState(repo && repos.includes(repo) ? repo : (repos[0] ?? ""));
   const [workflow, setWorkflow] = useState("");
   const perRepo = part === "repo" || part === "gate";
   const confirmLeave = useConfirmLeave();
   const guarded = (move: () => void) => void confirmLeave().then((ok) => ok && move());
+  // a part that was shown and whose retry answers "old" falls back to Workflow; a dirty form of it asks first, and if the owner cancels the absent part stays selected (Workflow shows)
+  const shownBefore = useRef<Record<string, boolean>>({});
+  const tabOf = { team: showTeam, use: showUse };
+  useEffect(() => {
+    for (const p of ["team", "use"] as const) {
+      if (part === p) shownBefore.current[p] = true;
+      else if (wanted === p && !tabOf[p] && shownBefore.current[p]) {
+        shownBefore.current[p] = false;
+        guarded(() => onPart("workflow"));
+      }
+    }
+  });
 
   /** The picked repo's own agents, skills and workflows, for the repo parts. */
   const [lib, setLib] = useState<Library>(EMPTY);
@@ -170,6 +191,8 @@ export function FrameworkSection({
                 {tr("Luật gate của repo")} {count(gateRules.length)}
               </>,
             ],
+            ...(showTeam ? [["team", tr("Đội và phòng ban")] as const] : []),
+            ...(showUse ? [["use", tr("Cách dùng quy trình")] as const] : []),
           ]}
         />
         {perRepo ? (
@@ -201,10 +224,16 @@ export function FrameworkSection({
           />
         )}
         <span className="flex-1" />
-        <Button size="sm" variant="ghost" onClick={() => void exportAll()} title={tr("Workflow, role, ghép repo và luật gate vào một file JSON.")}>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => void exportAll()}
+          title={tr("Workflow, role, ghép repo và luật gate vào một file JSON.")}
+        >
           {tr("Xuất…")}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => void pickImport()}>
+        <Button type="button" size="sm" variant="ghost" onClick={() => void pickImport()}>
           {tr("Nhập…")}
         </Button>
       </div>
@@ -228,13 +257,13 @@ export function FrameworkSection({
             {tr("Gộp: giữ cái đang có, thêm cái mới; mục trùng id lấy bản trong file. Thay: bỏ hết cái đang có, dùng đúng file.")}
           </p>
           <div className="flex gap-2">
-            <Button size="sm" onClick={() => applyImport(false)}>
+            <Button type="button" size="sm" onClick={() => applyImport(false)}>
               {tr("Gộp")}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => applyImport(true)}>
+            <Button type="button" size="sm" variant="outline" onClick={() => applyImport(true)}>
               {tr("Thay toàn bộ")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setIncoming(null)}>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setIncoming(null)}>
               {tr("Hủy")}
             </Button>
           </div>
@@ -256,6 +285,8 @@ export function FrameworkSection({
           openJobs={openJobs}
         />
       )}
+      {part === "team" && <TeamsPart org={org} query={query} />}
+      {part === "use" && <UsesPart org={org} query={query} />}
       {part === "repo" && target && (
         <>
           <RoleBindings fw={framework} repo={target} agents={names(lib, "agent")} save={onSaveFramework} onError={onError} />

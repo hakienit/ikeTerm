@@ -1556,7 +1556,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     };
     const stale = () => err("exists", "Đội (hoặc phòng ban) đã đổi; hãy xem lại");
     const listAnswer = (key: "teams" | "departments" | "uses", out: (r: any) => any) => ({
-      [key]: orgList(key).map(out),
+      // a row the host cannot read is answered only in `unreadable`, never as a row
+      [key]: orgList(key)
+        .filter((r: any) => !(state.orgUnreadable?.[key] ?? []).some((u: any) => u.id === r.id))
+        .map(out),
       ...(state.orgUnreadable?.[key]?.length ? { unreadable: clone(state.orgUnreadable[key]) } : {}),
     });
     const orgSave = (kind: "teams" | "departments", dept: boolean) => async (a: any) => {

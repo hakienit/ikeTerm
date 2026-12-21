@@ -409,7 +409,14 @@ function Detail({
   );
 }
 
-const PART_LABEL: Record<FrameworkPart, string> = { workflow: "Workflow", role: "Role", repo: "Ghép repo", gate: "Luật gate của repo" };
+const PART_LABEL: Record<FrameworkPart, string> = {
+  workflow: "Workflow",
+  role: "Role",
+  repo: "Ghép repo",
+  gate: "Luật gate của repo",
+  team: "Đội và phòng ban",
+  use: "Cách dùng quy trình",
+};
 
 /** A line that says where something is edited, with a button to go there. */
 function ToFramework({ text, part, go }: { text: string; part: FrameworkPart; go: (part: FrameworkPart) => void }) {

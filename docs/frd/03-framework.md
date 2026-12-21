@@ -425,6 +425,92 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Kết quả: Form mở ra với runtime đã điền sẵn và mọi ô khác trống; không có giá trị gợi ý nào trông như đã được duyệt. Mở màn Role, chọn Role và mở form đều không gửi lưu, chuyển hay đưa lên gì: chỉ nút Lưu của bạn mới tạo bản ghi, và bản ghi không bao giờ Sẵn sàng (Nháp hay Đã cấu hình theo cách host đọc). Lần lưu đầu hỏi trước: từ đó Role này không chạy trong workflow hay quy tắc nào cho tới khi bạn cho Sẵn sàng, và không lệnh nào xóa được bản ghi; Hủy thì không gửi gì. Lời mời không lặp lại khi đã có bản ghi. Role chưa có trên host thì màn nói định nghĩa cần Role có trên host và không gửi lưu nào.
 - Test e2e: `a shipped Role is offered as a draft and nothing is created without a click`; `a change of a Nháp definition gives no notice and saves directly`
 
+### FR-J. Đội, phòng ban và cách dùng quy trình (V2-7)
+
+**J1. Mở các phần Đội, phòng ban và cách dùng quy trình, và các trạng thái của chúng**
+
+- Khi: Cài đặt › Framework: mở mục, khi host của máy này có cap teams (Đội và phòng ban) hoặc cap workflow\_uses (cách dùng quy trình)
+- Kết quả: Khi mục Framework mở, Desktop đọc một lần ba danh sách của host (Đội, phòng ban, cách dùng quy trình); danh sách agent, Role và workflow chỉ đọc khi bạn mở phần Đội hay phần cách dùng. Trong lúc lần đọc đầu đang chạy không có tab mới nào. Desktop quyết theo MÃ lỗi của câu trả lời, không theo câu chữ: host cũ chưa có cap, hoặc host của máy khác (host\_too\_old, not\_local) thì tab "Đội và phòng ban" (hoặc "Cách dùng quy trình") vắng hẳn, không nút, không thông báo, và mọi phần khác của Framework chạy như cũ. Mỗi cap một mình: có Đội mà chưa có cách dùng thì chỉ có phần Đội; chưa có Đội thì phần cách dùng vắng dù cách dùng trả lời gì, vì một cách dùng nêu một phòng ban. Tab hiện khi câu trả lời là danh sách, forbidden hoặc lỗi khác. forbidden (host chưa nhận Desktop này, hay gặp ở bản Dev): hiện câu của host, chỉ sang Cài đặt › Agent › "Desktop được nhận" và có Thử lại. Mã khác (no\_host, proto\_mismatch, internal, chuỗi thường): một dòng báo lỗi và Thử lại, các phần khác vẫn dùng được. Dòng đang tải chỉ hiện khi bấm Thử lại. Host chưa có bản ghi nào: trạng thái trống với nút tạo ("Đội mới", "Phòng ban mới", "Cách dùng mới"). Chưa agent nào Sẵn sàng: nút tạo Đội và phòng ban mờ, kèm dòng nói trưởng nhóm phải là agent Sẵn sàng. Bấm Thử lại mà host trả lời "cũ" khi phần đó đang mở: Framework quay về phần Workflow (form dở của phần ấy hỏi trước). Phần đã nhớ (từ liên kết ở Thư viện hay kết quả tìm) mà tab chưa hiện thì tạm hiện Workflow. Ô Lọc lọc Đội và phòng ban theo tên, cách dùng theo nhãn.
+- Test e2e: `a host without Đội or uses shows the Framework section as before (${name})`; `no tab shows while the first read is going`; `each part follows its own cap`; `the use part is absent whatever the use list says while the Đội cap is missing`; `a part whose cap goes away on a retry falls back to Workflow`; `the Đội part says when it failed: ${code} shows a line with a retry and leaves the other parts usable`; `a part shows a loading line while a retry is going`; `a host with no Đội shows an empty state with its create actions`; `with no agent that is Sẵn sàng the create actions are off and a line says why`
+
+**J2. Xem danh sách Đội**
+
+- Khi: Phần "Đội và phòng ban", vùng "Đội"
+- Kết quả: Mỗi Đội hiện tên, mô tả, trưởng nhóm, thành viên, repo, phòng ban, phiên bản, và TRẠNG THÁI HIỆN TẠI của trưởng nhóm và từng thành viên (do host trả về cùng câu trả lời). Agent hiện bằng TÊN Role của host (mã khi chưa đọc được Role của host hay không có Role đó), kèm chữ trạng thái host trả về: Nháp, Đã cấu hình, Sẵn sàng, Tạm dừng, Chấm dứt, hoặc "không đọc được" (chữ lạ hay thiếu); Desktop không bao giờ lấy tên từ bản Role của chính nó và không bao giờ tự tính trạng thái. Trưởng nhóm chưa Sẵn sàng có dòng "Trưởng nhóm này chưa Sẵn sàng."; thành viên Tạm dừng hay Chấm dứt vẫn nằm đúng chỗ và không phải lỗi. Mỗi mã trong danh sách "không đọc được" hiện mã, phiên bản và chữ "không đọc được", và chỉ có nút Xoá (đường thoát duy nhất của host). Không câu nào nói trưởng nhóm duyệt, bắt đầu, chạy, giao, đề xuất hay quyết định gì: trưởng nhóm chỉ hiện tên và trạng thái.
+- Test e2e: `an agent shows the host's Role name and state`; `an agent is shown by its id while the host's Roles cannot be read`; `an Đội shows the state of each member now`; `an unreadable Đội or department offers only delete`; `no sentence of the Đội and department parts says a lead has a power`
+
+**J3. Tạo và sửa một Đội**
+
+- Khi: Nút "Đội mới" hoặc "Sửa" trên một Đội
+- Kết quả: Form có tên, mô tả, trưởng nhóm, thành viên, repo, phòng ban (danh sách phòng ban host giữ và "Không có"). Thành viên MỚI chỉ chọn trong các agent Sẵn sàng; agent khác vẫn liệt kê nhưng mờ, kèm chữ trạng thái; thành viên Đội đang giữ luôn hiện kèm trạng thái và bỏ đi hay giữ lại được dù trạng thái nào. Trưởng nhóm chọn trong các thành viên: thành viên không Sẵn sàng bị mờ, trừ trưởng nhóm hiện tại của bản ghi (một trưởng nhóm đã có không bị kiểm lại; chọn thành viên khác làm trưởng nhóm thì host kiểm). Thành viên và repo được gửi ĐÚNG thứ tự đang hiện, để lời từ chối "mục {n}" của host chỉ đúng mục thứ n bạn thấy. Đổi tên, mô tả, repo hay phòng ban thì gửi lại thành viên và trưởng nhóm đúng như host đã trả lần gần nhất, kể cả thành viên Tạm dừng hay Chấm dứt, nên đổi tên không bị từ chối vì một agent đã giữ. Tên đi qua hàm đưa về NFC và cắt khoảng trắng (cùng hàm với V2-6). Lưu gửi đúng tám khóa id, version, name, description, lead, members, repos, department (tạo mới không có id và version 0; không có khóa department khi chọn "Không có").
+- Test e2e: `the Đội form offers available agents and keeps the members it holds`; `a refusal at an item names the n-th member the owner sees`; `an Đội is created with exactly its keys`; `a rename sends the members and the lead exactly as the host answered them, a paused member included`; `names go out in NFC, and the file name of a repo use is trimmed and left as typed`
+
+**J4. Xem, tạo và sửa phòng ban**
+
+- Khi: Phần "Đội và phòng ban", vùng "Phòng ban"; nút "Phòng ban mới" hoặc "Sửa"
+- Kết quả: Mỗi phòng ban hiện tên, mô tả, người đứng đầu và trạng thái của người đó, repo, phiên bản và các Đội nêu phòng ban này (chỉ đọc; một Đội đổi phòng ban ở form của chính Đội). Người đứng đầu chưa Sẵn sàng có dòng "Người đứng đầu này chưa Sẵn sàng.". Form: tên, mô tả, người đứng đầu (bắt buộc, không cần là thành viên của Đội nào; agent không Sẵn sàng bị mờ trừ người đang giữ chức), repo. Lưu gửi đúng sáu khóa id, version, name, description, lead, repos. Phòng ban chỉ có các hành động của chính nó: không sửa Đội ở đây.
+- Test e2e: `a department is saved with exactly its keys, and its lead is an available agent`; `an unreadable Đội or department offers only delete`; `no sentence of the Đội and department parts says a lead has a power`
+
+**J5. Lưu bị từ chối, bản cũ và bản đã đổi ở nơi khác**
+
+- Khi: Bấm "Lưu" trên form Đội, phòng ban hay cách dùng, khi host từ chối hoặc khi bản ghi đã đổi ở nơi khác
+- Kết quả: Câu trả lời mang mã invalid\_args, not\_found, forbidden hoặc exists được hiện MỘT lần gần nút Lưu bằng đúng lời của host, như chữ thường; ô đã gõ được giữ; không gửi lại. Desktop quyết theo mã, không khớp câu chữ. exists có năm nghĩa (tên trùng, phiên bản cũ, phòng ban còn Đội, bản ghi một cách dùng nêu tên, bản ghi một Việc nêu tên): Desktop đọc lại danh sách, hiện lời của host một lần, KHÔNG BAO GIỜ tự gửi lại; nếu bản đọc lại đúng bằng thứ đã gửi (theo dạng host: thành viên và repo sắp xếp và bỏ trùng, tên đã cắt) thì không báo lỗi. Với cách dùng, Desktop không tính được dạng thư mục host lưu nên chỉ đếm số thư mục; khi không chắc thì hiện lời của host một lần. Khi một lần đọc mang về bản ghi đã đổi (cửa sổ khác, Desktop khác) trong lúc form còn thay đổi chưa lưu: chữ đã gõ được giữ, phần nói "Đã đổi ở nơi khác:" kèm NHÃN các ô đã đổi (không bao giờ giá trị), và Lưu không gửi gì cho tới khi bạn chọn "Dùng bản trên host" hoặc "Giữ bản của tôi". Đọc chỉ làm đổi phiên bản hay trạng thái thì chữ đã gõ được giữ, không có câu nào. Form chưa lưu là nháp: rời đi hỏi trước, Hủy đưa về bản host.
+- Test e2e: `a refused Đội save shows the host's words and never retries (${code})`; `a save that already took effect elsewhere shows no error after the re-read`; `an Đội changed elsewhere is shown before a save`; `the host's version replaces the typed values only when the owner asks`; `an unsaved Đội asks before the owner leaves it`; `a folder the host refuses is named by its place in the list the owner sees`
+
+**J6. Xoá một Đội, phòng ban hay cách dùng quy trình**
+
+- Khi: Nút "Xoá" trên một dòng Đội, phòng ban hay cách dùng
+- Kết quả: Hỏi MỘT lần (Hủy đứng đầu, Enter không xác nhận), nói đây là vĩnh viễn (cách dùng: lần chạy đã làm không bị đụng tới) và gửi với phiên bản đã đọc gần nhất, không thêm gì khác. Host từ chối (một cách dùng hay một Việc nêu bản ghi này, phòng ban còn Đội, phiên bản cũ) thì lời của host hiện một lần, không gửi lại, rồi các danh sách được đọc lại. Khi danh sách cách dùng đã đọc cho thấy một cách dùng nêu Đội hay phòng ban này, có sẵn một dòng "Có cách dùng quy trình gắn mục này; xoá chúng trước." cạnh nút Xoá và ô chọn phòng ban, trước khi bạn thử; câu trả lời của host vẫn là quyết định cuối. Một cách dùng luôn xoá được trừ khi một Việc nêu nó.
+- Test e2e: `deleting an Đội asks first and shows the host's refusal: ${name}`; `an Đội is deleted only after the owner confirms, and Enter never confirms`; `a department that still has an Đội is not deleted, and the host's words are shown`; `deleting a use asks first and shows the host's refusal: ${name}`; `a use is deleted after one confirmation, whatever the state of its workflow`
+
+**J7. Chọn repo cho Đội, phòng ban hay cách dùng riêng của repo**
+
+- Khi: Ô chọn repo trong form Đội, form phòng ban hay form cách dùng riêng của repo
+- Kết quả: Một repo ở đây là NHÃN 32 ký tự hex, không kiểm repo có thật, không cấp quyền nào. Bạn chỉ chọn trong các repo mà Desktop có mã: repo của các Việc (hiện bằng tên thư mục) và repo của các thư mục của những cách dùng đã đọc; không có ô gõ mã và Desktop không tự tính mã nào. Các Việc chỉ được đọc khi bạn MỞ ô chọn lần đầu trong form đó (không đọc khi mở màn): đọc theo trang 200 Việc một lần, chỉ giữ repo của mỗi Việc. Nhãn đã có trên bản ghi mà không nguồn nào gọi tên thì hiện bằng mã, được gửi lại nguyên khi lưu và bỏ đi được. Không có repo nào để chọn thì ô nói một dòng. Đọc dừng sớm thì có dòng "Danh sách chưa đủ: mới đọc {n} Việc." và nút "Đọc tiếp".
+- Test e2e: `a repo label is picked from the repos the Desktop knows and an unknown label is kept`; `a repo control with no repo to offer says so`
+
+**J8. Việc đang giao cho một Đội hoặc một cách dùng**
+
+- Khi: Nút "Việc đang giao" trên một Đội hay một cách dùng
+- Kết quả: Chỉ khi bạn bấm: Desktop đọc theo trang mọi Việc (không lọc trạng thái, Xong và Đã hủy cũng có), 200 một trang, giữ những Việc có người nhận có kiểu đúng loại và mã đó, rồi liệt kê mỗi Việc bằng mã, tiêu đề và trạng thái, như chữ thường. Danh sách ghi "theo lần đọc lúc bạn bấm" và không bao giờ nói là đủ. Đọc dừng sớm (25 trang hoặc 20 giây) thì có "Danh sách chưa đủ: mới đọc {n} Việc." và nút "Đọc tiếp". Một trang lỗi thì hiện lỗi và phần đã đọc. Không có chỗ nào sửa một Việc ở đây: đổi người nhận ở hộp Việc. Nút này có vì lời từ chối xoá của host không nêu Việc nào.
+- Test e2e: `the Việc of an Đội are found by paging, closed ones included`; `a long Việc list says it is not complete and reads on by click`; `the Việc of a use are found the same way`
+
+**J9. Xem danh sách cách dùng quy trình**
+
+- Khi: Phần "Cách dùng quy trình"
+- Kết quả: Mỗi cách dùng là một dòng dựng từ dữ liệu của host: cách dùng quy trình của ikeTerm hiện tên workflow, tên phòng ban và tên Đội (hoặc "cả phòng ban"), kèm các thư mục đúng như host trả về; cách dùng riêng của repo hiện tên file, tên thư mục của repo (hoặc mã) và phòng ban. Mã mà các danh sách không gọi tên thì hiện bằng mã. Cách dùng mà workflow đã mất hiện "quy trình đã mất" và vẫn ở lại danh sách cho tới khi bạn xoá. Mã không đọc được hiện mã, phiên bản và chỉ có nút Xoá. Danh sách workflow bị từ chối thì chữ từ chối hiện một lần và các dòng hiện theo mã. Một cách dùng không có tên riêng: nó là một nhãn nối phòng ban với một quy trình.
+- Test e2e: `a use is labelled from the lists and a lost workflow is shown`; `a use whose workflow list is refused shows the text once and its rows by id`
+
+**J10. Tạo và sửa cách dùng quy trình của ikeTerm**
+
+- Khi: Nút "Cách dùng mới", chọn loại "Quy trình của ikeTerm", hoặc "Sửa" trên một cách dùng loại này
+- Kết quả: Form có phòng ban (bắt buộc), Đội (tùy chọn, chỉ các Đội của phòng ban đã chọn; đổi phòng ban thì Đội bị bỏ), workflow (từ danh sách workflow của host) và 1 đến 4 thư mục, chọn bằng hộp thư mục của hệ điều hành ("Chọn thư mục") hoặc gõ đường dẫn; thứ tự đang hiện là thứ tự gửi. Màn hình nói bằng chữ thấy được: một lần chạy làm TỪ cách dùng này bị từ chối ngoài các thư mục này; cách dùng không cấp thư mục hay quyền nào cho lần chạy; không có gì bắt đầu từ màn này. Không câu nào nói thư mục "rào", "nhốt", "cô lập" hay "giữ trong" một lần chạy. Host kiểm từng thư mục và lưu đúng thư mục ở dạng chuẩn, màn hình hiện đúng dạng host trả về. Một thư mục bị từ chối được gọi là "thư mục (mục {n})" theo vị trí bạn thấy. Lưu gửi id, version, department và, cho loại này thôi, team, workflow, folders. Đường dẫn thư mục không vào log, toast hay sự kiện nào của Desktop.
+- Test e2e: `an ikeTerm use is saved with its folders and says what a folder does`; `a folder the host refuses is named by its place in the list the owner sees`; `names go out in NFC, and the file name of a repo use is trimmed and left as typed`
+
+**J11. Tạo và sửa cách dùng riêng của repo**
+
+- Khi: Nút "Cách dùng mới", chọn loại "Quy trình riêng của repo"
+- Kết quả: Form có phòng ban (bắt buộc), Đội (tùy chọn, cùng luật), repo (chọn như J7) và tên file quy trình (chọn trong tên Desktop liệt kê cho repo đó, hoặc gõ; 1 đến 120 byte, cắt khoảng trắng và KHÔNG chuẩn hóa vì nó là tên một file). Màn hình nói đây là một NHÃN: host không bao giờ khởi chạy quy trình riêng của một repo và không đọc file đó; bạn chạy nó trong phiên Claude của bạn như hôm nay. Không có ô thư mục; chọn loại khác thì xóa các ô của loại kia nên không bao giờ có bản ghi lẫn hai loại. Lưu gửi id, version, department và team, repoId, fileName.
+- Test e2e: `a repo use is a label with no folder and no run`; `names go out in NFC, and the file name of a repo use is trimmed and left as typed`
+
+**J12. Ô chữ, phím Enter và bàn phím của các form này**
+
+- Khi: Gõ vào một ô chữ (tên, mô tả, tên file) của form Đội, phòng ban hay cách dùng, hoặc dùng bàn phím
+- Kết quả: Dưới mọi ô chữ có câu "Đừng dán khóa API, mật khẩu hay token vào đây." (ngoài nhãn, đúng số ô); không có ô mật khẩu và không ô nào cho khóa, token, biến môi trường hay cổng. Host tự kiểm dạng khóa trong các chữ này và nêu tên ô bị từ chối; Desktop chỉ hiện lời đó, không sao chép phép kiểm. Mọi chữ (tên, mô tả, tên file, thư mục, tên Role, tên workflow) hiện như chữ thường, không HTML, không Markdown, không {{...}}. Mọi nút có type="button": Enter trong một ô chữ không lưu, không xoá, không bấm "Xuất…" hay lưu Cài đặt. Chọn ô, chọn trưởng nhóm, thành viên, repo hay thư mục, lưu, xoá kèm xác nhận và mở "Việc đang giao" đều làm được chỉ bằng bàn phím, đúng thứ tự đọc, mỗi ô có tên cho trình đọc màn hình.
+- Test e2e: `every text box of Đội, department and use says not to paste a secret`; `Đội, use and assignee text renders as text`; `Enter in a text box of these forms sends nothing`; `every button of the Framework section and of the new parts has type=button`; `Enter in a new text box clicks nothing in the toolbar`; `Đội, use and assignee are edited by keyboard only`
+
+**J13. Không có gì khởi chạy từ màn này**
+
+- Khi: Dùng các phần Đội, phòng ban và cách dùng quy trình, hoặc gán người nhận cho một Việc
+- Kết quả: Không có nút "Chạy", không lệnh khởi chạy nào, không khóa workflowUse trong bất kỳ lời gọi nào của các màn mới: một cách dùng chỉ là nhãn và là phép thu hẹp mà trong Desktop chưa gì dùng tới. Chọn, lưu hay xóa người nhận của một Việc chỉ gọi host\_item\_create hoặc host\_item\_edit cùng các lần đọc của hộp, không chuyển cột, không bắt đầu, không nối Lượt giao hay Plan ở mọi trạng thái Việc. Một phép quét trong test đọc các file mới và nhận ra lời gọi lệnh ngoài danh sách cho phép, import ngoài danh sách, console và dangerouslySetInnerHTML (có tự kiểm tra bằng dòng xấu); mỗi test Playwright của bước này kiểm mọi lời gọi ghi lại nằm trong danh sách của test đó.
+- Test e2e: `no call of these screens is a start and none carries a hostId`; `assigning calls only item.create or item.edit`
+
+**J14. Cách Desktop đọc: một lần mỗi lần mở, đánh số, đọc theo trang**
+
+- Khi: Mở mục Framework hay phần Đội, cách dùng; mở hộp Việc; mở ô chọn repo; bấm "Việc đang giao", Thử lại hay "Đọc tiếp"
+- Kết quả: Mỗi lần đọc một danh sách có một số thứ tự; câu trả lời đến muộn mà cũ hơn câu đã áp dụng thì bị bỏ (StrictMode chạy hai lần không làm câu cũ đè câu mới). Không thăm dò, không đăng ký sự kiện, không ghi khi mở: chỉ đọc lại khi Thử lại và sau mỗi lần ghi của chính nó. Mọi câu trả lời được điền ở biên hook (khóa host bỏ qua được đặt lại: states, department, repos, unreadable, workflowGone, team, folders), không chỗ nào khác đọc câu trả lời thô. Không lời gọi nào mang hostId; chỉ host của máy này. Đọc theo trang (ô chọn repo và "Việc đang giao"): host chỉ trả next khi một trang bị cắt theo cỡ, nên Desktop đọc tiếp khi có next HOẶC trang đầy 200 Việc, bỏ mã lặp, dừng ở 25 trang hoặc 20 giây, mỗi lần một lời gọi và không thử lại; màn hình ghi "theo lần đọc lúc bạn bấm", không bao giờ nói "đủ", vì một Việc được sửa trong lúc đọc có thể bị bỏ sót do con trỏ của host.
+- Test e2e: `an answer shaped as the host sends it is filled`; `a long Việc list says it is not complete and reads on by click`; `the Việc of an Đội are found by paging, closed ones included`
+
 <!-- flows:end -->
 
 ## Giới hạn

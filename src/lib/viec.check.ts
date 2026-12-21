@@ -474,6 +474,17 @@ eq(labelsFrom("", ["a"]), [], "emptied");
     { id: "wi-1", title: "T2" },
     "an untouched picker sends no key",
   );
+  // the picker is not shown (lists loading, refused, typedOff): the box holds the stored text and only a difference from it counts
+  const boxOf = (it: ReturnType<typeof item>) => it.assignee ?? "";
+  eq(
+    editArgs(typedNoName, { ...base, title: "T2", assignee: boxOf(typedNoName) }),
+    { id: "wi-1", title: "T2" },
+    "picker off + a typed Việc with no text + a title-only edit sends no assignee key and no clear",
+  );
+  eq(editArgs(typedNoName, { ...base, assignee: boxOf(typedNoName) }), null, "the same with nothing else changed sends nothing");
+  eq(editArgs(typed, { ...base, title: "T2", assignee: boxOf(typed) }), { id: "wi-1", title: "T2" }, "a typed Việc with its name in the box: the title only");
+  eq(editArgs(typed, { ...base, assignee: "" }), { id: "wi-1", clear: ["assignee"] }, "the owner emptied the box of a typed Việc: one clear");
+  eq(editArgs(typed, { ...base, assignee: "Minh" }), { id: "wi-1", assignee: "Minh" }, "the owner typed a person over a typed Việc's name");
   for (const f of [
     { ...base, assigneeTarget: U },
     { ...base, assigneeTarget: null, assignee: "" },

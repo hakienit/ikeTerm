@@ -12,6 +12,7 @@ import { ViecGive } from "@/components/viec/ViecGive";
 import { GATE_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
 import { TaskReviewDialog } from "@/components/TaskReviewDialog";
 import { merge, summary, usd, type LogEvent } from "@/components/HostTimelineView";
+import { targetWords } from "@/lib/assignee";
 import { tr } from "@/lib/i18n";
 import { safeUrl } from "@/lib/trace";
 import { auditList, itemEvents, itemUnlink, openLink, readDetail, useGen, useViecCaps, writeEpoch } from "@/lib/useViec";
@@ -156,6 +157,14 @@ export function ViecDetail({
 
   const card = detail?.card ?? seed;
   const it = card.item;
+  // a typed assignee shows the stored text as the name, its kind and what the host says it is now; no typed value shows the text as it always did
+  const assigneeWords = targetWords(it.assigneeTarget, tr);
+  const assigneeWarn =
+    !!it.assigneeTarget &&
+    (it.assigneeTarget.unreadable === true ||
+      it.assigneeTarget.missing === true ||
+      it.assigneeTarget.workflowMissing === true ||
+      (it.assigneeTarget.kind === "agent" && it.assigneeTarget.state !== "available"));
   const reload = () => setN((x) => x + 1);
   const give = canGive(card, !off);
 
@@ -373,7 +382,17 @@ export function ViecDetail({
             <dt className="text-muted-foreground">{tr("Ưu tiên")}</dt>
             <dd>{it.priority}</dd>
             <dt className="text-muted-foreground">{tr("Người làm")}</dt>
-            <dd className="break-words">{it.assignee ?? "—"}</dd>
+            <dd className="break-words">
+              {assigneeWords ? (
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span>{it.assignee ?? "—"}</span>
+                  {assigneeWords.kind && <span className="text-muted-foreground">· {assigneeWords.kind}</span>}
+                  {assigneeWords.note && <span className={assigneeWarn ? "text-state-waiting" : "text-muted-foreground"}>· {assigneeWords.note}</span>}
+                </span>
+              ) : (
+                (it.assignee ?? "—")
+              )}
+            </dd>
             <dt className="text-muted-foreground">{tr("Nhãn")}</dt>
             <dd className="flex flex-wrap gap-1">
               {it.labels.length === 0
