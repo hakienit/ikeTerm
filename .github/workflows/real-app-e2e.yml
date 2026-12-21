@@ -8,7 +8,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
       fail-fast: false
-    timeout-minutes: 40
+    timeout-minutes: 60 # 60 at IKE-354: the Linux leg took 1284 s of 1500 s before V2-9 and about 20 tests more were added
     steps:
       - uses: actions/checkout@v7
 
@@ -125,7 +125,7 @@ jobs:
               fi
               sleep 1
             done
-            timeout 1500 npx mocha
+            timeout 2400 npx mocha
             TEST_RESULT=$?
             kill $DRIVER_PID 2>/dev/null || true
             exit $TEST_RESULT
