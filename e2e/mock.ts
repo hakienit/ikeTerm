@@ -229,6 +229,25 @@ export type Fake = {
   hostWorkflows?: boolean;
   /** What `workflow_list` returns; `framework_import` fills it from what it is given. */
   wfWorkflows?: { id: string; name: string; description: string; stages: number; steps: number; builtin: boolean }[];
+  /**
+   * V2-8 (docs/v2-agent-definitions-spec.md 26.4): the whole workflows `workflow_get { id }` answers, by id (`stages[].steps[].role` and an optional `stages[].fixLoop.fixer`,
+   * both Role ids). An id with no entry here but in `wfWorkflows` answers `{ id, name, description, stages: [] }` built from the summary (no Role line, no error); any
+   * other id throws the plain string `no workflow <id>`.
+   */
+  wfFull?: Record<string, any>;
+  /** V2-8: `workflow_get` throws this plain string every time for the id, until the test clears it. */
+  wfGetError?: Record<string, string>;
+  /** V2-8: `workflow_get` answers this many milliseconds late. */
+  wfGetDelayMs?: number;
+  /**
+   * V2-8: `eval_stats` by window and grouping: `evalsByDays[7|30|90][by]` is the group list of that window (`EvalGroup[]`, host-shaped: totals and counts keyed by Role id for `by: "role"`).
+   * A window or a grouping not named here answers today's `evals[by]`. `evals: null` still answers `null` (no cap `eval.stats`).
+   */
+  evalsByDays?: Record<number, Record<string, any[]> & { oldest?: string | null }>;
+  /** V2-8: `eval_stats` throws this plain string (the host's errors are plain strings, not `{ code }`) every time until the test clears it (a dev build reads twice). */
+  evalsError?: string | null;
+  /** V2-8: `host_column_rule_list` answers this many milliseconds late (the rule read of the leave question is then "in flight"). */
+  ruleListDelayMs?: number;
   /** The runs the host holds, with their stages (`wfrun_list` leaves the stages out, like the host). */
   wfRuns?: any[];
   /** What `gate_list` returns. */
@@ -815,7 +834,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     const ruleOut = (r: any) => {
       r.id ||= `cr-${++ruleSeq}`;
       r.createdAt ||= "2026-12-14T09:00:00Z";
-      if (r.state === "armed" && r.approvedBody === undefined) r.approvedBody = ruleBody(r);
+      // V2-8: a row seeded with a state of its own: `armed` and `stopped` are approved at their body (the host is stopped for `stopped`), `void` is a fence void, `waiting` is not approved
+      if ((r.state === "armed" || r.state === "stopped") && r.approvedBody === undefined) r.approvedBody = ruleBody(r);
+      if (r.state === "void" && r.void === undefined) r.void = "fence";
       const hash = ruleBody(r);
       const out: any = { ...clone(r), approvalHash: hash };
       delete out.approvedBody;
@@ -827,7 +848,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         out.state = "void";
         out.void = "rule";
       } else {
-        out.state = state.rulesStopped ? "stopped" : "armed";
+        out.state = state.rulesStopped || r.state === "stopped" ? "stopped" : "armed";
         delete out.void;
       }
       return out;
@@ -847,7 +868,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       return r;
     };
     const ruleHandlers: Record<string, (a: any) => unknown> = {
-      host_column_rule_list: (a) => {
+      host_column_rule_list: async (a) => {
+        if (state.ruleListDelayMs) await new Promise((r) => setTimeout(r, state.ruleListDelayMs));
         if (!state.columnRules) return null;
         if (state.ruleListFail) throw state.ruleListFail;
         const repo = A(a).repo;
@@ -2416,8 +2438,16 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return handlers.sandbox_get({});
       },
       // the host groups and counts (IKE-241): the mock keeps one answer for each `by`, and null for a host that cannot
-      eval_stats: (a) =>
-        state.evals === null ? null : { since: "2026-11-08T00:00:00Z", oldest: state.evals?.oldest ?? null, groups: state.evals?.[a.by] ?? [] },
+      // V2-8: a window of its own (`evalsByDays`), a plain-string failure (`evalsError`), and the host's refusal of a window or a grouping it does not know (plain strings, like `failed()`)
+      eval_stats: (a) => {
+        if (state.evalsError) throw state.evalsError;
+        if (state.evals === null) return null;
+        if (![7, 30, 90].includes(a.days) && a.days !== undefined) throw "the range is 7, 30 or 90 days";
+        if (!["workflow", "role", "model"].includes(a.by)) throw "the figures are by workflow, role or model";
+        const win = state.evalsByDays?.[a.days];
+        const groups = win?.[a.by] ?? state.evals?.[a.by] ?? [];
+        return { since: "2026-11-08T00:00:00Z", oldest: win?.oldest ?? state.evals?.oldest ?? null, groups };
+      },
       events_page: (a) => {
         if (state.timeline === null) return null;
         const { after, before, limit, kinds, search } = a.page;
@@ -2626,6 +2656,16 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (state.wfListDelayMs) await new Promise((r) => setTimeout(r, state.wfListDelayMs));
         if (state.wfListError) throw state.wfListError;
         return a.hostId ? (state.remote?.[a.hostId]?.workflows ?? []) : (state.wfWorkflows ?? []);
+      },
+      // V2-8 (26.4): this machine's host only (the board and the dialog send no `hostId`); a plain-string failure for an id the host does not hold
+      workflow_get: async (a) => {
+        if (state.wfGetDelayMs) await new Promise((r) => setTimeout(r, state.wfGetDelayMs));
+        if (state.wfGetError?.[a.id]) throw state.wfGetError[a.id];
+        const full = state.wfFull?.[a.id];
+        if (full) return clone(full);
+        const w = (state.wfWorkflows ?? []).find((x: any) => x.id === a.id);
+        if (w) return { id: w.id, name: w.name, description: w.description ?? "", stages: [] };
+        throw `no workflow ${a.id}`;
       },
       framework_import: (a) => {
         const into = a.hostId ? ((state.remote ??= {})[a.hostId] ??= { workflows: [], runs: [], gates: [] }) : state;

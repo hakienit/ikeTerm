@@ -158,3 +158,65 @@ test("framework_import fills hostRoles, and monitorApproveRefusal makes the appr
   expect((await call(page, "role_list")).ok).toEqual([{ ...ROLE, instruction: "" }]);
   expect((await call(page, "host_monitor_rule_approve", { id: "m", hostId: "local" })).err).toBe("the rule changed");
 });
+
+// V2-8 (spec 26.4): workflow_get, eval_stats by window, a plain-string eval failure, the column-rule list delay and rows of every state.
+const WF = { id: "feature-delivery", name: "Giao tính năng", description: "d", stages: 2, steps: 5, builtin: false };
+const GROUP = { key: "dev", name: "Dev", runs: 3, succeeded: 2, failed: 1, costUsd: 1.5, costed: 3 };
+
+test("workflow_get answers the full workflow, else one built from the summary, else a plain string", async ({ page }) => {
+  const full = { id: "bug-fix", name: "Sửa lỗi", description: "", stages: [{ id: "s1", steps: [{ role: "dev" }], fixLoop: { fixer: "qa" } }] };
+  await boot(page, { wfWorkflows: [WF, { ...WF, id: "bug-fix", name: "Sửa lỗi" }], wfFull: { "bug-fix": full }, wfGetError: { broken: "disk full" } });
+  expect((await call(page, "workflow_get", { id: "bug-fix" })).ok).toEqual(full);
+  expect((await call(page, "workflow_get", { id: "feature-delivery" })).ok).toEqual({
+    id: "feature-delivery",
+    name: "Giao tính năng",
+    description: "d",
+    stages: [],
+  });
+  expect((await call(page, "workflow_get", { id: "nope" })).err).toBe("no workflow nope");
+  expect((await call(page, "workflow_get", { id: "broken" })).err).toBe("disk full");
+});
+
+test("eval_stats answers per window, host-shaped, and fails with a plain string until cleared", async ({ page }) => {
+  await boot(page, {
+    evals: { oldest: "2026-12-01T00:00:00Z", role: [GROUP] },
+    evalsByDays: { 7: { role: [{ ...GROUP, runs: 1 }], oldest: "2026-12-15T00:00:00Z" } },
+  });
+  expect((await call(page, "eval_stats", { days: 7, by: "role" })).ok).toMatchObject({ oldest: "2026-12-15T00:00:00Z", groups: [{ key: "dev", runs: 1 }] });
+  expect((await call(page, "eval_stats", { days: 30, by: "role" })).ok).toMatchObject({ oldest: "2026-12-01T00:00:00Z", groups: [{ key: "dev", runs: 3 }] });
+  expect((await call(page, "eval_stats", { days: 90, by: "workflow" })).ok).toMatchObject({ groups: [] });
+  expect((await call(page, "eval_stats", { days: 5, by: "role" })).err).toBe("the range is 7, 30 or 90 days");
+  await page.evaluate(() => ((window as any).__fake.state.evalsError = "the host is busy"));
+  for (let i = 0; i < 2; i++) expect((await call(page, "eval_stats", { days: 7, by: "role" })).err).toBe("the host is busy");
+  await page.evaluate(() => ((window as any).__fake.state.evalsError = null));
+  expect((await call(page, "eval_stats", { days: 7, by: "role" })).ok).toBeTruthy();
+});
+
+test("eval_stats with evals null answers null (no cap)", async ({ page }) => {
+  await boot(page, { evals: null as never });
+  expect((await call(page, "eval_stats", { days: 7, by: "role" })).ok).toBeNull();
+});
+
+test("the column-rule list answers late with ruleListDelayMs and holds rows of every state per repo and status", async ({ page }) => {
+  const body = { workflow: "feature-delivery", prompt: "go", rule: { permissions: { allow: [] }, limits: { maxSeconds: 60 } } };
+  await boot(page, {
+    columnRules: true,
+    ruleListDelayMs: 400,
+    rules: [
+      { repo: "/r/a", status: "backlog", ...body, state: "armed" },
+      { repo: "/r/a", status: "todo", ...body, state: "waiting" },
+      { repo: "/r/b", status: "backlog", ...body, state: "void" },
+      { repo: "/r/b", status: "todo", ...body, state: "stopped" },
+    ],
+  });
+  const t0 = Date.now();
+  const all = (await call(page, "host_column_rule_list", { args: {} })).ok;
+  expect(Date.now() - t0).toBeGreaterThanOrEqual(350);
+  expect(all.rules.map((r: any) => [r.repo, r.status, r.state, r.void])).toEqual([
+    ["/r/a", "backlog", "armed", undefined],
+    ["/r/a", "todo", "waiting", undefined],
+    ["/r/b", "backlog", "void", "fence"],
+    ["/r/b", "todo", "stopped", undefined],
+  ]);
+  expect((await call(page, "host_column_rule_list", { args: { repo: "/r/b" } })).ok.rules).toHaveLength(2);
+});
