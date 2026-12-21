@@ -97,6 +97,30 @@ export type Fake = {
   roleFailAlways?: Record<string, string>;
   /** V2-6 (AC213): `host_monitor_rule_approve` throws this (the host's stale text) when set; the call is still recorded. */
   monitorApproveRefusal?: string;
+  /**
+   * V2-7 (24.4): the Đội, departments and workflow uses this machine's host holds, as the host stores them: a team `{ id: "tm-" + 12 hex, version, name, description?, lead,
+   * members, repos?, department?, createdAt?, updatedAt? }`, a department the same without `members` and `department`, a use `{ id: "wu-" + 12 hex, version, department, team?,
+   * workflow?, folders: string[], repoId?, fileName? }`. Lists answer them host-shaped (members and repos sorted and de-duplicated, `states` computed from `agentDefs`, folders
+   * answered `{ path, repoId }` with a 32-hex repo id, `workflowGone` computed from `wfWorkflows`). Absent: the host has none of them, and that kind's three commands throw
+   * `{ code: "host_too_old" }` (the default). Saves and deletes change these arrays, version raised.
+   */
+  teams?: any[];
+  departments?: any[];
+  uses?: any[];
+  /** V2-7: rows a list does not read, by kind: `{ teams?: {id, version}[], departments?: ..., uses?: ... }`; the list answers them in `unreadable` (omitted when empty). A use id here also reads as `unreadable` in a Việc's `assigneeTarget`. */
+  orgUnreadable?: { teams?: any[]; departments?: any[]; uses?: any[] };
+  /** V2-7: by command (`host_team_list`, `host_department_save`, ...; `"*"` is every org command): the next call throws this once. `forbidden` is one of the codes. */
+  orgError?: Record<string, { code: string; message: string }>;
+  /** V2-7: as `orgError`, but every call throws it. */
+  orgErrorAlways?: Record<string, { code: string; message: string }>;
+  /** V2-7: a list answers this many milliseconds late. */
+  orgDelayMs?: number;
+  /** V2-7: a save or a delete answers this many milliseconds late. */
+  orgWriteDelayMs?: number;
+  /** V2-7: folders the host does not take as folders of a git repo on this machine (a use save with one is refused "thư mục ... không dùng được"). */
+  notRepoFolders?: string[];
+  /** V2-7: path to 32-hex repo id, for the folders of a use and the repo of a Việc; absent paths get a fixed hash of the path. */
+  repoIds?: Record<string, string>;
   /** V1-8: the next successful `framework_save` changes the prompt of the rule of this status (the rule's hash changes while the page saves), then waits for the page to read the rules again. */
   frameworkSaveTouchesRule?: { status: string; prompt: string };
   /** V1-8: `host_column_rule_list` throws this every time until the test clears it (a dev build reads twice, so a once-only failure would not hold). */
@@ -345,6 +369,10 @@ export type Fake = {
     cards: any[];
     /** Every board and list page is cut after this many cards, with `next` = the last id. */
     cut?: number;
+    /** V2-7: only `host_item_list` pages are cut to `size` cards (with `next` = the last id), those whose offset into the rows is in `from` (every page when `from` is absent); a page that is not cut never has `next`. */
+    listCut?: { size: number; from?: number[] };
+    /** V2-7: the host runs but does not list `item_assignee`: a create or an edit with `assigneeTarget` throws `{ code: "host_too_old" }` after the link and `down` checks, before any other. */
+    typedOff?: boolean;
     /** ItemDetailOk by Việc id; absent ones are built from the card on the first `host_item_detail` or `host_item_link`, then stored. */
     details?: Record<string, any>;
     /** Event lines by Việc id, any order; `host_item_events` answers newest first by `seq`. */
@@ -522,13 +550,19 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     const clone = (x: any) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
     const err = (code: string, message: string) => ({ code, message });
     /** What a `host_item_*` or `host_audit_*` call meets before its own answer: no caps, then down, internal, null, fail (each fail key is used once). */
-    const viecGate = (cmd: string, status?: string): "null" | undefined => {
+    /** The first two checks of `viecGate`: no caps, then down (the forward's `viec_local` and the link). */
+    const viecUp = (cmd: string): "null" | undefined => {
       const v = state.viec;
       if (!v) {
         if (cmd === "host_item_board" || cmd === "host_item_detail" || cmd === "host_item_events") return "null";
         throw err("host_too_old", "this host has no work items");
       }
       if (v.down) throw err(v.down, `host is ${v.down}`);
+      return undefined;
+    };
+    const viecGate = (cmd: string, status?: string): "null" | undefined => {
+      if (viecUp(cmd) === "null") return "null";
+      const v = state.viec;
       if (cmd === "host_item_board") {
         if (v.internal === "string") throw "boom";
         if (v.internal === "object") throw err("internal", "boom");
@@ -559,17 +593,20 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     const touched = (card: any) => {
       const d = state.viec.details?.[card.item.id];
       if (d?.card && d.card !== card) Object.assign(d.card.item, card.item);
-      return { item: clone(card.item) };
+      return { item: withNow(clone(card.item)) };
     };
     /** A page of the cards of one status after `before`, as the board and the list slice it. */
-    const viecPage = (a: any) => {
+    const viecPage = (a: any, forList = false) => {
       const v = state.viec;
       const all = v.cards.filter((c: any) => !a.status || c.item.status === a.status);
       const from = a.before ? all.findIndex((c: any) => c.item.id === a.before) + 1 : 0;
       const rest = a.before && from === 0 ? [] : all.slice(from);
-      const size = Math.min(a.limit ?? 50, v.cut ?? Infinity);
+      // V2-7 (24.4): `listCut` cuts only `host_item_list` pages, and only those that start at a row offset of `from` (every page when `from` is absent)
+      const lc = forList && v.listCut && (!v.listCut.from || v.listCut.from.includes(from)) ? v.listCut.size : undefined;
+      const size = Math.min(a.limit ?? 50, v.cut ?? Infinity, lc ?? Infinity);
       const page = rest.slice(0, size);
-      return { page, next: v.cut !== undefined && rest.length > size ? page[page.length - 1].item.id : undefined };
+      // like the host (`cut_page`): `next` only when a page was cut by size, never because more rows remain
+      return { page, next: (v.cut !== undefined || lc !== undefined) && rest.length > size ? page[page.length - 1].item.id : undefined };
     };
     /** Rows newest first by `key`, those before the cursor, at most `limit`; `next` = the last row's key when more remain. */
     const rowsPage = (rows: any[], key: string, a: any) => {
@@ -584,23 +621,24 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (viecGate("host_item_board", status) === "null") return null;
         const { page, next } = viecPage(A(a));
         // like the host (store/item_view.rs:265-267): the board's cards carry no description and no criteria; only `host_item_get` does
-        const lean = page.map((c: any) => ({ ...c, item: { ...c.item, description: "", criteria: "" } }));
+        const lean = page.map((c: any) => ({ ...c, item: withNow({ ...c.item, description: "", criteria: "" }) }));
         return clone({ cards: lean, ...(next ? { next } : {}) });
       },
       host_item_list: (a) => {
         viecGate("host_item_list");
-        const { page, next } = viecPage(A(a));
-        return clone({ items: page.map((c: any) => c.item), ...(next ? { next } : {}) });
+        const { page, next } = viecPage(A(a), true);
+        return clone({ items: page.map((c: any) => withNow(c.item)), ...(next ? { next } : {}) });
       },
       host_item_get: async (a) => {
         viecGate("host_item_get");
-        const answer = { item: { ...clone(cardOf(A(a).id).item), ...clone(state.viec.getPatch?.[A(a).id] ?? {}) } };
+        const answer = { item: withNow({ ...clone(cardOf(A(a).id).item), ...clone(state.viec.getPatch?.[A(a).id] ?? {}) }) };
         if (state.viec.getDelayMs) await new Promise((r) => setTimeout(r, state.viec.getDelayMs));
         return answer;
       },
       host_item_detail: async (a) => {
         if (viecGate("host_item_detail") === "null") return null;
         const answer = clone(detailOf(A(a).id));
+        if (answer.card?.item) answer.card.item = withNow(answer.card.item);
         if (state.viec.detailDelayMs) await new Promise((r) => setTimeout(r, state.viec.detailDelayMs));
         return answer;
       },
@@ -610,11 +648,17 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return clone({ events: page, ...(next !== undefined ? { next } : {}) });
       },
       host_item_create: (a) => {
-        viecGate("host_item_create");
         const f = A(a);
+        typedGate("host_item_create", f);
+        viecGate("host_item_create");
+        // like the host (`tasks/items.rs:330-334`, `store/items.rs`): a name and a target are not set together; a target is checked, and its name is the text
+        const target = f.assigneeTarget != null ? targetDecode(f.assigneeTarget, "host_item_create") : null;
+        if (target && f.assignee != null) throw err("invalid_args", BOTH_SET);
+        const text = f.assignee != null ? lineText(f.assignee) : null;
+        const name = target ? targetCheck(target) : null;
         const n = ++viecSeq;
         const now = "2026-12-13T10:00:00Z";
-        const item = {
+        const item: any = {
           id: `wi-${n}`,
           key: `VIEC-${n}`,
           type: f.type,
@@ -626,30 +670,62 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           rev: 1,
           priority: f.priority ?? 0,
           labels: f.labels ?? [],
-          assignee: f.assignee ?? null,
+          assignee: target ? name : text,
           source: f.source ? { tracker: f.source.tracker, key: f.source.key, url: f.source.url ?? null } : null,
           blocked: false,
           blockedReason: null,
           repo: f.repo ?? null,
-          repoId: f.repo ?? null,
+          repoId: f.repo ? repoIdOf(f.repo) : null,
           decidedBy: "desktop",
           deciderId: "d1",
           decidedAt: now,
           createdAt: now,
           updatedAt: now,
         };
+        // the stored pair; the answer's `assigneeTarget` is what the host finds now (`withNow`), never a copy of the request
+        if (target) item.assigneeTarget = { kind: target.kind, id: target.id };
         const card = { item, newest: null, linked: 0, needsYou: false, why: [], cost: { usd: 0, runs: 0, costed: 0, pruned: 0 }, pr: null };
         state.viec.cards.push(card);
-        return { item: clone(item) };
+        return { item: withNow(clone(item)) };
       },
       host_item_edit: (a) => {
+        const { id, clear, assigneeTarget, ...f } = A(a);
+        typedGate("host_item_edit", { assigneeTarget });
         viecGate("host_item_edit");
-        const { id, clear, ...f } = A(a);
         const card = cardOf(id);
+        for (const k of clear ?? []) {
+          if (!["parent", "assignee", "source", "repo"].includes(k) || f[k] != null)
+            throw err("invalid_args", "chỉ xóa được parent, assignee, source hoặc repo, và không cùng lúc đặt giá trị");
+        }
+        const clearsName = (clear ?? []).includes("assignee");
+        const target = assigneeTarget != null ? targetDecode(assigneeTarget, "host_item_edit") : null;
+        // a typed target and a text, or a clear of the text, are the same two ways at once
+        if (target && (f.assignee != null || clearsName)) throw err("invalid_args", BOTH_SET);
+        const text = f.assignee != null ? lineText(f.assignee) : null;
+        const pair = card.item.assigneeTarget?.kind && card.item.assigneeTarget?.id ? card.item.assigneeTarget : null;
+        const storedText = card.item.assignee ?? null;
         for (const [k, val] of Object.entries(f)) {
+          if (k === "assignee") continue;
           card.item[k] = k === "source" && val ? { tracker: (val as any).tracker, key: (val as any).key, url: (val as any).url ?? null } : val;
         }
-        for (const k of clear ?? []) card.item[k] = null;
+        for (const k of clear ?? []) if (k !== "assignee") card.item[k] = null;
+        // the host's text rule (`store/items.rs:488-506`): a target the Việc holds is kept (its text refreshed when the name reads now); a new one is checked
+        // and stored as a pair; a text that differs from the stored one ends the typed value, an equal one changes nothing; a clear clears both
+        if (target) {
+          if (pair && pair.kind === target.kind && pair.id === target.id) {
+            const now = targetName(target);
+            if (now) card.item.assignee = now;
+          } else {
+            card.item.assignee = targetCheck(target);
+            card.item.assigneeTarget = { kind: target.kind, id: target.id };
+          }
+        } else if (text !== null) {
+          if (text !== storedText) delete card.item.assigneeTarget;
+          card.item.assignee = text;
+        } else if (clearsName) {
+          delete card.item.assigneeTarget;
+          card.item.assignee = null;
+        }
         card.item.rev += 1;
         return touched(card);
       },
@@ -1271,10 +1347,402 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return roleOut(r);
       },
     };
+    // V2-7 (docs/v2-agent-definitions-spec.md 24.4): the Đội, departments and workflow uses of this machine's host, and the typed assignee of a Việc, answered as the
+    // host does (`host_proto/team.rs`, `workflow_use.rs`, `item.rs`; `host/tasks/teams.rs`, `workflow_uses.rs`, `items.rs`; `host/store/items.rs:327-440`).
+    // A record's list keys (`members`, `repos`, `folders`, `states`) are always there; an unset `department`, `team`, `workflow`, `repoId`, `fileName` and a false
+    // `workflowGone` are left out, and so is `unreadable` when empty. An id is made as the host makes it (`tm-`, `dp-`, `wu-` and 12 lower-case hex digits), a repo id
+    // is 32 lower-case hex digits, a request with an unknown key or a `null` list fails to decode as a plain string. No call carries a `hostId`; the mock does not read one.
+    const TYPED_OFF = "host này chưa có người nhận có kiểu; dừng các terminal rồi mở lại ikeTerm để chạy host mới";
+    const BOTH_SET = "đặt người nhận bằng tên hoặc bằng mục có kiểu, không cùng lúc";
+    /** The forward's order for a typed write (`pty_host.rs:656-675`): the link and `down` first, then the cap `item_assignee`, then the rest of `viecGate`. */
+    const typedGate = (cmd: string, f: any) => {
+      if (f.assigneeTarget == null) return;
+      viecUp(cmd);
+      if (state.viec.typedOff) throw err("host_too_old", TYPED_OFF);
+    };
+    /** The text of a name (`line`): trimmed, 1 to 80 characters, no control character. */
+    const lineText = (x: any): string => {
+      const t = typeof x === "string" ? x.trim() : "";
+      if (!t || [...t].length > 80 || /[\u0000-\u001f\u007f-\u009f]/.test(t)) throw err("invalid_args", "người nhận dài 1 đến 80 ký tự");
+      return t;
+    };
+    /** `assignee_text`: the name a typed target gives the old text, or none. */
+    const assigneeText = (n: any): string | null => {
+      const t = typeof n === "string" ? n.trim() : "";
+      return !t || [...t].length > 80 || /[\u0000-\u001f\u007f-\u009f]/.test(t) ? null : t;
+    };
+    const AGENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+    const targetDecode = (raw: any, cmd: string) => {
+      const d = decoder(cmd, "assigneeTarget");
+      d.map(raw, "assigneeTarget", ["kind", "id"], ["kind", "id"]);
+      const kind = d.str(raw.kind, "kind");
+      if (!["agent", "team", "use"].includes(kind)) throw `invalid args \`assigneeTarget\` for command \`${cmd}\`: unknown variant \`${kind}\` at kind`;
+      const id = d.str(raw.id, "id");
+      if (!AGENT_ID.test(id)) throw err("invalid_args", "người nhận có kiểu không đúng dạng");
+      return { kind, id };
+    };
+    const orgList = (key: "teams" | "departments" | "uses"): any[] => state[key] ?? [];
+    const wfNameOf = (id: string) => (state.wfWorkflows ?? []).find((w: any) => w.id === id)?.name ?? null;
+    const useUnreadable = (id: string) => (state.orgUnreadable?.uses ?? []).some((r: any) => r.id === id);
+    /** The name a typed target gives the old text now (`target_in` with no check): none when it does not read. */
+    const targetName = (t: { kind: string; id: string }): string | null => {
+      if (t.kind === "agent") return assigneeText(hostRoleOf(t.id)?.name);
+      if (t.kind === "team") return assigneeText(orgList("teams").find((x: any) => x.id === t.id)?.name);
+      const u = orgList("uses").find((x: any) => x.id === t.id);
+      if (!u || useUnreadable(t.id)) return null;
+      return assigneeText(u.workflow ? wfNameOf(u.workflow) : u.fileName);
+    };
+    /** `target_in` with the check: the name the target gives, or the host's refusal (`tasks/items.rs:93-103`). */
+    const targetCheck = (t: { kind: string; id: string }): string => {
+      if (t.kind === "agent") {
+        const rec = state.agentDefs?.agents?.find((x: any) => x.role === t.id);
+        if (!rec) throw err("not_found", "không có agent này");
+        if (defOut(rec).state !== "available") throw err("invalid_args", "agent chưa Sẵn sàng; hãy chọn agent khác");
+      } else if (t.kind === "team") {
+        if (!orgList("teams").some((x: any) => x.id === t.id)) throw err("not_found", "không có Đội này");
+      } else {
+        if (!orgList("uses").some((x: any) => x.id === t.id)) throw err("not_found", "không có cách dùng quy trình này");
+      }
+      const name = targetName(t);
+      // a use whose workflow is gone (or whose row does not read) is the only target that has no name
+      if (name === null) throw err("invalid_args", "quy trình của cách dùng này không còn dùng được");
+      return name;
+    };
+    /** What a typed assignee is now (`now_of`, computed on each read and stored nowhere). */
+    const nowOf = (kind: string, id: string) => {
+      if (kind === "agent") {
+        const rec = state.agentDefs?.agents?.find((x: any) => x.role === id);
+        if (!rec) return { kind, id, missing: true };
+        const word = defOut(rec).state;
+        return { kind, id, state: ["draft", "configured", "available", "paused", "terminated"].includes(word) ? word : "unreadable" };
+      }
+      if (kind === "team") return orgList("teams").some((x: any) => x.id === id) ? { kind, id } : { kind, id, missing: true };
+      const u = orgList("uses").find((x: any) => x.id === id);
+      if (!u) return { kind, id, missing: true };
+      if (useUnreadable(id)) return { kind, id, unreadable: true };
+      return { kind, id, ...(u.workflow && wfNameOf(u.workflow) === null ? { workflowMissing: true } : {}) };
+    };
+    /** A Việc as the host answers it: a stored pair (`kind` and `id`) is replaced by what the host finds now; a pair that does not read passes as it is. */
+    const withNow = (item: any) => {
+      const t = item?.assigneeTarget;
+      return t?.kind && t?.id ? { ...item, assigneeTarget: nowOf(t.kind, t.id) } : item;
+    };
+    /** Whether a Việc names the record (`items_naming`): the guard of the two deletes. */
+    const itemNames = (kind: string, id: string) =>
+      (state.viec?.cards ?? []).some((c: any) => c.item.assigneeTarget?.kind === kind && c.item.assigneeTarget?.id === id);
+
+    /** A fake 32-hex repo id of a path, as the host computes one at a list; `state.repoIds` (path to id) overrides it. */
+    const repoIdOf = (path: string): string => state.repoIds?.[path] ?? fakeHash(path).slice(0, 32);
+    const hex12 = () => {
+      state.orgSeq = (state.orgSeq ?? 0x100) + 1;
+      return state.orgSeq.toString(16).padStart(12, "0");
+    };
+    const isRecordId = (s: string, prefix: string) => s.startsWith(prefix) && /^[0-9a-f]{12}$/.test(s.slice(prefix.length));
+    const isRepoId = (s: string) => /^[0-9a-f]{32}$/.test(s);
+    const bytesOf = (s: string) => new TextEncoder().encode(s).length;
+    const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+    const HIDDEN = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/;
+    const sortedUnique = (l: string[]) => [...new Set(l)].sort();
+    const nameKey = (n: string) => n.trim().toLowerCase();
+    const orgDecode = (cmd: string, raw: any, keys: string[], need: string[]) => {
+      const d = decoder(cmd, "args");
+      d.map(raw, "args", keys, need);
+      return d;
+    };
+    /** The gate of every org command: the test's refusal (once or every time; `"*"` is every command), then the cap (the list of its own kind is absent). */
+    const orgGate = async (cmd: string, kind: "teams" | "departments" | "uses", list: boolean) => {
+      await defSleep(list ? state.orgDelayMs : state.orgWriteDelayMs);
+      for (const key of [cmd, "*"]) if (state.orgErrorAlways?.[key]) throw state.orgErrorAlways[key];
+      for (const key of [cmd, "*"]) {
+        const e = state.orgError?.[key];
+        if (e) {
+          delete state.orgError[key];
+          throw e;
+        }
+      }
+      if (!state[kind]) throw defErr("host_too_old", "host này chưa có Đội, phòng ban và cách dùng quy trình");
+    };
+    /** `states`: what each agent id is now, from the agent definitions; no record, or a word that is not one of the six, is `unreadable`. */
+    const statesOf = (ids: string[]) =>
+      Object.fromEntries(
+        [...new Set(ids)].sort().map((id) => {
+          const rec = state.agentDefs?.agents?.find((x: any) => x.role === id);
+          const word = rec ? defOut(rec).state : "unreadable";
+          return [id, ["draft", "configured", "available", "paused", "terminated"].includes(word) ? word : "unreadable"];
+        }),
+      );
+    const STAMP = "2026-12-18T09:00:00Z";
+    const teamOut = (r: any) => {
+      const out: any = {
+        id: r.id,
+        version: r.version ?? 1,
+        name: r.name,
+        description: r.description ?? "",
+        lead: r.lead ?? "",
+        members: sortedUnique(r.members ?? []),
+        repos: sortedUnique(r.repos ?? []),
+      };
+      if (r.department != null) out.department = r.department;
+      out.createdAt = r.createdAt ?? STAMP;
+      out.updatedAt = r.updatedAt ?? out.createdAt;
+      out.states = statesOf([...out.members, out.lead]);
+      return clone(out);
+    };
+    const departmentOut = (r: any) => {
+      const out: any = {
+        id: r.id,
+        version: r.version ?? 1,
+        name: r.name,
+        description: r.description ?? "",
+        lead: r.lead ?? "",
+        repos: sortedUnique(r.repos ?? []),
+      };
+      out.createdAt = r.createdAt ?? STAMP;
+      out.updatedAt = r.updatedAt ?? out.createdAt;
+      out.states = statesOf([out.lead]);
+      return clone(out);
+    };
+    const pathOf = (f: any): string => (typeof f === "string" ? f : f.path);
+    const useOut = (r: any) => {
+      const out: any = { id: r.id, version: r.version ?? 1, department: r.department };
+      if (r.team != null) out.team = r.team;
+      if (r.workflow != null) out.workflow = r.workflow;
+      out.folders = (r.folders ?? []).map((f: any) => ({ path: pathOf(f), repoId: f?.repoId ?? repoIdOf(pathOf(f)) }));
+      if (r.repoId != null) out.repoId = r.repoId;
+      if (r.fileName != null) out.fileName = r.fileName;
+      out.createdAt = r.createdAt ?? STAMP;
+      out.updatedAt = r.updatedAt ?? out.createdAt;
+      // made at the list and never stored: the use's workflow is not on the host now
+      if (r.workflow != null && wfNameOf(r.workflow) === null) out.workflowGone = true;
+      return clone(out);
+    };
+    /** The shape check of an Đội or a department (`host_proto/team.rs` `shape`), with the host's Vietnamese words; a text never holds a field's content. */
+    const teamShape = (q: any, prefix: string, dept: boolean): string | null => {
+      const word = { name: "tên", description: "mô tả", lead: dept ? "người đứng đầu" : "trưởng nhóm", members: "thành viên", repos: "repo" };
+      if ((q.id === "") !== (q.version === 0)) return "lệnh này cần id cùng phiên bản đã xem, hoặc không id với phiên bản 0";
+      if (q.id && !isRecordId(q.id, prefix)) return "id không phải do host này tạo";
+      if (!dept && q.department != null && !AGENT_ID.test(q.department)) return "phòng ban phải là một id hợp lệ";
+      if (!q.name || bytesOf(q.name) > 120) return "tên dài 1 đến 120 byte";
+      if (bytesOf(q.description) > 300) return "mô tả dài tối đa 300 byte";
+      if (CONTROL.test(q.name) || HIDDEN.test(q.name)) return `có ký tự điều khiển trong ${word.name}`;
+      if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(q.description)) return `có ký tự điều khiển trong ${word.description}`;
+      if (!q.lead) return "cần một trưởng nhóm";
+      if (q.members.length > 32) return "có tối đa 32 thành viên";
+      if (!AGENT_ID.test(q.lead)) return `${word.lead} (mục 1) không đúng dạng mã agent`;
+      const bad = q.members.findIndex((m: string) => !AGENT_ID.test(m));
+      if (bad >= 0) return `${word.members} (mục ${bad + 1}) không đúng dạng mã agent`;
+      if (q.repos.length > 16) return "có tối đa 16 repo";
+      const badRepo = q.repos.findIndex((r: string) => !isRepoId(r));
+      if (badRepo >= 0) return `repo (mục ${badRepo + 1}) không đúng dạng mã repo`;
+      return null;
+    };
+    const secretText = (dept: boolean, f: "name" | "description", q: any): string | null => {
+      const w = f === "name" ? "tên" : "mô tả";
+      void dept;
+      return SECRET.some((re) => re.test(q[f])) ? `${w} có địa chỉ kèm tên người dùng, mã truy cập hoặc khóa riêng: hãy bỏ phần đó đi` : null;
+    };
+    /** The agents that are new in this save must be available (`agents_in`, `new_ids`): the first that is not is refused. */
+    const agentsNew = (q: any, held: { lead: string; members: string[] } | null, dept: boolean) => {
+      const out: { field: string; item: number; id: string }[] = [];
+      if (!held || held.lead !== q.lead) out.push({ field: dept ? "người đứng đầu" : "trưởng nhóm", item: 1, id: q.lead });
+      (q.members ?? []).forEach((m: string, i: number) => {
+        if (!held || !held.members.includes(m)) out.push({ field: "thành viên", item: i + 1, id: m });
+      });
+      for (const n of out) {
+        const rec = state.agentDefs?.agents?.find((x: any) => x.role === n.id);
+        if (!rec) throw err("not_found", `${n.field} (mục ${n.item}) không phải định nghĩa agent`);
+        if (defOut(rec).state !== "available") throw err("invalid_args", `${n.field} (mục ${n.item}) chưa Sẵn sàng; hãy thay hoặc gỡ agent này rồi lưu lại`);
+      }
+    };
+    const stale = () => err("exists", "Đội (hoặc phòng ban) đã đổi; hãy xem lại");
+    const listAnswer = (key: "teams" | "departments" | "uses", out: (r: any) => any) => ({
+      [key]: orgList(key).map(out),
+      ...(state.orgUnreadable?.[key]?.length ? { unreadable: clone(state.orgUnreadable[key]) } : {}),
+    });
+    const orgSave = (kind: "teams" | "departments", dept: boolean) => async (a: any) => {
+      const cmd = dept ? "host_department_save" : "host_team_save";
+      await orgGate(cmd, kind, false);
+      const keys = dept
+        ? ["id", "version", "name", "description", "lead", "repos"]
+        : ["id", "version", "name", "description", "lead", "members", "repos", "department"];
+      const raw = A(a);
+      const d = orgDecode(cmd, raw, keys, dept ? ["version", "name"] : ["version", "name", "members"]);
+      const q: any = {
+        id: raw.id === undefined ? "" : d.str(raw.id, "id"),
+        version: d.num(raw.version, "version", true, 4294967295),
+        name: d.str(raw.name, "name").trim(),
+        description: (raw.description === undefined ? "" : d.str(raw.description, "description")).replace(/\r\n/g, "\n"),
+        lead: raw.lead === undefined ? "" : d.str(raw.lead, "lead"),
+        members: dept ? [] : d.strs(raw.members, "members"),
+        repos: d.strs(raw.repos, "repos"),
+        department: dept ? null : d.opt(raw.department, "department", d.str),
+      };
+      const bad = teamShape(q, dept ? "dp-" : "tm-", dept) ?? secretText(dept, "name", q) ?? secretText(dept, "description", q);
+      if (bad) throw defInvalid(bad);
+      if (!dept && !q.members.includes(q.lead)) throw defInvalid("trưởng nhóm phải nằm trong danh sách thành viên");
+      const rows = orgList(kind);
+      const stored = q.id ? rows.find((r: any) => r.id === q.id) : undefined;
+      agentsNew(q, stored ? { lead: stored.lead, members: stored.members ?? [] } : null, dept);
+      if (rows.some((r: any) => nameKey(r.name) === nameKey(q.name) && r.id !== q.id)) throw err("exists", "đã có một Đội (hoặc phòng ban) mang tên này");
+      if (!q.id && rows.length >= (dept ? 16 : 64)) throw defInvalid(dept ? "có tối đa 16 phòng ban" : "có tối đa 64 Đội");
+      if (!dept && q.department != null && !orgList("departments").some((r: any) => r.id === q.department)) throw err("not_found", "không có phòng ban này");
+      const members = sortedUnique(q.members);
+      const repos = sortedUnique(q.repos);
+      if (q.id) {
+        if (!stored) throw err("not_found", dept ? "không có phòng ban này" : "không có Đội này");
+        if ((stored.version ?? 1) !== q.version) throw stale();
+        if (!dept && (stored.department ?? null) !== q.department && orgList("uses").some((u: any) => u.team === q.id))
+          throw err("exists", "còn cách dùng quy trình trỏ tới mục này; hãy xóa chúng trước");
+        const same =
+          JSON.stringify(sortedUnique(stored.members ?? [])) === JSON.stringify(members) &&
+          JSON.stringify(sortedUnique(stored.repos ?? [])) === JSON.stringify(repos) &&
+          stored.name === q.name &&
+          (stored.description ?? "") === q.description &&
+          stored.lead === q.lead &&
+          (dept || (stored.department ?? null) === q.department);
+        if (same) return dept ? { department: departmentOut(stored) } : { team: teamOut(stored) };
+      }
+      const now = defClock();
+      const body: any = { name: q.name, description: q.description, lead: q.lead, repos, ...(dept ? {} : { members }) };
+      if (!dept && q.department != null) body.department = q.department;
+      let row: any;
+      if (stored) {
+        if (!dept) delete stored.department;
+        row = Object.assign(stored, body, { version: (stored.version ?? 1) + 1, updatedAt: now });
+      } else {
+        row = { id: `${dept ? "dp-" : "tm-"}${hex12()}`, version: 1, createdAt: now, updatedAt: now, ...body };
+        rows.push(row);
+      }
+      return dept ? { department: departmentOut(row) } : { team: teamOut(row) };
+    };
+    const orgDelete = (kind: "teams" | "departments", dept: boolean) => async (a: any) => {
+      const cmd = dept ? "host_department_delete" : "host_team_delete";
+      await orgGate(cmd, kind, false);
+      const raw = A(a);
+      const d = orgDecode(cmd, raw, ["id", "version"], ["id", "version"]);
+      const id = d.str(raw.id, "id");
+      const version = d.num(raw.version, "version", true, 4294967295);
+      if (!isRecordId(id, dept ? "dp-" : "tm-")) throw defInvalid("id không phải do host này tạo");
+      const rows = orgList(kind);
+      const row = rows.find((r: any) => r.id === id);
+      if (!row) throw err("not_found", dept ? "không có phòng ban này" : "không có Đội này");
+      if ((row.version ?? 1) !== version) throw stale();
+      if (dept && orgList("teams").some((t: any) => t.department === id)) throw err("exists", "phòng ban còn Đội; hãy chuyển các Đội đi trước");
+      const usedBy = orgList("uses").some((u: any) => (dept ? u.department === id : u.team === id));
+      if (usedBy) throw err("exists", "còn cách dùng quy trình trỏ tới mục này; hãy xóa chúng trước");
+      if (!dept && itemNames("team", id)) throw err("exists", "còn Việc giao cho mục này; hãy gỡ người nhận của các Việc đó trước");
+      state[kind] = rows.filter((r: any) => r.id !== id);
+      return null;
+    };
+    const FOLDER_ABS = /^(\/|[A-Za-z]:[\\/])/;
+    const useSave = async (a: any) => {
+      await orgGate("host_workflow_use_save", "uses", false);
+      const raw = A(a);
+      const d = orgDecode("host_workflow_use_save", raw, ["id", "version", "department", "team", "workflow", "folders", "repoId", "fileName"], ["version"]);
+      const q: any = {
+        id: raw.id === undefined ? "" : d.str(raw.id, "id"),
+        version: d.num(raw.version, "version", true, 4294967295),
+        department: raw.department === undefined ? "" : d.str(raw.department, "department"),
+        team: d.opt(raw.team, "team", d.str),
+        workflow: d.opt(raw.workflow, "workflow", d.str),
+        folders: d.strs(raw.folders, "folders"),
+        repoId: d.opt(raw.repoId, "repoId", d.str),
+        fileName: d.opt(raw.fileName, "fileName", d.str),
+      };
+      if (q.fileName !== null) q.fileName = q.fileName.trim();
+      const word = { department: "phòng ban", team: "Đội", workflow: "quy trình", repoId: "mã repo", fileName: "tên tệp" };
+      const notWell = "cách dùng quy trình không đúng dạng";
+      const shape = (): string | null => {
+        if ((q.id === "") !== (q.version === 0)) return "lệnh này cần id cùng phiên bản đã xem, hoặc không id với phiên bản 0";
+        if (q.id && !isRecordId(q.id, "wu-")) return "id không phải do host này tạo";
+        if (!AGENT_ID.test(q.department)) return `${word.department} không đúng dạng`;
+        for (const f of ["team", "workflow"] as const) if (q[f] !== null && !AGENT_ID.test(q[f])) return `${word[f]} không đúng dạng`;
+        if (q.repoId !== null && !isRepoId(q.repoId)) return `${word.repoId} không đúng dạng`;
+        if (q.folders.length > 4 || q.folders.some((f: string) => bytesOf(f) > 1024)) return "có tối đa 4 thư mục, mỗi thư mục dài tối đa 1024 byte";
+        if (q.fileName !== null) {
+          if (!q.fileName || bytesOf(q.fileName) > 120) return "tên tệp dài 1 đến 120 byte";
+          if (CONTROL.test(q.fileName) || HIDDEN.test(q.fileName)) return `${word.fileName} có ký tự điều khiển hoặc thông tin bí mật`;
+        }
+        if (q.workflow !== null && q.repoId === null) return !q.folders.length || q.fileName !== null ? notWell : null;
+        if (q.workflow === null && q.repoId !== null) return q.folders.length || q.fileName === null ? notWell : null;
+        return notWell;
+      };
+      const bad = shape();
+      if (bad) throw defInvalid(bad);
+      if (q.fileName !== null && SECRET.some((re) => re.test(q.fileName))) throw defInvalid(`${word.fileName} có ký tự điều khiển hoặc thông tin bí mật`);
+      const folders: string[] = [];
+      q.folders.forEach((f: string, i: number) => {
+        const canon = f.length > 1 ? f.replace(/[\\/]+$/, "") : f;
+        const ok = FOLDER_ABS.test(f) && !f.split(/[\\/]/).includes("..") && !(state.notRepoFolders ?? []).includes(f);
+        if (!ok) throw defInvalid(`thư mục (mục ${i + 1}) không dùng được: cần đường dẫn tuyệt đối của một thư mục trong repo git trên máy này`);
+        folders.push(canon);
+      });
+      const canonFolders = sortedUnique(folders);
+      const gone = "không có phòng ban (hoặc Đội, hoặc quy trình) này";
+      if (!orgList("departments").some((r: any) => r.id === q.department)) throw err("not_found", gone);
+      if (q.team !== null) {
+        const t = orgList("teams").find((r: any) => r.id === q.team);
+        if (!t) throw err("not_found", gone);
+        if ((t.department ?? null) !== q.department) throw defInvalid("Đội này không thuộc phòng ban đã chọn");
+      }
+      if (q.workflow !== null && wfNameOf(q.workflow) === null) throw err("not_found", gone);
+      const rows = orgList("uses");
+      const same = (r: any) =>
+        r.department === q.department &&
+        (r.team ?? null) === q.team &&
+        (r.workflow ?? null) === q.workflow &&
+        (r.repoId ?? null) === q.repoId &&
+        (r.fileName ?? null) === q.fileName;
+      if (rows.some((r: any) => same(r) && r.id !== q.id)) throw err("exists", "đã có cách dùng quy trình này");
+      const stored = q.id ? rows.find((r: any) => r.id === q.id) : undefined;
+      if (!q.id && rows.length >= 64) throw defInvalid("có tối đa 64 cách dùng quy trình");
+      if (q.id) {
+        if (!stored) throw err("not_found", "không có cách dùng quy trình này");
+        if ((stored.version ?? 1) !== q.version) throw err("exists", "cách dùng quy trình đã đổi; hãy xem lại");
+        if (same(stored) && JSON.stringify((stored.folders ?? []).map(pathOf)) === JSON.stringify(canonFolders)) return { workflowUse: useOut(stored) };
+      }
+      const now = defClock();
+      const body: any = { department: q.department, folders: canonFolders };
+      for (const k of ["team", "workflow", "repoId", "fileName"]) if (q[k] !== null) body[k] = q[k];
+      let row: any;
+      if (stored) {
+        for (const k of ["team", "workflow", "repoId", "fileName"]) delete stored[k];
+        row = Object.assign(stored, body, { version: (stored.version ?? 1) + 1, updatedAt: now });
+      } else {
+        row = { id: `wu-${hex12()}`, version: 1, createdAt: now, updatedAt: now, ...body };
+        rows.push(row);
+      }
+      return { workflowUse: useOut(row) };
+    };
+    const useDelete = async (a: any) => {
+      await orgGate("host_workflow_use_delete", "uses", false);
+      const raw = A(a);
+      const d = orgDecode("host_workflow_use_delete", raw, ["id", "version"], ["id", "version"]);
+      const id = d.str(raw.id, "id");
+      const version = d.num(raw.version, "version", true, 4294967295);
+      const row = isRecordId(id, "wu-") ? orgList("uses").find((r: any) => r.id === id) : undefined;
+      if (!row) throw err("not_found", "không có cách dùng quy trình này");
+      if ((row.version ?? 1) !== version) throw err("exists", "cách dùng quy trình đã đổi; hãy xem lại");
+      if (itemNames("use", id)) throw err("exists", "còn Việc giao cho mục này; hãy gỡ người nhận của các Việc đó trước");
+      state.uses = orgList("uses").filter((r: any) => r.id !== id);
+      return null;
+    };
+    const orgHandlers: Record<string, (a: any) => unknown> = {
+      host_team_list: async () => (await orgGate("host_team_list", "teams", true), listAnswer("teams", teamOut)),
+      host_department_list: async () => (await orgGate("host_department_list", "departments", true), listAnswer("departments", departmentOut)),
+      host_workflow_use_list: async () => (await orgGate("host_workflow_use_list", "uses", true), listAnswer("uses", useOut)),
+      host_team_save: orgSave("teams", false),
+      host_department_save: orgSave("departments", true),
+      host_workflow_use_save: useSave,
+      host_team_delete: orgDelete("teams", false),
+      host_department_delete: orgDelete("departments", true),
+      host_workflow_use_delete: useDelete,
+    };
     const handlers: Record<string, (args: any) => unknown> = {
       ...viecHandlers,
       ...ruleHandlers,
       ...agentDefHandlers,
+      ...orgHandlers,
       load_config: () => (state.holdConfig ? configGate.then(config) : config()),
       // Like the Rust side: the patch's keys replace the saved ones, and the result is what load_config now returns.
       save_config: (a) => {
@@ -2419,7 +2887,16 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         calls.push({ cmd: "notification", args: { title, ...options } });
       }
     };
-    w.__fake = { calls, state, emit, finishDownload: release, sent, clipboardWrites, releaseConfig: () => ((state.holdConfig = false), releaseConfig()) };
+    w.__fake = {
+      calls,
+      state,
+      emit,
+      repoIdOf,
+      finishDownload: release,
+      sent,
+      clipboardWrites,
+      releaseConfig: () => ((state.holdConfig = false), releaseConfig()),
+    };
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     w.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },

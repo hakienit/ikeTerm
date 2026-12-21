@@ -14,10 +14,68 @@ export type ReadPage = (req: BoardRequest) => Promise<ItemBoardOk>;
 export type RunFlags = { stale: boolean; stopped: boolean };
 const over = (f: RunFlags) => f.stale || f.stopped;
 
-/** The cursor of the next page: `next` when the host cut the page, else the last card's id when the page is full, else null (the end). */
+/**
+ * The cursor of the next page of any list of rows with an `id`: `next` when the host cut the page, else the last row's id when the page is full, else
+ * null (the end). The host gives `next` only when it cut a page by size, never because more rows remain (24.1 decision 3).
+ */
+export function pageNext(rows: { id: string }[], next: string | undefined, limit: number): string | null {
+  if (next !== undefined) return next;
+  return rows.length === limit && rows.length > 0 ? rows[rows.length - 1].id : null;
+}
+/** `pageNext` for a board page. */
 export function boardNext(page: ItemBoardOk, limit: number): string | null {
-  if (page.next !== undefined) return page.next;
-  return page.cards.length === limit && page.cards.length > 0 ? page.cards[page.cards.length - 1].item.id : null;
+  return pageNext(
+    page.cards.map((c) => c.item),
+    page.next,
+    limit,
+  );
+}
+
+export const READ_PAGES = 25;
+export const READ_MS = 20_000;
+export type ItemsRead<R> = {
+  items: R[];
+  /** Where a read goes on from; set when it stopped early or failed. */
+  next?: string;
+  /** The read stopped before the end: the page budget or the clock ran out. It claims nothing about what was not read. */
+  stopped?: "cap" | "deadline";
+  /** A page was refused: `items` holds the pages before it. */
+  error?: HostError;
+};
+/**
+ * Reads `host_item_list` (or any list the host pages the same way) page after page, one call at a time, and retries nothing. Rows are kept once by id.
+ * It goes on while the answer holds `next` or is a full page; it stops at `cap` pages or after `deadlineMs`, both checked between calls, so one hung call
+ * can still run past the deadline by its own timeout. `live` is asked after each answer: false (an older run, the host changed) returns null and
+ * nothing of the read is used. Never says it read everything: the cursor moves with edits, so a row edited during the read can be skipped.
+ */
+export async function readItems<R extends { id: string }>(
+  fetch: (req: { limit: number; before?: string }) => Promise<{ items: R[]; next?: string }>,
+  o: { cap?: number; deadlineMs?: number; now?: () => number; limit?: number; from?: string; live?: () => boolean } = {},
+): Promise<ItemsRead<R> | null> {
+  const { cap = READ_PAGES, deadlineMs = READ_MS, now = Date.now, limit = PAGE_LIMIT, live = () => true } = o;
+  const start = now();
+  const seen = new Set<string>();
+  const items: R[] = [];
+  let before = o.from;
+  for (let pages = 1; ; pages++) {
+    let page: { items: R[]; next?: string };
+    try {
+      page = await fetch(before === undefined ? { limit } : { limit, before });
+    } catch (e) {
+      return live() ? { items, ...(before !== undefined ? { next: before } : {}), error: asHostError(e) } : null;
+    }
+    if (!live()) return null;
+    for (const r of page.items)
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        items.push(r);
+      }
+    const next = pageNext(page.items, page.next, limit);
+    if (next === null) return { items };
+    if (pages >= cap) return { items, next, stopped: "cap" };
+    if (now() - start >= deadlineMs) return { items, next, stopped: "deadline" };
+    before = next;
+  }
 }
 
 export type CycleView = { mode: "board" | "list" | "backlog"; backlogOn: boolean; cancelledOn: boolean; listStatus: ItemStatus | "open" };

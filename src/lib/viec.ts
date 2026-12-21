@@ -19,6 +19,11 @@ export type ItemNeed = "gate_pending" | "plan_proposed" | "failed" | "waiting";
 export type RunOutcome = "succeeded" | "failed" | "cancelled" | "limit_reached";
 export type RunPhase = "running" | "waiting" | "idle";
 export type ItemSource = { tracker: string; key: string; url: string | null };
+/** The typed assignee as the host finds it now (computed on each read, stored nowhere): the host skips each key it has nothing for. */
+export type AssigneeNow = { kind?: AssigneeKind; id?: string; state?: string; missing?: boolean; workflowMissing?: boolean; unreadable?: boolean };
+export type AssigneeKind = "agent" | "team" | "use";
+/** What a create or an edit sends for a typed assignee. */
+export type AssigneeRef = { kind: AssigneeKind; id: string };
 export type WorkItem = {
   id: string;
   key: string;
@@ -32,6 +37,7 @@ export type WorkItem = {
   priority: number;
   labels: string[];
   assignee: string | null;
+  assigneeTarget?: AssigneeNow;
   source: ItemSource | null;
   blocked: boolean;
   blockedReason: string | null;
@@ -175,6 +181,7 @@ export type ItemCreate = {
   priority?: number;
   labels?: string[];
   assignee?: string;
+  assigneeTarget?: AssigneeRef;
   source?: { tracker: string; key: string; url?: string };
   repo?: string;
 };
@@ -188,6 +195,7 @@ export type ItemEdit = {
   priority?: number;
   labels?: string[];
   assignee?: string;
+  assigneeTarget?: AssigneeRef;
   source?: ItemCreate["source"];
   repo?: string;
   clear?: ("parent" | "assignee" | "source" | "repo")[];
@@ -288,6 +296,8 @@ export type ItemForm = {
   priority?: number | null;
   labels?: string[];
   assignee?: string;
+  /** A typed choice of the picker. `undefined`: the picker is off or untouched; `null`: it was chosen "Người" or "Không giao" (the text decides). */
+  assigneeTarget?: AssigneeRef | null;
   repo?: string;
   source?: ItemCreate["source"] | null;
 };
@@ -303,7 +313,8 @@ export function createArgs(f: ItemForm): ItemCreate | null {
   if (filled(f.parent)) a.parent = f.parent.trim();
   if (f.priority != null) a.priority = f.priority;
   if (f.labels && f.labels.length > 0) a.labels = f.labels;
-  if (filled(f.assignee)) a.assignee = f.assignee.trim();
+  if (f.assigneeTarget) a.assigneeTarget = { kind: f.assigneeTarget.kind, id: f.assigneeTarget.id };
+  else if (filled(f.assignee)) a.assignee = f.assignee.trim();
   if (f.source) a.source = f.source;
   if (filled(f.repo)) a.repo = f.repo.trim();
   return a;
@@ -335,7 +346,14 @@ export function editArgs(before: WorkItem, f: ItemForm): ItemEdit | null {
   text("parent", f.parent);
   if (f.priority != null && f.priority !== before.priority) a.priority = f.priority;
   if (f.labels && JSON.stringify(f.labels) !== JSON.stringify(before.labels)) a.labels = f.labels;
-  text("assignee", f.assignee);
+  if (f.assigneeTarget) {
+    // a typed choice sends the one key and never the text; the same target as the stored one sends nothing (D92)
+    const now = before.assigneeTarget;
+    if (now?.kind !== f.assigneeTarget.kind || now.id !== f.assigneeTarget.id) a.assigneeTarget = { kind: f.assigneeTarget.kind, id: f.assigneeTarget.id };
+  } else if (f.assignee !== undefined && f.assignee.trim() === "") {
+    // "Không giao": the host ends the text and the typed value together, so one clear when either is stored
+    if (before.assignee !== null || before.assigneeTarget != null) clear.push("assignee");
+  } else text("assignee", f.assignee);
   if (f.source !== undefined && !sameSource(before.source, f.source)) {
     if (f.source) a.source = f.source;
     else clear.push("source");
@@ -364,22 +382,40 @@ export function asHostError(e: unknown): HostError {
 
 export type Caps = "unknown" | "none" | "ready" | "notReady";
 /** What a call to the host came to. `cmd` is the Tauri command name; `gen` the caps generation when the call was sent. */
-export type CapsOutcome = { cmd: string; gen: number } & ({ kind: "page" } | { kind: "null" } | { kind: "ok" } | { kind: "error"; code: string });
+export type CapsOutcome = { cmd: string; gen: number; typed?: true } & ({ kind: "page" } | { kind: "null" } | { kind: "ok" } | { kind: "error"; code: string });
+
+/** Whether a call is a typed write: a create or an edit that carries a non-null `assigneeTarget` (a key present with `null` or `undefined` is not typed). */
+export function isTypedWrite(cmd: string, args: object | undefined): boolean {
+  return (cmd === "host_item_create" || cmd === "host_item_edit") && (args as { assigneeTarget?: unknown } | undefined)?.assigneeTarget != null;
+}
 
 /**
  * The caps after an answer. Only a page gives `ready`; only a `null` from the board, detail or events read, or `host_too_old` from a `host_item_*`
  * call, gives `none`; `no_host` and `host_stopping` give `notReady` from `ready` or `notReady`. Everything else changes nothing: `internal`
  * (also the fallback of `asHostError`), a write's `null` or success, any audit answer, and an answer of an older generation (`outcome.gen` is not `gen`).
+ * Also `host_too_old` to a typed write (`typed`): the host lacks only the typed assignee, so the Việc caps stay as they were.
  */
 export function capsAfter(prev: Caps, o: CapsOutcome, gen: number): Caps {
   if (o.gen !== gen || o.cmd.startsWith("host_audit_")) return prev;
   if (o.kind === "page") return "ready";
   if (o.kind === "null") return o.cmd === "host_item_board" || o.cmd === "host_item_detail" || o.cmd === "host_item_events" ? "none" : prev;
   if (o.kind === "error") {
-    if (o.code === "host_too_old") return o.cmd.startsWith("host_item_") ? "none" : prev;
+    if (o.code === "host_too_old") return o.cmd.startsWith("host_item_") && !o.typed ? "none" : prev;
     if (o.code === "no_host" || o.code === "host_stopping") return prev === "ready" || prev === "notReady" ? "notReady" : prev;
   }
   return prev;
+}
+
+/** An event that moves the typed-assignee mark: a typed write refused `host_too_old`, a change of the Việc caps, or a new host generation. */
+export type TypedEvent = { kind: "typedTooOld" } | { kind: "caps"; prev: Caps; next: Caps } | { kind: "gen" };
+/**
+ * Whether the picker is off because the host refused a typed write (`host_too_old`). Set by that refusal; cleared when the caps come back to `ready`
+ * from something else (the host was read again) and when the generation changes; any other change, a page answer while already ready included, keeps it.
+ */
+export function typedOffAfter(off: boolean, e: TypedEvent): boolean {
+  if (e.kind === "typedTooOld") return true;
+  if (e.kind === "gen") return false;
+  return e.next === "ready" && e.prev !== "ready" ? false : off;
 }
 
 /** What to do with the remembered flag `iketerm.viecSeen` on a change of caps: set on entering `ready`, clear on entering `none`, else nothing. */

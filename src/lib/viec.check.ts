@@ -15,11 +15,13 @@ import {
   editArgs,
   eventLines,
   filterCards,
+  isTypedWrite,
   labelsFrom,
   moveArgs,
   rememberAfter,
   runCost,
   titleProblem,
+  typedOffAfter,
   wordOf,
   type Caps,
   type CapsOutcome,
@@ -387,6 +389,99 @@ eq(labelsFrom("", ["a"]), [], "emptied");
     "an untouched labels field sends nothing",
   );
   eq(editArgs(before, { title: "T", type: "task", labels: labelsFrom("x, y, z", before.labels) })?.labels, ["x", "y", "z"], "a changed one is sent");
+}
+
+// V2-7 AC247: a refused typed write leaves the Việc caps as they were
+{
+  const typedOut = (cmd: string, code: string): CapsOutcome => ({ cmd, gen: G, typed: true, kind: "error", code });
+  for (const cmd of ["host_item_create", "host_item_edit"])
+    eq(
+      ALL.map((p) => capsAfter(p, typedOut(cmd, "host_too_old"), G)),
+      ALL,
+      `a refused typed ${cmd} leaves the Việc caps as they were`,
+    );
+  for (const cmd of ["host_item_create", "host_item_edit"])
+    eq(
+      ALL.map((p) => capsAfter(p, out(cmd, "error", "host_too_old"), G)),
+      ["none", "none", "none", "none"],
+      `an untyped host_too_old from ${cmd} still gives none`,
+    );
+  eq(capsAfter("ready", typedOut("host_item_create", "no_host"), G), "notReady", "a typed write refused no_host moves the caps as any write");
+  eq(isTypedWrite("host_item_create", { title: "A", assigneeTarget: { kind: "team", id: "t1" } }), true, "a typed create");
+  eq(isTypedWrite("host_item_edit", { id: "wi-1", assigneeTarget: { kind: "use", id: "u1" } }), true, "a typed edit");
+  eq(isTypedWrite("host_item_create", { title: "A", assigneeTarget: null }), false, "a key assigneeTarget: null is not typed");
+  eq(isTypedWrite("host_item_create", { title: "A", assigneeTarget: undefined }), false, "a key assigneeTarget: undefined is not typed");
+  eq(isTypedWrite("host_item_create", { title: "A", assignee: "me" }), false, "a text assignee is not typed");
+  eq(isTypedWrite("host_item_move", { assigneeTarget: { kind: "team", id: "t1" } }), false, "only a create or an edit is a typed write");
+  eq(isTypedWrite("host_item_create", undefined), false, "no args");
+
+  // the picker comes back when the caps return to ready or the generation changes
+  eq(typedOffAfter(false, { kind: "typedTooOld" }), true, "a refused typed write sets the mark");
+  eq(typedOffAfter(true, { kind: "typedTooOld" }), true, "again keeps it");
+  for (const prev of ["unknown", "none", "notReady"] as Caps[])
+    eq(typedOffAfter(true, { kind: "caps", prev, next: "ready" }), false, `caps from ${prev} to ready clear the mark`);
+  eq(typedOffAfter(true, { kind: "caps", prev: "ready", next: "ready" }), true, "ready + page answer keeps the mark");
+  eq(typedOffAfter(true, { kind: "caps", prev: "ready", next: "notReady" }), true, "the link dropping keeps the mark");
+  eq(typedOffAfter(true, { kind: "caps", prev: "ready", next: "none" }), true, "none keeps the mark");
+  eq(typedOffAfter(true, { kind: "gen" }), false, "a new generation clears the mark");
+  eq(typedOffAfter(false, { kind: "gen" }), false, "a new generation with no mark stays clear");
+  eq(typedOffAfter(false, { kind: "caps", prev: "none", next: "ready" }), false, "no mark stays clear");
+}
+
+// V2-7 AC245: the typed assignee is sent as one writer
+{
+  const T = { kind: "team" as const, id: "t1" };
+  const U = { kind: "use" as const, id: "u1" };
+  const A = { kind: "agent" as const, id: "a1" };
+  const base = { title: "T", type: "task" as const };
+  for (const t of [A, T, U]) eq(createArgs({ ...base, assigneeTarget: t }), { title: "T", type: "task", assigneeTarget: t }, `create with ${t.kind}`);
+  eq(createArgs({ ...base }), { title: "T", type: "task" }, "create with none sends no assignee key");
+  eq(createArgs({ ...base, assigneeTarget: null }), { title: "T", type: "task" }, "create with a null target sends nothing");
+  eq(createArgs({ ...base, assigneeTarget: T, assignee: "me" }), { title: "T", type: "task", assigneeTarget: T }, "a target never goes with the text");
+  eq(createArgs({ ...base, assigneeTarget: null, assignee: " me " }), { title: "T", type: "task", assignee: "me" }, "Người sends the text");
+  eq(Object.keys(createArgs({ ...base, assigneeTarget: T })!), ["title", "type", "assigneeTarget"], "one key, no assignee");
+
+  const none = item();
+  const person = item({ assignee: "Lan" });
+  const typed = item({ assignee: "Nhóm A", assigneeTarget: { kind: "team", id: "t1" } });
+  const typedNoName = item({ assigneeTarget: { kind: "agent", id: "a1", unreadable: true } });
+  eq(editArgs(none, { ...base, assigneeTarget: T }), { id: "wi-1", assigneeTarget: T }, "none to a team");
+  eq(editArgs(none, { ...base, assigneeTarget: U }), { id: "wi-1", assigneeTarget: U }, "none to a use");
+  eq(editArgs(none, { ...base, assigneeTarget: A }), { id: "wi-1", assigneeTarget: A }, "none to an agent");
+  eq(editArgs(typed, { ...base, assigneeTarget: U }), { id: "wi-1", assigneeTarget: U }, "a kind to another kind");
+  eq(
+    editArgs(typed, { ...base, assigneeTarget: { kind: "team", id: "t2" } }),
+    { id: "wi-1", assigneeTarget: { kind: "team", id: "t2" } },
+    "same kind, other id",
+  );
+  eq(editArgs(typed, { ...base, assigneeTarget: T }), null, "the same target sends nothing (D92)");
+  eq(editArgs(typed, { ...base, assigneeTarget: T, assignee: "Nhóm A" }), null, "the same target with its text sends nothing");
+  eq(editArgs(person, { ...base, assigneeTarget: T }), { id: "wi-1", assigneeTarget: T }, "a person to a kind: the key alone, no clear");
+  eq(editArgs(typed, { ...base, assigneeTarget: null, assignee: "Minh" }), { id: "wi-1", assignee: "Minh" }, "a kind to a person's text");
+  eq(editArgs(typed, { ...base, assigneeTarget: null, assignee: "Nhóm A" }), null, "a kind to the same text as its stored name sends nothing (D102)");
+  eq(editArgs(typed, { ...base, assigneeTarget: null, assignee: "" }), { id: "wi-1", clear: ["assignee"] }, "a kind to none clears alone");
+  eq(
+    editArgs(typedNoName, { ...base, assigneeTarget: null, assignee: "" }),
+    { id: "wi-1", clear: ["assignee"] },
+    "a typed Việc with no readable name still clears",
+  );
+  eq(editArgs(person, { ...base, assignee: "" }), { id: "wi-1", clear: ["assignee"] }, "a person to none clears");
+  eq(editArgs(none, { ...base, assignee: "" }), null, "none to none sends nothing");
+  eq(editArgs(none, { ...base, assigneeTarget: null, assignee: "" }), null, "none to none with a null target sends nothing");
+  eq(editArgs(typed, { ...base, title: "T2" }), { id: "wi-1", title: "T2" }, "a title-only edit of a typed Việc sends no assignee key (AC163)");
+  eq(
+    editArgs(typed, { ...base, title: "T2", assigneeTarget: undefined, assignee: undefined }),
+    { id: "wi-1", title: "T2" },
+    "an untouched picker sends no key",
+  );
+  for (const f of [
+    { ...base, assigneeTarget: U },
+    { ...base, assigneeTarget: null, assignee: "" },
+    { ...base, assigneeTarget: null, assignee: "Minh" },
+  ]) {
+    const a = editArgs(typed, f)!;
+    eq("assigneeTarget" in a && ("assignee" in a || a.clear?.includes("assignee") === true), false, "a target never goes with the text or a clear");
+  }
 }
 
 console.log("viec.check: ok");

@@ -14,7 +14,9 @@ import {
   dropWritten,
   replaceCard,
   mergeCycle,
+  pageNext,
   pollEvents,
+  readItems,
   readStatus,
   runCycle,
   skipEvents,
@@ -712,6 +714,131 @@ const rejects = async (p: Promise<unknown>, what: string) => {
     await c.advance(60000);
     eq(reads, 3, "closed: no read");
     p.stop();
+  }
+
+  // ---- V2-7 decision 3: pageNext and readItems (the host gives `next` only for a page cut by size) ----
+  {
+    type Row = { id: string };
+    type Req = { limit: number; before?: string };
+    const rows = (n: number, prefix = "r", from = 1): Row[] => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${from + i}` }));
+    const idsOf = (r: { items: Row[] } | null) => r?.items.map((x) => x.id);
+    const feed = (pages: ({ items: Row[]; next?: string } | Error)[]) => {
+      const reqs: Req[] = [];
+      return {
+        reqs,
+        fetch: async (r: Req) => {
+          reqs.push(r);
+          const p = pages[reqs.length - 1];
+          if (!p) throw new Error("read past the script");
+          if (p instanceof Error) throw p;
+          return p;
+        },
+      };
+    };
+    const hostError = (code: string) => Object.assign(new Error(code), { code, message: code });
+
+    eq(pageNext(rows(2), undefined, 2), "r2", "pageNext: a full page gives its last id");
+    eq(pageNext(rows(2), "cut", 2), "cut", "pageNext: next wins");
+    eq(pageNext(rows(1), undefined, 2), null, "pageNext: a short page is the end");
+    eq(pageNext([], undefined, 2), null, "pageNext: an empty page is the end");
+    eq(pageNext(rows(1), "cut", 2), "cut", "pageNext: a cut page that is short still goes on");
+
+    {
+      // full pages with no next, then a short page: the store has 5 rows, limit 2
+      const f = feed([{ items: rows(2) }, { items: rows(2, "r", 3) }, { items: rows(1, "r", 5) }]);
+      const r = await readItems(f.fetch, { limit: 2 });
+      eq(idsOf(r), ["r1", "r2", "r3", "r4", "r5"], "full pages with no next are followed to the short one");
+      eq(f.reqs, [{ limit: 2 }, { limit: 2, before: "r2" }, { limit: 2, before: "r4" }], "the cursor is the last id");
+      eq(Object.keys(r!), ["items"], "the end says nothing else: no complete claim");
+    }
+    {
+      // a cut page with next, then a short page, then the end
+      const f = feed([{ items: rows(1), next: "cut-1" }, { items: rows(2, "r", 2) }, { items: [] }]);
+      const r = await readItems(f.fetch, { limit: 2 });
+      eq(f.reqs, [{ limit: 2 }, { limit: 2, before: "cut-1" }, { limit: 2, before: "r3" }], "a cut page's next is used, short or not");
+      eq(idsOf(r), ["r1", "r2", "r3"], "the rows of every page");
+    }
+    {
+      const f = feed([{ items: [{ id: "a" }, { id: "b" }] }, { items: [{ id: "b" }, { id: "c" }] }, { items: [] }]);
+      eq(idsOf(await readItems(f.fetch, { limit: 2 })), ["a", "b", "c"], "a repeated row is kept once");
+    }
+    {
+      // the cap: always full pages; stops at 3 pages with the cursor to go on from
+      const f = feed(Array.from({ length: 10 }, (_, i) => ({ items: rows(2, "p", i * 2 + 1) })));
+      const r = await readItems(f.fetch, { limit: 2, cap: 3 });
+      eq(f.reqs.length, 3, "the cap stops the calls");
+      eq([r!.stopped, r!.next, r!.items.length], ["cap", "p6", 6], "stopped by the cap, with the cursor and the rows read");
+      const g = feed([{ items: rows(1, "p", 7) }]);
+      eq(idsOf(await readItems(g.fetch, { limit: 2, from: r!.next })), ["p7"], "a read from the cursor");
+      eq(g.reqs, [{ limit: 2, before: "p6" }], "the first request of the second read carries the cursor");
+    }
+    {
+      const f = feed([{ items: rows(2) }, { items: rows(1, "r", 3) }]);
+      eq(Object.keys((await readItems(f.fetch, { limit: 2, cap: 2 }))!), ["items"], "the end on the last page of the cap is the end, not a stop");
+    }
+    {
+      // the deadline is checked between calls; the clock moves 8 s per answer
+      let t = 0;
+      const f = feed(Array.from({ length: 10 }, (_, i) => ({ items: rows(2, "p", i * 2 + 1) })));
+      const r = await readItems(
+        async (q) => {
+          const x = await f.fetch(q);
+          t += 8000;
+          return x;
+        },
+        { limit: 2, deadlineMs: 20_000, now: () => t },
+      );
+      eq(f.reqs.length, 3, "the third answer ends past 20 s, so no fourth call");
+      eq([r!.stopped, r!.next], ["deadline", "p6"], "stopped by the deadline, with the cursor");
+    }
+    {
+      // a refusal at page 3: the first two pages are kept, nothing more is asked
+      const f = feed([{ items: rows(2) }, { items: rows(2, "r", 3) }, hostError("internal")]);
+      const r = await readItems(f.fetch, { limit: 2 });
+      eq(f.reqs.length, 3, "no fourth call after a refusal");
+      eq(idsOf(r), ["r1", "r2", "r3", "r4"], "the part read is kept");
+      eq([r!.error?.code, r!.next, r!.stopped], ["internal", "r4", undefined], "the host's error and the cursor of the refused page; not a stop");
+      const e = await readItems(feed([new Error("plain")]).fetch, { limit: 2 });
+      eq([e!.items.length, e!.error?.code, e!.next], [0, "internal", undefined], "a refusal of the first page: no rows, no cursor");
+    }
+    {
+      let open = 0;
+      let most = 0;
+      const r = await readItems(
+        async (q) => {
+          open++;
+          most = Math.max(most, open);
+          await Promise.resolve();
+          open--;
+          return q.before === undefined ? { items: rows(2) } : { items: rows(1, "r", 3) };
+        },
+        { limit: 2 },
+      );
+      eq([most, r!.items.length], [1, 3], "one call at a time");
+    }
+    {
+      // numbered runs: an older run's answer is dropped, and it asks no more
+      let n = 1;
+      const f = feed([{ items: rows(2) }, { items: rows(1, "r", 3) }]);
+      const first = await readItems(
+        async (q) => {
+          const x = await f.fetch(q);
+          n = 2; // another run took a number while this one waited
+          return x;
+        },
+        { limit: 2, live: () => n === 1 },
+      );
+      eq([first, f.reqs.length], [null, 1], "an older run's answer is dropped and it asks no more");
+      n = 3;
+      const late = await readItems(
+        async () => {
+          n = 4;
+          throw hostError("internal");
+        },
+        { limit: 2, live: () => n === 3 },
+      );
+      eq(late, null, "an older run's refusal is dropped too");
+    }
   }
 
   console.log("viecPoll.check: ok");

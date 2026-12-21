@@ -12,7 +12,9 @@ import {
   ITEM_STATUSES,
   asHostError,
   capsAfter,
+  isTypedWrite,
   rememberAfter,
+  typedOffAfter,
   type AuditList,
   type AuditListOk,
   type AuditVerifyOk,
@@ -69,6 +71,8 @@ const seen = () => {
 };
 let caps: Caps = seen() ? "notReady" : "unknown";
 let gen = 0;
+/** The picker of typed assignees is off: the host refused a typed write `host_too_old` (it lacks only `item_assignee`). Cleared by `typedOffAfter`. */
+let typedOffNow = false;
 const capSubs = new Set<() => void>();
 const capListeners = new Set<(c: Caps, prev: Caps) => void>();
 
@@ -76,6 +80,7 @@ function changeCaps(next: Caps) {
   if (next === caps) return;
   const prev = caps;
   caps = next;
+  typedOffNow = typedOffAfter(typedOffNow, { kind: "caps", prev, next });
   const flag = rememberAfter(prev, next);
   try {
     if (flag === "set") localStorage.setItem(SEEN, "1");
@@ -94,6 +99,9 @@ const subscribeCaps = (f: () => void) => (capSubs.add(f), () => void capSubs.del
 /** Whether this host has Việc: `unknown`, `none`, `ready` or `notReady` (a host that had them and is not answering now). */
 export const useViecCaps = (): Caps => useSyncExternalStore(subscribeCaps, () => caps);
 export const useGen = () => useSyncExternalStore(subscribeCaps, () => gen);
+/** Whether a typed write was refused `host_too_old` on this host: the picker stays off until the caps are read ready again or the host restarts. */
+export const typedOff = () => typedOffNow;
+export const useTypedOff = (): boolean => useSyncExternalStore(subscribeCaps, typedOff);
 /** A plain subscription to the caps store (not a consumer: it never starts the probe). Returns the way to stop. */
 export function onViecCaps(listener: (c: Caps, prev: Caps) => void): () => void {
   capListeners.add(listener);
@@ -104,6 +112,7 @@ export function onViecCaps(listener: (c: Caps, prev: Caps) => void): () => void 
 export function resetViecCaps() {
   gen += 1;
   writeCount += 1;
+  typedOffNow = typedOffAfter(typedOffNow, { kind: "gen" });
   const prev = caps;
   caps = seen() ? "notReady" : "unknown";
   results = [];
@@ -125,6 +134,7 @@ const notReady = (): HostError => ({ code: "not_ready", message: tr("Host chưa 
 /** One call: `{ args }` and no `hostId` key (AC3). Its answer or rejection moves the caps. A rejection is always a `{ code, message }`. */
 async function call<T>(cmd: string, args?: object): Promise<T> {
   const g = gen;
+  const typed = isTypedWrite(cmd, args);
   try {
     const r = await invoke<T | null>(cmd, args === undefined ? undefined : { args });
     const page = cmd === "host_item_board" && typeof r === "object" && r !== null && Array.isArray((r as { cards?: unknown }).cards);
@@ -132,7 +142,11 @@ async function call<T>(cmd: string, args?: object): Promise<T> {
     return r as T;
   } catch (e) {
     const h = asHostError(e);
-    feed({ cmd, gen: g, kind: "error", code: h.code });
+    feed({ cmd, gen: g, kind: "error", code: h.code, ...(typed ? { typed: true as const } : {}) });
+    if (typed && h.code === "host_too_old" && g === gen && !typedOffNow) {
+      typedOffNow = typedOffAfter(typedOffNow, { kind: "typedTooOld" });
+      capSubs.forEach((f) => f());
+    }
     throw h;
   }
 }
