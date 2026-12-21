@@ -265,6 +265,12 @@ Mutation checks (QA, on temporary copies of the specs, deleted afterwards): R9 (
 
 Open items. Not shown: any rule-started run under a definition; any Windows or Linux leg; fail-without-change of 25 of 29 rows.
 
+### Results of the by-hand CI run (2026-12-21 and 2026-12-22)
+
+- Run 50844544864 (415a632a): three legs red. Linux was cut at its 1500 s mocha limit in the last spec with 46 passes and no failure (the limits are now 2400 s and 60 minutes, fab36078). Windows R24 saw `pty_write` from the terminal view, a watch that was too wide. macOS R42 expected the wrong chain verdict. Both were test faults, fixed in 3e4822bc.
+- Run 50852390607 (3e4822bc): `real-app-e2e` green on all three legs, `48 passing` on each: Linux 26 min, macOS 9 min, Windows 6 min. The new specs `definitions.spec.ts` and `org.spec.ts` therefore ran on Windows and Linux against a real host: R9 to R18, R22 to R28 and R42 (host half) are run on all three systems. On macOS with a key store the chain verdict reads `cannot_verify` with range `restarted` for the first rows of a fresh host (not a product fault: `verify` returns `ok` only with no range at all).
+- Not covered by that run: `qa/v2-local.qa.ts` (R19, R20, R28 sqlite step, R29: macOS only, outside the glob), the Dev-app rows, classes B, C and E.
+
 ## 8. Defaults the analyst took, not asked
 
 - One older host (v0.0.20) stands for the floors of V2-1 to V2-5; per-step floors are proven by their Rust tests only.
