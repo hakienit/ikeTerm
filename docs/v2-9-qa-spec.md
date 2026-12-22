@@ -271,6 +271,19 @@ Open items. Not shown: any rule-started run under a definition; any Windows or L
 - Run 50852390607 (3e4822bc): `real-app-e2e` green on all three legs, `48 passing` on each: Linux 26 min, macOS 9 min, Windows 6 min. The new specs `definitions.spec.ts` and `org.spec.ts` therefore ran on Windows and Linux against a real host: R9 to R18, R22 to R28 and R42 (host half) are run on all three systems. On macOS with a key store the chain verdict reads `cannot_verify` with range `restarted` for the first rows of a fresh host (not a product fault: `verify` returns `ok` only with no range at all).
 - Not covered by that run: `qa/v2-local.qa.ts` (R19, R20, R28 sqlite step, R29: macOS only, outside the glob), the Dev-app rows, classes B, C and E.
 
+### Results of class B (2026-12-22)
+
+Spec `e2e-real/qa/v2-old-host.qa.ts` (not in the CI glob; needs local binaries from `OLD_HOST_BIN` and `V24_HOST_BIN`, skips a part when unset), under a foreign HOME: `5 passing (36s)`. Old host: the installed release app's own `iketerm-host` (`version` 0.0.20), always with `run --data-dir`; the release app itself was never launched and the PM's `~/.iketerm` was never opened. V2-4 host: built from 468ca8b4 in a worktree outside the repo (removed after).
+
+- R1 PASS: the log holds `host.db is version 37, newer than this host knows (32)`; `user_version`, `sqlite_master`, `store_floor` and the SHA-256 of `host.db` equal before and after. Condition: the copy's WAL is checkpointed first (`PRAGMA wal_checkpoint(TRUNCATE)`), and reads use `immutable=1`. On an unclean copy (rows still in `-wal`) the old host's open folds the WAL into `host.db`, so the file's SHA-256 changes; rows were not compared on that run. Read as SQLite's own recovery on open, not proven.
+- R2 PASS: `work_items` equal before and after (the copy holds `assignee_kind='agent'`); the old host added no `item.` event.
+- R5 PASS: the HEAD app joined the running old host (same pid in `host.json`); the Roles screen has no definition section, notice, button or message once the read ends (it shows "Đang đọc định nghĩa agent…" first, then hides it); a Role saved and kept after a reload.
+- R6 PASS: Framework has no "Đội và phòng ban" and no "Cách dùng quy trình"; the Việc dialog has the "Người làm" text box and no picker. Note: the first run took 17 s and "Việc mới…" had to be pressed again before the dialog opened; cause not found.
+- R7 PASS: the layout switch has no "Bảng agent".
+- R8 PASS: on the V2-4 host the picker showed once; after Save the one line of AC247 showed, the title was kept, the text box returned empty and the picker went off; `host_item_create` sent once; a text assignee saved; card, board and detail loaded.
+- R3, R4: not run yet (older Desktop driven by hand; the PM session).
+- Not shown: fail-without-the-change for these rows; Windows and Linux legs of class B.
+
 ## 8. Defaults the analyst took, not asked
 
 - One older host (v0.0.20) stands for the floors of V2-1 to V2-5; per-step floors are proven by their Rust tests only.
