@@ -5,7 +5,8 @@ import { closeApp, invoke, openApp, reset, stopHost, until } from "./session.ts"
 
 /**
  * IKE-345 on the real app and its real web views (WKWebView, WebView2, WebKitGTK): the app's own web view never leaves the app's address,
- * no other web view goes to it, and an outside page gets no command. The outside site is a server on 127.0.0.1; its request log is the witness.
+ * no other web view goes to it, and an outside page gets no command. The outside site is a server on 127.0.0.1; its witnesses are the request
+ * log and, for the app's own web view, the report a page of the site sends once it runs.
  *
  * The embedded driver of macOS finds no window while a browser tab exists, so there a tab is used by one script that closes it. Only the
  * Windows look inside a frame keeps a tab open between driver commands.
@@ -44,6 +45,9 @@ const holds=([id,src])=>new Promise((done)=>{
 Promise.all(Object.entries(${JSON.stringify({ app, open: `${other}/plain.html`, denied: `${other}/denied.html` })}).map(holds))
   .then((all)=>say(JSON.stringify(Object.fromEntries(all))));`);
 
+/** Says it ran in a page, with its path and whether it is the top document. A response nobody renders (prefetch) says nothing. */
+const ranPage = script(`fetch("/ran?"+encodeURIComponent(location.pathname+" top="+(top===self))).then(()=>{location.hash="done"});`);
+
 describe("ikeTerm keeps its own address to itself (IKE-345)", function () {
   this.timeout(120000);
   let browser: any;
@@ -57,7 +61,16 @@ describe("ikeTerm keeps its own address to itself (IKE-345)", function () {
     const server = createServer((req, res) => {
       const path = req.url ?? "";
       asked.push(path);
-      const page = path === "/leave.html" ? leavePage : path === "/command.html" ? commandPage : path === "/frame.html" ? framePage(APP, other) : script("");
+      const page =
+        path === "/leave.html"
+          ? leavePage
+          : path === "/command.html"
+            ? commandPage
+            : path === "/frame.html"
+              ? framePage(APP, other)
+              : path.startsWith("/main-")
+                ? ranPage
+                : script("");
       res.writeHead(200, {
         "content-type": "text/html",
         "cache-control": "no-store",
@@ -126,6 +139,9 @@ describe("ikeTerm keeps its own address to itself (IKE-345)", function () {
     const path = asked.find((p) => p.startsWith("/said?"));
     return path && decodeURIComponent(path.slice("/said?".length));
   };
+
+  /** The reports of the `/main-*` pages that ran. */
+  const ran = () => asked.filter((p) => p.startsWith("/ran?")).map((p) => decodeURIComponent(p.slice("/ran?".length)));
 
   it("a browser tab cannot send itself to the app's address, and still moves between normal pages", async () => {
     const seen = await visit(`${outside}/leave.html`, `${outside}/stayed.html`);
@@ -196,21 +212,27 @@ describe("ikeTerm keeps its own address to itself (IKE-345)", function () {
         text.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
         svg.remove();
       }, href);
+    const windows = process.platform === "win32";
+    let home = "";
+    /** The app's page is the same document, still at its own address. */
+    const unmoved = async () => expect(await browser.execute(() => [(window as any).__ikeStayed, location.href])).to.deep.equal([true, home]);
+    const mainRan = () => ran().filter((r) => /^\/main-(location|svg) /.test(r));
+    const mainAsked = () => asked.filter((p) => p === "/main-location" || p === "/main-svg");
     const stays = async (path: string) => {
-      const reached = await until(path, 3000, () => asked.includes(path)).then(
-        () => true,
-        () => false,
-      );
-      expect(reached, `the app's web view asked the outside site for ${path}`).to.equal(false);
-      expect(await browser.execute(() => (window as any).__ikeStayed)).to.equal(true);
+      // on Windows a request comes before the navigation is over: only a page that ran ends the wait early
+      await until(path, 3000, () => mainRan().some((r) => r.startsWith(`${path} `)) || (!windows && asked.includes(path))).catch(() => {});
+      expect(mainRan(), "an outside page ran in the app's web view").to.deep.equal([]);
+      if (!windows) expect(mainAsked(), "the app's web view asked the outside site").to.deep.equal([]);
+      await unmoved();
     };
 
     // a click made this way does follow an SVG link: one to a place in the same page moves there
     await clickSvgLink("#ike-svg");
     await until("the SVG link in the same page to be followed", 5000, () => browser.execute(() => location.hash === "#ike-svg"));
-    await browser.execute(() => {
+    home = await browser.execute(() => {
       history.replaceState(null, "", location.pathname);
       (window as any).__ikeStayed = true;
+      return location.href;
     });
 
     await browser.execute((url: string) => {
@@ -219,13 +241,19 @@ describe("ikeTerm keeps its own address to itself (IKE-345)", function () {
     await stays("/main-location");
     await clickSvgLink(`${outside}/main-svg`);
     await stays("/main-svg");
-    expect(await invoke(browser, "host_status"), "the app still answers").to.be.an("object");
 
-    // the same site is within reach of this app: a browser tab gets its page
-    await visit(`${outside}/command.html`, `${outside}/command.html#done`);
-    expect(asked, "a browser tab reaches the outside site").to.include("/command.html");
+    // the witness works: the same page in a browser tab, at a path of its own, does report that it ran
+    await visit(`${outside}/main-control`, `${outside}/main-control#done`);
+    expect(ran(), "a page that runs reports it").to.include("/main-control top=true");
+
     // and nothing came late from the app's own web view
-    expect(asked.filter((p) => p.startsWith("/main-"))).to.deep.equal([]);
-    expect(await browser.execute(() => (window as any).__ikeStayed)).to.equal(true);
+    expect(mainRan(), "an outside page ran in the app's web view").to.deep.equal([]);
+    // WebView2 may send the GET of a navigation the rule cancels (wry 0.57.0, webview2/mod.rs:741, SetCancel). Microsoft, on
+    // ICoreWebView2NavigationStartingEventArgs::Cancel: "the content of the current page is intact. For performance reasons,
+    // GET HTTP requests may happen, while the host is responding." So there a request alone does not prove the page left.
+    if (windows) console.log(`      asked for by cancelled navigations: ${JSON.stringify(mainAsked())}`);
+    else expect(mainAsked(), "the app's web view asked the outside site").to.deep.equal([]);
+    await unmoved();
+    expect(await invoke(browser, "host_status"), "the app still answers").to.be.an("object");
   });
 });
