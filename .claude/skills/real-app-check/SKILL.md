@@ -16,7 +16,7 @@ Tests in `e2e/` run the web layer against mocks. `e2e-real/` and the Dev app run
 
 ## e2e-real
 
-Mocha runs `e2e-real/*.spec.ts` (`.mocharc.json`). It needs `APP_BINARY_PATH` set to a debug build with the embedded WebDriver (cargo feature `webdriver`; never in a release). Run one spec, one worker: `APP_BINARY_PATH=<binary> npx mocha e2e-real/<file>.spec.ts`. Never fake an account or key to make a test pass. Any `claude` call in a test uses `--model claude-haiku-5-5`.
+Mocha runs `e2e-real/*.spec.ts` (`.mocharc.json`). It needs `APP_BINARY_PATH` set to a debug build with the embedded WebDriver (cargo feature `webdriver`; never in a release). Run one spec: `HOME=$(mktemp -d) APP_BINARY_PATH=<binary> npx mocha --no-config --node-option experimental-strip-types --timeout 180000 --exit e2e-real/<file>.spec.ts`. Without `--no-config` the file is added to the whole set and every spec runs. Never fake an account or key to make a test pass. Any `claude` call in a test uses `--model claude-haiku-5-5`.
 
 ## CI
 

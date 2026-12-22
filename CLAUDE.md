@@ -89,7 +89,7 @@ The EM consults the advisor before a design, before a commit and before closing 
 | Format | `npx prettier --check <files>` read through `rtk proxy` (plain `rtk` hides the warning); `npm run lint` |
 | Agent set | `node scripts/agents.check.mjs` (agents, skills, rules, workflows, team table) |
 | Docs | `node scripts/frd.mjs --check`; `node --experimental-strip-types scripts/design.mjs --check` (skill `docs-sync`) |
-| Real app | `APP_BINARY_PATH=<debug binary> npx mocha e2e-real/<file>.spec.ts`; Dev app for manual checks (`npm run dev:relaunch`); back up `~/.iketerm-dev` first (skill `real-app-check`) |
+| Real app | `APP_BINARY_PATH=<debug binary> npx mocha --no-config --node-option experimental-strip-types --timeout 180000 --exit e2e-real/<file>.spec.ts` (without `--no-config` it runs every spec); Dev app for manual checks (`npm run dev:relaunch`); back up `~/.iketerm-dev` first (skill `real-app-check`) |
 
 Say which suites were not run. `npm run check` and the full e2e run belong to CI.
 
