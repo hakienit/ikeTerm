@@ -868,14 +868,16 @@ fn a_page_of_200_typed_viec_fits_one_frame_and_reads_each_distinct_target_once()
     assert_eq!(agent_states, 100);
     let reads = |table: &str| seen.iter().filter(|q| q.contains(&format!("FROM {table}"))).count();
     assert_eq!((reads("agent_defs"), reads("teams")), (1, 1), "each distinct target is read once, not once for each Việc: {seen:?}");
-    // a page that IS cut: 120 newer Việc of 12 KB each (a long label each, written by the store; the order of rows made in the same second is by id, so they are mixed in with the older ones) fill the 512 KiB of a page before its 200 rows, and the
-    // `next` of the cut continues it with the rows left, each target read once on each page
+    // then pages that ARE cut: 120 Việc of 12 KB each (a long label each, written by the store) fill the 512 KiB of a page before its 200 rows.
+    // They are dated before the 200 (rows of the same second are ordered by their random id), so page 1 is always a full page that is not cut
+    // and gives no `next` although rows follow
     set_agent_state(&r, &long_id, "available");
     for i in 0..120 {
         let target = if i % 2 == 0 { tgt(AssigneeKind::Agent, &long_id) } else { tgt(AssigneeKind::Team, &team.id) };
         let n = NewItem { title: format!("big{i}"), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: ItemStatus::Todo, parent: None, priority: 0, labels: vec!["x".repeat(12_000)], assignee: None, source: None, repo: None, target: Some(target) };
         r.t.store.item_create(&n, "desktop", &fp, &k).unwrap();
     }
+    assert_eq!(r.t.store.conn_for_tests().execute("UPDATE work_items SET updated_at = '2000-01-01T00:00:00Z' WHERE title LIKE 'big%'", []).unwrap(), 120);
     set_agent_state(&r, &long_id, "terminated");
     let page_of = |before: Option<String>| {
         r.t.store.conn_for_tests().trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(trace::record));
@@ -885,7 +887,7 @@ fn a_page_of_200_typed_viec_fits_one_frame_and_reads_each_distinct_target_once()
         r.t.store.conn_for_tests().trace_v2(TraceEventCodes::empty(), None);
         (page.unwrap(), seen)
     };
-    // follow the cursor until the rows are all read: each page is cut by size, fits a frame and reads each distinct target once
+    // read on as the app does until the rows are all read: each page fits a frame and reads each distinct target once
     let mut pages: Vec<(Vec<WorkItem>, Option<String>)> = vec![];
     let mut before = None;
     loop {
@@ -898,18 +900,20 @@ fn a_page_of_200_typed_viec_fits_one_frame_and_reads_each_distinct_target_once()
         if let Some(n) = &next {
             assert_eq!(page.last().map(|i| &i.id), Some(n), "the cursor is the last row");
         }
-        before = next.clone();
+        // the app's rule (`pageNext`, src/lib/viecPoll.ts): `next` is given only for a cut page, and a full page goes on from its last row
+        before = next.clone().or_else(|| page.last().filter(|_| page.len() == 200).map(|i| i.id.clone()));
         pages.push((page, next));
         if before.is_none() {
             break;
         }
     }
-    assert!(pages.len() >= 2 && pages[0].0.len() < 200, "the first page is cut: {} pages", pages.len());
     let (first, rest): (Vec<WorkItem>, Vec<WorkItem>) = (pages[0].0.clone(), pages[1..].iter().flat_map(|p| p.0.clone()).collect());
     let mut ids: Vec<&str> = first.iter().chain(rest.iter()).map(|i| i.id.as_str()).collect();
     ids.sort_unstable();
     ids.dedup();
     assert_eq!((ids.len(), first.len() + rest.len()), (320, 320), "no row twice and none skipped between the pages");
+    assert_eq!((pages[0].0.len(), &pages[0].1), (200, &None), "a full page that is not cut");
+    assert!(pages[1].0.len() < 200 && pages[1].1.is_some(), "the page after it is cut");
     assert!(first.iter().chain(rest.iter()).all(|i| i.assignee_target.as_ref().is_some_and(|t| t.state == Some(MemberState::Terminated) || t.kind == Some(AssigneeKind::Team))));
 }
 
