@@ -115,7 +115,9 @@ What hardened runtime would touch. These are expectations, not verified:
     4. Its `codesign -dv` shows no `runtime` flag.
 
     Any failure stops before anything is published.
-  - **New check file.** `scripts/release-signing.check.sh` (new, EM; not a case of the untracked `release.check.sh`). It runs `release.sh` with stand-ins for `security`, `codesign`, `npm`, `gh`, `git` and `tar`, in a temporary HOME, and checks:
+  - **What is checked is what is published** (security review of commit 2). Right after the build, the tar.gz, its `.sig` and the DMG are copied into the private `$out` folder. The gate, `latest.json` and `gh release create` read only those copies, so another build in the same checkout, during the wait for Windows, changes nothing.
+  - **No xtrace.** `bash -x` would print the updater key, so the script refuses it.
+  - **New check file.** `scripts/release-signing.check.sh` (new, EM; not a case of the untracked `release.check.sh`). It runs a copy of `release.sh` in a temporary repo and HOME, with stand-ins for `npm`, `gh`, `git`, `security` and `codesign` (`tar` is the real one). `release.sh` takes no override for `/usr/bin/security` and `/usr/bin/codesign`: the check rewrites the two paths in its copy. CI runs it on macOS. It checks that a good build is published, with the files that were checked, and:
     - (a) no match: exit non-zero, and no `npm` and no `gh` call;
     - (b) the npm environment holds `APPLE_SIGNING_IDENTITY=<pinned SHA-1>` and none of the unset `APPLE_*` names;
     - (c) a `codesign` stand-in that fails verify, shows `cdhash`, shows another hash or shows `runtime` leads to no `gh release create`;
@@ -225,10 +227,20 @@ Still open for the release gate: whether Tauri signs before it makes the tar.gz.
 | AC1 | Pass: app and inner `iketerm-host` show `Authority=ikeTerm Local Signing`. |
 | AC2 | Pass after each of three builds. |
 | AC3 | Pass: the DR is byte-identical across three builds while the CDHash changed each time (`fcd59746`, `ba3b3f8c`, `9f620cb9`). |
-| AC5 | Pass. The second build still prompted: tccd showed the stored grant was the pre-signing ad hoc `cdhash H"4436a25d…"`, so the grant had never been made under the new DR. The PM allowed it (13:16). After the third build, tccd granted Documents to `zsh` and `git` under `vn.ikeha.iketerm.dev` (`authValue=2`), with no prompt and no "Failed to match". |
-| AC7 | Partly: `flags=0x0(none)`, the webview loads, the host runs (`mode: host`, not lost). No terminal command was driven by the EM; the PM's `ls ~/Documents` ran in the Dev terminal. |
-| AC6 | Not run (claude in the signed Dev app). |
-| AC8 | Not run (fenced run signing). The EM's own shell, outside any fence, reads the certificate's SHA-1 from the login keychain; signing from it was not tried. |
-| AC4, AC9, AC10 | Commit 2 and CI. |
+| AC5 | Pass. The second build still prompted: tccd showed the stored grant was the pre-signing ad hoc `cdhash H"4436a25d…"`, so the grant had never been made under the new DR. The PM allowed it (13:16, under build `ba3b3f8c`). Under the third build (`9f620cb9`), run from `/Applications`, `ls ~/Documents` in a Dev terminal session worked: `authValue=2`, no prompt, no "Failed to match". |
+| AC6 | Pass, with a gap. `claude --model claude-haiku-5-5 -p` in a Dev terminal session answered, so it is logged in, with no keychain dialog. The CLI also printed: "this sign-in can end at any time from now until 2026-12-23" (the date of the login itself, not an effect of the signature). Audit verify `ok` (52 rows) after each signed build; none was taken before the first one. |
+| AC7 | Pass: `flags=0x0(none)`, a terminal session runs commands, the web view answers, the host runs (`mode: host`, not lost). |
+| AC8 | Pass. In a fenced headless run (haiku), `codesign --sign <SHA-1>` on a copy of `/usr/bin/true` answers `no identity found` and `security find-certificate` sees 0 certificates. Control: the same script in an unfenced Dev terminal signs without a dialog and sees 1. Risk 1 stands for every unfenced process of the user. |
+| AC4 | Pass with stand-ins: `release-signing.check.sh`, cases (a) to (d). Each of 17 single rules removed from `release.sh` in turn makes it fail. The real gate has not run: that takes a release. |
+| AC9 | `git grep APPLE_SIGNING_IDENTITY src-tauri .github` returns nothing. The `ci` run of `e60ba153` (the config key) is green on the three systems. `real-app-e2e` was not run for this step. |
+| AC10 | Pass: script reviewed, the search returns nothing, Export is disabled (the PM's word). |
 
-Audit verify: `ok` (52 rows) after the second and third builds; none was taken before the first. Screen Recording still names the old ad hoc requirement (expected: per-session grants only, D8). The PM confirmed the private key's Export is disabled.
+The first check of the third build ran on the copy in the build folder: `open -a` by name had opened that one (same CDHash). `dev-relaunch.sh` now opens `/Applications/ikeTerm Dev.app` by path and stops both copies; AC5 to AC8 above were run on the `/Applications` copy. The unsigned branch of the script was not run.
+
+Screen Recording still names the old ad hoc requirement (expected: per-session grants only, D8). The PM confirmed the private key's Export is disabled.
+
+## 9. Left open after commit 2
+
+- Whether Tauri signs before it makes the tar.gz: the gate answers it at the next release, and stops it if not.
+- The DMG (risk 7) and the certificate of the inner `iketerm-host` in the release: checked by hand after the first signed release (skill `release`). `--deep` proves that the inner binary's signature is valid, not that it is ours.
+- **H6 (IKE-290).** Its uncommitted `scripts/release.check.sh` stops at its AC1 with this commit: its `security` stand-in does not answer `find-certificate`, so the certificate probe ends the run before `npm`. It needs that answer, and the same path rewrite, when H6 is committed.

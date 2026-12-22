@@ -14,6 +14,7 @@ A release is public and cannot be taken back cleanly. Run it only when the PM as
 3. The `ci` run of that exact commit has passed on all three platforms. The script takes `iketerm-host` for macOS, Linux and Windows from that run and refuses without it.
 4. Store steps ship together: `node scripts/release-steps.check.mjs` must print `ok`. Two pairs: no release holds store step 29 without step 30 (the PM's rule of 2026-12-12, floor 30), and none holds the `agent_defs` table (V2-1) without the `executions.agent_version` column (V2-2). The check keys on the SQL, not on a step number. Run it before `release.sh`. It is a standalone script (not yet wired into `release.sh`: H6 owns that file).
 5. Working tree clean. The signing key exists at `~/.tauri/iketerm.key` (or `TAURI_SIGNING_PRIVATE_KEY_PATH`). Never print it.
+6. macOS signing (IKE-356): the certificate "ikeTerm Local Signing" pinned in `scripts/mac-signing.sha1` is in the login keychain, else `release.sh` stops at once. It also stops with `not published: ...` when the app in the update archive is not signed with it. Never work around either stop, and never make a second certificate: every user would have to grant macOS permissions again. The gate does not read the DMG: after a release, mount it and run `codesign --verify --deep --strict` on its app.
 
 ## Run
 

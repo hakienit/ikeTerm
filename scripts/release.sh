@@ -8,17 +8,34 @@
 # `--add-windows` adds the Windows build to a release that has only macOS (same version, same commit).
 # iketerm-host (the host alone, for a remote machine) is taken from the ci run of the same commit (job host-binary) for macOS, Linux and
 # Windows, so that run must have passed.
+# The macOS app is signed with the certificate whose SHA-1 is in scripts/mac-signing.sha1 (made by scripts/mac-signing-cert.sh, IKE-356), and
+# the app inside the update archive is checked before anything is published (docs/macos-signing-spec.md, D4).
 set -euo pipefail
+case $- in *x*) echo "refusing to run with xtrace on: it would print the updater key" >&2; exit 1 ;; esac
 cd "$(dirname "$0")/.."
 
 key="${TAURI_SIGNING_PRIVATE_KEY_PATH:-$HOME/.tauri/iketerm.key}"
+add_windows=${1:-}
+
+# Fail closed, before any git or gh call: without the pinned certificate there is no release, since an unsigned one makes every user grant
+# macOS permissions again. --add-windows builds nothing here. `find-certificate -a` exits 0 with no match, so its SHA-1 lines are read.
+if [ "$add_windows" != "--add-windows" ]; then
+  pin=$(tr -d '[:space:]' <scripts/mac-signing.sha1 | tr 'a-f' 'A-F')
+  [[ "$pin" =~ ^[0-9A-F]{40}$ ]] || { echo "scripts/mac-signing.sha1 does not hold a SHA-1" >&2; exit 1; }
+  certs=$(/usr/bin/security find-certificate -a -c "ikeTerm Local Signing" -Z "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null \
+    | awk '/^SHA-1/ {print toupper($3)}') || certs=
+  grep -qx "$pin" <<<"$certs" || {
+    echo "the signing certificate \"ikeTerm Local Signing\" ($pin) is not in the login keychain: no release without it" >&2
+    exit 1
+  }
+fi
+
 version=$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
 repo=hakienit/ikeTerm-releases
 code=hakienit/ikeTerm
 bundle=src-tauri/target/release/bundle/macos
 out=$(mktemp -d)
 commit=$(git rev-parse HEAD)
-add_windows=${1:-}
 
 [[ "$version" =~ ^0\.0\.([1-9][0-9]?)$ ]] || { echo "version $version is not 0.0.N (N 1-99)"; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "commit your changes first"; exit 1; }
@@ -51,7 +68,29 @@ run=$(gh run list --repo "$code" --workflow windows-build.yml --limit 1 --json d
 
 if [ "$add_windows" != "--add-windows" ]; then
   export PATH="$HOME/.cargo/bin:$PATH"
-  TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" npm run tauri build
+  # The updater key stays a shell assignment: as an argument of `env` it would show in `ps`. Only the public SHA-1 is an argument.
+  TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+    env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID -u APPLE_API_ISSUER \
+    -u APPLE_API_KEY -u APPLE_API_KEY_PATH APPLE_SIGNING_IDENTITY="$pin" npm run tauri build
+
+  # What is checked is what is published: from here on only the copies in $out (private to this user, mktemp -d) are read, so another build in
+  # this checkout, while Windows is waited for, changes nothing.
+  cp "$bundle/ikeTerm.app.tar.gz" "$bundle/ikeTerm.app.tar.gz.sig" src-tauri/target/release/bundle/dmg/ikeTerm_"$version"_*.dmg "$out/"
+  bundle=$out
+
+  # The gate: the app an update installs is the one inside the archive, so that one is checked.
+  unsigned() { echo "not published: $1" >&2; exit 1; }
+  mkdir "$out/gate"
+  tar -xzf "$bundle/ikeTerm.app.tar.gz" -C "$out/gate"
+  app="$out/gate/ikeTerm.app"
+  /usr/bin/codesign --verify --deep --strict "$app" || unsigned "the signature of the app in the archive does not verify"
+  dr=$(/usr/bin/codesign -d -r- "$app" 2>&1) || unsigned "the requirement of the app cannot be read"
+  if ! grep -q 'identifier "vn.ikeha.iketerm"' <<<"$dr" || ! grep -qi "H\"$pin\"" <<<"$dr" || grep -q cdhash <<<"$dr"; then
+    unsigned "macOS would not know the app by its id and the pinned certificate: $dr"
+  fi
+  flags=$(/usr/bin/codesign -dv "$app" 2>&1 | grep -oE 'flags=[^ ]*') || unsigned "the signature flags of the app cannot be read"
+  case $flags in *runtime*) unsigned "the app has the hardened runtime ($flags)" ;; esac
+  rm -rf "$out/gate"
 fi
 
 gh run watch "$run" --repo "$code" --exit-status >/dev/null
@@ -86,7 +125,7 @@ if [ "$add_windows" = "--add-windows" ]; then
   gh release upload "v$version" "$exe" "$out/latest.json" "${hosts[@]}" --repo "$repo" --clobber
   gh release edit "v$version" --repo "$repo" --notes "$notes"
 else
-  dmg=$(ls src-tauri/target/release/bundle/dmg/ikeTerm_"$version"_*.dmg)
+  dmg=$(ls "$out"/ikeTerm_"$version"_*.dmg)
   gh release create "v$version" "$dmg" "$bundle/ikeTerm.app.tar.gz" "$bundle/ikeTerm.app.tar.gz.sig" "$exe" "$out/latest.json" "${hosts[@]}" \
     --repo "$repo" --title "v$version" --notes "$notes"
 fi

@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Check of the macOS signing gate in scripts/release.sh (IKE-356, docs/macos-signing-spec.md D4, AC4). macOS only, like the script.
+# A copy of release.sh runs in a temporary repo and HOME, with stand-ins for git, gh, npm and sleep on PATH. release.sh names security and
+# codesign by absolute path and takes no override, so the copy has those two paths replaced here. Nothing touches the real keychain, GitHub,
+# a real key or this repo's build folder.
+set -euo pipefail
+src=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+pin=0123456789ABCDEF0123456789ABCDEF01234567
+other=FEDCBA9876543210FEDCBA9876543210FEDCBA98
+mkdir -p "$t/bin" "$t/rec" "$t/tmp" "$t/home" "$t/repo/scripts" "$t/repo/src-tauri"
+printf 'FAKEKEY-not-a-key' >"$t/home/key"
+printf '{"version": "0.0.42"}' >"$t/repo/src-tauri/tauri.conf.json"
+# lower case with a newline: the comparison must not depend on either
+printf '%s\n' "$pin" | tr 'A-F' 'a-f' >"$t/repo/scripts/mac-signing.sha1"
+for tool in security codesign; do
+  grep -q "/usr/bin/$tool" "$src/release.sh" || { echo "FAIL: release.sh does not call /usr/bin/$tool"; exit 1; }
+done
+sed -e "s#/usr/bin/security#$t/bin/security#g" -e "s#/usr/bin/codesign#$t/bin/codesign#g" "$src/release.sh" >"$t/repo/scripts/release.sh"
+
+# Every stand-in records its arguments in $T/rec; npm also its environment.
+mk() {
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$T/rec/%s"\n%s\n' "$1" "$2" >"$t/bin/$1"
+  chmod +x "$t/bin/$1"
+}
+mk git 'case "$1" in rev-parse) echo abc123 ;; esac'
+mk sleep ''
+mk env 'exec /usr/bin/env "$@"'
+mk mktemp 'exec /usr/bin/mktemp -d "$T/tmp/XXXXXX"' # macOS puts `mktemp -d` in the user's temp folder whatever TMPDIR says
+mk gh 'case "$1 $2" in
+  "release view") [ "$RELEASED" = yes ]; exit ;;
+  "run list") echo 4242 ;;
+  "run watch") # another build in the same checkout, after the gate
+    b=src-tauri/target/release/bundle
+    [ ! -d "$b" ] || for f in "$b"/macos/ikeTerm.app.tar.gz "$b"/macos/ikeTerm.app.tar.gz.sig "$b"/dmg/*.dmg; do echo swapped >"$f"; done ;;
+  "release create") for a in "$@"; do [ ! -f "$a" ] || cat "$a" >>"$T/rec/assets"; done ;;
+  "run download")
+    d=; p=; for a in "$@"; do [ "$p" = --dir ] && d=$a; p=$a; done
+    mkdir -p "$d"; : >"$d/iketerm-host"; : >"$d/ikeTerm_0.0.42_x64-setup.exe"; echo sig >"$d/ikeTerm_0.0.42_x64-setup.exe.sig" ;;
+  "release download")
+    d=; p=; for a in "$@"; do [ "$p" = --dir ] && d=$a; p=$a; done
+    echo "{\"platforms\": {}}" >"$d/latest.json" ;;
+esac'
+# As the real one: exit 0 with no line when nothing matches. It also answers a find-generic-password call (the updater key password, IKE-290).
+mk security 'case "$1" in
+  find-certificate)
+    [ "${@: -1}" = "$HOME/Library/Keychains/login.keychain-db" ] || { echo "not the login keychain" >&2; exit 1; }
+    [ -z "$CERT" ] || echo "SHA-1 hash: $CERT" ;;
+  *) echo not-a-password ;;
+esac'
+mk npm '/usr/bin/env >"$T/rec/npm.env"
+b=src-tauri/target/release/bundle; mkdir -p "$b/macos/ikeTerm.app/Contents" "$b/dmg"
+echo app >"$b/macos/ikeTerm.app/Contents/marker"
+tar -czf "$b/macos/ikeTerm.app.tar.gz" -C "$b/macos" ikeTerm.app; echo sig >"$b/macos/ikeTerm.app.tar.gz.sig"
+rm "$b/macos/ikeTerm.app/Contents/marker" # so only the app from the archive passes the codesign stand-in
+: >"$b/dmg/ikeTerm_0.0.42_aarch64.dmg"'
+mk codesign 'app="${@: -1}"
+[ -f "$app/Contents/marker" ] || { echo "no app at $app" >&2; exit 1; }
+case "$*" in
+  "--verify --deep --strict "*) [ "$SIGN" != broken ] ;;
+  *-r-*) case $SIGN in
+      adhoc) echo "designated => cdhash H\"$OTHER\"" ;;
+      cdhash) echo "designated => identifier \"vn.ikeha.iketerm\" and certificate leaf = H\"$PIN\" or cdhash H\"$OTHER\"" ;;
+      other) echo "designated => identifier \"vn.ikeha.iketerm\" and certificate leaf = H\"$OTHER\"" ;;
+      dev) echo "designated => identifier \"vn.ikeha.iketerm.dev\" and certificate leaf = H\"$PIN\"" ;;
+      *) echo "designated => identifier \"vn.ikeha.iketerm\" and certificate leaf = H\"$(echo "$PIN" | tr A-F a-f)\"" ;;
+    esac ;;
+  *-dv*) [ "$SIGN" = noflags ] && exit 0
+    [ "$SIGN" = runtime ] && f="0x10000(runtime)" || f="0x0(none)"
+    echo "CodeDirectory v=20400 size=1 flags=$f hashes=1+2 location=embedded" >&2 ;;
+esac'
+
+fail() { echo "FAIL: $*"; echo "--- release.sh output:"; cat "$t/out"; exit 1; }
+called() { [ -e "$t/rec/$1" ]; }
+published() { grep -q '^release create' "$t/rec/gh" 2>/dev/null; }
+# run <certificate in the keychain> <how the built app is signed> [release.sh arguments]: every APPLE_* name release.sh must drop is set.
+run() {
+  local cert=$1 sign=$2 released=no
+  shift 2
+  [ "${1:-}" != --add-windows ] || released=yes
+  rm -rf "$t"/rec/* "$t/repo/src-tauri/target"
+  rc=0
+  env HOME="$t/home" T="$t" PATH="$t/bin:$PATH" CERT="$cert" SIGN="$sign" PIN="$pin" OTHER="$other" RELEASED="$released" \
+    TAURI_SIGNING_PRIVATE_KEY_PATH="$t/home/key" APPLE_SIGNING_IDENTITY=stray APPLE_CERTIFICATE=stray APPLE_CERTIFICATE_PASSWORD=stray \
+    APPLE_ID=stray APPLE_PASSWORD=stray APPLE_TEAM_ID=stray APPLE_API_ISSUER=stray APPLE_API_KEY=stray APPLE_API_KEY_PATH=stray \
+    bash ${trace:-} "$t/repo/scripts/release.sh" "$@" >"$t/out" 2>&1 || rc=$?
+}
+
+# A good build is published: without this, the cases below could pass because the script never gets that far.
+run "$pin" good
+[ "$rc" = 0 ] && published || fail "a correctly signed build must be published (exit $rc)"
+! grep -aq swapped "$t/rec/assets" || fail "the published files are not the ones that were checked"
+echo "ok: a correctly signed build is published, with the files that were checked"
+
+# (a) no certificate, or another one of the same name: stop before any git, gh or npm call.
+for cert in "" "$other"; do
+  run "$cert" good
+  [ "$rc" -ne 0 ] || fail "certificate '$cert': must exit non-zero"
+  called security || fail "certificate '$cert': the keychain was not asked"
+  for n in git gh npm; do ! called "$n" || fail "certificate '$cert': $n was called"; done
+done
+: >"$t/repo/scripts/mac-signing.sha1"
+run "" good
+[ "$rc" -ne 0 ] && ! called npm || fail "an empty scripts/mac-signing.sha1 must stop the release"
+printf '%s\n' "$pin" | tr 'A-F' 'a-f' >"$t/repo/scripts/mac-signing.sha1"
+echo "ok: (a) without the pinned certificate nothing is built or published"
+
+# (b) the build gets the pinned identity and no other APPLE_ variable; the updater key is on no command line.
+run "$pin" good
+[ "$(grep '^APPLE_' "$t/rec/npm.env")" = "APPLE_SIGNING_IDENTITY=$pin" ] || fail "the build's APPLE_ variables: $(grep '^APPLE_' "$t/rec/npm.env")"
+grep -qx 'TAURI_SIGNING_PRIVATE_KEY=FAKEKEY-not-a-key' "$t/rec/npm.env" || fail "the build does not get the updater key"
+leaks=$(grep -rlF --exclude=npm.env FAKEKEY "$t/rec" "$t/out" || true)
+[ -z "$leaks" ] || fail "the updater key is on a command line or in the output: $leaks"
+trace=-x run "$pin" good
+[ "$rc" -ne 0 ] && ! grep -q FAKEKEY "$t/out" || fail "xtrace must be refused: it prints the updater key"
+echo "ok: (b) the build signs with the pinned identity only"
+
+# (c) a build that is broken, ad hoc, signed by another certificate, another app, hardened or unreadable is not published.
+for sign in broken adhoc cdhash other dev runtime noflags; do
+  run "$pin" "$sign"
+  called npm && called codesign || fail "$sign: the gate was not reached"
+  [ "$rc" -ne 0 ] || fail "$sign: must exit non-zero"
+  ! published || fail "$sign: was published"
+  grep -q '^not published: ' "$t/out" || fail "$sign: stopped for another reason"
+done
+echo "ok: (c) a badly signed build is not published"
+
+# (d) --add-windows builds nothing here, so it asks neither the keychain nor codesign.
+run "" broken --add-windows
+[ "$rc" = 0 ] && grep -q '^release upload' "$t/rec/gh" || fail "--add-windows must work without the certificate (exit $rc)"
+for n in security codesign npm; do ! called "$n" || fail "--add-windows called $n"; done
+echo "ok: (d) --add-windows asks neither the keychain nor codesign"
+echo "release-signing.check: all ok"
