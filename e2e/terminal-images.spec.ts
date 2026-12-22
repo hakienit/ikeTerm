@@ -866,6 +866,8 @@ test("with the setting off a picture draws nothing and says it is off", async ({
   await feed(page, id, "\u001b[2J\u001b[H");
   await draw(page, id, fx.iipCells(small, 10, 4));
   expect(await heldCount(page, id)).toBe(1);
+  // IKE-357: held is the addon's own count; the picture must also be PAINTED on the layer of the tab that stayed open through off and on
+  await expect.poll(() => layer(page, id, g, { c0: 0, r0: 0, c1: 10, r1: 4 }).then((l) => l.inside), { timeout: READY }).toBeGreaterThan(0);
   // off and on again: the veto of the new addon is still first, so a picture wider than the pane is refused, not drawn
   await setImages(page, false);
   await setImages(page, true);
