@@ -206,3 +206,29 @@ Windows and Linux: no change. `tauri.macos.conf.json` is read on macOS only, and
   - checked with `security dump-trust-settings`.
 - **Q3. Hardened runtime:** off now (D3). Turning it on is its own step, with an entitlements test.
 - **Lasting grants (security M2):** proceed. Risk 2 is recorded; the PM grants Accessibility and Screen Recording per session only. The `screencapture` criterion is moved to IKE-359.
+
+## 8. Results of commit 1 (Dev, 2026-12-22)
+
+The PM ran `scripts/mac-signing-cert.sh` in Terminal (self-test: codesign accepts the identity; Q2 trust not needed) and the first signed `dev:relaunch`. The EM ran the second and third.
+
+Section 2 list, answered by the Dev build:
+1. Tauri signs a `--debug` build with `APPLE_SIGNING_IDENTITY=<SHA-1>`. D2's fallback is not needed.
+2. It signs `Contents/MacOS/iketerm-host` too (`Authority=ikeTerm Local Signing`).
+3. The SHA-1 identity passes through.
+4. The seal holds: `codesign --verify --deep --strict` exits 0 after each build.
+5. DR: `identifier "vn.ikeha.iketerm.dev" and certificate leaf = H"36d954f52306f5774edf0f7dbb03f0f96129a256"`.
+
+Still open for the release gate: whether Tauri signs before it makes the tar.gz.
+
+| AC | Result |
+| -- | ------ |
+| AC1 | Pass: app and inner `iketerm-host` show `Authority=ikeTerm Local Signing`. |
+| AC2 | Pass after each of three builds. |
+| AC3 | Pass: the DR is byte-identical across three builds while the CDHash changed each time (`fcd59746`, `ba3b3f8c`, `9f620cb9`). |
+| AC5 | Pass. The second build still prompted: tccd showed the stored grant was the pre-signing ad hoc `cdhash H"4436a25d…"`, so the grant had never been made under the new DR. The PM allowed it (13:16). After the third build, tccd granted Documents to `zsh` and `git` under `vn.ikeha.iketerm.dev` (`authValue=2`), with no prompt and no "Failed to match". |
+| AC7 | Partly: `flags=0x0(none)`, the webview loads, the host runs (`mode: host`, not lost). No terminal command was driven by the EM; the PM's `ls ~/Documents` ran in the Dev terminal. |
+| AC6 | Not run (claude in the signed Dev app). |
+| AC8 | Not run (fenced run signing). The EM's own shell, outside any fence, reads the certificate's SHA-1 from the login keychain; signing from it was not tried. |
+| AC4, AC9, AC10 | Commit 2 and CI. |
+
+Audit verify: `ok` (52 rows) after the second and third builds; none was taken before the first. Screen Recording still names the old ad hoc requirement (expected: per-session grants only, D8). The PM confirmed the private key's Export is disabled.
