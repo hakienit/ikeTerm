@@ -315,7 +315,11 @@ export function TerminalView({
     // before Caps Lock's keyup; xterm still sees a key held and drops that text, so "Việt" arrived as "iệt".
     let sent = false;
     term.textarea!.addEventListener("keydown", () => (sent = false), true);
-    const send = (data: string) => invoke("pty_write", { id, data }).catch(console.error);
+    // Each write is a request of its own, and requests made at the same moment need not arrive in the order made (seen on Windows),
+    // so the next one is made when the one before has answered. Never joined: Claude Code takes "text + Enter" in one write as a paste.
+    // What still waits when the view goes is dropped: the id may soon belong to a new session.
+    let sending: Promise<unknown> = Promise.resolve();
+    const send = (data: string) => (sending = sending.then(() => (disposed ? undefined : invoke("pty_write", { id, data }))).catch(console.error));
     const input = term.onData((data) => {
       sent = true;
       // oxlint-disable-next-line no-control-regex -- a control key (Enter, Esc, arrows) ends the tracked word

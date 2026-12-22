@@ -369,3 +369,51 @@ test("a session cannot be resumed by hand before the last run's tabs are back", 
   await openPastSession(page);
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).at(-1)?.args.command).toContain("claude-s1");
 });
+
+/** Holds the answer of the first `pty_write` until `__answer()`; with `fails` that answer is an error. */
+async function holdFirstWrite(page: Page, fails = false) {
+  await page.evaluate((fails) => {
+    const w = window as any;
+    const real = w.__TAURI_INTERNALS__.invoke;
+    let held = false;
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: unknown, options: unknown) => {
+      const out = await real(cmd, args, options);
+      if (cmd !== "pty_write" || held) return out;
+      held = true;
+      await new Promise<void>((r) => (w.__answer = r));
+      if (fails) throw "no answer";
+      return out;
+    };
+  }, fails);
+}
+const written = async (page: Page) => (await callsTo(page, "pty_write")).map((c) => c.args.data);
+const answer = (page: Page) => page.evaluate(() => (window as any).__answer());
+
+async function typingBoot(page: Page, fails = false) {
+  await boot(page, saved("tab-live") as Fake);
+  await page.clock.resume();
+  await expect.poll(() => count(page, "pty_attach")).toBe(1);
+  await holdFirstWrite(page, fails);
+  await page.locator(".xterm-helper-textarea").first().focus();
+  await page.keyboard.type("abc");
+}
+
+for (const [how, fails] of [
+  ["answers", false],
+  ["fails", true],
+] as const)
+  test(`typed keys are written one at a time in the order typed, also when the first write ${how}`, async ({ page }) => {
+    await typingBoot(page, fails);
+    expect(await written(page)).toEqual(["a"]);
+    await answer(page);
+    await expect.poll(() => written(page)).toEqual(["a", "b", "c"]);
+  });
+
+test("keys still waiting when a tab closes are not written to its id", async ({ page }) => {
+  await typingBoot(page);
+  await closeTab(page);
+  await expect.poll(() => ptyOf(page, "pty_kill", "tab-live")).toBe(1);
+  await answer(page);
+  // the chain has run by the next turn of the page's loop
+  expect(await written(page)).toEqual(["a"]);
+});
