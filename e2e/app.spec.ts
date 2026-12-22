@@ -8071,11 +8071,11 @@ test("dragging a pane divider resizes the terminals once, when the drag ends", a
 });
 
 /**
- * Holds the first `browser_show` until `__slow.release()`. `done` is what the native side has finished, in order, and
+ * Holds the first `browser_show` until `__slow.release()`; with `fails` it then answers with an error. `done` is what the native side has finished, in order, and
  * `url` the page it is left on.
  */
-async function holdFirstShow(page: Page) {
-  await page.evaluate(() => {
+async function holdFirstShow(page: Page, fails = false) {
+  await page.evaluate((fails) => {
     const w = window as any;
     const real = w.__TAURI_INTERNALS__.invoke;
     let release = () => {};
@@ -8089,6 +8089,7 @@ async function holdFirstShow(page: Page) {
         // the log starts here: the port button has already navigated, which is what led to this show
         slow.done.length = 0;
         await wait;
+        if (fails) throw "no page";
       }
       const out = await real(cmd, args, options);
       if (/^browser_(show|hide|close|bounds|navigate)$/.test(cmd)) slow.done.push(cmd);
@@ -8096,13 +8097,17 @@ async function holdFirstShow(page: Page) {
       if (cmd === "browser_navigate") slow.url = out;
       return out;
     };
-  });
+  }, fails);
   await page.getByRole("button", { name: "Trình duyệt" }).click();
   const panel = page.getByRole("complementary", { name: "Trình duyệt" });
   await panel.getByRole("button", { name: ":5173" }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__slow.started)).toBe(true);
   return {
     panel,
+    go: async (url: string) => {
+      await panel.getByRole("textbox", { name: "Địa chỉ" }).fill(url);
+      await panel.getByRole("textbox", { name: "Địa chỉ" }).press("Enter");
+    },
     release: () => page.evaluate(() => (window as any).__slow.release()),
     done: () => page.evaluate(() => (window as any).__slow.done as string[]),
   };
@@ -8134,6 +8139,109 @@ test("IKE-363: a slow first show of a Browser page is not overtaken by a new add
     .toBe("browser_show");
   expect(await page.evaluate(() => (window as any).__slow.url)).toBe("http://localhost:9000/");
   await expect(address).toHaveValue("http://localhost:9000/");
+});
+
+test("IKE-364: a new address shows the page of a tab whose first show failed, unless the tab or panel is gone by then", async ({ page }) => {
+  await boot(page);
+  // the first show fails; after `__hold()` a navigate answers only at `__release()`
+  await page.evaluate(() => {
+    const w = window as any;
+    const real = w.__TAURI_INTERNALS__.invoke;
+    let failed = false;
+    let held: Promise<void> | null = null;
+    w.__hold = () => void (held = new Promise<void>((r) => (w.__release = r)));
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: unknown, options: unknown) => {
+      const out = await real(cmd, args, options);
+      if (cmd === "browser_show" && !failed) {
+        failed = true;
+        throw "no page";
+      }
+      if (cmd === "browser_navigate") await held;
+      return out;
+    };
+  });
+  await page.getByRole("button", { name: "Trình duyệt" }).click();
+  const panel = page.getByRole("complementary", { name: "Trình duyệt" });
+  await panel.getByRole("button", { name: ":5173" }).click();
+  await expect(panel.getByRole("alert")).toContainText("no page");
+
+  const address = panel.getByRole("textbox", { name: "Địa chỉ" });
+  const go = async (url: string) => {
+    await address.fill(url);
+    await address.press("Enter");
+  };
+  await go("localhost:9000");
+  await expect.poll(async () => (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("http://localhost:9000/");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+
+  const placed = () => page.evaluate(() => (window as any).__fake.calls.map((c: any) => c.cmd).findLast((c: string) => /^browser_(show|hide)$/.test(c)));
+  const hold = () => page.evaluate(() => (window as any).__hold());
+  const release = () => page.evaluate(() => (window as any).__release());
+  // switched to another page while the navigate waits: that page stays, under its own address
+  const shownUrl = async () => (await callsTo(page, "browser_show")).at(-1)?.args.url;
+  await panel.getByRole("button", { name: "Tab trình duyệt mới" }).click();
+  await go("localhost:8000");
+  await expect.poll(shownUrl).toBe("http://localhost:8000/");
+  await panel.getByRole("tab", { name: "localhost:9000" }).click();
+  await expect.poll(shownUrl).toBe("http://localhost:9000/");
+  await hold();
+  await go("localhost:9001");
+  await panel.getByRole("tab", { name: "localhost:8000" }).click();
+  await release();
+  await expect(panel.getByRole("tab", { name: "localhost:9001" })).toBeVisible();
+  await expect.poll(shownUrl).toBe("http://localhost:8000/");
+  // the panel closed while the navigate waits: the same
+  await panel.getByRole("tab", { name: "localhost:9001" }).click();
+  await expect.poll(placed).toBe("browser_show");
+  await hold();
+  await go("localhost:9002");
+  await panel.getByRole("button", { name: "Đóng trình duyệt" }).click();
+  await release();
+  await expect.poll(placed).toBe("browser_hide");
+});
+
+test("IKE-364: the app hides any Browser page left from before a reload, ahead of everything else", async ({ page }) => {
+  await installTauri(page, {});
+  await page.addInitScript(() => {
+    localStorage.setItem("iketerm.browserOpen", "1");
+    localStorage.setItem("iketerm.browserTabs", JSON.stringify({ tabs: [{ id: "t1", url: "http://localhost:5199/", title: "" }], active: "t1" }));
+  });
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "browser_show")).length).toBeGreaterThan(0);
+  expect(await page.evaluate(() => (window as any).__fake.calls.map((c: any) => c.cmd).find((c: string) => /^browser_(show|hide)$/.test(c)))).toBe(
+    "browser_hide",
+  );
+});
+
+test("IKE-364: the error of the newest address stays when an older one answers after it was typed", async ({ page }) => {
+  await boot(page);
+  const { panel, go, release } = await holdFirstShow(page);
+  await go("localhost:9000");
+  await go("javascript:alert(1)");
+  await release();
+  await expect(panel.getByRole("alert")).toContainText("only http, https and file");
+  expect(await callsTo(page, "browser_show")).toHaveLength(1);
+});
+
+test("IKE-364: a page whose first show failed is made on the newest of the addresses typed meanwhile", async ({ page }) => {
+  await boot(page);
+  const { panel, go, release } = await holdFirstShow(page, true);
+  await go("localhost:9000");
+  await go("localhost:9001");
+  await release();
+  await expect.poll(async () => (await callsTo(page, "browser_show")).map((c) => c.args.url)).toEqual(["http://localhost:9001/"]);
+  await expect(panel.getByRole("textbox", { name: "Địa chỉ" })).toHaveValue("http://localhost:9001/");
+});
+
+test("IKE-364: a newer address in one tab does not drop the answer another tab waits for", async ({ page }) => {
+  await boot(page);
+  const { panel, go, release } = await holdFirstShow(page);
+  await go("localhost:9000");
+  await panel.getByRole("button", { name: "Tab trình duyệt mới" }).click();
+  await go("localhost:8000");
+  await release();
+  await expect(panel.getByRole("tab", { name: "localhost:9000" })).toBeVisible();
+  await expect(panel.getByRole("tab", { name: "localhost:8000" })).toBeVisible();
 });
 
 test("after a crash with a Browser page open, the panel does not load that page again and says why", async ({ page }) => {

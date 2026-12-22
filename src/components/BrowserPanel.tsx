@@ -46,6 +46,8 @@ function queued<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   last = run.catch(() => {});
   return run;
 }
+// A reload of the app loses a hide that was still waiting, and the native pages outlive it.
+void queued("browser_hide").catch(() => {});
 
 /** Name of a tab: the page title, else the host or file name. */
 function tabName(t: BrowserTab) {
@@ -96,6 +98,10 @@ export function BrowserPanel({ pids, onClose }: Props) {
   const [checked, setChecked] = useState(false);
   const [crashed, setCrashed] = useState<string | null>(null);
   const covered = useOverlayOpen();
+  /** Shows the page again after a navigate, if its tab is still the one shown: its first show may have failed. */
+  const reshow = useRef<(tab: string, url: string) => void>(undefined);
+  /** How many addresses each tab was given: the answer of an older one is dropped. */
+  const asked = useRef<Record<string, number>>({});
   const ports = Object.values(useListeningPorts(pids))
     .flat()
     .filter((p, i, all) => p.port <= DEV_PORT_MAX && all.findIndex((q) => q.port === p.port) === i)
@@ -159,10 +165,13 @@ export function BrowserPanel({ pids, onClose }: Props) {
       const r = el.getBoundingClientRect();
       return { id, x: r.left, y: r.top, width: r.width, height: r.height };
     };
-    queued("browser_show", { url: active.url, ...bounds() }).then(
-      () => setError(null),
-      (e) => setError(String(e)),
-    );
+    const show = (url: string) =>
+      void queued("browser_show", { url, ...bounds() }).then(
+        () => setError(null),
+        (e) => setError(String(e)),
+      );
+    show(active.url);
+    reshow.current = (tab, url) => tab === id && show(url);
     const sync = () => void queued("browser_bounds", bounds()).catch(() => {});
     const ro = new ResizeObserver(sync);
     ro.observe(el);
@@ -175,6 +184,7 @@ export function BrowserPanel({ pids, onClose }: Props) {
       );
     }, 1000);
     return () => {
+      reshow.current = undefined;
       clearInterval(poll);
       ro.disconnect();
       window.removeEventListener("resize", sync);
@@ -187,10 +197,13 @@ export function BrowserPanel({ pids, onClose }: Props) {
     setDraft(null);
     setCrashed(null); // the note is about the page that was open when the app died; a new address is the answer to it
     const id = active.id;
+    const n = (asked.current[id] = (asked.current[id] ?? 0) + 1);
     queued<string>("browser_navigate", { id, url: input }).then(
       (url) => {
+        if (asked.current[id] !== n) return;
         setError(null);
         patch(id, { url });
+        reshow.current?.(id, url);
       },
       (e) => setError(String(e)),
     );
