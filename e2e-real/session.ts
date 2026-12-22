@@ -340,9 +340,9 @@ export async function typeLine(browser: any, text: string) {
   await browser.keys(["Enter"]);
 }
 
-/** What the first terminal printed so far, for a failure message: asks the host to send it again and collects what the page is sent. */
-export async function printed(browser: any): Promise<string> {
-  const id = (await invoke(browser, "host_status")).sessions?.[0]?.session;
+/** What a terminal (absent: the first) printed so far, for a failure message: asks the host to send it again and collects what the page is sent. */
+export async function printed(browser: any, session?: string): Promise<string> {
+  const id = session ?? (await invoke(browser, "host_status")).sessions?.[0]?.session;
   if (!id) return "(no session)";
   await browser.execute((session: string) => {
     const w = window as any;
