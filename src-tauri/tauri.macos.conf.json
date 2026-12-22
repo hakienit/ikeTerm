@@ -22,5 +22,10 @@
         }
       }
     ]
+  },
+  "bundle": {
+    "macOS": {
+      "hardenedRuntime": false
+    }
   }
 }
