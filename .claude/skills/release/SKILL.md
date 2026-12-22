@@ -18,7 +18,7 @@ A release is public and cannot be taken back cleanly. Run it only when the PM as
 
 ## Run
 
-`bash scripts/release.sh` builds and signs macOS here, builds Windows by the `windows-build` workflow on the pushed commit, writes `latest.json` for the in-app updater, and creates the release. If only macOS was published, `bash scripts/release.sh --add-windows` adds Windows to the same version and commit. Run it in the background and read the result; it takes a long time.
+`bash scripts/release.sh` builds and signs macOS here, builds Windows by the `windows-build` workflow on the pushed commit, writes `latest.json` for the in-app updater, and creates the release. If only macOS was published, `bash scripts/release.sh --add-windows` adds Windows to the same version and commit. It stops when `main` is no longer the commit named in the release notes: then Windows needs a new version. Run it in the background and read the result; it takes a long time.
 
 ## After
 
