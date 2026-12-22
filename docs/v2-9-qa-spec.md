@@ -298,6 +298,14 @@ ikeTerm Dev rebuilt from HEAD (`npm run dev:relaunch`) after a backup of `~/.ike
 - R35 partly: the layout switch is walked by Tab and switched by Space (the board shows its rows); arrows do not move inside it. The give dialog and the leave-backlog question were not reached (both agents Ended; a give is a write).
 - Not done: R36 (VoiceOver), T4 (save panel), T8 (screen recording), R21 (network share), R3 and R4 (the release app was not started on a throwaway HOME), R51 and R52 (real `claude`).
 
+### Results of class E (2026-12-22)
+
+With the PM's word: the Dev app was quit, its host stopped by pid, and `~/.iketerm-dev` moved aside whole; `e2e-real/qa/v2.qa.ts` (new; refuses to start when `~/.iketerm-dev` exists or `IKETERM_E2E_RESET` is not 1) ran on the real HOME with the webdriver debug build, one test at a time; then the test store was removed, the Dev folder moved back, and the Dev app reopened. The Dev audit chain read `ok` with no range before and after, so the Keychain key of the Dev folder was not replaced.
+
+- R51 PASS: the claude child's arguments carry `--model claude-haiku-5-5 --max-turns 2 --max-budget-usd 0.05`; the run ends `done`, the Execution `exited`, `succeeded`, cost 0.00601 USD. The Execution reports 3 turns against `--max-turns 2` (reported, not asserted, as the row says; the CLI's own turn count).
+- R52 PASS: a bound repo agent (`.claude/agents/qa-one.md` in a clone of the QA sandbox repo) runs with `--model claude-haiku-5-5`, `--agents` and `--agent qa-one`; the run ends `done`, `succeeded`, 3 turns, cost 0.00537 USD.
+- Only `claude-haiku-5-5` ran; no login, logout or credential command ran.
+
 ## 8. Defaults the analyst took, not asked
 
 - One older host (v0.0.20) stands for the floors of V2-1 to V2-5; per-step floors are proven by their Rust tests only.
