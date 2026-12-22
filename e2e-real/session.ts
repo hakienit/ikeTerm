@@ -66,8 +66,50 @@ async function startEmbedded() {
   await new Promise((r) => setTimeout(r, 500));
 }
 
+/**
+ * IKE-365: some app starts on Windows take 5 to 20 s. Prints one line for every start with where the time went, before a later `reset()`
+ * wipes the data folder. Times and pids only (host.json holds a token). Never throws.
+ */
+async function measureStart(browser: any, launched: number) {
+  // 5 s only, or a start too slow for the spec's own wait would pass; a frozen page holds the driver's call longer, and that is measured.
+  // The banner: a start that is meant to have no terminal must not be waited for.
+  const seen = await until("the terminal", 5000, () =>
+    browser.execute(() =>
+      document.querySelector(".xterm") ? "terminal" : document.querySelector('[data-testid="host-lost-banner"]') ? "host-lost banner" : "",
+    ),
+  ).catch(() => "no terminal");
+  const ready = Date.now();
+  let all: { ts: string; type: string; host: number }[] = [];
+  let db = NaN;
+  try {
+    all = events() as unknown as typeof all;
+    db = statSync(join(dataDir, "host.db")).birthtimeMs;
+  } catch {
+    // no database yet, or a line of the log that is still being written: its marks print as "-"
+  }
+  const first = (re: RegExp) => all.find((e) => re.test(e.type) && Date.parse(e.ts) >= launched);
+  const started = first(/^host\.started$/);
+  const session = first(/^(client|session)\./);
+  const marks: [string, number][] = [
+    ["host.db made", db >= launched ? db : NaN], // one from before the launch says nothing about this start
+    ["host.started", started ? Date.parse(started.ts) : NaN],
+    ["first session event", session ? Date.parse(session.ts) : NaN],
+    [seen, ready],
+  ];
+  let from = launched;
+  const parts = marks.map(([name, at]) => {
+    if (Number.isNaN(at)) return `${name} -`;
+    const gap = Math.round(at - from);
+    from = at;
+    return `${name} +${gap}`;
+  });
+  const host = started ? `new host ${started.host}` : `host ${hostInfo()?.pid ?? "missing"} already there`;
+  console.log(`      app start (IKE-365) ${new Date(launched).toISOString()}: ${ready - launched} ms, ${host}: ${parts.join(", ")}`);
+}
+
 /** Opens the app under the driver. Each call is a new app process; closing the session ends it. */
 export async function openApp(): Promise<any> {
+  const launched = Date.now();
   if (embedded) await startEmbedded();
   const browser = await remote({
     automationProtocol: "webdriver",
@@ -86,6 +128,8 @@ export async function openApp(): Promise<any> {
         : { "tauri:options": { application: appBinaryPath }, "wdio:enforceWebDriverClassic": true }) as any,
   });
   await browser.pause(2000);
+  // after the pause, as the specs' first command always was: the time found is never under 2 s after the driver's session
+  await measureStart(browser, launched);
   return browser;
 }
 
