@@ -78,11 +78,15 @@ describe("ikeTerm host in the real app", function () {
   it("a host that cannot start is explained, and Try again works once the cause is gone", async () => {
     // a folder where the host's lock file must be: the host cannot take the lock
     mkdirSync(join(dataDir, "host.lock"));
-    await open().catch(() => {});
-    browser ??= await openApp();
+    browser = await openApp();
     const banner = await browser.$('[data-testid="host-lost-banner"]');
     await banner.waitForDisplayed({ timeout: 60000 });
     expect(await banner.getText()).to.match(/Host không chạy|host is not running/i);
+    // the app may try again by itself (IKE-366): the cause goes only after those tries, so that the button is what recovers
+    await until("the automatic tries to end", 60000, async () => {
+      const counting = /Tự khôi phục sau|Recovering by itself/.test(await banner.getText());
+      return !counting && (await (await banner.$("button")).isEnabled());
+    });
     rmSync(join(dataDir, "host.lock"), { recursive: true });
     await (await banner.$("button")).click();
     await banner.waitForExist({ timeout: 30000, reverse: true });

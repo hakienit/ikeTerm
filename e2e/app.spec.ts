@@ -9539,6 +9539,8 @@ test("a host that could not start says so with a Try again button that starts th
   const banner = page.getByTestId("host-lost-banner");
   await expect(banner).toContainText("Host không chạy, terminal không mở được: no data folder or executable", { timeout: 8000 });
   const spawns = (await callsTo(page, "pty_spawn")).length;
+  // a recover that succeeds leaves a host, and `host_status` says so from then on
+  await setFake(page, { hostDown: null });
   await banner.getByRole("button", { name: "Thử lại" }).click();
   expect(await callsTo(page, "host_recover")).toHaveLength(1);
   await expect(banner).toHaveCount(0);

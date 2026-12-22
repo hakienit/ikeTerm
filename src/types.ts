@@ -12,6 +12,8 @@ export type Tab = {
   pid: number | null;
   /** The process ended. The pane stays open with a reopen button. */
   exited: boolean;
+  /** With `exited`: its process never started (no host, a refused spawn). It is still saved, and tried again at the next start. */
+  failed?: boolean;
   /** The terminal runs in the ikeTerm host and already existed when the app opened: attach to it instead of starting one. `ended` when it had finished by then, so its last output shows and the reopen button starts it again. */
   host?: "live" | "ended";
   /** Bumped on reopen, so the terminal remounts and spawns again. */
@@ -111,11 +113,16 @@ export type HostSession = {
   argv: string[];
   cwd: string | null;
 };
+/** Why there is no host, as `host_recover` rejects; `retry` is false for a refusal, which no further try can change. */
+export type HostDown = { reason: string; retry: boolean };
+
 export type HostStatus = {
   mode: "host" | "down";
   pid: number | null;
   lost: boolean;
   reason: string | null;
+  /** False when there is a host, or when trying again cannot help. */
+  retry: boolean;
   /** The host understands Tasks. */ tasks: boolean;
   /** The host holds Grants, Gates and Plans: a Task is made with a grant only when this is true (`taskArgs`). */ delegation: boolean;
   /** The host holds roles, workflows and their runs (Phase 4). */ workflows: boolean;

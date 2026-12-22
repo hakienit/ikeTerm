@@ -475,9 +475,9 @@ export default function App() {
     if (existing) return selectTab(existing);
     const preset = presets.find((p) => p.command.length > 0) ?? presets[0];
     const open = Object.values(agents).flatMap((a) => (a.sessionId ? [a.sessionId] : []));
-    const [last] = isClaudeCommand(preset.command)
-      ? await invoke<PastSession[]>("past_sessions_in", { cwd: wt.path, open }).catch(() => [] as PastSession[])
-      : [];
+    // until the last run's tabs are back, one of them may be about to resume that session
+    const [last] =
+      ready && isClaudeCommand(preset.command) ? await invoke<PastSession[]>("past_sessions_in", { cwd: wt.path, open }).catch(() => [] as PastSession[]) : [];
     addTab(last ? { ...preset, command: [...freshCommand(preset.command), "--resume", last.sessionId] } : preset, target, cwd);
   }
 
@@ -520,6 +520,8 @@ export default function App() {
 
   /** Opens a past Claude session in a new tab of `target`, in folder `cwd`. */
   function resumeSession(target: string, cwd: string, s: PastSession) {
+    // one of the last run's tabs may be about to resume this very session: two processes would write one transcript
+    if (!ready) return setNotice(tr("ikeTerm đang mở lại các tab của lần trước. Mở phiên cũ sau khi các tab đó hiện."));
     const claude = presets.find((p) => p.command[0]?.split(/[\\/]/).pop()?.startsWith("claude")) ?? { name: "Claude", command: ["claude"] };
     addTab({ name: claude.name, command: [...freshCommand(claude.command), "--resume", s.sessionId] }, target, cwd);
   }
@@ -853,6 +855,8 @@ export default function App() {
     const key = assignKey(m.repo, line.item.id);
     const now = peekAssigns();
     if (assignedTo(now, key)) return true;
+    // until the last run's tabs are back, what already runs cannot be counted: as when no slot is free
+    if (!ready) return false;
     const openCwds = new Set(tabs.map((t) => tabDir(t)).filter((d): d is string => !!d));
     if (runningAuto(now, jobs, openCwds) >= a.max) return false;
     autoGive(m.repo, issueSource(m), { id: line.item.id, title: issueTitle(line.item), url: line.url ?? "" }, a.how, a.choice);
@@ -1084,6 +1088,7 @@ export default function App() {
     queued,
     setQueued,
     addTab,
+    restored: ready,
     setError,
     noPrompt: (id) => !!rawTabs.find((t) => t.id === id)?.attach,
     claim: claimIssue,

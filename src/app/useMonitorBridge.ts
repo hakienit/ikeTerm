@@ -19,6 +19,8 @@ type Deps = {
   queued: Record<string, string>;
   setQueued: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   addTab: (preset: Preset, target: string | null, cwd: string | null) => string;
+  /** The last run's tabs are back: before that a monitor's tab may only look closed. */
+  restored: boolean;
   setError: (message: string | null) => void;
   /** A tab that must never be sent a prompt by the app: a Shell tab attached to a background session may be a plain shell. */
   noPrompt?: (tabId: string) => boolean;
@@ -31,7 +33,7 @@ type Deps = {
  * else queued), hold it in the inbox, or open a tab; an agent tab reaching a state fires the agent monitors. Also what
  * the sidebar and the Monitor dialog show of them.
  */
-export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, setError, noPrompt, claim }: Deps) {
+export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, setQueued, addTab, restored, setError, noPrompt, claim }: Deps) {
   const [monitorEdit, setMonitorEdit] = useState<Monitor | "new" | null>(null);
   const [toolsReady, setToolsReady] = useState({ glab: false, gh: false, jira: false, linear: false, sentry: false });
   // Checked again each time the dialog opens, so a sign-in done meanwhile counts.
@@ -77,7 +79,8 @@ export function useMonitorBridge({ config, presets, claudeTabs, agents, queued, 
   const monitors = useMonitors(
     { jira: config?.jira ?? null, sentry: config?.sentry ?? null },
     (m, prompt) => {
-      if (m.deliver === "inbox") return "held";
+      // before the last run's tabs are back, the monitor's own tab may only look closed, and another may carry its name
+      if (m.deliver === "inbox" || !restored) return "held";
       const tab = monitorTab(m);
       // Auto-send is the user's choice, even for a tab that skips permissions; the wizard defaults such a tab to the inbox and warns.
       if (tab) return sendMonitorPrompt(tab.id, prompt);

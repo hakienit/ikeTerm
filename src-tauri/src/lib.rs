@@ -314,7 +314,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(pty_host::in_line(tauri::generate_handler![
             bridge::bridge_result,
             open::open_apps,
             open::existing_paths,
@@ -594,7 +594,7 @@ pub fn run() {
             monitor::tool_status,
             monitor::monitors_load,
             monitor::monitors_save,
-        ])
+        ]))
         .build(context())
         .expect("error while building ikeTerm")
         .run(|app, event| {

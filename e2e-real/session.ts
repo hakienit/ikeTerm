@@ -37,7 +37,7 @@ const savedAt = () => {
 };
 
 /** Starts the app (macOS) with its embedded WebDriver server and waits until the server answers and the page runs. */
-async function startEmbedded() {
+async function startEmbedded(waitForTab: boolean) {
   await killApp();
   appExit = null;
   const before = savedAt();
@@ -58,6 +58,8 @@ async function startEmbedded() {
   }
   // The server answers before the window has loaded its page, and a command that reaches a window with no page yet ends the app (wry reads
   // the URL of the web view and finds none). The page saves the open tabs as it starts: that is the sign it runs.
+  // A test that holds the host back gets no saved tab before the release, and no other sign of the page: a fixed wait is all there is.
+  if (!waitForTab) return void (await new Promise((r) => setTimeout(r, 5000)));
   const ready = Date.now() + 20000;
   while (savedAt() <= before && Date.now() < ready) {
     if (appExit) throw new Error(`the app ended while its page loaded (${appExit})`);
@@ -108,9 +110,9 @@ async function measureStart(browser: any, launched: number) {
 }
 
 /** Opens the app under the driver. Each call is a new app process; closing the session ends it. */
-export async function openApp(): Promise<any> {
+export async function openApp({ waitForTerminal = true } = {}): Promise<any> {
   const launched = Date.now();
-  if (embedded) await startEmbedded();
+  if (embedded) await startEmbedded(waitForTerminal);
   const browser = await remote({
     automationProtocol: "webdriver",
     hostname: "127.0.0.1",
@@ -129,7 +131,7 @@ export async function openApp(): Promise<any> {
   });
   await browser.pause(2000);
   // after the pause, as the specs' first command always was: the time found is never under 2 s after the driver's session
-  await measureStart(browser, launched);
+  if (waitForTerminal) await measureStart(browser, launched);
   return browser;
 }
 

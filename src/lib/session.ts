@@ -16,7 +16,7 @@ export type SavedTab = Pick<Tab, "title" | "command" | "repo" | "cwd"> & {
 export type SavedLayout = { grid?: boolean; tree?: PaneNode<number> | null; panes?: number[] };
 export type SavedSession = { tabs: SavedTab[]; active: number } & SavedLayout;
 
-/** Open tabs plus each Claude session id, so the next launch can resume the conversation. Exited tabs are dropped. */
+/** Open tabs plus each Claude session id, so the next launch can resume the conversation. Exited tabs are dropped, but not one that never started. */
 export function snapshot(
   tabs: Tab[],
   activeId: string | null,
@@ -24,7 +24,7 @@ export function snapshot(
   { paneIds, tree, ...layout }: Omit<SavedLayout, "panes" | "tree"> & { paneIds?: string[]; tree?: PaneNode | null } = {},
 ): SavedSession {
   // ponytail: a tab of another Claude account is not saved (sign-in tabs only, for now). Save `configDir` once tabs pick accounts (PLAN 12.2 A3).
-  const live = tabs.filter((t) => !t.exited && !t.configDir);
+  const live = tabs.filter((t) => (!t.exited || t.failed) && !t.configDir);
   return {
     tabs: live.map((t) => ({
       id: t.id,
@@ -32,7 +32,7 @@ export function snapshot(
       command: t.command,
       repo: t.repo,
       cwd: t.cwd,
-      sessionId: agents[t.id]?.sessionId ?? null,
+      sessionId: agents[t.id]?.sessionId ?? t.sessionId ?? null,
       name: t.name ?? null,
       seq: t.seq,
       muted: t.muted === true,

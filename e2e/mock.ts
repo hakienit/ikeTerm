@@ -356,14 +356,20 @@ export type Fake = {
   botAnswer?: any;
   /** Why `host_status` says there is no host (it could not start). */
   hostDown?: string | null;
+  /** IKE-366: `retry` of the `hostDown` status, whether the app tries again by itself; absent: false. */
+  hostRetry?: boolean;
+  /** IKE-366: keeps `host_status` waiting, as for a host that is still starting, until `releaseHost`. */
+  holdHost?: boolean;
   /** Extensions each host has, by host id (`local` for this machine); `extension_read` answers from `extPackages` by path. */
   extensions?: Record<string, any[]>;
   extPackages?: Record<string, any>;
   /** Installed Claude plugins that are extensions too. */
   extPlugins?: { id: string; version: string; path: string }[];
   extPanels?: Record<string, any>;
-  /** Why `host_recover` fails. */
+  /** Why `host_recover` fails: it rejects with `{ reason, retry }`. */
   recoverError?: string;
+  /** IKE-366: `retry` of that rejection; absent: true. */
+  recoverRetry?: boolean;
   /** What `monitor_exec` and `claude_admin` print, by a regex over the joined command line. Unmatched commands print `[]` (`claude_admin`: nothing). */
   exec?: Record<string, unknown>;
   /** Commands (a regex over the joined command line) that fail, with what they print on stderr. */
@@ -944,6 +950,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
     };
     let releaseConfig: () => void = () => {};
     const configGate = new Promise<void>((resolve) => (releaseConfig = resolve));
+    let releaseHost: () => void = () => {};
+    const hostGate = new Promise<void>((resolve) => (releaseHost = resolve));
     const config = () => ({
       presets: state.presets,
       worktreePostCreate: state.worktreePostCreate,
@@ -2324,6 +2332,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       ask_claude: () => state.askAnswer,
       cancel_claude: () => null,
       pty_spawn: (a) => {
+        if (state.hostDown) throw state.hostDown; // no host: no terminal starts
         if (state.spawnRefused) throw "Desktop này chưa được host nhận: xem Cài đặt › Agent, mục Desktop được nhận.";
         return a.command.length > 0 ? nextPid++ : nextShellPid++;
       },
@@ -2351,17 +2360,19 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_kill: () => null,
       host_status: () => {
         if (state.hostStatusError) throw state.hostStatusError;
-        return {
+        const status = () => ({
           mode: state.hostDown ? "down" : "host",
           pid: state.hostDown ? null : 4242,
           lost: false,
           reason: state.hostDown ?? null,
+          retry: state.hostDown ? !!state.hostRetry : false,
           workflows: state.hostWorkflows ?? false,
           itemStart: !!state.hostItemStart,
           columnRules: state.hostDown ? null : (state.columnRules ?? false),
           api: !!state.api,
           sessions: state.hostSessions ?? [],
-        };
+        });
+        return state.holdHost ? hostGate.then(status) : status();
       },
       bot_ask: () => {
         if (typeof state.botAnswer === "string") throw state.botAnswer;
@@ -2847,11 +2858,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (!g?.push) throw `no push gate ${a.id}`;
         return g;
       },
-      pty_attach: () => ({ fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 }),
+      pty_attach: () => {
+        if (state.hostDown) throw state.hostDown;
+        return { fromSeq: 0, truncated: state.hostTruncated ?? false, nextSeq: 0 };
+      },
       pty_detach: () => null,
       quit_app: () => null,
       host_recover: () => {
-        if (state.recoverError) throw state.recoverError;
+        if (state.recoverError) throw { reason: state.recoverError, retry: state.recoverRetry ?? true };
         return null;
       },
       task_create: (a) => {
@@ -2963,6 +2977,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       sent,
       clipboardWrites,
       releaseConfig: () => ((state.holdConfig = false), releaseConfig()),
+      releaseHost: () => ((state.holdHost = false), releaseHost()),
     };
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     w.__TAURI_INTERNALS__ = {
@@ -3062,6 +3077,11 @@ export function setViec(page: Page, patch: Partial<NonNullable<Fake["viec"]>>) {
 /** Lets a held `load_config` (`holdConfig`) answer. */
 export function releaseConfig(page: Page) {
   return page.evaluate(() => (window as any).__fake.releaseConfig());
+}
+
+/** Lets a held `host_status` (`holdHost`) answer, from the fake data of that moment. */
+export function releaseHost(page: Page) {
+  return page.evaluate(() => (window as any).__fake.releaseHost());
 }
 
 /** Lets a held update download finish. */

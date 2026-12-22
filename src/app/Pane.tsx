@@ -250,7 +250,7 @@ export function Pane(p: PaneProps) {
               configDir={t.configDir ?? null}
               active={p.active}
               onSpawn={(pid) => p.onPatch({ pid })}
-              onExit={() => p.onPatch({ exited: true, stopping: false })}
+              onExit={(failed) => p.onPatch({ exited: true, stopping: false, failed })}
               onStopping={(on) => p.onPatch({ stopping: on })}
               onTrace={p.onTrace}
               onTopic={(topic) => p.onPatch({ topic })}

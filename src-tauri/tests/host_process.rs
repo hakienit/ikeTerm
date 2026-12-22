@@ -1007,3 +1007,31 @@ fn a_real_login_keychain_holds_the_audit_chain_key_of_a_fresh_data_folder() {
     let rows = table(&d);
     assert_eq!(rows.iter().map(|r| (r.0, r.1.as_str(), r.2)).collect::<Vec<_>>(), [(1, "key.created", 1), (2, "item.created", 1), (3, "item.created", 1)], "no second key.created and no audit.restarted");
 }
+
+/// IKE-366: exit code 3 is another host holding `host.lock`, which is no failure of the start: the client goes on connecting.
+#[test]
+fn a_started_host_that_finds_the_lock_held_does_not_fail_the_start_early() {
+    let d = desktop_dir("lockheld");
+    let lock = std::fs::File::create(d.join("host.lock")).unwrap();
+    lock.try_lock().unwrap();
+    // the first run of a new binary is slow on macOS: without this the process may not have ended within the budget
+    let _ = Proc::new(EXE).arg("--host").output();
+    let (budget, begun) = (Duration::from_millis(800), Instant::now());
+    assert!(iketerm_lib::host::client::ensure_host_within(&d, Path::new(EXE), budget).is_err());
+    let took = begun.elapsed();
+    assert!(took >= budget && took < Duration::from_secs(3), "{took:?}");
+}
+
+/// IKE-366: a started process that ends fails the start at once, with the reason it wrote to `host.log`.
+#[test]
+fn a_started_host_that_cannot_start_fails_the_start_at_once_with_its_reason() {
+    let d = desktop_dir("cannotstart");
+    // a folder where the lock file goes: the host cannot open it
+    std::fs::create_dir_all(d.join("host.lock")).unwrap();
+    let begun = Instant::now();
+    match iketerm_lib::host::client::ensure_host_within(&d, Path::new(EXE), Duration::from_secs(30)) {
+        Err(iketerm_lib::host::client::ClientError::NoHost(m)) | Err(iketerm_lib::host::client::ClientError::Io(m)) => assert!(m.contains("host: cannot start"), "{m}"),
+        other => panic!("expected a failure: {:?}", other.map(|_| ())),
+    }
+    assert!(begun.elapsed() < Duration::from_secs(20), "{:?}", begun.elapsed());
+}

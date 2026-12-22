@@ -21,7 +21,7 @@ type Deps = {
   /** Creation counter for `Tab.seq`. */
   nextSeq: React.RefObject<number>;
   addTab: (preset: Preset) => string;
-  setTabs: (tabs: Tab[]) => void;
+  setTabs: (update: (open: Tab[]) => Tab[]) => void;
   setRepo: (repo: string | null) => void;
   setActiveId: (id: string | null) => void;
   setGrid: (on: boolean) => void;
@@ -33,11 +33,17 @@ type Deps = {
 /**
  * The open tabs across runs: the last run's tabs come back once the presets are known, each Claude tab resuming its
  * session (one shell tab when nothing was saved), and the tabs are saved after every change from then on. Returns
- * whether the restore has run.
+ * whether the restore has run. The restore waits for the host's start, up to 30 s while the window works, so it adds to the tabs
+ * opened meanwhile and leaves the user in the one they are in.
  */
 export function useSessionStore(d: Deps) {
   const started = useRef(false);
   const [ready, setReady] = useState(false);
+  /** The page as it is when the restore runs, and every tab it had before: a host session of one of those has its tab. */
+  const latest = useRef(d);
+  latest.current = d;
+  const before = useRef(new Set<string>());
+  if (!ready) for (const t of d.rawTabs) before.current.add(t.id);
   useEffect(() => {
     const { presets, nextSeq } = d;
     if (presets.length === 0 || started.current) return;
@@ -47,7 +53,16 @@ export function useSessionStore(d: Deps) {
       (s) => (s.mode === "host" ? s.sessions : []),
       () => [] as HostSession[],
     );
-    Promise.all([invoke<string | null>("load_session"), hostSessions])
+    const session = invoke<string | null>("load_session");
+    // The saved tabs keep their numbers, so a tab opened before they are back takes a later one.
+    void session.then(
+      (json) => {
+        const tabs = (json && readSession(json)?.tabs) || [];
+        nextSeq.current = Math.max(nextSeq.current, ...tabs.map((t) => (t.seq ?? -1) + 1));
+      },
+      () => {},
+    );
+    Promise.all([session, hostSessions])
       .then(([json, held]) => {
         const saved: SavedSession | null = json ? readSession(json) : null;
         if (json && !saved) throw new Error(tr("file phiên bị hỏng"));
@@ -76,7 +91,7 @@ export function useSessionStore(d: Deps) {
           };
         });
         // A terminal the host runs that no saved tab owns (the file was lost, or the tab was closed and the terminal kept): a tab of its own.
-        for (const h of held.filter((x) => !claimed.has(x.session) && x.observed !== "exited")) {
+        for (const h of held.filter((x) => !claimed.has(x.session) && !before.current.has(x.session) && x.observed !== "exited")) {
           opened.push({
             id: h.session,
             seq: nextSeq.current++,
@@ -93,19 +108,25 @@ export function useSessionStore(d: Deps) {
             host: "live",
           });
         }
-        if (opened.length === 0) return d.addTab(presets[0]);
+        const now = latest.current;
+        const busy = now.rawTabs.length > 0;
+        if (opened.length === 0) return void (busy || d.addTab(presets[0]));
         nextSeq.current = Math.max(nextSeq.current, ...opened.map((t) => (t.seq ?? -1) + 1));
-        d.setTabs(opened);
-        const current = opened[Math.min(saved?.active ?? 0, opened.length - 1)];
-        d.setRepo(current.repo);
-        d.setActiveId(current.id);
+        d.setTabs((open) => [...opened, ...open]);
+        if (!busy) {
+          const current = opened[Math.min(saved?.active ?? 0, opened.length - 1)];
+          d.setRepo(current.repo);
+          d.setActiveId(current.id);
+        }
+        // a grid the user has already made is theirs; the saved one takes the active tab into a pane (`usePaneGrid`)
+        if (now.grid) return;
         d.setGrid(saved?.grid === true);
         d.setPaneTree(mapTree(saved?.tree ?? null, (i) => opened[i]?.id ?? null));
         d.setPanes((saved?.panes ?? []).flatMap((i) => (opened[i] ? [opened[i].id] : [])));
       })
       .catch((e) => {
         d.setError(tr("Không khôi phục được phiên trước: {error}", { error: String(e) }));
-        d.addTab(presets[0]);
+        if (latest.current.rawTabs.length === 0) d.addTab(presets[0]);
       })
       // Same render as the tabs above, so the save below never sees an empty list.
       .finally(() => setReady(true));

@@ -1232,7 +1232,7 @@ mod service {
         let d = dir("handover");
         let old = running(&d, 60_000);
         let dd = d.clone();
-        let waiter = std::thread::spawn(move || wait_until_gone(&dd, refusal()));
+        let waiter = std::thread::spawn(move || wait_until_gone(&dd, refusal(), Instant::now() + Duration::from_secs(30)));
         assert_eq!(hello_of_protocol(&d, PROTO + 1), ErrorCode::ProtoMismatch);
         old.wait();
         assert!(waiter.join().unwrap().is_ok(), "the host ended: the client may start its own");
@@ -1244,7 +1244,7 @@ mod service {
         drop(c);
         let started = Instant::now();
         let dd = d.clone();
-        let waiter = std::thread::spawn(move || wait_until_gone(&dd, refusal()));
+        let waiter = std::thread::spawn(move || wait_until_gone(&dd, refusal(), Instant::now() + Duration::from_secs(30)));
         assert_eq!(hello_of_protocol(&d, PROTO + 1), ErrorCode::ProtoMismatch);
         match waiter.join().unwrap() {
             Err(ClientError::Rejected(e)) => assert_eq!(e.code, ErrorCode::ProtoMismatch),
@@ -2023,6 +2023,216 @@ mod service {
             other => panic!("expected a timeout: {:?}", other.map(|_| ())),
         }
         assert!(started.elapsed() < Duration::from_secs(5), "it gave up after about the time given");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    type Reader = Box<dyn std::io::Read + Send>;
+    type Writer = Box<dyn std::io::Write + Send>;
+    /// What a stuck writer recorded.
+    type Wrote = Arc<Mutex<Vec<u64>>>;
+
+    /// A host in memory. It answers the hello and then nothing, until the sender it gives back is dropped (the connection ends). Every
+    /// write of the client goes to `write`.
+    fn wired(write: impl FnMut(&[u8]) -> std::io::Result<()> + Send + 'static) -> (mpsc::Sender<Vec<u8>>, Reader, Writer) {
+        struct Reads(mpsc::Receiver<Vec<u8>>, Vec<u8>);
+        impl std::io::Read for Reads {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.1.is_empty() {
+                    self.1 = self.0.recv().unwrap_or_default();
+                }
+                let n = buf.len().min(self.1.len());
+                buf[..n].copy_from_slice(&self.1[..n]);
+                self.1.drain(..n);
+                Ok(n)
+            }
+        }
+        struct Writes<F>(F);
+        impl<F: FnMut(&[u8]) -> std::io::Result<()>> std::io::Write for Writes<F> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                (self.0)(bytes).map(|()| bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (host, reads) = mpsc::channel();
+        let hello = HelloOk { proto: PROTO, host_version: "x".into(), pid: 1, sessions: vec![], caps: vec![], runtimes: vec![], nonce: None, host_uid: None };
+        host.send(encode(&Frame::Res(Response::ok(1, &hello))).unwrap()).unwrap();
+        (host, Box::new(Reads(reads, vec![])), Box::new(Writes(write)))
+    }
+
+    fn client_over(reader: Reader, writer: Writer, within: Duration) -> Result<HostClient, ClientError> {
+        HostClient::over(reader, writer, Box::new(()), "t".into(), within, "desktop")
+    }
+
+    /// Runs `call` and fails the test when it has not returned in 5 s: a write that blocks its caller never does.
+    fn returns<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || tx.send(call()));
+        rx.recv_timeout(Duration::from_secs(5)).expect("the call did not return")
+    }
+
+    /// A writer that records each frame and, from the frame numbered `stuck_at` on, waits until `release` is dropped.
+    fn stuck(stuck_at: usize) -> (Wrote, mpsc::Sender<()>, impl FnMut(&[u8]) -> std::io::Result<()> + Send + 'static) {
+        let wrote = Wrote::default();
+        let (release, held) = mpsc::channel::<()>();
+        let w = wrote.clone();
+        let write = move |bytes: &[u8]| {
+            let Ok(Some(Frame::Req(r))) = read_frame(&mut &bytes[..]) else { return Err(std::io::Error::other("not a request")) };
+            let n = {
+                let mut w = w.lock().unwrap();
+                w.push(r.id);
+                w.len()
+            };
+            if n >= stuck_at {
+                let _ = held.recv();
+            }
+            Ok(())
+        };
+        (wrote, release, write)
+    }
+
+    /// A peer that takes the connection and never reads: no caller waits on the write.
+    #[test]
+    fn a_hello_and_a_command_that_cannot_be_written_wait_only_their_own_time() {
+        let (_wrote, _release, write) = stuck(1);
+        let (_host, reader, writer) = wired(write);
+        // the answer is there, the hello is still being written: the answer is what counts
+        returns(move || client_over(reader, writer, Duration::from_millis(200)).map(drop)).unwrap();
+
+        let (_wrote, _release, write) = stuck(2);
+        let (_host, reader, writer) = wired(write);
+        let client = Arc::new(client_over(reader, writer, Duration::from_secs(5)).unwrap());
+        for _ in 0..2 {
+            let c = client.clone();
+            let got = returns(move || c.request_within(Command::TaskWatch(Empty {}), Duration::from_millis(200)));
+            assert!(matches!(got, Err(ClientError::Io(_))), "{got:?}");
+        }
+    }
+
+    #[test]
+    fn frames_leave_in_the_order_sent_and_none_after_the_client_is_dropped() {
+        let (wrote, release, write) = stuck(100);
+        let (_host, reader, writer) = wired(write);
+        let client = client_over(reader, writer, Duration::from_secs(5)).unwrap();
+        for _ in 0..200 {
+            let _ = client.request_within(Command::List(Empty {}), Duration::ZERO);
+        }
+        let until = |done: &dyn Fn() -> bool| assert!((0..500).any(|_| done() || { std::thread::sleep(Duration::from_millis(10)); false }));
+        until(&|| wrote.lock().unwrap().len() == 100);
+        drop(client);
+        drop(release);
+        until(&|| Arc::strong_count(&wrote) == 1); // the writer thread has ended
+        // the hello is 1; 100 was being written when the client was dropped, the rest only waited
+        assert_eq!(*wrote.lock().unwrap(), (1..=100).collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn a_write_that_fails_fails_the_waiting_calls_at_once_and_ends_the_connection() {
+        let mut writes = 0;
+        let (_host, reader, writer) = wired(move |_| {
+            writes += 1;
+            if writes == 1 { Ok(()) } else { Err(std::io::ErrorKind::BrokenPipe.into()) }
+        });
+        // the reader stays blocked: the failed write alone has to end it
+        let client = Arc::new(client_over(reader, writer, Duration::from_secs(5)).unwrap());
+        for _ in 0..2 {
+            let c = client.clone();
+            let got = returns(move || c.request_within(Command::List(Empty {}), Duration::from_secs(60)));
+            assert!(matches!(got, Err(ClientError::Io(_))), "{got:?}");
+        }
+        assert_eq!(client.recv_event(Duration::from_millis(200)), Err(mpsc::RecvTimeoutError::Disconnected));
+    }
+
+    #[test]
+    fn a_refusal_stands_when_the_next_hello_takes_all_the_time_left() {
+        use super::super::client::wait_until_gone;
+        let d = dir("refusedlate");
+        std::fs::create_dir_all(&d).unwrap();
+        // a listener that nobody serves: the connection is taken, the hello is never answered
+        let _listener = super::super::transport::listen(&d).unwrap();
+        written_info(&d);
+        let refusal = ErrorBody { code: ErrorCode::ProtoMismatch, message: "old".into(), host_proto: None };
+        let got = wait_until_gone(&d, refusal, Instant::now() + Duration::from_millis(400));
+        assert!(matches!(got, Err(ClientError::Rejected(_))), "{got:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A program that is no host, for the tests in which none may be started.
+    fn not_a_host() -> std::path::PathBuf {
+        std::path::PathBuf::from(if cfg!(windows) { "cmd.exe" } else { "/usr/bin/true" })
+    }
+
+    fn written_info(d: &std::path::Path) {
+        crate::host_proto::auth::write_host_info(d, &HostInfo { proto: PROTO, pid: std::process::id(), token: "t".repeat(32), started_at: "x".into(), version: "x".into(), host_uid: None }).unwrap();
+    }
+
+    /// The test is the host: it takes one connection, reads the hello, says so, and answers when told to, naming `caps`. An old host
+    /// (no caps) is also sent `shutdown`, which it answers. Later connections are never served; the listener lives until `release` is dropped.
+    fn scripted_host(d: &std::path::Path, caps: &[&str]) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        use interprocess::local_socket::{traits::Listener as _, ListenerNonblockingMode};
+        std::fs::create_dir_all(d).unwrap();
+        let listener = super::super::transport::listen(d).unwrap();
+        listener.set_nonblocking(ListenerNonblockingMode::Neither).unwrap();
+        written_info(d);
+        let (heard, hello_heard) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let caps: Vec<String> = caps.iter().map(|c| c.to_string()).collect();
+        std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap();
+            let Ok(Some(Frame::Req(hello))) = read_frame(&mut stream) else { panic!("no hello") };
+            let _ = heard.send(());
+            if released.recv().is_err() {
+                return;
+            }
+            let old = caps.is_empty();
+            let ok = HelloOk { proto: PROTO, host_version: "x".into(), pid: std::process::id(), sessions: vec![], caps, runtimes: vec![], nonce: None, host_uid: None };
+            write_frame(&mut stream, &Frame::Res(Response::ok(hello.id, &ok))).unwrap();
+            if old && let Ok(Some(Frame::Req(shutdown))) = read_frame(&mut stream) {
+                write_frame(&mut stream, &Frame::Res(Response::ok(shutdown.id, &Empty {}))).unwrap();
+            }
+            let _ = released.recv();
+        });
+        (hello_heard, release)
+    }
+
+    #[test]
+    fn a_hello_answered_within_the_budget_connects_and_one_held_past_it_starts_no_process() {
+        use super::super::client::ensure_host_within;
+        // answered late, within the budget
+        let d = dir("late");
+        let (heard, release) = scripted_host(&d, &[CAP_RUNTIME]);
+        let dd = d.clone();
+        let client = std::thread::spawn(move || ensure_host_within(&dd, &not_a_host(), Duration::from_secs(30)));
+        heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        release.send(()).unwrap();
+        assert!(client.join().unwrap().is_ok());
+        assert!(!d.join("host.log").exists(), "a host that answers: no process is started");
+        let _ = std::fs::remove_dir_all(&d);
+        // held: the start ends at the budget, and nothing is started beside the host that took the connection
+        let d = dir("held");
+        let (_heard, _release) = scripted_host(&d, &[CAP_RUNTIME]);
+        let begun = Instant::now();
+        match ensure_host_within(&d, &not_a_host(), Duration::from_millis(300)) {
+            Err(ClientError::Io(m)) => assert!(m.contains("in time"), "{m}"),
+            other => panic!("expected a timeout: {:?}", other.map(|_| ())),
+        }
+        assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
+        assert!(!d.join("host.log").exists(), "no second host");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_hello_while_waiting_for_an_old_host_to_end_gets_only_what_is_left_of_the_budget() {
+        use super::super::client::ensure_host_within;
+        let d = dir("oldsilent");
+        // it answers as a host from before runtimes, takes `shutdown`, and then neither ends nor answers the next hello
+        let (_heard, release) = scripted_host(&d, &[]);
+        release.send(()).unwrap();
+        let begun = Instant::now();
+        assert!(matches!(ensure_host_within(&d, &not_a_host(), Duration::from_millis(600)), Err(ClientError::Io(_))));
+        assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
+        assert!(!d.join("host.log").exists(), "a silent host is not a gone one: no second host");
         let _ = std::fs::remove_dir_all(&d);
     }
 

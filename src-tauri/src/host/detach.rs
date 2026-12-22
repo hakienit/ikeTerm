@@ -5,6 +5,7 @@ use std::fs::OpenOptions;
 use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
 
 /// `exe --host --data-dir <dir>`, with no input and its output appended to `<dir>/host.log`.
 pub fn host_command(exe: &Path, dir: &Path) -> io::Result<Command> {
@@ -17,10 +18,10 @@ pub fn host_command(exe: &Path, dir: &Path) -> io::Result<Command> {
     Ok(cmd)
 }
 
-/// Starts `cmd` detached and does not wait for it. Unix: a new session, so a hangup sent to this process's session does not reach it.
+/// Starts `cmd` detached and does not wait for it; the receiver gets its exit code when it ends (`None`: ended by a signal). Unix: a new session, so a hangup sent to this process's session does not reach it.
 /// Windows: detached, in its own process group, and out of this process's job object when the job allows it (a job that kills its
 /// members when its last handle closes would otherwise take the host with it); when breaking away is refused, without it.
-pub fn spawn_detached(mut cmd: Command) -> io::Result<()> {
+pub fn spawn_detached(mut cmd: Command) -> io::Result<Receiver<Option<i32>>> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -30,8 +31,7 @@ pub fn spawn_detached(mut cmd: Command) -> io::Result<()> {
                 Ok(())
             });
         }
-        reap(cmd.spawn()?);
-        Ok(())
+        Ok(reap(cmd.spawn()?))
     }
     #[cfg(windows)]
     {
@@ -49,24 +49,22 @@ pub fn spawn_detached(mut cmd: Command) -> io::Result<()> {
         };
         // The retry needs the same redirections: they are set on `cmd` and cannot be cloned, so the first try is the one that keeps them.
         match cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB).spawn() {
-            Ok(child) => {
-                reap(child);
-                Ok(())
-            }
-            Err(_) => {
-                reap(again().creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?);
-                Ok(())
-            }
+            Ok(child) => Ok(reap(child)),
+            Err(_) => Ok(reap(again().creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?)),
         }
     }
 }
 
 /// Waits for the host in a thread of its own, only so that when it ends it is collected and does not stay a zombie of this process.
 /// ponytail: one parked thread per host started; a Desktop starts a few in its life.
-fn reap(mut child: std::process::Child) {
+fn reap(mut child: std::process::Child) -> Receiver<Option<i32>> {
+    let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let _ = child.wait();
+        if let Ok(status) = child.wait() {
+            let _ = tx.send(status.code());
+        }
     });
+    rx
 }
 
 #[cfg(test)]

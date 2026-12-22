@@ -48,7 +48,8 @@ type Props = {
   active: boolean;
   onSpawn: (pid: number | null) => void;
   /** The process ended, or could not start. */
-  onExit: () => void;
+  /** `failed`: the process never started. */
+  onExit: (failed?: boolean) => void;
   /** The host is stopping the terminal (true) until it confirms the process ended. */
   onStopping?: (on: boolean) => void;
   /** Stack trace near the bottom of a Shell tab's output, or null when there is none. */
@@ -258,6 +259,8 @@ export function TerminalView({
     );
 
     let disposed = false;
+    /** This view's spawn or attach has answered: the session of `id` is the one it shows. */
+    let own = false;
     // Listen before spawning, so the shell's first output is not lost.
     // Output held back while the terminal waits for its repaint after a resize (see refitNow).
     let held: { out: string; notices: Notice[] }[] | null = null;
@@ -286,19 +289,21 @@ export function TerminalView({
         // A terminal the host already runs (or ran): its output so far is replayed, no process is started. Its size is the page's now.
         if (existing) {
           return invoke<{ truncated: boolean }>("pty_attach", { id }).then((ok) => {
+            own = true;
             if (disposed) return;
             invoke("pty_resize", { id, cols: term.cols, rows: term.rows }).catch(() => {});
             if (ok.truncated) toast.info(tr("Phần đầu của đầu ra đã bị cắt: host chỉ giữ 4 MB gần nhất của mỗi terminal."));
           });
         }
-        return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd, configDir, primary }).then(
-          (pid) => !disposed && onSpawn(pid),
-        );
+        return invoke<number | null>("pty_spawn", { id, cols: term.cols, rows: term.rows, command, cwd, configDir, primary }).then((pid) => {
+          own = true;
+          if (!disposed) onSpawn(pid);
+        });
       })
       .catch((e) => {
         if (disposed) return;
         term.write(`\r\n\x1b[31m${String(e)}\x1b[0m\r\n`);
-        onExit();
+        onExit(true);
       });
 
     // macOS Vietnamese Telex in WebKit sends no composition events. Each key arrives as `insertReplacementText`
@@ -406,7 +411,12 @@ export function TerminalView({
       listening.then((unlisten) => unlisten());
       listeningExit.then((unlisten) => unlisten());
       listeningState.then((unlisten) => unlisten());
-      invoke("pty_kill", { id }).catch(() => {});
+      // A view with a session of its own ends it, when its tab closes and before it is made anew. One whose spawn or attach failed,
+      // or still runs, has none: the id may hold a living session (a host that answered late, IKE-366), which the next spawn joins.
+      // It ends the id only when the tab is gone: once React has run its effects, no new view has taken the id.
+      const end = () => void invoke("pty_kill", { id }).catch(() => {});
+      if (own) end();
+      else queueMicrotask(() => terminals.has(id) || end());
       terminals.delete(id);
       hosts.delete(id);
       searches.delete(id);

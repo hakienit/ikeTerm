@@ -7,6 +7,7 @@ use interprocess::local_socket::GenericFilePath;
 use interprocess::local_socket::GenericNamespaced;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub use interprocess::local_socket::Listener;
 
@@ -64,6 +65,21 @@ pub fn connect(dir: &Path) -> io::Result<Stream> {
     Stream::connect(name(dir)?)
 }
 
+/// `connect` that gives up after `within`. On Windows a pipe whose instances are all taken makes a connect wait for ever, and
+/// `interprocess` takes no limit for a local socket there.
+pub fn connect_within(dir: &Path, within: Duration) -> io::Result<Stream> {
+    let name = name(dir)?;
+    // never zero: a free host is connected even when the caller's time is just up
+    bounded(within.max(Duration::from_millis(100)), move || Stream::connect(name))
+}
+
+/// Runs `call` on a thread of its own, left behind when `within` is up (what it makes later is dropped).
+fn bounded<T: Send + 'static>(within: Duration, call: impl FnOnce() -> io::Result<T> + Send + 'static) -> io::Result<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(call()));
+    rx.recv_timeout(within).unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +91,15 @@ mod tests {
         assert_ne!(pipe_name(a), pipe_name(b));
         assert_eq!(pipe_name(Path::new("C:\\Users\\X\\.iketerm")), pipe_name(Path::new("c:\\users\\x\\.iketerm")), "case does not matter on Windows");
         assert!(pipe_name(a).starts_with("iketerm-host-") && pipe_name(a).len() == 13 + 16);
+    }
+
+    #[test]
+    fn a_connect_that_never_returns_is_given_up() {
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let stuck = bounded(Duration::from_millis(50), move || Ok(held.recv()));
+        assert_eq!(stuck.map(drop).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(bounded(Duration::from_secs(5), || Ok(1)).unwrap(), 1);
+        drop(hold);
     }
 
     #[cfg(unix)]

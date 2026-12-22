@@ -25,7 +25,7 @@ fn serve(dir: &Path, exe: &Path) -> Result<(), String> {
     // A host is started when none runs: the connection made here only proves one answers.
     client::ensure_host(dir, exe).map_err(|e| format!("no host: {e:?}"))?;
     let token = read_host_info(dir).ok_or("no host.json")?.token;
-    let stream = std::sync::Arc::new(transport::connect(dir).map_err(|e| e.to_string())?);
+    let stream = std::sync::Arc::new(transport::connect_within(dir, std::time::Duration::from_secs(15)).map_err(|e| e.to_string())?);
 
     let mut stdin = std::io::stdin().lock();
     let Some(Frame::Req(mut hello)) = read_frame(&mut stdin).map_err(|e| format!("{e:?}"))? else {

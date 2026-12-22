@@ -67,6 +67,9 @@ export const en: Record<string, string> = {
   "Đang dừng…": "Stopping…",
   "Terminal chưa thoát sau vài giây. Gửi lại lệnh dừng.": "The terminal has not exited after a few seconds. Send the stop again.",
   "Chưa dừng được, dừng cưỡng bức": "Not stopped, force stop",
+  "ikeTerm đang mở lại các tab của lần trước. Mở phiên cũ sau khi các tab đó hiện.":
+    "ikeTerm is still reopening the last run's tabs. Open a past session once they show.",
+  "Host đang khởi động, terminal sẽ mở khi host sẵn sàng.": "The host is starting; terminals will open when it is ready.",
   "Host không chạy, terminal không mở được: {reason}": "The host is not running, so terminals cannot open: {reason}",
   "Bản Dev để thử thay đổi. Không tự cập nhật, chỉ dùng tài khoản hệ thống.":
     "The Dev app is for trying changes. It never updates itself and only uses the system account.",

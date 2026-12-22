@@ -783,15 +783,22 @@ impl LinkCore {
     pub fn spawn(&self, id: &str, cols: u16, rows: u16, l: &Launch) -> Result<Option<u32>, String> {
         self.check()?;
         let spawn = Spawn { session: id.to_string(), cols, rows, argv: l.argv.clone(), cwd: Some(l.cwd.to_string_lossy().into_owned()), env: l.env.clone(), env_remove: l.env_remove.clone(), allow_env: None };
+        let mut joined = false;
         let pid = match self.client.call::<SpawnOk>(Command::Spawn(spawn)) {
             Ok(ok) => ok.pid,
             Err(crate::host::client::ClientError::Failed(e)) if e.code == ErrorCode::Exists => {
+                joined = true;
                 let list: ListOk = self.client.call(Command::List(Empty {})).map_err(failed)?;
                 list.sessions.iter().find(|s| s.session == id).and_then(|s| s.pid)
             }
             Err(e) => return Err(self.terminal_failed(e)),
         };
         self.attach(id, 0)?;
+        // a joined session has the earlier view's size, and the page resizes only when its own grid changes. After the attach: the
+        // replay is stored bytes whatever the size, and the program's redraw then reaches a page that is listening. A refusal is let be.
+        if joined {
+            let _ = self.resize(id, cols, rows);
+        }
         Ok(pid)
     }
 
@@ -1198,7 +1205,28 @@ enum State_ {
     Starting,
     Host(Arc<LinkCore>),
     /// The host could not be had, and why. Terminals fail with this reason until `recover` succeeds.
-    Down(String),
+    Down(HostDown),
+}
+
+/// Why there is no host, and whether trying again may help: a refusal (another protocol, a wrong token) stays one.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostDown {
+    pub reason: String,
+    pub retry: bool,
+}
+
+impl HostDown {
+    fn last(reason: impl ToString) -> HostDown {
+        HostDown { reason: reason.to_string(), retry: false }
+    }
+}
+
+impl From<crate::host::client::ClientError> for HostDown {
+    fn from(e: crate::host::client::ClientError) -> HostDown {
+        let retry = !matches!(e, crate::host::client::ClientError::Rejected(_));
+        HostDown { reason: failed(e), retry }
+    }
 }
 
 /// The state of the link, shared with every command: starting, connected to the host, or down.
@@ -1207,6 +1235,8 @@ pub struct HostLink {
     changed: Condvar,
     /// The user chose to leave the sessions running when the app ends.
     choice: AtomicU8,
+    /// Held by the one start or recovery that is running.
+    recovering: Mutex<()>,
     /// The remote hosts that were used, by host id (Phase 5): each connects the first time it is asked for, and is kept up.
     remotes: Mutex<HashMap<String, Arc<Slot>>>,
     /// Where the data folder is and where pushes go: set by `init`, read when a remote host is started.
@@ -1219,6 +1249,7 @@ impl Default for HostLink {
             state: Mutex::new(State_::Starting),
             changed: Condvar::new(),
             choice: AtomicU8::new(CHOSE_NONE),
+            recovering: Mutex::new(()),
             remotes: Mutex::new(HashMap::new()),
             context: Mutex::new(None),
         }
@@ -1278,9 +1309,44 @@ impl Slot {
 /// How long a command waits for a remote host that is connecting (a first ssh, a host being started there).
 const REMOTE_WAIT: Duration = Duration::from_secs(30);
 
+/// Runs a wait that can last as long as the host's start or a remote host's connection. On a worker of a runtime with several threads (an
+/// async command), the runtime first hands the worker's other work to another thread; anywhere else it just waits. The flavor is checked
+/// because `block_in_place` panics in a one-thread runtime, and a release build aborts on a panic.
+fn waiting<T>(wait: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(wait),
+        _ => wait(),
+    }
+}
+
+/// The commands that wait for the host and must keep their order for a terminal id (IKE-366). They are synchronous commands that run
+/// in turn on one thread of their own, not on the main thread, so none of them may touch a window, a web view or a menu.
+pub const LINE: [&str; 7] = ["pty_spawn", "pty_write", "pty_resize", "pty_kill", "pty_attach", "pty_detach", "execution_start"];
+
+/// Wraps the app's command handler: a command of `LINE` is handed to that one thread, every other one runs where it is. Tauri has checked
+/// the caller's permission before it calls the handler, so a refused call never reaches the line.
+pub fn in_line<R: tauri::Runtime>(run: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    line(run, |invoke: &tauri::ipc::Invoke<R>| LINE.contains(&invoke.message.command()))
+}
+
+/// The thread is never joined: the app ends with calls still waiting on it, and the exit waits for none of them.
+fn line<M: Send + 'static>(run: impl Fn(M) -> bool + Send + Sync + 'static, queued: impl Fn(&M) -> bool + Send + Sync + 'static) -> impl Fn(M) -> bool + Send + Sync + 'static {
+    let run = Arc::new(run);
+    let (send, calls) = std::sync::mpsc::channel::<M>();
+    let on_line = run.clone();
+    std::thread::spawn(move || {
+        for call in calls {
+            // A release build aborts on a panic. In a debug build the panic is printed, that call gets no answer and the line goes on.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_line(call)));
+        }
+    });
+    move |call| if queued(&call) { send.send(call).is_ok() } else { run(call) }
+}
+
 impl HostLink {
+    /// There is no host and there will be none: trying again cannot help.
     pub fn set_down(&self, reason: String) {
-        self.set(State_::Down(reason));
+        self.set(State_::Down(HostDown::last(reason)));
     }
 
     fn set(&self, s: State_) {
@@ -1288,20 +1354,13 @@ impl HostLink {
         self.changed.notify_all();
     }
 
-    /// The connection to the host, or why there is none. Waits while the host is still starting, at most 15 seconds.
+    /// The connection to the host, or why there is none. Waits while the host is still starting: the start has the one limit
+    /// (`client::START_BUDGET`), and `init` always ends in a link or a reason.
     pub fn connected(&self) -> Result<Arc<LinkCore>, String> {
-        let end = Instant::now() + Duration::from_secs(15);
-        let mut st = self.state.lock().unwrap();
-        while matches!(*st, State_::Starting) {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(crate::lang::tr("host chưa khởi động xong", "the host has not finished starting"));
-            }
-            st = self.changed.wait_timeout(st, left).unwrap().0;
-        }
+        let st = waiting(|| self.changed.wait_while(self.state.lock().unwrap(), |s| matches!(s, State_::Starting)).unwrap());
         match &*st {
             State_::Host(core) => Ok(core.clone()),
-            State_::Down(reason) => Err(reason.clone()),
+            State_::Down(down) => Err(down.reason.clone()),
             State_::Starting => unreachable!(),
         }
     }
@@ -1375,23 +1434,25 @@ impl HostLink {
     fn remote_core(&self, id: &str) -> Result<Arc<LinkCore>, String> {
         let slot = self.slot(id)?;
         let end = Instant::now() + REMOTE_WAIT;
-        let mut i = slot.inner.lock().unwrap();
-        loop {
-            match (&i.state, &i.core) {
-                (RemoteState::Connected, Some(core)) => return Ok(core.clone()),
-                (RemoteState::Connecting, _) => {}
-                (RemoteState::Retrying { error, seconds, .. }, _) => {
-                    return Err(crate::lang::tr(format!("chưa nối được host {id}: {error} (thử lại sau {seconds} giây)"), format!("host {id} is not connected: {error} (trying again in {seconds} s)")))
+        waiting(|| {
+            let mut i = slot.inner.lock().unwrap();
+            loop {
+                match (&i.state, &i.core) {
+                    (RemoteState::Connected, Some(core)) => return Ok(core.clone()),
+                    (RemoteState::Connecting, _) => {}
+                    (RemoteState::Retrying { error, seconds, .. }, _) => {
+                        return Err(crate::lang::tr(format!("chưa nối được host {id}: {error} (thử lại sau {seconds} giây)"), format!("host {id} is not connected: {error} (trying again in {seconds} s)")))
+                    }
+                    (RemoteState::Failed { message }, _) => return Err(message.clone()),
+                    _ => return Err(crate::lang::tr(format!("host {id} đang mất kết nối, đang nối lại"), format!("host {id} lost its connection and is connecting again"))),
                 }
-                (RemoteState::Failed { message }, _) => return Err(message.clone()),
-                _ => return Err(crate::lang::tr(format!("host {id} đang mất kết nối, đang nối lại"), format!("host {id} lost its connection and is connecting again"))),
+                let left = end.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(crate::lang::tr(format!("host {id} chưa nối xong"), format!("host {id} has not finished connecting")));
+                }
+                i = slot.changed.wait_timeout(i, left).unwrap().0;
             }
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(crate::lang::tr(format!("host {id} chưa nối xong"), format!("host {id} has not finished connecting")));
-            }
-            i = slot.changed.wait_timeout(i, left).unwrap().0;
-        }
+        })
     }
 
     /// Where a remote host's connection is, connecting it first when it was not asked for before. A host whose last try failed for good, or
@@ -1430,9 +1491,9 @@ impl HostLink {
         }
     }
 
-    fn down(&self) -> Option<String> {
+    fn down(&self) -> Option<HostDown> {
         match &*self.state.lock().unwrap() {
-            State_::Down(reason) => Some(reason.clone()),
+            State_::Down(down) => Some(down.clone()),
             _ => None,
         }
     }
@@ -1441,37 +1502,48 @@ impl HostLink {
 /// Connects to the host of `dir` (starting one when none runs), and says how it went in `link`.
 /// With no host to be had, the reason is kept for the page, which offers to try again.
 pub fn init(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) {
+    let _one = link.recovering.lock().unwrap_or_else(|e| e.into_inner());
     *link.context.lock().unwrap() = Some((dir.to_path_buf(), emit.clone()));
     // the Desktop's key for the host of this machine (IKE-203); a damaged one is not replaced: the connection says it failed to prove
     let _ = crate::host_proto::proof::DesktopKey::ensure(dir, "local");
     match ensure_host(dir, exe) {
         Ok(client) => link.set(State_::Host(LinkCore::start(client, emit, true))),
-        Err(e) => {
-            let message = failed(e);
-            emit.emit("host-down", Value::String(message.clone()));
-            link.set_down(message);
-        }
+        Err(e) => link.set(State_::Down(e.into())),
     }
 }
 
 /// After the host was lost: connects again, starting a new host when none runs (a host that still runs is simply joined, and its
 /// sessions are attached to by the next `pty_spawn` of the same id).
-pub fn recover(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) -> Result<(), String> {
-    let client = ensure_host(dir, exe).map_err(failed)?;
-    link.set(State_::Host(LinkCore::start(client, emit, true)));
-    Ok(())
+/// With a link that is not lost nothing changes. A failure is kept, so `host_status` says what the last try said.
+pub fn recover(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) -> Result<(), HostDown> {
+    // one at a time, and looked at again once it is this one's turn: two would leave two links, and a late failure would undo a success
+    let _one = link.recovering.lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(&*link.state.lock().unwrap(), State_::Host(core) if !core.is_lost()) {
+        return Ok(());
+    }
+    match ensure_host(dir, exe) {
+        Ok(client) => {
+            link.set(State_::Host(LinkCore::start(client, emit, true)));
+            Ok(())
+        }
+        Err(e) => {
+            let down = HostDown::from(e);
+            link.set(State_::Down(down.clone()));
+            Err(down)
+        }
+    }
 }
 
 /// The page's Recover button on the lost-host banner.
 #[tauri::command]
-pub async fn host_recover(app: AppHandle) -> Result<(), String> {
+pub async fn host_recover(app: AppHandle) -> Result<(), HostDown> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (dir, exe) = (crate::state::data_dir(&app)?, std::env::current_exe().map_err(|e| e.to_string())?);
+        let (dir, exe) = (crate::state::data_dir(&app).map_err(HostDown::last)?, std::env::current_exe().map_err(HostDown::last)?);
         let link = tauri::Manager::state::<HostLink>(&app);
         recover(&link, &dir, &exe, Arc::new(app.clone()))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(HostDown::last)?
 }
 
 #[derive(Serialize)]
@@ -1483,6 +1555,8 @@ pub struct HostStatus {
     lost: bool,
     /// Why there is no host.
     reason: Option<String>,
+    /// Trying again may help; false while there is a host.
+    retry: bool,
     /// The host understands Tasks.
     tasks: bool,
     /// The host holds Grants, Gates and Plans: a Task is made with a grant only when this is true.
@@ -1498,7 +1572,8 @@ pub struct HostStatus {
     sessions: Vec<SessionInfo>,
 }
 
-#[tauri::command]
+/// Off the main thread: it waits for a host that is still starting (IKE-366).
+#[tauri::command(async)]
 pub fn host_status(link: State<HostLink>) -> HostStatus {
     match link.core() {
         Some(core) => status_of(&core),
@@ -1507,12 +1582,13 @@ pub fn host_status(link: State<HostLink>) -> HostStatus {
 }
 
 /// The status while there is no host: every cap false, and `column_rules` unknown (`null`).
-fn status_down(reason: Option<String>) -> HostStatus {
-    HostStatus { mode: "down", pid: None, lost: false, reason, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, api: false, sessions: vec![] }
+fn status_down(down: Option<HostDown>) -> HostStatus {
+    let retry = down.as_ref().is_some_and(|d| d.retry);
+    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, api: false, sessions: vec![] }
 }
 
 fn status_of(core: &LinkCore) -> HostStatus {
-    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), api: core.has_api(), sessions: core.sessions() }
+    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), api: core.has_api(), sessions: core.sessions() }
 }
 
 /// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
@@ -2084,12 +2160,35 @@ pub fn quit_step(action: &str, running: usize) -> QuitStep {
 }
 
 impl HostLink {
-    /// The sessions the host runs, or none when there is no host.
-    pub fn running(&self) -> Vec<String> {
-        match self.core() {
-            Some(c) if !c.is_lost() => c.sessions().into_iter().filter(|s| s.observed == Observed::Running).map(|s| s.session).collect(),
-            _ => vec![],
+    /// The link when there is one now: never waits.
+    fn ready(&self) -> Option<Arc<LinkCore>> {
+        match &*self.state.lock().unwrap() {
+            State_::Host(core) => Some(core.clone()),
+            _ => None,
         }
+    }
+
+    /// What a quit does, and the sessions to ask about. While the host is still starting it quits at once and keeps what an earlier run
+    /// left, also with "stop all" set (IKE-366).
+    fn quit_now(&self, action: &str) -> (QuitStep, Vec<String>) {
+        if matches!(*self.state.lock().unwrap(), State_::Starting) {
+            return (QuitStep::Quit { keep: true }, vec![]);
+        }
+        match self.running() {
+            Some(running) => (quit_step(action, running.len()), running),
+            // an unknown number is not zero: only the setting that says stop ends them
+            None => (QuitStep::Quit { keep: action != "stop" }, vec![]),
+        }
+    }
+
+    /// The sessions the host runs (none when there is no host), or `None` when there is one and it cannot be asked.
+    fn running(&self) -> Option<Vec<String>> {
+        let Some(core) = self.core() else { return Some(vec![]) };
+        if core.is_lost() {
+            return None;
+        }
+        let list = core.client.call::<ListOk>(Command::List(Empty {})).ok()?;
+        Some(list.sessions.into_iter().filter(|s| s.observed == Observed::Running).map(|s| s.session).collect())
     }
 
     /// The sessions are left running (`keep`) or stopped when the app ends.
@@ -2111,24 +2210,28 @@ pub fn on_exit(link: &HostLink, action: &str) {
     if keep {
         return;
     }
-    if let Some(core) = link.core() {
+    if let Some(core) = link.ready() {
         core.kill_all();
     }
 }
 
 /// The user asked to quit (⌘Q, the last window closing): quit at once, or ask the page, as the setting and the sessions say.
 pub fn request_quit(app: &AppHandle) {
-    let link = tauri::Manager::state::<HostLink>(app);
-    let running = link.running();
-    match quit_step(&crate::config::quit_action(app), running.len()) {
-        QuitStep::Quit { keep } => {
-            link.choose(keep);
-            app.exit(0);
+    let app = app.clone();
+    // not on the main thread: the list of sessions comes from the host, which may be slow to answer
+    std::thread::spawn(move || {
+        let link = tauri::Manager::state::<HostLink>(&app);
+        let (step, running) = link.quit_now(&crate::config::quit_action(&app));
+        match step {
+            QuitStep::Quit { keep } => {
+                link.choose(keep);
+                app.exit(0);
+            }
+            QuitStep::Ask => {
+                let _ = Emitter::emit(&app, "quit-requested", running);
+            }
         }
-        QuitStep::Ask => {
-            let _ = Emitter::emit(app, "quit-requested", running);
-        }
-    }
+    });
 }
 
 /// Quit as ⌘Q does (the page and the Dev bridge can ask for it too).
@@ -2318,6 +2421,252 @@ mod tests {
         let e = crate::host::client::ClientError::Rejected(ErrorBody { code: ErrorCode::ProtoMismatch, message: "x".into(), host_proto: Some(1) });
         let m = failed(e);
         assert!(m.contains("(giao thức 1)") || m.contains("(protocol 1)"), "{m}");
+    }
+
+    #[test]
+    fn waiting_for_a_starting_host_does_not_hold_the_pools_only_worker() {
+        let link = Arc::new(HostLink::default());
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let (ran_tx, ran) = std::sync::mpsc::channel();
+        let l = link.clone();
+        let waiter = rt.spawn(async move {
+            entered_tx.send(()).unwrap();
+            l.connected().map(drop)
+        });
+        entered.recv().unwrap();
+        rt.spawn(async move { ran_tx.send(()).unwrap() });
+        let other = ran.recv_timeout(Duration::from_secs(5));
+        link.set_down("none".into());
+        assert_eq!(rt.block_on(waiter).unwrap(), Err("none".into()));
+        assert!(other.is_ok(), "other work waited for the host");
+    }
+
+    #[test]
+    fn a_quit_while_the_host_starts_waits_for_nothing_and_keeps_the_sessions() {
+        let link = Arc::new(HostLink::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let l = link.clone();
+        std::thread::spawn(move || {
+            on_exit(&l, "stop"); // the system quit: nothing chosen
+            l.choose(false); // "stop all" chosen
+            on_exit(&l, "stop");
+            tx.send(l.quit_now("stop")).unwrap();
+        });
+        let done = rx.recv_timeout(Duration::from_secs(5));
+        link.set_down("none".into());
+        assert_eq!(done.expect("the quit waited for the host"), (QuitStep::Quit { keep: true }, vec![]));
+        // with no host to be had, the setting decides again
+        assert_eq!(link.quit_now("stop"), (QuitStep::Quit { keep: false }, vec![]));
+    }
+
+    #[test]
+    fn the_wait_helper_returns_wherever_it_is_called_from() {
+        assert_eq!(std::thread::spawn(|| waiting(|| 1)).join().unwrap(), 1); // a plain thread
+        let many = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        many.block_on(async {
+            assert_eq!(tokio::spawn(async { waiting(|| 2) }).await.unwrap(), 2); // a pool worker
+            assert_eq!(tokio::task::spawn_blocking(|| waiting(|| 3)).await.unwrap(), 3);
+            assert_eq!(waiting(|| 4), 4);
+        });
+        let one = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        one.block_on(async {
+            assert_eq!(waiting(|| 5), 5);
+            assert_eq!(tokio::spawn(async { waiting(|| 6) }).await.unwrap(), 6);
+        });
+    }
+
+    /// What the line ran, and on which thread.
+    type Ran = std::sync::mpsc::Receiver<(String, std::thread::ThreadId)>;
+
+    /// Runs `line` with every call queued but those starting with "now": the first one is held until the test lets it go.
+    fn held_line() -> (impl Fn(String) -> bool, std::sync::mpsc::Sender<()>, Ran) {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (ran_tx, ran) = std::sync::mpsc::channel();
+        let held = Mutex::new(Some(held));
+        let call = line(
+            move |m: String| {
+                if m == "boom" {
+                    panic!("a command that panics");
+                }
+                let first = if m.starts_with("now") { None } else { held.lock().unwrap().take() };
+                if let Some(first) = first {
+                    let _ = first.recv_timeout(Duration::from_secs(10));
+                }
+                ran_tx.send((m, std::thread::current().id())).is_ok()
+            },
+            |m: &String| !m.starts_with("now"),
+        );
+        (call, release, ran)
+    }
+
+    #[test]
+    fn the_line_returns_at_once_and_runs_the_calls_of_one_terminal_in_the_order_sent() {
+        let (call, release, ran) = held_line();
+        let mut sent = vec!["spawn t1".to_string()];
+        sent.extend((0..200).map(|i| format!("write t1 {i}")));
+        sent.extend(["resize t1", "kill t1", "spawn t1"].map(String::from));
+        for m in &sent {
+            assert!(call(m.clone()));
+        }
+        // a call that is not queued runs at once, on the caller's thread, while the line is held
+        assert!(call("now".into()));
+        assert_eq!(ran.try_recv().unwrap(), ("now".into(), std::thread::current().id()));
+        assert!(ran.recv_timeout(Duration::from_millis(200)).is_err(), "a call overtook the held one");
+        drop(call); // the app goes away with calls waiting: nothing waits for the line
+        release.send(()).unwrap();
+        let got: Vec<_> = (0..sent.len()).map(|_| ran.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
+        assert!(got.iter().all(|(_, thread)| *thread == got[0].1 && *thread != std::thread::current().id()));
+        assert_eq!(got.into_iter().map(|(m, _)| m).collect::<Vec<_>>(), sent);
+    }
+
+    #[test]
+    fn a_panic_in_a_call_does_not_end_the_line() {
+        let (call, release, ran) = held_line();
+        release.send(()).unwrap();
+        assert!(call("boom".into()));
+        assert!(call("write t1".into()));
+        assert_eq!(ran.recv_timeout(Duration::from_secs(5)).unwrap().0, "write t1");
+    }
+
+    // Not on Windows: a test program that links Tauri's app builder has no manifest there and may not even start
+    // (STATUS_ENTRYPOINT_NOT_FOUND). The check this proves is the same code on every platform.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_call_from_a_remote_page_is_refused_before_it_reaches_the_line() {
+        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
+        let (ran_tx, ran) = std::sync::mpsc::channel();
+        let app = mock_builder()
+            .invoke_handler(in_line(move |invoke: tauri::ipc::Invoke<MockRuntime>| {
+                ran_tx.send(std::thread::current().id()).unwrap();
+                invoke.resolver.resolve(());
+                true
+            }))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let webview = |label: &str| tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
+        let (main, browser) = (webview("main"), webview("browser"));
+        let call = |url: &str| tauri::webview::InvokeRequest {
+            cmd: "pty_write".into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: url.parse().unwrap(),
+            body: Default::default(),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.into(),
+        };
+        let refused = get_ipc_response(&browser, call("https://example.com")).unwrap_err().to_string();
+        assert!(refused.contains("not allowed"), "{refused}");
+        assert!(ran.recv_timeout(Duration::from_millis(200)).is_err(), "a refused call reached the handler");
+        assert!(get_ipc_response(&main, call("tauri://localhost")).is_ok());
+        assert_ne!(ran.recv().unwrap(), std::thread::current().id(), "the app's own call runs on the line");
+    }
+
+    /// Every `.rs` file of the app, with Unix line ends.
+    fn sources(dir: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n"));
+            }
+        }
+    }
+
+    struct Function {
+        name: String,
+        /// A Tauri command that runs on the thread that calls the handler.
+        sync_command: bool,
+        /// The signature and the body, without comment lines.
+        text: String,
+    }
+
+    /// The functions of a file that start at the margin.
+    fn functions(source: &str) -> Vec<Function> {
+        let lines: Vec<&str> = source.lines().collect();
+        let mut found = vec![];
+        for (at, first) in lines.iter().enumerate() {
+            let rest = first.trim_start_matches("pub(crate) ").trim_start_matches("pub ");
+            let Some(rest) = rest.strip_prefix("async fn ").or_else(|| rest.strip_prefix("fn ")) else { continue };
+            let name = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            let attribute = lines[..at].iter().rev().take_while(|l| l.starts_with("#[") || l.starts_with("//")).find(|l| l.starts_with("#[tauri::command"));
+            let sync_command = attribute.is_some_and(|a| !a.contains("async")) && !first.contains("async fn ");
+            let end = if first.ends_with('}') { at } else { at + lines[at..].iter().position(|l| *l == "}").unwrap_or(0) };
+            let text = lines[at..=end].iter().filter(|l| !l.trim_start().starts_with("//")).copied().collect::<Vec<_>>().join("\n");
+            found.push(Function { name, sync_command, text });
+        }
+        found
+    }
+
+    #[test]
+    fn no_command_waits_for_the_host_on_the_main_thread() {
+        // synchronous commands outside the line that name the host link and wait for nothing
+        const NO_WAIT: [&str; 6] = [
+            "host_disconnect",    // sets a stop flag
+            "hosts_connected",    // reads the map of remote hosts
+            "quit_app",           // stores the choice
+            "quit_request",       // `request_quit` does its work on its own thread
+            "remote_host_save",   // sets a stop flag
+            "remote_host_delete", // sets a stop flag
+        ];
+        let mut files = vec![];
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let all: Vec<Function> = files.iter().flat_map(|f| functions(f)).collect();
+        // a command this scan cannot see (indented, in a module) would pass it
+        let commands = files.iter().flat_map(|f| f.lines()).filter(|l| l.trim_start().starts_with("#[tauri::command")).count();
+        let seen = files.iter().flat_map(|f| f.lines()).filter(|l| l.starts_with("#[tauri::command")).count();
+        assert_eq!(commands, seen, "a Tauri command does not start at the margin");
+
+        // functions that fetch the link themselves: a command that calls one is as good as naming it
+        let fetchers: Vec<String> = all.iter().filter(|f| f.text.contains("AppHandle") && f.text.contains("HostLink>(")).map(|f| format!("{}(", f.name)).collect();
+        for f in all.iter().filter(|f| f.sync_command && !LINE.contains(&f.name.as_str()) && !NO_WAIT.contains(&f.name.as_str())) {
+            let link = ["HostLink", "HostClient", "ensure_host"].iter().any(|w| f.text.contains(w)) || fetchers.iter().any(|w| f.text.contains(w.as_str()));
+            assert!(!link, "`{}` can wait for the host on the main thread: add it to LINE, make it async, or show that it never waits", f.name);
+        }
+
+        let lib = include_str!("lib.rs").replace("\r\n", "\n");
+        assert!(lib.contains(".invoke_handler(pty_host::in_line(tauri::generate_handler!["), "the handler is not wrapped");
+        for name in LINE {
+            assert!(lib.contains(&format!("pty::{name},")) || lib.contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
+            assert!(all.iter().any(|f| f.name == name && f.sync_command), "{name} is not a synchronous Tauri command: its order would be lost");
+        }
+        for f in all.iter().filter(|f| LINE.contains(&f.name.as_str()) && f.sync_command || f.name == "build_launch") {
+            for word in ["Window", "window(", "Webview", "webview", "Menu", "menu("] {
+                assert!(!f.text.contains(word), "`{}` runs off the main thread and names `{word}`", f.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_recovery_waits_its_turn_and_keeps_the_link_the_first_one_made() {
+        let (d, rt, core, _page) = linked("recover-twice");
+        let link = Arc::new(HostLink::default());
+        link.set_down("lost".into());
+        let first = link.recovering.lock().unwrap();
+        let (l, dir) = (link.clone(), d.clone());
+        let second = std::thread::spawn(move || recover(&l, &dir, Path::new("not-used"), Arc::new(Page::default())));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!second.is_finished(), "two recoveries at once");
+        link.set(State_::Host(core.clone()));
+        drop(first);
+        second.join().unwrap().unwrap();
+        assert!(Arc::ptr_eq(&link.core().unwrap(), &core), "the live link was replaced");
+        rt.stop();
+        rt.wait();
+    }
+
+    #[test]
+    fn a_quit_that_cannot_count_the_sessions_does_not_take_them_for_none() {
+        let (_d, rt, core, _page) = linked("quit-unknown");
+        let link = HostLink::default();
+        core.lost.store(true, Ordering::Relaxed);
+        link.set(State_::Host(core));
+        assert_eq!(link.quit_now("ask"), (QuitStep::Quit { keep: true }, vec![]));
+        assert_eq!(link.quit_now("keep"), (QuitStep::Quit { keep: true }, vec![]));
+        assert_eq!(link.quit_now("stop"), (QuitStep::Quit { keep: false }, vec![]));
+        rt.stop();
+        rt.wait();
     }
 
     #[test]
@@ -2788,15 +3137,48 @@ mod tests {
     }
 
     #[test]
-    fn no_host_to_be_had_fails_the_terminals_with_the_reason_and_tells_the_page_once() {
+    fn no_host_to_be_had_fails_the_terminals_with_the_reason_and_may_be_tried_again() {
         let link = HostLink::default();
         let page = Arc::new(Page::default());
         // the executable does not exist: there is no other way to run a terminal, so they fail with the reason, and the page is told
         let d = dir("nohost");
         init(&link, &d, Path::new("/no/such/iketerm"), page.clone());
         let reason = link.connected().err().expect("no host, no connection");
-        assert_eq!(Some(reason), link.down());
-        assert!(page.has("host-down"));
+        assert_eq!(Some(HostDown { reason, retry: true }), link.down());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_refused_start_is_not_tried_again_and_the_reason_is_kept() {
+        let d = dir("refused");
+        let rt = start(HostOptions::new(&d)).unwrap();
+        // a `host.json` whose token the living host refuses
+        let info = std::fs::read(crate::host_proto::auth::host_info_path(&d)).unwrap();
+        let mut wrong = crate::host_proto::auth::read_host_info(&d).unwrap();
+        wrong.token = "0".repeat(wrong.token.len());
+        crate::host_proto::auth::write_host_info(&d, &wrong).unwrap();
+        let link = HostLink::default();
+        let e = recover(&link, &d, Path::new("/no/such/iketerm"), Arc::new(Page::default())).unwrap_err();
+        assert!(!e.retry, "{e:?}");
+        assert_eq!(serde_json::to_value(&e).unwrap(), json!({ "reason": e.reason, "retry": false }));
+        assert_eq!(link.down(), Some(e), "what `host_status` says");
+        std::fs::write(crate::host_proto::auth::host_info_path(&d), info).unwrap();
+        rt.stop();
+        rt.wait();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn recover_with_a_live_link_changes_nothing() {
+        let d = dir("livelink");
+        let rt = start(HostOptions::new(&d)).unwrap();
+        let (link, page) = (HostLink::default(), Arc::new(Page::default()));
+        init(&link, &d, Path::new("/no/such/iketerm"), page.clone());
+        let before = link.connected().unwrap();
+        assert!(recover(&link, &d, Path::new("/no/such/iketerm"), page).is_ok());
+        assert!(Arc::ptr_eq(&before, &link.connected().unwrap()), "the same link");
+        rt.stop();
+        rt.wait();
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3186,6 +3568,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn joining_a_running_session_gives_it_the_new_views_size_and_a_refused_resize_does_not_fail_it() {
+        let (d, heard) = fake_host("v-join", &[], |name, _| match name {
+            "spawn" => Err(ErrorBody { code: ErrorCode::Exists, message: "session t1 is running".into(), host_proto: None }),
+            "list" => Ok(json!({ "sessions": [] })),
+            "attach" => Ok(json!({ "fromSeq": 0, "truncated": false, "nextSeq": 0 })),
+            "resize" => Err(ErrorBody { code: ErrorCode::Internal, message: "no".into(), host_proto: None }),
+            _ => Ok(json!({})),
+        });
+        let core = linked_to(&d);
+        let base = heard.lock().unwrap().len();
+        core.spawn("t1", 100, 30, &launch(&["sh"])).expect("the join");
+        let heard = heard.lock().unwrap();
+        let frames = &heard[base..];
+        assert_eq!(frames.iter().map(|f| f["cmd"].as_str().unwrap()).collect::<Vec<_>>(), ["spawn", "list", "attach", "resize"]);
+        assert_eq!((&frames[3]["args"]["cols"], &frames[3]["args"]["rows"]), (&json!(100), &json!(30)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// AC35 (the Desktop's side): against a host of V1-2 (`work_items` and `audit`, no `item.view`), the Việc commands work, the three reads answer
     /// "absent" with no frame sent, and the audit reads work.
     #[test]
@@ -3393,7 +3794,8 @@ mod tests {
         assert_eq!(heard.lock().unwrap().len(), base);
         let _ = std::fs::remove_dir_all(&d);
         // no host: the cap is unknown, not false
-        let down = serde_json::to_value(status_down(Some("x".into()))).unwrap();
+        let down = serde_json::to_value(status_down(Some(HostDown { reason: "x".into(), retry: true }))).unwrap();
+        assert_eq!((&down["reason"], &down["retry"]), (&json!("x"), &json!(true)));
         assert!(down["columnRules"].is_null() && down.get("columnRules").is_some(), "{down}");
         // the repo of a path: none for a path that is not a repo path, before any file is read
         let long = format!("/{}", "x".repeat(crate::host::store::PATH_MAX + 1));

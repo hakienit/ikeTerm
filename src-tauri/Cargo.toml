@@ -43,12 +43,14 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 webpki-roots = "1"
 # The Desktop proves itself to a host with an Ed25519 signature (IKE-203): the ring rustls already brings.
 ring = "0.17"
+# The wait for a starting host gives the async worker back (IKE-366): `block_in_place`, which Tauri does not re-export.
+tokio = { version = "1", features = ["rt-multi-thread"], optional = true }
 
 [features]
 # `gui` is the whole app (Tauri and its plugins). Without it the crate is the host and its protocol only: `iketerm-host` (Phase 5, IKE-156)
 # builds with `--no-default-features --bin iketerm-host`, so a server with no GUI libraries can run it.
 default = ["gui"]
-gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification", "dep:tauri-plugin-opener", "dep:tauri-plugin-process", "dep:tauri-plugin-updater"]
+gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification", "dep:tauri-plugin-opener", "dep:tauri-plugin-process", "dep:tauri-plugin-updater", "dep:tokio"]
 webdriver = ["gui", "dep:tauri-plugin-webdriver"]
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -88,5 +90,7 @@ path = "src/bin/iketerm-host.rs"
 
 [dev-dependencies]
 wat = "1.264.0"
+# only for the mock app that shows a refused call never reaches the command line (IKE-366)
+tauri = { version = "2", features = ["test"] }
 # only to count the statements of a read in a test (IKE-308, AC25): the feature is not in a release build
 rusqlite = { version = "0.37", features = ["bundled", "trace"] }

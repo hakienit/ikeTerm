@@ -29,6 +29,16 @@ eq(
   "exited dropped, id kept",
 );
 eq(snap.active, 1, "active index counts live tabs only");
+const unstarted = snapshot([{ ...tab("a", true), pid: null, failed: true, sessionId: "sa" }, tab("b")], "a", {});
+eq(
+  unstarted.tabs.map((t) => [t.title, t.sessionId]),
+  [
+    ["a", "sa"],
+    ["b", null],
+  ],
+  "a tab whose process never started is kept, with the session it was to resume",
+);
+eq([unstarted.active, "failed" in unstarted.tabs[0]], [0, false], "it can be the active one, and comes back as a normal tab");
 eq(
   snapshot([{ ...tab("a"), name: "Mine" }, tab("b")], "a", {}).tabs.map((t) => t.name),
   ["Mine", null],
