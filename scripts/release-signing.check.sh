@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Check of the macOS signing gate in scripts/release.sh (IKE-356, docs/macos-signing-spec.md D4, AC4). macOS only, like the script.
-# A copy of release.sh runs in a temporary repo and HOME, with stand-ins for git, gh, npm and sleep on PATH. release.sh names security and
+# Check of the macOS signing gate in scripts/release.sh (IKE-356, docs/macos-signing-spec.md D4, AC4), and that the Windows installer is the
+# one built for this release (IKE-360). macOS only, like the script.
+# A copy of release.sh runs in a temporary repo and HOME, with stand-ins for git, gh and npm on PATH. release.sh names security and
 # codesign by absolute path and takes no override, so the copy has those two paths replaced here. Nothing touches the real keychain, GitHub,
 # a real key or this repo's build folder.
 set -euo pipefail
@@ -24,20 +25,22 @@ mk() {
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$T/rec/%s"\n%s\n' "$1" "$2" >"$t/bin/$1"
   chmod +x "$t/bin/$1"
 }
-mk git 'case "$1" in rev-parse) echo abc123 ;; esac'
-mk sleep ''
+commit=abc1234def5678900000000000000000000000ab
+mk git 'case "$1" in rev-parse) echo "$COMMIT" ;; esac'
 mk env 'exec /usr/bin/env "$@"'
 mk mktemp 'exec /usr/bin/mktemp -d "$T/tmp/XXXXXX"' # macOS puts `mktemp -d` in the user's temp folder whatever TMPDIR says
 mk gh 'case "$1 $2" in
-  "release view") [ "$RELEASED" = yes ]; exit ;;
-  "run list") echo 4242 ;;
+  "release view") [ "$RELEASED" = yes ] || exit 1; echo "ikeTerm 0.0.42 for macOS, built from $BUILT. iketerm-host (the host alone)" ;;
+  "run list") echo 4242 ;; # the ci run; for windows-build, a run that is not the one just started
+  "workflow run") [ -z "$WINRUN" ] || echo "https://github.com/hakienit/ikeTerm/actions/runs/$WINRUN" ;;
   "run watch") # another build in the same checkout, after the gate
     b=src-tauri/target/release/bundle
     [ ! -d "$b" ] || for f in "$b"/macos/ikeTerm.app.tar.gz "$b"/macos/ikeTerm.app.tar.gz.sig "$b"/dmg/*.dmg; do echo swapped >"$f"; done ;;
-  "release create") for a in "$@"; do [ ! -f "$a" ] || cat "$a" >>"$T/rec/assets"; done ;;
+  "release create" | "release upload") for a in "$@"; do [ ! -f "$a" ] || cat "$a" >>"$T/rec/assets"; done ;;
   "run download")
     d=; p=; for a in "$@"; do [ "$p" = --dir ] && d=$a; p=$a; done
-    mkdir -p "$d"; : >"$d/iketerm-host"; : >"$d/ikeTerm_0.0.42_x64-setup.exe"; echo sig >"$d/ikeTerm_0.0.42_x64-setup.exe.sig" ;;
+    mkdir -p "$d"; : >"$d/iketerm-host"
+    case "$*" in *"--name windows "*) echo "installer of run $3" >"$d/ikeTerm_${WINVER}_x64-setup.exe"; echo sig >"$d/ikeTerm_${WINVER}_x64-setup.exe.sig" ;; esac ;;
   "release download")
     d=; p=; for a in "$@"; do [ "$p" = --dir ] && d=$a; p=$a; done
     echo "{\"platforms\": {}}" >"$d/latest.json" ;;
@@ -82,6 +85,7 @@ run() {
   rm -rf "$t"/rec/* "$t/repo/src-tauri/target"
   rc=0
   env HOME="$t/home" T="$t" PATH="$t/bin:$PATH" CERT="$cert" SIGN="$sign" PIN="$pin" OTHER="$other" RELEASED="$released" \
+    WINRUN="${winrun-777}" WINVER="${winver-0.0.42}" COMMIT="$commit" BUILT="${built-abc1234}" \
     TAURI_SIGNING_PRIVATE_KEY_PATH="$t/home/key" APPLE_SIGNING_IDENTITY=stray APPLE_CERTIFICATE=stray APPLE_CERTIFICATE_PASSWORD=stray \
     APPLE_ID=stray APPLE_PASSWORD=stray APPLE_TEAM_ID=stray APPLE_API_ISSUER=stray APPLE_API_KEY=stray APPLE_API_KEY_PATH=stray \
     bash ${trace:-} "$t/repo/scripts/release.sh" "$@" >"$t/out" 2>&1 || rc=$?
@@ -131,4 +135,24 @@ run "" broken --add-windows
 [ "$rc" = 0 ] && grep -q '^release upload' "$t/rec/gh" || fail "--add-windows must work without the certificate (exit $rc)"
 for n in security codesign npm; do ! called "$n" || fail "--add-windows called $n"; done
 echo "ok: (d) --add-windows asks neither the keychain nor codesign"
+
+# (e) the Windows installer is the one of the run this release started, and carries its version; both ways of releasing.
+for mode in "" --add-windows; do
+  verb=create; [ -z "$mode" ] || verb=upload
+  run "$pin" good $mode
+  [ "$rc" = 0 ] && grep -aqx 'installer of run 777' "$t/rec/assets" || fail "'$mode': the installer of another run was published (exit $rc)"
+  grep -q '^run watch 777 ' "$t/rec/gh" || fail "'$mode': another run was waited for"
+  grep -q "^workflow run windows-build.yml .* ref=$commit\$" "$t/rec/gh" || fail "'$mode': the Windows build was not asked for this commit"
+  winver=0.0.41 run "$pin" good $mode
+  [ "$rc" -ne 0 ] && ! grep -q "^release $verb" "$t/rec/gh" || fail "'$mode': an installer of version 0.0.41 was published as 0.0.42"
+  winrun= run "$pin" good $mode
+  [ "$rc" -ne 0 ] && ! grep -q "^release $verb" "$t/rec/gh" || fail "'$mode': must stop when GitHub does not name the run it started"
+  ! called npm && ! grep -q '^run watch' "$t/rec/gh" || fail "'$mode': must stop at once when the Windows run is not known"
+done
+for built in 9999999 ""; do
+  run "$pin" good --add-windows
+  [ "$rc" -ne 0 ] && ! grep -q '^workflow run' "$t/rec/gh" || fail "--add-windows: main is no longer the commit of the release ('$built'), it must stop"
+done
+unset built
+echo "ok: (e) only the Windows installer built for this release is published"
 echo "release-signing.check: all ok"

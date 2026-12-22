@@ -42,7 +42,10 @@ commit=$(git rev-parse HEAD)
 git fetch -q origin main
 [ "$(git rev-parse origin/main)" = "$commit" ] || { echo "push this commit to main first: Windows is built from it"; exit 1; }
 if [ "$add_windows" = "--add-windows" ]; then
-  gh release view "v$version" --repo "$repo" >/dev/null || { echo "v$version is not released yet"; exit 1; }
+  notes=$(gh release view "v$version" --repo "$repo" --json body -q .body) || { echo "v$version is not released yet"; exit 1; }
+  # The same version is not enough: main may have moved on since the release (IKE-360). The notes name the commit, shortened.
+  built=$(sed -n 's/.*built from \([0-9a-f]\{7,40\}\).*/\1/p' <<<"$notes")
+  [[ -n "$built" && "$commit" == "$built"* ]] || { echo "v$version was built from '$built' and main is now $commit: a Windows build of another commit is not added to it" >&2; exit 1; }
 elif gh release view "v$version" --repo "$repo" >/dev/null 2>&1; then
   echo "v$version is already released in $repo"; exit 1
 fi
@@ -62,9 +65,10 @@ for pair in macOS:macos-aarch64 Linux:linux-x86_64 Windows:windows-x86_64; do
 done
 
 # Windows: start the build now, it runs while macOS builds here.
-gh workflow run windows-build.yml --repo "$code" --ref main -f ref="$commit"
-sleep 5
-run=$(gh run list --repo "$code" --workflow windows-build.yml --limit 1 --json databaseId -q '.[0].databaseId')
+# gh answers with the address of the run it started. The latest run in the list may be the one of an earlier release (IKE-360).
+run=$(gh workflow run windows-build.yml --repo "$code" --ref main -f ref="$commit")
+run=${run##*/actions/runs/}
+[[ "$run" =~ ^[0-9]+$ ]] || { echo "GitHub did not name the windows-build run it started (gh 2.101 does): '$run'" >&2; exit 1; }
 
 if [ "$add_windows" != "--add-windows" ]; then
   export PATH="$HOME/.cargo/bin:$PATH"
@@ -95,8 +99,8 @@ fi
 
 gh run watch "$run" --repo "$code" --exit-status >/dev/null
 gh run download "$run" --repo "$code" --name windows --dir "$out"
-exe=$(ls "$out"/*_x64-setup.exe)
-[ -f "$exe.sig" ] || { echo "no signature for $exe"; exit 1; }
+exe="$out/ikeTerm_${version}_x64-setup.exe"
+[ -f "$exe" ] && [ -f "$exe.sig" ] || { echo "the windows-build run $run has no signed installer of version $version" >&2; exit 1; }
 
 if [ "$add_windows" = "--add-windows" ]; then
   gh release download "v$version" --repo "$repo" --pattern latest.json --dir "$out"
