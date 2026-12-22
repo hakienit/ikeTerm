@@ -52,7 +52,7 @@ RunSink   { fn event(&self, e: RunEvent) }          // gọi từ luồng của 
 | `Started { runtime_session, version }` | tiến trình chạy; id phiên của runtime (Claude: `session_id`), phiên bản runtime (Claude: `claude_code_version`) |
 | `State(Running \| Waiting \| Idle)` | trạng thái quan sát; `Waiting` khi runtime chờ người dùng (duyệt quyền, hỏi) |
 | `ToolDenied { tool }` | một lời gọi công cụ bị từ chối vì chưa được phép (chỉ tên công cụ, không đối số: có thể chứa bí mật) |
-| `Usage { cost_usd, turns }` | chi phí ước lượng và số lượt (chi phí là ước lượng phía máy khách [V]) |
+| `Usage { cost_usd, turns }` | chi phí ước lượng và số lượt (chi phí là ước lượng phía máy khách [V]). `turns` là `num_turns` của CLI, chép nguyên: đo ở CLI 2.1.355 (IKE-358), nó bằng số dòng `user` của luồng (kết quả công cụ) cộng một, còn `--max-turns` đếm số lần model trả lời. Vì vậy `turns` có thể lớn hơn giới hạn dù giới hạn vẫn giữ: với `--max-turns 2`, một lần chạy hai lệnh Bash dừng `error_max_turns` sau 2 lần trả lời và báo 3; một lần chạy có `--json-schema` (bước của quy trình) thành công sau 2 lần trả lời và cũng báo 3 |
 | `Limit { kind, resets_at }` | runtime báo hết hạn mức (`session`, `weekly`, `credits`...); `resets_at` nếu biết |
 | `Finished { outcome, result, exit_code }` | luôn là sự kiện cuối, đúng một lần |
 

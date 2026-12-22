@@ -1,8 +1,8 @@
 # Handoff: ikeTerm (cập nhật 2026-12-22)
 
-**Đang ở đâu (2026-12-22, cuối phiên):** V2-9 (QA của phase V2) và ký app macOS (IKE-356) đã xong phần làm được mà không cần phát hành; mọi thứ đã push. CI của `b5fed07a` là run 51002893957: Ubuntu xanh, bước "release signing gate" trên macOS xanh, ba job Windows và macOS còn chạy lúc viết dòng này, xem lại run đó trước tiên.
-- **Chờ PM đóng:** IKE-350, IKE-353, IKE-354, IKE-356 (sau khi CI xanh), IKE-357 (không tái hiện được: đóng hay giữ).
-- **Còn mở, chưa làm:** IKE-360 (`release.sh` có thể đăng bộ cài Windows của commit khác, nên sửa TRƯỚC lần phát hành tới), IKE-355 (giới hạn mount của host), IKE-358 (số lượt của run), IKE-359 (host tách khỏi quyền macOS của app), IKE-352 (test điện thoại chập chờn).
+**Đang ở đâu (2026-12-22, cuối phiên):** V2-9 (QA của phase V2) và ký app macOS (IKE-356) đã xong phần làm được mà không cần phát hành; mọi thứ đã push. CI của `b5fed07a` là run 51002893957, xanh cả sáu job.
+- **Chờ PM đóng:** IKE-350, IKE-353, IKE-354, IKE-356, IKE-357 (không tái hiện được: đóng hay giữ), IKE-358 (đã đo: `turns` là số CLI báo, giới hạn vẫn giữ; ghi ở `docs/p2-runtime-adapter-spec.md`), IKE-360 (`release.sh` chỉ nhận bộ cài Windows của đúng commit).
+- **Còn mở, chưa làm:** IKE-355 (giới hạn mount của host), IKE-359 (host tách khỏi quyền macOS của app), IKE-352 (test điện thoại chập chờn).
 - **Chờ chủ dự án:** H6 (IKE-290) chưa commit: các file workflow, `package.json`, `scripts/release.sh` và bốn file mới. `release.sh` đòi cây sạch, nên chưa phát hành được khi H6 còn treo.
 - **Đăng nhập Claude:** ngày 2026-12-22 CLI báo phiên của tài khoản hệ thống (ikeTerm Dev dùng) hết hạn muộn nhất 2026-12-23. Chỉ PM đăng nhập, agent không bao giờ.
 - **Lần phát hành tới (chỉ khi PM bảo):** cổng ký chạy thật lần đầu; nếu nó dừng với `not published: ...` thì Tauri không ký trước khi đóng tar.gz, quay lại thiết kế, không đi vòng. Người dùng phải cấp lại quyền macOS một lần cuối (ghi vào release notes).
