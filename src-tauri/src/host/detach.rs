@@ -39,20 +39,21 @@ pub fn spawn_detached(mut cmd: Command) -> io::Result<Receiver<Option<i32>>> {
         const DETACHED_PROCESS: u32 = 0x0000_0008;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        // The same program and arguments, for the retry: `cmd` is borrowed mutably by the first try.
-        let program = cmd.get_program().to_owned();
-        let args: Vec<std::ffi::OsString> = cmd.get_args().map(|a| a.to_owned()).collect();
-        let again = move || {
-            let mut c = Command::new(&program);
-            c.args(&args);
-            c
-        };
-        // The retry needs the same redirections: they are set on `cmd` and cannot be cloned, so the first try is the one that keeps them.
-        match cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB).spawn() {
-            Ok(child) => Ok(reap(child)),
-            Err(_) => Ok(reap(again().creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?)),
-        }
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
+        spawn_or_else(&mut cmd, |c| {
+            c.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        })
+        .map(reap)
     }
+}
+
+/// Starts `cmd`; when that is refused, `change` takes back what may have been refused and the same command is tried once more.
+#[cfg(any(windows, test))]
+fn spawn_or_else(cmd: &mut Command, change: impl FnOnce(&mut Command)) -> io::Result<std::process::Child> {
+    cmd.spawn().or_else(|_| {
+        change(cmd);
+        cmd.spawn()
+    })
 }
 
 /// Waits for the host in a thread of its own, only so that when it ends it is collected and does not stay a zombie of this process.
@@ -70,6 +71,39 @@ fn reap(mut child: std::process::Child) -> Receiver<Option<i32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The child of the test below: says on stderr what it was given.
+    #[test]
+    fn says_the_probe() {
+        if let Ok(v) = std::env::var("IKT_DETACH_PROBE") {
+            eprintln!("probe={v}");
+        }
+    }
+
+    /// The second try of a start (on Windows, when breaking away from the job is refused) is the same command: its environment and its
+    /// log stay, so a host that cannot start still says why.
+    #[test]
+    fn a_refused_start_is_tried_again_with_the_same_environment_and_log() {
+        let dir = std::env::temp_dir().join(format!("ikdet-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = std::fs::File::create(dir.join("log")).unwrap();
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["says_the_probe", "--nocapture"]).env("IKT_DETACH_PROBE", "kept").stdout(Stdio::null()).stderr(Stdio::from(log));
+        // refused on every system: there is no such folder
+        cmd.current_dir(dir.join("missing"));
+        let status = spawn_or_else(&mut cmd, |c| {
+            c.current_dir(&dir);
+        })
+        .unwrap()
+        .wait()
+        .unwrap();
+        assert!(status.success());
+        let said = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(said.contains("probe=kept"), "the second try lost the environment or the log: {said:?}");
+        // refused twice is an error
+        assert!(spawn_or_else(&mut Command::new(dir.join("missing")), |_| {}).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// IKE-277 (AC16d): a host started from inside a run passes neither hook variable on.
     #[test]
