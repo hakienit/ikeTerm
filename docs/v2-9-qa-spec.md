@@ -284,6 +284,20 @@ Spec `e2e-real/qa/v2-old-host.qa.ts` (not in the CI glob; needs local binaries f
 - R3, R4: not run yet (older Desktop driven by hand; the PM session).
 - Not shown: fail-without-the-change for these rows; Windows and Linux legs of class B.
 
+### Results of the PM session on this Mac (2026-12-22)
+
+ikeTerm Dev rebuilt from HEAD (`npm run dev:relaunch`) after a backup of `~/.iketerm-dev` to `~/iketerm-backups/dev-2026-12-22`. P2 PASS: the Dev host started with the new build (pid 33484) and reads the V2 commands. Native input was sent with `agent-desktop` after the PM granted Accessibility to ikeTerm. That grant first failed: the release app is only linker-signed ad hoc, so the stored grant matched an older build (tccd: "Failed to match existing code requirement"); fixed for this session by `tccutil reset Accessibility vn.ikeha.iketerm` and a new grant; the lasting fix is IKE-356 (sign with a stable self-signed identity, PM's choice). One early key sequence of the EM went to a window it could not see; after that every key was sent only after a check that the Dev main window had focus.
+
+- R32 PASS partly: on the Dev host (key kind `keychain`) the rows of `agent_def`, `team` and `department` written by a QA Role, definition, department and Đội (all removed after) are keyed, and `host_audit_verify` reads `ok` with no range. `workflow_use` was not written on Dev (it is keyed on the macOS CI runner, R42). Whether a Keychain prompt showed was not recorded.
+- R37 PASS: the native folder dialog of a new use opened and the folder the PM chose reached the form (`/Users/ikeha/Documents/AI/`, with a trailing slash); the form was cancelled, nothing saved.
+- T1 PASS: a 24x24 PNG on the clipboard pasted into a Dev tab (the paste came through the app's Edit menu) shows the strip "Open pasted picture 1" and types the quoted path `~/.iketerm-dev/paste/clipboard-….png`; the line was not run.
+- T2 PASS (also with a real Esc: focus returns to the terminal input). T3 PASS with a real key press on "Copy picture": "Picture copied.", `clipboard info` lists `«class PNGf»`; a synthetic DOM click is refused by WebKit (`NotAllowedError`), as a user gesture is needed. T5, T6, T9 PASS.
+- T10 FAIL (bug IKE-357): switched off, a printed picture draws nothing and the tab shows the off line; switched on again, nothing draws in the open tab (no `canvas.xterm-image-layer`; the addon's renderer has no canvas) until the app reloads.
+- R33 partly: Tab reaches the Role editor's controls in order and leaves the page after "Make a definition"; the definition fields, the "Chưa dùng" group and Esc on its confirm were not reached (no Role has a definition, and making one writes).
+- R34 partly: "Teams and departments" Tab order and its edit form (Enter opens, Tab walks the fields, Enter toggles "Pick repos") work; the Việc dialog's assignee kinds are reached by Tab and chosen by Space, Esc closes the dialog with focus back on its opener and nothing saved. The kinds are toggle buttons (`aria-pressed`), not a radio group, so arrows do not move between them; entries were all disabled (no agent Ready), so not walked.
+- R35 partly: the layout switch is walked by Tab and switched by Space (the board shows its rows); arrows do not move inside it. The give dialog and the leave-backlog question were not reached (both agents Ended; a give is a write).
+- Not done: R36 (VoiceOver), T4 (save panel), T8 (screen recording), R21 (network share), R3 and R4 (the release app was not started on a throwaway HOME), R51 and R52 (real `claude`).
+
 ## 8. Defaults the analyst took, not asked
 
 - One older host (v0.0.20) stands for the floors of V2-1 to V2-5; per-step floors are proven by their Rust tests only.
