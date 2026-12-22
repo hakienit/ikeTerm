@@ -26,7 +26,12 @@ mk() {
   chmod +x "$t/bin/$1"
 }
 commit=abc1234def5678900000000000000000000000ab
-mk git 'case "$1" in rev-parse) echo "$COMMIT" ;; esac'
+# MOVED: from which call on someone else has committed (`npm`, or `watch`: the wait for Windows). DIRTY: the build left a changed file.
+mk git 'after() { case "$1" in npm) [ -e "$T/rec/npm" ] ;; watch) grep -q "^run watch" "$T/rec/gh" ;; *) false ;; esac 2>/dev/null; }
+case "$1" in
+  rev-parse) if after "$MOVED"; then echo 9999999999999999999999999999999999999999; else echo "$COMMIT"; fi ;;
+  status) [ -z "$DIRTY" ] || ! after npm || echo " M src-tauri/Cargo.lock" ;;
+esac'
 mk env 'exec /usr/bin/env "$@"'
 mk mktemp 'exec /usr/bin/mktemp -d "$T/tmp/XXXXXX"' # macOS puts `mktemp -d` in the user's temp folder whatever TMPDIR says
 mk gh 'case "$1 $2" in
@@ -36,11 +41,14 @@ mk gh 'case "$1 $2" in
   "run watch") # another build in the same checkout, after the gate
     b=src-tauri/target/release/bundle
     [ ! -d "$b" ] || for f in "$b"/macos/ikeTerm.app.tar.gz "$b"/macos/ikeTerm.app.tar.gz.sig "$b"/dmg/*.dmg; do echo swapped >"$f"; done ;;
-  "release create" | "release upload") for a in "$@"; do [ ! -f "$a" ] || cat "$a" >>"$T/rec/assets"; done ;;
+  "release create" | "release upload")
+    case "$2 $NOLATEST $*" in "upload yes "*latest.json*) exit 1 ;; esac
+    for a in "$@"; do [ ! -f "$a" ] || cat "$a" >>"$T/rec/assets"; done ;;
   "run download")
     d=; p=; for a in "$@"; do [ "$p" = --dir ] && d=$a; p=$a; done
     mkdir -p "$d"; : >"$d/iketerm-host"
-    case "$*" in *"--name windows "*) echo "installer of run $3" >"$d/ikeTerm_${WINVER}_x64-setup.exe"; echo sig >"$d/ikeTerm_${WINVER}_x64-setup.exe.sig" ;; esac ;;
+    case "$*" in *"--name windows "*) echo "installer of run $3" >"$d/ikeTerm_${WINVER}_x64-setup.exe"; echo sig >"$d/ikeTerm_${WINVER}_x64-setup.exe.sig"
+      echo swapped >"$d/ikeTerm.app.tar.gz" ;; esac ;;
   "release download")
     d=; p=; for a in "$@"; do [ "$p" = --dir ] && d=$a; p=$a; done
     echo "{\"platforms\": {}}" >"$d/latest.json" ;;
@@ -86,6 +94,7 @@ run() {
   rc=0
   env HOME="$t/home" T="$t" PATH="$t/bin:$PATH" CERT="$cert" SIGN="$sign" PIN="$pin" OTHER="$other" RELEASED="$released" \
     WINRUN="${winrun-777}" WINVER="${winver-0.0.42}" COMMIT="$commit" BUILT="${built-abc1234}" \
+    MOVED="${moved-}" DIRTY="${dirty-}" NOLATEST="${nolatest-}" \
     TAURI_SIGNING_PRIVATE_KEY_PATH="$t/home/key" APPLE_SIGNING_IDENTITY=stray APPLE_CERTIFICATE=stray APPLE_CERTIFICATE_PASSWORD=stray \
     APPLE_ID=stray APPLE_PASSWORD=stray APPLE_TEAM_ID=stray APPLE_API_ISSUER=stray APPLE_API_KEY=stray APPLE_API_KEY_PATH=stray \
     bash ${trace:-} "$t/repo/scripts/release.sh" "$@" >"$t/out" 2>&1 || rc=$?
@@ -155,4 +164,26 @@ for built in 9999999 ""; do
 done
 unset built
 echo "ok: (e) only the Windows installer built for this release is published"
+
+# (f) the notes name the commit that was built, also when main moves on during the wait, and a checkout that changed under the build stops.
+for mode in "" --add-windows; do
+  moved=watch run "$pin" good $mode
+  [ "$rc" = 0 ] && grep -q "built from $commit\." "$t/rec/gh" || fail "'$mode': the notes must name the commit that was built (exit $rc)"
+done
+built=$commit run "$pin" good --add-windows
+[ "$rc" = 0 ] || fail "--add-windows must take the full commit in the notes (exit $rc)"
+moved=npm run "$pin" good
+[ "$rc" -ne 0 ] && called npm && ! published || fail "HEAD moved during the macOS build: must not be published"
+dirty=yes run "$pin" good
+[ "$rc" -ne 0 ] && called npm && ! published || fail "a file changed during the macOS build: must not be published"
+echo "ok: (f) what is published is the commit the notes name"
+
+# (g) --add-windows puts latest.json last and alone, and says how to put it back when its upload fails.
+run "$pin" good --add-windows
+uploads=$(grep '^release upload' "$t/rec/gh")
+[ "$(grep -c latest.json <<<"$uploads")" = 1 ] && tail -1 <<<"$uploads" | grep -q latest.json && ! tail -1 <<<"$uploads" | grep -qE 'setup.exe|iketerm-host' \
+  || fail "latest.json must be uploaded last and alone: $uploads"
+nolatest=yes run "$pin" good --add-windows
+[ "$rc" -ne 0 ] && grep -q "gh release upload v0.0.42 '.*/latest.json'" "$t/out" || fail "a failed upload of latest.json must say how to repeat it (exit $rc)"
+echo "ok: (g) latest.json is replaced last"
 echo "release-signing.check: all ok"

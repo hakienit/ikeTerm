@@ -2,7 +2,8 @@
 # Publishes the version in tauri.conf.json for macOS (Apple silicon) and Windows (x64) as a release of the public
 # installers repo hakienit/ikeTerm-releases (the code repo is private, so its release links are 404 to the updater).
 # macOS is built and signed here; Windows by the windows-build workflow on the pushed commit, downloaded from it.
-# Before running: bump "version" in src-tauri/tauri.conf.json, src-tauri/Cargo.toml and package.json, commit, push.
+# Before running: bump "version" in src-tauri/tauri.conf.json, src-tauri/Cargo.toml and package.json, and in both lock files (the build
+# rewrites a stale Cargo.lock, and a changed checkout is not published), commit, push.
 # Versions stay 0.0.N (N 1-99) until the official release.
 # The in-app updater reads latest.json from the latest release (endpoint in tauri.conf.json).
 # `--add-windows` adds the Windows build to a release that has only macOS (same version, same commit).
@@ -81,6 +82,12 @@ if [ "$add_windows" != "--add-windows" ]; then
   # this checkout, while Windows is waited for, changes nothing.
   cp "$bundle/ikeTerm.app.tar.gz" "$bundle/ikeTerm.app.tar.gz.sig" src-tauri/target/release/bundle/dmg/ikeTerm_"$version"_*.dmg "$out/"
   bundle=$out
+  # macOS is built from this checkout and Windows from $commit: they are the same source only if nothing moved during the build.
+  [ "$(git rev-parse HEAD)" = "$commit" ] && [ -z "$(git status --porcelain)" ] || {
+    echo "not published: this checkout changed during the build, so macOS may not be $commit" >&2
+    git status --short >&2
+    exit 1
+  }
 
   # The gate: the app an update installs is the one inside the archive, so that one is checked.
   unsigned() { echo "not published: $1" >&2; exit 1; }
@@ -98,8 +105,9 @@ if [ "$add_windows" != "--add-windows" ]; then
 fi
 
 gh run watch "$run" --repo "$code" --exit-status >/dev/null
-gh run download "$run" --repo "$code" --name windows --dir "$out"
-exe="$out/ikeTerm_${version}_x64-setup.exe"
+# In a folder of its own: no file of the artifact can take the place of a checked macOS one.
+gh run download "$run" --repo "$code" --name windows --dir "$out/windows"
+exe="$out/windows/ikeTerm_${version}_x64-setup.exe"
 [ -f "$exe" ] && [ -f "$exe.sig" ] || { echo "the windows-build run $run has no signed installer of version $version" >&2; exit 1; }
 
 if [ "$add_windows" = "--add-windows" ]; then
@@ -124,10 +132,16 @@ m["platforms"]["windows-x86_64-nsis"] = entry
 json.dump(m, open(path, "w"), indent=2)
 PY
 
-notes="ikeTerm $version for macOS (Apple silicon) and Windows (x64), built from $(git rev-parse --short HEAD). iketerm-host (the host alone, for a remote machine reached over SSH): macOS (Apple silicon), Linux (x86_64), Windows (x64)."
+notes="ikeTerm $version for macOS (Apple silicon) and Windows (x64), built from $commit. iketerm-host (the host alone, for a remote machine reached over SSH): macOS (Apple silicon), Linux (x86_64), Windows (x64)."
 if [ "$add_windows" = "--add-windows" ]; then
-  gh release upload "v$version" "$exe" "$out/latest.json" "${hosts[@]}" --repo "$repo" --clobber
+  # --clobber deletes a file before it uploads the new one. latest.json is what every installed app reads, so it goes last and alone.
+  gh release upload "v$version" "$exe" "${hosts[@]}" --repo "$repo" --clobber
   gh release edit "v$version" --repo "$repo" --notes "$notes"
+  gh release upload "v$version" "$out/latest.json" --repo "$repo" --clobber || {
+    echo "latest.json may be missing from v$version, and then no app finds an update. Upload it now:" >&2
+    echo "  gh release upload v$version '$out/latest.json' --repo $repo --clobber" >&2
+    exit 1
+  }
 else
   dmg=$(ls "$out"/ikeTerm_"$version"_*.dmg)
   gh release create "v$version" "$dmg" "$bundle/ikeTerm.app.tar.gz" "$bundle/ikeTerm.app.tar.gz.sig" "$exe" "$out/latest.json" "${hosts[@]}" \
