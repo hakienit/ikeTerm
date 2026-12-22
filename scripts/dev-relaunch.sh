@@ -5,8 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 app="ikeTerm Dev"
-bin="/Applications/$app.app/Contents/MacOS/iketerm"
 built="src-tauri/target/debug/bundle/macos/$app.app"
+
+# Only the processes that run the Dev binary, from /Applications or from a build folder (macOS may have opened that copy): the full path from
+# the start of the command line, which neither the release app nor a shell that names the path matches.
+running() { pgrep ${1:-} -f "^/(Applications|[^ ]*/target/debug/bundle/macos)/$app\.app/Contents/MacOS/iketerm" || true; }
+# `pgrep` leaves out its own ancestors without -a: inside a terminal of ikeTerm Dev, the app to replace would not be seen, nor stopped.
+[ "$(running -a)" = "$(running)" ] || { echo "run this from another terminal: this one belongs to $app, which it has to stop" >&2; exit 1; }
 
 # IKE-356: sign with the local certificate when the login keychain holds the pinned one (docs/macos-signing-spec.md D2, D4),
 # so macOS keeps folder grants across rebuilds. Anyone without it builds unsigned, as before.
@@ -33,13 +38,13 @@ if [ "$signed" = 1 ]; then
   fi
 fi
 
-# Only the process that runs the Dev binary: `pgrep -f` on the full path, which the release app's path does not contain.
-for pid in $(pgrep -f "$bin" || true); do
+for pid in $(running); do
   kill "$pid" 2>/dev/null || true
 done
-for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$bin" >/dev/null || break; sleep 0.5; done
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(running)" ] || break; sleep 0.5; done
 
 rm -rf "/Applications/$app.app"
 cp -R "$built" /Applications/
-open -a "$app"
+# By path: `open -a` by name may pick the copy in the build folder.
+open "/Applications/$app.app"
 echo "$app rebuilt and opened. Control port: scripts/devbridge.py 'return document.title'"
