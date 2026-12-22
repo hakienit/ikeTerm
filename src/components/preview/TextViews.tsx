@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { tr } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
+import { takeLink } from "@/lib/clickedLink";
 import { MIME, extOf, langOf, parseCsv, sideBySide, type DiffSide } from "@/lib/preview";
 import { preview } from "@/components/preview/common";
 
@@ -98,12 +99,10 @@ export function MarkdownView({ text, path }: { text: string; path: string }) {
   }, [html, path]);
   // a link never navigates the app's own page: the web goes to ikeTerm's browser, a file to a new preview tab
   const click = (e: React.MouseEvent) => {
-    const a = (e.target as HTMLElement).closest("a");
-    const href = a?.getAttribute("href");
+    const href = takeLink(e);
     if (!href) return;
-    e.preventDefault();
     if (href.startsWith("#")) return void box.current?.querySelector(`[id="${CSS.escape(href.slice(1))}"]`)?.scrollIntoView();
-    if (/^https?:/.test(href)) return browse(href);
+    if (/^https?:/i.test(href)) return browse(href);
     const dir = path.replace(/[/\\][^/\\]*$/, "");
     void invoke<string>("resolve_path", { text: decodeURIComponent(href.split("#")[0]), base: dir }).then(
       (p) => preview(p),

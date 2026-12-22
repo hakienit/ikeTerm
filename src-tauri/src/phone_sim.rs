@@ -2,8 +2,9 @@
 //! Android browser's user agent. It is the page itself, unchanged: the page's security headers stay as they are (it refuses frames, so it
 //! is a native child webview laid over the frame, as the Browser panel does). A pairing and a decision made here are the page's: the
 //! person types the code the app shows, and an approval is the phone's (`phone:<name>`), so a host that cannot fence a run refuses it as
-//! it refuses a real phone. The webview holds no app commands (the capabilities name only `main`), keeps nothing on disk (a private
-//! session: each opening is a new device to pair, revoked from Settings like any other), and only ever loads `http://127.0.0.1:<port>/`.
+//! it refuses a real phone. The webview gets no plugin command (the capability names only the `main` webview) and no app command: Tauri
+//! allows those to any webview on the app's own URL, where this one never goes. It keeps nothing on disk (a private session: each
+//! opening is a new device to pair, revoked from Settings like any other), and only ever loads `http://127.0.0.1:<port>/`.
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 
 const PREFIX: &str = "phone-sim-";

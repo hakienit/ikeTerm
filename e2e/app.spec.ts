@@ -2133,6 +2133,86 @@ async function previewOf(page: Page, files: string[], fake: Fake = {}) {
   return page.getByRole("complementary", { name: "ikePreview" });
 }
 
+// ---------- IKE-345: a link in rendered Markdown never navigates the app's own page ----------
+/**
+ * Aborts every request to the made-up outside host and keeps who asked, so no test touches the network. The context is
+ * routed, not the page: a link with `target="_blank"` asks from a new window.
+ */
+async function outsideAsked(page: Page) {
+  const asked: string[] = [];
+  await page.context().route(/^https:\/\/ike345\.invalid\//, (route) => {
+    let who = "a new window";
+    try {
+      if (route.request().frame().page() === page) who = "the app's page";
+    } catch {
+      /* a new window has no frame yet */
+    }
+    asked.push(`${who} asked for ${route.request().url()}`);
+    return route.abort("aborted");
+  });
+  return asked;
+}
+
+async function expectInIkeBrowser(page: Page, asked: string[], url: string) {
+  await expect
+    .poll(async () => asked[0] ?? ((await callsTo(page, "browser_show")).some((c) => c.args.url === url) ? "ikeTerm's browser" : "nothing yet"))
+    .toBe("ikeTerm's browser");
+  expect(asked).toEqual([]);
+}
+
+const PLAIN_LINK = "[plain link](https://ike345.invalid/plain)";
+const COPY_LINK = '<a data-copy href="https://ike345.invalid/copy">copy link</a>';
+const SVG_LINK = '<svg width="200" height="30"><a xlink:href="https://ike345.invalid/svg"><text x="0" y="20">svg link</text></a></svg>';
+const AREA_MAP =
+  '<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" alt="map" width="100" height="60" usemap="#m">' +
+  '<map name="m"><area shape="rect" coords="0,0,100,60" href="https://ike345.invalid/area"></map>';
+
+/** The preview with one Markdown file. A link that opens the browser panel hides the preview: one click per test. */
+async function previewLinks(page: Page, text: string) {
+  const asked = await outsideAsked(page);
+  const pane = await previewOf(page, ["/r/app/links.md"], { previewMd: `${text}\n` });
+  return { pane, asked };
+}
+
+test("IKE-345 ikePreview: a normal link opens in ikeTerm's browser", async ({ page }) => {
+  const { pane, asked } = await previewLinks(page, PLAIN_LINK);
+  await pane.getByRole("link", { name: "plain link" }).click();
+  await expectInIkeBrowser(page, asked, "https://ike345.invalid/plain");
+});
+
+test("IKE-345 ikePreview: an SVG link with only xlink:href opens in ikeTerm's browser, not over the app", async ({ page }) => {
+  const { pane, asked } = await previewLinks(page, SVG_LINK);
+  await pane.locator(".ike-md svg a").click();
+  await expectInIkeBrowser(page, asked, "https://ike345.invalid/svg");
+});
+
+test("IKE-345 ikePreview: an image map area opens in ikeTerm's browser, not over the app", async ({ page }) => {
+  const { pane, asked } = await previewLinks(page, AREA_MAP);
+  await pane.getByAltText("map").click({ position: { x: 50, y: 30 } });
+  await expectInIkeBrowser(page, asked, "https://ike345.invalid/area");
+});
+
+test("IKE-345 chat: an SVG link with only xlink:href opens in ikeTerm's browser, not over the app or in a new window", async ({ page }) => {
+  const asked = await outsideAsked(page);
+  await boot(page, { agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await setFake(page, {
+    digest: { s1: { model: "claude-opus-5-5", messages: [{ role: "agent", text: `${PLAIN_LINK}\n\n${SVG_LINK}\n\n${COPY_LINK}` }], runs: [] } },
+  });
+  await openClaudeTab(page);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
+  await page.getByRole("button", { name: "Hội thoại" }).click();
+  const convo = page.getByRole("log", { name: "Hội thoại" });
+  await convo.getByRole("link", { name: "plain link" }).click({ timeout: 8000 });
+  await expectInIkeBrowser(page, asked, "https://ike345.invalid/plain");
+  await convo.locator(".ike-chat svg a").click();
+  await expectInIkeBrowser(page, asked, "https://ike345.invalid/svg");
+  // a link dressed up as the copy button is still a link
+  await convo.getByRole("link", { name: "copy link" }).click();
+  await expect.poll(async () => asked[0] ?? (await callsTo(page, "browser_show")).at(-1)?.args.url).toBe("https://ike345.invalid/copy");
+  expect(asked).toEqual([]);
+});
+
 test("ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", async ({ page }) => {
   const pane = await previewOf(page, ["/r/app/shot.png", "/r/app/report.html", "/r/app/data.bin"]);
   // image: 1 × 1, zoomed in from 100%, back to fit

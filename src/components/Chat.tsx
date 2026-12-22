@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { hosts, terminals } from "@/lib/terminals";
 import { shellQuote } from "@/lib/shellQuote";
+import { takeLink } from "@/lib/clickedLink";
 import { saveClipboardImage } from "@/lib/paste";
 import { PictureView } from "@/components/PictureView";
 import { marked } from "marked";
@@ -53,6 +54,12 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
     });
   }, [html]);
   const click = (e: React.MouseEvent) => {
+    // the link first: a message can put data-copy on a link, and that must not leave it unstopped
+    const href = takeLink(e);
+    if (href !== null) {
+      if (/^https?:/i.test(href)) browse(href);
+      return;
+    }
     const t = e.target as HTMLElement;
     if (t.closest("[data-copy]")) {
       const code = t.closest(".ike-code")?.querySelector("pre")?.textContent ?? "";
@@ -60,12 +67,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
         () => toast.success(tr("Đã chép.")),
         () => toast.error(tr("Không chép được.")),
       );
-      return;
     }
-    const href = t.closest("a")?.getAttribute("href");
-    if (!href) return;
-    e.preventDefault();
-    if (/^https?:/.test(href)) browse(href);
   };
   return <div ref={box} onClick={click} className="ike-md ike-chat" dangerouslySetInnerHTML={{ __html: html }} />;
 });

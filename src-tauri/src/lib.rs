@@ -40,6 +40,8 @@ mod tailscale;
 #[cfg(feature = "gui")]
 mod open;
 #[cfg(feature = "gui")]
+mod own_url;
+#[cfg(feature = "gui")]
 mod device_import;
 mod fetch;
 mod platform;
@@ -232,6 +234,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(own_url::plugin())
         .manage(pty_host::HostLink::default())
         .manage(bridge::BridgeState::default())
         .manage(claude::AskState::default())

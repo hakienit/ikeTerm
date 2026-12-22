@@ -1,7 +1,10 @@
 //! The Browser panel: one native child webview per browser tab, laid over a box the React panel
 //! reserves; only the active tab shows. It loads any http(s) or file page, including ones that refuse
-//! to sit in an iframe. Pages in it get no Tauri IPC: capabilities name only the `main` webview.
+//! to sit in an iframe. Pages in it get no plugin command: the capability names only the `main` webview. The app's own commands have no
+//! such list, Tauri allows them to any webview on the app's own URL, so a tab never goes there (`own_url.rs`).
 
+use crate::lang::tr;
+use crate::own_url::{app_url, may_go};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 
@@ -9,8 +12,8 @@ const PREFIX: &str = "browser-";
 
 /// What the user typed, as a URL the panel may load. A bare host gets `http://` when it is local and
 /// `https://` otherwise; an absolute path (or `~/…`) becomes a `file:` URL. Only http, https and file
-/// pass: no `javascript:`, `data:` or app URLs.
-pub fn normalize(input: &str) -> Result<Url, String> {
+/// pass: no `javascript:`, `data:` or app URLs. `app_url` is `own_url::app_url`.
+pub fn normalize(input: &str, app_url: Option<&Url>) -> Result<Url, String> {
     let s = input.trim();
     if s.is_empty() {
         return Err("empty URL".into());
@@ -37,6 +40,9 @@ pub fn normalize(input: &str) -> Result<Url, String> {
     };
     let url = Url::parse(&with_scheme).map_err(|e| format!("{s}: {e}"))?;
     match url.scheme() {
+        "http" | "https" if !may_go(PREFIX, &url, cfg!(windows), app_url) => {
+            Err(tr(format!("{s}: đây là địa chỉ của chính ikeTerm, tab trình duyệt không mở được"), format!("{s}: this is ikeTerm's own address, a browser tab cannot open it")))
+        }
         "http" | "https" | "file" => Ok(url),
         other => Err(format!("{other}: only http, https and file open in the browser panel")),
     }
@@ -121,13 +127,17 @@ pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, wid
         place(&w, x, y, width, height)?;
         return w.show().map_err(|e| e.to_string());
     }
-    let url = normalize(&url)?;
+    let own = app_url(app.config());
+    let url = normalize(&url, own.as_ref())?;
     let (tab_id_for_marker, url_for_marker) = (id.clone(), url.clone());
     let window = app.get_window("main").ok_or("no main window")?;
     let titles = app.clone();
     let popups = app.clone();
     let tab_id = id.clone();
+    let nav_label = l.clone();
     let builder = WebviewBuilder::new(&l, WebviewUrl::External(url))
+        // here and not only in the plugin, which misses a webview that is not registered yet
+        .on_navigation(move |to| may_go(&nav_label, to, cfg!(windows), own.as_ref()))
         // WKWebView on macOS never calls the new-window handler for a clicked `<a target=_blank>` (checked in the real app, 2026-12-01), so the click itself stays in the tab.
         .initialization_script(OPEN_IN_TAB)
         .on_document_title_changed(move |_, title| {
@@ -160,7 +170,7 @@ pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, wid
 /// A tab without a webview yet only gets the URL checked: `browser_show` creates it.
 #[tauri::command]
 pub fn browser_navigate(app: AppHandle, id: String, url: String) -> Result<String, String> {
-    let url = normalize(&url)?;
+    let url = normalize(&url, app_url(app.config()).as_ref())?;
     if let Some(w) = tab(&app, &id)? {
         if w.url().map(|u| u == url).unwrap_or(false) {
             w.reload()
@@ -225,7 +235,11 @@ pub fn browser_go(app: AppHandle, id: String, action: String) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use tauri::Url;
+
+    fn normalize(input: &str) -> Result<Url, String> {
+        super::normalize(input, None)
+    }
 
     #[test]
     fn adds_a_scheme() {
@@ -277,6 +291,15 @@ mod tests {
         assert_eq!(super::label("a1-b_2").unwrap(), "browser-a1-b_2");
         assert!(super::label("").is_err());
         assert!(super::label("../main").is_err());
+    }
+
+    #[test]
+    fn refuses_the_apps_own_address() {
+        let dev = Url::parse("http://localhost:1420").unwrap();
+        assert!(super::normalize("localhost:1420", Some(&dev)).is_err());
+        assert!(super::normalize("http://localhost:1420/index.html", Some(&dev)).is_err());
+        assert!(super::normalize("localhost:5173", Some(&dev)).is_ok());
+        assert_eq!(normalize("tauri.localhost").is_err(), cfg!(windows));
     }
 
     #[test]
