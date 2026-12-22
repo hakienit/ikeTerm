@@ -12,9 +12,11 @@ login="$HOME/Library/Keychains/login.keychain-db"
 [ -f "$login" ] || { echo "no login keychain at $login" >&2; exit 1; }
 
 # Two certificates of the same name make codesign answer "ambiguous", and a new one changes what macOS remembers grants by.
-if /usr/bin/security find-certificate -a -c "$name" "$login" >/dev/null 2>&1; then
+# With -a, `security find-certificate` exits 0 even when nothing matches, so the guard reads the SHA-1 lines instead.
+existing=$(/usr/bin/security find-certificate -a -c "$name" -Z "$login" 2>/dev/null | grep '^SHA-1' || true)
+if [ -n "$existing" ]; then
   echo "a certificate named \"$name\" is already in the login keychain; this script makes only the first one" >&2
-  /usr/bin/security find-certificate -a -c "$name" -Z "$login" | grep '^SHA-1' >&2 || true
+  echo "$existing" >&2
   exit 1
 fi
 
