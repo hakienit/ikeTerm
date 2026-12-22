@@ -83,6 +83,9 @@ pub(super) struct Phone {
     pub(super) limit: Mutex<Window>,
     #[cfg(test)]
     seam: Mutex<Option<Seam>>,
+    /// Tests: run once by the look that matched the code, just before it writes the pairing.
+    #[cfg(test)]
+    before_put: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 struct Pairing {
@@ -496,7 +499,9 @@ impl Tasks {
 
     /// The host is ending: the thread that listens stops.
     pub fn phone_stop(&self) {
-        if let Some(f) = self.phone.run.lock().unwrap().take() {
+        // held while the flag is set: `phone_tick` reads the flag and marks a message under this lock (IKE-352)
+        let mut run = self.phone.run.lock().unwrap();
+        if let Some(f) = run.take() {
             f.store(true, Ordering::Relaxed);
         }
     }
@@ -565,12 +570,17 @@ impl Tasks {
         if self.store.phone_get().map_err(from_store)?.is_none() {
             return Err(err(ErrorCode::InvalidArgs, "pair an account first"));
         }
+        if !enabled {
+            // stopped before the write, so a look that is out cannot write `enabled` back over it (IKE-352), and again after it (below)
+            self.phone_stop();
+        }
         self.store.phone_enabled(enabled).map_err(from_store)?;
         let _ = self.log.append(None, "phone.enabled", json!({ "enabled": enabled }));
         if enabled {
             *self.phone.error.lock().unwrap() = None;
             self.phone_start();
         } else {
+            // again after the write: another Desktop that turned the bot on in between has started a listener, and the store says off
             self.phone_stop();
         }
         self.phone_state()
@@ -625,8 +635,8 @@ impl Tasks {
         json!({ "repos": self.phone_profile().dirs, "workflows": workflows, "runs": runs, "tasks": tasks, "gates": gates, "proposals": proposals })
     }
 
-    /// One look at the DM. `Ok(false)` when there is nothing to listen for any more.
-    fn phone_tick(&self, d: &Discord, queue: &std::sync::mpsc::SyncSender<(String, Job)>) -> Result<bool, DErr> {
+    /// One look at the DM. `Ok(false)` when there is nothing to listen for any more, or this listener (`stop`) was told to stop.
+    fn phone_tick(&self, d: &Discord, queue: &std::sync::mpsc::SyncSender<(String, Job)>, stop: &AtomicBool) -> Result<bool, DErr> {
         let pairing = {
             let mut g = self.phone.pairing.lock().unwrap();
             if g.as_ref().is_some_and(|p| p.expires <= Instant::now()) {
@@ -638,6 +648,12 @@ impl Tasks {
         if let Some((user, channel, last)) = pairing {
             let msgs = d.messages(&channel, last.as_deref())?;
             for m in msgs {
+                // `run`, as for a mark below (IKE-352): a stopped look reads no code, counts no attempt and writes no pairing.
+                // Order: `run`, `pairing`, store. It is let go before anything is sent
+                let run = self.phone.run.lock().unwrap();
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(false);
+                }
                 let mut g = self.phone.pairing.lock().unwrap();
                 let Some(p) = g.as_mut() else { return Ok(true) };
                 p.last_id = Some(m.id.clone());
@@ -648,7 +664,13 @@ impl Tasks {
                     let row = PhoneRow { user_id: user.clone(), channel_id: channel.clone(), last_id: Some(m.id.clone()), enabled: true };
                     *g = None;
                     drop(g);
-                    if let Err(e) = self.store.phone_put(&row) {
+                    #[cfg(test)]
+                    if let Some(hook) = self.phone.before_put.lock().unwrap().take() {
+                        hook();
+                    }
+                    let put = self.store.phone_put(&row);
+                    drop(run);
+                    if let Err(e) = put {
                         *self.phone.error.lock().unwrap() = Some(e);
                         return Ok(false);
                     }
@@ -662,6 +684,7 @@ impl Tasks {
                 if p.wrong >= WRONG_MAX {
                     *g = None;
                     drop(g);
+                    drop(run);
                     *self.phone.error.lock().unwrap() = Some(tr("Gõ sai mã quá nhiều lần; gắn lại.", "Too many wrong codes; pair again.").to_string());
                     let _ = d.send(&channel, &tr("Sai mã quá nhiều lần. Bấm Gắn tài khoản lại trong ikeTerm.", "Too many wrong codes. Pair again in ikeTerm."));
                     // an account that was paired before goes on being heard; with none, the next look finds nothing to listen for
@@ -674,7 +697,15 @@ impl Tasks {
         let msgs = d.messages(&row.channel_id, row.last_id.as_deref())?;
         for m in msgs {
             // read before it is answered: a restart in between drops the message, it does not answer it twice
-            let _ = self.store.phone_seen(&m.id);
+            // A listener stopped while its look was out marks nothing: what it read is the next one's (IKE-352). Under `run`,
+            // which `phone_stop` holds while it sets the flag, so no mark lands after `phone_stop` has returned
+            {
+                let _run = self.phone.run.lock().unwrap();
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(false);
+                }
+                let _ = self.store.phone_seen(&m.id);
+            }
             if m.author != row.user_id || m.bot {
                 continue;
             }
@@ -706,6 +737,10 @@ impl Tasks {
             if let Some(r) = reply {
                 d.send(&row.channel_id, &r)?;
             }
+        }
+        // a stopped look leaves the report to the listener that follows, or both would send it
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
         }
         self.phone_report(d, &row.channel_id)?;
         Ok(true)
@@ -793,7 +828,7 @@ fn phone_thread(me: Weak<Tasks>, stop: Arc<AtomicBool>) {
     let mut failing = false;
     while !stop.load(Ordering::Relaxed) {
         let Some(t) = me.upgrade() else { break };
-        match t.phone_tick(&d, &tx) {
+        match t.phone_tick(&d, &tx, &stop) {
             Ok(true) => {
                 wait = POLL;
                 // what the network did is over; what a pairing said (a wrong code, an expired one) stays until Settings starts again
@@ -1021,6 +1056,8 @@ mod tests {
         /// The next calls answer with this status (and a `Retry-After: 0` for 429), this many times.
         fail: Option<(u16, usize)>,
         gets: usize,
+        /// The next look at the DM waits at the door: it says it is there, and is answered only when let go, with what was said by then.
+        hold: Option<(std::sync::mpsc::Sender<()>, Receiver<()>)>,
         /// Files of voice messages, served at `/files/<n>`.
         files: Vec<Vec<u8>>,
         /// The Gateway `GET /gateway/bot` names (C4), and the Identifies Discord says are left; none: 404, the buttons never connect.
@@ -1071,6 +1108,17 @@ mod tests {
             let s = self.t.phone_pair(USER, CLIENT_DESKTOP).unwrap();
             s.pairing_code.expect("a code is shown")
         }
+        /// Holds the next look at the DM at the fake: says when it is there, and lets it go.
+        fn hold(&self) -> (Receiver<()>, std::sync::mpsc::Sender<()>) {
+            let (here_tx, here) = std::sync::mpsc::channel();
+            let (go, go_rx) = std::sync::mpsc::channel();
+            self.fake.lock().unwrap().hold = Some((here_tx, go_rx));
+            (here, go)
+        }
+        /// The listener's flag. Each of its threads holds it, so it is gone when the count is back to this one.
+        fn listener(&self) -> Arc<AtomicBool> {
+            self.t.phone.run.lock().unwrap().clone().expect("the bot listens")
+        }
         fn paired(&self) {
             let code = self.pair();
             self.say(USER, &code);
@@ -1120,6 +1168,13 @@ mod tests {
                     }
                     assert!(head.to_ascii_lowercase().contains("authorization: bot t"), "the token is sent as a bot's");
                     assert!(head.contains("DiscordBot ("), "the User-Agent Discord asks for");
+                    if method == "GET" && path.starts_with("/channels/900/messages") {
+                        let hold = fake.lock().unwrap().hold.take();
+                        if let Some((here, go)) = hold {
+                            let _ = here.send(());
+                            let _ = go.recv_timeout(Duration::from_secs(10));
+                        }
+                    }
                     let mut f = fake.lock().unwrap();
                     if method == "GET" && !path.starts_with("/gateway") {
                         f.gets += 1;
@@ -1311,6 +1366,126 @@ mod tests {
         assert_eq!(r.sent()[3], "echo two");
         assert_eq!(r.asked.load(Ordering::SeqCst), 2, "one is answered once");
         r.t.phone_stop();
+    }
+
+    /// IKE-352: a look that was already out when the bot stopped comes back with a message said after the stop.
+    #[test]
+    fn a_stopped_listener_leaves_what_it_reads_to_the_next_one() {
+        let r = rig("stopped-look", |i| Ok(format!("echo {}", last_line(i))));
+        r.paired();
+        let (here, go) = r.hold();
+        here.recv_timeout(Duration::from_secs(60)).expect("the listener looks at the DM");
+        let old = r.listener();
+        r.t.phone_stop();
+        r.say(USER, "two");
+        go.send(()).unwrap();
+        // every thread of the stopped bot holds its flag: ours is the last once they have all ended
+        r.wait("old bot gone", |_| Arc::strong_count(&old) == 1);
+        r.t.phone_enable_host();
+        r.wait("answered two", |r| r.sent().iter().any(|m| m == "echo two"));
+        assert_eq!(r.asked.load(Ordering::SeqCst), 1);
+        r.t.phone_stop();
+    }
+
+    #[test]
+    fn a_bot_turned_off_while_it_looks_for_the_code_stays_off() {
+        let r = rig("off-pairing", |_| Ok("x".into()));
+        r.paired();
+        // a second pairing is opened while a look is held, so the look held next is one for the code
+        let (here, go) = r.hold();
+        here.recv_timeout(Duration::from_secs(60)).expect("the listener looks at the DM");
+        let code = r.pair();
+        let (here, next) = r.hold();
+        go.send(()).unwrap();
+        here.recv_timeout(Duration::from_secs(60)).expect("the listener looks for the code");
+        let old = r.listener();
+        r.t.phone_enable(false, CLIENT_DESKTOP).unwrap();
+        r.say(USER, &code);
+        next.send(()).unwrap();
+        r.wait("old bot gone", |_| Arc::strong_count(&old) == 1);
+        assert!(!r.t.phone_state().unwrap().enabled, "turned off stays off");
+    }
+
+    /// A revoke also drops the waiting pairing, so only one that lands after the code matched can be overtaken.
+    #[test]
+    fn a_revoke_while_the_code_is_being_accepted_stays_revoked() {
+        let r = rig("revoke-pairing", |_| Ok("x".into()));
+        let code = r.pair();
+        let old = r.listener();
+        let t = r.t.clone();
+        *r.t.phone.before_put.lock().unwrap() = Some(Box::new(move || {
+            // a look that holds `run` makes the revoke wait for its write; one that does not lets all of it in here
+            if t.phone.run.try_lock().is_ok() {
+                t.phone_revoke(CLIENT_DESKTOP).unwrap();
+            } else {
+                std::thread::spawn(move || t.phone_revoke(CLIENT_DESKTOP).unwrap());
+            }
+        }));
+        r.say(USER, &code);
+        r.wait("revoked", |r| r.t.log.tail(0, 1000).iter().any(|v| v["type"] == "phone.unpaired"));
+        r.wait("old bot gone", |_| Arc::strong_count(&old) == 1);
+        assert!(!r.t.phone_state().unwrap().paired, "revoked stays revoked");
+    }
+
+    #[test]
+    fn a_stopped_look_leaves_the_report_to_the_next_listener() {
+        let dir = std::env::temp_dir().join(format!("iketerm-phone-stopped-report-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = rig_with("stopped-report", proposer("", json!([task_action(&dir, "Fix the login bug")])));
+        allow(&r);
+        r.paired();
+        r.say(USER, "fix login");
+        r.wait("the card", |r| r.sent().len() == 4);
+        approve(&r, &code_of(&r));
+        let id = r.t.list(&TaskList::default()).unwrap()[0].id.clone();
+        // all of the DM is read, so the look held next brings no message: only the check before the report can end it
+        r.wait("all read", |r| {
+            let newest = r.fake.lock().unwrap().messages.last().and_then(|m| m["id"].as_str().map(String::from));
+            r.t.store.phone_get().unwrap().unwrap().last_id == newest
+        });
+        let (here, go) = r.hold();
+        here.recv_timeout(Duration::from_secs(60)).expect("the listener looks at the DM");
+        let old = r.listener();
+        r.t.store.task_set(&id, None, Some(TaskObserved::Failed)).unwrap();
+        r.t.phone_stop();
+        go.send(()).unwrap();
+        r.wait("old bot gone", |_| Arc::strong_count(&old) == 1);
+        assert_eq!(r.sent().len(), 4, "a stopped look reports nothing");
+        r.t.phone_enable_host();
+        r.wait("reported", |r| !events(r, "phone.reported").is_empty());
+        let next = r.listener();
+        r.t.phone_stop();
+        r.wait("bot gone", |_| Arc::strong_count(&next) == 1);
+        assert_eq!((r.sent().len(), events(&r, "phone.reported").len()), (5, 1), "reported once");
+    }
+
+    thread_local! {
+        /// The listener's flag, and whether it was set when `enabled` was written. Of this thread, as the trace is called on the writer's.
+        static AT_WRITE: std::cell::RefCell<(Option<Arc<AtomicBool>>, Option<bool>)> = const { std::cell::RefCell::new((None, None)) };
+    }
+
+    fn at_write(e: rusqlite::trace::TraceEvent<'_>) {
+        if let rusqlite::trace::TraceEvent::Stmt(_, sql) = e
+            && sql.starts_with("UPDATE phone_bot SET enabled")
+        {
+            AT_WRITE.with(|v| {
+                let mut v = v.borrow_mut();
+                v.1 = v.0.as_ref().map(|f| f.load(Ordering::Relaxed));
+            });
+        }
+    }
+
+    /// A look marks and pairs only under `run` with its flag unset, so a write made after the flag is set cannot be overtaken by one.
+    #[test]
+    fn turning_the_bot_off_stops_the_listener_before_the_store_is_written() {
+        let r = rig("off-order", |_| Ok("x".into()));
+        r.paired();
+        let flag = r.listener();
+        AT_WRITE.with(|v| *v.borrow_mut() = (Some(flag), None));
+        r.t.store.conn_for_tests().trace_v2(rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT, Some(at_write));
+        r.t.phone_enable(false, CLIENT_DESKTOP).unwrap();
+        r.t.store.conn_for_tests().trace_v2(rusqlite::trace::TraceEventCodes::empty(), None);
+        assert_eq!(AT_WRITE.with(|v| v.borrow().1), Some(true), "the listener is stopped when the write starts");
     }
 
     #[test]
