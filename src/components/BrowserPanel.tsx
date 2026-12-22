@@ -36,6 +36,17 @@ function load(): Saved {
   return { tabs: [t], active: t.id };
 }
 
+/**
+ * The commands that make, move or drop a page run one at a time: `browser_show` is async, so a hide or close sent after a
+ * slow first show would otherwise finish before it and leave a native page over the app.
+ */
+let last: Promise<unknown> = Promise.resolve();
+function queued<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const run = last.then(() => invoke<T>(cmd, args));
+  last = run.catch(() => {});
+  return run;
+}
+
 /** Name of a tab: the page title, else the host or file name. */
 function tabName(t: BrowserTab) {
   if (t.title) return t.title;
@@ -148,11 +159,11 @@ export function BrowserPanel({ pids, onClose }: Props) {
       const r = el.getBoundingClientRect();
       return { id, x: r.left, y: r.top, width: r.width, height: r.height };
     };
-    invoke("browser_show", { url: active.url, ...bounds() }).then(
+    queued("browser_show", { url: active.url, ...bounds() }).then(
       () => setError(null),
       (e) => setError(String(e)),
     );
-    const sync = () => void invoke("browser_bounds", bounds()).catch(() => {});
+    const sync = () => void queued("browser_bounds", bounds()).catch(() => {});
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     window.addEventListener("resize", sync);
@@ -167,7 +178,7 @@ export function BrowserPanel({ pids, onClose }: Props) {
       clearInterval(poll);
       ro.disconnect();
       window.removeEventListener("resize", sync);
-      void invoke("browser_hide");
+      void queued("browser_hide");
     };
     // The webview keeps its own page, so a URL change of the shown tab needs no new show.
   }, [active.id, shown]);
@@ -176,7 +187,7 @@ export function BrowserPanel({ pids, onClose }: Props) {
     setDraft(null);
     setCrashed(null); // the note is about the page that was open when the app died; a new address is the answer to it
     const id = active.id;
-    invoke<string>("browser_navigate", { id, url: input }).then(
+    queued<string>("browser_navigate", { id, url: input }).then(
       (url) => {
         setError(null);
         patch(id, { url });
@@ -194,7 +205,7 @@ export function BrowserPanel({ pids, onClose }: Props) {
     update((s) => ({ tabs: [...s.tabs, t], active: t.id }));
   };
   const close = (id: string) => {
-    void invoke("browser_close", { id });
+    void queued("browser_close", { id });
     setDraft(null);
     update((s) => {
       const i = s.tabs.findIndex((t) => t.id === id);

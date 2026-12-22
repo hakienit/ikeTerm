@@ -8070,6 +8070,72 @@ test("dragging a pane divider resizes the terminals once, when the drag ends", a
   expect(await resizes()).toBe(before + 2);
 });
 
+/**
+ * Holds the first `browser_show` until `__slow.release()`. `done` is what the native side has finished, in order, and
+ * `url` the page it is left on.
+ */
+async function holdFirstShow(page: Page) {
+  await page.evaluate(() => {
+    const w = window as any;
+    const real = w.__TAURI_INTERNALS__.invoke;
+    let release = () => {};
+    let held: Promise<void> | null = new Promise<void>((r) => (release = r));
+    const slow = (w.__slow = { started: false, done: [] as string[], url: "", release: () => release() });
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any, options: unknown) => {
+      if (cmd === "browser_show" && held) {
+        const wait = held;
+        held = null;
+        slow.started = true;
+        // the log starts here: the port button has already navigated, which is what led to this show
+        slow.done.length = 0;
+        await wait;
+      }
+      const out = await real(cmd, args, options);
+      if (/^browser_(show|hide|close|bounds|navigate)$/.test(cmd)) slow.done.push(cmd);
+      if (cmd === "browser_show") slow.url = args.url;
+      if (cmd === "browser_navigate") slow.url = out;
+      return out;
+    };
+  });
+  await page.getByRole("button", { name: "Trình duyệt" }).click();
+  const panel = page.getByRole("complementary", { name: "Trình duyệt" });
+  await panel.getByRole("button", { name: ":5173" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__slow.started)).toBe(true);
+  return {
+    panel,
+    release: () => page.evaluate(() => (window as any).__slow.release()),
+    done: () => page.evaluate(() => (window as any).__slow.done as string[]),
+  };
+}
+
+test("IKE-363: a slow first show of a Browser page is not overtaken by the close and hide of its tab", async ({ page }) => {
+  await boot(page);
+  const { panel, release, done } = await holdFirstShow(page);
+  await panel.getByRole("button", { name: "Đóng tab localhost:5173" }).click();
+  await expect(panel.getByRole("tab", { name: "Tab mới" })).toBeVisible();
+  await release();
+  await expect.poll(async () => (await done()).filter((c) => c !== "browser_bounds")).toEqual(["browser_show", "browser_close", "browser_hide"]);
+});
+
+test("IKE-363: a slow first show of a Browser page is not overtaken by a new address or a resize", async ({ page }) => {
+  await boot(page);
+  const { panel, release, done } = await holdFirstShow(page);
+  const address = panel.getByRole("textbox", { name: "Địa chỉ" });
+  await address.fill("localhost:9000");
+  await address.press("Enter");
+  await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+  await release();
+  // the size observer's own bounds call may come before or after the new address: what is fixed is that the show is first
+  await expect
+    .poll(async () => {
+      const ran = await done();
+      return ran.includes("browser_navigate") && ran.includes("browser_bounds") ? ran[0] : null;
+    })
+    .toBe("browser_show");
+  expect(await page.evaluate(() => (window as any).__slow.url)).toBe("http://localhost:9000/");
+  await expect(address).toHaveValue("http://localhost:9000/");
+});
+
 test("after a crash with a Browser page open, the panel does not load that page again and says why", async ({ page }) => {
   await installTauri(page, { browserCrash: ["t1", "http://localhost:5199/"] });
   // the saved state of the dead run: the panel open on that page

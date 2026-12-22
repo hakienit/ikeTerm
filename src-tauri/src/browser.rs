@@ -119,7 +119,11 @@ fn hide_others(app: &AppHandle, keep: Option<&str>) {
 
 /// Shows tab `id` at the given box (CSS pixels of the main window) and hides the others.
 /// The first call for a tab creates its webview with `url`; later calls keep the page it shows.
-#[tauri::command]
+///
+/// `async` here and on `browser_navigate`, `browser_bounds`, `browser_hide` and `browser_close`: a webview made from a synchronous
+/// command deadlocks on Windows, and off the main thread all five post to it alike. They run on a pool of threads, so the order holds only
+/// because the panel sends each after the answer of the one before (`queued` in BrowserPanel.tsx).
+#[tauri::command(async)]
 pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
     let l = label(&id)?;
     hide_others(&app, Some(&l));
@@ -160,15 +164,16 @@ pub fn browser_show(app: AppHandle, id: String, url: String, x: f64, y: f64, wid
     if let Ok(dir) = crate::state::data_dir(&app) {
         write_marker(&dir, &tab_id_for_marker, url_for_marker.as_str());
     }
-    window
-        .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width.max(1.0), height.max(1.0)))
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    match window.add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width.max(1.0), height.max(1.0))) {
+        // a second call for the same tab got here while the first was creating it: that page is the tab's
+        Ok(_) | Err(tauri::Error::WebviewLabelAlreadyExists(_)) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Loads what the user typed in tab `id` and returns it as a URL. The page it already shows reloads.
 /// A tab without a webview yet only gets the URL checked: `browser_show` creates it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn browser_navigate(app: AppHandle, id: String, url: String) -> Result<String, String> {
     let url = normalize(&url, app_url(app.config()).as_ref())?;
     if let Some(w) = tab(&app, &id)? {
@@ -189,7 +194,7 @@ pub fn browser_url(app: AppHandle, id: String) -> Result<Option<String>, String>
 }
 
 /// Follows the panel when it moves or resizes.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn browser_bounds(app: AppHandle, id: String, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
     match tab(&app, &id)? {
         Some(w) => place(&w, x, y, width, height),
@@ -198,13 +203,13 @@ pub fn browser_bounds(app: AppHandle, id: String, x: f64, y: f64, width: f64, he
 }
 
 /// Hides every tab but keeps their pages, so reopening the panel is instant.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn browser_hide(app: AppHandle) {
     hide_others(&app, None);
 }
 
 /// Closes tab `id` and frees its page.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
     let closed = match tab(&app, &id)? {
         Some(w) => w.close().map_err(|e| e.to_string()),
