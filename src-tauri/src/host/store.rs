@@ -25,7 +25,9 @@ pub use audit::Pruned;
 use crate::host::audit::{NewRow, Signer};
 use audit::{append, commit};
 
-/// Numbered steps, run in order inside one transaction each. Never edit a step that shipped: add one. `user_version` is the number done.
+/// Numbered steps, run in order; all that a store is missing run inside one transaction, so a new data folder waits for the disk once and a
+/// failed step leaves the store as it was. A step therefore cannot count on an earlier one being committed, and holds no `BEGIN`, `COMMIT`,
+/// `PRAGMA`, `VACUUM` or table rebuild that needs foreign keys off. Never edit a step that shipped: add one. `user_version` is the number done.
 ///
 /// The floor (from step 28, docs/v1-work-item-spec.md 8.2). Each step from 28 writes its own row `(step, floor)` in `store_floor`, in its own
 /// SQL: `floor` is the lowest number of steps (`MIGRATIONS.len()`) a host must know to open the store after that step. A step that raises the
@@ -1010,10 +1012,12 @@ impl Store {
         if done > known {
             floor_allows(&conn, done, known)?;
         }
-        for (i, sql) in steps.iter().enumerate().skip(done) {
+        if done < known {
             let tx = conn.transaction().map_err(db_err)?;
-            tx.execute_batch(sql).map_err(db_err)?;
-            tx.pragma_update(None, "user_version", i + 1).map_err(db_err)?;
+            for sql in &steps[done..] {
+                tx.execute_batch(sql).map_err(db_err)?;
+            }
+            tx.pragma_update(None, "user_version", known).map_err(db_err)?;
             tx.commit().map_err(db_err)?;
         }
         Ok(Store::from_conn(conn, dir))
@@ -3203,6 +3207,40 @@ mod tests {
         assert_eq!(s.task_get(&id).unwrap().unwrap().title, "kept");
         assert_eq!(s.executions_of(&id).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn no_step_ends_or_needs_a_transaction_of_its_own() {
+        let held = |sql: &str| -> Option<String> {
+            let code = sql.lines().map(|l| l.split("--").next().unwrap_or_default()).collect::<Vec<_>>().join(" ").to_uppercase();
+            let mut words = code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+            words.find(|w| matches!(*w, "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "PRAGMA" | "VACUUM" | "ATTACH")).map(str::to_string)
+        };
+        assert_eq!(held("CREATE TABLE a (x); -- begin\ncommit; CREATE TABLE b (x);").as_deref(), Some("COMMIT"));
+        for (i, sql) in MIGRATIONS.iter().enumerate() {
+            assert_eq!(held(sql), None, "step {}", i + 1);
+        }
+    }
+
+    #[test]
+    fn a_step_that_fails_leaves_the_store_as_it_was_and_a_later_open_succeeds() {
+        let broken: Vec<&str> = MIGRATIONS.iter().copied().chain(["NOT SQL"]).collect();
+        let seen = |d: &Path| -> (usize, usize) {
+            let c = Connection::open(db_path(d)).unwrap();
+            let version = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            (version, c.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0)).unwrap())
+        };
+        // a new data folder, and one an older host left
+        for had in [0, 2] {
+            let d = dir(&format!("half-{had}"));
+            drop(Store::open_steps(&d, &MIGRATIONS[..had]).unwrap());
+            let before = seen(&d);
+            assert!(Store::open_steps(&d, &broken).is_err());
+            assert_eq!(seen(&d), before, "from step {had}: no step of the failed open stays");
+            drop(Store::open(&d).unwrap());
+            assert_eq!(seen(&d).0, MIGRATIONS.len());
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     #[test]

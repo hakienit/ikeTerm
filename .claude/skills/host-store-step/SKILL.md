@@ -5,7 +5,7 @@ description: Change the host's SQLite schema safely by adding a numbered migrati
 
 # Host store step
 
-The store applies numbered steps in order, each in one transaction, and records progress in `PRAGMA user_version`. A step that shipped is never edited: add a new one.
+The store applies the numbered steps it is missing in order, all in one transaction (IKE-365), and records the number done in `PRAGMA user_version`. So a step cannot count on an earlier one being committed, and holds no `BEGIN`, `VACUUM` or `PRAGMA`. A step that shipped is never edited: add a new one.
 
 1. **Read the list of steps** in `src-tauri/src/host/store.rs` (the doc comment above it explains the rule) and the last step's style. Add the new step at the end; the number is its position.
 2. **One change per step,** idempotent against a database that already has the step's effect only if the neighbours are. SQL stays plain: no feature newer than the bundled `rusqlite`/SQLite supports.
