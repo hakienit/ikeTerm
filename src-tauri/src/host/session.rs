@@ -997,8 +997,11 @@ mod tests {
         assert!(!input.ended_within(Duration::from_millis(200)));
         input.close();
         assert!(!input.ended_within(Duration::from_millis(200)), "the write returned by itself");
-        input.unstick(&tty);
-        assert!(input.ended_within(SOON), "the writing thread is still there");
+        // macOS frees about 1 KB a flush: a slow machine needs more than one round of 3 s
+        assert!((0..5).any(|_| {
+            input.unstick(&tty);
+            input.ended_within(Duration::ZERO)
+        }), "the writing thread is still there");
     }
 
     #[test]
