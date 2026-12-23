@@ -441,7 +441,7 @@ Their full criteria are written when the step starts.
 
 ## 4B. Step V3-2 in full: what each agent runs now (IKE-351), and the facts the Desktop lacks (IKE-349)
 
-Status: questions decided 2026-12-23 (4B.8); design not written yet. The EM compared this section with the texts of IKE-351 and IKE-349 on 2026-12-23: the scope is the same.
+Status: questions decided 2026-12-23 (4B.8); design written 2026-12-23 (4B.9), nothing built. The EM compared this section with the texts of IKE-351 and IKE-349 on 2026-12-23: the scope is the same.
 
 ### 4B.1 Goal and stories
 
@@ -460,13 +460,13 @@ The host says, for each agent definition, what it runs now and how its last lầ
 
 May not change: any answer of an existing command or push (`task.list` and `wfrun.list` are `Need::Read`, `host/roles.rs:33`, so no agent field goes into them); anything that starts, stops or approves work; the store (no new step, so the floor does not move: `v3-architecture-proposal.md:482`); `src/` and `e2e/` (V3-1 is being built there). Lists that scan tests pin (callers, the files that name agent definitions) may be extended on purpose.
 
-The ticket asks for the folder to repo id "on this machine's host". The Desktop runs on that machine and already holds the same code (`repoid.rs`), so the default is to answer it in the Desktop's Rust: no new wire command, and it works with a host of any version. The architect confirms.
+The ticket asks for the folder to repo id "on this machine's host". The Desktop runs on that machine and already holds the same code (`repoid.rs`), so the default is to answer it in the Desktop's Rust: no new wire command, and it works with a host of any version. Confirmed (4B.9, D5).
 
 Defaults taken, not asked:
 
 - The answer has two separate things: what runs now (`idle`, `starting`, `running`, `waiting`, `unreadable`) and how the newest ended lần chạy ended. The C2 table of `v0-4-state-machines-spec.md` 6 mixes them: an agent whose last run succeeded is both `completed` and `idle`.
 - `assigned` and `delegating` of C2 are never answered: nothing records them (`v0-4-state-machines-spec.md:295`, `:299`).
-- With several lần chạy going: `waiting` wins over `running`, `running` over `starting`.
+- With several lần chạy going: `unreadable` wins over everything (AC51), `waiting` over `running`, `running` over `starting`.
 - A gate, a manual stage or a failed push does not make an agent `waiting`; only the lần chạy's own phase does.
 - The last result is looked for in a bounded number of rows (AC48, Q7).
 
@@ -492,15 +492,15 @@ Agent activity:
 
 - **AC41.** The read answers exactly one entry for each agent definition record of the host, in any state (draft, configured, available, paused, terminated), keyed by the Role id the Board uses. A Role with no record has none.
 - **AC42.** A record with no lần chạy reads `idle`, with no going list entry and no last result.
-- **AC43.** With several lần chạy going, the word follows 4B.2: one table test over `starting`, `running` (with phase `running`, `idle` and none) and `waiting`. `running` with phase `idle` or none reads `running`. The `waiting` row is set directly in the store: no start path of today was shown to give an agent's lần chạy that phase (not verified).
-- **AC44.** Each going lần chạy of an agent is listed with its lần chạy id, Task id, workflow run id when the Task is a step, and start time. A lần chạy with no agent is in no entry.
-- **AC45.** The last result is that of the agent's ended lần chạy that ended latest: its end time and `succeeded`, `failed`, `cancelled`, `limit_reached` or `lost`; an ended one with no recorded outcome gives the time alone.
+- **AC43.** With several lần chạy going, the word follows 4B.2: one table test over `starting`, `running` (with phase `running`, `idle` and none) and `waiting`. `running` with phase `idle`, none or a phase word the host does not know reads `running`; `starting` reads `starting` whatever the phase. The `waiting` row is set directly in the store: the two paths that start a lần chạy as an agent (a workflow step and a sub-task) are headless only, and of the real runtimes only an interactive claude run reports that phase (the `fake` runtime of the tests can too), so no agent reads `waiting` in use today.
+- **AC44.** Each going lần chạy of an agent is listed with its lần chạy id, Task id, workflow run id when the Task is a step, start time and its own state word, oldest first. A lần chạy with no agent is in no entry.
+- **AC45.** The last result is that of the agent's ended lần chạy that ended latest: its end time and `succeeded`, `failed`, `cancelled`, `limit_reached` or `lost`. `lost` comes from the state, whatever outcome is stored. An ended one with no recorded outcome, or an outcome word the host does not know, gives the time alone. An ended one with no end time is passed over (every end the host writes today has one).
 - **AC46.** An agent with an older lần chạy still going and a newer one ended reads `running` and carries both.
 - **AC47.** After a host restart, a lần chạy that was going reads `idle` with last result `lost`.
 - **AC48.** The last result is looked for in the newest 500 lần chạy of the host, counting every lần chạy, with or without an agent: an agent whose only ended one is older has no last result. A going one is listed at any age.
 - **AC49.** After the workflow run that held an agent's only ended lần chạy is pruned or deleted, the agent has no last result and no error. A lần chạy made before store step 34, or of a Role with no record, is in no entry.
 - **AC50.** A record whose stored definition does not parse still has its entry and its activity.
-- **AC51.** A lần chạy row of an agent whose state word the host does not know makes that agent `unreadable`, never `idle`; the other entries are as without it.
+- **AC51.** A lần chạy row of an agent whose state word the host does not know makes that agent `unreadable`, never `idle`, whatever its other lần chạy do; the row is in its going list with the word `unreadable`, and the agent's last result is still answered. The other entries are as without it.
 - **AC52.** When the store cannot be read, the read answers an error, never an empty list.
 - **AC53.** The answer holds no title, prompt, result, failure text, note, folder or cost: a test puts a marker in each and finds none in the serialised answer.
 - **AC54.** The read writes nothing: no event line, no audit row, no changed row, and so no push.
@@ -513,7 +513,7 @@ Flags:
 Folder to repo id:
 
 - **AC57.** For a folder of a repo it answers the same id a Việc of that repo shows, also from a subfolder and from a linked worktree.
-- **AC58.** An empty, relative, too long or network path, a path with `..` or a control character, a missing path, a file, and a folder outside any repo all answer "no id", with no error text. Nothing is read for a path that fails the text checks.
+- **AC58.** An empty, relative, too long or network path (`\\server\share`, `//server/share`, `\\?\UNC\...`), a path with `..` or a control character, a missing path, a file, and a folder outside any repo all answer "no id", with no error text. Nothing is read for a path that fails the text checks. The network check is on the spelling: a Windows drive letter mapped to a share is refused after the share was touched once, and a share mounted as a folder on macOS or Linux is read like a local folder.
 - **AC59.** The answer holds the id alone: no path and no URL. With a token in the `origin` URL, the token is in no answer and no log line.
 - **AC60.** It runs no program: with a repo config that names a program for git to start, the program does not run.
 - **AC61.** It takes no host id and answers for this machine, with a host of any version.
@@ -521,14 +521,14 @@ Folder to repo id:
 Versions and limits:
 
 - **AC62.** With a host that lists no new cap, the forward of the read answers `host_too_old`, sends no frame and leaves the link up. With a remote host id it answers `not_local` and sends no frame.
-- **AC63.** An older Desktop against the new host: no existing command, answer or push changes; `hello` lists one more cap. Check: the existing protocol and forward tests pass with no expected answer edited except the cap list of `hello`.
-- **AC64.** The step adds no store step and changes no file under `src/` or `e2e/`. Check: `git diff` of the step's commits.
+- **AC63.** An older Desktop against the new host: no existing command, answer or push changes; `hello` lists one more cap. Check: the existing protocol and forward tests pass with no expected answer edited; only the lists named in 4B.9 grow, each by the new name.
+- **AC64.** The step adds no store step and changes no file under `src/` or `e2e/`. Check: `git diff` of the step's commits. `npm run check` stays green without one; it does need the FRD and design catalog edits of 4B.9 in the same commit as the new command.
 - **AC65.** AC57 to AC60 pass on macOS, Windows (a drive path with the `\\?\` prefix, a `\\server\share` path) and Linux. Check: the three CI jobs.
+- **AC66.** The cost of the read does not follow the number of agents, nor the size of the results in the whole history. Two Rust tests: (a) the read runs the same number of SQL statements with 1 record and with 96; (b) on a generated store of 5,000 ended lần chạy of agents, each with a 16 KiB result, the read takes less than half the time of a statement that looks at `agent_id` in every row, each taken as the best of three. No fixed time bound. (Was: manual, 200 ms on the owner's Mac, a figure nobody had measured.)
 
 Manual, in the QA round:
 
-- **AC66 (manual).** On a copy of a store with 10,000 lần chạy that hold 16 KiB results, one read takes under 200 ms on the owner's Mac. The figure is the analyst's; nothing was measured.
-- **AC67 (manual).** On the real app on macOS, for a repo under Documents, the repo id the Desktop answers is the one a Việc of that repo shows. The Desktop and the host are separate processes and may hold different folder permissions.
+- **AC67 (manual).** On the real app on macOS, for a repo under Documents with an `origin`, the repo id the Desktop answers is the one a Việc of that repo shows. The Desktop and the host are separate processes and may hold different folder permissions. A different id is a failure, not a variant: a process that finds `.git` but may not open its `config` answers the id of the path instead of none (4B.9, D5).
 
 V3-2b (AC68 and AC69 if Q6 = a):
 
@@ -540,7 +540,7 @@ V3-2b (AC68 and AC69 if Q6 = a):
 
 The Board does not poll: it reads on open, on "Làm mới" and after its own writes (`v2-agent-definitions-spec.md:4434`). The reader every 10 s is V3-3's view, while shown. One read is: the agent records, one pass for the going lần chạy, and at most 500 newest rows for last results (AC48), with no write.
 
-There is no index on `executions.agent_id` or `observed` (`host/store.rs:66-78`, `:470`), so the pass for going lần chạy scans the whole table each time. Only the pruning and deletion of workflow runs were seen to remove rows; those of plain Tasks stay. `agent_id` is stored after the result text (at most 16 KiB), which makes a search for it through all history costly, hence the bound of 500. The store rule says an index change on an old table raises the floor (`host/store.rs:45`), which V3 does not do; its example is an index swap, so the architect confirms whether a plain added index counts.
+There is no index on `executions.agent_id` or `observed` (`host/store.rs:66-78`, `:470`), so the pass for going lần chạy scans the whole table each time. Only the pruning and deletion of workflow runs were seen to remove rows; those of plain Tasks stay. `agent_id` is stored after the result text (at most 16 KiB), which makes a search for it through all history costly, hence the bound of 500. An added index would raise the store floor, so there is none (4B.9, D1 and D2).
 
 Versions, both ways: an old host with a new Desktop shows today's screens (AC56, AC62); the repo id still works (AC61). A new host with an old Desktop behaves as today (AC63). The store is untouched, so going back one release loses nothing.
 
@@ -554,8 +554,10 @@ Any screen or wording (V3-3, V3-2b); activity for remote hosts (agent definition
 | ---- | ------- |
 | The Board says "rảnh" while an agent works | going lần chạy at any age (AC48); an unknown row is `unreadable` (AC51); a read error is an error (AC52) |
 | A last result disappears after many runs | stated limit (AC48, AC49); V3-3 words an absent result as not known, not as "never ran" |
-| The read costs a laptop | bounded rows, no write, read only while a view is shown |
-| The repo id read is used to reach another machine or run a hostile config | the existing guarded read (AC58, AC60) |
+| The read costs a laptop | the pass over all history reads the short part of each row only; the costly part is bounded at 500 rows (AC66); no write; read only while a view is shown |
+| The read holds up starts | one short hold of the store, off the connection's thread (4B.9, D3) |
+| The repo id read is used to reach another machine or run a hostile config | the existing guarded read (AC58, AC60); what stays open is listed in 4B.9, D5 |
+| The Desktop and the host give one repo two ids | AC67; the fix, if it fails, is in 4B.9, D5 |
 | A repo id is taken for a right | it is a label only (`host/repoid.rs:19-21`); uses and starts keep their own folder checks |
 | Changing `src-tauri/` while V3-1 is built | no file shared with V3-1 (AC64) |
 
@@ -577,6 +579,139 @@ Decided 2026-12-23 by the advisor on the PM's delegation: Q5 (a), Q6 (a), Q7 (a)
 - (a) In the newest 500 lần chạy of the host (AC48). **Recommended:** no store change, so going back one release loses nothing. On a busy host a rarely used agent shows no last result.
 - (b) In all lần chạy, without an index. Nothing goes missing but what was pruned; the read gets slower as history grows.
 - (c) With an index on `executions`, in a new store step. All history and a cheap read, but if it raises the floor, the release before can then only run terminals, against the approved proposal for V3.
+
+### 4B.9 Design of V3-2
+
+Written 2026-12-23 from the code at `f0317dab`. Nothing was run or measured: the byte counts below follow from the SQLite file format at its default page of 4 KiB (the code sets no other) and the column order of the table.
+
+**Decisions**
+
+**D1. Going lần chạy: one pass over `executions` that tests `observed` first.**
+
+- The statement selects the rows with `observed NOT IN ('exited', 'lost') AND agent_id IS NOT NULL`, in this order, left-joined to `tasks` by primary key for the workflow run id. "Not ended" instead of "starting or running" is what makes an unknown word visible (AC51); the left join keeps a row whose Task cannot be found.
+- Where the columns sit: `observed`, `started_at`, `ended_at` and `mode` come before `result`; `outcome`, `run_phase` and `agent_id` come after it. A row that does not fit a page keeps its first 0.5 to 4 KiB on the leaf page and the rest in a chain of overflow pages, about four for a 16 KiB result. The columns before `result` are always in the first part. To reach a column after it, SQLite walks the chain, except when the value is NULL, which the row header tells.
+- So an ended row costs its share of a leaf page and no more; the chain is walked only for the few rows still going. SQL does not promise that the first condition is tested first; AC66 (b) holds it. If that test fails, split the statement: one takes the `rowid` of the rows not ended, a second reads those rows. At 10,000 rows with 16 KiB results the pass reads 5 to 40 MB of leaf pages, normally from the system's file cache. It grows with all history, since Executions of plain Tasks are never pruned.
+- `host.load` runs a pass of the same kind today (`headless_going`, `host/store.rs:1752`).
+
+| Option | Why not |
+| ------ | ------- |
+| The host's map of live runs (`host/tasks.rs:86`) | It is keyed by lần chạy id, holds no agent, gets a run only after its adapter started (so no `starting`) and never sees an unknown word: AC43, AC48 and AC51 would fail |
+| Through `tasks_observed`, the index on `tasks` | A cancelled Task reads `cancelled` while its lần chạy is still stopping: a going one would be missed |
+| A plain index on `executions` | By the text of `host/store.rs:45` an index change on an old table raises the floor; only an index on a new table is listed as free. An older host would in fact keep such an index up to date, so the rule could be argued, but V3 does not do so here |
+
+If the pass is ever too slow, the next step is an index together with the next store step that raises the floor anyway.
+
+**D2. Last results: the newest 500 rows by `rowid`, then the filter.** The inner statement takes 500 rows in descending `rowid`, the outer keeps `exited` and `lost` with an agent. At worst it walks 500 chains, about 8 MB; a row with no agent costs its header. The latest `ended_at` for each agent is chosen in Rust; the times have one fixed form, so they compare as text; on a tie the newer row wins.
+
+**D3. One hold of the store, off the connection's thread.** Records, going rows and last rows are read in one hold of the store's mutex, so a run that ends between two statements cannot vanish from both lists. The command goes through `item_off`, as `agent_def.list` does, so terminal input on the same connection does not wait. A start waits for this one hold. The answer is built after the hold. If the hold is ever felt, the next step is a second read-only connection (the store is in WAL mode).
+
+**D4. Keyed by the Role id, nothing parsed.** A record's key is `agent_defs.role_id`, and `executions.agent_id` holds the same id. The read takes `role_id` alone, so a record whose JSON or state does not parse is answered like any other (AC50). Every row of `agent_defs` gives one entry, a terminated record whose Role is gone included; there are at most 96 (64 Roles and 32 kept records). An `agent_id` with no record gives none.
+
+**D5. The repo id is answered in the Desktop's Rust.** Confirmed: `host/repoid.rs` uses the file system only, runs no program and returns no error text. The Desktop already does the same for the page: `repo_main_worktree` (`pty_host.rs:2459`) takes a path and answers through `repoid::repo_key`. The new command is `approved_folder`, then `repo_id` of the canonical folder it gives.
+
+A Desktop command that reads a path given by the page must refuse, with one same answer (`null`) and no reason: a path that is empty, relative, over 4096 bytes, with a control character or `..`, or in any network spelling, all before anything is read; then a missing path, a file, a canonical path on another machine, a Windows volume GUID path, and a folder outside any repo. `approved_folder` does all of it. The command writes no log line, takes no host id, and returns neither the path nor the URL.
+
+What stays open, accepted and for the security review to confirm:
+
+- The page can learn whether a local path is inside a repo and compare a guessed `origin`. `repo_main_worktree` already tells the first and also gives the path.
+- A mapped drive is touched once before it is refused; a share mounted as a folder on macOS or Linux is read (AC58).
+- When `.git` is found but `config` cannot be opened, `repo_id` falls back to the id of the path: a valid-looking id that differs from the host's. AC67 looks for it. If it happens, the command answers none when opening `config` is denied; the shared `repo_id` does not change, since every Việc is shown with it.
+
+**D6. A new cap and a new command, not a new field of `agent_def.list`.** An older host would leave out the field and the Desktop could not tell "idle" from "not known"; the list also carries every definition's text, too much for a read every 10 s.
+
+**Contract: wire**
+
+- Cap `agent_activity` (`CAP_AGENT_ACTIVITY`), listed always, after `item_assignee` and before `language`, which stays last. `PROTO` stays 1.
+- Command `agent.activity`, arguments `{}`, variant `AgentActivity(Empty)`. Role table: `Need::Desktop`; the task method begins with `item_check(by, false)`, as `agent_def_list`.
+- Answer `AgentActivityOk`, types in `host_proto/agent_def.rs`, camelCase, no `deny_unknown_fields`, optional keys absent when unset. The TypeScript mirror, written in V3-3, not now:
+
+```ts
+type AgentNowWord = "idle" | "starting" | "running" | "waiting" | "unreadable";
+type AgentActivityOk = { agents: AgentActivity[] };
+type AgentActivity = {
+  role: string; // the Role id, as in agent_def.list
+  now: AgentNowWord;
+  going: AgentGoing[]; // oldest first; [] when idle
+  last?: AgentLast; // absent: not known, never "it never ran"
+};
+type AgentGoing = {
+  execution: string;
+  task: string;
+  run?: string; // the workflow run, when the Task is a step
+  startedAt: string;
+  state: Exclude<AgentNowWord, "idle">;
+};
+type AgentLast = {
+  endedAt: string;
+  outcome?: "succeeded" | "failed" | "cancelled" | "limit_reached" | "lost";
+};
+```
+
+- Entries are in the order of `agent_def.list` (oldest record first). In Rust the going state is the same enum as `now`; a test holds that it is never `idle`.
+- Errors of the host: `forbidden` (not an accepted Desktop), `internal` (the store cannot be read, or the answer does not fit one frame).
+- Names: a type `AgentNow` exists in `host/tasks/agent_defs.rs`, so the enum is `AgentNowWord`. A test refuses the letters `env`, `dirs`, `gates`, `token`, `secret` and `password` anywhere in `host_proto/agent_def.rs`, comments included. Two tests count `CAP_WORKFLOW_USES` and `CAP_ITEM_ASSIGNEE` in `msg.rs` as exactly one each, so no comment there may name them.
+
+**Contract: Desktop**
+
+- `host_agent_activity(hostId?: string): AgentActivityOk`, an async Tauri command. Refusals are `{ code, message }` as for `host_agent_def_list`: `not_local` for any remote host id, checked first; `no_host`; `host_too_old` with no frame sent, in its own words: "host này chưa cho biết agent đang chạy gì; dừng các terminal rồi mở lại ikeTerm để chạy host mới" / "this host does not say what agents run yet; stop the terminals and open ikeTerm again to run a new host"; then the host's own codes.
+- `repo_id_of_folder(path: string): string | null`, an async Tauri command beside `repo_main_worktree`: 32 hex characters or `null`. It never throws.
+- `host_status` gains `teams`, `workflowUses`, `itemAssignee` and `agentActivity`, each `boolean | null`, filled as `columnRules` is: `null` while there is no host, else whether `hello` lists the cap.
+
+What the two later steps take from it: V3-3 gets the word, each lần chạy with its own state and the ids to open it, and joins names, titles and folders from the lists it reads already; it does not send a second read while one is out. V3-2b gets `repo_id_of_folder` for a sidebar repo and for a chosen folder, and `itemAssignee` for AC70.
+
+**Lists that grow on purpose** (AC63; each test below fails until its list is extended)
+
+| Where | What is added |
+| ----- | ------------- |
+| `src-tauri/src/host/tests.rs:1966` | `CAP_AGENT_ACTIVITY` between `CAP_ITEM_ASSIGNEE` and `CAP_LANGUAGE` (the order is pinned) |
+| `src-tauri/src/host/tests.rs:3166-3183`, `an_old_desktop_against_a_new_host_keeps_working` | the cap, and its name in the message |
+| `src-tauri/src/host/roles.rs:210`, `every_command_has_a_role_and_the_read_only_ones_are_the_ones_the_spec_lists` | `agent.activity` in the list of commands; the `need` match itself does not compile without it |
+| `src-tauri/src/pty_host.rs:4216`, `:4259` | `host_agent_activity`; 31 becomes 32 twice |
+| `src-tauri/src/pty_host.rs:3398-3436`, the old host test | one `host_too_old` line, and `agent.` among the prefixes that must not be heard |
+
+Not touched: the scan of who reads the agent records (`agent_defs_tests.rs:1247`) and the scan of start callers (`switch.rs:1064`), as long as the store read is at the end of the `impl Store` of `store/agent_defs.rs`, the method is in `tasks/agent_defs.rs`, and the tests that make Executions are in `tasks/agent_runs_tests.rs`. No list on the TypeScript side pins caps or commands. `node scripts/frd.mjs --check` does read the command names from `msg.rs` and fails while no FRD names `agent.activity`.
+
+**Versions and platforms**
+
+| Case | What happens |
+| ---- | ------------ |
+| Old host, new Desktop | `agentActivity` is `false`; the forward answers `host_too_old`, sends nothing and the link stays up; `repo_id_of_folder` works |
+| New host, old Desktop | one more cap it ignores; no answer or push changes |
+| Remote host | `not_local`, no frame |
+| Back one release | the store is untouched |
+| Windows | `C:\repo` and `\\?\C:\repo` give one id; `\\server\share`, `//server/share` and `\\?\UNC\...` give none on every platform; a mapped drive gives none. The store read has no platform part |
+
+**Tasks**
+
+One rust-engineer, one task, since all three parts touch `pty_host.rs` and `lib.rs`. Three commits, in this order, each green alone.
+
+**R1. Rust side of V3-2.** Owner `rust-engineer`. Tier: critical (new role-table row, a path from the page). Security flag: **yes**, see S1. Covers AC41 to AC63 and AC66.
+
+- *Commit 1, repo id* (AC57 to AC61). Files: `src-tauri/src/pty_host.rs`, `src-tauri/src/lib.rs`. The command of D5 and its tests, on the command itself: a repo, its subfolder and a linked worktree give the id `repoid::repo_id` gives; each refused path gives none; a token in `origin` is not in the answer; a config that names a program runs none; on Windows only, `C:\...` and `\\?\C:\...` of one repo give one id (AC65, which no test covers without it); and an assert that `lib.rs` registers it, since nothing calls it before V3-2b.
+- *Commit 2, flags* (AC56 for the three existing caps). File: `src-tauri/src/pty_host.rs`. Three fields, one table test over cap listed, not listed and no host.
+- *Commit 3, activity* (AC41 to AC55, AC56 for the fourth flag, AC62, AC63, AC66). Files: `src-tauri/src/host_proto/msg.rs`, `host_proto/agent_def.rs`, `host_proto/tests.rs`, `host/roles.rs`, `host/server.rs`, `host/store/agent_defs.rs`, `host/tasks/agent_defs.rs`, `host/tasks/agent_runs_tests.rs`, `host/tests.rs` (all under `src-tauri/src/`), `pty_host.rs`, `lib.rs`. After the EM's text of E1 is ready, since both go in one commit.
+- AC52 is tested by breaking a table through the test connection; AC54 by comparing the event log, the audit rows and SQLite's own count of changes before and after.
+- AC66 (b): one Task, attempts 1 to 5,000, one `INSERT` from a recursive query in one transaction, `hex(zeroblob(8192))` as the result, an agent on every row. The compared statement counts the rows whose `agent_id` is another word. The read itself walks up to 500 chains, so it needs many more rows than that to show the difference: roughly an eighth of the work at 5,000 rows, half of it at 1,000. If making the store takes over 5 s on a CI machine, go down to 2,500 rows and no lower, and do not loosen the ratio. The engineer reports both times.
+- Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib <name>` for the tests named here and in the table above; both clippy commands (the host binary builds without Tauri).
+
+**E1. FRD and design catalog.** Owner: the EM. In commit 3. Tier: mechanical. Security flag: no, text only.
+
+- `docs/frd/08-host.md`: a section `### FR-H19.` that names `agent.activity`, the cap, the four flags and `repo_id_of_folder`, with a line in the scope list. The check takes any name of four or more words in backticks as a Rust function, so test names must be exact.
+- `docs/design/manifest.js`: a `NO_UI` row `["frd/08-host", "FR-H19", "<reason>"]`; the reason: read by the operations view of V3-3 and the repo picker of V3-2b, no screen of its own.
+- `docs/design/flows.js`: made again with `node --experimental-strip-types scripts/design.mjs --flows`.
+- Then `node scripts/frd.mjs --check` and `node --experimental-strip-types scripts/design.mjs --check`. `HANDOFF.md` last.
+
+**S1. Security review.** Owner `security-reviewer`, after commit 3, before the push. Flag by commit: 1 **yes** (reads a path the page gives; the open points of D5); 2 no (booleans from caps the Desktop already holds); 3 **yes** (a new cap, a new role-table row, and what the answer may not hold: AC53, AC55).
+
+**C1. Code review.** Owner `code-reviewer`, all three commits.
+
+**Q1. What QA checks beyond the Rust tests.** Owner `qa-engineer`. No file: `e2e/` does not change in this step.
+
+- AC64: the `git diff` of the commits has nothing under `src/` or `e2e/` and no new store step.
+- AC65: the three CI jobs, with the names of the repo id tests seen in each log.
+- AC67: in the QA round of the phase, through the picker of V3-2b, because no screen calls the command before that.
+
+Every criterion from AC41 to AC67 has one owner above. AC68 to AC70 belong to V3-2b.
 
 ## 5. Out of scope of V3
 
