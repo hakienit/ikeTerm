@@ -190,7 +190,7 @@ impl Filter {
         // where a private key block is open
         let mut open = None;
         for m in matches {
-            let (s, e) = (m.start(), m.end());
+            let Range { start: s, end: e } = m.range();
             let Some(&(word, anchor)) = ANCHORS.get(m.pattern().as_usize()) else { continue };
             // the words of shapes are of one case; those of names and `bearer` of any
             if !matches!(anchor, Anchor::Name | Anchor::Bearer) && b.get(s..e) != Some(word.as_bytes()) {
