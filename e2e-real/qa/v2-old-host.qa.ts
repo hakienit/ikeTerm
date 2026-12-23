@@ -316,60 +316,32 @@ describe("V2-9 class B: R8, the HEAD Desktop on a host of V2-4 (store step 36)",
     removeTempFolders();
   });
 
-  it("a typed assignee written to a host without item_assignee shows the one line, returns the text box with the values kept, and the Việc board and detail keep working (R8)", async () => {
+  it("on a host without item_assignee the assignee is the text box from the first time, no typed write goes out, and the Việc board and detail keep working (R8, AC70)", async () => {
     const repo = tempRepo("r8");
     await seedAgents(browser, ["a1"], { runtime: "fake" });
     await saveDepartment(browser, "Phong 1", "a1");
     await call(browser, "host_item_create", { args: { title: "Old one", type: "task", status: "todo", repo, assignee: "ana" } });
+    expect((await call(browser, "host_status")).itemAssignee, "the host lists no item_assignee").to.equal(false);
     await reloadPage(browser);
     await openViecView(browser);
     await watchIpc(browser);
     const dialog = await openNewViec(browser);
-    const group = `${dialog}//*[@role="group"][@aria-label="Người nhận"]`;
-    await until("the picker of the first read (it shows once)", 30000, () => exists(browser, group));
-    await click(browser, `${group}//label[normalize-space(.)="Agent"] | ${group}//button[normalize-space(.)="Agent"]`);
-    await click(browser, `${dialog}//label[@data-slot="radio-card"][contains(normalize-space(.), "Agent a1")]`);
-    await setValue(browser, `${dialog}//label[normalize-space(.)="Tiêu đề"]//input`, "Việc mới R8");
-    await until(
-      "the title to be in the field",
-      10000,
-      async () =>
-        (await browser.execute(
-          (x: string) => (document.evaluate(x, document, null, 9, null).singleNodeValue as HTMLInputElement).value,
-          `${dialog}//label[normalize-space(.)="Tiêu đề"]//input`,
-        )) === "Việc mới R8",
-    );
-    await click(browser, `${dialog}//button[normalize-space(.)="Lưu"]`);
-    const text = await until("the one line of the host's own words", 20000, async () => {
-      const t = await textOf(browser, dialog);
-      return t.includes("host này chưa có người nhận có kiểu") ? t : null;
-    });
-    expect(text, "the line is the forward's").to.include("dừng các terminal rồi mở lại ikeTerm để chạy host mới");
-    expect(text.split("host này chưa có người nhận có kiểu").length - 1, "one line").to.equal(1);
-    expect(await exists(browser, group), "the picker is off").to.equal(false);
     const box = `${dialog}//label[starts-with(normalize-space(.), "Người làm")]//input`;
     await until("the text box", 20000, () => exists(browser, box));
-    expect(
-      await browser.execute((x: string) => (document.evaluate(x, document, null, 9, null).singleNodeValue as HTMLInputElement).value, box),
-      "the box is empty on a create",
-    ).to.equal("");
-    expect(
-      await browser.execute(
-        (x: string) => (document.evaluate(x, document, null, 9, null).singleNodeValue as HTMLInputElement).value,
-        `${dialog}//label[normalize-space(.)="Tiêu đề"]//input`,
-      ),
-      "the title is kept",
-    ).to.equal("Việc mới R8");
-    const creates = (await ipcSeen(browser)).filter((c) => c.cmd === "host_item_create").length;
-    expect(creates, "the typed write went out once and nothing again by itself").to.equal(1);
-    expect(await exists(browser, '//*[@data-testid="viec-not-ready"]'), "the Việc caps did not go to none").to.equal(false);
+    expect(await exists(browser, `${dialog}//*[@role="group"][@aria-label="Người nhận"]`), "no picker, from the first time").to.equal(false);
+    expect(await textOf(browser, dialog), "nothing was refused").to.not.include("host này chưa có người nhận có kiểu");
 
-    // the text box saves as text; the host takes it
+    await setValue(browser, `${dialog}//label[normalize-space(.)="Tiêu đề"]//input`, "Việc mới R8");
     await setValue(browser, box, "ana");
     await click(browser, `${dialog}//button[normalize-space(.)="Lưu"]`);
     await until("the Việc made with the name", 20000, async () =>
       (await call(browser, "host_item_list", { args: {} })).items.find((i: any) => i.title === "Việc mới R8" && i.assignee === "ana"),
     );
+    const creates = (await ipcSeen(browser)).filter((c) => c.cmd === "host_item_create");
+    expect(creates.length, "one write").to.equal(1);
+    expect(creates[0].body, "and no typed target in it").to.not.match(/"assigneeTarget":\s*\{/);
+    expect(await exists(browser, '//*[@data-testid="viec-not-ready"]'), "the Việc caps did not go to none").to.equal(false);
+
     // the board and the detail still load
     const made = (await call(browser, "host_item_list", { args: {} })).items.find((i: any) => i.title === "Việc mới R8");
     await until("the card on the board", 20000, () => exists(browser, `//*[@data-testid="viec-card"][@data-id="${made.id}"]`));

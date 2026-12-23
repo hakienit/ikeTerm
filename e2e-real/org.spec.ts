@@ -369,7 +369,7 @@ describe("ikeTerm Đội, departments, uses and the Agent Board on a real host",
     expect(text.split("Agent a1 · chưa Sẵn sàng: Tạm dừng").length - 1, "once").to.equal(1);
   });
 
-  it("the activity line reads host này chưa báo hoạt động for every agent and the board makes no call for it (R24)", async () => {
+  it("each agent's activity line says what the host says it runs now and how its last lần chạy ended, and the board makes no call outside the list (R24)", async () => {
     await world();
     await openAgents(() =>
       browser.execute(() => {
@@ -393,23 +393,77 @@ describe("ikeTerm Đội, departments, uses and the Agent Board on a real host",
       (window as any).__seenCommands.length = 0;
     });
     await layout("Bảng agent");
-    await gone("the board rows", 30000, async () => (await browser.execute(() => document.querySelectorAll('[data-testid="board-agent"]').length)) === 4);
-    const rows: string[] = await browser.execute(() => [...document.querySelectorAll('[data-testid="board-agent"]')].map((a) => (a as HTMLElement).innerText));
+    // AC86 and AC88: the words of what runs now, and of how the last lần chạy ended
+    const nowWord: Record<string, string> = {
+      idle: "Không chạy gì",
+      starting: "Đang khởi động",
+      running: "Đang chạy",
+      waiting: "Đang chờ",
+      unreadable: "Không đọc được",
+    };
+    const outcomeWord: Record<string, string> = {
+      succeeded: "Xong",
+      failed: "Lỗi",
+      cancelled: "Đã hủy",
+      limit_reached: "Chạm giới hạn",
+      lost: "Mất liên lạc",
+    };
+    // each row's own line, once none is still being read
+    let read: string[] = [];
+    const rows: { text: string; line: string }[] = await until("the four activity lines", 30000, async () => {
+      const r: { text: string; line: string }[] = await browser.execute(() =>
+        [...document.querySelectorAll('[data-testid="board-agent"]')].map((a) => ({
+          text: (a as HTMLElement).innerText,
+          line: a.querySelector('[data-testid="board-activity"]')?.textContent?.trim() ?? "",
+        })),
+      );
+      read = r.map((x) => x.line);
+      return r.length === 4 && r.every((x) => Object.values(nowWord).some((w) => x.line.startsWith(w))) ? r : null;
+    }).catch((e: Error) => {
+      throw new Error(`${e.message}; the lines read: ${JSON.stringify(read)}`);
+    });
     expect(
-      rows.every((r) => r.includes("host này chưa báo hoạt động")),
-      "every agent says it",
-    ).to.equal(true);
+      rows.filter((r) => r.text.includes("host này chưa báo hoạt động")),
+      "no agent says the host does not report activity",
+    ).to.deep.equal([]);
+    const body = await textOf(browser, "//body");
+    expect(body, "the figures line speaks of the totals alone").to.include("Số liệu cộng dồn của lần chạy headless.");
+    expect(body).to.not.include("chưa có kết quả gần nhất");
+
     // the owner's "Làm mới" makes the board read again: the calls it makes are the ones seen
+    const commands = (): Promise<string[]> => browser.execute(() => (window as any).__seenCommands);
+    const figures = (await commands()).filter((c) => c === "eval_stats").length;
     await click(browser, '//button[normalize-space(.)="Làm mới"]');
     const seen: string[] = await until("the board's reads", 20000, async () => {
-      const c: string[] = await browser.execute(() => (window as any).__seenCommands);
-      return c.includes("eval_stats") ? c : null;
+      const c = await commands();
+      return c.filter((x) => x === "eval_stats").length > figures && c.includes("host_agent_activity") ? c : null;
     });
     console.log(`      R24 calls seen: ${[...new Set(seen)].join(", ")}`);
-    expect(seen.length, "the board did ask the host for something").to.be.greaterThan(0);
-    // the reads the spec allows the board (AC287) and the two the page makes on its own; nothing else, and so no call for activity
+    console.log(`      R24 lines: ${read.join(" | ")}`);
+
+    // only now the test's own calls, which the page records too: who ran comes from the figures, the words from the host's own answer
+    const ran = (await call(browser, "eval_stats", { days: 30, by: "role" })).groups.map((g: any) => g.name);
+    expect(ran, "one agent ran in this world").to.deep.equal(["Agent a1"]);
+    const activity: any[] = (await call(browser, "host_agent_activity")).agents;
+    for (const id of ["a1", "a2", "b1", "b2"]) {
+      const host = activity.find((x) => x.role === id);
+      const line = rows.find((r) => r.text.includes(`Agent ${id}`))!.line;
+      expect([host.now, host.going], `${id}: the host has nothing going`).to.deep.equal(["idle", []]);
+      if (id === "a1") {
+        expect(host.last?.outcome, "a1: the host's last result").to.equal("succeeded");
+        // how long ago is left open: a slow start can cross a minute
+        const start = `${nowWord[host.now]} · Lần gần nhất: ${outcomeWord[host.last.outcome]}, `;
+        expect(line.slice(0, start.length), "a1: the line").to.equal(start);
+        expect(line.slice(start.length), "a1: how long ago").to.match(/^(vừa rồi|.+ trước)$/);
+      } else {
+        expect(host.last ?? null, `${id}: the host has no last result`).to.equal(null);
+        expect(line, `${id}: nothing about the past`).to.equal(nowWord[host.now]);
+      }
+    }
+    // the reads the spec allows the board (AC287, and the activity read of V3-3) and the two the page makes on its own; nothing else
     const allowed = new Set([
       "host_status",
+      "host_agent_activity",
       // the page's own command palette search (App.tsx), not the board's
       "session_search",
       "secret_exists",

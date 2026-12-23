@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import { homedir } from "os";
 import { alive, button, clickAndQuit, closeApp, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
+import { click, exists, labelled, textOf, useVietnamese } from "./v2.ts";
 
 /** Tasks and Executions seen from the real app (Phase 1): run to the end, outlive the app, and be marked lost when the host dies. */
 describe("ikeTerm Tasks in the real app", function () {
@@ -57,6 +58,29 @@ describe("ikeTerm Tasks in the real app", function () {
     const types = events().map((e) => e.type);
     expect(types).to.include.members(["task.created", "execution.started", "execution.exited"]);
     expect(JSON.stringify(events())).to.not.include("do the thing");
+  });
+
+  it("a running Task is a row of Trang chủ, and Hủy Task with yes cancels it on the host", async () => {
+    await open();
+    await useVietnamese(browser);
+    const task = await makeTask("Treo trên Trang chủ");
+    // the fake runtime reads its script from the prompt: it starts and never ends, and no model is called
+    const script = [{ event: "started", runtime_session: "s-home" }, { event: "hang" }];
+    await invoke(browser, "execution_run", { task: task.id, runtime: "fake", prompt: JSON.stringify(script) });
+    await until("the run to be running", 30000, async () => (await get(task.id)).task.observed === "running");
+
+    await click(browser, `${labelled("Chế độ xem")}//button[normalize-space(.)="Trang chủ"]`);
+    const row = `//*[@data-testid="home-row-task-local-${task.id}"]`;
+    await click(browser, `${row}//button[@aria-label="Hủy Task: Treo trên Trang chủ"]`);
+    const question = "//*[@data-confirm]";
+    await until("the question", 10000, () => exists(browser, question));
+    expect(await textOf(browser, question)).to.include("“Treo trên Trang chủ” trên Máy này.");
+    expect((await get(task.id)).task.observed, "nothing is cancelled before the answer").to.equal("running");
+    await click(browser, `${question}//button[normalize-space(.)="Hủy Task"]`);
+
+    await until("the host to have cancelled the Task", 30000, async () => (await get(task.id)).task.observed === "cancelled");
+    await until("the run to end", 30000, async () => (await get(task.id)).executions[0].observed === "exited");
+    await until("the row to leave Trang chủ", 30000, async () => !(await exists(browser, row)));
   });
 
   it("a Task that runs when the app closes with the terminals kept is still running when the app opens again", async () => {
