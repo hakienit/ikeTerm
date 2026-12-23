@@ -83,7 +83,7 @@ Size letters as the plan uses them (S one ticket, M 3 to 6). Every step ends gre
 | **V3-2** | Host read "what runs now": each agent's current run and newest outcome (IKE-351); cap flags and folder to repo id (IKE-349) | host | a read command under a new cap, `HostStatus`, the Tauri forward, a Tauri command from a folder to a repo id (4B) | existing answers; anything that starts work; `Need::Read` answers | nothing | S to M | low |
 | **V3-2b** | Desktop use of V3-2: repo picker (Q6), assignee flag (4B.3) | Desktop | `src/`, `e2e/` | host code | V3-1 merged, V3-2 | S | low |
 | **V3-3** | Operations (4C; where it lives is Q8): repo, Việc, agent and stop on what runs; the activity line of Bảng agent | Desktop | `src/`, `e2e/` | host code; the stop and cancel commands' meaning | V3-1, V3-2 | M | low to medium |
-| **V3-4** | Run queue on the host (4D; what waits is Q13) | host | a store step (floor does not rise), a new cap (not `queue`), the start path, one field of `execution.start` and its waiting answer, restart, the kill switch's sweep | who may start by hand; the existing start check; `max_parallel` of Plans and runs | V3-2 (order only) | M | **high** |
+| **V3-4** | Run queue on the host (4D; what waits is Q13) | host | two store steps (the floor rises), a new cap (not `queue`), the start path, one field of `execution.start` and its waiting answer, restart, the kill switch's sweep | who may start by hand; the existing start check; `max_parallel` of Plans and runs | V3-2 (order only) | M | **high** |
 | **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel; Giao and "Task" say they can wait, in the same release (4D.5) | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
 | **V3-6** | Transcript store on the host: filter, cap, retention | host | runtime adapter, a store step for the index, files in the data folder, `HOST_FILES` (`host/runtime/claude/sandbox.rs:32`) | the event log; `task.*` answers and pushes | V3-4 (order only) | M | **high** |
 | **V3-7** | Read the transcript on the Việc detail page | Desktop | `src/`, `e2e/` | host code | V3-6 | S | low |
@@ -441,7 +441,7 @@ Their full criteria are written when the step starts.
 - **V3-5, queue on the Desktop.** Set the limit; see waiting starts with their reason in Operations and on Home; cancel one; see why a dispatch was refused. Giao and "Task" say they can wait and show the waiting answer, in the same release as the limit setting (4D.5).
 - **V3-6, transcript store.** Headless lần chạy only; one file each in the data folder; the host filters secrets before writing (the list is in the architecture proposal, Session section); size cap; retention; a runtime that cannot give a transcript says so; a canary secret printed by a run is absent from the file.
 - **V3-7, transcript reading.** Proven Desktop only, on the Việc detail page; rendered as text; says when it was cut or removed by retention.
-- **V3-8, QA round.** Manual checks of every step on the real app; old Desktop with new host and the reverse; the host of the release before on the new store; kill switch with queued starts and the app closed.
+- **V3-8, QA round.** Manual checks of every step on the real app; old Desktop with new host and the reverse; the host of the release before on the new store (it refuses it, AC129); kill switch with queued starts and the app closed; on Linux, a run that needs a fence whose sandbox stops starting (AC135).
 
 ## 4B. Step V3-2 in full: what each agent runs now (IKE-351), and the facts the Desktop lacks (IKE-349)
 
@@ -1010,7 +1010,7 @@ Row:
 - Second line, in this order: outcome, fence, host, folder, Việc key, agents, note, time. Folder and agents are cut with "…" and hold the whole text in their tooltip. Test ids inside a row: `home-folder`, `home-viec`, `home-agents`. A tab's repo stays in its note as today.
 - Buttons, in this order: "Mở", then the stop button, both `size="xs" variant="outline"`, in one group. The stop button's accessible name is "{action}: {title}", for example "Hủy lần chạy: Sửa đăng nhập". The tab's tooltip is the sidebar's sentence "Dừng việc đang làm (gửi Esc), giữ tab và phiên. Lệnh nền vẫn chạy."
 - Narrow window: the row wraps. The text has a base width of `basis-48` and grows; the button group does not shrink and goes under the text, at the right, when both do not fit. Nothing is hidden at any width.
-- Focus: after "Không", the button that asked. When a mark ends and the focus is on nothing: the row's button if the row is still there, else the heading "Đang chạy" (`tabIndex={-1}`). Not the next row: its stop button could be a tab's, which asks nothing. If the user has moved the focus meanwhile, it is left alone.
+- Focus: after "Không", the button that asked. When a mark ends and the focus is on nothing: the row's button if the row is still there, else the heading "Đang chạy" (`tabIndex={-1}`). A tab stopped with the mouse, or from a Home left since, gets no focus back: Enter there would send another Esc (security review). Not the next row: its stop button could be a tab's, which asks nothing. If the user has moved the focus meanwhile, it is left alone.
 
 **English** (`en.ts`), new keys only: "Hủy Task" Cancel Task; "{action}: {title}"; "“{title}” trên {host}." “{title}” on {host}.; "Task sẽ bị hủy và không chạy lại được." The task is cancelled and cannot be run again.; "Lần chạy sẽ kết thúc và các bước đang chạy được yêu cầu dừng." The run ends and the steps going are asked to stop.; "Các bước chưa chạy sẽ không chạy; các bước đang chạy bị hủy." Steps not started will not run; steps going are cancelled.; "Task đã kết thúc, không hủy" The task has ended, not cancelled; "Không dừng được {title}: {why}" Could not stop {title}: {why}; "agent" agents; "Không chạy gì" Runs nothing; "Đang chờ" Waiting; "Chưa biết hoạt động" Activity not known; "Chưa đọc được hoạt động" Activity could not be read; "Lần gần nhất: {what}" Last run: {what}; "vừa rồi" just now; "Số liệu cộng dồn của lần chạy headless." Totals of the headless runs. The engineer checks each against the file first: a key that exists by then is reused.
 
@@ -1085,7 +1085,7 @@ Every criterion from AC71 to AC97 has one task and one check above; AC98 is the 
 
 ## 4D. Step V3-4 in full: the run queue on the host (IKE-379)
 
-Status: written 2026-12-23; questions decided 2026-12-23 (4D.8); not designed or built yet. Risk high. The criteria are written for the recommended answers; 4D.8 says what another answer changes.
+Status: written 2026-12-23; questions decided 2026-12-23 (4D.8); designed 2026-12-23 (4D.9), which corrected AC105, AC106, AC109 to AC113, AC115 to AC118, AC120, AC121, AC123, AC124, AC127 to AC130 and added AC132 to AC135. Changed the same day after its security review (the list is at the end of 4D.8): commit 1 may be built, commit 2 needs a second look at the changed parts. Nothing is built. Risk high. The criteria are written for the recommended answers; 4D.8 says what another answer changes.
 
 ### 4D.1 Goal and stories
 
@@ -1122,7 +1122,7 @@ What the queue has to live with:
 - A monitor rule holds back while a lần chạy quy trình of the folder has not ended (`monitors.rs:445`): one whose steps all wait still holds the folder.
 - The runtime's usage limit ends the run `limit_reached`; nothing waits or runs it again (2.2).
 
-Not checked by the analyst: nothing was run; how the engine and the orchestrator are woken when a run of another owner ends; `wfrun.resume` (its steps were taken to pass `engine.rs:1373`); `reactions.rs` and `phone_ops.rs` were seen by search only.
+Not checked by the analyst: nothing was run; `reactions.rs` and `phone_ops.rs` were seen by search only. Read for the design (4D.9): today the end of a lần chạy wakes only its own Plan or run (`host/tasks.rs:1119`), and the steps of a resumed run do pass `engine.rs:1373`.
 
 ### 4D.3 Defaults the analyst took (not asked)
 
@@ -1144,60 +1144,64 @@ Each is one Rust test unless it says otherwise.
 The limit:
 
 - **AC99.** With no limit set (the default, and every store from before this step), no start waits or is refused for want of a place: 20 headless lần chạy go and a 21st starts, and the existing start tests pass with no expected answer edited.
-- **AC100.** The limit is a whole number from 1 to 64, set, read and cleared by a proven Desktop, and kept over a host restart. Another value answers `invalid_args`.
+- **AC100.** The limit is a whole number from 1 to 64, set, read and cleared by a proven Desktop, and kept over a host restart. Another value answers `invalid_args`. Each change is logged with the limit and the id of the Desktop that made it.
 - **AC101.** Every going headless lần chạy counts: the owner's, a Plan proposal, a sub-task, a Plan step, a workflow step, a fixer. A terminal or interactive lần chạy is not counted and starts with no place free.
 - **AC102.** With limit N, starts after it was set never make more than N go at once, also with 2N starts from several threads at the same moment.
 - **AC103.** A limit below what is going stops nothing; no new lần chạy starts until fewer than the limit go.
 - **AC104.** When a lần chạy ends, or the limit is raised or cleared, what waits gets the free places with no action by the owner.
-- **AC105.** Places are given in the order the starts asked, steps and requests together; a new start takes no place while an older one waits.
+- **AC105.** Places are given in the order the starts asked, steps and requests together; a new start takes no place while an older one waits for it. A Plan or run waits with one step at a time: its next step asks when the one before has its place. A step that stops asking (its run was paused by the kill switch, failed or was cancelled) loses its turn and holds back nothing.
 
 Steps of a Plan and of a lần chạy quy trình:
 
-- **AC106.** A step with no place stays `pending`, its Plan or run stays going, there is no lần chạy, nothing reads failed or skipped and no refusal is logged. It starts when it gets a place.
+- **AC106.** A step with no place stays `pending`, its Plan or run stays going, there is no lần chạy, nothing reads failed or skipped and no refusal is logged. Its Task may exist already and reads `new`. It starts when it gets a place. The same holds for a fixer, and for a step of a resumed run, which keeps its one new try.
 - **AC107.** A Plan and a stage still have at most their own `max_parallel` steps going.
 - **AC108.** Cancelling the Plan or run while a step waits ends the step as cancelled; it never starts.
 
 The owner's own starts:
 
-- **AC109.** An `execution.start` that says it can wait, with no place, succeeds with a waiting request and no lần chạy. The Task keeps its state (`new`, `failed` or `succeeded`); one event with ids only is logged.
-- **AC110.** One that does not say so (an older Desktop, any other client) is refused with `exists` and "host đang chạy đủ {n} lần chạy" (in the host's language). No request, no lần chạy, the Task unchanged (Q14).
-- **AC111.** A start that would be refused today is refused with the same code and words and makes no request: cancelled or running Task, Việc parked, closed or with no repo, outside the Grant, `before_run` gate not approved, fence, host stopping, bad arguments.
-- **AC112.** A start that carries an environment value, a name to remove, an account or its own prompt, and a `plan.propose`, do not wait: with no place they are refused as in AC110.
-- **AC113.** A Task has at most one request; a second start of it answers `exists`. A host holds at most 100 requests; the next is refused.
-- **AC114.** A sub-task approved with no place is approved, its Task made and its start kept as a request; the approval does not fail, also from an older Desktop.
-- **AC115.** A request keeps ids, the settings asked (runtime, mode, model, effort, permissions, limits, resume, agent name, folder; for a sub-task the Role and its definition), who decided, when, and whether the host fenced then. No prompt, no environment, no account. With a marker in the Task's title and prompt, the marker is in no request row, no list answer, no event and no log line.
+- **AC109.** An `execution.start` that says it can wait (`canWait`), with no place, succeeds with a waiting request and no lần chạy. The Task keeps its state (`new`, `failed` or `succeeded`); one event with ids only is logged.
+- **AC110.** One that does not say so (an older Desktop, any other client) is refused with `exists` and "host đang chạy đủ {n} lần chạy" (in the host's language), also in the moment when a place is free and an older start is about to take it. No request, no lần chạy, the Task unchanged (Q14).
+- **AC111.** A start that is refused today before its lần chạy is made is refused with the same code and words and makes no request: cancelled or running Task, Việc parked, closed or with no repo, outside the Grant, `before_run` gate not approved, host stopping, bad arguments. What today makes a lần chạy that fails at once (the host starts fenced runs only and cannot fence, the program is missing) is not seen when the start asks: a missing fence is seen at its turn (AC117, AC118), a missing program still makes a failed lần chạy.
+- **AC112.** A start that carries an environment value, a name to remove, an account, its own prompt or settings over 64 KiB, or whose folder is not there, and a `plan.propose`, do not wait: with no place they are refused as in AC110.
+- **AC113.** A Task has at most one request; while it has one, any other start of it (headless, interactive, in a terminal, `plan.propose`) answers `exists`. A host holds at most 100 requests; the next is refused.
+- **AC114.** A sub-task never waits. Approved with no place, the approval is refused with the words of AC110, also from an older Desktop; no request and no lần chạy is made, the Task made for it is cancelled, and the proposal waits for a decision again. Approved later with a place free, it runs with its definition checked and no MCP server, as today.
+- **AC115.** A request keeps ids, the settings asked (runtime, model, effort, permissions, limits, resume, agent name, folder as written and as the file system resolves it), when, the Task's Việc and assignee then, and whether the host fenced then. No prompt, no environment, no account. A removed one keeps only its ids, times and reason word. With a marker in the Task's title and prompt, the marker is in no request row, no list answer, no event and no log line.
 
 Giving a place to a request:
 
-- **AC116.** The host runs every check of a start again, at that moment, for the decider the request records. The lần chạy has the settings of the request, not other defaults.
-- **AC117.** A request that no longer passes is removed with a reason word, makes no lần chạy and leaves the Task as it was. One table test: Task cancelled or gone; Việc parked, closed or with no repo; the Việc's assignee changed (Q16); the Task ran since the request (an older host on the same store); older than 24 hours (Q15); the host fenced when asked and no longer does (Q18); gate or Grant now refuses; agent definition changed, paused or ended; folder gone.
-- **AC118.** A request stays waiting when the reason may pass by itself: the store or the kill switch's state cannot be read, the audit key cannot be used, the host is stopping. It is passed over, so it holds back nothing behind it, and keeps its turn.
+- **AC116.** The host runs every check of a start again, at that moment, for the decider of the Task as at any start (always the Desktop for a request). The lần chạy has the settings of the request, not other defaults.
+- **AC117.** A request that no longer passes is removed with a reason word, makes no lần chạy and leaves the Task as it was. One table test: Task cancelled or gone; Việc parked, closed or with no repo; the Task's Việc or its assignee changed (Q16); older than 24 hours (Q15); gate or Grant now refuses; the folder is gone or resolves to another folder than when asked; it needs a fence, and the sandbox is off or the system has none (Q18). It needs a fence when the host fenced when it asked, or "fenced runs only" is on now.
+- **AC118.** A request stays waiting when the reason may pass by itself: the store or the kill switch's state cannot be read, the host is stopping, or it needs a fence, the sandbox is on and a Linux machine reads as unable to fence now. It is passed over, so it holds back nothing behind it, keeps its turn, and is tried again within about a minute, or removed at 24 hours. It never starts unfenced in that state.
 - **AC119.** At most once: when the write that makes the lần chạy fails, the request still waits and no lần chạy exists; when the host dies after it, the lần chạy reads `lost` at the next start and the request is gone. No request ever makes two.
 
 What V3-5 will read and do:
 
-- **AC120.** A list answers the limit, the number going, what waits (requests and steps, oldest first, with Task, run or Plan ids and the time asked) and the requests removed in the last 24 hours with their reason word. It holds no title, prompt or folder.
-- **AC121.** A request can be cancelled: it goes, no lần chạy is made, the Task is unchanged; one already gone answers `not_found`. Cancelling its Task removes it too.
+- **AC120.** A list answers the limit, the number going, what waits (requests, and for each waiting Plan or run its next step, oldest first, with Task, run or Plan ids and the time asked) and the requests removed in the last 24 hours with their reason word (the newest 200). It holds no title, prompt or folder.
+- **AC121.** A request can be cancelled: it goes, no lần chạy is made, the Task is unchanged; one already gone answers `not_found`. Cancelling its Task removes it too. `task.cancel` of a **succeeded** Task with a waiting re-run removes the request, leaves the Task succeeded and answers success; without a request it is refused as today (IKE-377).
 
 Restart, kill switch, rules:
 
 - **AC122.** Requests outlive a host restart. None gets a place before the host has settled the last host's lần chạy and read policy and sandbox settings again; then AC116 and AC117 apply. Waiting steps follow today's restart rule of their run or Plan.
-- **AC123.** The kill switch removes every request, also those the owner asked at the Desktop, with the reason `stopped`; a re-arm starts nothing.
-- **AC124.** A host that starts while stopped removes the requests it finds (`stopped`). While stopped no request gets a place and none is made: the owner's start with a place free starts as today, with none it is refused. Waiting steps follow what their run does under the stop today.
+- **AC123.** The kill switch removes every request, also those the owner asked at the Desktop, with the reason `stopped`, in the write that sets the stop; the command line's stop with no host running does the same. A re-arm starts no request. A request that cannot be removed never makes the stop fail, and does not start either.
+- **AC124.** A host that starts while stopped removes the requests it finds (`stopped`). While stopped no request gets a place and none is made: the owner's start with a place free starts as today, with none it is refused as in AC110. Waiting steps follow what their run does under the stop today.
 - **AC125.** A column rule does not start on a Việc that has a request: it is refused as `item_busy`.
 - **AC126.** A start by a rule, an extension, or an approval of the local API, phone or Discord is taken or refused as today; its run's steps wait as in AC106.
 
 Roles, versions, scope:
 
-- **AC127.** Setting the limit, the list and cancel need a proven Desktop (role table test); none is read-only. `task.list`, `wfrun.list` and the pushes gain no field, and a Task's state gains no new word.
-- **AC128.** A new cap. New Desktop with an older host: the forwards answer `host_too_old`, send no frame and keep the link; `host_status` says whether the cap is there. Each forward takes a host id.
-- **AC129.** The store step adds only new tables, so the floor does not rise: the host of the release before opens the store and runs as today; requests stay unsent.
-- **AC130.** The scan of who may start names the new caller, with the stop check on its path. Other pinned lists grow only by the new names (as in 4B.9), with the FRD in the same commit. The step changes no file under `src/` or `e2e/`.
+- **AC127.** Setting the limit, the list and cancel need a proven Desktop (role table test); none is read-only. `task.list`, `wfrun.list` and the pushes gain no field, and a Task's state gains no new word. An answer without a lần chạy goes only to a start that carried `canWait`.
+- **AC128.** A new cap. New Desktop with an older host: the three forwards answer `host_too_old`, send no frame and keep the link, and `canWait` is not sent; `host_status` says whether the cap is there. Each forward takes a host id and reaches a connected remote host, as `execution_run` does.
+- **AC129.** The two store steps add only new tables, keep every row of a store from before, and raise the floor to their own numbers (38 and 39): the older host refuses this store and leaves it as it was.
+- **AC130.** The scan of who may start names the new callers, and a scan holds that the write that takes a request reads the stop first and that a request is inserted from one place. Other pinned lists grow or change only as 4D.9 lists, with the FRD in the same commit. The step changes no file under `src/` or `e2e/`.
 - **AC131 (manual, QA round, after V3-5).** On the real app on macOS, Windows and Linux with limit 1: a give and a workflow wait their turn; after the app is quit and the host restarted, the waiting give starts once.
+- **AC132.** With limit 1 everything still ends: a run with a parallel stage and a fix loop that needs a round, a Plan with parallel steps, and a request of the owner, all started together, finish with never more than one going; a sub-task approved after them runs.
+- **AC133.** A stop and the start of a request at the same moment have two outcomes only: the lần chạy exists and goes on as any start by hand, or the request is removed with `stopped` and there is no lần chạy. After the stop has answered, no request starts, also after a re-arm in the same second.
+- **AC134.** The lần chạy of a request that needs a fence is built as under "fenced runs only": the runtime refuses to start it when it reads no fence, and the settings it gives Claude ask it to refuse Bash where the sandbox does not start. Every other lần chạy is built as today.
+- **AC135 (manual, V3-8, Linux).** With a sandbox that the host read as working and that then stops starting (bubblewrap removed while the host runs), a real `claude` started from a request that needs a fence runs no Bash command. **Not verified until then:** no test in the repository shows it (M13 of `docs/h2c-read-fence-spec.md`, "not measured").
 
 ### 4D.5 Cost and versions
 
-Places are given when a lần chạy ends, the limit changes or the host starts; nothing polls. One new store step, one cap, three commands and their forwards, and the waiting answer of `execution.start`. An older Desktop behaves as today until a limit is set, and only a newer Desktop can set one. Going back one release loses nothing: the older host starts without a limit and leaves requests unsent.
+Places are given when a lần chạy ends, a start begins to wait, the limit changes or the host starts. Nothing polls, but a request passed over for a reason that may pass is tried again every 60 s while there is one. Two new store steps, one cap, three commands and their forwards, and the waiting answer of `execution.start`. An older Desktop behaves as today until a limit is set, and only a newer Desktop can set one. Going back one release is not possible on the same store: the older host refuses it and leaves it as it was (AC129), as with every host step since 28.
 
 A waiting Task reads what it read before, on every Desktop. A new one shows nowhere on Home. A waiting re-run of a failed one still shows "Lỗi" in "Vừa xong" and its Việc under "Việc bị kẹt" (`src/lib/home.ts:313-314`, `:382`). So V3-5 must, in the same release as the limit setting: make Giao and "Task" say they can wait (without it, Giao over the limit cancels its Task), show the waiting answer, and show a waiting Task as waiting.
 
@@ -1213,7 +1217,7 @@ Any screen (V3-5); running a `limit_reached` run again; a limit per runtime, acc
 | A queue widens an approval | only a start that passes now is kept (AC111); the run has the request's settings (AC116) |
 | A prompt is sent twice | one write takes the request and makes the lần chạy (AC119) |
 | A secret reaches the store | a start with environment or own prompt never waits (AC112, AC115) |
-| Places leak and everything waits | places are counted from going lần chạy in the store, checked by AC102 and AC104 |
+| Places leak and everything waits | places are counted from going lần chạy in the store, checked by AC102 and AC104. One leak stays: an end the store could not write (4D.9, known limits) |
 | The same Việc is given twice while the first waits | V3-5 shows the waiting give; the rule path is closed (AC125) |
 | A waiting run is closed under its Việc | accepted in V1-5 (PM): the step is then refused and the run fails; the wait makes that window longer |
 
@@ -1226,7 +1230,9 @@ Any screen (V3-5); running a `limit_reached` run again; a limit per runtime, acc
 - Q16 (a) compares with the assignee recorded when the request was made, so that a give never removes its own request.
 - Q18 (a) is put to the security review of the design by name.
 
-The design settles these first, and adds a criterion where the code shows the case:
+**Decided 2026-12-23 after the security review of 4D.9 (advisor, on the PM's delegation):** the floor rises with both store steps, by the PM's own rule O2 b, with no exception; a sub-task never waits; a request that needs a fence says so to the runtime; a stop and a re-arm are told apart by the number of the re-arm's audit row, never by a clock. 4D.4 and 4D.9 are written for these.
+
+The design settles these first, and adds a criterion where the code shows the case (settled in 4D.9):
 
 1. **Deadlock with a limit of 1.** Does any going lần chạy wait for one that needs a place: the parent of an approved sub-task, a step and its fixer, a Plan proposal?
 2. **Wake-up and order.** How the engine and the orchestrator learn that a place is free, and one order across steps in memory and stored requests (AC104 to AC106).
@@ -1260,9 +1266,287 @@ The design settles these first, and adds a criterion where the code shows the ca
 - (c) Also run the one that hit the limit again. Sends a prompt twice, and the approved plan for retries says never after `limit_reached`.
 
 **Q18. A request gets its place later, maybe with the app closed. What if the host does not fence?** The owner's own starts pass the fence rule and the kill switch as "by hand" (`sandbox.rs:386`).
-- (a) It starts when it was fenced at the time asked and still is, or was not fenced then either; a fence lost since removes it. **Recommended:** nothing runs with less protection than you saw. Cost: one stored flag. On Windows, which never fences, a request can still start while you are away.
+- (a) It starts when it was fenced at the time asked and still is, or was not fenced then either; a fence lost since removes it. **Recommended:** what was asked with a fence does not run without one. (Corrected after the review: this is not "no less protection than you saw". A proven Desktop may have changed the domains or folders of the fence since, and the lần chạy gets the fence as it is at its turn.) Cost: one stored flag. On Windows, which never fences, a request can still start while you are away.
 - (b) As a start by hand today: it starts whatever the fence is now. Simplest; a fence turned off later applies to older requests too.
 - (c) Treat a request as unattended: a place only where the host fences or you allowed unfenced work. Strictest; on Windows the owner's starts cannot wait until you turn that on.
+
+### 4D.9 Design of V3-4
+
+Written 2026-12-23 by reading the code at `dd35e925`. Nothing was run. Paths are under `src-tauri/src/` unless they start with `docs/`. `security-reviewer` reads this section before any code (S0).
+
+**The four points of 4D.8**
+
+| Point | Settled |
+| ----- | ------- |
+| 1. Deadlock with limit 1 | None in the host. A sub-task is filed when its parent ends (`host/tasks.rs:1004`), so no parent is going when it is approved. The fixer is started only after every step of the stage has succeeded (`host/tasks/engine.rs:996`, `:1054`). A Plan exists only after its proposal ended. Root Tasks have no lần chạy. No step waits while it holds a place. AC132 holds it. An agent that itself polls the local API for work it asked for is outside the host: it holds its place until its own time limit |
+| 2. Wake-up and order | Today an end wakes its own Plan or run only. One in-memory line and one pass give the order and the wake-up (D2, D3) |
+| 3. The give | `ViecGive` writes no assignee: it makes the Task, links it, then starts it (`src/components/viec/ViecGive.tsx:249-279`). `BoardGive` writes the assignee and starts nothing; the give is a later, separate click. So a give never removes its own request. The move to Đang làm that follows a give is what triggers a column rule (`host/tasks/items.rs:537`): the path of AC125 |
+| 4. Succeeded Task, waiting re-run | `cancel_task` returns early for it (`host/tasks.rs:405`). The request is removed before that return (AC121). The kill switch does not go through `cancel_task` at all (D6) |
+
+**What the code says about the criteria**
+
+| Criterion | Found |
+| --------- | ----- |
+| AC102 | Every headless lần chạy is inserted by `start_run` under `starting` (`host/tasks.rs:723`, `:765`), so a count from the store at that point cannot be raced by another start |
+| AC105 | `now_iso` has whole seconds, so times cannot order two starts: the line's own order does, and the table's `rowid` after a restart. This is the criterion that costs most: it needs the line of D2 instead of "wake everybody". Kept, because without it a long Plan starves the owner's give; narrowed to one waiting step for each Plan or run |
+| AC111 | The "fenced runs only" refusal comes from the adapter, after the lần chạy exists (`host/runtime/claude/sandbox.rs:376`). A missing folder without a Grant is found only there too |
+| AC115, AC116 | No decider is stored: `run_decider` (`host/tasks.rs:351`) says `desktop` for every Task that is not a step, and steps make no request |
+| AC117, AC118 | "No longer fences" had two cases in one. A sandbox turned off, or a system that has none, does not pass by itself: removed. On Linux it can be one bad probe, asked again after 60 s (`sandbox.rs:420`): kept waiting, never started |
+| AC117, no agent definition | Only a step or a sub-task runs under a definition or asks the audit key, and neither makes a request: a start by hand of a Task that ran as an agent is refused (`host/tasks.rs:731`) |
+| AC134 | A good probe is kept for the host's life (`sandbox.rs:420`) and `failIfUnavailable` follows `only_fenced` alone (`:1514`): "still fenced" was a belief, not a rule. Hence `must_fence` (D7) |
+| AC123 | "Every check again" does not stop a request of the owner: `refuse_stopped` returns at once for `desktop` (`host/tasks/switch.rs:303`). The stop needs a check of its own (D6) |
+| AC129 | As first written it was against the rule above `MIGRATIONS` (D9) |
+
+**Decisions**
+
+**D1. A place is counted, never held.** With a limit set, `start_run` counts `headless_going()` (`host/store.rs:1770`: headless rows `starting` or `running`) under `starting`, as the last thing before the lần chạy is made (`host/tasks.rs:765`), so every refusal of today comes first (AC111). With no limit nothing is counted (AC99).
+
+| State of a lần chạy | Counts |
+| ------------------- | ------ |
+| `starting`, `running`, also one asked to stop that has not ended | yes |
+| `exited`, `lost` | no |
+| open when the host died | no: `reconcile` marks every open row `lost`, row by row and then by SQL, before anything can start (`host/lifecycle.rs:193`, `host/tasks.rs:1063`) |
+
+Refused: the host's own counter `runs_going` (counts interactive ones, and leaks or drifts on an early return); a counter given out and taken back (the leak the coordinator names).
+
+**D2. One line, in memory.** `Places` (new `host/tasks/places.rs`) keeps the waiting starts in the order they asked: a Task id, whose it is (a run, a Plan or a request), the time, and `passed`. A start takes a place when fewer than the limit go **and** no entry ahead of it is waiting that is not `passed`; a start with no entry has all of them ahead. Otherwise it enters the line at the end. An entry leaves when its lần chạy is made.
+
+- Steps stay in memory, as their runs do. A request also has its row (D5); its entry is made from the table in `rowid` order when the host starts.
+- A run or Plan has one entry at most: a pass stops at the first step that has no place, as it does at the kill switch today (`engine.rs:977`).
+- A stale entry cannot block. A guard taken at the start of each `engine_pass` and `schedule`, after `sched`, and dropped at every return, removes the entries of that run or Plan that were not asked for again in that pass. `cancel_task` removes the Task's entry. An entry whose row no longer waits (a stop, `place.cancel`) is dropped by the pass with nothing logged a second time.
+
+| Option | Why not |
+| ------ | ------- |
+| Wake every Plan and run at each end, first come takes it | No order: AC105 fails and a request can starve |
+| A stored row for steps too | A step cannot outlive its run at a restart (`engine.rs:1220`); more rows to keep right, nothing gained |
+| Two lines, requests after steps | A long workflow then always goes before the owner's give |
+
+**D3. One pass gives the places.** `places_later()` asks for a pass on a thread of its own, as `kick` does, because `run_ended` is called inside `starting` when an adapter fails (`host/tasks.rs:857`). It returns at once when the line is empty. The pass, one at a time under `placing`: go through the line in order while a place is free; for a run call `engine_pass`, for a Plan `schedule`, for a request `request_start` (D5). These are the starts of today, with all their checks.
+
+It is asked for: in `update_execution_with`, right after the store took an `exited` or `lost` (`host/tasks.rs:1108`) and before the reads that can fail; after every **new** entry in the line (not when an entry asks again, or the pass would wake itself), which closes the window between a count that said "full" and an end in the same moment; after `place.limit`; once when the host starts. A pass always gets to an end: with a place free it takes, passes over or removes each entry it visits.
+
+A request that must stay (AC118) becomes `passed` and one retry is asked for in 60 s, one timer at a time (`ponytail`: a fixed wait, no backoff).
+
+**D4. "No place" is a typed field, and no caller waits inside a lock.** `StartError` (`host/tasks/agent_defs.rs:260`) gains `hold: Option<Hold>`, never a compare of texts: `exists` already means "already running". `Hold::NoPlace`: no place. The other two come with commit 2 and are only for a request: `Hold::Off(word)`, it no longer stands and is removed with that reason; `Hold::Later`, it stays and is passed over (AC118).
+
+| Caller, and what it holds | With no place |
+| ------------------------- | ------------- |
+| `launch` of a Plan step, `sched` (`orchestrator.rs:420`) | It calls `start`, which drops the typed error: it calls `start_run` instead (the runtime is never `terminal`, `:143`). New `Launch::NoPlace`: the loop breaks, the step stays `pending` |
+| `launch_task`, `sched` (`engine.rs:1373`) | `Launch::Wait`. It must count as a cause at `:1377`, or a resumed step loses its one retry |
+| `propose_plan`, nothing | Refused (AC112) |
+| `subtask_approve`, nothing (`subtask.rs:128`) | The Task is cancelled and the proposal goes back to `pending`, as for a changed definition: the tests at `subtask.rs:131` and `api.rs:526` gain `hold.is_some()`. The same in both commits (AC114). A stored request would have to keep and check again the definition and the "no MCP server" of the approval; the proposal already does |
+| `execution.start`, nothing | A request with `canWait`, else refused |
+
+**D5. A request is one row, taken by the write that makes the lần chạy.** `execution_create_as` (`host/store.rs:1235`) gains `take: Option<&str>`. In its one transaction: read the stop; delete the waiting row, which must be exactly one; insert the lần chạy; commit. Any failure rolls all of it back.
+
+| The host dies | Task | Request | Prompt |
+| ------------- | ---- | ------- | ------ |
+| before the commit | unchanged | still waits, starts after the restart if AC116 and AC117 allow | not sent |
+| after the commit, before the adapter starts | `failed`, its lần chạy `lost` | gone | not sent, and never sent by itself |
+| after the adapter started | the same | gone | sent once; never again by itself |
+
+`request_start` calls `start_run_for` with the request. Its own checks run under `starting`, before `startable`, in this order: `stopped`, `gone`, `cancelled`, `old`, `item`, `assignee`, `folder`, `fence`; then every check of today. The first one only gives the right word, also to what a stopped host finds when it starts (AC124); the transaction above is what decides. `folder`: the folder is resolved again (`std::fs::canonicalize`) and must equal the one kept when asked. What `start_run_for` then answers, while the row still waits:
+
+| Answer | The request |
+| ------ | ----------- |
+| `hold` is set | as D4 says |
+| `gate_required` | `gate` |
+| `internal`, `host_stopping` | stays |
+| any other code (the Grant's refusal is `invalid_args`) | `refused`, so nothing is tried again for ever |
+
+Once the row is taken, an error is the lần chạy's own, as at any start: nothing is removed or put back.
+
+`assignee` compares the Việc id, `assignee`, `assignee_kind` and `assignee_id` as one text. That the Task ran since cannot happen: while it has a request every other start of it is refused (AC113), and an older host does not open the store (D9).
+
+**D6. The store decides between a stop and a dispatch.** Both are one transaction under the store's one mutex.
+
+- `Store::automatic_stop` (`host/store/switch.rs:217`) also marks every waiting request removed with `stopped` in the branch where the host is stopped. The host's stop, a second stop, the sweep of a re-arm and the command line's stop with no host (`host/stop_cli.rs:151`) all go through it.
+- That update must never cost the stop. On an error of the update **or of the commit** while the update is in it (a full disk often shows only there, and SQLite may have rolled the whole transaction back), the transaction is dropped, the signer abandoned, and the loop runs again without the update, as it does for `audit_failed`. So `stopped_at` is never written in a transaction that had an error. The update sets `settings` to NULL with the reason, so the row it writes is small and nothing has to clear it later.
+- The transaction of D5 reads the stop itself: stopped is `Off("stopped")`, a state that cannot be read is `Later`. So a request the stop could not remove does not start.
+- Nor after a re-arm. A request keeps `rearmed`, the highest `num` of the rows `automatic.rearmed` in `audit_log` when it asked (0 for none), read in the transaction that inserts it. The transaction of D5 needs the same number; any difference is `Off("stopped")`. No clock is compared. A re-arm is never done without its row (`host/store/switch.rs:245-265`). When the yearly prune takes that row away the number changes too, and the request is removed: the safe side.
+- The insert of a request reads the stop in its transaction too. So after the stop has committed, no request is made and none is taken.
+- A dispatch that committed first is a start by hand: the sweep leaves it going, as every `desktop` run today.
+
+Refused: taking `sched` or `starting` for the stop, or a flag in memory. The first makes the stop wait for a spawn; the command line's stop has neither.
+
+**D7. Q18, for the security review by name.** One rule, in `sandbox.rs` beside `fences`. "The system has none" is a reading of `windows` or `os` (`sandbox.rs:470-493`), known for the host's life.
+
+*When asked,* the request keeps "not fenced" only when the host does not fence now **and** the sandbox is off, or the system has none, or `host_guard.fence` says `unfenced` (two probes agreed, `host/tasks/switch.rs:246`). In every other case it keeps "fenced", so one bad probe on Linux does not let it run unfenced later.
+
+*At its turn* it needs a fence when it kept "fenced" or "fenced runs only" is on.
+
+| Needs a fence | Now | The request |
+| ------------- | --- | ----------- |
+| no | any | starts, also with the app closed; on Windows without "fenced runs only" always so |
+| yes | the host fences | starts, with `must_fence` |
+| yes | the sandbox is off, or the system has none | removed, `fence` |
+| yes | sandbox on, Linux reads unable to fence | stays, tried again |
+
+*In the runtime,* `RunRequest` (`host/runtime/mod.rs:81`) gains `must_fence: bool`, false in `RunRequest::new`, set only by `start_run_for` from the request. The Claude adapter sets `only_fenced` on its own copy of the state where it reads it (`host/runtime/claude.rs:872`), and saves nothing. That one line has three effects, all after the row is taken, so 1 and 3 end as a failed lần chạy with its reason, not as a removed request:
+
+1. no fence at that read: the start is refused (`claude.rs:873`), which closes the window after the host's check;
+2. Claude is asked to refuse Bash where the sandbox does not start (`failIfUnavailable`, `sandbox.rs:1514`). **Whether it does is measured nowhere:** M13 of `docs/h2c-read-fence-spec.md` is open, and `the_host_says_fenced_only_when_the_sandbox_holds` (`sandbox.rs:2910`) runs the sandbox engine with no Claude. It is AC135;
+3. an account whose own settings widen the fence is refused (`sandbox.rs:1498`); see the known limits.
+
+Not compared: a fence that is still on but was changed since (domains, extra folders).
+
+**D8. Limit and requests are not in `task.*`.** Three commands under one cap, for a proven Desktop, on remote hosts too: `execution_run` can start and wait there, so the owner must be able to see and set it. `host.load` keeps its meaning.
+
+**D9. The floor rises, to 38 and then 39** (decided 2026-12-23). The rule above `MIGRATIONS` (`host/store.rs:48-50`) and PM decision O2 b (`docs/v3-architecture-proposal.md:468`) say that a ceiling, and a table that a start refusal reads, raise it; AC110 and AC125 read the new tables. Refused: an exception, because an older host would ignore the limit and the requests, and each case of that needs a check of its own here. The proposal's `:210` and `:482` say the opposite and are out of date. The price: after the new host has opened a store, the release before does not open it.
+
+**Contract: store**
+
+```sql
+-- 38 (commit 1)
+CREATE TABLE run_limit (id INTEGER PRIMARY KEY CHECK (id = 1), max INTEGER);
+INSERT INTO run_limit (id) VALUES (1);
+INSERT INTO store_floor VALUES (38, 38);
+-- 39 (commit 2)
+CREATE TABLE run_requests (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, task_id TEXT NOT NULL,
+  rearmed INTEGER NOT NULL, settings TEXT, asked_at TEXT NOT NULL, removed_at TEXT, reason TEXT,
+  CHECK ((removed_at IS NULL) = (settings IS NOT NULL)));
+CREATE UNIQUE INDEX run_requests_waiting ON run_requests (task_id) WHERE removed_at IS NULL;
+INSERT INTO store_floor VALUES (39, 39);
+```
+
+No foreign key. `max` NULL: no limit; a stored value outside 1 to 64 is an error of the store, so nothing starts on it. `settings` is JSON: runtime, model, effort, permissions, limits, resume, agent and cwd as asked, `folder` (the resolved path of the folder the lần chạy would use), `given` (the text of `assignee` in D5) and `fenced` (D7); one that does not parse is removed with `refused`. Every removal, by whatever path, sets `settings` to NULL in the same statement; the `CHECK` holds it. Removed rows older than 24 hours are deleted at each insert and at the host's start.
+
+**Contract: wire** (`host_proto/places.rs`, new; camelCase; `PROTO` stays 1)
+
+- Cap `places` (`CAP_PLACES`), after `agent_activity`; `language` stays last. It comes with commit 1. No release is made between the two commits; a host of commit 1 passes over `canWait` and refuses as in AC110.
+- `ExecutionStart` gains `canWait: boolean`, absent when false.
+- `execution.start` answers `{ execution }` as today, or `{ waiting: PlaceWaiting }` only when `canWait` was sent. In Rust: `ExecutionOk` is unchanged; a second type `ExecutionWaitsOk`.
+- `place.list {}` answers `PlacesOk`; `place.limit { limit: number | null }` and `place.cancel { id }` answer `{}`. Role: `Need::Desktop`. `place.list` and `place.cancel` begin with `desktop_only`; `place.limit` takes the decider of `Server::item_decider` (`host/server.rs:215`), which refuses a connection that proved no key and gives the id to log.
+
+```ts
+type PlacesOk = { limit?: number; going: number; waiting: PlaceWaiting[]; removed: PlaceRemoved[] };
+type PlaceWaiting = { task: string; request?: string; run?: string; plan?: string; askedAt: string }; // exactly one of the three
+type PlaceRemoved = { request: string; task: string; askedAt: string; removedAt: string; reason: string }; // newest first
+// reason: cancelled | gone | old | item | assignee | folder | fence | gate | refused | stopped; an unknown word is shown as "refused"
+```
+
+| Error | When |
+| ----- | ---- |
+| `exists` | no place and cannot wait (AC110); the Task has a request: "Task này đang chờ chỗ chạy" / "this Task is waiting for a place to run"; 100 waiting: "đã có 100 lần chạy chờ chỗ" / "100 starts are waiting already" |
+| `invalid_args` | a limit outside 1 to 64 |
+| `not_found` | `place.cancel` of a request that is gone |
+| `forbidden`, `internal` | not a proven Desktop; the store failed |
+
+The words of AC110 in English: "the host already runs {n} runs, its limit".
+
+Events, log only, no push: `place.asked { request, task }`, `place.removed { request, task, reason }`, both with the Việc as `corr`; `place.emptied { count }` for a stop; `place.limit { limit, by }`, `by` being the fingerprint of the Desktop's key as `ItemDecider::id` gives it (a digest of a public key, not a secret). They can appear in the event list of a Việc: V3-5 gives them words.
+
+**Contract: host, inside**
+
+```rust
+enum Started { Run(Execution), Waits(PlaceWaiting) }
+fn start_run(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose, agent: Option<&AgentPin>) -> Result<Execution, StartError>; // as today
+fn start_run_for(&self, a: .., runtime: .., purpose: .., agent: .., req: Option<&PlaceRequest>) -> Result<Started, StartError>; // the body; commit 2
+pub fn start(&self, a: &ExecutionStart) -> Result<Execution, ErrorBody>;            // as today, never waits
+pub fn start_or_wait(&self, a: &ExecutionStart) -> Result<Started, ErrorBody>;      // the server's arm
+fn startable(&self, id: &str, req: Option<&str>) -> Result<Task, ErrorBody>;        // refuses a Task with another request
+```
+
+`start_run` and `start` keep their signatures, since many tests call them. The wrapper passes `canWait: false`, so it never meets `Waits`; if it did, it answers the refusal of AC110. So steps, proposals and sub-tasks cannot make a request: `start_or_wait` is the only way to one. `PlaceRequest` is the stored row, not the adapter's `RunRequest`.
+
+**Contract: Desktop** (`pty_host.rs`)
+
+- `host_place_list(hostId?): PlacesOk`, `host_place_limit(hostId?, limit: number | null): void`, `host_place_cancel(hostId?, id: string): void`. Refusals are `{ code, message }`: `no_host`; `host_too_old`, no frame sent: "host này chưa có giới hạn lần chạy; dừng các terminal rồi mở lại ikeTerm để chạy host mới" / "this host has no limit on runs yet; stop the terminals and open ikeTerm again to run a new host"; then the host's codes. Not through `viec()`, which refuses a remote host.
+- `execution_run` gains `canWait?: boolean`. It is sent only to a host with the cap; without the cap the start goes out as today. The answer is the Execution as today, or `{ waiting: PlaceWaiting }` (an untagged enum). Today's callers send nothing new and get the same answer.
+- `host_status` gains `places: boolean | null`, filled as `agentActivity`.
+
+**Lock order:** `placing`, the audit key, `sched`, `starting`, the line, the store. `placing` is taken only by the pass, on its own thread, with no other lock held; whoever holds a lock asks for a pass and never runs one. The line's lock is held for no call. The one start that asks the audit key under `starting` (a sub-task, `host/tasks.rs:762`) stays as it is.
+
+**Places in code**
+
+| Where | Change |
+| ----- | ------ |
+| `host/tasks.rs:765` | place check, then `take`; `:470` `startable`; `:391` `cancel_task` removes request and entry first; `:1108` wake-up; `:447` `start_or_wait` |
+| `host/tasks/engine.rs:843`, `:977`, `:1373-1394`; `orchestrator.rs:233`, `:309`, `:420` | guard, break, typed hold |
+| `host/store/item_view.rs:298` | `item_busy_in` also asks for a waiting request of the Việc. Not `phone_going_in`: the phone's "going" stays as it is |
+| `host/store/switch.rs:217` | D6 |
+| `host/lifecycle.rs:196` | after `fence_look`, before `monitors_start`: load the line, ask for a pass. On a stopped host that pass removes what it finds; nothing is going yet, so a place is free and it reaches every request |
+| `host/runtime/claude/sandbox.rs:371`, `host/runtime/mod.rs:81`, `host/runtime/claude.rs:872` | D7 |
+| `host/server.rs:470` | `start_or_wait`; three new arms |
+
+**Lists that change on purpose**
+
+| Where | What |
+| ----- | ---- |
+| `host/tasks/switch.rs:1064-1101` | `start_run`: `orchestrator.rs` 1 in commit 1. `.start`: `orchestrator.rs` leaves in commit 1, `server.rs` in commit 2. New in commit 2: `start_run_for` and `start_or_wait` with their callers; the insert of a request, called from `host/tasks.rs` once and nowhere else; the body of `execution_create_as` reads the stop before it takes the row |
+| `host/tests.rs:1966`, `:3166-3187` | the cap, before `language` |
+| `host/roles.rs:210` | the three commands |
+| `pty_host.rs:3444`, `:4023` | the old host test, the flags table |
+| `host/tasks/column_rules/trigger_tests.rs:965`, `host/tasks/agent_runs_tests.rs:1304`, `:1313` | one new field, one new argument; no expected answer |
+
+The tests that count steps or floors take the numbers from `MIGRATIONS` (`host/store.rs:3743`, `host/tasks/teams_tests.rs:287`) and hold as they are, since both steps raise the floor to their own number.
+
+**`e2e-real/`, searched for what it holds of today** (commands, caps, floors, start refusals, proposals). Nothing there changes in this step, because no limit is set and `src/` is not touched:
+
+| Where | Why it holds |
+| ----- | ------------ |
+| `runtime.spec.ts:108` | "already running" comes from `startable`, before any place is counted |
+| `execution_run` in `runtime`, `delegation`, `remote.spec.ts`, `qa/p8.qa.ts`, `qa/p9.qa.ts` | without `canWait` the answer is the bare Execution |
+| `host_status` in `tasks`, `workflows`, `delegation.spec.ts`; the caps in `remote.spec.ts:81` | each looks for its own field or cap; new ones are only added |
+| `qa/p9.qa.ts:67-92` | an approved sub-task runs at once with no limit |
+| `qa/v2-old-host.qa.ts:144-192` | already expects that an older host refuses a newer store and leaves it as it was: AC129 on real builds |
+| `org.spec.ts:372-432` | V3-4 adds no call of the page. The list of commands there must grow when V3-5 makes the Agents view call one |
+
+**Versions and platforms**
+
+| Case | What happens |
+| ---- | ------------ |
+| Old Desktop, new host | no limit: as today. With one: refused as in AC110; Giao then cancels its Task; an approval of a sub-task is refused and its proposal waits for a decision again |
+| New Desktop, old host | `canWait` not sent, `places` is `false` |
+| Back one release | the older host refuses the store (AC129, D9) |
+| Windows, Linux, macOS | no platform branch: D7 goes by the word of the reading. Windows never fences, so there every request is kept as "not fenced" |
+
+**Tasks**
+
+One rust-engineer: both commits touch `host/tasks.rs`, `store.rs` and `pty_host.rs`. In order: S0 (done for commit 1), R1, S1 for commit 1, S0 again for commit 2, R2, S1 for commit 2.
+
+**S0. Security review of this design.** Owner `security-reviewer`. Tier: critical. Done once on 2026-12-23; before R2 once more for what changed. By name: Q18 and D7 with `must_fence`; the stop against a dispatch, the retry of the stop's write and the re-arm number (D6, AC123, AC133); what a row keeps (AC115: permission patterns are kept as asked, as `RunSettings` already keeps them); the limit reachable on a remote host (D8).
+
+**R1. Commit 1: the limit, the count, waiting steps.** Owner `rust-engineer`. Tier: critical. Security flag: **yes** (start path, new commands). Covers AC99 to AC108, AC110, AC114, AC126 to AC130 for what is there, AC120 without requests, AC132 without the request.
+
+- Files: `host/store.rs` (step 38), `host/store/places.rs` (new), `host/tasks/places.rs` and `host/tasks/places_tests.rs` (new), `host/tasks.rs`, `host/tasks/engine.rs`, `orchestrator.rs`, `subtask.rs`, `api.rs`, `agent_defs.rs`, `switch.rs` (the scan), `column_rules/trigger_tests.rs`, `host/roles.rs`, `host/server.rs`, `host/lifecycle.rs`, `host/tests.rs`, `host_proto/places.rs` (new), its `mod` line, `host_proto/msg.rs`, `host_proto/tests.rs`, `pty_host.rs`, `lib.rs`.
+- `canWait`, `place.cancel`, the waiting answer, `must_fence`, `Hold::Off` and `Hold::Later` are not in this commit. A sub-task with no place goes back to `pending`, and that is final (AC114). `place.limit` logs who set it (AC100).
+- AC102 and AC132 use fake runs that wait for the test, and count the store at every start, not the clock. AC105: limit 1, one going, then a step of run A, a step of Plan B and a new start, ended one by one.
+- The step test opens a store of 37 steps with rows (skill `host-store-step`): they stay, and a host of 37 steps refuses the store after it. R2 does the same with 38 and 39.
+
+**R2. Commit 2: requests.** Owner `rust-engineer`, after S1 has passed commit 1 and S0 the changed design. Tier: critical. Security flag: **yes**. Covers AC109, AC111 to AC113, AC115 to AC119, AC121 to AC125, AC133, AC134, and the rest of AC120, AC127 to AC130 and AC132.
+
+- Files: those of R1 except `engine.rs`, `orchestrator.rs`, `subtask.rs`, `api.rs` and `trigger_tests.rs`; and `host/store/item_view.rs`, `host/store/switch.rs`, `host/stop_cli/tests.rs`, `host/tasks/agent_runs_tests.rs`, `host/runtime/mod.rs`, `host/runtime/claude.rs`, `host/runtime/claude/sandbox.rs`, `host/runtime/claude/tests.rs`.
+- AC117 and AC118 set the machine's reading with `reading_for_tests`, so all rows of D7 run on the three systems. The folder row swaps a link to another folder on Unix, and on Windows removes the folder and makes a junction or skips that one row by name in the test's output.
+- AC134 tests the arguments the adapter builds, with `must_fence` on and off, and the refusal at a reading of no fence. It does not test Claude.
+- AC123's failing stop fails once in the update and once in the commit: each time `stopped_at` is set afterwards and the request does not start, also after a re-arm.
+- AC119 breaks the insert of the lần chạy through the test connection, then dies between the commit and the adapter by dropping `Tasks` and opening the store again. AC133 runs both orders with a hook between the checks and the transaction, not a race of threads.
+- AC115 writes the marker in title and prompt and searches the whole store dump outside `tasks`, the event log and the answers.
+
+Checks for both: `cargo test --manifest-path src-tauri/Cargo.toml --lib places`, then the tests of "Lists that change on purpose" by name, `--lib switch`, `--lib subtask`, `--lib store`, and for commit 2 `--lib sandbox` and `--lib stop_cli`; both clippy commands (the host binary has no Tauri).
+
+**S1. Security review of the code.** Owner `security-reviewer`, once for each commit, before its push. **C1. Code review.** Owner `code-reviewer`, each commit.
+
+**E1. Docs.** Owner: the EM, in the same commits. Tier: mechanical. Security flag: no. `docs/frd/08-host.md`: `### FR-H20.` that names `place.list`, `place.limit`, the cap and the flag in commit 1, `place.cancel` and `canWait` in commit 2; a `NO_UI` row in `docs/design/manifest.js` (reason: read by V3-5); `docs/design/flows.js` made again; then the two `--check` runs. `docs/v3-architecture-proposal.md:210` and `:482` are corrected for D9. `HANDOFF.md` last. No release between the commits.
+
+**Q1.** Owner `qa-engineer`: AC130's `git diff` has nothing under `src/` or `e2e/`; the names of the new tests seen in the three CI logs; AC131 and AC135 in the QA round (V3-8).
+
+**What V3-5 takes from it:** `canWait` in the same release as the limit setting; both answers of `execution_run`; the words for the reasons and the events; on `{ waiting }` Giao counts as done and does not cancel its Task.
+
+**Known limits**
+
+- A lần chạy whose end the store could not write stays `running` and holds its place until the host restarts, as its Task does today. With limit 1 everything waits; raising the limit frees it.
+- After a crash of the host an agent process it left behind is not counted: its lần chạy reads `lost`.
+- With all places taken for a day, a request reads as waiting after 24 hours; it is removed at its turn and never starts.
+- The host ends by itself when it is idle, also while a request is only passed over. The request waits for the next start of the host.
+- A linked run paused by the kill switch asks again after the re-arm, at the end of the line.
+- Each approval of a sub-task that is refused for want of a place leaves one cancelled Task, as a changed definition does today.
+- If the owner's own Claude settings widen the fence, a start that waited and needs a fence ends as a failed lần chạy that names the file, while the same start with a place free runs (D7, effect 3).
+- On a Linux machine that cannot fence, a request made before two probes agreed (about the first minute of a new store) is kept as "fenced": it waits and is removed at 24 hours.
+- Whether Claude refuses Bash when its sandbox does not start is not verified (AC135).
+
+Every criterion from AC99 to AC135 has one task above; AC131 and AC135 are manual.
 
 ## 5. Out of scope of V3
 
@@ -1281,7 +1565,7 @@ The design settles these first, and adds a criterion where the code shows the ca
 | Home becomes a second place to approve | read only, command list pinned (AC20); from V3-3 it can also stop a running thing, after a question (AC76 to AC82, AC96) |
 | A queued start runs after the situation changed | every check again at dispatch (AC116, AC117); restart re-reads settings (AC122); kill switch empties the queue (AC123) |
 | A crash between writing the lần chạy and starting it | the row is written first; it ends as lost and is never sent again by itself (AC119) |
-| Older Desktop or host next to a queue | new cap; floor does not rise (AC128, AC129); a start waits only when it says it can (AC109, AC110, Q14) |
+| Older Desktop or host next to a queue | new cap; the floor rises, so an older host refuses the store (AC128, AC129); a start waits only when it says it can (AC109, AC110, Q14) |
 | A transcript keeps a secret | filter before storage, cap, retention, `HOST_FILES`, never `Need::Read`, framed before any model; `security-reviewer`; the PM accepted the residual risk (O1 c) |
 | Windows never fences, and Linux without bubblewrap does not: a run there can read other repos' transcripts | stated to the owner when V3-6 starts, with its questions |
 | Two engineers on the Rust crate at once | host steps run one at a time |
