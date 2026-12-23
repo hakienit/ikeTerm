@@ -722,12 +722,12 @@ impl Server {
                 None => return,
                 Some(r) => r,
             },
-            // V2-1: the definition of a Role, the proven Desktop only; a save may wait on the key store, so it is answered off this thread
             // V3-2: a read of the store, off the connection's thread so a terminal's input is not held
             Command::AgentActivity(_) => match self.item_off(out, id, key, name, move |t, d| t.agent_activity(d)) {
                 None => return,
                 Some(r) => r,
             },
+            // V2-1: the definition of a Role, the proven Desktop only; a save may wait on the key store, so it is answered off this thread
             Command::AgentDefList(_) => match self.item_off(out, id, key, name, move |t, d| t.agent_def_list(d)) {
                 None => return,
                 Some(r) => r,

@@ -4101,9 +4101,12 @@ mod service {
         let listed = ok(raw.send_json(json!({ "cmd": "agent_def.list", "args": {} })));
         assert_eq!(listed["agents"], json!([]));
         assert_eq!(listed["fields"].as_array().unwrap().iter().filter(|f| f["bound"] == true).count(), 9);
+        // V3-2: `agent.activity` answers over the same connection, through the host's own dispatch
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "agent.activity", "args": {} }))), json!({ "agents": [] }));
         let limits = json!({ "runtime": "fake", "ceiling": { "modes": ["headless"], "model": null, "permissionModes": ["plan"], "allow": ["Read"], "deny": [] }, "budget": { "maxTurns": null, "maxBudgetUsd": null, "maxSeconds": 600 } });
         let made = ok(raw.send_json(json!({ "cmd": "agent_def.save", "args": { "role": "dev", "version": 0, "limits": limits, "notes": {} } })));
         assert_eq!((made["agent"]["version"].clone(), made["agent"]["state"].clone()), (json!(1), json!("configured")));
+        assert_eq!(ok(raw.send_json(json!({ "cmd": "agent.activity", "args": {} }))), json!({ "agents": [{ "role": "dev", "now": "idle", "going": [] }] }));
         let moved = ok(raw.send_json(json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": 1, "to": "available" } })));
         assert_eq!((moved["agent"]["version"].clone(), moved["agent"]["state"].clone()), (json!(2), json!("available")));
         assert_eq!(refusal(&raw.send_json(json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": 1, "to": "paused" } }))).0, ErrorCode::Exists, "a stale version");
