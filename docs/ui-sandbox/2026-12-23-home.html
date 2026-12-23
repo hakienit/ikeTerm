@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trang chủ (V3-1, IKE-372)</title>
+<style>
+:root { --bg:#0e0e13; --side:#121218; --card:#17171e; --line:#26263a; --text:#ececf1; --mut:#8a8aa3; --acc:#7c7cf5; --waiting:#f5a524; --busy:#60a5fa; --error:#f87171; --ok:#4ade80; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:13px/1.5 ui-sans-serif,system-ui,sans-serif; }
+header.doc { padding:12px 16px; border-bottom:1px solid var(--line); }
+header.doc h1 { margin:0 0 6px; font-size:15px; }
+button { font:inherit; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; padding:3px 10px; font-size:12px; cursor:pointer; }
+button:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+button[aria-pressed="true"] { background:var(--card); border-color:var(--acc); }
+.tabs { display:flex; flex-wrap:wrap; gap:6px; }
+.note { color:var(--mut); font-size:12px; margin:12px 16px 0; max-width:820px; }
+.app { margin:12px 16px; border:1px solid var(--line); border-radius:12px; overflow:hidden; container-type:inline-size; }
+.app.narrow { max-width:460px; }
+.top { display:flex; align-items:center; justify-content:flex-end; gap:10px; background:var(--side); border-bottom:1px solid var(--line); padding:8px 14px; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:10px; padding:2px; gap:2px; }
+.seg button { border:0; background:none; color:var(--mut); }
+.seg button[aria-pressed="true"] { background:var(--card); color:var(--text); }
+.home { padding:16px; display:grid; gap:12px; }
+.hosts { list-style:none; margin:0; padding:0; display:grid; gap:4px; font-size:12px; color:var(--mut); }
+.hosts .e { color:var(--error); }
+.grid { display:grid; gap:12px; grid-template-columns:1fr 1fr; align-items:start; }
+@container (max-width:720px) { .grid { grid-template-columns:1fr; } }
+section { background:color-mix(in srgb,var(--card) 60%,transparent); border-radius:12px; padding:6px; min-width:0; }
+h2 { display:flex; align-items:center; gap:8px; margin:0; padding:6px 8px 10px; font-size:14px; }
+h2 i { width:8px; height:8px; border-radius:50%; background:var(--c); }
+h2 span { margin-left:auto; color:var(--mut); font-size:12px; font-weight:400; }
+ul.rows { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+.r { display:flex; align-items:center; gap:10px; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 10px; }
+.r > div { min-width:0; flex:1; }
+.r b { display:block; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.m { display:flex; flex-wrap:wrap; gap:2px 8px; color:var(--mut); font-size:12px; align-items:center; }
+.badge { border-radius:999px; padding:0 8px; font-size:11px; }
+.w { background:color-mix(in srgb,var(--waiting) 15%,transparent); color:var(--waiting); }
+.ok { background:color-mix(in srgb,var(--ok) 15%,transparent); color:var(--ok); }
+.er { background:color-mix(in srgb,var(--error) 15%,transparent); color:var(--error); }
+.pl { border:1px solid var(--line); color:var(--mut); }
+.empty { border:1px dashed var(--line); border-radius:8px; padding:14px 8px; text-align:center; color:var(--mut); font-size:12px; }
+ul.rows + .empty { margin-top:6px; }
+.lim { color:var(--mut); font-size:12px; padding:6px 8px 2px; margin:0; }
+</style>
+<header class="doc"><h1>Trang chủ (V3-1)</h1><div id="tabs" class="tabs"></div></header>
+<p class="note" id="note"></p><div id="stage"></div>
+<script>
+const row = (title, meta, badges = '') => `<li class="r"><div><b>${title}</b><div class="m">${badges}${meta}</div></div><button aria-label="Mở ${title}">Mở</button></li>`;
+const b = (cls, t) => `<span class="badge ${cls}">${t}</span>`;
+const sec = (title, color, rows, empty, extra = '') => `<section aria-label="${title}"><h2><i style="--c:${color}"></i>${title}<span>${rows.length || ''}</span></h2>${rows.length ? `<ul class="rows">${rows.join('')}</ul>` : ''}${empty ? `<div class="empty">${empty}</div>` : ''}${extra}</section>`;
+const bar = `<div class="top"><div class="seg" role="group" aria-label="Chế độ xem"><button aria-pressed="true">Trang chủ</button><button aria-pressed="false">Terminal</button><button aria-pressed="false">Agents</button></div></div>`;
+const app = (hosts, secs, narrow) => `<div class="app${narrow ? ' narrow' : ''}">${bar}<div class="home">${hosts.length ? `<ul class="hosts">${hosts.map((h) => `<li>${h}</li>`).join('')}</ul>` : ''}<div class="grid">${secs.join('')}</div></div></div>`;
+const need = [
+  row('Sửa lỗi đăng nhập', '<span>ikeTerm · cần quyền chạy lệnh</span><span>4 phút</span>', b('w', 'Cần bạn')),
+  row('Phát hành bản vá', '<span>Máy này</span><span>chờ duyệt đẩy code</span>', b('w', 'Cổng') + b('pl', 'Có hàng rào')),
+  row('Kiểm tra bản dịch', '<span>Máy này</span><span>chặng "Đọc lại" chờ bạn làm</span>', b('w', 'Quy trình') + b('pl', 'Có hàng rào')),
+  row('Dọn nhật ký cũ', '<span>build-01</span><span>Plan chờ duyệt</span>', b('w', 'Plan') + b('er', 'Không có hàng rào')),
+  row('Monitor: 2 việc cần xem', ''),
+];
+const run = [
+  row('Viết test cho hộp Việc', '<span>ikeTerm · phiên terminal</span><span>12 phút</span>'),
+  row('Rà soát hằng đêm', '<span>build-01 · quy trình</span><span>1 giờ</span>'),
+];
+const stuck = [
+  row('IKE-41 Đổi cổng mặc định', '<span>chờ IKE-39</span>', b('er', 'Bị chặn')),
+  row('IKE-44 Nén ảnh', '<span>Lượt giao mới nhất hỏng</span>', b('er', 'Lỗi')),
+];
+const done = [
+  row('Cập nhật tài liệu', '<span>Máy này</span><span>20 phút trước</span>', b('ok', 'Xong')),
+  row('Tăng phiên bản thư viện', '<span>build-01</span><span>3 giờ trước</span>', b('er', 'Lỗi')),
+];
+const N = (r, e, x) => sec('Cần bạn', 'var(--waiting)', r, e, x), R = (r, e, x) => sec('Đang chạy', 'var(--busy)', r, e, x), S = (r, e, x) => sec('Việc bị kẹt', 'var(--error)', r, e, x), D = (r, e, x) => sec('Vừa xong', 'var(--ok)', r, e, x);
+const full = [N(need), R(run), S(stuck), D(done)];
+const T = {
+  'Có việc': ['Bốn phần, theo thứ tự đọc. Mỗi hàng có một nút duy nhất là "Mở". Không có nút duyệt hay dừng ở đây.', app([], full)],
+  'Trống': ['Mọi host đã trả lời và không có gì.', app([], [N([], 'Không có gì chờ bạn'), R([], 'Không có gì đang chạy'), S([], 'Không có Việc nào bị kẹt'), D([], 'Chưa có gì xong trong 24 giờ qua')])],
+  'Đang đọc': ['Host chưa trả lời: tab terminal hiện ngay, phần còn lại nói "Đang đọc…", không nói là trống.', app([], [N([need[0]], 'Đang đọc…'), R([run[0]], 'Đang đọc…'), S([], 'Đang đọc…'), D([], 'Đang đọc…')])],
+  'Một host lỗi': ['Hàng của host khác không bị ảnh hưởng. Host lỗi, đọc thiếu và chưa nối đều được nêu tên.', app(['<span class="e">build-01: không đọc được</span> · hết thời gian chờ', '<span class="e">Máy này: đọc thiếu mục chờ duyệt</span> · database is locked', 'lab-02: chưa nối'], [N([need[0], need[4]], 'Chưa đọc được đủ'), R(run), S(stuck), D(done)])],
+  'Đang dừng tự chạy': ['Công tắc dừng của host là một hàng chữ trong "Cần bạn", không phải biểu ngữ có nút.', app([], [N([row('Máy này: đang dừng việc tự chạy', ''), need[1]]), R([], 'Không có gì đang chạy'), S(stuck), D(done)])],
+  'Host cũ': ['Host của máy này chưa có Task và Việc.', app(['Host này cũ: chỉ thấy phiên terminal'], [N([need[0]]), R([run[0]]), S([], 'Host này chưa có Việc'), D([], 'Chưa có gì xong trong 24 giờ qua')])],
+  'Danh sách dài': ['Dòng ghi chú nói rõ phần nào không được xét.', app([], [N(need), R(run), S(stuck, '', '<p class="lim">Chỉ xét 200 Việc đổi gần nhất</p>'), D(done, '', '<p class="lim">Chỉ xét 200 Task mới nhất</p>')])],
+  'Cửa sổ hẹp': ['Một cột; tiêu đề dài bị cắt, nút "Mở" luôn còn.', app([], full, true)],
+};
+const $ = (id) => document.getElementById(id);
+const show = (k) => { $('note').textContent = T[k][0]; $('stage').innerHTML = T[k][1]; for (const x of $('tabs').children) x.setAttribute('aria-pressed', String(x.textContent === k)); };
+for (const k of Object.keys(T)) { const x = document.createElement('button'); x.textContent = k; x.onclick = () => show(k); $('tabs').append(x); }
+show('Có việc');
+</script>
+</html>
