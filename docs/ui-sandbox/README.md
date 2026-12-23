@@ -588,3 +588,7 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## Home (2026-12-23)
 
 `2026-12-23-home.html`: V3-1 (IKE-372, `docs/v3-home-operations-spec.md` 4 and 4.5). The Trang chủ screen in eight states: with work, empty, reading, one host failing (and one partly read, one not connected), automatic starts stopped, an old host, long lists with their note, a narrow window. The spec holds the words and the criteria; the draft holds the look.
+
+## Run queue (2026-12-23)
+
+`2026-12-23-run-queue.html`: V3-5 D0 (IKE-381, `docs/v3-home-operations-spec.md` 4E and 4E.9). The waiting starts on the Desktop: the limit row in Settings (no limit, 3/4, a wrong number, an old host, a refused save), "Đang chạy" and "Vừa xong" of Trang chủ with waiting, dropped and "stopped together" rows, Home at 700 px, the question before "Hủy lệnh chờ", the "Task" list and detail of a waiting Task, and Giao (off alert, failed move, the message with each longer fence sentence). `#all` shows every state on one page. Built on the app's tokens; layout draft only, not keyboard proof. Status: Draft; no wait for layout approval, the design system is the gate.

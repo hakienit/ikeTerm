@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lệnh chờ chỗ chạy (V3-5, IKE-381)</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/geist/index.css">
+<style>
+/* the .dark tokens of src/index.css */
+:root { --background:#0e0e13; --foreground:#ececf1; --card:#17171e; --popover:#17171e; --primary:oklch(0.58 0.2 277); --primary-fg:oklch(0.99 0 0); --muted:#202029; --muted-fg:#9a9aa8; --destructive:oklch(0.704 0.191 22.216); --border:oklch(1 0 0 / 9%); --input:oklch(1 0 0 / 13%); --ring:oklch(0.64 0.17 277); --waiting:#f5a524; --busy:#3ecf8e; --error:#f87171; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--background); color:var(--foreground); font:14px/1.45 "Geist Variable",ui-sans-serif,system-ui,sans-serif; }
+header.doc { padding:12px 16px; border-bottom:1px solid var(--border); }
+header.doc h1 { margin:0 0 8px; font-size:15px; }
+.tabs { display:flex; flex-wrap:wrap; gap:6px; }
+.note { color:var(--muted-fg); font-size:12px; margin:12px 16px 0; max-width:860px; }
+.state { margin:12px 16px 20px; }
+.state > h4 { margin:0 0 6px; font-size:12px; font-weight:500; color:var(--muted-fg); }
+.app { border:1px solid var(--border); border-radius:14px; padding:16px; container-type:inline-size; }
+/* Button: default, outline, destructive; xs and sm */
+button.b { display:inline-flex; flex-shrink:0; align-items:center; justify-content:center; height:32px; padding:0 12px; border:1px solid transparent; border-radius:10px; font:inherit; font-size:14px; font-weight:500; white-space:nowrap; cursor:pointer; color:var(--foreground); background:none; }
+button.b.xs { height:24px; padding:0 10px; border-radius:8px; font-size:12px; }
+button.b.sm { height:28px; border-radius:8px; font-size:12.8px; }
+button.b.def { background:var(--primary); color:var(--primary-fg); }
+button.b.out { border-color:var(--input); background:color-mix(in oklch,var(--input) 30%,transparent); }
+button.b.des { background:color-mix(in oklch,var(--destructive) 20%,transparent); color:var(--destructive); }
+button.b:disabled { opacity:.5; cursor:default; }
+button:focus-visible, .focus { outline:none; border-color:var(--ring) !important; box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 50%,transparent); }
+.badge { display:inline-flex; flex-shrink:0; align-items:center; height:20px; padding:0 10px; border:1px solid transparent; border-radius:999px; font-size:12px; font-weight:500; white-space:nowrap; }
+.badge.busy { background:color-mix(in srgb,var(--busy) 15%,transparent); color:var(--busy); }
+.badge.waiting { background:color-mix(in srgb,var(--waiting) 15%,transparent); color:var(--waiting); }
+.badge.error { background:color-mix(in srgb,var(--error) 15%,transparent); color:var(--error); }
+.badge.outline { border-color:var(--border); color:var(--foreground); }
+/* Home */
+.grid { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); align-items:start; }
+@container (min-width:48rem) { .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+section { min-width:0; padding:6px; border-radius:14px; background:color-mix(in srgb,var(--card) 60%,transparent); }
+h2 { display:flex; align-items:center; gap:8px; margin:0; padding:6px 8px 10px; font-size:14px; }
+h2 i { width:8px; height:8px; border-radius:50%; }
+h2 span { margin-left:auto; color:var(--muted-fg); font-size:12px; font-weight:400; }
+ul.rows { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+.card { border:1px solid var(--border); border-radius:14px; background:var(--card); }
+li.card { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px; }
+.tx { min-width:0; flex:1 1 192px; }
+.tx p { margin:0; }
+.ttl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+.meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; color:var(--muted-fg); font-size:12px; }
+.cut { max-width:192px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mono { font-family:ui-monospace,Menlo,monospace; }
+.btns { display:flex; flex-shrink:0; gap:6px; margin-left:auto; }
+.dh .btns { flex-shrink:1; flex-wrap:wrap; justify-content:flex-end; }
+.line { margin:0; padding:8px 8px 2px; color:var(--muted-fg); font-size:12px; }
+/* Settings */
+.set h3 { margin:0 0 8px; padding:0 4px; color:var(--muted-fg); font-size:12px; font-weight:500; text-transform:uppercase; letter-spacing:.025em; }
+.set { max-width:720px; margin-bottom:14px; }
+.row { display:flex; align-items:center; justify-content:space-between; gap:12px 24px; padding:14px 16px; }
+.row + .row { border-top:1px solid var(--border); }
+.row > div:first-child { display:flex; min-width:0; flex-direction:column; gap:2px; }
+.row b { font-weight:500; }
+.desc { color:var(--muted-fg); font-size:12px; line-height:1.6; }
+.ctl { display:flex; flex-shrink:0; align-items:center; gap:6px; }
+input.f { width:72px; height:32px; padding:0 10px; border:1px solid var(--input); border-radius:10px; background:color-mix(in oklch,var(--input) 30%,transparent); color:var(--foreground); font:inherit; }
+input.f:disabled { opacity:.5; }
+.err { color:var(--destructive); }
+.pick { height:32px; padding:0 12px; border:1px solid var(--input); border-radius:10px; }
+/* Dialog, alert, toast */
+.dlg { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; width:100%; max-width:384px; margin:0 0 14px; padding:24px; border-radius:14px; background:var(--popover); box-shadow:0 0 0 1px color-mix(in srgb,var(--foreground) 10%,transparent); }
+.dlg h5 { margin:0 0 8px; font-size:16px; font-weight:500; line-height:1; }
+.dlg p { margin:0; color:var(--muted-fg); overflow-wrap:break-word; white-space:pre-line; }
+.foot { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+.alert { padding:8px 10px; border:1px solid color-mix(in srgb,var(--waiting) 45%,transparent); border-radius:10px; background:color-mix(in srgb,var(--waiting) 8%,transparent); }
+.toasts { display:flex; flex-direction:column; gap:8px; width:min(420px,100%); }
+.toast { display:flex; align-items:flex-start; gap:8px; padding:8px 6px 8px 12px; }
+.toast svg { flex-shrink:0; width:16px; height:16px; margin-top:2px; color:var(--primary); }
+.toast p { min-width:0; flex:1; margin:0; font-size:12px; line-height:20px; white-space:pre-wrap; }
+.toast .x { color:var(--muted-fg); padding:0 4px; }
+/* "Task" */
+.tasks { display:grid; grid-template-columns:minmax(230px,330px) minmax(0,1fr); align-items:start; gap:16px; }
+.list { display:grid; min-width:0; gap:6px; }
+.item { min-width:0; padding:10px; border-radius:10px; }
+.item.sel { border-color:var(--primary); }
+.item .h { display:flex; align-items:center; gap:8px; }
+.item .h span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.item .h .badge { margin-left:auto; }
+.sub { display:block; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted-fg); font-size:12px; }
+.detail { display:grid; min-width:0; gap:12px; }
+.dh { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; }
+.dh > div:first-child { min-width:0; flex:1 1 192px; }
+.dh h3 { margin:0; font-size:16px; overflow-wrap:anywhere; }
+.dh p, .detail .mut { margin:0; color:var(--muted-fg); font-size:12px; overflow-wrap:anywhere; }
+.pane { padding:6px 10px; font-size:12px; }
+.head { display:flex; align-items:center; gap:8px; font-weight:600; }
+.head button { margin-left:auto; }
+</style>
+<header class="doc"><h1>Lệnh chờ chỗ chạy (V3-5)</h1><div id="tabs" class="tabs"></div></header>
+<p class="note" id="note"></p><div id="stage"></div>
+<script>
+const b = (cls, t) => `<span class="badge ${cls}">${t}</span>`;
+const btn = (t, cls = 'out xs', more = '') => `<button type="button" class="b ${cls}" ${more}>${t}</button>`;
+const state = (title, html, width) => `<div class="state"><h4>${title}</h4>${width ? `<div style="max-width:${width}px">${html}</div>` : html}</div>`;
+
+/* ---- Cài đặt › Agent, card "Sandbox và Desktop": one row after "Chỉ chạy khi có hàng rào" ---- */
+const AC138 = 'Lần chạy vượt giới hạn sẽ chờ chỗ. Terminal và tab Claude không tính. Hạ giới hạn không dừng lần chạy đang đi.';
+const limit = ({ status, value = '', off = false, save = false, error = '' }) => `<div class="card"><div class="row"><div><b>Số lần chạy không giao diện cùng lúc</b><div class="desc">${AC138}</div><div class="desc" data-testid="run-limit">${status}</div>${error ? `<div class="desc err" role="alert">${error}</div>` : ''}</div><div class="ctl"><input class="f" inputmode="numeric" aria-label="Số lần chạy không giao diện cùng lúc" value="${value}" ${off ? 'disabled' : ''}>${btn('Lưu', 'out sm', save ? '' : 'disabled')}</div></div></div>`;
+const card = (inner) => `<div class="set"><h3>Sandbox và Desktop</h3>${inner}</div>`;
+const settings = [
+  state('Chưa đặt giới hạn', card(`<div class="card"><div class="row"><div><b>Máy</b></div><div class="ctl"><span class="pick">Máy này ▾</span></div></div></div>` + limit({ status: 'Không giới hạn · đang chạy 2' }))),
+  state('Đang chạy 3/4', card(limit({ status: 'Đang chạy 3/4', value: '4' }))),
+  state('Nhập sai: không gửi gì', card(limit({ status: 'Đang chạy 3/4', value: 'abc', error: 'Từ 1 đến 64' }))),
+  state('Host cũ: ô tắt', card(limit({ status: 'Host này chưa có giới hạn lần chạy. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.', off: true }))),
+  state('Lưu bị từ chối: lời của host, giữ chữ đã gõ', card(limit({ status: 'Đang chạy 3/4', value: '8', save: true, error: 'this Desktop is not accepted by this host yet: accept it on the machine of the host, then try again' }))),
+].join('');
+
+/* ---- Trang chủ ---- */
+const LONG = 'Chuyển toàn bộ màn hình cài đặt sang thành phần mới của hệ thiết kế, sửa các chỗ lệch khoảng cách và viết lại kiểm thử';
+const row = ({ title, badges = '', host, folder, viec, agents, note, ago, stop }) => `<li class="card"><div class="tx"><p class="ttl" title="${title}">${title}</p><p class="meta">${badges}${host ? `<span>${host}</span>` : ''}${folder ? `<span class="cut">${folder}</span>` : ''}${viec ? `<span class="mono">${viec}</span>` : ''}${agents ? `<span class="cut">${agents}</span>` : ''}${note ? `<span>${note}</span>` : ''}${ago ? `<span>${ago}</span>` : ''}</p></div><div class="btns">${btn('Mở', 'out xs', `aria-label="Mở ${title}"`)}${stop ? btn(stop, 'out xs', `aria-label="${stop}: ${title}"`) : ''}</div></li>`;
+const sec = (title, color, rows, extra = '') => `<section aria-label="${title}"><h2><i style="background:${color}"></i>${title}<span>${rows.length}</span></h2><ul class="rows">${rows.join('')}</ul>${extra}</section>`;
+const fenced = b('busy', 'Có hàng rào'), open = b('waiting', 'Không có hàng rào');
+const running = sec('Đang chạy', 'var(--busy)', [
+  row({ title: 'Viết test cho hộp Việc', note: 'ikeTerm', ago: '12 phút', stop: 'Dừng agent' }),
+  row({ title: 'Rà soát hằng đêm', host: 'build-01', folder: 'ikeTerm', note: 'Quy trình · bước tiếp chờ chỗ chạy', ago: '1 giờ', stop: 'Hủy lần chạy' }),
+  row({ title: LONG, badges: fenced, host: 'Máy này', folder: 'hba-fe-works-workspaces', viec: 'IKE-412', note: 'Chờ chỗ chạy', ago: '18 phút', stop: 'Hủy lệnh chờ' }),
+  row({ title: 'tk-8f3a21', badges: open, host: 'build-01', note: 'Chờ chỗ chạy', ago: '4 phút', stop: 'Hủy lệnh chờ' }),
+], `<p class="line">Máy này: đang chạy 4/4 lần chạy không giao diện</p><p class="line">build-01: đang chạy 2 lần chạy không giao diện</p>`);
+const done = sec('Vừa xong', 'var(--muted-fg)', [
+  row({ title: 'Cập nhật tài liệu', badges: b('busy', 'Xong'), host: 'Máy này', note: 'Task', ago: '20 phút' }),
+  row({ title: 'Nén ảnh trong thư mục docs', badges: b('outline', 'Không chạy'), host: 'build-01', note: 'Việc ở Chờ xếp, đã đóng hoặc không còn repo', ago: '2 giờ' }),
+  row({ title: '3 lệnh chờ bị bỏ vì đã dừng mọi việc tự động', badges: b('outline', 'Không chạy'), host: 'Máy này', ago: '3 giờ' }),
+]);
+const home = `<div class="app"><div class="grid">${running}${done}</div></div>`;
+
+/* ---- Câu hỏi trước khi hủy: "Không" first, with the focus ---- */
+const cut = (t) => ([...t].length > 120 ? `${[...t].slice(0, 120).join('')}…` : t);
+const dialog = (title, body, foot) => `<div class="dlg" role="dialog" aria-label="${title}"><div><h5>${title}</h5><p>${body}</p></div><div class="foot">${foot}</div></div>`;
+const ask = dialog('Hủy lệnh chờ', `“${cut(LONG + ' cho từng thành phần')}” trên Máy này.\nLệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên.`, btn('Không', 'out focus') + btn('Hủy lệnh chờ', 'des'));
+
+/* ---- "Task": the list and the detail of a waiting Task ---- */
+const item = (title, badge, sub, sel) => `<div class="card item${sel ? ' sel' : ''}"><div class="h"><span>${title}</span>${badge}</div><span class="sub">${sub}</span></div>`;
+const tasks = `<div class="app"><div class="tasks"><div class="list">${item(LONG, b('outline', 'Chờ chỗ chạy'), 'từ 14:05:12 23/12/2026', true)}${item('Rà soát hằng đêm', b('busy', 'Đang chạy'), '13:40:02 23/12/2026')}</div>
+<div class="detail"><div class="dh"><div><h3>${LONG}</h3><p>Máy này · /Users/an/iketerm/workspaces/ikeTerm/settings · 14:05:10 23/12/2026</p><p data-testid="task-waiting">Chờ chỗ chạy từ 14:05:12 23/12/2026</p></div><span class="btns">${btn('Xem thay đổi')}${btn('Nối vào Việc…')}${btn('Hủy lệnh chờ')}</span></div>
+<div class="card pane">Sửa màn hình cài đặt theo hệ thiết kế.</div>
+<div><div class="head">Các lần chạy</div><p class="mut">Chưa chạy lần nào.</p></div>
+<div class="head">Plan${btn('Đề xuất Plan')}</div></div></div></div>`;
+
+/* ---- Giao: off while a run waits; the move that failed; the message after "waiting" ---- */
+const SENTENCE = {
+  'không hàng rào': 'Host này không có hàng rào: lần chạy có thể bắt đầu khi bạn không ngồi máy.',
+  'chỉ chạy khi rào, máy không rào được': 'Host chỉ chạy khi có hàng rào: tới lượt mà vẫn chưa có thì lệnh chờ bị bỏ.',
+  'chỉ chạy khi rào, Linux thiếu thành phần': 'Host chỉ chạy khi có hàng rào: lệnh chờ ở lại tới khi máy rào được, tối đa 24 giờ.',
+  'chưa đọc được': 'Chưa đọc được hàng rào của host.',
+};
+const info = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>';
+const toast = (text) => `<div class="card toast" role="status">${info}<p>${text}</p><span class="x" aria-hidden="true">✕</span></div>`;
+const giveFoot = btn('Hủy', 'out') + btn('Giao', 'def', 'disabled');
+const give = [
+  state('Hộp Giao: "Giao" tắt', `<div class="dlg" role="dialog" aria-label="Giao Việc cho agent"><div><h5>Giao Việc cho agent</h5><p>IKE-412 · ${LONG}</p></div><div class="alert" role="alert">Việc này đang có Lượt giao chờ chỗ chạy. Muốn giao lại thì hủy lệnh chờ ở Trang chủ.</div><div class="foot">${giveFoot}</div></div>`),
+  state('Hộp Giao: lệnh đã chờ, chuyển Việc không được', `<div class="dlg" role="dialog" aria-label="Giao Việc cho agent"><div><h5>Giao Việc cho agent</h5><p>IKE-412 · Sửa đăng nhập</p></div><div><p class="err">Lượt giao đang chờ chỗ chạy, nhưng chưa chuyển được Việc sang Đang làm: Việc đã đổi ở nơi khác\n${SENTENCE['chỉ chạy khi rào, Linux thiếu thành phần']}</p></div><div class="foot">${btn('Đóng', 'out')}</div></div>`),
+  ...Object.entries(SENTENCE).map(([when, s], i) => state(`Thông báo: ${when}`, `<div class="toasts">${toast(`${i % 2 ? 'Đang chờ chỗ chạy trên build-01. Tự chạy khi có chỗ.' : 'Lượt giao IKE-412 đang chờ chỗ chạy trên Máy này. Xem ở Trang chủ.'}\n${s}`)}</div>`)),
+  state('Thông báo khi hủy trễ', `<div class="toasts">${toast('Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ')}</div>`),
+].join('');
+
+const T = {
+  'Cài đặt': ['Một hàng trong thẻ "Sandbox và Desktop". Câu trạng thái và lỗi nằm dưới mô tả, không ở cột điều khiển: cột đó không co, câu dài sẽ ép mô tả.', settings],
+  'Trang chủ': ['"Đang chạy": lệnh chờ đứng sau các hàng đang chạy, chữ "Chờ chỗ chạy" ở dòng phụ; dòng giới hạn mỗi host một dòng, có và không có giới hạn. "Vừa xong": một lệnh bị bỏ, và các lệnh bị bỏ cùng lúc vì dừng việc tự động.', state('Đang chạy và Vừa xong', home)],
+  'Trang chủ 700px': ['Một cột. Tiêu đề dài bị cắt, câu đủ ở chú giải; hai nút luôn còn, xuống dòng khi hết chỗ.', state('Khung Home rộng 700px', home, 700) + state('Cửa sổ 700px có thanh bên: khung Home còn 414px', home, 414)],
+  'Câu hỏi': ['"Không" đứng trước và có focus: Enter không xác nhận. Tiêu đề dài cắt ở 120 ký tự.', state('Hủy lệnh chờ', ask)],
+  'Task': ['Huy hiệu thay trạng thái ở danh sách; "Hủy lệnh chờ" đứng chỗ "Chạy", không hỏi lại. Đầu chi tiết xuống dòng khi hẹp.', state('Task đang chờ', tasks)],
+  'Giao': ['Câu thêm về hàng rào đứng ở dòng riêng, trong thông báo và trong lỗi của hộp Giao.', give],
+};
+const $ = (id) => document.getElementById(id);
+const show = (k) => {
+  const all = k === 'Tất cả';
+  $('note').textContent = all ? '' : T[k][0];
+  $('stage').innerHTML = all ? Object.values(T).map(([n, html]) => `<p class="note">${n}</p>${html}`).join('') : T[k][1];
+  for (const x of $('tabs').children) x.setAttribute('aria-pressed', String(x.textContent === k));
+  for (const x of $('tabs').children) x.className = `b xs ${x.textContent === k ? 'def' : 'out'}`;
+};
+for (const k of [...Object.keys(T), 'Tất cả']) { const x = document.createElement('button'); x.type = 'button'; x.textContent = k; x.onclick = () => show(k); $('tabs').append(x); }
+show(location.hash === '#all' ? 'Tất cả' : 'Cài đặt');
+</script>
+</html>

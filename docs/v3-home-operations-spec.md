@@ -1844,7 +1844,7 @@ export function placeLine(tr: Tr, type: string, data: Record<string, unknown>): 
 // HomePart gains "places"; PART_WORD.places = "lệnh chờ"
 // HomeHost gains  places: Places | null      (null in newHost, and on a host without the cap)
 // HostStop["kind"] gains "request"           (id: the request's)
-// HomeRow.outcome gains "dropped"
+// HomeRow.outcome gains "dropped" and "waiting"
 /** The Tasks of this host with a request that still waits (AC153). */
 export function waitingTasks(h: HomeHost): Set<string>;
 // stuckRows' second argument gains  waiting: ReadonlySet<string>
@@ -1852,7 +1852,7 @@ export function waitingTasks(h: HomeHost): Set<string>;
 
 | What | Rule |
 | ---- | ---- |
-| Waiting row | key `wait-{host}-{request}`; title, folder and Việc through the existing `work(task, …)`, the title falls back to the Task's id; `fence: h.fence`; note "Chờ chỗ chạy"; `at: askedAt`; `open` as for the Task; `stops("request", request)` |
+| Waiting row | key `wait-{host}-{request}`; title, folder and Việc through the existing `work(task, …)`, the title falls back to the Task's id; `fence: h.fence`; outcome "waiting", no note; `at: askedAt`; `open` as for the Task; `stops("request", request)` |
 | Order in "Đang chạy" | tabs, the running rows of all hosts, then the waiting rows of all hosts, oldest first |
 | Next step waits | an entry with this row's `run` or `plan` that `stillWaits`: the row's note gains " · bước tiếp chờ chỗ chạy". Running rows only |
 | The line of AC150 | in the notes of "Đang chạy", one for each host with an entry that `stillWaits`, a step included |
@@ -1868,7 +1868,7 @@ export function waitingTasks(h: HomeHost): Set<string>;
 
 **Contract: `HomeView.tsx`**
 
-- Badge for "dropped": "Không chạy", variant `outline`. `Stuck` gets `waiting={waitingTasks(hosts[0])}`.
+- Badge for "dropped": "Không chạy", and for "waiting": "Chờ chỗ chạy", both variant `outline` (the draft showed that a grey note is missed beside the folder and the Việc key; "Task" has the same badge). `Stuck` gets `waiting={waitingTasks(hosts[0])}`.
 - `press`: "gone" shows the info toast "Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ". The rest of the press, the focus and the button that is off are those of V3-3 with no change.
 
 **Contract: "Task"** (`useHostTasks.ts`, `HostTasksView.tsx`)
@@ -1877,7 +1877,7 @@ export function waitingTasks(h: HomeHost): Set<string>;
 - A failed read keeps the list from before and shows nothing: "Chạy" then gets the host's refusal of AC144.
 - `create` and `rerun` look at the answer with `waitingOf`. When it waits: null comes back as for a run, `sandbox_get` of that host is read (a failure is null), then `toast.info(waitsMessage(...), { life: 10_000 })`. The host named is the one the start went to, also when it was picked by "Host rảnh nhất".
 - New from the hook: `waiting(task: Task): PlaceWaiting | undefined` (`requestOf`) and `cancelWait(id: string)`: `not_found` shows the info toast of Home, another refusal the page's error line in the host's words.
-- List row of a waiting Task: badge "Chờ chỗ chạy" (`outline`) in place of its state, second line "từ {time}". Detail: a line `data-testid="task-waiting"` "Chờ chỗ chạy từ {time}"; "Hủy lệnh chờ" stands where "Hủy" or "Chạy" stands.
+- List row of a waiting Task: badge "Chờ chỗ chạy" (`outline`) in place of its state, second line "từ {time}". Detail: a line `data-testid="task-waiting"` "Chờ chỗ chạy từ {time}"; "Hủy lệnh chờ" stands where "Hủy" or "Chạy" stands. "Đề xuất Plan" is off for a waiting Task: the host refuses it ("Task này đang chờ chỗ chạy"). The header of the detail wraps, so that its buttons stay inside at 700 px.
 
 **Contract: Giao** (`ViecGive.tsx`)
 
@@ -1898,7 +1898,7 @@ export function waitingTasks(h: HomeHost): Set<string>;
 | `run-limit-save` | "Lưu", `type="button"`; off when the text is not a limit or is the one set |
 | `run-limit-error` | `role="alert"`: "Từ 1 đến 64", or the host's words |
 
-A save sends `host_place_limit { hostId?, limit }`, with `limit: null` written out for an empty field, then reads the list again. A refused save keeps what was typed.
+The state and the error stand under the description, not beside the field: the control column does not shrink. A save sends `host_place_limit { hostId?, limit }`, with `limit: null` written out for an empty field, then reads the list again. A refused save keeps what was typed.
 
 **Contract: the timeline** (`HostTimelineView.tsx`): `KINDS.tasks` gains `"place."`; `summary(e)` answers `placeLine(tr, e.type, e.data ?? {})` first when it is not null.
 
