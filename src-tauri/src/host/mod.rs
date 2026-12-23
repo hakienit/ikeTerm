@@ -20,6 +20,7 @@ pub mod grant;
 pub mod plan;
 pub mod proxy;
 pub mod roles;
+pub mod redact;
 pub mod remote;
 pub mod workflow;
 pub mod steprun;

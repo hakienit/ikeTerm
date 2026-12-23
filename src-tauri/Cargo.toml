@@ -35,6 +35,8 @@ wasmtime = { version = "51.0.1", default-features = false, features = ["cranelif
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 base64 = "0.22"
+# One pass for every known value of the transcript filter (V3-6, IKE-386). Never its `logging` feature: it prints the values.
+aho-corasick = "1.1"
 # Discord voice messages (Phase 7, C3; IKE-188): Opus in OGG to PCM for whisper.cpp. Pure Rust, no dependencies; pinned, as it is young.
 opus-pure = "=0.2.6"
 # The phone bot's Approve and Reject buttons (Phase 7, C4; IKE-189): Discord's Gateway, a websocket. Only the handshake: TLS is the

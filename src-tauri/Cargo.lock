@@ -2251,6 +2251,7 @@ dependencies = [
 name = "iketerm"
 version = "0.0.20"
 dependencies = [
+ "aho-corasick",
  "base64 0.22.1",
  "chrono",
  "getrandom 0.3.4",
