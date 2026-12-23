@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types src/lib/hostTasks.check.ts
-import { applyGateEvent, applyHostTaskEvent, executionsOf, newTaskArgs, planApproveArgs, rerunArgs, rootsOf, shownTasks } from "./hostTasks.ts";
+import { applyGateEvent, applyHostTaskEvent, executionsOf, mergeRead, newTaskArgs, planApproveArgs, rerunArgs, rootsOf, shownTasks } from "./hostTasks.ts";
 import type { Gate } from "./tasks.ts";
 import { DEFAULT_RUN_SETTINGS } from "./workflows.ts";
 import type { Execution, Task } from "./tasks.ts";
@@ -34,6 +34,18 @@ eq(
   "newest first; steps and run roots stay out",
 );
 eq(rootsOf([{ taskId: "root" }, { taskId: "r2" }]), new Set(["root", "r2"]), "roots");
+
+// a read a push overtook: the push wins over an older or equal row, a newer row wins over the push, and nothing either holds is lost
+const t10 = "2026-12-06T10:00:00Z";
+const t11 = "2026-12-06T11:00:00Z";
+const read = [task("a", t10), task("b", t11), task("c", t10, { observed: "new" }), task("onlyRead", t10)];
+const shown = [task("pushed", t11), task("a", t11, { observed: "running" }), task("b", t10, { observed: "running" }), task("c", t10, { observed: "running" })];
+eq(
+  mergeRead(read, shown).map((t) => `${t.id}:${t.observed}`),
+  ["pushed:new", "a:running", "b:new", "c:running", "onlyRead:new"],
+  "merge",
+);
+eq(mergeRead(read, null), read, "nothing shown yet");
 
 // a push replaces a Task where it is, a new one goes first; gate, plan and run pushes do not touch the list
 const ev = (kind: string, t: Task) => ({ kind, task: t, execution: null });

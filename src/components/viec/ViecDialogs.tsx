@@ -2,6 +2,7 @@
 // 13.3). Every text from the host or a tracker is a JSX text child, never markup. A refusal shows the host's `message` and leaves the dialog open.
 import { useEffect, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -14,9 +15,10 @@ import type { Card } from "@/lib/taskBoard";
 import type { Task } from "@/lib/tasks";
 import type { Ticket } from "@/lib/tickets";
 import { tr } from "@/lib/i18n";
+import { requestOf } from "@/lib/places";
 import { assigneeFields, boxText, pickerErrors, pickerState, type PickValue } from "@/lib/assignee";
 import { useOrg } from "@/lib/useOrg";
-import { itemCreate, itemEdit, itemGet, itemBlock, itemLink, itemList, readLoadedCards, taskRoots, useTypedOff } from "@/lib/useViec";
+import { itemCreate, itemEdit, itemGet, itemBlock, itemLink, itemList, readLoadedCards, taskRoots, taskWaits, useTypedOff } from "@/lib/useViec";
 import {
   ITEM_TYPES,
   STATUS_WORD,
@@ -355,25 +357,43 @@ export function LinkDialog({ link, off, onClose, onDone, returnTo }: Back & { li
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fromItem = link.kind === "item";
+  const own = link.kind === "task" ? link.task.id : null;
+  /** The Lượt giao whose start waits for a place (V3-5): linking one makes the host drop that start. */
+  const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set());
+  const [listError, setListError] = useState<string | null>(null);
+  const held = waiting.has(own ?? pick);
 
   useEffect(() => {
     let live = true;
-    const load = fromItem
-      ? taskRoots().then((ts: Task[]) => ts.map((t) => [t.id, t.title] as const))
-      : itemList({ limit: 200 }).then(({ items }) => items.filter(canLinkTo).map((i) => [i.id, `${i.key} · ${i.title}`] as const));
-    load.then(
+    const load = async () => {
+      // the list before the Tasks: a start between the two reads then shows as waiting
+      // the dialog stays usable when the list cannot be read, as before the list
+      const places = await taskWaits().catch((e) => (live && setListError(String(e)), null));
+      if (own === null) {
+        const ts: Task[] = await taskRoots();
+        if (live) setWaiting(new Set(ts.filter((t) => requestOf(places, t.id, t)).map((t) => t.id)));
+        return ts.map((t) => [t.id, t.title] as const);
+      }
+      if (live && requestOf(places, own)) setWaiting(new Set([own]));
+      const { items } = await itemList({ limit: 200 });
+      return items.filter(canLinkTo).map((i) => [i.id, `${i.key} · ${i.title}`] as const);
+    };
+    load().then(
       (o) => live && setOptions(o),
       (e) => live && setLoadError(asHostError(e).message),
     );
     return () => {
       live = false;
     };
-  }, [fromItem]);
+  }, [own]);
 
   async function go() {
     setBusy(true);
     setError(null);
     try {
+      // once more before the link: a start may have begun to wait since the dialog opened
+      const task = own ?? pick;
+      if (requestOf(await taskWaits().catch(() => null), task)) return setWaiting((w) => new Set(w).add(task));
       await itemLink(link.kind === "item" ? { item: link.item.id, task: pick } : { item: pick, task: link.task.id });
       onDone();
     } catch (e) {
@@ -392,9 +412,9 @@ export function LinkDialog({ link, off, onClose, onDone, returnTo }: Back & { li
           </DialogDescription>
         </DialogHeader>
         {link.kind === "task" && <p className="text-xs break-words text-muted-foreground">{link.task.title}</p>}
-        {(loadError || error) && (
+        {(loadError || error || listError) && (
           <Alert variant="error" role="alert">
-            <AlertDescription className="break-words text-state-error">{loadError ?? error}</AlertDescription>
+            <AlertDescription className="break-words text-state-error">{loadError ?? error ?? listError}</AlertDescription>
           </Alert>
         )}
         {options === null && !loadError ? (
@@ -407,14 +427,19 @@ export function LinkDialog({ link, off, onClose, onDone, returnTo }: Back & { li
             onChange={setPick}
             label={fromItem ? tr("Lượt giao") : tr("Việc")}
             placeholder={fromItem ? tr("Chọn Lượt giao…") : tr("Chọn Việc…")}
-            options={options}
+            options={fromItem ? options.map(([id, label]) => [id, label, waiting.has(id) ? tr("Chờ chỗ chạy") : undefined] as const) : options}
           />
         ) : null}
+        {held && (
+          <Badge variant="outline" className="justify-self-start">
+            {tr("Chờ chỗ chạy")}
+          </Badge>
+        )}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>
             {tr("Hủy")}
           </Button>
-          <Button disabled={busy || off || !pick} onClick={() => void go()}>
+          <Button disabled={busy || off || !pick || held} onClick={() => void go()}>
             {tr("Nối")}
           </Button>
         </DialogFooter>
@@ -443,6 +468,8 @@ export function ImportDialog({ rows, repos, off, onClose, returnTo }: Back & { r
   // a Việc made by this dialog: a retry after a refused link only links it, never makes a second one
   const [created, setCreated] = useState<Record<string, { id: string; key: string }>>({});
   const [busy, setBusy] = useState(false);
+  /** The Lượt giao whose start waits for a place (V3-5): linking one makes the host drop that start, so it is not linked. */
+  const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set());
 
   // the loaded Việc and the Lượt giao of this machine are read when the dialog opens, wherever it opens from. Both must be read: without the loaded
   // Việc the duplicate check cannot run, and without the Lượt giao a given card cannot be linked.
@@ -453,7 +480,16 @@ export function ImportDialog({ rows, repos, off, onClose, returnTo }: Back & { r
     setLoadErrors([]);
     const fail = (e: unknown) => live && setLoadErrors((x) => [...x, asHostError(e).message]);
     readLoadedCards().then((c) => live && setCards(c), fail);
-    taskRoots().then((t) => live && setRoots(t), fail);
+    // the list before the Lượt giao: a start between the two reads then shows as waiting. A list that cannot be read changes nothing
+    void taskWaits()
+      .catch(() => null)
+      .then((p) =>
+        taskRoots().then((t) => {
+          if (!live) return;
+          setWaiting(new Set(t.filter((x) => requestOf(p, x.id, x)).map((x) => x.id)));
+          setRoots(t);
+        }, fail),
+      );
     return () => {
       live = false;
     };
@@ -465,36 +501,48 @@ export function ImportDialog({ rows, repos, off, onClose, returnTo }: Back & { r
     // a Việc imported before takes a link only in Chưa giao, Đang làm or Chờ duyệt, and only with a repo (the host refuses the rest)
     const task = ready && r.card && (!imported || canLinkTo(imported.item)) ? importOffer(r.card, roots).link : null;
     const made = created[r.id];
-    return { imported, task, madeKey: made?.key ?? imported?.item.key ?? null };
+    return { imported, task, held: !!task && waiting.has(task), madeKey: made?.key ?? imported?.item.key ?? null };
   };
   const rowState = (r: ImportRow): Row => {
     const known = state[r.id];
     if (known) return known;
-    return { type: "task", status: "backlog", repo: info(r).task ? (r.card?.repo ?? "") : "", link: !!info(r).task };
+    // a Lượt giao that waits: the Việc is made with the repo and in Chưa giao, so it can be linked later
+    const { task, held } = info(r);
+    return { type: "task", status: held ? "todo" : "backlog", repo: task ? (r.card?.repo ?? "") : "", link: !!task && !held };
   };
   const set = (id: string, patch: Partial<Row>, r: ImportRow) => setState((s) => ({ ...s, [id]: { ...rowState(r), ...patch } }));
 
   const todo = rows.filter((r) => !results[r.id]?.ok);
   /** A row that has a Việc already (imported before, or made here) only links; any other row needs a title and, to link, a repo. */
   const blocked = (r: ImportRow) => {
-    const { madeKey, task } = info(r);
+    const { madeKey, task, held } = info(r);
     const st = rowState(r);
-    if (madeKey) return !(task && st.link);
-    return importTitle(r.ticket.title) === null || (task !== null && st.link && !st.repo);
+    if (madeKey) return !(task && st.link && !held);
+    return importTitle(r.ticket.title) === null || (task !== null && !held && st.link && !st.repo);
   };
   const canGo = ready && !off && !busy && todo.some((r) => !blocked(r));
 
   async function go() {
     setBusy(true);
+    // the matches were made when the dialog opened: the list once more before the links
+    let waits = waiting;
+    if (todo.some((r) => info(r).task && rowState(r).link)) {
+      const now = await taskWaits().catch(() => null);
+      waits = new Set([...waiting, ...(now?.waiting.flatMap((w) => (w.request ? [w.task] : [])) ?? [])]);
+      setWaiting(waits);
+    }
     for (const r of todo) {
       if (blocked(r)) continue;
       const { imported, task } = info(r);
       const st = rowState(r);
-      const link = !!task && st.link;
+      const link = !!task && st.link && !waits.has(task);
       let made = created[r.id] ?? (imported ? { id: imported.item.id, key: imported.item.key } : null);
+      // a row that only links has nothing left to do
+      if (made && !link) continue;
       try {
         if (!made) {
-          const args = importArgs(r.ticket, { type: st.type, status: link ? "todo" : st.status === "todo" ? "todo" : undefined, repo: st.repo || undefined });
+          const status = (task && st.link) || st.status === "todo" ? "todo" : undefined;
+          const args = importArgs(r.ticket, { type: st.type, status, repo: st.repo || undefined });
           if (!args) continue;
           const { item } = await itemCreate(args);
           made = { id: item.id, key: item.key };
@@ -554,7 +602,7 @@ export function ImportDialog({ rows, repos, off, onClose, returnTo }: Back & { r
         {!ready && loadErrors.length === 0 && <p className="text-sm text-muted-foreground">{tr("Đang đọc…")}</p>}
         <ul className="grid gap-2" aria-label={tr("Ticket sẽ nhập")}>
           {rows.map((r) => {
-            const { imported, madeKey, task } = info(r);
+            const { imported, madeKey, task, held } = info(r);
             const st = rowState(r);
             const res = results[r.id];
             const title = importTitle(r.ticket.title);
@@ -579,10 +627,10 @@ export function ImportDialog({ rows, repos, off, onClose, returnTo }: Back & { r
                         options={ITEM_TYPES.map((t) => [t, tr(TYPE_WORD[t])] as const)}
                       />
                       <PickSelect
-                        value={task && st.link ? "todo" : st.status}
+                        value={task && st.link && !held ? "todo" : st.status}
                         onChange={(v) => set(r.id, { status: v as "backlog" | "todo" }, r)}
                         label={tr("Trạng thái")}
-                        disabled={!!task && st.link}
+                        disabled={!!task && st.link && !held}
                         options={[
                           ["backlog", tr(STATUS_WORD.backlog)],
                           ["todo", tr(STATUS_WORD.todo)],
@@ -604,12 +652,14 @@ export function ImportDialog({ rows, repos, off, onClose, returnTo }: Back & { r
                 {task && (
                   <label className="flex items-center gap-2">
                     <Checkbox
-                      checked={st.link}
+                      checked={st.link && !held}
+                      disabled={held}
                       onCheckedChange={(v) => set(r.id, { link: v === true, ...(v === true && !st.repo ? { repo: r.card?.repo ?? "" } : {}) }, r)}
                       aria-label={tr("Nối Lượt giao")}
                     />
                     <span>{tr("Nối Lượt giao")}</span>
-                    {st.link && !st.repo && !madeKey && <span className="text-state-waiting">{tr("Chọn repo để nối.")}</span>}
+                    {held && <Badge variant="outline">{tr("Chờ chỗ chạy")}</Badge>}
+                    {st.link && !held && !st.repo && !madeKey && <span className="text-state-waiting">{tr("Chọn repo để nối.")}</span>}
                   </label>
                 )}
                 {res && <span className={res.ok ? "text-state-busy" : "text-state-error"}>{res.text}</span>}

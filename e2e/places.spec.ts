@@ -377,6 +377,31 @@ test("AC147: a push that comes before the Tasks are there is not lost: they are 
   await expect(run(page, "Chạy")).toHaveCount(0);
 });
 
+test("IKE-385: a push during the second read of the Tasks is not overwritten by that read, and the reads stop at three", async ({ page }) => {
+  await page.clock.install({ time: new Date(NOW) });
+  await boot(page, { hostTasks: [task("tk-w", "Đang chờ đó")], hostFault: { local: { task_list: { delayMs: 30_000 } } } });
+  const before = await taskReads(page);
+  const reads = async () => (await taskReads(page)) - before;
+  // the host's list keeps saying "new" to the end: only the push says the Task runs
+  const push = (observed: string, updatedAt: string) =>
+    emit(page, "task-event", { kind: "task.updated", task: task("tk-w", "Đang chờ đó", { observed, updatedAt }) });
+  const row = view(page).getByTestId("task-tk-w");
+  await openTasks(page);
+  await expect.poll(reads).toBe(1);
+  await push("new", "2026-12-23T08:00:00Z");
+  await page.clock.runFor(30_500);
+  await expect.poll(reads).toBe(2);
+  await push("running", NOW);
+  await expect(row).toContainText("Đang chạy");
+  await page.clock.runFor(30_500);
+  await expect.poll(reads).toBe(3);
+  await expect(row).toContainText("Đang chạy");
+  await push("running", NOW);
+  await page.clock.runFor(95_000);
+  expect(await reads()).toBe(3);
+  await expect(row).toContainText("Đang chạy");
+});
+
 test("AC147: the list is read when Task opens, after its own actions and every 10 s while shown, and not when the window is hidden", async ({ page }) => {
   await page.clock.install({ time: new Date(NOW) });
   await boot(page, { hostTasks: [task("tk-w", "Đang chờ đó")], places: { local: full({ waiting: [wait("tk-w", "rq-7")] }) } });

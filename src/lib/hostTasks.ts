@@ -24,6 +24,20 @@ export const GATE_LABEL: Record<Gate["kind"], string> = {
 /** The list of one host after a push from that host (the caller keeps the lists apart by host). */
 export const applyHostTaskEvent = (tasks: Task[], e: TaskEvent): Task[] => applyTaskEvent(tasks, e);
 
+/**
+ * A read of the Tasks that a push overtook, laid over the list shown: for each Task the newer of the two (the shown one on a tie, it holds the
+ * push), and the Tasks only a push brought.
+ */
+export function mergeRead(read: Task[], shown: Task[] | null): Task[] {
+  const by = new Map((shown ?? []).map((t) => [t.id, t]));
+  const merged = read.map((t) => {
+    const held = by.get(t.id);
+    by.delete(t.id);
+    return held && held.updatedAt >= t.updatedAt ? held : t;
+  });
+  return [...by.values(), ...merged];
+}
+
 /** The root Task of a run is not shown with the Tasks: a `wfrun.*` push or the host's run list names it. */
 export const rootsOf = (runs: { taskId: string }[]): Set<string> => new Set(runs.map((r) => r.taskId));
 

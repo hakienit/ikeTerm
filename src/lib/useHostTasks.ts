@@ -7,7 +7,7 @@ import { fillPlaces, noPlaces, placeError, placeGone, requestOf, waitingOf, wait
 import { toast } from "@/lib/toast";
 import { usePoll } from "@/lib/tracking";
 import { createFlights } from "@/lib/viecPoll";
-import { applyGateEvent, applyHostTaskEvent, newTaskArgs, planApproveArgs, rerunArgs, rootsOf, shownTasks } from "@/lib/hostTasks";
+import { applyGateEvent, applyHostTaskEvent, mergeRead, newTaskArgs, planApproveArgs, rerunArgs, rootsOf, shownTasks } from "@/lib/hostTasks";
 import type { Execution, Gate, Plan, Task, TaskEvent } from "@/lib/tasks";
 import { LOCAL_HOST, type ConnState, type RunSettings, type WorkflowRun } from "@/lib/workflows";
 
@@ -42,9 +42,8 @@ export function useHostTasks(epoch: number) {
   const again = () => setTurn((t) => t + 1);
   /** The `hostId|epoch` that answered it has no limit of runs. */
   const noList = useRef<string | null>(null);
-  /** Whether the Tasks of the host in view were read, and whether a push came before they were. */
-  const listed = useRef(false);
-  const missed = useRef(false);
+  /** Counts the pushes of the host in view: an answer that one overtook is older than what was pushed. */
+  const pushes = useRef(0);
   const host = useRef(hostId);
   host.current = hostId;
   const picked = useRef<string | null>(null);
@@ -76,29 +75,30 @@ export function useHostTasks(epoch: number) {
       );
   }, []);
 
-  /** The Tasks of `on` and the roots of its runs, read: a Task of a person is the rest. It leaves an error that is shown. */
-  const load = useCallback((on: string) => {
-    const read = () => {
+  /**
+   * The Tasks of `on` and the roots of its runs, read: a Task of a person is the rest. It leaves an error that is shown. `live` turns false when
+   * the host in view, its connection or `epoch` changes: the answer is then dropped.
+   */
+  const load = useCallback((on: string, live: () => boolean) => {
+    // a push during a read: read once more, 3 reads in a row at most, so that a busy host does not cause reads without end
+    const read = (n: number) => {
+      const at = pushes.current;
       void call<Gate[]>(on, "gate_list", { state: "pending" }).then(
-        (g) => host.current === on && setGates(g.filter((x) => x.kind !== "stage")),
-        () => host.current === on && setGates([]),
+        (g) => live() && setGates(g.filter((x) => x.kind !== "stage")),
+        () => live() && setGates([]),
       );
       void Promise.all([call<Task[]>(on, "task_list", { limit: 200 }), call<WorkflowRun[]>(on, "wfrun_list", {}).catch(() => [] as WorkflowRun[])]).then(
         ([list, runs]) => {
-          if (host.current !== on) return;
-          setRoots(rootsOf(runs));
-          setTasks(list);
-          listed.current = true;
-          // a push that had no list to go into: read once more
-          if (missed.current) {
-            missed.current = false;
-            read();
-          }
+          if (!live()) return;
+          const older = pushes.current !== at;
+          setRoots((r) => new Set([...(older ? r : []), ...rootsOf(runs)]));
+          setTasks((t) => (older ? mergeRead(list, t) : list));
+          if (older && n < 3) read(n + 1);
         },
-        (e) => host.current === on && (setTasks((t) => t ?? []), setError(String(e))),
+        (e) => live() && (setTasks((t) => t ?? []), setError(String(e))),
       );
     };
-    read();
+    read(1);
   }, []);
 
   /** The queue of `on`; the callers of one moment share the read. */
@@ -131,14 +131,12 @@ export function useHostTasks(epoch: number) {
     setPlans([]);
     setPlaces(null);
     setError(null);
-    listed.current = false;
-    missed.current = false;
     if (!connected) return;
     let live = true;
     const key = `${hostId}|${epoch}`;
     // the queue before the Tasks (V3-5): a start between the two reads then shows as waiting, not as never run
     const first: Promise<unknown> = document.hidden || noList.current === key ? Promise.resolve() : readPlaces(hostId, key);
-    void first.catch(() => null).then(() => live && load(hostId));
+    void first.catch(() => null).then(() => live && load(hostId, () => live));
     return () => void (live = false);
   }, [hostId, connected, epoch, load]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -169,7 +167,7 @@ export function useHostTasks(epoch: number) {
     const events = listen<TaskEvent>("task-event", (e) => {
       const ev = e.payload;
       if ((ev.hostId ?? LOCAL_HOST) !== host.current) return;
-      if (!listed.current) missed.current = true;
+      pushes.current++;
       if (ev.kind.startsWith("wfrun.")) {
         // a run's root Task is the run's, not a Task of a person
         if (ev.run) setRoots((r) => new Set(r).add(ev.run!.taskId));

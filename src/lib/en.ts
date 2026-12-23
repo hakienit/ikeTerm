@@ -3741,4 +3741,6 @@ export const en: Record<string, string> = {
   "lệnh chờ": "waiting starts",
   "Không chạy": "Did not run",
   "{n} lệnh chờ bị bỏ vì đã dừng mọi việc tự động": "{n} waiting starts dropped by the stop of automatic work",
+  "Lượt giao này đang chờ chỗ chạy. Muốn bỏ nối thì hủy lệnh chờ ở Trang chủ.":
+    "This run is waiting for a place. To unlink it, cancel the waiting start on Home.",
 };

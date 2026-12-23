@@ -37,6 +37,7 @@ import {
   type ItemOk,
   type ItemStatus,
 } from "@/lib/viec";
+import { fillPlaces, noPlaces, type Places } from "@/lib/places";
 import {
   PAGE_LIMIT,
   addOnDemand,
@@ -416,6 +417,9 @@ export async function taskRoots(): Promise<Task[]> {
   const all = await invoke<Task[]>("task_list", { limit: 200 });
   return all.filter((t) => !t.run && !t.plan);
 }
+
+/** What waits for a place on this machine (V3-5); null on a host with no limit of runs. Rejects with the host's words. No `hostId`, as above. */
+export const taskWaits = (): Promise<Places | null> => invoke<unknown>("host_place_list").then(fillPlaces, noPlaces);
 
 /** The only place an address is opened: `safeUrl` first (http and https), then the opener. */
 export function openLink(url: string): Promise<void> | undefined {

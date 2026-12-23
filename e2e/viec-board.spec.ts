@@ -698,6 +698,167 @@ test("a Lượt giao is linked from both sides and unlinked from the detail", as
   await expect(detail.getByRole("region", { name: "Lượt giao" })).not.toContainText("Lượt giao một", { timeout: 15000 });
 });
 
+// ---------- IKE-385: a Lượt giao that waits for a place is not linked ----------
+
+/** A Lượt giao that has not run: only such a one can wait (a running Task does not). */
+const idle = (id: string, title: string, over: Record<string, unknown> = {}) => task(id, title, { observed: "new", ...over });
+/** This machine's host with a limit of one run, full, and `id` waiting for the place. */
+const waitingFor = (id: string) => ({
+  local: { limit: 1, going: 1, waiting: [{ task: id, request: "rq-1", askedAt: "2026-12-13T10:00:00Z" }], removed: [] },
+});
+const links = async (page: Page) => (await calls(page, /^host_item_link$/)).map(argsOf);
+const linkButton = (dialog: Locator) => dialog.getByRole("button", { name: "Nối", exact: true });
+const twoRoots = [idle("tk-w", "Lượt giao đang chờ"), idle("tk-f", "Lượt giao rảnh")];
+
+async function linkFromViec(page: Page) {
+  const detail = await openDetail(page, "VIEC-A");
+  await detail.getByRole("button", { name: "Nối Lượt giao…" }).click();
+  return page.getByRole("dialog").last();
+}
+async function linkFromTask(page: Page, id: string) {
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  await page.getByTestId("host-tasks").getByTestId(`task-${id}`).click();
+  await page.getByRole("button", { name: "Nối vào Việc…" }).click();
+  return page.getByRole("dialog").last();
+}
+
+test("IKE-385: the link dialog of a Việc lists a Lượt giao that waits, off, with Chờ chỗ chạy, and the others stay on", async ({ page }) => {
+  await openViec(page, { viec: { cards: [card("wi-a", "doing", { repo: "/r/app" })] }, hostTasks: twoRoots, places: waitingFor("tk-w") } as any);
+  const dialog = await linkFromViec(page);
+  await dialog.getByRole("combobox").click();
+  const held = page.getByRole("option", { name: /Lượt giao đang chờ/ });
+  await expect(held).toContainText("Chờ chỗ chạy");
+  await expect(held).toBeDisabled();
+  const free = page.getByRole("option", { name: /Lượt giao rảnh/ });
+  await expect(free).toBeEnabled();
+  await expect(free).not.toContainText("Chờ chỗ chạy");
+});
+
+for (const from of ["Việc", "Task"] as const)
+  test(`IKE-385: from the ${from}, a wait made after the pick sends no host_item_link and turns Nối off`, async ({ page }) => {
+    await openViec(page, { viec: { cards: [card("wi-a", "doing", { repo: "/r/app" })] }, hostTasks: twoRoots, places: waitingFor("tk-other") } as any);
+    const dialog = from === "Việc" ? await linkFromViec(page) : await linkFromTask(page, "tk-w");
+    await choose(dialog, from === "Việc" ? "Lượt giao đang chờ" : "Title a");
+    await expect(linkButton(dialog)).toBeEnabled();
+    await setFake(page, { places: waitingFor("tk-w") } as any);
+    await linkButton(dialog).click();
+    await expect(dialog.getByText("Chờ chỗ chạy")).toBeVisible();
+    await expect(linkButton(dialog)).toBeDisabled();
+    expect(await links(page)).toEqual([]);
+  });
+
+test("IKE-385: a list of waits that cannot be read shows the host's words in the link dialog, and linking still works", async ({ page }) => {
+  await openViec(page, {
+    viec: { cards: [card("wi-a", "doing", { repo: "/r/app" })] },
+    hostTasks: twoRoots,
+    places: { local: { error: { code: "internal", message: "database is locked" } } },
+  } as any);
+  const dialog = await linkFromViec(page);
+  await expect(dialog.getByRole("alert")).toContainText("database is locked");
+  await expect(dialog).not.toContainText("[object Object]");
+  await choose(dialog, "Lượt giao rảnh");
+  await linkButton(dialog).click();
+  await expect.poll(() => links(page)).toEqual([{ item: "wi-a", task: "tk-f" }]);
+});
+
+/** Two given tickets, #12 and #13, each with its Lượt giao (tk-12, tk-13), in the import dialog. */
+async function importTwo(page: Page, places: Record<string, unknown>) {
+  const url = (n: number) => `https://github.com/o/r/issues/${n}`;
+  const issue = (n: number) => ({ number: n, title: `Ticket ${n}`, url: url(n), state: "OPEN", labels: [] });
+  const assignments = [12, 13].map((n) => ({
+    key: `/r/app|#${n}`,
+    repo: "/r/app",
+    ticket: `#${n}`,
+    at: Date.parse("2026-11-28T09:00:00Z"),
+    how: "fill",
+  }));
+  await openViec(page, {
+    viec: { cards: [] },
+    exec: { ...gh, "issue list": [issue(12), issue(13)], "issue view 12": issue(12), "issue view 13": issue(13) },
+    assign: JSON.stringify({ version: 1, assignments, lastWorkflow: {}, jiraRepo: {} }),
+    hostTasks: [12, 13].map((n) => idle(`tk-${n}`, `#${n}`, { legacy: { kind: "card", id: `/r/app|#${n}` } })),
+    places,
+  } as any);
+  await page.getByRole("group", { name: "Ticket hay Việc" }).getByRole("button", { name: "Ticket", exact: true }).click();
+  for (const n of [12, 13]) await page.getByRole("checkbox", { name: `Chọn #${n}` }).check({ timeout: 10000 });
+  await page.getByRole("button", { name: /^Nhập thành Việc… \(2\)$/ }).click();
+  const dialog = page.getByTestId("viec-import");
+  const row = (n: number) => dialog.getByRole("listitem").filter({ hasText: `Ticket ${n}` });
+  const box = (n: number) => row(n).getByRole("checkbox", { name: "Nối Lượt giao" });
+  await expect(box(13)).toBeChecked({ timeout: 10000 });
+  return { dialog, row, box };
+}
+/** Both Việc are made, and only the Lượt giao of #13 is linked. */
+async function onlyTheOtherLinked(page: Page, row: (n: number) => Locator) {
+  await expect(row(13)).toContainText("và nối Lượt giao.");
+  await expect(row(12)).toContainText(/Đã nhập thành [^ ]+\./);
+  await expect(row(12)).not.toContainText("và nối Lượt giao.");
+  await expect(row(12)).toContainText("Chờ chỗ chạy");
+  const made = (await calls(page, /^host_item_create$/)).map(argsOf);
+  expect(made.map((a) => [a.status, a.repo])).toEqual([
+    ["todo", "/r/app"],
+    ["todo", "/r/app"],
+  ]);
+  expect((await links(page)).map((l) => l.task)).toEqual(["tk-13"]);
+}
+
+test("IKE-385: the import makes the Việc of a Lượt giao that waits, leaves it unlinked, and goes on with the rest", async ({ page }) => {
+  const { dialog, row, box } = await importTwo(page, waitingFor("tk-12"));
+  await expect(box(12)).toBeDisabled();
+  await expect(box(12)).not.toBeChecked();
+  await expect(row(12)).toContainText("Chờ chỗ chạy");
+  await expect(row(13)).not.toContainText("Chờ chỗ chạy");
+  await dialog.getByRole("button", { name: "Nhập", exact: true }).click();
+  await onlyTheOtherLinked(page, row);
+});
+
+test("IKE-385: the import reads the list once more before the links, so a wait made after it opened is not linked", async ({ page }) => {
+  const { dialog, row, box } = await importTwo(page, waitingFor("tk-other"));
+  await expect(box(12)).toBeChecked();
+  await setFake(page, { places: waitingFor("tk-12") } as any);
+  await dialog.getByRole("button", { name: "Nhập", exact: true }).click();
+  await onlyTheOtherLinked(page, row);
+});
+
+const HELD_UNLINK = "Lượt giao này đang chờ chỗ chạy. Muốn bỏ nối thì hủy lệnh chờ ở Trang chủ.";
+const LIST_OR_UNLINK = /^(host_place_list|host_item_unlink)$/;
+/** The detail of VIEC-A, open, with one linked Lượt giao "tk-w". */
+async function linkedDetail(page: Page, places: Record<string, unknown>) {
+  const a = card("wi-a", "doing", { repo: "/r/app" }, { linked: 1 });
+  const details = { "wi-a": detailOf(a, { tasks: [chainTask("tk-w", "Lượt giao đang chờ")] }) };
+  await openViec(page, { viec: { cards: [a], details }, hostTasks: [idle("tk-w", "Lượt giao đang chờ")], places } as any);
+  const region = (await openDetail(page, "VIEC-A")).getByRole("region", { name: "Lượt giao" });
+  await expect(region).toContainText("Lượt giao đang chờ");
+  return region;
+}
+
+test("IKE-385: Bỏ nối of a Lượt giao that waits sends no unlink and says to cancel the wait on Trang chủ", async ({ page }) => {
+  const region = await linkedDetail(page, waitingFor("tk-other"));
+  // the wait starts after the detail was opened: the list is read at the click
+  await setFake(page, { places: waitingFor("tk-w") } as any);
+  await region.getByRole("button", { name: "Bỏ nối" }).click();
+  await expect(page.getByText(HELD_UNLINK)).toBeVisible();
+  expect(await calls(page, /^host_item_unlink$/)).toEqual([]);
+  await expect(region).toContainText("Lượt giao đang chờ");
+});
+
+for (const [name, places] of [
+  ["does not wait", waitingFor("tk-other")],
+  ["is on a host whose list of waits cannot be read", { local: { error: { code: "internal", message: "database is locked" } } }],
+] as const)
+  test(`IKE-385: Bỏ nối of a Lượt giao that ${name} reads the list, then unlinks it once`, async ({ page }) => {
+    const region = await linkedDetail(page, places);
+    // a slow list: the second press of the double click comes while the first is out
+    await setFake(page, { hostFault: { local: { host_place_list: { delayMs: 500 } } } } as any);
+    const before = (await calls(page, LIST_OR_UNLINK)).length;
+    await region.getByRole("button", { name: "Bỏ nối" }).dblclick();
+    await expect(region).not.toContainText("Lượt giao đang chờ", { timeout: 15000 });
+    const sent = (await calls(page, LIST_OR_UNLINK)).slice(before);
+    expect(sent.map((c) => c.cmd)).toEqual(["host_place_list", "host_item_unlink"]);
+    expect(argsOf(sent[1])).toEqual({ task: "tk-w" });
+    await expect(page.getByText(HELD_UNLINK)).toHaveCount(0);
+  });
+
 // ---------- Import, old cards, old boards ----------
 
 test("an imported ticket sends the host only its key, title and link", async ({ page }) => {

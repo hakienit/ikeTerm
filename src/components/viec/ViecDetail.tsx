@@ -15,7 +15,8 @@ import { merge, summary, usd, type LogEvent } from "@/components/HostTimelineVie
 import { targetWords } from "@/lib/assignee";
 import { tr } from "@/lib/i18n";
 import { safeUrl } from "@/lib/trace";
-import { auditList, itemEvents, itemUnlink, openLink, readDetail, useGen, useViecCaps, writeEpoch } from "@/lib/useViec";
+import { requestOf } from "@/lib/places";
+import { auditList, itemEvents, itemUnlink, openLink, readDetail, taskWaits, useGen, useViecCaps, writeEpoch } from "@/lib/useViec";
 import {
   STATUS_WORD,
   asHostError,
@@ -135,6 +136,10 @@ export function ViecDetail({
   const [linking, setLinking] = useState(false);
   const [giving, setGiving] = useState<{ from: HTMLElement | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** The Lượt giao whose unlink was not sent: it waits for a place. Said at its row, the top of the page may be scrolled away. */
+  const [held, setHeld] = useState<string | null>(null);
+  /** An unlink is out: the buttons are off, so a second press sends no second one. */
+  const [unlinking, setUnlinking] = useState(false);
 
   // once when opened, again on demand, after a write made here, and when the host is ready again after a restart (a new generation). StrictMode's
   // second effect, and a reload press, share the call in flight; a read after any write is its own call (`readDetail`). Nothing is read while the host is
@@ -296,12 +301,18 @@ export function ViecDetail({
 
   async function unlink(task: string) {
     setProblem(null);
+    setHeld(null);
+    setUnlinking(true);
     try {
+      // unlinking a Lượt giao that waits makes the host drop its start; a list that cannot be read changes nothing
+      if (requestOf(await taskWaits().catch(() => null), task)) return setHeld(task);
       await itemUnlink({ task });
       reload();
       onChanged();
     } catch (e) {
       setProblem(asHostError(e).message);
+    } finally {
+      setUnlinking(false);
     }
   }
   const open = (url: string) => void Promise.resolve(openLink(url)).catch((e) => setProblem(String(e)));
@@ -440,9 +451,14 @@ export function ViecDetail({
                   <div key={t.id} className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
                     <span className="min-w-0 flex-1 break-words">{t.title}</span>
                     <Badge variant="outline">{word(STATE_WORD, t.state)}</Badge>
-                    <Button size="xs" variant="ghost" disabled={off} onClick={() => void unlink(t.id)}>
+                    <Button size="xs" variant="ghost" disabled={off || unlinking} onClick={() => void unlink(t.id)}>
                       {tr("Bỏ nối")}
                     </Button>
+                    {held === t.id && (
+                      <p role="alert" className="w-full break-words text-state-waiting">
+                        {tr("Lượt giao này đang chờ chỗ chạy. Muốn bỏ nối thì hủy lệnh chờ ở Trang chủ.")}
+                      </p>
+                    )}
                   </div>
                 ))}
                 {detail.tasks.length > 0 && (
