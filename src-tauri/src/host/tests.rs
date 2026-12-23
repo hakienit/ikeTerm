@@ -2048,11 +2048,21 @@ mod service {
         assert!(answer["waiting"]["request"].is_string(), "{answer}");
         drop(c);
         stop(rt);
-        let rt = running(&d, 60_000);
-        let c = HostClient::connect(&d).unwrap();
+        // over a copy, as on Windows a host that ended in this process may still hold a file; with the Desktop's key and the list that accepts it,
+        // which the kept start is judged by
+        let d2 = successor(&d, "places-again2");
+        for f in ["desktops.json", "desktop-keys/local.key"] {
+            std::fs::create_dir_all(d2.join("desktop-keys")).unwrap();
+            std::fs::copy(d.join(f), d2.join(f)).unwrap();
+        }
+        crate::host::runtime::claude::sandbox::reading_for_tests(&d2, Some(None), false);
+        let rt = running(&d2, 60_000);
+        let c = HostClient::connect(&d2).unwrap();
         wait_until(15, "the kept start to run", || c.call::<PlacesOk>(Command::PlaceList(Empty {})).unwrap().waiting.is_empty() && state_of(&c, &kept.id).1.first().is_some_and(|r| r.1 == ExecutionObserved::Running));
         assert_eq!(state_of(&c, &kept.id).1.len(), 1, "once");
-        stop(rt);
+        drop(c);
+        open_until_down(&d2, rt);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
