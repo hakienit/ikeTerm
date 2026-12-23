@@ -5,7 +5,7 @@ description: Publish an ikeTerm version (macOS, Windows, host binaries, latest.j
 
 # Release
 
-A release is public and cannot be taken back cleanly. Run it only when the PM asks in so many words. Version rule: `v0.0.N`, N from 1 to 99, until the official release. Never `0.1.0` or `1.0.0` unless the PM asks. The code repo `hakienit/ikeTerm` is private; installers and `latest.json` go to the public `hakienit/ikeTerm-releases`.
+A release is public and cannot be taken back cleanly. Run it only when the PM asks in so many words. Version rule: `v0.0.N`, N from 1 to 99, until the official release. Never `0.1.0` or `1.0.0` unless the PM asks. Installers and `latest.json` go to the public `hakienit/ikeTerm-releases`, never to the code repo `hakienit/ikeTerm`.
 
 ## Before
 

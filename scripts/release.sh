@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publishes the version in tauri.conf.json for macOS (Apple silicon) and Windows (x64) as a release of the public
-# installers repo hakienit/ikeTerm-releases (the code repo is private, so its release links are 404 to the updater).
+# installers repo hakienit/ikeTerm-releases (the only repo the in-app updater reads).
 # macOS is built and signed here; Windows by the windows-build workflow on the pushed commit, downloaded from it.
 # Before running: bump "version" in src-tauri/tauri.conf.json, src-tauri/Cargo.toml and package.json, and in both lock files (the build
 # rewrites a stale Cargo.lock, and a changed checkout is not published), commit, push.
@@ -11,12 +11,28 @@
 # Windows, so that run must have passed.
 # The macOS app is signed with the certificate whose SHA-1 is in scripts/mac-signing.sha1 (made by scripts/mac-signing-cert.sh, IKE-356), and
 # the app inside the update archive is checked before anything is published (docs/macos-signing-spec.md, D4).
+# The updater key has a password. It is read from the login keychain (service ikeTerm-updater-key, account iketerm.key; made by
+# scripts/updater-key-password.sh) before any gh call or build, and goes only into the environment of `npm run tauri build`.
+# The Windows build reads the key and its password from the GitHub environment `release`; the owner approves that run on its page.
 set -euo pipefail
 case $- in *x*) echo "refusing to run with xtrace on: it would print the updater key" >&2; exit 1 ;; esac
 cd "$(dirname "$0")/.."
 
 key="${TAURI_SIGNING_PRIVATE_KEY_PATH:-$HOME/.tauri/iketerm.key}"
 add_windows=${1:-}
+
+# Fail closed, before any git or gh call: no password in the keychain, no release. --add-windows builds nothing here.
+login="$HOME/Library/Keychains/login.keychain-db"
+unset pw # a name the caller exported would stay exported, and every child process would get the password
+if [ "$add_windows" != "--add-windows" ]; then
+  [ -f "$key" ] || { echo "Khong thay khoa cap nhat / no updater key at $key" >&2; exit 1; }
+  pw=$(/usr/bin/security find-generic-password -s ikeTerm-updater-key -a iketerm.key -w "$login" 2>/dev/null) || pw=
+  [ -n "$pw" ] || {
+    echo "Thieu mat khau khoa cap nhat trong keychain dang nhap (service ikeTerm-updater-key, account iketerm.key); chay scripts/updater-key-password.sh." >&2
+    echo "No updater key password in the login keychain (service ikeTerm-updater-key, account iketerm.key): run scripts/updater-key-password.sh." >&2
+    exit 1
+  }
+fi
 
 # Fail closed, before any git or gh call: without the pinned certificate there is no release, since an unsigned one makes every user grant
 # macOS permissions again. --add-windows builds nothing here. `find-certificate -a` exits 0 with no match, so its SHA-1 lines are read.
@@ -73,10 +89,12 @@ run=${run##*/actions/runs/}
 
 if [ "$add_windows" != "--add-windows" ]; then
   export PATH="$HOME/.cargo/bin:$PATH"
+  # Prefix assignments: the key and the password are in the environment of this one command only, never exported, never on argv.
   # The updater key stays a shell assignment: as an argument of `env` it would show in `ps`. Only the public SHA-1 is an argument.
-  TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+  TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$pw" \
     env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID -u APPLE_API_ISSUER \
     -u APPLE_API_KEY -u APPLE_API_KEY_PATH APPLE_SIGNING_IDENTITY="$pin" npm run tauri build
+  unset pw
 
   # What is checked is what is published: from here on only the copies in $out (private to this user, mktemp -d) are read, so another build in
   # this checkout, while Windows is waited for, changes nothing.

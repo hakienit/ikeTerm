@@ -1,6 +1,6 @@
 # Builds the signed Windows installer (NSIS) of one commit and keeps it as a workflow artifact.
 # Run by scripts/release.sh, which downloads it and publishes it with the macOS build to hakienit/ikeTerm-releases.
-# Nothing is published from here: this repo is private and its token cannot write to the releases repo.
+# Nothing is published from here: the token of this repo cannot write to the releases repo.
 name: windows-build
 on:
   workflow_dispatch:
@@ -13,22 +13,40 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 40
+    # The two signing secrets live in the environment `release` (main only, the owner approves each run). IKE-290.
+    environment: release
+    permissions:
+      contents: read
     steps:
       # Git on the Windows runner turns LF into CRLF on checkout; the git tests compare file contents byte for byte.
       - name: Keep line endings as committed
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
+          persist-credentials: false
+          fetch-depth: 0
+      # Only a commit that is part of main is built and signed: the owner's approval is not the only gate. Before any secret is read.
+      # The full ref name: a tag named origin/main would win over the branch.
+      - name: The commit is part of main
+        shell: bash
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main || { echo "::error::the commit to build is not part of main"; exit 1; }
+      # Fails at once, naming the secret, so a release is never signed with no password.
+      - name: The signing secrets are set
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ] || { echo "::error::the release environment lacks TAURI_SIGNING_PRIVATE_KEY or TAURI_SIGNING_PRIVATE_KEY_PASSWORD"; exit 1; }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          workspaces: src-tauri
+          toolchain: stable
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run check
@@ -37,9 +55,9 @@ jobs:
       - name: Build the signed installer
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --bundles nsis
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows
           path: |

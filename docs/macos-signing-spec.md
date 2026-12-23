@@ -243,4 +243,4 @@ Screen Recording still names the old ad hoc requirement (expected: per-session g
 
 - Whether Tauri signs before it makes the tar.gz: the gate answers it at the next release, and stops it if not.
 - The DMG (risk 7) and the certificate of the inner `iketerm-host` in the release: checked by hand after the first signed release (skill `release`). `--deep` proves that the inner binary's signature is valid, not that it is ours.
-- **H6 (IKE-290).** Its uncommitted `scripts/release.check.sh` stops at its AC1 with this commit: its `security` stand-in does not answer `find-certificate`, so the certificate probe ends the run before `npm`. It needs that answer, and the same path rewrite, when H6 is committed.
+- **H6 (IKE-290):** done on 2026-12-23. `scripts/release.check.sh` answers the certificate probe and runs a copy of the script with the path of `security` replaced, as the check of this gate does.
