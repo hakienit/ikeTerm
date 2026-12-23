@@ -7,7 +7,7 @@
 //! A URL may hold a token: the user, password, query and fragment are dropped before the digest, and the URL itself is never returned,
 //! logged or put in an error (this module returns no error text at all).
 
-use crate::git::hardened::{read_regular, repo_dirs};
+use crate::git::hardened::{is_local_path, read_regular, repo_dirs};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -61,11 +61,13 @@ fn canonical_local(folder: &Path) -> Option<PathBuf> {
 /// What a repo path must be before any file is read (V1-8, the guards of `items::repo`): not empty, at most `PATH_MAX` bytes, no control character,
 /// and absolute, and not a network path: `\\host\share` and `//host/share` are refused on every platform (a read of one reaches another machine).
 pub fn path_ok(path: &str) -> bool {
-    !path.is_empty()
-        && path.len() <= crate::host::store::PATH_MAX
-        && !path.chars().any(char::is_control)
-        && !is_network(path)
-        && Path::new(path).is_absolute()
+    text_ok(path) && Path::new(path).is_absolute()
+}
+
+/// Every guard of `path_ok` that looks at the text alone, apart so that the Windows spellings are checked on every platform. `is_local_path` refuses
+/// all `is_network` does, and the mixed (`\/srv`), lower case (`\\?\unc`) and NT (`\\?\GLOBALROOT`) spellings, which `canonicalize` would open.
+fn text_ok(path: &str) -> bool {
+    !path.is_empty() && path.len() <= crate::host::store::PATH_MAX && !path.chars().any(char::is_control) && is_local_path(path)
 }
 
 /// The main worktree of the repo `path` is in, as the host stores a Việc's repo (`main_worktree`: canonical, the Windows `\\?\` prefix gone), or
@@ -321,9 +323,20 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         assert_eq!(repo_key(outside.to_str().unwrap()), None, "a folder outside any repo");
         let long = format!("{}/{}", r.display(), "x".repeat(crate::host::store::PATH_MAX));
-        for bad in ["", "relative/path", ".", "/tmp/a\nb", "/tmp/a\u{7}b", r"\\srv\share\repo", "//srv/share/repo", r"\\?\UNC\srv\share\repo", long.as_str()] {
+        for bad in ["", "relative/path", ".", "/tmp/a\nb", "/tmp/a\u{7}b", r"\\srv\share\repo", "//srv/share/repo", r"\\?\UNC\srv\share\repo", r"\/srv\share", r"/\srv\share", r"\\?\unc\srv\share", r"\\?\GLOBALROOT\Device\Mup\srv\share", long.as_str()] {
             assert_eq!(repo_key(bad), None, "{bad:?}");
             assert!(!path_ok(bad), "{bad:?}");
+        }
+    }
+
+    /// The Windows spellings of a network path that start neither `\\` nor `//`, or hide behind `\\?\`: refused by their text, before any file call.
+    #[test]
+    fn a_network_path_in_a_mixed_or_verbatim_spelling_is_refused_by_its_text() {
+        let nets = [r"\/srv\share", r"/\srv\share", r"\\?\unc\srv\share", r"\\?\GLOBALROOT\Device\Mup\srv\share"];
+        let passed: Vec<&str> = nets.into_iter().filter(|p| text_ok(p) || path_ok(p)).collect();
+        assert!(passed.is_empty(), "{passed:?}");
+        for local in [r"\\?\C:\repo", r"C:\repo", "C:/repo", "/home/me/repo", "/tmp/a//b"] {
+            assert!(text_ok(local), "{local}");
         }
     }
 
@@ -667,6 +680,10 @@ mod tests {
             r"\\srv\share\repo".into(),
             "//srv/share/repo".into(),
             r"\\?\UNC\srv\share\repo".into(),
+            r"\/srv\share".into(),
+            r"/\srv\share".into(),
+            r"\\?\unc\srv\share".into(),
+            r"\\?\GLOBALROOT\Device\Mup\srv\share".into(),
             long,
             text(&r.join("missing")),
             text(&r.join("file.txt")),
@@ -724,11 +741,11 @@ mod tests {
         assert_eq!(folder_holds(&sub, &text(r.join("sub").join("..").join("sub2"))), None);
         // not there now, a file, relative, empty, a network spelling
         std::fs::write(r.join("sub").join("f"), "x").unwrap();
-        for bad in [text(r.join("sub").join("new")), text(r.join("sub").join("f")), "sub/x".to_string(), String::new(), "//srv/share/sub".into(), r"\\srv\share\sub".into(), format!("{sub}/a\nb")] {
+        for bad in [text(r.join("sub").join("new")), text(r.join("sub").join("f")), "sub/x".to_string(), String::new(), "//srv/share/sub".into(), r"\\srv\share\sub".into(), r"\/srv\share".into(), r"/\srv\share".into(), r"\\?\unc\srv\share".into(), r"\\?\GLOBALROOT\Device\Mup\srv\share".into(), format!("{sub}/a\nb")] {
             assert_eq!(folder_holds(&sub, &bad), None, "{bad:?}");
         }
         // the stored text is checked as well: not absolute, `..`, a network spelling, a folder that is not canonical, or gone
-        for bad in ["sub", "", "//srv/share/sub", r"\\?\UNC\srv\share\sub"] {
+        for bad in ["sub", "", "//srv/share/sub", r"\\?\UNC\srv\share\sub", r"\/srv\share", r"/\srv\share", r"\\?\unc\srv\share", r"\\?\GLOBALROOT\Device\Mup\srv\share"] {
             assert_eq!(folder_holds(bad, &sub), None, "{bad:?}");
         }
         assert_eq!(folder_holds(&format!("{sub}{}", std::path::MAIN_SEPARATOR), &sub), None, "a text that is not its own canonical form");
