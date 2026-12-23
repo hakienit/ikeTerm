@@ -1495,7 +1495,7 @@ The tests that count steps or floors take the numbers from `MIGRATIONS` (`host/s
 | `host_status` in `tasks`, `workflows`, `delegation.spec.ts`; the caps in `remote.spec.ts:81` | each looks for its own field or cap; new ones are only added |
 | `qa/p9.qa.ts:67-92` | an approved sub-task runs at once with no limit |
 | `qa/v2-old-host.qa.ts:144-192` | already expects that an older host refuses a newer store and leaves it as it was: AC129 on real builds |
-| `org.spec.ts:372-432` | V3-4 adds no call of the page. The list of commands there must grow when V3-5 makes the Agents view call one |
+| `org.spec.ts:372-487` | V3-4 adds no call of the page. The list of commands there is of "Bảng agent" itself, which calls nothing new in V3-5 either (4E.9) |
 
 **Versions and platforms**
 
@@ -1581,7 +1581,7 @@ Every criterion from AC99 to AC135 has one task above; AC131 and AC135 are manua
 
 ## 4E. Step V3-5 in full: the run queue on the Desktop
 
-Status: written 2026-12-23; questions decided 2026-12-23 (4E.8); not designed or built yet (the design follows the as-built report of commit 2 of V3-4). It follows the contract of 4D.9; where the "as built" notes of V3-4 differ, they bind. The criteria are written for the recommended answers; 4E.8 says what another answer changes.
+Status: written 2026-12-23; questions decided 2026-12-23 (4E.8); designed 2026-12-23 (4E.9) against V3-4 as committed (`cae0cbee`); not built yet. The criteria are written for the decided answers.
 
 ### 4E.1 Goal and stories
 
@@ -1601,13 +1601,10 @@ The owner sets how many headless lần chạy go at once on a host, sees what wa
 - Home reads each connected host every 10 s and stops what runs after a question (`src/components/HomeView.tsx:320-346`). A failed Task is a row of "Vừa xong" (`src/lib/home.ts`, the Task loop of `homeLists`) and makes its Việc "bị kẹt" (`home.ts:376-395`).
 - The Việc card's "Cần bạn" with "Lần chạy lỗi" is the host's own mark (`src/components/viec/ViecView.tsx:188-197`, `words.ts:12`).
 - Settings has one card with a host picker for a host's guards (`src/components/SandboxGuard.tsx:215`, `:326-335`). Picking a host that is not connected connects it (`src-tauri/src/pty_host.rs:1446-1451`, `:1500-1512`).
-- From V3-4 the host has `host_place_list` and `host_place_limit` (commit 1); `canWait`, `host_place_cancel` and requests come with commit 2, not in the tree when this was written. The list gives ids only, no title; `place.*` events are written to the log and pushed to nobody (4D.9).
-
+- From V3-4 the host has `host_place_list`, `host_place_limit`, `host_place_cancel` and `canWait` on `execution_run`. The list gives ids only, no title; `place.*` events are written to the log and pushed to nobody (4D.9). Nothing in `src/` calls any of them yet.
 - A Việc's detail lists its events with the same line writer as "Dòng thời gian" (`src/components/viec/ViecDetail.tsx:621-627`, `src/components/HostTimelineView.tsx:62-81`), which would show a `place.*` line as ids and a wire word. That list is read with `host_item_events`, which gives every line whose `corr` is the Việc.
 
-Not checked by the analyst: nothing was run; `org.spec.ts` and the pins of `home.check.ts` were not opened.
-
-**Checked against the code on 2026-12-23** (`solution-architect`; commit 1 as pushed, commit 2 not in the tree yet, so for it the contract of 4D.9 was read; nothing was run):
+**Checked against the code on 2026-12-23** (`solution-architect`; both commits of V3-4 as committed, `host_proto/places.rs`, `host/tasks/places.rs`, `host/store/places.rs`, `pty_host.rs`; nothing was run):
 
 | Point | Found |
 | ----- | ----- |
@@ -1615,6 +1612,9 @@ Not checked by the analyst: nothing was run; `org.spec.ts` and the pins of `home
 | Fence (AC143) | `sandbox_get` tells the rows apart: `off`, `onlyFenced`, and `missing`, which is `windows` or `os` (none on this system) or `bubblewrap`, `socat` or `userns` (Linux lacks a piece) (`host_proto/msg.rs:467`). No host change |
 | Answer of `execution_run` (AC141, AC142, AC144) | With the cap: the bare Execution, or `{ waiting: { task, request, askedAt } }`; the page tells them apart by the key `waiting`. Without it: `canWait` is not sent and the answer is the bare Execution. An error is a plain string in both cases, the host's words, not `{ code, message }`; the three `host_place_*` commands do answer `{ code, message }` |
 | Limit (AC150) | `limit` is absent when none is set, and a request can still wait then (AC118) |
+| A wait that is over (AC145 to AC154) | Asking for a place and removing a request leave the Task as it was. A start, an end and a cancel set its `updatedAt`, from the same clock and in the same format as `askedAt` and `removedAt`; linking to a Việc does not (`host/store.rs:1197-1229`, `host/store/places.rs`). While a request waits the host refuses every other start of its Task, "Đề xuất Plan" included (`startable`, `host/tasks.rs:505`, `:763`, `:935`). So "changed later than `askedAt`" says that the wait is over |
+| Steps (AC149) | The `task` of a waiting step is the step's own Task, not the root of its run or Plan: a row is found by `run` or `plan` |
+| Refused although it can wait (AC144) | Same Task already waiting, or 100 waiting: `exists`, in the host's words. "Giao", "Task mới" and "Chạy lại" send no prompt, account or `command`, and the Desktop adds an environment only for a `command` (`pty_host.rs:2257-2267`), so their starts can wait, on this machine too. The host still refuses instead of keeping when the automatic stop is on, or the folder cannot be resolved (`host/tasks/places.rs:367-394`) |
 
 ### 4E.3 Defaults the analyst took (not asked)
 
@@ -1625,7 +1625,7 @@ Accepted with the answers of 4E.8 (advisor, on the PM's delegation, 2026-12-23),
 - A step shows as a note on its lần chạy quy trình or Plan row, and is ended with "Hủy lần chạy" or "Hủy Plan". The list holds one step for each run or Plan, so no count of steps is shown.
 - "Quy trình" and "Bảng agent" are unchanged (Q21).
 - A cancelled or dropped wait does not move the Việc back, as a failed run does not (V1-5 Q8).
-- A task that runs is shown as running, whatever the list of waits still says.
+- Running wins: a Task that runs, or that has changed since its start was asked (`updatedAt` later than `askedAt`), does not wait, whatever the list of waits still says. The second half covers a run that has already ended.
 
 ### 4E.4 Acceptance criteria
 
@@ -1659,8 +1659,8 @@ A start that waits:
 
 "Task":
 
-- **AC146.** A Task with a request reads "Chờ chỗ chạy" in the list and its detail, with since when; its detail has "Hủy lệnh chờ" and no "Chạy" or "Chạy lại". A Task that runs reads "Đang chạy".
-- **AC147.** "Task" reads the list of the picked host when it opens, after its own actions and every 10 s while shown, so a dropped wait stops showing within 10 s.
+- **AC146.** A Task with a request reads "Chờ chỗ chạy" in the list and its detail, with since when; its detail has "Hủy lệnh chờ" and no "Chạy" or "Chạy lại". "Hủy lệnh chờ" here asks nothing first, as "Hủy" of a running Task there does not (4E.9, D6), sends one `host_place_cancel`, and says what AC152 says when it is refused. A Task that runs reads "Đang chạy".
+- **AC147.** "Task" reads the list of the picked host when it opens, after its own actions and every 10 s while shown, so a dropped wait stops showing within 10 s. It sends no list read to a host that is not connected now, and an answer for a host no longer picked is dropped.
 
 Home:
 
@@ -1668,12 +1668,12 @@ Home:
 - **AC149.** The row of a lần chạy quy trình or Plan whose next step waits says "bước tiếp chờ chỗ chạy". No row is made for the step.
 - **AC150.** On a host with something waiting, one line reads "{host}: đang chạy {going}/{limit} lần chạy không giao diện"; `going` is the host's number, never a count of rows. With no limit set, "/{limit}" is left out: a request can still wait there for a fence (AC118).
 - **AC151.** A request row has "Hủy lệnh chờ" and no other stop. It first asks, naming the title and host, with "Lệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên.", answers "Không" and "Hủy lệnh chờ". Enter, Esc and "Không" send nothing. Confirmed, it sends one `host_place_cancel` with the id and the host, and the button is off until it answers.
-- **AC152.** A cancel answered `not_found` shows "Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ"; another error shows the host's words. In both the next read decides what shows. A host whose read failed keeps its rows without the button.
+- **AC152.** A cancel answered `not_found` shows "Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ"; another error shows the host's words. In both the next read decides what shows. A host that is not connected any more gets nothing sent and "<tên>: chưa nối" (AC80). A host whose read failed keeps its rows without the button (AC84); one that is only partly read keeps the buttons.
 - **AC153.** A Task with a request is no row of "Vừa xong", also when its last lần chạy failed. A Việc whose newest Lượt giao is that Task is not in "Việc bị kẹt" for a failed Lượt giao; a blocked one stays, without "Lượt giao mới nhất hỏng". Check: `home.check.ts`.
 
 What was dropped:
 
-- **AC154.** A removed request is a row of "Vừa xong" for 24 hours, marked "Không chạy", with the Task's title, the host and the reason of the table below; a word not in the table reads as `refused`. Not listed: `cancelled`, and one whose Task runs or waits again or has changed since (its `updatedAt` is later than `removedAt`; a removal itself leaves the Task as it was). Check: `home.check.ts`.
+- **AC154.** A removed request is a row of "Vừa xong" for 24 hours, marked "Không chạy", with the Task's title, the host and the reason of the table below; a word not in the table reads as `refused`. Only the newest removal of each Task counts, so a wait the owner asked again and then cancelled leaves no older row behind. Not listed: `cancelled`, and one whose Task runs or waits again or has changed since (its `updatedAt` is later than `removedAt`; a removal itself leaves the Task as it was). Check: `home.check.ts`.
 
 | Word | Text |
 | ---- | ---- |
@@ -1700,6 +1700,7 @@ Versions, hosts, cost, words:
 - **AC162.** Home's files may also call `host_place_list` and `host_place_cancel`, nothing else new. Check: the scan of `home.check.ts`.
 - **AC163.** The step changes no file under `src-tauri/`. Check: `git diff --name-only` of the step's commits.
 - **AC164 (manual, QA round).** On the real app on macOS, Windows and Linux with limit 1: a give waits, shows on Home, starts by itself when the first ends; a second waiting one is cancelled from Home. On Windows the message of AC143 shows.
+- **AC165.** On a host that has not accepted this Desktop, nothing that worked before stops working: such a Desktop is refused `execution.start` and the Việc's detail today, with and without `canWait` (`host/roles.rs`, `refusal`). Giao stays off and shows the host's words once, not one line for each of the two reads; Home says what AC158 says; "Task" shows its lists and no waits.
 
 ### 4E.5 Cost and versions
 
@@ -1707,7 +1708,7 @@ One more read per host each 10 s on Home and in "Task", only while shown; two re
 
 **Release gate (4D.5):** this step is not released until AC135 has passed on Linux.
 
-May change: `src/`, `e2e/`, `e2e-real/org.spec.ts` (its list of commands of the Agents view), the flow page and its FRD, `docs/design/` (the `NO_UI` row of 4D.9 goes), `src/lib/en.ts`. Pins that change on purpose: `home.check.ts` (AC162), the calls and imports of `ViecGive` in `src/lib/agentBoard.check.ts:590-610`, the arguments in `viecGive.check.ts` and `hostTasks.check.ts`.
+May change: `src/`, `package.json` (one check file), `e2e/`, `e2e-real/tasks.spec.ts` (one new test), the flow page and its FRD, `docs/frd/08-host.md`, `docs/design/` (the `NO_UI` row of FR-H20 goes), `docs/ui-sandbox/`. `e2e-real/org.spec.ts` stays as it is. The pins that change on purpose, by file and line: 4E.9.
 
 ### 4E.6 Out of scope
 
@@ -1728,7 +1729,7 @@ Waiting steps in "Quy trình" and "Bảng agent"; a count of waiting steps; reor
 
 ### 4E.8 Questions, decided
 
-**Decided 2026-12-23 by the advisor on the PM's delegation (the PM can overrule until V3-5 is built): Q19 (a), Q20 (a), Q21 (a), Q22 (a), Q23 (a).** The cost of Q20 (a) with Q23 (a): a dropped wait leaves its Việc in Đang làm with nothing running, and after 24 hours Home no longer says so.
+**Decided 2026-12-23 by the advisor on the PM's delegation (the PM can overrule until V3-5 is built): Q19 (a), Q20 (a), Q21 (a), Q22 (a), Q23 (a).** The architect changed AC146, AC147, AC152 and AC154 after that and AC165 was added; the advisor accepted these, and 4E.9 D6 (a): "Hủy lệnh chờ" asks first on Home and not in "Task", as today's cancels do. The cost of Q20 (a) with Q23 (a): a dropped wait leaves its Việc in Đang làm with nothing running, and after 24 hours Home no longer says so.
 
 **Q19. Where does Home show what waits?**
 - (a) Rows at the end of "Đang chạy", marked "Chờ chỗ chạy". **Recommended:** same row, same stop, no layout change. Cost: the number beside the heading counts them too.
@@ -1750,6 +1751,342 @@ Waiting steps in "Quy trình" and "Bảng agent"; a count of waiting steps; reor
 **Q23. The Việc while its Lượt giao waits?**
 - (a) Moves to Đang làm at once, as today. **Recommended:** you gave it; the host starts it with the app closed, and nothing could move it then.
 - (b) Stays until it starts. Needs a host step; not possible from the Desktop alone.
+
+### 4E.9 Design of V3-5
+
+Written 2026-12-23 by reading the code at `cae0cbee`. Nothing was run.
+
+**What the code says about the criteria**
+
+| Criterion | Found |
+| --------- | ----- |
+| AC137 | The field must be a text field. A number field gives "" for text it does not take, and "" would clear the limit. The Settings page is one `<form>`, so the row has no form of its own, its button is `type="button"`, and Enter in the field saves the row and does not submit the page |
+| AC139 | When the card's `sandbox_get` failed, its error is on the card already. The row is then not mounted, so the same words do not show twice |
+| AC140 | One place: `newTaskArgs(...).run` (`hostTasks.ts:77`). `rerunArgs` and `routeAArgs().run` go through it, and these are the only three callers of `execution_run` in `src/` (`ViecGive.tsx:279`, `useHostTasks.ts:180`, `:189`) |
+| AC144 | A failed start in Giao cancels its Task as today, and that cancel also removes a request whose answer was lost |
+| AC147 | "Task" repeats no read today. `host_place_list` connects a host that is not connected (`core_for`), so the new timer must not run for one |
+| AC151 | `request-…` is already the key of a proposal's row (`home.ts:323`), so a waiting row is `wait-…` |
+| AC151, AC158 | The `host_place_*` commands reject with `{ code, message }`. Home turns a rejection into text with `String(e)`, which would read "[object Object]" |
+| AC157 | A host without the cap answers `host_too_old` with no frame sent. The three screens ask and take that answer for "none"; `host_status.places` covers this machine only and is not used |
+| AC162 | The scan of `home.check.ts` covers three files. `RunLimitRow.tsx` and `ViecGive.tsx` import none of the four org libs, so `workflowUses.check.ts` does not scan them (`:540-548`); run it to see that this stays so |
+
+**Decisions**
+
+**D1. One pure lib, `src/lib/places.ts`, no shared hook.** It holds the types, the tolerant fill, the rule of when a wait is over, and the words. Each screen makes its own call, because each has its own period and its own list of allowed commands.
+
+| Option | Why not |
+| ------ | ------- |
+| One hook for the three screens | Home reads all hosts inside its shared read, "Task" one host on a timer, Giao twice and never on a timer: three modes in one hook, and a fourth file for Home's scan |
+| The types in `tasks.ts`, the words in each screen | The reason words are needed in Home and in the timeline, the fence sentence in "Task" and Giao |
+
+**D2. The list is read before the Tasks, never beside them.** Then a start between the two reads shows as waiting (at most 10 s, or not at all by the rule of `requestOf`). In the other order it would show nowhere, and Giao would be open for a second give.
+
+| Option | Why not |
+| ------ | ------- |
+| Both at once, as Home's other reads | The Task from before the start and the list from after it: the work is in no section for a round |
+| The list twice, before and after | Another read for each round (AC159) |
+
+Cost: one more round trip before Home's other reads of a host. A list that does not answer holds that host's round, as any of the ten reads does today.
+
+**D3. Giao reads the list, then the Việc, and has no "is it over" rule.** For Giao, off is the safe side: a waiting entry whose Task has just started keeps it off, and so does `giveGoing`. The second reading, before anything is sent, happens only on a host that has the list, so a host without the cap sees the calls of today.
+
+**D4. A cancel of a wait goes the way of V3-3's cancels** (`useHome.cancel`, `stopAsk`, `press`): one more kind, `request`. It has no read before it, unlike a Task's cancel: the request id is used once, and the host answers `not_found` for one that has started, so this button cannot end a run that goes.
+
+**D5. The limit row is a new small file** in the card. `SandboxGuard.tsx` already holds the state of eight rows, and `key={hostId}` drops an answer or a half-typed number of the host picked before.
+
+**D6. "Hủy lệnh chờ" asks on Home and does not ask in "Task".**
+
+| Option | |
+| ------ | - |
+| (a) As each screen does today **(chosen)** | Home asks before each cancel, since its rows of all hosts move under the pointer. In "Task" one Task is open, and "Hủy" of a running Task there asks nothing though it ends work; a cancelled wait ends none and "Chạy" starts it again |
+| (b) Ask in both | "Task" would ask for the smaller act and not for the larger one |
+
+**Contract: `src/lib/places.ts`** (pure; imports `asHostError` of `./viec.ts`, types, and nothing else)
+
+```ts
+export type PlaceWaiting = { task: string; request?: string; run?: string; plan?: string; askedAt: string };
+export type PlaceRemoved = { request: string; task: string; askedAt: string; removedAt: string; reason: string };
+export type Places = { limit?: number; going: number; waiting: PlaceWaiting[]; removed: PlaceRemoved[] };
+type Fenced = { off: boolean; onlyFenced?: boolean | null; missing?: string | null } | null;
+
+/** The answer of host_place_list. A missing list is []; an entry without `task` is dropped; a `limit` that is no number is none. */
+export function fillPlaces(answer: unknown): Places;
+/** For .catch: null for host_too_old. Any other refusal is thrown on as the host's words: the text itself, not an Error. */
+export function noPlaces(e: unknown): null;
+/** The host's words of a refusal. */
+export function placeError(e: unknown): string;
+/** The answer of execution_run: what waits, or null when a run was made. */
+export function waitingOf(answer: unknown): PlaceWaiting | null;
+/** "running", or `updatedAt` later than `askedAt`: the wait is over. A Task that was not read still waits. */
+export function stillWaits(w: PlaceWaiting, task?: Pick<Task, "observed" | "updatedAt">): boolean;
+/** The request of this Task that still waits. A waiting step is never one. */
+export function requestOf(places: Places | null, id: string, task?: Pick<Task, "observed" | "updatedAt">): PlaceWaiting | undefined;
+/** The table of AC154; an unknown word reads as `refused`. */
+export function reasonWord(tr: Tr, word: string): string;
+/** The added sentence of AC143, "" when fenced; null is "not read". */
+export function fenceNote(tr: Tr, sandbox: Fenced): string;
+/** The message of AC141 (with `key`) or AC142 (without), then the sentence of AC143. */
+export function waitsMessage(tr: Tr, on: { host: string; key?: string; sandbox: Fenced }): string;
+/** The field: "" is null (no limit), 1 to 64 in one or two digits is the number, anything else undefined. */
+export function limitFrom(text: string): number | null | undefined;
+/** AC156: the text of a `place.*` line of the event log; null for any other type, and for a `place.` type it does not know. */
+export function placeLine(tr: Tr, type: string, data: Record<string, unknown>): string | null;
+```
+
+- Every caller reads with `invoke("host_place_list", at).then(fillPlaces, noPlaces)`: `Places`, or null for a host without the cap, or a rejection with text.
+- Times are compared as text, as `allTasks` does.
+- `placeLine` puts the Task's id first, as every line there names its subject: "tk-1 · Chờ chỗ chạy", "tk-1 · Không chạy: Đã chờ quá 24 giờ", "tk-1 · Đã hủy lệnh chờ". A `place.limit` line has no subject.
+- `fenceNote`, in this order: null; not `off` and nothing `missing`: ""; `onlyFenced` not true; `off`, or `missing` is `windows` or `os`; the rest.
+
+**Contract: `src/lib/home.ts`**
+
+```ts
+// HomePart gains "places"; PART_WORD.places = "lệnh chờ"
+// HomeHost gains  places: Places | null      (null in newHost, and on a host without the cap)
+// HostStop["kind"] gains "request"           (id: the request's)
+// HomeRow.outcome gains "dropped"
+/** The Tasks of this host with a request that still waits (AC153). */
+export function waitingTasks(h: HomeHost): Set<string>;
+// stuckRows' second argument gains  waiting: ReadonlySet<string>
+```
+
+| What | Rule |
+| ---- | ---- |
+| Waiting row | key `wait-{host}-{request}`; title, folder and Việc through the existing `work(task, …)`, the title falls back to the Task's id; `fence: h.fence`; note "Chờ chỗ chạy"; `at: askedAt`; `open` as for the Task; `stops("request", request)` |
+| Order in "Đang chạy" | tabs, the running rows of all hosts, then the waiting rows of all hosts, oldest first |
+| Next step waits | an entry with this row's `run` or `plan` that `stillWaits`: the row's note gains " · bước tiếp chờ chỗ chạy". Running rows only |
+| The line of AC150 | in the notes of "Đang chạy", one for each host with an entry that `stillWaits`, a step included |
+| Dropped row | key `removed-{host}-{request}`, outcome "dropped", note = `reasonWord`, `at: removedAt`, `open` = the Task, or "Task" of that host with none picked for `gone`. Which ones: the newest removal of each Task, then the exceptions of AC154 |
+| Stopped together | one row for each host, key `removed-{host}-stopped`, title "{n} lệnh chờ bị bỏ vì đã dừng mọi việc tự động", `at` = the newest, opens "Task" of that host with none picked |
+| `applyRead` | a rejected "places" keeps the old value and joins `missing`; a null answer sets null |
+| `STOP_WORD`, `STOP_COST` | `request`: "Hủy lệnh chờ"; "Lệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên." |
+
+**Contract: `src/lib/useHome.ts`**
+
+- `readHost`: after `host_status` (this machine) the list is read, then the ten reads as today, with `going()` asked between the two. A host that answered null is not asked again until it has been off or `epoch` changes.
+- `cancel` answers `"sent" | "ended" | "off" | "gone"`. For a request: `hosts_connected` first for a remote host, then one `host_place_cancel { hostId?, id }`; `not_found` is "gone"; another refusal rejects with `placeError(e)`.
+
+**Contract: `HomeView.tsx`**
+
+- Badge for "dropped": "Không chạy", variant `outline`. `Stuck` gets `waiting={waitingTasks(hosts[0])}`.
+- `press`: "gone" shows the info toast "Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ". The rest of the press, the focus and the button that is off are those of V3-3 with no change.
+
+**Contract: "Task"** (`useHostTasks.ts`, `HostTasksView.tsx`)
+
+- `usePoll(load, setPlaces, [hostId, connected, epoch, turn], 10_000)`. `load` answers null, so sends nothing, when the window is hidden, when `connected` is false, or after this host answered "none". `turn` goes up after `create`, `rerun`, `cancel` and the new cancel: the effect starts again, reads at once and drops the answer that was out. A change of host does the same, and sets the list to null.
+- A failed read keeps the list from before and shows nothing: "Chạy" then gets the host's refusal of AC144.
+- `create` and `rerun` look at the answer with `waitingOf`. When it waits: null comes back as for a run, `sandbox_get` of that host is read (a failure is null), then `toast.info(waitsMessage(...), { life: 10_000 })`. The host named is the one the start went to, also when it was picked by "Host rảnh nhất".
+- New from the hook: `waiting(task: Task): PlaceWaiting | undefined` (`requestOf`) and `cancelWait(id: string)`: `not_found` shows the info toast of Home, another refusal the page's error line in the host's words.
+- List row of a waiting Task: badge "Chờ chỗ chạy" (`outline`) in place of its state, second line "từ {time}". Detail: a line `data-testid="task-waiting"` "Chờ chỗ chạy từ {time}"; "Hủy lệnh chờ" stands where "Hủy" or "Chạy" stands.
+
+**Contract: Giao** (`ViecGive.tsx`)
+
+- `readFresh` reads the list, then the Việc's detail. It gives up on both when one fails; a list that failed adds the host's words to the alert `viec-give-unread`, whose "Đọc lại" reads both again. An older reading is dropped as today.
+- Waits: one of the Tasks of the detail has an entry with a `request`. Then an alert `data-testid="viec-give-waiting"` with the text of AC145, and Giao is off for both routes. When `viec-give-going` shows, this one does not.
+- `give()`, on a host with the list only: `readFresh` once more, before the worktree. It goes on only when both reads answered and the Việc neither waits nor goes; otherwise nothing is sent, and the alert says why.
+- On `{ waiting }`: `sandbox_get` is asked, the move and the rest go on as after a run, the dialog closes and the message shows as in "Task", with the Việc's key. When the move fails, no toast: the dialog's error holds "Lượt giao đang chờ chỗ chạy, nhưng chưa chuyển được Việc sang Đang làm: {message}" and, on its own line, the sentence of AC143.
+- `host_place_list` and `sandbox_get` stand once each in the file, as literals with no `hostId`.
+
+**Contract: Settings** (`src/components/settings/RunLimitRow.tsx`)
+
+`export function RunLimitRow({ hostId }: { hostId: string })`, in `SandboxCard` as `<RunLimitRow key={hostId} hostId={hostId} />` after "Chỉ chạy khi có hàng rào", once `sandbox_get` has answered and did not fail.
+
+| Test id | What |
+| ------- | ---- |
+| `run-limit` | the line of AC136, "Đang đọc…" before it, the text of AC139 on a host without the cap |
+| `run-limit-input` | text field, `inputMode="numeric"`, labelled by the row's title; off until the list was read, on a host without the cap, and while a save is out |
+| `run-limit-save` | "Lưu", `type="button"`; off when the text is not a limit or is the one set |
+| `run-limit-error` | `role="alert"`: "Từ 1 đến 64", or the host's words |
+
+A save sends `host_place_limit { hostId?, limit }`, with `limit: null` written out for an empty field, then reads the list again. A refused save keeps what was typed.
+
+**Contract: the timeline** (`HostTimelineView.tsx`): `KINDS.tasks` gains `"place."`; `summary(e)` answers `placeLine(tr, e.type, e.data ?? {})` first when it is not null.
+
+**English** (`en.ts`), new keys. The engineer checks each against the file first; "Lưu", "Không", "Đang đọc…", "{name}: chưa nối", "Không dừng được {title}: {why}" and "Máy này" are there.
+
+| Vietnamese | English |
+| ---------- | ------- |
+| Số lần chạy không giao diện cùng lúc | Headless runs at once |
+| Không giới hạn · đang chạy {going} | No limit · {going} running |
+| Đang chạy {going}/{limit} | {going}/{limit} running |
+| Lần chạy vượt giới hạn sẽ chờ chỗ. Terminal và tab Claude không tính. Hạ giới hạn không dừng lần chạy đang đi. | A run over the limit waits for a place. Terminals and Claude tabs do not count. Lowering the limit stops no run that is going. |
+| Từ 1 đến 64 | From 1 to 64 |
+| Host này chưa có giới hạn lần chạy. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới. | This host has no limit of runs yet. Stop its terminals and open ikeTerm again to use the new host. |
+| Lượt giao {key} đang chờ chỗ chạy trên {host}. Xem ở Trang chủ. | The run of {key} waits for a place on {host}. See Home. |
+| Đang chờ chỗ chạy trên {host}. Tự chạy khi có chỗ. | Waiting for a place on {host}. It starts by itself when there is one. |
+| Lượt giao đang chờ chỗ chạy, nhưng chưa chuyển được Việc sang Đang làm: {message} | The run waits for a place, but the Task could not be moved to In progress: {message} |
+| Host này không có hàng rào: lần chạy có thể bắt đầu khi bạn không ngồi máy. | This host has no fence: the run may start while you are away. |
+| Host chỉ chạy khi có hàng rào: tới lượt mà vẫn chưa có thì lệnh chờ bị bỏ. | This host runs only with a fence: without one at its turn, the waiting start is dropped. |
+| Host chỉ chạy khi có hàng rào: lệnh chờ ở lại tới khi máy rào được, tối đa 24 giờ. | This host runs only with a fence: the start waits until the machine can fence, 24 hours at most. |
+| Chưa đọc được hàng rào của host. | The host's fence could not be read. |
+| Việc này đang có Lượt giao chờ chỗ chạy. Muốn giao lại thì hủy lệnh chờ ở Trang chủ. | This Task already has a run waiting for a place. To give it again, cancel the waiting start on Home. |
+| Chờ chỗ chạy | Waiting for a place |
+| Chờ chỗ chạy từ {time} | Waiting for a place since {time} |
+| từ {time} | since {time} |
+| Hủy lệnh chờ | Cancel waiting start |
+| Lệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên. | The waiting start is dropped. The task stays as it is. |
+| Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ | It no longer waits: it has started or was dropped |
+| bước tiếp chờ chỗ chạy | next step waits for a place |
+| {host}: đang chạy {going}/{limit} lần chạy không giao diện | {host}: {going}/{limit} headless runs going |
+| {host}: đang chạy {going} lần chạy không giao diện | {host}: {going} headless runs going |
+| lệnh chờ | waiting starts |
+| Không chạy | Did not run |
+| {n} lệnh chờ bị bỏ vì đã dừng mọi việc tự động | {n} waiting starts dropped by the stop of automatic work |
+| Task không còn | The task is gone |
+| Đã chờ quá 24 giờ | Waited more than 24 hours |
+| Việc ở Chờ xếp, đã đóng hoặc không còn repo | The Task is in the backlog, closed or has no repo |
+| Việc hoặc người nhận đã đổi | The Task or its assignee has changed |
+| Thư mục đã đổi hoặc không còn | The folder has changed or is gone |
+| Host không có hàng rào | The host has no fence |
+| Cổng duyệt không cho chạy | A gate does not allow the run |
+| Host không cho chạy nữa | The host no longer allows the run |
+| Đã dừng mọi việc tự động | All automatic work was stopped |
+| Không chạy: {reason} | Did not run: {reason} |
+| Đã hủy lệnh chờ | Waiting start cancelled |
+| Giới hạn lần chạy: {limit} | Limit of runs: {limit} |
+| Giới hạn lần chạy: không giới hạn | Limit of runs: none |
+
+Where `en.ts` already has a word for the name of a column or a status ("Đang làm", "Chờ xếp"), the sentences use that word.
+
+**Contract: the mock (`e2e/mock.ts`)**
+
+```ts
+/** V3-4: what each host says of its places, "local" or a host id. No entry: a host without the cap, as every test before V3-5. */
+places?: Record<string, { limit?: number; going?: number; waiting?: PlaceWaiting[]; removed?: PlaceRemoved[]; error?: { code: string; message: string } }>;
+```
+
+| Command | Answer |
+| ------- | ------ |
+| `host_place_list` | a copy of `{ limit?, going, waiting, removed }`; `limit` left out when there is none. `error` when set |
+| `host_place_limit` | sets or clears; no `limit` key at all throws a plain string; not a whole number from 1 to 64 throws `invalid_args` "giới hạn lần chạy là từ 1 đến 64" |
+| `host_place_cancel` | takes the entry out of `waiting` and puts it in front of `removed` as `cancelled`; unknown id: `not_found` "không có lần chạy đang chờ này" |
+| All three | `no_host` while `hostDown` (this machine), `host_too_old` with no entry or with `hostOld`. Slow and unanswered calls use `hostFault` |
+| `execution_run` | with an entry whose `limit` is set and `going >= limit`: with `canWait` an entry `rq-{n}` asked now, and `{ waiting }`, the Việc's card unchanged; the same Task waiting: plain string "Task này đang chờ chỗ chạy"; without `canWait` plain string "host đang chạy đủ {n} lần chạy". Otherwise as today |
+| `task_cancel` | also takes out the Task's request, as `cancelled` |
+| `host_status` | `places`: whether `local` has an entry |
+
+`going` is a number the test sets: the mock starts and ends nothing by itself. `sandbox_get` stays one answer for all hosts.
+
+**Races, and what holds each**
+
+| Race | What holds it |
+| ---- | ------------- |
+| The list is from before the start, the Tasks from after it | `stillWaits` (Home, "Task"). A push in "Task" ends the wait on the page before the next list read |
+| The start and the end both fall between two readings | `updatedAt` later than `askedAt`; the Task is then its own row of "Vừa xong" |
+| The list is from after the start, the Tasks from before it | cannot happen: D2 |
+| Giao open while a wait starts or is dropped | `readFresh` before the send. A give by another client in the moment between that read and `execution_run` is not held (4E.6) |
+| Two hosts with the same Task or request id | keys, `requestOf` and the cancel all carry the host; "Task" drops the answer of the host picked before |
+| A host that disconnects while its waits show | its rows leave with the next round, as all its rows do; a press before that says "{name}: chưa nối" and sends nothing. The waits stay on the host and run there |
+| A cancel that crosses the start | the host decides: `not_found`, the toast, and the next read shows it running |
+| Two cancels: `task_cancel` and `host_place_cancel` | the second gets `not_found` or the host's words |
+
+**Tests that pin today's behaviour**
+
+| Where | Change |
+| ----- | ------ |
+| `src/lib/home.check.ts:57` | `PARTS` gains `places` (null by default) |
+| `:348` | `asked` takes `request` |
+| `:390-398` | `stuckRows` gets `waiting` |
+| `:431`, `:447` | `COMMANDS` gains the two commands, `LIBS` gains `places` |
+| `:504` | the loop "each cancel stands once" gains `host_place_cancel`. The five self-tests stay; one is added for `host_place_limit` |
+| `src/lib/agentBoard.check.ts:588-620` | `ViecGive`: `host_place_list: 1`, `sandbox_get: 1`; imports `@/lib/places`, `@/lib/toast` |
+| `src/lib/hostTasks.check.ts:87-109` | `canWait: true` |
+| `src/lib/viecGive.check.ts:293` | `run` carries `canWait: true` |
+| `package.json:14` | `places.check.ts` in `check` |
+| `e2e/app.spec.ts:1071` | `kinds` of "Task và lần chạy" gains `place.` |
+| `e2e/home.spec.ts:916`, `:1157` | the reads that must stop gain `host_place_list` |
+| `e2e/home.spec.ts:1750`, `:1753` | the stop buttons gain "Hủy lệnh chờ", the cancels `host_place_cancel` |
+| `e2e/board.ts:147`, `:166` | `BOARD_READS` gains `host_place_list` and `FAMILY` must match `host_place_`: today a stray call would pass unseen. `host_place_list` also joins the commands held to no `hostId` |
+
+These hold as they are, because the mock has no `places` unless a test sets it: `execution_run` in `app.spec.ts:1463-1473`, `viec-give.spec.ts:444-451` and `agent-board.spec.ts:985-1003` is matched in part, and their lists of forbidden keys do not name `canWait`; the call orders of `viec-give.spec.ts` count no list read.
+
+`e2e-real/`: nothing changes. The direct calls of `execution_run` (`runtime`, `delegation`, `remote`, `tasks.spec.ts`, `qa/p8.qa.ts`, `qa/p9.qa.ts`) send no `canWait`. No spec presses "Giao" of the dialog, "Task mới", "Chạy" or "Chạy lại"; and with no limit set nothing would wait. `org.spec.ts:372-487` lists the calls of "Bảng agent", which gains none; `:489-510` opens the dialog of Giao, which now reads the list, outside that list.
+
+**The real test** (`e2e-real/tasks.spec.ts`, one test: "with a limit of one run a second start waits, starts by itself when the first ends, and a third one is cancelled from Trang chủ")
+
+1. `host_status.places` is true. `sandbox_set` with `off: true`, `onlyFenced: false` and the domains of `sandbox_get`. Without it a Linux runner that cannot fence keeps the request as "needs a fence", and it would wait for 24 hours (4D.9, known limits). Only the fake runtime runs here.
+2. `host_place_limit { limit: 1 }`. Three Tasks whose own prompt is the fake script `[started, hang]`. A start with its own prompt never waits, and the fake runtime reads the Task's prompt when none is sent (`delegation.spec.ts:64-73`).
+3. `execution_run { task, runtime: "fake", canWait: true }` for each: the first answers an Execution (with no `mode` it is headless, `host/tasks.rs:724`), the other two `{ waiting }`. After each `{ waiting }`, `task_list` gives that Task an `updatedAt` that is not later than `askedAt`: "running wins" depends on it and was only read, not run.
+4. Trang chủ shows two rows "Chờ chỗ chạy". "Hủy lệnh chờ" of the third, then yes: the row leaves, `host_place_list` has it under `removed` as `cancelled`, its Task has no lần chạy.
+5. `execution_cancel` of the first: the second runs with no further call, and Trang chủ shows it as a running row.
+
+`reset()` deletes the data folder before each test and `afterEach` ends the host with its runs, so neither the limit nor a hung run reaches another test. The starts go through the page's IPC, because the screens start `claude`: the path through the Giao button on a real host stays with AC164.
+
+**Tasks**
+
+**D0. Draft.** Owner: the EM, as in V3-1, before the build; nobody waits for an approval. Tier: standard. Security flag: no. Files: `docs/ui-sandbox/2026-12-23-run-queue.html` and its line in `docs/ui-sandbox/README.md`. In the design system's tokens it shows: the Settings row with no limit, with 3/4, with "Từ 1 đến 64" and on an old host; "Đang chạy" of Home with a running run whose next step waits, two waiting rows of two hosts and the line of AC150; the question; "Vừa xong" with one dropped row and one "stopped together"; the "Task" list and detail of a waiting Task; the off alert of Giao and the message with each of the longer sentences of AC143; Home at 700 px width.
+
+**F1. The Desktop.** Owner `frontend-engineer`. Tier: critical (starts can now go while the owner is away; one more command that writes to any connected host). Security flag: **yes**. Covers AC136 to AC162.
+
+- Files: `src/lib/places.ts` and `places.check.ts` (new), `src/lib/hostTasks.ts`, `hostTasks.check.ts`, `viecGive.check.ts`, `tasks.ts` (`canWait?: boolean` in `RunOptions`), `home.ts`, `home.check.ts`, `useHome.ts`, `useHostTasks.ts`, `agentBoard.check.ts`, `en.ts`; `src/components/HomeView.tsx`, `HostTasksView.tsx`, `HostTimelineView.tsx`, `SandboxGuard.tsx`, `viec/ViecGive.tsx`, `settings/RunLimitRow.tsx` (new); `package.json`.
+- Order: `places.ts` with its check and the timeline first (commit 1), then Home, "Task", Giao, Settings (commit 2).
+- `places.check.ts`: AC143, each row of the table; AC154, each word and an unknown one; AC156, each line, and no request id or Desktop id in it; `limitFrom` with "", " 8 ", "0", "65", "1.5", "-1", "abc", "100"; `stillWaits` with a Task not read, running, changed later and changed at the same moment; `noPlaces` throws text; a sentence with no line in `en.ts` fails.
+- `home.check.ts`: AC148 to AC150, AC153 to AC155, AC162; the same Task id on two hosts; a host that failed (no button).
+- Checks: `npx tsc --noEmit`; the checks of `places`, `home`, `tasks`, `hostTasks`, `viecGive`, `agentBoard`, `workflowUses`; prettier through `rtk proxy`; `npm run lint`.
+
+**Q1. Mock, tests, frames, the real test.** Owner `qa-engineer`, at the same time as F1, from the contracts above. Tier: standard. Security flag: no, mock data only.
+
+- Files: `e2e/mock.ts`, `board.ts`, `places.spec.ts` (new: Settings, "Task", Giao, timeline), `home.spec.ts`, `app.spec.ts` (one line), `capture-design-home.spec.ts`, `capture-design-host.spec.ts`, `capture-design-agents-host.spec.ts`, `capture-design-automatic-stop.spec.ts`; `e2e-real/tasks.spec.ts`.
+- The mock and `board.ts` come first: green on today's app (commit 1).
+- `places.spec.ts`: AC136 to AC142, AC144 to AC147, AC156, AC157 ("Task", Giao), AC160, AC161. `home.spec.ts`: AC148 to AC152, AC157 to AC161, and one test that a dropped row shows with its badge and reason (the rules of AC154 are `home.check.ts`'s).
+- Beyond the obvious: AC137, "abc" typed over a limit sends nothing; AC139, a host changed while a save is out; AC141, no `task_cancel` and one `host_item_move`; AC145, the wait made after the dialog opened, a wait on a Lượt giao that is not the newest, both routes, and the list refused; AC147, the picked host disconnected: 30 s with no list read and no `host_connect`; AC146, a push that says the Task runs takes the badge away with no new list; AC151 with the same request id on two hosts and with `h1` gone while the question is open; AC158, "[object Object]" nowhere; AC159 with a list that never answers.
+- Frames: `agentSettings` of `capture-design-host.spec.ts` and the frame `host.sandbox.residual` get `places: { local: { going: 0 } }`; otherwise every frame of that card would show the line of an old host.
+- AC163: `git diff --name-only` of the commits. The real test needs a debug build and a `HOME` of its own; back up `~/.iketerm-dev` first (skill `real-app-check`).
+- Checks: `npx playwright test e2e/places.spec.ts --workers=1`, the same for `e2e/home.spec.ts`, `e2e/viec-give.spec.ts` and `e2e/agent-board.spec.ts`; in `e2e/app.spec.ts` the two tests at `:1036` and `:1349` by name.
+
+**S1. Security review.** Owner `security-reviewer`, commit 2, before the push. Tier: critical. Commit 1 has no flag: mock data, and a pure lib that sends nothing. To look at:
+
+| Part | What must hold |
+| ---- | -------------- |
+| The limit on a remote host | it goes to the host the row was drawn for, never to one picked since; `null` goes only for an empty field, never for text that is not a number; Settings connects a host only when the owner picks it, as today; the host takes it from an accepted Desktop only, and its refusal shows |
+| "Hủy lệnh chờ" | sends the request id and the host id of the row pressed, never a Task id; cannot end a run that goes; connects no host (`hosts_connected` first); Enter and Esc never confirm; the title in the question is one line (`oneLine`) |
+| Home's files | reach `host_place_list` and `host_place_cancel` and nothing else new |
+| The timer of "Task" | never reads, so never connects, a host that is not connected |
+| `canWait` | goes only with a start the owner pressed; the message names the host and says when it has no fence |
+| Text of the host | reasons and events are looked up in the table; a word not in it is never shown as it came |
+| Giao | no second give when a read fails |
+
+**C1. Code review.** Owner `code-reviewer`, both commits. Tier: critical. Security flag: no, read-only.
+
+**E1. Flows, FRD, frames.** Owner: the EM, in commit 2 or right after it, before the push. Tier: mechanical. Security flag: no.
+
+- `docs/agents-view.html`: H3 (rows that wait, the next step, the dropped rows), H7 (three cancels become four; the list among the reads), H8 (the fifth button and its sentence), T19 (`canWait`, the message, the off text), L1 (the `place.*` lines and the filter). New: H9 "Lệnh chờ chỗ chạy trên Trang chủ", and the next free L flow "Task chờ chỗ chạy".
+- `docs/frd/08-host.md`, FR-H20: the sentence "Chưa có màn hình…" goes; the Settings row, Home, "Task" and Giao are named with their tests.
+- `docs/design/manifest.js`: the `NO_UI` row of FR-H20 (`:411`) goes, and a frame `host.limit` (the row with a limit) stands for it; new frames `agents.home.waiting` (H9) and `agents.host.waiting` (the new L flow). The reason of H7 (`:386`) still holds. Captured again: every frame taken through `agentSettings` (the sandbox and the Desktop ones, not `host.sandbox.run-warning`), `host.sandbox.residual`, and `agents.viec.give` only if its picture changes. `agents.home` and `agents.home.stop` have no waiting row and stay. Then the generators and both `--check` runs (skill `docs-sync`).
+- `HANDOFF.md` last.
+
+**Order.** D0, then F1 and Q1 together. While F1 edits `src/`, Q1 runs no Playwright (Vite reloads the page under the test): it writes, and runs when F1 says its part is still. S1 and C1 when both are done. E1 last.
+
+**Commits.** Two, one release:
+
+1. The mock, `board.ts`, `places.ts` with its check, and the timeline words with their test. No new command is sent; green on today's app.
+2. The screens, `canWait`, their tests, the real test, the docs.
+
+`canWait` and the limit row are in one commit on purpose: a limit without `canWait` refuses the owner's own starts, and `canWait` without the row has nothing to wait for. **No release before AC135 has passed on Linux** (4D.5).
+
+**Each criterion, its task and its check**
+
+| Criteria | Task | Check |
+| -------- | ---- | ----- |
+| AC136 to AC142, AC144 to AC147, AC160 | F1 | `places.spec.ts` (AC140 also `hostTasks.check.ts`) |
+| AC143, AC156 | F1 | `places.check.ts`; one line of each on the page in `places.spec.ts` |
+| AC148 to AC152 | F1 | `home.spec.ts`, and `home.check.ts` for what a row holds |
+| AC153 to AC155, AC162 | F1 | `home.check.ts` |
+| AC157 | F1 | `places.spec.ts`, `home.spec.ts` |
+| AC158, AC159 | F1 | `home.spec.ts` |
+| AC161 | F1 | `places.check.ts` (every sentence has its line), `places.spec.ts`, `home.spec.ts` |
+| AC163 | Q1 | `git diff --name-only` |
+| AC165 | F1 | `places.spec.ts`: both reads refused with the same words |
+| AC164 | QA round (V3-8) | by hand; part of it is the real test above |
+
+**Known limits**, beside those of 4E.7
+
+- A host that has not accepted this Desktop refuses the list. Home then says "đọc thiếu lệnh chờ" beside "mục chờ duyệt", which it refuses today too, and Giao stays off with the host's words. Such a Desktop cannot start or give anything there today either (`host/roles.rs:48-53`, `:145`). The Dev app is in this state until it is accepted.
+- "Host rảnh nhất" does not look at the limit: it can pick a full host, where the start waits, although another one is free.
+- What a screen says of a wait is up to 10 s old, and older while its window is hidden.
+- A list that cannot be read in "Task" says nothing there; Home names it.
+- `going` in Settings is the number at the last read; it does not count along.
+- Work of a remote host that waits and then runs while that host is disconnected shows nowhere until it is connected again.
 
 ## 5. Out of scope of V3
 
