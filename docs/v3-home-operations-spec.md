@@ -1,6 +1,6 @@
 # V3: Home and Operations, split into steps, and the full spec of step V3-1
 
-Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-2b is being built, V3-3 is specified (4C). Line numbers are those of the tree on 2026-12-23.
+Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-2b and V3-3 (IKE-376) are being built, V3-4 (IKE-379) is specified (4D) with Q13 to Q18 open. Line numbers are those of the tree on 2026-12-23.
 
 Sources: `docs/product-goal-v3-plan.md` 2.2 ("Home screen, one operations view, a host-wide run queue"), `docs/product-goal-v3.0.md` 3.2, 7.6, 12.2, `docs/v3-architecture-proposal.md` (approved by the PM), `PLAN.md` section 6.
 
@@ -83,8 +83,8 @@ Size letters as the plan uses them (S one ticket, M 3 to 6). Every step ends gre
 | **V3-2** | Host read "what runs now": each agent's current run and newest outcome (IKE-351); cap flags and folder to repo id (IKE-349) | host | a read command under a new cap, `HostStatus`, the Tauri forward, a Tauri command from a folder to a repo id (4B) | existing answers; anything that starts work; `Need::Read` answers | nothing | S to M | low |
 | **V3-2b** | Desktop use of V3-2: repo picker (Q6), assignee flag (4B.3) | Desktop | `src/`, `e2e/` | host code | V3-1 merged, V3-2 | S | low |
 | **V3-3** | Operations (4C; where it lives is Q8): repo, Việc, agent and stop on what runs; the activity line of Bảng agent | Desktop | `src/`, `e2e/` | host code; the stop and cancel commands' meaning | V3-1, V3-2 | M | low to medium |
-| **V3-4** | Run queue on the host | host | a store step (floor does not rise), a new cap (not `queue`), the start path, restart, the kill switch's sweep | who may start by hand; the existing start check; `max_parallel` of Plans and runs | V3-2 (order only) | M | **high** |
-| **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
+| **V3-4** | Run queue on the host (4D; what waits is Q13) | host | a store step (floor does not rise), a new cap (not `queue`), the start path, one field of `execution.start` and its waiting answer, restart, the kill switch's sweep | who may start by hand; the existing start check; `max_parallel` of Plans and runs | V3-2 (order only) | M | **high** |
+| **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel; Giao and "Task" say they can wait, in the same release (4D.5) | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
 | **V3-6** | Transcript store on the host: filter, cap, retention | host | runtime adapter, a store step for the index, files in the data folder, `HOST_FILES` (`host/runtime/claude/sandbox.rs:32`) | the event log; `task.*` answers and pushes | V3-4 (order only) | M | **high** |
 | **V3-7** | Read the transcript on the Việc detail page | Desktop | `src/`, `e2e/` | host code | V3-6 | S | low |
 | **V3-8** | The one QA round of the phase (skill `real-app-check`) | QA | tests | product code, except fixes under their own tickets | all | S | |
@@ -437,15 +437,15 @@ Their full criteria are written when the step starts.
 - **V3-2, host read of activity.** Written in full in 4B.
 - **V3-2b, Desktop use of V3-2.** Written in 4B.3 and 4B.4 (AC68 to AC70).
 - **V3-3, operations view.** Written in full in 4C. Recommended there: no new screen, Home's "Đang chạy" is the list (Q8).
-- **V3-4, run queue on the host.** A limit of headless runs per host; a decided start above it is kept in the store as a queued request and is dispatched when a place is free. At dispatch the host checks again: kill switch off, host not stopping, Việc not closed, grant, fence, policy. It survives a restart, which re-reads policy and sandbox settings first. A prompt is never sent twice. The kill switch empties the queue. Dispatch is a new caller in the scan test. To settle in design: `execution.start` answers an Execution today and a queued start has none, so what an older Desktop receives must be stated. An older host on the same store ignores the queue; queued starts stay unsent.
-- **V3-5, queue on the Desktop.** Set the limit; see waiting starts with their reason in Operations and on Home; cancel one; see why a dispatch was refused.
+- **V3-4, run queue on the host.** Written in full in 4D.
+- **V3-5, queue on the Desktop.** Set the limit; see waiting starts with their reason in Operations and on Home; cancel one; see why a dispatch was refused. Giao and "Task" say they can wait and show the waiting answer, in the same release as the limit setting (4D.5).
 - **V3-6, transcript store.** Headless lần chạy only; one file each in the data folder; the host filters secrets before writing (the list is in the architecture proposal, Session section); size cap; retention; a runtime that cannot give a transcript says so; a canary secret printed by a run is absent from the file.
 - **V3-7, transcript reading.** Proven Desktop only, on the Việc detail page; rendered as text; says when it was cut or removed by retention.
 - **V3-8, QA round.** Manual checks of every step on the real app; old Desktop with new host and the reverse; the host of the release before on the new store; kill switch with queued starts and the app closed.
 
 ## 4B. Step V3-2 in full: what each agent runs now (IKE-351), and the facts the Desktop lacks (IKE-349)
 
-Status: questions decided 2026-12-23 (4B.8); design written 2026-12-23 (4B.9), nothing built. The EM compared this section with the texts of IKE-351 and IKE-349 on 2026-12-23: the scope is the same.
+Status: questions decided 2026-12-23 (4B.8); design written 2026-12-23 (4B.9), host side built the same day. The EM compared this section with the texts of IKE-351 and IKE-349 on 2026-12-23: the scope is the same.
 
 ### 4B.1 Goal and stories
 
@@ -726,7 +726,7 @@ Every criterion from AC41 to AC67 has one owner above. AC68 to AC70 belong to V3
 
 ## 4C. Step V3-3 in full: the operations view
 
-Status: written 2026-12-23; questions decided (4C.8); designed 2026-12-23 (4C.9), which corrected AC71, AC74, AC76 to AC78, AC80, AC81, AC83, AC85, AC87, AC88, AC90, AC91, AC94, AC96 and AC98; not built yet.
+Status: written 2026-12-23; questions decided (4C.8); designed 2026-12-23 (4C.9), which corrected AC71, AC74, AC76 to AC78, AC80, AC81, AC83, AC85, AC87, AC88, AC90, AC91, AC94, AC96 and AC98; being built (IKE-376).
 
 ### 4C.1 Goal and stories
 
@@ -1083,6 +1083,187 @@ Row:
 
 Every criterion from AC71 to AC97 has one task and one check above; AC98 is the QA round's.
 
+## 4D. Step V3-4 in full: the run queue on the host (IKE-379)
+
+Status: written 2026-12-23; questions decided 2026-12-23 (4D.8); not designed or built yet. Risk high. The criteria are written for the recommended answers; 4D.8 says what another answer changes.
+
+### 4D.1 Goal and stories
+
+The phase plan names "a host-wide run queue" and "waiting runs that hold no slot and survive a host restart without sending a prompt twice" (`product-goal-v3-plan.md:53`). The owner can set how many headless lần chạy go at once on a host; what does not fit waits for a place. This step is the host side; the screen is V3-5, so nothing changes for the owner until then.
+
+- As the owner, I set a limit, so that a plan, a workflow and my own gives do not all run at once.
+- As the owner, I know that what waits starts by itself only if what I approved still holds.
+- As the owner, I cancel what waits, and the kill switch removes it.
+
+### 4D.2 Today
+
+The approved design of the queue is `v3-architecture-proposal.md:210` (no lần chạy before a place; every check again; written before the adapter starts) and its row V3 (`:482`). This section follows `:210`, except that a step waits where it is and needs no stored request.
+
+No host-wide limit. A Plan and a stage of a workflow each hold back their own steps (`host/tasks/orchestrator.rs:291`, `host/tasks/engine.rs:945`). Every lần chạy without a terminal session is made in one function, `start_run` (`host/tasks.rs:686-864`), under the start lock (`:723`).
+
+| Who starts a lần chạy | Where | Above it |
+| --------------------- | ----- | -------- |
+| The owner: "Task", Giao on a Việc (`execution.start`) | `host/server.rs:470` | nothing |
+| The owner asks for a Plan (`plan.propose`) | `host/tasks.rs:870-893` | nothing |
+| The owner approves a sub-task | `host/tasks/api.rs:510`, `subtask.rs:128` | nothing |
+| A Plan step | `orchestrator.rs:420` | a Plan |
+| A workflow step or fixer | `engine.rs:1373` | a lần chạy quy trình |
+
+A monitor rule, a column rule, an extension, the local API, the phone and Discord start a lần chạy quy trình, never a lần chạy by itself (`host/tasks/switch.rs:1065-1069`, `api.rs:515`, `phone_ops.rs:786`, `reactions.rs:556`).
+
+What the queue has to live with:
+
+- The Desktop sends Task, runtime, mode, permissions, limits and model for a headless run, and no prompt, environment or account (`src/lib/hostTasks.ts:73-82`, `src/lib/viecGive.ts:257`). The wire accepts all of them (`host_proto/msg.rs:972-1018`).
+- `execution.start` answers a lần chạy. When it answers an error, Giao cancels the Task (`src/components/viec/ViecGive.tsx:254-281`).
+- A Plan step fails on any start error but a gate's (`orchestrator.rs:420-428`); a workflow step waits only on the kill switch's words (`engine.rs:1374-1393`).
+- A run and a Plan keep their start settings in memory, since they may hold secrets (`msg.rs:1090-1091`): at a host restart they fail (`engine.rs:1219-1233`, `orchestrator.rs:493`).
+- The kill switch lets the owner's own starts through: `desktop` and `plan:` count as by hand (`host/runtime/claude/sandbox.rs:386`).
+- A column rule finds a Việc busy from going lần chạy, running workflows and approved Plans (`host/store/item_view.rs:286-300`), so it would not see a give that only waits.
+- A monitor rule holds back while a lần chạy quy trình of the folder has not ended (`monitors.rs:445`): one whose steps all wait still holds the folder.
+- The runtime's usage limit ends the run `limit_reached`; nothing waits or runs it again (2.2).
+
+Not checked by the analyst: nothing was run; how the engine and the orchestrator are woken when a run of another owner ends; `wfrun.resume` (its steps were taken to pass `engine.rs:1373`); `reactions.rs` and `phone_ops.rs` were seen by search only.
+
+### 4D.3 Defaults the analyst took (not asked)
+
+Accepted with the answers of 4D.8 (advisor, on the PM's delegation, 2026-12-23): the design does not reopen them.
+
+- **No limit until the owner sets one.** An existing user sees no change.
+- One limit per host. It counts headless lần chạy that are going. Terminals and interactive lần chạy do not count and never wait. The two `claude -p` calls that make no lần chạy (`phone.rs:320`, `botread.rs`) do not count.
+- **V1-8 Q31 = a stands.** A rule's start is taken or refused as today. Only the steps of the run it made wait for a place.
+- Order: first asked, first served. No priorities.
+- On the wire and on screen this is "a place to run" ("chờ chỗ chạy"), never "queue": that word already means the proposals that wait for approval (cap `queue`).
+- "Start" below is a start of a headless lần chạy; "a place" is one of the limit; a "request" is a start of the owner kept until it has a place.
+- Numbers nobody asked for: a limit of 1 to 64, at most 100 requests, removed requests listed for 24 hours.
+- A Plan proposal does not wait: the owner asks again.
+
+### 4D.4 Acceptance criteria
+
+Each is one Rust test unless it says otherwise.
+
+The limit:
+
+- **AC99.** With no limit set (the default, and every store from before this step), no start waits or is refused for want of a place: 20 headless lần chạy go and a 21st starts, and the existing start tests pass with no expected answer edited.
+- **AC100.** The limit is a whole number from 1 to 64, set, read and cleared by a proven Desktop, and kept over a host restart. Another value answers `invalid_args`.
+- **AC101.** Every going headless lần chạy counts: the owner's, a Plan proposal, a sub-task, a Plan step, a workflow step, a fixer. A terminal or interactive lần chạy is not counted and starts with no place free.
+- **AC102.** With limit N, starts after it was set never make more than N go at once, also with 2N starts from several threads at the same moment.
+- **AC103.** A limit below what is going stops nothing; no new lần chạy starts until fewer than the limit go.
+- **AC104.** When a lần chạy ends, or the limit is raised or cleared, what waits gets the free places with no action by the owner.
+- **AC105.** Places are given in the order the starts asked, steps and requests together; a new start takes no place while an older one waits.
+
+Steps of a Plan and of a lần chạy quy trình:
+
+- **AC106.** A step with no place stays `pending`, its Plan or run stays going, there is no lần chạy, nothing reads failed or skipped and no refusal is logged. It starts when it gets a place.
+- **AC107.** A Plan and a stage still have at most their own `max_parallel` steps going.
+- **AC108.** Cancelling the Plan or run while a step waits ends the step as cancelled; it never starts.
+
+The owner's own starts:
+
+- **AC109.** An `execution.start` that says it can wait, with no place, succeeds with a waiting request and no lần chạy. The Task keeps its state (`new`, `failed` or `succeeded`); one event with ids only is logged.
+- **AC110.** One that does not say so (an older Desktop, any other client) is refused with `exists` and "host đang chạy đủ {n} lần chạy" (in the host's language). No request, no lần chạy, the Task unchanged (Q14).
+- **AC111.** A start that would be refused today is refused with the same code and words and makes no request: cancelled or running Task, Việc parked, closed or with no repo, outside the Grant, `before_run` gate not approved, fence, host stopping, bad arguments.
+- **AC112.** A start that carries an environment value, a name to remove, an account or its own prompt, and a `plan.propose`, do not wait: with no place they are refused as in AC110.
+- **AC113.** A Task has at most one request; a second start of it answers `exists`. A host holds at most 100 requests; the next is refused.
+- **AC114.** A sub-task approved with no place is approved, its Task made and its start kept as a request; the approval does not fail, also from an older Desktop.
+- **AC115.** A request keeps ids, the settings asked (runtime, mode, model, effort, permissions, limits, resume, agent name, folder; for a sub-task the Role and its definition), who decided, when, and whether the host fenced then. No prompt, no environment, no account. With a marker in the Task's title and prompt, the marker is in no request row, no list answer, no event and no log line.
+
+Giving a place to a request:
+
+- **AC116.** The host runs every check of a start again, at that moment, for the decider the request records. The lần chạy has the settings of the request, not other defaults.
+- **AC117.** A request that no longer passes is removed with a reason word, makes no lần chạy and leaves the Task as it was. One table test: Task cancelled or gone; Việc parked, closed or with no repo; the Việc's assignee changed (Q16); the Task ran since the request (an older host on the same store); older than 24 hours (Q15); the host fenced when asked and no longer does (Q18); gate or Grant now refuses; agent definition changed, paused or ended; folder gone.
+- **AC118.** A request stays waiting when the reason may pass by itself: the store or the kill switch's state cannot be read, the audit key cannot be used, the host is stopping. It is passed over, so it holds back nothing behind it, and keeps its turn.
+- **AC119.** At most once: when the write that makes the lần chạy fails, the request still waits and no lần chạy exists; when the host dies after it, the lần chạy reads `lost` at the next start and the request is gone. No request ever makes two.
+
+What V3-5 will read and do:
+
+- **AC120.** A list answers the limit, the number going, what waits (requests and steps, oldest first, with Task, run or Plan ids and the time asked) and the requests removed in the last 24 hours with their reason word. It holds no title, prompt or folder.
+- **AC121.** A request can be cancelled: it goes, no lần chạy is made, the Task is unchanged; one already gone answers `not_found`. Cancelling its Task removes it too.
+
+Restart, kill switch, rules:
+
+- **AC122.** Requests outlive a host restart. None gets a place before the host has settled the last host's lần chạy and read policy and sandbox settings again; then AC116 and AC117 apply. Waiting steps follow today's restart rule of their run or Plan.
+- **AC123.** The kill switch removes every request, also those the owner asked at the Desktop, with the reason `stopped`; a re-arm starts nothing.
+- **AC124.** A host that starts while stopped removes the requests it finds (`stopped`). While stopped no request gets a place and none is made: the owner's start with a place free starts as today, with none it is refused. Waiting steps follow what their run does under the stop today.
+- **AC125.** A column rule does not start on a Việc that has a request: it is refused as `item_busy`.
+- **AC126.** A start by a rule, an extension, or an approval of the local API, phone or Discord is taken or refused as today; its run's steps wait as in AC106.
+
+Roles, versions, scope:
+
+- **AC127.** Setting the limit, the list and cancel need a proven Desktop (role table test); none is read-only. `task.list`, `wfrun.list` and the pushes gain no field, and a Task's state gains no new word.
+- **AC128.** A new cap. New Desktop with an older host: the forwards answer `host_too_old`, send no frame and keep the link; `host_status` says whether the cap is there. Each forward takes a host id.
+- **AC129.** The store step adds only new tables, so the floor does not rise: the host of the release before opens the store and runs as today; requests stay unsent.
+- **AC130.** The scan of who may start names the new caller, with the stop check on its path. Other pinned lists grow only by the new names (as in 4B.9), with the FRD in the same commit. The step changes no file under `src/` or `e2e/`.
+- **AC131 (manual, QA round, after V3-5).** On the real app on macOS, Windows and Linux with limit 1: a give and a workflow wait their turn; after the app is quit and the host restarted, the waiting give starts once.
+
+### 4D.5 Cost and versions
+
+Places are given when a lần chạy ends, the limit changes or the host starts; nothing polls. One new store step, one cap, three commands and their forwards, and the waiting answer of `execution.start`. An older Desktop behaves as today until a limit is set, and only a newer Desktop can set one. Going back one release loses nothing: the older host starts without a limit and leaves requests unsent.
+
+A waiting Task reads what it read before, on every Desktop. A new one shows nowhere on Home. A waiting re-run of a failed one still shows "Lỗi" in "Vừa xong" and its Việc under "Việc bị kẹt" (`src/lib/home.ts:313-314`, `:382`). So V3-5 must, in the same release as the limit setting: make Giao and "Task" say they can wait (without it, Giao over the limit cancels its Task), show the waiting answer, and show a waiting Task as waiting.
+
+### 4D.6 Out of scope
+
+Any screen (V3-5); running a `limit_reached` run again; a limit per runtime, account or repo; priorities and reordering; waiting for terminals; a Plan or lần chạy quy trình that survives a restart (V5); refusing a second give of a Việc (4.4 of V1-5: the dialog's guard alone); placement across hosts (V8).
+
+### 4D.7 Risks
+
+| Risk | Control |
+| ---- | ------- |
+| A queue starts what the owner no longer wants | every check again (AC116), reasons (AC117), age (Q15), cancel and kill switch (AC121, AC123) |
+| A queue widens an approval | only a start that passes now is kept (AC111); the run has the request's settings (AC116) |
+| A prompt is sent twice | one write takes the request and makes the lần chạy (AC119) |
+| A secret reaches the store | a start with environment or own prompt never waits (AC112, AC115) |
+| Places leak and everything waits | places are counted from going lần chạy in the store, checked by AC102 and AC104 |
+| The same Việc is given twice while the first waits | V3-5 shows the waiting give; the rule path is closed (AC125) |
+| A waiting run is closed under its Việc | accepted in V1-5 (PM): the step is then refused and the run fails; the wait makes that window longer |
+
+### 4D.8 Questions, decided
+
+**Decided 2026-12-23 by the advisor on the PM's delegation (the PM can overrule until V3-5 is built: no limit can be set before it): Q13 (a), Q14 (a), Q15 (a), Q16 (a), Q17 (a), Q18 (a).**
+
+- Q13 (a) is built as two commits, each with its own security review: first the limit, the count and the steps that wait, with the owner's start refused when all places are taken; then the stored requests, with restart and at-most-once.
+- Q14 (a) changes the row V3 of the approved proposal (`v3-architecture-proposal.md:482`, "may wait in the queue silently"), which contradicts that proposal's own `:210`.
+- Q16 (a) compares with the assignee recorded when the request was made, so that a give never removes its own request.
+- Q18 (a) is put to the security review of the design by name.
+
+The design settles these first, and adds a criterion where the code shows the case:
+
+1. **Deadlock with a limit of 1.** Does any going lần chạy wait for one that needs a place: the parent of an approved sub-task, a step and its fixer, a Plan proposal?
+2. **Wake-up and order.** How the engine and the orchestrator learn that a place is free, and one order across steps in memory and stored requests (AC104 to AC106).
+3. **The give itself.** `ViecGive` and `BoardGive` write the assignee before or after `execution.start` (Q16).
+4. **A succeeded Task with a waiting re-run.** `task.cancel` refuses it since IKE-377: its request can still be removed (AC121), and the kill switch removes requests without `cancel_task` (AC123).
+
+**Q13. What may wait?**
+- (a) Steps of Plans and workflows wait where they are; the owner's own starts are kept as requests that outlive a restart. **Recommended:** it is what the phase plan and the approved architecture say. Cost: a store step, three commands; size M.
+- (b) Only steps wait; the owner's start above the limit is refused with "host đang chạy đủ {n}". No store step and nothing to survive a restart; size S. AC109, AC113 to AC123 and AC125 mostly drop. Departs from the plan.
+- (c) Steps wait; the owner's starts always start at once, above the limit. Smallest for the owner's paths; the limit then binds automatic work only.
+
+**Q14. A start that cannot say it can wait, above the limit (an older Desktop, another client)?**
+- (a) Refused, nothing kept (AC110). **Recommended:** the limit holds, and nothing runs after the owner saw a failure. Cost: from an old Desktop, Giao cancels its Task.
+- (b) Starts at once, as today. Nothing breaks for old clients; the limit is not a ceiling.
+- (c) Waits silently, as the approved proposal says (`v3-architecture-proposal.md:482`). `execution.start` must answer a lần chạy, so one has to exist before it has a place, against `:210` and the decision at the top of this file, and with a state old Desktops do not know. The most work and risk.
+
+(a) and (b) both change that approved row.
+
+**Q15. How old may a request get?**
+- (a) 24 hours, then removed with its reason. **Recommended:** an order from yesterday is not an order for today. Cost: a long queue over a weekend loses its tail; give again.
+- (b) No limit. Nothing is lost; a start can come days later.
+- (c) The owner sets it with the limit. One more setting in the host and in V3-5.
+
+**Q16. The Việc is given to someone else while its start waits?**
+- (a) The request is removed. **Recommended:** you changed your mind, and dropping is the safe side. Cost: a label change alone also drops it.
+- (b) It still starts: the assignee is a label, and a plain give does not run as that agent (V2-8 Q36).
+
+**Q17. The account hits its usage limit while things wait?**
+- (a) Nothing waits for the reset: each gets its place and ends "Chạm giới hạn". **Recommended:** today they would all have started at once and ended the same way. Cost: runs fail and you resume them.
+- (b) The host gives no place for that runtime until the reset time the runtime said; no prompt is sent twice. Saves the waiting ones; a wrong reset time holds everything, and the limit is per account. Adds about one ticket.
+- (c) Also run the one that hit the limit again. Sends a prompt twice, and the approved plan for retries says never after `limit_reached`.
+
+**Q18. A request gets its place later, maybe with the app closed. What if the host does not fence?** The owner's own starts pass the fence rule and the kill switch as "by hand" (`sandbox.rs:386`).
+- (a) It starts when it was fenced at the time asked and still is, or was not fenced then either; a fence lost since removes it. **Recommended:** nothing runs with less protection than you saw. Cost: one stored flag. On Windows, which never fences, a request can still start while you are away.
+- (b) As a start by hand today: it starts whatever the fence is now. Simplest; a fence turned off later applies to older requests too.
+- (c) Treat a request as unattended: a place only where the host fences or you allowed unfenced work. Strictest; on Windows the owner's starts cannot wait until you turn that on.
+
 ## 5. Out of scope of V3
 
 - Later, on hold with the phone and Discord work: bot and phone reading of a transcript and the per-repo switch for it (V7), and any queue or Home view on the phone page.
@@ -1098,9 +1279,9 @@ Every criterion from AC71 to AC97 has one task and one check above; AC98 is the 
 | Home says "nothing waits" while it has not read everything | pages are stated (AC22, AC24), a host not read or partly read is named (AC25, AC26, AC28, AC38), loading is not empty (AC5) |
 | Home costs a laptop that already runs agents | reads only while shown, 10 s, no new connection (AC25, AC29) |
 | Home becomes a second place to approve | read only, command list pinned (AC20); from V3-3 it can also stop a running thing, after a question (AC76 to AC82, AC96) |
-| A queued start runs after the situation changed | every check again at dispatch; restart re-reads settings; kill switch empties the queue |
-| A crash between writing the lần chạy and starting it | the row is written first; it ends as lost and is never sent again by itself |
-| Older Desktop or host next to a queue | new cap; floor does not rise; the `execution.start` answer is designed before V3-4 is built |
+| A queued start runs after the situation changed | every check again at dispatch (AC116, AC117); restart re-reads settings (AC122); kill switch empties the queue (AC123) |
+| A crash between writing the lần chạy and starting it | the row is written first; it ends as lost and is never sent again by itself (AC119) |
+| Older Desktop or host next to a queue | new cap; floor does not rise (AC128, AC129); a start waits only when it says it can (AC109, AC110, Q14) |
 | A transcript keeps a secret | filter before storage, cap, retention, `HOST_FILES`, never `Need::Read`, framed before any model; `security-reviewer`; the PM accepted the residual risk (O1 c) |
 | Windows never fences, and Linux without bubblewrap does not: a run there can read other repos' transcripts | stated to the owner when V3-6 starts, with its questions |
 | Two engineers on the Rust crate at once | host steps run one at a time |
@@ -1132,7 +1313,7 @@ Every criterion from AC71 to AC97 has one task and one check above; AC98 is the 
 Asked when their step starts:
 
 - V3-3: does the operations view replace the "Task" layout or sit beside it? Decided 2026-12-23 (Q8 a, 4C.8): neither; it is Home, and "Task" stays.
-- V3-4: which starts wait in the queue, what is the default limit, and may a rule's start wait instead of today's behaviour (this would change V1-8 Q31 = a, "nothing is queued"), and does a run that hit the usage limit wait for the reset?
+- V3-4: which starts wait in the queue, what is the default limit, and may a rule's start wait instead of today's behaviour (this would change V1-8 Q31 = a, "nothing is queued"), and does a run that hit the usage limit wait for the reset? Asked in 4D.8 (Q13 to Q18); the default is no limit and Q31 = a stands (4D.3).
 - V3-6: size cap and retention of a transcript, and what happens on a host that cannot fence.
 
 For `PLAN.md` section 6, after the answers: Q1 to Q4 and the defaults of 4.2.
