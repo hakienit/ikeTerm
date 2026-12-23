@@ -474,7 +474,9 @@ fn a_host_runs_settings_reach_an_npm_installed_claude() {
 fn a_run_that_must_be_fenced_is_refused_without_a_fence_and_asks_claude_to_refuse_bash_without_a_sandbox() {
     let d = std::env::temp_dir().join(format!("ikc-must-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let (data, account) = (d.join("data"), d.join("account"));
+    // beside the data and the account: a run folder that holds either is refused (the account's secrets, on Linux)
+    let (data, account, run) = (d.join("data"), d.join("account"), d.join("run"));
+    std::fs::create_dir_all(&run).unwrap();
     let home = std::env::temp_dir().join(format!("ikc-must-home-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
     std::fs::create_dir_all(&account).unwrap();
@@ -494,7 +496,7 @@ fn a_run_that_must_be_fenced_is_refused_without_a_fence_and_asks_claude_to_refus
     let mut registry = Registry::new();
     registry.register(Arc::new(adapter));
     let request = |id: &str, must: bool| {
-        let mut r = RunRequest::new(id, &d.to_string_lossy(), "p", RunMode::Headless);
+        let mut r = RunRequest::new(id, &run.to_string_lossy(), "p", RunMode::Headless);
         r.account = Some(account.to_string_lossy().into_owned());
         r.must_fence = must;
         r
