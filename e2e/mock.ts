@@ -148,8 +148,10 @@ export type Fake = {
   itemAssignee?: boolean | null;
   /** V3-2b: `repo_id_of_folder` of these paths does not answer until `releaseFolders`. */
   heldFolders?: string[];
-  /** V3-2: the host lists the cap `agent_activity` (absent: false). */
-  agentActivity?: boolean;
+  /** V3-2: the host lists the cap `agent_activity` (absent: false). V3-3: what `host_agent_activity` answers; `true` is the cap with no entries. */
+  agentActivity?: boolean | { agents: any[] };
+  /** V3-3: `host_agent_activity` throws this, on a host with the cap. A slow or unanswered call is `hostFault`'s. */
+  agentActivityError?: { code: string; message: string };
   /** worktree path -> diff size, the shape of `worktree_diffstat`. */
   diffstat?: Record<string, { files: number; added: number; removed: number }>;
   /** worktree path -> result of the compare command. */
@@ -2790,7 +2792,15 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         }
         return state.reviewMade;
       },
-      task_list: (a) => (a.hostId ? (state.remote?.[a.hostId]?.tasks ?? []) : (state.hostTasks ?? [])),
+      // a copy, as the real IPC makes one: what a cancel changes is seen only by the next read
+      task_list: (a) => clone(a.hostId ? (state.remote?.[a.hostId]?.tasks ?? []) : (state.hostTasks ?? [])),
+      host_agent_activity: (a) => {
+        if (a.hostId && a.hostId !== "local") throw err("not_local", "Việc chỉ có trên host của máy này");
+        if (state.hostDown) throw err("no_host", state.hostDown);
+        if (!state.agentActivity || state.hostOld) throw err("host_too_old", "this host does not say what its agents do");
+        if (state.agentActivityError) throw state.agentActivityError;
+        return clone({ agents: state.agentActivity === true ? [] : state.agentActivity.agents });
+      },
       task_get: (a) => {
         const task = (a.hostId ? state.remote?.[a.hostId]?.tasks : state.hostTasks)?.find((t: any) => t.id === a.id);
         if (!task) throw `no task ${a.id}`;
@@ -2844,7 +2854,13 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         else state.wfRuns = (state.wfRuns ?? []).filter((r: any) => r.id !== a.id);
         return null;
       },
-      wfrun_cancel: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
+      // the host's words (src-tauri/src/host/tasks/engine.rs): only a run that is going is cancelled
+      wfrun_cancel: (a) => {
+        const run = (runsOf(a) ?? []).find((r: any) => r.id === a.id);
+        if (run && run.state !== "running") throw `run ${a.id} has ended already (${run.state})`;
+        if (run) Object.assign(run, { state: "cancelled", endedAt: new Date().toISOString() });
+        return run;
+      },
       // the run goes on: what the page shows next is the host's answer, a run that is going again
       wfrun_resume: (a) => {
         const run = (runsOf(a) ?? []).find((r: any) => r.id === a.id);
@@ -2940,11 +2956,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       task_cancel: (a) => {
         if (state.cancelError) throw state.cancelError;
-        const t = (state.hostTasks ?? []).find((x: any) => x.id === a.id) ?? state.madeTasks?.[a.id];
+        // each host holds its own Tasks: the same id on another host is another Task
+        const t = a.hostId
+          ? (state.remote?.[a.hostId]?.tasks ?? []).find((x: any) => x.id === a.id)
+          : ((state.hostTasks ?? []).find((x: any) => x.id === a.id) ?? state.madeTasks?.[a.id]);
         // the host's words (src-tauri/src/host/tasks.rs): a Task whose run ended with success stays as it is
         if (t?.observed === "succeeded")
           throw state.lang === "en" ? "this Task has ended with success, so it is not cancelled" : "Task này đã kết thúc thành công nên không hủy được";
-        if (t) Object.assign(t, { desired: "cancelled", observed: "cancelled" });
+        if (t) Object.assign(t, { desired: "cancelled", observed: "cancelled", updatedAt: new Date().toISOString() });
         return null;
       },
       plan_list: (a) =>
@@ -2960,6 +2979,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       plan_cancel: (a) => {
         const p = (state.plans?.[a.hostId ?? "local"] ?? []).find((x: any) => x.id === a.id);
+        // the host's words (src-tauri/src/host/tasks/orchestrator.rs)
+        if (!p) throw `no plan ${a.id}`;
+        if (!["proposed", "approved", "running"].includes(p.state)) throw `plan ${a.id} has ended already (${p.state})`;
         p.state = "cancelled";
         return p;
       },

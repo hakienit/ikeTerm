@@ -160,13 +160,14 @@ export const BOARD_READS = [
   "workflow_get",
   "workflow_list",
   "host_status",
+  "host_agent_activity",
 ];
 /** The families this step may touch: a recorded call of one of them must be in the test's allowlist (Gate C, 24.1 decision 12), counted from `from`. */
 const FAMILY =
-  /^(host_(team|department|workflow_use|agent_def|item|column_rule|task|status|connect)|role_list$|workflow_(list|get)$|eval_stats$|task_|execution_|plan_|wfrun_|worktree_add$|library_list$)/;
+  /^(host_(team|department|workflow_use|agent_def|agent_activity|item|column_rule|task|status|connect)|role_list$|workflow_(list|get)$|eval_stats$|task_|execution_|plan_|wfrun_|worktree_add$|library_list$)/;
 /**
  * The recorded calls from `from` on are the test's own: each is a read of the board, or in `allowed`. No call starts anything unless `allowed` says so (the route of the give
- * dialog), none is `task_get`, `task_list` or `host_connect`, none carries a `workflowUse` key, and `eval_stats`, `workflow_get`, `role_list` and `workflow_list` carry no `hostId`.
+ * dialog), none is `task_get`, `task_list` or `host_connect`, none carries a `workflowUse` key, and `eval_stats`, `workflow_get`, `role_list`, `workflow_list` and `host_agent_activity` carry no `hostId`.
  */
 export async function onlyBoard(page: Page, allowed: (string | RegExp)[], from = 0) {
   const all: Call[] = await page.evaluate((n) => (window as any).__fake.calls.slice(n), from);
@@ -185,8 +186,10 @@ export async function onlyBoard(page: Page, allowed: (string | RegExp)[], from =
     "no call carries workflowUse",
   ).toEqual([]);
   expect(
-    all.filter((c) => /^(eval_stats|workflow_get|role_list|workflow_list)$/.test(c.cmd) && JSON.stringify(c.args ?? {}).includes('"hostId"')).map((c) => c.cmd),
-    "no hostId on the figures, the workflow and the Role reads",
+    all
+      .filter((c) => /^(eval_stats|workflow_get|role_list|workflow_list|host_agent_activity)$/.test(c.cmd) && JSON.stringify(c.args ?? {}).includes('"hostId"'))
+      .map((c) => c.cmd),
+    "no hostId on the figures, the workflow, the Role and the activity reads",
   ).toEqual([]);
   const starts = seen.filter((c) => START.test(c) && !allowed.some((a) => (typeof a === "string" ? a === c : a.test(c))));
   expect(starts, "no start").toEqual([]);
