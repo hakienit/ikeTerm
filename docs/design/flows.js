@@ -164,7 +164,8 @@ const FLOW_IDS = {
   "H4",
   "H5",
   "H6",
-  "H7"
+  "H7",
+  "H8"
  ],
  "framework": [
   "A1",

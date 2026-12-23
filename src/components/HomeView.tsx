@@ -1,16 +1,31 @@
 // "Trang chủ" (V3-1, IKE-372; docs/v3-home-operations-spec.md 4): what waits for the owner, what runs, the Việc that are stuck and what finished.
-// Read-only: it opens things elsewhere and decides nothing. The rules are in `@/lib/home`, the reads in `@/lib/useHome`.
-import { useEffect, useState } from "react";
+// It opens things elsewhere and can stop what runs (V3-3); it starts, approves and decides nothing. The rules are in `@/lib/home`, the reads and the cancel in `@/lib/useHome`.
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { elapsed, useNow } from "@/components/AgentStatus";
+import { confirmDialog } from "@/components/ConfirmHost";
 import { jobLabel, jobOfTab, tabWait } from "@/components/JobPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { activeGate, lastPromptAt, type GateRule } from "@/lib/gates";
-import { homeLists, hostLines, stuckRows, type AgentsTarget, type Fence, type HomeRow, type HomeSection, type HomeTab, type RequestReads } from "@/lib/home";
+import {
+  homeLists,
+  hostLines,
+  oneLine,
+  STOP_WORD,
+  stopAsk,
+  stuckRows,
+  type AgentsTarget,
+  type Fence,
+  type HomeRow,
+  type HomeSection,
+  type HomeTab,
+  type RequestReads,
+} from "@/lib/home";
 import { tr } from "@/lib/i18n";
 import type { Job, RunLike } from "@/lib/jobs";
+import { toast } from "@/lib/toast";
 import { usePoll } from "@/lib/tracking";
 import type { QueuedRequest } from "@/lib/useApiRequests";
 import { agentName } from "@/lib/teams";
@@ -28,11 +43,19 @@ const FENCE: Record<Fence, { text: string; badge: "busy" | "waiting" | "outline"
   unknown: { text: "Chưa đọc được hàng rào", badge: "outline" },
 };
 
-function Row({ row, now, onOpen }: { row: HomeRow; now: number; onOpen: (row: HomeRow) => void }) {
+/** The keys of the rows whose stop button is off, and what a press does. */
+type Stopping = { off: ReadonlySet<string>; press: (row: HomeRow) => void };
+
+/** How long after "Dừng agent" no second Esc is sent: on an idle prompt it means something else to Claude. */
+const ESC_GAP_MS = 5000;
+/** Until when each row's Esc counts. Outside the screen: a Home opened again keeps the button off. */
+const escUntil = new Map<string, number>();
+
+function Row({ row, now, onOpen, stop }: { row: HomeRow; now: number; onOpen: (row: HomeRow) => void; stop?: Stopping }) {
   const ago = row.at ? elapsed(Date.parse(row.at), now) : "";
   return (
-    <Card as="li" size="sm" className="flex items-center gap-2.5" data-testid={`home-row-${row.key}`}>
-      <div className="min-w-0 flex-1">
+    <Card as="li" size="sm" className="flex flex-wrap items-center gap-2.5" data-testid={`home-row-${row.key}`}>
+      <div className="min-w-0 grow basis-48">
         <p className="truncate text-sm font-medium" title={row.title}>
           {row.title}
         </p>
@@ -63,9 +86,26 @@ function Row({ row, now, onOpen }: { row: HomeRow; now: number; onOpen: (row: Ho
           {ago && <span>{ago}</span>}
         </p>
       </div>
-      <Button size="xs" variant="outline" aria-label={tr("Mở {title}", { title: row.title })} onClick={() => onOpen(row)}>
-        {tr("Mở")}
-      </Button>
+      <div className="ml-auto flex shrink-0 gap-1.5">
+        <Button size="xs" variant="outline" aria-label={tr("Mở {title}", { title: row.title })} onClick={() => onOpen(row)}>
+          {tr("Mở")}
+        </Button>
+        {stop && row.stop && (
+          <Button
+            size="xs"
+            variant="outline"
+            data-stop={row.key}
+            disabled={stop.off.has(row.key)}
+            title={row.stop.kind === "tab" ? tr("Dừng việc đang làm (gửi Esc), giữ tab và phiên. Lệnh nền vẫn chạy.") : undefined}
+            aria-label={tr("{action}: {title}", { action: tr(STOP_WORD[row.stop.kind]), title: row.title })}
+            // Enter held down is one press
+            onKeyDown={(e) => e.repeat && e.key === "Enter" && e.preventDefault()}
+            onClick={() => stop.press(row)}
+          >
+            {tr(STOP_WORD[row.stop.kind])}
+          </Button>
+        )}
+      </div>
     </Card>
   );
 }
@@ -79,6 +119,7 @@ function Section({
   section,
   now,
   onOpen,
+  stop,
 }: {
   id: string;
   title: string;
@@ -87,6 +128,7 @@ function Section({
   section: HomeSection;
   now: number;
   onOpen: (row: HomeRow) => void;
+  stop?: Stopping;
 }) {
   const { rows, state, notes } = section;
   const line = state === "reading" ? tr("Đang đọc…") : rows.length ? null : state === "partial" ? tr("Chưa đọc được đủ") : empty;
@@ -94,13 +136,16 @@ function Section({
     <section data-testid={id} aria-label={title} className="min-w-0 rounded-xl bg-card/60 p-1.5">
       <div className="flex items-center gap-2 px-2 pt-1.5 pb-2.5 text-sm font-semibold">
         <span aria-hidden className={cn("size-2 rounded-full", dot)} />
-        <h2>{title}</h2>
+        {/* the focus lands here when the row that was stopped has gone */}
+        <h2 id={stop && `${id}-title`} tabIndex={stop && -1}>
+          {title}
+        </h2>
         <span className="ml-auto text-xs font-normal text-muted-foreground">{rows.length || ""}</span>
       </div>
       {rows.length > 0 && (
         <ul className="grid gap-1.5">
           {rows.map((row) => (
-            <Row key={row.key} row={row} now={now} onOpen={onOpen} />
+            <Row key={row.key} row={row} now={now} onOpen={onOpen} stop={stop} />
           ))}
         </ul>
       )}
@@ -149,7 +194,10 @@ export function HomeView({
   onMonitor,
   onOpen,
   repoOf,
+  onStop,
 }: {
+  /** Sends Esc to a tab; false when the terminal did not take it. */
+  onStop: (tab: string) => Promise<boolean>;
   /** The sidebar's repo a folder of this machine belongs to. */
   repoOf: (cwd: string) => string | null;
   epoch: number;
@@ -169,7 +217,7 @@ export function HomeView({
   onMonitor: () => void;
   onOpen: (target: AgentsTarget) => void;
 }) {
-  const hosts = useHome(epoch);
+  const { hosts, cancel, reread } = useHome(epoch);
   const now = useNow();
   useViecConsumer();
   const caps = useViecCaps();
@@ -238,6 +286,64 @@ export function HomeView({
     else onOpen(to.agents);
   };
   const shared = { now, onOpen: open };
+
+  /** Rows between a press and its end: asked, sent or read again. Set at once, so a second press does nothing. */
+  const held = useRef(new Set<string>());
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  /** The row whose press just ended, for the focus. */
+  const [back, setBack] = useState<{ key: string } | null>(null);
+  const turnOff = (key: string) => setOff((s) => new Set(s).add(key));
+  const release = (key: string, giveFocusBack = true) => {
+    held.current.delete(key);
+    setOff((s) => new Set([...s].filter((k) => k !== key)));
+    if (giveFocusBack) setBack({ key });
+  };
+  useEffect(() => {
+    const timers = [...escUntil]
+      .filter(([, until]) => until > Date.now())
+      .map(([key, until]) => {
+        held.current.add(key);
+        turnOff(key);
+        // Home was left since the press: the focus stays where it is
+        return setTimeout(() => release(key, false), until - Date.now());
+      });
+    return () => timers.forEach(clearTimeout);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // after the commit that turned the button on again. A focus the user has moved elsewhere is left alone
+  useEffect(() => {
+    if (!back || (document.activeElement && document.activeElement !== document.body)) return;
+    const button = document.querySelector<HTMLElement>(`[data-stop="${CSS.escape(back.key)}"]`);
+    // never another row's button: the next one could be a tab's, which asks nothing
+    (button ?? document.getElementById("home-running-title"))?.focus({ preventScroll: true });
+  }, [back]);
+
+  async function press(row: HomeRow) {
+    // everything is taken from the row as it was pressed
+    const { key, title, host = "", stop } = row;
+    if (!stop || held.current.has(key)) return;
+    held.current.add(key);
+    if (stop.kind === "tab") {
+      // the focus goes back only to a button the keyboard was on: after a mouse press, Space or Enter there would send one more Esc
+      const byKeyboard = !!document.activeElement?.matches(`[data-stop="${CSS.escape(key)}"]:focus-visible`);
+      turnOff(key);
+      escUntil.set(key, Date.now() + ESC_GAP_MS);
+      setTimeout(() => release(key, byKeyboard), ESC_GAP_MS);
+      if (await onStop(stop.tab)) toast.info(tr("Đã dừng {title}", { title: oneLine(title) }));
+      return;
+    }
+    const ask = stopAsk(tr, row, stop.kind);
+    if (!(await confirmDialog(ask.message, { title: ask.title, kind: "warning", okLabel: ask.ok, cancelLabel: tr("Không") }))) return release(key);
+    turnOff(key);
+    try {
+      const got = await cancel(stop);
+      if (got === "ended") toast.info(tr("Task đã kết thúc, không hủy"));
+      else if (got === "off") toast.info(tr("{name}: chưa nối", { name: oneLine(host) }));
+    } catch (e) {
+      toast.error(tr("Không dừng được {title}: {why}", { title: oneLine(title), why: oneLine(String(e), Infinity) }));
+    }
+    await reread(stop.hostId);
+    release(key);
+  }
   const localFailed = hosts[0]?.state === "failed";
 
   return (
@@ -255,7 +361,15 @@ export function HomeView({
         )}
         <div className="grid grid-cols-1 items-start gap-3 @3xl:grid-cols-2">
           <Section id="home-need" title={tr("Cần bạn")} dot="bg-state-waiting" empty={tr("Không có gì chờ bạn")} section={lists.need} {...shared} />
-          <Section id="home-running" title={tr("Đang chạy")} dot="bg-state-busy" empty={tr("Không có gì đang chạy")} section={lists.running} {...shared} />
+          <Section
+            id="home-running"
+            title={tr("Đang chạy")}
+            dot="bg-state-busy"
+            empty={tr("Không có gì đang chạy")}
+            section={lists.running}
+            {...shared}
+            stop={{ off, press: (row) => void press(row) }}
+          />
           {caps === "ready" || caps === "notReady" ? (
             <Stuck {...shared} onCards={setCards} />
           ) : (

@@ -3688,4 +3688,12 @@ export const en: Record<string, string> = {
   "vừa rồi": "just now",
   "Số liệu cộng dồn của lần chạy headless.": "Totals of the headless runs.",
   agent: "agents",
+  "Hủy Task": "Cancel Task",
+  "{action}: {title}": "{action}: {title}",
+  "“{title}” trên {host}.": "“{title}” on {host}.",
+  "Task sẽ bị hủy và không chạy lại được.": "The task is cancelled and cannot be run again.",
+  "Lần chạy sẽ kết thúc và các bước đang chạy được yêu cầu dừng.": "The run ends, and its running steps are asked to stop.",
+  "Các bước chưa chạy sẽ không chạy; các bước đang chạy bị hủy.": "Steps not started will not run; steps going are cancelled.",
+  "Task đã kết thúc, không hủy": "The task has ended, not cancelled",
+  "Không dừng được {title}: {why}": "Could not stop {title}: {why}",
 };

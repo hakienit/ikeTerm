@@ -1,8 +1,9 @@
 // The reads of "Trang chủ" (V3-1, IKE-372; docs/v3-home-operations-spec.md 4.5): every 10 s while Home is shown and the window is visible, for this
-// machine's host and each remote host connected now. It never connects a host and never changes anything. What the answers mean is in `home.ts`.
+// machine's host and each remote host connected now. It never connects a host. The one thing it changes: `cancel` sends the cancel of one Task, run or Plan, for one
+// press (V3-3). What the answers mean is in `home.ts`.
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { applyRead, newHost, type HomeHost } from "@/lib/home";
+import { applyRead, newHost, type HomeHost, type HostStop } from "@/lib/home";
 import { tr } from "@/lib/i18n";
 import type { RemoteHost } from "@/lib/remoteHosts";
 import type { Gate, Plan, Task } from "@/lib/tasks";
@@ -15,7 +16,13 @@ const POLL_MS = 10_000;
 const reading = new Map<string, Promise<void>>();
 
 /** This machine first, then the remote hosts in the order of Settings. */
-export function useHome(epoch: number): HomeHost[] {
+export function useHome(epoch: number): {
+  hosts: HomeHost[];
+  /** Sends one cancel. "ended": a Task no longer running; "off": a remote host not connected now. Nothing is sent for either. Rejects with the host's words. */
+  cancel: (stop: HostStop) => Promise<"sent" | "ended" | "off">;
+  /** Waits for the read of the host that is out, then reads it once more. Never rejects. */
+  reread: (hostId: string) => Promise<void>;
+} {
   const [hosts, setHosts] = useState<HomeHost[]>(() => [newHost(LOCAL_HOST, tr("Máy này"))]);
   const byId = useRef<Record<string, HomeHost>>({});
   const order = useRef<string[]>([LOCAL_HOST]);
@@ -40,22 +47,58 @@ export function useHome(epoch: number): HomeHost[] {
     publish();
   };
 
+  /** A read that starts once the one that is out, if any, has ended. */
+  async function readNext(id: string) {
+    while (reading.has(id)) await reading.get(id);
+    if (!going()) return;
+    const run = readHost(id).finally(() => reading.delete(id));
+    reading.set(
+      id,
+      run.catch(() => {}),
+    );
+    await run;
+  }
+
   /** One read of a host at a time, however long it takes. */
   async function read(id: string) {
     if (busy.current.has(id)) return;
     busy.current.add(id);
     try {
-      while (reading.has(id)) await reading.get(id);
-      if (!going()) return;
-      const run = readHost(id).finally(() => reading.delete(id));
-      reading.set(
-        id,
-        run.catch(() => {}),
-      );
-      await run;
+      await readNext(id);
     } finally {
       busy.current.delete(id);
     }
+  }
+
+  /** Asked now, not taken from the last tick: a call with the id of a host that is not connected would connect it. */
+  const connectedNow = async (id: string) => id === LOCAL_HOST || (await invoke<string[]>("hosts_connected")).includes(id);
+
+  async function reread(id: string) {
+    try {
+      // asked after the wait, with nothing between the answer and the read: a host disconnected meanwhile is not connected again
+      do {
+        while (reading.has(id)) await reading.get(id);
+        if (!going()) return;
+        // the next round falls back to `wanted` when it cannot ask who is connected: a host found off leaves it now
+        if (!(await connectedNow(id))) return void wanted.current.delete(id);
+      } while (reading.has(id));
+      await readNext(id);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  async function cancel({ kind, hostId, id }: HostStop) {
+    if (!(await connectedNow(hostId))) return "off";
+    const at = hostId === LOCAL_HOST ? {} : { hostId };
+    if (kind === "task") {
+      // a Task that has ended since the last read is not cancelled
+      const running = await invoke<Task[]>("task_list", { ...at, observed: "running", limit: 200 });
+      if (!running.some((t) => t.id === id && t.observed === "running")) return "ended";
+      await invoke("task_cancel", { ...at, id });
+    } else if (kind === "run") await invoke("wfrun_cancel", { ...at, id });
+    else await invoke("plan_cancel", { ...at, id });
+    return "sent";
   }
 
   async function readHost(id: string) {
@@ -144,5 +187,5 @@ export function useHome(epoch: number): HomeHost[] {
     POLL_MS,
   );
 
-  return hosts;
+  return { hosts, cancel, reread };
 }

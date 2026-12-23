@@ -419,9 +419,15 @@ export default function App() {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   }
 
-  /** Esc interrupts the turn that Claude Code is on and keeps the tab and the session. ponytail: background commands it started keep running. Kill the process tree if people need that. */
-  function stopAgent(id: string) {
-    invoke("pty_write", { id, data: "\x1b" }).catch((e) => setError(String(e)));
+  /** Esc interrupts the turn that Claude Code is on and keeps the tab and the session. ponytail: background commands it started keep running. Kill the process tree if people need that. Answers whether the terminal took it. */
+  function stopAgent(id: string): Promise<boolean> {
+    return invoke("pty_write", { id, data: "\x1b" }).then(
+      () => true,
+      (e) => {
+        setError(String(e));
+        return false;
+      },
+    );
   }
 
   /** The host was lost and is connected again: every tab starts again, Claude tabs resuming their session, as the Reopen button does. */
@@ -1492,6 +1498,7 @@ export default function App() {
                   requests={apiRequests.pending}
                   requestReads={apiRequests.reads}
                   repoOf={(cwd) => repoOfCwd(cwd, recent, worktrees)}
+                  onStop={stopAgent}
                   onTab={selectTab}
                   onMonitor={() => !monitorOpen && toggleMonitor()}
                   onOpen={(target) => {

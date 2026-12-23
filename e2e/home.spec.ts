@@ -1743,3 +1743,548 @@ test("AC95: in English the line about a failed activity read is English", async 
   await expect(hostLine(page, "local")).not.toContainText("đọc thiếu");
   await expect(hostLine(page, "local")).not.toContainText("Máy này");
 });
+
+// ---- V3-3 (IKE-376), docs/v3-home-operations-spec.md 4C.4: stopping from Trang chủ (AC76 to AC85, AC95; D3 to D5 of 4C.9). What may be stopped and what the question says case
+// by case is `home.check.ts`'s. A test that must not let a 10 s round do the work of the press freezes the page's clock.
+
+const stopBtn = (page: Page, id: string) => row(page, id).getByRole("button", { name: /^(Dừng agent|Hủy Task|Hủy lần chạy|Hủy Plan): / });
+const question = (page: Page) => page.locator("[data-confirm]");
+const answer = (page: Page, word: string) => question(page).getByRole("button", { name: word, exact: true });
+const cancels = async (page: Page, from = 0) => (await since(page, from, /^(task_cancel|wfrun_cancel|plan_cancel)$/)).map((c) => [c.cmd, c.args]);
+/** The Esc presses sent to terminals, as the tab ids. */
+const escs = async (page: Page, from: number) => (await since(page, from, "pty_write")).filter((c) => c.args.data === "\x1b").map((c) => c.args.id);
+const runningHeading = (page: Page) => section(page, "running").getByRole("heading", { name: "Đang chạy" });
+const freeze = (page: Page) => page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+
+/** One running row of each kind: a Task, a run and a Plan of this machine, and a Task of `h1` with the same id as this machine's. */
+const kinds = (over: Record<string, unknown> = {}) =>
+  world({
+    hosts: [H1],
+    wfRuns: [run("wr-a", "Lần chạy A")],
+    plans: { local: [plan("pl-a", "tk-pl", "running")] },
+    hostTasks: [live("tk-a", "Viết test"), task("tk-pl", "Kế hoạch A"), live("tk-root-wr-a", "Gốc")],
+    remote: { h1: onHost({ tasks: [live("tk-a", "Chạy ở máy build")] }) },
+    ...over,
+  });
+/** Row, the button's words, the title and host in the question, what it costs, the one command. */
+const STOPS = [
+  ["task-local-tk-a", "Hủy Task", "“Viết test” trên Máy này.", "Task sẽ bị hủy và không chạy lại được.", "task_cancel", { id: "tk-a" }],
+  [
+    "run-local-wr-a",
+    "Hủy lần chạy",
+    "“Lần chạy A” trên Máy này.",
+    "Lần chạy sẽ kết thúc và các bước đang chạy được yêu cầu dừng.",
+    "wfrun_cancel",
+    { id: "wr-a" },
+  ],
+  ["plan-local-pl-a", "Hủy Plan", "“Kế hoạch A” trên Máy này.", "Các bước chưa chạy sẽ không chạy; các bước đang chạy bị hủy.", "plan_cancel", { id: "pl-a" }],
+  ["task-h1-tk-a", "Hủy Task", "“Chạy ở máy build” trên build-01.", "Task sẽ bị hủy và không chạy lại được.", "task_cancel", { hostId: "h1", id: "tk-a" }],
+] as const;
+/** Presses the stop button of `id` and answers yes. */
+async function confirmStop(page: Page, id: string, word: string) {
+  await stopBtn(page, id).click();
+  await answer(page, word).click();
+}
+
+test("AC76: each running row has one stop button by its kind; no row that waits or has finished has one, and a tab at a permission prompt has none", async ({
+  page,
+}) => {
+  await boot(
+    page,
+    kinds({
+      agents: { 4000: agent("busy", "write docs"), 4001: asking("fix login") },
+      wfRuns: [run("wr-a", "Lần chạy A"), manualRun("wr-m", "Chờ người")],
+      hostTasks: [
+        live("tk-a", "Viết test"),
+        task("tk-pl", "Kế hoạch A"),
+        live("tk-root-wr-a", "Gốc"),
+        task("tk-ok", "Đã xong"),
+        task("tk-bad", "Đã lỗi", { observed: "failed" }),
+      ],
+      wfGates: [gate("gt-1", "tk-ok")],
+    }),
+  );
+  const busy = await claudeTab(page);
+  const ask = await claudeTab(page);
+  await openHome(page);
+  const stops: [string, string][] = [
+    [`tab-${busy}`, "Dừng agent: write docs"],
+    ["task-local-tk-a", "Hủy Task: Viết test"],
+    ["run-local-wr-a", "Hủy lần chạy: Lần chạy A"],
+    ["plan-local-pl-a", "Hủy Plan: Kế hoạch A"],
+    ["task-h1-tk-a", "Hủy Task: Chạy ở máy build"],
+  ];
+  const running = section(page, "running");
+  await expect(rows(running)).toHaveCount(stops.length);
+  for (const [id, label] of stops) {
+    await expect(row(page, id).getByRole("button")).toHaveCount(2);
+    await expect(stopBtn(page, id)).toHaveAccessibleName(label);
+  }
+  // the tab that asks for permission is under Cần bạn: "Mở" alone
+  await expect(section(page, "need").getByTestId(`home-row-tab-${ask}`).getByRole("button")).toHaveCount(1);
+  for (const s of ["need", "done"] as const) {
+    await expect(rows(section(page, s)).first()).toBeVisible();
+    await expect(section(page, s).getByRole("button", { name: /^(Dừng agent|Hủy)/ })).toHaveCount(0);
+  }
+  // a narrow window: nothing is hidden
+  await page.setViewportSize({ width: 700, height: 800 });
+  for (const [id] of stops) {
+    for (const button of [openButton(row(page, id)), stopBtn(page, id)]) {
+      await button.scrollIntoViewIfNeeded();
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+  }
+});
+
+test("AC77: Dừng agent sends one Esc with no question, keeps the tab, and is off for 5 seconds, also on Trang chủ opened again", async ({ page }) => {
+  await boot(page, world({ agents: { 4000: agent("busy", "write docs") } }));
+  const tab = await claudeTab(page);
+  await openHome(page);
+  const stop = stopBtn(page, `tab-${tab}`);
+  await expect(stop).toBeEnabled();
+  await freeze(page);
+  const from = await mark(page);
+  await stop.click();
+  await expect(page.getByText("Đã dừng write docs")).toBeVisible();
+  await expect(question(page)).toHaveCount(0);
+  await expect(stop).toBeDisabled();
+  await viewButton(page, "Terminal").click();
+  await openHome(page);
+  await expect(stop).toBeDisabled();
+  await stop.evaluate((b: HTMLElement) => b.click());
+  await page.clock.runFor(4_000);
+  await expect(stop).toBeDisabled();
+  await page.clock.runFor(1_500);
+  await expect(stop).toBeEnabled();
+  expect(await escs(page, from)).toEqual([tab]);
+  expect(await since(page, from, "pty_kill")).toEqual([]);
+  await expect(page.getByRole("button", { name: "Tiếp tục" })).toHaveCount(0);
+  // the row leaves once the agent is no longer busy, also with a background command that goes on
+  await setFake(page, { agents: { 4000: agent("shell", "write docs") } } as unknown as Fake);
+  await page.clock.runFor(4_000);
+  await expect(row(page, `tab-${tab}`)).toHaveCount(0);
+});
+
+test("AC77: when the terminal does not take the Esc, the error shows and nothing says it stopped", async ({ page }) => {
+  await boot(page, world({ agents: { 4000: agent("busy", "write docs") } }));
+  const tab = await claudeTab(page);
+  await openHome(page);
+  await expect(stopBtn(page, `tab-${tab}`)).toBeEnabled();
+  await setFake(page, { hostFault: { local: { pty_write: { error: "terminal gone" } } } } as unknown as Fake);
+  await stopBtn(page, `tab-${tab}`).click();
+  await expect(page.getByText("terminal gone")).toBeVisible();
+  await expect(page.getByText("Đã dừng write docs")).toHaveCount(0);
+});
+
+for (const [id, word, what, cost] of STOPS) {
+  test(`AC78, AC79, AC85: the question of ${id} names the title and the host; Không, Enter, Esc and a click outside send nothing and give the focus back`, async ({
+    page,
+  }) => {
+    await start(page, kinds());
+    await expect(stopBtn(page, id)).toBeVisible();
+    const from = await mark(page);
+    for (const close of ["Không", "Enter", "Escape", "outside"]) {
+      await stopBtn(page, id).click();
+      await expect(page.getByRole("dialog", { name: word })).toBeVisible();
+      expect(await question(page).locator('[data-slot="dialog-description"]').textContent()).toBe(`${what}\n${cost}`);
+      await expect(question(page).getByRole("button")).toHaveText(["Không", word]);
+      await expect(answer(page, "Không")).toBeFocused();
+      if (close === "Không") await answer(page, "Không").click();
+      else if (close === "outside") await page.mouse.click(5, 5);
+      else await page.keyboard.press(close);
+      await expect(question(page)).toHaveCount(0);
+      await expect(stopBtn(page, id)).toBeFocused();
+      await expect(stopBtn(page, id)).toBeEnabled();
+    }
+    expect(await cancels(page, from)).toEqual([]);
+  });
+}
+
+test("AC78: a title with line breaks and control characters is one line of at most 120 characters in the question", async ({ page }) => {
+  const title = `Sửa lỗi\n\r\n\t\u0007\u202E\u200Bđăng nhập\u2028${"x".repeat(200)}`;
+  await start(page, world({ hostTasks: [live("tk-a", title)] }));
+  await stopBtn(page, "task-local-tk-a").click();
+  const said = await question(page).locator('[data-slot="dialog-description"]').textContent();
+  expect(said).toBe(`“Sửa lỗi đăng nhập ${"x".repeat(102)}…” trên Máy này.\nTask sẽ bị hủy và không chạy lại được.`);
+});
+
+for (const [id, word, , , cmd, args] of STOPS) {
+  test(`AC80, AC83: yes on ${id} sends one ${cmd} with the id and host of the row, and the row is gone without waiting for the next round`, async ({
+    page,
+  }) => {
+    await start(page, kinds());
+    await expect(stopBtn(page, id)).toBeVisible();
+    await freeze(page);
+    const from = await mark(page);
+    await confirmStop(page, id, word);
+    // the clock does not move: only the read that follows the answer can take the row away
+    await expect(section(page, "running").getByTestId(`home-row-${id}`)).toHaveCount(0);
+    expect(await cancels(page, from)).toEqual([[cmd, args]]);
+    // a Task is read again, running ones only, before its cancel
+    if (cmd === "task_cancel") {
+      const first = (await since(page, from, /^(task_list|task_cancel)$/))[0];
+      expect([first.cmd, first.args]).toEqual(["task_list", { ...("hostId" in args ? { hostId: args.hostId } : {}), observed: "running", limit: 200 }]);
+    }
+  });
+}
+
+test("AC80, AC83: the button is off while the cancel is out and until the read after it ends", async ({ page }) => {
+  await start(page, kinds({ hostFault: {} }));
+  const stop = stopBtn(page, "run-local-wr-a");
+  await expect(stop).toBeVisible();
+  await freeze(page);
+  await setFake(page, { hostFault: { local: { wfrun_cancel: { delayMs: 2_000 }, wfrun_list: { delayMs: 3_000 } } } } as unknown as Fake);
+  const from = await mark(page);
+  await confirmStop(page, "run-local-wr-a", "Hủy lần chạy");
+  await expect.poll(async () => (await cancels(page, from)).length).toBe(1);
+  await expect(stop).toBeDisabled();
+  await page.clock.runFor(2_100);
+  // answered, and the read after it is out
+  await expect(stop).toBeDisabled();
+  await setFake(page, { hostFault: {} } as unknown as Fake);
+  await page.clock.runFor(20_000);
+  await expect(row(page, "run-local-wr-a")).toHaveCount(0);
+  expect((await cancels(page, from)).length).toBe(1);
+});
+
+test("AC83: a read already out when the cancel answers is waited for, and one more read of the host starts when it ends", async ({ page }) => {
+  await start(page, kinds());
+  await expect(stopBtn(page, "run-local-wr-a")).toBeVisible();
+  await freeze(page);
+  await setFake(page, { hostFault: { local: { plan_list: { delayMs: 25_000 } } } } as unknown as Fake);
+  const held = await mark(page);
+  // to the start of the next round, in small steps: its `plan_list` stays out for 25 s
+  for (let i = 0; i < 40 && !(await since(page, held, "plan_list")).length; i++) await page.clock.runFor(500);
+  expect((await since(page, held, "plan_list")).length).toBeGreaterThan(0);
+  await setFake(page, { hostFault: {} } as unknown as Fake);
+  await confirmStop(page, "run-local-wr-a", "Hủy lần chạy");
+  await expect.poll(async () => (await cancels(page, held)).length).toBe(1);
+  const after = await mark(page);
+  await expect(stopBtn(page, "run-local-wr-a")).toBeDisabled();
+  expect(await since(page, after, "wfrun_list")).toEqual([]);
+  // past the held read, before the round after it
+  await page.clock.runFor(25_500);
+  await expect(row(page, "run-local-wr-a")).toHaveCount(0);
+  expect((await since(page, after, "wfrun_list")).length).toBeGreaterThan(0);
+});
+
+test("AC80: two presses before the page draws again make one question; yes pressed twice sends one command", async ({ page }) => {
+  await start(page, kinds());
+  const stop = stopBtn(page, "task-local-tk-a");
+  await expect(stop).toBeVisible();
+  const from = await mark(page);
+  await stop.evaluate((b: HTMLElement) => (b.click(), b.click()));
+  await expect(question(page)).toHaveCount(1);
+  await answer(page, "Hủy Task").evaluate((b: HTMLElement) => (b.click(), b.click()));
+  await expect(row(page, "task-local-tk-a")).toHaveCount(0);
+  await tick(page);
+  expect(await cancels(page, from)).toEqual([["task_cancel", { id: "tk-a" }]]);
+});
+
+test("AC77: a double press of Dừng agent, and Enter held down on it, send one Esc", async ({ page }) => {
+  await boot(page, world({ agents: { 4000: agent("busy", "write docs"), 4001: agent("busy", "csv job") } }));
+  const one = await claudeTab(page);
+  const two = await claudeTab(page);
+  await openHome(page);
+  await expect(stopBtn(page, `tab-${two}`)).toBeEnabled();
+  let from = await mark(page);
+  await stopBtn(page, `tab-${one}`).evaluate((b: HTMLElement) => (b.click(), b.click()));
+  await expect(stopBtn(page, `tab-${one}`)).toBeDisabled();
+  expect(await escs(page, from)).toEqual([one]);
+  from = await mark(page);
+  await stopBtn(page, `tab-${two}`).focus();
+  // a key held down: each further `down` is a repeat
+  for (let i = 0; i < 6; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(stopBtn(page, `tab-${two}`)).toBeDisabled();
+  expect(await escs(page, from)).toEqual([two]);
+});
+
+test("AC79, AC80: Enter held down on a stop button cancels nothing; held on yes it sends one command", async ({ page }) => {
+  await start(page, kinds());
+  const stop = stopBtn(page, "run-local-wr-a");
+  await expect(stop).toBeVisible();
+  const from = await mark(page);
+  // how many times a question is put on screen
+  await page.evaluate(() => {
+    (window as any).__asked = 0;
+    new MutationObserver((list) => {
+      for (const m of list)
+        for (const n of m.addedNodes) if (n instanceof Element && (n.matches("[data-confirm]") || n.querySelector("[data-confirm]"))) (window as any).__asked++;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const asked = () => page.evaluate(() => (window as any).__asked as number);
+  await stop.focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  expect(await asked()).toBe(1);
+  expect(await cancels(page, from)).toEqual([]);
+  if (await question(page).count()) await page.keyboard.press("Escape");
+  await expect(question(page)).toHaveCount(0);
+  await stop.click();
+  await answer(page, "Hủy lần chạy").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(row(page, "run-local-wr-a")).toHaveCount(0);
+  await tick(page);
+  expect(await cancels(page, from)).toEqual([["wfrun_cancel", { id: "wr-a" }]]);
+});
+
+test("AC80, AC82, AC85: a run that left while the question was open is cancelled by the id of the press; the host's words show and no other row is touched", async ({
+  page,
+}) => {
+  await start(page, kinds());
+  await expect(stopBtn(page, "run-local-wr-a")).toBeVisible();
+  const from = await mark(page);
+  await stopBtn(page, "run-local-wr-a").click();
+  // under the open question the run ends and another one takes its place
+  await setFake(page, { wfRuns: [run("wr-new", "Mới hơn"), run("wr-a", "Lần chạy A", { state: "done", endedAt: ago(0) })] } as unknown as Fake);
+  await tick(page);
+  await expect(page.getByTestId("home-row-run-local-wr-new")).toHaveCount(1);
+  expect(await question(page).locator('[data-slot="dialog-description"]').textContent()).toContain("“Lần chạy A” trên Máy này.");
+  await answer(page, "Hủy lần chạy").click();
+  await expect(page.getByText("Không dừng được Lần chạy A: run wr-a has ended already (done)")).toBeVisible();
+  expect(await cancels(page, from)).toEqual([["wfrun_cancel", { id: "wr-a" }]]);
+  await expect(stopBtn(page, "run-local-wr-new")).toBeEnabled();
+  await expect(runningHeading(page)).toBeFocused();
+});
+
+test("AC81: a Task that ended while the question was open is not cancelled, and the app says so", async ({ page }) => {
+  await start(page, kinds());
+  await expect(stopBtn(page, "task-local-tk-a")).toBeVisible();
+  const from = await mark(page);
+  await stopBtn(page, "task-local-tk-a").click();
+  await setFake(page, { hostTasks: [task("tk-a", "Viết test")] } as unknown as Fake);
+  await answer(page, "Hủy Task").click();
+  await expect(page.getByText("Task đã kết thúc, không hủy")).toBeVisible();
+  expect(await cancels(page, from)).toEqual([]);
+  await expect(section(page, "running").getByTestId("home-row-task-local-tk-a")).toHaveCount(0);
+});
+
+test("AC81: when the read before the cancel fails nothing is sent and the error shows", async ({ page }) => {
+  await start(page, kinds());
+  await expect(stopBtn(page, "task-local-tk-a")).toBeVisible();
+  const from = await mark(page);
+  await stopBtn(page, "task-local-tk-a").click();
+  await setFake(page, { hostFault: { local: { task_list: { error: "hết thời gian chờ" } } } } as unknown as Fake);
+  await answer(page, "Hủy Task").click();
+  await expect(page.getByText("Không dừng được Viết test: hết thời gian chờ")).toBeVisible();
+  expect(await cancels(page, from)).toEqual([]);
+});
+
+test("AC82, AC85: a refused stop shows the host's words, and the row that is still there keeps its button and the focus", async ({ page }) => {
+  const words = "Task này đã kết thúc thành công nên không hủy được";
+  await start(page, kinds({ cancelError: words }));
+  const stop = stopBtn(page, "task-local-tk-a");
+  await expect(stop).toBeVisible();
+  const from = await mark(page);
+  await confirmStop(page, "task-local-tk-a", "Hủy Task");
+  await expect(page.getByText(`Không dừng được Viết test: ${words}`)).toBeVisible();
+  expect((await cancels(page, from)).length).toBe(1);
+  await expect(stop).toBeEnabled();
+  await expect(stop).toBeFocused();
+});
+
+test("AC80: a remote host disconnected while the question was open gets nothing, and Trang chủ does not connect it", async ({ page }) => {
+  await start(page, kinds());
+  await expect(stopBtn(page, "task-h1-tk-a")).toBeVisible();
+  await freeze(page);
+  await stopBtn(page, "task-h1-tk-a").click();
+  await setFake(page, { hostConn: { h1: { state: "disconnected" } } } as unknown as Fake);
+  const from = await mark(page);
+  await answer(page, "Hủy Task").click();
+  await expect(page.getByText("build-01: chưa nối")).toBeVisible();
+  await tick(page);
+  expect((await since(page, from, /.*/)).filter((c) => c.args?.hostId === "h1" || c.cmd === "host_connect").map((c) => c.cmd)).toEqual([]);
+});
+
+test("AC84: the rows of a host whose last read failed have no stop button", async ({ page }) => {
+  await start(page, kinds());
+  await expect(stopBtn(page, "task-h1-tk-a")).toBeVisible();
+  await setFake(page, { hostFault: { h1: { task_list: { error: "hết thời gian chờ" } } } } as unknown as Fake);
+  await tick(page);
+  await expect(hostLine(page, "h1")).toContainText("hết thời gian chờ");
+  await expect(row(page, "task-h1-tk-a")).toBeVisible();
+  await expect(stopBtn(page, "task-h1-tk-a")).toHaveCount(0);
+  await expect(stopBtn(page, "task-local-tk-a")).toBeVisible();
+});
+
+test("AC85: with the keyboard alone each stop button is reached and pressed, and after the row has gone the focus is on Đang chạy", async ({ page }) => {
+  await boot(page, kinds({ agents: { 4000: agent("busy", "write docs") } }));
+  const tab = await claudeTab(page);
+  await openHome(page);
+  await expect(stopBtn(page, "task-h1-tk-a")).toBeVisible();
+  for (const id of [`tab-${tab}`, "task-local-tk-a", "run-local-wr-a", "plan-local-pl-a", "task-h1-tk-a"]) {
+    await openButton(row(page, id)).focus();
+    await page.keyboard.press("Tab");
+    await expect(stopBtn(page, id)).toBeFocused();
+  }
+  let from = await mark(page);
+  await openButton(row(page, `tab-${tab}`)).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(stopBtn(page, `tab-${tab}`)).toBeDisabled();
+  expect(await escs(page, from)).toEqual([tab]);
+  from = await mark(page);
+  await openButton(row(page, "run-local-wr-a")).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(answer(page, "Không")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(answer(page, "Hủy lần chạy")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row(page, "run-local-wr-a")).toHaveCount(0);
+  await expect(runningHeading(page)).toBeFocused();
+  expect(await cancels(page, from)).toEqual([["wfrun_cancel", { id: "wr-a" }]]);
+});
+
+test("AC85: a focus the user moved while the cancel was out is left alone", async ({ page }) => {
+  await start(page, kinds());
+  await expect(stopBtn(page, "run-local-wr-a")).toBeVisible();
+  await setFake(page, { hostFault: { local: { wfrun_cancel: { delayMs: 2_000 } } } } as unknown as Fake);
+  await confirmStop(page, "run-local-wr-a", "Hủy lần chạy");
+  const other = openButton(row(page, "plan-local-pl-a"));
+  await expect(question(page)).toHaveCount(0);
+  await other.focus();
+  await page.clock.runFor(3_000);
+  await expect(row(page, "run-local-wr-a")).toHaveCount(0);
+  await expect(other).toBeFocused();
+});
+
+test("AC95: in English the stop buttons and the question are English", async ({ page }) => {
+  const t = (key: string) => (en as Record<string, string>)[key] ?? key;
+  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  await boot(page, kinds());
+  await page
+    .getByRole("group", { name: t("Chế độ xem") })
+    .getByRole("button", { name: t("Trang chủ"), exact: true })
+    .click();
+  for (const [id, label] of [
+    ["task-local-tk-a", "Cancel Task: Viết test"],
+    ["run-local-wr-a", "Cancel run: Lần chạy A"],
+    ["plan-local-pl-a", "Cancel Plan: Kế hoạch A"],
+  ])
+    await expect(row(page, id).getByRole("button", { name: label, exact: true })).toBeVisible();
+  await row(page, "task-local-tk-a").getByRole("button", { name: "Cancel Task: Viết test", exact: true }).click();
+  expect(await question(page).locator('[data-slot="dialog-description"]').textContent()).toBe(
+    "“Viết test” on This machine.\nThe task is cancelled and cannot be run again.",
+  );
+  await expect(question(page).getByRole("button")).toHaveText([t("Không"), "Cancel Task"]);
+});
+
+test("AC77, AC85: after the 5 seconds a button pressed with the mouse does not take the focus; one pressed with the keyboard takes it back without scrolling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await boot(page, world({ agents: { 4000: agent("busy", "write docs") }, hostTasks: Array.from({ length: 20 }, (_, i) => live(`tk-${i}`, `Chạy ${i}`)) }));
+  const tab = await claudeTab(page);
+  await openHome(page);
+  const stop = stopBtn(page, `tab-${tab}`);
+  await expect(stop).toBeEnabled();
+  await expect(row(page, "task-local-tk-19")).toBeAttached();
+  await freeze(page);
+  await openButton(row(page, "task-local-tk-0")).focus();
+  await stop.click();
+  await expect(stop).toBeDisabled();
+  await page.clock.runFor(5_500);
+  await expect(stop).toBeEnabled();
+  await expect(stop).not.toBeFocused();
+
+  await openButton(row(page, `tab-${tab}`)).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(stop).toBeDisabled();
+  // the owner reads further down while the button is off
+  const top = await home(page).evaluate((h) => ((h.scrollTop = h.scrollHeight), h.scrollTop));
+  expect(top).toBeGreaterThan(0);
+  await page.clock.runFor(5_500);
+  await expect(stop).toBeFocused();
+  expect(await home(page).evaluate((h) => h.scrollTop)).toBe(top);
+
+  // pressed with the keyboard, then Trang chủ left and opened again: the focus is not taken
+  await openButton(row(page, `tab-${tab}`)).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(stop).toBeDisabled();
+  await viewButton(page, "Terminal").click();
+  await openHome(page);
+  await expect(stop).toBeDisabled();
+  await page.clock.runFor(5_500);
+  await expect(stop).toBeEnabled();
+  await expect(stop).not.toBeFocused();
+});
+
+test("AC80, AC83: two stops on one host: each row stays off until the read after its own cancel ends", async ({ page }) => {
+  await start(page, kinds({ cancelError: "host từ chối" }));
+  const other = stopBtn(page, "task-local-tk-a");
+  await expect(other).toBeVisible();
+  await freeze(page);
+  // reads take 4 s; the cancel of the Task answers, refused, after 2 s, so while the read after the run's cancel is out
+  await setFake(page, { hostFault: { local: { gate_list: { delayMs: 4_000 }, task_cancel: { delayMs: 2_000 } } } } as unknown as Fake);
+  const from = await mark(page);
+  await confirmStop(page, "run-local-wr-a", "Hủy lần chạy");
+  await expect.poll(async () => (await cancels(page, from)).length).toBe(1);
+  await confirmStop(page, "task-local-tk-a", "Hủy Task");
+  await expect.poll(async () => (await cancels(page, from)).length).toBe(2);
+  await page.clock.runFor(5_000);
+  // the first read has ended: the run has gone, the Task's row waits for the read after its own answer
+  await expect(row(page, "run-local-wr-a")).toHaveCount(0);
+  await expect(other).toBeDisabled();
+  await setFake(page, { hostFault: {} } as unknown as Fake);
+  await page.clock.runFor(20_000);
+  await expect(other).toBeEnabled();
+});
+
+test("AC80: a remote host disconnected while the read after a stop waits is not read, so not connected again", async ({ page }) => {
+  await start(page, kinds());
+  await expect(stopBtn(page, "task-h1-tk-a")).toBeVisible();
+  await freeze(page);
+  await setFake(page, { hostFault: { h1: { gate_list: { delayMs: 8_000 } } } } as unknown as Fake);
+  const held = await mark(page);
+  const h1Since = async (from: number) => (await since(page, from, /.*/)).filter((c) => c.args?.hostId === "h1" || c.cmd === "host_connect").map((c) => c.cmd);
+  // to the start of the next round: its read of `h1` stays out for 8 s, less than a round
+  for (let i = 0; i < 40 && !(await h1Since(held)).length; i++) await page.clock.runFor(500);
+  expect(await h1Since(held)).toContain("gate_list");
+  await setFake(page, { hostFault: {} } as unknown as Fake);
+  const press = await mark(page);
+  await confirmStop(page, "task-h1-tk-a", "Hủy Task");
+  await expect.poll(async () => (await cancels(page, press)).length).toBe(1);
+  await setFake(page, { hostConn: { h1: { state: "disconnected" } } } as unknown as Fake);
+  const gone = await mark(page);
+  // past the held read, before the next round would take `h1` off the list
+  await page.clock.runFor(8_500);
+  expect(await h1Since(gone)).toEqual([]);
+});
+
+test("AC80: a remote host found disconnected by a stop is not read by the next round when that round cannot ask which hosts are connected", async ({
+  page,
+}) => {
+  await start(page, kinds());
+  const stop = stopBtn(page, "task-h1-tk-a");
+  await expect(stop).toBeVisible();
+  await freeze(page);
+  await stop.click();
+  await setFake(page, { hostConn: { h1: { state: "disconnected" } } } as unknown as Fake);
+  await answer(page, "Hủy Task").click();
+  await expect(page.getByText("build-01: chưa nối")).toBeVisible();
+  // the read after the stop has ended
+  await expect(stop).toBeEnabled();
+  await setFake(page, { hostFault: { local: { hosts_connected: { error: "không hỏi được" } } } } as unknown as Fake);
+  const from = await mark(page);
+  await tick(page);
+  const reads = await since(page, from, HOME_READS);
+  // the round ran: this machine was read
+  expect(reads.filter((c) => !c.args?.hostId).length).toBeGreaterThan(0);
+  expect(reads.filter((c) => c.args?.hostId === "h1").map((c) => c.cmd)).toEqual([]);
+});
+
+test("AC82: a refusal with line breaks and bidirectional characters is one line in the toast, whole", async ({ page }) => {
+  const tail = "và phần cuối ".repeat(20);
+  await start(page, kinds({ cancelError: `Dòng một\nDòng hai\r\n\u202Eđảo ngược\u2066 ${tail}hết` }));
+  await expect(stopBtn(page, "task-local-tk-a")).toBeVisible();
+  await confirmStop(page, "task-local-tk-a", "Hủy Task");
+  const said = page.getByRole("alert").filter({ hasText: "Không dừng được" }).locator("p");
+  await expect(said).toBeVisible();
+  expect(await said.textContent()).toBe(`Không dừng được Viết test: Dòng một Dòng hai đảo ngược ${tail}hết`);
+  expect(await said.evaluate((p) => p.scrollHeight - p.clientHeight)).toBeLessThanOrEqual(1);
+});

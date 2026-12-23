@@ -2806,7 +2806,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (!task) throw `no task ${a.id}`;
         return { task, executions: state.executions?.[`${a.hostId ?? "local"}/${a.id}`] ?? [] };
       },
-      wfrun_get: (a) => (runsOf(a) ?? []).find((r: any) => r.id === a.id),
+      wfrun_get: (a) => clone((runsOf(a) ?? []).find((r: any) => r.id === a.id)),
       wfrun_start: (a) => {
         if (state.wfrunError && !state.wfrunLost) throw state.wfrunError;
         // V1-5: a start that carries a Việc id is checked as the host does (when `viec.hostRules`), makes a root Lượt giao of its own and links it
@@ -2970,7 +2970,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         (state.plans?.[a.hostId ?? "local"] ?? [])
           .filter((p: any) => (a.task === undefined || p.taskId === a.task) && (!a.state || p.state === a.state))
           .map((p: any) => ({ ...p, steps: undefined })),
-      plan_get: (a) => (state.plans?.[a.hostId ?? "local"] ?? []).find((p: any) => p.id === a.id),
+      plan_get: (a) => clone((state.plans?.[a.hostId ?? "local"] ?? []).find((p: any) => p.id === a.id)),
       plan_propose: () => ({ id: "ex-plan" }),
       plan_decide: (a) => {
         const p = (state.plans?.[a.hostId ?? "local"] ?? []).find((x: any) => x.id === a.id);

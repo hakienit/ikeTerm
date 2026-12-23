@@ -4,7 +4,7 @@ import { callsTo, stagePushGate, type Fake } from "./mock";
 import { card, hostRole } from "./org";
 
 /**
- * Not a test: IKE-238. The frames of Trang chủ (V3-1, flows H1 to H5 of docs/agents-view.html; H6 and H7 have no screen of
+ * Not a test: IKE-238. The frames of Trang chủ (V3-1, flows H1 to H5 and H8 of docs/agents-view.html; H6 and H7 have no screen of
  * their own). Mock data only. Run: `CAPTURE=1 rtk proxy npx playwright test capture-design-home --workers=1`.
  */
 test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/design/frames");
@@ -50,15 +50,20 @@ async function open(page: Page, fake: Record<string, unknown>) {
   return page.getByTestId("home");
 }
 
-// flow H2 names every kind of row that can wait: a tab, a gate, a manual stage, a failed push, a Plan, a proposal
-test("agents.home", async ({ page }) => {
+/** Trang chủ with every kind of row that can wait; the running run of this machine has its Việc and an agent going in it (V3-3). */
+async function openFull(page: Page) {
   await bootApp(page, {
     hostWorkflows: true,
     wfWorkflows: [],
     hosts: [host("h1", "build-01")],
     agents: { 4000: { status: "waiting", waitingFor: "permission prompt", sessionId: "s", name: "Fix the date filter" } },
-    hostTasks: [task("tk-g", "Release the patch"), task("tk-t", "Update the docs"), task("tk-r", "Write tests", { observed: "running" })],
-    wfRuns: [run("wr-m", "Check the translation", {}, true), run("wr-p", "Fix the login page")],
+    hostTasks: [
+      task("tk-g", "Release the patch"),
+      task("tk-t", "Update the docs"),
+      task("tk-r", "Write tests", { observed: "running" }),
+      task("tk-root-wr-l", "Login review", { observed: "running", repo: null }),
+    ],
+    wfRuns: [run("wr-m", "Check the translation", {}, true), run("wr-p", "Fix the login page"), run("wr-l", "Review the login flow")],
     wfGates: [
       { id: "gt-r", taskId: "tk-g", kind: "before_run", state: "pending", execution: null, createdAt: ago(6), decidedAt: null, decidedBy: null },
       stagePushGate({ taskId: "tk-root-wr-p", run: "wr-p", stage: "wr-p-s1", state: "approved", createdAt: ago(15) }, { error: "remote rejected" }),
@@ -78,17 +83,17 @@ test("agents.home", async ({ page }) => {
     viec: {
       cards: [
         card("wi-1", "doing", { title: "Change the default port", blocked: true, blockedReason: "waits for VIEC-39" }),
-        // V3-3: the Việc of the running Task's row
+        // V3-3: the Việc of the running run's row
         {
-          ...card("wi-2", "doing", { key: "VIEC-42", title: "Write tests" }),
-          newest: { task: "tk-r", state: "running", createdAt: ago(12), execution: null, run: null },
+          ...card("wi-2", "doing", { key: "VIEC-42", title: "Review the login flow" }),
+          newest: { task: "tk-root-wr-l", state: "running", createdAt: ago(12), execution: null, run: null },
           linked: 1,
         },
       ],
     },
     hostRoles: [hostRole("po")],
     agentActivity: {
-      agents: [{ role: "po", now: "running", going: [{ execution: "ex-1", task: "tk-r", startedAt: ago(12), state: "running" }] }],
+      agents: [{ role: "po", now: "running", going: [{ execution: "ex-1", task: "tk-l1", run: "wr-l", startedAt: ago(12), state: "running" }] }],
     },
   } as Fake);
   await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+t`);
@@ -103,14 +108,29 @@ test("agents.home", async ({ page }) => {
   await expect(home.getByTestId("home-row-viec-wi-1")).toBeVisible();
   for (const id of ["gate-local-gt-r", "request-local-rq-1", "plan-h1-pl-1", "run-local-wr-p"]) await expect(home.getByTestId(`home-row-${id}`)).toBeVisible();
   await expect(home.getByTestId("home-need").locator('[data-testid^="home-row-tab-"]')).toHaveCount(1);
-  const running = home.getByTestId("home-row-task-local-tk-r");
+  const running = home.getByTestId("home-row-run-local-wr-l");
   await expect(running.getByTestId("home-viec")).toHaveText("VIEC-42");
   await expect(running.getByTestId("home-agents")).toContainText("Product Owner");
+  return home;
+}
+
+// flow H2 names every kind of row that can wait: a tab, a gate, a manual stage, a failed push, a Plan, a proposal
+test("agents.home", async ({ page }) => {
+  const home = await openFull(page);
   await saveFrame(page, "agents.home", {
     H1: home.getByTestId("home-need"),
     H2: home.getByTestId("home-row-run-local-wr-m"),
-    H3: home.getByTestId("home-row-run-h1-wr-n"),
+    H3: home.getByTestId("home-row-run-local-wr-l"),
   });
+});
+
+// flow H8: the question before a cancel
+test("agents.home.stop", async ({ page }) => {
+  const home = await openFull(page);
+  await home.getByTestId("home-row-run-local-wr-l").locator("button").nth(1).click();
+  await expect(page.locator("[data-confirm]")).toBeVisible();
+  await page.mouse.move(1, 1);
+  await saveFrame(page, "agents.home.stop", { H8: page.locator("[data-confirm]") });
 });
 
 test("agents.home.hosts", async ({ page }) => {

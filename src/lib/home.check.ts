@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types src/lib/home.check.ts
 // @ts-expect-error The project has no @types/node. Node runs this file.
 import { readFileSync } from "node:fs";
-import { applyRead, askedBy, fenceOf, homeLists, hostLines, newHost, stuckRows, type HomeHost, type HomePart, type HomeTab } from "./home.ts";
+import { applyRead, askedBy, fenceOf, homeLists, hostLines, newHost, oneLine, stopAsk, stuckRows, type HomeHost, type HomePart, type HomeTab } from "./home.ts";
 import type { Gate, Plan, Task } from "./tasks.ts";
 import { translate } from "./translate.ts";
 import type { QueuedRequest } from "./useApiRequests.ts";
@@ -308,6 +308,66 @@ eq(
   "the activity read failed",
 );
 
+// ---- stopping (V3-3) ----
+const stopHost = (id: string, more: Partial<HomeHost> = {}) =>
+  host({
+    id,
+    tasks: [task("solo", "running")],
+    runs: [run("w", "running"), run("m", "running", { stages: [manual] }), run("d", "done", { endedAt: at(1) })],
+    plans: [plan("p", "running"), plan("q", "proposed")],
+    ...more,
+  });
+const tab = (id: string, more: Partial<HomeTab> = {}): HomeTab => ({ id, title: id, repo: null, wait: null, busy: true, ...more });
+const stops = (s: { rows: ReturnType<typeof lists>["running"]["rows"] }) => Object.fromEntries(s.rows.flatMap((r) => (r.stop ? [[r.key, r.stop]] : [])));
+const stoppable = lists([stopHost("local"), stopHost("h1")], { tabs: [tab("a"), tab("asks", { wait: "Bash" }), tab("idle", { busy: false })] });
+// AC76, AC80: the kind, and the host and id of that row
+eq(
+  stops(stoppable.running),
+  {
+    "tab-a": { kind: "tab", tab: "a" },
+    "run-local-w": { kind: "run", hostId: "local", id: "w" },
+    "plan-local-p": { kind: "plan", hostId: "local", id: "p" },
+    "task-local-solo": { kind: "task", hostId: "local", id: "solo" },
+    "run-h1-w": { kind: "run", hostId: "h1", id: "w" },
+    "plan-h1-p": { kind: "plan", hostId: "h1", id: "p" },
+    "task-h1-solo": { kind: "task", hostId: "h1", id: "solo" },
+  },
+  "each running row has the stop of its kind",
+);
+eq(stoppable.running.rows.length, 7, "and no running row is without one");
+eq(
+  [stops(stoppable.need), stops(stoppable.done), keys(stoppable.need).includes("tab-asks")],
+  [{}, {}, true],
+  "no row that waits or has ended has one, nor a busy tab that waits",
+);
+// AC84
+const gone = lists([stopHost("h1", { state: "failed" })]);
+eq([gone.running.rows.length > 0, stops(gone.running)], [true, {}], "the rows of a host whose last read failed have no stop");
+
+// AC78: the question
+const asked = (kind: "task" | "run" | "plan") => stopAsk(vi, { title: "Sửa đăng nhập", host: "Máy này" }, kind);
+eq(asked("task"), { title: "Hủy Task", ok: "Hủy Task", message: "“Sửa đăng nhập” trên Máy này.\nTask sẽ bị hủy và không chạy lại được." }, "Task");
+eq(
+  asked("run"),
+  { title: "Hủy lần chạy", ok: "Hủy lần chạy", message: "“Sửa đăng nhập” trên Máy này.\nLần chạy sẽ kết thúc và các bước đang chạy được yêu cầu dừng." },
+  "a workflow run",
+);
+eq(
+  asked("plan"),
+  { title: "Hủy Plan", ok: "Hủy Plan", message: "“Sửa đăng nhập” trên Máy này.\nCác bước chưa chạy sẽ không chạy; các bước đang chạy bị hủy." },
+  "Plan",
+);
+eq(oneLine("a\r\n\n b\t\u2028c\u202ed\u200be\u0000f"), "a b c d e f", "one line, whatever it holds");
+eq(oneLine(`no\r\n\u202eway ${"x".repeat(200)}`, Infinity), `no way ${"x".repeat(200)}`, "the host's words: cleaned, never cut");
+eq(oneLine("x".repeat(120)), "x".repeat(120), "120 characters stay");
+eq(oneLine("x".repeat(121)), `${"x".repeat(120)}…`, "121 are cut");
+eq(oneLine("😀".repeat(121)), `${"😀".repeat(120)}…`, "never half a character");
+eq(
+  stopAsk(vi, { title: "{host}\nTask", host: "h\n1" }, "task").message.split("\n"),
+  ["“{host} Task” trên h 1.", "Task sẽ bị hủy và không chạy lại được."],
+  "neither a title nor a host's name can add a line or be filled in",
+);
+
 // ---- Việc that are stuck ----
 const card = (id: string, status: string, more: { blocked?: boolean; state?: string } = {}) =>
   ({
@@ -367,7 +427,7 @@ eq(
   "one line per host that is not read whole",
 );
 
-// ---- AC20: Home only reads ----
+// ---- AC20, AC96: what Home may call: reads, and the three cancels ----
 const COMMANDS = [
   "remote_hosts",
   "hosts_connected",
@@ -380,16 +440,35 @@ const COMMANDS = [
   "sandbox_get",
   "automatic_get",
   "session_digest",
+  "task_cancel",
+  "wfrun_cancel",
+  "plan_cancel",
 ];
-const LIBS = ["home", "useHome", "hostTasks", "workflows", "pushGate", "automaticStop", "gates", "i18n", "utils", "tracking", "worktrees", "attach", "teams"];
+const LIBS = [
+  "home",
+  "useHome",
+  "hostTasks",
+  "workflows",
+  "pushGate",
+  "automaticStop",
+  "gates",
+  "i18n",
+  "utils",
+  "tracking",
+  "worktrees",
+  "attach",
+  "teams",
+  "toast",
+];
 const NAMED: Record<string, string[]> = {
   "@/components/JobPanel": ["jobOfTab", "tabWait", "jobLabel"],
   "@/lib/useViec": ["useViecBoard", "useViecCaps", "useViecConsumer"],
   "@/lib/useAgentBoard": ["useAgentActivity", "useHostRoles"],
+  "@/components/ConfirmHost": ["confirmDialog"],
 };
 const CORE = "@tauri-apps/api/core";
 
-/** What a file of Home does that it may not: a command that is not a read, or an import outside the list. */
+/** What a file of Home does that it may not: a command or an import outside the lists. */
 function breaks(file: string, source: string): string[] {
   const code = source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
   const out: string[] = [];
@@ -420,8 +499,18 @@ function breaks(file: string, source: string): string[] {
   return out;
 }
 for (const file of ["src/components/HomeView.tsx", "src/lib/useHome.ts", "src/lib/home.ts"])
-  eq(breaks(file, readFileSync(file, "utf8") as string), [], `${file} only reads`);
+  eq(breaks(file, readFileSync(file, "utf8") as string), [], `${file} keeps to the lists`);
+// each cancel stands once, in useHome.ts, and nowhere else in Home
+for (const cancel of ["task_cancel", "wfrun_cancel", "plan_cancel"])
+  eq(
+    ["src/lib/useHome.ts", "src/components/HomeView.tsx", "src/lib/home.ts"].map(
+      (file) => (readFileSync(file, "utf8") as string).split(`"${cancel}"`).length - 1,
+    ),
+    [1, 0, 0],
+    `one ${cancel}`,
+  );
 // the scan does fail on what it is for
+eq(breaks("x.tsx", 'invoke("wfrun_resume", a)').length, 1, "a command that starts");
 eq(breaks("x.tsx", 'invoke<Gate>("gate_decide", a)').length, 1, "a deciding command");
 eq(breaks("x.tsx", "invoke(name)").length, 1, "a command that is not a literal");
 eq(breaks("x.tsx", 'import { ApiQueue } from "@/components/ApiQueue";').length, 1, "a forbidden import");
