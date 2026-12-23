@@ -901,7 +901,7 @@ mod tests {
             let e = run_of(&r, &t.id);
             r.t.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Running), ..Default::default() }, "execution.running").unwrap();
             r.t.run_event(&e.id, RunEvent::EnvDropped { names: vec!["X".into()] });
-            r.t.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), exit_code: Some(0), ..Default::default() }, "execution.exited").unwrap();
+            r.t.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), exit_code: Some(1), ..Default::default() }, "execution.exited").unwrap();
         }
         r.t.cancel_task(&linked_task.id).unwrap();
         r.t.cancel_task(&plain_task.id).unwrap();

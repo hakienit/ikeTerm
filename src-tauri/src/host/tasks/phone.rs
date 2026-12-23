@@ -2726,6 +2726,21 @@ mod tests {
         r.t.log.tail(0, 5000).into_iter().filter(|v| v["type"] == kind).collect()
     }
 
+    /// A Task that succeeded between the look and the cancel has ended: the chat says so and it stays succeeded (IKE-377).
+    #[test]
+    fn a_chat_stop_of_a_task_that_has_just_succeeded_answers_that_it_has_ended() {
+        let (r, dir) = hold_rig("stop-late");
+        let lone = running_task(&r, &dir, "lone");
+        let n = number_of(&command(&r, "dừng"), "Task ·");
+        // the run is written as succeeded, the Task's word still says running
+        let e = r.t.store.execution_create(&lone, "s-late", None).unwrap();
+        r.t.store.execution_update(&e.id, &crate::host::store::ExecutionPatch { observed: Some(crate::host_proto::task::ExecutionObserved::Exited), exit_code: Some(0), ..Default::default() }).unwrap();
+        let said = command(&r, &format!("dừng {n}"));
+        assert!(said.contains("đã kết thúc rồi") || said.contains("has ended already"), "{said}");
+        assert_eq!(r.t.task(&lone).unwrap().desired, TaskDesired::Active);
+        r.t.phone_stop();
+    }
+
     /// AC8-AC10, AC13-AC16: the list names kind, workflow, folder and age only; a number stops its item, keeps its place, and is never reused.
     #[test]
     fn stop_lists_what_runs_and_stops_the_numbered_one() {

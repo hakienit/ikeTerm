@@ -202,6 +202,40 @@ fn a_step_that_fails_skips_what_has_not_started_and_the_run_fails() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The run of the step is written as succeeded and its Task has not followed yet when the workflow run is cancelled (IKE-377).
+#[test]
+fn a_step_whose_run_succeeded_just_before_the_run_was_cancelled_is_not_cancelled() {
+    let (t, _, d) = rig("cancel-late-step");
+    save(&t, "wf-late", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", HANG)])]);
+    let r = begin(&t, &d, "wf-late");
+    wait_for("a to run", || step_of(&t, &r.id, "s1", "a").state == StepState::Running);
+    let a = task_of(&t, &r.id, "s1", "a").id;
+    let e = t.get(&a).unwrap().executions[0].id.clone();
+    t.store.execution_update(&e, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Succeeded), ..Default::default() }).unwrap();
+    t.wfrun_cancel(&r.id).unwrap();
+    assert_eq!(step_of(&t, &r.id, "s1", "a").state, StepState::Succeeded);
+    assert_eq!(t.get(&a).unwrap().task.desired, TaskDesired::Active);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The same through the kill switch: a step left as it succeeded is not one the stop could not end (IKE-377).
+#[test]
+fn the_stop_counts_a_run_whose_step_succeeded_just_before_it_as_ended_and_not_failed() {
+    let (t, _, d) = rig("stop-late-step");
+    unfenced(&d);
+    two_stage_flows(&t);
+    let r = start_by(&t, &d, "wf-hang", "rule:hm-1");
+    wait_going(&t, &r.id);
+    let a = task_of(&t, &r.id, "s1", "a").id;
+    let e = t.get(&a).unwrap().executions[0].id.clone();
+    t.store.execution_update(&e, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Succeeded), ..Default::default() }).unwrap();
+    let out = stop_all(&t);
+    assert_eq!((out.state.ended, out.state.failed), (1, 0));
+    assert_eq!(step_of(&t, &r.id, "s1", "a").state, StepState::Succeeded);
+    assert_eq!(t.get(&a).unwrap().task.desired, TaskDesired::Active);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn steps_that_are_going_are_left_to_end_before_the_run_is_failed() {
     let (t, _, d) = rig("leave");

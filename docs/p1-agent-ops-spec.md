@@ -75,7 +75,7 @@ Quy tắc giống phiên: không coi là đã dừng cho tới khi phiên xác n
 | `task.create` | `{ title, prompt, cwd, repo?, legacy? }` | `{ task }` |
 | `task.get` | `{ id }` | `{ task, executions }` |
 | `task.list` | `{ observed?, limit?, before? }` | `{ tasks }` |
-| `task.cancel` | `{ id }` | `{}`; desired = `cancelled`, dừng Execution đang chạy |
+| `task.cancel` | `{ id }` | `{}`; desired = `cancelled`, dừng Execution đang chạy. Task mà lần chạy mới nhất đã thành công thì không hủy được (`exists`, không đổi gì, không có sự kiện; IKE-377). |
 | `execution.start` | `{ task, session, cols, rows, argv, cwd, env, envRemove }` | `{ execution }`; host gọi `spawn` nội bộ như lệnh `spawn` |
 | `execution.cancel` | `{ id }` | `{}` |
 | `task.watch` | `{}` | `{}` rồi luồng sự kiện `task_event` |
@@ -119,7 +119,7 @@ Thứ tự: W1 → W2 → W3 → W4 → W5 → W6 → W7. Mỗi gói: tạo tick
 
 ## 11. Quyết định thêm khi làm W3 (hỏi người dùng 2026-12-03)
 
-- **Huỷ Task** (`task.cancel`): Task thành `cancelled` ngay. Execution đang chạy nhận `desired = stopped` và host kill phiên; Execution vẫn `running` cho tới khi phiên được xác nhận thoát (W4 báo). Huỷ lần hai không làm gì. Task đã `cancelled` thì Execution thoát sau đó không đổi Task.
+- **Huỷ Task** (`task.cancel`): Task thành `cancelled` ngay. Execution đang chạy nhận `desired = stopped` và host kill phiên; Execution vẫn `running` cho tới khi phiên được xác nhận thoát (W4 báo). Huỷ lần hai không làm gì. Task mà lần chạy mới nhất đã thành công thì không hủy được (`exists`, không đổi gì, không có sự kiện; IKE-377). Task đã `cancelled` thì Execution thoát sau đó không đổi Task.
 - **Chạy lại** (W4): Task `failed` hoặc `succeeded` vẫn `execution.start` được (Execution mới, `attempt` tăng, Task về `running`). Chỉ Task `cancelled` bị chặn.
 - **Event log:** `task.*` và `execution.*` ghi id, trạng thái, tiêu đề; không ghi `prompt`. Loại: `task.created`, `task.updated` (observed đổi), `task.cancelled`, `execution.stop_requested`, và (W4) `execution.started/running/exited/lost`.
 - **DB không mở được** (host mới hơn tạo, tệp hỏng): host vẫn chạy terminal, ghi `host.db_failed` vào log, mọi lệnh Task trả `invalid_args` kèm lý do.

@@ -694,7 +694,7 @@ impl Tasks {
             },
             StopKind::Task => match self.store.task_get(&id).ok().flatten() {
                 Some(t) if t.observed == TaskObserved::Running => match self.cancel_task(&id) {
-                    Ok(()) => false,
+                    Ok(cancelled) => !cancelled,
                     Err(_) => return tr("Không dừng được; xem trong ikeTerm.", "It could not be stopped; look in ikeTerm."),
                 },
                 _ => true,

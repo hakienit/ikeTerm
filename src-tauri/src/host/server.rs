@@ -465,7 +465,7 @@ impl Server {
             Command::TaskCreate(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.create_by(&a, &Decider::desktop()))).map(|task| TaskOk { task })),
             Command::TaskGet(a) => answer(id, self.tasks().and_then(|t| t.get(&a.id))),
             Command::TaskList(a) => answer(id, self.tasks().and_then(|t| t.list(&a)).map(|tasks| TaskListOk { tasks })),
-            Command::TaskCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_task(&a.id)).map(|_| Empty {})),
+            Command::TaskCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_asked(&a.id)).map(|_| Empty {})),
             Command::ExecutionCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_execution(&a.id)).map(|_| Empty {})),
             Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.refuse_step(&a.task)).and_then(|_| t.start(&a))).map(|execution| ExecutionOk { execution })),
             Command::GateList(a) => answer(id, self.tasks().and_then(|t| t.gate_list(&a)).map(|gates| GateListOk { gates })),

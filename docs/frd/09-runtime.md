@@ -131,7 +131,7 @@ Ngoài phạm vi:
 - `task.create` — tạo Task mới (Desktop only).
 - `task.get` — lấy Task (kèm prompt, Grant).
 - `task.list` — danh sách Task (không mang prompt).
-- `task.cancel` — hủy Task (huỷ Execution đang chạy).
+- `task.cancel` — hủy Task (huỷ Execution đang chạy). Task mà lần chạy mới nhất đã thành công thì không hủy được (`exists`, không đổi gì, không có sự kiện; IKE-377).
 - `task.watch` — nghe sự kiện Task (trả task-event qua push).
 
 ### FR-RT9. Các lệnh execution

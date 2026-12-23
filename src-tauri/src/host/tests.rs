@@ -1971,6 +1971,9 @@ mod service {
         assert_eq!((e.attempt, e.session.as_str(), e.claude_session.as_deref()), (1, "run-1", Some("claude-1")));
         wait_until(15, "the first run to end", || state_of(&c, &t.id).0 == TaskObserved::Succeeded);
         assert_eq!(state_of(&c, &t.id).1, [(1, ExecutionObserved::Exited, Some(0))]);
+        // a cancel that comes after the success is refused (IKE-377)
+        assert_eq!(code_of(c.call::<Empty>(Command::TaskCancel(IdRef { id: t.id.clone() }))), ErrorCode::Exists);
+        assert_eq!(state_of(&c, &t.id).0, TaskObserved::Succeeded);
         // run again: a new Execution, the Task is running, then failed by the exit code
         let e2 = start_run(&c, &t.id, "run-2", exits_with(3)).unwrap();
         assert_eq!(e2.attempt, 2);

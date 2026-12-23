@@ -377,9 +377,18 @@ impl Tasks {
         self.store.task_list(q.observed, q.limit.unwrap_or(50), q.before.as_deref()).map(|v| v.into_iter().map(without_prompt).collect()).map_err(from_store)
     }
 
+    /// `task.cancel`: as `cancel_task`, but the one who asked is told when the Task was left as it is.
+    pub fn cancel_asked(&self, id: &str) -> Result<(), ErrorBody> {
+        if !self.cancel_task(id)? {
+            return Err(err(ErrorCode::Exists, crate::lang::tr("Task này đã kết thúc thành công nên không hủy được", "this Task has ended with success, so it is not cancelled")));
+        }
+        Ok(())
+    }
+
     /// Cancels the Task now and asks every Execution that runs to stop. Cancelling a cancelled Task asks only an Execution that was not asked to stop
-    /// yet (a cancel that failed half way), and otherwise does nothing.
-    pub fn cancel_task(&self, id: &str) -> Result<(), ErrorBody> {
+    /// yet (a cancel that failed half way), and otherwise does nothing. A Task whose latest run has ended with success is left as it is: `Ok(false)`,
+    /// no error, as a sweep that comes a moment late has nothing to stop. A failed Task can be cancelled: that is how it is closed for good.
+    pub fn cancel_task(&self, id: &str) -> Result<bool, ErrorBody> {
         // Not while a run for this Task is being started: the start would pass its "not cancelled" check and spawn after the cancel looked.
         // The hooks never call this, so the lock cannot be waited on from inside a spawn.
         let _one_at_a_time = self.starting.lock().unwrap();
@@ -391,9 +400,11 @@ impl Tasks {
                     self.stop(&task, &e)?;
                 }
             }
-            return Ok(());
+            return Ok(true);
         }
-        self.store.task_set(id, Some(TaskDesired::Cancelled), Some(TaskObserved::Cancelled)).map_err(from_store)?;
+        if !self.store.task_cancel_unless_succeeded(id).map_err(from_store)? {
+            return Ok(false);
+        }
         let task = self.task(id)?;
         self.announce("task.cancelled", &task, None);
         for e in self.store.executions_of(id).map_err(from_store)? {
@@ -402,7 +413,7 @@ impl Tasks {
             }
         }
         self.kick_for(&task);
-        Ok(())
+        Ok(true)
     }
 
     /// Asks one Execution to stop. It stays `running` until its session is confirmed gone (W4 reports that).
@@ -1330,6 +1341,74 @@ mod tests {
         }
         // the Task stands as failed a moment before the adapter's thread gives the run's number back
         wait_for("every run to give its number back", || t.host.runs_going() == 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_task_that_has_succeeded_is_not_turned_into_a_cancelled_one() {
+        let (t, _, d) = rig("cancel-late");
+        let task = t.create(&new_task("x")).unwrap();
+        let e = run(&t, &task.id, "s1");
+        t.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), exit_code: Some(0), ..Default::default() }, "execution.exited").unwrap();
+        let rx = t.watch();
+        assert!(!t.cancel_task(&task.id).unwrap(), "left as it is, and no error for a sweep");
+        for (lang, text) in [("vi", "đã kết thúc thành công"), ("en", "has ended with success")] {
+            let refused = crate::lang::as_if(lang, || t.cancel_asked(&task.id)).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::Exists);
+            assert!(refused.message.contains(text), "{}", refused.message);
+        }
+        let got = t.get(&task.id).unwrap().task;
+        assert_eq!((got.desired, got.observed), (TaskDesired::Active, TaskObserved::Succeeded));
+        assert_eq!(rx.try_iter().count(), 0, "nothing is announced");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The run is written first and the Task follows a moment later: the cancel reads the run, not the Task's word.
+    #[test]
+    fn a_cancel_between_the_end_of_a_run_and_the_task_following_it_reads_the_run() {
+        let (t, _, d) = rig("cancel-gap");
+        let task = t.create(&new_task("x")).unwrap();
+        let e = run(&t, &task.id, "s1");
+        t.sync_task(&task.id).unwrap();
+        t.store.execution_update(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Succeeded), ..Default::default() }).unwrap();
+        assert_eq!(state(&t, &task.id), TaskObserved::Running, "not followed yet");
+        assert!(!t.cancel_task(&task.id).unwrap());
+        t.sync_task(&task.id).unwrap();
+        assert_eq!(state(&t, &task.id), TaskObserved::Succeeded);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_task_that_waits_failed_was_lost_or_runs_again_after_a_success_is_still_cancelled() {
+        let (t, _, d) = rig("cancel-may");
+        let end = |id: &str, observed, outcome, exit_code| {
+            t.update_execution(id, &ExecutionPatch { observed: Some(observed), outcome, exit_code, ..Default::default() }, "execution.exited").unwrap();
+        };
+        // None: never ran
+        let waits = t.create(&new_task("waits")).unwrap();
+        t.cancel_asked(&waits.id).unwrap();
+        assert_eq!(state(&t, &waits.id), TaskObserved::Cancelled);
+        let ends = [
+            (ExecutionObserved::Exited, None, Some(1)),
+            (ExecutionObserved::Exited, None, None),
+            // the outcome of a runtime wins over its exit code
+            (ExecutionObserved::Exited, Some(RunOutcome::Failed), Some(0)),
+            (ExecutionObserved::Exited, Some(RunOutcome::LimitReached), None),
+            (ExecutionObserved::Lost, None, None),
+        ];
+        for (i, (observed, outcome, code)) in ends.into_iter().enumerate() {
+            let task = t.create(&new_task("ended")).unwrap();
+            end(&run(&t, &task.id, &format!("f{i}")).id, observed, outcome, code);
+            assert_eq!(state(&t, &task.id), TaskObserved::Failed, "{i}");
+            t.cancel_asked(&task.id).unwrap();
+            assert_eq!(state(&t, &task.id), TaskObserved::Cancelled, "{i}");
+        }
+        let again = t.create(&new_task("again")).unwrap();
+        end(&run(&t, &again.id, "a1").id, ExecutionObserved::Exited, None, Some(0));
+        run(&t, &again.id, "a2");
+        t.cancel_asked(&again.id).unwrap();
+        assert_eq!(state(&t, &again.id), TaskObserved::Cancelled);
+        assert_eq!(t.cancel_asked("tk-nope").unwrap_err().code, ErrorCode::NotFound);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2361,6 +2440,22 @@ mod tests {
             let cancelled = t.cancel_plan(&plan.id).unwrap();
             let states: Vec<_> = cancelled.steps.iter().map(|s| (s.key.as_str(), s.state)).collect();
             assert_eq!(states, [("a", StepState::Succeeded), ("b", StepState::Cancelled)]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// The run of the step is written as succeeded and its Task has not followed yet when the plan is cancelled (IKE-377).
+        #[test]
+        fn a_step_whose_run_succeeded_just_before_the_plan_was_cancelled_is_not_cancelled() {
+            let (t, _, d) = rig("orch-cancel-late");
+            let root = root_task(&t, None);
+            let plan = plan_of(&t, &root, &[("a", HANG, &[], false)]);
+            approve(&t, &plan, None);
+            wait_for("a to run", || step(&t, &plan.id, "a").state == StepState::Running);
+            let a = child(&t, &plan.id, "a");
+            let e = t.get(&a.id).unwrap().executions[0].id.clone();
+            t.store.execution_update(&e, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Succeeded), ..Default::default() }).unwrap();
+            assert_eq!(t.cancel_plan(&plan.id).unwrap().steps[0].state, StepState::Succeeded);
+            assert_eq!(t.task(&a.id).unwrap().desired, TaskDesired::Active);
             let _ = std::fs::remove_dir_all(&d);
         }
 

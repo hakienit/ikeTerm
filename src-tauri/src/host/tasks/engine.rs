@@ -737,8 +737,12 @@ impl Tasks {
                             TaskObserved::Failed => state = StepState::Failed,
                             // a Task cancelled already (the owner's cancel) may have an Execution that was never asked to stop: `cancel_task`
                             // re-stops only such an Execution, so it is called for it too
-                            TaskObserved::Cancelled => left += self.cancel_task(&t.id).is_err() as u32,
-                            _ => left += self.cancel_task(&t.id).is_err() as u32,
+                            _ => match self.cancel_task(&t.id) {
+                                Ok(true) => {}
+                                // its run ended with success after the Task was read
+                                Ok(false) => state = StepState::Succeeded,
+                                Err(_) => left += 1,
+                            },
                         },
                         Err(_) => left += 1,
                     }

@@ -2845,9 +2845,9 @@ mod tests {
         // an event carries the Task and, for an execution kind, the Execution
         let started = task_events(&page).into_iter().find(|(k, _)| k == "execution.started").unwrap().1;
         assert_eq!((started["task"]["id"].as_str(), started["execution"]["session"].as_str()), (Some(t.id.as_str()), Some("run-1")));
-        // cancel: nothing to stop on an ended run, and the Task is cancelled
-        core.task_cancel(&t.id).unwrap();
-        assert_eq!(core.task_get(&t.id).unwrap().task.observed, TaskObserved::Cancelled);
+        // cancel after the success: refused with the host's words, and the Task stays succeeded (IKE-377)
+        assert!(core.task_cancel(&t.id).is_err());
+        assert_eq!(core.task_get(&t.id).unwrap().task.observed, TaskObserved::Succeeded);
         core.execution_cancel(&e.id).unwrap();
         assert!(core.task_get("tk-nope").is_err());
         rt.stop();

@@ -196,7 +196,10 @@ impl Tasks {
                     TaskObserved::Failed => state = StepState::Failed,
                     TaskObserved::Cancelled => {}
                     _ => {
-                        let _ = self.cancel_task(&t.id);
+                        // its run may have ended with success after the Task was read
+                        if let Ok(false) = self.cancel_task(&t.id) {
+                            state = StepState::Succeeded;
+                        }
                     }
                 }
             }

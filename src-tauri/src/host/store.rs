@@ -1186,6 +1186,24 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Cancels the Task, unless its latest run has ended with success (as `observe` reads it). One statement: the run that ends is written either
+    /// before it, and the Task stays, or after it, and the Task is cancelled. It reads the run and not `tasks.observed`, which follows the run a
+    /// moment later. False when nothing changed.
+    pub fn task_cancel_unless_succeeded(&self, id: &str) -> Result<bool, String> {
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE tasks SET desired = 'cancelled', observed = 'cancelled', updated_at = ?2 WHERE id = ?1 AND NOT COALESCE(
+                   (SELECT e.observed = 'exited' AND (e.outcome = 'succeeded' OR (e.outcome IS NULL AND e.exit_code = 0))
+                    FROM executions e WHERE e.task_id = tasks.id ORDER BY e.attempt DESC LIMIT 1), 0)",
+                params![id, now_iso()],
+            )
+            .map_err(db_err)?;
+        Ok(n > 0)
+    }
+
     /// Sets what the Task's runs say it is, unless the user cancelled it meanwhile: a cancelled Task stays cancelled, whatever order a
     /// session's end and the cancel came in. False when nothing changed.
     pub fn task_follow(&self, id: &str, observed: TaskObserved) -> Result<bool, String> {
