@@ -1,6 +1,6 @@
 # V3: Home and Operations, split into steps, and the full spec of step V3-1
 
-Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-2b and V3-3 (IKE-376) are being built, V3-4 (IKE-379) is specified and designed (4D, Q13 to Q18 decided): commit 1 is pushed (`20fb3c10`), commit 2 is being built. V3-5 is specified (4E) with Q19 to Q23 open. Line numbers are those of the tree on 2026-12-23.
+Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-4 (IKE-379, 4D) and V3-5 (4E) are built and pushed. V3-6 is specified (4F) with Q24 to Q30 and Q32 open. Line numbers are those of the tree on 2026-12-23, in 4F on 2026-12-24.
 
 Sources: `docs/product-goal-v3-plan.md` 2.2 ("Home screen, one operations view, a host-wide run queue"), `docs/product-goal-v3.0.md` 3.2, 7.6, 12.2, `docs/v3-architecture-proposal.md` (approved by the PM), `PLAN.md` section 6.
 
@@ -85,7 +85,7 @@ Size letters as the plan uses them (S one ticket, M 3 to 6). Every step ends gre
 | **V3-3** | Operations (4C; where it lives is Q8): repo, Việc, agent and stop on what runs; the activity line of Bảng agent | Desktop | `src/`, `e2e/` | host code; the stop and cancel commands' meaning | V3-1, V3-2 | M | low to medium |
 | **V3-4** | Run queue on the host (4D; what waits is Q13) | host | two store steps (the floor rises), a new cap (not `queue`), the start path, one field of `execution.start` and its waiting answer, restart, the kill switch's sweep | who may start by hand; the existing start check; `max_parallel` of Plans and runs | V3-2 (order only) | M | **high** |
 | **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel; Giao and "Task" say they can wait, in the same release (4D.5). Not released before AC135 has passed. In full in 4E | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
-| **V3-6** | Transcript store on the host: filter, cap, retention | host | runtime adapter, a store step for the index, files in the data folder, `HOST_FILES` (`host/runtime/claude/sandbox.rs:32`) | the event log; `task.*` answers and pushes | V3-4 (order only) | M | **high** |
+| **V3-6** | Transcript store on the host: filter, cap, retention, and the read V3-7 uses (4F) | host | runtime adapter, a store step for the index, files in the data folder, `HOST_FILES` (`host/runtime/claude/sandbox.rs:32`) | the event log; `task.*` answers and pushes | V3-4 (order only) | M | **high** |
 | **V3-7** | Read the transcript on the Việc detail page | Desktop | `src/`, `e2e/` | host code | V3-6 | S | low |
 | **V3-8** | The one QA round of the phase (skill `real-app-check`) | QA | tests | product code, except fixes under their own tickets | all | S | |
 
@@ -439,8 +439,8 @@ Their full criteria are written when the step starts.
 - **V3-3, operations view.** Written in full in 4C. Recommended there: no new screen, Home's "Đang chạy" is the list (Q8).
 - **V3-4, run queue on the host.** Written in full in 4D.
 - **V3-5, queue on the Desktop.** Written in full in 4E.
-- **V3-6, transcript store.** Headless lần chạy only; one file each in the data folder; the host filters secrets before writing (the list is in the architecture proposal, Session section); size cap; retention; a runtime that cannot give a transcript says so; a canary secret printed by a run is absent from the file.
-- **V3-7, transcript reading.** Proven Desktop only, on the Việc detail page; rendered as text; says when it was cut or removed by retention.
+- **V3-6, transcript store.** Written in full in 4F, the read for V3-7 included.
+- **V3-7, transcript reading.** Proven Desktop only, on the Việc detail page; rendered as text; says when it was cut or removed by retention; the control of the switch and what a host without a fence means (4F).
 - **V3-8, QA round.** Manual checks of every step on the real app; old Desktop with new host and the reverse; the host of the release before on the new store (it refuses it, AC129); kill switch with queued starts and the app closed; the result of AC135, which is measured before V3-5 is released.
 
 ## 4B. Step V3-2 in full: what each agent runs now (IKE-351), and the facts the Desktop lacks (IKE-349)
@@ -2097,6 +2097,466 @@ These hold as they are, because the mock has no `places` unless a test sets it: 
 - `placeGone` (the refusal `not_found`) and the type `Fenced` are in `places.ts`.
 - Pinned tests the table missed: every test that presses "Lưu" on the page of Settings with the host's card, as the limit row has a "Lưu" of its own (`app.spec.ts`, `agent-definitions.spec.ts`, two capture specs); `home.spec.ts` "silent host" (the list is asked before the Tasks); `viec-give.spec.ts` with the host down.
 
+## 4F. Step V3-6 in full: the transcript store on the host
+
+Status: written 2026-12-24 (IKE-386, a child of IKE-370); questions answered (4F.8), designed (4F.9), nothing built. The criteria are written for the answers given; AC169, AC172, AC173, AC175, AC187 and AC194 were made exact by the design and its security review.
+
+### 4F.1 Goal and stories
+
+What a headless lần chạy said and did is kept on its host, one file each, with secrets filtered out before the file is written. The PM decided it (O1 c, 2026-12-11): "one file per lần chạy in the host's data folder, secret-filtered before storage, size cap, retention period" (`docs/v3-architecture-proposal.md:100`). This step stores and answers it; the screen is V3-7.
+
+- As the owner, I can have what a headless lần chạy said and did kept on its host, so that I can see afterwards why it did what it did.
+- As the owner, I can rely on known secrets being removed before anything is written, so that the record does not spread them.
+- As the owner, I can tell why a lần chạy has no record or only a part of one, so that I do not take a gap for the whole story.
+- As the owner, I can keep no records on a host, so that nothing of my repos is stored there by ikeTerm.
+
+### 4F.2 Today
+
+What a run says:
+
+- A headless lần chạy is one `claude -p --output-format stream-json --verbose` (`src-tauri/src/host/runtime/claude.rs:278`). The adapter reads whole lines and asks for no partial messages; a line over 8 MiB is dropped whole (`:23`, `:709-735`).
+- It uses only `system` (start, a denied tool), `rate_limit_event` and `result` (`:443-468`). The conversation passes `run_process` and is thrown away (`:774-783`). `tool_use` and `tool_result` blocks are read only by a test probe (`runtime/claude/sandbox.rs:2637`, `:2659`).
+- Other lines carry the owner's hook output and the folder (`runtime/claude/fixtures/haiku-pong-2.1.332.ndjson`, lines 2 and 3). Of stderr the last 4 KiB are held in memory and never shown (`claude.rs:737-759`).
+- `RunEvent` carries no conversation and `AdapterCaps` has no transcript flag (`runtime/mod.rs:174-229`). Only the final text is kept, at most 16 KiB, unfiltered (`:23`, `:305`).
+- The fake runtime says no conversation (`runtime/fake.rs:6-16`). The stand-in `claude` of the adapter tests runs on Unix only (`runtime/claude/tests.rs:756-797`).
+- Headless lần chạy come from a Task run or Giao (`host/tasks.rs:460`), a stored start (`host/tasks/places.rs:443`), Plan steps (`tasks/orchestrator.rs:432`), workflow steps and fixes (`tasks/engine.rs:1382`), approved sub-tasks (`tasks/subtask.rs:128`) and Plan proposals (`tasks.rs:935-958`). The bot's own `claude -p` calls are not lần chạy (`tasks/phone.rs:338`).
+- Claude Code keeps its own record of every session in the account's `projects` folder, which ikeTerm reads for other views (`src-tauri/src/accounts.rs:76`). The adapter passes `--session-id` and never `--no-session-persistence` (the Desktop's bot does, `src-tauri/src/claude.rs:190`). That record is unfiltered.
+
+Secrets and filters:
+
+- The host can read a saved token only by its name; there is no list (`src-tauri/src/keychain.rs:218-261`): `linear:api`, `jira:<site>`, `sentry:<site>` (`src-tauri/src/fetch.rs:38-41`), the bot token (`tasks/phone.rs:21`), webhook secrets (`tasks/webhook.rs:42`), the audit key; and the host token. Hook credentials of interactive runs are in memory (`runtime/claude/interactive.rs:21`, `:91`, `:323`). Only the file route keeps a map (`keychain/store.rs:362`); the key store itself is asked by name. On Windows a key store that cannot be read answers like a token that is not saved (`keychain.rs:222-226`), and so does a `secrets.json` that cannot be read on Linux (`keychain/store.rs`, `file_entry`). A saved tracker token is a whole header value, not the bare token: `Bearer <token>`, or `Basic <base64 of email:token>` for a Jira cloud site (`src/components/settings/Integrations.tsx:207`, `:477`).
+- **API tokens and phone device tokens are kept only as hashes** (`tasks/api.rs:422-423`, `tasks/phone_web.rs:808`). The host never reads Claude's login (`claude.rs:5-6`).
+- What filters exist: userinfo and four query tokens in URLs (`src-tauri/src/git/hardened.rs:82-117`), a refusal to save a text that looks secret (`tasks/agent_defs.rs:378`), a monitor's error with its token replaced before the cut (`tasks/monitors.rs:194-199`). `host/botread.rs:9` is a list of file names. There is no general filter.
+
+Files:
+
+- The host sets no mode on the data folder, the event log's folder or its files (`host/lifecycle.rs:165`, `host/eventlog.rs:140`, `:169`); `host.db` is owner-only (`host/store.rs:1019`).
+- The event log drops whole days after 30 days or over 200 MiB; a line that cannot be written is counted and the host goes on (`eventlog.rs:25-28`, `:364-412`).
+- A fenced run is denied the files of `HOST_FILES` and what lies at the root of the data folder; too many entries there refuse the run (`sandbox.rs:32-35`, `:1455-1459`).
+- Only the removal of a lần chạy quy trình removes lần chạy (`host/store.rs:706-741`; 200 are kept, `engine.rs:824-832`). Every other Task and lần chạy stays for ever.
+- After a host restart a lần chạy that was going is lost (`tasks.rs:1128-1131`).
+
+Measured on 2026-12-24 with one real run (`--model claude-haiku-5-5`, a scratch folder, 5 tool calls and one sub-agent; the output was not kept in the repo): the stream was 83 KB, of which the conversation is about 20 KB (tool inputs at most 494 bytes, tool results at most 7.6 KB, text 0.7 KB). At that rate a run of 200 tool calls stays under 1 MiB after the cuts of Q26. Thinking blocks come with an **empty text** and a signature only. A sub-agent's messages do come, marked by `parent_tool_use_id`: the prompt it got, its tool calls and results. Other models and long runs are not measured (AC202).
+
+### 4F.3 Defaults the analyst took (not asked)
+
+- Every headless lần chạy, proposals included. No record for an interactive or terminal run, or for the bot's own calls.
+- Kept, in order, with a time: the agent's text, each tool call with its input, its result (Q26), a denied tool, how the run ended. A sub-agent's messages are kept the same way, marked as a sub-agent's.
+- Not kept: the prompt (it is on the Task), hook lines, the start line, stderr, pictures (a mark instead), a line that does not read or is of a type the host does not know.
+- A removed secret reads `***`. The filter works on the decoded text of each message, before anything is cut.
+- The read and the switch are part of this step, as V3-7 changes no host code. Only a proven Desktop has them; V3-7 shows the records and the switch's control.
+- A record stays on the host that ran it, is not encrypted (as `host.db` is not), and a resumed run has its own.
+- **One deviation from the filter list the PM decided** (`docs/v3-architecture-proposal.md:194`), forced by what the host keeps and accepted by `security-reviewer` on 2026-12-24: API and phone device tokens are matched by their shapes `ikt_` and `iktp_`, not by value. A Jira or Sentry token of a site that no monitor names is matched by value (4F.9, D4).
+
+### 4F.4 Acceptance criteria
+
+The check is a Rust test unless a line says another. "Record" is what the host keeps for one lần chạy.
+
+What is kept:
+
+- **AC166.** After a Task run, a Plan step, a workflow step, a sub-task and a Plan proposal, the read answers the agent's text, tool calls and results in the order said, each marked as which of the three it is (bot and phone get text only, V7). Check: the fake runtime, which learns to say them.
+- **AC167.** An interactive or terminal run leaves no file.
+- **AC168.** A stand-in `claude` writes text, a tool call, its result, a hook line, the start line, a line that is not JSON, a line of an unknown type and stderr. The record holds the first three and no word of the others. Unix.
+- **AC169.** A tool input or result over 4 KiB keeps its first 2 KiB and last 2 KiB with a mark between. The agent's own text is kept whole up to 64 KiB, and over that its first and last 32 KiB.
+- **AC170.** No word of a thinking block is in the record.
+- **AC171.** A line over 8 MiB leaves a mark in the record, and the run goes on as today.
+
+The filter:
+
+- **AC172.** A canary of each row below, said by a run as text, as a tool input and as a result, in each of these forms, is absent byte for byte from the record, and the words around it stay: plain; base64, also with a line break inside; hex in either case, which is how the macOS key store keeps a token (`keychain/security.rs:96`); JSON-escaped; with a colour sequence, a zero-width character or a NUL after each letter. Checks: the fake runtime on the three systems, the stand-in on Unix.
+
+| Canary | Matched by |
+| ------ | ---------- |
+| The host token, a tracker token a monitor names, the bot token, a webhook secret, the audit key, the hook credential of a running interactive run | exact value |
+| `ghp_`, `github_pat_`, `sk-ant-`, `AKIA`, `xox`, `ikt_`, `iktp_` tokens; added by the design (4F.9, D3): `gho_`, `ghu_`, `ghs_`, `ghr_`, `ASIA`, `glpat-`, `lin_api_`, `ATATT`, `sntrys_`, `sntryu_` | shape |
+| A JWT, a PEM private key, `user:pass@` in a URL, a `Bearer` header | shape |
+| `NAME=value`, `name: value` and `"name": "value"` where the name says secret, token, password, passwd, pwd, credential or auth, or ends in key (`API_KEY`, `apiKey`, `private_key`); only the value goes | name |
+
+- **AC173.** A private key block with no end line removes everything after its first line in that message. An end line with no first line removes everything before it in that message.
+- **AC174.** A canary that lies across a cut of AC169 or AC183 leaves neither part in the record.
+- **AC175.** When the key store cannot be read, the lần chạy keeps no record and the read says `secrets_unread`. On the three systems a store that cannot be read is told apart from a token that is not saved (4F.9, D4), which it is not today (4F.2).
+- **AC176.** With a key store that never answers, the lần chạy starts and ends as with one that does, and has no record (`secrets_unread`). macOS and Linux. The key store is not read at the start of every lần chạy: the design says when the values are read and how a changed token is seen.
+- **AC177.** After a run that said a canary, no file the step writes holds it, a temporary one included.
+
+The run is not harmed:
+
+- **AC178.** With the records' folder made unwritable, a lần chạy ends with the same outcome, result, cost and turns as with it writable; its read says `write_failed`.
+- **AC179.** When a write fails partway, the read answers what was written, marked `incomplete`, every entry whole.
+- **AC180.** With a write held back by a test, the lần chạy still reaches its outcome and the next one starts; if the record lacks entries, it says so with a mark.
+- **AC181.** While a lần chạy goes, the read answers what was said so far, marked `going`.
+- **AC182.** After the host was killed during a lần chạy and started again, the read answers what was written, marked `incomplete`, every entry whole.
+
+Size and age:
+
+- **AC183.** A record is at most 1 MiB on disk. Over that it keeps its start and its end, with a mark that says how many entries were left out; how the run ended is always there.
+- **AC184.** A record of an ended lần chạy is removed after 30 days; the read says `removed`.
+- **AC185.** Over 200 MiB together, the records of the oldest ended lần chạy are removed until under; a going one stays.
+- **AC186.** Removing a lần chạy quy trình, by hand or past 200, removes the files of its records.
+- **AC187.** A record file that belongs to no lần chạy is removed when the host starts. An entry of the folder that does not have the name of a record file is left alone, and a removal never follows a link.
+
+Reading, versions, the switch:
+
+- **AC188.** The read is answered to a proven Desktop only; a read-only, hook or stop connection gets `forbidden`. Nothing else (the local API, the phone page, the bot, extensions, a model) opens a record. Checks: the role table test and a scan.
+- **AC189.** `task.list`, `task.watch`, their pushes and the event log hold no word of a record.
+- **AC190.** The read answers in pages with a mark for the next, each within the protocol's frame limit, so that a record at the cap is read whole.
+- **AC191.** A lần chạy with no record answers why: `not_headless`, `older` (made before this step), `off`, `runtime` (it gives none), `secrets_unread`, `write_failed`, `removed`. An unknown id answers `not_found`.
+- **AC192.** The read and the switch take a host id and reach a connected remote host, as `execution_run` does.
+- **AC193.** A new cap. A new Desktop with an older host gets `host_too_old`, sends no frame and keeps the link; an older Desktop with a new host works as before.
+- **AC194.** The store step adds only new tables, keeps every row and does not raise the floor: a host of the step before (39 steps) opens the store and writes no record (`docs/v3-architecture-proposal.md:482`). A host older than that still refuses it, for the floors of steps 38 and 39.
+- **AC195.** One setting per host keeps records or not. It is on by default, changed by a proven Desktop only, and each change is recorded with who made it, as a change of the sandbox is.
+- **AC196.** Turning it off removes every record kept.
+- **AC197.** A lần chạy that starts while it is off has no record (`off`); one going when it is turned off stops being recorded and its record is removed.
+
+The files:
+
+- **AC198.** The records' folder is in `HOST_FILES`: a run's settings deny it to Bash when fenced, and to Read and Edit on every system.
+- **AC199.** With 1000 records kept, a fenced run still starts: they add one entry to the data folder's root.
+- **AC200.** On macOS and Linux the folder is `0700` and each file `0600`. On Windows the files keep the access list of the user's profile.
+- **AC201 (manual, QA round).** On the real app, a run asked to print a record file of another lần chạy cannot on macOS and on Linux with the sandbox, and can on Windows. Both are written in the ticket.
+- **AC202 (manual, QA round).** The record sizes of three real lần chạy that read and edit files (`--model claude-haiku-5-5`), and whether thinking or a sub-agent's messages arrived, are written in the ticket.
+
+### 4F.5 What the owner must know
+
+- **A run that is not fenced can read, change and delete the records of every repo on its host**: always on Windows, on any system with the sandbox off, and on Linux that lacks a piece of it. Such a run can already read the host token, `host.db` (prompts and results) and Claude Code's own session records.
+- Hooks and MCP servers run outside the fence, also where it holds (`sandbox.rs:14`).
+- Claude Code keeps its own unfiltered record of each session. Turning ikeTerm's records off, or their removal by age, does not touch it.
+- The filter removes secrets it knows or recognises. It does not remove source code, or a secret written another way or in pieces.
+- The final text of a lần chạy stays as today, unfiltered, in `host.db`.
+- Turning the records off, or their removal by age, unlinks the files. It does not wipe the disk, and a backup or a snapshot keeps its copy. The same secret may stay in the final text and in Claude Code's own record. **A leaked secret is made harmless only by replacing it where it was issued.**
+- An older host (39 steps) that opens the store after an update was taken back removes no record by age or size.
+- A record is no proof of what a run did: a run that is not fenced can change or forge one.
+
+### 4F.6 Cost, versions, out of scope
+
+Size M, risk high; `security-reviewer` on the design and on the code. Changes `src-tauri/` only: the adapters, the host (a store step, the files, `HOST_FILES`, the role table, the cap, the pinned lists), and the Desktop's forwards.
+
+Out of scope: the screen (V3-7); bot and phone reading (V7); search, export or download; records of terminals, interactive runs or runs made before this step; removing one record alone; changing Claude Code's own record or the final text; encryption; giving a record to a model.
+
+### 4F.7 Risks
+
+| Risk | Control |
+| ---- | ------- |
+| A secret the filter does not know is stored | cut results (AC169), size and age (AC183 to AC185), the switch removes all (AC196), 4F.5 |
+| The record slows or fails a run | AC176, AC178, AC180 |
+| Another repo's record is read by a run | AC198 where fenced; 4F.5 where not |
+| The records make fenced runs refuse to start | one folder (AC199) |
+| The disk fills | 200 MiB (AC185) |
+| The caps are guesses | AC202, then Q24 and Q25 again if wrong |
+
+### 4F.8 Questions, answered
+
+**Answers (advisor, on the PM's delegation, 2026-12-24; the PM can overrule any until V3-6 is built): (a) for Q24 to Q30 and Q32.** The name row of AC172 is wider than the decided list, which says secret, token or password only: with Q26 (a) the start of a `.env` is stored, and `API_KEY=` is its common case.
+
+**Q24. How large may the record of one lần chạy be, and what goes when it is full?**
+- (a) 1 MiB; the start and the end stay, the middle goes. **Recommended:** the task's first steps and why it ended are what you look for. Cost: a long run has a hole in the middle.
+- (b) 8 MiB, the same way. Few holes; far fewer runs fit under the total.
+- (c) 1 MiB, the beginning only. A long run does not show how it ended.
+
+No size is measured (4F.2); these are limits, not estimates.
+
+**Q25. How long are records kept?**
+- (a) 30 days and 200 MiB per host, as the event log. **Recommended.**
+- (b) 7 days and 100 MiB. Less left to leak; last week's problem may be gone.
+- (c) 180 days and 2 GiB.
+
+**Q26. What is kept of what the tools got and gave (file contents, command output)?**
+- (a) The first and last 2 KiB of each. **Recommended:** you see the command and its error. Cost: up to 4 KiB of any file read is stored.
+- (b) Only the tool and its path or command. Least project content; you cannot see why a command failed.
+- (c) All, up to the size of Q24. The record fills fast and holds much of the repo.
+
+**Q27. Is the agent's thinking kept, if the stream carries it?**
+- (a) No. **Recommended:** you see what it said and did. Cost: not why it chose so.
+- (b) Yes, filtered and cut as in Q26. Longer records that may repeat file contents.
+
+**Q28. A host that cannot fence (Windows always, among others)?**
+- (a) Records are kept there too, and V3-7 says the host does not fence. **Recommended:** a run there already reads the unfiltered copies (4F.5).
+- (b) No records on such a host: on Windows you never have one.
+- (c) Only the agent's text and tool names there.
+
+**Q29. A switch to keep none?**
+- (a) One per host, on by default; turning it off also removes every record, after a question. **Recommended:** it removes every record of a host at once. It does not get rid of a leaked secret by itself: the final text, Claude Code's own record and backups may still hold it (4F.5). Cost: one yes loses them all.
+- (b) On by default; turning it off keeps the old ones until age or size removes them.
+- (c) Off until you turn it on. Nothing is stored unasked; the run you want to look into has no record.
+
+**Q30. The host cannot read its key store, so it cannot match its own tokens?**
+- (a) No record for that lần chạy, and it says why. **Recommended:** nothing unchecked is stored. Cost: a locked keychain means no records until it opens.
+- (b) Keep it, filtered by shape only, marked so.
+
+**Q32. May V3-6 be released before the screen of V3-7?** (No Q31: this file cites V1-8's Q31.)
+- (a) Only together with V3-7. **Recommended:** nothing is stored that you cannot see or switch off in the app.
+- (b) Alone. Records gather for a release, with no screen for them.
+
+### 4F.9 Design
+
+Written 2026-12-24 by reading the code at `464b1158`; no code was run for it, except K2 below (by the EM). Paths are under `src-tauri/src/` unless they start with `docs/` or `src/`. `security-reviewer` passed it on 2026-12-24 on conditions, which are worked in (S0).
+
+**What the code says about the criteria**
+
+| Criterion | What is there |
+| --------- | ------------- |
+| AC166, AC168 | `Parser::line` parses each line once into a `Value` and drops `assistant` and `user` (`host/runtime/claude.rs:443-468`). The shapes of `tool_use` and `tool_result` are used by a probe (`sandbox.rs:2632-2679`); those of a thinking block, a picture and `parent_tool_use_id` are in no fixture |
+| AC171 | the reader thread drops a line over 8 MiB with no word to anyone (`claude.rs:711-735`) |
+| AC176 | `keychain::get` waits at most 5 s for a call and keeps a "cannot be read" mark until "Thử lại" (`docs/h4-key-store-spec.md:228`, `:266`) |
+| AC175 | `wincred::read` answers `None` for every failure of `CredReadW`. `GetLastError` tells `ERROR_NOT_FOUND` (1168) from the rest, and the crate feature for it is on |
+| AC186 | `wfrun_delete_by` and `prune_runs` (`host/tasks/engine.rs:805`, `:827`) are the only two that delete lần chạy; a scan holds that (`host/store.rs:2789`) |
+| AC190 | `MAX_FRAME` is 1 MiB; a larger answer becomes an `internal` error (`host_proto/frame.rs`) |
+| AC194 | `floor_allows` (`store.rs:965`) opens a store with unknown steps when each has a row and the highest floor among them is at most what the host knows. Step 40 with the row `(40, 39)` passes for a host of 39 steps. The claim holds |
+| AC198 | the settings deny Read and Edit for each `HOST_FILES` name and `<name>/**` (`sandbox.rs:1440-1468`), and for each entry that is there |
+
+**D1. The adapter says the conversation as one more event, which carries text that never prints.** `RunEvent::Said(Said)`. `Parser::line` makes it from the `Value` it already has: `text`, `tool_use` and `tool_result` blocks; user text is a prompt and is skipped; a picture is a mark; **any other block type is dropped without a mark**, thinking among them. A line over the limit is said as a mark by the reader. `Said` writes its own `Debug`, which prints kinds and lengths only, because events are printed by tests and could be logged one day.
+
+- `Bridge::event` (`tasks.rs:141`) gives `Said` straight to the recorder and returns: no database read, no event, no log. `run_event` would read the database for every message. `ToolDenied` goes both ways.
+- The end is not taken from the adapter's `Finished`: a proposal's outcome is settled after it (`settle_proposal`). After `run_event` returned, `transcript_end(id)` reads the outcome from the Execution and says it to the recorder. The path where the adapter did not start (`tasks.rs:920`) does the same.
+- Dropped: a second method on `RunSink` with an empty default. `Guard` and any later wrapper would swallow the conversation and no test would say so; with the enum the compiler asks. Dropped: writing in the adapter (`docs/v3-architecture-proposal.md:387` forbids it, and each adapter would need its own filter).
+
+**D2. One writer thread for each headless run, an unbounded channel and two byte budgets.** `said` adds the length to a counter of the run and one of the host and sends; it never locks a file, reads a key or waits. Over **16 MiB** waiting for the run, or **64 MiB** in the host, the message is dropped and counted. So one loud run cannot take the room of the others until four are loud at once. The next message that is let in carries the number, and the writer writes a mark (`why: "busy"`) before it. The end is always let in. 16 MiB takes the largest line twice.
+
+- The thread starts with the first message, so a run that says nothing costs none. It ends with the end, or when the channel closes. It is made with `thread::Builder`: `thread::spawn` panics when the system gives none, and a record that gets no thread is `failed`.
+- **Nothing of a record may panic.** A release build has `panic = "abort"`, so a panic in a writer or in the read ends every run and terminal of the host. `redact.rs`, `known.rs`, `transcript.rs`, `tasks/transcripts.rs` and `store/transcripts.rs` begin with `#![cfg_attr(not(test), deny(clippy::string_slice, clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::arithmetic_side_effects))]`; the five names are in the installed clippy (1.99.0). What the lints do not see is kept out by a scan in the tests: `split_at`, `split_off`, `drain`, `truncate`, `replace_range`, `copy_from_slice`, `thread::spawn`.
+- Nobody waits for it but the host's own stop: `cancel_all_runs` waits for the writers inside the 11 s it already has. A place is given back as today.
+- Dropped: one writer for the whole host. The switch and the removals would need no lock, but one key-store call of 5 s or one held disk write would stop every run's record. Dropped: a bounded channel (`send` waits, so the run waits; `try_send` counts messages, not bytes).
+
+**D3. The filter is one pure module, `host/redact.rs`, with no package that is not in `Cargo.lock` today.** `clean(text, exact) -> String`, then `cut(text, max)`. The order is fixed in one function that the writer calls: decoded text (the text blocks of one result are joined with a newline), `clean` over the whole, control characters except tab and line breaks and the bidi characters become U+FFFD, `cut`. A cut therefore never sees a secret (AC174). Every string of an entry goes this way, the tool's name and the ids too.
+
+- **A tool's input is cleaned string by string and then written as compact JSON.** Each string is cleaned on its decoded text, with its key as the name: under `password` the whole value goes, a number too. In a list, an item such as `--token` names the next item. The keys are cleaned as well. So a line break inside a string is a line break to the filter, not `\n` in the middle of a base64 run.
+- **Text views, at most six:** the text; its JSON escapes undone, once and twice; and each of the three without colour and other ANSI sequences, control characters and zero-width characters. Tab and line breaks stay in all. A view equal to an earlier one is skipped, so plain text has one. The unstripped view stays beside the stripped one, since a sequence with no end could hide the text after it.
+- **Encoded runs, searched in every text view:** 16 or more base64 characters (both alphabets) or hex characters (either case, mixed too), over line breaks. Base64 is decoded at four offsets and hex at two, control characters are taken out (UTF-16), and the result is searched like a text view. A hit removes the whole run. This is what finds a token as the key store keeps it, in hex, so hex needs no patterns of its own.
+- Found ranges are mapped back to the text, merged and written as `***`. Positions are byte positions on characters' borders, read with `get(..)` only.
+- **Exact values** give at most two patterns for each secret. The scheme of a saved header is left out, since the token alone is found in the whole: for `Bearer <t>` the pattern is `<t>`; for `Basic <b>` they are `<b>` and the decoded part of it after the first `:` (4F.2: without this a Jira token would never be found by value). Under 4 bytes a value is not matched.
+- **Shapes** are those of AC172. The added ones are the same kind of prefix scan and stand in where the host does not know a value (D4, Known limits).
+- **Names.** The value goes, its extent by how it is written: a shell word with its quotes after `=`; a JSON value after a quoted name; to the end of the line after `name:`; the next word after `--token`. `author` is not `auth`. A plural name (`credentials`, `tokens`) matches like the singular, except when its value is only digits (`tokens: 1200`).
+- **Time.** Shapes, names and runs go forward from their candidate and never read a passed byte again; the look back for a name is at most 128 bytes. Decoding reads at most four times a view's length more, so one pass over everything is at most 30 times the length, and about 5 for plain text.
+- **The limit of 1000 counts secrets, not patterns** (so at most 2000 patterns). The most a host can come to by its own rules is about 310: 50 monitors (`MONITORS_MAX`) with 5 fetches each (`REQUESTS_MAX`) and a webhook secret each, two fixed names, two sites in Settings, the host token, the audit key, and one credential for each interactive run. An owner with 50 monitors is far under it. Over 1000 the record is not kept (`secrets_unread`).
+- **How exact values are searched is settled by a measurement, the first thing R1 does**, in a release build on the owner's Mac: 8 MiB of plain text and of the worst hostile input, against 620 patterns of 40 to 1800 bytes with common beginnings. **Good enough: 2 s for 8 MiB of the worst, 20 ms for 64 KiB of plain text.** Two lines of 8 MiB may wait for a run, and the host waits 11 s for the writers when it stops.
+  - *First form:* one `str::find` for each pattern. The cost is length times patterns. By arithmetic it reads 8 MiB × 620 × 5, about 25 GB, for plain text, so it is expected to miss the limit.
+  - *Fallback, recommended:* one pass for all patterns with `aho-corasick`. It is in `Cargo.lock` already (1.1.5, through `regex`, which `tauri-utils` and `urlpattern` bring) with `memchr` as its one dependency, so the lock file gains no package; `iketerm-host`, which has no Tauri, gains the crate. Its cost does not grow with the patterns, whatever the input. R1 measures its memory too.
+  - *Fallback, refused:* searching only the kept head and tail with a margin longer than the longest pattern. It holds for exact values alone. A key block can begin any distance before the tail, a quoted value after a name can be of any length, and an encoded run can begin before the margin and be decoded at the wrong offset. Each would leave a part of a secret.
+  - The numbers and the choice go to `security-reviewer` before R1 goes on.
+- Dropped: `regex` (the escapes, encodings and extents would still be by hand). Dropped: one filter for all. `git/hardened.rs:82` makes a URL safe to show, `agent_defs.rs:378` refuses a text and must not begin to refuse more, `monitors.rs:195` replaces one known token; each has its own contract and pinned words. They stay.
+
+**D4. The exact values are read by the writer when it has a message to filter, never on the start path.** `host/known.rs` holds one reading for the host.
+
+| Value | From | Asked |
+| ----- | ---- | ----- |
+| Host token | handed over by `lifecycle.rs` | once |
+| `linear:api`, `discord:bot` | key store, always: the names are fixed | at a reading |
+| `jira:<site>`, `sentry:<site>` | key store, for the names in the stored monitors, the two sites of `config.json` (`jira.host`, `sentry.host`), and every name `monitor.secret_set` was ever given from this step on (table `token_names`) | at a reading |
+| Every value of `secrets.json`, whatever its name | the file, where there is one: Linux always, macOS with the switch or with a rest not moved | at a reading, one read |
+| `webhook:<id>` | key store, for monitors with a webhook | at a reading |
+| Audit key, as hex | `Keeper`, a new read: from memory, else one read, **only on macOS and only when a keyed row exists**. It obeys the "cannot be read" mark and never sets it | at a reading |
+| Hook credentials | the registry, new `RuntimeAdapter::secrets()` with an empty default | at every message, from memory |
+
+- **When.** A reading serves every run for 5 minutes, and a save voids it at once, also one by the app process: `keychain::set_typed`, `delete` and `set_in_file` touch an empty marker file, `secrets.stamp`, **after** their write. For each message the writer asks for the marker's state (time, length and file number, with `symlink_metadata`; the file is never opened, so a FIFO in its place cannot hang it). A reading takes the marker's state first and reads the values after. Where the marker cannot be touched the save still succeeds, and the 5 minutes and the shapes are what is left.
+- **The rereads have a bound: at most one reading each 30 s for the host**, whatever the marker does. An unfenced run that touches it without end costs two readings a minute, not one for each message. When the marker has changed and the 30 s are not over, the writers **wait** for the next reading; they do not go on with the old one, which would let the new token through. The run is not held, its record is only late: it may read `going` for up to 30 s after the run ended.
+- A going run filters with every reading it has used, so a replaced token stays matched to its end.
+- **Bound of one reading.** It is made on a thread of its own and a writer waits at most 15 s for it. After that, or on any failure, the record of that run is not kept (`unread`). `known.rs` keeps a failure for 60 s, for the records only, so that a store that hangs costs one try a minute; the marker or "Thử lại" ends it early. A run that already has a reading goes on with it when a later one fails, unless the marker has changed: then its record stops (`unread`, and what was written is removed).
+- **In memory.** The values are in one place, with no `Debug`, and are dropped when a later reading has replaced them and the runs that used them have ended. That the memory is overwritten is not promised: copies are made on the way. The key store's own cache already holds them for the life of the process.
+- **Its own read, which marks nothing.** `keychain::read(dir, name) -> Result<Option<String>, KErr>`, used by this step only. It uses neither the 30 s cache nor the migration, and moves nothing. It obeys a "cannot be read" mark that is there and **never sets one**: `Store::item` sets the mark for every caller today (`keychain/store.rs:226-230`, `chain_get` too, `:555`), so it gets an argument for this. The audit key goes through `chain_key_peek`, on the same terms, called by a new method of `Keeper` that sets no mark there either (`verify_key` and `signer` do, `audit.rs:741`, `:748`, `:851-864`). After a mark, decisions are refused and monitors stop until "Thử lại"; a run's record must never cause that. The process lock is held for one call at a time, so a decision waits at most one call (5 s) more than today.
+- **Not saved, or not readable.** Unix: an unreadable `secrets.json` is an error; so is a `config.json` that is there and does not parse. Windows: `ERROR_NOT_FOUND` is `None`, any other code or a value that is not UTF-8 is an error. So AC175 covers Windows. `get` stays as it is for its other callers.
+- **No question to the owner (K1 decides).** With a locked login keychain, `security` puts up the system's dialog; `docs/h4-key-store-spec.md:239` allows one for each process. A background run must not be what raises it.
+  - (a) **Chosen by the security review, if K1 passes:** `keychain::quiet(dir)` asks the login keychain for its state (`SecKeychainOpen`, `SecKeychainGetStatus`) and reads no item. It is asked **before each call**, not once for a reading, since the keychain can lock between two. Locked, or no clear answer: `unread`, with no call. A lock in the instant between the question and the call can still raise the dialog. `docs/h4-key-store-spec.md:282` forbids the framework "for an item", which this is not. The functions are deprecated and no code here calls the framework today. On a file route, Linux and Windows the answer is always yes.
+  - (b) Ask as today's polls do. No new code; a run may then raise the one dialog. **Never without the PM's word.**
+  - (c) Use only what polls have read. No question ever; but a host with no poll would have no record at all.
+- **Dropped:** a reading at each start (AC176); a call from the app to the host after a save (new wire for five minutes; the app's `secret_set` works with no host).
+
+**D5. A record is up to three small files that are only appended to and deleted whole.** `transcripts/<execution id>.<k>.jsonl`, one JSON entry on a line.
+
+- File 0 is the start: it takes entries until the next would pass 512 KiB. From then on file `k` takes entries until the next would pass 256 KiB; then file `k-1` is deleted (never file 0) and `k+1` is made. So 0, the last and the one before it exist: at most 1 MiB, never less than the last 256 KiB less one entry, and the numbers are never used twice.
+- An entry is at most 192 KiB of text on disk (64 KiB kept, at most three bytes for one after D3) plus `tool`, `call` and `sub`, each cut to 128 bytes, and its small fields: under 200 KiB, so it always fits.
+- **The size mark is not written.** Each entry has a number `n`, and a reader that finds a jump knows how many are missing (`why: "size"`). A kill at any moment leaves whole files and at most one cut last line, which the reader drops.
+- A write that fails stops the record (`failed`); half a line it left is dropped by the reader, as after a kill. With entries the read says `incomplete`, with none `write_failed`.
+- **Safety.** The folder is made `0700` and set to it again at each opening. If it is a link or no folder, nothing is written (`failed`) and nothing is removed. Files are made with `create_new`, `0600`, and not through a link. A read looks at the type before it opens (a FIFO would hang it), opens on Unix with `O_NOFOLLOW | O_NONBLOCK` as `lifecycle.rs:81` does, looks at the type again, and stops at 512 KiB. It takes file 0 and the two highest numbers, no more. A removal takes names of the exact form `ex-<hex>.<digits>.jsonl` only and unlinks that name.
+- **A file is not trusted, since an unfenced run can write one.** A line is answered only when it parses into the typed entry and its fields are within the lengths above; the answer is written from the entry, never from the line. An entry whose `n` is not above the one before, or is over 2^53 - 1, is dropped. The count of a gap, the file numbers and the sums of sizes use checked or saturating arithmetic.
+- **Windows.** One handle is open, that of the last file, held by its writer and closed before a removal. A reader holds one for one page; Rust opens files so that they can be deleted meanwhile, and a number is never used again. The test does both.
+- No `fsync`: a kill of the host loses nothing, a power cut may lose the last entries.
+- Dropped: one file compacted in place (a kill between cutting it and writing its end back leaves a start with no end). Dropped: a temporary file and a rename (over 1 MiB for a moment, one more unfinished file to remove, and a rename over an open file on Windows). Dropped: the end in memory (AC182).
+
+**D6. One table for the state, one for the setting** (and one of names, for D4)**.** The files and the run row cannot say `off`, `runtime`, `secrets_unread` or `removed` apart from `older`. The row is written in the transaction that makes the Execution, so a run starts either before the switch or after it (AC197).
+
+- `kept` means "a record is meant to be there"; the read finds the rest: `going` while its recorder is live (D7), else `kept` when the last entry is the end, else `incomplete` (also with no entry at all, after a kill).
+- Dropped: a column on `executions` (AC194 says new tables only). Dropped: paths or sizes in the table (the folder says them, and two truths can differ). No foreign key: an older host deletes lần chạy with keys on.
+
+**D7. One sweep removes, and it decides from the rows.** It lists the folder first and reads the rows after, so a run made meanwhile is not in its list. A file goes when its Execution is gone or its row is neither `kept` nor `failed` (a failed write may have left whole entries, which are still read: AC179). Then, over ended runs that have files and whose recorder is not live, the row turns to `removed` and the files go: over 30 days after `ended_at`, then oldest ended first until 200 MiB. The row changes first, so a file that could not be removed goes at the next sweep. Rows of Executions that are gone are deleted too.
+
+- It runs at the host's start (after `reconcile`), daily with `prune-runs`, after `wfrun_delete_by` and `prune_runs`, and by a writer after its end. Only one at a time. A second caller sets a "run again" mark and leaves, and the sweep that goes makes another pass while the mark is set, since it may have read its rows before the caller's change. The switch alone waits its turn and sweeps itself, so that its answer is true. The sweep holds no lock of the scheduler and never runs on a run's thread.
+- "Live" in D6 to D8 means that the recorder is registered: from before the adapter starts until its end is written. It does not mean that the writer thread exists, which starts with the first message. A going run that has said nothing yet reads `going` with no entry.
+- `delete_run` is not touched: one way to remove is enough, and it also covers what an older host deleted.
+
+**D8. The switch.** In one transaction: the setting, and every `kept` or `failed` row to `removed`. Then every live recorder is marked stopped, and its files go under its lock; then the sweep. A writer takes its lock for each write, looks at the mark, and before it makes its first file reads its row again. So no order of the two leaves a file: a recorder that is registered after the marks finds its row `removed` or `off`.
+
+- A write that hangs would hold the lock: the switch waits 2 s for each and then goes on; that writer removes its own files when it wakes. What could not be removed is counted in the answer (`left`), so that the owner is not told that all is gone when it is not.
+- The event is `transcripts.set` with `{ keep, by }`, `by` being the fingerprint of the Desktop key as in `place.limit`. It is written only when the setting changed. Turning it on again brings nothing back.
+- **No audit row.** Both models of this switch write the event log only: `sandbox.set` (`tasks.rs:600`; its audit row was put off by the PM, `docs/v1-2-audit-spec.md:34`) and `place.limit` (`tasks/places.rs:343`). `docs/v3-architecture-proposal.md:306` lists the transcript switch of a **repo**, which decides what the bot and the phone may read (V7), not this one. An audit row would also make the switch wait on the audit key and be refused while that cannot be read; turning records off must not depend on it.
+
+**Contract: store** (step 40, `host/store/transcripts.rs`)
+
+```sql
+CREATE TABLE transcripts (execution_id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('kept', 'off', 'runtime', 'unread', 'failed', 'removed')));
+CREATE TABLE transcript_keep (id INTEGER PRIMARY KEY CHECK (id = 1), keep INTEGER NOT NULL CHECK (keep IN (0, 1)));
+INSERT INTO transcript_keep VALUES (1, 1);
+CREATE TABLE token_names (name TEXT PRIMARY KEY);
+INSERT INTO store_floor VALUES (40, 39);
+```
+
+`monitor_secret_set` (`tasks/monitors.rs:653`) puts the name into `token_names` before it saves the token, so no saved name is missing. A name, never a value.
+
+`execution_create_as` inserts `kept` or `off` for a headless run, in its own transaction, and nothing for the others. A runtime with no transcript turns it into `runtime` right after. No start refusal, decider or guard reads a table of this step, so the rule at `store.rs:42-51` asks for no raise.
+
+**After a downgrade the records stay fenced, so the floor stays 39.** A 39-step host does not have `transcripts` in `HOST_FILES`. But at each start of a run it lists the data folder and denies Read and Edit for every entry it finds, by name **and** `<name>/**` (`sandbox.rs:1440-1445`, `:1456-1468`; the comment at `:31`: "what exists at a run's start is covered anyway"), on every system and before the sandbox is looked at. Bash of a fenced run is denied the whole data folder (`denyRead`, `:1521`). That host never makes the folder, so what it may read was there when the run started. The test for a name that is in no list is missing today; R4 adds it. No release has 38 or 39 steps either: v0.0.20 has 32 (`PLAN.md:433`), and v0.0.17 is older than step 28 (`docs/v1-2-audit-spec.md:5`), so at most 27. Both refuse the store.
+
+**Contract: wire** (`host_proto/transcripts.rs`, cap `transcripts` before `language`, both `Need::Desktop`, answered off the connection's thread as `item_off` does)
+
+| Command | Arguments | Answer |
+| ------- | --------- | ------ |
+| `transcript.get` | `{ execution, after?: number }` | `{ state, reason?, entries, next? }` |
+| `transcript.keep` | `{ keep?: boolean }`, absent reads it | `{ keep, left?: number }` |
+
+```ts
+type TranscriptState = "going" | "kept" | "incomplete" | "none";
+type TranscriptReason = "not_headless" | "older" | "off" | "runtime" | "secrets_unread" | "write_failed" | "removed"; // only with "none"
+interface TranscriptEntry {
+  n: number; // 1, 2, …; of a gap: the last number it stands for
+  at: string;
+  kind: "text" | "call" | "result" | "denied" | "gap" | "end";
+  sub?: string; // the call that started the sub-agent that said it
+  text?: string;
+  left?: number; // bytes left out between text and tail
+  tail?: string;
+  tool?: string;
+  call?: string; // joins a result to its call
+  error?: true;
+  why?: "busy" | "size" | "long" | "picture";
+  count?: number; // messages the gap stands for
+  outcome?: string; // of the end, as on the Execution
+  exitCode?: number;
+}
+```
+
+- A page has whole entries, at least one, and stops before 512 KiB, so with the largest entry the answer stays under a frame. `next` is there when there is more now; it is the `after` of the next call. A going record is read on with the `n` of its last entry.
+- Order of the reasons: no Execution `not_found`; not headless; no row `older`; then the row's state. The host sends no words for them: V3-7 has the words. The end carries no failure text, which may quote the agent; it is on the Execution.
+- Errors: `not_found`, `forbidden`, `internal`, `invalid_args`. A `keep` that is there and is not a boolean, `null` too, or an `after` that is no whole number from 0, is `invalid_args`: it is read leniently, as `place.limit` reads its number, since a frame that does not parse closes the link. A `keep` that cannot be stored changes nothing.
+
+**Contract: inside the host**
+
+- `AdapterCaps.transcript: bool`. `Said { kind: Text | Call | Result | Picture | LongLine, text, input, tool, call, sub, error }`; `input` is the JSON value of a call, not yet text (D3).
+- The fake script: `{"event":"said","kind":"text|call|result|picture|long","text":…,"input":…,"tool":…,"call":…,"sub":…,"error":…}`. It is in the Task's prompt, so it works on the three systems. Size and time tests feed the recorder directly.
+- Locks: a recorder's lock, then the store's connection. Nothing takes a recorder's lock while it holds `sched`, the places or the connection. The key store is asked with none of them held.
+
+**Contract: Desktop** (`pty_host.rs`; no TypeScript in this step)
+
+- `host_transcript_get({ hostId?, execution, after? })`, `host_transcript_keep({ hostId?, keep? })`, both through `core_for(host_id)` with `HostError { code, message }`: `no_host`, `host_too_old` before any frame, else the host's code. A remote host is reached as with the place commands (AC192).
+- `HostStatus.transcripts: boolean | null`.
+
+**Lists that change on purpose**
+
+| Where | Change |
+| ----- | ------ |
+| `host/tasks/teams_tests.rs:285-287` | asserts that the highest floor equals the number of steps, and calls it a guard. Step 40 makes that false on purpose: it becomes "at least 39 and at most the step count". The refusal of a 34-step host below it stays |
+| `store.rs`, new test beside `:3787` | rows of 39 steps stay; a host of 39 steps **opens** the store of 40 and leaves the new tables as they were (after `:3848`); one of 38 refuses |
+| `store.rs:3276`, `:3830`, `:3882` and the tests over `steps_one_ahead` or `steps_one_behind` | hold as written: they count from `MIGRATIONS.len()` |
+| `host/tests.rs:1966`, `:3264`, `host_proto/tests.rs:1961`, `:1988`, `pty_host.rs:1708-1738`, `:4094`, `:4545`, `lib.rs:395` | the cap, the frames, the flag and the two commands |
+| `host/roles.rs` | `need` for two commands, and their test as `:309` |
+| `sandbox.rs:32`, `:1719` | `secrets.stamp` (R4) and `transcripts` (R5) in `HOST_FILES` and in its test |
+| Tests of `keychain/tests.rs`, `keychain.rs:459` and others that look at what a save leaves in the data folder | `secrets.stamp` is one more file after a save. A folder that is not there is not made for it |
+| `AdapterCaps` literals: `runtime/claude.rs:858`, `fake.rs:121`, `runtime/tests.rs:197`, `tasks.rs:1762`, and in `tasks/`: `agent_runs_tests`, `assignee_tests`, `column_rules/trigger_tests`, `engine_tests` (four), `monitors`, `notes`, `phone` (two), `places_tests` | one more field |
+| `runtime/claude/tests.rs:632`, `:705`, `:722` | parse real or written `assistant` lines and compare events: `Said` appears where the whole list is compared |
+| `host/tests.rs:1050` | an empty host makes no key-store call at start: stays, no run starts there |
+| Tests that count calls of the audit key (`audit_tests.rs`, `item_view.rs:440`, `monitors.rs:2018`, others) | should hold: the audit key is read only with a keyed row, and then it is in memory. **Run them; a count that moves is a finding, not a number to edit** |
+| `tasks/switch.rs:1061-1115` | holds: no new start and no second `execution_create_as(` |
+| `audit.rs:1489` | `chain_key_peek(` joins the two names that only `host/audit.rs` may call |
+
+New scans: only `host/server.rs` calls the read; only the modules of this step and `HOST_FILES` name the folder (AC188).
+
+**`e2e-real/`, searched.** Nothing there lists the entries of the data folder or a full list of caps. `qa/v2-old-host.qa.ts:144-192` expects an older host to refuse a newer store: true for a build of 38 steps or fewer, **false for one of 39**. Its `OLD_HOST_BIN` is v0.0.20, of 32 steps, so it holds. `qa/p8.qa.ts:198` and `session.ts` reset the Dev folder whole.
+
+**Measured on real systems**
+
+| | What | Where | If it fails |
+| - | ---- | ----- | ----------- |
+| **K1** | the state question on a locked, an unlocked and a missing keychain, on one made for it in a scratch folder: three answers told apart, at once, no dialog. A small probe outside the repo does all of it through the API: it turns user interaction off for its own process first, makes the keychain with a random password held in memory (on no command line), locks it by its own reference, and ends with `SecKeychainDelete`. The login keychain is never asked for its state, opened or changed; `security lock-keychain` is never run without the scratch path. The search list is read before and after and must be the same (making a keychain may add it) | macOS, **after the PM's word**; blocks R4 only | D4 (b) or (c), and the PM is asked |
+| K2 | **Done, 2026-12-24** (Claude Code on macOS, `claude-haiku-5-5`): one block for each line, the lines of one message share `message.id` and none repeats a block; `thinking` with an empty text and a `signature`; a result's `content` is a string or a list of `text` and `image` blocks (`source.data` in base64), `is_error` only when true; a sub-agent's lines carry `parent_tool_use_id`, its prompt comes as a `user` text, its answer as the result of the `Agent` call. The top level of a `user` line repeats the result as `tool_use_result` (never read). The fixture is written by hand with made-up words | before commit 2 | the block type is dropped, as unknown ones are |
+| K3 | the code of `CredReadW` for a name that is not saved | Windows CI | `unread` would show on every run: the test fails |
+| K4 | the code in a session with no credential set (a service, SSH) | Windows by hand, QA round | read as an error by the rule; written in the ticket |
+| K5 | a junction in place of the folder, and a delete while a reader has the file open | Windows CI | the release waits |
+| K6 | on the three runs of AC202: time of the filter, bytes that waited, time of one reading of the owner's key store and its number of calls | QA round | Q24, the budgets of D2 and the 15 s again |
+| K7 | the measurement of D3: time and memory of the search for exact values | release build, start of R1 | the fallback of D3, with `security-reviewer` |
+
+**Tasks**
+
+One `rust-engineer`, five commits in order; each is green alone. **Nothing is stored before commit 5**, which has the filter, the limits, the removals, the fence and the switch at once. Later commits touch some files of earlier ones (`tasks.rs`, `runtime/claude.rs`, `runtime/mod.rs`), so they are not made at the same time. The new modules are `pub mod` under `host`, as their neighbours are, so a module without a caller passes both clippy runs with no `allow`. No release between the commits, nor before V3-7 (Q32).
+
+A criterion that speaks of the record, the read or the host's start has its one check in R5, through the read; the commits before it hold the unit tests it stands on ("prepares").
+
+**S0. Security review of this design.** Owner `security-reviewer`. Tier: critical. **Passed on conditions, 2026-12-24**; the conditions are in D2 to D5, D8, 4F.3 and 4F.5. What is left of it: the result of K7 and, if it comes to that, the fallback of D3; K1.
+
+**R1. The filter.** Owner `rust-engineer`. Tier: critical. Security flag: **yes**. Covers AC173, AC174 (`clean`, then `cut`); prepares AC169, AC172. Files: `host/redact.rs` (new, with its tests), `host/mod.rs`, and `Cargo.toml` with `Cargo.lock` if the fallback is taken. Size L.
+
+- First K7, and its answer from `security-reviewer`; then the rest.
+- A table test with every row of AC172 in each of its forms, and base64url broken over lines, escaped twice, UTF-16 with NULs plain and in base64, `ESC[31m` around and inside, an ANSI sequence with no end before it; the words around it stay. Canaries are put together at run time, so that no fixture looks like a key.
+- The saved form of a token as the key store holds it: `hex` of the whole header value, for `Bearer` and `Basic`, in lower and upper case and at an odd offset.
+- A tool's input: a canary under a key that names it, under one that does not, as a key, as the item after `--token`, a number under `password`, and base64 with a line break inside a string.
+- **No panic:** texts of 1- to 4-byte characters, combining marks and lone surrogate escapes (`\ud800`), with a canary moved over every byte offset, through every view and every cut. The scan of D2 over the modules that exist.
+- `-----END` of a private key with no first line; of a certificate, which stays.
+- Hostile inputs of 8 MiB, by bytes visited: all `=`; `eyJ` repeated; one base64 run; backslashes only; `password` repeated with no value; `-----BEGIN` repeated; a value of 8 KiB against a text that repeats all of it but its last byte.
+- What must stay: a commit sha, a UUID, `author: …`, `tokens: 1200`, a long path, Vietnamese text, an emoji joined with a zero-width character.
+
+**R2. The adapters say the conversation; nobody keeps it.** Owner `rust-engineer`, after K2. Tier: standard. Security flag: **yes**. Prepares AC166, AC168, AC170, AC171. Files: `runtime/mod.rs`, `runtime/claude.rs`, `runtime/fake.rs`, `runtime/tests.rs`, `runtime/claude/tests.rs`, `runtime/claude/fixtures/`, `tasks.rs` (`Bridge` drops it), and the files with `AdapterCaps` literals. Size S.
+
+- A test that `format!("{event:?}")` holds no word of the text. A run with 1000 messages makes no more database reads than one with none.
+
+**R3. The files.** Owner `rust-engineer`. Tier: critical. Security flag: **yes**. Covers AC183, AC200; prepares AC179, AC182, AC187. Files: `host/transcript.rs` (new, with its tests), `host_proto/transcripts.rs` (new: the entry and the answers), their `mod` lines. Size M.
+
+- After every append of a long record the folder is measured (at most 1 MiB) and read back (start, one gap, end), so a kill at each of those moments is covered; then with the last line cut at each byte.
+- A link to a folder with a file named like a record: nothing in the target is touched. Unix link, Windows junction. A link with a record's name goes and its target stays.
+- Forged files: `n` near `u64::MAX`, `n` going down, a gap between the two, a file number near `u64::MAX`, a thousand file numbers, a line of 512 KiB with no end, a text over its length, an unknown kind, deep nesting. The read answers or drops them, and the sweep goes on. A FIFO with a record's name (Unix): the read answers at once.
+
+**R4. The known values.** Owner `rust-engineer`, after K1. Tier: critical. Security flag: **yes**. Prepares AC175, AC176. Files: `host/known.rs` (new, with its tests), `host/mod.rs`, `keychain.rs`, `keychain/store.rs`, `keychain/security.rs`, `keychain/fake.rs`, `keychain/tests.rs`, `host/audit.rs`, `runtime/mod.rs`, `runtime/claude.rs`, `runtime/claude/interactive.rs`, `runtime/claude/sandbox.rs` (`secrets.stamp`). Size L.
+
+- With the stand-in, on a test clock: ten runs make one reading; a save by this process or by the other one is in the next message's filter, though the 30 s cache still holds the old answer; the marker touched before each of 100 messages makes at most one reading in 30 s, and no message goes on with the older one.
+- **One call hangs, and then a keyed decision and a monitor's `get` still ask the key store**, each for its own item. The same after a locked answer.
+- A store that locks after the third call of a reading: no fourth call, `unread`.
+- Names: the two sites of `config.json` with no monitor; a `config.json` that does not parse is `unread`, a missing one is not; every value of a `secrets.json`. The names of `token_names` come in as an argument here and from the table in R5.
+- 300 secrets are read and matched; 1001 are `unread`.
+- The map of Windows codes is a pure function tested on the three systems. A Jira value saved as `Basic …` gives the bare token. A FIFO as `secrets.stamp` hangs nothing (Unix).
+- A run's settings deny an entry of the data folder that is in no list, with its contents, to Read and Edit: the downgrade above.
+
+**R5. Kept, read, removed, switched.** Owner `rust-engineer`. Tier: critical. Security flag: **yes**. Covers AC166 to AC172, AC175 to AC182, AC184 to AC199. Files: `host/store.rs` (step 40), `host/store/transcripts.rs`, `host/tasks/transcripts.rs` and `transcripts_tests.rs` (new), `tasks.rs`, `tasks/engine.rs`, `tasks/monitors.rs` (`token_names`), `tasks/teams_tests.rs`, `lifecycle.rs`, `server.rs`, `roles.rs`, `host/tests.rs`, `runtime/claude/sandbox.rs`, `host_proto/msg.rs`, `host_proto/tests.rs`, `pty_host.rs`, `lib.rs`. Size L.
+
+- AC172 end to end: the canary of each row goes in as text, input and result, and every byte of the data folder is searched, `host.db` left out only for the Task's prompt, which carries the script. The rows of the key store use the stand-in on Unix and names of this test only in the Credential Manager on Windows.
+- AC178 and AC180 use hooks before a write, not the clock; AC178 also makes the folder unwritable on Unix. AC182 drops the host between two entries and opens the store again.
+- One run with 16 MiB waiting drops its own next message and not that of another run; the host's 64 MiB holds over five.
+- A token given to `monitor.secret_set` for a site, its monitor deleted and the host started again: still matched.
+- AC197 runs the switch at each of four moments of a start: before the row, after it, after the recorder is registered, after the first file.
+- A sweep held after it has read its rows, with a deletion and a switch asked meanwhile: no file is left when both have answered and the sweep has ended.
+- The sweep's `DELETE` names its table in the text, not through `format!`, or the scan of `store.rs:2741` takes it for an unaudited writer.
+- AC185 counts with files of a set length, not 200 MiB of text. AC199 makes 1000 records through the file layer and builds the settings.
+
+Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib <name>` with `redact`; `runtime`; `transcript`; `known` and `keychain`; and for R5 `transcript`, `store`, `roles`, `sandbox`, `teams`, `switch`, `audit`, `pty_host`. Both clippy commands at each commit (the host binary has no Tauri).
+
+**S1. Security review of the code.** Owner `security-reviewer`, each commit before its push. **C1. Code review.** Owner `code-reviewer`, each commit.
+
+**E1. Docs.** Owner: the EM, with commit 5. Tier: mechanical. Security flag: no. `docs/frd/08-host.md`: `### FR-H21.` that names the two commands, the cap, the flag and step 40; a `NO_UI` row in `docs/design/manifest.js` (reason: read by V3-7); `docs/design/flows.js` made again; the two `--check` runs; `docs/h4-key-store-spec.md` 282 if D4 (a) is built. `HANDOFF.md` last.
+
+**Q1.** Owner `qa-engineer`: the names of the new tests in the three CI logs; `git diff` has nothing under `src/` or `e2e/`; in the QA round AC201, AC202, K4, K6 and `v2-old-host.qa.ts` with v0.0.20.
+
+**What V3-7 takes from it:** the types above; the words for reasons, gaps and `left`; `secrets_unread` needs the way to "Thử lại"; a record can be `going` for up to 30 s after its run ended; the question before the switch goes off, which does not promise that a leaked secret is gone (4F.5); the note of Q28.
+
+**Known limits**
+
+- Not matched: a secret in pieces over two messages (the rest of a key file read by a later call), percent encoding, an encoding of an encoding, base64 or hex whose lines carry line numbers or whose hex is in groups, a value under 4 bytes.
+- Not matched by value: a token that was deleted or replaced before the run began; one of a Jira or Sentry site since replaced in Settings, or given to `monitor.secret_set` only before this step, that no monitor names; and, where the marker could not be touched, a token saved less than 5 minutes ago. Its shape may still match.
+- A run that was going when another host's data folder got its first record (the Dev app beside the installed one, one of them of 39 steps) can read that folder with its Read tool until it ends: the older host did not know the name when the run started.
+- An unfenced run that touches the marker without end makes the records late, by up to 30 s for each reading; what waits over the budgets is dropped with a mark.
+- With the switch to a file on, or on a store brought from a Mac to Linux, the audit key is not matched: that host does not hold it.
+- A base64 or hex run that holds a secret goes whole, with what else was in it.
+- An unfenced run is the same user: it can change, remove or swap the files between a check and its use (4F.5).
+- The text waiting for the writers is unfiltered in memory, at most 64 MiB and the message each one works on beside it. A crash report of the system could hold it, as it can today.
+- A lần chạy made by a 39-step host in a store of 40 steps reads `older`, though it was made later.
+- After a full disk or a failed write the record does not go on, even when there is room again.
+- `iketerm-host stop` of a 39-step build refuses a 40-step store when no host runs: that command asks for its own version, floor or not (`store.rs:3975`).
+
+Every criterion from AC166 to AC202 has one task above; AC201 and AC202 are manual.
+
 ## 5. Out of scope of V3
 
 - Later, on hold with the phone and Discord work: bot and phone reading of a transcript and the per-repo switch for it (V7), and any queue or Home view on the phone page.
@@ -2116,7 +2576,7 @@ These hold as they are, because the mock has no `places` unless a test sets it: 
 | A crash between writing the lần chạy and starting it | the row is written first; it ends as lost and is never sent again by itself (AC119) |
 | Older Desktop or host next to a queue | new cap; the floor rises, so an older host refuses the store (AC128, AC129); a start waits only when it says it can (AC109, AC110, Q14) |
 | A transcript keeps a secret | filter before storage, cap, retention, `HOST_FILES`, never `Need::Read`, framed before any model; `security-reviewer`; the PM accepted the residual risk (O1 c) |
-| Windows never fences, and Linux without bubblewrap does not: a run there can read other repos' transcripts | stated to the owner when V3-6 starts, with its questions |
+| Windows never fences, and Linux without bubblewrap does not: a run there can read other repos' transcripts | stated to the owner when V3-6 starts, with its questions (4F.5, Q28) |
 | Two engineers on the Rust crate at once | host steps run one at a time |
 
 ## 7. Open questions for the PM
@@ -2148,6 +2608,6 @@ Asked when their step starts:
 - V3-3: does the operations view replace the "Task" layout or sit beside it? Decided 2026-12-23 (Q8 a, 4C.8): neither; it is Home, and "Task" stays.
 - V3-4: which starts wait in the queue, what is the default limit, and may a rule's start wait instead of today's behaviour (this would change V1-8 Q31 = a, "nothing is queued"), and does a run that hit the usage limit wait for the reset? Asked in 4D.8 (Q13 to Q18); the default is no limit and Q31 = a stands (4D.3).
 - V3-5: where waits and dropped waits show, the Board line, the Việc card, and when the Việc moves. Asked in 4E.8 (Q19 to Q23).
-- V3-6: size cap and retention of a transcript, and what happens on a host that cannot fence.
+- V3-6: size cap and retention of a transcript, and what happens on a host that cannot fence. Asked in 4F.8 (Q24 to Q30, Q32).
 
 For `PLAN.md` section 6, after the answers: Q1 to Q4 and the defaults of 4.2.
