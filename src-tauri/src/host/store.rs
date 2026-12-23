@@ -531,7 +531,16 @@ CREATE TABLE phone_web (
 // floor to 38: it is a ceiling a start is refused by, and an older host would ignore it.
 "CREATE TABLE run_limit (id INTEGER PRIMARY KEY CHECK (id = 1), max INTEGER);
  INSERT INTO run_limit (id) VALUES (1);
- INSERT INTO store_floor VALUES (38, 38);"];
+ INSERT INTO store_floor VALUES (38, 38);",
+// 39: the owner's starts that wait for a place (V3-4, IKE-379, docs/v3-home-operations-spec.md 4D.9, D5). A waiting row has its settings and no
+// removal time; a removed one keeps ids, times and the reason word only. It RAISES the floor to 39: a start is refused by these rows (a Task has
+// one start at a time, a column rule does not start on a Việc that waits), and an older host would ignore them.
+"CREATE TABLE run_requests (
+   seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, task_id TEXT NOT NULL,
+   settings TEXT, asked_at TEXT NOT NULL, removed_at TEXT, reason TEXT,
+   CHECK ((removed_at IS NULL) = (settings IS NOT NULL)));
+ CREATE UNIQUE INDEX run_requests_waiting ON run_requests (task_id) WHERE removed_at IS NULL;
+ INSERT INTO store_floor VALUES (39, 39);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -1229,7 +1238,7 @@ impl Store {
 
     /// The same for a run of `runtime` in `mode`. An empty `session` is the run's own name, `run:<id>`.
     pub fn execution_create_with(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>) -> Result<Execution, String> {
-        self.execution_create_as(task_id, session, runtime, mode, by, None, None)
+        self.execution_create_as(task_id, session, runtime, mode, by, None, None, None)
     }
 
     /// The same, for a run made under a definition: `agent` is the Role and the version the run ran under (V2-2, 14.2), written by the INSERT itself.
@@ -1237,8 +1246,11 @@ impl Store {
     ///
     /// `check` is for a run that is not a step of a run (a sub-task, whose Execution is made on its own): the pin must still hold in the same
     /// transaction as the INSERT, and the audit row of the definition is written there (`DEF_CHANGED` otherwise, nothing made).
+    ///
+    /// `take` is the waiting request this run is made for (V3-4, D5): the same transaction reads the stop and deletes the row, which must still
+    /// wait, so a request makes one run or none, and none after the stop (`TAKE_STOPPED`, `TAKE_GONE`).
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::host) fn execution_create_as(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>, agent: Option<(&str, u32)>, check: Option<(&AgentPin, &Signer)>) -> Result<Execution, String> {
+    pub(in crate::host) fn execution_create_as(&self, task_id: &str, session: &str, runtime: &str, mode: RunMode, by: Option<&str>, agent: Option<(&str, u32)>, check: Option<(&AgentPin, &Signer)>, take: Option<&str>) -> Result<Execution, String> {
         if runtime.is_empty() || runtime.len() > RUNTIME_MAX || !runtime.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err(format!("a runtime is 1 to {RUNTIME_MAX} letters, digits, - or _"));
         }
@@ -1250,6 +1262,9 @@ impl Store {
         }
         if let Some((pin, s)) = check {
             agent_defs::pins_in(&tx, std::slice::from_ref(pin), by.unwrap_or(""), Some(task_id), s)?;
+        }
+        if let Some(request) = take {
+            places::take_in(&tx, request)?;
         }
         let attempt: u32 = tx
             .query_row("SELECT COALESCE(MAX(attempt), 0) + 1 FROM executions WHERE task_id = ?1", [task_id], |r| r.get(0))
@@ -3763,6 +3778,49 @@ mod tests {
         assert_eq!(floor, 38);
         let before = kept(&d);
         let err = Store::open_steps(&d, &MIGRATIONS[..37]).err().expect("a host without the limit must not open it");
+        assert!(err.contains("newer"), "{err}");
+        assert_eq!(kept(&d), before, "and leaves it as it was");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_store_of_38_steps_keeps_its_rows_keeps_requests_and_is_refused_by_the_older_host_after_it() {
+        use super::places::{RequestAdd, TAKE_GONE};
+        let d = dir("run-requests");
+        {
+            let s = Store::open_steps(&d, &MIGRATIONS[..38]).unwrap();
+            s.task_create(&new_task("kept"), &Decider::desktop()).unwrap();
+            s.run_limit_set(Some(2)).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        assert_eq!((s.task_list(None, 10, None).unwrap().len(), s.run_limit().unwrap()), (1, Some(2)));
+        let task = s.task_list(None, 10, None).unwrap().remove(0).id;
+        let RequestAdd::Added(first) = s.waiting_add(&task, "{}").unwrap() else { panic!("not added") };
+        assert!(s.waiting_add(&task, "{}").is_err(), "a Task has at most one");
+        // a removal keeps ids, times and the word only, and the row cannot say both
+        assert!(s.request_remove(&first.id, "cancelled").unwrap());
+        assert!(!s.request_remove(&first.id, "cancelled").unwrap(), "once");
+        let c = Connection::open(db_path(&d)).unwrap();
+        let settings: Option<String> = c.query_row("SELECT settings FROM run_requests WHERE id = ?1", [&first.id], |r| r.get(0)).unwrap();
+        assert_eq!(settings, None);
+        assert!(c.execute("UPDATE run_requests SET settings = '{}' WHERE id = ?1", [&first.id]).is_err(), "the CHECK holds it");
+        let gone = s.execution_create_as(&task, "", "fake", RunMode::Headless, None, None, None, Some(&first.id)).unwrap_err();
+        assert_eq!((gone.as_str(), s.executions_of(&task).unwrap().len()), (TAKE_GONE, 0), "a removed request makes no run");
+        // listed for 24 hours, newest first, then deleted
+        let RequestAdd::Added(second) = s.waiting_add("tk-other", "{}").unwrap() else { panic!("not added") };
+        s.request_remove(&second.id, "old").unwrap();
+        assert_eq!(s.requests_removed().unwrap().iter().map(|r| (r.request.clone(), r.reason.clone())).collect::<Vec<_>>(), [(second.id.clone(), "old".to_string()), (first.id.clone(), "cancelled".to_string())]);
+        c.execute("UPDATE run_requests SET removed_at = '2000-01-01T00:00:00Z' WHERE id = ?1", [&first.id]).unwrap();
+        // a read deletes nothing; the next request that is added does
+        let rows = || c.query_row("SELECT COUNT(*) FROM run_requests", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((s.requests_removed().unwrap().len(), rows()), (1, 2));
+        assert!(matches!(s.waiting_add("tk-third", "{}").unwrap(), RequestAdd::Added(_)));
+        assert_eq!(rows(), 2, "the old one is deleted");
+        let floor: i64 = c.query_row("SELECT floor FROM store_floor WHERE step = 39", [], |r| r.get(0)).unwrap();
+        assert_eq!(floor, 39);
+        drop((s, c));
+        let before = kept(&d);
+        let err = Store::open_steps(&d, &MIGRATIONS[..38]).err().expect("a host without the requests must not open it");
         assert!(err.contains("newer"), "{err}");
         assert_eq!(kept(&d), before, "and leaves it as it was");
         let _ = std::fs::remove_dir_all(&d);

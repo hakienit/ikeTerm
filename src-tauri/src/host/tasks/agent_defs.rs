@@ -268,6 +268,10 @@ pub(super) struct StartError {
 pub(super) enum Hold {
     /// Every place for a headless run is taken, or an older start waits for the free one.
     NoPlace,
+    /// A stored request at its turn no longer stands: it is removed with this reason word.
+    Off(&'static str),
+    /// A stored request at its turn may stand later: it waits and is passed over.
+    Later,
 }
 
 impl StartError {

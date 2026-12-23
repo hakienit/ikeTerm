@@ -1301,7 +1301,7 @@ fn ac77_a_sub_task_of_an_agent_writes_the_row_of_its_definition_blocks_a_termina
     let e = r.t.start_run(&ExecutionStart { task: task.clone(), ..Default::default() }, "fake", super::super::Purpose::Plain, None).unwrap_err();
     assert!(e.code == ErrorCode::InvalidArgs || e.code == ErrorCode::Internal, "{e:?}");
     let fresh = r.t.create(&NewTask { title: "later".into(), prompt: "[]".into(), cwd: r.d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap();
-    let ex = r.t.store.execution_create_as(&fresh.id, "", "fake", RunMode::Headless, None, Some(("dev", 1)), None).unwrap();
+    let ex = r.t.store.execution_create_as(&fresh.id, "", "fake", RunMode::Headless, None, Some(("dev", 1)), None, None).unwrap();
     r.t.store.execution_update(&ex.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), ..Default::default() }).unwrap();
     let e = r.t.start_run(&ExecutionStart { task: fresh.id.clone(), ..Default::default() }, "fake", super::super::Purpose::Plain, None).unwrap_err();
     assert_eq!(e.code, ErrorCode::InvalidArgs, "a Task that ran as an agent starts again only from its proposal: {e:?}");
@@ -1310,7 +1310,7 @@ fn ac77_a_sub_task_of_an_agent_writes_the_row_of_its_definition_blocks_a_termina
     let stale = AgentPin { role: "dev".into(), def: Some(PinnedDef { version: live.version + 5, ran: live.version + 5, hash: live.limits_hash.clone(), limits: live.limits.clone() }) };
     let s = r.t.audit_signer(crate::host::audit::Class::Refused).unwrap();
     let before = count(&r, "executions");
-    let e = r.t.store.execution_create_as(&fresh.id, "", "fake", RunMode::Headless, Some("desktop"), Some(("dev", live.version)), Some((&stale, &s))).unwrap_err();
+    let e = r.t.store.execution_create_as(&fresh.id, "", "fake", RunMode::Headless, Some("desktop"), Some(("dev", live.version)), Some((&stale, &s)), None).unwrap_err();
     assert_eq!(e, crate::host::store::DEF_CHANGED);
     assert_eq!(count(&r, "executions"), before, "nothing was made");
 }

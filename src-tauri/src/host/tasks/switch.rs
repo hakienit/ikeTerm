@@ -372,6 +372,8 @@ impl Tasks {
         if w.audit_failed {
             let _ = self.log.append(None, "automatic.audit_failed", json!({ "channel": who.channel() }));
         }
+        // after the store's lock is released: a line that fails to be logged changes nothing of the stop
+        self.places_removed(&w.removed);
         Ok(w)
     }
 
@@ -502,8 +504,10 @@ impl Tasks {
                 return Err(err(ErrorCode::Forbidden, text));
             }
             Rearmed::Running => {}
-            Rearmed::Lifted => {
+            Rearmed::Lifted(removed) => {
                 self.audit_flush(&s);
+                // V3-4: what still waited is from before the stop and went in the re-arm's write
+                self.places_removed(&removed);
                 let _ = self.log.append(None, "automatic.rearmed", json!({}));
                 // ids only: a row that does not read must not stop the kick of the others
                 for id in self.store.wfruns_open().unwrap_or_default() {
@@ -1061,15 +1065,21 @@ mod tests {
         // purpose together with the stop check on its path. `host/runtime/mod.rs` is left out: its one `.start(` is the registry handing a
         // started run to its adapter, below the check (`registry.start(` in tasks.rs is the caller that counts).
         let at = |list: &[(&str, usize)]| list.iter().map(|(p, n)| (p.to_string(), *n)).collect::<Vec<_>>();
-        let pinned: [(&str, Vec<(String, usize)>); 13] = [
+        let pinned: [(&str, Vec<(String, usize)>); 17] = [
             ("wfrun_start_by", at(&[("host/tasks/api.rs", 1), ("host/tasks/engine.rs", 1), ("host/tasks/phone_ops.rs", 1)])),
             ("wfrun_start_with", at(&[("host/tasks/engine.rs", 1), ("host/tasks/reactions.rs", 1)])),
             // V2-1 (AC36): the monitor rule's start calls `wfrun_start_in` itself, to pass the content it was approved on
             ("wfrun_start_in", at(&[("host/tasks/column_rules.rs", 1), ("host/tasks/engine.rs", 2), ("host/tasks/monitors.rs", 1)])),
             ("wfrun_start_item", at(&[("host/server.rs", 1)])),
             // V3-4: a Plan's step calls the body itself, for the typed hold
-            ("start_run", at(&[("host/tasks.rs", 2), ("host/tasks/engine.rs", 1), ("host/tasks/orchestrator.rs", 1), ("host/tasks/subtask.rs", 1)])),
-            (".start", at(&[("host/server.rs", 1), ("host/tasks.rs", 1)])),
+            ("start_run", at(&[("host/tasks.rs", 1), ("host/tasks/engine.rs", 1), ("host/tasks/orchestrator.rs", 1), ("host/tasks/subtask.rs", 1)])),
+            (".start", at(&[("host/tasks.rs", 1)])),
+            // V3-4: the body of a start of a runtime, and the one way to a stored request. A request at its turn starts through the body too, and
+            // the stop is read again by the write that takes it (below)
+            ("start_run_for", at(&[("host/tasks.rs", 2), ("host/tasks/places.rs", 1)])),
+            ("start_or_wait", at(&[("host/server.rs", 1)])),
+            ("request_make", at(&[("host/tasks.rs", 1)])),
+            ("waiting_add", at(&[("host/tasks/places.rs", 1)])),
             ("registry.start", at(&[("host/tasks.rs", 1)])),
             ("claude_reply", at(&[("host/tasks/phone.rs", 1)])),
             // V2-2 (AC55): a run of a Role with a definition is judged in one funnel, whatever starts it: the read of the start, the check against the
@@ -1096,6 +1106,7 @@ mod tests {
             // V2-4: the engine makes a run through `wfrun_create_in`, which `wfrun_create_linked` wraps (the use is read again inside its transaction)
             ("wfrun_create_in(", at(&[("host/store.rs", 2), ("host/tasks/engine.rs", 1)])),
             ("execution_create_as(", at(&[("host/store.rs", 2), ("host/tasks.rs", 1)])),
+            ("INSERT INTO run_requests", at(&[("host/store/places.rs", 1)])),
         ] {
             let mut got: Vec<(String, usize)> = files.iter().map(|(p, s)| (p.clone(), s.matches(pat).count())).filter(|(_, n)| *n > 0).collect();
             got.sort();
@@ -1106,6 +1117,11 @@ mod tests {
         for word in ["agent", "start_read", "run_ctx", "start_run", "ceiling"] {
             assert!(!reply.contains(word), "the phone's reply names {word}");
         }
+        // V3-4 (AC130): the write that takes a request reads the stop before it takes the row, in the transaction that makes the run
+        let create = body_of(&files, "host/store.rs", "execution_create_as");
+        assert!(create.find("take_in(").unwrap() < create.find("INSERT INTO executions").unwrap());
+        let take = body_of(&files, "host/store/places.rs", "take_in");
+        assert!(take.find("stopped(").unwrap() < take.find("DELETE FROM run_requests").unwrap());
         // the check: its callers and where they are
         let total: usize = calls(&files, "refuse_stopped").iter().map(|(_, n)| n).sum();
         assert_eq!(total, 7, "refuse_stopped( has seven callers: {:?}", calls(&files, "refuse_stopped"));

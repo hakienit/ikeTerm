@@ -2016,6 +2016,42 @@ mod service {
         }
         let r = raw.send_json(serde_json::json!({ "cmd": "place.list", "args": {} }));
         assert_eq!(r.data.unwrap()["limit"], 1);
+        // V3-4: with `canWait` the same start above the limit answers what waits, and `place.cancel` removes it
+        wait_until(15, "the cancelled run to end", || c.call::<PlacesOk>(Command::PlaceList(Empty {})).unwrap().going == 0);
+        let holder = start_runtime(&c, &task_with_script(&c, r#"[{"event":"started"},{"event":"hang"}]"#).id);
+        let kept = task_with_script(&c, "[]");
+        let ask = ExecutionStart { task: kept.id.clone(), runtime: Some("fake".into()), can_wait: true, ..Default::default() };
+        let answer: serde_json::Value = c.call(Command::ExecutionStart(ask)).unwrap();
+        let request = answer["waiting"]["request"].as_str().unwrap().to_string();
+        assert_eq!((answer["waiting"]["task"].as_str(), answer.get("execution")), (Some(kept.id.as_str()), None), "{answer}");
+        let listed: PlacesOk = c.call(Command::PlaceList(Empty {})).unwrap();
+        assert_eq!(listed.waiting.iter().map(|w| w.request.clone()).collect::<Vec<_>>(), [Some(request.clone())]);
+        let _: Empty = c.call(Command::PlaceCancel(IdRef { id: request.clone() })).unwrap();
+        assert_eq!(code_of(c.call::<Empty>(Command::PlaceCancel(IdRef { id: request }))), ErrorCode::NotFound);
+        let _: Empty = c.call(Command::ExecutionCancel(IdRef { id: holder.unwrap().id })).unwrap();
+        stop(rt);
+    }
+
+    /// V3-4 (AC122): a start that waits outlives the host, and the next host gives it a place once it has settled the last host's runs.
+    #[test]
+    fn a_waiting_start_outlives_the_host_and_the_next_one_starts_it() {
+        let d = dir("places-again");
+        // a machine able to fence, on every system: on the real reading of one that cannot, what waits would never start
+        crate::host::runtime::claude::sandbox::reading_for_tests(&d, Some(None), false);
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let _: Empty = c.call(Command::PlaceLimit(PlaceLimit { limit: Some(1) })).unwrap();
+        start_runtime(&c, &task_with_script(&c, r#"[{"event":"started"},{"event":"hang"}]"#).id).unwrap();
+        let kept = task_with_script(&c, r#"[{"event":"started"},{"event":"hang"}]"#);
+        let ask = ExecutionStart { task: kept.id.clone(), runtime: Some("fake".into()), can_wait: true, ..Default::default() };
+        let answer: serde_json::Value = c.call(Command::ExecutionStart(ask)).unwrap();
+        assert!(answer["waiting"]["request"].is_string(), "{answer}");
+        drop(c);
+        stop(rt);
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        wait_until(15, "the kept start to run", || c.call::<PlacesOk>(Command::PlaceList(Empty {})).unwrap().waiting.is_empty() && state_of(&c, &kept.id).1.first().is_some_and(|r| r.1 == ExecutionObserved::Running));
+        assert_eq!(state_of(&c, &kept.id).1.len(), 1, "once");
         stop(rt);
     }
 

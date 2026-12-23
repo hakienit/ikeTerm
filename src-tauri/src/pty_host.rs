@@ -25,6 +25,14 @@ impl Emit for AppHandle {
     }
 }
 
+/// The answer of `execution_run`: the run, as it always was, or `{ "waiting": PlaceWaiting }` when `canWait` was sent and there was no place.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum RunAnswer {
+    Run(Box<Execution>),
+    Waits { waiting: PlaceWaiting },
+}
+
 /// A connection to a running host, and what the page needs of it. Independent of Tauri, so tests drive it directly.
 pub struct LinkCore {
     client: Arc<HostClient>,
@@ -785,6 +793,11 @@ impl LinkCore {
         self.places_ready()?;
         self.client.call::<Empty>(Command::PlaceLimit(PlaceLimit { limit })).map(|_| ()).map_err(coded)
     }
+
+    pub fn place_cancel(&self, id: &str) -> Result<(), HostError> {
+        self.places_ready()?;
+        self.client.call::<Empty>(Command::PlaceCancel(IdRef { id: id.to_string() })).map(|_| ()).map_err(coded)
+    }
     pub fn agent_def_save(&self, a: AgentDefSave) -> Result<AgentDefOk, HostError> {
         self.viec(CAP_AGENT_DEFS, Command::AgentDefSave(a))
     }
@@ -1205,6 +1218,17 @@ impl LinkCore {
     /// Starts a run of a runtime (`start.runtime` is not `terminal`). Refused here, with the reason, when the host has no runtimes or not
     /// this one: nothing is sent to a host that would not know the command.
     pub fn execution_run(&self, mut start: ExecutionStart) -> Result<Execution, String> {
+        start.can_wait = false;
+        match self.execution_run_or_wait(start)? {
+            RunAnswer::Run(execution) => Ok(*execution),
+            RunAnswer::Waits { .. } => Err(crate::lang::tr("lần chạy đang chờ chỗ chạy", "the run is waiting for a place")),
+        }
+    }
+
+    /// `execution_run`, where `start.can_wait` lets a start with no place be kept by the host (V3-4). Sent only to a host with the cap: without
+    /// it the start goes out as before.
+    pub fn execution_run_or_wait(&self, mut start: ExecutionStart) -> Result<RunAnswer, String> {
+        start.can_wait &= self.lists(CAP_PLACES);
         if self.remote() {
             // a remote host runs agents with no terminal, and with nothing of this machine's environment or account
             if start.mode == Some(RunMode::Interactive) || !start.argv.is_empty() {
@@ -1225,7 +1249,10 @@ impl LinkCore {
         if !self.runtimes.iter().any(|r| r == runtime) {
             return Err(crate::lang::tr(format!("host không có runtime {runtime} (có: {})", self.runtimes.join(", ")), format!("this host has no runtime {runtime} (it has: {})", self.runtimes.join(", "))));
         }
-        client.call::<ExecutionOk>(Command::ExecutionStart(start)).map(|o| o.execution).map_err(failed)
+        match client.call::<Started>(Command::ExecutionStart(start)).map_err(failed)? {
+            Started::Run { execution } => Ok(RunAnswer::Run(execution)),
+            Started::Waits { waiting } => Ok(RunAnswer::Waits { waiting }),
+        }
     }
 
     pub fn execution_cancel(&self, id: &str) -> Result<(), String> {
@@ -2224,9 +2251,10 @@ pub fn execution_run(
     command: Option<Vec<String>>,
     cwd: Option<String>,
     primary: Option<String>,
-) -> Result<Execution, String> {
+    can_wait: Option<bool>,
+) -> Result<RunAnswer, String> {
     let core = link.core_for(host_id.as_deref())?;
-    let mut start = ExecutionStart { task, runtime: Some(runtime), mode, model, permissions, limits, resume, prompt, account: account.clone(), cwd: cwd.clone(), ..Default::default() };
+    let mut start = ExecutionStart { task, runtime: Some(runtime), mode, model, permissions, limits, resume, prompt, account: account.clone(), cwd: cwd.clone(), can_wait: can_wait.unwrap_or(false), ..Default::default() };
     if let Some(command) = command {
         let launch = crate::pty::build_launch(&app, &command, cwd, account, primary)?;
         start.session = id;
@@ -2237,7 +2265,7 @@ pub fn execution_run(
         start.env = launch.env;
         start.env_remove = launch.env_remove;
     }
-    core.execution_run(start)
+    core.execution_run_or_wait(start)
 }
 
 #[tauri::command(async)]
@@ -2462,6 +2490,11 @@ pub fn host_place_limit(link: State<HostLink>, host_id: Option<String>, limit: V
     let PlaceLimit { limit } = serde_json::from_value(json!({ "limit": limit })).map_err(|e| host_error("invalid_args", e.to_string()))?;
     link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.place_limit(limit)
 }
+#[tauri::command(async)]
+pub fn host_place_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.place_cancel(&id)
+}
+
 #[tauri::command(async)]
 pub fn host_agent_def_list(link: State<HostLink>, host_id: Option<String>) -> Result<AgentDefsOk, HostError> {
     local(&link, host_id.as_deref())?.agent_def_list()
@@ -4113,7 +4146,7 @@ mod tests {
     /// V3-4 (AC128): each forward of the limit sends one frame with what it was given, to a remote host as to this machine's.
     #[test]
     fn the_limit_forwards_reach_the_host_of_the_link_a_remote_one_too() {
-        for name in ["host_place_list", "host_place_limit"] {
+        for name in ["host_place_list", "host_place_limit", "host_place_cancel"] {
             assert!(include_str!("lib.rs").contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
         }
         // Tauri reads a missing `Option` argument as `null`, which here clears the limit: the argument is a `Value`, which it refuses when missing
@@ -4132,14 +4165,39 @@ mod tests {
         assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "place.limit", "args": { "limit": 3 } }));
         remote.place_limit(None).unwrap();
         assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "place.limit", "args": { "limit": null } }));
+        remote.place_cancel("rq-1").unwrap();
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "place.cancel", "args": { "id": "rq-1" } }));
         let _ = std::fs::remove_dir_all(&d);
 
         let (d, _) = fake_host("places-old", &[CAP_TASKS], answer);
         let old = linked_to(&d);
+        assert_eq!(old.place_cancel("rq-1").unwrap_err().code, "host_too_old");
         let e = old.place_list().unwrap_err();
         assert!(e.code == "host_too_old" && (e.message.contains("giới hạn lần chạy") || e.message.contains("no limit on runs")), "{}", e.message);
         assert!(!old.is_lost());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V3-4 (AC128): `canWait` goes only to a host with the cap; the answer reaches the page as the bare run, as before, or as what waits.
+    #[test]
+    fn a_run_that_can_wait_says_so_only_to_a_host_with_the_limit_and_answers_the_run_or_what_waits() {
+        let run = Execution { id: "ex-1".into(), task_id: "tk-1".into(), attempt: 1, session: "run:ex-1".into(), desired: ExecutionDesired::Running, observed: ExecutionObserved::Starting, claude_session: None, started_at: "a".into(), ended_at: None, exit_code: None, runtime: "fake".into(), mode: RunMode::Headless, runtime_session: None, cost_usd: None, turns: None, result: None, denied: vec![], outcome: None, failure: None, limit_kind: None, limit_resets_at: None, run_phase: None, decided_by: None, fenced: None, env_dropped: None, agent_id: None, agent_version: None };
+        let bare = serde_json::to_value(&run).unwrap();
+        let answer = move |_: &str, args: &Value| -> Result<Value, ErrorBody> {
+            Ok(if args["canWait"] == json!(true) { json!({ "waiting": { "task": "tk-1", "request": "rq-1", "askedAt": "a" } }) } else { json!({ "execution": bare }) })
+        };
+        let ask = ExecutionStart { task: "tk-1".into(), runtime: Some("fake".into()), can_wait: true, ..Default::default() };
+        let mut bare_answer = serde_json::to_value(&run).unwrap();
+        for (name, caps, waits) in [("wait-new", vec![CAP_TASKS, CAP_RUNTIME, CAP_PLACES], true), ("wait-old", vec![CAP_TASKS, CAP_RUNTIME], false)] {
+            let (d, heard) = fake_host(name, &caps, answer.clone());
+            let mut core = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+            Arc::get_mut(&mut core).unwrap().runtimes = vec!["fake".into()];
+            let got = serde_json::to_value(core.execution_run_or_wait(ask.clone()).unwrap()).unwrap();
+            let want = if waits { json!({ "waiting": { "task": "tk-1", "request": "rq-1", "askedAt": "a" } }) } else { bare_answer.take() };
+            assert_eq!(got, want, "{name}");
+            assert_eq!(heard.lock().unwrap().last().unwrap()["args"]["canWait"] == json!(true), waits, "{name}");
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     /// V2-2 (AC67, AC64): the three agent definition forwards. Against a host that lists `agent_defs` each sends one frame under its wire name

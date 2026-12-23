@@ -287,7 +287,7 @@ impl Tasks {
     pub(super) fn item_check(&self, by: &ItemDecider, phone: bool) -> Result<(), ErrorBody> {
         let refuse = || err(ErrorCode::Forbidden, tr("chỉ Desktop đã được chấp nhận mới được thay đổi Việc", "only an accepted Desktop may change a Việc"));
         if by.by == CLIENT_DESKTOP {
-            let accepted = crate::host::desktops::load(self.store.dir()).is_ok_and(|l| l.iter().any(|k| k.accepted && fingerprint(&k.public_key) == by.id));
+            let accepted = self.desktop_accepted(&by.id).unwrap_or(false);
             return if accepted { Ok(()) } else { Err(refuse()) };
         }
         if phone
@@ -299,6 +299,11 @@ impl Tasks {
             return Ok(());
         }
         Err(refuse())
+    }
+
+    /// Whether the key with this fingerprint is accepted now. An error: the list cannot be read.
+    pub(super) fn desktop_accepted(&self, id: &str) -> Result<bool, String> {
+        crate::host::desktops::load(self.store.dir()).map(|l| l.iter().any(|k| k.accepted && fingerprint(&k.public_key) == id))
     }
 
     /// The event of a Việc, written after the store as a notice. It holds ids and statuses, never a text of the Việc; `corr` is the Việc id.

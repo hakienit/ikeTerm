@@ -1965,7 +1965,7 @@ fn fn_once(text: &str, name: &str) -> Result<String, String> {
 /// that check, derive or label it, and the constructors of its answer. A function that holds a word of it and is not here is a finding; so is one here that
 /// holds none (the list stays what the code is).
 const ASSIGNEE_PINS: [(&str, &[&str]); 3] = [
-    ("store/items.rs", &["assignee_now", "cook", "from_text", "get", "item_create", "item_edit", "item_target_check", "items_naming", "list_in", "now_of", "pair_of", "raw", "stored_pair_in", "target_in", "text", "unread_now"]),
+    ("store/items.rs", &["assignee_now", "cook", "from_text", "get", "item_create", "item_edit", "item_target_check", "items_naming", "list_in", "now_of", "pair_of", "raw", "request_given", "stored_pair_in", "target_in", "text", "unread_now"]),
     ("tasks/items.rs", &["edit_change", "item_create", "item_edit", "label_each", "target_off", "target_shape", "write_error"]),
     ("host_proto/item.rs", &["agent", "named", "of_use", "team", "unreadable"]),
 ];

@@ -144,6 +144,7 @@ pub fn need(cmd: &Command) -> Need {
         // V3-4: the limit of runs and what waits for a place
         | Command::PlaceList(_)
         | Command::PlaceLimit(_)
+        | Command::PlaceCancel(_)
         | Command::AgentDefSave(_)
         | Command::AgentDefMove(_)
         // V2-3: Đội and departments, every one the proven Desktop's (the lists too: a record holds the owner's text)
@@ -306,7 +307,7 @@ mod tests {
     /// V3-4 (AC127): the limit of runs and what waits are the proven Desktop's alone.
     #[test]
     fn the_place_commands_are_the_desktops_only() {
-        for c in [cmd(serde_json::json!({ "cmd": "place.list", "args": {} })), cmd(serde_json::json!({ "cmd": "place.limit", "args": { "limit": 2 } }))] {
+        for c in [cmd(serde_json::json!({ "cmd": "place.list", "args": {} })), cmd(serde_json::json!({ "cmd": "place.limit", "args": { "limit": 2 } })), cmd(serde_json::json!({ "cmd": "place.cancel", "args": { "id": "rq-1" } }))] {
             assert_eq!(need(&c), Need::Desktop, "{c:?}");
             assert_eq!(refusal(&Role::Desktop, &c), None);
             assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));

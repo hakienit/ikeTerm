@@ -101,6 +101,8 @@ pub(in crate::host) struct StopWrite {
     pub runs: Vec<String>,
     /// The state was written but its audit row was not.
     pub audit_failed: bool,
+    /// `(request, task)` of the waiting starts this stop removed (V3-4).
+    pub removed: Vec<places::Removed>,
 }
 
 /// What `automatic_rearm` did.
@@ -109,7 +111,7 @@ pub(in crate::host) enum Rearmed {
     /// It was running already: nothing written.
     Running,
     /// Done: the host is running, and the row is written.
-    Lifted,
+    Lifted(Vec<places::Removed>),
     /// This many runs the sweep leaves are still going: the host stays stopped.
     Left(u32),
 }
@@ -230,9 +232,13 @@ impl Store {
                     continue;
                 }
             }
-            let runs = if guard_in(&tx)?.stopped { sweep_ids_in(&tx)? } else { vec![] };
+            let stopped = guard_in(&tx)?.stopped;
+            let runs = if stopped { sweep_ids_in(&tx)? } else { vec![] };
             commit(tx, s)?;
-            return Ok(StopWrite { first, runs, audit_failed });
+            // V3-4, D6: the waiting starts go in a statement of their own, after the stop has committed and under the same lock. It must never fail or
+            // undo the stop: what it leaves cannot start (`places::take_in` reads the stop) and the re-arm removes it.
+            let removed = if stopped { places::remove_all_stopped(&c).unwrap_or_default() } else { vec![] };
+            return Ok(StopWrite { first, runs, audit_failed, removed });
         }
     }
 
@@ -257,6 +263,8 @@ impl Store {
             return Ok(Rearmed::Left(left));
         }
         tx.execute("UPDATE host_guard SET stopped_at = NULL, stopped_by = NULL, stopped_ended = 0, stopped_failed = 0 WHERE id = 1", []).map_err(db_err)?;
+        // V3-4: whatever still waits is from before the stop, so it goes in the same write; if it cannot, the host stays stopped
+        let removed = places::remove_all_stopped(&tx)?;
         let row = NewRow { from_state: Some("stopped".into()), to_state: Some("running".into()), ..NewRow::new("automatic.rearmed", "desktop", None, "host", "automatic") };
         if let Err(e) = append(&tx, &row, s) {
             drop(tx);
@@ -264,7 +272,7 @@ impl Store {
             return Err(e);
         }
         commit(tx, s)?;
-        Ok(Rearmed::Lifted)
+        Ok(Rearmed::Lifted(removed))
     }
 
     /// Cancels a run that is going: `running` to `cancelled`, stamped, with its row. With no mark it is the owner's cancel (W4): no reason code,
@@ -717,7 +725,7 @@ mod tests {
         assert!(s.automatic_guard().unwrap().stopped, "nothing was written");
         // the marked cancel needs no read of the row
         assert!(s.wfrun_cancel_marked(&a.id, "cli", Some(StopMark { channel: "cli", decider_id: None }), &k).unwrap().ended);
-        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Lifted);
+        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Lifted(vec![]));
         assert_eq!(s.automatic_guard().unwrap(), Guard::default(), "the state and its counts are cleared");
         let kinds: Vec<_> = s.audit_rows().unwrap().into_iter().map(|r| r.kind).collect();
         assert_eq!(kinds.iter().filter(|k| *k == "automatic.rearmed").count(), 1);
@@ -734,7 +742,7 @@ mod tests {
         assert!(s.automatic_rearm(&k).is_err());
         s.fail_audit_for_tests(false);
         assert!(s.automatic_guard().unwrap().stopped, "it opens, so it is never done unrecorded");
-        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Lifted);
+        assert_eq!(s.automatic_rearm(&k).unwrap(), Rearmed::Lifted(vec![]));
         let _ = std::fs::remove_dir_all(&d);
     }
 

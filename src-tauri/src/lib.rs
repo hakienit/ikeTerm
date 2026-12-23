@@ -395,6 +395,7 @@ pub fn run() {
             pty_host::host_agent_activity,
             pty_host::host_place_list,
             pty_host::host_place_limit,
+            pty_host::host_place_cancel,
             pty_host::host_agent_def_list,
             pty_host::host_agent_def_save,
             pty_host::host_agent_def_move,

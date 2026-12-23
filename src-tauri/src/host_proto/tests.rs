@@ -1998,8 +1998,19 @@ fn the_place_commands_and_their_answer_have_their_wire_shapes() {
     for bad in [json!({}), json!({ "limit": -1 }), json!({ "limit": 1.5 }), json!({ "limit": "3" }), json!({ "limit": 4294967297u64 })] {
         assert_eq!(serde_json::from_value::<PlaceLimit>(bad.clone()).unwrap().limit, Some(0), "{bad}");
     }
-    // a newer Desktop says it can wait: this host passes over it and answers as if it had not
-    assert_eq!(serde_json::from_value::<ExecutionStart>(json!({ "task": "tk-1", "canWait": true })).unwrap().task, "tk-1");
+    // `canWait` goes only when true; `place.cancel` names the request; the answer of a start is the run as before, or what waits
+    assert!(serde_json::from_value::<ExecutionStart>(json!({ "task": "tk-1", "canWait": true })).unwrap().can_wait);
+    assert!(serde_json::to_value(ExecutionStart { task: "tk-1".into(), ..Default::default() }).unwrap().get("canWait").is_none());
+    assert_eq!(serde_json::to_value(ExecutionStart { task: "tk-1".into(), can_wait: true, ..Default::default() }).unwrap()["canWait"], true);
+    let cancel = Command::PlaceCancel(IdRef { id: "rq-1".into() });
+    let sent = wire(&req(1, cancel.clone()));
+    assert_eq!(json!({ "cmd": sent["cmd"], "args": sent["args"] }), json!({ "cmd": "place.cancel", "args": { "id": "rq-1" } }));
+    roundtrip(req(1, cancel));
+    let waits = Started::Waits { waiting: PlaceWaiting { task: "tk-1".into(), request: Some("rq-1".into()), asked_at: "a".into(), ..Default::default() } };
+    let shape = json!({ "waiting": { "task": "tk-1", "request": "rq-1", "askedAt": "a" } });
+    assert_eq!(serde_json::to_value(&waits).unwrap(), shape);
+    assert_eq!(serde_json::from_value::<Started>(shape).unwrap(), waits);
+    assert!(serde_json::from_value::<Started>(json!({})).is_err());
     let full = PlacesOk { limit: Some(2), going: 2, waiting: vec![PlaceWaiting { task: "tk-1".into(), run: Some("wr-1".into()), asked_at: "a".into(), ..Default::default() }, PlaceWaiting { task: "tk-2".into(), plan: Some("pl-1".into()), asked_at: "b".into(), ..Default::default() }], removed: vec![] };
     let shape = json!({ "limit": 2, "going": 2, "waiting": [{ "task": "tk-1", "run": "wr-1", "askedAt": "a" }, { "task": "tk-2", "plan": "pl-1", "askedAt": "b" }], "removed": [] });
     assert_eq!(serde_json::to_value(&full).unwrap(), shape);

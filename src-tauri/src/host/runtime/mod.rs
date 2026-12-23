@@ -117,6 +117,9 @@ pub struct RunRequest {
     /// The run is a step of a Role that has a definition (V2-2, 14.1 decision 11): a repo agent that the host cannot read is refused, not left to
     /// the command line tool to find by name. Set only by the host's own start path.
     pub pinned: bool,
+    /// The run must be fenced (V3-4, D7: a stored start that was asked behind a fence). The adapter refuses it when it reads no fence, and asks
+    /// the runtime to refuse shell commands where the sandbox does not start. Set only by the host's own start path.
+    pub must_fence: bool,
 }
 
 impl RunRequest {
@@ -133,6 +136,7 @@ impl RunRequest {
             resume: None,
             account: None,
             limits: Limits::default(),
+            must_fence: false,
             env: BTreeMap::new(),
             env_remove: vec![],
             interactive: None,

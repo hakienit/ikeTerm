@@ -655,6 +655,21 @@ impl Store {
     pub(in crate::host) fn item_device_paired(&self, device_id: &str) -> Result<bool, String> {
         exists_row(&self.conn.lock().unwrap(), "SELECT 1 FROM phone_devices WHERE id = ?1", device_id)
     }
+
+    /// The Việc of a Task and who it is given to, as one text: a request keeps it and is removed when it changed (Q16). The Việc id is the first
+    /// part, empty for none.
+    pub(in crate::host) fn request_given(&self, task: &str) -> Result<String, String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COALESCE(t.work_item_id, '') || char(31) || COALESCE(w.assignee, '') || char(31) || COALESCE(w.assignee_kind, '') || char(31) || COALESCE(w.assignee_id, '')
+                 FROM tasks t LEFT JOIN work_items w ON w.id = t.work_item_id WHERE t.id = ?1",
+                [task],
+                |r| r.get(0),
+            )
+            .map_err(db_err)
+    }
 }
 
 /// The three writes of a link: the column, the cost records and the `item.linked` row. The only place that makes them; `item_link` and

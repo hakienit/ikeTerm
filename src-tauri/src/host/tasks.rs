@@ -398,6 +398,9 @@ impl Tasks {
         // The hooks never call this, so the lock cannot be waited on from inside a spawn.
         let _one_at_a_time = self.starting.lock().unwrap();
         let task = self.task(id)?;
+        // V3-4: a waiting start of this Task goes first, also of a succeeded one that is left as it is (AC121). A step never waits. A fault of
+        // the requests is told only where nothing else is done: it never keeps an agent from being stopped
+        let waited = if task.run.is_none() && task.plan.is_none() { self.request_cancel(id) } else { Ok(false) };
         if task.desired == TaskDesired::Cancelled {
             // a cancel whose stop of an Execution failed is tried again (the kill switch's sweep may run twice): only an Execution not yet asked to stop
             for e in self.store.executions_of(id).map_err(from_store)? {
@@ -408,7 +411,7 @@ impl Tasks {
             return Ok(true);
         }
         if !self.store.task_cancel_unless_succeeded(id).map_err(from_store)? {
-            return Ok(false);
+            return waited;
         }
         let task = self.task(id)?;
         self.announce("task.cancelled", &task, None);
@@ -449,14 +452,30 @@ impl Tasks {
     /// Runs a Task: a new Execution on a new host session, made from what the Desktop built (`argv`, `cwd`, `env`) as `spawn` takes it.
     /// A cancelled Task does not run, and a Task with an Execution that has not ended answers `exists`: a Task has one run at a time.
     /// A Task that failed or succeeded can run again; its attempt goes up.
+    #[cfg(test)]
     pub fn start(&self, a: &ExecutionStart) -> Result<Execution, ErrorBody> {
-        if a.claude_session.as_ref().is_some_and(|c| c.len() > super::store::SESSION_MAX) {
-            return Err(err(ErrorCode::InvalidArgs, "the Claude session id is too long"));
-        }
+        Self::session_fits(a)?;
         match a.runtime.as_deref() {
             None | Some("terminal") => self.start_terminal(a),
             Some(runtime) => self.start_run(a, runtime, Purpose::Plain, None).map_err(ErrorBody::from),
         }
+    }
+
+    /// `execution.start` from a client. A start that says it can wait, with `asker` the Desktop that sent it, and finds no place is kept as a
+    /// request (V3-4). The one way to a request.
+    pub fn start_or_wait(&self, a: &ExecutionStart, asker: Option<&ItemDecider>) -> Result<Started, ErrorBody> {
+        Self::session_fits(a)?;
+        match a.runtime.as_deref() {
+            None | Some("terminal") => self.start_terminal(a).map(|execution| Started::Run { execution: Box::new(execution) }),
+            Some(runtime) => self.start_run_for(a, runtime, Purpose::Plain, None, None, asker.filter(|_| a.can_wait)).map_err(ErrorBody::from),
+        }
+    }
+
+    fn session_fits(a: &ExecutionStart) -> Result<(), ErrorBody> {
+        if a.claude_session.as_ref().is_some_and(|c| c.len() > super::store::SESSION_MAX) {
+            return Err(err(ErrorCode::InvalidArgs, "the Claude session id is too long"));
+        }
+        Ok(())
     }
 
     /// The runs of a step's Task are the orchestrator's: a client may cancel such a Task, not start a run or a proposal on it.
@@ -471,8 +490,9 @@ impl Tasks {
         }
     }
 
-    /// The Task a run may start for: it exists, it is not cancelled, and none of its runs is going.
-    fn startable(&self, id: &str) -> Result<Task, ErrorBody> {
+    /// The Task a run may start for: it exists, it is not cancelled, none of its runs is going, and no start of it waits for a place (`request`
+    /// is the one that has its turn now).
+    fn startable(&self, id: &str, request: Option<&str>) -> Result<Task, ErrorBody> {
         let task = self.task(id)?;
         if task.desired == TaskDesired::Cancelled {
             return Err(err(ErrorCode::InvalidArgs, format!("task {} is cancelled", task.id)));
@@ -481,6 +501,9 @@ impl Tasks {
         self.item_start_refusal(&task.id)?;
         if self.store.executions_of(&task.id).map_err(from_store)?.iter().any(|e| matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running)) {
             return Err(err(ErrorCode::Exists, format!("task {} is already running", task.id)));
+        }
+        if self.store.request_of_task(&task.id).map_err(from_store)?.is_some_and(|r| Some(r.as_str()) != request) {
+            return Err(err(ErrorCode::Exists, crate::lang::tr("Task này đang chờ chỗ chạy", "this Task is waiting for a place to run")));
         }
         Ok(task)
     }
@@ -494,7 +517,7 @@ impl Tasks {
             return Err(err(ErrorCode::InvalidArgs, "a session id of letters, digits and - _ . : (1 to 128), a size above zero and a command"));
         }
         let _one_at_a_time = self.starting.lock().unwrap();
-        let task = self.startable(&a.task)?;
+        let task = self.startable(&a.task, None)?;
         self.admit(&task, a, "terminal", RunMode::Terminal)?;
         // A session that ended but whose end is not yet recorded on its run still has an open run: the id is not free.
         if self.host.is_running(session) || self.store.execution_open_on(session).map_err(from_store)?.is_some() {
@@ -689,6 +712,15 @@ impl Tasks {
     /// The Task of a run step has a run link and must come with one (AC76); a start that names no Role passes none. With a definition, the Grant's
     /// own allowed tools are cut back to the request's (`ceiling::after_grant`), the Execution records the pair, and the process is built `pinned`.
     fn start_run(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose, agent: Option<&AgentPin>) -> Result<Execution, StartError> {
+        // a step, a proposal and an approved sub-task never wait (V3-4)
+        match self.start_run_for(a, runtime, purpose, agent, None, None)? {
+            Started::Run { execution } => Ok(*execution),
+            Started::Waits { .. } => Err(StartError::no_place(self.store.run_limit().ok().flatten().unwrap_or_default())),
+        }
+    }
+
+    /// The body of `start_run`. `request` is a stored start at its turn (`places.rs`); `asker` lets a start with no place be stored as one.
+    fn start_run_for(&self, a: &ExecutionStart, runtime: &str, purpose: Purpose, agent: Option<&AgentPin>, request: Option<&places::Waited>, asker: Option<&ItemDecider>) -> Result<Started, StartError> {
         let mode = a.mode.unwrap_or(RunMode::Headless);
         if mode == RunMode::Terminal {
             return Err(err(ErrorCode::InvalidArgs, "a run of a runtime is headless or interactive").into());
@@ -726,7 +758,9 @@ impl Tasks {
             _ => None,
         };
         let _one_at_a_time = self.starting.lock().unwrap();
-        let task = self.startable(&a.task)?;
+        let must_fence = request.map(|w| self.request_check(w)).transpose()?.unwrap_or(false);
+        let taking = request.map(|w| w.row.id.as_str());
+        let task = self.startable(&a.task, taking)?;
         // a step of a run is started with what the run was built from, and never without it
         if task.run.is_some() && agent.is_none() {
             return Err(err(ErrorCode::Internal, crate::lang::tr("định nghĩa agent của bước này chưa được đọc nên chưa bắt đầu được lần chạy", "the agent definition of this step was not read, so no run starts")).into());
@@ -769,13 +803,28 @@ impl Tasks {
         };
         // the place (V3-4), after every refusal there is: a start that would be refused today is refused with today's words, and only a run that
         // would be made waits or takes one. A terminal or an interactive run is not counted.
-        if mode == RunMode::Headless {
-            self.place_take(&task)?;
+        if mode == RunMode::Headless
+            && let Err(refused) = self.place_take(&task, taking)
+        {
+            if let Some(by) = asker
+                && refused.hold == Some(agent_defs::Hold::NoPlace)
+                && let Some(waiting) = self.request_make(&task, a, runtime, by)?
+            {
+                return Ok(Started::Waits { waiting });
+            }
+            return Err(refused);
         }
-        // its entry is gone whether or not the run gets made (the insert can fail): what waits behind is asked for when this returns
-        let _behind = (mode == RunMode::Headless).then(|| self.places_when_done());
-        let e = match self.store.execution_create_as(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task), def, checked.as_ref().map(|(p, s)| (*p, s))) {
+        // a step's entry is gone whether or not the run gets made (the insert can fail): what waits behind is asked for when this returns. A
+        // request keeps its entry until its row is taken, and a pass asked for before that would only try it again at once.
+        let _behind = (mode == RunMode::Headless && request.is_none()).then(|| self.places_when_done());
+        #[cfg(test)]
+        if let Some(hook) = self.places.before_take.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            hook();
+        }
+        let e = match self.store.execution_create_as(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task), def, checked.as_ref().map(|(p, s)| (*p, s)), taking) {
             Ok(e) => e,
+            Err(m) if m == crate::host::store::places::TAKE_STOPPED => return Err(places::off("stopped")),
+            Err(m) if m == crate::host::store::places::TAKE_GONE => return Err(places::off("gone")),
             Err(m) if m == crate::host::store::DEF_CHANGED => {
                 let r = Refusal::changed(agent.map(|p| p.role.as_str()));
                 self.refusal_event(&r, "", Self::run_decider(&task).unwrap_or(""));
@@ -785,6 +834,9 @@ impl Tasks {
         };
         if let Some((_, s)) = &checked {
             self.audit_flush(s);
+        }
+        if let Some(id) = taking {
+            self.place_forget(&places::Of::Request(id.to_string()));
         }
         // From here on the run exists: a database error before the adapter starts ends it, so it is never left `starting`.
         let announce = || -> Result<(), ErrorBody> {
@@ -823,6 +875,7 @@ impl Tasks {
         req.agent = a.agent.clone();
         req.mcp_config = a.mcp_config.clone();
         req.pinned = def.is_some();
+        req.must_fence = must_fence;
         // every headless run reads the notes kept for its repo (IKE-242)
         if mode == RunMode::Headless {
             req.notes = self.notes_for(&req.cwd);
@@ -862,7 +915,7 @@ impl Tasks {
                         self.runs.lock().unwrap().remove(&e.id);
                     }
                 }
-                self.execution(&e.id).map_err(StartError::from)
+                self.execution(&e.id).map(|execution| Started::Run { execution: Box::new(execution) }).map_err(StartError::from)
             }
             Err(failure) => {
                 // Nothing started and nothing will be said: the run ends here, failed, with the reason.

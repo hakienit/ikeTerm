@@ -230,6 +230,19 @@ fn the_offline_write_never_asks_the_key_store() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// V3-4 (AC123): with no host running, the command's stop removes the starts that wait, and writes no line of its own.
+#[test]
+fn the_offline_stop_removes_the_starts_that_wait() {
+    let d = made("requests");
+    let store = Store::open_existing(&d).unwrap();
+    store.waiting_add("tk-1", "{}").unwrap();
+    write_stop(&store, &Keeper::new(&d, UID)).unwrap();
+    let row: (String, Option<String>) = db(&d).query_row("SELECT reason, settings FROM run_requests", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(row, ("stopped".to_string(), None));
+    assert!(!logged(&d).contains("place."));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// AC6: the 0 line carries the final counts after the `sweeping` wait, the command says `stop-cli` and never `desktop`, and it sends only the stop and
 /// the reads.
 #[test]

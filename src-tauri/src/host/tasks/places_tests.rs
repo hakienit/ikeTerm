@@ -1,6 +1,7 @@
 //! The limit of headless runs (V3-4, IKE-379). The runs here go until the test ends them, and every wait has a deadline.
 use super::places::Of;
 use super::*;
+use crate::host::runtime::claude::sandbox;
 use crate::host::eventlog::EventLog;
 use crate::host::runtime::{AdapterCaps, RuntimeAdapter};
 use crate::host::store::{Decider, Store};
@@ -13,6 +14,7 @@ use std::sync::atomic::AtomicU32;
 struct Run {
     execution: String,
     prompt: String,
+    req: RunRequest,
     sink: Arc<dyn RunSink>,
 }
 
@@ -46,7 +48,7 @@ impl RuntimeAdapter for Holds {
             self.0.most.fetch_max(t.store.headless_going().unwrap(), Ordering::SeqCst);
         }
         sink.event(RunEvent::Started { runtime_session: None, version: None });
-        self.0.runs.lock().unwrap().push(Run { execution: req.execution, prompt: req.prompt, sink: sink.clone() });
+        self.0.runs.lock().unwrap().push(Run { execution: req.execution.clone(), prompt: req.prompt.clone(), req, sink: sink.clone() });
         Ok(Arc::new(Handle(sink)))
     }
 }
@@ -80,6 +82,8 @@ fn rig(name: &str) -> Rig {
     std::fs::create_dir_all(&d).unwrap();
     let (t, held, log) = open(&d, "events");
     crate::host::runtime::claude::sandbox::allow_unfenced_for_tests(&d);
+    // a machine able to fence, on every system: a request made on the real reading of one that cannot would wait for good
+    sandbox::reading_for_tests(&d, Some(None), false);
     for id in ["qa", "fixer"] {
         t.role_save(&Role { id: id.into(), name: id.into(), instruction: "You work.".into(), ..Default::default() }).unwrap();
     }
@@ -158,7 +162,7 @@ impl Rig {
 
     /// Who waits, in order.
     fn line(&self) -> Vec<Of> {
-        self.t.place_list().unwrap().waiting.into_iter().map(|w| w.run.map(Of::Run).or_else(|| w.plan.map(Of::Plan)).unwrap()).collect()
+        self.t.place_list().unwrap().waiting.into_iter().map(|w| w.run.map(Of::Run).or_else(|| w.plan.map(Of::Plan)).or_else(|| w.request.map(Of::Request)).unwrap()).collect()
     }
 
     fn waits(&self, line: &[&Of]) {
@@ -327,30 +331,35 @@ fn waiting_steps_of_a_run_and_a_plan_get_the_free_places_by_themselves_in_the_or
     r.flow("wf", Arrangement::Sequence, &[("a1", "work"), ("a2", "work")], None);
     let (run, of_run) = r.run("wf", "desktop");
     r.waits(&[&of_run]);
+    let of_hand = Of::Request(r.asks("by hand").1);
     let (plan, of_plan) = r.plan(&["x"]);
-    r.waits(&[&of_run, &of_plan]);
+    r.waits(&[&of_run, &of_hand, &of_plan]);
     let got = r.t.place_list().unwrap();
     assert_eq!((got.limit, got.going), (Some(1), 1));
     let a1 = r.step(&run, "a1");
     let x = r.plan_step(&plan, "x");
     assert_eq!((a1.state, x.state, r.state(&run), r.t.plan_get(&plan).unwrap().state), (StepState::Pending, StepState::Pending, WfState::Running, PlanState::Running));
-    assert_eq!([a1.task, x.task], [Some(got.waiting[0].task.clone()), Some(got.waiting[1].task.clone())]);
+    assert_eq!([a1.task, x.task], [Some(got.waiting[0].task.clone()), Some(got.waiting[2].task.clone())]);
     assert!(got.waiting.iter().all(|w| !w.asked_at.is_empty()));
-    for w in &got.waiting {
+    for w in got.waiting.iter().filter(|w| w.request.is_none()) {
         r.untouched(&w.task);
     }
     r.refused_for_a_place();
     r.end(&own.id);
     let (first, prompt) = r.nth(1);
     assert!(!prompt.starts_with("plan step"), "the run asked first");
-    r.waits(&[&of_plan]);
+    r.waits(&[&of_hand, &of_plan]);
     r.end(&first);
+    let (hand, prompt) = r.nth(2);
+    assert_eq!(prompt, "by hand");
+    r.waits(&[&of_plan, &of_run]);
+    r.end(&hand);
     // the Plan asked before the run's second step did
-    let (second, prompt) = r.nth(2);
+    let (second, prompt) = r.nth(3);
     assert!(prompt.starts_with("plan step"), "{prompt}");
     r.waits(&[&of_run]);
     r.end_with(&second, Outcome::Succeeded, "done");
-    let (third, _) = r.nth(3);
+    let (third, _) = r.nth(4);
     r.end(&third);
     wait_for("both to end", || r.state(&run) == WfState::Done && r.t.plan_get(&plan).unwrap().state == PlanState::Done);
     assert_eq!((r.line().len(), r.held.most.load(Ordering::SeqCst)), (0, 1));
@@ -482,6 +491,29 @@ fn a_run_that_cannot_be_read_and_is_first_in_line_lets_the_others_start() {
     assert_eq!((r.started(), r.line()), (3, vec![of.clone()]));
     r.end(&own.id);
     assert!(r.nth(3).1.contains("first"));
+    r.waits(&[]);
+}
+
+/// No end and no start asks for a pass while it cannot be read: the retries do, one after another, until it can.
+#[test]
+fn a_run_that_stays_unreadable_past_a_pass_starts_when_it_reads_again() {
+    let r = rig("unreadable-retry");
+    r.limit(Some(1));
+    let own = r.own();
+    r.flow("wf", Arrangement::Sequence, &[("a", "first")], None);
+    let (run, of) = r.run("wf", "desktop");
+    r.waits(&[&of]);
+    r.quiet();
+    r.t.places.retry_ms.store(10, Ordering::SeqCst);
+    let set = |state: &str| r.t.store.conn_for_tests().execute("UPDATE wf_runs SET state = ?2 WHERE id = ?1", [run.as_str(), state]).unwrap();
+    set("bogus");
+    r.ends_unheard(&own.id, RunOutcome::Succeeded);
+    r.t.engine_pass(&run);
+    let seen = r.t.places.passes.load(Ordering::SeqCst);
+    wait_for("several retries", || r.t.places.passes.load(Ordering::SeqCst) >= seen + 4);
+    assert_eq!(r.started(), 1);
+    set("running");
+    assert!(r.nth(1).1.contains("first"));
     r.waits(&[]);
 }
 
@@ -660,9 +692,11 @@ fn with_a_limit_of_one_a_fix_loop_and_a_plan_with_parallel_steps_all_end() {
     r.flow("wf", Arrangement::Parallel, &[("a", "LOOK"), ("b", "OTHER")], Some(FixLoop { fixer: "fixer".into(), max: 2 }));
     let (run, _) = r.run("wf", "desktop");
     let (plan, _) = r.plan(&["x", "y"]);
+    sandbox::reading_for_tests(&r.d, Some(None), false);
+    let (owner, _) = r.asks("[]");
     let mut proposed = false;
-    // a, b, the fixer, a and b again, x and y: seven runs, one at a time
-    for n in 0..7 {
+    // a, b, the fixer, a and b again, x, y and the owner's request: eight runs, one at a time
+    for n in 0..8 {
         let (id, prompt) = r.nth(n);
         assert_eq!(r.going(), 1, "run {n}");
         // the first round finds something to fix, the second does not
@@ -673,11 +707,11 @@ fn with_a_limit_of_one_a_fix_loop_and_a_plan_with_parallel_steps_all_end() {
     }
     wait_for("both to end", || r.state(&run) == WfState::Done && r.t.plan_get(&plan).unwrap().state == PlanState::Done);
     assert_eq!(r.t.wfrun_get(&run).unwrap().stages[0].round, 1, "the fix loop went round once");
-    assert_eq!((r.started(), r.held.most.load(Ordering::SeqCst), r.line().len()), (7, 1, 0));
+    assert_eq!((r.started(), r.held.most.load(Ordering::SeqCst), r.line().len(), r.runs_of(&owner).len()), (8, 1, 0, 1));
     // and the sub-task one of them proposed runs after them
     let request = r.t.store.api_requests(Some("pending")).unwrap().remove(0);
     r.t.api_request_approve(&ApiRequestApprove { id: request.id, run: None }, "desktop").unwrap();
-    r.nth(7);
+    r.nth(8);
 }
 
 #[test]
@@ -741,4 +775,681 @@ fn the_kill_switch_ends_a_waiting_step_and_it_never_starts() {
     r.t.place_pass();
     r.t.engine_pass(&run);
     assert_eq!(r.started(), 1, "only the owner's own run");
+}
+
+// ---- V3-4, commit 2: the owner's starts that wait (stored requests) ----
+
+/// The `ExecutionStart` of an owner who can wait.
+fn can_wait(task: &str) -> ExecutionStart {
+    ExecutionStart { task: task.into(), runtime: Some("fake".into()), can_wait: true, ..Default::default() }
+}
+
+fn sandbox_is(d: &Path, off: bool) {
+    sandbox::set(d, &crate::host_proto::SandboxSet { off, domains: vec![], only_fenced: false, allow_unfenced: true, env_extra: None, read_extra: None }).unwrap();
+}
+
+/// A limit of 1, the machine reading as able to fence (on every OS), and one run holding the place.
+fn full(name: &str) -> (Rig, Execution) {
+    let r = rig(name);
+    r.limit(Some(1));
+    let holder = r.own();
+    (r, holder)
+}
+
+impl Rig {
+    /// A new Task whose start is kept: the Task and the request.
+    fn asks(&self, prompt: &str) -> (String, String) {
+        let task = self.task(prompt).id;
+        let request = self.give(&can_wait(&task));
+        (task, request)
+    }
+
+    /// A start of the Desktop of this machine that says it can wait.
+    fn try_wait(&self, a: &ExecutionStart) -> Result<Started, ErrorBody> {
+        self.t.start_or_wait(a, Some(&super::items::test_desktop(&self.d)))
+    }
+
+    fn give(&self, a: &ExecutionStart) -> String {
+        match self.try_wait(a).unwrap() {
+            Started::Waits { waiting } => waiting.request.unwrap(),
+            Started::Run { execution } => panic!("{} ran", execution.task_id),
+        }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.t.place_list().unwrap().waiting.into_iter().filter_map(|w| w.request).collect()
+    }
+
+    /// `(request, reason)` of what was removed.
+    fn removed(&self) -> Vec<(String, String)> {
+        self.t.place_list().unwrap().removed.into_iter().map(|r| (r.request, r.reason)).collect()
+    }
+
+    fn said(&self, kind: &str) -> Vec<Value> {
+        self.log.tail(0, 5000).into_iter().filter(|e| e["type"] == kind).collect()
+    }
+
+    fn sql(&self, sql: &str) {
+        self.t.store.conn_for_tests().execute_batch(sql).unwrap();
+    }
+
+    fn runs_of(&self, task: &str) -> Vec<Execution> {
+        self.t.store.executions_of(task).unwrap()
+    }
+
+    /// The pass that the end of a run asks for, asked without one.
+    fn pass(&self) {
+        self.t.places_later();
+        self.quiet();
+    }
+
+    /// A Việc in Chưa giao with a repo, given `task` as its Lượt giao. No git: the rows the start check reads are written.
+    fn viec(&self, task: &str) -> String {
+        let new = ItemCreate { title: "A Việc".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: None, parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: None, assignee_target: None };
+        let id = self.t.item_create(&new, &super::items::test_desktop(&self.d)).unwrap().id;
+        self.sql(&format!("UPDATE work_items SET status = 'todo', repo = 'a-repo' WHERE id = '{id}'; UPDATE tasks SET work_item_id = '{id}' WHERE id = '{task}';"));
+        id
+    }
+}
+
+/// AC109, AC110, AC113, AC116: kept, not refused; nothing else starts that Task; it starts once, with what was asked.
+#[test]
+fn a_start_that_can_wait_is_kept_and_starts_once_with_its_settings_when_a_place_is_free() {
+    let (r, holder) = full("req-kept");
+    let task = r.task("the work").id;
+    let ask = ExecutionStart { model: Some("claude-haiku-5-5".into()), effort: Some("low".into()), permissions: Some(PermissionsArg { mode: None, allow: vec!["Read".into()], deny: vec!["Bash".into()] }), limits: Some(LimitsArg { max_turns: Some(3), max_budget_usd: None, max_seconds: Some(60) }), ..can_wait(&task) };
+    let Started::Waits { waiting } = r.try_wait(&ask).unwrap() else { panic!("it ran with no place") };
+    let request = waiting.request.clone().unwrap();
+    assert_eq!((waiting.task.as_str(), waiting.run, waiting.plan, waiting.asked_at.is_empty()), (task.as_str(), None, None, false));
+    assert_eq!((r.t.task(&task).unwrap().observed, r.runs_of(&task).len(), r.started()), (TaskObserved::New, 0, 1));
+    let said = r.said("place.asked");
+    assert_eq!((said.len(), &said[0]["data"]), (1, &json!({ "request": request, "task": task })));
+    let listed = r.t.place_list().unwrap();
+    assert_eq!((listed.going, listed.waiting.len(), listed.waiting[0].request.as_ref()), (1, 1, Some(&request)));
+
+    // any other start of this Task, in any mode
+    let shell = ExecutionStart { task: task.clone(), session: Some("req-term".into()), cols: Some(80), rows: Some(24), argv: vec!["sh".into()], ..Default::default() };
+    for (what, e) in [("can wait", r.try_wait(&can_wait(&task)).unwrap_err()), ("headless", r.start(&task).unwrap_err()), ("terminal", r.t.start(&shell).unwrap_err()), ("plan", r.t.propose_plan(&PlanPropose { task: task.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap_err())] {
+        assert!(e.code == ErrorCode::Exists && e.message.contains("chờ chỗ chạy") | e.message.contains("waiting for a place"), "{what}: {e:?}");
+    }
+    // a client that does not say it can wait is refused and keeps nothing
+    r.refused_for_a_place();
+    assert_eq!(r.requests(), std::slice::from_ref(&request));
+
+    r.end(&holder.id);
+    let (execution, prompt) = r.nth(1);
+    r.quiet();
+    assert_eq!((prompt.as_str(), r.requests(), r.removed()), ("the work", vec![], vec![]));
+    assert_eq!(r.runs_of(&task).iter().map(|e| e.id.clone()).collect::<Vec<_>>(), [execution]);
+    let req = r.held.runs.lock().unwrap()[1].req.clone();
+    assert_eq!((req.model.as_deref(), req.effort.as_deref(), req.permissions.allow, req.permissions.deny), (Some("claude-haiku-5-5"), Some("low"), vec!["Read".to_string()], vec!["Bash".to_string()]));
+    assert_eq!((req.limits.max_turns, req.limits.max_seconds, req.cwd, req.account, req.env.len(), req.must_fence), (Some(3), Some(60), r.d.to_string_lossy().into_owned(), None, 0, true));
+    r.pass();
+    assert_eq!(r.started(), 2, "once");
+}
+
+/// AC112: what a request may not keep, or has no folder to keep, does not wait.
+#[test]
+fn a_start_with_environment_account_own_prompt_or_no_folder_is_refused_and_not_kept() {
+    let (r, _) = full("req-not");
+    let task = r.task("own words").id;
+    for (what, a) in [
+        ("does not say it can wait", ExecutionStart { can_wait: false, ..can_wait(&task) }),
+        ("env", ExecutionStart { env: [("A".to_string(), "1".to_string())].into(), ..can_wait(&task) }),
+        ("envRemove", ExecutionStart { env_remove: vec!["A".into()], ..can_wait(&task) }),
+        ("account", ExecutionStart { account: Some("work".into()), ..can_wait(&task) }),
+        ("prompt", ExecutionStart { prompt: Some("go on".into()), ..can_wait(&task) }),
+        ("big", ExecutionStart { permissions: Some(PermissionsArg { mode: None, allow: vec!["x".repeat(70 * 1024)], deny: vec![] }), ..can_wait(&task) }),
+        ("folder", ExecutionStart { cwd: Some(r.d.join("not-there").to_string_lossy().into_owned()), ..can_wait(&task) }),
+    ] {
+        let e = r.try_wait(&a).unwrap_err();
+        assert!(e.code == ErrorCode::Exists && e.message.contains("đủ 1") | e.message.contains("already runs 1"), "{what}: {e:?}");
+        assert_eq!(r.requests(), Vec::<String>::new(), "{what}");
+    }
+    // the body of a step's, a proposal's and a sub-task's start never keeps one, whatever it is given
+    let e = r.t.start_run(&can_wait(&task), "fake", Purpose::Plain, None).unwrap_err();
+    assert_eq!((e.hold, r.requests()), (Some(super::agent_defs::Hold::NoPlace), vec![]));
+}
+
+/// AC111: refused today, refused the same way now, and nothing kept.
+#[test]
+fn a_start_that_would_be_refused_anyway_is_refused_as_today_and_not_kept() {
+    let (r, holder) = full("req-refused");
+    let cancelled = r.task("x").id;
+    r.t.cancel_task(&cancelled).unwrap();
+    let going = r.runs_of(&holder.task_id)[0].task_id.clone();
+    let parked = r.task("p").id;
+    let item = r.viec(&parked);
+    r.sql(&format!("UPDATE work_items SET status = 'backlog' WHERE id = '{item}'"));
+    let gated = r.task("g").id;
+    r.t.store.gate_ensure(&gated, GateKind::BeforeRun, None).unwrap();
+    for (task, code) in [(cancelled, ErrorCode::InvalidArgs), (going, ErrorCode::Exists), (parked, ErrorCode::InvalidArgs), (gated, ErrorCode::GateRequired)] {
+        let e = r.try_wait(&can_wait(&task)).unwrap_err();
+        assert_eq!((e.code, r.requests()), (code, vec![]), "{}", e.message);
+    }
+}
+
+/// AC113: a host holds at most 100.
+#[test]
+fn the_101st_waiting_start_is_refused() {
+    let (r, _) = full("req-cap");
+    for i in 0..100 {
+        assert!(matches!(r.t.store.waiting_add(&format!("tk-{i}"), "{}").unwrap(), crate::host::store::places::RequestAdd::Added(_)));
+    }
+    let e = r.try_wait(&can_wait(&r.task("one more").id)).unwrap_err();
+    assert!(e.code == ErrorCode::Exists && e.message.contains("100"), "{e:?}");
+}
+
+/// AC117: each way it no longer stands, its word, no run, and the Task as it was.
+#[test]
+fn a_request_that_no_longer_passes_is_removed_with_its_reason_and_makes_no_run() {
+    type Change = fn(&Rig, &str, &str);
+    let rows: [(&str, &str, Change); 13] = [
+        ("cancelled", "cancelled", |r, task, _| r.sql(&format!("UPDATE tasks SET desired = 'cancelled' WHERE id = '{task}'"))),
+        ("gone", "gone", |r, task, _| r.sql(&format!("PRAGMA foreign_keys = OFF; DELETE FROM tasks WHERE id = '{task}'; PRAGMA foreign_keys = ON;"))),
+        ("old", "old", |r, task, _| r.sql(&format!("UPDATE run_requests SET asked_at = '2026-01-01T00:00:00Z' WHERE task_id = '{task}'"))),
+        ("parked", "item", |r, _, item| r.sql(&format!("UPDATE work_items SET status = 'backlog' WHERE id = '{item}'"))),
+        ("closed", "item", |r, _, item| r.sql(&format!("UPDATE work_items SET status = 'done' WHERE id = '{item}'"))),
+        ("no repo", "item", |r, _, item| r.sql(&format!("UPDATE work_items SET repo = NULL WHERE id = '{item}'"))),
+        ("assignee", "assignee", |r, _, item| r.sql(&format!("UPDATE work_items SET assignee = 'someone else' WHERE id = '{item}'"))),
+        ("left the Việc", "assignee", |r, task, _| r.sql(&format!("UPDATE tasks SET work_item_id = NULL WHERE id = '{task}'"))),
+        ("gate", "gate", |r, task, _| {
+            r.t.store.gate_ensure(task, GateKind::BeforeRun, None).unwrap();
+        }),
+        ("grant", "refused", |r, task, _| r.sql(&format!("UPDATE tasks SET grant_json = '{{}}', cwd = '/not-the-folder-asked' WHERE id = '{task}'"))),
+        ("folder gone", "folder", |r, task, _| {
+            std::fs::remove_dir_all(r.d.join(task)).unwrap();
+        }),
+        ("sandbox off", "fence", |r, _, _| sandbox_is(&r.d, true)),
+        ("no sandbox here", "fence", |r, _, _| sandbox::reading_for_tests(&r.d, Some(Some("windows")), true)),
+    ];
+    for (what, word, change) in rows {
+        let (r, holder) = full(&format!("req-off-{}", what.replace(' ', "-")));
+        let task = r.task("w").id;
+        let item = r.viec(&task);
+        std::fs::create_dir_all(r.d.join(&task)).unwrap();
+        let request = r.give(&ExecutionStart { cwd: Some(r.d.join(&task).to_string_lossy().into_owned()), ..can_wait(&task) });
+        change(&r, &task, &item);
+        r.end(&holder.id);
+        wait_for(&format!("{what}: the request to go"), || r.requests().is_empty());
+        r.quiet();
+        assert_eq!(r.removed(), [(request.clone(), word.to_string())], "{what}");
+        assert_eq!((r.started(), r.runs_of(&task).len()), (1, 0), "{what}");
+        if !matches!(word, "cancelled" | "gone") {
+            assert_eq!(r.t.task(&task).unwrap().observed, TaskObserved::New, "{what}");
+        }
+        let said = r.said("place.removed");
+        assert_eq!((said.len(), &said[0]["data"], said[0]["corr"].as_str()), (1, &json!({ "request": request, "task": task, "reason": word }), Some(item.as_str())), "{what}");
+    }
+}
+
+/// AC117: the folder now resolves to another one.
+#[test]
+fn a_request_whose_folder_resolves_elsewhere_is_removed() {
+    #[cfg(not(unix))]
+    eprintln!("skipped on this system: the link swap needs a Unix symlink");
+    #[cfg(unix)]
+    {
+        let (r, holder) = full("req-link");
+        for d in ["a", "b"] {
+            std::fs::create_dir_all(r.d.join(d)).unwrap();
+        }
+        std::os::unix::fs::symlink(r.d.join("a"), r.d.join("here")).unwrap();
+        let task = r.task("w").id;
+        let request = r.give(&ExecutionStart { cwd: Some(r.d.join("here").to_string_lossy().into_owned()), ..can_wait(&task) });
+        std::fs::remove_file(r.d.join("here")).unwrap();
+        std::os::unix::fs::symlink(r.d.join("b"), r.d.join("here")).unwrap();
+        r.end(&holder.id);
+        wait_for("the request to go", || r.requests().is_empty());
+        assert_eq!((r.removed(), r.started()), (vec![(request, "folder".to_string())], 1));
+    }
+}
+
+/// AC118, D7: the kept reading says "fences", the probe at the turn says not. It waits, holds back nothing, and starts when a later probe can.
+#[test]
+fn a_request_that_needs_a_fence_waits_while_a_fresh_probe_finds_none_and_starts_when_one_does() {
+    let (r, holder) = full("req-probe");
+    let (task, request) = r.asks("fenced work");
+    r.t.places.retry_ms.store(20, Ordering::SeqCst);
+    sandbox::next_probe_for_tests(&r.d, Some("bubblewrap"));
+    r.end(&holder.id);
+    r.quiet();
+    assert_eq!((r.requests(), r.started(), r.runs_of(&task).len(), r.removed()), (vec![request], 1, 0, vec![]));
+    let own = r.own();
+    r.end(&own.id);
+    r.quiet();
+    assert_eq!(r.started(), 2, "it still waits");
+    // no end, no limit change, no start: the retry finds the machine able again
+    sandbox::next_probe_for_tests(&r.d, None);
+    wait_for("the retry to start it", || r.started() == 3);
+    assert!(r.held.runs.lock().unwrap()[2].req.must_fence);
+    assert_eq!(r.requests(), Vec::<String>::new());
+}
+
+/// AC117: one asked when the host was known not to fence starts without one.
+#[test]
+fn a_request_asked_where_the_sandbox_is_off_starts_unfenced_and_one_asked_on_an_unknown_reading_waits() {
+    for (what, off, missing, unfenced) in [("sandbox off", true, None, true), ("no sandbox system", false, Some("os"), true), ("one bad probe", false, Some("bubblewrap"), false)] {
+        let (r, holder) = full(&format!("req-unfenced-{}", what.replace(' ', "-")));
+        sandbox_is(&r.d, off);
+        sandbox::reading_for_tests(&r.d, Some(missing), true);
+        let (_, request) = r.asks("w");
+        r.end(&holder.id);
+        r.quiet();
+        if unfenced {
+            wait_for(what, || r.started() == 2);
+            assert!(!r.held.runs.lock().unwrap()[1].req.must_fence, "{what}");
+        } else {
+            assert_eq!((r.requests(), r.started()), (vec![request], 1), "{what}");
+        }
+    }
+}
+
+/// AC118: the kill switch's state cannot be read.
+#[test]
+fn a_request_waits_while_the_stop_state_cannot_be_read() {
+    let (r, holder) = full("req-unread");
+    let (_, request) = r.asks("w");
+    r.t.places.retry_ms.store(20, Ordering::SeqCst);
+    r.sql("ALTER TABLE host_guard RENAME TO host_guard_away");
+    r.end(&holder.id);
+    r.quiet();
+    assert_eq!((r.requests(), r.started()), (vec![request], 1));
+    r.sql("ALTER TABLE host_guard_away RENAME TO host_guard");
+    wait_for("the retry to start it", || r.started() == 2);
+}
+
+/// AC119: the write that makes the run fails, so nothing is made and it still waits; no pass spins on it.
+#[test]
+fn a_request_whose_run_cannot_be_written_still_waits_and_starts_once_later() {
+    let (r, holder) = full("req-write");
+    let (task, request) = r.asks("w");
+    r.sql("CREATE TRIGGER no_run BEFORE INSERT ON executions BEGIN SELECT RAISE(ABORT, 'no'); END");
+    r.end(&holder.id);
+    r.quiet();
+    assert_eq!((r.requests(), r.started(), r.runs_of(&task).len(), r.removed()), (vec![request], 1, 0, vec![]));
+    r.sql("DROP TRIGGER no_run");
+    r.pass();
+    r.pass();
+    assert_eq!((r.started(), r.runs_of(&task).len(), r.requests()), (2, 1, vec![]));
+}
+
+/// AC119, AC122: the host dies after the write that took the request and before the runtime started: the run reads lost, the request is gone and
+/// the prompt is not sent. A request that was not taken starts once after the restart, in the order asked.
+#[test]
+fn a_host_that_restarts_starts_what_waits_once_and_never_sends_a_taken_request_again() {
+    let (r, _holder) = full("req-dies");
+    let (taken, first) = r.asks("sent by nobody");
+    let (second, _) = r.asks("second");
+    let (third, third_request) = r.asks("third");
+    // the write of D5 and nothing after it
+    r.t.store.execution_create_as(&taken, "", "fake", RunMode::Headless, Some("desktop"), None, None, Some(&first)).unwrap();
+    let again = r.t.store.execution_create_as(&taken, "", "fake", RunMode::Headless, Some("desktop"), None, None, Some(&first));
+    assert_eq!((again.unwrap_err().as_str(), r.runs_of(&taken).len()), (crate::host::store::places::TAKE_GONE, 1));
+
+    let (next, held, _) = open(&r.d, "events2");
+    next.reconcile();
+    assert_eq!(held.runs.lock().unwrap().len(), 0, "no start before the last host's runs are settled");
+    next.places_load();
+    wait_for("the oldest to start", || !held.runs.lock().unwrap().is_empty());
+    wait_for("the pass to end", || next.places.pending.load(Ordering::SeqCst) == 0);
+    assert_eq!(held.runs.lock().unwrap().iter().map(|x| x.prompt.clone()).collect::<Vec<_>>(), ["second"]);
+    assert_eq!(next.store.executions_of(&taken).unwrap().iter().map(|e| e.observed).collect::<Vec<_>>(), [ExecutionObserved::Lost]);
+    assert_eq!(next.task(&taken).unwrap().observed, TaskObserved::Failed);
+    assert_eq!(next.store.executions_of(&second).unwrap().len(), 1);
+    assert_eq!(next.place_list().unwrap().waiting.iter().map(|w| w.request.clone().unwrap()).collect::<Vec<_>>(), [third_request]);
+    assert_eq!(next.store.executions_of(&third).unwrap().len(), 0);
+}
+
+/// AC121.
+#[test]
+fn a_waiting_request_can_be_cancelled_and_so_can_its_task_also_a_succeeded_one() {
+    let r = rig("req-cancel");
+    sandbox::reading_for_tests(&r.d, Some(None), false);
+    r.limit(Some(1));
+    let done = r.own();
+    r.end(&done.id);
+    wait_for("the Task to succeed", || r.t.task(&done.task_id).unwrap().observed == TaskObserved::Succeeded);
+    let holder = r.own();
+    let (new, a) = r.asks("a");
+    let b = r.give(&can_wait(&done.task_id));
+    let (other, c) = r.asks("c");
+
+    r.t.place_cancel(&a).unwrap();
+    assert_eq!((r.t.task(&new).unwrap().observed, r.requests()), (TaskObserved::New, vec![b.clone(), c.clone()]));
+    let e = r.t.place_cancel(&a).unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotFound, "{}", e.message);
+    // a succeeded Task with a waiting re-run: the re-run goes, the Task stays succeeded, the answer is success
+    r.t.cancel_asked(&done.task_id).unwrap();
+    assert_eq!((r.t.task(&done.task_id).unwrap().observed, r.requests()), (TaskObserved::Succeeded, vec![c.clone()]));
+    let e = r.t.cancel_asked(&done.task_id).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Exists, "without a request it is refused as before: {}", e.message);
+    r.t.cancel_asked(&other).unwrap();
+    assert_eq!((r.t.task(&other).unwrap().observed, r.requests()), (TaskObserved::Cancelled, vec![]));
+    assert_eq!(r.removed(), [(c.clone(), "cancelled".to_string()), (b.clone(), "cancelled".to_string()), (a.clone(), "cancelled".to_string())], "newest first");
+    r.end(&holder.id);
+    r.pass();
+    assert_eq!(r.started(), 2);
+}
+
+/// AC123, AC124: a stop removes every request and gives each Việc its line; while stopped none is made; the re-arm starts none.
+#[test]
+fn a_stop_removes_every_request_with_a_line_for_each_and_a_rearm_starts_none() {
+    let (r, holder) = full("req-stop");
+    let (a_task, a) = r.asks("a");
+    let item_a = r.viec(&a_task);
+    let (b_task, b) = r.asks("b");
+    let item_b = r.viec(&b_task);
+    r.t.automatic_stop_and_wait(&super::switch::Stopper::Desktop).unwrap();
+    assert_eq!((r.requests(), r.removed().iter().map(|x| x.1.as_str().to_string()).collect::<Vec<_>>()), (vec![], vec!["stopped".to_string(); 2]));
+    let lines: Vec<(Value, Value)> = r.said("place.removed").into_iter().map(|e| (e["data"].clone(), e["corr"].clone())).collect();
+    assert_eq!(lines, [(json!({ "request": a, "task": a_task, "reason": "stopped" }), json!(item_a)), (json!({ "request": b, "task": b_task, "reason": "stopped" }), json!(item_b))]);
+    // stopped, and full: refused as for a client that cannot wait
+    let e = r.try_wait(&can_wait(&r.task("while stopped").id)).unwrap_err();
+    assert_eq!((e.code, r.requests()), (ErrorCode::Exists, vec![]), "{}", e.message);
+    r.t.automatic_rearm("desktop").unwrap();
+    r.end(&holder.id);
+    r.pass();
+    assert_eq!(r.started(), 1);
+    // stopped with a place free: the owner's own start goes, as before
+    r.t.automatic_stop_and_wait(&super::switch::Stopper::Desktop).unwrap();
+    assert!(matches!(r.try_wait(&can_wait(&r.task("by hand").id)).unwrap(), Started::Run { .. }));
+}
+
+/// AC123: a removal that fails does not fail the stop, what it left does not start, and the re-arm does not happen until it can remove it.
+#[test]
+fn a_stop_that_cannot_remove_a_request_still_stops_and_the_rearm_waits_until_it_can() {
+    let (r, holder) = full("req-stop-fails");
+    let (task, request) = r.asks("w");
+    r.sql("CREATE TRIGGER no_removal BEFORE UPDATE ON run_requests BEGIN SELECT RAISE(ABORT, 'no'); END");
+    r.t.automatic_stop_and_wait(&super::switch::Stopper::Desktop).unwrap();
+    assert!(r.t.automatic_stopped());
+    r.end(&holder.id);
+    r.quiet();
+    assert_eq!((r.requests(), r.started(), r.runs_of(&task).len()), (vec![request.clone()], 1, 0));
+    assert!(r.t.automatic_rearm("desktop").is_err());
+    assert!(r.t.automatic_stopped(), "a re-arm that cannot remove it leaves the host stopped");
+    r.sql("DROP TRIGGER no_removal");
+    r.t.automatic_rearm("desktop").unwrap();
+    r.pass();
+    assert_eq!((r.requests(), r.removed(), r.started()), (vec![], vec![(request, "stopped".to_string())], 1));
+}
+
+/// AC124: a host that starts while stopped removes what it finds.
+#[test]
+fn a_host_that_starts_while_stopped_removes_the_requests_and_starts_none() {
+    let (r, _holder) = full("req-start-stopped");
+    let (task, request) = r.asks("w");
+    r.t.store.set_stopped_for_tests(true);
+    let (next, held, log) = open(&r.d, "events2");
+    next.reconcile();
+    next.places_load();
+    wait_for("the pass to end", || next.places.pending.load(Ordering::SeqCst) == 0);
+    let listed = next.place_list().unwrap();
+    assert_eq!((listed.waiting.len(), listed.removed.iter().map(|x| (x.request.clone(), x.reason.clone())).collect::<Vec<_>>()), (0, vec![(request, "stopped".to_string())]));
+    assert_eq!((held.runs.lock().unwrap().len(), next.store.executions_of(&task).unwrap().len()), (0, 0));
+    assert_eq!(log.tail(0, 100).iter().filter(|e| e["type"] == "place.removed").count(), 1);
+}
+
+/// AC133: the stop lands between the checks and the write. The write reads the stop itself, so no run is made even when the request is still there.
+#[test]
+fn a_stop_between_the_checks_and_the_write_makes_no_run_and_one_after_the_write_leaves_it_going() {
+    let (r, holder) = full("req-race");
+    let (task, request) = r.asks("w");
+    let t = Arc::downgrade(&r.t);
+    *r.t.places.before_take.lock().unwrap() = Some(Box::new(move || t.upgrade().unwrap().store.set_stopped_for_tests(true)));
+    r.end(&holder.id);
+    wait_for("the request to go", || r.requests().is_empty());
+    r.quiet();
+    assert_eq!((r.runs_of(&task).len(), r.started(), r.removed()), (0, 1, vec![(request, "stopped".to_string())]));
+
+    r.t.store.set_stopped_for_tests(false);
+    let holder = r.own();
+    let (task, _) = r.asks("dispatched first");
+    r.end(&holder.id);
+    wait_for("it to start", || r.started() == 3);
+    r.t.automatic_stop_and_wait(&super::switch::Stopper::Desktop).unwrap();
+    assert_eq!(r.runs_of(&task)[0].desired, ExecutionDesired::Running, "a start by hand: the stop leaves it going");
+}
+
+/// AC125: a column rule reads the Việc as busy.
+#[test]
+fn a_viec_whose_start_waits_is_busy_for_a_column_rule() {
+    let (r, _holder) = full("req-busy");
+    let task = r.task("w").id;
+    let item = r.viec(&task);
+    assert!(!r.t.store.item_busy(&item).unwrap());
+    let request = r.give(&can_wait(&task));
+    assert!(r.t.store.item_busy(&item).unwrap());
+    r.t.place_cancel(&request).unwrap();
+    assert!(!r.t.store.item_busy(&item).unwrap());
+}
+
+/// Every value of every table of the store but `tasks`, where the title and the prompt belong.
+fn dump_without_tasks(r: &Rig) -> String {
+    let c = r.t.store.conn_for_tests();
+    let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'tasks'").unwrap().query_map([], |x| x.get(0)).unwrap().map(|x| x.unwrap()).collect();
+    let mut out = String::new();
+    for table in tables {
+        let mut st = c.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+        let columns = st.column_count();
+        let mut rows = st.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for i in 0..columns {
+                // as text: the debug form of a value would print its bytes as numbers and hide any word
+                if let rusqlite::types::ValueRef::Text(b) | rusqlite::types::ValueRef::Blob(b) = row.get_ref(i).unwrap() {
+                    out.push_str(&String::from_utf8_lossy(b));
+                }
+                out.push(' ');
+            }
+        }
+    }
+    out
+}
+
+/// AC115: a marker in the title and the prompt is in no request row, list answer or `place.*` line, waiting or removed.
+#[test]
+fn what_a_request_keeps_names_no_title_and_no_prompt() {
+    let (r, _holder) = full("req-marker");
+    let task = r.t.create(&NewTask { title: "MARKER-TITLE".into(), prompt: "MARKER-PROMPT".into(), cwd: r.d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap().id;
+    r.viec(&task);
+    let request = r.give(&can_wait(&task));
+    let seen = |when: &str| {
+        let c = r.t.store.conn_for_tests();
+        let row: String = c.query_row("SELECT quote(id) || quote(task_id) || quote(settings) || quote(asked_at) || quote(removed_at) || quote(reason) FROM run_requests", [], |x| x.get(0)).unwrap();
+        drop(c);
+        let listed = serde_json::to_string(&r.t.place_list().unwrap()).unwrap();
+        let store = dump_without_tasks(&r);
+        let lines: String = r.said("place.asked").into_iter().chain(r.said("place.removed")).map(|e| e.to_string()).collect();
+        for (what, text) in [("list", &listed), ("log", &lines)] {
+            assert!(!text.contains(super::items::test_desktop(&r.d).id()), "{when}, {what}: {text}");
+        }
+        for (what, text) in [("row", &row), ("store", &store), ("list", &listed), ("log", &lines)] {
+            assert!(!text.contains("MARKER"), "{when}, {what}: {text}");
+        }
+        // the dump reads what is there: the control
+        assert!(store.contains(&task), "{when}: {store}");
+        row
+    };
+    let waiting = seen("waiting");
+    assert!(waiting.contains("\"runtime\":\"fake\""), "the settings are there to be read");
+    assert!(waiting.contains(super::items::test_desktop(&r.d).id()), "the row keeps the key that asked");
+    r.t.place_cancel(&request).unwrap();
+    assert!(seen("removed").contains("NULL"), "a removed row keeps no settings");
+}
+
+/// AC117: "fenced runs only" turned on after the ask needs a fence too, also of a request asked where the sandbox was off.
+#[test]
+fn a_request_asked_unfenced_is_removed_when_only_fenced_runs_are_wanted_and_there_is_no_fence() {
+    let (r, holder) = full("req-only-fenced");
+    sandbox_is(&r.d, true);
+    let (task, request) = r.asks("w");
+    sandbox::set(&r.d, &crate::host_proto::SandboxSet { off: true, domains: vec![], only_fenced: true, allow_unfenced: true, env_extra: None, read_extra: None }).unwrap();
+    r.end(&holder.id);
+    wait_for("the request to go", || r.requests().is_empty());
+    r.quiet();
+    assert_eq!((r.removed(), r.started(), r.runs_of(&task).len()), (vec![(request, "fence".to_string())], 1, 0));
+}
+
+/// A request whose turn finds no place waits on: "no place" has the code of "already running" and must not read as a refusal.
+#[test]
+fn a_request_with_no_place_at_its_turn_waits_on() {
+    let (r, _holder) = full("req-no-place");
+    let (task, request) = r.asks("w");
+    r.t.request_start(&request, &mut false);
+    r.quiet();
+    assert_eq!((r.requests(), r.removed(), r.started(), r.runs_of(&task).len()), (vec![request], vec![], 1, 0));
+}
+
+/// Settings the host cannot read back make no run.
+#[test]
+fn a_request_whose_settings_cannot_be_read_is_removed_as_refused() {
+    let (r, holder) = full("req-junk");
+    let (task, request) = r.asks("w");
+    r.sql("UPDATE run_requests SET settings = 'junk'");
+    r.end(&holder.id);
+    wait_for("the request to go", || r.requests().is_empty());
+    r.quiet();
+    assert_eq!((r.removed(), r.started(), r.runs_of(&task).len()), (vec![(request, "refused".to_string())], 1, 0));
+}
+
+/// A second accepted key: the last accepted one cannot be removed.
+fn second_desktop(d: &Path) -> (ItemDecider, String) {
+    let key = crate::host_proto::proof::DesktopKey::ensure(d, "second").unwrap();
+    crate::host::desktops::prove(d, "n", &crate::host_proto::DesktopProve { public_key: key.public(), signature: key.sign("n"), label: "second".into() }).unwrap();
+    crate::host::desktops::accept(d, &key.public()).unwrap();
+    (ItemDecider::from_proven_key(&key.public()), key.public())
+}
+
+/// A key removed while its start waits starts nothing, as for a linked start; a key that is still accepted does. A row with no key starts nothing.
+#[test]
+fn a_waiting_start_of_a_key_that_is_no_longer_accepted_is_removed() {
+    let (r, holder) = full("req-key");
+    let (second, public) = second_desktop(&r.d);
+    let task = r.task("w").id;
+    let Started::Waits { waiting } = r.t.start_or_wait(&can_wait(&task), Some(&second)).unwrap() else { panic!("it ran with no place") };
+    let gone = waiting.request.unwrap();
+    r.asks("kept");
+    let (_, keyless) = r.asks("no key");
+    r.sql(&format!("UPDATE run_requests SET settings = json_remove(settings, '$.by') WHERE id = '{keyless}'"));
+    crate::host::desktops::remove(&r.d, &public).unwrap();
+    r.end(&holder.id);
+    let (execution, prompt) = r.nth(1);
+    assert_eq!(prompt, "kept");
+    r.quiet();
+    r.end(&execution);
+    wait_for("the last one to go", || r.requests().is_empty());
+    r.quiet();
+    let mut removed = r.removed();
+    removed.sort();
+    let mut want = vec![(gone, "refused".to_string()), (keyless, "refused".to_string())];
+    want.sort();
+    assert_eq!((removed, r.started(), r.runs_of(&task).len()), (want, 2, 0));
+}
+
+#[test]
+fn a_waiting_start_waits_while_the_list_of_keys_cannot_be_read() {
+    let (r, holder) = full("req-keys-unread");
+    let (_, request) = r.asks("w");
+    let list = r.d.join(crate::host::desktops::LIST);
+    let was = std::fs::read(&list).unwrap();
+    r.t.places.retry_ms.store(10, Ordering::SeqCst);
+    std::fs::write(&list, b"{").unwrap();
+    r.end(&holder.id);
+    r.quiet();
+    assert_eq!((r.requests(), r.removed(), r.started()), (vec![request], vec![], 1));
+    std::fs::write(&list, was).unwrap();
+    wait_for("the retry to start it", || r.started() == 2);
+}
+
+/// No run is going whose end would ask again, so the pass sets the retry itself.
+#[test]
+fn a_limit_that_cannot_be_read_is_asked_again_until_it_can() {
+    let (r, holder) = full("req-limit-unread");
+    r.asks("w");
+    r.quiet();
+    r.t.places.retry_ms.store(10, Ordering::SeqCst);
+    r.sql("UPDATE run_limit SET max = 0");
+    r.end(&holder.id);
+    let seen = r.t.places.passes.load(Ordering::SeqCst);
+    wait_for("several retries", || r.t.places.passes.load(Ordering::SeqCst) >= seen + 4);
+    assert_eq!(r.started(), 1);
+    r.sql("UPDATE run_limit SET max = 1");
+    wait_for("the retry to start it", || r.started() == 2);
+}
+
+#[test]
+fn one_pass_probes_the_fence_once_for_all_that_wait() {
+    let (r, holder) = full("req-probes");
+    for prompt in ["a", "b", "c"] {
+        r.asks(prompt);
+    }
+    r.quiet();
+    sandbox::next_probe_for_tests(&r.d, Some("bubblewrap"));
+    let before = sandbox::probes_for_tests(&r.d);
+    r.ends_unheard(&holder.id, RunOutcome::Succeeded);
+    r.pass();
+    assert_eq!((sandbox::probes_for_tests(&r.d) - before, r.requests().len(), r.started()), (1, 3, 1));
+}
+
+#[test]
+fn many_calls_leave_one_pass_waiting_at_most() {
+    let (r, _holder) = full("req-passes");
+    r.asks("w");
+    r.quiet();
+    let held = r.t.places.hold_passes();
+    for _ in 0..50 {
+        r.t.places_later();
+    }
+    assert_eq!(r.t.places.pending.load(Ordering::SeqCst), 1);
+    drop(held);
+    r.quiet();
+}
+
+#[test]
+fn a_stop_between_a_requests_row_and_its_place_in_the_line_leaves_no_entry() {
+    let (r, _holder) = full("req-push");
+    let t = r.t.clone();
+    *r.t.places.before_push.lock().unwrap() = Some(Box::new(move || drop(t.store.requests_remove_stopped().unwrap())));
+    let e = r.try_wait(&can_wait(&r.task("w").id)).unwrap_err();
+    assert_eq!((e.code, r.line(), r.said("place.asked").len()), (ErrorCode::Exists, vec![], 0), "{}", e.message);
+}
+
+#[test]
+fn a_request_that_is_not_in_the_line_takes_no_place() {
+    let (r, _holder) = full("req-no-entry");
+    let (_, first) = r.asks("w");
+    let (_, second) = r.asks("w2");
+    r.quiet();
+    for id in [&first, &second] {
+        r.t.place_forget(&Of::Request(id.clone()));
+    }
+    r.quiet();
+    r.t.request_start(&first, &mut false);
+    assert_eq!((r.line(), r.removed()), (vec![], vec![(first, "gone".to_string())]));
+    // and with no limit, where no line is waited in
+    r.limit(None);
+    r.t.request_start(&second, &mut false);
+    r.quiet();
+    assert_eq!((r.started(), r.removed().len()), (1, 2));
+}
+
+/// The kill switch stops through `cancel_task`: a fault of the waiting starts must not come between it and an agent.
+#[test]
+fn a_fault_of_the_waiting_starts_never_keeps_an_agent_from_being_stopped() {
+    let r = rig("cancel-fault");
+    let going = r.own();
+    let done = r.own();
+    r.end_with(&done.id, Outcome::Succeeded, "ok");
+    r.flow("wf", Arrangement::Sequence, &[("a", "work")], None);
+    let (run, _) = r.run("wf", "desktop");
+    let (of_step, _) = r.nth(2);
+    r.end(&of_step);
+    wait_for("the run to end", || r.state(&run) == WfState::Done);
+    let step = r.step(&run, "a").task.unwrap();
+    r.sql("ALTER TABLE run_requests RENAME TO run_requests_gone");
+    assert!(!r.t.cancel_task(&step).unwrap(), "a step never waits, so nothing is read");
+    assert!(r.t.cancel_task(&done.task_id).is_err(), "left as it is: the fault is told");
+    assert!(r.t.cancel_task(&going.task_id).unwrap());
+    wait_for("the agent to stop", || r.runs_of(&going.task_id)[0].observed == ExecutionObserved::Exited);
 }

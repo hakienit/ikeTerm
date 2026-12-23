@@ -297,7 +297,12 @@ fn phone_going_in(c: &Connection, ids: &str) -> Result<HashSet<String>, String> 
 /// insert ask it (V1-8, Q29 = c); it lives here beside `phone_going_in`, the only place that may call that.
 pub(super) fn item_busy_in(c: &Connection, id: &str) -> Result<bool, String> {
     let ids = serde_json::to_string(&[id]).map_err(|e| format!("host.db: {e}"))?;
-    Ok(phone_going_in(c, &ids)?.contains(id))
+    if phone_going_in(c, &ids)?.contains(id) {
+        return Ok(true);
+    }
+    // V3-4: a start of one of its Tasks waits for a place (a column rule must not give the Việc meanwhile). The phone's "going" is as it was.
+    let sql = format!("WITH {CHAIN} SELECT EXISTS(SELECT 1 FROM chain ch JOIN run_requests q ON q.task_id = ch.task WHERE q.removed_at IS NULL)");
+    c.query_row(&sql, [ids], |r| r.get(0)).map_err(|e| format!("host.db: {e}"))
 }
 
 impl Store {

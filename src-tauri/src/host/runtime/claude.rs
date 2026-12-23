@@ -873,6 +873,10 @@ impl RuntimeAdapter for ClaudeAdapter {
         if let Some(why) = fence.as_ref().and_then(sandbox::refusal) {
             return Err(RuntimeError::Unavailable(why));
         }
+        // V3-4, D7: a stored start that was asked behind a fence does not run without one
+        if req.must_fence && !fence.as_ref().is_some_and(sandbox::fences) {
+            return Err(RuntimeError::Unavailable(crate::lang::tr("lần chạy này cần hàng rào mà máy này chưa dựng được", "this run needs a fence, and this machine has none now")));
+        }
         if req.mode == RunMode::Interactive {
             return interactive::start(self, req, sink, fence.as_ref());
         }
@@ -901,11 +905,15 @@ impl RuntimeAdapter for ClaudeAdapter {
             }
             let mut run = sandbox::RunFolders::of(&spec.cwd, req.git_common.as_deref(), &spec.env);
             run.go_cache = go.clone();
-            let guard = sandbox::headless(dir, &run, st).map_err(|e| {
+            let mut guard = sandbox::headless(dir, &run, st).map_err(|e| {
                 drop_go(&go);
                 RuntimeError::Unavailable(e)
             })?;
             sandbox::log_skipped(&req.execution, &run, &guard);
+            // asked, not measured with a real `claude` (AC135); the user's "fenced runs only" is not touched, so no account is refused for it
+            if req.must_fence {
+                guard["sandbox"]["failIfUnavailable"] = true.into();
+            }
             spec.args.extend(["--settings".into(), guard.to_string()]);
             if sandbox::needs_file(&spec.args)
                 && let Some(runs) = &self.state_dir

@@ -1165,7 +1165,7 @@ The owner's own starts:
 - **AC112.** A start that carries an environment value, a name to remove, an account, its own prompt or settings over 64 KiB, or whose folder is not there, and a `plan.propose`, do not wait: with no place they are refused as in AC110.
 - **AC113.** A Task has at most one request; while it has one, any other start of it (headless, interactive, in a terminal, `plan.propose`) answers `exists`. A host holds at most 100 requests; the next is refused.
 - **AC114.** A sub-task never waits. Approved with no place, the approval is refused with the words of AC110, also from an older Desktop; no request and no lần chạy is made, the Task made for it is cancelled, and the proposal waits for a decision again. Approved later with a place free, it runs with its definition checked and no MCP server, as today.
-- **AC115.** A request keeps ids, the settings asked (runtime, model, effort, permissions, limits, resume, agent name, folder as written and as the file system resolves it), when, the Task's Việc and assignee then, and whether the host fenced then. No prompt, no environment, no account. A removed one keeps only its ids, times and reason word. With a marker in the Task's title and prompt, the marker is in no request row, no list answer, no event and no log line.
+- **AC115.** A request keeps ids, the settings asked (runtime, model, effort, permissions, limits, resume, agent name, folder as written and as the file system resolves it), when, the Task's Việc and assignee then, and whether the host fenced then. No prompt, no environment, no account. A removed one keeps only its ids, times and reason word. With a marker in the Task's title and prompt, the marker is in no request row, no list answer, no `place.*` event (the events of a Task carried its title before this step).
 
 Giving a place to a request:
 
@@ -1542,6 +1542,17 @@ One rust-engineer: both commits touch `host/tasks.rs`, `store.rs` and `pty_host.
 
 Checks for both: `cargo test --manifest-path src-tauri/Cargo.toml --lib places`, then the tests of "Lists that change on purpose" by name, `--lib switch`, `--lib subtask`, `--lib store`, and for commit 2 `--lib sandbox` and `--lib stop_cli`; both clippy commands (the host binary has no Tauri).
 
+**As built in commit 2 (2026-12-23):**
+
+- A request leaves the line once the write that makes its run has taken its row, not when it takes the place. If that write fails, the request is passed over and tried again after 60 s.
+- `Started` is one untagged answer, `{ execution }` or `{ waiting }`; there is no `ExecutionWaitsOk`. The shape on the wire is the one of the contract.
+- The Task's Việc and assignee at the turn come from `request_given` in `store/items.rs`, a new reader of the typed assignee, added to `ASSIGNEE_PINS`.
+- A start with its own prompt, an environment or an account never waits, even with `canWait`: it is refused as before. At most 100 requests wait on a host.
+- After the reviews: a request keeps the fingerprint of the Desktop key that asked, and is removed with `refused` when that key is no longer accepted at its turn. A pass probes the machine once at most, with a time limit.
+- A stop between the row and its entry refuses the start (it does not answer `waiting`); the log then has `place.removed` with no `place.asked`.
+- For V3-5: `execution_run({ …, canWait? })` answers the bare Execution or `{ waiting: { task, request, askedAt } }`. `host_place_cancel({ hostId?, id })`; a request that waits no more is `not_found`. `host_place_list` also answers `removed: { request, task, askedAt, removedAt, reason }[]`, newest first, 24 hours, at most 200. The reasons are `cancelled`, `gone`, `old`, `item`, `assignee`, `folder`, `fence`, `gate`, `refused`, `stopped`. With 100 waiting, or a request of the same Task waiting, a start is refused with `exists`.
+- A request that starts logs no `place.*` line: `execution.started` ends the wait in an event list.
+
 **S1. Security review of the code.** Owner `security-reviewer`, once for each commit, before its push. **C1. Code review.** Owner `code-reviewer`, each commit.
 
 **E1. Docs.** Owner: the EM, in the same commits. Tier: mechanical. Security flag: no. `docs/frd/08-host.md`: `### FR-H20.` that names `place.list`, `place.limit`, the cap and the flag in commit 1, `place.cancel` and `canWait` in commit 2; a `NO_UI` row in `docs/design/manifest.js` (reason: read by V3-5); `docs/design/flows.js` made again; then the two `--check` runs. `docs/v3-architecture-proposal.md:210` and `:482` are corrected for D9. `HANDOFF.md` last. No release between the commits.
@@ -1552,6 +1563,10 @@ Checks for both: `cargo test --manifest-path src-tauri/Cargo.toml --lib places`,
 
 **Known limits**
 
+- A waiting start runs in its folder as written, after the resolved folder was compared: a link swapped between the two is followed, as at a start by hand.
+- A Desktop key that is removed and accepted again before the turn lets its waiting start run: the owner has trusted that Desktop again.
+- A probe of the fence that times out (5 s for each command) counts as a reading, like a `bwrap` that fails: two of them 60 s apart record `unfenced`, which voids monitor and column rules. A start asked then is stored as needing no fence and runs as a start by hand would.
+- `place.cancel` does not log which Desktop cancelled. A removed request's settings are NULL, but SQLite's freed pages can keep the old bytes for a time (folder, assignee, permission patterns; never a prompt or an environment).
 - A lần chạy whose end the store could not write stays `running` and holds its place until the host restarts, as its Task does today. With limit 1 everything waits; raising the limit frees it.
 - After a crash of the host an agent process it left behind is not counted: its lần chạy reads `lost`.
 - With all places taken for a day, a request reads as waiting after 24 hours; it is removed at its turn and never starts.

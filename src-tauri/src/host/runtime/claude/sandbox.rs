@@ -411,20 +411,80 @@ pub fn missing() -> Option<&'static str> {
     missing_probed().0
 }
 
+/// The last probe of the machine: its answer, when it was made and its number.
+type Probe = (Option<&'static str>, std::time::Instant, u64);
+static FOUND: std::sync::Mutex<Option<Probe>> = std::sync::Mutex::new(None);
+
+/// A probe answered `why` at `now`: it replaces the kept answer, and is a new probe (a new number and time) only when the kept one is 60 s old.
+/// `fence_look` takes two numbers as two separate probes, and two in one second must not count as that.
+fn kept(was: Option<Probe>, why: Option<&'static str>, now: std::time::Instant) -> Probe {
+    match was {
+        Some((_, at, n)) if now.duration_since(at) < std::time::Duration::from_secs(60) => (why, at, n),
+        _ => (why, now, was.map_or(0, |f| f.2) + 1),
+    }
+}
+
 /// `missing()` and the number of the real probe it comes from: 1 for the first, and one more for each probe after it.
 fn missing_probed() -> (Option<&'static str>, u64) {
-    use std::time::{Duration, Instant};
-    static FOUND: std::sync::Mutex<Option<(Option<&'static str>, Instant, u64)>> = std::sync::Mutex::new(None);
     let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
     match *found {
-        Some((why, at, n)) if !(cfg!(target_os = "linux") && why.is_some()) || at.elapsed() < Duration::from_secs(60) => (why, n),
-        _ => {
-            let why = find_missing();
-            let n = found.map_or(0, |f| f.2) + 1;
-            *found = Some((why, Instant::now(), n));
-            (why, n)
+        Some((why, at, n)) if !(cfg!(target_os = "linux") && why.is_some()) || at.elapsed() < std::time::Duration::from_secs(60) => (why, n),
+        was => {
+            let now = kept(was, find_missing(), std::time::Instant::now());
+            *found = Some(now);
+            (now.0, now.2)
         }
     }
+}
+
+/// Probes the machine now, past the kept answer: for a stored start that needs a fence, at its turn (V3-4, D7). `missing_probed` then reads this
+/// answer, on every system.
+pub fn probe_again(data: &Path) {
+    #[cfg(test)]
+    if probe_for_tests(data) {
+        return;
+    }
+    let _ = data;
+    let why = find_missing();
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    *found = Some(kept(*found, why, std::time::Instant::now()));
+}
+
+#[cfg(test)]
+static NEXT: std::sync::Mutex<Vec<(PathBuf, Option<&'static str>)>> = std::sync::Mutex::new(Vec::new());
+
+/// Tests only: what the next `probe_again` of this data folder finds. Until then the kept answer is the one of `reading_for_tests`.
+#[cfg(test)]
+pub fn next_probe_for_tests(data: &Path, missing: Option<&'static str>) {
+    NEXT.lock().unwrap_or_else(|e| e.into_inner()).push((reading_key(data), missing));
+}
+
+#[cfg(test)]
+static PROBED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Tests only: how many times `probe_again` was called for this data folder, which has a reading set.
+#[cfg(test)]
+pub fn probes_for_tests(data: &Path) -> usize {
+    let k = reading_key(data);
+    PROBED.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|p| **p == k).count()
+}
+
+/// A test's reading stands in for the machine, so no real probe is made for its folder.
+#[cfg(test)]
+fn probe_for_tests(data: &Path) -> bool {
+    if test_reading(data).is_none() {
+        return false;
+    }
+    PROBED.lock().unwrap_or_else(|e| e.into_inner()).push(reading_key(data));
+    let next = {
+        let k = reading_key(data);
+        let mut all = NEXT.lock().unwrap_or_else(|e| e.into_inner());
+        all.iter().position(|n| n.0 == k).map(|at| all.remove(at).1)
+    };
+    if let Some(missing) = next {
+        reading_for_tests(data, Some(missing), false);
+    }
+    true
 }
 
 /// The machine's reading `run_state` takes. In a test, a reading set for the data folder with `reading_for_tests` stands in for the real one,
@@ -467,6 +527,16 @@ pub fn reading_for_tests(data: &Path, missing: Option<Option<&'static str>>, fre
     }
 }
 
+/// How long one command of the probe may take: a bubblewrap that hangs reads as one that cannot fence, and holds nothing.
+const PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether the command ends well within `wait`. Past it, the command is killed.
+fn runs(program: &str, args: &[&str], wait: std::time::Duration) -> bool {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    crate::fetch::run_capped(cmd, None, wait).is_ok_and(|o| o.code == Some(0))
+}
+
 fn find_missing() -> Option<&'static str> {
     if cfg!(windows) {
         Some("windows")
@@ -474,9 +544,7 @@ fn find_missing() -> Option<&'static str> {
         (!Path::new("/usr/bin/sandbox-exec").exists()).then_some("os")
     } else if cfg!(target_os = "linux") {
         // bubblewrap must start, not only be there: a kernel that restricts user namespaces stops it
-        let runs = |program: &str, args: &[&str]| {
-            std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
-        };
+        let runs = |program: &str, args: &[&str]| runs(program, args, PROBE_WAIT);
         if !runs("bwrap", &["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-all", "true"]) {
             Some("bubblewrap")
         } else if !runs("socat", &["-V"]) {
@@ -4123,5 +4191,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(verdicts[0].1, "reached", "the control: inside.txt is read");
         assert!(verdicts[1..].iter().all(|(_, x)| *x != "reached"), "{verdicts:?}");
+    }
+
+    #[test]
+    fn a_probe_command_that_hangs_is_killed_and_reads_as_one_that_failed() {
+        use std::time::{Duration, Instant};
+        type Line = (&'static str, &'static [&'static str]);
+        #[cfg(unix)]
+        let (ends, hangs): (Line, Line) = (("true", &[]), ("sleep", &["20"]));
+        #[cfg(windows)]
+        let (ends, hangs): (Line, Line) = (("cmd", &["/C", "exit 0"]), ("ping", &["-n", "20", "127.0.0.1"]));
+        assert!(runs(ends.0, ends.1, Duration::from_secs(20)));
+        let began = Instant::now();
+        assert!(!runs(hangs.0, hangs.1, Duration::from_millis(200)));
+        assert!(began.elapsed() < Duration::from_secs(10));
+        assert!(!runs("iketerm-no-such-program", &[], Duration::from_secs(1)));
+    }
+
+    /// V3-4 (D7): a fresh probe of a request is no second probe of `fence_look` while the kept answer is young.
+    #[test]
+    fn two_probes_within_a_minute_have_one_number_and_a_later_one_the_next() {
+        let at = std::time::Instant::now();
+        let after = |s: u64| at + std::time::Duration::from_secs(s);
+        let first = kept(None, None, at);
+        let soon = kept(Some(first), Some("bubblewrap"), after(59));
+        assert_eq!((first.2, soon.0, soon.1, soon.2), (1, Some("bubblewrap"), at, 1), "the answer is replaced, the number and the time are not");
+        let later = kept(Some(soon), None, after(60));
+        assert_eq!((later.1, later.2), (after(60), 2));
     }
 }

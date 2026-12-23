@@ -293,6 +293,8 @@ pub enum Command {
     PlaceList(Empty),
     #[serde(rename = "place.limit")]
     PlaceLimit(PlaceLimit),
+    #[serde(rename = "place.cancel")]
+    PlaceCancel(IdRef),
     #[serde(rename = "agent_def.save")]
     AgentDefSave(AgentDefSave),
     #[serde(rename = "agent_def.move")]
@@ -979,6 +981,9 @@ pub struct LimitsArg {
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionStart {
     pub task: String,
+    /// The start may wait for a place to run (V3-4, cap "places"): with none free it is stored and answered as waiting, not refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_wait: bool,
     /// The `--mcp-config` of a step of an extension's workflow. Set by the host only: never read from a client.
     #[serde(skip)]
     pub mcp_config: Option<String>,

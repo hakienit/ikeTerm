@@ -194,6 +194,8 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
             tasks.api_reconcile();
             // V1-7: a fence that came on while the host was down (a file edited, a program installed) voids before any rule can start
             tasks.fence_look("start");
+            // V3-4: the starts that wait for a place: the last host's runs are settled and the fence is read, so they may have their turn
+            tasks.places_load();
             // IKE-276: tokens of a `secrets.json` move into the key store (macOS); no file and no request, no call to the store
             if let Some(counts) = crate::keychain::start(&dir) {
                 let _ = log.append(None, "host.secrets_moved", json!({ "counts": counts }));

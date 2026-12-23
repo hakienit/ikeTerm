@@ -468,7 +468,7 @@ impl Server {
             Command::TaskList(a) => answer(id, self.tasks().and_then(|t| t.list(&a)).map(|tasks| TaskListOk { tasks })),
             Command::TaskCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_asked(&a.id)).map(|_| Empty {})),
             Command::ExecutionCancel(a) => answer(id, self.tasks().and_then(|t| t.cancel_execution(&a.id)).map(|_| Empty {})),
-            Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.refuse_step(&a.task)).and_then(|_| t.start(&a))).map(|execution| ExecutionOk { execution })),
+            Command::ExecutionStart(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.refuse_step(&a.task)).and_then(|_| a.can_wait.then(|| Self::item_decider(key)).transpose()).and_then(|by| t.start_or_wait(&a, by.as_ref())))),
             Command::GateList(a) => answer(id, self.tasks().and_then(|t| t.gate_list(&a)).map(|gates| GateListOk { gates })),
             // a push gate's decision, edit and retry read the folder (IKE-273): off this connection's thread, as the review is. The Desktop is
             // checked before a thread is made.
@@ -505,6 +505,7 @@ impl Server {
             },
             Command::PlaceList(_) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.place_list()))),
             Command::PlaceLimit(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| Self::item_decider(key)).and_then(|d| t.place_limit(a.limit, &d))).map(|_| Empty {})),
+            Command::PlaceCancel(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.place_cancel(&a.id))).map(|_| Empty {})),
             Command::PlanList(a) => answer(id, self.tasks().and_then(|t| t.plan_list(&a)).map(|plans| PlanListOk { plans })),
             Command::RoleSave(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| Self::item_decider(key).and_then(|d| t.role_save_by(&a, Some(&d))))).map(|role| RoleOk { role })),
             Command::RoleList(_) => answer(id, self.tasks().and_then(|t| t.role_list()).map(|roles| RoleListOk { roles })),

@@ -30,7 +30,7 @@ Trong phạm vi:
 - Cách dùng quy trình của phòng ban: ba lệnh `workflow_use.*`, thư mục đã duyệt chỉ để thu hẹp, bước kho 36 (FR-H16).
 - Người nhận có kiểu của Việc: khóa `assigneeTarget` của `item.create` và `item.edit` (agent, Đội hoặc cách dùng quy trình), năng lực `item_assignee`, bước kho 37 (FR-H17).
 - Agent đang chạy gì và các cờ của `host_status`: lệnh chỉ đọc `agent.activity`, năng lực `agent_activity` (FR-H19).
-- Giới hạn số lần chạy headless cùng lúc: lệnh `place.list` và `place.limit`, năng lực `places`, bước kho 38 (FR-H20).
+- Giới hạn số lần chạy headless cùng lúc: lệnh `place.list`, `place.limit` và `place.cancel`, năng lực `places`, bước kho 38 và 39 (FR-H20).
 
 Ngoài phạm vi:
 
@@ -597,16 +597,19 @@ Spec: `docs/v3-home-operations-spec.md` mục 4B (AC41 đến AC67). `PROTO` v�
 
 ### FR-H20. Giới hạn số lần chạy cùng lúc (V3-4, IKE-379)
 
-Spec: `docs/v3-home-operations-spec.md` mục 4D (AC99 đến AC135). `PROTO` vẫn là 1; bước kho 38 nâng sàn. Chưa có màn hình: ô đặt giới hạn là V3-5.
+Spec: `docs/v3-home-operations-spec.md` mục 4D (AC99 đến AC135). `PROTO` vẫn là 1; bước kho 38 và 39 đều nâng sàn. Chưa có màn hình: ô đặt giới hạn và hàng lệnh chờ là V3-5.
 
 - Mặc định không có giới hạn: mọi lần chạy bắt đầu như trước.
 - `place.limit` đặt giới hạn từ 1 đến 64 cho một host, hoặc bỏ giới hạn. Giới hạn còn nguyên khi host khởi động lại. Giá trị khác trả `invalid_args`.
 - Giới hạn tính mọi lần chạy headless đang đi: của người dùng, của Plan, của quy trình và của Task con. Terminal và lần chạy tương tác không tính và không chờ. Đặt giới hạn thấp hơn số đang chạy không dừng gì.
 - Bước của Plan hay của quy trình chưa có chỗ thì ở nguyên trạng thái chờ, không có lần chạy và không báo lỗi. Có chỗ trống thì bước xin trước chạy trước. Bước mà lần chạy hay Plan của nó chưa đọc được thì tạm nhường, vẫn giữ lượt. Mỗi Plan và mỗi lần chạy quy trình có tối đa một bước đứng trong hàng.
-- Lệnh chạy của người dùng khi hết chỗ bị từ chối bằng `exists` và câu "host đang chạy đủ {n} lần chạy"; Task không đổi. Task con được duyệt khi hết chỗ thì đề xuất trở lại chờ duyệt.
-- Nút dừng khẩn làm bước đang chờ kết thúc như bước chưa chạy của lần chạy đó hôm nay; không gì bắt đầu sau khi dừng.
-- `place.list` trả giới hạn, số đang chạy và những gì đang chờ, chỉ bằng mã và giờ xin; không có tiêu đề, prompt hay thư mục.
-- Cả hai lệnh chỉ dành cho Desktop đã chứng minh, năng lực `places`. Đổi giới hạn được ghi sự kiện `place.limit` kèm dấu vân tay khóa của Desktop đã đổi.
+- Lệnh chạy của người dùng khi hết chỗ bị từ chối bằng `exists` và câu "host đang chạy đủ {n} lần chạy"; Task không đổi. Nếu lệnh có `canWait` thì host giữ nó thành lệnh chờ và trả `waiting` thay cho lần chạy. Lệnh có prompt riêng, biến môi trường hoặc tài khoản thì không chờ được. Task con được duyệt khi hết chỗ thì đề xuất trở lại chờ duyệt.
+- Lệnh chờ còn nguyên khi host khởi động lại và chạy tối đa một lần. Mỗi Task có tối đa một lệnh chờ, mỗi host tối đa 100. Kho không giữ prompt, biến môi trường hay tài khoản của lệnh chờ.
+- Tới lượt, host kiểm lại mọi thứ như một lệnh mới. Lệnh chờ bị bỏ khi: Task hay Việc không còn chạy được, người nhận Việc đã đổi, thư mục đã đổi, đã quá 24 giờ, cổng duyệt không cho, hoặc lệnh được xin khi có hàng rào mà máy không còn hàng rào. Lý do có thể tự hết, như một lần đọc hàng rào trên Linux bị lỗi, thì lệnh giữ lượt, nhường chỗ cho lệnh sau và được thử lại sau 60 giây.
+- `place.cancel` bỏ một lệnh chờ, Task không đổi; lệnh không còn chờ trả `not_found`. Hủy Task cũng bỏ lệnh chờ của nó.
+- Nút dừng khẩn bỏ mọi lệnh chờ; bật lại không chạy lệnh nào có từ trước khi dừng. Nút dừng khẩn cũng làm bước đang chờ kết thúc như bước chưa chạy của lần chạy đó hôm nay; không gì bắt đầu sau khi dừng.
+- `place.list` trả giới hạn, số đang chạy, những gì đang chờ và các lệnh chờ bị bỏ trong 24 giờ kèm lý do (tối đa 200), chỉ bằng mã và giờ xin; không có tiêu đề, prompt hay thư mục.
+- Cả ba lệnh chỉ dành cho Desktop đã chứng minh, năng lực `places`. Đổi giới hạn được ghi sự kiện `place.limit` kèm dấu vân tay khóa của Desktop đã đổi. Lệnh chờ được ghi `place.asked` khi vào hàng và `place.removed` kèm lý do khi bị bỏ, gắn với Việc của nó.
 
 ## Giới hạn
 

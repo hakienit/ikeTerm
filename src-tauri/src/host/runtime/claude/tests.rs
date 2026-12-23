@@ -468,6 +468,65 @@ fn a_host_runs_settings_reach_an_npm_installed_claude() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// V3-4 AC134 (D7): a run that must be fenced is refused at a reading of no fence, and its settings ask Claude to refuse Bash where the sandbox
+/// does not start. Nothing else of "fenced runs only" applies: an account whose own settings widen the fence still runs. Claude is not run.
+#[test]
+fn a_run_that_must_be_fenced_is_refused_without_a_fence_and_asks_claude_to_refuse_bash_without_a_sandbox() {
+    let d = std::env::temp_dir().join(format!("ikc-must-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let (data, account) = (d.join("data"), d.join("account"));
+    let home = std::env::temp_dir().join(format!("ikc-must-home-{}", std::process::id()));
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&account).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(account.join("settings.json"), r#"{"sandbox":{"excludedCommands":["git"]}}"#).unwrap();
+    sandbox::home_for_tests(&data, Some(std::fs::canonicalize(&home).unwrap()));
+    let (program, out) = npm_style_claude(&d);
+    let adapter = ClaudeAdapter::with_launcher(Launcher { program, lead: vec![] }, Some(data.join("runs"))).with_data_dir(data.clone());
+    struct Ended(std::sync::atomic::AtomicBool);
+    impl RunSink for Ended {
+        fn event(&self, e: RunEvent) {
+            if matches!(e, RunEvent::Finished { .. }) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+    let mut registry = Registry::new();
+    registry.register(Arc::new(adapter));
+    let request = |id: &str, must: bool| {
+        let mut r = RunRequest::new(id, &d.to_string_lossy(), "p", RunMode::Headless);
+        r.account = Some(account.to_string_lossy().into_owned());
+        r.must_fence = must;
+        r
+    };
+
+    sandbox::reading_for_tests(&data, Some(Some("bubblewrap")), false);
+    let e = registry.start("claude", request("ex-no-fence", true), Arc::new(Ended(Default::default()))).err().expect("no fence, no run");
+    assert!(e.to_string().contains("cần hàng rào") || e.to_string().contains("needs a fence"), "{e}");
+
+    sandbox::reading_for_tests(&data, Some(None), true);
+    for (id, must) in [("ex-must", true), ("ex-plain", false)] {
+        let sink = Arc::new(Ended(Default::default()));
+        registry.start("claude", request(id, must), sink.clone()).unwrap_or_else(|e| panic!("{id} starts with a widening account: {e}"));
+        let end = Instant::now() + Duration::from_secs(60);
+        while !sink.0.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(Instant::now() < end, "the run did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        let value = &got[got.iter().rposition(|a| a == "--settings").expect("--settings") + 1];
+        // on Windows the settings go by a file that is gone with the run: only that the run starts is seen there
+        if !cfg!(windows) {
+            let v: Value = serde_json::from_str(value).unwrap();
+            assert_eq!(v["sandbox"]["failIfUnavailable"], must, "{id}: {v}");
+        }
+    }
+    sandbox::reading_for_tests(&data, None, false);
+    sandbox::home_for_tests(&data, None);
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn a_repo_agent_goes_to_claude_by_name_and_a_name_that_could_be_a_flag_is_refused() {
     let mut req = request("p");

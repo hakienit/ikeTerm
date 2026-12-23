@@ -1,4 +1,5 @@
 //! The limit of headless runs on a host and what waits for a place (V3-4, IKE-379, cap "places"). camelCase.
+use super::task::Execution;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// `place.limit`: the most headless runs at once, 1 to 64; `null` clears it. Anything that is no limit (no key, a negative number, a fraction, a
@@ -19,6 +20,14 @@ fn limit_value<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error>
         serde_json::Value::Null => None,
         v => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0)),
     })
+}
+
+/// The answer of `execution.start`: the run, or (only when `canWait` was sent) the request that waits for a place.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum Started {
+    Run { execution: Box<Execution> },
+    Waits { waiting: PlaceWaiting },
 }
 
 /// A start that waits for a place: the Task, whose it is (exactly one of `request`, `run`, `plan`) and when it asked.
