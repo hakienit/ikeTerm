@@ -283,7 +283,11 @@ impl LinkCore {
 
     /// The host lists the cap `column_rules` (V1-8).
     pub fn has_column_rules(&self) -> bool {
-        self.client.hello.caps.iter().any(|c| c == CAP_COLUMN_RULES)
+        self.lists(CAP_COLUMN_RULES)
+    }
+    /// The host's `hello` lists this cap.
+    fn lists(&self, cap: &str) -> bool {
+        self.client.hello.caps.iter().any(|c| c == cap)
     }
 
     pub fn has_api(&self) -> bool {
@@ -1643,6 +1647,11 @@ pub struct HostStatus {
     item_start: bool,
     /// The host lists the cap `column_rules` (V1-8). `null` while there is no host: the Desktop then cannot tell, and runs no column timer.
     column_rules: Option<bool>,
+    /// The host lists the cap `teams` (V2-3), `workflow_uses` (V2-4) and `item_assignee` (V2-5): the page knows before it writes anything.
+    /// `null` while there is no host.
+    teams: Option<bool>,
+    workflow_uses: Option<bool>,
+    item_assignee: Option<bool>,
     /// The host opens the local HTTP API (Phase 7).
     api: bool,
     sessions: Vec<SessionInfo>,
@@ -1657,14 +1666,14 @@ pub fn host_status(link: State<HostLink>) -> HostStatus {
     }
 }
 
-/// The status while there is no host: every cap false, and `column_rules` unknown (`null`).
+/// The status while there is no host: the `bool` caps false, the `Option` ones unknown (`null`).
 fn status_down(down: Option<HostDown>) -> HostStatus {
     let retry = down.as_ref().is_some_and(|d| d.retry);
-    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, api: false, sessions: vec![] }
+    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, api: false, sessions: vec![] }
 }
 
 fn status_of(core: &LinkCore) -> HostStatus {
-    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), api: core.has_api(), sessions: core.sessions() }
+    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), api: core.has_api(), sessions: core.sessions() }
 }
 
 /// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
@@ -3985,6 +3994,26 @@ mod tests {
         assert!(id.is_some());
         assert_eq!(repo_id_of_folder(verbatim), id);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V3-2 (AC56): each flag of `host_status` is true exactly when the host's `hello` lists that cap, and `null` while there is no host.
+    #[test]
+    fn host_status_says_which_newer_caps_the_host_lists() {
+        let flags = [("teams", CAP_TEAMS), ("workflowUses", CAP_WORKFLOW_USES), ("itemAssignee", CAP_ITEM_ASSIGNEE)];
+        // no cap of the three, then each one alone: a flag read from another's cap would show
+        for (n, listed) in [None].into_iter().chain(flags.map(|(_, cap)| Some(cap))).enumerate() {
+            let caps: Vec<&str> = [CAP_TASKS].into_iter().chain(listed).collect();
+            let (d, _) = fake_host(&format!("flags-{n}"), &caps, |_, _| Ok(json!({})));
+            let status = serde_json::to_value(status_of(&linked_to(&d))).unwrap();
+            for (key, cap) in flags {
+                assert_eq!(status[key], json!(listed == Some(cap)), "{key} with {caps:?}");
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        let down = serde_json::to_value(status_down(None)).unwrap();
+        for (key, _) in flags {
+            assert_eq!(down.get(key), Some(&Value::Null), "{key} with no host");
+        }
     }
 
     /// V2-2 (AC67, AC64): the three agent definition forwards. Against a host that lists `agent_defs` each sends one frame under its wire name
