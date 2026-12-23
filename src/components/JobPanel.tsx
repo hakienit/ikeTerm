@@ -2,9 +2,11 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { TraceChain } from "@/components/TraceChain";
-import { jobActions, jobProgress, jobStages, type Job, type JobAction, type JobDo, type JobStage, type JobStatus, type RunLike } from "@/lib/jobs";
+import { jobActions, jobInTab, jobProgress, jobStages, type Job, type JobAction, type JobDo, type JobStage, type JobStatus, type RunLike } from "@/lib/jobs";
 import { tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { tabDir } from "@/lib/worktrees";
+import { needsYou, type AgentInfo, type Tab } from "@/types";
 
 /** A job with where each stage stands and the buttons it offers now. */
 export type JobView = { job: Job; stages: JobStage[]; progress: { status: JobStatus; current: number }; actions: JobAction[] };
@@ -20,6 +22,20 @@ export const needsYouJob = (v: JobView | null) => !!v && (v.progress.status === 
 
 /** The job's next stage is a manual one: it waits for the user to do it (or hand it to the tab). */
 export const manualWaiting = (v: JobView | null) => !!v && v.progress.status === "ready" && !!v.stages[v.progress.current]?.manual;
+
+/** The job of ikeTerm's own workflow running in a tab: the newest one not closed, found by the tab's folder. */
+export function jobOfTab(tab: Tab, jobs: Job[], runs: RunLike[]): JobView | null {
+  const at = { cwd: tabDir(tab), seq: tab.seq };
+  const job = jobs.filter((j) => !j.closed && jobInTab(j, at)).sort((a, b) => b.createdAt - a.createdAt)[0];
+  return job ? jobView(job, runs) : null;
+}
+
+/**
+ * Why a tab waits for the user, or null: its agent asks, a workflow gate holds, or its job stands at a gate, a failure or
+ * a manual stage. An exited tab waits for nothing. The Board's "Cần bạn" column and Home share this rule.
+ */
+export const tabWait = (tab: Tab, agent: AgentInfo | undefined, gate: unknown, job: JobView | null): "agent" | "gate" | "job" | null =>
+  tab.exited ? null : needsYou(agent) ? "agent" : gate ? "gate" : needsYouJob(job) || manualWaiting(job) ? "job" : null;
 
 /** One short line on where the job stands. */
 export function jobLabel(v: JobView): string {

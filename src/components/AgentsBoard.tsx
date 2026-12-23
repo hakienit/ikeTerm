@@ -37,9 +37,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { usePanelWidth } from "@/lib/panelWidth";
 import { attachable } from "@/lib/attach";
-import { JobBar, JobButtons, JobStrip, jobLabel, jobQuote, jobView, manualWaiting, needsYouJob, type JobView } from "@/components/JobPanel";
-import { activeGate, type GateRule, type GateView } from "@/lib/gates";
-import { jobInTab, type Job, type JobDo, type RunLike } from "@/lib/jobs";
+import { JobBar, JobButtons, JobStrip, jobLabel, jobOfTab, jobQuote, manualWaiting, needsYouJob, tabWait, type JobView } from "@/components/JobPanel";
+import { activeGate, lastPromptAt, type GateRule, type GateView } from "@/lib/gates";
+import { type Job, type JobDo, type RunLike } from "@/lib/jobs";
 import { usePoll } from "@/lib/tracking";
 import { quality } from "@/lib/trace";
 import { cn } from "@/lib/utils";
@@ -118,12 +118,6 @@ type Props = {
   ticketCount?: number | null;
   /** Repos that have a running Monitor of kind issue, review or ci: the others get the button that makes one. */
   monitoredRepos?: string[];
-};
-
-/** When the session's latest prompt was sent, from its transcript (ms), or null. */
-const lastPromptAt = (d: SessionDigest | undefined) => {
-  const times = (d?.runs ?? []).map((r) => Date.parse(r.started)).filter((t) => !Number.isNaN(t));
-  return times.length ? Math.max(...times) : null;
 };
 
 type Column = "you" | "run" | "review" | "done";
@@ -402,12 +396,7 @@ export function AgentsBoard(props: Props) {
     [props.links, tabs, agents, digests],
   );
   const actOf = (t: Tab) => activity[agents[t.id]?.sessionId ?? ""];
-  /** The job of ikeTerm's own workflow running in a tab: the newest one not closed, found by the tab's folder. */
-  const jobOf = (t: Tab): JobView | null => {
-    const at = { cwd: tabDir(t), seq: t.seq };
-    const job = (props.jobs ?? []).filter((j) => !j.closed && jobInTab(j, at)).sort((a, b) => b.createdAt - a.createdAt)[0];
-    return job ? jobView(job, props.jobRuns ?? []) : null;
-  };
+  const jobOf = (t: Tab) => jobOfTab(t, props.jobs ?? [], props.jobRuns ?? []);
   /** The gate a tab's newest workflow run holds, by the user's rules. */
   const gateOf = (t: Tab): GateView | null =>
     t.exited || !props.gateRules?.length ? null : activeGate(props.gateRules, t.repo, actOf(t)?.workflows ?? [], lastPromptAt(digests[t.id]));
@@ -612,7 +601,7 @@ export function AgentsBoard(props: Props) {
   const columnOf = (t: Tab): Column => {
     const a = agents[t.id];
     if (t.exited) return "done";
-    if (needsYou(a) || gateOf(t) || needsYouJob(jobOf(t)) || manualWaiting(jobOf(t))) return "you";
+    if (tabWait(t, a, gateOf(t), jobOf(t))) return "you";
     if (rank(a) === 1) return "run";
     const git = props.worktreeStatus?.[tabDir(t) ?? ""];
     return git && (git.changed > 0 || (git.ahead ?? 0) > 0) ? "review" : "done";

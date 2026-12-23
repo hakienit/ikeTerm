@@ -5,6 +5,8 @@
  * ikeTerm, never in the repo. A button prefills a prompt the user reads and sends; ikeTerm never sends an approval.
  */
 
+import type { SessionDigest } from "../types.ts";
+
 export type GateAction = { label: string; prompt: string };
 
 export type GateRule = {
@@ -75,3 +77,9 @@ export function activeGate(rules: GateRule[], repo: string | null, runs: GateRun
     actions: rule.actions.slice(0, 3).map((a) => ({ label: a.label, prompt: fillTemplate(a.prompt, ctx) })),
   };
 }
+
+/** When the session's latest prompt was sent, from its transcript (ms), or null. */
+export const lastPromptAt = (d: SessionDigest | undefined) => {
+  const times = (d?.runs ?? []).map((r) => Date.parse(r.started)).filter((t) => !Number.isNaN(t));
+  return times.length ? Math.max(...times) : null;
+};
