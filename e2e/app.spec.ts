@@ -7580,7 +7580,8 @@ test("in a narrow window the empty background work panel stays inside the window
   await expect(panel.getByText(/Không có lệnh nền/)).toBeVisible();
   const box = (await panel.boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(800);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(800);
+  // the top bar moves its tools into the menu one ResizeObserver step after the panel opens, so it is wider than the window for a moment
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(800);
 });
 
 test("the Changes panel picks up a new file by itself, and window focus or show never starts a second poll loop", async ({ page }) => {

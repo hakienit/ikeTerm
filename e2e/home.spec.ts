@@ -1890,9 +1890,12 @@ for (const [id, word, what, cost] of STOPS) {
       await expect(question(page).getByRole("button")).toHaveText(["Không", word]);
       await expect(answer(page, "Không")).toBeFocused();
       if (close === "Không") await answer(page, "Không").click();
-      else if (close === "outside") await page.mouse.click(5, 5);
-      else await page.keyboard.press(close);
-      await expect(question(page)).toHaveCount(0);
+      else if (close === "outside") {
+        // Radix starts to listen for a press outside in a setTimeout(0) after the dialog opens, and that timer is the fake clock's: let it fire
+        await page.clock.runFor(1);
+        await page.mouse.click(5, 5);
+      } else await page.keyboard.press(close);
+      await expect(question(page), close).toHaveCount(0);
       await expect(stopBtn(page, id)).toBeFocused();
       await expect(stopBtn(page, id)).toBeEnabled();
     }
