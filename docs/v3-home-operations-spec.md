@@ -84,7 +84,7 @@ Size letters as the plan uses them (S one ticket, M 3 to 6). Every step ends gre
 | **V3-2b** | Desktop use of V3-2: repo picker (Q6), assignee flag (4B.3) | Desktop | `src/`, `e2e/` | host code | V3-1 merged, V3-2 | S | low |
 | **V3-3** | Operations (4C; where it lives is Q8): repo, Việc, agent and stop on what runs; the activity line of Bảng agent | Desktop | `src/`, `e2e/` | host code; the stop and cancel commands' meaning | V3-1, V3-2 | M | low to medium |
 | **V3-4** | Run queue on the host (4D; what waits is Q13) | host | two store steps (the floor rises), a new cap (not `queue`), the start path, one field of `execution.start` and its waiting answer, restart, the kill switch's sweep | who may start by hand; the existing start check; `max_parallel` of Plans and runs | V3-2 (order only) | M | **high** |
-| **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel; Giao and "Task" say they can wait, in the same release (4D.5) | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
+| **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel; Giao and "Task" say they can wait, in the same release (4D.5). Not released before AC135 has passed | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
 | **V3-6** | Transcript store on the host: filter, cap, retention | host | runtime adapter, a store step for the index, files in the data folder, `HOST_FILES` (`host/runtime/claude/sandbox.rs:32`) | the event log; `task.*` answers and pushes | V3-4 (order only) | M | **high** |
 | **V3-7** | Read the transcript on the Việc detail page | Desktop | `src/`, `e2e/` | host code | V3-6 | S | low |
 | **V3-8** | The one QA round of the phase (skill `real-app-check`) | QA | tests | product code, except fixes under their own tickets | all | S | |
@@ -441,7 +441,7 @@ Their full criteria are written when the step starts.
 - **V3-5, queue on the Desktop.** Set the limit; see waiting starts with their reason in Operations and on Home; cancel one; see why a dispatch was refused. Giao and "Task" say they can wait and show the waiting answer, in the same release as the limit setting (4D.5).
 - **V3-6, transcript store.** Headless lần chạy only; one file each in the data folder; the host filters secrets before writing (the list is in the architecture proposal, Session section); size cap; retention; a runtime that cannot give a transcript says so; a canary secret printed by a run is absent from the file.
 - **V3-7, transcript reading.** Proven Desktop only, on the Việc detail page; rendered as text; says when it was cut or removed by retention.
-- **V3-8, QA round.** Manual checks of every step on the real app; old Desktop with new host and the reverse; the host of the release before on the new store (it refuses it, AC129); kill switch with queued starts and the app closed; on Linux, a run that needs a fence whose sandbox stops starting (AC135).
+- **V3-8, QA round.** Manual checks of every step on the real app; old Desktop with new host and the reverse; the host of the release before on the new store (it refuses it, AC129); kill switch with queued starts and the app closed; the result of AC135, which is measured before V3-5 is released.
 
 ## 4B. Step V3-2 in full: what each agent runs now (IKE-351), and the facts the Desktop lacks (IKE-349)
 
@@ -1085,7 +1085,7 @@ Every criterion from AC71 to AC97 has one task and one check above; AC98 is the 
 
 ## 4D. Step V3-4 in full: the run queue on the host (IKE-379)
 
-Status: written 2026-12-23; questions decided 2026-12-23 (4D.8); designed 2026-12-23 (4D.9), which corrected AC105, AC106, AC109 to AC113, AC115 to AC118, AC120, AC121, AC123, AC124, AC127 to AC130 and added AC132 to AC135. Changed the same day after its security review (the list is at the end of 4D.8): commit 1 may be built, commit 2 needs a second look at the changed parts. Nothing is built. Risk high. The criteria are written for the recommended answers; 4D.8 says what another answer changes.
+Status: written 2026-12-23; questions decided 2026-12-23 (4D.8); designed 2026-12-23 (4D.9), which corrected AC105, AC106, AC109 to AC113, AC115 to AC118, AC120, AC121, AC123, AC124, AC127 to AC130 and added AC132 to AC135. Changed the same day after its security review (the list is at the end of 4D.8): both commits may be built (the second look at commit 2 is worked in). Nothing is built. Risk high. The criteria are written for the recommended answers; 4D.8 says what another answer changes.
 
 ### 4D.1 Goal and stories
 
@@ -1171,7 +1171,7 @@ Giving a place to a request:
 
 - **AC116.** The host runs every check of a start again, at that moment, for the decider of the Task as at any start (always the Desktop for a request). The lần chạy has the settings of the request, not other defaults.
 - **AC117.** A request that no longer passes is removed with a reason word, makes no lần chạy and leaves the Task as it was. One table test: Task cancelled or gone; Việc parked, closed or with no repo; the Task's Việc or its assignee changed (Q16); older than 24 hours (Q15); gate or Grant now refuses; the folder is gone or resolves to another folder than when asked; it needs a fence, and the sandbox is off or the system has none (Q18). It needs a fence when the host fenced when it asked, or "fenced runs only" is on now.
-- **AC118.** A request stays waiting when the reason may pass by itself: the store or the kill switch's state cannot be read, the host is stopping, or it needs a fence, the sandbox is on and a Linux machine reads as unable to fence now. It is passed over, so it holds back nothing behind it, keeps its turn, and is tried again within about a minute, or removed at 24 hours. It never starts unfenced in that state.
+- **AC118.** A request stays waiting when the reason may pass by itself: the store or the kill switch's state cannot be read, the host is stopping, or it needs a fence, the sandbox is on and a Linux machine reads as unable to fence now. For a request that needs a fence, "now" is a probe made at its turn, never an answer kept from before: a host that read a working sandbox at its start, and whose sandbox no longer starts, does not start the request. It is passed over, so it holds back nothing behind it, keeps its turn, and is tried again within about a minute, or removed at 24 hours. It never starts unfenced in that state.
 - **AC119.** At most once: when the write that makes the lần chạy fails, the request still waits and no lần chạy exists; when the host dies after it, the lần chạy reads `lost` at the next start and the request is gone. No request ever makes two.
 
 What V3-5 will read and do:
@@ -1182,7 +1182,7 @@ What V3-5 will read and do:
 Restart, kill switch, rules:
 
 - **AC122.** Requests outlive a host restart. None gets a place before the host has settled the last host's lần chạy and read policy and sandbox settings again; then AC116 and AC117 apply. Waiting steps follow today's restart rule of their run or Plan.
-- **AC123.** The kill switch removes every request, also those the owner asked at the Desktop, with the reason `stopped`, in the write that sets the stop; the command line's stop with no host running does the same. A re-arm starts no request. A request that cannot be removed never makes the stop fail, and does not start either.
+- **AC123.** The kill switch removes every request, also those the owner asked at the Desktop, with the reason `stopped`, right after the write that sets the stop; the command line's stop with no host running does the same. A removal that fails never makes the stop fail, and no request starts while stopped. The re-arm removes, in its own write, whatever still waits; if it cannot, the host stays stopped. So a re-arm starts no request.
 - **AC124.** A host that starts while stopped removes the requests it finds (`stopped`). While stopped no request gets a place and none is made: the owner's start with a place free starts as today, with none it is refused as in AC110. Waiting steps follow what their run does under the stop today.
 - **AC125.** A column rule does not start on a Việc that has a request: it is refused as `item_busy`.
 - **AC126.** A start by a rule, an extension, or an approval of the local API, phone or Discord is taken or refused as today; its run's steps wait as in AC106.
@@ -1196,12 +1196,14 @@ Roles, versions, scope:
 - **AC131 (manual, QA round, after V3-5).** On the real app on macOS, Windows and Linux with limit 1: a give and a workflow wait their turn; after the app is quit and the host restarted, the waiting give starts once.
 - **AC132.** With limit 1 everything still ends: a run with a parallel stage and a fix loop that needs a round, a Plan with parallel steps, and a request of the owner, all started together, finish with never more than one going; a sub-task approved after them runs.
 - **AC133.** A stop and the start of a request at the same moment have two outcomes only: the lần chạy exists and goes on as any start by hand, or the request is removed with `stopped` and there is no lần chạy. After the stop has answered, no request starts, also after a re-arm in the same second.
-- **AC134.** The lần chạy of a request that needs a fence is built as under "fenced runs only": the runtime refuses to start it when it reads no fence, and the settings it gives Claude ask it to refuse Bash where the sandbox does not start. Every other lần chạy is built as today.
-- **AC135 (manual, V3-8, Linux).** With a sandbox that the host read as working and that then stops starting (bubblewrap removed while the host runs), a real `claude` started from a request that needs a fence runs no Bash command. **Not verified until then:** no test in the repository shows it (M13 of `docs/h2c-read-fence-spec.md`, "not measured").
+- **AC134.** For the lần chạy of a request that needs a fence, the runtime refuses to start it when it reads no fence, and the settings it gives Claude ask it to refuse Bash where the sandbox does not start. Nothing else of "fenced runs only" applies: with an account whose own settings widen the fence it starts, as a start by hand does. Every other lần chạy is built as today.
+- **AC135 (manual, Linux, before release).** On a machine where the sandbox does not start, a real `claude` given the settings of AC134 runs no Bash command. **It must pass before any release in which the limit can be set** (V3-5). Not verified until then: no test in the repository shows it (M13 of `docs/h2c-read-fence-spec.md`, "not measured").
 
 ### 4D.5 Cost and versions
 
 Places are given when a lần chạy ends, a start begins to wait, the limit changes or the host starts. Nothing polls, but a request passed over for a reason that may pass is tried again every 60 s while there is one. Two new store steps, one cap, three commands and their forwards, and the waiting answer of `execution.start`. An older Desktop behaves as today until a limit is set, and only a newer Desktop can set one. Going back one release is not possible on the same store: the older host refuses it and leaves it as it was (AC129), as with every host step since 28.
+
+**Release gate.** No screen can set a limit before V3-5, so V3-4 alone may be released. V3-5 may not, until AC135 has been measured by hand on Linux and has passed. If it fails, Q18 comes back to the PM: the host's own probe is then all that holds the fence of a request.
 
 A waiting Task reads what it read before, on every Desktop. A new one shows nowhere on Home. A waiting re-run of a failed one still shows "Lỗi" in "Vừa xong" and its Việc under "Việc bị kẹt" (`src/lib/home.ts:313-314`, `:382`). So V3-5 must, in the same release as the limit setting: make Giao and "Task" say they can wait (without it, Giao over the limit cancels its Task), show the waiting answer, and show a waiting Task as waiting.
 
@@ -1230,7 +1232,7 @@ Any screen (V3-5); running a `limit_reached` run again; a limit per runtime, acc
 - Q16 (a) compares with the assignee recorded when the request was made, so that a give never removes its own request.
 - Q18 (a) is put to the security review of the design by name.
 
-**Decided 2026-12-23 after the security review of 4D.9 (advisor, on the PM's delegation):** the floor rises with both store steps, by the PM's own rule O2 b, with no exception; a sub-task never waits; a request that needs a fence says so to the runtime; a stop and a re-arm are told apart by the number of the re-arm's audit row, never by a clock. 4D.4 and 4D.9 are written for these.
+**Decided 2026-12-23 after the security review of 4D.9 (advisor, on the PM's delegation):** the floor rises with both store steps, by the PM's own rule O2 b, with no exception; a sub-task never waits; a request that needs a fence says so to the runtime; a re-arm clears what still waits in its own write, so no clock and no stored number is compared; AC135 must pass before the limit can be set in a release. 4D.4, 4D.5 and 4D.9 are written for these.
 
 The design settles these first, and adds a criterion where the code shows the case (settled in 4D.9):
 
@@ -1360,10 +1362,9 @@ Once the row is taken, an error is the lần chạy's own, as at any start: noth
 
 **D6. The store decides between a stop and a dispatch.** Both are one transaction under the store's one mutex.
 
-- `Store::automatic_stop` (`host/store/switch.rs:217`) also marks every waiting request removed with `stopped` in the branch where the host is stopped. The host's stop, a second stop, the sweep of a re-arm and the command line's stop with no host (`host/stop_cli.rs:151`) all go through it.
-- That update must never cost the stop. On an error of the update **or of the commit** while the update is in it (a full disk often shows only there, and SQLite may have rolled the whole transaction back), the transaction is dropped, the signer abandoned, and the loop runs again without the update, as it does for `audit_failed`. So `stopped_at` is never written in a transaction that had an error. The update sets `settings` to NULL with the reason, so the row it writes is small and nothing has to clear it later.
+- The transaction of `Store::automatic_stop` (`host/store/switch.rs:217`) stays as it is today. After its commit, still under the store's mutex and only when the host is stopped, one separate statement marks every waiting request removed with `stopped`. Its error is dropped. The host's stop, a second stop, the sweep of a re-arm and the command line's stop with no host (`host/stop_cli.rs:151`) all go through it.
+- `Store::automatic_rearm` (`:248`) runs the same statement inside its transaction, after the `Left` check. An error there fails the re-arm, like its audit row does, and the host stays stopped. A request is never made while stopped, so whatever waits at a re-arm is from before the stop.
 - The transaction of D5 reads the stop itself: stopped is `Off("stopped")`, a state that cannot be read is `Later`. So a request the stop could not remove does not start.
-- Nor after a re-arm. A request keeps `rearmed`, the highest `num` of the rows `automatic.rearmed` in `audit_log` when it asked (0 for none), read in the transaction that inserts it. The transaction of D5 needs the same number; any difference is `Off("stopped")`. No clock is compared. A re-arm is never done without its row (`host/store/switch.rs:245-265`). When the yearly prune takes that row away the number changes too, and the request is removed: the safe side.
 - The insert of a request reads the stop in its transaction too. So after the stop has committed, no request is made and none is taken.
 - A dispatch that committed first is a start by hand: the sweep leaves it going, as every `desktop` run today.
 
@@ -1382,13 +1383,16 @@ Refused: taking `sched` or `starting` for the stop, or a flag in memory. The fir
 | yes | the sandbox is off, or the system has none | removed, `fence` |
 | yes | sandbox on, Linux reads unable to fence | stays, tried again |
 
-*In the runtime,* `RunRequest` (`host/runtime/mod.rs:81`) gains `must_fence: bool`, false in `RunRequest::new`, set only by `start_run_for` from the request. The Claude adapter sets `only_fenced` on its own copy of the state where it reads it (`host/runtime/claude.rs:872`), and saves nothing. That one line has three effects, all after the row is taken, so 1 and 3 end as a failed lần chạy with its reason, not as a removed request:
+*The probe.* For a request that needs a fence, `request_start` first probes the machine again, past the answer `missing_probed` keeps, with no lock held but `placing`; the check under `starting` then reads that fresh answer. It runs on every system (on macOS and Windows it costs nothing), so there is no platform branch. It replaces the kept answer, but gives it a new number and a new time only when the kept one is 60 s old: `fence_look` takes two numbers as two separate probes before it records `unfenced` (`host/tasks/switch.rs:249`), and two probes in one second must not count as that. In a test the reading of `reading_for_tests` stands in for it.
 
-1. no fence at that read: the start is refused (`claude.rs:873`), which closes the window after the host's check;
-2. Claude is asked to refuse Bash where the sandbox does not start (`failIfUnavailable`, `sandbox.rs:1514`). **Whether it does is measured nowhere:** M13 of `docs/h2c-read-fence-spec.md` is open, and `the_host_says_fenced_only_when_the_sandbox_holds` (`sandbox.rs:2910`) runs the sandbox engine with no Claude. It is AC135;
-3. an account whose own settings widen the fence is refused (`sandbox.rs:1498`); see the known limits.
+*In the runtime,* `RunRequest` (`host/runtime/mod.rs:81`) gains `must_fence: bool`, false in `RunRequest::new`, set only by `start_run_for` from the request. It is not `only_fenced`, and does two things in the Claude adapter:
 
-Not compared: a fence that is still on but was changed since (domains, extra folders).
+1. where the adapter checks the refusal (`host/runtime/claude.rs:873`), it also refuses when `must_fence` is set and `fences` of its state is false. The row is taken by then, so this ends as a failed lần chạy with its reason. It closes the window after the host's check;
+2. in the settings it has built (`claude.rs:904`), it sets `sandbox.failIfUnavailable` to true, so Claude is asked to refuse Bash where the sandbox does not start. **Whether it does is measured nowhere:** M13 of `docs/h2c-read-fence-spec.md` is open, and `the_host_says_fenced_only_when_the_sandbox_holds` (`sandbox.rs:2910`) runs the sandbox engine with no Claude. It is AC135.
+
+Refused: treating the run as `only_fenced`. That also refuses an account whose own settings widen the fence (`sandbox.rs:1498`), so for such an owner every start that waited would fail while the same start with a place free runs.
+
+Not compared: a fence that is still on but was changed since (domains, extra folders), or that the account's own settings widen, as at a start by hand today.
 
 **D8. Limit and requests are not in `task.*`.** Three commands under one cap, for a proven Desktop, on remote hosts too: `execution_run` can start and wait there, so the owner must be able to see and set it. `host.load` keeps its meaning.
 
@@ -1404,7 +1408,7 @@ INSERT INTO store_floor VALUES (38, 38);
 -- 39 (commit 2)
 CREATE TABLE run_requests (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, task_id TEXT NOT NULL,
-  rearmed INTEGER NOT NULL, settings TEXT, asked_at TEXT NOT NULL, removed_at TEXT, reason TEXT,
+  settings TEXT, asked_at TEXT NOT NULL, removed_at TEXT, reason TEXT,
   CHECK ((removed_at IS NULL) = (settings IS NOT NULL)));
 CREATE UNIQUE INDEX run_requests_waiting ON run_requests (task_id) WHERE removed_at IS NULL;
 INSERT INTO store_floor VALUES (39, 39);
@@ -1504,9 +1508,9 @@ The tests that count steps or floors take the numbers from `MIGRATIONS` (`host/s
 
 **Tasks**
 
-One rust-engineer: both commits touch `host/tasks.rs`, `store.rs` and `pty_host.rs`. In order: S0 (done for commit 1), R1, S1 for commit 1, S0 again for commit 2, R2, S1 for commit 2.
+One rust-engineer: both commits touch `host/tasks.rs`, `store.rs` and `pty_host.rs`. In order: S0 (done for commit 1), R1, S1 for commit 1, R2, S1 for commit 2.
 
-**S0. Security review of this design.** Owner `security-reviewer`. Tier: critical. Done once on 2026-12-23; before R2 once more for what changed. By name: Q18 and D7 with `must_fence`; the stop against a dispatch, the retry of the stop's write and the re-arm number (D6, AC123, AC133); what a row keeps (AC115: permission patterns are kept as asked, as `RunSettings` already keeps them); the limit reachable on a remote host (D8).
+**S0. Security review of this design.** Owner `security-reviewer`. Tier: critical. Done twice on 2026-12-23, the second time for commit 2; its changes are worked in. By name, for S1 to check in the code: Q18 and D7 with `must_fence` and the fresh probe; the stop against a dispatch and the re-arm that clears (D6, AC123, AC133); what a row keeps (AC115: permission patterns are kept as asked, as `RunSettings` already keeps them); the limit reachable on a remote host (D8).
 
 **R1. Commit 1: the limit, the count, waiting steps.** Owner `rust-engineer`. Tier: critical. Security flag: **yes** (start path, new commands). Covers AC99 to AC108, AC110, AC114, AC126 to AC130 for what is there, AC120 without requests, AC132 without the request.
 
@@ -1515,12 +1519,13 @@ One rust-engineer: both commits touch `host/tasks.rs`, `store.rs` and `pty_host.
 - AC102 and AC132 use fake runs that wait for the test, and count the store at every start, not the clock. AC105: limit 1, one going, then a step of run A, a step of Plan B and a new start, ended one by one.
 - The step test opens a store of 37 steps with rows (skill `host-store-step`): they stay, and a host of 37 steps refuses the store after it. R2 does the same with 38 and 39.
 
-**R2. Commit 2: requests.** Owner `rust-engineer`, after S1 has passed commit 1 and S0 the changed design. Tier: critical. Security flag: **yes**. Covers AC109, AC111 to AC113, AC115 to AC119, AC121 to AC125, AC133, AC134, and the rest of AC120, AC127 to AC130 and AC132.
+**R2. Commit 2: requests.** Owner `rust-engineer`, after S1 has passed commit 1. Tier: critical. Security flag: **yes**. Covers AC109, AC111 to AC113, AC115 to AC119, AC121 to AC125, AC133, AC134, and the rest of AC120, AC127 to AC130 and AC132.
 
 - Files: those of R1 except `engine.rs`, `orchestrator.rs`, `subtask.rs`, `api.rs` and `trigger_tests.rs`; and `host/store/item_view.rs`, `host/store/switch.rs`, `host/stop_cli/tests.rs`, `host/tasks/agent_runs_tests.rs`, `host/runtime/mod.rs`, `host/runtime/claude.rs`, `host/runtime/claude/sandbox.rs`, `host/runtime/claude/tests.rs`.
 - AC117 and AC118 set the machine's reading with `reading_for_tests`, so all rows of D7 run on the three systems. The folder row swaps a link to another folder on Unix, and on Windows removes the folder and makes a junction or skips that one row by name in the test's output.
-- AC134 tests the arguments the adapter builds, with `must_fence` on and off, and the refusal at a reading of no fence. It does not test Claude.
-- AC123's failing stop fails once in the update and once in the commit: each time `stopped_at` is set afterwards and the request does not start, also after a re-arm.
+- AC118's probe: the kept answer says "fences", a new probe says it does not: the request stays and no lần chạy is made. A unit test of the kept answer holds that two probes within 60 s have one number.
+- AC134 tests the settings the adapter builds, with `must_fence` on and off, the refusal at a reading of no fence, and an account that widens the fence, which starts. It does not test Claude.
+- AC123 makes the removal fail at the stop: the host is stopped and the request does not start; the re-arm then removes the request. Then it makes it fail in the re-arm too: the re-arm is refused and the host stays stopped.
 - AC119 breaks the insert of the lần chạy through the test connection, then dies between the commit and the adapter by dropping `Tasks` and opening the store again. AC133 runs both orders with a hook between the checks and the transaction, not a race of threads.
 - AC115 writes the marker in title and prompt and searches the whole store dump outside `tasks`, the event log and the answers.
 
@@ -1530,9 +1535,9 @@ Checks for both: `cargo test --manifest-path src-tauri/Cargo.toml --lib places`,
 
 **E1. Docs.** Owner: the EM, in the same commits. Tier: mechanical. Security flag: no. `docs/frd/08-host.md`: `### FR-H20.` that names `place.list`, `place.limit`, the cap and the flag in commit 1, `place.cancel` and `canWait` in commit 2; a `NO_UI` row in `docs/design/manifest.js` (reason: read by V3-5); `docs/design/flows.js` made again; then the two `--check` runs. `docs/v3-architecture-proposal.md:210` and `:482` are corrected for D9. `HANDOFF.md` last. No release between the commits.
 
-**Q1.** Owner `qa-engineer`: AC130's `git diff` has nothing under `src/` or `e2e/`; the names of the new tests seen in the three CI logs; AC131 and AC135 in the QA round (V3-8).
+**Q1.** Owner `qa-engineer`: AC130's `git diff` has nothing under `src/` or `e2e/`; the names of the new tests seen in the three CI logs; AC135 by hand on Linux before V3-5 is released (`--model claude-haiku-5-5`); AC131 in the QA round (V3-8).
 
-**What V3-5 takes from it:** `canWait` in the same release as the limit setting; both answers of `execution_run`; the words for the reasons and the events; on `{ waiting }` Giao counts as done and does not cancel its Task.
+**What V3-5 takes from it:** no release before AC135 has passed (4D.5); `canWait` in the same release as the limit setting; both answers of `execution_run`; the words for the reasons and the events; on `{ waiting }` Giao counts as done and does not cancel its Task.
 
 **Known limits**
 
@@ -1542,9 +1547,9 @@ Checks for both: `cargo test --manifest-path src-tauri/Cargo.toml --lib places`,
 - The host ends by itself when it is idle, also while a request is only passed over. The request waits for the next start of the host.
 - A linked run paused by the kill switch asks again after the re-arm, at the end of the line.
 - Each approval of a sub-task that is refused for want of a place leaves one cancelled Task, as a changed definition does today.
-- If the owner's own Claude settings widen the fence, a start that waited and needs a fence ends as a failed lần chạy that names the file, while the same start with a place free runs (D7, effect 3).
+- If the owner's own Claude settings widen the fence, a request that needs a fence runs with it widened, as a start by hand does today. "Fenced runs only" refuses both.
 - On a Linux machine that cannot fence, a request made before two probes agreed (about the first minute of a new store) is kept as "fenced": it waits and is removed at 24 hours.
-- Whether Claude refuses Bash when its sandbox does not start is not verified (AC135).
+- Whether Claude refuses Bash when its sandbox does not start is not verified (AC135, a gate of V3-5's release). Until then the fresh probe at the request's turn is what holds.
 
 Every criterion from AC99 to AC135 has one task above; AC131 and AC135 are manual.
 
