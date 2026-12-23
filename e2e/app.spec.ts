@@ -315,11 +315,12 @@ test("Settings > Agent: Claude Code's version, default arguments and environment
   const env = settings.getByLabel("Biến môi trường", { exact: true });
   await env.fill("CLAUDE_CONFIG_DIR=/elsewhere");
   await expect(settings).toContainText("CLAUDE_CONFIG_DIR chưa được hỗ trợ");
-  await expect(settings.getByRole("button", { name: "Lưu", exact: true })).toBeDisabled();
+  // the run-limit row of the sandbox card has a "Lưu" of its own: the save bar's one is the form's submit
+  await expect(settings.getByRole("button", { name: "Lưu", exact: true }).and(page.locator("[type=submit]"))).toBeDisabled();
   await env.fill("1BAD=x");
   await expect(settings).toContainText("Dòng 1 của biến môi trường");
   await env.fill("# a comment\nFOO=bar baz\n\nDISABLE_TELEMETRY=1");
-  await settings.getByRole("button", { name: "Lưu", exact: true }).click();
+  await settings.getByRole("button", { name: "Lưu", exact: true }).and(page.locator("[type=submit]")).click();
   await expect(settings.getByText("Có thay đổi chưa lưu")).toHaveCount(0);
   const patch = (await callsTo(page, "save_config"))[0].args.patch;
   expect(patch.claudeArgs).toEqual(["--model", "claude-haiku-5-5"]);
@@ -9553,7 +9554,7 @@ test("a host that could not start says so with a Try again button that starts th
   const quit = page.getByRole("group", { name: "Khi thoát app mà terminal còn chạy" });
   await expect(quit.getByRole("button", { name: "Hỏi" })).toHaveAttribute("aria-pressed", "true");
   await quit.getByRole("button", { name: "Dừng tất cả" }).click();
-  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  await page.getByRole("button", { name: "Lưu", exact: true }).and(page.locator("[type=submit]")).click();
   expect((await callsTo(page, "save_config")).map((c) => c.args.patch).at(-1).quitAction).toBe("stop");
 });
 
@@ -10150,7 +10151,7 @@ test("Settings: starting the host at login is off by default and is saved when t
   const sw = page.getByRole("switch", { name: "Host tự chạy khi đăng nhập" });
   await expect(sw).not.toBeChecked();
   await sw.click();
-  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  await page.getByRole("button", { name: "Lưu", exact: true }).and(page.locator("[type=submit]")).click();
   expect((await callsTo(page, "save_config")).map((c) => c.args.patch).at(-1).hostAutostart).toBe(true);
   await expect(sw).toBeChecked();
 });
@@ -10161,7 +10162,7 @@ test("Settings: when the system refuses the host at login, the reason shows and 
   await page.getByRole("button", { name: "Agent", exact: true }).click();
   const sw = page.getByRole("switch", { name: "Host tự chạy khi đăng nhập" });
   await sw.click();
-  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+  await page.getByRole("button", { name: "Lưu", exact: true }).and(page.locator("[type=submit]")).click();
   await expect(page.getByText(/systemctl: no systemd here/)).toBeVisible();
   // nothing was saved: discarding the change shows the saved state, off
   await page.getByRole("button", { name: "Bỏ thay đổi" }).click();

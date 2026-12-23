@@ -4,7 +4,7 @@ import { type Fake } from "./mock";
 
 /**
  * Not a test: IKE-238. The Agents module's host screens: Timeline, the proposal queue and a task's changes, Evaluations, and the
- * "Least busy host" choice (flows L1–L5, L7 of docs/agents-view.html; L6 is agents.notes). Mock data only.
+ * "Least busy host" choice (flows L1–L5, L7, L8 of docs/agents-view.html; L6 is agents.notes). Mock data only.
  * Run: `CAPTURE=1 rtk proxy npx playwright test capture-design-agents-host --workers=1 --timeout=25000 --output /tmp/pw-ag`.
  */
 test.skip(!process.env.CAPTURE, "set CAPTURE=1 to regenerate docs/design/frames");
@@ -274,4 +274,34 @@ test("agents.host.new-task", async ({ page }) => {
   await page.waitForTimeout(600);
   await rest(page);
   await saveFrame(page, "agents.host.new-task", { L7: dialog.getByText(t("Host rảnh nhất")) });
+});
+
+// flow L8: a Task whose start waits for a place
+test("agents.host.waiting", async ({ page }) => {
+  const at = "2026-12-07T10:00:00Z";
+  const task = (id: string, title: string, observed: string) => ({
+    id,
+    title,
+    prompt: "Update the changelog for the next release.",
+    cwd: "/r/app",
+    repo: "/r/app",
+    desired: "active",
+    observed,
+    createdAt: at,
+    updatedAt: at,
+    legacy: null,
+  });
+  await open(
+    page,
+    {
+      hostTasks: [task("tk-w", "Update the changelog", "new"), task("tk-r", "Write the tests", "running")],
+      places: { local: { limit: 1, going: 1, waiting: [{ task: "tk-w", request: "rq-1", askedAt: at }] } },
+    } as Fake,
+    "Agent tasks",
+  );
+  const view = page.getByTestId("host-tasks");
+  await view.getByTestId("task-tk-w").click();
+  await expect(view.getByTestId("task-detail")).toContainText("Update the changelog for the next release.");
+  await rest(page);
+  await saveFrame(page, "agents.host.waiting", { L8: view.getByTestId("task-waiting") });
 });

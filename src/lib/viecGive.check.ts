@@ -290,7 +290,7 @@ const set: RunSettings = { ...DEFAULT_RUN_SETTINGS, level: "edit", turns: "10", 
 const ra = routeAArgs({ key: "VIEC-12", repo: "/r/app" }, "  text \n", " /r/app/wt ", set);
 eq(ra.create, { title: "VIEC-12", prompt: "text", cwd: "/r/app/wt", repo: "/r/app" }, "task_create args");
 const run = ra.run("tk-9") as Record<string, unknown>;
-eq([run.task, run.runtime, run.mode, run.model], ["tk-9", "claude", "headless", "sonnet"], "execution_run args");
+eq([run.task, run.runtime, run.mode, run.model, run.canWait], ["tk-9", "claude", "headless", "sonnet", true], "execution_run args");
 ok(!("hostId" in run) && !("env" in run) && !("account" in run) && !("grant" in run), "no host, env, account or grant");
 ok(!("hostId" in ra.create) && !("grant" in ra.create), "task_create has no host or grant");
 

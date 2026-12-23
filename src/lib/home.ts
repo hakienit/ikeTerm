@@ -4,6 +4,7 @@
 import type { AgentActivity, AgentGoing } from "./agentDefs.ts";
 import { bannerShown, words, type AutomaticState, type Tr } from "./automaticStop.ts";
 import { GATE_LABEL, rootsOf, shownTasks } from "./hostTasks.ts";
+import { reasonWord, stillWaits, type PlaceRemoved, type Places } from "./places.ts";
 import { heldGates, PUSH_FOOT, pushStatus } from "./pushGate.ts";
 import type { Gate, Plan, Task } from "./tasks.ts";
 import type { QueuedRequest } from "./useApiRequests.ts";
@@ -18,7 +19,7 @@ export type AgentsTarget =
 export type HomeOpen = { tab: string } | { monitor: true } | { agents: AgentsTarget };
 export type Fence = "fenced" | "open" | "unknown";
 /** One per read; "goingRuns": the running `wfrun_list`; "stages": the `wfrun_get` answers; "held": the approved gates. */
-export type HomePart = "tasks" | "running" | "runs" | "goingRuns" | "stages" | "gates" | "held" | "plans" | "proposed" | "fence" | "stop";
+export type HomePart = "tasks" | "running" | "runs" | "goingRuns" | "stages" | "gates" | "held" | "plans" | "proposed" | "fence" | "stop" | "places";
 /** `useApiRequests().reads`: per host, null when its proposals were read, else why not; no entry: not read yet. */
 export type RequestReads = Record<string, string | null>;
 export type HomeHost = {
@@ -36,11 +37,13 @@ export type HomeHost = {
   plans: Plan[];
   fence: Fence;
   stopped: boolean;
+  /** What waits for a place there (V3-4); null before it was read, and on a host with no limit of runs. */
+  places: Places | null;
   /** This machine's host says what each agent runs (`host_status.agentActivity`); never a remote one. */
   agentActivity: boolean;
 };
 export type HomeTab = { id: string; title: string; repo: string | null; wait: string | null; busy: boolean; since?: number };
-export type HostStop = { kind: "task" | "run" | "plan"; hostId: string; id: string };
+export type HostStop = { kind: "task" | "run" | "plan" | "request"; hostId: string; id: string };
 /** What a running row's stop button ends: the turn of a terminal tab, or one Task, run or Plan of one host. */
 export type HomeStop = { kind: "tab"; tab: string } | HostStop;
 export type HomeRow = {
@@ -51,7 +54,7 @@ export type HomeRow = {
   host?: string;
   fence?: Fence;
   at?: string;
-  outcome?: "ok" | "failed";
+  outcome?: "ok" | "failed" | "dropped" | "waiting";
   /** A work row only (running, or a workflow run that waits): the folder its Task works in, the Việc it is the newest Lượt giao of, the agents going in it. */
   folder?: { name: string; path: string };
   viec?: string;
@@ -84,6 +87,7 @@ export const newHost = (id: string, name: string): HomeHost => ({
   plans: [],
   fence: "unknown",
   stopped: false,
+  places: null,
   agentActivity: false,
 });
 
@@ -167,6 +171,7 @@ export function applyRead(prev: HomeHost, parts: Parts): HomeHost {
       ).values(),
     ],
     fence,
+    places: value("places", prev.places),
     stopped: parts.stop.status === "fulfilled" ? bannerShown(parts.stop.value as AutomaticState | null) : prev.stopped,
   };
 }
@@ -181,6 +186,12 @@ function allTasks(h: HomeHost): Task[] {
   return [...by.values()];
 }
 
+/** The Tasks of this host with a request that still waits (AC153). */
+export function waitingTasks(h: HomeHost): Set<string> {
+  const byId = new Map(allTasks(h).map((t) => [t.id, t]));
+  return new Set((h.places?.waiting ?? []).flatMap((w) => (w.request && stillWaits(w, byId.get(w.task)) ? [w.task] : [])));
+}
+
 const DAY_MS = 24 * 60 * 60_000;
 const DONE_MAX = 20;
 const TASKS_ASKED = 200;
@@ -189,11 +200,18 @@ const GATES_ASKED = 100;
 /** Oldest first; a row with no time goes last. */
 const oldest = (a: HomeRow, b: HomeRow) => (a.at ?? "~").localeCompare(b.at ?? "~");
 
-export const STOP_WORD: Record<HomeStop["kind"], string> = { tab: "Dừng agent", task: "Hủy Task", run: "Hủy lần chạy", plan: "Hủy Plan" };
+export const STOP_WORD: Record<HomeStop["kind"], string> = {
+  tab: "Dừng agent",
+  task: "Hủy Task",
+  run: "Hủy lần chạy",
+  plan: "Hủy Plan",
+  request: "Hủy lệnh chờ",
+};
 const STOP_COST: Record<HostStop["kind"], string> = {
   task: "Task sẽ bị hủy và không chạy lại được.",
   run: "Lần chạy sẽ kết thúc và các bước đang chạy được yêu cầu dừng.",
   plan: "Các bước chưa chạy sẽ không chạy; các bước đang chạy bị hủy.",
+  request: "Lệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên.",
 };
 
 /** Text from a host or a title as one line: white space, control and format characters become one space, then at most `max` characters. */
@@ -232,6 +250,9 @@ export function homeLists(
   const waits: HomeRow[] = [];
   const running: HomeRow[] = [];
   const done: HomeRow[] = [];
+  /** The starts that wait, after every running row; and how full each host with a wait is. */
+  const queued: HomeRow[] = [];
+  const full: string[] = [];
   const hosts = i.hosts.filter((h) => h.state !== "off");
 
   for (const h of hosts) {
@@ -257,6 +278,18 @@ export function homeLists(
         ...(names.length ? { agents: names } : {}),
       };
     };
+    // a wait that the Task's own state says is over is no wait, whatever the list still holds
+    const held = (h.places?.waiting ?? []).filter((w) => stillWaits(w, byId.get(w.task)));
+    const waiting = waitingTasks(h);
+    const nextWaits = (mine: (w: (typeof held)[number]) => boolean) => (held.some(mine) ? ` · ${tr("bước tiếp chờ chỗ chạy")}` : "");
+    if (held.length) {
+      const { going, limit } = h.places!;
+      full.push(
+        limit === undefined
+          ? tr("{host}: đang chạy {going} lần chạy không giao diện", { host: h.name, going })
+          : tr("{host}: đang chạy {going}/{limit} lần chạy không giao diện", { host: h.name, going, limit }),
+      );
+    }
     if (h.stopped) stopped.push({ key: `stop-${h.id}`, title: words(tr).title, host: h.name, open: on({}) });
 
     for (const run of h.runs) {
@@ -277,7 +310,7 @@ export function homeLists(
             .at(0) ?? run.createdAt;
         waits.push({ ...row, ...ofRun(), note: note.join(" · "), fence: h.fence, at });
       } else if (run.state === "running") {
-        running.push({ ...row, ...ofRun(), ...stops("run", run.id), note: tr("Quy trình"), at: run.createdAt });
+        running.push({ ...row, ...ofRun(), ...stops("run", run.id), note: tr("Quy trình") + nextWaits((w) => w.run === run.id), at: run.createdAt });
       } else if (run.state !== "cancelled") {
         done.push({ ...row, note: tr("Quy trình"), at: run.endedAt ?? run.createdAt, outcome: run.state === "done" ? "ok" : "failed" });
       }
@@ -294,7 +327,13 @@ export function homeLists(
       if (p.state === "proposed") waits.push({ ...row, note: tr("Có Plan chờ bạn duyệt"), fence: h.fence, at: p.createdAt });
       else if (p.state === "approved" || p.state === "running") {
         const steps = new Set(tasks.filter((t) => t.plan?.plan === p.id).map((t) => t.id));
-        running.push({ ...row, ...work(p.taskId, (g) => steps.has(g.task)), ...stops("plan", p.id), note: "Plan", at: p.decidedAt ?? p.createdAt });
+        running.push({
+          ...row,
+          ...work(p.taskId, (g) => steps.has(g.task)),
+          ...stops("plan", p.id),
+          note: `Plan${nextWaits((w) => w.plan === p.id)}`,
+          at: p.decidedAt ?? p.createdAt,
+        });
       } else if (p.state === "done" || p.state === "failed") {
         // a Plan has no end time: its steps say when it last moved
         const steps = tasks.filter((t) => t.plan?.plan === p.id).map((t) => t.updatedAt);
@@ -310,9 +349,56 @@ export function homeLists(
     for (const t of own) {
       const row = { key: `task-${h.id}-${t.id}`, title: t.title, host: h.name, open: on({ task: t.id }) };
       if (t.observed === "running") running.push({ ...row, ...work(t.id, (g) => g.task === t.id), ...stops("task", t.id), note: "Task", at: t.updatedAt });
-      else if ((t.observed === "succeeded" || t.observed === "failed") && !planRoots.has(t.id) && !gated.has(t.id))
+      else if ((t.observed === "succeeded" || t.observed === "failed") && !planRoots.has(t.id) && !gated.has(t.id) && !waiting.has(t.id))
         done.push({ ...row, note: "Task", at: t.updatedAt, outcome: t.observed === "succeeded" ? "ok" : "failed" });
     }
+
+    for (const w of held) {
+      if (!w.request) continue;
+      queued.push({
+        key: `wait-${h.id}-${w.request}`,
+        title: titleOf(w.task),
+        host: h.name,
+        fence: h.fence,
+        ...work(w.task, () => false),
+        ...stops("request", w.request),
+        outcome: "waiting",
+        at: w.askedAt,
+        open: on({ task: w.task }),
+      });
+    }
+    // the newest removal of each Task (the host sends the newest first), then those the owner need not hear of: cancelled, waiting again, running or changed since
+    const last = new Map<string, PlaceRemoved>();
+    for (const r of h.places?.removed ?? []) if (!last.has(r.task)) last.set(r.task, r);
+    const dropped = [...last.values()].filter(
+      (r) => r.reason !== "cancelled" && !held.some((w) => w.task === r.task) && stillWaits({ task: r.task, askedAt: r.removedAt }, byId.get(r.task)),
+    );
+    for (const r of dropped.filter((x) => x.reason !== "stopped")) {
+      const open = on(r.reason === "gone" ? {} : { task: r.task });
+      done.push({
+        key: `removed-${h.id}-${r.request}`,
+        title: titleOf(r.task),
+        host: h.name,
+        note: reasonWord(tr, r.reason),
+        at: r.removedAt,
+        outcome: "dropped",
+        open,
+      });
+    }
+    // one row for all of them: a stop must not push the finished work out of the list
+    const byStop = dropped
+      .filter((r) => r.reason === "stopped")
+      .map((r) => r.removedAt)
+      .sort();
+    if (byStop.length)
+      done.push({
+        key: `removed-${h.id}-stopped`,
+        title: tr("{n} lệnh chờ bị bỏ vì đã dừng mọi việc tự động", { n: byStop.length }),
+        host: h.name,
+        at: byStop.at(-1),
+        outcome: "dropped",
+        open: on({}),
+      });
   }
 
   for (const r of i.requests) {
@@ -358,10 +444,14 @@ export function homeLists(
       ),
       state: needState,
     },
-    running: section([
-      ...i.tabs.filter((t) => t.busy && t.wait === null).map((t): HomeRow => ({ ...tabRow(t), stop: { kind: "tab", tab: t.id } })),
-      ...running,
-    ]),
+    running: section(
+      [
+        ...i.tabs.filter((t) => t.busy && t.wait === null).map((t): HomeRow => ({ ...tabRow(t), stop: { kind: "tab", tab: t.id } })),
+        ...running,
+        ...queued.sort(oldest),
+      ],
+      full,
+    ),
     done: section(
       done
         .filter((r) => now - Date.parse(r.at!) <= DAY_MS)
@@ -375,22 +465,28 @@ export function homeLists(
 /** The Việc of this machine that are stuck: blocked, or their newest Lượt giao failed. `current`: the cards are of the view asked for now. */
 export function stuckRows(
   tr: Tr,
-  b: { cards: ItemCard[]; loaded: boolean; current: boolean; error: unknown; more: Partial<Record<ItemStatus, boolean>> },
+  b: {
+    cards: ItemCard[];
+    loaded: boolean;
+    current: boolean;
+    error: unknown;
+    more: Partial<Record<ItemStatus, boolean>>;
+    /** The Tasks of this machine that wait for a place (`waitingTasks`): their last failure is not the latest word. */
+    waiting: ReadonlySet<string>;
+  },
 ): HomeSection {
   const open = (s: ItemStatus) => s !== "done" && s !== "cancelled";
+  const failed = (c: ItemCard) => c.newest?.state === "failed" && !b.waiting.has(c.newest.task);
   const rows = b.cards
-    .filter((c) => open(c.item.status) && (c.item.blocked || c.newest?.state === "failed"))
+    .filter((c) => open(c.item.status) && (c.item.blocked || failed(c)))
     .sort((a, z) => z.item.updatedAt.localeCompare(a.item.updatedAt))
     .map((c): HomeRow => {
-      const why = [
-        c.item.blocked ? [tr("Bị chặn"), c.item.blockedReason].filter(Boolean).join(": ") : null,
-        c.newest?.state === "failed" ? tr("Lượt giao mới nhất hỏng") : null,
-      ];
+      const why = [c.item.blocked ? [tr("Bị chặn"), c.item.blockedReason].filter(Boolean).join(": ") : null, failed(c) ? tr("Lượt giao mới nhất hỏng") : null];
       return {
         key: `viec-${c.item.id}`,
         title: c.item.title,
         note: [c.item.key, ...why].filter(Boolean).join(" · "),
-        outcome: c.newest?.state === "failed" ? "failed" : undefined,
+        outcome: failed(c) ? "failed" : undefined,
         open: { agents: { layout: "tasks", card: c } },
       };
     });
@@ -413,6 +509,7 @@ const PART_WORD: Partial<Record<HomePart | "requests" | "agents", string>> = {
   proposed: "Plan",
   requests: "đề xuất",
   agents: "agent",
+  places: "lệnh chờ",
   stop: "công tắc dừng",
 };
 

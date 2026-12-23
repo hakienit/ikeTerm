@@ -1,6 +1,19 @@
 // Run: node --experimental-strip-types src/lib/places.check.ts
 import { en } from "./en.ts";
-import { fenceNote, fillPlaces, limitFrom, noPlaces, placeError, placeLine, reasonWord, requestOf, stillWaits, waitingOf, waitsMessage } from "./places.ts";
+import {
+  fenceNote,
+  fillPlaces,
+  limitFrom,
+  noPlaces,
+  placeError,
+  placeGone,
+  placeLine,
+  reasonWord,
+  requestOf,
+  stillWaits,
+  waitingOf,
+  waitsMessage,
+} from "./places.ts";
 import { translate } from "./translate.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
@@ -51,6 +64,7 @@ for (const [refusal, words] of [
   }
   eq([thrown, typeof thrown, placeError(refusal)], [words, "string", words], "thrown on as text");
 }
+eq([placeGone({ code: "not_found", message: "x" }), placeGone({ code: "forbidden", message: "x" }), placeGone("not_found")], [true, false, false], "gone");
 eq(waitingOf({ id: "ex-1", task: "t" }), null, "a run was made");
 eq(waitingOf({ waiting: { task: "t", request: "r", askedAt: "a" } }), { task: "t", request: "r", askedAt: "a" }, "it waits");
 

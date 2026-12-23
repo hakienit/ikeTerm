@@ -597,7 +597,7 @@ Spec: `docs/v3-home-operations-spec.md` mục 4B (AC41 đến AC67). `PROTO` v�
 
 ### FR-H20. Giới hạn số lần chạy cùng lúc (V3-4, IKE-379)
 
-Spec: `docs/v3-home-operations-spec.md` mục 4D (AC99 đến AC135). `PROTO` vẫn là 1; bước kho 38 và 39 đều nâng sàn. Chưa có màn hình: ô đặt giới hạn và hàng lệnh chờ là V3-5.
+Spec: `docs/v3-home-operations-spec.md` mục 4D (AC99 đến AC135). `PROTO` vẫn là 1; bước kho 38 và 39 đều nâng sàn. Màn hình là V3-5 (IKE-381, mục 4E): ô giới hạn trong Cài đặt, lệnh chờ trên Trang chủ (luồng H9) và trong cách xem Task (luồng L8), hộp Giao (luồng T19), Dòng thời gian (luồng L1).
 
 - Mặc định không có giới hạn: mọi lần chạy bắt đầu như trước.
 - `place.limit` đặt giới hạn từ 1 đến 64 cho một host, hoặc bỏ giới hạn. Giới hạn còn nguyên khi host khởi động lại. Giá trị khác trả `invalid_args`.

@@ -2,12 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
+import { tr } from "@/lib/i18n";
+import { fillPlaces, noPlaces, placeError, placeGone, requestOf, waitingOf, waitsMessage, type Fenced, type Places } from "@/lib/places";
+import { toast } from "@/lib/toast";
+import { usePoll } from "@/lib/tracking";
+import { createFlights } from "@/lib/viecPoll";
 import { applyGateEvent, applyHostTaskEvent, newTaskArgs, planApproveArgs, rerunArgs, rootsOf, shownTasks } from "@/lib/hostTasks";
 import type { Execution, Gate, Plan, Task, TaskEvent } from "@/lib/tasks";
 import { LOCAL_HOST, type ConnState, type RunSettings, type WorkflowRun } from "@/lib/workflows";
 
 /** A command for the host `hostId`: this machine's names none. */
 const call = <T>(hostId: string, command: string, args: Record<string, unknown> = {}) => invoke<T>(command, hostId === LOCAL_HOST ? args : { ...args, hostId });
+
+/** One list read at a time for a host, epoch and turn: StrictMode's second effect shares it. */
+const lists = createFlights<Places | null>();
 
 /** A Task with what ran for it (`task_get`): the final text of a run is only here, never in a push. */
 export type TaskDetail = { task: Task; executions: Execution[] };
@@ -27,6 +35,16 @@ export function useHostTasks(epoch: number) {
   const [gates, setGates] = useState<Gate[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [error, setError] = useState<string | null>(null);
+  /** What waits for a place on the host in view (V3-5); null before it was read, and on a host with no limit of runs. */
+  const [places, setPlaces] = useState<Places | null>(null);
+  /** Goes up after each write made here: the list is read again at once. */
+  const [turn, setTurn] = useState(0);
+  const again = () => setTurn((t) => t + 1);
+  /** The `hostId|epoch` that answered it has no limit of runs. */
+  const noList = useRef<string | null>(null);
+  /** Whether the Tasks of the host in view were read, and whether a push came before they were. */
+  const listed = useRef(false);
+  const missed = useRef(false);
   const host = useRef(hostId);
   host.current = hostId;
   const picked = useRef<string | null>(null);
@@ -58,22 +76,33 @@ export function useHostTasks(epoch: number) {
       );
   }, []);
 
-  /** The Tasks of `on` and the roots of its runs, read: a Task of a person is the rest. */
+  /** The Tasks of `on` and the roots of its runs, read: a Task of a person is the rest. It leaves an error that is shown. */
   const load = useCallback((on: string) => {
-    setError(null);
-    void call<Gate[]>(on, "gate_list", { state: "pending" }).then(
-      (g) => host.current === on && setGates(g.filter((x) => x.kind !== "stage")),
-      () => host.current === on && setGates([]),
-    );
-    void Promise.all([call<Task[]>(on, "task_list", { limit: 200 }), call<WorkflowRun[]>(on, "wfrun_list", {}).catch(() => [] as WorkflowRun[])]).then(
-      ([list, runs]) => {
-        if (host.current !== on) return;
-        setRoots(rootsOf(runs));
-        setTasks(list);
-      },
-      (e) => host.current === on && (setTasks([]), setError(String(e))),
-    );
+    const read = () => {
+      void call<Gate[]>(on, "gate_list", { state: "pending" }).then(
+        (g) => host.current === on && setGates(g.filter((x) => x.kind !== "stage")),
+        () => host.current === on && setGates([]),
+      );
+      void Promise.all([call<Task[]>(on, "task_list", { limit: 200 }), call<WorkflowRun[]>(on, "wfrun_list", {}).catch(() => [] as WorkflowRun[])]).then(
+        ([list, runs]) => {
+          if (host.current !== on) return;
+          setRoots(rootsOf(runs));
+          setTasks(list);
+          listed.current = true;
+          // a push that had no list to go into: read once more
+          if (missed.current) {
+            missed.current = false;
+            read();
+          }
+        },
+        (e) => host.current === on && (setTasks((t) => t ?? []), setError(String(e))),
+      );
+    };
+    read();
   }, []);
+
+  /** The queue of `on`; the callers of one moment share the read. */
+  const readPlaces = (on: string, key: string) => lists.run(`${key}|${turn}`, 0, () => call<unknown>(on, "host_place_list").then(fillPlaces, noPlaces));
 
   // each remote host is connected in the background; one taken off the list is let go of by Settings itself (`remote_host_delete`)
   useEffect(() => {
@@ -100,13 +129,47 @@ export function useHostTasks(epoch: number) {
     setTasks(null);
     setGates([]);
     setPlans([]);
-    if (connected) load(hostId);
-  }, [hostId, connected, epoch, load]);
+    setPlaces(null);
+    setError(null);
+    listed.current = false;
+    missed.current = false;
+    if (!connected) return;
+    let live = true;
+    const key = `${hostId}|${epoch}`;
+    // the queue before the Tasks (V3-5): a start between the two reads then shows as waiting, not as never run
+    const first: Promise<unknown> = document.hidden || noList.current === key ? Promise.resolve() : readPlaces(hostId, key);
+    void first.catch(() => null).then(() => live && load(hostId));
+    return () => void (live = false);
+  }, [hostId, connected, epoch, load]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  usePoll(
+    () => {
+      // a call to a host that is not connected would connect it
+      if (!connected) {
+        noList.current = null;
+        return null;
+      }
+      const key = `${hostId}|${epoch}`;
+      if (document.hidden || noList.current === key) return null;
+      return readPlaces(hostId, key).then(
+        (read) => {
+          if (!read) noList.current = key;
+          return { read };
+        },
+        // the list from before stays; a start gets the host's own refusal
+        () => null,
+      );
+    },
+    ({ read }) => setPlaces(read),
+    [hostId, connected, epoch, turn],
+    10_000,
+  );
 
   useEffect(() => {
     const events = listen<TaskEvent>("task-event", (e) => {
       const ev = e.payload;
       if ((ev.hostId ?? LOCAL_HOST) !== host.current) return;
+      if (!listed.current) missed.current = true;
       if (ev.kind.startsWith("wfrun.")) {
         // a run's root Task is the run's, not a Task of a person
         if (ev.run) setRoots((r) => new Set(r).add(ev.run!.taskId));
@@ -149,6 +212,14 @@ export function useHostTasks(epoch: number) {
     loadDetail(host.current, id);
   };
 
+  /** A start the host kept: where it waits, and what the host's fence means for it. */
+  const sayWaits = async (on: string, answer: unknown) => {
+    if (!waitingOf(answer)) return;
+    const sandbox = await call<Fenced>(on, "sandbox_get").catch(() => null);
+    const name = on === LOCAL_HOST ? tr("Máy này") : (hostList.find((h) => h.id === on)?.name ?? on);
+    toast.info(waitsMessage(tr, { host: name, sandbox }), { life: 10_000 });
+  };
+
   return {
     hosts,
     hostId,
@@ -163,6 +234,8 @@ export function useHostTasks(epoch: number) {
     error,
     connected,
     select,
+    /** The request of this Task that waits for a place, when it has one. */
+    waiting: (task: Task) => requestOf(places, task.id, task),
     /** Makes a Task on the host in view, or on `target` (the least busy one, IKE-243: the view then goes to it), and runs it headless. A
      * reason comes back when the Task was not made; a run that did not start leaves the Task and says so on the page. */
     create: async (title: string, prompt: string, cwd: string, set: RunSettings, target?: string): Promise<string | null> => {
@@ -177,19 +250,23 @@ export function useHostTasks(epoch: number) {
       if (host.current === on) select(made.id);
       else setHostId(on);
       try {
-        await call(on, "execution_run", a.run(made.id));
+        void sayWaits(on, await call(on, "execution_run", a.run(made.id)));
       } catch (e) {
         setError(String(e));
       }
+      again();
       return null;
     },
     /** Runs a Task again with the level and limits chosen; the Task's own prompt is used. */
     rerun: async (id: string, set: RunSettings): Promise<string | null> => {
+      const on = host.current;
       try {
-        await call(host.current, "execution_run", rerunArgs(id, set));
+        void sayWaits(on, await call(on, "execution_run", rerunArgs(id, set)));
         return null;
       } catch (e) {
         return String(e);
+      } finally {
+        again();
       }
     },
     /** The user's decision on a gate: only from what they clicked. */
@@ -242,6 +319,17 @@ export function useHostTasks(epoch: number) {
       } catch (e) {
         setError(String(e));
       }
+      again();
+    },
+    /** Drops a waiting start by the id of the request, so it can end no run that goes. */
+    cancelWait: async (id: string) => {
+      try {
+        await call(host.current, "host_place_cancel", { id });
+      } catch (e) {
+        if (placeGone(e)) toast.info(tr("Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ"));
+        else setError(placeError(e));
+      }
+      again();
     },
     reconnect: (id: string) => {
       setConn((c) => ({ ...c, [id]: { state: "connecting" } }));

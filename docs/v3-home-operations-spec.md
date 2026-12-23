@@ -2088,6 +2088,15 @@ These hold as they are, because the mock has no `places` unless a test sets it: 
 - `going` in Settings is the number at the last read; it does not count along.
 - Work of a remote host that waits and then runs while that host is disconnected shows nowhere until it is connected again.
 
+**As built (IKE-381, 2026-12-24), where it differs from 4E.9:**
+- "Task" reads its Tasks only after the first list read has settled, answered or failed, says "Đang đọc…" until then, and reads them once more when a push came before they were there. Its error is cleared on a change of host, connection or `epoch`, no longer by each read.
+- "Task" shows one column, the list above the detail, when its pane is under 576 px: beside the list the detail had about 34 px.
+- "Nối vào Việc…" in "Task" is off while the Task waits: linking makes the host drop the start as `assignee`. The link dialog of a Việc still offers such a Task: IKE-385.
+- "Hủy lệnh chờ" in "Task" is off until its cancel has answered.
+- With the host of this machine down, Giao is off with the host's words, as its list cannot be read (AC145). Before, it could be pressed and was refused.
+- `placeGone` (the refusal `not_found`) and the type `Fenced` are in `places.ts`.
+- Pinned tests the table missed: every test that presses "Lưu" on the page of Settings with the host's card, as the limit row has a "Lưu" of its own (`app.spec.ts`, `agent-definitions.spec.ts`, two capture specs); `home.spec.ts` "silent host" (the list is asked before the Tasks); `viec-give.spec.ts` with the host down.
+
 ## 5. Out of scope of V3
 
 - Later, on hold with the phone and Discord work: bot and phone reading of a transcript and the per-repo switch for it (V7), and any queue or Home view on the phone page.

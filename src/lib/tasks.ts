@@ -223,6 +223,8 @@ export type RunOptions = {
   runtime: string;
   /** `headless` when absent. */
   mode?: RunMode;
+  /** The host may keep this start until there is a place (V3-4); only the owner's own press sends it. */
+  canWait?: boolean;
   model?: string;
   permissions?: { mode?: string; allow?: string[]; deny?: string[] };
   limits?: { maxTurns?: number; maxBudgetUsd?: number; maxSeconds?: number };

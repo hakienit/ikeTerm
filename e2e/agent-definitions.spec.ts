@@ -1134,7 +1134,8 @@ test("no button of the definition section submits the Settings form", async ({ p
   // the Settings form is dirty, so a button that submitted it would call save_config
   await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Agent", exact: true }).click();
   await page.locator("#set-max").fill("7");
-  await expect(page.getByRole("button", { name: "Lưu", exact: true })).toBeEnabled();
+  // the run-limit row of the sandbox card has a "Lưu" of its own: the save bar's one is the form's submit
+  await expect(page.getByRole("button", { name: "Lưu", exact: true }).and(page.locator("[type=submit]"))).toBeEnabled();
   await page.getByRole("navigation", { name: "Mục cài đặt" }).getByRole("button", { name: "Framework" }).click();
   await page.getByRole("group", { name: "Phần của Framework" }).getByRole("button", { name: /^Role/ }).click();
   const s = section(page);

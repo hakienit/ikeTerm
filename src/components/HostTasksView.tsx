@@ -117,6 +117,13 @@ export function HostTasksView({
   const [approving, setApproving] = useState<string | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  // the waits whose cancel is out, as `host|request`
+  const [cancelling, setCancelling] = useState<ReadonlySet<string>>(new Set());
+  const cancelWait = (request: string) => {
+    const key = `${w.hostId}|${request}`;
+    setCancelling((c) => new Set(c).add(key));
+    void w.cancelWait(request).finally(() => setCancelling((c) => new Set([...c].filter((k) => k !== key))));
+  };
   // a host with Việc: a root Lượt giao of this machine can be linked to one
   const caps = useViecCaps();
   useViecConsumer();
@@ -125,9 +132,10 @@ export function HostTasksView({
   const hostName = (id: string) => (id === LOCAL_HOST ? tr("Máy này") : (w.hosts.find((h) => h.id === id)?.name ?? id));
   const remote = w.hosts.filter((h) => h.id !== LOCAL_HOST);
   const current = w.hosts.find((h) => h.id === w.hostId);
+  const wait = w.detail ? w.waiting(w.detail.task) : undefined;
 
   return (
-    <div className="grid gap-3" data-testid="host-tasks">
+    <div className="@container grid gap-3" data-testid="host-tasks">
       <div className="flex flex-wrap items-center gap-2">
         {remote.length > 0 && (
           <PickSelect value={w.hostId} onChange={(id) => (forget(), w.setHostId(id))} label={tr("Host")} options={w.hosts.map((h) => [h.id, hostName(h.id)])} />
@@ -175,7 +183,9 @@ export function HostTasksView({
             <EmptyDescription>{current?.state.error ?? current?.state.message ?? tr("Đang nối. Task hiện ra khi nối được.")}</EmptyDescription>
           </EmptyHeader>
         </Empty>
-      ) : w.tasks === null ? null : w.tasks.length === 0 ? (
+      ) : w.tasks === null ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">{tr("Đang đọc…")}</p>
+      ) : w.tasks.length === 0 ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>{tr("Host này chưa có Task nào")}</EmptyTitle>
@@ -183,33 +193,39 @@ export function HostTasksView({
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="grid grid-cols-[minmax(230px,330px)_1fr] items-start gap-4">
+        // one column when the pane is narrow: beside a 330px list the detail has no room for its buttons
+        <div className="grid grid-cols-1 items-start gap-4 @xl:grid-cols-[minmax(230px,330px)_minmax(0,1fr)]">
           <div className="grid min-w-0 grid-cols-1 gap-1.5">
-            {w.tasks.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                data-testid={`task-${t.id}`}
-                onClick={() => (forget(), w.select(t.id))}
-                className={cn("rounded-lg border bg-card p-2.5 text-left", w.selected === t.id && "border-primary")}
-              >
-                <span className="flex items-center gap-2 text-sm">
-                  <span className="truncate font-semibold">{t.title}</span>
-                  <Badge variant={TONE[t.observed]} className="ml-auto shrink-0">
-                    {tr(LABEL[t.observed])}
-                  </Badge>
-                </span>
-                <span className="mt-0.5 block truncate text-xs text-muted-foreground">{when(t.updatedAt)}</span>
-              </button>
-            ))}
+            {w.tasks.map((t) => {
+              const wait = w.waiting(t);
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-testid={`task-${t.id}`}
+                  onClick={() => (forget(), w.select(t.id))}
+                  className={cn("rounded-lg border bg-card p-2.5 text-left", w.selected === t.id && "border-primary")}
+                >
+                  <span className="flex items-center gap-2 text-sm">
+                    <span className="truncate font-semibold">{t.title}</span>
+                    <Badge variant={wait ? "outline" : TONE[t.observed]} className="ml-auto shrink-0">
+                      {wait ? tr("Chờ chỗ chạy") : tr(LABEL[t.observed])}
+                    </Badge>
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                    {wait ? tr("từ {time}", { time: when(wait.askedAt) }) : when(t.updatedAt)}
+                  </span>
+                </button>
+              );
+            })}
           </div>
           <div className="min-w-0">
             {!w.detail ? (
               <p className="py-8 text-center text-sm text-muted-foreground">{tr("Chọn một Task để xem nó và các lần chạy.")}</p>
             ) : (
               <div className="grid gap-3" data-testid="task-detail">
-                <div className="flex items-start gap-2">
-                  <div className="min-w-0">
+                <div className="flex flex-wrap items-start gap-2">
+                  <div className="min-w-0 flex-1 basis-60 break-words">
                     <h3 className="text-base font-semibold">{w.detail.task.title}</h3>
                     <p className="text-xs text-muted-foreground">
                       {hostName(w.hostId)} · {w.detail.task.cwd} · {when(w.detail.task.createdAt)}
@@ -217,9 +233,14 @@ export function HostTasksView({
                     <p className="text-xs text-muted-foreground" data-testid="task-decided">
                       {decidedText(w.detail.task.decidedBy, w.detail.task.origin)}
                     </p>
+                    {wait && (
+                      <p className="text-xs text-muted-foreground" data-testid="task-waiting">
+                        {tr("Chờ chỗ chạy từ {time}", { time: when(wait.askedAt) })}
+                      </p>
+                    )}
                     {linkedTask === w.detail.task.id && <p className="text-xs text-state-busy">{tr("Đã nối Lượt giao vào Việc.")}</p>}
                   </div>
-                  <span className="ml-auto flex shrink-0 gap-1.5">
+                  <span className="ml-auto flex flex-wrap justify-end gap-1.5">
                     {w.detail.task.observed !== "running" && (
                       <Button size="xs" variant="outline" onClick={() => setReviewing(true)}>
                         {tr("Xem thay đổi")}
@@ -229,12 +250,18 @@ export function HostTasksView({
                       <Button
                         size="xs"
                         variant="outline"
+                        // linking makes the host drop the waiting start (`assignee`)
+                        disabled={!!wait}
                         onClick={(e) => (setLinkedTask(null), setLinking({ id: w.detail!.task.id, title: w.detail!.task.title, back: e.currentTarget }))}
                       >
                         {tr("Nối vào Việc…")}
                       </Button>
                     )}
-                    {w.detail.task.observed === "running" ? (
+                    {wait ? (
+                      <Button size="xs" variant="outline" disabled={cancelling.has(`${w.hostId}|${wait.request}`)} onClick={() => cancelWait(wait.request!)}>
+                        {tr("Hủy lệnh chờ")}
+                      </Button>
+                    ) : w.detail.task.observed === "running" ? (
                       <Button size="xs" variant="outline" onClick={() => void w.cancel(w.detail!.task.id)}>
                         {tr("Hủy")}
                       </Button>
@@ -290,6 +317,8 @@ export function HostTasksView({
                         size="xs"
                         variant="outline"
                         className="ml-auto"
+                        // the host refuses a Plan for a Task that waits
+                        disabled={!!wait}
                         onClick={() =>
                           void w.propose(w.detail!.task.id).then((why) => setAsked(why ?? tr("Đã nhờ agent đề xuất Plan. Plan hiện ra ở đây khi xong.")))
                         }

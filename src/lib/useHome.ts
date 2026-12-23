@@ -1,10 +1,11 @@
 // The reads of "Trang chủ" (V3-1, IKE-372; docs/v3-home-operations-spec.md 4.5): every 10 s while Home is shown and the window is visible, for this
-// machine's host and each remote host connected now. It never connects a host. The one thing it changes: `cancel` sends the cancel of one Task, run or Plan, for one
-// press (V3-3). What the answers mean is in `home.ts`.
+// machine's host and each remote host connected now. It never connects a host. The one thing it changes: `cancel` sends the cancel of one Task, run, Plan or waiting
+// start, for one press (V3-3, V3-5). What the answers mean is in `home.ts`.
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { applyRead, newHost, type HomeHost, type HostStop } from "@/lib/home";
 import { tr } from "@/lib/i18n";
+import { fillPlaces, noPlaces, placeError, placeGone } from "@/lib/places";
 import type { RemoteHost } from "@/lib/remoteHosts";
 import type { Gate, Plan, Task } from "@/lib/tasks";
 import { usePoll } from "@/lib/tracking";
@@ -18,8 +19,9 @@ const reading = new Map<string, Promise<void>>();
 /** This machine first, then the remote hosts in the order of Settings. */
 export function useHome(epoch: number): {
   hosts: HomeHost[];
-  /** Sends one cancel. "ended": a Task no longer running; "off": a remote host not connected now. Nothing is sent for either. Rejects with the host's words. */
-  cancel: (stop: HostStop) => Promise<"sent" | "ended" | "off">;
+  /** Sends one cancel. "ended": a Task no longer running; "off": a remote host not connected now. Nothing is sent for either. "gone": the host has no such
+   * wait any more. Rejects with the host's words. */
+  cancel: (stop: HostStop) => Promise<"sent" | "ended" | "off" | "gone">;
   /** Waits for the read of the host that is out, then reads it once more. Never rejects. */
   reread: (hostId: string) => Promise<void>;
 } {
@@ -28,6 +30,9 @@ export function useHome(epoch: number): {
   const order = useRef<string[]>([LOCAL_HOST]);
   /** The hosts to read, as the last tick found them. */
   const wanted = useRef(new Set<string>([LOCAL_HOST]));
+  /** Hosts that answered that they have no limit of runs: not asked again until they have been off, or `epoch` changes. */
+  const noList = useRef(new Set<string>());
+  useEffect(() => noList.current.clear(), [epoch]);
   /** The hosts this screen reads or waits to read: a tick skips them. */
   const busy = useRef(new Set<string>());
   const mounted = useRef(false);
@@ -91,13 +96,30 @@ export function useHome(epoch: number): {
   async function cancel({ kind, hostId, id }: HostStop) {
     if (!(await connectedNow(hostId))) return "off";
     const at = hostId === LOCAL_HOST ? {} : { hostId };
-    if (kind === "task") {
-      // a Task that has ended since the last read is not cancelled
-      const running = await invoke<Task[]>("task_list", { ...at, observed: "running", limit: 200 });
-      if (!running.some((t) => t.id === id && t.observed === "running")) return "ended";
-      await invoke("task_cancel", { ...at, id });
-    } else if (kind === "run") await invoke("wfrun_cancel", { ...at, id });
-    else await invoke("plan_cancel", { ...at, id });
+    // no default: a new kind must not fall into another kind's command
+    switch (kind) {
+      case "task": {
+        // a Task that has ended since the last read is not cancelled
+        const running = await invoke<Task[]>("task_list", { ...at, observed: "running", limit: 200 });
+        if (!running.some((t) => t.id === id && t.observed === "running")) return "ended";
+        await invoke("task_cancel", { ...at, id });
+        break;
+      }
+      case "run":
+        await invoke("wfrun_cancel", { ...at, id });
+        break;
+      case "plan":
+        await invoke("plan_cancel", { ...at, id });
+        break;
+      case "request":
+        // the request's id, never a Task's: one that has started answers `not_found`, so this cannot end a run that goes
+        try {
+          await invoke("host_place_cancel", { ...at, id });
+        } catch (e) {
+          if (placeGone(e)) return "gone";
+          throw placeError(e);
+        }
+    }
     return "sent";
   }
 
@@ -119,6 +141,13 @@ export function useHome(epoch: number): {
       workflows = s.workflows !== false;
       delegation = s.delegation !== false;
       agentActivity = s.agentActivity === true;
+    }
+    // the list before the Tasks, never beside them: a start between the two reads then shows as waiting, not nowhere
+    let places: PromiseSettledResult<unknown> = { status: "fulfilled", value: null };
+    if (!noList.current.has(id)) {
+      [places] = await Promise.allSettled([invoke("host_place_list", at).then(fillPlaces, noPlaces)]);
+      if (places.status === "fulfilled" && !places.value) noList.current.add(id);
+      if (!going()) return;
     }
     const [tasks, running, runs, goingRuns, gates, held, plans, proposed, fence, stop] = await Promise.allSettled([
       invoke<Task[]>("task_list", { ...at, limit: 200 }),
@@ -149,7 +178,7 @@ export function useHome(epoch: number): {
       }
       if (!going()) return;
     }
-    put({ ...applyRead(byId.current[id], { tasks, running, runs, goingRuns, stages, gates, held, plans, proposed, fence, stop }), agentActivity });
+    put({ ...applyRead(byId.current[id], { tasks, running, runs, goingRuns, stages, gates, held, plans, proposed, fence, stop, places }), agentActivity });
   }
 
   usePoll<never>(
@@ -171,6 +200,7 @@ export function useHome(epoch: number): {
       order.current = all.map((h) => h.id);
       for (const { id, name } of all) {
         const prev = byId.current[id];
+        if (!wanted.current.has(id)) noList.current.delete(id);
         byId.current[id] = !wanted.current.has(id)
           ? { ...newHost(id, name), state: "off" }
           : !prev || prev.state === "off"

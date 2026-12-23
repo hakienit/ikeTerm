@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { PickSelect } from "@/components/PickSelect";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { Card, SettingRow } from "@/components/settings/ui";
+import { RunLimitRow } from "@/components/settings/RunLimitRow";
 import { SecretStoreRow } from "@/components/settings/SecretStoreRow";
 import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
 import { words as stopWords } from "@/lib/automaticStop";
@@ -255,13 +256,17 @@ export function SandboxCard() {
   useEffect(() => {
     invoke<RemoteHost[]>("remote_hosts").then(setHosts, () => {});
   }, []);
+  /** The host whose `sandbox_get` answered: its limit of runs is shown, never under another host's name. */
+  const [answered, setAnswered] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     setState(undefined);
+    setAnswered(null);
     setError(null);
     invoke<SandboxState | null>("sandbox_get", args(hostId)).then(
       (s) => {
         if (!live) return;
+        setAnswered(hostId);
         setState(s);
         setText(s?.domains.join("\n") ?? "");
         setEnvText((s?.envExtra ?? []).join("\n"));
@@ -379,6 +384,7 @@ export function SandboxCard() {
           />
         </SettingRow>
       )}
+      {answered === hostId && <RunLimitRow key={hostId} hostId={hostId} />}
       {state && (
         <SettingRow
           title={tr("Cho chạy tự động khi không có hàng rào")}

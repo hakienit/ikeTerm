@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { homedir } from "os";
 import { alive, button, clickAndQuit, closeApp, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
-import { click, exists, labelled, textOf, useVietnamese } from "./v2.ts";
+import { call, click, exists, labelled, textOf, useVietnamese } from "./v2.ts";
 
 /** Tasks and Executions seen from the real app (Phase 1): run to the end, outlive the app, and be marked lost when the host dies. */
 describe("ikeTerm Tasks in the real app", function () {
@@ -81,6 +81,63 @@ describe("ikeTerm Tasks in the real app", function () {
     await until("the host to have cancelled the Task", 30000, async () => (await get(task.id)).task.observed === "cancelled");
     await until("the run to end", 30000, async () => (await get(task.id)).executions[0].observed === "exited");
     await until("the row to leave Trang chủ", 30000, async () => !(await exists(browser, row)));
+  });
+
+  // V3-5 (4E.9, "The real test"; the automated part of AC164 and AC131). Only the fake runtime runs: a script that starts and never ends.
+  it("with a limit of one run a second start waits and starts by itself when the first ends, and a third one is cancelled from Trang chủ", async () => {
+    await open();
+    await useVietnamese(browser);
+    expect((await invoke(browser, "host_status")).places, "the host has the limit").to.equal(true);
+    // a runner that cannot fence would keep the request for a day: the fence is off here, and nothing but the fake runtime runs
+    const fence = await call(browser, "sandbox_get", {});
+    const set = {
+      off: true,
+      domains: fence.domains,
+      onlyFenced: false,
+      allowUnfenced: false,
+      envExtra: fence.envExtra ?? [],
+      readExtra: fence.readExtra ?? [],
+    };
+    await call(browser, "sandbox_set", set);
+    await call(browser, "host_place_limit", { limit: 1 });
+
+    const prompt = JSON.stringify([{ event: "started", runtime_session: "s-wait" }, { event: "hang" }]);
+    const make = (title: string) => invoke(browser, "task_create", { title, prompt, cwd: homedir() });
+    const start = (task: string) => invoke(browser, "execution_run", { task, runtime: "fake", canWait: true });
+    const [first, second, third] = [await make("Chạy trước"), await make("Chờ sau"), await make("Chờ rồi hủy")];
+    const run1 = await start(first.id);
+    expect(run1.waiting, "the first run takes the place").to.equal(undefined);
+    await until("the first to be running", 30000, async () => (await get(first.id)).task.observed === "running");
+    const waits: string[] = [];
+    for (const t of [second, third]) {
+      const { waiting } = await start(t.id);
+      expect(waiting?.task, `${t.title} waits`).to.equal(t.id);
+      const listed = (await invoke(browser, "task_list", { limit: 50 })).find((x: any) => x.id === t.id);
+      // the Desktop reads "the Task changed after it asked" as "the wait is over"
+      expect(listed.updatedAt <= waiting.askedAt, `${t.title}: updatedAt ${listed.updatedAt} is not later than askedAt ${waiting.askedAt}`).to.equal(true);
+      waits.push(waiting.request);
+    }
+
+    await click(browser, `${labelled("Chế độ xem")}//button[normalize-space(.)="Trang chủ"]`);
+    const row = (request: string) => `//*[@data-testid="home-row-wait-local-${request}"]`;
+    for (const request of waits) {
+      await until("the waiting row", 30000, () => exists(browser, row(request)));
+      expect(await textOf(browser, row(request))).to.include("Chờ chỗ chạy");
+    }
+    await click(browser, `${row(waits[1])}//button[@aria-label="Hủy lệnh chờ: ${third.title}"]`);
+    const question = "//*[@data-confirm]";
+    await until("the question", 10000, () => exists(browser, question));
+    await click(browser, `${question}//button[normalize-space(.)="Hủy lệnh chờ"]`);
+    await until("the cancelled row to leave", 30000, async () => !(await exists(browser, row(waits[1]))));
+    const places = await call(browser, "host_place_list", {});
+    expect(places.waiting.map((w: any) => w.request)).to.deep.equal([waits[0]]);
+    expect(places.removed.map((r: any) => [r.request, r.reason])).to.deep.equal([[waits[1], "cancelled"]]);
+    expect((await get(third.id)).executions, "nothing ran for it").to.deep.equal([]);
+
+    await invoke(browser, "execution_cancel", { id: (await get(first.id)).executions[0].id });
+    await until("the second to start by itself", 60000, async () => (await get(second.id)).task.observed === "running");
+    await until("Trang chủ to show it running", 30000, () => exists(browser, `//*[@data-testid="home-row-task-local-${second.id}"]`));
+    expect(await exists(browser, row(waits[0])), "and waiting no more").to.equal(false);
   });
 
   it("a Task that runs when the app closes with the terminals kept is still running when the app opens again", async () => {

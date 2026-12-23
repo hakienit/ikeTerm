@@ -29,6 +29,8 @@ const row = (n: number) => ({
   cacheRead: 300000 * n,
 });
 const fake = {
+  // a host with the limit of runs: with none, the sandbox card of Agent shows the line of an old host
+  places: { local: { going: 0 } },
   presets: [
     { name: "Shell", command: [] },
     { name: "Claude", command: ["claude"] },
@@ -121,7 +123,7 @@ test("settings.terminal-images", async ({ page }) => {
 test("settings.agent.dirty", async ({ page }) => {
   await settings(page, "Agent");
   await page.locator("#set-args").fill("--model claude-haiku-5-5");
-  await saveFrame(page, "settings.agent.dirty", { S1: button(page, t("Lưu")), S2: button(page, t("Bỏ thay đổi")) });
+  await saveFrame(page, "settings.agent.dirty", { S1: button(page, t("Lưu")).and(page.locator("[type=submit]")), S2: button(page, t("Bỏ thay đổi")) });
 });
 
 test("settings.accounts", async ({ page }) => {

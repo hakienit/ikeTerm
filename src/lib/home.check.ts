@@ -1,7 +1,21 @@
 // Run: node --experimental-strip-types src/lib/home.check.ts
 // @ts-expect-error The project has no @types/node. Node runs this file.
 import { readFileSync } from "node:fs";
-import { applyRead, askedBy, fenceOf, homeLists, hostLines, newHost, oneLine, stopAsk, stuckRows, type HomeHost, type HomePart, type HomeTab } from "./home.ts";
+import {
+  applyRead,
+  askedBy,
+  fenceOf,
+  homeLists,
+  hostLines,
+  newHost,
+  oneLine,
+  stopAsk,
+  stuckRows,
+  waitingTasks,
+  type HomeHost,
+  type HomePart,
+  type HomeTab,
+} from "./home.ts";
 import type { Gate, Plan, Task } from "./tasks.ts";
 import { translate } from "./translate.ts";
 import type { QueuedRequest } from "./useApiRequests.ts";
@@ -54,9 +68,9 @@ eq(fenceOf({ off: false, missing: null }), "fenced", "fence on");
 // ---- one read ----
 const ok = (value: unknown): PromiseSettledResult<unknown> => ({ status: "fulfilled", value });
 const no = (reason: string): PromiseSettledResult<unknown> => ({ status: "rejected", reason });
-const PARTS: HomePart[] = ["tasks", "running", "runs", "goingRuns", "stages", "gates", "held", "plans", "proposed", "fence", "stop"];
+const PARTS: HomePart[] = ["tasks", "running", "runs", "goingRuns", "stages", "gates", "held", "plans", "proposed", "fence", "stop", "places"];
 const parts = (over: Partial<Record<HomePart, PromiseSettledResult<unknown>>>) =>
-  Object.fromEntries(PARTS.map((p) => [p, over[p] ?? ok(p === "fence" ? { off: false } : p === "stop" ? null : [])])) as Record<
+  Object.fromEntries(PARTS.map((p) => [p, over[p] ?? ok(p === "fence" ? { off: false } : p === "stop" || p === "places" ? null : [])])) as Record<
     HomePart,
     PromiseSettledResult<unknown>
   >;
@@ -345,7 +359,7 @@ const gone = lists([stopHost("h1", { state: "failed" })]);
 eq([gone.running.rows.length > 0, stops(gone.running)], [true, {}], "the rows of a host whose last read failed have no stop");
 
 // AC78: the question
-const asked = (kind: "task" | "run" | "plan") => stopAsk(vi, { title: "Sửa đăng nhập", host: "Máy này" }, kind);
+const asked = (kind: "task" | "run" | "plan" | "request") => stopAsk(vi, { title: "Sửa đăng nhập", host: "Máy này" }, kind);
 eq(asked("task"), { title: "Hủy Task", ok: "Hủy Task", message: "“Sửa đăng nhập” trên Máy này.\nTask sẽ bị hủy và không chạy lại được." }, "Task");
 eq(
   asked("run"),
@@ -368,6 +382,141 @@ eq(
   "neither a title nor a host's name can add a line or be filled in",
 );
 
+// ---- the run queue (V3-5) ----
+{
+  const wait = (taskId: string, request: string, hoursAgo = 1, more = {}) => ({ task: taskId, request, askedAt: at(hoursAgo), ...more });
+  const gone = (taskId: string, request: string, reason: string, hoursAgo = 1) => ({ request, task: taskId, askedAt: at(9), removedAt: at(hoursAgo), reason });
+  const places = (more: Partial<NonNullable<HomeHost["places"]>>) => ({ going: 1, waiting: [], removed: [], ...more });
+  const idle = (id: string, observed: Task["observed"] = "new", more: Partial<Task> = {}) => task(id, observed, { updatedAt: at(20), ...more });
+  // AC148, AC150: after the running rows, oldest first, each host its own rows and line
+  const q = lists(
+    [
+      host({ tasks: [task("up", "running"), idle("w", "failed", { repo: "/r/app" })], places: places({ limit: 2, going: 2, waiting: [wait("w", "rq", 1)] }) }),
+      host({ id: "h1", name: "h1", tasks: [idle("w")], places: places({ going: 3, waiting: [wait("w", "rq", 5)] }) }),
+    ],
+    { cards: [card1("w", "IKE-7")] },
+  );
+  eq(keys(q.running), ["task-local-up", "wait-h1-rq", "wait-local-rq"], "the waits follow the running rows, oldest first");
+  const waitRow = q.running.rows[2];
+  eq(
+    [waitRow.title, waitRow.outcome, waitRow.note, waitRow.at, waitRow.fence, waitRow.folder?.name, waitRow.viec, waitRow.agents],
+    ["T w", "waiting", undefined, at(1), "fenced", "app", "IKE-7", undefined],
+    "what a waiting row holds",
+  );
+  eq(
+    [waitRow.stop, q.running.rows[1].stop],
+    [
+      { kind: "request", hostId: "local", id: "rq" },
+      { kind: "request", hostId: "h1", id: "rq" },
+    ],
+    "the request's id and its host, never the Task's id",
+  );
+  eq(q.running.notes, ["Máy này: đang chạy 2/2 lần chạy không giao diện", "h1: đang chạy 3 lần chạy không giao diện"], "how full each host is");
+  eq([keys(q.done), keys(q.need)], [[], []], "a waiting Task that failed before is no finished row");
+  eq(lists([host({ places: places({ waiting: [wait("unread", "rq")] }) })]).running.rows[0]?.title, "unread", "a Task not read shows its id");
+  const down = lists([host({ state: "failed", tasks: [idle("w")], places: places({ waiting: [wait("w", "rq")] }) })]);
+  eq([keys(down.running), down.running.rows[0]?.stop], [["wait-local-rq"], undefined], "a failed host keeps the row without the button");
+  // running wins: a Task that runs, or that changed since the ask, does not wait
+  const over = lists([
+    host({
+      tasks: [task("up", "running"), task("ran", "succeeded", { updatedAt: at(0.5) })],
+      places: places({ waiting: [wait("up", "r1"), wait("ran", "r2")] }),
+    }),
+  ]);
+  eq([keys(over.running), keys(over.done), over.running.notes], [["task-local-up"], ["task-local-ran"], []], "a wait that is over");
+  // AC149
+  const next = lists([
+    host({
+      runs: [run("a", "running")],
+      plans: [plan("p", "running")],
+      places: places({
+        waiting: [
+          { task: "s1", run: "a", askedAt: at(1) },
+          { task: "s2", plan: "p", askedAt: at(1) },
+        ],
+      }),
+    }),
+  ]);
+  eq(
+    next.running.rows.map((r) => [r.key, r.note]),
+    [
+      ["run-local-a", "Quy trình · bước tiếp chờ chỗ chạy"],
+      ["plan-local-p", "Plan · bước tiếp chờ chỗ chạy"],
+    ],
+    "the next step waits; the step has no row",
+  );
+  eq(next.running.notes.length, 1, "and its host has the line");
+  // AC153
+  const again = host({ tasks: [idle("w", "failed")], places: places({ waiting: [wait("w", "rq")] }) });
+  eq([...waitingTasks(again)], ["w"], "the Tasks that wait");
+  eq([...waitingTasks(host({ places: places({ waiting: [{ task: "s", run: "a", askedAt: at(1) }] }) }))], [], "a step is none");
+  const stuckWait = stuckRows(vi, {
+    cards: [
+      { item: { id: "1", key: "IKE-1", title: "a", status: "doing", updatedAt: at(1), blocked: false }, newest: { state: "failed", task: "w" } },
+      {
+        item: { id: "2", key: "IKE-2", title: "b", status: "doing", updatedAt: at(1), blocked: true, blockedReason: null },
+        newest: { state: "failed", task: "w" },
+      },
+      { item: { id: "3", key: "IKE-3", title: "c", status: "doing", updatedAt: at(1), blocked: false }, newest: { state: "failed", task: "x" } },
+    ] as unknown as ItemCard[],
+    loaded: true,
+    current: true,
+    error: null,
+    more: {},
+    waiting: waitingTasks(again),
+  });
+  eq(
+    stuckWait.rows.map((r) => [r.key, r.note, r.outcome]),
+    [
+      ["viec-2", "IKE-2 · Bị chặn", undefined],
+      ["viec-3", "IKE-3 · Lượt giao mới nhất hỏng", "failed"],
+    ],
+    "a failure with a wait behind it does not make a Việc stuck",
+  );
+  // AC154, AC155
+  const droppedOf = lists([
+    host({
+      tasks: [idle("old"), idle("back"), idle("up", "running"), idle("changed", "succeeded", { updatedAt: at(0.5) }), idle("mine"), idle("s1"), idle("s2")],
+      places: places({
+        waiting: [wait("back", "r9", 0.1)],
+        removed: [
+          gone("mine", "r8", "cancelled", 1),
+          gone("mine", "r7", "old", 3),
+          gone("old", "r1", "old", 2),
+          gone("back", "r2", "old"),
+          gone("up", "r3", "old"),
+          gone("changed", "r4", "old"),
+          gone("lost", "r5", "gone", 4),
+          gone("far", "r6", "made-up", 25),
+          gone("s1", "r10", "stopped", 5),
+          gone("s2", "r11", "stopped", 6),
+        ],
+      }),
+    }),
+  ]);
+  eq(
+    droppedOf.done.rows.map((r) => [r.key, r.title, r.note, r.outcome]),
+    [
+      ["task-local-changed", "T changed", "Task", "ok"],
+      ["removed-local-r1", "T old", "Đã chờ quá 24 giờ", "dropped"],
+      ["removed-local-r5", "lost", "Task không còn", "dropped"],
+      ["removed-local-stopped", "2 lệnh chờ bị bỏ vì đã dừng mọi việc tự động", undefined, "dropped"],
+    ],
+    "the dropped rows",
+  );
+  eq(droppedOf.done.rows[2].open, { agents: { layout: "hosttasks", hostId: "local" } }, "a Task that is gone opens the list");
+  // two removals of one Task in the same second: the first the host sends is the newer
+  const same = lists([host({ tasks: [idle("t")], places: places({ removed: [gone("t", "b", "cancelled", 2), gone("t", "a", "old", 2)] }) })]);
+  eq(keys(same.done), [], "the newer removal wins a tie");
+  // a list that could not be read keeps the one before; null is a host without the limit
+  const kept = host({ places: places({ waiting: [wait("w", "rq")] }) });
+  const unread = applyRead(kept, parts({ places: no("locked") }));
+  eq([unread.places, unread.missing.map((m) => m.part)], [kept.places, ["places"]], "kept, and said");
+  eq(applyRead(kept, parts({ places: ok(null) })).places, null, "no limit of runs");
+  eq(hostLines(vi, [unread], { local: null })[0]?.text, "Máy này: đọc thiếu lệnh chờ", "AC158");
+  eq(stopAsk(vi, { title: "Sửa", host: "h1" }, "request").message, "“Sửa” trên h1.\nLệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên.", "AC151");
+}
+
 // ---- Việc that are stuck ----
 const card = (id: string, status: string, more: { blocked?: boolean; state?: string } = {}) =>
   ({
@@ -386,6 +535,7 @@ const board = {
   current: true,
   error: null,
   more: { done: true },
+  waiting: new Set<string>(),
 };
 const stuck = stuckRows(vi, board);
 eq(keys(stuck), ["viec-1", "viec-2"], "blocked or failed, not closed");
@@ -443,6 +593,8 @@ const COMMANDS = [
   "task_cancel",
   "wfrun_cancel",
   "plan_cancel",
+  "host_place_list",
+  "host_place_cancel",
 ];
 const LIBS = [
   "home",
@@ -459,6 +611,7 @@ const LIBS = [
   "attach",
   "teams",
   "toast",
+  "places",
 ];
 const NAMED: Record<string, string[]> = {
   "@/components/JobPanel": ["jobOfTab", "tabWait", "jobLabel"],
@@ -501,7 +654,7 @@ function breaks(file: string, source: string): string[] {
 for (const file of ["src/components/HomeView.tsx", "src/lib/useHome.ts", "src/lib/home.ts"])
   eq(breaks(file, readFileSync(file, "utf8") as string), [], `${file} keeps to the lists`);
 // each cancel stands once, in useHome.ts, and nowhere else in Home
-for (const cancel of ["task_cancel", "wfrun_cancel", "plan_cancel"])
+for (const cancel of ["task_cancel", "wfrun_cancel", "plan_cancel", "host_place_cancel"])
   eq(
     ["src/lib/useHome.ts", "src/components/HomeView.tsx", "src/lib/home.ts"].map(
       (file) => (readFileSync(file, "utf8") as string).split(`"${cancel}"`).length - 1,
@@ -511,6 +664,7 @@ for (const cancel of ["task_cancel", "wfrun_cancel", "plan_cancel"])
   );
 // the scan does fail on what it is for
 eq(breaks("x.tsx", 'invoke("wfrun_resume", a)').length, 1, "a command that starts");
+eq(breaks("x.tsx", 'invoke("host_place_limit", a)').length, 1, "a command that sets the limit");
 eq(breaks("x.tsx", 'invoke<Gate>("gate_decide", a)').length, 1, "a deciding command");
 eq(breaks("x.tsx", "invoke(name)").length, 1, "a command that is not a literal");
 eq(breaks("x.tsx", 'import { ApiQueue } from "@/components/ApiQueue";').length, 1, "a forbidden import");

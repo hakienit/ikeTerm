@@ -3718,4 +3718,27 @@ export const en: Record<string, string> = {
   "Cổng duyệt không cho chạy": "A gate does not allow the run",
   "Host không cho chạy nữa": "The host no longer allows the run",
   "Đã dừng mọi việc tự động": "All automatic work was stopped",
+  "Số lần chạy không giao diện cùng lúc": "Headless runs at once",
+  "Không giới hạn · đang chạy {going}": "No limit · {going} running",
+  "Đang chạy {going}/{limit}": "{going}/{limit} running",
+  "Lần chạy vượt giới hạn sẽ chờ chỗ. Terminal và tab Claude không tính. Hạ giới hạn không dừng lần chạy đang đi.":
+    "A run over the limit waits for a place. Terminals and Claude tabs do not count. Lowering the limit stops no run that is going.",
+  "Từ 1 đến 64": "From 1 to 64",
+  "Host này chưa có giới hạn lần chạy. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
+    "This host has no limit of runs yet. Stop its terminals and open ikeTerm again to use the new host.",
+  "Lượt giao đang chờ chỗ chạy, nhưng chưa chuyển được Việc sang Đang làm: {message}":
+    "The run waits for a place, but the Task could not be moved to In progress: {message}",
+  "Việc này đang có Lượt giao chờ chỗ chạy. Muốn giao lại thì hủy lệnh chờ ở Trang chủ.":
+    "This Task already has a run waiting for a place. To give it again, cancel the waiting start on Home.",
+  "Chờ chỗ chạy từ {time}": "Waiting for a place since {time}",
+  "từ {time}": "since {time}",
+  "Hủy lệnh chờ": "Cancel waiting start",
+  "Lệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên.": "The waiting start is dropped. The task stays as it is.",
+  "Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ": "It no longer waits: it has started or was dropped",
+  "bước tiếp chờ chỗ chạy": "next step waits for a place",
+  "{host}: đang chạy {going}/{limit} lần chạy không giao diện": "{host}: {going}/{limit} headless runs going",
+  "{host}: đang chạy {going} lần chạy không giao diện": "{host}: {going} headless runs going",
+  "lệnh chờ": "waiting starts",
+  "Không chạy": "Did not run",
+  "{n} lệnh chờ bị bỏ vì đã dừng mọi việc tự động": "{n} waiting starts dropped by the stop of automatic work",
 };

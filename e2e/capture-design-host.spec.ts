@@ -16,7 +16,8 @@ const runs = { hostWorkflows: true, wfWorkflows: [wf], wfRuns: [] } as Fake;
 const key = (publicKey: string, label: string, accepted: boolean) => ({ publicKey, label, accepted, addedAt: "2026-12-07T00:00:00Z" });
 
 async function agentSettings(page: Page, fake: Fake = {}) {
-  await bootApp(page, { ...runs, ...fake } as Fake);
+  // a host with the limit of runs: with none, the card shows the line of an old host
+  await bootApp(page, { ...runs, places: { local: { going: 0 } }, ...fake } as Fake);
   await page
     .getByRole("button", { name: t("Cài đặt"), exact: true })
     .first()
@@ -49,6 +50,12 @@ test("host.sandbox.on", async ({ page }) => {
   await agentSettings(page);
   await expect(page.getByRole("switch", { name: t("Sandbox") })).toBeChecked();
   await saveFrame(page, "host.sandbox.on", { "FR-H5": page.getByRole("textbox", { name: t("Domain được ra mạng") }) });
+});
+
+test("host.limit", async ({ page }) => {
+  await agentSettings(page, { places: { local: { limit: 2, going: 1 } } } as any);
+  await expect(page.getByTestId("run-limit")).toContainText("1/2");
+  await saveFrame(page, "host.limit", { "FR-H20": page.getByTestId("run-limit-input") });
 });
 
 test("host.sandbox.off-confirm", async ({ page }) => {
@@ -125,14 +132,18 @@ test("host.lifecycle.down", async ({ page }) => {
 });
 
 test("host.lifecycle.autostart-error", async ({ page }) => {
-  await bootApp(page, { hostAutostartError: "systemctl: no systemd here" } as any);
+  await bootApp(page, { hostAutostartError: "systemctl: no systemd here", places: { local: { going: 0 } } } as any);
   await page
     .getByRole("button", { name: t("Cài đặt"), exact: true })
     .first()
     .click();
   await page.getByRole("button", { name: "Agent", exact: true }).click();
   await page.getByRole("switch", { name: t("Host tự chạy khi đăng nhập") }).click();
-  await page.getByRole("button", { name: t("Lưu"), exact: true }).click();
+  // the save bar's "Lưu" is the form's submit; the run-limit row has one of its own
+  await page
+    .getByRole("button", { name: t("Lưu"), exact: true })
+    .and(page.locator("[type=submit]"))
+    .click();
   await saveFrame(page, "host.lifecycle.autostart-error", { "FR-H1": page.getByText(/systemctl: no systemd here/) });
 });
 

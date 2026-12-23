@@ -1317,9 +1317,12 @@ test.describe("route B: a workflow run (F2)", () => {
     await expect(dlg(page)).toHaveCount(0);
     // the status says "down": no cap either, but the old-host words would be false
     await setFake(page, { hostDown: "host chưa chạy" } as any);
-    d = await openFromMenu(page, "VIEC-22");
-    await expect(d.getByTestId("viec-give-no-cap")).toHaveCount(0);
+    d = await openFromMenu(page, "VIEC-22", false);
+    // the list of waits cannot be read with no host, so Giao is off (AC145); wait for the reads before the "nothing shows" lines
+    await expect(d.getByTestId("viec-give-unread")).toContainText("host chưa chạy");
+    await expect(confirm(page)).toBeDisabled();
     await expect(routeOpt(d, "wf-feature")).toBeDisabled();
+    await expect(d.getByTestId("viec-give-no-cap")).toHaveCount(0);
     await expect(d.getByText("Host đang chạy là bản cũ")).toHaveCount(0);
   });
 

@@ -74,7 +74,8 @@ export function newTaskArgs(title: string, prompt: string, cwd: string, set: Run
   const { permissions, limits, model } = settingsArgs(set);
   return {
     create: taskArgs({ title: title.trim(), prompt: prompt.trim(), cwd: cwd.trim() }, { delegation: false }),
-    run: (task: string) => runArgs(task, { runtime: "claude", mode: "headless", permissions, limits, model }),
+    // a start the owner pressed: a host with a limit of runs keeps it until there is a place
+    run: (task: string) => runArgs(task, { runtime: "claude", mode: "headless", permissions, limits, model, canWait: true }),
   };
 }
 

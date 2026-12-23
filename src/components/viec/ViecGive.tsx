@@ -14,7 +14,9 @@ import { SandboxWarning } from "@/components/SandboxGuard";
 import { GiveRoles, NoRoleLine } from "@/components/agents/GiveRoles";
 import { focusBack } from "@/components/viec/ViecDialogs";
 import { tr } from "@/lib/i18n";
+import { fenceNote, fillPlaces, noPlaces, waitingOf, waitsMessage, type Fenced } from "@/lib/places";
 import type { Task } from "@/lib/tasks";
+import { toast } from "@/lib/toast";
 import { itemDetail, itemGet, itemLink, itemMove, replaceOnDemand } from "@/lib/useViec";
 import { asHostError, canLinkTo, type ItemCard, type WorkItem } from "@/lib/viec";
 import type { MadeWorktree } from "@/lib/viecGive";
@@ -106,6 +108,12 @@ export function ViecGive({
   /** The number of the latest read: an older answer is dropped. */
   const readSeq = useRef(0);
   const [reading, setReading] = useState(false);
+  /** A Lượt giao of this Việc waits for a place (V3-5): it is not given a second time. */
+  const [waits, setWaits] = useState(false);
+  /** The host's words when the list of waits could not be read. */
+  const [listError, setListError] = useState<string | null>(null);
+  /** Whether the host keeps a list of waits; null until it answered. A host with none is not asked again. */
+  const hasList = useRef<boolean | null>(null);
   const newestNow = useRef(card.newest);
   newestNow.current = card.newest;
   /** What the owner picked as the route; null while nothing was picked (the default of the repo then holds). */
@@ -157,22 +165,35 @@ export function ViecGive({
 
   /**
    * One read of this Việc's card of its own (not the board's shared one): its newest Lượt giao is kept with the key of the board's copy at send time, and the
-   * board's copy on a "Cũ hơn" page is replaced. Only the latest read counts; an older one answers true and changes nothing (the latest decides `unread`).
+   * board's copy on a "Cũ hơn" page is replaced. The list of waits is read first. Only the latest read counts; an older one answers "older" and changes
+   * nothing (the latest decides `unread`). null: a read failed.
    */
-  async function readFresh(): Promise<boolean> {
+  async function readFresh(): Promise<(FreshNewest & { waits: boolean }) | "older" | null> {
     const seq = ++readSeq.current;
     const base = newestKey(newestNow.current);
     setReading(true);
+    let listed = false;
     try {
+      // the list before the Việc, never beside it: a start between the two reads then shows as waiting
+      const places = hasList.current === false ? null : await invoke<unknown>("host_place_list").then(fillPlaces, noPlaces);
+      listed = true;
+      if (seq !== readSeq.current) return "older";
+      hasList.current = places !== null;
+      setListError(null);
       const d = await itemDetail({ id: card.item.id });
-      if (seq !== readSeq.current) return true;
-      if (!d) return false;
-      setFresh({ newest: d.card.newest, base });
+      if (seq !== readSeq.current) return "older";
+      if (!d) return null;
+      const read = { newest: d.card.newest, base, waits: !!places?.waiting.some((w) => w.request && d.tasks.some((t) => t.id === w.task)) };
+      setFresh({ newest: read.newest, base });
+      setWaits(read.waits);
       replaceOnDemand(d.card);
       setUnread(false);
-      return true;
-    } catch {
-      return seq !== readSeq.current;
+      return read;
+    } catch (e) {
+      if (seq !== readSeq.current) return "older";
+      // the list's refusal is the host's words as text (`noPlaces`)
+      if (!listed) setListError(String(e));
+      return null;
     } finally {
       if (seq === readSeq.current) setReading(false);
     }
@@ -197,6 +218,7 @@ export function ViecGive({
     !busy &&
     !gave &&
     !going &&
+    !waits &&
     !unread &&
     fresh !== null &&
     hs !== undefined &&
@@ -205,6 +227,9 @@ export function ViecGive({
     set !== null &&
     !stale &&
     Object.keys(problems).length === 0;
+
+  // one refusal of both reads is shown once
+  const said = errors.filter((m) => !(unread && m === listError));
 
   async function give() {
     if (flight.current || !can || !item || !set) return;
@@ -217,6 +242,12 @@ export function ViecGive({
     try {
       const repo = item.repo;
       if (!KEY_RE.test(item.key) || !repo) return refuse(tr("Mã Việc không hợp lệ hoặc Việc chưa có repo: không giao được."));
+      // a host with a limit of runs: both reads once more before anything is sent, for a wait made since the dialog opened
+      if (hasList.current) {
+        const now = await readFresh();
+        if (!now) return setUnread(true);
+        if (now === "older" || now.waits || giveGoing(newestNow.current, now)) return;
+      }
       let cwd = repo;
       const again = reusableWorktree(madeRef.current, repo);
       if (folder === "worktree" && again) cwd = again;
@@ -232,6 +263,8 @@ export function ViecGive({
           return refuse(asHostError(e).message);
         }
       }
+      /** The host kept the start until there is a place. */
+      let waiting = false;
       if (byWorkflow) {
         // one call: the host checks the Việc, makes the run and links its root in that command; a refusal made nothing, so nothing is undone
         try {
@@ -276,7 +309,8 @@ export function ViecGive({
           return await undo(e);
         }
         try {
-          await invoke("execution_run", a.run(id));
+          // a start that waits is not a refusal: the Task stays, and the Việc moves as after a run
+          waiting = !!waitingOf(await invoke("execution_run", a.run(id)));
         } catch (e) {
           return await undo(e);
         }
@@ -296,9 +330,12 @@ export function ViecGive({
           await itemMove({ id: item.id, to: "doing", shownStatus: item.status, shownRev: item.rev });
           moved = true;
         } catch (e) {
+          const message = asHostError(e).message;
           warn = byWorkflow
-            ? tr("Đã bắt đầu quy trình, nhưng chưa chuyển được Việc sang Đang làm: {message}", { message: asHostError(e).message })
-            : tr("Đã tạo và chạy Lượt giao, nhưng chưa chuyển được Việc sang Đang làm: {message}", { message: asHostError(e).message });
+            ? tr("Đã bắt đầu quy trình, nhưng chưa chuyển được Việc sang Đang làm: {message}", { message })
+            : waiting
+              ? tr("Lượt giao đang chờ chỗ chạy, nhưng chưa chuyển được Việc sang Đang làm: {message}", { message })
+              : tr("Đã tạo và chạy Lượt giao, nhưng chưa chuyển được Việc sang Đang làm: {message}", { message });
         }
       }
       // what the owner changed in this dialog is kept for the next one; a give at the capped level writes nothing
@@ -314,10 +351,16 @@ export function ViecGive({
       // is stale, so the Việc's id is passed and its copy on a "Cũ hơn" page is dropped (the first pages follow their own poll)
       const unseen = !moved && !(await readFresh());
       after(moved || unseen ? item.id : undefined);
+      // the fence, for the words about a start that waits: read after the move, which must not wait for it
+      const sandbox = waiting ? await invoke<Fenced>("sandbox_get").catch(() => null) : null;
       if (warn) {
         setGave(true);
-        setErrors([warn]);
-      } else onClose();
+        const note = waiting ? fenceNote(tr, sandbox) : "";
+        setErrors(note ? [warn, note] : [warn]);
+      } else {
+        if (waiting) toast.info(waitsMessage(tr, { host: tr("Máy này"), key: item.key, sandbox }), { life: 10_000 });
+        onClose();
+      }
     } finally {
       flight.current = false;
       setBusy(false);
@@ -358,10 +401,18 @@ export function ViecGive({
             <AlertDescription>{tr("Việc này đang có lần chạy đang diễn ra: chưa giao thêm được cho tới khi nó xong.")}</AlertDescription>
           </Alert>
         )}
+        {waits && !going && (
+          <Alert variant="warning" data-testid="viec-give-waiting">
+            <AlertDescription>{tr("Việc này đang có Lượt giao chờ chỗ chạy. Muốn giao lại thì hủy lệnh chờ ở Trang chủ.")}</AlertDescription>
+          </Alert>
+        )}
         {unread && (
           <Alert variant="warning" data-testid="viec-give-unread">
             <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-              <span>{tr("Không đọc được trạng thái Việc: bấm Đọc lại trước khi giao lại")}</span>
+              <span className="grid min-w-0 gap-1 break-words">
+                <span>{tr("Không đọc được trạng thái Việc: bấm Đọc lại trước khi giao lại")}</span>
+                {listError && <span>{listError}</span>}
+              </span>
               <Button size="xs" variant="outline" disabled={busy || reading} onClick={() => void readFresh().then((ok) => !ok && setUnread(true))}>
                 {tr("Đọc lại")}
               </Button>
@@ -373,10 +424,10 @@ export function ViecGive({
             <AlertDescription>{tr("Việc này không còn giao được: trạng thái hoặc repo đã đổi.")}</AlertDescription>
           </Alert>
         )}
-        {errors.length > 0 && (
+        {said.length > 0 && (
           <Alert variant="error" role="alert" data-testid="viec-give-error">
             <AlertDescription className="grid gap-1 text-state-error">
-              {errors.map((m, i) => (
+              {said.map((m, i) => (
                 <span key={i} className="break-words">
                   {m}
                 </span>

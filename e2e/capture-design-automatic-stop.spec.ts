@@ -105,7 +105,7 @@ test("monitor.host.fence-void", async ({ page }) => {
 });
 
 test("host.sandbox.residual", async ({ page }) => {
-  await bootApp(page, { hostWorkflows: true, wfWorkflows: [wf], wfRuns: [], sandbox: { off: true } } as Fake);
+  await bootApp(page, { hostWorkflows: true, wfWorkflows: [wf], wfRuns: [], sandbox: { off: true }, places: { local: { going: 0 } } } as Fake);
   await page
     .getByRole("button", { name: t("Cài đặt"), exact: true })
     .first()

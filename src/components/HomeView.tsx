@@ -16,6 +16,7 @@ import {
   STOP_WORD,
   stopAsk,
   stuckRows,
+  waitingTasks,
   type AgentsTarget,
   type Fence,
   type HomeRow,
@@ -43,6 +44,13 @@ const FENCE: Record<Fence, { text: string; badge: "busy" | "waiting" | "outline"
   unknown: { text: "Chưa đọc được hàng rào", badge: "outline" },
 };
 
+const OUTCOME = {
+  ok: { text: "Xong", badge: "busy" },
+  failed: { text: "Lỗi", badge: "error" },
+  dropped: { text: "Không chạy", badge: "outline" },
+  waiting: { text: "Chờ chỗ chạy", badge: "outline" },
+} as const;
+
 /** The keys of the rows whose stop button is off, and what a press does. */
 type Stopping = { off: ReadonlySet<string>; press: (row: HomeRow) => void };
 
@@ -60,7 +68,7 @@ function Row({ row, now, onOpen, stop }: { row: HomeRow; now: number; onOpen: (r
           {row.title}
         </p>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          {row.outcome && <Badge variant={row.outcome === "ok" ? "busy" : "error"}>{row.outcome === "ok" ? tr("Xong") : tr("Lỗi")}</Badge>}
+          {row.outcome && <Badge variant={OUTCOME[row.outcome].badge}>{tr(OUTCOME[row.outcome].text)}</Badge>}
           {row.fence && <Badge variant={FENCE[row.fence].badge}>{tr(FENCE[row.fence].text)}</Badge>}
           {row.host && <span>{row.host}</span>}
           {row.folder && (
@@ -155,7 +163,7 @@ function Section({
         </Card>
       )}
       {notes.map((n) => (
-        <p key={n} className="px-2 pt-2 pb-0.5 text-xs text-muted-foreground">
+        <p key={n} className="px-2 pt-2 pb-0.5 text-xs break-words text-muted-foreground">
           {n}
         </p>
       ))}
@@ -168,7 +176,17 @@ const STUCK = { id: "home-stuck", dot: "bg-state-error" };
 const NO_CARDS: ItemCard[] = [];
 
 /** Mounted only for a host with Việc: the board's own store and period, for Chờ xếp and the three open statuses. Its cards go up too: a row says which Việc it works on. */
-function Stuck({ now, onOpen, onCards }: { now: number; onOpen: (row: HomeRow) => void; onCards: (cards: ItemCard[]) => void }) {
+function Stuck({
+  now,
+  onOpen,
+  onCards,
+  waiting,
+}: {
+  now: number;
+  onOpen: (row: HomeRow) => void;
+  onCards: (cards: ItemCard[]) => void;
+  waiting: ReadonlySet<string>;
+}) {
   // the view must be this one: the default board view leaves Chờ xếp out
   const board = useViecBoard({ mode: "backlog", backlogOn: false, cancelledOn: false, listStatus: "open" });
   const cards = board.current ? board.cards : NO_CARDS;
@@ -176,7 +194,16 @@ function Stuck({ now, onOpen, onCards }: { now: number; onOpen: (row: HomeRow) =
     onCards(cards);
     return () => onCards(NO_CARDS);
   }, [cards, onCards]);
-  return <Section {...STUCK} title={tr("Việc bị kẹt")} empty={tr("Không có Việc nào bị kẹt")} section={stuckRows(tr, board)} now={now} onOpen={onOpen} />;
+  return (
+    <Section
+      {...STUCK}
+      title={tr("Việc bị kẹt")}
+      empty={tr("Không có Việc nào bị kẹt")}
+      section={stuckRows(tr, { ...board, waiting })}
+      now={now}
+      onOpen={onOpen}
+    />
+  );
 }
 
 export function HomeView({
@@ -337,6 +364,7 @@ export function HomeView({
     try {
       const got = await cancel(stop);
       if (got === "ended") toast.info(tr("Task đã kết thúc, không hủy"));
+      else if (got === "gone") toast.info(tr("Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ"));
       else if (got === "off") toast.info(tr("{name}: chưa nối", { name: oneLine(host) }));
     } catch (e) {
       toast.error(tr("Không dừng được {title}: {why}", { title: oneLine(title), why: oneLine(String(e), Infinity) }));
@@ -371,7 +399,7 @@ export function HomeView({
             stop={{ off, press: (row) => void press(row) }}
           />
           {caps === "ready" || caps === "notReady" ? (
-            <Stuck {...shared} onCards={setCards} />
+            <Stuck {...shared} onCards={setCards} waiting={waitingTasks(hosts[0])} />
           ) : (
             <Section
               {...STUCK}

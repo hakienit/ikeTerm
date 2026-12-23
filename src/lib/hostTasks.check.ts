@@ -92,6 +92,7 @@ eq(
     mode: "headless",
     permissions: { allow: ["Read", "Grep", "Glob"], deny: ["Bash", "Edit", "Write", "NotebookEdit"] },
     limits: { maxTurns: 25, maxSeconds: 600 },
+    canWait: true,
   },
   "execution_run args",
 );
@@ -104,6 +105,7 @@ eq(
     permissions: { mode: "acceptEdits", deny: ["Bash"] },
     limits: { maxTurns: 5, maxSeconds: 600 },
     model: "haiku",
+    canWait: true,
   },
   "rerun",
 );

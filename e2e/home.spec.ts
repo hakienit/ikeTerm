@@ -844,7 +844,8 @@ test("AC27: a host that never answers, a slow one and a failing one do not hold 
   await expect(row(page, "task-slow-tk-slow")).toHaveCount(0);
 
   // the next periods still read the others, and the mute one is not asked again while its read is out
-  const asked = async () => (await callsTo(page, "task_list")).filter((c) => c.args.hostId === "mute").length;
+  // each round reads the list of waits first (4E.9, D2): that is the read that stays out
+  const asked = async () => (await callsTo(page, "host_place_list")).filter((c) => c.args?.hostId === "mute").length;
   const before = await asked();
   expect(before).toBeGreaterThan(0);
   await setFake(page, { wfGates: [gate("gt-new", "tk-here")] });
@@ -2382,3 +2383,247 @@ for (const width of [1280, 700]) {
       .toEqual({ sideways: false, past: [] });
   });
 }
+
+// ---- V3-5: what waits for a place, and what was dropped (docs/v3-home-operations-spec.md 4E, AC148 to AC162)
+
+const waitFor = (taskId: string, request: string, minutes = 5, over: Record<string, unknown> = {}) => ({
+  task: taskId,
+  request,
+  askedAt: ago(minutes),
+  ...over,
+});
+const places = (over: Record<string, unknown> = {}) => ({ limit: 2, going: 2, waiting: [], removed: [], ...over });
+const waitBtn = (page: Page, id: string) => row(page, id).getByRole("button", { name: /^Hủy lệnh chờ: / });
+const listReads = async (page: Page, from: number, host: string) =>
+  (await since(page, from, "host_place_list")).filter((c) => (c.args?.hostId ?? "local") === host).length;
+const DROP_LINE = "Lệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên.";
+const GONE = "Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ";
+
+/** One Task running and one waiting on this machine, one waiting on `h1` with the same request id. */
+const queued = (over: Record<string, unknown> = {}) =>
+  world({
+    hosts: [H1],
+    hostTasks: [live("tk-run", "Đang chạy đó"), task("tk-w", "Chờ ở máy này", { observed: "failed", updatedAt: ago(30) })],
+    places: {
+      local: places({ waiting: [waitFor("tk-w", "rq-1", 5)] }),
+      h1: places({ limit: 1, going: 1, waiting: [waitFor("tk-w", "rq-1", 20)] }),
+    },
+    remote: { h1: onHost({ tasks: [task("tk-w", "Chờ ở máy build", { observed: "new" })] }) },
+    ...over,
+  });
+
+test("AC148, AC150: a waiting start is a row of Đang chạy after the running ones, oldest first, and of no other section; a line says how full each host is", async ({
+  page,
+}) => {
+  await start(page, queued());
+  const running = section(page, "running");
+  // the badge says it, once: no note repeats it
+  await expect(row(page, "wait-local-rq-1").locator('[data-slot="badge"]', { hasText: "Chờ chỗ chạy" })).toHaveCount(1);
+  await expect(row(page, "wait-local-rq-1").getByText("Chờ chỗ chạy")).toHaveCount(1);
+  await expect(row(page, "wait-local-rq-1")).toContainText("Chờ ở máy này");
+  await expect(row(page, "wait-local-rq-1")).toContainText("Máy này");
+  await expect(row(page, "wait-h1-rq-1")).toContainText("build-01");
+  await expect.poll(() => rowIds(running)).toEqual(["task-local-tk-run", "wait-h1-rq-1", "wait-local-rq-1"]);
+  await expect(openButton(row(page, "wait-local-rq-1"))).toBeVisible();
+  // its Task failed before: it waits again, so it is neither finished nor a Việc that is stuck
+  await expect(row(page, "task-local-tk-w")).toHaveCount(0);
+  await expect(running).toContainText("Máy này: đang chạy 2/2 lần chạy không giao diện");
+  await expect(running).toContainText("build-01: đang chạy 1/1 lần chạy không giao diện");
+});
+
+test("AC148, AC150: a waiting Task that was not read shows its id, and with no limit set the line says only what goes", async ({ page }) => {
+  await start(page, world({ places: { local: { going: 3, waiting: [waitFor("tk-unread", "rq-9")], removed: [] } } }));
+  await expect(row(page, "wait-local-rq-9")).toContainText("tk-unread");
+  await expect(section(page, "running")).toContainText("Máy này: đang chạy 3 lần chạy không giao diện");
+});
+
+test("AC149: a run and a Plan whose next step waits say so, and the step has no row", async ({ page }) => {
+  await start(
+    page,
+    world({
+      wfRuns: [run("wr-a", "Lần chạy A")],
+      plans: { local: [plan("pl-a", "tk-pl", "running")] },
+      hostTasks: [task("tk-pl", "Kế hoạch A"), live("tk-root-wr-a", "Gốc")],
+      places: {
+        local: places({
+          waiting: [
+            { task: "tk-step-run", run: "wr-a", askedAt: ago(3) },
+            { task: "tk-step-plan", plan: "pl-a", askedAt: ago(2) },
+          ],
+        }),
+      },
+    }),
+  );
+  await expect(row(page, "run-local-wr-a")).toContainText("bước tiếp chờ chỗ chạy");
+  await expect(row(page, "plan-local-pl-a")).toContainText("bước tiếp chờ chỗ chạy");
+  await expect.poll(() => rowIds(section(page, "running"))).toHaveLength(2);
+  await expect(section(page, "running")).toContainText("Máy này: đang chạy 2/2 lần chạy không giao diện");
+});
+
+test("AC151, AC160: Hủy lệnh chờ is a waiting row's one stop; it asks by title and host, sends nothing on no, and one cancel with that host on yes", async ({
+  page,
+}) => {
+  await start(page, queued());
+  await expect(waitBtn(page, "wait-h1-rq-1")).toBeVisible();
+  await expect(stopBtn(page, "wait-h1-rq-1")).toHaveCount(1);
+  const from = await mark(page);
+  for (const close of ["Không", "Enter", "Escape"]) {
+    await waitBtn(page, "wait-h1-rq-1").click();
+    await expect(page.getByRole("dialog", { name: "Hủy lệnh chờ" })).toBeVisible();
+    expect(await question(page).locator('[data-slot="dialog-description"]').textContent()).toBe(`“Chờ ở máy build” trên build-01.\n${DROP_LINE}`);
+    await expect(question(page).getByRole("button")).toHaveText(["Không", "Hủy lệnh chờ"]);
+    if (close === "Không") await answer(page, "Không").click();
+    else await page.keyboard.press(close);
+    await expect(question(page), close).toHaveCount(0);
+  }
+  expect(await since(page, from, /^(host_place_cancel|task_cancel)$/)).toEqual([]);
+
+  // with the keyboard: reached, pressed, confirmed
+  await waitBtn(page, "wait-h1-rq-1").focus();
+  await page.keyboard.press("Enter");
+  await expect(question(page)).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(answer(page, "Hủy lệnh chờ")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row(page, "wait-h1-rq-1")).toHaveCount(0);
+  expect((await since(page, from, /^(host_place_cancel|task_cancel)$/)).map((c) => [c.cmd, c.args])).toEqual([
+    ["host_place_cancel", { hostId: "h1", id: "rq-1" }],
+  ]);
+  // the same id on this machine is another request
+  await expect(row(page, "wait-local-rq-1")).toBeVisible();
+});
+
+test("AC151: the button of a wait is off until its cancel has answered", async ({ page }) => {
+  await start(page, queued());
+  await expect(waitBtn(page, "wait-local-rq-1")).toBeEnabled();
+  await freeze(page);
+  await setFake(page, { hostFault: { local: { host_place_cancel: { delayMs: 3_000 } } } } as unknown as Fake);
+  const from = await mark(page);
+  await waitBtn(page, "wait-local-rq-1").click();
+  await answer(page, "Hủy lệnh chờ").click();
+  await expect(waitBtn(page, "wait-local-rq-1")).toBeDisabled();
+  await page.clock.runFor(3_500);
+  await expect(row(page, "wait-local-rq-1")).toHaveCount(0);
+  expect(await since(page, from, "host_place_cancel")).toHaveLength(1);
+});
+
+test("AC152: a wait that is over says so, another refusal shows the host's words, and a host that is gone gets nothing", async ({ page }) => {
+  await start(page, queued());
+  await expect(waitBtn(page, "wait-local-rq-1")).toBeVisible();
+  const yes = async (id: string) => {
+    await waitBtn(page, id).click();
+    await answer(page, "Hủy lệnh chờ").click();
+  };
+  await setFake(page, { hostFault: { local: { host_place_cancel: { error: { code: "forbidden", message: "host không cho" } } } } } as unknown as Fake);
+  await yes("wait-local-rq-1");
+  await expect(page.getByText("host không cho")).toBeVisible();
+  await expect(page.getByText("[object Object]")).toHaveCount(0);
+  await setFake(page, {
+    hostFault: { local: { host_place_cancel: { error: { code: "not_found", message: "không có lần chạy đang chờ này" } } } },
+  } as unknown as Fake);
+  await yes("wait-local-rq-1");
+  await expect(page.getByText(GONE)).toBeVisible();
+
+  // the question is open when the host goes
+  await waitBtn(page, "wait-h1-rq-1").click();
+  const from = await mark(page);
+  await setFake(page, { hostFault: { local: { hosts_connected: { error: "không hỏi được" } } } } as unknown as Fake);
+  await answer(page, "Hủy lệnh chờ").click();
+  await expect(page.getByText(/build-01: chưa nối|không hỏi được/).first()).toBeVisible();
+  expect(await since(page, from, /^(host_place_cancel|host_connect)$/)).toEqual([]);
+});
+
+test("AC154: a dropped start is a row of Vừa xong marked Không chạy with the Task and the reason; one the owner cancelled is not", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hostTasks: [task("tk-old", "Chờ quá lâu", { observed: "new" }), task("tk-mine", "Tôi đã hủy", { observed: "new" })],
+      places: {
+        local: places({
+          removed: [
+            { request: "rq-2", task: "tk-mine", askedAt: ago(60), removedAt: ago(1), reason: "cancelled" },
+            { request: "rq-1", task: "tk-old", askedAt: ago(60), removedAt: ago(2), reason: "old" },
+          ],
+        }),
+      },
+    }),
+  );
+  const dropped = row(page, "removed-local-rq-1");
+  await expect(section(page, "done").getByTestId("home-row-removed-local-rq-1")).toBeVisible();
+  await expect(dropped).toContainText("Không chạy");
+  await expect(dropped).toContainText("Chờ quá lâu");
+  await expect(dropped).toContainText("Đã chờ quá 24 giờ");
+  await expect(row(page, "removed-local-rq-2")).toHaveCount(0);
+});
+
+test("AC157: a host without the limit adds no row and no error, and is asked for the list no more while Home is shown", async ({ page }) => {
+  await boot(page, world({ hostTasks: [live("tk-run", "Đang chạy đó")] }));
+  const from = await mark(page);
+  await openHome(page);
+  await expect(row(page, "task-local-tk-run")).toBeVisible();
+  await page.clock.runFor(35_000);
+  expect(await listReads(page, from, "local")).toBeLessThanOrEqual(1);
+  await expect(home(page)).not.toContainText("chỗ chạy");
+  await expect(home(page)).not.toContainText("đọc thiếu");
+  await expect(home(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("AC158: a list read that fails keeps the rows read before and says so, and a host that is not connected is not read", async ({ page }) => {
+  await start(page, queued());
+  await expect(row(page, "wait-local-rq-1")).toBeVisible();
+  await setFake(page, { hostFault: { local: { host_place_list: { error: { code: "internal", message: "database is locked" } } } } } as unknown as Fake);
+  await tick(page);
+  await expect(home(page)).toContainText("Máy này: đọc thiếu lệnh chờ");
+  await expect(home(page)).toContainText("database is locked");
+  await expect(home(page)).not.toContainText("[object Object]");
+  await expect(row(page, "wait-local-rq-1")).toBeVisible();
+
+  // h1 is read while it is connected, so that none after it is gone says something
+  expect(await listReads(page, 0, "h1")).toBeGreaterThan(0);
+  await setFake(page, { hostConn: { h1: { state: "disconnected" } } } as unknown as Fake);
+  await tick(page);
+  await expect(hostLine(page, "h1")).toContainText("chưa nối");
+  const from = await mark(page);
+  await page.clock.runFor(35_000);
+  expect(await listReads(page, from, "h1")).toBe(0);
+  expect(await since(page, from, "host_connect")).toEqual([]);
+});
+
+test("AC159: Home reads each host's list at most once in 10 s, and not again while one is unanswered", async ({ page }) => {
+  await boot(page, queued());
+  await openHome(page);
+  await expect(row(page, "wait-h1-rq-1")).toBeVisible();
+  await freeze(page);
+  const from = await mark(page);
+  await page.clock.runFor(30_000);
+  for (const host of ["local", "h1"]) expect(await listReads(page, from, host), host).toBeLessThanOrEqual(3);
+  await setFake(page, { hostFault: { local: { host_place_list: { never: true } } } } as unknown as Fake);
+  const stuck = await mark(page);
+  await page.clock.runFor(60_000);
+  expect(await listReads(page, stuck, "local")).toBeLessThanOrEqual(1);
+});
+
+test("AC161: in English the waiting row, its question and the dropped row are English", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  await boot(
+    page,
+    world({
+      hostTasks: [task("tk-w", "Waits", { observed: "new" }), task("tk-d", "Dropped", { observed: "new" })],
+      places: {
+        local: places({
+          waiting: [waitFor("tk-w", "rq-1")],
+          removed: [{ request: "rq-0", task: "tk-d", askedAt: ago(60), removedAt: ago(2), reason: "fence" }],
+        }),
+      },
+    }),
+  );
+  await page.getByRole("group", { name: "View" }).first().getByRole("button", { name: "Home", exact: true }).click();
+  await expect(row(page, "wait-local-rq-1")).toContainText("Waiting for a place");
+  await expect(row(page, "removed-local-rq-0")).toContainText("The host has no fence");
+  await expect(home(page)).toContainText("2/2");
+  await expect(home(page)).not.toContainText("chỗ chạy");
+  await row(page, "wait-local-rq-1")
+    .getByRole("button", { name: /^Cancel waiting start: / })
+    .click();
+  await expect(question(page)).toContainText("The waiting start is dropped. The task stays as it is.");
+});

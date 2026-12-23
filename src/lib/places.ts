@@ -8,7 +8,8 @@ import { asHostError } from "./viec.ts";
 export type PlaceWaiting = { task: string; request?: string; run?: string; plan?: string; askedAt: string };
 export type PlaceRemoved = { request: string; task: string; askedAt: string; removedAt: string; reason: string };
 export type Places = { limit?: number; going: number; waiting: PlaceWaiting[]; removed: PlaceRemoved[] };
-type Fenced = { off: boolean; onlyFenced?: boolean | null; missing?: string | null } | null;
+/** What `sandbox_get` says of the fence; null: not read. */
+export type Fenced = { off: boolean; onlyFenced?: boolean | null; missing?: string | null } | null;
 
 const rec = (x: unknown): Record<string, unknown> => (x && typeof x === "object" ? (x as Record<string, unknown>) : {});
 const str = (x: unknown): string => (typeof x === "string" ? x : "");
@@ -47,6 +48,9 @@ export function noPlaces(e: unknown): null {
 
 /** The host's words of a refusal. */
 export const placeError = (e: unknown): string => asHostError(e).message;
+
+/** A cancel the host answered with "no such wait": the request has started or was dropped. */
+export const placeGone = (e: unknown): boolean => asHostError(e).code === "not_found";
 
 /** The answer of execution_run: what waits, or null when a run was made. */
 export function waitingOf(answer: unknown): PlaceWaiting | null {

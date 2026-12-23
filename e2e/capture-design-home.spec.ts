@@ -133,6 +133,27 @@ test("agents.home.stop", async ({ page }) => {
   await saveFrame(page, "agents.home.stop", { H8: page.locator("[data-confirm]") });
 });
 
+// flow H9: a start that waits for a place, and one that was dropped
+test("agents.home.waiting", async ({ page }) => {
+  const home = await open(page, {
+    hostTasks: [
+      task("tk-r", "Write the tests", { observed: "running" }),
+      task("tk-w", "Update the changelog", { observed: "new" }),
+      task("tk-d", "Clean old logs", { observed: "new" }),
+    ],
+    places: {
+      local: {
+        limit: 1,
+        going: 1,
+        waiting: [{ task: "tk-w", request: "rq-1", askedAt: ago(5) }],
+        removed: [{ request: "rq-0", task: "tk-d", askedAt: ago(60), removedAt: ago(2), reason: "fence" }],
+      },
+    },
+  });
+  await expect(home.getByTestId("home-row-removed-local-rq-0")).toBeVisible();
+  await saveFrame(page, "agents.home.waiting", { H9: home.getByTestId("home-row-wait-local-rq-1") });
+});
+
 test("agents.home.hosts", async ({ page }) => {
   const home = await open(page, {
     hosts: [host("h1", "build-01"), host("h2", "lab-02"), host("h3", "spare-03")],

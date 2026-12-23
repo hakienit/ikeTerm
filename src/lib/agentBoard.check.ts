@@ -595,8 +595,12 @@ const MOUNTS: Record<string, Pins> = {
       task_create: 1,
       task_cancel: 1,
       execution_run: 1,
+      host_place_list: 1,
+      sandbox_get: 1,
     },
     imports: [
+      "@/lib/places",
+      "@/lib/toast",
       "@/components/RunSettingsFields",
       "@/components/SandboxGuard",
       "@/components/ui/alert",
