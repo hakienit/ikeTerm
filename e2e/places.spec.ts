@@ -346,8 +346,13 @@ for (const how of ["answered", "failed"] as const)
     await page.clock.runFor(31_000);
     await expect(view(page).getByTestId("task-tk-w")).toBeVisible();
     await expect(view(page)).not.toContainText("Đang đọc…");
-    if (how === "failed") await expect(view(page)).toContainText("database is locked");
-    else await expect(view(page).getByTestId("task-tk-w")).toContainText("Chờ chỗ chạy");
+    if (how === "failed") {
+      // a failed list read shows nothing (4E.9): no host words, no waits, and the Task can be run; the host then refuses as in AC144
+      await openTask(page, "tk-w");
+      await expect(run(page, "Chạy")).toBeVisible();
+      await expect(page.getByText("database is locked")).toHaveCount(0);
+      await expect(view(page)).not.toContainText("Chờ chỗ chạy");
+    } else await expect(view(page).getByTestId("task-tk-w")).toContainText("Chờ chỗ chạy");
   });
 
 test("AC147: a push that comes before the Tasks are there is not lost: they are read once more and the row says it runs", async ({ page }) => {
