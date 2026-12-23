@@ -42,8 +42,8 @@ export default defineConfig({
         }
       : undefined,
     watch: {
-      // 3. Vite should not watch src-tauri.
-      ignored: ["**/src-tauri/**"],
+      // 3. Vite should not watch src-tauri. Nor docs: Tailwind scans them, so writing a spec would reload the page under a running test.
+      ignored: ["**/src-tauri/**", "**/docs/**"],
     },
   },
 });
