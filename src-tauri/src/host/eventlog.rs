@@ -112,11 +112,13 @@ impl EventLog {
     /// `open` for a host whose stable id is `host_uid`.
     pub fn open_for(dir: &Path, host: u32, host_uid: &str) -> std::io::Result<Arc<EventLog>> {
         let log = Self::open_with_uid(dir, host, host_uid, Limits::default(), Box::new(Local::now))?;
-        let l = log.clone();
+        // weak, so a log dropped without `close` does not stay, with its thread and its file, until the process ends
+        let held = Arc::downgrade(&log);
         std::thread::spawn(move || {
             let mut since_sync = 0;
-            while !l.stop.load(Ordering::Relaxed) {
+            loop {
                 std::thread::sleep(Duration::from_millis(100));
+                let Some(l) = held.upgrade().filter(|l| !l.stop.load(Ordering::Relaxed)) else { break };
                 since_sync += 1;
                 if since_sync >= 10 {
                     since_sync = 0;
@@ -447,6 +449,21 @@ mod tests {
         assert_eq!(log.tail(0, 10).len(), 1, "the failed kind wrote nothing, and used no `seq`");
         log.fail_kind_for_tests(None);
         assert!(log.append_id(None, "a.bad", json!({}), None, None).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_log_that_nobody_holds_is_gone_though_it_was_never_closed() {
+        let d = dir("dropped");
+        let log = EventLog::open(&d, 1).unwrap();
+        log.append(None, "a.first", json!({})).unwrap();
+        let held = Arc::downgrade(&log);
+        drop(log);
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while held.upgrade().is_some() {
+            assert!(std::time::Instant::now() < end, "the sync thread still holds the log");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }
