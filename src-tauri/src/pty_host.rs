@@ -2461,6 +2461,14 @@ pub fn repo_main_worktree(path: String) -> Option<String> {
     crate::host::repoid::repo_key(&path)
 }
 
+/// The repo id of a folder of this machine, the one a Việc of that repo shows (V3-2, D5). The guards of `approved_folder` come first, and a refused
+/// path gets the same `None` as a folder outside any repo, with no reason. No host id, no log line, and neither the path nor the URL in the answer.
+#[tauri::command(async)]
+pub fn repo_id_of_folder(path: String) -> Option<String> {
+    let folder = crate::host::repoid::approved_folder(&path)?;
+    crate::host::repoid::repo_id(std::path::Path::new(&folder))
+}
+
 #[tauri::command(async)]
 pub fn host_audit_list(link: State<HostLink>, host_id: Option<String>, args: crate::host_proto::audit::AuditList) -> Result<crate::host_proto::audit::AuditListOk, HostError> {
     local(&link, host_id.as_deref())?.audit_list(args)
@@ -3879,6 +3887,104 @@ mod tests {
         for bad in ["relative/path", "", "/tmp/a\nb", long.as_str()] {
             assert_eq!(repo_main_worktree(bad.to_string()), None, "{bad:?}");
         }
+    }
+
+    /// git with no config of this machine.
+    fn git(at: &std::path::Path, args: &[&str]) {
+        let out = std::process::Command::new("git").current_dir(at).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    }
+
+    /// V3-2 (AC57, AC59, AC61): the id of a repo, of its subfolder and of a linked worktree is the one a Việc of that repo shows; a token in the
+    /// `origin` URL is not in the answer.
+    #[test]
+    fn a_repo_its_subfolder_and_its_worktree_give_the_repo_id_a_viec_shows() {
+        let d = dir("repoid-ok");
+        let main = d.join("main");
+        std::fs::create_dir_all(main.join("sub")).unwrap();
+        git(&main, &["init", "-q"]);
+        git(&main, &["remote", "add", "origin", "https://user:CANARY@h/o/r.git"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        let linked = d.join("linked");
+        git(&main, &["worktree", "add", "-q", "-b", "w", linked.to_str().unwrap()]);
+        let want = crate::host::repoid::repo_id(&main).unwrap();
+        for folder in [main.clone(), main.join("sub"), linked] {
+            let id = repo_id_of_folder(folder.to_str().unwrap().to_string());
+            assert_eq!(id.as_deref(), Some(want.as_str()), "{folder:?}");
+        }
+        assert!(want.len() == 32 && want.bytes().all(|b| b.is_ascii_hexdigit()), "the id alone: {want}");
+        assert!(include_str!("lib.rs").contains("pty_host::repo_id_of_folder,"), "the page cannot call it");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V3-2 (AC58): a refused path gives no id and no reason. Most rows name a real repo, so a read without the guards would answer one.
+    #[test]
+    fn a_path_that_is_refused_has_no_repo_id() {
+        let d = dir("repoid-no");
+        let main = d.join("main");
+        std::fs::create_dir_all(main.join("sub")).unwrap();
+        std::fs::create_dir_all(main.join(".git")).unwrap();
+        std::fs::write(main.join(".git").join("config"), "").unwrap();
+        std::fs::write(main.join("file.txt"), "x").unwrap();
+        std::fs::create_dir_all(d.join("plain")).unwrap();
+        let repo = main.to_str().unwrap();
+        let mut bad: Vec<String> = vec![
+            String::new(),
+            "src".into(), // relative, and a folder of this repo: the tests run in `src-tauri`
+            format!("{repo}/sub/.."),
+            format!("/{repo}"), // `//...` is a network spelling, and on unix the same folder
+            r"\\server\share".into(),
+            "//server/share".into(),
+            r"\\?\UNC\server\share".into(),
+            format!("{repo}{}", "/.".repeat(crate::host::store::PATH_MAX / 2 + 1)),
+            format!("{repo}/missing"),
+            format!("{repo}/file.txt"),
+            d.join("plain").to_str().unwrap().into(),
+        ];
+        // Windows takes no control character in a name
+        if cfg!(unix) {
+            std::fs::create_dir_all(main.join("a\nb")).unwrap();
+            bad.push(format!("{repo}/a\nb"));
+        }
+        assert!(repo_id_of_folder(repo.to_string()).is_some(), "the repo itself has an id");
+        let answered: Vec<&String> = bad.iter().filter(|p| repo_id_of_folder(p.to_string()).is_some()).collect();
+        assert!(answered.is_empty(), "{answered:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V3-2 (AC60): a program named by the config of the repo is not started.
+    #[test]
+    fn the_repo_id_read_starts_no_program_of_the_repo() {
+        let d = dir("repoid-run");
+        let main = d.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        git(&main, &["init", "-q"]);
+        let (marker, script) = (d.join("marker"), d.join("hook.sh"));
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        git(&main, &["config", "core.fsmonitor", script.to_str().unwrap()]);
+        assert!(repo_id_of_folder(main.to_str().unwrap().to_string()).is_some());
+        assert!(!marker.exists(), "nothing was run");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V3-2 (AC65): `C:\...` and `\\?\C:\...` of one repo give one id.
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_path_and_its_verbatim_spelling_give_one_repo_id() {
+        let d = dir("repoid-win");
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::write(d.join(".git").join("config"), "").unwrap();
+        let verbatim = std::fs::canonicalize(&d).unwrap().to_str().unwrap().to_string();
+        let plain = verbatim.strip_prefix(r"\\?\").unwrap().to_string();
+        let id = repo_id_of_folder(plain);
+        assert!(id.is_some());
+        assert_eq!(repo_id_of_folder(verbatim), id);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// V2-2 (AC67, AC64): the three agent definition forwards. Against a host that lists `agent_defs` each sends one frame under its wire name

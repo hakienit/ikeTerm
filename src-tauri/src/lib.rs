@@ -405,6 +405,7 @@ pub fn run() {
             pty_host::host_workflow_use_save,
             pty_host::host_workflow_use_delete,
             pty_host::repo_main_worktree,
+            pty_host::repo_id_of_folder,
             pty_host::host_audit_list,
             pty_host::host_audit_verify,
             pty_host::sandbox_get,
