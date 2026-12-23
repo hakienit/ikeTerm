@@ -537,7 +537,10 @@ Manual, in the QA round:
 V3-2b (AC68 and AC69 if Q6 = a):
 
 - **AC68.** The repo picker also lists the sidebar's repos that have a repo id, by name and path; no Việc is read before the picker is opened. The sidebar's repos are read once, and before that only when a record on screen holds a repo id with no name, so that a saved sidebar repo shows its name (changed after the code review, 2026-12-23: Q6 (a) was chosen because sidebar repos keep their names). A repo known only from a chosen folder or a Việc shows its id until the picker is opened. One Playwright test for each half.
-- **AC69.** "Chọn thư mục…" adds the chosen folder's repo, picked. A folder outside a repo shows "Thư mục này không nằm trong một repo git." and adds nothing; cancelling changes nothing. One Playwright test.
+- **AC69.** "Chọn thư mục…" adds the chosen folder's repo, picked. A folder outside a repo shows "Thư mục này không nằm trong một repo git." and adds nothing; cancelling changes nothing. One Playwright test. As built (EM, on the PM's delegation, 2026-12-23), one test each:
+  - A subfolder or a worktree gives the line of its main repo, and adds nothing twice.
+  - Of two clones of one origin, the chosen folder gives the name and the path.
+  - The answer is applied to what is picked when it comes, not to what was picked at the click. After "Dùng bản trên host" it is added to the host's repos; it is visible and not saved yet.
 - **AC70.** With `item_assignee` false in `host_status`, the assignee field is the text field from the first time it is opened. One Playwright test.
 
 ### 4B.5 Cost and versions

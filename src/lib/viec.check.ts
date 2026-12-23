@@ -21,6 +21,7 @@ import {
   rememberAfter,
   runCost,
   titleProblem,
+  noTypedAssignee,
   typedOffAfter,
   wordOf,
   type Caps,
@@ -426,6 +427,16 @@ eq(labelsFrom("", ["a"]), [], "emptied");
   eq(typedOffAfter(true, { kind: "gen" }), false, "a new generation clears the mark");
   eq(typedOffAfter(false, { kind: "gen" }), false, "a new generation with no mark stays clear");
   eq(typedOffAfter(false, { kind: "caps", prev: "none", next: "ready" }), false, "no mark stays clear");
+}
+
+// V3-2b AC70: `itemAssignee` of host_status turns the picker off before any typed write
+{
+  eq(noTypedAssignee(false, false), true, "the host lists no item_assignee: the text field from the first time");
+  eq(noTypedAssignee(true, false), false, "the host lists it");
+  eq(noTypedAssignee(null, false), false, "no host: unknown");
+  eq(noTypedAssignee(undefined, false), false, "an older app build: unknown");
+  eq(noTypedAssignee(true, true), true, "a refused typed write still counts");
+  eq(noTypedAssignee(undefined, true), true, "and with the flag unknown");
 }
 
 // V2-7 AC245: the typed assignee is sent as one writer

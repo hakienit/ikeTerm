@@ -15,8 +15,8 @@ import { PartGate, TextBox, sub } from "@/components/settings/OrgBits";
 import { RepoPick } from "@/components/settings/RepoPick";
 import { TargetItems } from "@/components/settings/TargetItems";
 import { tr } from "@/lib/i18n";
-import { deleteArgs, repoChoices } from "@/lib/teams";
-import { useKeptRow, useRecordDraft, useRepoWorkflowNames, type OrgApi } from "@/lib/useOrg";
+import { deleteArgs } from "@/lib/teams";
+import { useKeptRow, useRecordDraft, useRepoNames, useRepoWorkflowNames, type OrgApi } from "@/lib/useOrg";
 import {
   FOLDERS_MAX,
   deleteUseArgs,
@@ -42,7 +42,11 @@ export function UsesPart({ org, query }: { org: OrgApi; query: string }) {
   const [problem, setProblem] = useState<string | null>(null);
   const words = useWords(tr);
   const q = query.trim().toLowerCase();
-  const lists = { workflows: org.workflows, departments: org.departments, teams: org.teams, repos: repoChoices([], org.uses) };
+  const repos = useRepoNames(
+    org,
+    org.uses.map((u) => u.repoId),
+  );
+  const lists = { workflows: org.workflows, departments: org.departments, teams: org.teams, repos };
   const label = (u: WorkflowUse) => useLabel(u, lists, tr);
   const hasDepartment = org.departments.length > 0;
 
@@ -169,7 +173,8 @@ function UseEditor({
   const errors = useErrors(form, tr);
   const lock = busy || org.busy;
   const showErrors = d.dirty;
-  const path = form.repoId === "" ? null : paths[form.repoId] || repoChoices([], org.uses).find((c) => c.id === form.repoId)?.path || null;
+  const repos = useRepoNames(org, [form.repoId]);
+  const path = form.repoId === "" ? null : paths[form.repoId] || repos.find((c) => c.id === form.repoId)?.path || null;
   const repoNames = useRepoWorkflowNames(path);
   const departments = [
     ["", tr("Chọn phòng ban")] as const,
@@ -299,7 +304,7 @@ function UseEditor({
             legend={tr("Repo")}
             value={form.repoId === "" ? [] : [form.repoId]}
             held={base?.repoId ? [base.repoId] : []}
-            uses={org.uses}
+            org={org}
             multiple={false}
             disabled={lock}
             onChange={(ids, options) => {

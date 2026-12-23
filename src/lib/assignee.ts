@@ -24,6 +24,13 @@ export function pickerState(stored: WorkItem | null, box: string): PickValue {
   return { kind: "none", id: "", text: "", touched: false };
 }
 
+/**
+ * The text of the "Người làm" box. `pick` is what the owner last chose in the picker (`null`: nothing, or the box was typed in since). When the picker goes (a late
+ * `host_status`, a refused typed write) its typed name goes over, so it is not lost. A kind with no name typed leaves the box; "Không giao" empties it.
+ */
+export const boxText = (pick: PickValue | null, box: string): string =>
+  pick === null ? box : pick.kind === "person" ? pick.text : pick.kind === "none" ? "" : pick.text || box;
+
 /** What the form hands to `createArgs` and `editArgs`. Picker off (`null`): today's box, as before. Picker untouched: neither key. */
 export function assigneeFields(v: PickValue | null, box: string): { assignee?: string; assigneeTarget?: AssigneeRef | null } {
   if (v === null) return { assignee: box };

@@ -11136,3 +11136,32 @@ test("the Quick actions panel reorders actions by dragging them in edit mode, an
   const saved = async () => ((await callsTo(page, "save_config")).at(-1)?.args.patch.snippets ?? []).map((x: { name: string }) => x.name);
   await expect.poll(saved).toEqual(["Hai", "Ba", "Một"]);
 });
+
+test("Agents, Task: the alert of a refused cancel goes when another Task is picked", async ({ page }) => {
+  const task = (id: string, title: string, observed: string) => ({
+    id,
+    title,
+    prompt: "p",
+    cwd: "/w/app",
+    repo: null,
+    desired: "active",
+    observed,
+    createdAt: "2026-12-06T09:00:00Z",
+    updatedAt: "2026-12-06T09:00:00Z",
+    legacy: null,
+  });
+  await boot(page, { hostTasks: [task("tk-1", "Fix login", "running"), task("tk-2", "Write docs", "new")] } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  const view = page.getByTestId("host-tasks");
+  await view.getByTestId("task-tk-1").click();
+  // the run ends with success on the host between the read and the click: one step, so no re-read gets between
+  await view.getByRole("button", { name: "Hủy", exact: true }).evaluate((button: HTMLElement) => {
+    (window as any).__fake.state.hostTasks[0].observed = "succeeded";
+    button.click();
+  });
+  const why = view.getByRole("alert").filter({ hasText: "đã kết thúc thành công nên không hủy được" });
+  await expect(why).toBeVisible();
+  await view.getByTestId("task-tk-2").click();
+  await expect(why).toHaveCount(0);
+});

@@ -3508,8 +3508,8 @@ export const en: Record<string, string> = {
   "Người đứng đầu này chưa Sẵn sàng.": "This head is not Ready yet.",
   "Có cách dùng quy trình gắn mục này; xoá chúng trước.": "A use of a workflow is attached to this; delete it first.",
   "Cần ít nhất một agent Sẵn sàng để làm trưởng nhóm hoặc người đứng đầu.": "At least one agent that is Ready is needed to be a lead or a head.",
-  "Chưa có repo nào để chọn: chỉ chọn được repo của các Việc và thư mục của các cách dùng quy trình đã đọc.":
-    "No repo to pick yet: only the repos of the Việc and of the folders of the uses already read can be picked.",
+  "Chưa có repo nào để chọn. Bấm “Chọn thư mục…” để thêm.": "No repo to pick yet. Press “Choose folder…” to add one.",
+  "Thư mục này không nằm trong một repo git.": "This folder is not inside a git repo.",
   "đang giữ, vẫn giữ được": "held, can stay",
   "chưa Sẵn sàng": "not Ready",
   "Mục này sẽ mất vĩnh viễn. Host từ chối nếu một cách dùng quy trình hoặc một Việc còn dùng nó.":
@@ -3558,7 +3558,7 @@ export const en: Record<string, string> = {
   "Bỏ repo {name}": "Remove repo {name}",
   "Chưa chọn repo.": "No repo picked.",
   "Chọn repo": "Pick repos",
-  "Đang đọc các Việc để tìm repo…": "Reading the Việc to find repos…",
+  "Đang tìm repo…": "Looking for repos…",
   "Việc đang giao": "Việc assigned",
   "Đang đọc các Việc…": "Reading the Việc…",
   "Không có Việc nào giao cho mục này trong phần đã đọc.": "No Việc in the part read is assigned to this.",

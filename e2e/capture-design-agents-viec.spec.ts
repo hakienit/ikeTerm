@@ -404,7 +404,7 @@ test("agents.viec.assignee", async ({ page }) => {
 });
 
 test("agents.viec.picker.fallback", async ({ page }) => {
-  await open(page, { cards: [card("wi-a", "todo", { title: "Fix the date filter" })], typedOff: true }, false, host());
+  await open(page, { cards: [card("wi-a", "todo", { title: "Fix the date filter" })], typedOff: true }, false, { ...host(), itemAssignee: true });
   await page.getByRole("button", { name: t("Việc mới…"), exact: true }).click();
   const d = page.getByRole("dialog");
   await d.getByLabel(t("Tiêu đề"), { exact: true }).fill("Try the picker");

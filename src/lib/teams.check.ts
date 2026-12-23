@@ -16,6 +16,8 @@ import {
   fillTeams,
   findSent,
   folderName,
+  folderRepo,
+  hasUnnamed,
   headChoices,
   hostFormDepartment,
   hostFormTeam,
@@ -345,6 +347,21 @@ const dept = (over: Partial<Department> = {}): Department => ({
   eq(o[3], { id: "d".repeat(32), path: "", name: "d".repeat(32) }, "shown by its id");
   eq(repoName("d".repeat(32), c), "d".repeat(32), "an unknown label is shown by its id");
   eq(repoName(A, c), "zeta", "a known one by its folder name");
+  // V3-2b AC68, AC69: the sidebar's and chosen folders go after the Việc
+  {
+    eq(folderRepo("/r/app-wt", A, "/r/app"), { repo: "/r/app", repoId: A }, "a worktree is named by its repo");
+    eq(folderRepo("/r/app", A, null), { repo: "/r/app", repoId: A }, "no main worktree: the folder itself");
+    const sidebar = [folderRepo("/r/app-wt", A, "/r/app"), folderRepo("/r/app", A, "/r/app")];
+    const one = repoChoices(sidebar, [{ folders: [{ path: "/r/app/sub", repoId: A }] }]);
+    eq(one, [{ id: A, path: "/r/app", name: "app" }], "sidebar, worktree and a use's subfolder are one line, by the repo's path");
+    eq(repoChoices([{ repo: "/viec/app", repoId: A }, ...sidebar], []), [{ id: A, path: "/viec/app", name: "app" }], "the Việc's path wins");
+    const clone1 = folderRepo("/r/clone1", A, "/r/clone1");
+    const clone2 = folderRepo("/r/clone2", A, "/r/clone2");
+    eq(repoChoices([clone1], [], [clone2]), [{ id: A, path: "/r/clone2", name: "clone2" }], "two clones of one origin: the chosen folder is the one named");
+    eq(hasUnnamed([A], one), false, "every id shown has a name");
+    eq(hasUnnamed([A, "b".repeat(32)], one), true, "one id has none: the sidebar is read");
+    eq(hasUnnamed([null, ""], []), false, "a use with no repo asks for nothing");
+  }
   eq(folderName("/a/b/"), "b", "the last part, trailing slash ignored");
   eq(folderName("C:\\a\\b"), "b", "a Windows path");
 }

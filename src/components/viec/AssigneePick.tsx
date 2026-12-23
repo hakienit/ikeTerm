@@ -7,8 +7,7 @@ import { RadioCard, RadioGroup, RadioGroupItem } from "@/components/ui/radio-gro
 import { Segmented } from "@/components/ui/segmented";
 import { kindWord, pickerErrors, pickerOptions, targetWords, type PickKind, type PickValue } from "@/lib/assignee";
 import { tr } from "@/lib/i18n";
-import { repoChoices } from "@/lib/teams";
-import type { OrgApi } from "@/lib/useOrg";
+import { useRepoNames, type OrgApi } from "@/lib/useOrg";
 import type { WorkItem } from "@/lib/viec";
 
 const KINDS: PickKind[] = ["none", "person", "agent", "team", "use"];
@@ -29,7 +28,9 @@ export function AssigneePick({
   disabled: boolean;
 }) {
   const uid = useId();
-  const lists = { workflows: org.workflows, departments: org.departments, teams: org.teams, repos: repoChoices([], org.uses) };
+  // only the list of uses shows a repo's name
+  const repos = useRepoNames(org, value.kind === "use" ? org.uses.map((u) => u.repoId) : []);
+  const lists = { workflows: org.workflows, departments: org.departments, teams: org.teams, repos };
   const all = pickerOptions({ defs: org.agents.defs, hostRoles: org.hostRoles, teams: org.teams, uses: org.uses, lists }, tr);
   const errors = pickerErrors(value, before, tr);
   const kind = value.kind;

@@ -317,6 +317,10 @@ const COMMANDS = [
   "workflow_list",
   "library_list",
   "plugin:dialog|open",
+  // V3-2b (IKE-375): the repo picker's folder reads, on this machine, no host
+  "recent_repos",
+  "repo_id_of_folder",
+  "repo_main_worktree",
 ];
 // what the Framework section already sent before this step (export and import of the bundle)
 const MOUNT_COMMANDS = [...COMMANDS, "framework_export", "framework_import_read"];
@@ -551,7 +555,7 @@ for (const f of SIBLING_FILES) eq(scan(read(f), f, "sibling"), [], `Gate C scan 
 const BUTTONS: Record<string, number> = {
   "../components/settings/TeamsPart.tsx": 8,
   "../components/settings/UsesPart.tsx": 8,
-  "../components/settings/RepoPick.tsx": 3,
+  "../components/settings/RepoPick.tsx": 4,
   "../components/settings/TargetItems.tsx": 2,
   "../components/settings/OrgBits.tsx": 1,
   "../components/viec/AssigneePick.tsx": 0,

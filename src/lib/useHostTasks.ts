@@ -141,6 +141,8 @@ export function useHostTasks(epoch: number) {
   );
 
   const select = (id: string | null) => {
+    // a refusal belongs to the Task it was about; with none picked before, the error is of the list and stays
+    if (picked.current) setError(null);
     setSelected(id);
     picked.current = id;
     setDetail(null);

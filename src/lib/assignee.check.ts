@@ -1,6 +1,6 @@
 // Run: node --experimental-strip-types src/lib/assignee.check.ts
 import { plain, type AgentDef } from "./agentDefs.ts";
-import { assigneeFields, kindWord, naming, pickerErrors, pickerOptions, pickerState, sameNameBlock, targetWords, type PickValue } from "./assignee.ts";
+import { assigneeFields, boxText, kindWord, naming, pickerErrors, pickerOptions, pickerState, sameNameBlock, targetWords, type PickValue } from "./assignee.ts";
 import { en } from "./en.ts";
 import type { Team } from "./teams.ts";
 import { createArgs, editArgs, type AssigneeNow, type WorkItem } from "./viec.ts";
@@ -248,5 +248,16 @@ eq(
   [],
   "sentences with no line in en.ts",
 );
+
+// V3-2b: a name typed in the picker goes over into the text box when the picker goes
+{
+  const v = (kind: PickValue["kind"], text: string): PickValue => ({ kind, id: "", text, touched: true });
+  eq(boxText(null, "ana"), "ana", "nothing picked: the box");
+  eq(boxText(v("person", "Bình"), ""), "Bình", "the typed name is kept");
+  eq(boxText(v("person", ""), "ana"), "", "a name the owner emptied stays empty");
+  eq(boxText(v("agent", "Bình"), "ana"), "Bình", "typed, then another kind");
+  eq(boxText(v("agent", ""), "ana"), "ana", "a kind with no name typed leaves the stored name: an empty box would clear it");
+  eq(boxText(v("none", "Bình"), "ana"), "", "Không giao empties the box");
+}
 
 console.log("assignee.check: ok");

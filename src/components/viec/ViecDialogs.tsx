@@ -14,7 +14,7 @@ import type { Card } from "@/lib/taskBoard";
 import type { Task } from "@/lib/tasks";
 import type { Ticket } from "@/lib/tickets";
 import { tr } from "@/lib/i18n";
-import { assigneeFields, pickerErrors, pickerState, type PickValue } from "@/lib/assignee";
+import { assigneeFields, boxText, pickerErrors, pickerState, type PickValue } from "@/lib/assignee";
 import { useOrg } from "@/lib/useOrg";
 import { itemCreate, itemEdit, itemGet, itemBlock, itemLink, itemList, readLoadedCards, taskRoots, useTypedOff } from "@/lib/useViec";
 import {
@@ -111,6 +111,7 @@ export function ViecForm({
 
   // Today's box until the picker can show; if the owner typed in it by then, the picker arrives on Người with that text, otherwise on the stored value
   const value: PickValue | null = org.picker && !typedOff ? (pick ?? pickerState(before, assignee)) : null;
+  const box = boxText(pick, assignee);
   const pickBlocked = value !== null && Object.keys(pickerErrors(value, before, tr)).length > 0;
   const form = () => ({
     title,
@@ -121,7 +122,7 @@ export function ViecForm({
     parent,
     priority: priority.trim() === "" ? null : Number(priority),
     labels: labelsFrom(labels, before?.labels ?? []),
-    ...assigneeFields(value, assignee),
+    ...assigneeFields(value, box),
     repo,
   });
   const problem = titleProblem(title);
@@ -164,9 +165,9 @@ export function ViecForm({
       const h = asHostError(e);
       setError(h.message);
       if (typed && h.code === "host_too_old") {
-        // the host has no typed assignee: back to the one text box with everything else kept; an edit shows the stored name again (an empty box would clear it)
+        // the host has no typed assignee: back to the one text box, holding what `boxText` carries over; a picker that returns later starts fresh
+        setAssignee(box);
         setPick(null);
-        setAssignee(before?.assignee ?? "");
       } else if (typed) void org.again(); // the host's refusal stays; the lists are read again, nothing is sent again by itself
     } finally {
       setBusy(false);
@@ -257,7 +258,13 @@ export function ViecForm({
               ) : (
                 <label className="grid gap-1.5">
                   {tr("Người làm")}
-                  <Input value={assignee} onChange={(e) => setAssignee(e.target.value)} />
+                  <Input
+                    value={box}
+                    onChange={(e) => {
+                      setPick(null);
+                      setAssignee(e.target.value);
+                    }}
+                  />
                 </label>
               )}
             </div>

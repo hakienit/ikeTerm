@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { callsTo, setFake } from "./mock";
+import { callsTo, releaseFolders, setFake } from "./mock";
 import {
   AG,
   HOST_ROLES,
@@ -258,10 +258,10 @@ test("a part shows a loading line while a retry is going", async ({ page }) => {
   await openFramework(page, world({ orgErrorAlways: { host_team_list: e, host_department_list: e } }));
   await tab(page, TAB.team).click();
   await expect(alertOf(page)).toBeVisible();
-  await setFake(page, { orgErrorAlways: null, orgDelayMs: 2000 } as never);
+  await setFake(page, { orgErrorAlways: null, orgDelayMs: 6000 } as never);
   await btn(page, L.retry).click();
   await expect(page.getByRole("status").filter({ hasText: /\S/ }).first()).toBeVisible();
-  await expect(teamsR(page)).toContainText(team().name as string, { timeout: 10_000 });
+  await expect(teamsR(page)).toContainText(team().name as string, { timeout: 15_000 });
   await expect(page.getByRole("status").filter({ hasText: /\S/ })).toHaveCount(0);
 });
 
@@ -316,6 +316,7 @@ test("an Đội shows the state of each member now", async ({ page }) => {
     world({
       teams: [team({ lead: AG.paused, members: all, description: "Mô tả của Đội." })],
       departments: [dept({ lead: AG.draft })],
+      notRepoFolders: [PATH.app], // no sidebar repo to name it
     }),
     "team",
   );
@@ -678,12 +679,283 @@ test("a repo label is picked from the repos the Desktop knows and an unknown lab
 });
 
 test("a repo control with no repo to offer says so", async ({ page }) => {
-  await openPart(page, world({ teams: [], viec: { cards: [card("wi-a", "todo")] } }), "team");
+  // the sidebar's one repo has no repo id, so it is not offered either
+  await openPart(page, world({ teams: [], viec: { cards: [card("wi-a", "todo")] }, notRepoFolders: [PATH.app] }), "team");
   await btn(page, L.newTeam).click();
   const control = await openRepos(page);
   await calledMore(page, "host_item_list", 0);
   await expect(control.getByRole("checkbox")).toHaveCount(0);
   await expect(control.getByText(/\S/).first()).toBeVisible();
+});
+
+// =====================================================================================================================================================
+// V3-2b (IKE-375, docs/v3-home-operations-spec.md AC68 and AC69): the sidebar's repos and "Chọn thư mục…" in the same control
+
+const FOLDER = "Chọn thư mục…";
+const OUTSIDE = "Thư mục này không nằm trong một repo git.";
+const SITE = "11111111111111111111111111111111"; // /r/site: only the sidebar names it
+const SOLO = "22222222222222222222222222222222"; // /r/solo: only a chosen folder names it
+
+/** `/r/notes` is in the sidebar and is not a repo; `/r/app/src` is a subfolder of app, `/w/app/fix` a worktree of it. */
+const repoWorld = (over: World = {}) =>
+  world({
+    recent: [PATH.app, "/r/site", "/r/notes"],
+    notRepoFolders: ["/r/notes"],
+    mainWorktrees: { "/r/app/src": PATH.app, "/w/app/fix": PATH.app, "/r/solo/lib": "/r/solo" },
+    repoIds: {
+      [PATH.app]: REPO.app,
+      [PATH.web]: REPO.web,
+      "/r/app/src": REPO.app,
+      "/w/app/fix": REPO.app,
+      "/r/site": SITE,
+      "/r/solo": SOLO,
+      "/r/solo/lib": SOLO,
+      "/r/app-two": REPO.app, // a second clone of app's origin
+    },
+    ...over,
+  });
+/** A line of the open list by its folder name and path. */
+const repoLine = (control: Locator, name: string, path: string, role: "checkbox" | "radio" = "checkbox") =>
+  control.getByRole(role, { name: new RegExp(`^${esc(name)}\\s*${esc(path)}$`) });
+const picked = (control: Locator) => control.getByRole("button", { name: /^Bỏ repo / });
+const sortedRepos = async (page: Page, cmd: string) => [...((await lastArgs(page, cmd)).repos as string[])].sort();
+const settle = (page: Page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+/** The dialog answers `folder` (`null`: cancelled); returns after the dialog was asked and, for a folder, its repo id. */
+async function chooseFolder(page: Page, control: Locator, folder: string | null) {
+  const before = await count(page, "plugin:dialog|open");
+  await setFake(page, { pickFolder: folder });
+  await btn(control, FOLDER).click();
+  await calledMore(page, "plugin:dialog|open", before);
+  if (folder !== null) await expect.poll(async () => (await calls(page, "repo_id_of_folder")).map((c) => c.args.path)).toContain(folder);
+  await settle(page);
+}
+
+test("the repo control also offers the sidebar's repos, and asks nothing before it is opened", async ({ page }) => {
+  await openPart(page, repoWorld({ uses: [ikeUse()] }), "team");
+  await pick(teamsR(page), "Đội Alpha");
+  await settle(page);
+  expect(await count(page, "repo_id_of_folder")).toBe(0);
+  expect(await count(page, "host_item_list")).toBe(0);
+  let control = await openRepos(page);
+  await expect(repoLine(control, "site", "/r/site")).toBeVisible();
+  // app is named by the sidebar, a Việc and a use: one line; notes has no repo id: not offered
+  await expect(repoLine(control, "app", PATH.app)).toHaveCount(1);
+  await expect(repoLine(control, "web", PATH.web)).toBeVisible();
+  await expect(control.getByRole("checkbox")).toHaveCount(3);
+  await expect(control).not.toContainText("notes");
+  await repoLine(control, "site", "/r/site").check();
+  await btn(page, L.save).click();
+  await calledTimes(page, "host_team_save", 1);
+  expect(await sortedRepos(page, "host_team_save")).toEqual([SITE, REPO.app]);
+  // the department's control is the same one
+  await expect(form(page)).toHaveCount(0);
+  await pick(deptsR(page), "Kỹ thuật");
+  control = await openRepos(page);
+  await repoLine(control, "site", "/r/site").check();
+  await btn(page, L.save).click();
+  await calledTimes(page, "host_department_save", 1);
+  expect(await sortedRepos(page, "host_department_save")).toEqual([SITE, REPO.app]);
+  await only(page, [...READ.org, ...READ.pick, "host_item_list", "host_team_save", "host_department_save"]);
+});
+
+/** A new repo use, its repo control open. */
+async function newRepoUse(page: Page) {
+  await openPart(page, repoWorld({ uses: [] }), "use");
+  await btn(page, L.newUse).click();
+  await kindBtn(page, "repo").click();
+  await choose(form(page), L.department, "Kỹ thuật");
+  return openRepos(page);
+}
+/** The repo's workflows were read from `folder`, and the save carries its id alone. */
+async function savedRepoUse(page: Page, folder: string, repoId: string) {
+  await expect.poll(async () => (await calls(page, "library_list")).some((c) => c.args.scope === "repo" && c.args.repo === folder)).toBe(true);
+  await field(page, L.fileName).fill("release.md");
+  await btn(page, L.save).click();
+  await calledTimes(page, "host_workflow_use_save", 1);
+  const a = await lastArgs(page, "host_workflow_use_save");
+  expect(
+    Object.keys(a).every((k) => KEYS.repoUse.includes(k)),
+    JSON.stringify(a),
+  ).toBe(true);
+  expect(a).toMatchObject({ repoId, fileName: "release.md" });
+  for (const k of ["folders", "workflow", "id"]) expect(k in a).toBe(false);
+}
+
+test("a repo use takes a sidebar repo: its id is saved and its workflows are read from its folder", async ({ page }) => {
+  const control = await newRepoUse(page);
+  await repoLine(control, "site", "/r/site", "radio").check();
+  await savedRepoUse(page, "/r/site", SITE);
+});
+
+test("a repo use takes a chosen folder in place of the repo picked before", async ({ page }) => {
+  const control = await newRepoUse(page);
+  await repoLine(control, "app", PATH.app, "radio").check();
+  await chooseFolder(page, control, "/r/solo");
+  await expect(repoLine(control, "solo", "/r/solo", "radio")).toBeChecked();
+  await expect(picked(control)).toHaveCount(1);
+  await savedRepoUse(page, "/r/solo", SOLO);
+});
+
+test("a chosen folder adds its repo picked; outside a repo says so; cancel changes nothing", async ({ page }) => {
+  await openPart(page, repoWorld(), "team");
+  await pick(teamsR(page), "Đội Alpha");
+  const control = await openRepos(page);
+  await expect(control.getByRole("checkbox")).toHaveCount(3);
+  await chooseFolder(page, control, null);
+  expect((await calls(page, "plugin:dialog|open"))[0].args.options).toMatchObject({ directory: true });
+  await expect(picked(control)).toHaveCount(1);
+  await expect(control.getByRole("checkbox")).toHaveCount(3);
+  await expect(page.getByText(OUTSIDE)).toHaveCount(0);
+  await chooseFolder(page, control, "/r/notes");
+  await expect(page.getByText(OUTSIDE)).toBeVisible();
+  await expect(picked(control)).toHaveCount(1);
+  await expect(control.getByRole("checkbox")).toHaveCount(3);
+  await chooseFolder(page, control, "/r/solo");
+  await expect(repoLine(control, "solo", "/r/solo")).toBeChecked();
+  await expect(picked(control)).toHaveCount(2);
+  await expect(control.getByRole("checkbox")).toHaveCount(4);
+  await btn(page, L.save).click();
+  await calledTimes(page, "host_team_save", 1);
+  expect(await sortedRepos(page, "host_team_save")).toEqual([SOLO, REPO.app]);
+});
+
+test("a folder in a subfolder or worktree of a repo already picked adds nothing twice", async ({ page }) => {
+  await openPart(page, repoWorld(), "team");
+  await pick(teamsR(page), "Đội Alpha");
+  const control = await openRepos(page);
+  await expect(control.getByRole("checkbox")).toHaveCount(3);
+  for (const folder of ["/r/app/src", "/w/app/fix"]) {
+    await chooseFolder(page, control, folder);
+    await expect(picked(control)).toHaveCount(1);
+    await expect(control.getByRole("checkbox")).toHaveCount(3);
+  }
+  // a repo only a folder names, first by a folder inside it: the line is the repo, not the folder
+  await chooseFolder(page, control, "/r/solo/lib");
+  await expect(repoLine(control, "solo", "/r/solo")).toBeChecked();
+  await chooseFolder(page, control, "/r/solo");
+  await expect(picked(control)).toHaveCount(2);
+  await expect(control.getByRole("checkbox")).toHaveCount(4);
+  await expect(page.getByText(OUTSIDE)).toHaveCount(0);
+  await btn(page, L.save).click();
+  await calledTimes(page, "host_team_save", 1);
+  expect(await sortedRepos(page, "host_team_save")).toEqual([SOLO, REPO.app]);
+});
+
+test("a sidebar repo and a folder are picked by keyboard only", async ({ page }) => {
+  await openPart(page, repoWorld(), "team");
+  await pick(teamsR(page), "Đội Alpha");
+  await tabTo(page, /^Chọn repo$/, 120);
+  await page.keyboard.press("Enter");
+  await expect(repoLine(page.getByRole("group", { name: L.repos, exact: true }), "site", "/r/site")).toBeVisible();
+  await tabTo(page, /^site\s*\/r\/site$/, 120);
+  await page.keyboard.press("Space");
+  await setFake(page, { pickFolder: "/r/solo" });
+  await tabTo(page, new RegExp(`^${esc(FOLDER)}$`), 120);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Bỏ repo solo", exact: true })).toBeVisible();
+  await tabTo(page, new RegExp(`^${esc(L.save)}$`), 120);
+  await page.keyboard.press("Enter");
+  await calledTimes(page, "host_team_save", 1);
+  expect(await sortedRepos(page, "host_team_save")).toEqual([SITE, SOLO, REPO.app]);
+});
+
+test("a repo ticked while a chosen folder is still being read stays ticked", async ({ page }) => {
+  await openPart(page, repoWorld({ heldFolders: ["/r/solo"] }), "team");
+  await pick(teamsR(page), "Đội Alpha");
+  const control = await openRepos(page);
+  await chooseFolder(page, control, "/r/solo");
+  await repoLine(control, "web", PATH.web).check();
+  await releaseFolders(page);
+  await expect(repoLine(control, "solo", "/r/solo")).toBeChecked();
+  await expect(repoLine(control, "web", PATH.web)).toBeChecked();
+  await expect(picked(control)).toHaveCount(3);
+  await btn(page, L.save).click();
+  await calledTimes(page, "host_team_save", 1);
+  expect(await sortedRepos(page, "host_team_save")).toEqual([REPO.web, SOLO, REPO.app]);
+});
+
+test("taking the host's version while a folder is being read keeps the host's repos and adds the folder's", async ({ page }) => {
+  await openPart(page, repoWorld({ heldFolders: ["/r/solo"], recent: [PATH.app, PATH.web] }), "team");
+  await pick(teamsR(page), "Đội Alpha");
+  await field(page, L.name).fill("Tên mới của tôi");
+  await patchRecord(page, "teams", ID.team, { repos: [REPO.web], version: 4 });
+  await btn(page, L.save).click();
+  await expect(page.getByText(L.elsewhere)).toBeVisible();
+  const control = await openRepos(page);
+  await chooseFolder(page, control, "/r/solo");
+  await btn(page, L.useHost).click();
+  await releaseFolders(page);
+  // the late answer goes on top of what the form holds by then: the host's repos, shown and not saved yet
+  await expect(picked(control)).toHaveCount(2);
+  for (const name of ["web", "solo"]) await expect(btn(control, `Bỏ repo ${name}`)).toBeVisible();
+  expect(await count(page, "host_team_save")).toBe(1);
+  await field(page, L.description).fill("Sau khi dùng bản trên host.");
+  await btn(page, L.save).click();
+  await calledTimes(page, "host_team_save", 2);
+  expect(await sortedRepos(page, "host_team_save")).toEqual([REPO.web, SOLO]);
+});
+
+test("a sidebar repo that never answers does not hide the others", async ({ page }) => {
+  await openPart(page, repoWorld({ recent: [PATH.app, "/r/hang", "/r/site"], heldFolders: ["/r/hang"] }), "team");
+  await pick(teamsR(page), "Đội Alpha");
+  const control = await openRepos(page);
+  await expect(repoLine(control, "site", "/r/site")).toBeVisible();
+  await expect(repoLine(control, "app", PATH.app)).toBeVisible();
+  await expect(control.getByRole("checkbox")).toHaveCount(3);
+});
+
+test("of two clones of one origin the chosen folder's name and path win", async ({ page }) => {
+  const control = await newRepoUse(page);
+  await expect(repoLine(control, "app", PATH.app, "radio")).toBeVisible();
+  await expect(control.getByRole("radio")).toHaveCount(3);
+  await chooseFolder(page, control, "/r/app-two");
+  await expect(repoLine(control, "app-two", "/r/app-two", "radio")).toBeChecked();
+  await expect(control.getByRole("radio")).toHaveCount(3);
+  await expect(btn(control, "Bỏ repo app-two")).toBeVisible();
+  await savedRepoUse(page, "/r/app-two", REPO.app);
+});
+
+// AC68, the second half: a saved record's repo that only the sidebar knows
+test("a saved repo only the sidebar knows shows its name without the picker being opened", async ({ page }) => {
+  await openFramework(
+    page,
+    repoWorld({ teams: [team({ repos: [SITE, REPO.ghost, REPO.web] })], departments: [dept({ repos: [SITE] })], uses: [repoUse({ repoId: SITE })] }),
+  );
+  await tab(page, TAB.team).click();
+  for (const row of [art(teamsR(page), "Đội Alpha"), art(deptsR(page), "Kỹ thuật")]) {
+    await expect(row).toContainText("site");
+    await expect(row).not.toContainText(SITE);
+  }
+  // known from nowhere, or from a Việc alone: its id, until the picker is opened
+  for (const id of [REPO.ghost, REPO.web]) await expect(art(teamsR(page), "Đội Alpha")).toContainText(id);
+  await tab(page, TAB.use).click();
+  await expect(art(usesR(page), "release.md")).toContainText("site");
+  await expect(usesR(page)).not.toContainText(SITE);
+  await tab(page, TAB.team).click();
+  await pick(teamsR(page), "Đội Alpha");
+  const control = page.getByRole("group", { name: L.repos, exact: true });
+  await expect(btn(control, "Bỏ repo site")).toBeVisible();
+  expect(await count(page, "host_item_list")).toBe(0);
+  // the sidebar was read once: opening the picker does not read it again
+  const reads = await count(page, "repo_id_of_folder");
+  await openRepos(page);
+  await expect(repoLine(control, "site", "/r/site")).toBeChecked();
+  await settle(page);
+  expect(await count(page, "repo_id_of_folder")).toBe(reads);
+});
+
+test("with every repo id named, nothing is asked until the picker is opened", async ({ page }) => {
+  await openFramework(page, repoWorld({ uses: [ikeUse()] }));
+  await tab(page, TAB.team).click();
+  await expect(art(teamsR(page), "Đội Alpha")).toContainText("app");
+  await tab(page, TAB.use).click();
+  await expect(usesR(page)).toContainText(PATH.app);
+  await tab(page, TAB.team).click();
+  await pick(teamsR(page), "Đội Alpha");
+  await expect(btn(page, "Bỏ repo app")).toBeVisible();
+  await page.waitForTimeout(500); // an absence: give a late read time to show up
+  expect(await count(page, "repo_id_of_folder")).toBe(0);
+  expect(await count(page, "host_item_list")).toBe(0);
 });
 
 // =====================================================================================================================================================

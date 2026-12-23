@@ -732,12 +732,19 @@ for (const [code, message] of [
 }
 
 test("a host without typed assignees refuses the give with its words and the button stays off", async ({ page }) => {
-  await openBoard(page, boardWorld({ viec: { cards: GIVE_CARDS(), typedOff: true } }));
+  await openBoard(page, boardWorld({ itemAssignee: true, viec: { cards: GIVE_CARDS(), typedOff: true } }));
   await giveFromBoard(page, name(AG.avail2), "1");
   await expect(giveDlg(page).getByText(/host này chưa có người nhận có kiểu/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(giveBtn(page, name(AG.avail2)).first()).toBeDisabled();
   expect((await since(page, 0, "host_item_edit")).length).toBe(1);
+});
+
+test("a host that says it has no typed assignee shows the warning and no give button, before any write", async ({ page }) => {
+  await openBoard(page, boardWorld({ viec: { cards: GIVE_CARDS(), typedOff: true } }));
+  await expect(page.getByText(/Host đang chạy là bản cũ, chưa nhận người nhận kiểu/)).toBeVisible();
+  await expect(giveBtn(page, name(AG.avail2)).first()).toBeDisabled();
+  expect((await since(page, 0, "host_item_edit")).length).toBe(0);
 });
 
 test("giving to run is a second click, and Chờ xếp offers none", async ({ page }) => {
@@ -903,17 +910,18 @@ test("the give dialog shows the Roles of each workflow and their states", async 
 
 test("the Role lines show the Role alone until the agent list is ready, never a false missing definition", async ({ page }) => {
   await openViecLayout(page, giveWorld([viec(1, "todo", toAgent(AG.avail))]));
-  await setFake(page, { agentDefsDelayMs: 3000 });
+  // the Role lines must show inside the delay; wide enough that a busy machine does not use it up
+  await setFake(page, { agentDefsDelayMs: 8000 });
   await trigger(page, "VIEC-1").click();
   await page.getByTestId("viec-give").click();
   const d = v15(page);
   await expect(d.getByTestId("viec-give-roles")).toContainText("Giao tính năng");
-  await expect(d.getByTestId("viec-give-roles")).toContainText(/ux/i, { timeout: 2_500 });
+  await expect(d.getByTestId("viec-give-roles")).toContainText(/ux/i, { timeout: 5_000 });
   // while the list is out: no state word of a Role is claimed, and no Role is called undefined
   await expect(d.getByTestId("viec-give-roles")).not.toContainText("chưa có định nghĩa");
   await expect(d.getByTestId("viec-give-roles")).not.toContainText("chưa Sẵn sàng");
   // once it answered: the words are the host's
-  await expect(d.getByTestId("viec-give-roles")).toContainText("chưa Sẵn sàng", { timeout: 10_000 });
+  await expect(d.getByTestId("viec-give-roles")).toContainText("chưa Sẵn sàng", { timeout: 15_000 });
   await expect(d.getByTestId("viec-give-roles")).toContainText("chưa có định nghĩa");
 });
 

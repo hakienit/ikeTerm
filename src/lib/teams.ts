@@ -283,18 +283,23 @@ export const pickInOrder = (order: string[], current: string[], id: string, on: 
 /** Whether any agent can lead a new record. */
 export const anyReady = (defs: AgentDef[]): boolean => defs.some((d) => d.state === "available");
 
-// ---- repos (Q32): a label picked from the repos the Desktop has an id for, never typed or computed ----
+// ---- repos (Q32, V3-2b): a label picked from the repos the Desktop has an id for, never typed; a folder's id is read by `repo_id_of_folder` ----
 
 export type RepoChoice = { id: string; path: string; name: string };
 /** The last part of a path, split at `/` or `\\`. */
 export const folderName = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-/** Each distinct `repoId` of the Việc and of the folders of the uses already read, with the first path that names it, by folder name. */
+/** A folder of this machine (a sidebar repo or a chosen one) as a source of `repoChoices`, by its main worktree, so a worktree and its repo read as one. */
+export const folderRepo = (path: string, repoId: string, main: string | null) => ({ repo: main || path, repoId });
+export type FolderRepo = ReturnType<typeof folderRepo>;
+/** Each distinct `repoId` of the Việc (and of the `folderRepo`s put after them) and of the folders of the uses already read, with the first path that names it, by folder name. `chosen` (the folders the
+ * owner chose, latest first) is ahead of all of them: with two clones of one origin, the one chosen is the one named. */
 export function repoChoices(
   items: { repo: string | null; repoId: string | null }[],
   uses: { folders: { path: string; repoId: string | null }[] }[],
+  chosen: FolderRepo[] = [],
 ): RepoChoice[] {
   const byId = new Map<string, string>();
-  for (const i of items) if (i.repoId && !byId.has(i.repoId)) byId.set(i.repoId, i.repo ?? "");
+  for (const i of [...chosen, ...items]) if (i.repoId && !byId.has(i.repoId)) byId.set(i.repoId, i.repo ?? "");
   for (const u of uses) for (const f of u.folders) if (f.repoId && (!byId.has(f.repoId) || byId.get(f.repoId) === "")) byId.set(f.repoId, f.path);
   return [...byId].map(([id, path]) => ({ id, path, name: path === "" ? id : folderName(path) })).sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id));
 }
@@ -303,6 +308,8 @@ export function repoOptions(choices: RepoChoice[], held: string[]): RepoChoice[]
   const known = new Set(choices.map((c) => c.id));
   return [...choices, ...held.filter((id, i) => !known.has(id) && held.indexOf(id) === i).map((id) => ({ id, path: "", name: id }))];
 }
+/** Whether a shown record holds an id no source names: only then are the sidebar's repos read before the picker is opened (AC68). */
+export const hasUnnamed = (ids: (string | null)[], names: RepoChoice[]): boolean => ids.some((id) => !!id && !names.some((c) => c.id === id));
 /** A repo label by the folder name, else by its id. */
 export const repoName = (id: string, choices: RepoChoice[]): string => choices.find((c) => c.id === id)?.name ?? id;
 
@@ -314,7 +321,8 @@ export function teamWords(say: Say) {
     headNotReady: say("Người đứng đầu này chưa Sẵn sàng."),
     usesName: say("Có cách dùng quy trình gắn mục này; xoá chúng trước."),
     noReady: say("Cần ít nhất một agent Sẵn sàng để làm trưởng nhóm hoặc người đứng đầu."),
-    noRepo: say("Chưa có repo nào để chọn: chỉ chọn được repo của các Việc và thư mục của các cách dùng quy trình đã đọc."),
+    noRepo: say("Chưa có repo nào để chọn. Bấm “Chọn thư mục…” để thêm."),
+    notRepo: say("Thư mục này không nằm trong một repo git."),
     held: say("đang giữ, vẫn giữ được"),
     notReady: say("chưa Sẵn sàng"),
     deleteGone: say("Mục này sẽ mất vĩnh viễn. Host từ chối nếu một cách dùng quy trình hoặc một Việc còn dùng nó."),

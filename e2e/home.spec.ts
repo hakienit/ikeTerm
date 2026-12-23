@@ -1470,3 +1470,15 @@ for (const from of ["Trang chủ", "Agents"]) {
     await expect(panes).toHaveCount(3);
   });
 }
+
+test("Mở on a Task row shows the Task view's error when its list cannot be read", async ({ page }) => {
+  await start(page, world({ hostTasks: [task("tk-1", "Phát hành")] }));
+  await expect(row(page, "task-local-tk-1")).toBeVisible();
+  // Trang chủ has its row; from here the list fails, and `task_get` still answers
+  await setFake(page, { hostFault: { local: { task_list: { error: "kho Task không đọc được" } } } });
+  await openButton(row(page, "task-local-tk-1")).click();
+  // the Task of the row is asked for in the same step that chooses it: the error is looked at after that
+  await expect.poll(async () => (await callsTo(page, "task_get")).length).toBeGreaterThan(0);
+  await page.clock.runFor(500); // the page's clock is this spec's own
+  await expect(page.getByTestId("host-tasks").getByRole("alert").filter({ hasText: "kho Task không đọc được" })).toBeVisible();
+});

@@ -141,7 +141,15 @@ export type Fake = {
   /** What `repo_scripts` guesses for any repo. */
   repoScripts?: { install: string | null; test: string | null };
   /** The folder the open dialog returns when the page asks for a folder other than a repo. */
-  pickFolder?: string;
+  pickFolder?: string | null; // `null`: the owner cancels the dialog
+  /** The sidebar's repos (`recent_repos`); absent: `repo` alone. */
+  recent?: string[];
+  /** V3-2b: overrides `host_status.itemAssignee`, which else follows `viec.typedOff`. `true` with `typedOff` is the host that refuses only at the write. */
+  itemAssignee?: boolean | null;
+  /** V3-2b: `repo_id_of_folder` of these paths does not answer until `releaseFolders`. */
+  heldFolders?: string[];
+  /** V3-2: the host lists the cap `agent_activity` (absent: false). */
+  agentActivity?: boolean;
   /** worktree path -> diff size, the shape of `worktree_diffstat`. */
   diffstat?: Record<string, { files: number; added: number; removed: number }>;
   /** worktree path -> result of the compare command. */
@@ -954,9 +962,16 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       },
       // the main worktree of a path as the host stores a Việc's repo (12.4); a path outside a repo answers null
       repo_main_worktree: (a) => (state.mainWorktrees && a.path in state.mainWorktrees ? state.mainWorktrees[a.path] : a.path),
+      // V3-2b: the Desktop's own reading of a folder, no host; `null` outside a repo. A worktree or subfolder is a second path on one id in `repoIds`.
+      repo_id_of_folder: (a) => {
+        const id = state.notRepoFolders?.includes(a.path) ? null : repoIdOf(a.path);
+        return state.heldFolders?.includes(a.path) ? folderGate.then(() => id) : id;
+      },
     };
     let releaseConfig: () => void = () => {};
     const configGate = new Promise<void>((resolve) => (releaseConfig = resolve));
+    let releaseFolders: () => void = () => {};
+    const folderGate = new Promise<void>((resolve) => (releaseFolders = resolve));
     let releaseHost: () => void = () => {};
     const hostGate = new Promise<void>((resolve) => (releaseHost = resolve));
     const config = () => ({
@@ -2330,7 +2345,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         state.secrets = (state.secrets ?? []).filter((n) => n !== a.name);
         return null;
       },
-      set_lang: () => null,
+      set_lang: (a) => ((state.lang = a.lang), null),
       set_dock_icon: () => null,
       tab_usage: (a) => Object.fromEntries(a.pids.filter((p: number) => state.tabUsage[p]).map((p: number) => [p, state.tabUsage[p]])),
       shell_info: (a) => Object.fromEntries(a.pids.filter((p: number) => state.shellInfo[p]).map((p: number) => [p, state.shellInfo[p]])),
@@ -2367,6 +2382,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       pty_kill: () => null,
       host_status: () => {
         if (state.hostStatusError) throw state.hostStatusError;
+        // V3-2: `null` with no host, else whether the host lists the cap, from what this fake holds
+        const cap = (has: boolean) => (state.hostDown ? null : has && !state.hostOld);
         const status = () => ({
           mode: state.hostDown ? "down" : "host",
           pid: state.hostDown ? null : 4242,
@@ -2376,6 +2393,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           workflows: state.hostWorkflows ?? false,
           itemStart: !!state.hostItemStart,
           columnRules: state.hostDown ? null : (state.columnRules ?? false),
+          teams: cap(!!state.teams),
+          workflowUses: cap(!!state.uses),
+          itemAssignee: state.itemAssignee !== undefined ? state.itemAssignee : cap(!!state.viec && !state.viec.typedOff),
+          agentActivity: cap(!!state.agentActivity),
           api: !!state.api,
           sessions: state.hostSessions ?? [],
           // V3-1 (4.5.4): absent otherwise, as the specs before it read; a host that is down answers both false, like the real one
@@ -2920,6 +2941,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       task_cancel: (a) => {
         if (state.cancelError) throw state.cancelError;
         const t = (state.hostTasks ?? []).find((x: any) => x.id === a.id) ?? state.madeTasks?.[a.id];
+        // the host's words (src-tauri/src/host/tasks.rs): a Task whose run ended with success stays as it is
+        if (t?.observed === "succeeded")
+          throw state.lang === "en" ? "this Task has ended with success, so it is not cancelled" : "Task này đã kết thúc thành công nên không hủy được";
         if (t) Object.assign(t, { desired: "cancelled", observed: "cancelled" });
         return null;
       },
@@ -2939,7 +2963,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         p.state = "cancelled";
         return p;
       },
-      "plugin:dialog|open": () => state.pickFolder ?? state.repo ?? "/r/app",
+      "plugin:dialog|open": () => (state.pickFolder === null ? null : (state.pickFolder ?? state.repo ?? "/r/app")),
       "plugin:opener|open_url": () => null,
       "plugin:app|version": () => "0.0.1",
       "plugin:updater|check": () => {
@@ -2990,6 +3014,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       clipboardWrites,
       releaseConfig: () => ((state.holdConfig = false), releaseConfig()),
       releaseHost: () => ((state.holdHost = false), releaseHost()),
+      releaseFolders: () => ((state.heldFolders = []), releaseFolders()),
     };
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     w.__TAURI_INTERNALS__ = {
@@ -3105,4 +3130,9 @@ export function releaseHost(page: Page) {
 /** Lets a held update download finish. */
 export function finishDownload(page: Page) {
   return page.evaluate(() => (window as any).__fake.finishDownload());
+}
+
+/** Lets the held `repo_id_of_folder` calls (`heldFolders`) answer. */
+export function releaseFolders(page: Page) {
+  return page.evaluate(() => (window as any).__fake.releaseFolders());
 }

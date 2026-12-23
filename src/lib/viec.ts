@@ -418,6 +418,12 @@ export function typedOffAfter(off: boolean, e: TypedEvent): boolean {
   return e.next === "ready" && e.prev !== "ready" ? false : off;
 }
 
+/**
+ * Whether the assignee is the text field: this machine's host said it lists no `item_assignee` (`host_status`, V3-2b), or it refused a typed write.
+ * `null` (no host) and a missing flag (an older app build) are unknown: only the refusal counts then.
+ */
+export const noTypedAssignee = (flag: boolean | null | undefined, refused: boolean): boolean => flag === false || refused;
+
 /** What to do with the remembered flag `iketerm.viecSeen` on a change of caps: set on entering `ready`, clear on entering `none`, else nothing. */
 export function rememberAfter(prev: Caps, next: Caps): "set" | "clear" | null {
   if (next === "ready" && prev !== "ready") return "set";

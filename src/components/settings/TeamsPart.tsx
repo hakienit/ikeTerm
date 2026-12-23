@@ -24,7 +24,6 @@ import {
   leadChoices,
   memberChoices,
   pickInOrder,
-  repoChoices,
   repoName,
   sameForm,
   teamChanged,
@@ -38,7 +37,7 @@ import {
   type Team,
   type TeamForm,
 } from "@/lib/teams";
-import { useKeptRow, useRecordDraft, type OrgApi } from "@/lib/useOrg";
+import { useKeptRow, useRecordDraft, useRepoNames, type OrgApi } from "@/lib/useOrg";
 import { usesNaming } from "@/lib/workflowUses";
 
 type Edit = { kind: "team" | "dept"; id: string };
@@ -67,7 +66,7 @@ function Agents({ ids, states, org }: { ids: string[]; states: Record<string, st
 }
 
 function Repos({ ids, org }: { ids: string[]; org: OrgApi }) {
-  const names = repoChoices([], org.uses);
+  const names = useRepoNames(org, ids);
   return <>{ids.length === 0 ? "—" : ids.map((id) => repoName(id, names)).join(", ")}</>;
 }
 
@@ -408,15 +407,7 @@ function TeamEditor({ org, row, onClose }: { org: OrgApi; row: Team | null; onCl
         <PickSelect label={tr("Phòng ban")} value={form.department} disabled={lock} options={departments} onChange={(department) => d.set({ department })} />
         {named && <p className={sub}>{w.usesName}</p>}
       </div>
-      <RepoPick
-        legend={tr("Repo")}
-        value={form.repos}
-        held={base?.repos ?? []}
-        uses={org.uses}
-        multiple
-        disabled={lock}
-        onChange={(repos) => d.set({ repos })}
-      />
+      <RepoPick legend={tr("Repo")} value={form.repos} held={base?.repos ?? []} org={org} multiple disabled={lock} onChange={(repos) => d.set({ repos })} />
       <FormFoot
         problem={problem}
         pending={pending !== null}
@@ -478,15 +469,7 @@ function DepartmentEditor({ org, row, onClose }: { org: OrgApi; row: Department 
         error={errors.lead}
         onChange={(lead) => d.set({ lead })}
       />
-      <RepoPick
-        legend={tr("Repo")}
-        value={form.repos}
-        held={base?.repos ?? []}
-        uses={org.uses}
-        multiple
-        disabled={lock}
-        onChange={(repos) => d.set({ repos })}
-      />
+      <RepoPick legend={tr("Repo")} value={form.repos} held={base?.repos ?? []} org={org} multiple disabled={lock} onChange={(repos) => d.set({ repos })} />
       <FormFoot
         problem={problem}
         pending={pending !== null}

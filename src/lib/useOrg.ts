@@ -16,8 +16,13 @@ import {
   recordEffect,
   sameDepartmentContent,
   sameTeamContent,
+  folderRepo,
+  hasUnnamed,
+  repoChoices,
   type Department,
   type DepartmentSave,
+  type FolderRepo,
+  type RepoChoice,
   type RecordRef,
   type Team,
   type TeamSave,
@@ -41,7 +46,10 @@ type OrgCmd =
   | "host_agent_def_list"
   | "role_list"
   | "workflow_list"
-  | "library_list";
+  | "library_list"
+  | "recent_repos"
+  | "repo_id_of_folder"
+  | "repo_main_worktree";
 /** The one place a command name is a variable. No `hostId` key is ever built. */
 const ask = (cmd: OrgCmd, args?: Record<string, unknown>): Promise<unknown> => invoke<unknown>(cmd, args);
 
@@ -92,6 +100,15 @@ export function useOrg(on: boolean, need: OrgNeed, lookups: string | null = null
   // every read takes a number: an answer older than the last one applied is dropped (StrictMode runs an effect twice in a dev build)
   const seqs = useRef<Record<string, { taken: number; applied: number }>>({});
   const flying = useRef(false);
+  // the sidebar's repos, for their names (AC68): read once while the screen is open, and only when a part asks
+  const [sidebar, setSidebar] = useState<{ repos: FolderRepo[]; phase: "idle" | "loading" | "done" }>({ repos: [], phase: "idle" });
+  const sidebarAsked = useRef(false);
+  const readSidebar = useCallback(() => {
+    if (sidebarAsked.current) return;
+    sidebarAsked.current = true;
+    setSidebar({ repos: [], phase: "loading" });
+    void readSidebarRepos((repos) => setSidebar({ repos, phase: "loading" })).then(() => setSidebar((s) => ({ ...s, phase: "done" })));
+  }, []);
 
   /** One numbered list read. A `first` read (the opening, Thử lại) moves the phase to an error; a read after a write keeps the data and says its failure in `readError`. */
   const run = useCallback(
@@ -405,6 +422,7 @@ export function useOrg(on: boolean, need: OrgNeed, lookups: string | null = null
     picker: on && need === "picker" && agents.phase === "ready" && teams.phase === "ready" && uses.phase === "ready" && settled,
     busy,
     readError: readError?.message ?? null,
+    sidebar: { ...sidebar, read: readSidebar },
     retry,
     again,
     saveTeam,
@@ -497,6 +515,37 @@ export function useItemRead() {
     void readItems<WorkItem>((req) => itemList(req), { from, live: () => taken.current === me }).then(done);
   }, []);
   return { state, read };
+}
+
+/** The repo of a folder of this machine for the repo picker, or `null` outside a repo (a command that fails counts as that). No host is asked. */
+export async function readFolderRepo(path: string) {
+  const id = await ask("repo_id_of_folder", { path }).catch(() => null);
+  if (typeof id !== "string") return null;
+  const main = await ask("repo_main_worktree", { path }).catch(() => null);
+  return folderRepo(path, id, typeof main === "string" ? main : null);
+}
+/** The sidebar's repos that have a repo id: `put` gets those answered so far, in the sidebar's order, so one on a dead mount does not hide the others. */
+async function readSidebarRepos(put: (repos: FolderRepo[]) => void) {
+  // it reads the app's own state file: if that fails there is no sidebar to offer
+  const paths = await ask("recent_repos").catch(() => null);
+  const slots: (FolderRepo | null)[] = [];
+  await Promise.all(
+    (Array.isArray(paths) ? (paths as string[]) : []).map(async (path, i) => {
+      slots[i] = await readFolderRepo(path);
+      put(slots.filter((r) => r !== null)); // `filter` passes over the answers not in yet
+    }),
+  );
+}
+/** The names of the repo ids a screen shows: the sidebar's repos, then the uses' folders. An id with no name asks for the sidebar (AC68). */
+export function useRepoNames(org: OrgApi, shown: (string | null)[]): RepoChoice[] {
+  const { repos, read } = org.sidebar;
+  const names = repoChoices(repos, org.uses);
+  // while the uses are on the way, one of them may still name the id
+  const unnamed = org.usePart.phase !== "loading" && hasUnnamed(shown, names);
+  useEffect(() => {
+    if (unnamed) read();
+  }, [unnamed, read]);
+  return names;
 }
 
 /** The names of a repo's own workflows (`library_list`, read-only), read when a path is given. `null` path: nothing is read. */

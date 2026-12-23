@@ -55,7 +55,7 @@ import { CloseTicketDialog } from "@/components/CloseTicketDialog";
 import { TasksView } from "@/components/TasksView";
 import { ExtensionsView } from "@/components/ExtensionPanel";
 import { HostTasksView } from "@/components/HostTasksView";
-import { onViecCaps, resetViecCaps, useViecCaps } from "@/lib/useViec";
+import { onViecCaps, resetViecCaps, seeItemAssignee, useViecCaps } from "@/lib/useViec";
 import { sawCapAfter, timerAllowed, type HostRulesSeen } from "@/lib/columnRules";
 import { HostTimelineView } from "@/components/HostTimelineView";
 import { EvalsView } from "@/components/EvalsView";
@@ -1140,6 +1140,7 @@ export default function App() {
     invoke<HostStatus>("host_status").then(
       (s) => {
         if (!live) return;
+        seeItemAssignee(s.itemAssignee);
         const seen: HostRulesSeen = { up: s.mode === "host", cap: s.columnRules ?? false };
         sawRules.current = sawCapAfter(sawRules.current, seen);
         setHostRules((was) => (was && was.up === seen.up && was.cap === seen.cap ? was : seen));

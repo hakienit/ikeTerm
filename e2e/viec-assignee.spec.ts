@@ -4,6 +4,7 @@ import {
   AG,
   ID,
   READ,
+  REPO,
   STATE_WORD,
   WRITES,
   argsOf,
@@ -406,7 +407,7 @@ test("a refused assignee shows the host's words and reads the lists again", asyn
 // A host without `item_assignee` (AC247)
 
 test("a host without typed assignees falls back to the text box and the board stays", async ({ page }) => {
-  await openViec(page, withCards(cards([{ assignee: "ana" }]), { viec: { cards: cards([{ assignee: "ana" }]), typedOff: true } }));
+  await openViec(page, withCards(cards([{ assignee: "ana" }]), { itemAssignee: true, viec: { cards: cards([{ assignee: "ana" }]), typedOff: true } }));
   const d = await newDialog(page);
   await d.getByLabel(L.title, { exact: true }).fill("Việc mới");
   await pickKind(d, L.agent);
@@ -440,7 +441,7 @@ test("a host without typed assignees falls back to the text box and the board st
 });
 
 test("after a refused typed edit the text box holds the stored name and a Save sends no clear", async ({ page }) => {
-  await openViec(page, withCards(cards([{ assignee: "ana" }]), { viec: { cards: cards([{ assignee: "ana" }]), typedOff: true } }));
+  await openViec(page, withCards(cards([{ assignee: "ana" }]), { itemAssignee: true, viec: { cards: cards([{ assignee: "ana" }]), typedOff: true } }));
   const d = await editDialog(page);
   await pickKind(d, L.agent);
   await pickEntry(d, agentName(AG.avail));
@@ -457,7 +458,7 @@ test("after a refused typed edit the text box holds the stored name and a Save s
 
 test("the picker comes back after the host returns", async ({ page }) => {
   test.setTimeout(120_000);
-  await openViec(page, withCards(cards(), { viec: { cards: cards(), typedOff: true } }));
+  await openViec(page, withCards(cards(), { itemAssignee: true, viec: { cards: cards(), typedOff: true } }));
   let d = await newDialog(page);
   await d.getByLabel(L.title, { exact: true }).fill("Việc mới");
   await pickKind(d, L.agent);
@@ -477,7 +478,7 @@ test("the picker comes back after the host returns", async ({ page }) => {
 
 test("the picker comes back when the generation changes", async ({ page }) => {
   test.setTimeout(90_000);
-  await openViec(page, withCards(cards(), { viec: { cards: cards(), typedOff: true } }));
+  await openViec(page, withCards(cards(), { itemAssignee: true, viec: { cards: cards(), typedOff: true } }));
   let d = await newDialog(page);
   await d.getByLabel(L.title, { exact: true }).fill("Việc mới");
   await pickKind(d, L.agent);
@@ -661,7 +662,7 @@ for (const [name, patch] of [
 }
 
 test("no dialog reads the picker's lists while the host has no typed assignee", async ({ page }) => {
-  await openViec(page, withCards(cards([{ assignee: "ana" }]), { viec: { cards: cards([{ assignee: "ana" }]), typedOff: true } }));
+  await openViec(page, withCards(cards([{ assignee: "ana" }]), { itemAssignee: true, viec: { cards: cards([{ assignee: "ana" }]), typedOff: true } }));
   // the first typed write teaches the Desktop that the host has none
   const first = await newDialog(page);
   await first.getByLabel(L.title, { exact: true }).fill("Việc mới");
@@ -683,4 +684,122 @@ test("no dialog reads the picker's lists while the host has no typed assignee", 
   // two frames, so an effect of the mount has run
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   expect(await snap()).toBe(before);
+});
+
+// =====================================================================================================================================================
+// V3-2b (IKE-375, docs/v3-home-operations-spec.md AC70): `host_status.itemAssignee` is read before the first typed write
+
+for (const first of ["a new Việc", "an edit"]) {
+  test(`with itemAssignee false the assignee is the text box from the first opening: ${first}`, async ({ page }) => {
+    const list = () => cards([{ assignee: "ana" }]);
+    await openViec(page, withCards(list(), { viec: { cards: list(), typedOff: true } }));
+    const LISTS = ["host_agent_def_list", "host_team_list", "host_department_list", "host_workflow_use_list", "role_list", "workflow_list"];
+    const snap = async () => (await Promise.all(LISTS.map((c) => count(page, c)))).join(",");
+    const before = await snap();
+    const d = first === "an edit" ? await editDialog(page) : await newDialog(page);
+    await expect(box(d)).toBeVisible();
+    // the picker would arrive after its lists are read, so give them time before saying it never did
+    await page.waitForTimeout(500);
+    await expect(group(d)).toHaveCount(0);
+    expect(await snap()).toBe(before);
+    await d.getByLabel(L.title, { exact: true }).fill("Tiêu đề mới");
+    if (first === "a new Việc") await box(d).fill("bo");
+    await expect(group(d)).toHaveCount(0);
+    await save(d).click();
+    const cmd = first === "an edit" ? "host_item_edit" : "host_item_create";
+    await calledTimes(page, cmd, 1);
+    const a = argsOf((await calls(page, cmd))[0]);
+    if (first === "an edit") expect(a).toEqual({ id: "wi-a", title: "Tiêu đề mới" });
+    else expect(a).toMatchObject({ title: "Tiêu đề mới", assignee: "bo" });
+    expect("assigneeTarget" in a).toBe(false);
+  });
+}
+
+// true and null (not known) keep what there was: the picker, and the refused write turns it into the text box
+for (const flag of [true, null]) {
+  test(`with itemAssignee ${flag} the picker is shown until a typed write is refused`, async ({ page }) => {
+    await openViec(page, withCards(cards(), { itemAssignee: flag, viec: { cards: cards(), typedOff: true } }));
+    const d = await newDialog(page);
+    await d.getByLabel(L.title, { exact: true }).fill("Một Việc");
+    await pickKind(d, L.agent);
+    await pickEntry(d, agentName(AG.avail));
+    await save(d).click();
+    await expect(d.getByText(L.typedOff)).toBeVisible();
+    await expect(box(d)).toBeVisible();
+    await expect(group(d)).toHaveCount(0);
+  });
+}
+
+// the flag can arrive while the dialog is open: first not known (`null`), then `false` at the next `host_status` read (the window takes focus)
+test("a name typed in the picker is kept when host_status then says there is no typed assignee", async ({ page }) => {
+  await openViec(page, withCards(cards(), { itemAssignee: null, viec: { cards: cards(), typedOff: true } }));
+  const d = await newDialog(page);
+  await d.getByLabel(L.title, { exact: true }).fill("Việc mới");
+  await pickKind(d, L.person);
+  await box(d).fill("bo");
+  await setFake(page, { itemAssignee: false });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(group(d)).toHaveCount(0);
+  await expect(box(d)).toHaveValue("bo");
+});
+
+test("an agent picked before host_status says there is no typed assignee is not sent, and the stored target is not cleared", async ({ page }) => {
+  await openViec(page, withCards(cards([TYPED]), { itemAssignee: null }));
+  const d = await editDialog(page);
+  await pickKind(d, L.agent);
+  await pickEntry(d, agentName(AG.avail2));
+  await setFake(page, { itemAssignee: false });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(group(d)).toHaveCount(0);
+  await d.getByLabel(L.title, { exact: true }).fill("Tiêu đề mới");
+  await save(d).click();
+  await calledTimes(page, "host_item_edit", 1);
+  expect(argsOf((await calls(page, "host_item_edit"))[0])).toEqual({ id: "wi-a", title: "Tiêu đề mới" });
+});
+
+test("the picker comes back when the lost-host banner brings a host that has typed assignees", async ({ page }) => {
+  test.setTimeout(90_000);
+  await openViec(page, withCards(cards(), { viec: { cards: cards(), typedOff: true } }));
+  let d = await newDialog(page);
+  await expect(box(d)).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(group(d)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await setViec(page, { typedOff: false }); // the new host: `host_status` answers `itemAssignee: true` from now on
+  const recovered = await count(page, "host_recover");
+  await emit(page, "host-lost");
+  await calledMore(page, "host_recover", recovered);
+  await expect(view(page)).toBeVisible({ timeout: 20_000 });
+  d = await newDialog(page);
+  await expect(group(d)).toBeVisible({ timeout: 20_000 });
+});
+
+// V3-2b AC68, the second half, in the Việc dialog
+test("the assignee picker names a use's repo that only the sidebar knows", async ({ page }) => {
+  const SITE = "11111111111111111111111111111111";
+  await openViec(
+    page,
+    withCards(cards(), { uses: [repoUse({ repoId: SITE })], recent: ["/r/app", "/r/site"], repoIds: { "/r/app": REPO.app, "/r/site": SITE } }),
+  );
+  const before = await count(page, "host_item_list");
+  const d = await newDialog(page);
+  await pickKind(d, L.use);
+  await expect(card_(d, "release.md")).toContainText("site");
+  await expect(card_(d, "release.md")).not.toContainText(SITE);
+  expect(await count(page, "host_item_list")).toBe(before);
+});
+
+// Beyond v2-agent-definitions-spec.md 23.6 decision 9 (the box is empty on a create, the stored name on an edit): a name typed under Người is not lost either
+test("a name typed under Người is in the text box after a typed write of another kind is refused", async ({ page }) => {
+  await openViec(page, withCards(cards(), { itemAssignee: true, viec: { cards: cards(), typedOff: true } }));
+  const d = await newDialog(page);
+  await d.getByLabel(L.title, { exact: true }).fill("Việc mới");
+  await pickKind(d, L.person);
+  await box(d).fill("bo");
+  await pickKind(d, L.agent);
+  await pickEntry(d, agentName(AG.avail));
+  await save(d).click();
+  await expect(d.getByText(L.typedOff)).toBeVisible();
+  await expect(box(d)).toHaveValue("bo");
 });

@@ -600,6 +600,7 @@
   .shrink { flex-shrink: 1; }
   .shrink-0 { flex-shrink: 0; }
   .grow { flex-grow: 1; }
+  .basis-48 { flex-basis: calc(var(--spacing) * 48); }
   .basis-96 { flex-basis: calc(var(--spacing) * 96); }
   .basis-full { flex-basis: 100%; }
   .caption-bottom { caption-side: bottom; }
@@ -1313,6 +1314,7 @@
   .pr-12 { padding-right: calc(var(--spacing) * 12); }
   .pr-20 { padding-right: calc(var(--spacing) * 20); }
   .pb-0 { padding-bottom: 0px; }
+  .pb-0\.5 { padding-bottom: calc(var(--spacing) * 0.5); }
   .pb-1 { padding-bottom: var(--spacing); }
   .pb-1\.5 { padding-bottom: calc(var(--spacing) * 1.5); }
   .pb-2 { padding-bottom: calc(var(--spacing) * 2); }
@@ -1758,6 +1760,7 @@
   --tw-ring-color: color-mix(in oklab, var(--destructive) 20%, transparent);
 }
 }
+  .focus-visible\:ring-ring:focus-visible { --tw-ring-color: var(--ring); }
   .focus-visible\:ring-ring\/50:focus-visible {
   --tw-ring-color: var(--ring);
   @supports (color: color-mix(in lab, red, red)) {
@@ -1971,6 +1974,13 @@
   .aria-pressed\:hover\:bg-primary\/25[aria-pressed="true"]:hover { background-color: var(--primary); }
   @supports (color: color-mix(in lab, red, red)) {
   .aria-pressed\:hover\:bg-primary\/25[aria-pressed="true"]:hover { background-color: color-mix(in oklab, var(--primary) 25%, transparent); }
+}
+}
+  .aria-selected\:border-ring[aria-selected="true"] { border-color: var(--ring); }
+  .aria-selected\:bg-muted\/50[aria-selected="true"] {
+  background-color: var(--muted);
+  @supports (color: color-mix(in lab, red, red)) {
+  background-color: color-mix(in oklab, var(--muted) 50%, transparent);
 }
 }
   .aria-\[current\=page\]\:bg-primary\/10[aria-current="page"] {
@@ -2206,6 +2216,7 @@
   .\@3xl\:sticky { position: sticky; }
   .\@3xl\:top-\[3\.25rem\] { top: 3.25rem; }
   .\@3xl\:col-start-2 { grid-column-start: 2; }
+  .\@3xl\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0px, 1fr)); }
   .\@3xl\:grid-cols-\[12rem_minmax\(0\,1fr\)\] { grid-template-columns: 12rem minmax(0px, 1fr); }
   .\@3xl\:grid-cols-\[repeat\(auto-fit\,minmax\(11rem\,1fr\)\)\] { grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
 }
@@ -2409,6 +2420,7 @@
   .\[a\]\:hover\:text-muted-foreground:is(a):hover { color: var(--muted-foreground); }
   :is(.\*\:\[a\]\:hover\:text-foreground > *):is(a):hover { color: var(--foreground); }
 }
+  .\[data-pane\]\:visible:is(data-pane) { visibility: visible; }
   :is(.\*\:\[span\]\:last\:flex > *):is(span):last-child { display: flex; }
   :is(.\*\:\[span\]\:last\:items-center > *):is(span):last-child { align-items: center; }
   :is(.\*\:\[span\]\:last\:gap-2 > *):is(span):last-child { gap: calc(var(--spacing) * 2); }

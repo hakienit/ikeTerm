@@ -13,6 +13,7 @@ import {
   asHostError,
   capsAfter,
   isTypedWrite,
+  noTypedAssignee,
   rememberAfter,
   typedOffAfter,
   type AuditList,
@@ -73,6 +74,8 @@ let caps: Caps = seen() ? "notReady" : "unknown";
 let gen = 0;
 /** The picker of typed assignees is off: the host refused a typed write `host_too_old` (it lacks only `item_assignee`). Cleared by `typedOffAfter`. */
 let typedOffNow = false;
+/** `itemAssignee` of the last `host_status` of this generation: kept apart from the refusal, which the caps coming back to `ready` clears. */
+let assigneeFlag: boolean | null | undefined;
 const capSubs = new Set<() => void>();
 const capListeners = new Set<(c: Caps, prev: Caps) => void>();
 
@@ -99,8 +102,14 @@ const subscribeCaps = (f: () => void) => (capSubs.add(f), () => void capSubs.del
 /** Whether this host has Việc: `unknown`, `none`, `ready` or `notReady` (a host that had them and is not answering now). */
 export const useViecCaps = (): Caps => useSyncExternalStore(subscribeCaps, () => caps);
 export const useGen = () => useSyncExternalStore(subscribeCaps, () => gen);
-/** Whether a typed write was refused `host_too_old` on this host: the picker stays off until the caps are read ready again or the host restarts. */
-export const typedOff = () => typedOffNow;
+/** Whether the picker is off on this host: it says it lacks `item_assignee`, or it refused a typed write (until the caps are read ready again or it restarts). */
+export const typedOff = () => noTypedAssignee(assigneeFlag, typedOffNow);
+/** What `host_status` said of `item_assignee`, so an old host shows the text field from the first time. */
+export function seeItemAssignee(flag: boolean | null | undefined) {
+  if (flag === assigneeFlag) return;
+  assigneeFlag = flag;
+  capSubs.forEach((f) => f());
+}
 export const useTypedOff = (): boolean => useSyncExternalStore(subscribeCaps, typedOff);
 /** A plain subscription to the caps store (not a consumer: it never starts the probe). Returns the way to stop. */
 export function onViecCaps(listener: (c: Caps, prev: Caps) => void): () => void {
@@ -113,6 +122,7 @@ export function resetViecCaps() {
   gen += 1;
   writeCount += 1;
   typedOffNow = typedOffAfter(typedOffNow, { kind: "gen" });
+  assigneeFlag = undefined;
   const prev = caps;
   caps = seen() ? "notReady" : "unknown";
   results = [];
