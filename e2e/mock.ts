@@ -375,6 +375,21 @@ export type Fake = {
   hostFault?: Record<string, Record<string, { error?: string; delayMs?: number; never?: boolean }>>;
   /** V3-1: a host before Tasks: `host_status` answers `tasks`, `delegation` and `workflows` false. */
   hostOld?: boolean;
+  /**
+   * V3-4: what each host says of its places, by "local" or a host id. No entry: a host without the cap, as in every test before V3-5.
+   * `going` is what the test sets (the mock starts and ends nothing by itself); `error` is how `host_place_list` refuses.
+   */
+  places?: Record<
+    string,
+    {
+      limit?: number;
+      going?: number;
+      waiting?: { task: string; request?: string; run?: string; plan?: string; askedAt: string }[];
+      removed?: { request: string; task: string; askedAt: string; removedAt: string; reason: string }[];
+      error?: { code: string; message: string };
+    }
+  >;
+  placeSeq?: number;
   /** IKE-366: keeps `host_status` waiting, as for a host that is still starting, until `releaseHost`. */
   holdHost?: boolean;
   /** Extensions each host has, by host id (`local` for this machine); `extension_read` answers from `extPackages` by path. */
@@ -609,6 +624,22 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       return { since: "2026-11-08T00:00:00Z", oldest: win?.oldest ?? state.evals?.oldest ?? null, groups };
     };
     const err = (code: string, message: string) => ({ code, message });
+    /** V3-4: the places of the host a call names, after the two checks of the forward (`pty_host.rs` `places_ready`): the link, then the cap. */
+    const placesOf = (a: any) => {
+      const here = !a.hostId || a.hostId === "local";
+      if (here && state.hostDown) throw err("no_host", state.hostDown);
+      const p = state.places?.[a.hostId ?? "local"];
+      if (!p || (here && state.hostOld)) throw err("host_too_old", "host này chưa có giới hạn lần chạy; dừng các terminal rồi mở lại ikeTerm để chạy host mới");
+      return p;
+    };
+    /** A request that waits leaves the line as `cancelled`, newest first. A step that waits has no request and is never taken. */
+    const unplace = (p: any, match: (w: any) => boolean) => {
+      const at = (p.waiting ?? []).findIndex((w: any) => w.request !== undefined && match(w));
+      if (at < 0) return false;
+      const [w] = p.waiting.splice(at, 1);
+      p.removed = [{ request: w.request, task: w.task, askedAt: w.askedAt, removedAt: new Date().toISOString(), reason: "cancelled" }, ...(p.removed ?? [])];
+      return true;
+    };
     /** What a `host_item_*` or `host_audit_*` call meets before its own answer: no caps, then down, internal, null, fail (each fail key is used once). */
     /** The first two checks of `viecGate`: no caps, then down (the forward's `viec_local` and the link). */
     const viecUp = (cmd: string): "null" | undefined => {
@@ -2399,6 +2430,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           workflowUses: cap(!!state.uses),
           itemAssignee: state.itemAssignee !== undefined ? state.itemAssignee : cap(!!state.viec && !state.viec.typedOff),
           agentActivity: cap(!!state.agentActivity),
+          places: cap(!!state.places?.local),
           api: !!state.api,
           sessions: state.hostSessions ?? [],
           // V3-1 (4.5.4): absent otherwise, as the specs before it read; a host that is down answers both false, like the real one
@@ -2936,8 +2968,42 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         else if (a.legacy === undefined) state.hostTasks = [task, ...(state.hostTasks ?? [])];
         return task;
       },
+      // the limit of runs (V3-4), from the host's code: `host/tasks/places.rs` and `pty_host.rs`
+      host_place_list: (a) => {
+        const p = placesOf(a);
+        if (p.error) throw p.error;
+        return clone({ limit: p.limit, going: p.going ?? 0, waiting: p.waiting ?? [], removed: p.removed ?? [] });
+      },
+      host_place_limit: (a) => {
+        // Tauri refuses a call that names no `limit`; only `null` clears it
+        if (a.limit === undefined) throw "invalid args `limit` for command `host_place_limit`: command host_place_limit missing required key limit";
+        const p = placesOf(a);
+        if (a.limit !== null && !(Number.isInteger(a.limit) && a.limit >= 1 && a.limit <= 64)) throw err("invalid_args", "giới hạn lần chạy là từ 1 đến 64");
+        if (a.limit === null) delete p.limit;
+        else p.limit = a.limit;
+        return null;
+      },
+      host_place_cancel: (a) => {
+        if (!unplace(placesOf(a), (w) => w.request === a.id)) throw err("not_found", "không có lần chạy đang chờ này");
+        return null;
+      },
       execution_run: (a) => {
         if (state.runError && !state.runLost) throw state.runError;
+        // the host's own order: a Task that waits is refused to any start; the place comes last, and only a headless run takes one.
+        // Not mocked: the order of the line. The real host makes a new start wait behind a waiting one even with a place free.
+        const places = !a.hostId && state.hostOld ? undefined : state.places?.[a.hostId ?? "local"];
+        if (places?.waiting?.some((w) => w.request !== undefined && w.task === a.task)) throw "Task này đang chờ chỗ chạy";
+        if (places?.limit && (a.mode ?? "headless") === "headless" && (places.going ?? 0) >= places.limit) {
+          const tasks = a.hostId ? state.remote?.[a.hostId]?.tasks : state.hostTasks;
+          const task = tasks?.find((x: any) => x.id === a.task) ?? state.madeTasks?.[a.task];
+          // only an owner's start of a plain Task is kept: not a step, and with no prompt or account of its own (a remote start sheds the account)
+          const kept = a.canWait && !task?.run && !task?.plan && a.prompt === undefined && (a.hostId || a.account === undefined);
+          if (!kept) throw `host đang chạy đủ ${places.limit} lần chạy`;
+          const waiting = { task: a.task, request: `rq-${(state.placeSeq = (state.placeSeq ?? 0) + 1)}`, askedAt: new Date().toISOString() };
+          places.waiting = [...(places.waiting ?? []), waiting];
+          if (state.runLost) throw state.runError ?? "connection lost";
+          return { waiting: clone(waiting) };
+        }
         const n = (state.execSeq = (state.execSeq ?? 0) + 1);
         const id = `ex-${n}`;
         // V1-5: the card of the Việc this Lượt giao is linked to says it is starting
@@ -2960,9 +3026,14 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         const t = a.hostId
           ? (state.remote?.[a.hostId]?.tasks ?? []).find((x: any) => x.id === a.id)
           : ((state.hostTasks ?? []).find((x: any) => x.id === a.id) ?? state.madeTasks?.[a.id]);
+        // V3-4: the Task's waiting start goes first; a succeeded Task it ran again is then left as it is, and the answer is a success
+        const places = state.places?.[a.hostId ?? "local"];
+        const waited = !!places && !t?.run && !t?.plan && unplace(places, (w) => w.task === a.id);
         // the host's words (src-tauri/src/host/tasks.rs): a Task whose run ended with success stays as it is
-        if (t?.observed === "succeeded")
+        if (t?.observed === "succeeded") {
+          if (waited) return null;
           throw state.lang === "en" ? "this Task has ended with success, so it is not cancelled" : "Task này đã kết thúc thành công nên không hủy được";
+        }
         if (t) Object.assign(t, { desired: "cancelled", observed: "cancelled", updatedAt: new Date().toISOString() });
         return null;
       },

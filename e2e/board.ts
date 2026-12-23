@@ -142,7 +142,7 @@ export const waitMore = (page: Page, from: number, cmd: string, than: number) =>
 
 /** Every command that starts something, as `lib.rs` lists them (26.1 decision 12), and the link that gives a Lượt giao to a Việc. */
 export const START =
-  /^(task_create|task_cancel|execution_run|execution_start|wfrun_start|wfrun_resume|wfrun_stage_done|plan_propose|plan_decide|gate_decide|gate_push_retry|host_monitor_run|host_agent_def_move|worktree_add|worktree_run_check|job_write_script|host_item_link)$/;
+  /^(task_create|task_cancel|execution_run|execution_start|wfrun_start|wfrun_resume|wfrun_stage_done|plan_propose|plan_decide|gate_decide|gate_push_retry|host_monitor_run|host_agent_def_move|worktree_add|worktree_run_check|job_write_script|host_item_link|host_place_limit)$/;
 /** The commands the board and its dialogs read (AC287), always allowed. */
 export const BOARD_READS = [
   "host_agent_def_list",
@@ -161,13 +161,14 @@ export const BOARD_READS = [
   "workflow_list",
   "host_status",
   "host_agent_activity",
+  "host_place_list",
 ];
 /** The families this step may touch: a recorded call of one of them must be in the test's allowlist (Gate C, 24.1 decision 12), counted from `from`. */
 const FAMILY =
-  /^(host_(team|department|workflow_use|agent_def|agent_activity|item|column_rule|task|status|connect)|role_list$|workflow_(list|get)$|eval_stats$|task_|execution_|plan_|wfrun_|worktree_add$|library_list$)/;
+  /^(host_(team|department|workflow_use|agent_def|agent_activity|item|column_rule|task|status|connect|place)|role_list$|workflow_(list|get)$|eval_stats$|task_|execution_|plan_|wfrun_|worktree_add$|library_list$)/;
 /**
  * The recorded calls from `from` on are the test's own: each is a read of the board, or in `allowed`. No call starts anything unless `allowed` says so (the route of the give
- * dialog), none is `task_get`, `task_list` or `host_connect`, none carries a `workflowUse` key, and `eval_stats`, `workflow_get`, `role_list`, `workflow_list` and `host_agent_activity` carry no `hostId`.
+ * dialog), none is `task_get`, `task_list` or `host_connect`, none carries a `workflowUse` key, and `eval_stats`, `workflow_get`, `role_list`, `workflow_list`, `host_agent_activity` and `host_place_list` carry no `hostId`.
  */
 export async function onlyBoard(page: Page, allowed: (string | RegExp)[], from = 0) {
   const all: Call[] = await page.evaluate((n) => (window as any).__fake.calls.slice(n), from);
@@ -187,9 +188,13 @@ export async function onlyBoard(page: Page, allowed: (string | RegExp)[], from =
   ).toEqual([]);
   expect(
     all
-      .filter((c) => /^(eval_stats|workflow_get|role_list|workflow_list|host_agent_activity)$/.test(c.cmd) && JSON.stringify(c.args ?? {}).includes('"hostId"'))
+      .filter(
+        (c) =>
+          /^(eval_stats|workflow_get|role_list|workflow_list|host_agent_activity|host_place_list)$/.test(c.cmd) &&
+          JSON.stringify(c.args ?? {}).includes('"hostId"'),
+      )
       .map((c) => c.cmd),
-    "no hostId on the figures, the workflow, the Role and the activity reads",
+    "no hostId on the figures, the workflow, the Role, the activity and the places reads",
   ).toEqual([]);
   const starts = seen.filter((c) => START.test(c) && !allowed.some((a) => (typeof a === "string" ? a === c : a.test(c))));
   expect(starts, "no start").toEqual([]);

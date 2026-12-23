@@ -10,6 +10,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { PickSelect } from "@/components/PickSelect";
 import { decidedText } from "@/components/HostTasksView";
 import { tr } from "@/lib/i18n";
+import { placeLine } from "@/lib/places";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
 import { LOCAL_HOST } from "@/lib/workflows";
 
@@ -23,7 +24,7 @@ const PAGE = 100;
 /** The groups of the filter: the starts of the event types each keeps. */
 const KINDS = {
   all: [],
-  tasks: ["task.", "execution.", "review."],
+  tasks: ["task.", "execution.", "review.", "place."],
   flows: ["wfrun.", "plan."],
   gates: ["gate."],
   sessions: ["session.", "agent.", "client.", "state."],
@@ -61,6 +62,9 @@ const STATES = ["status", "state", "at", "stepState", "observed", "outcome", "re
 /** What a line says in a few words: what it is about (a title, else an id), its state, what a run cost; else its plain fields. */
 export function summary(e: LogEvent): string {
   const d = e.data ?? {};
+  // a wait for a place reads in words: its ids of requests and Desktops are not for the eye
+  const place = placeLine(tr, e.type, d);
+  if (place !== null) return place;
   const x = d.execution ?? {};
   const g = d.gate ?? {};
   const name = NAMES.map((k) => d[k]).find((v) => typeof v === "string") ?? e.session?.slice(0, 8) ?? "";
