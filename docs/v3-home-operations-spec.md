@@ -1,6 +1,6 @@
 # V3: Home and Operations, split into steps, and the full spec of step V3-1
 
-Status: questions answered on 2026-12-23 (section 7); V3-1 is designed (4.5), not built. Line numbers are those of the tree on 2026-12-23.
+Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-2b is being built, V3-3 is specified (4C). Line numbers are those of the tree on 2026-12-23.
 
 Sources: `docs/product-goal-v3-plan.md` 2.2 ("Home screen, one operations view, a host-wide run queue"), `docs/product-goal-v3.0.md` 3.2, 7.6, 12.2, `docs/v3-architecture-proposal.md` (approved by the PM), `PLAN.md` section 6.
 
@@ -82,7 +82,7 @@ Size letters as the plan uses them (S one ticket, M 3 to 6). Every step ends gre
 | **V3-1** | Home: what needs me, what runs, what is stuck, what finished | Desktop | `src/`, `e2e/`, the scans that pin what the Agents screen imports (`src/lib/agentBoard.check.ts`), one line of `package.json` (the new check), the flow page and its generated FRD, `docs/design/` | `src-tauri/`; any way to start, approve or decide | nothing | M (opening an exact item is new wiring, the largest part) | low |
 | **V3-2** | Host read "what runs now": each agent's current run and newest outcome (IKE-351); cap flags and folder to repo id (IKE-349) | host | a read command under a new cap, `HostStatus`, the Tauri forward, a Tauri command from a folder to a repo id (4B) | existing answers; anything that starts work; `Need::Read` answers | nothing | S to M | low |
 | **V3-2b** | Desktop use of V3-2: repo picker (Q6), assignee flag (4B.3) | Desktop | `src/`, `e2e/` | host code | V3-1 merged, V3-2 | S | low |
-| **V3-3** | Operations: one list of phiên terminal with an agent and headless lần chạy, with stop and open; the activity line of Bảng agent | Desktop | `src/`, `e2e/` | host code; the stop and cancel commands' meaning | V3-1, V3-2 | M | low to medium |
+| **V3-3** | Operations (4C; where it lives is Q8): repo, Việc, agent and stop on what runs; the activity line of Bảng agent | Desktop | `src/`, `e2e/` | host code; the stop and cancel commands' meaning | V3-1, V3-2 | M | low to medium |
 | **V3-4** | Run queue on the host | host | a store step (floor does not rise), a new cap (not `queue`), the start path, restart, the kill switch's sweep | who may start by hand; the existing start check; `max_parallel` of Plans and runs | V3-2 (order only) | M | **high** |
 | **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
 | **V3-6** | Transcript store on the host: filter, cap, retention | host | runtime adapter, a store step for the index, files in the data folder, `HOST_FILES` (`host/runtime/claude/sandbox.rs:32`) | the event log; `task.*` answers and pushes | V3-4 (order only) | M | **high** |
@@ -436,7 +436,7 @@ Their full criteria are written when the step starts.
 
 - **V3-2, host read of activity.** Written in full in 4B.
 - **V3-2b, Desktop use of V3-2.** Written in 4B.3 and 4B.4 (AC68 to AC70).
-- **V3-3, operations view.** One list over this machine and connected hosts: phiên terminal with an agent, headless lần chạy, workflow runs; per row host, repo, Việc, agent, how long, waiting or error; stop with the existing cancel commands, open. Relations of goal 7.6 show as the parent run or Plan name on a row, no graph. Bảng agent replaces "host này chưa báo hoạt động". With an old host the list is built from today's reads, without agent names.
+- **V3-3, operations view.** Written in full in 4C. Recommended there: no new screen, Home's "Đang chạy" is the list (Q8).
 - **V3-4, run queue on the host.** A limit of headless runs per host; a decided start above it is kept in the store as a queued request and is dispatched when a place is free. At dispatch the host checks again: kill switch off, host not stopping, Việc not closed, grant, fence, policy. It survives a restart, which re-reads policy and sandbox settings first. A prompt is never sent twice. The kill switch empties the queue. Dispatch is a new caller in the scan test. To settle in design: `execution.start` answers an Execution today and a queued start has none, so what an older Desktop receives must be stated. An older host on the same store ignores the queue; queued starts stay unsent.
 - **V3-5, queue on the Desktop.** Set the limit; see waiting starts with their reason in Operations and on Home; cancel one; see why a dispatch was refused.
 - **V3-6, transcript store.** Headless lần chạy only; one file each in the data folder; the host filters secrets before writing (the list is in the architecture proposal, Session section); size cap; retention; a runtime that cannot give a transcript says so; a canary secret printed by a run is absent from the file.
@@ -536,7 +536,7 @@ Manual, in the QA round:
 
 V3-2b (AC68 and AC69 if Q6 = a):
 
-- **AC68.** The repo picker also lists the sidebar's repos that have a repo id, by name and path; nothing is asked before the picker is opened. One Playwright test.
+- **AC68.** The repo picker also lists the sidebar's repos that have a repo id, by name and path; no Việc is read before the picker is opened. The sidebar's repos are read once, and before that only when a record on screen holds a repo id with no name, so that a saved sidebar repo shows its name (changed after the code review, 2026-12-23: Q6 (a) was chosen because sidebar repos keep their names). A repo known only from a chosen folder or a Việc shows its id until the picker is opened. One Playwright test for each half.
 - **AC69.** "Chọn thư mục…" adds the chosen folder's repo, picked. A folder outside a repo shows "Thư mục này không nằm trong một repo git." and adds nothing; cancelling changes nothing. One Playwright test.
 - **AC70.** With `item_assignee` false in `host_status`, the assignee field is the text field from the first time it is opened. One Playwright test.
 
@@ -721,6 +721,365 @@ One rust-engineer, one task, since all three parts touch `pty_host.rs` and `lib.
 
 Every criterion from AC41 to AC67 has one owner above. AC68 to AC70 belong to V3-2b.
 
+## 4C. Step V3-3 in full: the operations view
+
+Status: written 2026-12-23; questions decided (4C.8); designed 2026-12-23 (4C.9), which corrected AC71, AC74, AC76 to AC78, AC80, AC81, AC83, AC85, AC87, AC88, AC90, AC91, AC94, AC96 and AC98; not built yet.
+
+### 4C.1 Goal and stories
+
+The PM's phase names "one operations view". The owner sees each thing that runs with its host, repo, Việc, agent and how long, stops or opens it there, and sees on Bảng agent what each agent runs now.
+
+- As the owner, I see which repo, Việc and agent a running thing belongs to, so that I know what it is without opening it.
+- As the owner, I stop a running thing where I see it, and I am told first what stopping it does.
+- As the owner, I see on Bảng agent what each agent runs now and how its last lần chạy ended.
+
+### 4C.2 Today
+
+Home's "Đang chạy" is already the list 4A describes: busy tabs, running lần chạy quy trình, Plans and headless Tasks, of this machine and the connected hosts, each with "Mở", how long, and the host (tab rows: the repo) (`src/lib/home.ts:197-270`, `src/components/HomeView.tsx:28-53`). "Danh sách" and "Board" of Agents list terminals and background sessions only; "Task" and "Quy trình" show the host work, one host at a time. What is missing: repo on host rows, Việc, agent, stop, and the Board's activity line. So the smallest step that does the job adds these to Home and builds no new list (Q8).
+
+What stopping does today:
+
+| Thing | Command | What it does | Asked first today |
+| ----- | ------- | ------------ | ----------------- |
+| Terminal tab | Esc to the terminal (`src/App.tsx:423`) | Stops the current turn; tab, session and background commands stay | No; the Board's button shows "Đã dừng …" with "Tiếp tục" (`AgentsBoard.tsx:462-466`) |
+| Headless Task | `task_cancel` (`host/tasks.rs:382`) | The Task is cancelled for good; its lần chạy is asked to stop. A Task that has just failed is marked cancelled too; since IKE-377 one that has succeeded is refused, an older host marks it as well | No ("Hủy" in "Task", shown while running) |
+| One lần chạy | `execution_cancel` (`host/tasks.rs:409`) | Stops that run; the Task reads failed and can be run again | No screen calls it |
+| Lần chạy quy trình | `wfrun_cancel` (`host/tasks/engine.rs:687`) | Ends the run, cancels its open steps, settles its gates; refuses a run that has ended. "Quy trình" may let it go on later | No ("Hủy lần chạy") |
+| Plan | `plan_cancel` (`host/tasks/orchestrator.rs:178`) | Steps not started never start, running ones are cancelled; refuses a Plan that has ended | No ("Hủy Plan") |
+
+The four host commands take a host id and need a proven Desktop (`host/roles.rs:50-76`, `pty_host.rs:1424`), so work on a remote host can be stopped today from "Task" and "Quy trình". Not tried by the analyst. `JobPanel.tsx` has no stop.
+
+The data for the new fields:
+
+| Field | Source | Where it is missing |
+| ----- | ------ | ------------------- |
+| Repo | the Task's `repo`, else its folder (`cwd`), in the `task_list` answers Home has. The host sets no `repo` on the root Task of a lần chạy quy trình (`host/tasks/engine.rs:328`), nor on a Task made in "Task" or by a proposal | a Task not among those read |
+| Việc | the newest Lượt giao of a card in the board read Home already shares (`ItemCard.newest`, always a root Task) | remote hosts, tabs, older Lượt giao, Xong and Đã hủy |
+| Agent | `host_agent_activity` (V3-2), names from `role_list` | remote hosts, tabs, a Task run not started as an agent, a host without the cap |
+| How long | shown today | nowhere |
+
+### 4C.3 Defaults the analyst took (not asked)
+
+- Stop is on the rows of running things only. "Cần bạn" keeps "Mở" alone, except that a lần chạy quy trình there shows its repo, Việc and agents too. Nothing is approved or rejected.
+- Each kind keeps its own words: "Dừng agent", "Hủy Task", "Hủy lần chạy", "Hủy Plan". One word "Dừng" would hide four meanings. "Hủy" alone, as "Task" has it, is not used here: in every other question of the app it is the way out, and in this one it would be the act.
+- Work on a connected remote host can be stopped, as in "Task" and "Quy trình". The question names the host.
+- A step is stopped through its lần chạy quy trình or Plan, as Home already shows no row for a step. That is also how goal 7.6 shows here: no graph.
+- An error stays where it is: "Vừa xong" with "Lỗi".
+
+### 4C.4 Acceptance criteria
+
+The check is one Playwright test on the mocked host unless a line names another. "Running row" is a row of "Đang chạy"; "work row" is a running row or the row of a lần chạy quy trình in "Cần bạn"; "the cap" is `agent_activity`.
+
+Fields:
+
+- **AC71.** A work row of a headless Task, lần chạy quy trình or Plan shows one folder name, from its Task (for a run or a Plan, the root Task): that of the Task's repo; with none, on this machine, that of the sidebar's repo the Task's folder belongs to (a worktree counts for its repo); else that of the Task's folder itself. The tooltip is the whole path it is the name of. A Task not among those read shows none. `C:\r\app`, `\\?\C:\r\app` and `/r/app` all read "app". Check: `home.check.ts`.
+- **AC72.** A work row of this machine shows the name of each agent with a lần chạy going in it, each name once: the Task's own; for a lần chạy quy trình, every one with that run; for a Plan, those of its step Tasks. Check: `home.check.ts`.
+- **AC73.** A tab row, a row of a remote host, a work row with no agent's lần chạy going, and every row on a host without the cap show no agent text and no placeholder. With no cap, Home sends no `host_agent_activity`.
+- **AC74.** A work row of this machine whose Task (for a run or a Plan, the root Task) is the newest Lượt giao of a Việc in the board read shows the Việc's key. Other rows show none. Check: `home.check.ts`.
+- **AC75.** When the activity read fails on a host with the cap, the rows show without agent names and Home says "Máy này: đọc thiếu agent" with the error. No row is lost, so no section turns to "Chưa đọc được đủ" for this.
+
+Stop:
+
+- **AC76.** Each running row has one stop button by its kind: tab "Dừng agent", headless Task "Hủy Task", lần chạy quy trình "Hủy lần chạy", Plan "Hủy Plan". No row of "Cần bạn" or "Vừa xong" has one.
+- **AC77.** "Dừng agent" sends Esc once to that tab, asks nothing, keeps the tab and shows "Đã dừng <title>"; when the terminal did not take it, the error shows instead. The button is off for the next 5 seconds. Home offers no "Tiếp tục": that would send a prompt.
+- **AC78.** The other three buttons first ask, naming the title and the host, with the answers "Không" and the button's own words. The title is shown on one line of at most 120 characters, whatever it holds. The text says for a Task "Task sẽ bị hủy và không chạy lại được.", for a lần chạy quy trình "Lần chạy sẽ kết thúc và các bước đang chạy được yêu cầu dừng.", for a Plan "Các bước chưa chạy sẽ không chạy; các bước đang chạy bị hủy."
+- **AC79.** With the question open, Enter, Esc and "Không" each close it and send no command.
+- **AC80.** A confirmed stop sends exactly one `task_cancel`, `wfrun_cancel` or `plan_cancel` with that id, and with the host id for a remote host. The button cannot be pressed again until the read of AC83 has ended. When the remote host is no longer connected, nothing is sent to it, Home does not connect it, and the app says "<host>: chưa nối".
+- **AC81.** After "Hủy Task" is confirmed, the running Tasks of that host are read again first (`task_list`, running). When the Task is not among them, no `task_cancel` is sent and the app says "Task đã kết thúc, không hủy". When that read fails, nothing is sent and the error shows.
+- **AC82.** A refused or failed stop shows the host's words; the row then follows the next read.
+- **AC83.** Once a cancel has answered, that host is read again at once, not at the next round. After a cancel that worked, this read, the first that starts after the answer, shows the row no longer in "Đang chạy"; a read already out when it answered may still show it. A tab's row leaves once its agent is no longer busy, which includes an agent whose background command goes on.
+- **AC84.** The rows of a host whose last read failed have no stop button.
+- **AC85.** With the keyboard alone, each stop button is reached and pressed; its accessible name holds the row's title. After "Không" the focus is on the button that asked; after the stopped row has gone it is on the heading "Đang chạy", never on another row's button.
+
+Bảng agent. On a host with the cap these replace, in `v2-agent-definitions-spec.md`: AC273; the "no last result" half of the line of AC270; the "no call for an activity or a last result" of AC272 and of Gate A of V2-8 (the board still derives neither from Việc, tabs, sessions, Tasks or Executions); and, for this one read, "no event, no timer" of its Reading rule (D106, `:4434`, Q11).
+
+- **AC86.** In place of "host này chưa báo hoạt động", each agent's activity line starts with "Không chạy gì", "Đang khởi động", "Đang chạy", "Đang chờ" or "Không đọc được", as the host answers, whatever the agent's state (a paused agent is not called free); a word the Desktop does not know reads "Không đọc được". Check: `agentBoard.check.ts`.
+- **AC87.** With a lần chạy going, the line adds the time since the oldest one started (nothing under one minute, as everywhere in the app), and with more than one also "<n> lần chạy". Check: `agentBoard.check.ts`.
+- **AC88.** With a last result, the line adds "Lần gần nhất: " then "Xong", "Lỗi", "Đã hủy", "Chạm giới hạn" or "Mất liên lạc", and how long ago ("vừa rồi" under one minute); with no outcome, or one the Desktop does not know, the time alone. With none answered it says nothing about the past, never "chưa chạy". Check: `agentBoard.check.ts`.
+- **AC89.** A Role that has no entry in the answer reads "Chưa biết hoạt động", never "Không chạy gì". Check: `agentBoard.check.ts`.
+- **AC90.** When the activity read fails on a host with the cap, the line reads "Chưa đọc được hoạt động", never "Không chạy gì" and never the answer before it, and the rest of the Board is unchanged. Before the first answer it reads "Đang đọc…".
+- **AC91.** Unless the host is known to lack the cap, the line beside the figures' window reads "Số liệu cộng dồn của lần chạy headless."
+- **AC92.** On a host without the cap the forward answers `host_too_old` (AC62): the Board is as today (AC270, AC273), shows no error and does not ask again while it is shown.
+- **AC93.** While Bảng agent is shown and the window is visible, the activity is read again every 10 s and nothing else on the Board gets a timer; after leaving it, no more is sent (Q11).
+
+Cost, words, scope:
+
+- **AC94.** While Home is shown, each 10 s round adds at most one `host_agent_activity`, for this machine only, with no host id, and no second one while one is unanswered. `role_list`, whose answer carries each Role's instruction text, is asked only when a going agent has no known name, once for each such Role id while Home is shown. Until it answers the row shows no agent; when it is refused the row shows the id, as Bảng agent does.
+- **AC95.** With the app in English, every new label, question and line is English.
+- **AC96.** AC20 changes on purpose: Home's files may also call `task_cancel`, `wfrun_cancel` and `plan_cancel`, each in one place, and still nothing that starts, approves or rejects. `host_agent_activity` and `role_list` are sent for Home by the Board's reader, whose own list of commands is pinned. Check: the scans of `home.check.ts` and `agentBoard.check.ts`.
+- **AC97.** The step changes no file under `src-tauri/`. Check: `git diff --name-only` of the step's commits.
+- **AC98 (manual, QA round).** On the real app, on macOS, Windows and Linux: (a) a headless Task of this machine and one of a connected host are stopped from Home, and their processes are gone; (b) a lần chạy quy trình of this machine whose step runs as an agent is stopped from Home, and once its process is gone that agent's line on Bảng agent reads "Lần gần nhất: Đã hủy". When Claude gives a final answer of its own while it is being stopped, the host keeps that answer and the line reads "Lỗi" or "Xong" instead: note which one was seen on each OS.
+
+### 4C.5 Cost and versions
+
+Home sends 10 calls per host every 10 s (`plan_list` twice) and one `wfrun_get` per running run (`src/lib/useHome.ts`). V3-3 adds one read per round for this machine (and `role_list` now and then) and none for remote hosts. Home and Bảng agent share that one reader. A cancel adds one read of its host, one `task_list` before it for a Task, and one `hosts_connected` for a remote host. The activity read measured 7 to 15 ms (debug build, 96 records, 10,000 runs; 4B.9); `role_list` and the cost of Home's own reads were never measured. A combined read would be a host step, and old hosts would keep the old reads (Q12).
+
+Versions: a host without the cap gives Home with repo, Việc and stop, without agent names, and today's Bảng agent (AC73, AC92). The reverse case, an old Desktop with a new host, is unchanged by a Desktop-only step.
+
+### 4C.6 Out of scope
+
+Stopping one step or one lần chạy without cancelling its Task; continuing or retrying from Home; stop on "Cần bạn" or "Vừa xong"; background Claude sessions (they stay on the Board); agent names for remote hosts and terminal tabs; Đội and department on a row (4.4 placed them here; the activity read has neither); opening a run from Bảng agent; failure text on rows; a dependency graph; "assigned" and "delegating" (no source); the queue (V3-5); the two other known gaps of 4.4, and the interactive wait (no screen starts such a run).
+
+May change: `src/`, `e2e/`, the flow page with its generated FRD, `docs/design/`. Checks that pin today's behaviour and change on purpose are listed in 4C.9.
+
+### 4C.7 Risks
+
+| Risk | Control |
+| ---- | ------- |
+| The wrong row is cancelled in a list over several hosts | the question names title and host; the focus is on "Không" (AC78, AC79) |
+| A Task that just finished is marked cancelled | read again before cancel (AC81). One that succeeds between that read and the cancel is refused by a host with IKE-377 and marked by an older one; one that fails in that moment is marked by every host |
+| A cancel connects a remote host the user has disconnected (`pty_host.rs:1478` connects on any call) | `hosts_connected` is read just before; only a host disconnected in that same moment can still be connected |
+| A title written by an agent or a proposal imitates the question's own text | one line, 120 characters, no control or invisible characters (AC78) |
+| The Board says "Không chạy gì" about an agent it knows nothing of | AC89, AC90; the 10 s read (AC93) |
+| A stopped agent still shows as running for a moment | correct: the lần chạy stays going until its process is gone |
+| Home grows into a second control panel | stop only, on running rows; the command list is pinned (AC96) |
+
+### 4C.8 Open questions
+
+Decided 2026-12-23 by the advisor on the PM's delegation: (a) for Q8 to Q12. The PM can change any of them. The options stay below for the record.
+
+**Q8. Where is the operations view?**
+- (a) It is Home: "Đang chạy" gets repo, Việc, agent and stop; no new screen. **Recommended:** that list already holds the same kinds from the same hosts, and a second one would cost the same reads. This changes Q4 (a) and AC20 for stopping only (4.4 already places "stopping a run from Home" in V3-3); approving stays off Home.
+- (b) A new layout "Vận hành" in Agents, one table; Home stays look-only. More room per row; a fourth list of the same things, and its AC96 command list moves there. M grows.
+- (c) Only the new fields on Home and the Bảng agent line, no stop: stop stays in "Task", "Quy trình" and the Board. Smallest; AC76 to AC85 drop.
+
+**Q9. What does stopping a headless Task do?**
+- (a) "Hủy", as in "Task": cancelled for good. **Recommended:** one meaning on both screens.
+- (b) Stop only the lần chạy going now: the Task reads failed and can be run again. A meaning no screen has today, with new words.
+- (c) No stop on Task rows: "Mở", then "Hủy" there.
+
+**Q10. What is asked before stopping?**
+- (a) A question for Task, lần chạy quy trình and Plan; a tab stops at once, as on the Board. **Recommended:** after Esc the tab and its session stay, so you go on there; a cancel mostly cannot be taken back.
+- (b) Nothing, as "Task" and "Quy trình" do today. Faster; one wrong click in a mixed list ends work on any host.
+- (c) A question for all four, tabs too.
+
+**Q11. How fresh is the activity on Bảng agent?**
+- (a) Read again every 10 s while shown (that read only). **Recommended:** an old "Không chạy gì" is worse than no line, and the read is small. The Board's rule "no event, no timer" (D106 of the V2 spec) changes for this one read.
+- (b) Keep that rule: read only when the Board reads today (open, "Làm mới", after its own change), with "đọc lúc <giờ>" on the line. AC93 changes.
+
+**Q12. One combined read for Home, now (put off by Q5)?**
+- (a) No, not in V3. **Recommended:** the step adds two small reads for this machine; the QA round measures Home with several hosts, and a combined read is a later ticket if it costs too much.
+- (b) A host step before V3-4. Fewer calls on new hosts; delays the queue, and old hosts keep the old reads.
+
+### 4C.9 Design of V3-3
+
+Written 2026-12-23 by reading the code at `18d036da`, with IKE-377 and V3-2b still uncommitted in the tree. Nothing was run. Build it after V3-2b is committed: both change `src/App.tsx`, `src/types.ts` and `src/lib/en.ts`.
+
+**What the code says about the criteria**
+
+| Criterion | Found |
+| --------- | ----- |
+| AC71 | As first written it would have been empty for every lần chạy quy trình and for every Task made in "Task": the host stores no repo for them (4C.2). The tests would not have shown it, since the fixtures of `e2e/home.spec.ts` carry a repo. Hence the folder. `basename` (`src/lib/worktrees.ts:4`) splits on `\` and `/`, so every Windows form works |
+| AC74 | Holds. `newest.task` is the newest root Task linked to the Việc (`host/store/item_view.rs:235`), and a run's root Task is the one linked, so one comparison serves all three kinds |
+| AC77 | A tab at a permission prompt is under "Cần bạn" and has no button here. The status is read every 3 s, so a prompt may have just opened: the Esc is then the one the sidebar and the Board already send at a prompt, a refusal and never an approval. After Esc an agent with a background command reads "shell"; that is not busy, so the row leaves. This and "Esc ends the turn" come from a real run of 2026-10-19 in the project's notes, not from the code. A second Esc on an idle prompt means something else to Claude, hence the 5 s |
+| AC80 | All three commands take a host id and reach a connected remote host (`pty_host.rs:1771`, `:2088`, `:2149`). They connect a host that is not connected, hence the check first. A host without Tasks, Plans or workflows is refused by the Desktop in plain words with nothing sent, but it has no such row. A Desktop the host has not accepted gets "this Desktop is not accepted by this host yet: …": shown as AC82 |
+| AC81, IKE-377 | The host now refuses to cancel a Task that has **succeeded** ("Task này đã kết thúc thành công nên không hủy được", in the host's language, code `exists`). A failed one is still cancelled, on purpose. So the read before the cancel stays for every host. Home shows the refusal as any other (AC82): the host's words, then the read of AC83, after which the row has left |
+| AC83 | `useHome` shares one read per host between mounts and skips a round while one is out. So the read after a cancel must wait for the one going and then start its own; it cannot be a plain extra round |
+| AC84 | Confirmed: `state: "failed"` keeps the old rows. A host that is only partly read keeps its buttons: a run or Plan that has ended is refused by the host, and a Task is read again first |
+| AC98 (b) | Only partly. A cancelled process ends `cancelled` unless Claude had said how it ended (`host/runtime/claude.rs:835`). Whether a real `claude -p` says something when interrupted is not known: the criterion now asks to note it |
+
+**Decisions**
+
+**D1. One reader, in the files the Board already has.** The types and the tolerant fill go to `agentDefs.ts`, which mirrors `host_proto/agent_def.rs` already; the hook goes to `useAgentBoard.ts` beside `useAgentList`; the words go to `agentBoard.ts`. Home shows names only, never an activity word, so each word has one place.
+
+| Option | Why not |
+| ------ | ------- |
+| New files `agentActivity.ts` and `useAgentActivity.ts` | A second file with an `invoke` to pin, for one command |
+| The read inside `useHome` | Two readers, and a slow activity answer would hold back Home's rows |
+| `home.ts` or `useHome.ts` import the Board's libs | `agentBoard.check.ts` then holds them to the Board's rules (no `hostId`), which they cannot meet. `HomeView.tsx`, a component, may import the hook; `home.ts` takes types from `agentDefs.ts` |
+
+**D2. The cards for AC74 come from the board read Home already mounts.** `useViecBoard` stays inside `Stuck`, which exists only for a host with Việc; `Stuck` hands its cards up through a callback, and an empty list when it leaves or while its cards belong to another view.
+
+**D3. The commands stand in `useHome.ts`, once each, as literals.** `HomeView` asks, `useHome` sends and reads again. `home.ts` decides which row may be stopped and what the question says, so both are tested without a screen.
+
+**D4. "Dừng agent" is `App`'s own `stopAgent`,** passed as a prop. Home's files still do not name `pty_write`.
+
+**D5. The question is `confirmDialog`** (`ConfirmHost.tsx`), with `kind: "warning"`. Its first button takes the focus and Enter presses it; Esc and a click outside also answer no. It does not give the focus back by itself, so Home does, as `AutomaticStopBanner.tsx` does.
+
+**Contract: `src/lib/agentDefs.ts`**
+
+The types `AgentNowWord`, `AgentActivity`, `AgentGoing` and `AgentLast` as written in 4B.9, exported, and:
+
+```ts
+/** The answer of host_agent_activity, every key put back. An unknown `now` or `state` reads "unreadable"; an unknown outcome is left out; an entry with no role is dropped. */
+export const fillActivity: (answer: unknown) => AgentActivity[];
+```
+
+**Contract: `src/lib/useAgentBoard.ts`**
+
+`BoardCmd` gains `"host_agent_activity"`, sent as `ask("host_agent_activity", {})`.
+
+```ts
+export type ActivityRead = {
+  state: "reading" | "old" | "failed" | "ready";
+  /** [] unless "ready". */
+  agents: AgentActivity[];
+  /** The host's words when "failed". */
+  error: string | null;
+};
+/** Every 10 s while `on` and the window is visible. */
+export function useAgentActivity(on: boolean): ActivityRead;
+/** The host's Roles for the ids given. `asked`: the ask made for this id has ended, well or not. `hostRoles` is null when it was refused. Each id is asked for once per mount. */
+export function useHostRoles(roles: string[]): { hostRoles: unknown[] | null; asked: (role: string) => boolean };
+```
+
+- `HomeView` makes the name: `asked(role) ? agentName(role, hostRoles) : undefined`. The hook cannot: `agentName` is in `teams.ts`, and `workflowUses.check.ts` holds every file of `src/lib/` that imports `teams` to a list without `invoke`. For the same reason `home.ts` does not import `teams`.
+- It runs on `usePoll(..., 10_000)`, whose load answers null when the window is hidden (`usePoll` alone only slows down) and after `host_too_old`, which ends the asking until the next mount or change of `on`.
+- One call at a time in the whole app: `createFlights` of `viecPoll.ts`, one key, at module level. A Home that closes and a Board that opens share the call that is out.
+- A failed read empties `agents` (AC90, AC75). With `on` false: "reading", `[]`, `null`, and nothing sent.
+- The Board passes `on` = its agent list is ready; it does not read `host_status`. Home passes `on` = this machine's host is `ok` and its flag is true.
+
+**Contract: `src/lib/agentBoard.ts`**
+
+```ts
+/** `since`: how long ago, "" under one minute. */
+export function activityLine(read: Pick<ActivityLike, "state" | "agents">, role: string, since: (iso: string) => string, say: Say): string;
+type ActivityLike = { state: "reading" | "old" | "failed" | "ready"; agents: AgentActivity[] };
+```
+
+Parts are joined with " · ": the word, the time since the oldest one going, "{count} lần chạy" from two on, "Lần gần nhất: {what}". Examples: "Đang chạy · 12 phút · 2 lần chạy · Lần gần nhất: Lỗi, 3 giờ trước"; "Không chạy gì · Lần gần nhất: vừa rồi".
+
+| Read | Line |
+| ---- | ---- |
+| "reading" | "Đang đọc…" |
+| "old" | "host này chưa báo hoạt động" (`words.activity`, unchanged) |
+| "failed" | "Chưa đọc được hoạt động" |
+| "ready", no entry | "Chưa biết hoạt động" |
+
+`boardWords` keeps `figuresNote` for "old" and gains `figuresTotals` ("Số liệu cộng dồn của lần chạy headless.") for the other three. In `AgentBoard.tsx` the line has `data-testid="board-activity"`; `since` is `elapsed` with `useNow`, both from `AgentStatus.tsx`. A pure lib takes them as an argument because it may not import a component.
+
+**Contract: `src/lib/home.ts`**
+
+```ts
+export type HostStop = { kind: "task" | "run" | "plan"; hostId: string; id: string };
+export type HomeStop = { kind: "tab"; tab: string } | HostStop;
+// HomeHost gains:  agentActivity: boolean   (host_status.agentActivity === true; false in newHost and for remote hosts)
+// HomeRow gains:   folder?: { name: string; path: string }; viec?: string; agents?: string[]; stop?: HomeStop
+// homeLists' second argument gains:
+//   cards: ItemCard[];                              // the board's, for AC74
+//   agents: AgentActivity[];                        // [] when not "ready"
+//   roleName: (role: string) => string | undefined;
+//   repoOf: (cwd: string) => string | null;         // this machine only
+// hostLines gains a last argument: agentsError?: string   // joins this machine's "đọc thiếu …" as "agent"
+export const STOP_WORD: Record<HomeStop["kind"], string>; // "Dừng agent" | "Hủy Task" | "Hủy lần chạy" | "Hủy Plan"
+/** The question before a cancel. */
+export function stopAsk(tr: Tr, row: Pick<HomeRow, "title" | "host">, kind: HostStop["kind"]): { title: string; message: string; ok: string };
+```
+
+- `stop` is set on rows of "Đang chạy" only, and not for a host whose state is not `ok`. `folder`, `viec` and `agents` belong to every work row, a run under "Cần bạn" too.
+- `viec` and `agents` are set for this machine's host only (`LOCAL_HOST`), and `repoOf` is asked for it only: an id belongs to one host. `home.check.ts` has the same Task id on `local` and on `h1`, and the row of `h1` shows neither.
+- Agents of a row: for a Task the entries going with that `task`; for a run those with that `run`; for a Plan those whose `task` is, among the Tasks read, a step of that Plan. Names are listed once, in the host's order.
+- The agent error is not put in `missing`: that would turn every section to "Chưa đọc được đủ" (AC75).
+- `stopAsk`: `title` and `ok` are the button's words; `message` is "“{title}” trên {host}." and, on the next line, the sentence of AC78. The row's title goes through one helper: runs of white space and of Unicode category C (`/[\s\p{C}]+/gu`) become one space, then 120 characters and "…".
+
+**Contract: `src/lib/useHome.ts`**
+
+```ts
+export function useHome(epoch: number): {
+  hosts: HomeHost[];
+  /** Sends one cancel. "ended": a Task no longer running; "off": a remote host not connected now. Nothing was sent for either. Rejects with the host's words. */
+  cancel: (s: HostStop) => Promise<"sent" | "ended" | "off">;
+  /** Waits for the read of the host that is out, then reads it once more. Never rejects. */
+  reread: (hostId: string) => Promise<void>;
+};
+```
+
+- `cancel`, in order: for a remote host `hosts_connected` (a failure rejects); for a Task `task_list { hostId?, observed: "running", limit: 200 }` (a failure rejects); then the one command, `{ hostId?, id }`. The id and the host id are those of the row at the press, not of the list at the answer.
+- `reread` is the inner half of today's `read` (wait while the shared map holds a read, then start one) without the "this screen is busy" skip. It starts nothing once Home is gone or the window is hidden.
+
+**Contract: `HomeView.tsx` and `App.tsx`**
+
+New props: `onStop: (tab: string) => Promise<boolean>` and `repoOf: (cwd: string) => string | null`. In `App.tsx` `stopAgent` answers whether the terminal took the Esc (its other callers ignore it), and `repoOf` is `repoOfCwd(cwd, recent, worktrees)`.
+
+After a yes: mark the row, `cancel`, show what it came to, `reread` in every case, unmark. A press on a marked row is not possible (`disabled`). The marks are kept by row key, so a round in between does not clear them.
+
+| What happened | What shows |
+| ------------- | ---------- |
+| "sent" | nothing more; the row leaves with the read |
+| "ended" | info toast "Task đã kết thúc, không hủy" |
+| "off" | info toast "{name}: chưa nối" (existing words) |
+| rejected | error toast "Không dừng được {title}: {why}", `why` as the host said it, as text |
+| tab, Esc taken | info toast "Đã dừng {title}" (existing words); the button is off for 5 s |
+| tab, Esc not taken | the error toast `stopAgent` already shows |
+
+Row:
+
+- Second line, in this order: outcome, fence, host, folder, Việc key, agents, note, time. Folder and agents are cut with "…" and hold the whole text in their tooltip. Test ids inside a row: `home-folder`, `home-viec`, `home-agents`. A tab's repo stays in its note as today.
+- Buttons, in this order: "Mở", then the stop button, both `size="xs" variant="outline"`, in one group. The stop button's accessible name is "{action}: {title}", for example "Hủy lần chạy: Sửa đăng nhập". The tab's tooltip is the sidebar's sentence "Dừng việc đang làm (gửi Esc), giữ tab và phiên. Lệnh nền vẫn chạy."
+- Narrow window: the row wraps. The text has a base width of `basis-48` and grows; the button group does not shrink and goes under the text, at the right, when both do not fit. Nothing is hidden at any width.
+- Focus: after "Không", the button that asked. When a mark ends and the focus is on nothing: the row's button if the row is still there, else the heading "Đang chạy" (`tabIndex={-1}`). Not the next row: its stop button could be a tab's, which asks nothing. If the user has moved the focus meanwhile, it is left alone.
+
+**English** (`en.ts`), new keys only: "Hủy Task" Cancel Task; "{action}: {title}"; "“{title}” trên {host}." “{title}” on {host}.; "Task sẽ bị hủy và không chạy lại được." The task is cancelled and cannot be run again.; "Lần chạy sẽ kết thúc và các bước đang chạy được yêu cầu dừng." The run ends and the steps going are asked to stop.; "Các bước chưa chạy sẽ không chạy; các bước đang chạy bị hủy." Steps not started will not run; steps going are cancelled.; "Task đã kết thúc, không hủy" The task has ended, not cancelled; "Không dừng được {title}: {why}" Could not stop {title}: {why}; "agent" agents; "Không chạy gì" Runs nothing; "Đang chờ" Waiting; "Chưa biết hoạt động" Activity not known; "Chưa đọc được hoạt động" Activity could not be read; "Lần gần nhất: {what}" Last run: {what}; "vừa rồi" just now; "Số liệu cộng dồn của lần chạy headless." Totals of the headless runs. The engineer checks each against the file first: a key that exists by then is reused.
+
+**Lists that change on purpose**
+
+| Where | Change |
+| ----- | ------ |
+| `home.check.ts`, `COMMANDS` | `task_cancel`, `wfrun_cancel`, `plan_cancel`; and a new test: each stands exactly once, in `useHome.ts` |
+| `home.check.ts`, `LIBS` and `NAMED` | libs `toast` and `teams`; names `useAgentActivity`, `useHostRoles` of `@/lib/useAgentBoard` and `confirmDialog` of `@/components/ConfirmHost`. The self-test with `gate_decide` stays, and one is added for `wfrun_resume` |
+| `agentBoard.check.ts:542`, `BOARD_CMDS` | `host_agent_activity` |
+| `agentBoard.check.ts:545`, `WRAPPER_IMPORTS` | `@/lib/tracking`, and of it `usePoll` only, as `useViec` is held to `itemBoard` |
+| `agentBoard.check.ts:569`, `NAMED` | `useAgentActivity`; `elapsed` and `useNow` of `@/components/AgentStatus` |
+| `agentBoard.check.ts:483-488` | the old line and note only for "old"; then the lines of AC86 to AC91 |
+| Header comments of `AgentBoard.tsx`, `useAgentBoard.ts`, `agentBoard.ts`, `HomeView.tsx`, `home.ts`, `useHome.ts` | they say "no timer", "never says what an agent runs" or "only reads" |
+| `e2e/board.ts` | `BOARD_READS` gains `host_agent_activity`, and `FAMILY` must match it (it does not today, so a stray call would pass unseen) |
+| `e2e/agent-board.spec.ts:171`, `:460`, `:474` | the first two stay for a host without the cap. In the third the filter `/activ/` allows exactly one command, `host_agent_activity` with no `hostId`. The titles stay as they are until E1: `frd.mjs` finds the tests of T30 and T32 by them |
+
+`package.json` does not change: there is no new check file. `workflowUses.check.ts` does not change either; its walk covers `src/lib/`, `components/settings/` and `components/viec/`, so it is run to see that it stays green.
+
+**Contract: the mock (`e2e/mock.ts`)**
+
+- `agentActivity?: boolean | { agents: any[] }`: `true` is the cap with no entries. `host_agent_activity` answers it, or throws a coded error: `not_local` with a `hostId`, `no_host` while `hostDown`, `host_too_old` without the cap or with `hostOld`, and `agentActivityError?: { code: string; message: string }` when set. Slow and unanswered calls use `hostFault`, as today.
+- `task_cancel` also finds a Task of `remote[hostId]`, and raises `updatedAt`.
+- `wfrun_cancel` makes a running run `cancelled` with an `endedAt`, and refuses one that has ended with the host's sentence ("run {id} has ended already ({state})"). Today it changes nothing, so AC83 would fail for a reason that is not the app's.
+- `plan_cancel` refuses an ended or unknown Plan instead of breaking.
+- In `home.spec.ts` the root Tasks of runs get `repo: null`, as the real host has them.
+
+**Tasks**
+
+**F1. The Board's line, Home's fields, Home's stop.** Owner `frontend-engineer`. After V3-2b is committed. Tier: critical (it ends work on any connected host). Security flag: **yes**, for commit 4: Home gains three commands that end work on any connected host. Commits 2 and 3 no; reasons in S1. Covers AC71 to AC96.
+
+- Files, all under `src/`: `lib/agentDefs.ts`, `lib/agentDefs.check.ts`, `lib/agentBoard.ts`, `lib/agentBoard.check.ts`, `lib/useAgentBoard.ts`, `components/agents/AgentBoard.tsx`, `lib/home.ts`, `lib/home.check.ts`, `lib/useHome.ts`, `components/HomeView.tsx`, `App.tsx`, `types.ts` (`agentActivity?: boolean | null` in `HostStatus`), `lib/en.ts`.
+- *Commit 2, Bảng agent* (AC86 to AC93). *Commit 3, Home's fields* (AC71 to AC75, AC94). *Commit 4, stop* (AC76 to AC85, AC96). AC95 in each.
+- Checks: `npx tsc --noEmit`; `agentDefs.check.ts`, `agentBoard.check.ts`, `home.check.ts`, `workflowUses.check.ts`; prettier through `rtk proxy`; `npm run lint`.
+
+**Q1. Mock, tests, frames.** Owner `qa-engineer`, from the contracts above, at the same time as F1. Tier: standard. Security flag: no, mock data only.
+
+- Files, all under `e2e/`: `mock.ts`, `board.ts`, `agent-board.spec.ts`, `home.spec.ts`, `capture-design-home.spec.ts`, `capture-design-agents-viec.spec.ts`.
+- *Commit 1, the mock and `board.ts` alone*: green on today's app. It comes first: without the handler every Board test would read "Chưa đọc được hoạt động". Its tests of the Board go in commit 2, those of Home in 3 and 4, each with the code they test.
+- One test for each of AC73, AC75 to AC85, AC90 to AC95; the others are checked in F1's `.check.ts` files. Beyond the obvious: AC80 with a cancel that is slow, one to `h1` with its host id, and one to a host that left `hosts_connected` while the question was open; AC83 with a read already out (`hostFault` delay) when the cancel answers; AC78 with a title of three lines; AC93 with a hidden window; AC76 at 700 px width, both buttons visible.
+- AC97: `git diff --name-only`. AC98 belongs to the QA round of the phase.
+- Checks: `npx playwright test e2e/home.spec.ts --workers=1`, the same for `e2e/agent-board.spec.ts`, and `e2e/viec-give.spec.ts` once, since it uses `task_cancel` of the mock.
+
+**E1. Flows and frames.** Owner: the EM. *Commit 5*, before the push. Tier: mechanical. Security flag: no, text only.
+
+- `docs/agents-view.html`: H3 gains folder, Việc and agent on a row; H7 becomes "Trang chủ chỉ xem, mở và dừng" and names the three cancels; a new H8 "Dừng một thứ đang chạy" (AC76 to AC85). T30 gets the activity line and loses "không gọi gì để có nó"; T32 says that one read repeats every 10 s; T41 names `host_agent_activity` among the reads.
+- `docs/design/manifest.js`: `agents.home` stays H1 to H3 and is captured again with a run that shows folder, Việc, agent and its button; a new frame `agents.home.stop`, the question open, for H8; the `NO_UI` reason of H7 follows its new name; `agents.board` is captured again with the cap. Then the two generators and `--check` of both scripts (skill `docs-sync`).
+- `HANDOFF.md` last.
+
+**P1. Pointers in the V2 spec.** Owner `product-analyst`, in commit 5. Tier: mechanical. Security flag: no, text only. File: `docs/v2-agent-definitions-spec.md`: one line at AC264, AC270, AC272, AC273, D106 and Gate A that points to AC86 to AC93.
+
+**S1. Security review.** Owner `security-reviewer`, after commit 4, before the push. Flag by commit:
+
+| Commit | Flag | Reason |
+| ------ | ---- | ------ |
+| 1, 5 | no | mock data; text |
+| 2 | no | one read of this machine, whose command, role and answer were reviewed in V3-2; the pinned lists grow by that name only |
+| 3 | no | the same read and `role_list`, no text from a remote host that Home did not show already but a folder path in a tooltip |
+| 4 | **yes** | Home gains three commands that end work on any connected host. To look at: the id and host id sent are those of the row that was pressed; no connection is made by a cancel; a title cannot pass for the question; Enter never confirms; nothing but a stop is reachable from Home's files |
+
+**C1. Code review.** Owner `code-reviewer`, commits 1 to 4. Security flag: no, read-only.
+
+**UI draft:** none needed. The step adds text to an existing line, one button of an existing kind to an existing row, and an existing question; the design system decides the rest, and the two frames show it.
+
+**Known limits**
+
+- A folder name is not always a repo: for a worktree the sidebar does not know, and on a remote host, it is the worktree's own name. The path in the tooltip tells. `repoOfCwd` compares with `/`, so on Windows a subfolder of a repo shows its own name; the repo folder itself and its worktrees are right.
+- A Task past the newest 200 that is not itself running, such as the root of a very old run, is not read: such a row shows no folder and no Việc.
+- More than 200 Tasks running on one host: the oldest are neither shown nor cancelled from Home.
+
+Every criterion from AC71 to AC97 has one task and one check above; AC98 is the QA round's.
+
 ## 5. Out of scope of V3
 
 - Later, on hold with the phone and Discord work: bot and phone reading of a transcript and the per-repo switch for it (V7), and any queue or Home view on the phone page.
@@ -735,7 +1094,7 @@ Every criterion from AC41 to AC67 has one owner above. AC68 to AC70 belong to V3
 | ---- | ------- |
 | Home says "nothing waits" while it has not read everything | pages are stated (AC22, AC24), a host not read or partly read is named (AC25, AC26, AC28, AC38), loading is not empty (AC5) |
 | Home costs a laptop that already runs agents | reads only while shown, 10 s, no new connection (AC25, AC29) |
-| Home becomes a second place to approve | read only, command list pinned (AC20) |
+| Home becomes a second place to approve | read only, command list pinned (AC20); from V3-3 it can also stop a running thing, after a question (AC76 to AC82, AC96) |
 | A queued start runs after the situation changed | every check again at dispatch; restart re-reads settings; kill switch empties the queue |
 | A crash between writing the lần chạy and starting it | the row is written first; it ends as lost and is never sent again by itself |
 | Older Desktop or host next to a queue | new cap; floor does not rise; the `execution.start` answer is designed before V3-4 is built |
@@ -769,7 +1128,7 @@ Every criterion from AC41 to AC67 has one owner above. AC68 to AC70 belong to V3
 
 Asked when their step starts:
 
-- V3-3: does the operations view replace the "Task" layout or sit beside it?
+- V3-3: does the operations view replace the "Task" layout or sit beside it? Decided 2026-12-23 (Q8 a, 4C.8): neither; it is Home, and "Task" stays.
 - V3-4: which starts wait in the queue, what is the default limit, and may a rule's start wait instead of today's behaviour (this would change V1-8 Q31 = a, "nothing is queued"), and does a run that hit the usage limit wait for the reset?
 - V3-6: size cap and retention of a transcript, and what happens on a host that cannot fence.
 
