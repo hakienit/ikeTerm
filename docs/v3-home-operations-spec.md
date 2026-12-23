@@ -1439,7 +1439,7 @@ type PlaceRemoved = { request: string; task: string; askedAt: string; removedAt:
 
 The words of AC110 in English: "the host already runs {n} runs, its limit".
 
-Events, log only, no push: `place.asked { request, task }`, `place.removed { request, task, reason }`, both with the Việc as `corr`; `place.emptied { count }` for a stop; `place.limit { limit, by }`, `by` being the fingerprint of the Desktop's key as `ItemDecider::id` gives it (a digest of a public key, not a secret). They can appear in the event list of a Việc: V3-5 gives them words.
+Events, log only, no push: `place.asked { request, task }`, `place.removed { request, task, reason }`, both with the Việc as `corr`; a stop, a re-arm or a host that starts while stopped logs one `place.removed` with `stopped` for each request it removes, after its commit, and a line that fails never fails it; `place.limit { limit, by }`, `by` being the fingerprint of the Desktop's key as `ItemDecider::id` gives it (a digest of a public key, not a secret). They can appear in the event list of a Việc: V3-5 gives them words.
 
 **Contract: host, inside**
 
@@ -1588,9 +1588,18 @@ The owner sets how many headless lần chạy go at once on a host, sees what wa
 - Settings has one card with a host picker for a host's guards (`src/components/SandboxGuard.tsx:215`, `:326-335`). Picking a host that is not connected connects it (`src-tauri/src/pty_host.rs:1446-1451`, `:1500-1512`).
 - From V3-4 the host has `host_place_list` and `host_place_limit` (commit 1); `canWait`, `host_place_cancel` and requests come with commit 2, not in the tree when this was written. The list gives ids only, no title; `place.*` events are written to the log and pushed to nobody (4D.9).
 
-- A Việc's detail lists its events with the same line writer as "Dòng thời gian" (`src/components/viec/ViecDetail.tsx:621-627`, `src/components/HostTimelineView.tsx:62-81`), which would show a `place.*` line as ids and a wire word.
+- A Việc's detail lists its events with the same line writer as "Dòng thời gian" (`src/components/viec/ViecDetail.tsx:621-627`, `src/components/HostTimelineView.tsx:62-81`), which would show a `place.*` line as ids and a wire word. That list is read with `host_item_events`, which gives every line whose `corr` is the Việc.
 
 Not checked by the analyst: nothing was run; `org.spec.ts` and the pins of `home.check.ts` were not opened.
+
+**Checked against the code on 2026-12-23** (`solution-architect`; commit 1 as pushed, commit 2 not in the tree yet, so for it the contract of 4D.9 was read; nothing was run):
+
+| Point | Found |
+| ----- | ----- |
+| Events (AC156) | `place.asked { request, task }` and `place.removed { request, task, reason }` carry the Việc as `corr`, so they reach its list. They have the Task's id and no title, on purpose (AC115). A stop or a re-arm logs one `place.removed` with `stopped` for each request it removes (4D.9, changed 2026-12-23 for this), so the list of a Việc says that the wait ended. A stop by the command line with no host running still logs nothing; the list of removed requests has it |
+| Fence (AC143) | `sandbox_get` tells the rows apart: `off`, `onlyFenced`, and `missing`, which is `windows` or `os` (none on this system) or `bubblewrap`, `socat` or `userns` (Linux lacks a piece) (`host_proto/msg.rs:467`). No host change |
+| Answer of `execution_run` (AC141, AC142, AC144) | With the cap: the bare Execution, or `{ waiting: { task, request, askedAt } }`; the page tells them apart by the key `waiting`. Without it: `canWait` is not sent and the answer is the bare Execution. An error is a plain string in both cases, the host's words, not `{ code, message }`; the three `host_place_*` commands do answer `{ code, message }` |
+| Limit (AC150) | `limit` is absent when none is set, and a request can still wait then (AC118) |
 
 ### 4E.3 Defaults the analyst took (not asked)
 
@@ -1627,8 +1636,8 @@ A start that waits:
 | ---- | -------------- |
 | fenced | none |
 | unfenced, "Chỉ chạy khi có hàng rào" off | Host này không có hàng rào: lần chạy có thể bắt đầu khi bạn không ngồi máy. |
-| that option on; sandbox off, Windows or a system with none | Host chỉ chạy khi có hàng rào: tới lượt mà vẫn chưa có thì lệnh chờ bị bỏ. |
-| that option on; Linux that lacks a piece of the sandbox | Host chỉ chạy khi có hàng rào: lệnh chờ ở lại tới khi máy rào được, tối đa 24 giờ. |
+| that option on; sandbox off, or `missing` is `windows` or `os` | Host chỉ chạy khi có hàng rào: tới lượt mà vẫn chưa có thì lệnh chờ bị bỏ. |
+| that option on, sandbox on; any other word in `missing` (Linux lacks a piece of the sandbox) | Host chỉ chạy khi có hàng rào: lệnh chờ ở lại tới khi máy rào được, tối đa 24 giờ. |
 | not read | Chưa đọc được hàng rào của host. |
 - **AC144.** A start the host refuses behaves as today, with the host's words.
 - **AC145.** The Giao dialog is off with "Việc này đang có Lượt giao chờ chỗ chạy. Muốn giao lại thì hủy lệnh chờ ở Trang chủ." when any Lượt giao the Việc's detail lists has a request. It reads the Việc and the list when it opens and again before it sends. When the list cannot be read on a host with the cap, Giao stays off with the error.
@@ -1642,21 +1651,21 @@ Home:
 
 - **AC148.** Each request of a connected host is a row of "Đang chạy", after the running rows, oldest first, marked "Chờ chỗ chạy", with the Task's title (its id when the Task is not among those read), the host, how long it has waited, "Mở" as for a Task, and the Việc key, folder and fence badge when known. It is not a row anywhere else.
 - **AC149.** The row of a lần chạy quy trình or Plan whose next step waits says "bước tiếp chờ chỗ chạy". No row is made for the step.
-- **AC150.** On a host with something waiting, one line reads "{host}: đang chạy {going}/{limit} lần chạy không giao diện"; `going` is the host's number, never a count of rows.
+- **AC150.** On a host with something waiting, one line reads "{host}: đang chạy {going}/{limit} lần chạy không giao diện"; `going` is the host's number, never a count of rows. With no limit set, "/{limit}" is left out: a request can still wait there for a fence (AC118).
 - **AC151.** A request row has "Hủy lệnh chờ" and no other stop. It first asks, naming the title and host, with "Lệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên.", answers "Không" and "Hủy lệnh chờ". Enter, Esc and "Không" send nothing. Confirmed, it sends one `host_place_cancel` with the id and the host, and the button is off until it answers.
 - **AC152.** A cancel answered `not_found` shows "Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ"; another error shows the host's words. In both the next read decides what shows. A host whose read failed keeps its rows without the button.
 - **AC153.** A Task with a request is no row of "Vừa xong", also when its last lần chạy failed. A Việc whose newest Lượt giao is that Task is not in "Việc bị kẹt" for a failed Lượt giao; a blocked one stays, without "Lượt giao mới nhất hỏng". Check: `home.check.ts`.
 
 What was dropped:
 
-- **AC154.** A removed request is a row of "Vừa xong" for 24 hours, marked "Không chạy", with the Task's title, the host and the reason of the table below; a word not in the table reads as `refused`. Not listed: `cancelled`, and one whose Task runs or waits again. Check: `home.check.ts`.
+- **AC154.** A removed request is a row of "Vừa xong" for 24 hours, marked "Không chạy", with the Task's title, the host and the reason of the table below; a word not in the table reads as `refused`. Not listed: `cancelled`, and one whose Task runs or waits again or has changed since (its `updatedAt` is later than `removedAt`; a removal itself leaves the Task as it was). Check: `home.check.ts`.
 
 | Word | Text |
 | ---- | ---- |
 | `gone` | Task không còn |
 | `old` | Đã chờ quá 24 giờ |
-| `item` | Việc đã đổi, đã đóng hoặc không còn repo |
-| `assignee` | Người nhận Việc đã đổi |
+| `item` | Việc ở Chờ xếp, đã đóng hoặc không còn repo |
+| `assignee` | Việc hoặc người nhận đã đổi |
 | `folder` | Thư mục đã đổi hoặc không còn |
 | `fence` | Host không có hàng rào |
 | `gate` | Cổng duyệt không cho chạy |
@@ -1664,7 +1673,7 @@ What was dropped:
 | `stopped` | Đã dừng mọi việc tự động |
 
 - **AC155.** All of a host's `stopped` removals are one row, "{n} lệnh chờ bị bỏ vì đã dừng mọi việc tự động", so a stop does not push the finished work out of the 20 rows. Check: `home.check.ts`.
-- **AC156.** In "Dòng thời gian" and in a Việc's list of events, a `place.asked` line reads "Chờ chỗ chạy" and a `place.removed` line "Không chạy: {reason}" in the words above, with no wire word and no request id.
+- **AC156.** In "Dòng thời gian" and in a Việc's list of events, the text of a `place.asked` line reads "Chờ chỗ chạy" and of a `place.removed` line "Không chạy: {reason}" in the words above, or "Đã hủy lệnh chờ" for `cancelled`, each with the Task's id (the event has no title) and no request id. A `place.limit` line reads "Giới hạn lần chạy: {limit}" or "Giới hạn lần chạy: không giới hạn", without the id of the Desktop. The type badge of "Dòng thời gian" stays as for every line there, and its filter "Task và lần chạy" keeps `place.*` lines too.
 
 Versions, hosts, cost, words:
 
@@ -1698,6 +1707,8 @@ Waiting steps in "Quy trình" and "Bảng agent"; a count of waiting steps; reor
 | A start goes while the owner is away, unfenced | said when it waits (AC143), badge on the row (AC148) |
 | "Lỗi" shows for work that waits | AC153 on Home; the Việc card keeps the host's mark (Q22): for a waiting re-run Home says the Việc is not stuck while its card still reads "Lần chạy lỗi", a known limit |
 | A screen shows a wait that is over | 10 s read (AC147, AC159); running wins |
+| "Chờ chỗ chạy" shows although a place is free: the request waits for the Linux fence or for a state the host cannot read | known limit: the list does not say why a request is passed over; AC143 warned when it was made, and it is dropped after 24 hours |
+| The guard of AC145 misses a waiting re-run of an old Lượt giao | known limit: the Việc's detail lists its newest 50 |
 | A limit on a remote host refuses an older Desktop's starts | stated in 4D.9; not warned in the card |
 
 ### 4E.8 Questions, decided
