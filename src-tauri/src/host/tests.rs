@@ -2414,7 +2414,9 @@ mod service {
     }
 
     fn task_with_script(c: &HostClient, script: &str) -> Task {
-        c.call::<TaskOk>(Command::TaskCreate(NewTask { title: "Run".into(), prompt: script.into(), cwd: "/tmp".into(), repo: None, legacy: None, grant: None })).unwrap().task
+        // a folder that is there on every system: a start in one that is not cannot wait for a place
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        c.call::<TaskOk>(Command::TaskCreate(NewTask { title: "Run".into(), prompt: script.into(), cwd, repo: None, legacy: None, grant: None })).unwrap().task
     }
 
     #[test]
