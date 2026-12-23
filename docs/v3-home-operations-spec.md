@@ -2225,6 +2225,7 @@ The files:
 - Turning the records off, or their removal by age, unlinks the files. It does not wipe the disk, and a backup or a snapshot keeps its copy. The same secret may stay in the final text and in Claude Code's own record. **A leaked secret is made harmless only by replacing it where it was issued.**
 - An older host (39 steps) that opens the store after an update was taken back removes no record by age or size.
 - A record is no proof of what a run did: a run that is not fenced can change or forge one.
+- A tool's result is kept as it came, so words that a hook or Claude Code itself puts inside a result are kept too, after the filter (security review of R2, 2026-12-24).
 
 ### 4F.6 Cost, versions, out of scope
 
