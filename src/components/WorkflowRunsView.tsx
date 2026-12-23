@@ -20,7 +20,7 @@ import { stoppedBySwitch, stoppedCount, words as stopWords } from "@/lib/automat
 import { RunExtensionPanels } from "@/components/ExtensionPanel";
 import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
-import { pushOpen, pushStatus, type PushStatus } from "@/lib/pushGate";
+import { PUSH_FOOT, pushOpen, pushStatus } from "@/lib/pushGate";
 import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
 import { LEAST_BUSY, pickedText, useLeastBusy } from "@/lib/leastBusy";
 import {
@@ -81,16 +81,6 @@ const RUN_LABEL: Record<RunState, string> = { running: "Đang chạy", done: "Xo
 const RUN_TONE: Record<RunState, Tone> = { running: "busy", done: "busy", failed: "error", cancelled: "outline" };
 const DOT: Record<Tone, string> = { waiting: "bg-state-waiting", busy: "bg-state-busy", error: "bg-state-error", outline: "bg-muted-foreground/50" };
 
-/** What the footer of a push gate says. */
-const PUSH_FOOT: Record<PushStatus, string> = {
-  pending: "Chờ bạn duyệt push",
-  blocked: "Push đang bị chặn",
-  pushing: "Host đang push…",
-  failed: "Push chưa xong",
-  done: "Đã push",
-  rejected: "Đã từ chối push",
-};
-
 const when = (iso: string) => new Date(iso).toLocaleString();
 
 /** The bar of a run: one cell per stage, coloured by how that stage ended. */
@@ -119,8 +109,24 @@ function Bar({ run, waiting }: { run: WorkflowRun; waiting: boolean }) {
   );
 }
 
-export function WorkflowRunsView({ fw, ready, repos, epoch }: { fw: Framework; ready: boolean; repos: string[]; epoch: number }) {
+export function WorkflowRunsView({
+  fw,
+  ready,
+  repos,
+  epoch,
+  target,
+}: {
+  fw: Framework;
+  ready: boolean;
+  repos: string[];
+  epoch: number;
+  /** A run to show open when the view comes up (from Home). It moves no focus, so none lands on a decision button. */
+  target?: { hostId: string; run: string };
+}) {
   const w = useWorkflowRuns(fw, ready, epoch);
+  useEffect(() => {
+    if (target) w.select(target.hostId, target.run);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [starting, setStarting] = useState(false);
   const [deleting, setDeleting] = useState<HostRun | null>(null);
   const [resuming, setResuming] = useState<HostRun | null>(null);

@@ -14,6 +14,13 @@ export type HostTask = Task & { hostId: string };
 export const shownTasks = (tasks: Task[], hidden: ReadonlySet<string>): Task[] =>
   tasks.filter((t) => !t.run && !t.plan && !hidden.has(t.id)).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
 
+/** What "Task" and Home say of a gate, by its kind. */
+export const GATE_LABEL: Record<Gate["kind"], string> = {
+  before_run: "Cần bạn duyệt trước khi chạy",
+  after_result: "Cần bạn xem kết quả",
+  stage: "Cần bạn duyệt giai đoạn",
+};
+
 /** The list of one host after a push from that host (the caller keeps the lists apart by host). */
 export const applyHostTaskEvent = (tasks: Task[], e: TaskEvent): Task[] => applyTaskEvent(tasks, e);
 

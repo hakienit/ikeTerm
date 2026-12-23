@@ -358,6 +358,13 @@ export type Fake = {
   hostDown?: string | null;
   /** IKE-366: `retry` of the `hostDown` status, whether the app tries again by itself; absent: false. */
   hostRetry?: boolean;
+  /**
+   * V3-1 (docs/v3-home-operations-spec.md 4.5.4): a host that answers one command late, never or with an error, by host id
+   * ("local" for a call that carries no `hostId`) and command. `*` counts only for calls that carry a `hostId`.
+   */
+  hostFault?: Record<string, Record<string, { error?: string; delayMs?: number; never?: boolean }>>;
+  /** V3-1: a host before Tasks: `host_status` answers `tasks`, `delegation` and `workflows` false. */
+  hostOld?: boolean;
   /** IKE-366: keeps `host_status` waiting, as for a host that is still starting, until `releaseHost`. */
   holdHost?: boolean;
   /** Extensions each host has, by host id (`local` for this machine); `extension_read` answers from `extPackages` by path. */
@@ -2371,6 +2378,8 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           columnRules: state.hostDown ? null : (state.columnRules ?? false),
           api: !!state.api,
           sessions: state.hostSessions ?? [],
+          // V3-1 (4.5.4): absent otherwise, as the specs before it read; a host that is down answers both false, like the real one
+          ...(state.hostOld ? { tasks: false, delegation: false, workflows: false } : state.hostDown ? { tasks: false, delegation: false } : {}),
         });
         return state.holdHost ? hostGate.then(status) : status();
       },
@@ -2914,7 +2923,10 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         if (t) Object.assign(t, { desired: "cancelled", observed: "cancelled" });
         return null;
       },
-      plan_list: (a) => (state.plans?.[a.hostId ?? "local"] ?? []).filter((p: any) => p.taskId === a.task).map((p: any) => ({ ...p, steps: undefined })),
+      plan_list: (a) =>
+        (state.plans?.[a.hostId ?? "local"] ?? [])
+          .filter((p: any) => (a.task === undefined || p.taskId === a.task) && (!a.state || p.state === a.state))
+          .map((p: any) => ({ ...p, steps: undefined })),
       plan_get: (a) => (state.plans?.[a.hostId ?? "local"] ?? []).find((p: any) => p.id === a.id),
       plan_propose: () => ({ id: "ex-plan" }),
       plan_decide: (a) => {
@@ -2999,6 +3011,12 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         calls.push({ cmd, args });
         const handler = handlers[cmd];
         if (!handler) throw `unmocked command: ${cmd}`;
+        // V3-1 (4.5.4): read at each call, so a test sets a fault while the app runs; a faulted call is recorded too
+        const faults = state.hostFault?.[args?.hostId ?? "local"];
+        const fault = faults?.[cmd] ?? (args?.hostId ? faults?.["*"] : undefined);
+        if (fault?.never) return new Promise(() => {});
+        if (fault?.delayMs) await new Promise((r) => setTimeout(r, fault.delayMs));
+        if (fault?.error) throw fault.error;
         return handler(args);
       },
     };

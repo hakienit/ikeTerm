@@ -1,0 +1,1472 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { en } from "../src/lib/en";
+import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
+import { newJob } from "../src/lib/jobs";
+import { mark, since } from "./board";
+import { callsTo, emit, installTauri, setFake, stagePushGate, type Fake } from "./mock";
+import { card } from "./org";
+
+// V3-1 (IKE-372), docs/v3-home-operations-spec.md 4.3 (criteria) and 4.5.4 (test ids, words, commands, mock). Written from the
+// spec before the screen exists. Not here: AC20 and AC22 (`home.check.ts`), AC34 (`git diff`), AC35 (the QA round of the phase).
+// The page's clock is installed, so a 10 s period is passed with `runFor` and no test sleeps.
+
+const NOW = new Date("2026-12-23T10:00:00Z");
+const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
+const mod = process.platform === "darwin" ? "Meta" : "Control";
+
+const EMPTY = {
+  need: "Không có gì chờ bạn",
+  running: "Không có gì đang chạy",
+  stuck: "Không có Việc nào bị kẹt",
+  done: "Chưa có gì xong trong 24 giờ qua",
+};
+const HEADING = { need: "Cần bạn", running: "Đang chạy", stuck: "Việc bị kẹt", done: "Vừa xong" };
+type Section = keyof typeof HEADING;
+const SECTIONS = Object.keys(HEADING) as Section[];
+const READING = "Đang đọc…";
+const PARTLY = "Chưa đọc được đủ";
+
+// ---- fixtures, host-shaped
+
+const task = (id: string, title: string, over: Record<string, unknown> = {}) => ({
+  id,
+  title,
+  prompt: "",
+  cwd: "/r/app",
+  repo: "/r/app",
+  desired: "active",
+  observed: "succeeded",
+  createdAt: ago(3000),
+  updatedAt: ago(30),
+  legacy: null,
+  ...over,
+});
+const gate = (id: string, taskId: string, over: Record<string, unknown> = {}) => ({
+  id,
+  taskId,
+  kind: "before_run",
+  state: "pending",
+  execution: null,
+  createdAt: ago(10),
+  decidedAt: null,
+  decidedBy: null,
+  ...over,
+});
+const stageGate = (id: string, run: string, stage: string, label: string) => gate(id, `tk-root-${run}`, { kind: "stage", run, stage, label });
+const plan = (id: string, taskId: string, state: string, over: Record<string, unknown> = {}) => ({
+  id,
+  taskId,
+  state,
+  execution: null,
+  createdAt: ago(20),
+  ...over,
+});
+const stage = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  state: "running",
+  round: 0,
+  manual: false,
+  steps: [{ id: "a", role: "ba", state: "running" }],
+  ...over,
+});
+/** A run whose one stage is `<id>-s1`; its root Task is `tk-root-<id>`. */
+const run = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+  id,
+  workflowId: "wf",
+  name,
+  taskId: `tk-root-${id}`,
+  state: "running",
+  ticket: "",
+  createdAt: ago(60),
+  decidedBy: "desktop",
+  trace: {},
+  stages: [stage(`${id}-s1`, "Làm")],
+  ...over,
+});
+/** A run waiting at a manual stage. */
+const manualRun = (id: string, name: string, stageName = "Đọc lại") => run(id, name, { stages: [stage(`${id}-s1`, stageName, { manual: true })] });
+const proposal = (id: string, tokenName: string, over: Record<string, unknown> = {}) => ({
+  id,
+  tokenId: `tok-${id}`,
+  tokenName,
+  kind: "task",
+  body: { title: `Đề xuất ${id}`, prompt: "p", cwd: "/r/app" },
+  state: "pending",
+  createdAt: ago(5),
+  ...over,
+});
+const H1 = { id: "h1", name: "build-01", destination: "me@build-01" };
+const onHost = (over: Record<string, unknown> = {}) => ({ workflows: [], runs: [], gates: [], tasks: [], requests: [], ...over });
+/** A host with Việc, workflows and nothing in them. */
+const world = (over: Record<string, unknown> = {}) => ({ hostWorkflows: true, wfWorkflows: [], viec: { cards: [] }, ...over });
+const agent = (status: string, name: string, over: Record<string, unknown> = {}) => ({ status, sessionId: `s-${name}`, name, ...over });
+const asking = (name: string) => agent("waiting", name, { waitingFor: "permission prompt" });
+/** An ikeTerm job whose stages 1 to 3 ran: the tab with this activity waits at the manual stage 4. */
+// `tabSeq` 1: the first Claude tab (the Shell tab of the start is 0). Without it a job matches every tab of its folder.
+const JOB_OF_FOLDER = newJob({
+  id: "a1b2c3",
+  workflow: SEED_WORKFLOWS.find((w) => w.id === "feature-delivery")!,
+  roles: SEED_ROLES,
+  agents: { ba: "product-analyst" },
+  repo: "/r/app",
+  cwd: "/r/app",
+  task: "Add CSV export",
+  ticket: "TB-214",
+  at: Date.parse("2026-11-26T09:00:00Z"),
+});
+const JOB = { ...JOB_OF_FOLDER, tabSeq: 1 };
+const jobRun = (n: number, status: string, gateId: string | null = null) => ({
+  id: `wf_${n}`,
+  name: `ike-a1b2c3-${n}`,
+  status: "completed",
+  summary: "",
+  phases: [],
+  agents: [],
+  updated: Date.parse("2026-11-26T10:00:00Z") + n,
+  result: { ikeJob: "a1b2c3", status, gate: gateId, results: [] },
+});
+const atManualStage = { subagents: [], tasks: [], workflows: [jobRun(3, "DONE"), jobRun(2, "DONE"), jobRun(1, "GATE", "g")] };
+
+/** A rule of the user's: a finished `feature` run whose `status` is GATE1 waits for them, until a prompt is sent after it. */
+const GATE_RULE = {
+  id: "g1",
+  repo: "/r/app",
+  workflow: "feature",
+  label: "Chờ duyệt kế hoạch",
+  field: "status",
+  equals: "GATE1",
+  show: "",
+  actions: [{ label: "Duyệt", prompt: "ok" }],
+};
+const atGate = {
+  subagents: [],
+  tasks: [],
+  workflows: [
+    { id: "wf_g", name: "feature", status: "completed", summary: "", phases: [], agents: [], updated: NOW.getTime() - 60_000, result: { status: "GATE1" } },
+  ],
+};
+/** The session was sent a prompt after that run: the gate is answered. */
+const answeredGate = { model: null, messages: [], runs: [{ started: ago(0) }] };
+
+// ---- the page
+
+async function boot(page: Page, fake: Record<string, unknown> = {}) {
+  await page.clock.install({ time: NOW });
+  await installTauri(page, fake as Fake);
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+}
+const switcher = (page: Page) => page.getByRole("group", { name: "Chế độ xem" });
+const viewButton = (page: Page, name: string) => switcher(page).getByRole("button", { name, exact: true });
+const home = (page: Page) => page.getByTestId("home");
+const section = (page: Page, s: Section) => page.getByTestId(`home-${s}`);
+const row = (page: Page, id: string) => page.getByTestId(`home-row-${id}`);
+const rows = (scope: Locator) => scope.locator('[data-testid^="home-row-"]');
+const rowIds = (scope: Locator) => rows(scope).evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")!.slice("home-row-".length)));
+const hostLine = (page: Page, id: string) => page.getByTestId(`home-host-${id}`);
+const openButton = (scope: Locator) => scope.getByRole("button", { name: /^Mở( |$)/ });
+const tick = (page: Page) => page.clock.runFor(10_500);
+
+async function openHome(page: Page) {
+  await viewButton(page, "Trang chủ").click();
+  await expect(home(page)).toBeVisible();
+}
+async function start(page: Page, fake: Record<string, unknown> = {}) {
+  await boot(page, fake);
+  await openHome(page);
+}
+/** A new Claude tab (its agent is `agents[4000]`, then 4001, ...); answers its tab id. */
+async function claudeTab(page: Page): Promise<string> {
+  const n = (await callsTo(page, "pty_spawn")).length;
+  await page.keyboard.press(`${mod}+t`);
+  await page.getByRole("option", { name: "Claude" }).first().click();
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(n);
+  return (await callsTo(page, "pty_spawn"))[n].args.id as string;
+}
+/** Every row of every section is gone or never came, and each section says `text`. */
+async function expectAllSay(page: Page, text: Record<Section, string>) {
+  for (const s of SECTIONS) {
+    await expect(section(page, s)).toContainText(text[s]);
+    await expect(rows(section(page, s))).toHaveCount(0);
+  }
+}
+/** Presses the row's "Mở" and expects the Agents view. */
+async function openRow(page: Page, id: string) {
+  await openHome(page);
+  await openButton(row(page, id)).click();
+  // a Việc opens as a modal dialog, which hides the rest of the window from the accessibility tree
+  const agents = page.getByRole("group", { name: "Chế độ xem", includeHidden: true }).getByRole("button", { name: "Agents", exact: true, includeHidden: true });
+  await expect(agents).toHaveAttribute("aria-pressed", "true");
+  await expect(home(page)).toHaveCount(0);
+}
+const layoutButton = (page: Page, name: string) =>
+  page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: new RegExp(`^${name}\\s*\\d*$`) });
+
+// ---- the screen
+
+test("AC1: the view switch offers Trang chủ, Terminal, Agents in this order, and the app starts on Terminal", async ({ page }) => {
+  await boot(page);
+  const buttons = switcher(page).getByRole("button");
+  await expect(buttons).toHaveCount(3);
+  for (const [i, name] of ["Trang chủ", "Terminal", "Agents"].entries()) await expect(buttons.nth(i)).toHaveAccessibleName(name);
+  await expect(viewButton(page, "Terminal")).toHaveAttribute("aria-pressed", "true");
+  await expect(home(page)).toHaveCount(0);
+});
+
+test("AC2: the keyboard reaches Trang chủ and opens it, and nothing typed then reaches a terminal", async ({ page }) => {
+  await boot(page, world({ agents: { 4000: asking("fix login") } }));
+  const tab = await claudeTab(page);
+  // a terminal keeps Tab for itself, so the walk starts on the button beside
+  await viewButton(page, "Terminal").focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(viewButton(page, "Trang chủ")).toBeFocused();
+  const before = await mark(page);
+  await page.keyboard.press("Enter");
+  await expect(home(page)).toBeVisible();
+  await page.keyboard.type("rm -rf");
+  expect(await since(page, before, "pty_write")).toEqual([]);
+  await viewButton(page, "Terminal").click();
+
+  // WebKit leaves the focus where it was when a button is clicked: the app has to take it away from the terminal
+  await page.locator(`[data-pane="${tab}"] .xterm-helper-textarea`).focus();
+  await viewButton(page, "Trang chủ").dispatchEvent("click");
+  await expect(home(page)).toBeVisible();
+  const from = await mark(page);
+  await page.keyboard.type("rm -rf");
+  await page.keyboard.press("Enter");
+  expect(await since(page, from, "pty_write")).toEqual([]);
+});
+
+test("4.5.3 The view: Tab on Home reaches a row's Mở and never goes into the terminal under Home", async ({ page }) => {
+  await boot(page, world({ agents: { 4000: asking("fix login") } }));
+  const tab = await claudeTab(page);
+  await viewButton(page, "Trang chủ").focus();
+  await page.keyboard.press("Enter");
+  await expect(home(page)).toBeVisible();
+  const from = await mark(page);
+  const open = openButton(row(page, `tab-${tab}`));
+  await expect(open).toBeVisible();
+  let reached = false;
+  for (let i = 0; i < 40 && !reached; i++) {
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => !!document.activeElement?.closest("[data-pane]")), `Tab ${i + 1} went into the hidden terminal`).toBe(false);
+    reached = await open.evaluate((el) => el === document.activeElement);
+  }
+  expect(reached, "Tab reaches the row's button").toBe(true);
+  await page.keyboard.press("Enter");
+  await expect(home(page)).toHaveCount(0);
+  await expect(viewButton(page, "Terminal")).toHaveAttribute("aria-pressed", "true");
+  expect(await since(page, from, "pty_write")).toEqual([]);
+});
+
+test("AC3: Home shows Cần bạn, Đang chạy, Việc bị kẹt, Vừa xong in this order", async ({ page }) => {
+  await start(page, world());
+  const order = await home(page)
+    .locator(SECTIONS.map((s) => `[data-testid="home-${s}"]`).join(", "))
+    .evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
+  expect(order).toEqual(SECTIONS.map((s) => `home-${s}`));
+  for (const s of SECTIONS) await expect(section(page, s).getByRole("heading", { name: new RegExp(`^${HEADING[s]}`) })).toBeVisible();
+});
+
+test("AC4: with nothing to show, each section says so in its own words", async ({ page }) => {
+  await start(page, world());
+  await expectAllSay(page, EMPTY);
+});
+
+test("AC5: while a host has not answered, its sections read Đang đọc… and not the empty text", async ({ page }) => {
+  await start(page, world({ hostFault: { local: { task_list: { never: true }, host_item_board: { never: true } } } }));
+  for (const s of SECTIONS) await expect(section(page, s)).toContainText(READING);
+  await page.clock.runFor(35_000);
+  for (const s of SECTIONS) {
+    await expect(section(page, s)).toContainText(READING);
+    await expect(section(page, s)).not.toContainText(EMPTY[s]);
+  }
+});
+
+test("AC6: in English the four headings and the four empty texts are English", async ({ page }) => {
+  const t = (key: string) => {
+    const value = (en as Record<string, string>)[key];
+    expect(value, `en.ts has "${key}"`).toBeTruthy();
+    expect(value).not.toBe(key);
+    return value;
+  };
+  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  await boot(page, world());
+  await page
+    .getByRole("group", { name: t("Chế độ xem") })
+    .getByRole("button", { name: t("Trang chủ"), exact: true })
+    .click();
+  for (const s of SECTIONS) {
+    await expect(section(page, s).getByRole("heading", { name: new RegExp(`^${t(HEADING[s])}`) })).toBeVisible();
+    await expect(section(page, s)).toContainText(t(EMPTY[s]));
+    await expect(section(page, s)).not.toContainText(EMPTY[s]);
+  }
+});
+
+// ---- Cần bạn
+
+test("AC7: the tab rows are the tabs of the Board's Cần bạn column, each with its title, repo and why it waits", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("iketerm.agentsLayout", "board"));
+  await boot(
+    page,
+    world({
+      agents: {
+        4000: agent("idle", "csv job"),
+        4001: asking("fix login"),
+        4002: agent("busy", "write tests"),
+        4003: agent("idle", "resting"),
+        4004: agent("idle", "plan ready"),
+        4005: agent("idle", "plan answered"),
+      },
+      jobs: JSON.stringify([JOB]),
+      gateRules: JSON.stringify([GATE_RULE]),
+      activity: { "s-csv job": atManualStage, "s-plan ready": atGate, "s-plan answered": atGate },
+      digest: { "s-plan answered": answeredGate },
+    }),
+  );
+  const job = await claudeTab(page);
+  const ask = await claudeTab(page);
+  await claudeTab(page);
+  await claudeTab(page);
+  const gated = await claudeTab(page);
+  await claudeTab(page);
+
+  await viewButton(page, "Agents").click();
+  const column = page.locator("main").getByRole("region", { name: "Cần bạn", exact: true });
+  await expect(column.getByTestId("agent-card")).toHaveCount(3, { timeout: 8000 });
+  for (const name of ["csv job", "fix login", "plan ready"]) await expect(column.getByTestId("agent-card").filter({ hasText: name })).toHaveCount(1);
+
+  await openHome(page);
+  const tabRows = section(page, "need").locator('[data-testid^="home-row-tab-"]');
+  await expect(tabRows).toHaveCount(3);
+  for (const [id, title, why] of [
+    [gated, "plan ready", /Chờ duyệt kế hoạch/],
+    [job, "csv job", /chặng 4/i],
+    [ask, "fix login", /permission prompt/],
+  ] as const) {
+    const r = section(page, "need").getByTestId(`home-row-tab-${id}`);
+    await expect(r).toContainText(title);
+    await expect(r).toContainText("app");
+    await expect(r).toContainText(why);
+    await expect(openButton(r)).toHaveText("Mở");
+    await expect(openButton(r)).toHaveAccessibleName(`Mở ${title}`);
+  }
+});
+
+test("AC8: the Monitor count is one row with the top bar's number, and its Mở opens the Monitor panel", async ({ page }) => {
+  const at = NOW.getTime() - 60_000;
+  const monitor = {
+    id: "m1",
+    name: "CI develop",
+    repo: "/r/app",
+    kind: "ci",
+    tool: "gitlab",
+    params: { events: "failed" },
+    everySec: 86400,
+    on: true,
+    target: { sessionId: "s1", name: "Claude" },
+    deliver: "inbox",
+    whenClosed: "hold",
+    template: "{{events}}",
+  };
+  const line = (id: string) => ({ id, monitorId: "m1", at, lines: [{ text: "Pipeline failed" }], prompt: "CI failed" });
+  await boot(
+    page,
+    world({
+      monitorsJson: JSON.stringify({
+        monitors: [monitor],
+        snapshots: { m1: {} },
+        lastRun: { m1: at },
+        errors: {},
+        events: [],
+        inbox: [line("i1"), line("i2")],
+      }),
+    }),
+  );
+  await expect(page.getByRole("button", { name: "Monitor, 2 việc cần xem", exact: true })).toBeVisible();
+  await openHome(page);
+  const r = section(page, "need").getByTestId("home-row-monitor");
+  await expect(r).toContainText("Monitor: 2 việc cần xem");
+  const panel = page.getByRole("complementary", { name: "Monitor", exact: true });
+  await expect(panel).toHaveCount(0);
+  await openButton(r).click();
+  await expect(panel).toBeVisible();
+  // it opens, it never closes: a second click leaves the panel there
+  await openButton(r).click();
+  await expect(panel).toBeVisible();
+});
+
+test("AC9: each pending gate is a row; the gates of a run's stages are one row of the run with everything it waits for", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      hostTasks: [task("tk-g", "Phát hành bản vá")],
+      wfRuns: [run("wr-1", "Kiểm tra bản dịch", { stages: [stage("check", "Soát"), stage("ship", "Đẩy")] })],
+      wfGates: [
+        gate("gt-a", "tk-g"),
+        gate("gt-u", "tk-unknown", { kind: "after_result" }),
+        stageGate("gt-s", "wr-1", "check", "Đọc soát"),
+        stagePushGate({ id: "gt-p", taskId: "tk-root-wr-1", run: "wr-1", stage: "ship" }),
+      ],
+      remote: { h1: onHost({ tasks: [task("tk-r", "Dọn nhật ký cũ")], gates: [gate("gt-r", "tk-r")] }) },
+    }),
+  );
+  const need = section(page, "need");
+  await expect(need.getByTestId("home-row-gate-local-gt-a")).toContainText("Phát hành bản vá");
+  await expect(need.getByTestId("home-row-gate-local-gt-a")).toContainText("Máy này");
+  await expect(need.getByTestId("home-row-gate-local-gt-u")).toContainText("tk-unknown");
+  await expect(need.getByTestId("home-row-gate-h1-gt-r")).toContainText("Dọn nhật ký cũ");
+  await expect(need.getByTestId("home-row-gate-h1-gt-r")).toContainText("build-01");
+  const waiting = need.getByTestId("home-row-run-local-wr-1");
+  await expect(waiting).toContainText("Kiểm tra bản dịch");
+  await expect(waiting).toContainText("Máy này");
+  await expect(waiting).toContainText("Cần bạn duyệt giai đoạn: Đọc soát");
+  await expect(waiting).toContainText("Chờ bạn duyệt push");
+  await expect(home(page).getByTestId("home-row-run-local-wr-1")).toHaveCount(1);
+  // the stage gates are no rows of their own
+  await expect(home(page).locator('[data-testid^="home-row-gate-"]')).toHaveCount(3);
+  await expect(need).not.toContainText(EMPTY.need);
+});
+
+test("AC10: each proposed Plan is a row with its Task's title, or its id, and its host", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      hostTasks: [task("tk-p1", "Lên kế hoạch A"), task("tk-p3", "Kế hoạch đã xong")],
+      plans: {
+        local: [plan("pl-1", "tk-p1", "proposed"), plan("pl-2", "tk-gone", "proposed"), plan("pl-3", "tk-p3", "done")],
+        h1: [plan("pl-4", "tk-p4", "proposed")],
+      },
+      remote: { h1: onHost({ tasks: [task("tk-p4", "Lên kế hoạch B")] }) },
+    }),
+  );
+  const need = section(page, "need");
+  await expect(need.getByTestId("home-row-plan-local-pl-1")).toContainText("Lên kế hoạch A");
+  await expect(need.getByTestId("home-row-plan-local-pl-1")).toContainText("Máy này");
+  await expect(need.getByTestId("home-row-plan-local-pl-2")).toContainText("tk-gone");
+  await expect(need.getByTestId("home-row-plan-h1-pl-4")).toContainText("Lên kế hoạch B");
+  await expect(need.getByTestId("home-row-plan-h1-pl-4")).toContainText("build-01");
+  await expect(need.locator('[data-testid^="home-row-plan-"]')).toHaveCount(3);
+});
+
+test("AC11: each pending proposal is a row with its origin and host", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      api: { tokens: [], requests: [proposal("rq-1", "ci-bot"), proposal("rq-old", "gone-bot", { state: "rejected" })] },
+      remote: { h1: onHost({ requests: [proposal("rq-2", "release-bot")] }) },
+    }),
+  );
+  const need = section(page, "need");
+  await expect(need.getByTestId("home-row-request-local-rq-1")).toContainText("ci-bot");
+  await expect(need.getByTestId("home-row-request-local-rq-1")).toContainText("Máy này");
+  await expect(need.getByTestId("home-row-request-h1-rq-2")).toContainText("release-bot");
+  await expect(need.getByTestId("home-row-request-h1-rq-2")).toContainText("build-01");
+  await expect(need.locator('[data-testid^="home-row-request-"]')).toHaveCount(2);
+});
+
+test("AC12: gate, waiting run, Plan and proposal rows say their host's fence", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      hostTasks: [task("tk-g", "Phát hành"), task("tk-p", "Kế hoạch")],
+      wfRuns: [manualRun("wr-m", "Soát tay")],
+      wfGates: [gate("gt-l", "tk-g")],
+      plans: { local: [plan("pl-l", "tk-p", "proposed")] },
+      api: { tokens: [], requests: [proposal("rq-l", "ci-bot")] },
+      remote: { h1: onHost({ tasks: [task("tk-r", "Từ xa")], gates: [gate("gt-r", "tk-r")] }) },
+      hostFault: { h1: { sandbox_get: { error: "fence file unreadable" } } },
+    }),
+  );
+  const local = ["gate-local-gt-l", "run-local-wr-m", "plan-local-pl-l", "request-local-rq-l"];
+  const say = async (word: string) => {
+    for (const id of local) await expect(row(page, id), id).toContainText(word);
+  };
+  await say("Có hàng rào");
+  // a failed fence read is said on the row, and is not a missing part of the host (AC38)
+  await expect(row(page, "gate-h1-gt-r")).toContainText("Chưa đọc được hàng rào");
+  await expect(hostLine(page, "h1")).toHaveCount(0);
+  // off, missing on this OS, and a host older than the fence
+  for (const sandbox of [{ off: true }, { missing: "windows" }, null]) {
+    await setFake(page, { sandbox: { off: false } });
+    await tick(page);
+    await say("Có hàng rào");
+    await setFake(page, { sandbox });
+    await tick(page);
+    await say("Không có hàng rào");
+  }
+});
+
+// ---- Đang chạy, Việc bị kẹt, Vừa xong
+
+test("AC13: each busy Claude tab that is not under Cần bạn is a row of Đang chạy", async ({ page }) => {
+  await boot(
+    page,
+    world({
+      agents: { 4000: agent("busy", "csv job"), 4001: agent("busy", "write docs"), 4002: asking("fix login") },
+      jobs: JSON.stringify([JOB]),
+      activity: { "s-csv job": atManualStage },
+    }),
+  );
+  const job = await claudeTab(page);
+  const busy = await claudeTab(page);
+  const ask = await claudeTab(page);
+  await openHome(page);
+  await expect(section(page, "need").getByTestId(`home-row-tab-${job}`)).toBeVisible();
+  await expect(section(page, "need").getByTestId(`home-row-tab-${ask}`)).toBeVisible();
+  await expect(section(page, "running").getByTestId(`home-row-tab-${busy}`)).toContainText("write docs");
+  await expect(rows(section(page, "running"))).toHaveCount(1);
+});
+
+test("AC14: a running run that waits for nothing and a running Plan are one row each; their steps and roots are not rows", async ({ page }) => {
+  const step = (id: string, title: string, link: Record<string, unknown>) => task(id, title, { observed: "running", ...link });
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      wfRuns: [run("wr-go", "Rà soát hằng đêm"), manualRun("wr-wait", "Chờ người")],
+      hostTasks: [
+        task("tk-root-wr-go", "Gốc quy trình", { observed: "running" }),
+        task("tk-root-wr-wait", "Gốc đang chờ", { observed: "running" }),
+        step("tk-wstep", "Bước quy trình", { run: { run: "wr-go", stage: "wr-go-s1", step: "a", round: 0 } }),
+        task("tk-plan", "Kế hoạch đang chạy"),
+        step("tk-pstep", "Bước Plan", { plan: { plan: "pl-run", step: "k" } }),
+        task("tk-ok", "Kế hoạch đã duyệt"),
+        task("tk-again", "Gốc đang tự chạy", { observed: "running" }),
+      ],
+      plans: { local: [plan("pl-run", "tk-plan", "running"), plan("pl-ok", "tk-ok", "approved"), plan("pl-old", "tk-again", "done")] },
+      remote: { h1: onHost({ runs: [run("wr-far", "Đóng gói ban đêm")] }) },
+    }),
+  );
+  const running = section(page, "running");
+  await expect(running.getByTestId("home-row-run-local-wr-go")).toContainText("Rà soát hằng đêm");
+  await expect(running.getByTestId("home-row-run-local-wr-go")).toContainText("Máy này");
+  await expect(running.getByTestId("home-row-run-h1-wr-far")).toContainText("build-01");
+  await expect(running.getByTestId("home-row-plan-local-pl-run")).toContainText("Kế hoạch đang chạy");
+  await expect(running.getByTestId("home-row-plan-local-pl-ok")).toContainText("Kế hoạch đã duyệt");
+  // the root of a Plan is a row of its own only while it runs itself
+  await expect(running.getByTestId("home-row-task-local-tk-again")).toBeVisible();
+  await expect(section(page, "need").getByTestId("home-row-run-local-wr-wait")).toBeVisible();
+  expect((await rowIds(running)).sort()).toEqual(["plan-local-pl-ok", "plan-local-pl-run", "run-h1-wr-far", "run-local-wr-go", "task-local-tk-again"]);
+});
+
+test("AC15: every other running Task is a row, and the running ones are asked for by themselves", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      hostTasks: [task("tk-a", "Viết test cho hộp Việc", { observed: "running" })],
+      remote: { h1: onHost({ tasks: [task("tk-b", "Nén ảnh", { observed: "running" })] }) },
+    }),
+  );
+  const running = section(page, "running");
+  await expect(running.getByTestId("home-row-task-local-tk-a")).toContainText("Viết test cho hộp Việc");
+  await expect(running.getByTestId("home-row-task-local-tk-a")).toContainText("Máy này");
+  await expect(running.getByTestId("home-row-task-h1-tk-b")).toContainText("Nén ảnh");
+  await expect(running.getByTestId("home-row-task-h1-tk-b")).toContainText("build-01");
+  await expect(rows(running)).toHaveCount(2);
+  const asked = (await callsTo(page, "task_list")).map((c) => c.args);
+  for (const args of [{ limit: 200 }, { observed: "running", limit: 200 }]) {
+    expect(asked).toContainEqual(args);
+    expect(asked).toContainEqual({ hostId: "h1", ...args });
+  }
+});
+
+test("AC16: Mở on a tab row shows Terminal with that tab selected", async ({ page }) => {
+  await boot(page, world({ agents: { 4000: asking("tab a"), 4001: agent("busy", "tab b") } }));
+  const a = await claudeTab(page);
+  const b = await claudeTab(page);
+  const pane = (id: string) => page.locator(`[data-pane="${id}"]`);
+  // a tab that is not the selected one, the other one, then the selected one again
+  for (const [id, other] of [
+    [a, b],
+    [b, a],
+    [b, a],
+  ]) {
+    await openHome(page);
+    await openButton(row(page, `tab-${id}`)).click();
+    await expect(home(page)).toHaveCount(0);
+    await expect(viewButton(page, "Terminal")).toHaveAttribute("aria-pressed", "true");
+    await expect(pane(id)).toBeVisible();
+    await expect(pane(other)).toBeHidden();
+  }
+});
+
+test("AC17: Mở on a gate, Plan, proposal or Task row shows that item of that host, on this machine and a remote one", async ({ page }) => {
+  test.slow();
+  const held = (tag: string, where: string) => ({
+    tasks: [
+      task(`tk-g-${tag}`, `Cổng ${where}`),
+      task(`tk-p-${tag}`, `Kế hoạch ${where}`),
+      task(`tk-t-${tag}`, `Task đang chạy ${where}`, { observed: "running" }),
+    ],
+    gates: [gate(`gt-${tag}`, `tk-g-${tag}`)],
+    plans: [plan(`pl-${tag}`, `tk-p-${tag}`, "proposed")],
+    requests: [proposal(`rq-${tag}`, `bot-${tag}`)],
+  });
+  const local = held("l", "máy này");
+  const far = held("r", "từ xa");
+  await boot(
+    page,
+    world({
+      hosts: [H1],
+      hostTasks: local.tasks,
+      wfGates: local.gates,
+      plans: { local: local.plans, h1: far.plans },
+      api: { tokens: [], requests: local.requests },
+      remote: { h1: onHost({ tasks: far.tasks, gates: far.gates, requests: far.requests }) },
+    }),
+  );
+  for (const [hostId, tag, where] of [
+    ["local", "l", "máy này"],
+    ["h1", "r", "từ xa"],
+  ]) {
+    await openRow(page, `gate-${hostId}-gt-${tag}`);
+    await expect(layoutButton(page, "Task")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId(`host-gate-gt-${tag}`)).toBeVisible();
+
+    await openRow(page, `plan-${hostId}-pl-${tag}`);
+    await expect(page.getByTestId("task-detail")).toContainText(`Kế hoạch ${where}`);
+    await expect(page.getByTestId(`plan-pl-${tag}`)).toBeVisible();
+
+    await openRow(page, `request-${hostId}-rq-${tag}`);
+    await expect(layoutButton(page, "Task")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId(`api-request-rq-${tag}`)).toBeInViewport();
+
+    await openRow(page, `task-${hostId}-tk-t-${tag}`);
+    await expect(page.getByTestId("task-detail")).toContainText(`Task đang chạy ${where}`);
+  }
+});
+
+test("AC18: Mở on a run's row, waiting, running or ended, shows Quy trình with that run open", async ({ page }) => {
+  const ended = (id: string, name: string) => run(id, name, { state: "done", endedAt: ago(5), stages: [stage(`${id}-s1`, "Làm", { state: "succeeded" })] });
+  await boot(
+    page,
+    world({
+      hosts: [H1],
+      wfRuns: [manualRun("wr-wait", "Đang chờ"), run("wr-go", "Đang đi"), ended("wr-end", "Đã xong rồi")],
+      remote: { h1: onHost({ runs: [run("wr-far", "Ở xa")] }) },
+    }),
+  );
+  for (const [id, stageId] of [
+    ["run-local-wr-go", "wr-go-s1"],
+    ["run-local-wr-end", "wr-end-s1"],
+    ["run-h1-wr-far", "wr-far-s1"],
+    ["run-local-wr-wait", "wr-wait-s1"],
+  ]) {
+    await openRow(page, id);
+    await expect(layoutButton(page, "Quy trình")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId(`run-stage-${stageId}`)).toBeVisible();
+  }
+});
+
+test("AC19: Mở on a Việc row shows Việc with that Việc's detail open", async ({ page }) => {
+  const blocked = (id: string, title: string) => card(id, "doing", { title, blocked: true, blockedReason: "chờ VIEC-9" });
+  await boot(page, world({ viec: { cards: [blocked("wi-1", "Đổi cổng mặc định"), blocked("wi-2", "Nén ảnh đính kèm")] } }));
+  await openRow(page, "viec-wi-2");
+  await expect(page.getByTestId("viec-detail")).toContainText("Nén ảnh đính kèm");
+  await page.keyboard.press("Escape");
+  await expect(layoutButton(page, "Việc")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("AC21: Việc bị kẹt lists the open Việc that are blocked, with the reason, or whose newest Lượt giao failed", async ({ page }) => {
+  const newest = (state: string) => ({ task: "tk-n", state, createdAt: ago(60), execution: null, run: null });
+  const failed = { newest: newest("failed"), needsYou: true, why: ["failed"], linked: 1 };
+  const blocked = { blocked: true, blockedReason: "chờ VIEC-39" };
+  await start(
+    page,
+    world({
+      viec: {
+        cards: [
+          card("wi-blk", "doing", { title: "Đổi cổng mặc định", ...blocked }),
+          { ...card("wi-fail", "review", { title: "Nén ảnh" }), ...failed },
+          card("wi-back", "backlog", { title: "Chờ xếp mà bị chặn", ...blocked }),
+          { ...card("wi-ok", "doing", { title: "Đang ổn" }), newest: newest("succeeded"), linked: 1 },
+          { ...card("wi-gate", "doing", { title: "Chờ duyệt" }), needsYou: true, why: ["gate_pending"] },
+          card("wi-done", "done", { title: "Đã xong", ...blocked }),
+          { ...card("wi-cut", "cancelled", { title: "Đã hủy" }), ...failed },
+        ],
+      },
+    }),
+  );
+  const stuck = section(page, "stuck");
+  await expect(stuck.getByTestId("home-row-viec-wi-blk")).toContainText("Đổi cổng mặc định");
+  await expect(stuck.getByTestId("home-row-viec-wi-blk")).toContainText("chờ VIEC-39");
+  await expect(stuck.getByTestId("home-row-viec-wi-fail")).toContainText("Nén ảnh");
+  await expect(stuck.getByTestId("home-row-viec-wi-back")).toBeVisible();
+  expect((await rowIds(stuck)).sort()).toEqual(["viec-wi-back", "viec-wi-blk", "viec-wi-fail"]);
+});
+
+test("AC23: Vừa xong lists what succeeded or failed in 24 hours, newest first, at most 20", async ({ page }) => {
+  const DAY = 24 * 60;
+  const ended = (id: string, state: string, minutes: number) => run(id, `Quy trình ${id}`, { state, endedAt: ago(minutes), createdAt: ago(minutes + 3) });
+  const planStep = (id: string, planId: string, minutes: number) => task(id, `Bước ${id}`, { updatedAt: ago(minutes), plan: { plan: planId, step: "k" } });
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      wfRuns: [ended("wr-ok", "done", 5), ended("wr-bad", "failed", 15), ended("wr-cut", "cancelled", 2), ended("wr-old", "done", DAY + 60)],
+      hostTasks: [
+        task("tk-ok", "Cập nhật tài liệu", { updatedAt: ago(25) }),
+        task("tk-bad", "Tăng phiên bản", { observed: "failed", updatedAt: ago(35) }),
+        task("tk-cut", "Đã hủy", { observed: "cancelled", desired: "cancelled", updatedAt: ago(1) }),
+        task("tk-old", "Hôm kia", { updatedAt: ago(DAY + 60) }),
+        task("tk-gated", "Còn chờ duyệt", { updatedAt: ago(1) }),
+        task("tk-root-wr-ok", "Gốc quy trình", { updatedAt: ago(1) }),
+        task("tk-wstep", "Bước quy trình", { updatedAt: ago(1), run: { run: "wr-ok", stage: "wr-ok-s1", step: "a", round: 0 } }),
+        task("tk-plan", "Kế hoạch đã xong", { updatedAt: ago(120) }),
+        planStep("tk-pstep", "pl-done", 20),
+        task("tk-plan-bad", "Kế hoạch hỏng", { updatedAt: ago(120) }),
+        task("tk-plan-cut", "Kế hoạch đã bỏ", { updatedAt: ago(120) }),
+      ],
+      wfGates: [gate("gt-w", "tk-gated", { kind: "after_result" })],
+      plans: {
+        local: [
+          // ended by its last step, though proposed and approved long before
+          plan("pl-done", "tk-plan", "done", { createdAt: ago(3 * DAY), decidedAt: ago(2 * DAY) }),
+          plan("pl-bad", "tk-plan-bad", "failed", { createdAt: ago(100), decidedAt: ago(40) }),
+          plan("pl-cut", "tk-plan-cut", "cancelled", { createdAt: ago(3) }),
+        ],
+      },
+      remote: { h1: onHost({ tasks: [task("tk-far", "Ở máy build", { updatedAt: ago(50) })] }) },
+    }),
+  );
+  const done = section(page, "done");
+  const expected: [string, string, string][] = [
+    ["run-local-wr-ok", "Quy trình wr-ok", "Xong"],
+    ["run-local-wr-bad", "Quy trình wr-bad", "Lỗi"],
+    ["plan-local-pl-done", "Kế hoạch đã xong", "Xong"],
+    ["task-local-tk-ok", "Cập nhật tài liệu", "Xong"],
+    ["task-local-tk-bad", "Tăng phiên bản", "Lỗi"],
+    ["plan-local-pl-bad", "Kế hoạch hỏng", "Lỗi"],
+    ["task-h1-tk-far", "Ở máy build", "Xong"],
+  ];
+  await expect(rows(done)).toHaveCount(expected.length);
+  expect(await rowIds(done)).toEqual(expected.map(([id]) => id));
+  for (const [id, title, outcome] of expected) {
+    await expect(done.getByTestId(`home-row-${id}`)).toContainText(title);
+    await expect(done.getByTestId(`home-row-${id}`).getByText(outcome, { exact: true })).toBeVisible();
+  }
+
+  // 25 finished: the 20 newest
+  const many = Array.from({ length: 25 }, (_, i) => task(`tk-m${i + 1}`, `Việc số ${i + 1}`, { updatedAt: ago(i + 1) }));
+  await setFake(page, { hosts: [], hostTasks: many, wfRuns: [], wfGates: [], plans: {} });
+  await tick(page);
+  await expect(rows(done)).toHaveCount(20);
+  expect(await rowIds(done)).toEqual(many.slice(0, 20).map((t) => `task-local-${t.id}`));
+});
+
+test("AC24: when a host gives as many Tasks as were asked, Vừa xong says only the 200 newest were looked at", async ({ page }) => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => task(`tk-${i}`, `Số ${i}`, { updatedAt: ago(i + 1) }));
+  const note = "Chỉ xét 200 Task mới nhất";
+  await start(page, world({ hostTasks: many(199) }));
+  await expect(rows(section(page, "done"))).toHaveCount(20);
+  await expect(section(page, "done")).not.toContainText(note);
+  await setFake(page, { hostTasks: many(200) });
+  await tick(page);
+  await expect(section(page, "done")).toContainText(note);
+});
+
+// ---- hosts, cost and old versions
+
+test("AC25: a remote host that is not connected says so, and gets no connect and no read", async ({ page }) => {
+  await boot(
+    page,
+    world({
+      hosts: [H1, { id: "h2", name: "build-02", destination: "me@build-02" }],
+      hostConn: { h2: { state: "disconnected" } },
+      remote: { h1: onHost(), h2: onHost({ tasks: [task("tk-h2", "Không được đọc", { observed: "running" })] }) },
+    }),
+  );
+  const from = await mark(page);
+  await openHome(page);
+  await expect(hostLine(page, "h2")).toContainText("build-02: chưa nối");
+  for (let i = 0; i < 3; i++) await tick(page);
+  const calls = await since(page, from, /./);
+  // the connected host was read again and again in the same time, so the silence about the other one means something
+  expect(calls.filter((c) => c.cmd === "task_list" && c.args.hostId === "h1").length).toBeGreaterThanOrEqual(4);
+  expect(calls.filter((c) => c.args?.hostId === "h2").map((c) => c.cmd)).toEqual([]);
+  expect(calls.filter((c) => c.cmd === "host_connect")).toEqual([]);
+  await expect(home(page)).not.toContainText("Không được đọc");
+});
+
+test("AC26: a host whose read fails says why, keeps the rows it gave, and leaves the other hosts alone", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      hostTasks: [task("tk-here", "Chạy ở máy này", { observed: "running" })],
+      remote: { h1: onHost({ tasks: [task("tk-far", "Chạy ở máy build", { observed: "running" })] }) },
+    }),
+  );
+  const far = row(page, "task-h1-tk-far");
+  await expect(far).toBeVisible();
+  await setFake(page, { hostFault: { h1: { task_list: { error: "hết thời gian chờ" } } } });
+  await tick(page);
+  await expect(hostLine(page, "h1")).toContainText("build-01: không đọc được");
+  await expect(hostLine(page, "h1")).toContainText("hết thời gian chờ");
+  await expect(far).toBeVisible();
+  // nothing to show in Cần bạn while a host cannot be read: not "nothing waits"
+  await expect(section(page, "need")).toContainText(PARTLY);
+  await expect(section(page, "need")).not.toContainText(EMPTY.need);
+  await setFake(page, { wfGates: [gate("gt-new", "tk-here")] });
+  await tick(page);
+  await expect(row(page, "gate-local-gt-new")).toBeVisible();
+  await expect(row(page, "task-local-tk-here")).toBeVisible();
+  await expect(hostLine(page, "local")).toHaveCount(0);
+});
+
+test("AC27: a host that never answers, a slow one and a failing one do not hold back the others", async ({ page }) => {
+  const host = (id: string) => ({ id, name: `build-${id}`, destination: `me@${id}` });
+  const one = (id: string) => onHost({ tasks: [task(`tk-${id}`, `Chạy trên ${id}`, { observed: "running" })] });
+  await start(
+    page,
+    world({
+      hosts: ["mute", "slow", "bad", "good"].map(host),
+      remote: { mute: one("mute"), slow: one("slow"), bad: one("bad"), good: one("good") },
+      hostTasks: [task("tk-here", "Chạy ở máy này", { observed: "running" })],
+      hostFault: {
+        mute: { "*": { never: true } },
+        slow: { "*": { delayMs: 25_000 } },
+        bad: { "*": { error: "connection reset" } },
+      },
+    }),
+  );
+  await expect(row(page, "task-good-tk-good")).toBeVisible();
+  await expect(row(page, "task-local-tk-here")).toBeVisible();
+  await expect(hostLine(page, "bad")).toContainText("build-bad: không đọc được");
+  await expect(row(page, "task-slow-tk-slow")).toHaveCount(0);
+
+  // the next periods still read the others, and the mute one is not asked again while its read is out
+  const asked = async () => (await callsTo(page, "task_list")).filter((c) => c.args.hostId === "mute").length;
+  const before = await asked();
+  expect(before).toBeGreaterThan(0);
+  await setFake(page, { wfGates: [gate("gt-new", "tk-here")] });
+  await tick(page);
+  await expect(row(page, "gate-local-gt-new")).toBeVisible();
+  // the proposal queue is one poll over every host: a mute one must not stop it for the others
+  await page.evaluate((r) => ((window as any).__fake.state.remote.good.requests = [r]), proposal("rq-new", "ci-bot"));
+  await tick(page);
+  await expect(row(page, "request-good-rq-new")).toBeVisible();
+  await page.clock.runFor(30_000);
+  await expect(row(page, "task-slow-tk-slow")).toBeVisible();
+  expect(await asked()).toBe(before);
+  await expect(row(page, "task-mute-tk-mute")).toHaveCount(0);
+});
+
+test("AC28: with the local host down Home shows the tab rows and why; while it starts the host sections read Đang đọc…", async ({ page }) => {
+  await boot(page, world({ agents: { 4000: asking("fix login") } }));
+  const tab = await claudeTab(page);
+  await openHome(page);
+  await expect(row(page, `tab-${tab}`)).toBeVisible();
+  await viewButton(page, "Terminal").click();
+
+  await setFake(page, { hostDown: "không mở được cổng" });
+  await openHome(page);
+  await expect(hostLine(page, "local")).toContainText("Máy này: không đọc được");
+  await expect(hostLine(page, "local")).toContainText("không mở được cổng");
+  await expect(row(page, `tab-${tab}`)).toBeVisible();
+  // the host that is down also says it has no Tasks: that is not an old host
+  await expect(home(page)).not.toContainText("Host này cũ");
+  await viewButton(page, "Terminal").click();
+
+  await setFake(page, { hostDown: null, holdHost: true });
+  await openHome(page);
+  for (const s of ["need", "running", "done"] as const) await expect(section(page, s)).toContainText(READING);
+  await expect(row(page, `tab-${tab}`)).toBeVisible();
+  await expect(home(page)).not.toContainText("không đọc được");
+});
+
+test("AC29: the host reads repeat while Home is shown, one wfrun_get for each running run, and stop on Terminal", async ({ page }) => {
+  const ended = run("wr-end", "Đã xong", { state: "done", endedAt: ago(5) });
+  await start(page, world({ viec: { cards: [card("wi-1", "doing")] }, wfRuns: [run("wr-a", "A"), run("wr-b", "B"), ended] }));
+  const gets = async (id: string) => (await callsTo(page, "wfrun_get")).filter((c) => c.args.id === id).length;
+  await expect.poll(() => gets("wr-a")).toBeGreaterThan(0);
+  await page.clock.runFor(1000);
+
+  const from = await mark(page);
+  await page.clock.runFor(30_000);
+  const calls = await since(page, from, /./);
+  const count = (cmd: string, match: (args: Record<string, any>) => boolean = () => true) => calls.filter((c) => c.cmd === cmd && match(c.args)).length;
+  // a read of the host asks `plan_list` twice, once for the proposed ones: 30 s hold two or three periods of 10 s
+  const periods = count("plan_list", (a) => !a.state);
+  expect(count("plan_list", (a) => a.state === "proposed")).toBe(periods);
+  expect(periods).toBeGreaterThanOrEqual(2);
+  expect(periods).toBeLessThanOrEqual(3);
+  expect(count("task_list")).toBe(2 * periods);
+  expect(count("wfrun_list")).toBe(2 * periods);
+  expect(count("gate_list")).toBe(2 * periods);
+  expect(count("wfrun_get", (a) => a.id === "wr-a")).toBe(periods);
+  expect(count("wfrun_get", (a) => a.id === "wr-b")).toBe(periods);
+  expect(await gets("wr-end")).toBe(0);
+  // the Việc board keeps its own 5 s: more reads than a 10 s timer gives
+  expect(count("host_item_board", (a) => a.args?.status === "doing")).toBeGreaterThan(periods + 1);
+
+  await viewButton(page, "Terminal").click();
+  await expect(home(page)).toHaveCount(0);
+  const left = await mark(page);
+  await page.clock.runFor(30_000);
+  expect((await since(page, left, /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get)$/)).map((c) => c.cmd)).toEqual([]);
+  // the app's own poll still ran in that time
+  expect((await since(page, left, "api_request_list")).length).toBeGreaterThan(0);
+});
+
+test("AC30: an old local host gives the tab rows and one line saying so, with no error", async ({ page }) => {
+  await boot(page, { hostOld: true, agents: { 4000: asking("fix login") } });
+  const tab = await claudeTab(page);
+  const from = await mark(page);
+  await openHome(page);
+  await expect(hostLine(page, "local")).toContainText("Host này cũ: chỉ thấy phiên terminal");
+  await expect(row(page, `tab-${tab}`)).toBeVisible();
+  await tick(page);
+  await expect(home(page)).not.toContainText("không đọc được");
+  await expect(home(page)).not.toContainText("đọc thiếu");
+  await expect(home(page)).not.toContainText(PARTLY);
+  await expect(home(page).getByRole("alert")).toHaveCount(0);
+  expect((await since(page, from, /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list)$/)).map((c) => c.cmd)).toEqual([]);
+});
+
+test("AC31: with no Việc on the local host, Việc bị kẹt says so", async ({ page }) => {
+  await start(page, { hostWorkflows: true });
+  await expect(section(page, "stuck")).toContainText("Host này chưa có Việc");
+  await expect(section(page, "stuck")).not.toContainText(EMPTY.stuck);
+});
+
+test("AC32: a host whose automatic starts are stopped has a text row under Cần bạn, with Mở and no other button", async ({ page }) => {
+  await boot(
+    page,
+    world({
+      hosts: [H1, { id: "h2", name: "build-02", destination: "me@build-02" }],
+      automatic: { local: { stopped: true }, h1: { stopped: true }, h2: { stopped: false } },
+      remote: { h1: onHost({ tasks: [task("tk-far", "Task của máy build", { observed: "new" })] }), h2: onHost() },
+    }),
+  );
+  await openHome(page);
+  const need = section(page, "need");
+  for (const [id, name] of [
+    ["local", "Máy này"],
+    ["h1", "build-01"],
+  ]) {
+    await expect(need.getByTestId(`home-row-stop-${id}`)).toContainText(name);
+    await expect(need.getByTestId(`home-row-stop-${id}`)).toContainText("Host đang dừng việc tự chạy");
+  }
+  await expect(need.getByTestId("home-row-stop-h2")).toHaveCount(0);
+  await expect(need).not.toContainText(EMPTY.need);
+  // the banner of the Agents screen has stop and re-arm buttons; Home has neither
+  await expect(home(page).getByRole("button")).toHaveCount(2);
+  await expect(home(page).getByRole("button", { name: /^Mở( |$)/ })).toHaveCount(2);
+
+  await openButton(need.getByTestId("home-row-stop-h1")).click();
+  await expect(layoutButton(page, "Task")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("host-tasks")).toContainText("Task của máy build");
+});
+
+test("AC33: markup in a title or in any text of a host shows as written", async ({ page }) => {
+  const markup = '<img src=x onerror="window.__xss=1">';
+  await start(
+    page,
+    world({
+      hosts: [
+        { id: "h1", name: `host ${markup}`, destination: "me@x" },
+        { id: "h2", name: "build-02", destination: "me@y" },
+      ],
+      hostTasks: [task("tk-x", `task ${markup}`, { observed: "running" })],
+      wfRuns: [manualRun("wr-x", `run ${markup}`, `stage ${markup}`)],
+      api: { tokens: [], requests: [proposal("rq-x", `bot ${markup}`)] },
+      viec: { cards: [card("wi-x", "doing", { title: `viec ${markup}`, blocked: true, blockedReason: `reason ${markup}` })] },
+      remote: { h1: onHost({ tasks: [task("tk-y", "far", { observed: "running" })] }), h2: onHost() },
+      hostFault: { h2: { task_list: { error: `error ${markup}` } } },
+    }),
+  );
+  await expect(row(page, "task-local-tk-x")).toContainText(`task ${markup}`);
+  await expect(row(page, "run-local-wr-x")).toContainText(`run ${markup}`);
+  await expect(row(page, "run-local-wr-x")).toContainText(`stage ${markup}`);
+  await expect(row(page, "request-local-rq-x")).toContainText(`bot ${markup}`);
+  await expect(row(page, "viec-wi-x")).toContainText(`viec ${markup}`);
+  await expect(row(page, "viec-wi-x")).toContainText(`reason ${markup}`);
+  await expect(row(page, "task-h1-tk-y")).toContainText(`host ${markup}`);
+  await expect(hostLine(page, "h2")).toContainText(`error ${markup}`);
+  await expect(home(page).locator('img[src="x"]')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
+});
+
+// ---- added by the design
+
+test("AC36: Mở to Agents saves no layout, and the item is not opened again after leaving", async ({ page }) => {
+  test.slow();
+  await page.addInitScript(() => {
+    localStorage.setItem("iketerm.agentsLayout", "list");
+    localStorage.setItem("iketerm.tasksLayout", "list");
+  });
+  await boot(
+    page,
+    world({
+      hostTasks: [task("tk-t", "Đang chạy đó", { observed: "running" })],
+      wfRuns: [run("wr-go", "Đang đi")],
+      viec: { cards: [card("wi-1", "doing", { title: "Đổi cổng", blocked: true, blockedReason: "x" })] },
+    }),
+  );
+  await claudeTab(page); // the list of Agents needs a session
+  const saved = () => page.evaluate(() => [localStorage.getItem("iketerm.agentsLayout"), localStorage.getItem("iketerm.tasksLayout")]);
+  for (const [id, item, layout] of [
+    ["task-local-tk-t", "task-detail", "Task"],
+    ["run-local-wr-go", "run-stage-wr-go-s1", "Quy trình"],
+    ["viec-wi-1", "viec-detail", "Việc"],
+  ]) {
+    await openRow(page, id);
+    await expect(page.getByTestId(item)).toBeVisible();
+    expect(await saved(), layout).toEqual(["list", "list"]);
+    if (item === "viec-detail") await page.keyboard.press("Escape");
+    await viewButton(page, "Terminal").click();
+    await viewButton(page, "Agents").click();
+    await expect(layoutButton(page, "Danh sách")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId(item)).toHaveCount(0);
+    // picked by hand, the layout opens as usual; a run list may pick a run by itself, so only the other two are checked
+    await layoutButton(page, layout).click();
+    await page.clock.runFor(2000);
+    if (layout !== "Quy trình") await expect(page.getByTestId(item)).toHaveCount(0);
+    await layoutButton(page, "Danh sách").click();
+    // 4.5.6: a layout pick drops the item too, without leaving Agents
+    await openRow(page, id);
+    await expect(page.getByTestId(item)).toBeVisible();
+    if (item === "viec-detail") await page.keyboard.press("Escape");
+    await layoutButton(page, "Danh sách").click();
+    await layoutButton(page, layout).click();
+    await page.clock.runFor(2000);
+    if (layout !== "Quy trình") await expect(page.getByTestId(item)).toHaveCount(0);
+    await layoutButton(page, "Danh sách").click();
+  }
+});
+
+test("AC37: after Mở, no button that approves, rejects or marks a stage done has the focus", async ({ page }) => {
+  test.slow();
+  await boot(
+    page,
+    world({
+      hostTasks: [task("tk-g", "Cổng đó"), task("tk-p", "Kế hoạch đó")],
+      wfRuns: [manualRun("wr-m", "Bước tay đó"), run("wr-g", "Cổng quy trình đó")],
+      wfGates: [gate("gt-l", "tk-g"), stageGate("gt-s", "wr-g", "wr-g-s1", "Soát")],
+      plans: { local: [plan("pl-l", "tk-p", "proposed")] },
+      api: { tokens: [], requests: [proposal("rq-l", "ci-bot")] },
+    }),
+  );
+  const focused = () => page.evaluate(() => (document.activeElement?.tagName === "BUTTON" ? (document.activeElement.textContent ?? "").trim() : ""));
+  for (const [id, holder, button] of [
+    ["run-local-wr-m", "run-stage-wr-m-s1", "Đã xong"],
+    ["run-local-wr-g", "run-stage-wr-g-s1", "Duyệt"],
+    ["gate-local-gt-l", "host-gate-gt-l", "Duyệt"],
+    ["plan-local-pl-l", "plan-pl-l", "Duyệt"],
+    ["request-local-rq-l", "api-request-rq-l", "Duyệt"],
+  ]) {
+    await openHome(page);
+    // by the keyboard: the path on which an Enter could carry to the button that appears
+    await openButton(row(page, id)).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId(holder).getByRole("button", { name: button, exact: true })).toBeVisible();
+    await page.clock.runFor(1000);
+    expect(await focused(), id).not.toMatch(/Duyệt|Từ chối|xong/i);
+    await page.keyboard.press("Enter");
+  }
+  for (const cmd of ["gate_decide", "plan_decide", "api_request_approve", "api_request_reject", "wfrun_stage_done"])
+    expect(await callsTo(page, cmd), cmd).toEqual([]);
+});
+
+test("AC38: a host that answers its Tasks but not another read says which part is missing and shows the rest", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      remote: { h1: onHost({ tasks: [task("tk-far", "Chạy ở máy build", { observed: "running" })] }) },
+      hostFault: { h1: { gate_list: { error: "database is locked" } } },
+    }),
+  );
+  const line = hostLine(page, "h1");
+  await expect(line).toContainText("build-01: đọc thiếu mục chờ duyệt");
+  await expect(line).toContainText("database is locked");
+  await expect(row(page, "task-h1-tk-far")).toBeVisible();
+  await expect(section(page, "need")).toContainText(PARTLY);
+  await expect(section(page, "need")).not.toContainText(EMPTY.need);
+  await expect(hostLine(page, "local")).toHaveCount(0);
+
+  const locked = { error: "database is locked" };
+  await setFake(page, { hostFault: { h1: { gate_list: locked, plan_list: locked, automatic_get: locked } } });
+  await tick(page);
+  await expect(line).toContainText("Plan");
+  await expect(line).toContainText("công tắc dừng");
+  // both gate reads failed: the word is said once
+  expect((await line.innerText()).split("mục chờ duyệt")).toHaveLength(2);
+  await expect(row(page, "task-h1-tk-far")).toBeVisible();
+});
+
+test("AC39: a run whose manual stage waits is one row of Cần bạn, not also of Đang chạy, and Mở opens it", async ({ page }) => {
+  await start(page, world({ wfRuns: [manualRun("wr-m", "Kiểm tra bản dịch")] }));
+  const waiting = section(page, "need").getByTestId("home-row-run-local-wr-m");
+  await expect(waiting).toContainText("Bước tay");
+  await expect(waiting).toContainText("Đọc lại");
+  await expect(section(page, "need")).not.toContainText(EMPTY.need);
+  await expect(rows(section(page, "running"))).toHaveCount(0);
+
+  await setFake(page, { wfGates: [stageGate("gt-s", "wr-m", "wr-m-s1", "Soát")] });
+  await tick(page);
+  await expect(waiting).toContainText("Cần bạn duyệt giai đoạn: Soát");
+  await expect(waiting).toContainText("Bước tay");
+  await expect(rows(home(page))).toHaveCount(1);
+
+  await openButton(waiting).click();
+  await expect(layoutButton(page, "Quy trình")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("run-stage-wr-m-s1")).toBeVisible();
+});
+
+test("AC40: a run with a push gate blocked, failed or unfinished is under Cần bạn, and back in Đang chạy once pushed", async ({ page }) => {
+  const push = (id: string, over: Record<string, unknown>, payload: Record<string, unknown>) =>
+    stagePushGate({ id: `gt-${id}`, taskId: `tk-root-${id}`, run: id, stage: `${id}-s1`, ...over }, payload);
+  const gates = [
+    push("wr-fail", { state: "approved" }, { error: "remote rejected" }),
+    push("wr-block", {}, { blocked: "the branch moved" }),
+    push("wr-going", { state: "approved" }, { pushing: true }),
+  ];
+  await start(page, world({ wfRuns: [run("wr-fail", "Hỏng"), run("wr-block", "Bị chặn"), run("wr-going", "Đang đẩy")], wfGates: gates }));
+  const need = section(page, "need");
+  for (const [id, word] of [
+    ["wr-fail", "Push chưa xong"],
+    ["wr-block", "Push đang bị chặn"],
+    ["wr-going", "Host đang push…"],
+  ]) {
+    await expect(need.getByTestId(`home-row-run-local-${id}`)).toContainText(word);
+  }
+  await expect(rows(section(page, "running"))).toHaveCount(0);
+  await expect(need).not.toContainText(EMPTY.need);
+
+  await setFake(page, { wfGates: [push("wr-fail", { state: "approved" }, { pushed: "abc1234def5678" }), gates[1], gates[2]] });
+  await tick(page);
+  await expect(section(page, "running").getByTestId("home-row-run-local-wr-fail")).toBeVisible();
+  await expect(need.getByTestId("home-row-run-local-wr-fail")).toHaveCount(0);
+});
+
+// ---- the gaps the code review named
+
+/** What Home asks a host for, and the Việc board. */
+const HOME_READS = /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get)$/;
+const DECIDES = ["gate_decide", "plan_decide", "api_request_approve", "api_request_reject"];
+const visibility = (page: Page, hidden: boolean) =>
+  page.evaluate((h) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+const inTerminal = (page: Page) => page.evaluate(() => !!document.activeElement?.closest("[data-pane]"));
+const typed = async (page: Page, from: number) => (await since(page, from, "pty_write")).map((c) => c.args.data).join("");
+
+test("AC17, AC37: the opened gate, Plan and proposal card is scrolled to and takes the focus itself, on this machine and a remote one", async ({ page }) => {
+  test.slow();
+  // 30 gates and 30 proposals each, the one asked for last: the card is far below the fold
+  const many = Array.from({ length: 30 }, (_, i) => i);
+  const held = (tag: string) => ({
+    tasks: [...many.map((i) => task(`tk-${tag}-${i}`, `Cổng ${tag} ${i}`)), task(`tk-${tag}-plan`, `Kế hoạch ${tag}`)],
+    gates: many.map((i) => gate(`gt-${tag}-${i}`, `tk-${tag}-${i}`)),
+    plans: [plan(`pl-${tag}`, `tk-${tag}-plan`, "proposed")],
+    requests: many.map((i) => proposal(`rq-${tag}-${i}`, `bot ${tag} ${i}`)),
+  });
+  const local = held("l");
+  const far = held("r");
+  await boot(
+    page,
+    world({
+      hosts: [H1],
+      hostTasks: local.tasks,
+      wfGates: local.gates,
+      plans: { local: local.plans, h1: far.plans },
+      api: { tokens: [], requests: local.requests },
+      remote: { h1: onHost({ tasks: far.tasks, gates: far.gates, requests: far.requests }) },
+    }),
+  );
+  for (const [hostId, tag] of [
+    ["local", "l"],
+    ["h1", "r"],
+  ]) {
+    for (const [id, cardId, above] of [
+      [`gate-${hostId}-gt-${tag}-29`, `host-gate-gt-${tag}-29`, `host-gate-gt-${tag}-0`],
+      [`plan-${hostId}-pl-${tag}`, `plan-pl-${tag}`, `host-gate-gt-${tag}-0`],
+      [`request-${hostId}-rq-${tag}-29`, `api-request-rq-${tag}-29`, `api-request-rq-${tag}-0`],
+    ]) {
+      await openRow(page, id);
+      const opened = page.getByTestId(cardId);
+      await expect(opened, id).toBeFocused();
+      await expect(opened, id).toBeInViewport();
+      await expect(page.getByTestId(above), `${id}: the view scrolled`).not.toBeInViewport();
+      await page.keyboard.press("Enter");
+    }
+  }
+  for (const cmd of DECIDES) expect(await callsTo(page, cmd), cmd).toEqual([]);
+});
+
+test("AC29: a hidden window is read from no more until it is shown again", async ({ page }) => {
+  await start(page, world({ viec: { cards: [card("wi-1", "doing")] }, wfRuns: [run("wr-a", "A")] }));
+  await expect.poll(async () => (await callsTo(page, "wfrun_get")).length).toBeGreaterThan(0);
+  await visibility(page, true);
+  await page.clock.runFor(1000);
+  const from = await mark(page);
+  await page.clock.runFor(120_000);
+  expect((await since(page, from, HOME_READS)).map((c) => c.cmd)).toEqual([]);
+  // the app's own poll ran in that time
+  expect((await since(page, from, "api_request_list")).length).toBeGreaterThan(0);
+  await visibility(page, false);
+  await expect.poll(async () => (await since(page, from, "plan_list")).length).toBeGreaterThan(0);
+  await expect.poll(async () => (await since(page, from, "wfrun_get")).length).toBeGreaterThan(0);
+});
+
+test("AC29: leaving Home while a read is out, no wfrun_get follows", async ({ page }) => {
+  await boot(page, world({ wfRuns: [run("wr-a", "A"), run("wr-b", "B")] }));
+  const gets = async (from: number) => (await since(page, from, "wfrun_get")).length;
+  // left while the lists are out
+  await setFake(page, { hostFault: { local: { task_list: { delayMs: 20_000 } } } } as unknown as Fake);
+  let from = await mark(page);
+  await openHome(page);
+  await expect.poll(async () => (await since(page, from, "task_list")).length).toBe(2);
+  await viewButton(page, "Terminal").click();
+  await page.clock.runFor(25_000);
+  expect(await gets(from)).toBe(0);
+  // left while the first `wfrun_get` is out: the second run is not asked for
+  await setFake(page, { hostFault: { local: { wfrun_get: { delayMs: 20_000 } } } } as unknown as Fake);
+  from = await mark(page);
+  await openHome(page);
+  await expect.poll(() => gets(from)).toBe(1);
+  await viewButton(page, "Terminal").click();
+  await page.clock.runFor(25_000);
+  expect(await gets(from)).toBe(1);
+  // staying, the second one does follow
+  from = await mark(page);
+  await openHome(page);
+  await expect.poll(() => gets(from)).toBe(1);
+  await page.clock.runFor(21_000);
+  await expect.poll(() => gets(from)).toBe(2);
+});
+
+test("AC29: leaving Home and coming back while a host is slow starts no second set of reads beside the first", async ({ page }) => {
+  await boot(
+    page,
+    world({
+      hosts: [H1],
+      remote: { h1: onHost({ tasks: [task("tk-far", "Chạy ở máy build", { observed: "running" })] }) },
+      hostFault: { h1: { task_list: { delayMs: 60_000 } } },
+    }),
+  );
+  // `plan_list` is counted without the read of the proposed ones
+  const of = async (cmd: string, hostId?: string) =>
+    (await callsTo(page, cmd)).filter((c) => c.args.hostId === hostId && !(cmd === "plan_list" && c.args.state)).length;
+  const set = async () => [await of("task_list", "h1"), await of("plan_list", "h1")];
+  await openHome(page);
+  await expect.poll(set).toEqual([2, 1]);
+  const here = await of("plan_list");
+  for (let i = 0; i < 3; i++) {
+    await viewButton(page, "Terminal").click();
+    await expect(home(page)).toHaveCount(0);
+    await openHome(page);
+    await page.clock.runFor(10_500);
+  }
+  expect(await set()).toEqual([2, 1]);
+  // this machine was read again at each return
+  expect(await of("plan_list")).toBeGreaterThanOrEqual(here + 3);
+  // and the slow host is not stuck: once its read ends it is read again and shown
+  await setFake(page, { hostFault: {} } as unknown as Fake);
+  await page.clock.runFor(60_000);
+  await expect(row(page, "task-h1-tk-far")).toBeVisible();
+});
+
+for (const [hostId, name] of [
+  ["local", "Máy này"],
+  ["h1", "build-01"],
+]) {
+  test(`AC38: proposals of ${name} that fail to read are said, with the host's name, and Cần bạn is not called empty`, async ({ page }) => {
+    await start(
+      page,
+      world({
+        hosts: [H1],
+        api: { tokens: [], requests: [] },
+        remote: { h1: onHost() },
+        hostFault: { [hostId]: { api_request_list: { error: "connection reset" } } },
+      }),
+    );
+    const need = section(page, "need");
+    await expect(hostLine(page, hostId)).toContainText(`${name}: đọc thiếu đề xuất`);
+    await expect(hostLine(page, hostId)).toContainText("connection reset");
+    await expect(need).toContainText(PARTLY);
+    await expect(need).not.toContainText(EMPTY.need);
+    // and it goes once the queue is read again
+    await setFake(page, { hostFault: {} } as unknown as Fake);
+    await tick(page);
+    await expect(need).toContainText(EMPTY.need);
+    await expect(hostLine(page, hostId)).toHaveCount(0);
+  });
+
+  test(`AC38: proposals of ${name} that are never answered name the host, and Cần bạn is not called empty`, async ({ page }) => {
+    await start(
+      page,
+      world({
+        hosts: [H1],
+        api: { tokens: [], requests: [] },
+        remote: { h1: onHost() },
+        hostFault: { [hostId]: { api_request_list: { never: true } } },
+      }),
+    );
+    await page.clock.runFor(35_000);
+    await expect(hostLine(page, hostId)).toContainText(name);
+    await expect(hostLine(page, hostId)).toContainText("host chưa trả lời");
+    await expect(section(page, "need")).not.toContainText(EMPTY.need);
+  });
+}
+
+// what `pty_host.rs` answers for a host with no queue: `lang::tr` words it in the app's language
+for (const [lang, message] of [
+  ["vi", "host này chưa có hàng chờ đề xuất; dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới"],
+  ["en", "this host has no proposal queue yet; stop its terminals and open ikeTerm again to use the new host"],
+]) {
+  test(`AC38: a host with no proposal queue is not an error (app language ${lang})`, async ({ page }) => {
+    const ui = (key: string) => (lang === "en" ? (en as Record<string, string>)[key] : key);
+    const none = { api_request_list: { error: message } };
+    await page.addInitScript((l) => localStorage.setItem("iketerm.lang", l), lang);
+    await boot(page, world({ hosts: [H1], remote: { h1: onHost() }, hostFault: { local: none, h1: none } }));
+    await page
+      .getByRole("group", { name: ui("Chế độ xem") })
+      .getByRole("button", { name: ui("Trang chủ"), exact: true })
+      .click();
+    await tick(page);
+    await expect(section(page, "need")).toContainText(ui(EMPTY.need));
+    await expect(hostLine(page, "local")).toHaveCount(0);
+    await expect(hostLine(page, "h1")).toHaveCount(0);
+    await expect(home(page)).not.toContainText(message);
+  });
+}
+
+test("AC12: a fenced host whose next read fails no longer says Có hàng rào", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      hostTasks: [task("tk-g", "Phát hành")],
+      wfGates: [gate("gt-l", "tk-g")],
+      remote: { h1: onHost({ tasks: [task("tk-r", "Từ xa")], gates: [gate("gt-r", "tk-r")] }) },
+    }),
+  );
+  const held = [row(page, "gate-local-gt-l"), row(page, "gate-h1-gt-r")];
+  for (const r of held) await expect(r).toContainText("Có hàng rào");
+  await setFake(page, { hostDown: "không mở được cổng", hostFault: { h1: { "*": { error: "connection reset" } } } } as unknown as Fake);
+  await tick(page);
+  for (const id of ["local", "h1"]) await expect(hostLine(page, id)).toContainText("không đọc được");
+  for (const r of held) {
+    await expect(r).toContainText("Chưa đọc được hàng rào");
+    await expect(r).not.toContainText("Có hàng rào");
+  }
+});
+
+test("4.5.3 The view: Tab on Agents never goes into the terminal under it, and Terminal can be typed in again", async ({ page }) => {
+  await boot(page, world({ agents: { 4000: asking("fix login") } }));
+  const tab = await claudeTab(page);
+  await viewButton(page, "Agents").focus();
+  await page.keyboard.press("Enter");
+  await expect(layoutButton(page, "Danh sách")).toBeVisible();
+  const from = await mark(page);
+  let inAgents = false;
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press("Tab");
+    expect(await inTerminal(page), `Tab ${i + 1} went into the hidden terminal`).toBe(false);
+    inAgents ||= await page.evaluate(() => !!document.activeElement?.closest('[aria-label="Cách xem"]'));
+  }
+  expect(inAgents, "Tab reaches the Agents view").toBe(true);
+  await page.keyboard.type("abc");
+  expect(await typed(page, from)).toBe("");
+
+  await viewButton(page, "Terminal").click();
+  await page.locator(`[data-pane="${tab}"] .xterm-screen`).click();
+  await page.keyboard.type("ok");
+  await expect.poll(() => typed(page, from)).toContain("ok");
+});
+
+test("AC5, AC21: after the Việc board, Việc bị kẹt reads Đang đọc… until its own read ends, never the empty text", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("iketerm.agentsLayout", "tasks");
+    localStorage.setItem("iketerm.tasksLayout", "board");
+    localStorage.setItem("iketerm.viecSeen", "1");
+  });
+  // in Chờ xếp, which the board does not read
+  await boot(page, world({ viec: { cards: [card("wi-1", "backlog", { title: "Chờ xếp mà bị chặn", blocked: true, blockedReason: "x" })] } }));
+  await viewButton(page, "Agents").click();
+  await expect(page.getByTestId("viec-view")).toBeVisible();
+  await expect.poll(async () => (await callsTo(page, "host_item_board")).length).toBeGreaterThanOrEqual(3);
+  await page.clock.runFor(1000);
+  await setFake(page, { hostFault: { local: { host_item_board: { delayMs: 5000 } } } } as unknown as Fake);
+  // a text shown for one frame counts too
+  await page.evaluate((empty) => {
+    new MutationObserver(() => {
+      if (document.querySelector('[data-testid="home-stuck"]')?.textContent?.includes(empty)) (window as any).__sawEmpty = true;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  }, EMPTY.stuck);
+  await openHome(page);
+  const stuck = section(page, "stuck");
+  await expect(stuck).toContainText(READING);
+  await page.clock.runFor(30_000);
+  await expect(stuck.getByTestId("home-row-viec-wi-1")).toBeVisible();
+  expect(await page.evaluate(() => !!(window as any).__sawEmpty)).toBe(false);
+});
+
+test("AC36: a gate or a proposal opened from Home does not take the focus again when its card leaves and comes back", async ({ page }) => {
+  const asked = [proposal("rq-r", "bot từ xa")];
+  await boot(page, world({ hosts: [H1], remote: { h1: onHost({ tasks: [task("tk-r", "Từ xa")], gates: [gate("gt-r", "tk-r")], requests: asked }) } }));
+  await openRow(page, "gate-h1-gt-r");
+  const opened = page.getByTestId("host-gate-gt-r");
+  await expect(opened).toBeFocused();
+  const elsewhere = layoutButton(page, "Task");
+  await elsewhere.focus();
+  await emit(page, "host-state", { hostId: "h1", state: "lost" });
+  await expect(opened).toHaveCount(0);
+  await emit(page, "host-state", { hostId: "h1", state: "connected" });
+  await expect(opened).toBeVisible();
+  await page.clock.runFor(2000);
+  await expect(opened).not.toBeFocused();
+  await expect(elsewhere).toBeFocused();
+
+  // the same for a proposal: the queue of its host is empty once, then holds it again
+  await openRow(page, "request-h1-rq-r");
+  const card = page.getByTestId("api-request-rq-r");
+  await expect(card).toBeFocused();
+  await elsewhere.focus();
+  const queue = (list: unknown[]) => page.evaluate((r) => ((window as any).__fake.state.remote.h1.requests = r), list);
+  await queue([]);
+  await tick(page);
+  await expect(card).toHaveCount(0);
+  await queue(asked);
+  await tick(page);
+  await expect(card).toBeVisible();
+  await page.clock.runFor(2000);
+  await expect(card).not.toBeFocused();
+  await expect(elsewhere).toBeFocused();
+});
+
+for (const from of ["Trang chủ", "Agents"]) {
+  test(`4.5.3 The view: a sidebar tab dragged onto the window while ${from} is shown still opens in the grid`, async ({ page }) => {
+    await boot(page, world());
+    await claudeTab(page);
+    // split: a grid of two panes, the Shell tab of the start not in it
+    await page.keyboard.press(`${mod}+d`);
+    const panes = page.locator("[data-pane]:visible");
+    await expect(panes).toHaveCount(2);
+    await viewButton(page, from).click();
+    const tabRow = page
+      .locator("aside")
+      .getByRole("button", { name: /^Shell/ })
+      .last();
+    const at = (await tabRow.boundingBox())!;
+    const grid = (await page.locator("[data-pane-grid]").boundingBox())!;
+    await page.mouse.move(at.x + 20, at.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(grid.x + grid.width / 2, grid.y + 5, { steps: 6 });
+    await page.mouse.up();
+    await expect(viewButton(page, "Terminal")).toHaveAttribute("aria-pressed", "true");
+    await expect(panes).toHaveCount(3);
+  });
+}

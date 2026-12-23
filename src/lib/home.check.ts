@@ -1,0 +1,348 @@
+// Run: node --experimental-strip-types src/lib/home.check.ts
+// @ts-expect-error The project has no @types/node. Node runs this file.
+import { readFileSync } from "node:fs";
+import {
+  applyRead,
+  askedBy,
+  fenceOf,
+  homeLists,
+  hostLines,
+  newHost,
+  stuckRows,
+  type HomeHost,
+  type HomePart,
+  type HomeTab,
+  type RequestReads,
+} from "./home.ts";
+import type { Gate, Plan, Task } from "./tasks.ts";
+import { translate } from "./translate.ts";
+import type { QueuedRequest } from "./useApiRequests.ts";
+import type { ItemCard } from "./viec.ts";
+import type { RunStage, WorkflowRun } from "./workflows.ts";
+
+const eq = (a: unknown, b: unknown, what: string) => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
+};
+const vi = (k: string, p?: Record<string, string | number>) => translate("vi", k, p);
+
+const NOW = Date.parse("2026-12-23T12:00:00Z");
+const at = (hoursAgo: number) => new Date(NOW - hoursAgo * 3_600_000).toISOString();
+
+const task = (id: string, observed: Task["observed"], more: Partial<Task> = {}) =>
+  ({ id, title: `T ${id}`, observed, createdAt: at(50), updatedAt: at(1), ...more }) as Task;
+const run = (id: string, state: WorkflowRun["state"], more: Partial<WorkflowRun> = {}) =>
+  ({ id, name: `R ${id}`, taskId: `root-${id}`, state, createdAt: at(3), stages: [], ...more }) as WorkflowRun;
+const manual = { id: "s1", name: "Kiểm tay", manual: true, state: "running", steps: [{ state: "running" }] } as unknown as RunStage;
+const gate = (id: string, more: Partial<Gate> = {}) => ({ id, taskId: `t-${id}`, kind: "before_run", state: "pending", createdAt: at(2), ...more }) as Gate;
+const plan = (id: string, state: Plan["state"], more: Partial<Plan> = {}) => ({ id, taskId: `proot-${id}`, state, createdAt: at(5), ...more }) as Plan;
+const host = (more: Partial<HomeHost>): HomeHost => ({ ...newHost("local", "Máy này"), state: "ok", fence: "fenced", ...more });
+// unless said, the proposals of every host were read
+const lists = (hosts: HomeHost[], more: { tabs?: HomeTab[]; monitor?: number; requests?: QueuedRequest[]; reads?: RequestReads } = {}) =>
+  homeLists(vi, { hosts, tabs: [], monitor: 0, requests: [], reads: Object.fromEntries(hosts.map((h) => [h.id, null])), ...more }, NOW);
+const keys = (s: { rows: { key: string }[] }) => s.rows.map((r) => r.key);
+
+// ---- the fence ----
+eq(fenceOf(null), "open", "a host before the fence");
+eq(fenceOf({ off: true }), "open", "fence off");
+eq(fenceOf({ off: false, missing: "bwrap" }), "open", "fence missing on the OS");
+eq(fenceOf({ off: false, missing: null }), "fenced", "fence on");
+
+// ---- one read ----
+const ok = (value: unknown): PromiseSettledResult<unknown> => ({ status: "fulfilled", value });
+const no = (reason: string): PromiseSettledResult<unknown> => ({ status: "rejected", reason });
+const PARTS: HomePart[] = ["tasks", "running", "runs", "goingRuns", "stages", "gates", "held", "plans", "proposed", "fence", "stop"];
+const parts = (over: Partial<Record<HomePart, PromiseSettledResult<unknown>>>) =>
+  Object.fromEntries(PARTS.map((p) => [p, over[p] ?? ok(p === "fence" ? { off: false } : p === "stop" ? null : [])])) as Record<
+    HomePart,
+    PromiseSettledResult<unknown>
+  >;
+
+const whole = run("w", "running", { stages: [manual] });
+const before = host({ tasks: [task("a", "succeeded")], runs: [whole], gates: [gate("g1"), gate("g2", { state: "approved", push: {} as Gate["push"] })] });
+const failed = applyRead(before, parts({ tasks: no("down") }));
+eq([failed.state, failed.error, failed.tasks.length, failed.runs.length, failed.gates.length], ["failed", "down", 1, 1, 2], "a failed read keeps every row");
+const partly = applyRead(before, parts({ goingRuns: no("x"), stages: no("x"), gates: no("y"), fence: no("z") }));
+eq(partly.state, "ok", "partly read");
+eq(partly.fence, "unknown", "a failed fence read");
+eq(
+  partly.missing.map((m) => m.part),
+  ["goingRuns", "stages", "gates"],
+  "the fence is not a missing part",
+);
+eq([partly.runs[0]?.id, partly.runs[0]?.stages.length], ["w", 1], "a running run known before stays, with its stages");
+eq(
+  partly.gates.map((g) => g.id),
+  ["g1"],
+  "pending gates kept; the approved ones are what was answered",
+);
+eq(
+  applyRead(before, parts({ held: no("y") })).gates.map((g) => g.id),
+  ["g2"],
+  "approved gates kept",
+);
+eq(applyRead(before, parts({ runs: ok([run("w", "done")]), goingRuns: no("x"), stages: no("x") })).runs[0]?.state, "done", "an answer that ended wins");
+eq(applyRead(before, parts({ runs: ok([run("w", "running")]), goingRuns: ok([run("w", "running")]), stages: ok([whole]) })).runs.length, 1, "each run once");
+eq(
+  applyRead(before, parts({ runs: ok([run("w", "running")]), goingRuns: ok([run("w", "running")]), stages: ok([whole]) })).runs[0]?.stages.length,
+  1,
+  "with stages",
+);
+eq(
+  applyRead(before, parts({ runs: ok([run("w", "running")]), goingRuns: ok([run("w", "running")]), stages: no("x") })).runs[0]?.stages.length,
+  1,
+  "stages not read: kept",
+);
+eq(applyRead(before, parts({ stop: ok({ stopped: true }) })).stopped, true, "the switch");
+
+// a failed or unread fence is never the word read before
+eq(applyRead(before, parts({ tasks: no("down"), fence: no("down") })).fence, "unknown", "host failed, fence not read");
+eq(applyRead(before, parts({ tasks: no("down"), fence: ok({ off: true }) })).fence, "open", "host failed, fence read");
+
+// plan_list is cut at 500: a proposed Plan older than that comes from the second read
+const old = plan("old", "proposed");
+eq(
+  applyRead(before, parts({ proposed: ok([old]) })).plans.map((p) => p.id),
+  ["old"],
+  "a proposed Plan beyond the newest 500",
+);
+eq(
+  applyRead(before, parts({ plans: ok([plan("old", "running")]), proposed: ok([old]) })).plans.map((p) => p.state),
+  ["running"],
+  "the whole list wins",
+);
+eq(applyRead(before, parts({ proposed: ok([plan("d", "done")]) })).plans, [], "only proposed ones are taken from the second read");
+eq(
+  applyRead(host({ plans: [old] }), parts({ proposed: no("x") })).plans.map((p) => p.id),
+  ["old"],
+  "kept when its read fails",
+);
+
+// ---- what a run waits for ----
+const pushGate = gate("p", {
+  kind: "stage",
+  run: "w",
+  stage: "s2",
+  state: "approved",
+  createdAt: at(4),
+  push: { pushing: false, error: "no" } as Gate["push"],
+});
+const stageGate = gate("s", { kind: "stage", run: "w", stage: "s1", label: "Kế hoạch" });
+const waiting = lists([host({ runs: [whole], gates: [stageGate, pushGate] })]);
+eq(keys(waiting.need), ["run-local-w"], "one row however many wait");
+eq(keys(waiting.running), [], "a waiting run is not also running");
+eq(waiting.need.rows[0]?.note, "Cần bạn duyệt giai đoạn: Kế hoạch · Push chưa xong · Bước tay: Kiểm tay", "why it waits, in the order of waitingFor");
+eq(waiting.need.rows[0]?.at, at(4), "the oldest gate");
+eq(waiting.need.rows[0]?.open, { agents: { layout: "runs", hostId: "local", run: "w" } }, "opens the run");
+eq(waiting.need.rows[0]?.fence, "fenced", "the fence of its host");
+const donePush = { ...pushGate, push: { pushed: "x", pushing: false } as unknown as Gate["push"] };
+eq(keys(lists([host({ runs: [run("w", "running")], gates: [donePush] })]).running), ["run-local-w"], "a finished push waits for nothing");
+
+// ---- gates, Plans, proposals, order ----
+const request = {
+  id: "q",
+  hostId: "local",
+  hostName: "Máy này",
+  tokenId: "monitor:m",
+  tokenName: "CI",
+  kind: "task",
+  body: { title: "Đề xuất" },
+  createdAt: at(1),
+} as unknown as QueuedRequest;
+const tabs: HomeTab[] = [
+  { id: "new", title: "new", repo: "r", wait: "hỏi", busy: false, since: NOW - 1000 },
+  { id: "old", title: "old", repo: "r", wait: "hỏi", busy: true, since: NOW - 9000 },
+  { id: "busy", title: "busy", repo: null, wait: null, busy: true },
+];
+const need = lists([host({ stopped: true, gates: [gate("g"), stageGate], plans: [plan("p", "proposed")] })], { tabs, monitor: 2, requests: [request] });
+eq(keys(need.need), ["stop-local", "tab-old", "tab-new", "plan-local-p", "gate-local-g", "request-local-q", "monitor"], "order; no row for a stage gate");
+eq(keys(need.running), ["tab-busy"], "a waiting tab is not also running");
+eq(need.need.rows[4]?.title, "t-g", "a Task not read: its id");
+eq(need.need.rows.at(-1)?.title, "Monitor: 2 việc cần xem", "Monitor");
+eq(need.need.rows.find((r) => r.key === "request-local-q")?.note, "từ monitor CI", "origin");
+eq(lists([newHost("local", "Máy này")], { requests: [request] }).need.rows[0]?.fence, undefined, "no fence word before the host answered");
+eq(lists([{ ...newHost("h", "h"), state: "off" }], { requests: [{ ...request, hostId: "h" }] }).need.rows, [], "a host not connected gives no row");
+eq(askedBy(vi, { tokenId: "phone-bot", tokenName: "" }), "Bot điện thoại", "the bot");
+
+// ---- states ----
+eq(lists([host({}), newHost("h", "h")]).need.state, "reading", "one host not answered");
+eq(lists([host({}), host({ state: "failed" })]).need.state, "partial", "one failed");
+eq(lists([host({ missing: [{ part: "gates", error: "x" }] })]).done.state, "partial", "one part missing");
+eq(lists([host({}), { ...newHost("h", "h"), state: "off" }]).need.state, "ready", "off counts as answered");
+
+// ---- were the proposals read ----
+const unread = lists([host({})], { reads: {} });
+eq([unread.need.state, unread.running.state, unread.done.state], ["reading", "ready", "ready"], "proposals not read yet: only Cần bạn waits");
+const refused = lists([host({})], { reads: { local: "database is locked" } });
+eq([refused.need.state, refused.running.state], ["partial", "ready"], "proposals not read: only Cần bạn is partial");
+for (const none of ["this host has no proposal queue yet; stop its terminals", "host này chưa có hàng chờ đề xuất; dừng các terminal"]) {
+  eq(lists([host({})], { reads: { local: none } }).need.state, "ready", "a host with no queue is no failure");
+  eq(hostLines(vi, [host({})], { local: none }), [], "and no line");
+}
+// the phrases are the Rust side's: a changed wording turns this red
+const rust = readFileSync("src-tauri/src/pty_host.rs", "utf8") as string;
+for (const phrase of ["chưa có hàng chờ đề xuất", "no proposal queue"]) eq(rust.includes(phrase), true, `pty_host.rs still says "${phrase}"`);
+eq(hostLines(vi, [host({})], { local: "database is locked" }), [{ id: "local", text: "Máy này: đọc thiếu đề xuất", error: "database is locked" }], "the line");
+eq(lists([{ ...newHost("h", "h"), state: "off" }], { reads: {} }).need.state, "ready", "a host not connected is not waited for");
+
+// ---- running and finished ----
+const many = Array.from({ length: 200 }, (_, i) => task(`n${i}`, "succeeded", { updatedAt: at(30) }));
+// AC15: a running Task older than the newest 200 comes from the second read only
+const older = lists([host({ tasks: many, running: [task("old", "running", { updatedAt: at(100) })] })]);
+eq(keys(older.running), ["task-local-old"], "a running Task older than the newest 200");
+eq(older.done.notes, ["Chỉ xét 200 Task mới nhất"], "200 Tasks read");
+eq(lists([host({ tasks: many.slice(1), running: [task("old", "running")] })]).done.notes, [], "running Tasks do not count");
+// AC24: 100 pending gates
+const hundred = Array.from({ length: 100 }, (_, i) => gate(`g${i}`));
+eq(lists([host({ gates: hundred })]).need.notes, ["Chỉ xét 100 mục chờ duyệt mới nhất"], "100 pending gates");
+eq(lists([host({ gates: hundred.slice(1) })]).need.notes, [], "99 pending gates");
+// the two reads are not one moment
+const twice = lists([host({ tasks: [task("x", "succeeded")], running: [task("x", "running", { updatedAt: at(2) })] })]);
+eq([keys(twice.running), keys(twice.done)], [[], ["task-local-x"]], "each Task once, the newest winning");
+
+const full = lists([
+  host({
+    tasks: [
+      task("own", "failed"),
+      task("root-d", "new"),
+      task("proot-run", "succeeded"),
+      task("proot-done", "succeeded"),
+      task("step", "succeeded", { plan: { plan: "done", step: "a" }, updatedAt: at(0.5) }),
+      task("gated", "succeeded"),
+      task("stale", "succeeded", { updatedAt: at(25) }),
+      task("cancelled", "cancelled"),
+    ],
+    runs: [run("d", "done", { endedAt: at(2) }), run("c", "cancelled", { endedAt: at(2) })],
+    gates: [gate("g", { taskId: "gated" })],
+    plans: [plan("run", "approved"), plan("done", "done"), plan("no", "cancelled")],
+  }),
+]);
+eq(keys(full.running), ["plan-local-run"], "a running Plan is one row; its root is not");
+eq(full.running.rows[0]?.title, "T proot-run", "with its root Task's title");
+eq(keys(full.done), ["plan-local-done", "task-local-own", "run-local-d"], "finished, newest first");
+eq(full.done.rows[0]?.at, at(0.5), "a Plan ended when its last step moved");
+eq(
+  full.done.rows.map((r) => r.outcome),
+  ["ok", "failed", "ok"],
+  "Xong or Lỗi",
+);
+eq(lists([host({ tasks: many.map((t) => ({ ...t, updatedAt: at(1) })) })]).done.rows.length, 20, "20 at most");
+
+// ---- Việc that are stuck ----
+const card = (id: string, status: string, more: { blocked?: boolean; state?: string } = {}) =>
+  ({
+    item: { id, key: `IKE-${id}`, title: id, status, blocked: !!more.blocked, blockedReason: more.blocked ? "chờ khóa" : null, updatedAt: at(1) },
+    newest: more.state ? { state: more.state } : null,
+  }) as unknown as ItemCard;
+const board = {
+  cards: [
+    card("1", "todo", { blocked: true }),
+    card("2", "doing", { state: "failed" }),
+    card("3", "done", { state: "failed" }),
+    card("4", "cancelled", { blocked: true }),
+    card("5", "doing", { state: "succeeded" }),
+  ],
+  loaded: true,
+  current: true,
+  error: null,
+  more: { done: true },
+};
+const stuck = stuckRows(vi, board);
+eq(keys(stuck), ["viec-1", "viec-2"], "blocked or failed, not closed");
+eq(stuck.rows[0]?.note, "IKE-1 · Bị chặn: chờ khóa", "with the reason");
+eq(stuck.notes, [], "a closed status that has more says nothing");
+// AC22
+eq(stuckRows(vi, { ...board, more: { todo: true } }).notes, ["Chỉ xét 600 Việc đổi gần nhất của mỗi trạng thái"], "more than was read");
+eq(stuckRows(vi, { ...board, loaded: false }).state, "reading", "not read yet");
+eq(stuckRows(vi, { ...board, cards: [], current: false }).state, "reading", "the cards are of another view");
+eq(stuckRows(vi, { ...board, error: {} }).state, "partial", "not read");
+
+// ---- the hosts strip ----
+eq(
+  hostLines(
+    vi,
+    [
+      host({}),
+      { ...newHost("a", "a"), state: "off" },
+      host({ id: "b", name: "b", state: "failed", error: "hết giờ" }),
+      host({ id: "c", name: "c", state: "old" }),
+      host({
+        id: "d",
+        name: "d",
+        missing: [
+          { part: "gates", error: "khóa" },
+          { part: "held", error: "khóa" },
+          { part: "stop", error: "khác" },
+        ],
+      }),
+    ],
+    {},
+  ),
+  [
+    { id: "a", text: "a: chưa nối" },
+    { id: "b", text: "b: không đọc được", error: "hết giờ" },
+    { id: "c", text: "Host này cũ: chỉ thấy phiên terminal" },
+    { id: "d", text: "d: đọc thiếu mục chờ duyệt, công tắc dừng", error: "khóa · khác" },
+  ],
+  "one line per host that is not read whole",
+);
+
+// ---- AC20: Home only reads ----
+const COMMANDS = [
+  "remote_hosts",
+  "hosts_connected",
+  "host_status",
+  "task_list",
+  "wfrun_list",
+  "wfrun_get",
+  "gate_list",
+  "plan_list",
+  "sandbox_get",
+  "automatic_get",
+  "session_digest",
+];
+const LIBS = ["home", "useHome", "hostTasks", "workflows", "pushGate", "automaticStop", "gates", "i18n", "utils", "tracking", "worktrees", "attach"];
+const NAMED: Record<string, string[]> = {
+  "@/components/JobPanel": ["jobOfTab", "tabWait", "jobLabel"],
+  "@/lib/useViec": ["useViecBoard", "useViecCaps", "useViecConsumer"],
+};
+const CORE = "@tauri-apps/api/core";
+
+/** What a file of Home does that it may not: a command that is not a read, or an import outside the list. */
+function breaks(file: string, source: string): string[] {
+  const code = source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+  const out: string[] = [];
+  for (const m of code.matchAll(/\binvoke\b(?!\s*[,}])(?:<[^()]*>)?\s*\(\s*([^,)]*)/g)) {
+    const name = /^"(\w+)"$/.exec(m[1].trim())?.[1];
+    if (!name || !COMMANDS.includes(name)) out.push(`command ${m[1]}`);
+  }
+  if (/\bimport\s*\(|\brequire\s*\(/.test(code)) out.push("a dynamic import");
+  for (const m of code.matchAll(/^(import|export)\s+(type\s+)?([^;]*?)\s*from\s+"([^"]+)"/gm)) {
+    const [, , typeOnly, what, spec] = m;
+    if (typeOnly) continue;
+    const from = spec.replace(/^\.\//, "@/lib/").replace(/\.ts$/, "");
+    const names = (/\{([^}]*)\}/.exec(what)?.[1] ?? "")
+      .split(",")
+      .map((n) => n.trim())
+      .filter((n) => n && !n.startsWith("type "));
+    if (from in NAMED) {
+      if (!what.startsWith("{") || names.some((n) => !NAMED[from].includes(n))) out.push(`${from}: ${what}`);
+    } else if (from === CORE) {
+      if (file.endsWith("home.ts") || what.replace(/\s/g, "") !== "{invoke}") out.push(`${from}: ${what}`);
+    } else if (
+      !["react", "lucide-react", "@/components/AgentStatus", "@/types"].includes(from) &&
+      !from.startsWith("@/components/ui/") &&
+      !LIBS.some((l) => from === `@/lib/${l}`)
+    )
+      out.push(from);
+  }
+  return out;
+}
+for (const file of ["src/components/HomeView.tsx", "src/lib/useHome.ts", "src/lib/home.ts"])
+  eq(breaks(file, readFileSync(file, "utf8") as string), [], `${file} only reads`);
+// the scan does fail on what it is for
+eq(breaks("x.tsx", 'invoke<Gate>("gate_decide", a)').length, 1, "a deciding command");
+eq(breaks("x.tsx", "invoke(name)").length, 1, "a command that is not a literal");
+eq(breaks("x.tsx", 'import { ApiQueue } from "@/components/ApiQueue";').length, 1, "a forbidden import");
+eq(breaks("x.tsx", 'import { itemClose } from "@/lib/useViec";').length, 1, "a write of the board");
+
+console.log("home ok");

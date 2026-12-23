@@ -121,8 +121,10 @@ export function usePaneDrag(d: Deps) {
     const move = (ev: PointerEvent) => {
       if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
       moved = true;
-      const els = document.elementsFromPoint(ev.clientX, ev.clientY);
-      last = { ...dropAt(ev.clientX, ev.clientY), grid: els.some((el) => el.closest("[data-pane-grid]")) };
+      // by its box, not by hit test: under Home or Agents the grid is inert, and a drop there still opens the tab in it
+      const box = document.querySelector("[data-pane-grid]")?.getBoundingClientRect();
+      const grid = !!box && ev.clientX >= box.left && ev.clientX < box.right && ev.clientY >= box.top && ev.clientY < box.bottom;
+      last = { ...dropAt(ev.clientX, ev.clientY), grid };
       setSideDrag({ tab, x: ev.clientX, y: ev.clientY, ...last });
     };
     const end = () => {

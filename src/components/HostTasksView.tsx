@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,12 +18,13 @@ import { TaskReviewDialog } from "@/components/TaskReviewDialog";
 import { LinkDialog } from "@/components/viec/ViecDialogs";
 import { useViecCaps, useViecConsumer } from "@/lib/useViec";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { executionsOf } from "@/lib/hostTasks";
+import { executionsOf, GATE_LABEL } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
-import type { Gate, Plan, PlanState, StepState, TaskObserved } from "@/lib/tasks";
+import type { Plan, PlanState, StepState, TaskObserved } from "@/lib/tasks";
 import { useHostTasks } from "@/lib/useHostTasks";
 import { basename } from "@/lib/worktrees";
 import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, parseRunSettings, settingsErrors, type RunSettings } from "@/lib/workflows";
+import { useReveal } from "@/lib/useReveal";
 import { cn } from "@/lib/utils";
 
 /** Who decided a Task or a run, and the queue it waited in (IKE-223), in words. Nothing recorded: a Task from before. */
@@ -81,16 +82,36 @@ const STEP_LABEL: Record<StepState, string> = {
   skipped: "Bỏ qua",
   cancelled: "Đã hủy",
 };
-const GATE_LABEL: Record<Gate["kind"], string> = {
-  before_run: "Cần bạn duyệt trước khi chạy",
-  after_result: "Cần bạn xem kết quả",
-  stage: "Cần bạn duyệt giai đoạn",
-};
 const when = (iso: string) => new Date(iso).toLocaleString();
 
 /** The Tasks of one host (this machine's or a remote one in Settings), read-only: the Task, and what ran for it (IKE-168). */
-export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[] }) {
+export function HostTasksView({
+  epoch,
+  repos,
+  target,
+}: {
+  epoch: number;
+  repos: string[];
+  /** What to show when the view comes up (from Home): the host, then a Task of it, a gate or a Plan. */
+  target?: { hostId: string; task?: string; gate?: string; plan?: string };
+}) {
   const w = useHostTasks(epoch);
+  // `aim` picks the host and the Task once; `shown` is the gate or Plan card asked for, kept until the user picks something else
+  const aim = useRef(target);
+  const [shown, setShown] = useState(target);
+  const forget = () => ((aim.current = undefined), setShown(undefined));
+  const reveal = useReveal();
+  useEffect(() => {
+    const to = aim.current;
+    if (to && to.hostId !== w.hostId && w.hosts.some((h) => h.id === to.hostId)) w.setHostId(to.hostId);
+  }, [w.hosts]); // eslint-disable-line react-hooks/exhaustive-deps
+  // only after the list answered: the reset of a host or a connection would clear an earlier selection
+  useEffect(() => {
+    const to = aim.current;
+    if (!to || to.hostId !== w.hostId || !w.connected || w.tasks === null) return;
+    aim.current = undefined;
+    if (to.task) w.select(to.task);
+  }, [w.hostId, w.connected, w.tasks]); // eslint-disable-line react-hooks/exhaustive-deps
   const [making, setMaking] = useState(false);
   const [rerunning, setRerunning] = useState<string | null>(null);
   const [approving, setApproving] = useState<string | null>(null);
@@ -108,7 +129,9 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
   return (
     <div className="grid gap-3" data-testid="host-tasks">
       <div className="flex flex-wrap items-center gap-2">
-        {remote.length > 0 && <PickSelect value={w.hostId} onChange={w.setHostId} label={tr("Host")} options={w.hosts.map((h) => [h.id, hostName(h.id)])} />}
+        {remote.length > 0 && (
+          <PickSelect value={w.hostId} onChange={(id) => (forget(), w.setHostId(id))} label={tr("Host")} options={w.hosts.map((h) => [h.id, hostName(h.id)])} />
+        )}
         {remote.map((h) => (
           <HostChip key={h.id} name={h.name} state={h.state} onRetry={() => w.reconnect(h.id)} />
         ))}
@@ -123,7 +146,13 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
       )}
       {w.error && <Alert variant="destructive">{w.error}</Alert>}
       {w.gates.map((g) => (
-        <Alert key={g.id} variant="warning" data-testid={`host-gate-${g.id}`}>
+        <Alert
+          key={g.id}
+          variant="warning"
+          data-testid={`host-gate-${g.id}`}
+          ref={shown?.gate === g.id ? reveal : undefined}
+          tabIndex={shown?.gate === g.id ? -1 : undefined}
+        >
           <AlertDescription className="flex items-center gap-3 text-xs">
             <span>
               {tr(GATE_LABEL[g.kind])}: <b>{w.allTasks?.find((t) => t.id === g.taskId)?.title ?? g.taskId}</b>
@@ -161,7 +190,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
                 key={t.id}
                 type="button"
                 data-testid={`task-${t.id}`}
-                onClick={() => w.select(t.id)}
+                onClick={() => (forget(), w.select(t.id))}
                 className={cn("rounded-lg border bg-card p-2.5 text-left", w.selected === t.id && "border-primary")}
               >
                 <span className="flex items-center gap-2 text-sm">
@@ -274,6 +303,7 @@ export function HostTasksView({ epoch, repos }: { epoch: number; repos: string[]
                     <PlanCard
                       key={p.id}
                       plan={p}
+                      reveal={shown?.plan === p.id ? reveal : undefined}
                       onApprove={() => setApproving(p.id)}
                       onReject={() => void w.rejectPlan(p.id)}
                       onCancel={() => void w.cancelPlan(p.id)}
@@ -485,9 +515,21 @@ function TaskDialog({
 }
 
 /** A Plan an agent proposed for a Task: its steps, and the user's decision while it is only proposed. */
-function PlanCard({ plan, onApprove, onReject, onCancel }: { plan: Plan; onApprove: () => void; onReject: () => void; onCancel: () => void }) {
+function PlanCard({
+  plan,
+  reveal,
+  onApprove,
+  onReject,
+  onCancel,
+}: {
+  plan: Plan;
+  reveal?: (el: HTMLElement | null) => void;
+  onApprove: () => void;
+  onReject: () => void;
+  onCancel: () => void;
+}) {
   return (
-    <Card size="sm" className="gap-1.5 py-2 text-xs" data-testid={`plan-${plan.id}`}>
+    <Card size="sm" className="gap-1.5 py-2 text-xs" data-testid={`plan-${plan.id}`} ref={reveal} tabIndex={reveal ? -1 : undefined}>
       <span className="flex items-center gap-2">
         <Badge variant={plan.state === "failed" ? "error" : plan.state === "proposed" ? "waiting" : plan.state === "cancelled" ? "outline" : "busy"}>
           {tr(PLAN_LABEL[plan.state])}

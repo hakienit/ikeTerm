@@ -234,7 +234,10 @@ export function ViecView({
   columnCap,
   rulesApi,
   onEditColumns,
+  openCard,
 }: {
+  /** A Việc whose detail is open from the start (from Home). */
+  openCard?: ItemCard;
   loose: ReactNode;
   repos: string[];
   /** The one `useViecPrefs` of the ticket view: the board and "Cột ticket…" read the same picked repo. */
@@ -254,7 +257,7 @@ export function ViecView({
   const caps = useViecCaps();
   const off = caps !== "ready";
   const board = useViecBoard({ mode: prefs.mode, backlogOn: prefs.backlogOn, cancelledOn: prefs.cancelledOn, listStatus: prefs.listStatus });
-  const [dlg, setDlg] = useState<{ d: Dlg; back: HTMLElement | null } | null>(null);
+  const [dlg, setDlg] = useState<{ d: Dlg; back: HTMLElement | null } | null>(() => (openCard ? { d: { kind: "detail", card: openCard }, back: null } : null));
   const [refusal, setRefusal] = useState<string | null>(null);
   const [ruleDlg, setRuleDlg] = useState<{ status: RuleStatus; back: HTMLElement | null } | null>(null);
   const [converting, setConverting] = useState<{ back: HTMLElement | null } | null>(null);

@@ -13,6 +13,7 @@ Màn hình quản lý mọi agent Claude đang chạy, workflow, job, và việc
 
 Trong phạm vi:
 
+- Trang chủ: Cần bạn, Đang chạy, Việc bị kẹt, Vừa xong của máy này và các host đã nối; chỉ xem và mở (FR-H trong phần flow).
 - Bốn cách xem: Board (4 cột), Danh sách (gom theo repo), Flow (phase và subagent), Hội thoại.
 - Việc: Ticket từ tracker, thay đổi chưa commit/push, job chất lượng.
 - Control: Dừng/tiếp tục agent, duyệt quyền, trả lời câu hỏi, huỷ prompt xếp hàng.
@@ -696,6 +697,50 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 - Khi: Hộp Chạy quy trình (ô Chạy ở) và hộp Task mới (Chạy ở)
 - Kết quả: Khi có hơn một host, chọn "Host rảnh nhất": Desktop hỏi máy này và các host đang nối số lần chạy headless đang chạy, bỏ host cũ, host không có thư mục hay quy trình, rồi chọn host ít lần chạy nhất (bằng nhau thì máy này trước). Thư mục là một đường dẫn chung. Hộp hiện host đã chọn với số lần chạy và cảnh báo của host đó; bấm Chạy thì hỏi lại, host đổi thì hộp chuyển host và chờ bấm lần nữa. Task mới tới host khác thì cách xem Task theo sang.
 - Test e2e: `Agents, Task: a new Task goes to the least busy host when the user picks it, and the view follows it there (IKE-243)`
+
+### FR-H. Trang chủ
+
+**H1. Mở Trang chủ**
+
+- Khi: Nút "Trang chủ" trên thanh trên, trước Terminal và Agents
+- Kết quả: Cửa sổ hiện bốn phần theo thứ tự: Cần bạn, Đang chạy, Việc bị kẹt, Vừa xong. App vẫn mở vào Terminal. Khi xem Trang chủ hoặc Agents, phím bấm và phím Tab không vào terminal bị che; bấm vào terminal, ⌘1 hoặc mở tab mới thì gõ lại được.
+- Test e2e: `AC1: the view switch offers Trang chủ, Terminal, Agents in this order, and the app starts on Terminal`; `AC2: the keyboard reaches Trang chủ and opens it, and nothing typed then reaches a terminal`; `AC3: Home shows Cần bạn, Đang chạy, Việc bị kẹt, Vừa xong in this order`; `AC6: in English the four headings and the four empty texts are English`; `4.5.3 The view: Tab on Home reaches a row's Mở and never goes into the terminal under Home`; `4.5.3 The view: Tab on Agents never goes into the terminal under it, and Terminal can be typed in again`
+
+**H2. Cần bạn**
+
+- Khi: Xem phần Cần bạn
+- Kết quả: Mỗi thứ chờ bạn là một hàng: tab mà Board xếp vào Cần bạn, số việc của Monitor, cổng chờ duyệt, Plan chờ duyệt, đề xuất chờ duyệt, lần chạy quy trình có chặng chờ bạn làm hoặc có lượt đẩy code bị chặn, hỏng hay chưa xong. Một lần chạy quy trình chỉ có một hàng và không lặp ở Đang chạy. Hàng của host ghi tên host và hàng rào: có, không có, hoặc chưa đọc được. Host đang dừng việc tự chạy là một hàng chữ, không có nút bật lại.
+- Test e2e: `AC7: the tab rows are the tabs of the Board's Cần bạn column, each with its title, repo and why it waits`; `AC8: the Monitor count is one row with the top bar's number, and its Mở opens the Monitor panel`; `AC9: each pending gate is a row; the gates of a run's stages are one row of the run with everything it waits for`; `AC10: each proposed Plan is a row with its Task's title, or its id, and its host`; `AC11: each pending proposal is a row with its origin and host`; `AC12: gate, waiting run, Plan and proposal rows say their host's fence`; `AC12: a fenced host whose next read fails no longer says Có hàng rào`; `AC32: a host whose automatic starts are stopped has a text row under Cần bạn, with Mở and no other button`; `AC39: a run whose manual stage waits is one row of Cần bạn, not also of Đang chạy, and Mở opens it`; `AC40: a run with a push gate blocked, failed or unfinished is under Cần bạn, and back in Đang chạy once pushed`
+
+**H3. Đang chạy, Việc bị kẹt, Vừa xong**
+
+- Khi: Xem ba phần còn lại
+- Kết quả: Đang chạy: tab có agent đang làm, lần chạy quy trình, Plan và Task đang chạy; bước của một quy trình hay Plan không có hàng riêng. Việc bị kẹt: Việc còn mở bị chặn (kèm lý do) hoặc có Lượt giao mới nhất hỏng. Vừa xong: những gì xong hoặc hỏng trong 24 giờ qua, mới nhất trước, tối đa 20 hàng. Danh sách của host dài quá phần đã đọc thì có một câu nói rõ chỉ xét bao nhiêu mục.
+- Test e2e: `AC13: each busy Claude tab that is not under Cần bạn is a row of Đang chạy`; `AC14: a running run that waits for nothing and a running Plan are one row each; their steps and roots are not rows`; `AC15: every other running Task is a row, and the running ones are asked for by themselves`; `AC21: Việc bị kẹt lists the open Việc that are blocked, with the reason, or whose newest Lượt giao failed`; `AC23: Vừa xong lists what succeeded or failed in 24 hours, newest first, at most 20`; `AC24: when a host gives as many Tasks as were asked, Vừa xong says only the 200 newest were looked at`
+
+**H4. Host chưa nối, không đọc được, đọc thiếu**
+
+- Khi: Một host chậm, lỗi, cũ hoặc chưa nối
+- Kết quả: Host có vấn đề có một dòng ghi tên và lý do; hàng của host khác không bị ảnh hưởng, hàng đã đọc được giữ lại. Đọc thiếu một phần thì nêu phần đó. Host từ xa chưa nối chỉ được ghi là chưa nối: Trang chủ không tự nối và không đọc nó. Host cũ chưa có Task thì nói vậy, phần terminal vẫn hiện. Khi còn phần chưa đọc được, không phần nào nói là trống.
+- Test e2e: `AC5: while a host has not answered, its sections read Đang đọc… and not the empty text`; `AC25: a remote host that is not connected says so, and gets no connect and no read`; `AC26: a host whose read fails says why, keeps the rows it gave, and leaves the other hosts alone`; `AC27: a host that never answers, a slow one and a failing one do not hold back the others`; `AC28: with the local host down Home shows the tab rows and why; while it starts the host sections read Đang đọc…`; `AC30: an old local host gives the tab rows and one line saying so, with no error`; `AC38: a host that answers its Tasks but not another read says which part is missing and shows the rest`
+
+**H5. Không có gì để hiện**
+
+- Khi: Mọi host đã trả lời và một phần không có gì
+- Kết quả: Mỗi phần có câu trống của riêng nó: "Không có gì chờ bạn", "Không có gì đang chạy", "Không có Việc nào bị kẹt", "Chưa có gì xong trong 24 giờ qua".
+- Test e2e: `AC4: with nothing to show, each section says so in its own words`; `AC5, AC21: after the Việc board, Việc bị kẹt reads Đang đọc… until its own read ends, never the empty text`
+
+**H6. Mở đúng mục**
+
+- Khi: Nút "Mở" trên một hàng
+- Kết quả: Tab thì về Terminal ở đúng tab; Monitor thì mở panel Monitor; cổng, Plan, đề xuất, Task, lần chạy quy trình và Việc thì mở màn Agents ở đúng mục trên đúng host. Thẻ được cuộn tới và nhận con trỏ bàn phím một lần; con trỏ không bao giờ đứng ở nút duyệt, từ chối hay đánh dấu xong. Bố cục Agents bạn đã chọn không bị đổi.
+- Test e2e: `AC16: Mở on a tab row shows Terminal with that tab selected`; `AC17: Mở on a gate, Plan, proposal or Task row shows that item of that host, on this machine and a remote one`; `AC17, AC37: the opened gate, Plan and proposal card is scrolled to and takes the focus itself, on this machine and a remote one`; `AC18: Mở on a run's row, waiting, running or ended, shows Quy trình with that run open`; `AC19: Mở on a Việc row shows Việc with that Việc's detail open`; `AC36: Mở to Agents saves no layout, and the item is not opened again after leaving`; `AC36: a gate or a proposal opened from Home does not take the focus again when its card leaves and comes back`; `AC37: after Mở, no button that approves, rejects or marks a stage done has the focus`
+
+**H7. Trang chủ chỉ đọc**
+
+- Khi: Khi Trang chủ đang hiện
+- Kết quả: Không duyệt, từ chối, dừng hay bắt đầu gì. Đọc lại mỗi 10 giây khi đang hiện và cửa sổ đang thấy; mỗi host không có hai lượt đọc cùng lúc; rời Trang chủ thì ngừng đọc. Chữ từ host luôn hiện như chữ thường.
+- Test e2e: `AC29: the host reads repeat while Home is shown, one wfrun_get for each running run, and stop on Terminal`; `AC29: a hidden window is read from no more until it is shown again`; `AC29: leaving Home while a read is out, no wfrun_get follows`; `AC29: leaving Home and coming back while a host is slow starts no second set of reads beside the first`; `AC31: with no Việc on the local host, Việc bị kẹt says so`; `AC33: markup in a title or in any text of a host shows as written`
 
 <!-- flows:end -->
 

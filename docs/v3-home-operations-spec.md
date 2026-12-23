@@ -189,6 +189,9 @@ Known gaps, accepted for V3-1:
 - A lần chạy of a Task that itself asks a person (`run_phase` `waiting`, the fourth reason of V1-3) shows under "Đang chạy": `task_list` does not carry the phase. Only the interactive mode reports it (`src-tauri/src/host/runtime/claude/interactive.rs:128`) and no screen starts one: `execution_run` is called from `ViecGive.tsx:279` and `useHostTasks.ts:178`, `:187`, always with `mode: "headless"` (`hostTasks.ts:70`). The host does accept the mode (`host/tasks.rs:701`), so another client of the host could start one, and its wait would be missing here. A step that adds interactive runs has to add this wait to Home.
 - A failed or unfinished push whose gate is older than the newest 15 approved gates of its host (of any kind) is not read, so it is missing. "Quy trình" asks for the same 15 (`useWorkflowRuns.ts:71`) and has the same gap; it is closed for both at once, not on Home alone.
 - A background Claude session (`claude --bg`) that waits is on the Board, not on Home: it is not a tab, and the Monitor count does not include it either (that count is unread inbox lines plus failing monitors, `src/app/useMonitorBridge.ts:143`). "Cần bạn" can therefore be empty while such a session waits.
+- A Plan still running that is older than the newest 500 Plans of its host is not read, so it is missing from "Đang chạy", with no note (accepted by the code review, 2026-12-23). A proposed Plan of any age is read by itself.
+
+**As built (IKE-372, 2026-12-23), where it differs from 4.5:** `plan_list` is read twice each time, once with `state: "proposed"`, so its calls in AC29 count double. `useApiRequests` polls each host on its own and says per host whether the proposals were read; when they were not, the host's line says "đọc thiếu đề xuất", and after 30 s with no answer the reason is "host chưa trả lời". A host without a proposal queue is known by the words of its refusal (`pty_host.rs`, `queued`), which `home.check.ts` holds in place. The terminals under Home and Agents are `inert`, so a sidebar tab dropped there opens in the grid and not on a chosen pane. The opened card takes scroll and focus once (`src/lib/useReveal.ts`).
 
 ### 4.5 Design of V3-1
 
@@ -247,6 +250,7 @@ Reused: `Segmented` (`ui/segmented.tsx`, plain buttons, so Tab and Enter work), 
 | `gate_list` | `state: "pending"` (100 at most, as today: a push gate can be large) | gates |
 | `gate_list` | `state: "approved", limit: 15` (as "Quy trình") | approved pushes that failed or are not finished |
 | `plan_list` | `limit: 500` (no steps in a list) | proposed, running and ended Plans |
+| `plan_list` | `state: "proposed"` | proposed Plans of any age |
 | `sandbox_get`, `automatic_get` | none | fence, stop switch |
 
 All with `hostId` for a remote host and no such key for this machine. All but `wfrun_get` are awaited with `Promise.allSettled`: the first `task_list` decides whether the host was read; another failure keeps what that part had and adds the line of AC38.

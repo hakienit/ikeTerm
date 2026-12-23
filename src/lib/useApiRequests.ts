@@ -47,6 +47,8 @@ export type QueuedRequest = ApiRequest & { hostId: string; hostName: string };
 export type ApiToken = { id: string; name: string; scopes: string[]; createdAt: string; lastUsedAt?: string | null };
 
 const POLL_MS = 10_000;
+/** A host that has not answered by now is said not to have. Its own calls give up at 20 s; this holds when a call never settles. */
+const LATE_MS = 30_000;
 
 /** A proposal a host's own monitor made (IKE-209): filed under `monitor:<id>`, with the monitor's name. */
 export const byMonitor = (r: ApiRequest) => r.tokenId.startsWith("monitor:");
@@ -81,40 +83,58 @@ function told(fresh: QueuedRequest[], first: boolean): string {
  */
 export function useApiRequests(epoch: number) {
   const [pending, setPending] = useState<QueuedRequest[]>([]);
+  /** The last read of each host asked: null when it was read, else why not. A host with no entry has not answered yet. */
+  const [reads, setReads] = useState<Record<string, string | null>>({});
+  const note = useCallback((id: string, error: string | null) => setReads((r) => (r[id] === error ? r : { ...r, [id]: error })), []);
   const seen = useRef(new Set<string>());
   const hostsSeen = useRef(new Set<string>());
   const byHost = useRef<Record<string, QueuedRequest[]>>({});
   const order = useRef<string[]>([LOCAL_HOST]);
-  const busy = useRef(false);
+  /** The hosts whose poll is still out: one read of a host at a time. */
+  const busy = useRef(new Set<string>());
 
-  const one = useCallback(async (h: { id: string; name: string }) => {
-    const list = await invoke<ApiRequest[]>("api_request_list", { ...hostArgs({ hostId: h.id }), state: "pending" }).catch(() => null);
-    if (!list) return;
-    byHost.current[h.id] = list.map((r) => ({ ...r, hostId: h.id, hostName: h.name }));
-    setPending(order.current.flatMap((id) => byHost.current[id] ?? []));
-    const first = !hostsSeen.current.has(h.id);
-    hostsSeen.current.add(h.id);
-    const fresh = byHost.current[h.id].filter((r) => !seen.current.has(`${r.hostId}|${r.id}`));
-    for (const r of fresh) seen.current.add(`${r.hostId}|${r.id}`);
-    if (fresh.length && notifyOn("waiting")) notifyDone(told(fresh, first)).catch(console.error);
-  }, []);
+  const one = useCallback(
+    async (h: { id: string; name: string }) => {
+      let list: ApiRequest[];
+      const late = setTimeout(() => note(h.id, tr("host chưa trả lời")), LATE_MS);
+      try {
+        list = await invoke<ApiRequest[]>("api_request_list", { ...hostArgs({ hostId: h.id }), state: "pending" });
+      } catch (e) {
+        return note(h.id, String(e));
+      } finally {
+        clearTimeout(late);
+      }
+      note(h.id, null);
+      byHost.current[h.id] = list.map((r) => ({ ...r, hostId: h.id, hostName: h.name }));
+      setPending(order.current.flatMap((id) => byHost.current[id] ?? []));
+      const first = !hostsSeen.current.has(h.id);
+      hostsSeen.current.add(h.id);
+      const fresh = byHost.current[h.id].filter((r) => !seen.current.has(`${r.hostId}|${r.id}`));
+      for (const r of fresh) seen.current.add(`${r.hostId}|${r.id}`);
+      if (fresh.length && notifyOn("waiting")) notifyDone(told(fresh, first)).catch(console.error);
+    },
+    [note],
+  );
 
   const load = useCallback(async () => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      const [hosts, connected] = await Promise.all([
-        invoke<RemoteHost[]>("remote_hosts").catch(() => [] as RemoteHost[]),
-        invoke<string[]>("hosts_connected").catch(() => [] as string[]),
-      ]);
-      order.current = [LOCAL_HOST, ...hosts.map((h) => h.id)];
-      // a host taken off the list takes its requests with it
-      for (const id of Object.keys(byHost.current)) if (!order.current.includes(id)) delete byHost.current[id];
-      setPending(order.current.flatMap((id) => byHost.current[id] ?? []));
-      const asked = [{ id: LOCAL_HOST, name: tr("Máy này") }, ...hosts.filter((h) => connected.includes(h.id))];
-      await Promise.all(asked.map(one));
-    } finally {
-      busy.current = false;
+    const [hosts, connected] = await Promise.all([
+      invoke<RemoteHost[]>("remote_hosts").catch(() => [] as RemoteHost[]),
+      invoke<string[]>("hosts_connected").catch(() => [] as string[]),
+    ]);
+    order.current = [LOCAL_HOST, ...hosts.map((h) => h.id)];
+    // a host taken off the list takes its requests with it
+    for (const id of Object.keys(byHost.current)) if (!order.current.includes(id)) delete byHost.current[id];
+    setPending(order.current.flatMap((id) => byHost.current[id] ?? []));
+    const asked = [{ id: LOCAL_HOST, name: tr("Máy này") }, ...hosts.filter((h) => connected.includes(h.id))];
+    // a host that is not asked now has no answer: when it is back it is "not read yet" again
+    setReads((r) =>
+      Object.keys(r).every((id) => asked.some((h) => h.id === id)) ? r : Object.fromEntries(Object.entries(r).filter(([id]) => asked.some((h) => h.id === id))),
+    );
+    // not awaited: a host that does not answer is asked again only when its read ends, and holds no other back
+    for (const h of asked) {
+      if (busy.current.has(h.id)) continue;
+      busy.current.add(h.id);
+      void one(h).finally(() => busy.current.delete(h.id));
     }
   }, [one]);
 
@@ -126,7 +146,7 @@ export function useApiRequests(epoch: number) {
     window.addEventListener(HOSTS_CHANGED, load);
     return () => (clearInterval(t), window.removeEventListener(HOSTS_CHANGED, load));
   }, [load, epoch]);
-  return { pending, reload };
+  return { pending, reads, reload };
 }
 
 export type ApiQueueState = ReturnType<typeof useApiRequests>;

@@ -9,8 +9,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { StartDialog, type FixedRun } from "@/components/WorkflowRunsView";
 import type { Framework } from "@/lib/framework";
+import { askedBy } from "@/lib/home";
 import { tr } from "@/lib/i18n";
 import { byAgent, byMonitor, hostArgs, type ApiQueueState, type ApiRequest, type QueuedRequest, type SubtaskCeiling } from "@/lib/useApiRequests";
+import { useReveal } from "@/lib/useReveal";
 import { LOCAL_HOST, runArgs, type WorkflowSummary } from "@/lib/workflows";
 
 /** A request decided by someone else meanwhile (another Desktop, a click before): no error, the list is read again. */
@@ -18,19 +20,8 @@ const decided = (e: unknown) => String(e).includes("decided already");
 
 /** A proposal of the phone bot, or of one phone of the phone page, is filed under a pseudo token: it is no API token. */
 const byPhone = (r: ApiRequest) => r.tokenId === "phone-bot" || r.tokenId.startsWith("phone-web:");
-/** Who asked, as the queue says it: the bot, a phone by the name it was paired with, a host's monitor, or an API token. */
-const askedBy = (r: ApiRequest) =>
-  r.tokenId === "phone-bot"
-    ? tr("Bot điện thoại")
-    : byPhone(r)
-      ? tr("điện thoại {name}", { name: r.tokenName })
-      : byMonitor(r)
-        ? tr("monitor {name}", { name: r.tokenName })
-        : byAgent(r)
-          ? tr("agent của task {name}", { name: r.tokenName })
-          : r.tokenName;
 /** The same, with the host when it is not this machine. */
-const askedWhere = (r: QueuedRequest) => (r.hostId === LOCAL_HOST ? askedBy(r) : tr("{who} trên {host}", { who: askedBy(r), host: r.hostName }));
+const askedWhere = (r: QueuedRequest) => (r.hostId === LOCAL_HOST ? askedBy(tr, r) : tr("{who} trên {host}", { who: askedBy(tr, r), host: r.hostName }));
 const key = (r: QueuedRequest) => `${r.hostId}|${r.id}`;
 const badge = (r: ApiRequest) =>
   r.kind === "run" ? tr("Chạy quy trình") : r.kind === "subtask" ? tr("Task con") : r.kind === "note" ? tr("Ghi chú") : tr("Task");
@@ -38,12 +29,24 @@ const badge = (r: ApiRequest) =>
 /** Agents › Task: the proposals waiting for the user on every host: what scripts asked through the local API (Phase 7, A2), what a phone
  * or a host's monitor proposed. A Task is made on approval; a run is approved in the Run workflow dialog, where the user picks how its steps
  * run, on the host that keeps the proposal. */
-export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework; repos: string[] }) {
+export function ApiQueue({
+  api,
+  fw,
+  repos,
+  reveal,
+}: {
+  api: ApiQueueState;
+  fw: Framework;
+  repos: string[];
+  /** The proposal to scroll to and focus when the queue comes up (from Home). */
+  reveal?: { hostId: string; id: string };
+}) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<QueuedRequest | null>(null);
   const [running, setRunning] = useState<{ r: QueuedRequest; fixed: FixedRun; workflows: WorkflowSummary[] } | null>(null);
   const [sub, setSub] = useState<QueuedRequest | null>(null);
+  const revealed = useReveal();
   // an error is about the request it was for: a request that comes later starts clean
   const ids = useRef(new Set<string>());
   useEffect(() => {
@@ -112,7 +115,13 @@ export function ApiQueue({ api, fw, repos }: { api: ApiQueueState; fw: Framework
       <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{tr("Đề xuất đang chờ duyệt")}</span>
       {error && <Alert variant="destructive">{error}</Alert>}
       {api.pending.map((r) => (
-        <Alert key={key(r)} variant="warning" data-testid={`api-request-${r.id}`}>
+        <Alert
+          key={key(r)}
+          variant="warning"
+          data-testid={`api-request-${r.id}`}
+          ref={reveal?.hostId === r.hostId && reveal.id === r.id ? revealed : undefined}
+          tabIndex={reveal?.hostId === r.hostId && reveal.id === r.id ? -1 : undefined}
+        >
           <AlertTitle className="flex items-center gap-2">
             <Badge variant="outline">{badge(r)}</Badge>
             <span className="truncate">{r.kind === "run" ? r.body.task : r.kind === "note" ? r.body.text : r.body.title}</span>
@@ -290,7 +299,7 @@ function SubtaskDialog({
         <DialogHeader>
           <DialogTitle>{tr("Tạo và chạy task con: {title}", { title: r.body.title ?? "" })}</DialogTitle>
           <DialogDescription>
-            {tr("Một agent viết lời này ({name}). Đọc kỹ trước khi duyệt: task con làm theo đúng lời này.", { name: askedBy(r) })}
+            {tr("Một agent viết lời này ({name}). Đọc kỹ trước khi duyệt: task con làm theo đúng lời này.", { name: askedBy(tr, r) })}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 text-sm">

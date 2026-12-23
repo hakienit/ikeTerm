@@ -1,0 +1,145 @@
+// The reads of "Trang chủ" (V3-1, IKE-372; docs/v3-home-operations-spec.md 4.5): every 10 s while Home is shown and the window is visible, for this
+// machine's host and each remote host connected now. It never connects a host and never changes anything. What the answers mean is in `home.ts`.
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { applyRead, newHost, type HomeHost } from "@/lib/home";
+import { tr } from "@/lib/i18n";
+import type { RemoteHost } from "@/lib/remoteHosts";
+import type { Gate, Plan, Task } from "@/lib/tasks";
+import { usePoll } from "@/lib/tracking";
+import { LOCAL_HOST, type WorkflowRun } from "@/lib/workflows";
+import type { HostStatus } from "@/types";
+
+const POLL_MS = 10_000;
+/** The read going for each host. Outside the screen: a Home opened again waits for it and does not start a second one beside it. */
+const reading = new Map<string, Promise<void>>();
+
+/** This machine first, then the remote hosts in the order of Settings. */
+export function useHome(epoch: number): HomeHost[] {
+  const [hosts, setHosts] = useState<HomeHost[]>(() => [newHost(LOCAL_HOST, tr("Máy này"))]);
+  const byId = useRef<Record<string, HomeHost>>({});
+  const order = useRef<string[]>([LOCAL_HOST]);
+  /** The hosts to read, as the last tick found them. */
+  const wanted = useRef(new Set<string>([LOCAL_HOST]));
+  /** The hosts this screen reads or waits to read: a tick skips them. */
+  const busy = useRef(new Set<string>());
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  /** Asked after every await: nothing more is read once Home is gone or the window is hidden. */
+  const going = () => mounted.current && !document.hidden;
+  const publish = () => setHosts(order.current.map((id) => byId.current[id]));
+  const put = (host: HomeHost) => {
+    if (!wanted.current.has(host.id)) return;
+    byId.current[host.id] = host;
+    publish();
+  };
+
+  /** One read of a host at a time, however long it takes. */
+  async function read(id: string) {
+    if (busy.current.has(id)) return;
+    busy.current.add(id);
+    try {
+      while (reading.has(id)) await reading.get(id);
+      if (!going()) return;
+      const run = readHost(id).finally(() => reading.delete(id));
+      reading.set(
+        id,
+        run.catch(() => {}),
+      );
+      await run;
+    } finally {
+      busy.current.delete(id);
+    }
+  }
+
+  async function readHost(id: string) {
+    const at = id === LOCAL_HOST ? {} : { hostId: id };
+    let workflows = true;
+    let delegation = true;
+    if (id === LOCAL_HOST) {
+      const s = await invoke<HostStatus>("host_status").catch((e): Pick<HostStatus, "mode" | "reason"> & Partial<HostStatus> => ({
+        mode: "down",
+        reason: String(e),
+      }));
+      if (!going()) return;
+      // a host that is down also answers `tasks: false`, so this comes first
+      if (s.mode === "down") return put({ ...byId.current[id], state: "failed", error: s.reason ?? undefined, missing: [], fence: "unknown" });
+      if (s.tasks === false) return put({ ...newHost(id, byId.current[id].name), state: "old", fence: "open" });
+      workflows = s.workflows !== false;
+      delegation = s.delegation !== false;
+    }
+    const [tasks, running, runs, goingRuns, gates, held, plans, proposed, fence, stop] = await Promise.allSettled([
+      invoke<Task[]>("task_list", { ...at, limit: 200 }),
+      invoke<Task[]>("task_list", { ...at, observed: "running", limit: 200 }),
+      workflows ? invoke<WorkflowRun[]>("wfrun_list", { ...at, limit: 200 }) : [],
+      workflows ? invoke<WorkflowRun[]>("wfrun_list", { ...at, state: "running", limit: 200 }) : [],
+      delegation ? invoke<Gate[]>("gate_list", { ...at, state: "pending" }) : [],
+      delegation ? invoke<Gate[]>("gate_list", { ...at, state: "approved", limit: 15 }) : [],
+      delegation ? invoke<Plan[]>("plan_list", { ...at, limit: 500 }) : [],
+      delegation ? invoke<Plan[]>("plan_list", { ...at, state: "proposed", limit: 500 }) : [],
+      invoke("sandbox_get", at),
+      invoke("automatic_get", at),
+    ]);
+    if (!going()) return;
+    // the stages of each running run, one after another: a manual stage that waits is only there
+    let stages: PromiseSettledResult<unknown> = goingRuns;
+    if (tasks.status === "fulfilled" && goingRuns.status === "fulfilled") {
+      const whole: WorkflowRun[] = [];
+      stages = { status: "fulfilled", value: whole };
+      for (const run of new Set(goingRuns.value.filter((r) => r.state === "running").map((r) => r.id))) {
+        if (!going()) return;
+        try {
+          whole.push(await invoke<WorkflowRun>("wfrun_get", { ...at, id: run }));
+        } catch (e) {
+          stages = { status: "rejected", reason: e };
+          break;
+        }
+      }
+      if (!going()) return;
+    }
+    put(applyRead(byId.current[id], { tasks, running, runs, goingRuns, stages, gates, held, plans, proposed, fence, stop }));
+  }
+
+  usePoll<never>(
+    async () => {
+      if (document.hidden) return null;
+      const [list, connected] = await Promise.all([
+        invoke<RemoteHost[]>("remote_hosts").catch(() => null),
+        invoke<string[]>("hosts_connected").catch(() => [...wanted.current]),
+      ]);
+      if (!going()) return null;
+      const all = [
+        { id: LOCAL_HOST, name: tr("Máy này") },
+        // a list that could not be read keeps the hosts known before
+        ...(list ?? order.current.slice(1).map((id) => byId.current[id])),
+      ];
+      // a call with the id of a host that is not connected would connect it: only the connected ones are read
+      const on = all.filter((h) => h.id === LOCAL_HOST || connected.includes(h.id));
+      wanted.current = new Set(on.map((h) => h.id));
+      order.current = all.map((h) => h.id);
+      for (const { id, name } of all) {
+        const prev = byId.current[id];
+        byId.current[id] = !wanted.current.has(id)
+          ? { ...newHost(id, name), state: "off" }
+          : !prev || prev.state === "off"
+            ? newHost(id, name)
+            : { ...prev, name };
+      }
+      publish();
+      // not awaited: a slow host holds no other back
+      for (const h of on) void read(h.id);
+      return null;
+    },
+    () => {},
+    [epoch],
+    POLL_MS,
+  );
+
+  return hosts;
+}

@@ -249,8 +249,10 @@ export type BoardSnap = {
   error: HostError | null;
   more: Partial<Record<ItemStatus, boolean>>;
   olderBusy: ItemStatus | null;
+  /** The view (`viewKey`) the last good cycle read; null before the first one. */
+  of: string | null;
 };
-const EMPTY: BoardSnap = { cards: [], loaded: false, error: null, more: {}, olderBusy: null };
+const EMPTY: BoardSnap = { cards: [], loaded: false, error: null, more: {}, olderBusy: null, of: null };
 let snap: BoardSnap = { ...EMPTY };
 let results: CycleResult[] = []; // the last cycle that went well
 let od: OnDemand = {}; // the pages read on demand
@@ -267,6 +269,7 @@ function publish(patch: Partial<BoardSnap> = {}, cards?: ItemCard[]) {
 }
 
 async function runBoard(flags: RunFlags, g: number) {
+  const read = viewKey(boardView);
   const out = await runCycle(readBoardPage, cycleStatuses(boardView), flags);
   // a kick or a stop marked this run: nothing of it is used; so is a run of a host that restarted since
   if (out === null || flags.stale || flags.stopped || g !== gen) return;
@@ -280,7 +283,7 @@ async function runBoard(flags: RunFlags, g: number) {
   }
   // merged when it went well; after a rejected read every card of the last good cycle stays and the error is shown
   const next = applyCycle(snap.cards, out, od);
-  publish(out.ok ? { loaded: true, error: next.error } : { error: next.error }, next.cards);
+  publish(out.ok ? { loaded: true, of: read, error: next.error } : { error: next.error }, next.cards);
 }
 
 let poller: Poller | null = null;
@@ -372,7 +375,8 @@ export function useViecBoard(view: CycleView) {
   // the view is set before the poller starts, so its first cycle reads what is shown; a later change kicks it
   useEffect(() => setBoardView(view), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => mountBoard(), [g]);
-  return { ...state, reload, loadOlder, afterWrite };
+  // `current`: the cards are of this view; false until a cycle has read it after another view was shown
+  return { ...state, current: state.of === key, reload, loadOlder, afterWrite };
 }
 
 /** The Việc loaded now, read once for a dialog that is opened where the board is not mounted (the import): open statuses, Chờ xếp, Xong, Đã hủy. */

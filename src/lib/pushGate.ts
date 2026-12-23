@@ -21,6 +21,16 @@ export function pushStatus(g: Gate): PushStatus | null {
   return p.blocked ? "blocked" : "pending";
 }
 
+/** What the footer of a push gate says. */
+export const PUSH_FOOT: Record<PushStatus, string> = {
+  pending: "Chờ bạn duyệt push",
+  blocked: "Push đang bị chặn",
+  pushing: "Host đang push…",
+  failed: "Push chưa xong",
+  done: "Đã push",
+  rejected: "Đã từ chối push",
+};
+
 /** A push gate that still needs the user or the host: pending, blocked, pushing or failed. A done or rejected one waits for nothing. */
 export const pushOpen = (g: Gate) => {
   const s = pushStatus(g);

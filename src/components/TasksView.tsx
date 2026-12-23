@@ -5,6 +5,7 @@ import { Alert } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { PickSelect } from "@/components/PickSelect";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ItemCard } from "@/lib/viec";
 import { ExternalLink, RefreshCw, Search, TerminalSquare } from "lucide-react";
 import { Markdown } from "@/components/Chat";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,8 @@ type Props = {
   onAssign: (ticket: Ticket, detail: TicketDetail | null, repo: string) => void;
   /** Tickets read and shown under the source and repo filters, or null before the first read: the count on the Việc button. */
   onCount?: (n: number | null) => void;
+  /** A Việc to open the detail of when the screen comes up (from Home). */
+  openCard?: ItemCard;
   /** The board: jobs and the runs they read, the agent tabs and background sessions, and what the user does with them. */
   jobs: Job[];
   jobRuns: RunLike[];
@@ -187,6 +190,7 @@ export function TasksView({
   onSaveFramework,
   onMove,
   onCount,
+  openCard,
 }: Props) {
   const [scope, setScope] = useState<TicketScope>("assigned");
   const [sources, setSources] = useState<Record<TicketSource, boolean>>({ jira: true, linear: true, github: true, gitlab: true });
@@ -212,7 +216,10 @@ export function TasksView({
   // The column rules of the picked repo, read once here: the board shows them at the column headers and the column editor names the ones a hide would leave.
   const rulesApi = useColumnRules({ cap: columnCap && viec, repo: prefs.repo, boards: framework.boards });
   // chosen once, while caps may still be unknown: the saved value decides; with none, the board when this Desktop remembers a host with Việc
+  // the Việc whose detail to open when the screen comes up (from Home); a picked layout forgets it
+  const [opened, setOpened] = useState(openCard);
   const [layout, setLayout] = useState<"list" | "board">(() => {
+    if (openCard) return "board"; // not saved: the user's own choice stays
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       return saved === "board" || saved === "list" ? saved : localStorage.getItem("iketerm.viecSeen") === "1" ? "board" : "list";
@@ -221,6 +228,7 @@ export function TasksView({
     }
   });
   const pickLayout = (next: "list" | "board") => {
+    setOpened(undefined);
     setLayout(next);
     try {
       localStorage.setItem(LAYOUT_KEY, next);
@@ -614,6 +622,7 @@ export function TasksView({
         )}
         {layout === "board" && viec && (
           <ViecView
+            openCard={opened}
             repos={repos}
             prefs={prefs}
             setPrefs={setPrefs}

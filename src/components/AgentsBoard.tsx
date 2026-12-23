@@ -118,6 +118,10 @@ type Props = {
   ticketCount?: number | null;
   /** Repos that have a running Monitor of kind issue, review or ci: the others get the button that makes one. */
   monitoredRepos?: string[];
+  /** The way of looking to open with (from Home). It is not saved as the user's choice. */
+  initialLayout?: "hosttasks" | "runs" | "tasks";
+  /** The user picked a way of looking: what was opened from outside is forgotten. */
+  onLayoutPicked?: () => void;
 };
 
 type Column = "you" | "run" | "review" | "done";
@@ -312,6 +316,7 @@ export function AgentsBoard(props: Props) {
   const [savedLayout, setLayout] = useState<
     "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "notes" | "extensions" | "agents"
   >(() => {
+    if (props.initialLayout) return props.initialLayout;
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       return saved === "list" ||
@@ -334,6 +339,7 @@ export function AgentsBoard(props: Props) {
   const layout = savedLayout === "agents" && !offered ? "board" : savedLayout;
   const pickLayout = (next: "list" | "board" | "quality" | "tasks" | "runs" | "hosttasks" | "timeline" | "evals" | "notes" | "extensions" | "agents") => {
     setLayout(next);
+    props.onLayoutPicked?.();
     try {
       localStorage.setItem(LAYOUT_KEY, next);
     } catch {

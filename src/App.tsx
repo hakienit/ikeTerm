@@ -36,6 +36,8 @@ import { QuitDialog } from "@/components/QuitDialog";
 import { RenameDialog } from "@/components/RenameDialog";
 import { HostLostBanner } from "@/components/HostLostBanner";
 import { AgentsBoard } from "@/components/AgentsBoard";
+import { HomeView } from "@/components/HomeView";
+import type { AgentsTarget } from "@/lib/home";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/Toaster";
 import { toast } from "@/lib/toast";
@@ -166,6 +168,11 @@ export default function App() {
   /** Where each pane of the grid sits: a split tree of tab ids. Saved with the session. */
   const [paneTree, setPaneTree] = useState<PaneNode | null>(null);
   const [view, setView] = useState<View>("terminal");
+  /** What "Trang chủ" asked "Agents" to open. Dropped on leaving Agents or picking a layout, so it is not opened again. */
+  const [agentsTarget, setAgentsTarget] = useState<AgentsTarget | null>(null);
+  useEffect(() => {
+    if (view !== "agents") setAgentsTarget(null);
+  }, [view]);
   const { worktrees, refreshWorktrees, worktreeStatus, worktreeDisk } = useWorktrees(recent);
   const [postCreate, setPostCreate] = useState("");
   const [maxBusy, setMaxBusy] = useState(3);
@@ -297,10 +304,17 @@ export default function App() {
 
   useAgentNotices(tabs, agents, worktrees);
 
-  // The search bar belongs to one tab, so it closes when another tab becomes active.
-  useEffect(() => setSearchOpen(false), [activeId]);
+  // The search bar belongs to one tab's terminal, so it closes when another tab becomes active or the terminal is covered.
+  useEffect(() => setSearchOpen(false), [activeId, view]);
   // Picking a tab by any route (sidebar, Cmd+J, Cmd+Shift+N, a new tab) shows its terminal, never a board that hides it.
-  useEffect(() => setView("terminal"), [activeId]);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  useEffect(() => {
+    if (viewRef.current === "terminal") return;
+    setView("terminal");
+    // the terminal's own focus on becoming active ran while the grid was still inert
+    requestAnimationFrame(() => setTimeout(() => activeId && terminals.get(activeId)?.focus(), 0));
+  }, [activeId]);
 
   // Dropped files become shell-quoted paths typed into the active tab, with no Enter.
   useEffect(() => {
@@ -1358,7 +1372,7 @@ export default function App() {
               view={view}
               onView={(v) => {
                 // A terminal keeps keyboard focus under the board otherwise, and typing would reach it.
-                if (v === "agents") (document.activeElement as HTMLElement | null)?.blur();
+                if (v !== "terminal") (document.activeElement as HTMLElement | null)?.blur();
                 setView(v);
               }}
               grid={grid}
@@ -1406,11 +1420,13 @@ export default function App() {
                 </AlertDescription>
               </Alert>
             )}
-            {searchOpen && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
+            {searchOpen && view === "terminal" && activeId && <SearchBar key={activeId} tabId={activeId} onClose={() => setSearchOpen(false)} />}
             <main className="relative min-h-0 flex-1">
               {/* `isolate` keeps xterm's z-indexed layers (the WebGL link canvas) under the Agents board, which would otherwise eat its clicks. */}
               <div
                 data-pane-grid
+                // under Home or Agents the terminals stay mounted: without this, Tab enters one and Enter answers a prompt nobody sees
+                inert={view !== "terminal"}
                 className={cn(
                   // Text selection stays inside a terminal (xterm draws its own): a drag or Select All never paints the panes' chrome.
                   "absolute inset-0 isolate p-3.5 select-none",
@@ -1462,11 +1478,34 @@ export default function App() {
                   })}
                 </div>
               </div>
+              {view === "home" && (
+                <HomeView
+                  epoch={hostEpoch}
+                  tabs={agentTabs}
+                  agents={agents}
+                  activity={activity}
+                  jobs={jobs}
+                  jobRuns={jobRuns}
+                  gateRules={gateRules}
+                  monitorBadge={monitorBadge}
+                  requests={apiRequests.pending}
+                  requestReads={apiRequests.reads}
+                  onTab={selectTab}
+                  onMonitor={() => !monitorOpen && toggleMonitor()}
+                  onOpen={(target) => {
+                    setAgentsTarget(target);
+                    setView("agents");
+                  }}
+                />
+              )}
               {view === "agents" && (
                 <AgentsBoard
+                  initialLayout={agentsTarget?.layout}
+                  onLayoutPicked={() => setAgentsTarget(null)}
                   ticketCount={ticketCount}
                   tasks={
                     <TasksView
+                      openCard={agentsTarget?.layout === "tasks" ? agentsTarget.card : undefined}
                       active
                       onCount={setTicketCount}
                       repos={recent}
@@ -1495,11 +1534,26 @@ export default function App() {
                       onMove={moveCard}
                     />
                   }
-                  runs={<WorkflowRunsView fw={framework} ready={frameworkReady && !frameworkBroken} repos={recent} epoch={hostEpoch} />}
+                  runs={
+                    <WorkflowRunsView
+                      fw={framework}
+                      ready={frameworkReady && !frameworkBroken}
+                      repos={recent}
+                      epoch={hostEpoch}
+                      target={agentsTarget?.layout === "runs" ? agentsTarget : undefined}
+                    />
+                  }
                   hostTasks={
                     <>
-                      <ApiQueue api={apiRequests} fw={framework} repos={recent} />
-                      <HostTasksView epoch={hostEpoch} repos={recent} />
+                      <ApiQueue
+                        api={apiRequests}
+                        fw={framework}
+                        repos={recent}
+                        reveal={
+                          agentsTarget?.layout === "hosttasks" && agentsTarget.request ? { hostId: agentsTarget.hostId, id: agentsTarget.request } : undefined
+                        }
+                      />
+                      <HostTasksView epoch={hostEpoch} repos={recent} target={agentsTarget?.layout === "hosttasks" ? agentsTarget : undefined} />
                     </>
                   }
                   timeline={<HostTimelineView epoch={hostEpoch} />}

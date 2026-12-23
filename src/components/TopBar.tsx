@@ -10,6 +10,7 @@ import {
   Smartphone,
   Zap,
   History,
+  House,
   LayoutDashboard,
   LayoutGrid,
   PanelLeftOpen,
@@ -30,7 +31,7 @@ import { cn } from "@/lib/utils";
 
 const isMac = navigator.platform.startsWith("Mac");
 
-export type View = "terminal" | "agents";
+export type View = "home" | "terminal" | "agents";
 
 type Props = {
   /** Sidebar is folded: the bar then carries the logo and the unfold button, on the window-button row. */
@@ -176,6 +177,7 @@ export function TopBar({
           onChange={onView}
           options={(
             [
+              ["home", tr("Trang chủ"), House],
               ["terminal", "Terminal", TerminalSquare],
               ["agents", "Agents", LayoutDashboard],
             ] as const
