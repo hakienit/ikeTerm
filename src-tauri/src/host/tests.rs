@@ -92,6 +92,18 @@ fn a_terminal_stuck_on_its_input_is_stopped_and_holds_no_thread() {
     assert!(s.wait_exited(Duration::from_secs(20)) && s.input_ended(Duration::from_secs(5)));
 }
 
+/// IKE-367: the program ends and leaves a child that holds the terminal and reads nothing. The write under way still ends.
+#[cfg(unix)]
+#[test]
+fn a_terminal_whose_program_left_a_child_holding_it_keeps_no_writing_thread() {
+    let (h, _log) = host_with(1 << 20);
+    h.spawn(&spawn_args("left", &on(&["sh", "-c", "trap '' HUP; sleep 10 & sleep 1"], &[]))).unwrap();
+    h.write("left", &("x".repeat(63) + "\n").repeat(4096)).expect("accepted, not waited for");
+    let s = h.get("left").unwrap();
+    assert!(s.wait_exited(Duration::from_secs(15)), "the program did not end");
+    assert!(s.input_ended(Duration::from_secs(5)), "the writing thread is still there");
+}
+
 #[test]
 fn many_writes_reach_a_program_that_reads_whole_and_in_order() {
     let (h, _log) = host_with(1 << 20);

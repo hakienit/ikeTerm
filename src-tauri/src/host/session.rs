@@ -7,6 +7,8 @@ use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, Master
 use serde_json::json;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -108,6 +110,37 @@ impl Input {
         self.cv.notify_all();
     }
 
+    /// True once the writing thread is over, or false after `timeout`.
+    #[cfg(any(unix, test))]
+    fn ended_within(&self, timeout: Duration) -> bool {
+        let w = self.waiting.lock().unwrap();
+        self.cv.wait_timeout_while(w, timeout, |w| !w.ended).unwrap().0.ended
+    }
+
+    /// For a closed input of an ended program. Linux does not end a write to such a terminal (macOS does, with an error), so the writing
+    /// thread would stay as long as the host. Opening the program's side `tty` again and throwing away what waits there lets the write
+    /// return. After 3 s the thread is left: a large write on a slow flush can take longer.
+    #[cfg(unix)]
+    fn unstick(&self, tty: &Path) {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::time::Instant;
+        // O_NOCTTY: the host has no controlling terminal and must never take this one
+        let flags = libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC;
+        let Ok(program_side) = std::fs::OpenOptions::new().read(true).write(true).custom_flags(flags).open(tty) else { return };
+        // SAFETY: a descriptor that is open for as long as `program_side` lives; `tcflush` takes no pointer
+        let flush = || unsafe { libc::tcflush(program_side.as_raw_fd(), libc::TCIFLUSH) };
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            flush();
+            if self.ended_within(Duration::from_millis(5)) {
+                break;
+            }
+        }
+        // room for the end of input that the writer sends when it is dropped
+        flush();
+    }
+
     /// The writing thread: one `write_all` for each write, never joined (a program may read "text and Enter" in one write as a paste).
     fn drain(&self, writer: &Mutex<Box<dyn Write + Send>>) {
         let mut w = self.waiting.lock().unwrap();
@@ -144,6 +177,9 @@ pub struct Session {
     input: Arc<Input>,
     /// Lives as long as the session, not as long as the writing thread: dropping it sends the program an end of input (Unix).
     _writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// The path of the program's side of the terminal.
+    #[cfg(unix)]
+    tty: Option<PathBuf>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     observer: Arc<dyn Observer>,
 }
@@ -202,6 +238,8 @@ impl Session {
         let reader = pair.master.try_clone_reader().map_err(fail)?;
         let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(fail)?));
         let input = Arc::new(Input::default());
+        #[cfg(unix)]
+        let tty = pair.master.tty_name();
         let pid = child.process_id();
         let session = Arc::new(Session {
             id: a.session.clone(),
@@ -230,6 +268,8 @@ impl Session {
             cv: Condvar::new(),
             input: input.clone(),
             _writer: writer.clone(),
+            #[cfg(unix)]
+            tty,
             killer: Mutex::new(child.clone_killer()),
             observer,
         });
@@ -337,6 +377,14 @@ impl Session {
         self.cv.notify_all();
         drop(i);
         self.observer.lifecycle(&self.id, "session.exited", json!({ "exitCode": code, "signal": signal, "requested": requested }));
+        // A write may still be under way. `tty` is still this terminal's: `_writer` holds its master open, and `self` holds `_writer`,
+        // so the system gives the path to no other terminal meanwhile.
+        #[cfg(unix)]
+        if let Some(tty) = &self.tty
+            && !self.input.ended_within(Duration::from_millis(200))
+        {
+            self.input.unstick(tty);
+        }
     }
 
     /// Asks the child to stop. Returns at once: `desired` is `stopped` now, `observed` becomes `exited` only when the process is gone.
@@ -398,8 +446,7 @@ impl Session {
     /// True once the thread that writes the input is over, or false after `timeout` (tests).
     #[cfg(test)]
     pub(super) fn input_ended(&self, timeout: Duration) -> bool {
-        let w = self.input.waiting.lock().unwrap();
-        self.input.cv.wait_timeout_while(w, timeout, |w| !w.ended).unwrap().0.ended
+        self.input.ended_within(timeout)
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), ErrorBody> {
@@ -935,6 +982,23 @@ mod tests {
         assert_eq!(heard.recv_timeout(SOON).unwrap(), b"after", "what was queued before the stop reached the program");
         drop(release);
         input.close();
+    }
+
+    /// A real terminal that nothing reads and whose other side stays open: the write never returns by itself, on macOS either.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_stuck_on_a_terminal_that_nothing_reads_ends_when_what_waits_there_is_thrown_away() {
+        let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let tty = pair.master.tty_name().expect("the terminal has a path");
+        let input = Arc::new(Input::default());
+        let (i, writer) = (input.clone(), Mutex::new(pair.master.take_writer().unwrap()));
+        std::thread::spawn(move || i.drain(&writer));
+        input.push(("x".repeat(63) + "\n").repeat(4096).into_bytes()).unwrap();
+        assert!(!input.ended_within(Duration::from_millis(200)));
+        input.close();
+        assert!(!input.ended_within(Duration::from_millis(200)), "the write returned by itself");
+        input.unstick(&tty);
+        assert!(input.ended_within(SOON), "the writing thread is still there");
     }
 
     #[test]
