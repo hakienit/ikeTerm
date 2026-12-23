@@ -41,6 +41,8 @@ Order that must hold for one terminal id: spawn, write, resize, kill, and then a
 
 ### 3.1 A connected host that stops answering: deferred to IKE-367
 
+**Update 2026-12-23:** a real cause was found and is fixed in the host (section 9, decision 7). The rest of this section is about a host that is stuck for another reason, and stays deferred.
+
 Each queued key can still wait up to 20 s and holds every terminal, as today, but the window lives. A rule that marks the link lost was designed and withdrawn: the case was never seen in use, the rule can hit a healthy host during a long command, and recovery as it is today would stop living sessions (`recoverTabs` sends `pty_kill`). First option there: when a call times out, fail what is queued behind it, without a lost link.
 
 ## 4. One time limit
@@ -149,4 +151,10 @@ Accepted 2026-12-23 by the advisor on the PM's delegation; all are rare and need
 5. A tab closed while the host is down: when the next try joins a host of an earlier run, its session runs unseen until the next start.
 6. A process that holds the host's socket and never answers blocks every start until it is gone. Before, the app put a new host in its place after 15 s; now it never starts a host beside one that may be alive (section 4).
 
-For IKE-367: a request that ran out of time can still be sent later, so repeating it by hand can run it twice; and what waits to be sent has no upper limit while the host does not read.
+Decided 2026-12-23 by the advisor on the PM's delegation (IKE-367); the PM can overrule:
+
+7. **Each session writes to its terminal on a thread of its own, from a queue in order.** A program that does not read its input takes about 1 KB on macOS (measured), then the write blocks; the host made that write on the connection's command thread, so one such terminal held all the others and its own kill. The answer to `write` now means "accepted"; "the session has ended" is still refused at once. More than 1 MiB waiting: the next write is refused at once; an empty queue always takes one write. One write per call, never joined. What still waits is dropped when the terminal has ended, and on macOS and Linux already when it is asked to stop: there a program has 2 s to end by itself, so input is refused meanwhile and taken again when the stop fails. Windows ends the program at once, and its console may be waiting for an answer to a cursor question. The page's 200 ms before Enter now starts when the paste is accepted, not when it is written; checked on macOS with real Claude Code stopped during a 3.6 KB paste and Enter right behind it: the prompt was submitted. Other agents were not tried. Rejected: failing what is queued in the app after a time-out (the host still runs it later, so a repeated key runs twice), and marking the link lost (it can hit a healthy host that is only busy).
+
+   Accepted with it: the 200 ms gap in `paste.ts` stays; the limit counts the bytes of the text only, not the cost of each queued entry (only a proven Desktop can write).
+
+Still open in IKE-367, never seen in use: a request that ran out of time can still be sent later, so repeating it by hand can run it twice; and what waits to be sent has no upper limit while the host does not read.

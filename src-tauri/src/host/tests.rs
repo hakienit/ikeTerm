@@ -71,6 +71,57 @@ fn code(r: Result<impl std::fmt::Debug, ErrorBody>) -> ErrorCode {
     r.unwrap_err().code
 }
 
+/// IKE-367: the thread that writes the input is stuck in a write when the terminal is stopped, and it still ends.
+#[test]
+fn a_terminal_stuck_on_its_input_is_stopped_and_holds_no_thread() {
+    let (h, _log) = host_with(1 << 20);
+    h.spawn(&spawn_args("stuck", &sleeper())).unwrap();
+    h.write("stuck", &("x".repeat(63) + "\n").repeat(4096)).expect("accepted, not waited for");
+    // Unix echoes what the terminal took: the write is under way, and far from done. ConPTY takes all input itself.
+    if cfg!(unix) {
+        wait_until(10, "the write to start", || replay(&h, "stuck", 0).1.contains("xxxx"));
+    }
+    h.kill("stuck").unwrap();
+    let s = h.get("stuck").unwrap();
+    assert!(s.wait_exited(Duration::from_secs(10)), "not stopped");
+    assert!(s.input_ended(Duration::from_secs(5)), "the writing thread is still there");
+    assert!(h.write("stuck", "x").is_err(), "an ended terminal takes no input");
+    // and one that had no input at all
+    h.spawn(&spawn_args("quiet", &on(&["sh", "-c", "exit 0"], &["cmd", "/c", "exit 0"]))).unwrap();
+    let s = h.get("quiet").unwrap();
+    assert!(s.wait_exited(Duration::from_secs(20)) && s.input_ended(Duration::from_secs(5)));
+}
+
+#[test]
+fn many_writes_reach_a_program_that_reads_whole_and_in_order() {
+    let (h, _log) = host_with(1 << 20);
+    let reads = on(
+        &["sh", "-c", "echo ready; i=0; ok=yes; while [ $i -lt 200 ]; do read x; [ \"$x\" = \"line $i\" ] || ok=\"no at $i\"; i=$((i+1)); done; echo all-$ok"],
+        &["powershell", "-NoProfile", "-Command", "Write-Output 'ready'; $ok = 'yes'; for ($i = 0; $i -lt 200; $i++) { if ((Read-Host) -ne ('line ' + $i)) { $ok = 'no at ' + $i } }; Write-Output ('all-' + $ok)"],
+    );
+    h.spawn(&spawn_args("reads", &reads)).unwrap();
+    wait_until(30, "the program to start", || replay(&h, "reads", 0).1.contains("ready"));
+    for i in 0..200 {
+        h.write("reads", &format!("line {i}\r")).unwrap();
+    }
+    assert!(h.get("reads").unwrap().wait_exited(Duration::from_secs(60)), "the program did not get every line");
+    let said = replay(&h, "reads", 0).1;
+    assert!(said.contains("all-yes"), "{said}");
+}
+
+/// A program that ignores the hangup stays `running` for the length of the grace: the stop is under way, and takes no input.
+#[cfg(unix)]
+#[test]
+fn a_terminal_that_is_being_stopped_takes_no_input() {
+    let (h, _log) = host_with(1 << 20);
+    h.spawn(&spawn_args("deaf", &on(&["sh", "-c", "trap '' HUP; echo ready; sleep 60"], &[]))).unwrap();
+    wait_until(10, "the program to start", || replay(&h, "deaf", 0).1.contains("ready"));
+    h.kill("deaf").unwrap();
+    let refused = h.write("deaf", "x").expect_err("input was taken while stopping");
+    assert_eq!(refused.message, "the terminal is being stopped");
+    assert!(h.get("deaf").unwrap().wait_exited(Duration::from_secs(10)));
+}
+
 /// A session of a run of the host starts from the allowed environment, a terminal tab from the host's own (IKE-272).
 #[test]
 fn a_session_asked_for_the_allowed_environment_does_not_inherit_the_rest_of_the_hosts() {
@@ -1045,6 +1096,28 @@ mod service {
 
     fn attach(c: &HostClient, session: &str, since: u64) -> AttachOk {
         c.call(Command::Attach(Attach { session: session.into(), since_seq: since, answers_queries: false })).unwrap()
+    }
+
+    /// IKE-367: a program that does not read its input holds its own terminal's input, not the connection.
+    #[test]
+    fn a_program_that_does_not_read_its_input_holds_no_other_command_of_the_connection() {
+        let d = dir("noread");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        spawn(&c, "a", sleeper());
+        spawn(&c, "b", sleeper());
+        attach(&c, "a", 0);
+        // sent first and not waited for: the client sends frames in the order of the calls
+        let data = ("x".repeat(63) + "\n").repeat(4096);
+        let _ = c.request_within(Command::Write(Write { session: "a".into(), data }), Duration::ZERO);
+        let within = Duration::from_secs(5);
+        c.call_within::<Empty>(Command::Resize(Resize { session: "b".into(), cols: 100, rows: 30 }), within).expect("a command for another terminal is answered");
+        c.call_within::<Empty>(Command::Kill(SessionRef { session: "a".into() }), within).expect("the stuck terminal can be stopped");
+        let end = Instant::now() + Duration::from_secs(10);
+        while !matches!(c.recv_event(end.saturating_duration_since(Instant::now())), Ok(Event::Exit { session, .. }) if session == "a") {
+            assert!(Instant::now() < end, "the stuck terminal did not end");
+        }
+        open_until_down(&d, rt);
     }
 
     #[test]

@@ -68,7 +68,7 @@ Mỗi khung: 4 byte độ dài (big endian) + JSON UTF-8. Tối đa 1 MiB một 
 | --- | --- | --- | --- |
 | `hello` | `{ proto, token, client: "desktop", version }` | `{ proto, hostVersion, pid, sessions: [SessionInfo] }` | `proto` không tương thích: lỗi `proto_mismatch`, kèm `hostProto`. |
 | `spawn` | `{ session, cols, rows, argv, cwd, env, envRemove }` | `{ pid }` | `argv`, `cwd` đã được Desktop dựng xong (giữ nguyên logic `pty_spawn` hiện nay). Host bắt đầu từ môi trường của chính nó, có thể cũ hơn của Desktop, nên cái cần khác được nêu rõ: `env` được đặt, `envRemove` bị xoá. Phiên đã có và còn chạy: `exists`, không tạo lại. |
-| `write` | `{ session, data }` | `{}` | |
+| `write` | `{ session, data }` | `{}` | Trả lời nghĩa là "đã nhận": mỗi phiên có một luồng ghi và một hàng chờ riêng, nên chương trình không đọc bàn phím không giữ các phiên khác (IKE-367). Đã có hơn 1 MiB đang chờ thì từ chối ngay. Chữ còn chờ bị bỏ khi phiên đã kết thúc, và trên macOS, Linux là ngay khi được yêu cầu dừng; lần ghi hỏng sau khi đã nhận không được báo lại cho chính nó, các lần sau bị từ chối. |
 | `resize` | `{ session, cols, rows }` | `{}` | |
 | `attach` | `{ session, sinceSeq, answersQueries }` | `{ fromSeq, truncated, nextSeq }` rồi luồng `output` | Phát lại từ `sinceSeq`; thiếu thì `truncated: true` và bắt đầu từ phần cũ nhất còn giữ. |
 | `detach` | `{ session }` | `{}` | Ngừng đẩy đầu ra; phiên vẫn chạy. |

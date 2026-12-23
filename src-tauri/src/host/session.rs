@@ -5,6 +5,7 @@ use super::Observer;
 use crate::host_proto::*;
 use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde_json::json;
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
@@ -41,6 +42,95 @@ struct Inner {
     killing: bool,
 }
 
+/// Input is refused while more than this already waits for the program. An empty queue takes any one write.
+const WAITING_MAX: usize = 1 << 20;
+
+/// A terminal's input: whole writes, in the order sent, to the one thread that writes them. A program that does not read holds that
+/// thread and nobody else (IKE-367).
+#[derive(Default)]
+struct Input {
+    waiting: Mutex<Waiting>,
+    cv: Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    queue: VecDeque<Vec<u8>>,
+    /// Bytes not yet written: the queue's and those of the write under way.
+    bytes: usize,
+    /// A stop is under way: nothing is taken until it has failed.
+    held: bool,
+    /// The session has ended or a write failed: nothing more is taken or written.
+    closed: bool,
+    /// The writing thread is over.
+    ended: bool,
+}
+
+impl Input {
+    /// Never blocks: an `Ok` means the data is accepted, not that the program has read it.
+    fn push(&self, data: Vec<u8>) -> Result<(), ErrorBody> {
+        let refused = |code, message: &str| Err(ErrorBody { code, message: message.into(), host_proto: None });
+        let mut w = self.waiting.lock().unwrap();
+        if w.closed {
+            return refused(ErrorCode::Internal, "the terminal takes no more input");
+        }
+        if w.held {
+            return refused(ErrorCode::InvalidArgs, "the terminal is being stopped");
+        }
+        if w.bytes > WAITING_MAX {
+            return refused(ErrorCode::InvalidArgs, "the program is not reading its input: more than 1 MiB already waits for it");
+        }
+        if !data.is_empty() {
+            w.bytes += data.len();
+            w.queue.push_back(data);
+            self.cv.notify_all();
+        }
+        Ok(())
+    }
+
+    /// A stop is asked: what waits is dropped and nothing more is taken. The write under way still counts until it returns.
+    fn hold(&self) {
+        let w = &mut *self.waiting.lock().unwrap();
+        w.held = true;
+        w.bytes -= w.queue.drain(..).map(|d| d.len()).sum::<usize>();
+    }
+
+    /// The stop failed: input is taken again.
+    fn resume(&self) {
+        self.waiting.lock().unwrap().held = false;
+    }
+
+    /// Drops what waits. The thread ends now, or when the write it is in returns.
+    fn close(&self) {
+        let mut w = self.waiting.lock().unwrap();
+        w.closed = true;
+        w.queue.clear();
+        self.cv.notify_all();
+    }
+
+    /// The writing thread: one `write_all` for each write, never joined (a program may read "text and Enter" in one write as a paste).
+    fn drain(&self, writer: &Mutex<Box<dyn Write + Send>>) {
+        let mut w = self.waiting.lock().unwrap();
+        while !w.closed {
+            let Some(data) = w.queue.pop_front() else {
+                w = self.cv.wait(w).unwrap();
+                continue;
+            };
+            drop(w);
+            let wrote = {
+                let mut to = writer.lock().unwrap();
+                to.write_all(&data).and_then(|_| to.flush())
+            };
+            w = self.waiting.lock().unwrap();
+            w.bytes -= data.len();
+            w.closed |= wrote.is_err();
+        }
+        w.queue.clear();
+        w.ended = true;
+        self.cv.notify_all();
+    }
+}
+
 /// One PTY and its child. Whoever holds `inner` sees one consistent state: output is appended and handed to attached clients under
 /// the same lock a client attaches under, so a client that attaches gets every byte once, in order.
 pub struct Session {
@@ -51,7 +141,9 @@ pub struct Session {
     started_at: String,
     inner: Mutex<Inner>,
     cv: Condvar,
-    writer: Mutex<Box<dyn Write + Send>>,
+    input: Arc<Input>,
+    /// Lives as long as the session, not as long as the writing thread: dropping it sends the program an end of input (Unix).
+    _writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     observer: Arc<dyn Observer>,
 }
@@ -108,7 +200,8 @@ impl Session {
         let child = pair.slave.spawn_command(cmd).map_err(fail)?;
         drop(pair.slave);
         let reader = pair.master.try_clone_reader().map_err(fail)?;
-        let writer = pair.master.take_writer().map_err(fail)?;
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(fail)?));
+        let input = Arc::new(Input::default());
         let pid = child.process_id();
         let session = Arc::new(Session {
             id: a.session.clone(),
@@ -135,12 +228,14 @@ impl Session {
                 killing: false,
             }),
             cv: Condvar::new(),
-            writer: Mutex::new(writer),
+            input: input.clone(),
+            _writer: writer.clone(),
             killer: Mutex::new(child.clone_killer()),
             observer,
         });
         session.observer.lifecycle(&session.id, "session.spawned", json!({ "argv0": session.argv0, "pid": pid, "cols": a.cols, "rows": a.rows, "cwd": a.cwd }));
         session.observer.lifecycle(&session.id, "session.running", json!({ "pid": pid }));
+        std::thread::spawn(move || input.drain(&writer));
         let s = session.clone();
         std::thread::spawn(move || s.read_loop(reader));
         let s = session.clone();
@@ -184,12 +279,10 @@ impl Session {
                     let attached = if text.is_empty() { self.inner.lock().unwrap().subs.iter().any(|s| s.answers) } else { self.push_output(&text) };
                     // ConPTY asks where the cursor is and sends nothing more until it is told. With a window attached its terminal
                     // answers; with none, the host does, or the session would stall on its first line.
-                    if queries > 0 && !attached {
-                        let mut w = self.writer.lock().unwrap();
+                    if !attached {
                         for _ in 0..queries {
-                            let _ = w.write_all(b"\x1b[1;1R");
+                            let _ = self.input.push(b"\x1b[1;1R".to_vec());
                         }
-                        let _ = w.flush();
                     }
                 }
             }
@@ -235,6 +328,8 @@ impl Session {
         i.exit_code = status.as_ref().map(|s| s.exit_code() as i32);
         i.exit_signal = status.as_ref().and_then(|s| s.signal().map(str::to_string));
         i.exited_at = Some(now_iso());
+        // after the master is gone: on Windows that is what ends a write that was still under way
+        self.input.close();
         let (code, signal, requested) = (i.exit_code, i.exit_signal.clone(), i.desired == Desired::Stopped);
         self.broadcast(&mut i, Event::Exit { session: self.id.clone(), code, signal: signal.clone() });
         let desired = i.desired;
@@ -253,6 +348,11 @@ impl Session {
             }
             i.desired = Desired::Stopped;
             i.killing = true;
+            // A hangup leaves the program time to end: what still waits is not for it any more (a write under way goes on). Windows ends the
+            // program at once, and ConPTY may be waiting for the cursor answer, without which the console might not close.
+            if cfg!(unix) {
+                self.input.hold();
+            }
             let observed = i.observed;
             self.broadcast(&mut i, Event::State { session: self.id.clone(), desired: Desired::Stopped, observed });
         }
@@ -274,6 +374,7 @@ impl Session {
             let (mut i, _) = me.cv.wait_timeout_while(i, STOP_WITHIN - HANGUP_GRACE, |i| i.observed != Observed::Exited).unwrap();
             if i.observed != Observed::Exited {
                 i.killing = false;
+                me.input.resume();
                 drop(i);
                 me.observer.lifecycle(&me.id, "session.stop_failed", json!({ "afterMs": STOP_WITHIN.as_millis() as u64 }));
             }
@@ -291,8 +392,14 @@ impl Session {
         if self.inner.lock().unwrap().observed == Observed::Exited {
             return Err(ErrorBody { code: ErrorCode::InvalidArgs, message: "the session has ended".into(), host_proto: None });
         }
-        let mut w = self.writer.lock().unwrap();
-        w.write_all(data.as_bytes()).and_then(|_| w.flush()).map_err(|e| ErrorBody { code: ErrorCode::Internal, message: e.to_string(), host_proto: None })
+        self.input.push(data.as_bytes().to_vec())
+    }
+
+    /// True once the thread that writes the input is over, or false after `timeout` (tests).
+    #[cfg(test)]
+    pub(super) fn input_ended(&self, timeout: Duration) -> bool {
+        let w = self.input.waiting.lock().unwrap();
+        self.input.cv.wait_timeout_while(w, timeout, |w| !w.ended).unwrap().0.ended
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), ErrorBody> {
@@ -736,5 +843,107 @@ mod tests {
         seam.print("c");
         assert!(seam.replayed(1).1);
         assert!(!seam.replayed(seam.ring.next_seq()).1);
+    }
+
+    #[test]
+    fn input_past_the_limit_is_refused_and_an_empty_queue_takes_any_one_write() {
+        let input = Input::default();
+        input.push(vec![b'x'; 2 * WAITING_MAX]).expect("any one write into an empty queue");
+        let refused = input.push(vec![b'y']).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidArgs);
+        assert!(refused.message.contains("not reading its input"), "{refused:?}");
+        // exactly the limit waiting is not "more than" it
+        let input = Input::default();
+        input.push(vec![b'x'; WAITING_MAX]).unwrap();
+        input.push(vec![b'y']).unwrap();
+        assert!(input.push(vec![b'z']).is_err());
+    }
+
+    /// Hands each `write` it gets to the test; with no one listening, it fails.
+    struct Heard(std::sync::mpsc::Sender<Vec<u8>>);
+
+    impl Write for Heard {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.send(buf.to_vec()).map_err(|_| std::io::ErrorKind::BrokenPipe)?;
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// An input with its writing thread, and what tells that the thread is over.
+    fn drained(to: std::sync::mpsc::Sender<Vec<u8>>) -> (Arc<Input>, std::sync::mpsc::Receiver<()>) {
+        let input = Arc::new(Input::default());
+        let (i, writer): (Arc<Input>, Mutex<Box<dyn Write + Send>>) = (input.clone(), Mutex::new(Box::new(Heard(to))));
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            i.drain(&writer);
+            let _ = done.send(());
+        });
+        (input, ended)
+    }
+
+    const SOON: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn each_write_reaches_the_program_alone_and_in_order_and_closing_ends_the_thread() {
+        let (to, heard) = std::sync::mpsc::channel();
+        let (input, ended) = drained(to);
+        let sent: Vec<Vec<u8>> = (0..200).map(|i| format!("text {i}\r").into_bytes()).collect();
+        sent.iter().for_each(|d| input.push(d.clone()).unwrap());
+        assert_eq!((0..sent.len()).map(|_| heard.recv_timeout(SOON).unwrap()).collect::<Vec<_>>(), sent);
+        // the thread is idle now
+        input.close();
+        ended.recv_timeout(SOON).expect("the writing thread ended");
+        assert!(input.push(b"late".to_vec()).is_err());
+    }
+
+    /// A writer the test holds: it says what it got, and returns when told to.
+    struct Held(std::sync::mpsc::Sender<Vec<u8>>, std::sync::mpsc::Receiver<()>);
+
+    impl Write for Held {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let _ = self.0.send(buf.to_vec());
+            let _ = self.1.recv();
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn after_a_stop_is_asked_the_program_is_fed_nothing_more_and_after_a_failed_stop_it_is() {
+        let input = Arc::new(Input::default());
+        let (began, heard) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let (i, writer): (Arc<Input>, Mutex<Box<dyn Write + Send>>) = (input.clone(), Mutex::new(Box::new(Held(began, held))));
+        std::thread::spawn(move || i.drain(&writer));
+        input.push(b"first".to_vec()).unwrap();
+        assert_eq!(heard.recv_timeout(SOON).unwrap(), b"first");
+        input.push(b"queued".to_vec()).unwrap();
+        input.hold();
+        let refused = input.push(b"new".to_vec()).expect_err("input was taken while stopping");
+        assert_eq!((refused.code, refused.message.as_str()), (ErrorCode::InvalidArgs, "the terminal is being stopped"));
+        assert_eq!(input.waiting.lock().unwrap().bytes, "first".len(), "only the write under way counts");
+        input.resume();
+        input.push(b"after".to_vec()).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(heard.recv_timeout(SOON).unwrap(), b"after", "what was queued before the stop reached the program");
+        drop(release);
+        input.close();
+    }
+
+    #[test]
+    fn a_write_that_fails_ends_the_thread_and_refuses_what_comes_after() {
+        let (to, heard) = std::sync::mpsc::channel();
+        drop(heard);
+        let (input, ended) = drained(to);
+        input.push(b"a".to_vec()).unwrap();
+        ended.recv_timeout(SOON).expect("the writing thread ended");
+        assert_eq!(input.push(b"b".to_vec()).unwrap_err().code, ErrorCode::Internal);
     }
 }
