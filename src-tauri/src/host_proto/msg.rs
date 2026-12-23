@@ -284,6 +284,9 @@ pub enum Command {
     /// is the version the client saw; `move` names available, paused or terminated. Nothing in the Desktop sends them yet.
     #[serde(rename = "agent_def.list")]
     AgentDefList(Empty),
+    /// What each agent definition runs now and how its last lần chạy ended (V3-2, cap "agent_activity"), Desktop only. It reads and writes nothing.
+    #[serde(rename = "agent.activity")]
+    AgentActivity(Empty),
     #[serde(rename = "agent_def.save")]
     AgentDefSave(AgentDefSave),
     #[serde(rename = "agent_def.move")]
@@ -536,6 +539,8 @@ pub const CAP_TEAMS: &str = "teams";
 pub const CAP_WORKFLOW_USES: &str = "workflow_uses";
 /// `assigneeTarget` of `item.create` and `item.edit` and of a Việc's answer (V2-5): the typed assignee. A host without it drops the link on the key.
 pub const CAP_ITEM_ASSIGNEE: &str = "item_assignee";
+/// `agent.activity` (V3-2): a host without it cannot say what its agents run.
+pub const CAP_AGENT_ACTIVITY: &str = "agent_activity";
 /// `language.set`. Listed by every host that has it, the last of its `hello`.
 pub const CAP_LANGUAGE: &str = "language";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).

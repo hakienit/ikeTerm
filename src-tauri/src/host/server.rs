@@ -353,6 +353,7 @@ impl Server {
                         CAP_TEAMS.to_string(),
                         CAP_WORKFLOW_USES.to_string(),
                         CAP_ITEM_ASSIGNEE.to_string(),
+                        CAP_AGENT_ACTIVITY.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -722,6 +723,11 @@ impl Server {
                 Some(r) => r,
             },
             // V2-1: the definition of a Role, the proven Desktop only; a save may wait on the key store, so it is answered off this thread
+            // V3-2: a read of the store, off the connection's thread so a terminal's input is not held
+            Command::AgentActivity(_) => match self.item_off(out, id, key, name, move |t, d| t.agent_activity(d)) {
+                None => return,
+                Some(r) => r,
+            },
             Command::AgentDefList(_) => match self.item_off(out, id, key, name, move |t, d| t.agent_def_list(d)) {
                 None => return,
                 Some(r) => r,

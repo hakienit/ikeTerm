@@ -1,5 +1,6 @@
 //! Agent definitions (V2-1, IKE-336, docs/v2-agent-definitions-spec.md 12.4): the record that sits beside a Role. These types appear only in the
-//! `agent_def.*` commands, which only a client with the cap `agent_defs` sends and only a proven Desktop may send. Every args type refuses a field
+//! `agent_def.*` commands, which only a client with the cap `agent_defs` sends and only a proven Desktop may send. The last types are the answer of
+//! `agent.activity` (V3-2, cap `agent_activity`), for a proven Desktop too. Every args type refuses a field
 //! it does not know, so a request that carries any other field fails to decode and writes nothing.
 //!
 //! The record has two parts. `AgentLimits` is what a standing approval's content hash binds ("bound"); `AgentNotes` holds the six stored-only
@@ -157,4 +158,58 @@ pub struct AgentDefOk {
 /// Every field with its flag, in the order of the two lists above.
 pub fn agent_fields() -> Vec<AgentField> {
     AGENT_BOUND.iter().map(|n| (n, true)).chain(AGENT_STORED_ONLY.iter().map(|n| (n, false))).map(|(n, bound)| AgentField { name: (*n).to_string(), bound }).collect()
+}
+
+text_enum!(
+    /// What an agent definition runs now, as `agent.activity` answers it (V3-2). The order matters: with several lần chạy going, the later word wins.
+    #[derive(PartialOrd, Ord)]
+    AgentNowWord { Idle = "idle", Starting = "starting", Running = "running", Waiting = "waiting", Unreadable = "unreadable" }
+);
+
+text_enum!(
+    /// How the lần chạy that ended latest ended. `lost` comes from its state: the host restarted and the run was gone.
+    AgentLastOutcome { Succeeded = "succeeded", Failed = "failed", Cancelled = "cancelled", LimitReached = "limit_reached", Lost = "lost" }
+);
+
+/// A lần chạy of an agent that has not ended: ids and a time, never a text of the Task or of the run.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentGoing {
+    pub execution: String,
+    pub task: String,
+    /// The workflow run, when the Task is a step of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    pub started_at: String,
+    /// Never `idle`.
+    pub state: AgentNowWord,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentLast {
+    pub ended_at: String,
+    /// Absent when the run has no outcome, or one this host does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<AgentLastOutcome>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentActivity {
+    /// The Role's id, as in `agent_def.list`.
+    pub role: String,
+    pub now: AgentNowWord,
+    /// Oldest first; empty when idle.
+    pub going: Vec<AgentGoing>,
+    /// Absent: not known. It never says the agent did not run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<AgentLast>,
+}
+
+/// The answer of `agent.activity`: one entry for each definition record, oldest record first.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentActivityOk {
+    pub agents: Vec<AgentActivity>,
 }

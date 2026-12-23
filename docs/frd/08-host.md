@@ -29,6 +29,7 @@ Trong phạm vi:
 - Bản ghi Đội và phòng ban: sáu lệnh `team.*` và `department.*`, trưởng nhóm chỉ đề xuất, bước kho 35 (FR-H15).
 - Cách dùng quy trình của phòng ban: ba lệnh `workflow_use.*`, thư mục đã duyệt chỉ để thu hẹp, bước kho 36 (FR-H16).
 - Người nhận có kiểu của Việc: khóa `assigneeTarget` của `item.create` và `item.edit` (agent, Đội hoặc cách dùng quy trình), năng lực `item_assignee`, bước kho 37 (FR-H17).
+- Agent đang chạy gì và các cờ của `host_status`: lệnh chỉ đọc `agent.activity`, năng lực `agent_activity` (FR-H19).
 
 Ngoài phạm vi:
 
@@ -581,6 +582,17 @@ Spec: `docs/v2-agent-definitions-spec.md` mục 19 (AC153 đến AC186) và 20. 
   - Chỉ Desktop đã chứng minh được đổi. Rust: `only_the_proven_desktop_says_the_language`.
   - Host cũ không nhận lệnh mới. Rust: `a_host_without_the_capability_hears_no_language_and_still_takes_input`.
   - `stop-automatic` nói ngôn ngữ của thư mục. Rust: `stop_automatic_of_both_programs_speaks_the_language_its_folder_was_told`.
+
+### FR-H19. Agent đang chạy gì, và các cờ của host (V3-2, IKE-351, IKE-349)
+
+Spec: `docs/v3-home-operations-spec.md` mục 4B (AC41 đến AC67). `PROTO` vẫn là 1; không thêm bước kho. V3-2 chỉ có phía host và lớp chuyển tiếp: màn hình dùng nó là V3-3 và V3-2b.
+
+- Lệnh chỉ đọc `agent.activity` dưới năng lực `agent_activity`, chỉ Desktop đã chứng minh, chỉ host của máy này. Mỗi bản định nghĩa agent có một mục: đang làm gì, các lần chạy chưa xong (kèm mã Task và mã lần chạy quy trình) và kết quả của lần chạy kết thúc gần nhất.
+- Kết quả gần nhất chỉ tìm trong 500 lần chạy mới nhất của host. Không có kết quả nghĩa là "không biết", không phải "chưa từng chạy".
+- Trạng thái mà host không hiểu làm agent đó thành không đọc được, không bao giờ thành rảnh. Không đọc được kho thì trả lỗi, không trả danh sách trống.
+- Câu trả lời không chứa tiêu đề, prompt, kết quả, lời báo lỗi, ghi chú, thư mục hay chi phí. Đọc không ghi gì.
+- `host_status` có thêm bốn cờ `teams`, `workflowUses`, `itemAssignee`, `agentActivity`: trống khi chưa có host, còn lại theo năng lực host nêu.
+- Lệnh Tauri `repo_id_of_folder` cho mã repo của một thư mục trên máy này, không hỏi host. Đường dẫn không hợp lệ, ở máy khác hoặc ngoài mọi repo thì không có mã và không nêu lý do.
 
 ## Giới hạn
 

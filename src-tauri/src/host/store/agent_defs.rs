@@ -8,6 +8,7 @@
 //!
 //! The callers are `host/tasks/agent_defs.rs` (the commands and the hash) and `host/tasks/workflows.rs` (a Role's save and delete, through it).
 use super::*;
+use std::collections::HashMap;
 
 /// One record as it is stored.
 #[derive(Clone, Debug, PartialEq)]
@@ -311,6 +312,78 @@ impl Store {
         commit(tx, s)?;
         Ok(DefDelete::Deleted { kept })
     }
+
+    /// V3-2 (`agent.activity`): for every definition record, oldest first, what it runs now and how the lần chạy that ended latest ended. The three
+    /// reads are in ONE hold of the store, so a run that ends meanwhile is in one list or the other; the answer is built after the hold. It reads
+    /// ids, states and times alone, and writes nothing. A state word this host does not know is `unreadable`, never idle.
+    pub(in crate::host) fn agent_activity(&self) -> Result<Vec<AgentActivity>, String> {
+        let (roles, going, ended) = {
+            let c = self.conn.lock().unwrap();
+            let roles = rows(&c, "SELECT role_id FROM agent_defs ORDER BY rowid", [], |r| r.get::<_, String>(0))?;
+            // `agent_id` sits after `result`: its value is loaded only for the few rows that have not ended
+            let going = rows(&c, GOING, [], |r| {
+                let observed: String = r.get(5)?;
+                let state = match (observed.as_str(), r.get::<_, Option<String>>(6)?.as_deref()) {
+                    ("starting", _) => AgentNowWord::Starting,
+                    ("running", Some("waiting")) => AgentNowWord::Waiting,
+                    ("running", _) => AgentNowWord::Running,
+                    _ => AgentNowWord::Unreadable,
+                };
+                Ok((r.get::<_, String>(0)?, AgentGoing { execution: r.get(1)?, task: r.get(2)?, run: r.get(3)?, started_at: r.get(4)?, state }))
+            })?;
+            let ended = rows(&c, ENDED, [LAST_ROWS], |r| {
+                let outcome = match r.get::<_, String>(3)?.as_str() {
+                    "lost" => Some(AgentLastOutcome::Lost),
+                    _ => r.get::<_, Option<String>>(4)?.as_deref().and_then(RunOutcome::parse).map(|o| match o {
+                        RunOutcome::Succeeded => AgentLastOutcome::Succeeded,
+                        RunOutcome::Failed => AgentLastOutcome::Failed,
+                        RunOutcome::Cancelled => AgentLastOutcome::Cancelled,
+                        RunOutcome::LimitReached => AgentLastOutcome::LimitReached,
+                    }),
+                };
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, AgentLast { ended_at: r.get(2)?, outcome }))
+            })?;
+            (roles, going, ended)
+        };
+        let mut latest: HashMap<String, (i64, AgentLast)> = HashMap::new();
+        for (agent, row, last) in ended {
+            // the times have one fixed form, so they compare as text; on a tie the newer row wins
+            if latest.get(&agent).is_none_or(|(r, l)| (l.ended_at.as_str(), *r) < (last.ended_at.as_str(), row)) {
+                latest.insert(agent, (row, last));
+            }
+        }
+        let mut running: HashMap<String, Vec<AgentGoing>> = HashMap::new();
+        for (agent, run) in going {
+            running.entry(agent).or_default().push(run);
+        }
+        Ok(roles
+            .into_iter()
+            .map(|role| {
+                let going = running.remove(&role).unwrap_or_default();
+                let now = going.iter().map(|g| g.state).max().unwrap_or(AgentNowWord::Idle);
+                let last = latest.remove(&role).map(|(_, l)| l);
+                AgentActivity { role, now, going, last }
+            })
+            .collect())
+    }
+}
+
+/// The lần chạy of an agent that have not ended, oldest first. "Not ended" and not "starting or running", so an unknown word is seen.
+const GOING: &str = "SELECT e.agent_id, e.id, e.task_id, t.run_id, e.started_at, e.observed, e.run_phase FROM executions e LEFT JOIN tasks t ON t.id = e.task_id \
+    WHERE e.observed NOT IN ('exited', 'lost') AND e.agent_id IS NOT NULL ORDER BY e.started_at, e.rowid";
+
+/// The ended lần chạy of agents among the newest `?1` of the host, with or without an agent. There is no index on `agent_id`, and it sits after the
+/// result text, so a search of all history would walk every result.
+const ENDED: &str = "SELECT agent_id, rowid, ended_at, observed, outcome FROM executions WHERE rowid IN (SELECT rowid FROM executions ORDER BY rowid DESC LIMIT ?1) \
+    AND observed IN ('exited', 'lost') AND agent_id IS NOT NULL AND ended_at IS NOT NULL";
+
+/// How far back an agent's last result is looked for.
+const LAST_ROWS: u32 = 500;
+
+fn rows<T>(c: &Connection, sql: &str, params: impl rusqlite::Params, read: impl FnMut(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>, String> {
+    let mut st = c.prepare(sql).map_err(db_err)?;
+    let rows = st.query_map(params, read).map_err(db_err)?;
+    rows.collect::<Result<_, _>>().map_err(db_err)
 }
 
 impl AgentRead {

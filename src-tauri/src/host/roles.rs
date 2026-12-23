@@ -140,6 +140,7 @@ pub fn need(cmd: &Command) -> Need {
         | Command::ColumnRuleDelete(_)
         // V2-1: agent definitions, every one the proven Desktop's (the list too: a definition holds the owner's text)
         | Command::AgentDefList(_)
+        | Command::AgentActivity(_)
         | Command::AgentDefSave(_)
         | Command::AgentDefMove(_)
         // V2-3: Đội and departments, every one the proven Desktop's (the lists too: a record holds the owner's text)
@@ -243,6 +244,8 @@ mod tests {
             serde_json::json!({ "cmd": "column_rule.delete", "args": { "id": "cr-1" } }),
             // V2-1 (AC14): the three agent definition commands, every one the proven Desktop's, the list too
             serde_json::json!({ "cmd": "agent_def.list", "args": {} }),
+            // V3-2 (AC55)
+            serde_json::json!({ "cmd": "agent.activity", "args": {} }),
             serde_json::json!({ "cmd": "agent_def.save", "args": { "role": "dev", "version": 0, "limits": { "runtime": "claude" } } }),
             serde_json::json!({ "cmd": "agent_def.move", "args": { "role": "dev", "version": 1, "to": "paused" } }),
             // V2-3 (AC97): the six commands of the Đội and the departments, every one the proven Desktop's, the lists too

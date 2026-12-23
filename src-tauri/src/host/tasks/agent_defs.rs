@@ -647,6 +647,13 @@ impl Tasks {
         StartError { body: r.body(), def: Some(r.reason) }
     }
 
+    /// `agent.activity` (V3-2): what each definition runs now and how its last lần chạy ended. A read: no event, no audit row, and a store that
+    /// cannot be read is an error, never an empty list.
+    pub fn agent_activity(&self, by: &ItemDecider) -> Result<AgentActivityOk, ErrorBody> {
+        self.item_check(by, false)?;
+        Ok(AgentActivityOk { agents: self.store.agent_activity().map_err(from_store)? })
+    }
+
     pub fn agent_def_list(&self, by: &ItemDecider) -> Result<AgentDefsOk, ErrorBody> {
         self.item_check(by, false)?;
         let roles = self.store.wf_roles().map_err(from_store)?;

@@ -406,6 +406,7 @@ const NO_UI = [
   ["frd/08-host", "FR-H16", "the workflow use of a department (commands workflow_use.*, the approved folders that only narrow a start, the three run columns, store step 36) lives on the host with no screen of its own: V2-4 has no Desktop caller; the screens come with the Agents steps of the V2 phase (docs/v2-agent-definitions-spec.md)"],
   ["frd/08-host", "FR-H17", "the typed assignee of a Việc (the assigneeTarget key of item.create and item.edit, the item_assignee cap, the two delete refusals, store step 37) lives on the host with no screen of its own: V2-5 has no Desktop caller; the screens come with the Agents steps of the V2 phase (docs/v2-agent-definitions-spec.md)"],
   ["frd/08-host", "FR-H18", "the language of the host (command language.set, the language cap, the file host.lang) has no screen of its own: the language is chosen in Settings, flow A1, and the host follows it"],
+  ["frd/08-host", "FR-H19", "what each agent runs (command agent.activity), the flags of host_status and the repo id of a folder: read by the operations view of V3-3 and the repo picker of V3-2b, no screen of its own"],
   ["frd/09-runtime", "FR-RT2", "the adapter contract and its events are inside the host, no screen"],
   ["frd/09-runtime", "FR-RT6", "a workflow run and its stages: agents.run.failed; the Run workflow dialog of a host: agents.host.least-busy"],
   ["frd/09-runtime", "FR-RT9", "execution.start and execution.cancel are host commands; the Run and Cancel buttons are in runtime.plan.proposed and runtime.plan.running"],

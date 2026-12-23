@@ -1687,3 +1687,364 @@ fn ac71_the_desktops_list_of_reasons_names_no_word_the_host_cannot_send_and_show
         }
     }
 }
+
+// ============================ V3-2 (IKE-351): what each agent runs now ============================
+
+/// A lần chạy written by SQL on a Task of its own: started at `at`, and ended at `at` too when `observed` is an ended word.
+fn ran(r: &Rig, id: &str, agent: Option<&str>, observed: &str, at: &str) {
+    let c = r.t.store.conn_for_tests();
+    c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk-' || ?1, 't', 'p', '/', 'running', 'running', ?2, ?2)", [id, at]).unwrap();
+    let ended = matches!(observed, "exited" | "lost").then_some(at);
+    c.execute(
+        "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, ended_at, agent_id) VALUES (?1, 'tk-' || ?1, 1, 'run:' || ?1, 'running', ?2, ?3, ?4, ?5)",
+        rusqlite::params![id, observed, at, ended, agent],
+    )
+    .unwrap();
+}
+
+fn set(r: &Rig, table: &str, id: &str, column: &str, value: impl rusqlite::ToSql) {
+    let key = if table == "agent_defs" { "role_id" } else { "id" };
+    assert_eq!(r.t.store.conn_for_tests().execute(&format!("UPDATE {table} SET {column} = ?2 WHERE {key} = ?1"), rusqlite::params![id, value]).unwrap(), 1);
+}
+
+fn forget_runs(r: &Rig) {
+    r.t.store.conn_for_tests().execute_batch("DELETE FROM executions; DELETE FROM tasks;").unwrap();
+}
+
+fn activity(r: &Rig) -> Vec<AgentActivity> {
+    r.t.agent_activity(&r.desk).unwrap().agents
+}
+
+fn of(r: &Rig, role: &str) -> AgentActivity {
+    activity(r).into_iter().find(|a| a.role == role).unwrap_or_else(|| panic!("no entry of {role}"))
+}
+
+fn last(ended_at: &str, outcome: Option<AgentLastOutcome>) -> Option<AgentLast> {
+    Some(AgentLast { ended_at: ended_at.into(), outcome })
+}
+
+/// (AC41, AC42, AC50)
+#[test]
+fn every_definition_record_has_one_activity_entry_and_a_role_without_one_has_none() {
+    let r = rig("act-entries");
+    for id in ["po", "old", "bad", "bare"] {
+        r.t.role_save(&Role { id: id.into(), name: id.into(), instruction: "x".into(), ..Default::default() }).unwrap();
+    }
+    save_def(&r, "dev");
+    live(&r, "qa");
+    live(&r, "po");
+    move_to(&r, "po", AgentState::Paused).unwrap();
+    save_def(&r, "old");
+    set(&r, "agent_defs", "old", "state", "terminated");
+    r.t.store.conn_for_tests().execute("DELETE FROM wf_roles WHERE id = 'old'", []).unwrap();
+    save_def(&r, "bad");
+    set(&r, "agent_defs", "bad", "enforced", "not json");
+    set(&r, "agent_defs", "bad", "state", "sleeping");
+
+    let idle = |role: &str| AgentActivity { role: role.into(), now: AgentNowWord::Idle, going: vec![], last: None };
+    assert_eq!(activity(&r), ["dev", "qa", "po", "old", "bad"].map(idle), "oldest record first, every state, and no `bare`");
+
+    ran(&r, "ex-1", Some("bad"), "exited", "2026-12-23T01:00:00Z");
+    ran(&r, "ex-2", Some("bad"), "running", "2026-12-23T02:00:00Z");
+    let bad = of(&r, "bad");
+    assert_eq!((bad.now, bad.going.len(), bad.last), (AgentNowWord::Running, 1, last("2026-12-23T01:00:00Z", None)), "a definition that does not parse");
+}
+
+/// (AC43)
+#[test]
+fn the_word_of_an_agent_is_the_strongest_of_its_going_lan_chay() {
+    use AgentNowWord::{Running, Starting, Waiting};
+    let r = rig("act-word");
+    save_def(&r, "dev");
+    type Run = (&'static str, Option<&'static str>, AgentNowWord);
+    let table: [&[Run]; 10] = [
+        &[("starting", None, Starting)],
+        &[("starting", Some("waiting"), Starting)],
+        &[("running", None, Running)],
+        &[("running", Some("running"), Running)],
+        &[("running", Some("idle"), Running)],
+        &[("running", Some("napping"), Running)],
+        &[("running", Some("waiting"), Waiting)],
+        &[("starting", None, Starting), ("running", None, Running)],
+        &[("running", None, Running), ("running", Some("waiting"), Waiting), ("starting", None, Starting)],
+        &[("starting", None, Starting), ("running", Some("waiting"), Waiting)],
+    ];
+    for runs in table {
+        forget_runs(&r);
+        for (i, (observed, phase, _)) in runs.iter().enumerate() {
+            let id = format!("ex-{i}");
+            ran(&r, &id, Some("dev"), observed, &format!("2026-12-23T0{i}:00:00Z"));
+            set(&r, "executions", &id, "run_phase", phase);
+        }
+        let dev = of(&r, "dev");
+        assert_eq!(dev.going.iter().map(|g| g.state).collect::<Vec<_>>(), runs.iter().map(|x| x.2).collect::<Vec<_>>(), "{runs:?}");
+        assert_eq!(dev.now, runs.iter().map(|x| x.2).max().unwrap(), "{runs:?}");
+    }
+    assert!(Starting < Running && Running < Waiting && Waiting < AgentNowWord::Unreadable && AgentNowWord::Idle < Starting);
+}
+
+/// (AC44, AC46, AC49)
+#[test]
+fn each_going_lan_chay_is_listed_oldest_first_with_its_ids_and_one_without_an_agent_is_in_no_entry() {
+    let r = rig("act-going");
+    save_def(&r, "dev");
+    save_def(&r, "qa");
+    // made newest first: the order is that of the start times
+    ran(&r, "ex-new", Some("dev"), "running", "2026-12-23T03:00:00Z");
+    ran(&r, "ex-old", Some("dev"), "starting", "2026-12-23T01:00:00Z");
+    set(&r, "tasks", "tk-ex-new", "run_id", "wr-1");
+    ran(&r, "ex-ended", Some("dev"), "exited", "2026-12-23T04:00:00Z");
+    ran(&r, "ex-none", None, "running", "2026-12-23T02:00:00Z");
+    ran(&r, "ex-ghost", Some("ghost"), "running", "2026-12-23T02:00:00Z");
+    let dev = AgentActivity {
+        role: "dev".into(),
+        now: AgentNowWord::Running,
+        going: vec![
+            AgentGoing { execution: "ex-old".into(), task: "tk-ex-old".into(), run: None, started_at: "2026-12-23T01:00:00Z".into(), state: AgentNowWord::Starting },
+            AgentGoing { execution: "ex-new".into(), task: "tk-ex-new".into(), run: Some("wr-1".into()), started_at: "2026-12-23T03:00:00Z".into(), state: AgentNowWord::Running },
+        ],
+        last: last("2026-12-23T04:00:00Z", None),
+    };
+    assert_eq!(activity(&r), [dev, AgentActivity { role: "qa".into(), now: AgentNowWord::Idle, going: vec![], last: None }]);
+}
+
+/// (AC45)
+#[test]
+fn the_last_result_is_that_of_the_lan_chay_that_ended_latest_with_its_outcome() {
+    use AgentLastOutcome::{Cancelled, Failed, LimitReached, Lost, Succeeded};
+    let r = rig("act-last");
+    save_def(&r, "dev");
+    for (observed, outcome, want) in [
+        ("exited", Some("succeeded"), Some(Succeeded)),
+        ("exited", Some("failed"), Some(Failed)),
+        ("exited", Some("cancelled"), Some(Cancelled)),
+        ("exited", Some("limit_reached"), Some(LimitReached)),
+        ("lost", Some("succeeded"), Some(Lost)),
+        ("lost", None, Some(Lost)),
+        ("exited", None, None),
+        ("exited", Some("melted"), None),
+    ] {
+        forget_runs(&r);
+        ran(&r, "ex-1", Some("dev"), observed, "2026-12-23T01:00:00Z");
+        set(&r, "executions", "ex-1", "outcome", outcome);
+        assert_eq!(of(&r, "dev").last, last("2026-12-23T01:00:00Z", want), "{observed} {outcome:?}");
+    }
+    forget_runs(&r);
+    // the row made first ended last
+    ran(&r, "ex-1", Some("dev"), "exited", "2026-12-23T05:00:00Z");
+    ran(&r, "ex-2", Some("dev"), "exited", "2026-12-23T03:00:00Z");
+    set(&r, "executions", "ex-1", "outcome", "failed");
+    assert_eq!(of(&r, "dev").last, last("2026-12-23T05:00:00Z", Some(Failed)));
+    // one with no end time is passed over
+    ran(&r, "ex-3", Some("dev"), "exited", "2026-12-23T09:00:00Z");
+    set(&r, "executions", "ex-3", "ended_at", None::<String>);
+    assert_eq!(of(&r, "dev").last, last("2026-12-23T05:00:00Z", Some(Failed)));
+    // the same end time: the newer row
+    ran(&r, "ex-4", Some("dev"), "exited", "2026-12-23T05:00:00Z");
+    set(&r, "executions", "ex-4", "outcome", "succeeded");
+    assert_eq!(of(&r, "dev").last, last("2026-12-23T05:00:00Z", Some(Succeeded)));
+}
+
+/// (AC47)
+#[test]
+fn after_a_restart_of_the_host_a_lan_chay_that_was_going_is_the_last_result_lost() {
+    let r = rig("act-restart");
+    save_def(&r, "dev");
+    ran(&r, "ex-1", Some("dev"), "running", "2026-12-23T01:00:00Z");
+    assert_eq!(of(&r, "dev").now, AgentNowWord::Running);
+    assert_eq!(r.t.reconcile(), 1);
+    let dev = of(&r, "dev");
+    assert_eq!((dev.now, dev.going, dev.last.and_then(|l| l.outcome)), (AgentNowWord::Idle, vec![], Some(AgentLastOutcome::Lost)));
+}
+
+/// (AC44, AC49): a real step of a workflow, going, ended, then its run deleted.
+#[test]
+fn a_workflow_step_is_seen_going_then_ended_and_leaves_no_last_result_once_its_run_is_deleted() {
+    let (r, _, hold) = rig_rec("act-step");
+    live(&r, "dev");
+    flow(&r, "w", &[&[("dev", "HOLD-ME")]]);
+    let run = begin(&r, "w").unwrap().id;
+    let task = step_task(&r, &run, "p00");
+    let execution = execution_of(&r, &task.id);
+    waiting("the run to be running", || of(&r, "dev").now == AgentNowWord::Running);
+    let going = of(&r, "dev").going;
+    assert_eq!(going, [AgentGoing { execution: execution.id, task: task.id, run: Some(run.clone()), started_at: execution.started_at, state: AgentNowWord::Running }]);
+    release(&hold);
+    finished(&r, &run);
+    waiting("the lần chạy to end", || of(&r, "dev").going.is_empty());
+    let dev = of(&r, "dev");
+    assert_eq!((dev.now, dev.last.and_then(|l| l.outcome)), (AgentNowWord::Idle, Some(AgentLastOutcome::Succeeded)));
+    r.t.wfrun_delete(&run).unwrap();
+    assert_eq!(of(&r, "dev"), AgentActivity { role: "dev".into(), now: AgentNowWord::Idle, going: vec![], last: None });
+}
+
+/// (AC48)
+#[test]
+fn the_last_result_is_looked_for_in_the_newest_500_lan_chay_and_a_going_one_is_listed_at_any_age() {
+    let r = rig("act-500");
+    save_def(&r, "dev");
+    save_def(&r, "qa");
+    ran(&r, "ex-going", Some("qa"), "running", "2026-12-23T00:00:00Z");
+    ran(&r, "ex-dev", Some("dev"), "exited", "2026-12-23T01:00:00Z");
+    // 499 newer ones with no agent: `ex-dev` is the 500th newest
+    r.t.store
+        .conn_for_tests()
+        .execute(
+            "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, ended_at) \
+             WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 500) SELECT 'ex-' || i, 'tk-ex-dev', i, 'run:' || i, 'running', 'exited', 'x', 'x' FROM n",
+            [],
+        )
+        .unwrap();
+    assert_eq!(of(&r, "dev").last, last("2026-12-23T01:00:00Z", None), "the 500th newest is looked at");
+    ran(&r, "ex-501", None, "exited", "2026-12-23T02:00:00Z");
+    assert_eq!(of(&r, "dev").last, None, "the 501st is not");
+    assert_eq!((of(&r, "qa").now, of(&r, "qa").going.len()), (AgentNowWord::Running, 1), "a going one older than all of them");
+}
+
+/// (AC51)
+#[test]
+fn a_state_word_the_host_does_not_know_makes_the_agent_unreadable_and_never_idle() {
+    let r = rig("act-unknown");
+    save_def(&r, "dev");
+    save_def(&r, "qa");
+    ran(&r, "ex-1", Some("qa"), "running", "2026-12-23T01:00:00Z");
+    ran(&r, "ex-2", Some("dev"), "exited", "2026-12-23T01:00:00Z");
+    ran(&r, "ex-3", Some("dev"), "hibernating", "2026-12-23T02:00:00Z");
+    let (dev, qa) = (of(&r, "dev"), of(&r, "qa"));
+    assert_eq!((dev.now, dev.going.len(), dev.going.first().map(|g| g.state)), (AgentNowWord::Unreadable, 1, Some(AgentNowWord::Unreadable)), "alone");
+    assert_eq!(dev.last, last("2026-12-23T01:00:00Z", None), "the last result is still answered");
+    ran(&r, "ex-4", Some("dev"), "running", "2026-12-23T03:00:00Z");
+    set(&r, "executions", "ex-4", "run_phase", "waiting");
+    assert_eq!(of(&r, "dev").now, AgentNowWord::Unreadable, "it wins over waiting");
+    assert_eq!(of(&r, "qa"), qa, "the other entries are as without it");
+}
+
+/// (AC52)
+#[test]
+fn a_store_that_cannot_be_read_is_an_error_and_never_an_empty_or_idle_list() {
+    let r = rig("act-broken");
+    save_def(&r, "dev");
+    ran(&r, "ex-1", Some("dev"), "running", "2026-12-23T01:00:00Z");
+    let sql = |s: &str| r.t.store.conn_for_tests().execute_batch(s).unwrap();
+    for table in ["agent_defs", "executions", "tasks"] {
+        sql(&format!("ALTER TABLE {table} RENAME TO gone"));
+        assert_eq!(r.t.agent_activity(&r.desk).map_err(|e| e.code), Err(ErrorCode::Internal), "{table}");
+        sql(&format!("ALTER TABLE gone RENAME TO {table}"));
+    }
+    // a value that is not text where the state word is
+    sql("UPDATE executions SET observed = x'00ff'");
+    assert_eq!(r.t.agent_activity(&r.desk).map_err(|e| e.code), Err(ErrorCode::Internal));
+}
+
+/// (AC53)
+#[test]
+fn the_activity_answer_holds_no_text_folder_or_cost_of_a_run() {
+    let r = rig("act-secret");
+    save_def(&r, "dev");
+    set(&r, "agent_defs", "dev", "stored", r#"{"memory":"CANARY-note"}"#);
+    for (id, observed) in [("ex-1", "running"), ("ex-2", "exited")] {
+        ran(&r, id, Some("dev"), observed, "2026-12-23T01:00:00Z");
+        for column in ["title", "prompt", "cwd", "repo"] {
+            set(&r, "tasks", &format!("tk-{id}"), column, format!("CANARY-{column}"));
+        }
+        for column in ["result", "failure", "denied", "runtime_session", "claude_session", "limit_kind"] {
+            set(&r, "executions", id, column, format!("CANARY-{column}"));
+        }
+        set(&r, "executions", id, "cost_usd", 4242.4242);
+        set(&r, "executions", id, "session", format!("CANARY-session-{id}"));
+    }
+    let answer = serde_json::to_string(&r.t.agent_activity(&r.desk).unwrap()).unwrap();
+    assert!(answer.contains("ex-1") && answer.contains("2026-12-23T01:00:00Z"), "the runs are in it: {answer}");
+    assert!(!answer.contains("CANARY") && !answer.contains("4242"), "{answer}");
+}
+
+/// (AC54)
+#[test]
+fn reading_the_activity_writes_no_event_no_audit_row_and_changes_no_row() {
+    let r = rig("act-reads");
+    live(&r, "dev");
+    ran(&r, "ex-1", Some("dev"), "running", "2026-12-23T01:00:00Z");
+    ran(&r, "ex-2", Some("dev"), "hibernating", "2026-12-23T01:00:00Z");
+    let now = || (r.log.tail(0, 5000).len(), r.t.store.audit_rows().unwrap().len(), r.t.store.conn_for_tests().total_changes());
+    let before = now();
+    activity(&r);
+    assert_eq!(now(), before);
+}
+
+/// (AC55): the method, behind the role table.
+#[test]
+fn only_an_accepted_desktop_is_answered_the_activity() {
+    let r = rig("act-who");
+    save_def(&r, "dev");
+    for by in [ItemDecider::raw("desktop", &"0".repeat(64)), ItemDecider::raw("rule", "x"), ItemDecider::raw("", "")] {
+        assert_eq!(r.t.agent_activity(&by).map_err(|e| e.code), Err(ErrorCode::Forbidden), "{} {}", by.by(), by.id());
+    }
+}
+
+/// (AC66 a)
+#[test]
+fn the_activity_read_runs_as_many_statements_for_96_records_as_for_1() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    thread_local! { static SEEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) } }
+    fn count_one(e: TraceEvent<'_>) {
+        if let TraceEvent::Stmt(..) = e {
+            SEEN.with(|n| n.set(n.get() + 1));
+        }
+    }
+    let r = rig("act-statements");
+    let add = |i: usize| {
+        let c = r.t.store.conn_for_tests();
+        c.execute("INSERT INTO agent_defs (role_id, version, state, enforced, stored, created_at, updated_at) VALUES (?1, 1, 'draft', '{}', '{}', 'x', 'x')", [format!("a{i}")]).unwrap();
+        drop(c);
+        ran(&r, &format!("ex-{i}-a"), Some(&format!("a{i}")), "running", "2026-12-23T01:00:00Z");
+        ran(&r, &format!("ex-{i}-b"), Some(&format!("a{i}")), "exited", "2026-12-23T01:00:00Z");
+    };
+    let statements = |records: usize| {
+        r.t.store.conn_for_tests().trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(count_one));
+        SEEN.with(|n| n.set(0));
+        assert_eq!(r.t.store.agent_activity().unwrap().len(), records);
+        let seen = SEEN.with(|n| n.get());
+        r.t.store.conn_for_tests().trace_v2(TraceEventCodes::empty(), None);
+        seen
+    };
+    add(0);
+    let one = statements(1);
+    (1..96).for_each(add);
+    assert_eq!((statements(96), one > 0), (one, true));
+}
+
+/// (AC66 b): a search for `agent_id` in every row walks every result; the read must not. No fixed time bound: the two are timed side by side.
+#[test]
+fn the_activity_read_does_not_walk_every_result_of_the_history() {
+    let r = rig("act-cost");
+    save_def(&r, "dev");
+    let making = Instant::now();
+    {
+        let c = r.t.store.conn_for_tests();
+        c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk', 't', 'p', '/', 'running', 'exited', 'x', 'x')", []).unwrap();
+        c.execute(
+            "INSERT INTO executions (id, task_id, attempt, session, desired, observed, started_at, ended_at, result, outcome, agent_id) \
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
+             SELECT 'ex-' || i, 'tk', i, 'run:' || i, 'running', 'exited', 'x', 'x', hex(zeroblob(8192)), 'succeeded', 'dev' FROM n",
+            [],
+        )
+        .unwrap();
+    }
+    // turn about, so both see the same load of the machine: the best of three of each
+    let timed = |f: &dyn Fn()| {
+        let at = Instant::now();
+        f();
+        at.elapsed()
+    };
+    let making = making.elapsed();
+    let (mut read, mut walk) = (Duration::MAX, Duration::MAX);
+    for _ in 0..3 {
+        read = read.min(timed(&|| assert_eq!(r.t.store.agent_activity().unwrap()[0].last.as_ref().and_then(|l| l.outcome), Some(AgentLastOutcome::Succeeded))));
+        walk = walk.min(timed(&|| {
+            let n: i64 = r.t.store.conn_for_tests().query_row("SELECT COUNT(*) FROM executions WHERE agent_id = 'nobody'", [], |x| x.get(0)).unwrap();
+            assert_eq!(n, 0);
+        }));
+    }
+    println!("activity read {read:?}, full walk {walk:?}, store made in {making:?}");
+    assert!(read * 2 < walk, "activity read {read:?}, full walk {walk:?}");
+}

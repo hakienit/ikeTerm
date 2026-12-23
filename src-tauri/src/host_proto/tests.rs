@@ -1953,3 +1953,30 @@ fn the_language_is_one_command_with_one_word() {
     assert_eq!(serde_json::to_value(&cmd).unwrap(), wire);
     assert!(serde_json::from_value::<Command>(serde_json::json!({ "cmd": "language.set", "args": {} })).is_err());
 }
+
+/// V3-2: `agent.activity` and its answer on the wire; an optional key is absent when unset, a key a later host adds is passed over, the cap is one
+/// name and `PROTO` stays 1.
+#[test]
+fn the_agent_activity_command_and_answer_have_their_wire_shapes() {
+    assert_eq!((PROTO, CAP_AGENT_ACTIVITY), (1, "agent_activity"));
+    let c = Command::AgentActivity(Empty {});
+    assert_eq!((wire(&req(1, c.clone()))["cmd"].clone(), wire(&req(1, c.clone()))["args"].clone()), (json!("agent.activity"), json!({})));
+    roundtrip(req(1, c));
+    let full = AgentActivityOk {
+        agents: vec![AgentActivity {
+            role: "dev".into(),
+            now: AgentNowWord::Waiting,
+            going: vec![AgentGoing { execution: "ex-1".into(), task: "tk-1".into(), run: Some("wr-1".into()), started_at: "a".into(), state: AgentNowWord::Waiting }],
+            last: Some(AgentLast { ended_at: "b".into(), outcome: Some(AgentLastOutcome::LimitReached) }),
+        }],
+    };
+    let shape = json!({ "agents": [{ "role": "dev", "now": "waiting", "going": [{ "execution": "ex-1", "task": "tk-1", "run": "wr-1", "startedAt": "a", "state": "waiting" }], "last": { "endedAt": "b", "outcome": "limit_reached" } }] });
+    assert_eq!(serde_json::to_value(&full).unwrap(), shape);
+    assert_eq!(serde_json::from_value::<AgentActivityOk>(shape).unwrap(), full);
+    let bare = json!({ "agents": [{ "role": "qa", "now": "idle", "going": [] }] });
+    assert_eq!(serde_json::to_value(serde_json::from_value::<AgentActivityOk>(bare.clone()).unwrap()).unwrap(), bare);
+    let later = json!({ "agents": [{ "role": "qa", "now": "idle", "going": [], "since": "x", "last": { "endedAt": "b", "note": 1 } }], "more": 1 });
+    assert_eq!(serde_json::from_value::<AgentActivityOk>(later).unwrap().agents[0].last, Some(AgentLast { ended_at: "b".into(), outcome: None }));
+    let words = |w: &[AgentNowWord]| w.iter().map(|w| w.as_str()).collect::<Vec<_>>();
+    assert_eq!(words(&[AgentNowWord::Idle, AgentNowWord::Starting, AgentNowWord::Running, AgentNowWord::Waiting, AgentNowWord::Unreadable]), ["idle", "starting", "running", "waiting", "unreadable"]);
+}

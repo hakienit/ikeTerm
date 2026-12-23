@@ -623,6 +623,10 @@ What stays open, accepted and for the security review to confirm:
 
 **D6. A new cap and a new command, not a new field of `agent_def.list`.** An older host would leave out the field and the Desktop could not tell "idle" from "not known"; the list also carries every definition's text, too much for a read every 10 s.
 
+**As built (2026-12-23).** Measured on the owner's Mac in a debug build with a warm cache, 96 records and 10,000 runs, for the whole call: 7 to 10 ms with 16 KiB results (a full walk of the results takes 40 to 51 ms), 13 to 15 ms with results of 3,800 characters, which fit the leaf page. The time grows with all history, to about 50 ms near 35,000 such runs (extrapolated): that is the point at which to take the index of D1. D1 is wrong in one detail: AC66 (b) stays green when the two conditions are swapped, so it holds the cost of the read and not their order. A state, phase or outcome that is not text at all makes the whole read fail with `internal`.
+
+The security review of commit 1 found that `path_ok` let some Windows spellings of a network path through to `canonicalize`, so the share was touched before the refusal. It now also asks `git::hardened::is_local_path`. A local link or a mapped drive that leads to a share is still touched once.
+
 **Contract: wire**
 
 - Cap `agent_activity` (`CAP_AGENT_ACTIVITY`), listed always, after `item_assignee` and before `language`, which stays last. `PROTO` stays 1.
