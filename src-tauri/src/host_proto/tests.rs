@@ -1980,3 +1980,29 @@ fn the_agent_activity_command_and_answer_have_their_wire_shapes() {
     let words = |w: &[AgentNowWord]| w.iter().map(|w| w.as_str()).collect::<Vec<_>>();
     assert_eq!(words(&[AgentNowWord::Idle, AgentNowWord::Starting, AgentNowWord::Running, AgentNowWord::Waiting, AgentNowWord::Unreadable]), ["idle", "starting", "running", "waiting", "unreadable"]);
 }
+
+/// V3-4: the two commands of the limit of runs under their wire names, `null` clears it, and `place.list` leaves out what it does not have. `PROTO`
+/// stays 1.
+#[test]
+fn the_place_commands_and_their_answer_have_their_wire_shapes() {
+    assert_eq!((PROTO, CAP_PLACES), (1, "places"));
+    for (c, shape) in [
+        (Command::PlaceList(Empty {}), json!({ "cmd": "place.list", "args": {} })),
+        (Command::PlaceLimit(PlaceLimit { limit: Some(2) }), json!({ "cmd": "place.limit", "args": { "limit": 2 } })),
+        (Command::PlaceLimit(PlaceLimit { limit: None }), json!({ "cmd": "place.limit", "args": { "limit": null } })),
+    ] {
+        let sent = wire(&req(1, c.clone()));
+        assert_eq!(json!({ "cmd": sent["cmd"], "args": sent["args"] }), shape);
+        roundtrip(req(1, c));
+    }
+    for bad in [json!({}), json!({ "limit": -1 }), json!({ "limit": 1.5 }), json!({ "limit": "3" }), json!({ "limit": 4294967297u64 })] {
+        assert_eq!(serde_json::from_value::<PlaceLimit>(bad.clone()).unwrap().limit, Some(0), "{bad}");
+    }
+    // a newer Desktop says it can wait: this host passes over it and answers as if it had not
+    assert_eq!(serde_json::from_value::<ExecutionStart>(json!({ "task": "tk-1", "canWait": true })).unwrap().task, "tk-1");
+    let full = PlacesOk { limit: Some(2), going: 2, waiting: vec![PlaceWaiting { task: "tk-1".into(), run: Some("wr-1".into()), asked_at: "a".into(), ..Default::default() }, PlaceWaiting { task: "tk-2".into(), plan: Some("pl-1".into()), asked_at: "b".into(), ..Default::default() }], removed: vec![] };
+    let shape = json!({ "limit": 2, "going": 2, "waiting": [{ "task": "tk-1", "run": "wr-1", "askedAt": "a" }, { "task": "tk-2", "plan": "pl-1", "askedAt": "b" }], "removed": [] });
+    assert_eq!(serde_json::to_value(&full).unwrap(), shape);
+    assert_eq!(serde_json::from_value::<PlacesOk>(shape).unwrap(), full);
+    assert_eq!(serde_json::to_value(PlacesOk::default()).unwrap(), json!({ "going": 0, "waiting": [], "removed": [] }));
+}

@@ -52,7 +52,7 @@ All starts of work go through four functions (`wfrun_start_in`, `start_run`, `ga
 | Gate approved on a phone (a push gate too) | `phone:<name>` | `tasks.rs:552-556`, `push.rs:102` | fence, approve only | refused; a reject still works |
 | Bot chat call (question and answer) | `bot` | `phone.rs:451-457` | fence | refused; a call already in flight is not a run of the store and ends by its own time limit (3.4) |
 | Later stage or step of a run already going | the run's `decided_by` (`rule:<id>`, `extension:<id>`, `phone:<name>`, ...) | `engine.rs:1062` -> `start_run`, `tasks.rs:328-330`, `:675` | fence | the run was ended at the stop (3.4), so no stage of it starts; a run decided by `desktop` or `plan:` keeps going and starts its stages |
-| Plan step | `plan:<id>` | `orchestrator.rs:417` -> `tasks.rs:411` | counts as by hand (`sandbox.rs:382`) | allowed |
+| Plan step | `plan:<id>` | `orchestrator.rs:417` -> `tasks.rs:411` (since V3-4, IKE-379: `start_run`, so that a step can wait for a place) | counts as by hand (`sandbox.rs:382`) | allowed |
 | API token | none | `api.rs:386` files a request; only a proven Desktop approves it (`api.rs:481-510`, `by` = `desktop`, `origin` = `api:<name>`) | n/a | **not an automatic start**: a click at the Desktop |
 | Approval in a queue (`monitor:`, `phone-web:`, `api:`, `agent:`) at the Desktop | `desktop` | `api.rs:481-534` | none | allowed (a person decided) |
 | By hand at the Desktop: `execution.start`, `wfrun.start`, with a Việc, `wfrun.resume`, `plan.decide`, `monitor.run` | `desktop` | `server.rs:460`, `:521-525`, `:545`, `:487`, `:566`; all `Need::Desktop`, `roles.rs:32-127` | none | allowed always (the parent: "may not change who may start work by hand") |

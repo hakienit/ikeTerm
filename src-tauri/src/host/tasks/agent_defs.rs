@@ -260,11 +260,26 @@ impl Refusal {
 pub(super) struct StartError {
     pub body: ErrorBody,
     pub def: Option<Reason>,
+    /// The start was not refused for good: a step waits, a sub-task's approval waits for a decision again (V3-4). Never told from the text.
+    pub hold: Option<Hold>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Hold {
+    /// Every place for a headless run is taken, or an older start waits for the free one.
+    NoPlace,
+}
+
+impl StartError {
+    pub(super) fn no_place(limit: u32) -> StartError {
+        let message = crate::lang::tr(format!("host đang chạy đủ {limit} lần chạy"), format!("the host already runs {limit} runs, its limit"));
+        StartError { body: ErrorBody { code: ErrorCode::Exists, message, host_proto: None }, def: None, hold: Some(Hold::NoPlace) }
+    }
 }
 
 impl From<ErrorBody> for StartError {
     fn from(body: ErrorBody) -> StartError {
-        StartError { body, def: None }
+        StartError { body, def: None, hold: None }
     }
 }
 
@@ -644,7 +659,7 @@ impl Tasks {
     /// Every start refusal goes through here: the event, and the error with the fixed text and the reason a column rule or a queue reads.
     pub(super) fn def_refusal(&self, r: &Refusal, workflow: &str, by: &str) -> StartError {
         self.refusal_event(r, workflow, by);
-        StartError { body: r.body(), def: Some(r.reason) }
+        StartError { body: r.body(), def: Some(r.reason), hold: None }
     }
 
     /// `agent.activity` (V3-2): what each definition runs now and how its last lần chạy ended. A read: no event, no audit row, and a store that

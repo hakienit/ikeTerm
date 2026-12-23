@@ -34,6 +34,9 @@ mod phone;
 mod phone_gateway;
 mod phone_ops;
 mod phone_web;
+mod places;
+#[cfg(test)]
+mod places_tests;
 mod push;
 mod reactions;
 mod review;
@@ -90,6 +93,8 @@ pub struct Tasks {
     offers: Mutex<HashMap<String, subtask::Offer>>,
     /// One pass of the orchestrator over a Plan at a time (see `orchestrator.rs`; taken before `starting`).
     sched: Mutex<()>,
+    /// The starts that wait for a place (V3-4, `places.rs`).
+    places: places::Places,
     /// How the steps of each Plan that was approved run. Only memory.
     plan_runs: Mutex<HashMap<String, PlanRun>>,
     /// How the steps of each workflow run go, and the workflow as it was when the run began. Only memory (see `engine.rs`).
@@ -236,7 +241,7 @@ impl Tasks {
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
         let audit = super::audit::Keeper::new(store.dir(), log.host_uid());
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), places: Default::default(), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -762,12 +767,19 @@ impl Tasks {
             Some(pin) if purpose == Purpose::Plain && pin.def.is_some() => Some((pin, self.audit_signer(crate::host::audit::Class::Refused)?)),
             _ => None,
         };
+        // the place (V3-4), after every refusal there is: a start that would be refused today is refused with today's words, and only a run that
+        // would be made waits or takes one. A terminal or an interactive run is not counted.
+        if mode == RunMode::Headless {
+            self.place_take(&task)?;
+        }
+        // its entry is gone whether or not the run gets made (the insert can fail): what waits behind is asked for when this returns
+        let _behind = (mode == RunMode::Headless).then(|| self.places_when_done());
         let e = match self.store.execution_create_as(&task.id, terminal.as_ref().map_or("", |t| t.0.as_str()), runtime, mode, Self::run_decider(&task), def, checked.as_ref().map(|(p, s)| (*p, s))) {
             Ok(e) => e,
             Err(m) if m == crate::host::store::DEF_CHANGED => {
                 let r = Refusal::changed(agent.map(|p| p.role.as_str()));
                 self.refusal_event(&r, "", Self::run_decider(&task).unwrap_or(""));
-                return Err(StartError { body: r.body(), def: Some(Reason::Changed) });
+                return Err(StartError { body: r.body(), def: Some(Reason::Changed), hold: None });
             }
             Err(m) => return Err(from_store(m).into()),
         };
@@ -1108,6 +1120,8 @@ impl Tasks {
         if !self.store.execution_update(id, patch).map_err(from_store)? {
             return Err(err(ErrorCode::NotFound, format!("no execution {id}")));
         }
+        // a place came free (V3-4)
+        let _freed = matches!(patch.observed, Some(ExecutionObserved::Exited | ExecutionObserved::Lost)).then(|| self.places_when_done());
         let e = self.execution(id)?;
         let task = self.task(&e.task_id)?;
         self.announce_with(kind, &task, Some(&e), extra);

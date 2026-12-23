@@ -962,7 +962,7 @@ fn the_word_of_a_card_comes_from_the_typed_reason_for_each_cause() {
     for (reason, word) in table {
         assert_eq!(reason.card(), word, "{reason:?}");
         // the text is the Role's own and plain: only the reason decides
-        let e = StartError { body: err(ErrorCode::InvalidArgs, "the agent of qa is paused"), def: Some(reason) };
+        let e = StartError { body: err(ErrorCode::InvalidArgs, "the agent of qa is paused"), def: Some(reason), hold: None };
         match (stop_of(&e), word) {
             (Stop::Refuse(got), Some(want)) => assert_eq!(got, want, "{reason:?}"),
             (Stop::Refuse(got), None) => assert_eq!(got, "failed", "{reason:?}: a changed one stays failed"),

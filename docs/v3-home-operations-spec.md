@@ -1149,7 +1149,7 @@ The limit:
 - **AC102.** With limit N, starts after it was set never make more than N go at once, also with 2N starts from several threads at the same moment.
 - **AC103.** A limit below what is going stops nothing; no new lần chạy starts until fewer than the limit go.
 - **AC104.** When a lần chạy ends, or the limit is raised or cleared, what waits gets the free places with no action by the owner.
-- **AC105.** Places are given in the order the starts asked, steps and requests together; a new start takes no place while an older one waits for it. A Plan or run waits with one step at a time: its next step asks when the one before has its place. A step that stops asking (its run was paused by the kill switch, failed or was cancelled) loses its turn and holds back nothing.
+- **AC105.** Places are given in the order the starts asked, steps and requests together; a new start takes no place while an older one waits for it. A Plan or run waits with one step at a time: its next step asks when the one before has its place. A step that stops asking (its run was paused by the kill switch, failed or was cancelled) loses its turn and holds back nothing. A step whose own run or Plan cannot be read, or holds a step whose end is not taken in yet, is passed over: it keeps its turn, and a later start may take the place meanwhile (code review of commit 1, 2026-12-23).
 
 Steps of a Plan and of a lần chạy quy trình:
 
@@ -1518,6 +1518,17 @@ One rust-engineer: both commits touch `host/tasks.rs`, `store.rs` and `pty_host.
 - `canWait`, `place.cancel`, the waiting answer, `must_fence`, `Hold::Off` and `Hold::Later` are not in this commit. A sub-task with no place goes back to `pending`, and that is final (AC114). `place.limit` logs who set it (AC100).
 - AC102 and AC132 use fake runs that wait for the test, and count the store at every start, not the clock. AC105: limit 1, one going, then a step of run A, a step of Plan B and a new start, ended one by one.
 - The step test opens a store of 37 steps with rows (skill `host-store-step`): they stay, and a host of 37 steps refuses the store after it. R2 does the same with 38 and 39.
+
+**As built in commit 1 (2026-12-23), binding for R2 where it differs from the text above:**
+
+- D3: the line is woken after the Task has followed its ended lần chạy, not right after the store write; otherwise a pass reads a step that failed as one that goes.
+- D2: an entry leaves the line when its start takes the place, not when the lần chạy is made. A failed insert wakes the line.
+- D2: `passed` is there already, in memory only and not in `place.list`. It is set when the run or Plan cannot be read, or holds a `running` step whose lần chạy has ended and is not taken in yet (`step_unread`). A start takes a place when every entry ahead of it is `passed`. No timer yet: the 60 s retry comes with R2.
+- An owner's start that is refused although a place is free wakes the line.
+- There is no `place_drop`: `cancel_task` kicks the run or Plan, whose pass drops the entry. R2 removes a request's row and entry itself, before the early return of `cancel_task` for a succeeded Task (AC121).
+- `host_place_limit` with no `limit` is refused with Tauri's plain string; only an explicit `null` clears the limit.
+- For V3-5: `HostStatus.places: boolean | null`; `host_place_list({ hostId? })` answers `{ limit?, going, waiting: { task, request?, run?, plan?, askedAt }[], removed: [] }`; `host_place_limit({ hostId?, limit: number | null })`.
+- Step 38 is fixed from here on; a change of a table goes into step 39. With no limit set the old window of a sibling started after a failure stays: IKE-380.
 
 **R2. Commit 2: requests.** Owner `rust-engineer`, after S1 has passed commit 1. Tier: critical. Security flag: **yes**. Covers AC109, AC111 to AC113, AC115 to AC119, AC121 to AC125, AC133, AC134, and the rest of AC120, AC127 to AC130 and AC132.
 

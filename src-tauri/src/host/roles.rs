@@ -141,6 +141,9 @@ pub fn need(cmd: &Command) -> Need {
         // V2-1: agent definitions, every one the proven Desktop's (the list too: a definition holds the owner's text)
         | Command::AgentDefList(_)
         | Command::AgentActivity(_)
+        // V3-4: the limit of runs and what waits for a place
+        | Command::PlaceList(_)
+        | Command::PlaceLimit(_)
         | Command::AgentDefSave(_)
         | Command::AgentDefMove(_)
         // V2-3: Đội and departments, every one the proven Desktop's (the lists too: a record holds the owner's text)
@@ -298,6 +301,18 @@ mod tests {
             assert_eq!(refusal(&Role::Desktop, c), None);
         }
         assert_eq!((need(&get), need(&stop), need(&rearm)), (Need::Read, Need::Stop, Need::Desktop));
+    }
+
+    /// V3-4 (AC127): the limit of runs and what waits are the proven Desktop's alone.
+    #[test]
+    fn the_place_commands_are_the_desktops_only() {
+        for c in [cmd(serde_json::json!({ "cmd": "place.list", "args": {} })), cmd(serde_json::json!({ "cmd": "place.limit", "args": { "limit": 2 } }))] {
+            assert_eq!(need(&c), Need::Desktop, "{c:?}");
+            assert_eq!(refusal(&Role::Desktop, &c), None);
+            assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));
+            assert_eq!(refusal(&Role::Read { unproven: false }, &c), Some(NEEDS_DESKTOP));
+            assert_eq!(refusal(&Role::Hook("ex-1".into()), &c), Some(HOOK_ONLY));
+        }
     }
 
     /// AC24 (IKE-306): `audit.list` and `audit.verify` are the proven Desktop's alone: a hook, an unproven Desktop and a read-only connection

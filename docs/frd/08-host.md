@@ -30,6 +30,7 @@ Trong phạm vi:
 - Cách dùng quy trình của phòng ban: ba lệnh `workflow_use.*`, thư mục đã duyệt chỉ để thu hẹp, bước kho 36 (FR-H16).
 - Người nhận có kiểu của Việc: khóa `assigneeTarget` của `item.create` và `item.edit` (agent, Đội hoặc cách dùng quy trình), năng lực `item_assignee`, bước kho 37 (FR-H17).
 - Agent đang chạy gì và các cờ của `host_status`: lệnh chỉ đọc `agent.activity`, năng lực `agent_activity` (FR-H19).
+- Giới hạn số lần chạy headless cùng lúc: lệnh `place.list` và `place.limit`, năng lực `places`, bước kho 38 (FR-H20).
 
 Ngoài phạm vi:
 
@@ -593,6 +594,19 @@ Spec: `docs/v3-home-operations-spec.md` mục 4B (AC41 đến AC67). `PROTO` v�
 - Câu trả lời không chứa tiêu đề, prompt, kết quả, lời báo lỗi, ghi chú, thư mục hay chi phí. Đọc không ghi gì.
 - `host_status` có thêm bốn cờ `teams`, `workflowUses`, `itemAssignee`, `agentActivity`: trống khi chưa có host, còn lại theo năng lực host nêu.
 - Lệnh Tauri `repo_id_of_folder` cho mã repo của một thư mục trên máy này, không hỏi host. Đường dẫn không hợp lệ, ở máy khác hoặc ngoài mọi repo thì không có mã và không nêu lý do.
+
+### FR-H20. Giới hạn số lần chạy cùng lúc (V3-4, IKE-379)
+
+Spec: `docs/v3-home-operations-spec.md` mục 4D (AC99 đến AC135). `PROTO` vẫn là 1; bước kho 38 nâng sàn. Chưa có màn hình: ô đặt giới hạn là V3-5.
+
+- Mặc định không có giới hạn: mọi lần chạy bắt đầu như trước.
+- `place.limit` đặt giới hạn từ 1 đến 64 cho một host, hoặc bỏ giới hạn. Giới hạn còn nguyên khi host khởi động lại. Giá trị khác trả `invalid_args`.
+- Giới hạn tính mọi lần chạy headless đang đi: của người dùng, của Plan, của quy trình và của Task con. Terminal và lần chạy tương tác không tính và không chờ. Đặt giới hạn thấp hơn số đang chạy không dừng gì.
+- Bước của Plan hay của quy trình chưa có chỗ thì ở nguyên trạng thái chờ, không có lần chạy và không báo lỗi. Có chỗ trống thì bước xin trước chạy trước. Bước mà lần chạy hay Plan của nó chưa đọc được thì tạm nhường, vẫn giữ lượt. Mỗi Plan và mỗi lần chạy quy trình có tối đa một bước đứng trong hàng.
+- Lệnh chạy của người dùng khi hết chỗ bị từ chối bằng `exists` và câu "host đang chạy đủ {n} lần chạy"; Task không đổi. Task con được duyệt khi hết chỗ thì đề xuất trở lại chờ duyệt.
+- Nút dừng khẩn làm bước đang chờ kết thúc như bước chưa chạy của lần chạy đó hôm nay; không gì bắt đầu sau khi dừng.
+- `place.list` trả giới hạn, số đang chạy và những gì đang chờ, chỉ bằng mã và giờ xin; không có tiêu đề, prompt hay thư mục.
+- Cả hai lệnh chỉ dành cho Desktop đã chứng minh, năng lực `places`. Đổi giới hạn được ghi sự kiện `place.limit` kèm dấu vân tay khóa của Desktop đã đổi.
 
 ## Giới hạn
 

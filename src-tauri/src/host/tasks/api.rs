@@ -521,9 +521,9 @@ impl Tasks {
                 let _ = self.log.append(None, "api.approved", json!({ "request": r.id, "made": id }));
                 self.api_request(&r.id)
             }
-            // refused as asked (the settings the user chose, a folder that is not there), or because of an agent's definition (a paused agent, a
-            // request over its ceiling): it waits again, to approve otherwise or reject. Only a person approves again, so nothing loops by itself.
-            Err(e) if e.code == ErrorCode::InvalidArgs || e.def.is_some() => {
+            // refused as asked (the settings the user chose, a folder that is not there), because of an agent's definition (a paused agent, a
+            // request over its ceiling), or with no place for its run (V3-4): it waits again, to approve otherwise or reject. Only a person approves again, so nothing loops by itself.
+            Err(e) if e.code == ErrorCode::InvalidArgs || e.def.is_some() || e.hold.is_some() => {
                 let _ = self.store.api_request_move(&r.id, "approved", "pending", None, Some(&e.message));
                 // its token was revoked meanwhile: the revoke rejected what waited then, and this must not wait after it
                 if self.store.request_owner_gone(&r.token_id) {

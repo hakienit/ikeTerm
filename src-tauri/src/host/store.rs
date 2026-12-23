@@ -12,6 +12,7 @@ mod audit;
 mod column_rules;
 mod item_view;
 mod items;
+pub(in crate::host) mod places;
 mod switch;
 pub(in crate::host) mod teams;
 pub(in crate::host) mod workflow_uses;
@@ -525,7 +526,12 @@ CREATE TABLE phone_web (
 // new columns, which makes them inputs of a link guard, and an older host's text-only edit would leave a typed value that disagrees with the text.
 "ALTER TABLE work_items ADD COLUMN assignee_kind TEXT;
  ALTER TABLE work_items ADD COLUMN assignee_id TEXT;
- INSERT INTO store_floor VALUES (37, 37);"];
+ INSERT INTO store_floor VALUES (37, 37);",
+// 38: the limit of headless runs on this host (V3-4, IKE-379, docs/v3-home-operations-spec.md 4D.9). One row, `max` NULL for none. It RAISES the
+// floor to 38: it is a ceiling a start is refused by, and an older host would ignore it.
+"CREATE TABLE run_limit (id INTEGER PRIMARY KEY CHECK (id = 1), max INTEGER);
+ INSERT INTO run_limit (id) VALUES (1);
+ INSERT INTO store_floor VALUES (38, 38);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -3736,6 +3742,29 @@ mod tests {
         for index in ["work_items_parent", "work_items_status", "tasks_work_item"] {
             assert_eq!(n(&format!("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = '{index}'")), 1, "{index}");
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_store_of_37_steps_keeps_its_rows_gets_no_limit_and_is_refused_by_the_older_host_after_it() {
+        let d = dir("run-limit");
+        {
+            let s = Store::open_steps(&d, &MIGRATIONS[..37]).unwrap();
+            s.task_create(&new_task("kept"), &Decider::desktop()).unwrap();
+        }
+        {
+            let s = Store::open(&d).unwrap();
+            assert_eq!(s.task_list(None, 10, None).unwrap().len(), 1);
+            assert_eq!(s.run_limit().unwrap(), None);
+            s.run_limit_set(Some(4)).unwrap();
+        }
+        assert_eq!(Store::open(&d).unwrap().run_limit().unwrap(), Some(4));
+        let floor: i64 = Connection::open(db_path(&d)).unwrap().query_row("SELECT floor FROM store_floor WHERE step = 38", [], |r| r.get(0)).unwrap();
+        assert_eq!(floor, 38);
+        let before = kept(&d);
+        let err = Store::open_steps(&d, &MIGRATIONS[..37]).err().expect("a host without the limit must not open it");
+        assert!(err.contains("newer"), "{err}");
+        assert_eq!(kept(&d), before, "and leaves it as it was");
         let _ = std::fs::remove_dir_all(&d);
     }
 

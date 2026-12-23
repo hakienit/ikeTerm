@@ -66,6 +66,8 @@ enum Launch {
     Started,
     /// Held at its own gate, or by a step it waits for: tried again when something changes.
     Waiting,
+    /// The host has no place for it (V3-4): it stays `pending` and no later step asks before it.
+    NoPlace,
     /// Not started and never will be: the reason.
     Skipped(String),
     Failed(String),
@@ -232,15 +234,23 @@ impl Tasks {
     /// One pass over a Plan. See the module.
     pub(super) fn schedule(&self, plan_id: &str) {
         let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        // before every return: a step of this Plan that waits for a place keeps its turn only if this pass asks for it again (V3-4)
+        let place = self.place_guard(places::Of::Plan(plan_id.to_string()));
         // A host that is going down leaves its Plans as they are: the next host fails them (`reconcile`).
         if self.host.is_stopping() {
             return;
         }
-        let Ok(plan) = self.plan_get(plan_id) else { return };
+        let plan = match self.plan_get(plan_id) {
+            Ok(plan) => plan,
+            Err(e) => return place.keep_unless_gone(&e),
+        };
         if !matches!(plan.state, PlanState::Approved | PlanState::Running) {
             return;
         }
-        let Ok(root) = self.task(&plan.task_id) else { return };
+        let root = match self.task(&plan.task_id) {
+            Ok(root) => root,
+            Err(e) => return place.keep_unless_gone(&e),
+        };
         let ctx = self.plan_runs.lock().unwrap().get(plan_id).cloned();
         let Some(ctx) = ctx else {
             // a Plan that was running when the host stopped: how its steps ran is gone, and it does not go on by itself
@@ -307,6 +317,7 @@ impl Tasks {
                         }
                     }
                     Launch::Waiting => {}
+                    Launch::NoPlace => break,
                     Launch::Skipped(why) => {
                         steps[i].state = StepState::Skipped;
                         self.set_step(&root, &plan, &steps[i].key.clone(), StepState::Skipped, Some(&why));
@@ -417,8 +428,10 @@ impl Tasks {
         }
         let mut start = ctx.start_for(&child.id);
         start.prompt = self.prompt_with_results(plan, step);
-        match self.start(&start) {
+        // the body of `start`, for the typed hold that `start` drops; the runtime of a Plan is never `terminal` (`decide_plan`)
+        match self.start_run(&start, &ctx.runtime, Purpose::Plain, None) {
             Ok(_) => Launch::Started,
+            Err(e) if e.hold.is_some() => Launch::NoPlace,
             // read what the gate says, not the error: a pending gate and a rejected one answer the same code
             Err(e) if e.code == ErrorCode::GateRequired => match own_gate(self).map(|g| g.state) {
                 Some(GateState::Rejected) => Launch::Skipped("the user rejected the gate of the step".into()),

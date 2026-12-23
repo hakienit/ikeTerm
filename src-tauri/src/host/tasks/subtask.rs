@@ -128,7 +128,8 @@ impl Tasks {
         if let Err(e) = self.start_run(&start, &runtime, Purpose::Plain, pin.as_ref()) {
             let _ = self.cancel_task(&task.id);
             // the agent changed between the check and the Execution (V2-2): the Task is cancelled and the request waits again
-            if e.def.is_some() {
+            // ...or there is no place (V3-4, AC114): a sub-task never waits, and its proposal is decided again
+            if e.def.is_some() || e.hold.is_some() {
                 return Err(e);
             }
             // the Task is made: asking again would make another, so the request ends failed

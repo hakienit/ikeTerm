@@ -1067,8 +1067,9 @@ mod tests {
             // V2-1 (AC36): the monitor rule's start calls `wfrun_start_in` itself, to pass the content it was approved on
             ("wfrun_start_in", at(&[("host/tasks/column_rules.rs", 1), ("host/tasks/engine.rs", 2), ("host/tasks/monitors.rs", 1)])),
             ("wfrun_start_item", at(&[("host/server.rs", 1)])),
-            ("start_run", at(&[("host/tasks.rs", 2), ("host/tasks/engine.rs", 1), ("host/tasks/subtask.rs", 1)])),
-            (".start", at(&[("host/server.rs", 1), ("host/tasks.rs", 1), ("host/tasks/orchestrator.rs", 1)])),
+            // V3-4: a Plan's step calls the body itself, for the typed hold
+            ("start_run", at(&[("host/tasks.rs", 2), ("host/tasks/engine.rs", 1), ("host/tasks/orchestrator.rs", 1), ("host/tasks/subtask.rs", 1)])),
+            (".start", at(&[("host/server.rs", 1), ("host/tasks.rs", 1)])),
             ("registry.start", at(&[("host/tasks.rs", 1)])),
             ("claude_reply", at(&[("host/tasks/phone.rs", 1)])),
             // V2-2 (AC55): a run of a Role with a definition is judged in one funnel, whatever starts it: the read of the start, the check against the

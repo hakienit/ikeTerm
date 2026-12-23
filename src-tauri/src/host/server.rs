@@ -354,6 +354,7 @@ impl Server {
                         CAP_WORKFLOW_USES.to_string(),
                         CAP_ITEM_ASSIGNEE.to_string(),
                         CAP_AGENT_ACTIVITY.to_string(),
+                        CAP_PLACES.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -502,6 +503,8 @@ impl Server {
                 None => return,
                 Some(r) => r,
             },
+            Command::PlaceList(_) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| t.place_list()))),
+            Command::PlaceLimit(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| Self::item_decider(key)).and_then(|d| t.place_limit(a.limit, &d))).map(|_| Empty {})),
             Command::PlanList(a) => answer(id, self.tasks().and_then(|t| t.plan_list(&a)).map(|plans| PlanListOk { plans })),
             Command::RoleSave(a) => answer(id, self.tasks().and_then(|t| t.desktop_only(name).and_then(|_| Self::item_decider(key).and_then(|d| t.role_save_by(&a, Some(&d))))).map(|role| RoleOk { role })),
             Command::RoleList(_) => answer(id, self.tasks().and_then(|t| t.role_list()).map(|roles| RoleListOk { roles })),

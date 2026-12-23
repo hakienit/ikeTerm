@@ -166,7 +166,8 @@ pub(super) enum StartLink<'a> {
 enum Launch {
     Started,
     Failed(String),
-    /// The step is not started now and is not failed: the host is stopped (V1-7), or could not read whether it is. The step stays `pending`.
+    /// The step is not started now and is not failed: the host is stopped (V1-7), could not read whether it is, or has no place for it (V3-4).
+    /// The step stays `pending`.
     Wait,
 }
 
@@ -848,15 +849,23 @@ impl Tasks {
             return;
         }
         // A host that is going down leaves its runs as they are: the next host fails them (`reconcile_runs`).
+        // before every other return: a step of this run that waits for a place keeps its turn only if this pass asks for it again (V3-4)
+        let place = self.place_guard(places::Of::Run(run_id.to_string()));
         if self.host.is_stopping() {
             return;
         }
-        let Ok(run) = self.wfrun_get(run_id) else { return };
+        let run = match self.wfrun_get(run_id) {
+            Ok(run) => run,
+            Err(e) => return place.keep_unless_gone(&e),
+        };
         if run.state != WfState::Running {
             self.kick_settled(run_id);
             return;
         }
-        let Ok(root) = self.task(&run.task_id) else { return };
+        let root = match self.task(&run.task_id) {
+            Ok(root) => root,
+            Err(e) => return place.keep_unless_gone(&e),
+        };
         let ctx = self.wf_runs.lock().unwrap().get(run_id).cloned();
         let Some(ctx) = ctx else {
             self.lose_run(&root, &run);
@@ -1374,7 +1383,9 @@ impl Tasks {
         // V1-7: the kill switch's refusal is a wait and not a failure (the sweep ends the run, or re-arm goes on with it); a refusal because the
         // state could not be read is a wait too, with a delayed kick. Read before the text is cut.
         let cause = started.as_ref().err().and_then(|e| stop_cause(&e.message));
-        if cause.is_none() {
+        // no place (V3-4) is a wait too: the step is in the line, and the pass that gives places comes back to it
+        let held = started.as_ref().is_err_and(|e| e.hold.is_some());
+        if cause.is_none() && !held {
             // run again once: from now on its Task says where the step stands (a step that waits keeps its one retry)
             if let Some(c) = self.wf_runs.lock().unwrap().get_mut(&run.id) {
                 c.retry.remove(&child.id);
@@ -1385,6 +1396,7 @@ impl Tasks {
         }
         match (started, cause) {
             (Ok(_), _) => Launch::Started,
+            (Err(e), _) if e.hold.is_some() => Launch::Wait,
             (Err(_), Some(StopCause::Stopped)) => Launch::Wait,
             (Err(_), Some(StopCause::Unread)) => {
                 self.kick_later(&run.id);

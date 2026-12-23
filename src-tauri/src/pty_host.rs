@@ -763,6 +763,28 @@ impl LinkCore {
     pub fn agent_activity(&self) -> Result<AgentActivityOk, HostError> {
         self.viec(CAP_AGENT_ACTIVITY, Command::AgentActivity(Empty {}))
     }
+    /// The limit of runs (V3-4): the cap first, `host_too_old` with no frame without it. A remote host too, as `execution_run` reaches one.
+    fn places_ready(&self) -> Result<(), HostError> {
+        self.check().map_err(|m| host_error("no_host", m))?;
+        if !self.lists(CAP_PLACES) {
+            return Err(host_error(
+                "host_too_old",
+                crate::lang::tr(
+                    "host này chưa có giới hạn lần chạy; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                    "this host has no limit on runs yet; stop the terminals and open ikeTerm again to run a new host",
+                ),
+            ));
+        }
+        Ok(())
+    }
+    pub fn place_list(&self) -> Result<PlacesOk, HostError> {
+        self.places_ready()?;
+        self.client.call::<PlacesOk>(Command::PlaceList(Empty {})).map_err(coded)
+    }
+    pub fn place_limit(&self, limit: Option<u32>) -> Result<(), HostError> {
+        self.places_ready()?;
+        self.client.call::<Empty>(Command::PlaceLimit(PlaceLimit { limit })).map(|_| ()).map_err(coded)
+    }
     pub fn agent_def_save(&self, a: AgentDefSave) -> Result<AgentDefOk, HostError> {
         self.viec(CAP_AGENT_DEFS, Command::AgentDefSave(a))
     }
@@ -1656,13 +1678,14 @@ pub struct HostStatus {
     item_start: bool,
     /// The host lists the cap `column_rules` (V1-8). `null` while there is no host: the Desktop then cannot tell, and runs no column timer.
     column_rules: Option<bool>,
-    /// The host lists the cap `teams` (V2-3), `workflow_uses` (V2-4), `item_assignee` (V2-5) and `agent_activity` (V3-2): the page knows before it
-    /// writes or asks anything.
+    /// The host lists the cap `teams` (V2-3), `workflow_uses` (V2-4), `item_assignee` (V2-5), `agent_activity` (V3-2) and `places` (V3-4): the page
+    /// knows before it writes or asks anything.
     /// `null` while there is no host.
     teams: Option<bool>,
     workflow_uses: Option<bool>,
     item_assignee: Option<bool>,
     agent_activity: Option<bool>,
+    places: Option<bool>,
     /// The host opens the local HTTP API (Phase 7).
     api: bool,
     sessions: Vec<SessionInfo>,
@@ -1680,11 +1703,11 @@ pub fn host_status(link: State<HostLink>) -> HostStatus {
 /// The status while there is no host: the `bool` caps false, the `Option` ones unknown (`null`).
 fn status_down(down: Option<HostDown>) -> HostStatus {
     let retry = down.as_ref().is_some_and(|d| d.retry);
-    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, api: false, sessions: vec![] }
+    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, places: None, api: false, sessions: vec![] }
 }
 
 fn status_of(core: &LinkCore) -> HostStatus {
-    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), api: core.has_api(), sessions: core.sessions() }
+    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), places: Some(core.lists(CAP_PLACES)), api: core.has_api(), sessions: core.sessions() }
 }
 
 /// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
@@ -2426,6 +2449,18 @@ pub fn host_column_rule_delete(link: State<HostLink>, host_id: Option<String>, a
 #[tauri::command(async)]
 pub fn host_agent_activity(link: State<HostLink>, host_id: Option<String>) -> Result<AgentActivityOk, HostError> {
     local(&link, host_id.as_deref())?.agent_activity()
+}
+// ---- the limit of runs (V3-4): any host, as `execution_run`.
+#[tauri::command(async)]
+pub fn host_place_list(link: State<HostLink>, host_id: Option<String>) -> Result<PlacesOk, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.place_list()
+}
+#[tauri::command(async)]
+pub fn host_place_limit(link: State<HostLink>, host_id: Option<String>, limit: Value) -> Result<(), HostError> {
+    // a `Value`, not an `Option`: Tauri refuses a call that names no `limit`, where an `Option` would read it as `null` and clear the limit.
+    // What is no limit goes on as the wire reads it, and the host refuses it.
+    let PlaceLimit { limit } = serde_json::from_value(json!({ "limit": limit })).map_err(|e| host_error("invalid_args", e.to_string()))?;
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.place_limit(limit)
 }
 #[tauri::command(async)]
 pub fn host_agent_def_list(link: State<HostLink>, host_id: Option<String>) -> Result<AgentDefsOk, HostError> {
@@ -3442,6 +3477,9 @@ mod tests {
         assert_eq!(core.department_delete(del).unwrap_err().code, "host_too_old");
         // V3-2 (AC62)
         assert_eq!(core.agent_activity().unwrap_err().code, "host_too_old");
+        // V3-4 (AC128): the limit of runs, read and set
+        assert_eq!(core.place_list().unwrap_err().code, "host_too_old");
+        assert_eq!(core.place_limit(Some(2)).unwrap_err().code, "host_too_old");
         // V2-4 (AC148): the three use forwards and a start that names a use say `host_too_old` too, no frame goes out, and the link stays up
         let used = WfRunStart { workflow: "w".into(), task: "t".into(), cwd: "/x".into(), workflow_use: Some("wu-0123456789ab".into()), ..Default::default() };
         assert_eq!(core.workflow_use_list().unwrap_err().code, "host_too_old");
@@ -4020,7 +4058,7 @@ mod tests {
     /// V3-2 (AC56): each flag of `host_status` is true exactly when the host's `hello` lists that cap, and `null` while there is no host.
     #[test]
     fn host_status_says_which_newer_caps_the_host_lists() {
-        let flags = [("teams", CAP_TEAMS), ("workflowUses", CAP_WORKFLOW_USES), ("itemAssignee", CAP_ITEM_ASSIGNEE), ("agentActivity", CAP_AGENT_ACTIVITY)];
+        let flags = [("teams", CAP_TEAMS), ("workflowUses", CAP_WORKFLOW_USES), ("itemAssignee", CAP_ITEM_ASSIGNEE), ("agentActivity", CAP_AGENT_ACTIVITY), ("places", CAP_PLACES)];
         // none of the four, then each one alone: a flag read from another's cap would show
         for (n, listed) in [None].into_iter().chain(flags.map(|(_, cap)| Some(cap))).enumerate() {
             let caps: Vec<&str> = [CAP_TASKS].into_iter().chain(listed).collect();
@@ -4069,6 +4107,38 @@ mod tests {
         let base = heard.lock().unwrap().len();
         assert_eq!(remote.agent_activity().unwrap_err().code, "not_local");
         assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V3-4 (AC128): each forward of the limit sends one frame with what it was given, to a remote host as to this machine's.
+    #[test]
+    fn the_limit_forwards_reach_the_host_of_the_link_a_remote_one_too() {
+        for name in ["host_place_list", "host_place_limit"] {
+            assert!(include_str!("lib.rs").contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
+        }
+        // Tauri reads a missing `Option` argument as `null`, which here clears the limit: the argument is a `Value`, which it refuses when missing
+        let signature = ["pub fn host_place_limit(link: State<HostLink>, host_id: Option<String>, ", "limit: Value)"].concat();
+        assert!(include_str!("pty_host.rs").contains(&signature));
+        let answer = |name: &str, _: &Value| -> Result<Value, ErrorBody> {
+            Ok(match name {
+                "place.list" => json!({ "limit": 2, "going": 1, "waiting": [], "removed": [] }),
+                _ => json!({}),
+            })
+        };
+        let (d, heard) = fake_host("places-remote", &[CAP_TASKS, CAP_PLACES], answer);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        assert_eq!(remote.place_list().unwrap(), PlacesOk { limit: Some(2), going: 1, ..Default::default() });
+        remote.place_limit(Some(3)).unwrap();
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "place.limit", "args": { "limit": 3 } }));
+        remote.place_limit(None).unwrap();
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "place.limit", "args": { "limit": null } }));
+        let _ = std::fs::remove_dir_all(&d);
+
+        let (d, _) = fake_host("places-old", &[CAP_TASKS], answer);
+        let old = linked_to(&d);
+        let e = old.place_list().unwrap_err();
+        assert!(e.code == "host_too_old" && (e.message.contains("giới hạn lần chạy") || e.message.contains("no limit on runs")), "{}", e.message);
+        assert!(!old.is_lost());
         let _ = std::fs::remove_dir_all(&d);
     }
 
