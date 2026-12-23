@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { bootApp, saveFrame, t } from "./design-frame";
 import { callsTo, stagePushGate, type Fake } from "./mock";
-import { card } from "./org";
+import { card, hostRole } from "./org";
 
 /**
  * Not a test: IKE-238. The frames of Trang chủ (V3-1, flows H1 to H5 of docs/agents-view.html; H6 and H7 have no screen of
@@ -75,7 +75,21 @@ test("agents.home", async ({ page }) => {
         requests: [],
       }),
     },
-    viec: { cards: [card("wi-1", "doing", { title: "Change the default port", blocked: true, blockedReason: "waits for VIEC-39" })] },
+    viec: {
+      cards: [
+        card("wi-1", "doing", { title: "Change the default port", blocked: true, blockedReason: "waits for VIEC-39" }),
+        // V3-3: the Việc of the running Task's row
+        {
+          ...card("wi-2", "doing", { key: "VIEC-42", title: "Write tests" }),
+          newest: { task: "tk-r", state: "running", createdAt: ago(12), execution: null, run: null },
+          linked: 1,
+        },
+      ],
+    },
+    hostRoles: [hostRole("po")],
+    agentActivity: {
+      agents: [{ role: "po", now: "running", going: [{ execution: "ex-1", task: "tk-r", startedAt: ago(12), state: "running" }] }],
+    },
   } as Fake);
   await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+t`);
   await page.getByRole("option", { name: "Claude" }).first().click();
@@ -89,6 +103,9 @@ test("agents.home", async ({ page }) => {
   await expect(home.getByTestId("home-row-viec-wi-1")).toBeVisible();
   for (const id of ["gate-local-gt-r", "request-local-rq-1", "plan-h1-pl-1", "run-local-wr-p"]) await expect(home.getByTestId(`home-row-${id}`)).toBeVisible();
   await expect(home.getByTestId("home-need").locator('[data-testid^="home-row-tab-"]')).toHaveCount(1);
+  const running = home.getByTestId("home-row-task-local-tk-r");
+  await expect(running.getByTestId("home-viec")).toHaveText("VIEC-42");
+  await expect(running.getByTestId("home-agents")).toContainText("Product Owner");
   await saveFrame(page, "agents.home", {
     H1: home.getByTestId("home-need"),
     H2: home.getByTestId("home-row-run-local-wr-m"),

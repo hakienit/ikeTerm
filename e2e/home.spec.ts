@@ -2,9 +2,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { en } from "../src/lib/en";
 import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 import { newJob } from "../src/lib/jobs";
-import { mark, since } from "./board";
+import { boardTab, boardWorld, mark, since } from "./board";
 import { callsTo, emit, installTauri, setFake, stagePushGate, type Fake } from "./mock";
-import { card } from "./org";
+import { card, hostRole, type World } from "./org";
 
 // V3-1 (IKE-372), docs/v3-home-operations-spec.md 4.3 (criteria) and 4.5.4 (test ids, words, commands, mock). Written from the
 // spec before the screen exists. Not here: AC20 and AC22 (`home.check.ts`), AC34 (`git diff`), AC35 (the QA round of the phase).
@@ -33,7 +33,8 @@ const task = (id: string, title: string, over: Record<string, unknown> = {}) => 
   title,
   prompt: "",
   cwd: "/r/app",
-  repo: "/r/app",
+  // the root Task of a lần chạy quy trình has no repo on a real host
+  repo: id.startsWith("tk-root-") ? null : "/r/app",
   desired: "active",
   observed: "succeeded",
   createdAt: ago(3000),
@@ -884,7 +885,7 @@ test("AC28: with the local host down Home shows the tab rows and why; while it s
 
 test("AC29: the host reads repeat while Home is shown, one wfrun_get for each running run, and stop on Terminal", async ({ page }) => {
   const ended = run("wr-end", "Đã xong", { state: "done", endedAt: ago(5) });
-  await start(page, world({ viec: { cards: [card("wi-1", "doing")] }, wfRuns: [run("wr-a", "A"), run("wr-b", "B"), ended] }));
+  await start(page, world({ agentActivity: true, viec: { cards: [card("wi-1", "doing")] }, wfRuns: [run("wr-a", "A"), run("wr-b", "B"), ended] }));
   const gets = async (id: string) => (await callsTo(page, "wfrun_get")).filter((c) => c.args.id === id).length;
   await expect.poll(() => gets("wr-a")).toBeGreaterThan(0);
   await page.clock.runFor(1000);
@@ -911,7 +912,9 @@ test("AC29: the host reads repeat while Home is shown, one wfrun_get for each ru
   await expect(home(page)).toHaveCount(0);
   const left = await mark(page);
   await page.clock.runFor(30_000);
-  expect((await since(page, left, /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get)$/)).map((c) => c.cmd)).toEqual([]);
+  expect(
+    (await since(page, left, /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get|host_agent_activity)$/)).map((c) => c.cmd),
+  ).toEqual([]);
   // the app's own poll still ran in that time
   expect((await since(page, left, "api_request_list")).length).toBeGreaterThan(0);
 });
@@ -1151,7 +1154,7 @@ test("AC40: a run with a push gate blocked, failed or unfinished is under Cần 
 // ---- the gaps the code review named
 
 /** What Home asks a host for, and the Việc board. */
-const HOME_READS = /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get)$/;
+const HOME_READS = /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get|host_agent_activity)$/;
 const DECIDES = ["gate_decide", "plan_decide", "api_request_approve", "api_request_reject"];
 const visibility = (page: Page, hidden: boolean) =>
   page.evaluate((h) => {
@@ -1206,8 +1209,9 @@ test("AC17, AC37: the opened gate, Plan and proposal card is scrolled to and tak
 });
 
 test("AC29: a hidden window is read from no more until it is shown again", async ({ page }) => {
-  await start(page, world({ viec: { cards: [card("wi-1", "doing")] }, wfRuns: [run("wr-a", "A")] }));
+  await start(page, world({ agentActivity: true, viec: { cards: [card("wi-1", "doing")] }, wfRuns: [run("wr-a", "A")] }));
   await expect.poll(async () => (await callsTo(page, "wfrun_get")).length).toBeGreaterThan(0);
+  await expect.poll(async () => (await callsTo(page, "host_agent_activity")).length).toBeGreaterThan(0);
   await visibility(page, true);
   await page.clock.runFor(1000);
   const from = await mark(page);
@@ -1481,4 +1485,261 @@ test("Mở on a Task row shows the Task view's error when its list cannot be rea
   await expect.poll(async () => (await callsTo(page, "task_get")).length).toBeGreaterThan(0);
   await page.clock.runFor(500); // the page's clock is this spec's own
   await expect(page.getByTestId("host-tasks").getByRole("alert").filter({ hasText: "kho Task không đọc được" })).toBeVisible();
+});
+
+// ---- V3-3 (IKE-376), docs/v3-home-operations-spec.md 4C.4: folder, Việc and agent names (AC71 to AC75, AC94, AC95). Each rule case by case is `home.check.ts`'s.
+
+const [R1, R2] = [SEED_ROLES[0].id, SEED_ROLES[1].id];
+/** Names unlike the Desktop's own copy: what shows is what the host's `role_list` said. */
+const HOST_NAMES = [hostRole(R1, { name: "Thợ Một" }), hostRole(R2, { name: "Thợ Hai" })];
+/** One Role going on `tasks` (a Task id, or `[task, run]`), host-shaped. */
+const going = (role: string, ...tasks: (string | [string, string])[]) => ({
+  role,
+  now: tasks.length ? "running" : "idle",
+  going: tasks.map((t, i) => {
+    const [id, run] = typeof t === "string" ? [t, undefined] : t;
+    return { execution: `ex-${role}-${i}`, task: id, ...(run ? { run } : {}), startedAt: ago(5), state: "running" };
+  }),
+});
+const live = (id: string, title: string, over: Record<string, unknown> = {}) => task(id, title, { observed: "running", ...over });
+/** A card whose newest Lượt giao is `taskId`. */
+const given = (id: string, key: string, taskId: string) => ({
+  ...card(id, "doing", { key, title: `Việc ${key}` }),
+  newest: { task: taskId, state: "running", createdAt: ago(60), execution: null, run: null },
+  linked: 1,
+});
+const named = (page: Page, id: string, part: "folder" | "viec" | "agents") => row(page, id).getByTestId(`home-${part}`);
+
+test("AC71, AC72, AC74: a work row of this machine shows its folder, its Việc and the agents going in it", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hostRoles: HOST_NAMES,
+      agentActivity: { agents: [going(R1, "tk-a", ["tk-step", "wr-go"]), going(R2, ["tk-step", "wr-go"])] },
+      viec: { cards: [given("wi-1", "VIEC-7", "tk-root-wr-go"), given("wi-2", "VIEC-8", "tk-a")] },
+      wfRuns: [run("wr-go", "Rà soát hằng đêm")],
+      hostTasks: [live("tk-a", "Viết test"), live("tk-root-wr-go", "Gốc quy trình", { cwd: "/r/web" })],
+    }),
+  );
+  await expect(named(page, "task-local-tk-a", "folder")).toHaveText("app");
+  await expect(named(page, "task-local-tk-a", "folder")).toHaveAttribute("title", "/r/app");
+  await expect(named(page, "task-local-tk-a", "viec")).toHaveText("VIEC-8");
+  await expect(named(page, "task-local-tk-a", "agents")).toContainText("Thợ Một");
+  await expect(named(page, "task-local-tk-a", "agents")).not.toContainText("Thợ Hai");
+  // a run has no repo on its root Task: the folder it runs in
+  await expect(named(page, "run-local-wr-go", "folder")).toHaveText("web");
+  await expect(named(page, "run-local-wr-go", "viec")).toHaveText("VIEC-7");
+  await expect(named(page, "run-local-wr-go", "agents")).toContainText("Thợ Một");
+  await expect(named(page, "run-local-wr-go", "agents")).toContainText("Thợ Hai");
+});
+
+test("AC73, AC74: a tab, a row of a remote host and a row no agent runs in show no agent and no Việc", async ({ page }) => {
+  await boot(
+    page,
+    world({
+      hosts: [H1],
+      hostRoles: HOST_NAMES,
+      // the same Task id on this machine and on `h1`: the agent and the Việc are of this machine's one
+      agentActivity: { agents: [going(R1, "tk-a")] },
+      viec: { cards: [given("wi-1", "VIEC-7", "tk-a")] },
+      hostTasks: [live("tk-a", "Viết test"), live("tk-none", "Không agent")],
+      remote: { h1: onHost({ tasks: [live("tk-a", "Chạy ở máy build")] }) },
+      agents: { 4000: agent("busy", "write docs") },
+    }),
+  );
+  const tab = await claudeTab(page);
+  await openHome(page);
+  await expect(named(page, "task-local-tk-a", "agents")).toContainText("Thợ Một");
+  await expect(named(page, "task-local-tk-a", "viec")).toHaveText("VIEC-7");
+  for (const id of ["task-h1-tk-a", "task-local-tk-none", `tab-${tab}`]) {
+    await expect(row(page, id)).toBeVisible();
+    await expect(named(page, id, "agents")).toHaveCount(0);
+    await expect(named(page, id, "viec")).toHaveCount(0);
+  }
+});
+
+test("AC73: on a host without the cap no row shows an agent and the activity is never asked for", async ({ page }) => {
+  await start(page, world({ hostRoles: HOST_NAMES, hostTasks: [live("tk-a", "Viết test")] }));
+  await expect(named(page, "task-local-tk-a", "folder")).toHaveText("app");
+  await tick(page);
+  await tick(page);
+  await expect(home(page).getByTestId("home-agents")).toHaveCount(0);
+  expect(await callsTo(page, "host_agent_activity")).toEqual([]);
+  expect(await callsTo(page, "role_list")).toEqual([]);
+});
+
+test("AC75: when the activity cannot be read the rows stay without agent names, and Home says so", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hostRoles: HOST_NAMES,
+      agentActivity: { agents: [going(R1, "tk-a")] },
+      agentActivityError: { code: "internal", message: "activity broke" },
+      hostTasks: [live("tk-a", "Viết test")],
+    }),
+  );
+  await expect(hostLine(page, "local")).toContainText("Máy này: đọc thiếu agent");
+  await expect(hostLine(page, "local")).toContainText("activity broke");
+  await expect(row(page, "task-local-tk-a")).toBeVisible();
+  await expect(home(page).getByTestId("home-agents")).toHaveCount(0);
+  // no row is lost: no section turns into one that was not fully read
+  await expect(home(page)).not.toContainText(PARTLY);
+  await expect(section(page, "need")).toContainText(EMPTY.need);
+  await setFake(page, { agentActivityError: undefined } as unknown as Fake);
+  await tick(page);
+  await expect(named(page, "task-local-tk-a", "agents")).toContainText("Thợ Một");
+  await expect(hostLine(page, "local")).toHaveCount(0);
+});
+
+test("AC94: each round asks this machine once for the activity, and never beside a read that is unanswered", async ({ page }) => {
+  await start(page, world({ hosts: [H1], agentActivity: true, remote: { h1: onHost() }, hostTasks: [live("tk-a", "Viết test")] }));
+  await expect.poll(async () => (await callsTo(page, "host_agent_activity")).length).toBeGreaterThan(0);
+  let from = await mark(page);
+  await page.clock.runFor(30_000);
+  await expect.poll(async () => (await since(page, from, "host_agent_activity")).length).toBeGreaterThanOrEqual(2);
+  expect((await since(page, from, "host_agent_activity")).length).toBeLessThanOrEqual(4);
+  for (const c of await callsTo(page, "host_agent_activity")) expect(c.args?.hostId).toBeUndefined();
+  // no agent is going: the Roles are not asked for
+  expect(await callsTo(page, "role_list")).toEqual([]);
+  await setFake(page, { hostFault: { local: { host_agent_activity: { never: true } } } } as unknown as Fake);
+  from = await mark(page);
+  await page.clock.runFor(45_000);
+  expect((await since(page, from, "host_agent_activity")).length).toBe(1);
+});
+
+test("AC94: the Roles are asked for once, for a going agent only; until they answer the row shows no agent", async ({ page }) => {
+  await boot(
+    page,
+    world({
+      hostRoles: HOST_NAMES,
+      agentActivity: { agents: [going(R1, "tk-a"), going(R2)] },
+      hostTasks: [live("tk-a", "Viết test")],
+      hostFault: { local: { role_list: { delayMs: 5_000 } } },
+    }),
+  );
+  const from = await mark(page);
+  await openHome(page);
+  await expect.poll(async () => (await since(page, from, "role_list")).length).toBe(1);
+  await expect(row(page, "task-local-tk-a")).toBeVisible();
+  await expect(named(page, "task-local-tk-a", "agents")).toHaveCount(0);
+  await page.clock.runFor(6_000);
+  await expect(named(page, "task-local-tk-a", "agents")).toContainText("Thợ Một");
+  await tick(page);
+  await tick(page);
+  await tick(page);
+  expect((await since(page, from, "role_list")).length).toBe(1);
+});
+
+test("AC94: when the Roles are refused the row shows the agent's id", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hostRoles: HOST_NAMES,
+      agentActivity: { agents: [going(R1, "tk-a")] },
+      hostTasks: [live("tk-a", "Viết test")],
+      hostFault: { local: { role_list: { error: "không đọc được Role" } } },
+    }),
+  );
+  await expect(named(page, "task-local-tk-a", "agents")).toContainText(R1);
+  // the agent stops and goes again: the refused ask is not made a second time
+  await setFake(page, { agentActivity: true } as unknown as Fake);
+  await tick(page);
+  await expect(named(page, "task-local-tk-a", "agents")).toHaveCount(0);
+  await setFake(page, { agentActivity: { agents: [going(R1, "tk-a")] } } as unknown as Fake);
+  await tick(page);
+  await expect(named(page, "task-local-tk-a", "agents")).toContainText(R1);
+  expect((await callsTo(page, "role_list")).length).toBe(1);
+});
+
+test("AC94: a name the Roles already answered is not asked again; a Role they did not hold is asked for once", async ({ page }) => {
+  await start(page, world({ hostRoles: HOST_NAMES, agentActivity: { agents: [going(R1, "tk-a")] }, hostTasks: [live("tk-a", "Viết test")] }));
+  const agents = named(page, "task-local-tk-a", "agents");
+  await expect(agents).toContainText("Thợ Một");
+  await setFake(page, { agentActivity: { agents: [going(R1, "tk-a"), going(R2, "tk-a")] } } as unknown as Fake);
+  await tick(page);
+  await expect(agents).toContainText("Thợ Hai");
+  expect((await callsTo(page, "role_list")).length).toBe(1);
+  await setFake(page, { agentActivity: { agents: [going("vai-moi", "tk-a")] } } as unknown as Fake);
+  await tick(page);
+  await expect(agents).toContainText("vai-moi");
+  await tick(page);
+  await tick(page);
+  expect((await callsTo(page, "role_list")).length).toBe(2);
+});
+
+test("AC94: a hidden window asks for no activity until it is shown again", async ({ page }) => {
+  await start(page, world({ agentActivity: true, hostTasks: [live("tk-a", "Viết test")] }));
+  const count = async () => (await callsTo(page, "host_agent_activity")).length;
+  await expect.poll(count).toBeGreaterThan(0);
+  await visibility(page, true);
+  await page.clock.runFor(1_000);
+  const from = await mark(page);
+  await page.clock.runFor(60_000);
+  expect((await since(page, from, "host_agent_activity")).length).toBe(0);
+  await visibility(page, false);
+  await page.clock.runFor(10_500);
+  await expect.poll(async () => (await since(page, from, "host_agent_activity")).length).toBeGreaterThan(0);
+});
+
+test("AC94: when Home closes and Bảng agent opens, no second activity read starts beside the one that is out", async ({ page }) => {
+  await boot(
+    page,
+    boardWorld({ agentActivity: true, hostFault: { local: { host_agent_activity: { delayMs: 40_000 } } } } as unknown as World) as unknown as Record<
+      string,
+      unknown
+    >,
+  );
+  const count = async () => (await callsTo(page, "host_agent_activity")).length;
+  await openHome(page);
+  await expect.poll(count).toBe(1);
+  await viewButton(page, "Agents").click();
+  await boardTab(page).click();
+  const activity = page.getByTestId("board-activity").first();
+  await expect(activity).toHaveText("Đang đọc…");
+  await page.clock.runFor(22_000);
+  expect(await count()).toBe(1);
+  // the Board gets the answer of the read that Home started
+  await page.clock.runFor(20_000);
+  await expect(activity).toHaveText("Chưa biết hoạt động");
+});
+
+test("AC94: with an activity read that never answers, coming back to Trang chủ or opening Bảng agent sends no second one", async ({ page }) => {
+  await boot(
+    page,
+    boardWorld({
+      agentActivity: true,
+      hostTasks: [live("tk-a", "Viết test")],
+      hostFault: { local: { host_agent_activity: { never: true } } },
+    } as unknown as World) as unknown as Record<string, unknown>,
+  );
+  const count = async () => (await callsTo(page, "host_agent_activity")).length;
+  await openHome(page);
+  await expect.poll(count).toBe(1);
+  await viewButton(page, "Terminal").click();
+  await expect(home(page)).toHaveCount(0);
+  await openHome(page);
+  await expect(row(page, "task-local-tk-a")).toBeVisible();
+  await page.clock.runFor(25_000);
+  expect(await count()).toBe(1);
+  await viewButton(page, "Agents").click();
+  await boardTab(page).click();
+  await expect(page.getByTestId("board-activity").first()).toHaveText("Đang đọc…");
+  await page.clock.runFor(25_000);
+  expect(await count()).toBe(1);
+});
+
+test("AC95: in English the line about a failed activity read is English", async ({ page }) => {
+  const t = (key: string) => (en as Record<string, string>)[key] ?? key;
+  await page.addInitScript(() => localStorage.setItem("iketerm.lang", "en"));
+  await boot(
+    page,
+    world({ agentActivity: true, agentActivityError: { code: "internal", message: "activity broke" }, hostTasks: [live("tk-a", "Write tests")] }),
+  );
+  await page
+    .getByRole("group", { name: t("Chế độ xem") })
+    .getByRole("button", { name: t("Trang chủ"), exact: true })
+    .click();
+  await expect(hostLine(page, "local")).toContainText("agents");
+  await expect(hostLine(page, "local")).not.toContainText("đọc thiếu");
+  await expect(hostLine(page, "local")).not.toContainText("Máy này");
 });

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { setFake } from "./mock";
+import { en } from "../src/lib/en";
+import { callsTo, installTauri, setFake, type Fake } from "./mock";
 import {
   AG,
   ID,
@@ -482,9 +483,9 @@ test("the board never works out what an agent runs", async ({ page }) => {
   await expect(rowOf(teamList(page, "Đội Alpha"), name(AG.avail))).toContainText(W.activity);
   await refresh(page).click();
   await waitMore(page, from, "eval_stats", 1);
-  // no call reads a Task or an Execution, and none names an activity
+  // no call reads a Task or an Execution; the only one that names an activity is the V3-3 read (`onlyBoard` holds it to no `hostId`)
   const all = await since(page, from, /.*/);
-  expect(all.map((c) => c.cmd).filter((c) => /^(task_get|task_list|execution_|host_task_)|activ/i.test(c))).toEqual([]);
+  expect(all.map((c) => c.cmd).filter((c) => /^(task_get|task_list|execution_|host_task_)|activ/i.test(c) && c !== "host_agent_activity")).toEqual([]);
   await onlyBoard(page, [], from);
 });
 
@@ -1352,4 +1353,146 @@ test("the question on leaving Chờ xếp is used by keyboard only, with Hủy f
   await expect.poll(async () => (await moves(page, from)).length).toBe(1);
   const untyped = await page.evaluate(() => [...document.querySelectorAll("[role=dialog] button")].filter((b) => !b.getAttribute("type")).length);
   expect(untyped).toBe(0);
+});
+
+// =====================================================================================================================================================
+// V3-3 (IKE-376), docs/v3-home-operations-spec.md 4C.4 AC86 to AC93 and AC95: the activity line. Its words case by case are `agentBoard.check.ts`'s; here, that the screen
+// asks the host and shows them.
+
+const NOW = new Date("2026-12-23T10:00:00Z");
+const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
+/** One Role's entry of `host_agent_activity`, host-shaped; `started` is how long ago each lần chạy going started, oldest first. */
+const act = (role: string, now: string, started: number[] = [], last?: Record<string, unknown>) => ({
+  role,
+  now,
+  going: started.map((m) => ({ execution: `ex-${m}`, task: `tk-${m}`, startedAt: ago(m), state: "running" })),
+  ...(last ? { last } : {}),
+});
+const line = (page: Page, id: string) => rowOf(teamList(page, "Đội Alpha"), name(id)).getByTestId("board-activity");
+const asked = (page: Page, from = 0) => countSince(page, from, "host_agent_activity");
+const FIGURES_TOTALS = "Số liệu cộng dồn của lần chạy headless.";
+const visibility = (page: Page, hidden: boolean) =>
+  page.evaluate((h) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+async function boardAt(page: Page, over: Record<string, unknown>) {
+  await page.clock.install({ time: NOW });
+  await openBoard(page, boardWorld(over as World));
+}
+
+test("each agent's activity line says what its own Role runs now and how the last lần chạy ended", async ({ page }) => {
+  await boardAt(page, {
+    agentActivity: {
+      agents: [act(AG.avail, "running", [12, 3], { endedAt: ago(180), outcome: "failed" }), act(AG.avail2, "idle", [], { endedAt: ago(0) })],
+    },
+  });
+  await expect(line(page, AG.avail)).toHaveText("Đang chạy · 12 phút · 2 lần chạy · Lần gần nhất: Lỗi, 3 giờ trước");
+  await expect(line(page, AG.avail2)).toHaveText("Không chạy gì · Lần gần nhất: vừa rồi");
+  // a Role with no entry in the answer is not called free
+  await expect(line(page, AG.paused)).toHaveText("Chưa biết hoạt động");
+  await expect(page.getByText(FIGURES_TOTALS)).toBeVisible();
+  await onlyBoard(page, []);
+});
+
+test("the activity line says it is reading, then that it could not read, never the answer before, and the rest of the Board stays", async ({ page }) => {
+  await boardAt(page, {
+    agentActivity: { agents: [act(AG.avail, "running", [12])] },
+    hostFault: { local: { host_agent_activity: { delayMs: 4_000 } } },
+  });
+  await expect(line(page, AG.avail)).toHaveText("Đang đọc…");
+  await expect(line(page, AG.avail)).toHaveText("Đang chạy · 12 phút", { timeout: 10_000 });
+  await setFake(page, { hostFault: {}, agentActivityError: { code: "internal", message: "activity broke" } });
+  await page.clock.runFor(10_500);
+  for (const id of [AG.avail, AG.avail2, AG.paused]) await expect(line(page, id)).toHaveText("Chưa đọc được hoạt động");
+  await expect(giveBtn(page, name(AG.avail2)).first()).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  // the next read that works brings the line back
+  await setFake(page, { agentActivityError: undefined });
+  await page.clock.runFor(10_500);
+  await expect(line(page, AG.avail)).toHaveText(/^Đang chạy/);
+});
+
+test("on a host without the cap the Board is as before, shows no error and does not ask again", async ({ page }) => {
+  await boardAt(page, {});
+  for (const id of [AG.avail, AG.avail2, AG.paused]) await expect(line(page, id)).toHaveText(W.activity);
+  await expect(page.getByText(W.figuresNote)).toBeVisible();
+  await expect(page.getByText(FIGURES_TOTALS)).toHaveCount(0);
+  await expect.poll(() => asked(page)).toBeGreaterThan(0);
+  const from = await mark(page);
+  await page.clock.runFor(35_000);
+  expect(await asked(page, from)).toBe(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("the activity is read again every 10 s while Bảng agent is shown in a visible window, and nothing else is", async ({ page }) => {
+  await boardAt(page, { agentActivity: true });
+  await expect(line(page, AG.avail)).toHaveText("Chưa biết hoạt động");
+  // settled: a read of the Board that is still answering is not one "by the clock"
+  let last = "";
+  await expect
+    .poll(async () => {
+      const now = JSON.stringify(await snap(page));
+      const same = now === last;
+      last = now;
+      return same;
+    })
+    .toBe(true);
+  const others = await snap(page);
+  let from = await mark(page);
+  await page.clock.runFor(30_000);
+  await expect.poll(() => asked(page, from)).toBeGreaterThanOrEqual(2);
+  expect(await asked(page, from)).toBeLessThanOrEqual(4);
+  expect(await snap(page)).toEqual(others);
+  await visibility(page, true);
+  await page.clock.runFor(1_000);
+  from = await mark(page);
+  await page.clock.runFor(60_000);
+  expect(await asked(page, from)).toBe(0);
+  await visibility(page, false);
+  await page.clock.runFor(10_500);
+  await expect.poll(() => asked(page, from)).toBeGreaterThan(0);
+  await layouts(page)
+    .getByRole("button", { name: /^Danh sách/ })
+    .click();
+  from = await mark(page);
+  await page.clock.runFor(60_000);
+  expect(await asked(page, from)).toBe(0);
+  await onlyBoard(page, []);
+});
+
+test("with the app in English the activity lines and the figures' note are English", async ({ page }) => {
+  const t = (key: string) => (en as Record<string, string>)[key] ?? key;
+  await page.clock.install({ time: NOW });
+  await installTauri(
+    page,
+    boardWorld({
+      agentActivity: {
+        agents: [act(AG.avail, "running", [12, 3], { endedAt: ago(180), outcome: "failed" }), act(AG.avail2, "idle", [], { endedAt: ago(0) })],
+      },
+    } as unknown as World) as unknown as Fake,
+  );
+  await page.addInitScript(() => {
+    localStorage.setItem("iketerm.lang", "en");
+    localStorage.setItem("iketerm.agentsLayout", "tasks");
+  });
+  await page.goto("/");
+  await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
+  await page
+    .getByRole("group", { name: t("Chế độ xem") })
+    .getByRole("button", { name: "Agents" })
+    .click();
+  await page
+    .getByRole("group", { name: t("Cách xem"), exact: true })
+    .getByRole("button", { name: t("Bảng agent"), exact: true })
+    .click();
+  const vietnamese = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+  await expect(line(page, AG.avail2)).toHaveText("Runs nothing · Last run: just now");
+  await expect(line(page, AG.avail)).not.toHaveText(vietnamese);
+  await expect(line(page, AG.paused)).toHaveText("Activity not known");
+  await expect(page.getByText("Totals of the headless runs.")).toBeVisible();
+  await setFake(page, { agentActivityError: { code: "internal", message: "activity broke" } });
+  await page.clock.runFor(10_500);
+  await expect(line(page, AG.avail)).toHaveText("Activity could not be read");
 });

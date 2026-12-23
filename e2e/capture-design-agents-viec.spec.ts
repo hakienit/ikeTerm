@@ -436,6 +436,7 @@ const chooser = (page: Page) => giveDlg(page).getByRole("listbox");
 const viecOption = (page: Page, key: string) => chooser(page).getByRole("option", { name: new RegExp(`\\b${key}\\b`) });
 const question = (page: Page, key: string) => page.getByRole("dialog", { name: t("Chuyển {key} ra khỏi Chờ xếp?", { key }), exact: true });
 
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const boardHost = (over: Record<string, unknown> = {}) => ({
   ...FAKE,
   jobs: null,
@@ -448,6 +449,18 @@ const boardHost = (over: Record<string, unknown> = {}) => ({
       ],
     },
     uses: [ikeUse()],
+    // V3-3: the line of what each agent runs now
+    agentActivity: {
+      agents: [
+        {
+          role: AG.avail,
+          now: "running",
+          going: [12, 3].map((m) => ({ execution: `ex-${m}`, task: `tk-${m}`, startedAt: ago(m), state: "running" })),
+          last: { endedAt: ago(180), outcome: "failed" },
+        },
+        { role: AG.avail2, now: "idle", going: [], last: { endedAt: ago(1500), outcome: "succeeded" } },
+      ],
+    },
     wfFull: {
       "feature-delivery": {
         id: "feature-delivery",
@@ -494,6 +507,7 @@ test("agents.board", async ({ page }) => {
     .click();
   const dept = page.getByRole("region", { name: "Kỹ thuật", exact: true });
   await expect(dept).toContainText("VIEC-1", { timeout: 15000 });
+  await expect(dept.getByTestId("board-activity").filter({ hasText: t("Đang chạy") })).not.toHaveCount(0);
   await rest(page);
   await saveFrame(page, "agents.board", {
     T29: dept,
