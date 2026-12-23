@@ -143,7 +143,7 @@ function Section({
         <span className="ml-auto text-xs font-normal text-muted-foreground">{rows.length || ""}</span>
       </div>
       {rows.length > 0 && (
-        <ul className="grid gap-1.5">
+        <ul className="grid grid-cols-1 gap-1.5">
           {rows.map((row) => (
             <Row key={row.key} row={row} now={now} onOpen={onOpen} stop={stop} />
           ))}
@@ -350,7 +350,7 @@ export function HomeView({
     <div className="@container absolute inset-0 overflow-auto bg-background p-4" data-testid="home">
       <div className="grid gap-3">
         {lines.length > 0 && (
-          <ul className="grid gap-1 text-xs text-muted-foreground">
+          <ul className="grid grid-cols-1 gap-1 text-xs text-muted-foreground">
             {lines.map((l) => (
               <li key={l.id} data-testid={`home-host-${l.id}`} className="break-words">
                 <span className={cn(l.error && "text-state-error")}>{l.text}</span>

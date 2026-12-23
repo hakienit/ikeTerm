@@ -913,7 +913,9 @@ test("AC29: the host reads repeat while Home is shown, one wfrun_get for each ru
   const left = await mark(page);
   await page.clock.runFor(30_000);
   expect(
-    (await since(page, left, /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get|host_agent_activity)$/)).map((c) => c.cmd),
+    (await since(page, left, /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get|host_agent_activity|host_place_list)$/)).map(
+      (c) => c.cmd,
+    ),
   ).toEqual([]);
   // the app's own poll still ran in that time
   expect((await since(page, left, "api_request_list")).length).toBeGreaterThan(0);
@@ -1154,7 +1156,7 @@ test("AC40: a run with a push gate blocked, failed or unfinished is under Cần 
 // ---- the gaps the code review named
 
 /** What Home asks a host for, and the Việc board. */
-const HOME_READS = /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get|host_agent_activity)$/;
+const HOME_READS = /^(task_list|wfrun_list|wfrun_get|gate_list|plan_list|host_item_board|sandbox_get|host_agent_activity|host_place_list)$/;
 const DECIDES = ["gate_decide", "plan_decide", "api_request_approve", "api_request_reject"];
 const visibility = (page: Page, hidden: boolean) =>
   page.evaluate((h) => {
@@ -1747,10 +1749,11 @@ test("AC95: in English the line about a failed activity read is English", async 
 // ---- V3-3 (IKE-376), docs/v3-home-operations-spec.md 4C.4: stopping from Trang chủ (AC76 to AC85, AC95; D3 to D5 of 4C.9). What may be stopped and what the question says case
 // by case is `home.check.ts`'s. A test that must not let a 10 s round do the work of the press freezes the page's clock.
 
-const stopBtn = (page: Page, id: string) => row(page, id).getByRole("button", { name: /^(Dừng agent|Hủy Task|Hủy lần chạy|Hủy Plan): / });
+const stopBtn = (page: Page, id: string) => row(page, id).getByRole("button", { name: /^(Dừng agent|Hủy Task|Hủy lần chạy|Hủy Plan|Hủy lệnh chờ): / });
 const question = (page: Page) => page.locator("[data-confirm]");
 const answer = (page: Page, word: string) => question(page).getByRole("button", { name: word, exact: true });
-const cancels = async (page: Page, from = 0) => (await since(page, from, /^(task_cancel|wfrun_cancel|plan_cancel)$/)).map((c) => [c.cmd, c.args]);
+const cancels = async (page: Page, from = 0) =>
+  (await since(page, from, /^(task_cancel|wfrun_cancel|plan_cancel|host_place_cancel)$/)).map((c) => [c.cmd, c.args]);
 /** The Esc presses sent to terminals, as the tab ids. */
 const escs = async (page: Page, from: number) => (await since(page, from, "pty_write")).filter((c) => c.args.data === "\x1b").map((c) => c.args.id);
 const runningHeading = (page: Page) => section(page, "running").getByRole("heading", { name: "Đang chạy" });
@@ -2291,3 +2294,91 @@ test("AC82: a refusal with line breaks and bidirectional characters is one line 
   expect(await said.textContent()).toBe(`Không dừng được Viết test: Dòng một Dòng hai đảo ngược ${tail}hết`);
   expect(await said.evaluate((p) => p.scrollHeight - p.clientHeight)).toBeLessThanOrEqual(1);
 });
+
+// ---- IKE-384: a long title stays inside its section
+
+const longTitle = (what: string) => `${what} ${"tiêu đề rất dài của một việc cần làm ".repeat(8)}`.slice(0, 200);
+
+for (const width of [1280, 700]) {
+  test(`at ${width} px a title of 200 characters leaves its row, "Mở" and the stop button inside their section, in every section`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await boot(
+      page,
+      world({
+        agents: { 4000: agent("busy", longTitle("Tab đang chạy")), 4001: asking(longTitle("Tab đang hỏi")) },
+        hostTasks: [
+          live("tk-run", longTitle("Task đang chạy")),
+          task("tk-gate", longTitle("Task chờ duyệt")),
+          task("tk-done", longTitle("Task đã xong"), { updatedAt: ago(5) }),
+        ],
+        wfGates: [gate("gt-long", "tk-gate")],
+        viec: { cards: [card("wi-long", "doing", { title: longTitle("Việc bị kẹt"), blocked: true, blockedReason: longTitle("vì") })] },
+      }),
+    );
+    const busy = await claudeTab(page);
+    const ask = await claudeTab(page);
+    await openHome(page);
+    const ROWS: [Section, string, boolean][] = [
+      ["need", "gate-local-gt-long", false],
+      ["need", `tab-${ask}`, false],
+      ["running", `tab-${busy}`, true],
+      ["running", "task-local-tk-run", true],
+      ["stuck", "viec-wi-long", false],
+      ["done", "task-local-tk-done", false],
+    ];
+    for (const [, id] of ROWS) await expect(row(page, id)).toBeVisible();
+    // what sticks out, after the layout has settled: the section past the window, the row past its section, a button past its row
+    const outside = () =>
+      page.evaluate((list) => {
+        const out: string[] = [];
+        for (const [section, id] of list) {
+          const s = document.querySelector(`[data-testid="home-${section}"]`)!.getBoundingClientRect();
+          const el = document.querySelector(`[data-testid="home-row-${id}"]`)!;
+          const r = el.getBoundingClientRect();
+          if (s.left < -1 || s.right > innerWidth + 1) out.push(`${section}: section ${Math.round(s.left)}..${Math.round(s.right)} of ${innerWidth}`);
+          if (r.left < s.left - 1 || r.right > s.right + 1) out.push(`${id}: row ${Math.round(r.right)} past section ${Math.round(s.right)}`);
+          for (const b of el.querySelectorAll("button")) {
+            const c = b.getBoundingClientRect();
+            if (!c.width || c.left < r.left - 1 || c.right > r.right + 1)
+              out.push(`${id}: button ${b.textContent} ${Math.round(c.right)} past row ${Math.round(r.right)}`);
+          }
+        }
+        return out;
+      }, ROWS);
+    await expect.poll(outside).toEqual([]);
+    for (const [, id, stops] of ROWS) {
+      // `trial` checks that the press would reach the button, and presses nothing
+      await openButton(row(page, id)).click({ trial: true });
+      if (stops) await stopBtn(page, id).click({ trial: true });
+    }
+  });
+}
+
+for (const width of [1280, 700]) {
+  test(`at ${width} px one long word in a host's line wraps there and does not widen the pane`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await boot(
+      page,
+      world({
+        hostTasks: [live("tk-run", "Task đang chạy")],
+        agentActivity: true,
+        agentActivityError: { code: "internal", message: "x".repeat(300) },
+      }),
+    );
+    await openHome(page);
+    await expect(hostLine(page, "local")).toContainText("x".repeat(300));
+    await expect(row(page, "task-local-tk-run")).toBeVisible();
+    // the pane does not scroll sideways, and the line and the row end inside it
+    await expect
+      .poll(() =>
+        home(page).evaluate((pane) => {
+          const right = pane.getBoundingClientRect().right;
+          const past = [...pane.querySelectorAll('[data-testid^="home-host-"], [data-testid^="home-row-"]')].filter(
+            (e) => e.getBoundingClientRect().right > right + 1,
+          );
+          return { sideways: pane.scrollWidth > pane.clientWidth + 1, past: past.map((e) => e.getAttribute("data-testid")) };
+        }),
+      )
+      .toEqual({ sideways: false, past: [] });
+  });
+}
