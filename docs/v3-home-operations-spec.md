@@ -1,6 +1,6 @@
 # V3: Home and Operations, split into steps, and the full spec of step V3-1
 
-Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-2b and V3-3 (IKE-376) are being built, V3-4 (IKE-379) is specified (4D) with Q13 to Q18 open. Line numbers are those of the tree on 2026-12-23.
+Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-2b and V3-3 (IKE-376) are being built, V3-4 (IKE-379) is specified and designed (4D, Q13 to Q18 decided): commit 1 is pushed (`20fb3c10`), commit 2 is being built. V3-5 is specified (4E) with Q19 to Q23 open. Line numbers are those of the tree on 2026-12-23.
 
 Sources: `docs/product-goal-v3-plan.md` 2.2 ("Home screen, one operations view, a host-wide run queue"), `docs/product-goal-v3.0.md` 3.2, 7.6, 12.2, `docs/v3-architecture-proposal.md` (approved by the PM), `PLAN.md` section 6.
 
@@ -84,7 +84,7 @@ Size letters as the plan uses them (S one ticket, M 3 to 6). Every step ends gre
 | **V3-2b** | Desktop use of V3-2: repo picker (Q6), assignee flag (4B.3) | Desktop | `src/`, `e2e/` | host code | V3-1 merged, V3-2 | S | low |
 | **V3-3** | Operations (4C; where it lives is Q8): repo, Việc, agent and stop on what runs; the activity line of Bảng agent | Desktop | `src/`, `e2e/` | host code; the stop and cancel commands' meaning | V3-1, V3-2 | M | low to medium |
 | **V3-4** | Run queue on the host (4D; what waits is Q13) | host | two store steps (the floor rises), a new cap (not `queue`), the start path, one field of `execution.start` and its waiting answer, restart, the kill switch's sweep | who may start by hand; the existing start check; `max_parallel` of Plans and runs | V3-2 (order only) | M | **high** |
-| **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel; Giao and "Task" say they can wait, in the same release (4D.5). Not released before AC135 has passed | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
+| **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel; Giao and "Task" say they can wait, in the same release (4D.5). Not released before AC135 has passed. In full in 4E | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
 | **V3-6** | Transcript store on the host: filter, cap, retention | host | runtime adapter, a store step for the index, files in the data folder, `HOST_FILES` (`host/runtime/claude/sandbox.rs:32`) | the event log; `task.*` answers and pushes | V3-4 (order only) | M | **high** |
 | **V3-7** | Read the transcript on the Việc detail page | Desktop | `src/`, `e2e/` | host code | V3-6 | S | low |
 | **V3-8** | The one QA round of the phase (skill `real-app-check`) | QA | tests | product code, except fixes under their own tickets | all | S | |
@@ -438,7 +438,7 @@ Their full criteria are written when the step starts.
 - **V3-2b, Desktop use of V3-2.** Written in 4B.3 and 4B.4 (AC68 to AC70).
 - **V3-3, operations view.** Written in full in 4C. Recommended there: no new screen, Home's "Đang chạy" is the list (Q8).
 - **V3-4, run queue on the host.** Written in full in 4D.
-- **V3-5, queue on the Desktop.** Set the limit; see waiting starts with their reason in Operations and on Home; cancel one; see why a dispatch was refused. Giao and "Task" say they can wait and show the waiting answer, in the same release as the limit setting (4D.5).
+- **V3-5, queue on the Desktop.** Written in full in 4E.
 - **V3-6, transcript store.** Headless lần chạy only; one file each in the data folder; the host filters secrets before writing (the list is in the architecture proposal, Session section); size cap; retention; a runtime that cannot give a transcript says so; a canary secret printed by a run is absent from the file.
 - **V3-7, transcript reading.** Proven Desktop only, on the Việc detail page; rendered as text; says when it was cut or removed by retention.
 - **V3-8, QA round.** Manual checks of every step on the real app; old Desktop with new host and the reverse; the host of the release before on the new store (it refuses it, AC129); kill switch with queued starts and the app closed; the result of AC135, which is measured before V3-5 is released.
@@ -1085,7 +1085,7 @@ Every criterion from AC71 to AC97 has one task and one check above; AC98 is the 
 
 ## 4D. Step V3-4 in full: the run queue on the host (IKE-379)
 
-Status: written 2026-12-23; questions decided 2026-12-23 (4D.8); designed 2026-12-23 (4D.9), which corrected AC105, AC106, AC109 to AC113, AC115 to AC118, AC120, AC121, AC123, AC124, AC127 to AC130 and added AC132 to AC135. Changed the same day after its security review (the list is at the end of 4D.8): both commits may be built (the second look at commit 2 is worked in). Nothing is built. Risk high. The criteria are written for the recommended answers; 4D.8 says what another answer changes.
+Status: written 2026-12-23; questions decided 2026-12-23 (4D.8); designed 2026-12-23 (4D.9), which corrected AC105, AC106, AC109 to AC113, AC115 to AC118, AC120, AC121, AC123, AC124, AC127 to AC130 and added AC132 to AC135. Changed the same day after its security review (the list is at the end of 4D.8): both commits may be built (the second look at commit 2 is worked in). Commit 1 is pushed (`20fb3c10`), commit 2 is being built. Risk high. The criteria are written for the recommended answers; 4D.8 says what another answer changes.
 
 ### 4D.1 Goal and stories
 
@@ -1564,6 +1564,167 @@ Checks for both: `cargo test --manifest-path src-tauri/Cargo.toml --lib places`,
 
 Every criterion from AC99 to AC135 has one task above; AC131 and AC135 are manual.
 
+## 4E. Step V3-5 in full: the run queue on the Desktop
+
+Status: written 2026-12-23; questions decided 2026-12-23 (4E.8); not designed or built yet (the design follows the as-built report of commit 2 of V3-4). It follows the contract of 4D.9; where the "as built" notes of V3-4 differ, they bind. The criteria are written for the recommended answers; 4E.8 says what another answer changes.
+
+### 4E.1 Goal and stories
+
+The owner sets how many headless lần chạy go at once on a host, sees what waits for a place and why, and cancels it.
+
+- As the owner, I can set how many lần chạy go at once on a host, so that the machine is not overloaded.
+- As the owner, I can see how much of that limit is in use, so that I know why a start would wait.
+- As the owner, I can see that what I start has to wait and is kept, so that I do not start it twice.
+- As the owner, I can see what waits and what was dropped and why, so that no work disappears unnoticed.
+- As the owner, I can cancel a waiting start, so that it does not run later when I no longer want it.
+
+### 4E.2 Today
+
+- Giao does task, link, `execution_run`; on an error it cancels the Task, on success it moves the Việc to Đang làm and closes (`src/components/viec/ViecGive.tsx:245-320`). "Giao để chạy…" of the Agent Board opens this same dialog (`src/components/agents/BoardGive.tsx:83-94`).
+- "Task" makes or re-runs through `execution_run` (`src/lib/useHostTasks.ts:168-193`). It follows pushes, and shows "Chạy" or "Chạy lại" for a Task that does not run (`src/components/HostTasksView.tsx:237-246`).
+- "Giao…" is off only for a going lần chạy or a running lần chạy quy trình (`src/lib/viecGive.ts:21-35`). A waiting start is neither, so the Việc could be given twice and both would run.
+- Home reads each connected host every 10 s and stops what runs after a question (`src/components/HomeView.tsx:320-346`). A failed Task is a row of "Vừa xong" (`src/lib/home.ts`, the Task loop of `homeLists`) and makes its Việc "bị kẹt" (`home.ts:376-395`).
+- The Việc card's "Cần bạn" with "Lần chạy lỗi" is the host's own mark (`src/components/viec/ViecView.tsx:188-197`, `words.ts:12`).
+- Settings has one card with a host picker for a host's guards (`src/components/SandboxGuard.tsx:215`, `:326-335`). Picking a host that is not connected connects it (`src-tauri/src/pty_host.rs:1446-1451`, `:1500-1512`).
+- From V3-4 the host has `host_place_list` and `host_place_limit` (commit 1); `canWait`, `host_place_cancel` and requests come with commit 2, not in the tree when this was written. The list gives ids only, no title; `place.*` events are written to the log and pushed to nobody (4D.9).
+
+- A Việc's detail lists its events with the same line writer as "Dòng thời gian" (`src/components/viec/ViecDetail.tsx:621-627`, `src/components/HostTimelineView.tsx:62-81`), which would show a `place.*` line as ids and a wire word.
+
+Not checked by the analyst: nothing was run; `org.spec.ts` and the pins of `home.check.ts` were not opened.
+
+### 4E.3 Defaults the analyst took (not asked)
+
+Accepted with the answers of 4E.8 (advisor, on the PM's delegation, 2026-12-23), with one more: Giao stays off when the list cannot be read on a host with the cap (AC145).
+
+- The words are "chờ chỗ chạy" and "lệnh chờ", never "hàng chờ" (4D.3). A "request" below is a stored start of the owner; a waiting step has no request.
+- The limit is a row of the card "Sandbox và Desktop", which already picks a host. No new card.
+- A step shows as a note on its lần chạy quy trình or Plan row, and is ended with "Hủy lần chạy" or "Hủy Plan". The list holds one step for each run or Plan, so no count of steps is shown.
+- "Quy trình" and "Bảng agent" are unchanged (Q21).
+- A cancelled or dropped wait does not move the Việc back, as a failed run does not (V1-5 Q8).
+- A task that runs is shown as running, whatever the list of waits still says.
+
+### 4E.4 Acceptance criteria
+
+The check is one Playwright test on the mocked host unless a line names another. "The list" is `host_place_list`.
+
+Earlier criteria this step changes on purpose: AC76 (a waiting row is not a running row and has its own button, AC151) and AC96 (AC162). AC13 to AC15 still hold; AC148 adds rows to "Đang chạy". AC131 is measured by the same run as AC164.
+
+The limit, Settings:
+
+- **AC136.** The card shows, for the host picked, "Số lần chạy không giao diện cùng lúc" with "Không giới hạn · đang chạy {going}" when none is set, else "Đang chạy {going}/{limit}". It is read when the card opens, when the host changes and after a save.
+- **AC137.** Saving a whole number from 1 to 64 sends one `host_place_limit` with it and the picked host. Saving an empty field sends `limit: null`. Anything else shows "Từ 1 đến 64" and sends nothing.
+- **AC138.** The row says "Lần chạy vượt giới hạn sẽ chờ chỗ. Terminal và tab Claude không tính. Hạ giới hạn không dừng lần chạy đang đi."
+- **AC139.** On a host without the cap the field is off and reads "Host này chưa có giới hạn lần chạy. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới." A read or save that fails shows the host's words.
+
+A start that waits:
+
+- **AC140.** Giao, "Task mới" and "Chạy lại" send `canWait`.
+- **AC141.** When Giao is answered "waiting", no `task_cancel` is sent, the Việc is moved to Đang làm as today, the dialog closes and a message reads "Lượt giao {key} đang chờ chỗ chạy trên {host}. Xem ở Trang chủ." When the move fails, the dialog stays and says the Lượt giao waits, with the host's words; it does not say it runs.
+- **AC142.** When "Task mới" or "Chạy lại" is answered "waiting", the dialog closes, no error shows and a message reads "Đang chờ chỗ chạy trên {host}. Tự chạy khi có chỗ."
+- **AC143.** That message gets one more sentence from what `sandbox_get` says of the host. Check: a `.check.ts` of the choice.
+
+| Host | Added sentence |
+| ---- | -------------- |
+| fenced | none |
+| unfenced, "Chỉ chạy khi có hàng rào" off | Host này không có hàng rào: lần chạy có thể bắt đầu khi bạn không ngồi máy. |
+| that option on; sandbox off, Windows or a system with none | Host chỉ chạy khi có hàng rào: tới lượt mà vẫn chưa có thì lệnh chờ bị bỏ. |
+| that option on; Linux that lacks a piece of the sandbox | Host chỉ chạy khi có hàng rào: lệnh chờ ở lại tới khi máy rào được, tối đa 24 giờ. |
+| not read | Chưa đọc được hàng rào của host. |
+- **AC144.** A start the host refuses behaves as today, with the host's words.
+- **AC145.** The Giao dialog is off with "Việc này đang có Lượt giao chờ chỗ chạy. Muốn giao lại thì hủy lệnh chờ ở Trang chủ." when any Lượt giao the Việc's detail lists has a request. It reads the Việc and the list when it opens and again before it sends. When the list cannot be read on a host with the cap, Giao stays off with the error.
+
+"Task":
+
+- **AC146.** A Task with a request reads "Chờ chỗ chạy" in the list and its detail, with since when; its detail has "Hủy lệnh chờ" and no "Chạy" or "Chạy lại". A Task that runs reads "Đang chạy".
+- **AC147.** "Task" reads the list of the picked host when it opens, after its own actions and every 10 s while shown, so a dropped wait stops showing within 10 s.
+
+Home:
+
+- **AC148.** Each request of a connected host is a row of "Đang chạy", after the running rows, oldest first, marked "Chờ chỗ chạy", with the Task's title (its id when the Task is not among those read), the host, how long it has waited, "Mở" as for a Task, and the Việc key, folder and fence badge when known. It is not a row anywhere else.
+- **AC149.** The row of a lần chạy quy trình or Plan whose next step waits says "bước tiếp chờ chỗ chạy". No row is made for the step.
+- **AC150.** On a host with something waiting, one line reads "{host}: đang chạy {going}/{limit} lần chạy không giao diện"; `going` is the host's number, never a count of rows.
+- **AC151.** A request row has "Hủy lệnh chờ" and no other stop. It first asks, naming the title and host, with "Lệnh chạy đang chờ sẽ bị bỏ. Task giữ nguyên.", answers "Không" and "Hủy lệnh chờ". Enter, Esc and "Không" send nothing. Confirmed, it sends one `host_place_cancel` with the id and the host, and the button is off until it answers.
+- **AC152.** A cancel answered `not_found` shows "Lệnh chờ không còn: đã bắt đầu hoặc đã bị bỏ"; another error shows the host's words. In both the next read decides what shows. A host whose read failed keeps its rows without the button.
+- **AC153.** A Task with a request is no row of "Vừa xong", also when its last lần chạy failed. A Việc whose newest Lượt giao is that Task is not in "Việc bị kẹt" for a failed Lượt giao; a blocked one stays, without "Lượt giao mới nhất hỏng". Check: `home.check.ts`.
+
+What was dropped:
+
+- **AC154.** A removed request is a row of "Vừa xong" for 24 hours, marked "Không chạy", with the Task's title, the host and the reason of the table below; a word not in the table reads as `refused`. Not listed: `cancelled`, and one whose Task runs or waits again. Check: `home.check.ts`.
+
+| Word | Text |
+| ---- | ---- |
+| `gone` | Task không còn |
+| `old` | Đã chờ quá 24 giờ |
+| `item` | Việc đã đổi, đã đóng hoặc không còn repo |
+| `assignee` | Người nhận Việc đã đổi |
+| `folder` | Thư mục đã đổi hoặc không còn |
+| `fence` | Host không có hàng rào |
+| `gate` | Cổng duyệt không cho chạy |
+| `refused` | Host không cho chạy nữa |
+| `stopped` | Đã dừng mọi việc tự động |
+
+- **AC155.** All of a host's `stopped` removals are one row, "{n} lệnh chờ bị bỏ vì đã dừng mọi việc tự động", so a stop does not push the finished work out of the 20 rows. Check: `home.check.ts`.
+- **AC156.** In "Dòng thời gian" and in a Việc's list of events, a `place.asked` line reads "Chờ chỗ chạy" and a `place.removed` line "Không chạy: {reason}" in the words above, with no wire word and no request id.
+
+Versions, hosts, cost, words:
+
+- **AC157.** On a host without the cap, "Task", Home and Giao are as today: no new row, badge or error, and the list is not asked again while the screen is shown.
+- **AC158.** Home sends no list read to a host that is not connected. A list read that fails on a host with the cap keeps the rows read before and says "<tên>: đọc thiếu lệnh chờ" with the error.
+- **AC159.** While shown, Home adds at most one list read per connected host per 10 s, and none while one is unanswered.
+- **AC160.** Every new control is reached and pressed with the keyboard alone.
+- **AC161.** With the app in English every new text is English.
+- **AC162.** Home's files may also call `host_place_list` and `host_place_cancel`, nothing else new. Check: the scan of `home.check.ts`.
+- **AC163.** The step changes no file under `src-tauri/`. Check: `git diff --name-only` of the step's commits.
+- **AC164 (manual, QA round).** On the real app on macOS, Windows and Linux with limit 1: a give waits, shows on Home, starts by itself when the first ends; a second waiting one is cancelled from Home. On Windows the message of AC143 shows.
+
+### 4E.5 Cost and versions
+
+One more read per host each 10 s on Home and in "Task", only while shown; two reads when Giao opens. An older host: AC139, AC157. A host with only commit 1 of V3-4 is never released, so no criterion covers it. An older Desktop on a host with a limit: 4D.9.
+
+**Release gate (4D.5):** this step is not released until AC135 has passed on Linux.
+
+May change: `src/`, `e2e/`, `e2e-real/org.spec.ts` (its list of commands of the Agents view), the flow page and its FRD, `docs/design/` (the `NO_UI` row of 4D.9 goes), `src/lib/en.ts`. Pins that change on purpose: `home.check.ts` (AC162), the calls and imports of `ViecGive` in `src/lib/agentBoard.check.ts:590-610`, the arguments in `viecGive.check.ts` and `hostTasks.check.ts`.
+
+### 4E.6 Out of scope
+
+Waiting steps in "Quy trình" and "Bảng agent"; a count of waiting steps; reordering or priorities; a limit per repo or account; a new notification when a wait starts or is dropped; a host-side guard against a second give (the dialog's guard only, so another client or a later "Task" re-run can still double it); waits of a host that is not connected.
+
+### 4E.7 Risks
+
+| Risk | Control |
+| ---- | ------- |
+| The same Việc runs twice | AC145; the host does not check it (4E.6) |
+| A wait is dropped and nobody sees it | "Vừa xong" 24 hours (AC154); after that only the event lists, and a Việc can stay in Đang làm with "Chưa chạy" |
+| A start goes while the owner is away, unfenced | said when it waits (AC143), badge on the row (AC148) |
+| "Lỗi" shows for work that waits | AC153 on Home; the Việc card keeps the host's mark (Q22): for a waiting re-run Home says the Việc is not stuck while its card still reads "Lần chạy lỗi", a known limit |
+| A screen shows a wait that is over | 10 s read (AC147, AC159); running wins |
+| A limit on a remote host refuses an older Desktop's starts | stated in 4D.9; not warned in the card |
+
+### 4E.8 Questions, decided
+
+**Decided 2026-12-23 by the advisor on the PM's delegation (the PM can overrule until V3-5 is built): Q19 (a), Q20 (a), Q21 (a), Q22 (a), Q23 (a).** The cost of Q20 (a) with Q23 (a): a dropped wait leaves its Việc in Đang làm with nothing running, and after 24 hours Home no longer says so.
+
+**Q19. Where does Home show what waits?**
+- (a) Rows at the end of "Đang chạy", marked "Chờ chỗ chạy". **Recommended:** same row, same stop, no layout change. Cost: the number beside the heading counts them too.
+- (b) A fifth section "Chờ chỗ chạy", only while something waits. Clearer; changes AC3 and the layout.
+
+**Q20. Where does a dropped wait show?**
+- (a) "Vừa xong", 24 hours. **Recommended:** it is over and needs no decision there and then. Cost: a Việc in Đang làm may sit unnoticed.
+- (b) Also in "Việc bị kẹt", while its newest Lượt giao is the dropped one (the host forgets after 24 hours either way). One more rule.
+- (c) In "Cần bạn" for 24 hours. Hard to miss; nothing there can be decided, and it cannot be dismissed.
+
+**Q21. Bảng agent, an agent whose step waits?**
+- (a) No change: it reads "Không chạy gì" (or what else it runs). **Recommended:** true, and the list names no agent.
+- (b) Add "bước chờ chỗ chạy". The Board must read the runs to find the Role, and it derives nothing from Tasks today. Adds about half a ticket.
+
+**Q22. The Việc card while its Lượt giao waits?**
+- (a) Unchanged; only Giao is guarded (AC145). **Recommended:** Home shows the wait with the Việc key. Cost: the card says "Chưa chạy", and for a re-run keeps "Hỏng" and "Lần chạy lỗi".
+- (b) The card and detail say "Chờ chỗ chạy" and drop the failed mark. The board reads the list with its own period, and hides a mark the host sent; "Cần bạn" counts would still include it.
+
+**Q23. The Việc while its Lượt giao waits?**
+- (a) Moves to Đang làm at once, as today. **Recommended:** you gave it; the host starts it with the app closed, and nothing could move it then.
+- (b) Stays until it starts. Needs a host step; not possible from the Desktop alone.
+
 ## 5. Out of scope of V3
 
 - Later, on hold with the phone and Discord work: bot and phone reading of a transcript and the per-repo switch for it (V7), and any queue or Home view on the phone page.
@@ -1614,6 +1775,7 @@ Asked when their step starts:
 
 - V3-3: does the operations view replace the "Task" layout or sit beside it? Decided 2026-12-23 (Q8 a, 4C.8): neither; it is Home, and "Task" stays.
 - V3-4: which starts wait in the queue, what is the default limit, and may a rule's start wait instead of today's behaviour (this would change V1-8 Q31 = a, "nothing is queued"), and does a run that hit the usage limit wait for the reset? Asked in 4D.8 (Q13 to Q18); the default is no limit and Q31 = a stands (4D.3).
+- V3-5: where waits and dropped waits show, the Board line, the Việc card, and when the Việc moves. Asked in 4E.8 (Q19 to Q23).
 - V3-6: size cap and retention of a transcript, and what happens on a host that cannot fence.
 
 For `PLAN.md` section 6, after the answers: Q1 to Q4 and the defaults of 4.2.
