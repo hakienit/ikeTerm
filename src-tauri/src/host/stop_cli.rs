@@ -59,7 +59,7 @@ pub fn app_folder(home: Option<OsString>, userprofile: Option<OsString>, windows
 
 /// The data folder of a call: `--data-dir`, else `default_dir` (the folder of the matching host). A usage error is written to `err` and is exit 2.
 pub fn folder(rest: &[String], default_dir: Option<PathBuf>, err: &mut dyn Write) -> Result<PathBuf, i32> {
-    match parse(rest) {
+    let found = match parse(rest) {
         Ok(Some(d)) => Ok(d),
         Ok(None) => default_dir.ok_or_else(|| {
             let _ = writeln!(err, "{}", tr("stop-automatic: không có --data-dir và không có thư mục home", "stop-automatic: no --data-dir and no home folder"));
@@ -69,7 +69,12 @@ pub fn folder(rest: &[String], default_dir: Option<PathBuf>, err: &mut dyn Write
             let _ = writeln!(err, "{}", tr("cách dùng: stop-automatic [--data-dir <thư mục>]", "usage: stop-automatic [--data-dir <dir>]"));
             Err(2)
         }
+    };
+    // what the command prints from here on is in the folder's language
+    if let Ok(d) = &found {
+        crate::lang::load(d);
     }
+    found
 }
 
 /// `run_with` over this process's stdout and stderr.

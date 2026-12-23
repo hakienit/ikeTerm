@@ -360,6 +360,8 @@ impl Server {
                         caps.push(CAP_PHONE_APPROVE.to_string());
                         caps.push(CAP_PHONE_WEB.to_string());
                     }
+                    // every host has it: the last of the list
+                    caps.push(CAP_LANGUAGE.to_string());
                     // a hook is told nothing about the host's sessions or runtimes
                     let (sessions, runtimes) = if owner.is_some() { (vec![], vec![]) } else { (self.host.list(), self.tasks.as_ref().map(|t| t.runtimes()).unwrap_or_default()) };
                     let ok = HelloOk { proto: PROTO, host_version: self.version.clone(), pid: std::process::id(), sessions, caps, runtimes, nonce: nonce.clone(), host_uid: owner.is_none().then(|| self.log.host_uid().to_string()) };
@@ -547,6 +549,11 @@ impl Server {
             Command::NoteAdd(a) => answer(id, self.tasks().and_then(|t| t.note_add(&a, name)).map(|note| NoteOk { note })),
             Command::NoteUpdate(a) => answer(id, self.tasks().and_then(|t| t.note_update(&a, name)).map(|note| NoteOk { note })),
             Command::NoteDelete(a) => answer(id, self.tasks().and_then(|t| t.note_delete(&a.id, name)).map(|()| Empty {})),
+            // docs/host-language-spec.md: the proven Desktop's only (the role gate). No Tasks: a host whose database would not open has it too
+            Command::LanguageSet(a) => match crate::lang::known(&a.lang) {
+                None => Response::from_error(id, invalid(&crate::lang::tr("host chỉ có ngôn ngữ vi và en", "the host has the languages vi and en only"))),
+                Some(lang) => answer(id, crate::lang::keep(&self.dir, lang).map(|()| Empty {}).map_err(|message| ErrorBody { code: ErrorCode::Internal, message, host_proto: None })),
+            },
             Command::HostLoad(a) => answer(id, self.tasks().and_then(|t| t.host_load(&a, name))),
             Command::EvalStats(a) => answer(id, self.tasks().and_then(|t| t.eval_stats(&a, name))),
             Command::WfRunResume(a) => match self.desk_off(out, id, name, move |t, who| t.wfrun_resume(&a.id, who).map(|run| WfRunOk { run })) {

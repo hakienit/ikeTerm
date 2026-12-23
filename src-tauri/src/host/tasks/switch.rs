@@ -8,20 +8,24 @@ use crate::host::store::{Rearmed, StopMark, StopWrite, Voided};
 use crate::lang::tr;
 use std::sync::atomic::AtomicU32;
 
+/// The two sentences below, in both languages: `stop_cause` knows them in either.
+const STOPPED: [&str; 2] = [
+    "Host đang dừng việc tự chạy: nó không tự bắt đầu việc gì; bật lại ở ikeTerm trên máy tính",
+    "the host is stopped: it starts nothing by itself; turn it back on in ikeTerm on the computer",
+];
+const UNREAD: [&str; 2] = [
+    "Host chưa đọc được trạng thái dừng nên không tự bắt đầu việc gì; thử lại sau",
+    "the host could not read whether it is stopped, so it starts nothing by itself; try again later",
+];
+
 /// The owner's one sentence for a refused start.
 pub(in crate::host) fn stopped_text() -> String {
-    tr(
-        "Host đang dừng việc tự chạy: nó không tự bắt đầu việc gì; bật lại ở ikeTerm trên máy tính",
-        "the host is stopped: it starts nothing by itself; turn it back on in ikeTerm on the computer",
-    )
+    tr(STOPPED[0], STOPPED[1])
 }
 
 /// When the state cannot be read: a separate sentence, since it is not known that the host is stopped.
 pub(in crate::host) fn unread_text() -> String {
-    tr(
-        "Host chưa đọc được trạng thái dừng nên không tự bắt đầu việc gì; thử lại sau",
-        "the host could not read whether it is stopped, so it starts nothing by itself; try again later",
-    )
+    tr(UNREAD[0], UNREAD[1])
 }
 
 /// Which of the two sentences above an error is, as a store write or a start gives it back. The compare is kept on purpose (a typed marker would
@@ -35,9 +39,10 @@ pub(super) enum StopCause {
 }
 
 pub(super) fn stop_cause(message: &str) -> Option<StopCause> {
-    if message == stopped_text() {
+    // either language: the Desktop can switch it between the refusal and this look
+    if STOPPED.contains(&message) {
         Some(StopCause::Stopped)
-    } else if message == unread_text() {
+    } else if UNREAD.contains(&message) {
         Some(StopCause::Unread)
     } else {
         None
@@ -1233,5 +1238,22 @@ mod tests {
         assert_eq!((rows_of(&t, "monitor.rule_voided").len(), rows_of(&t, "column_rule.voided").len()), (1, 1));
         reading_for_tests(&d, None, false);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC15: the language can change between the refusal and the look at it.
+    #[test]
+    fn a_stop_is_known_in_whichever_language_it_was_said() {
+        use crate::lang::as_if;
+        for said in ["vi", "en"] {
+            let (stopped, unread) = as_if(said, || (stopped_text(), unread_text()));
+            for now in ["vi", "en"] {
+                as_if(now, || {
+                    assert_eq!(stop_cause(&stopped), Some(StopCause::Stopped), "said {said}, looked at in {now}");
+                    assert_eq!(stop_cause(&unread), Some(StopCause::Unread), "said {said}, looked at in {now}");
+                    assert_eq!(super::super::from_store(stopped.clone()).code, ErrorCode::Forbidden, "said {said}, looked at in {now}");
+                    assert_eq!(super::super::from_store(unread.clone()).code, ErrorCode::InvalidArgs, "as before");
+                });
+            }
+        }
     }
 }

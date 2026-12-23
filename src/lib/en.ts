@@ -3649,4 +3649,5 @@ export const en: Record<string, string> = {
   "Thành công": "Succeeded",
   "Việc này đã đóng: không giao được.": "This Task is closed: it cannot be given.",
   "Host này chưa có quy tắc cột: chuyển trước, rồi giao từ thẻ.": "This host has no column rules: move first, then give from the card.",
+  "Terminal không nhận được phím bạn vừa gõ: {error}": "The terminal did not take what you typed: {error}",
 };

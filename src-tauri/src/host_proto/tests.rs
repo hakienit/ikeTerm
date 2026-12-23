@@ -1942,3 +1942,14 @@ fn the_typed_assignee_adds_one_cap_one_optional_key_each_and_no_command() {
     // a copy of the key list of before decodes the new answer: an older Desktop drops the key, it does not fail
     assert!(serde_json::from_value::<WorkItem>(typed).is_ok());
 }
+
+/// docs/host-language-spec.md 7.1: one command, its argument a String so an unknown word is answered and not a broken frame.
+#[test]
+fn the_language_is_one_command_with_one_word() {
+    assert_eq!(CAP_LANGUAGE, "language");
+    let wire = serde_json::json!({ "cmd": "language.set", "args": { "lang": "ja" } });
+    let cmd: Command = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(cmd, Command::LanguageSet(LanguageSet { lang: "ja".into() }));
+    assert_eq!(serde_json::to_value(&cmd).unwrap(), wire);
+    assert!(serde_json::from_value::<Command>(serde_json::json!({ "cmd": "language.set", "args": {} })).is_err());
+}

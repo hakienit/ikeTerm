@@ -185,7 +185,7 @@ Ngoài phạm vi:
 
 ### FR-H7. Thư mục dữ liệu
 
-- Host giữ trong thư mục dữ liệu: `host.json`, `host.uid`, `host.lock`, `host.sock`, `host.log`, `host.db`, `events/`, `runs/`, `desktops.json`, `sandbox.json`, `secrets.json`, `api.json`, `skills/`.
+- Host giữ trong thư mục dữ liệu: `host.json`, `host.uid`, `host.lang`, `host.lock`, `host.sock`, `host.log`, `host.db`, `events/`, `runs/`, `desktops.json`, `sandbox.json`, `secrets.json`, `api.json`, `skills/`.
 - `host.db` là SQLite, nguồn sự thật của task, lần chạy, plan, workflow, role, monitor, hàng chờ và Việc. Chỉ host mở nó.
 - AC:
   - Tệp cơ sở dữ liệu là riêng của người dùng. Rust: `the_database_file_is_private`.
@@ -568,6 +568,19 @@ Spec: `docs/v2-agent-definitions-spec.md` mục 19 (AC153 đến AC186) và 20. 
 - Không xóa được một Đội hoặc một cách dùng khi còn Việc giao cho nó, bất kể trạng thái của Việc.
 - Không thêm loại sự kiện; `item.edited` chỉ nêu tên trường; đổi người nhận không ghi dòng kiểm toán.
 - Lớp chuyển tiếp Tauri (`host_item_create`, `host_item_edit`): trả `host_too_old` mà không gửi khung khi yêu cầu có `assigneeTarget` mà host không có năng lực `item_assignee`.
+
+### FR-H18. Ngôn ngữ của host (IKE-368)
+
+- Mỗi host có một ngôn ngữ: ngôn ngữ mà Desktop đã chứng minh nói sau cùng bằng `language.set` (`vi` hoặc `en`). Host giữ nó trong tệp `host.lang` qua các lần khởi động. Thư mục chưa từng nghe ngôn ngữ nào thì là tiếng Việt.
+- App nói khi nối xong và mỗi lần đổi ngôn ngữ, và chỉ sau khi giao diện đã cho biết ngôn ngữ. Host không có năng lực `language` thì không nhận lệnh này.
+- Chữ đã lưu giữ ngôn ngữ lúc ghi. Bot điện thoại và `stop-automatic` theo ngôn ngữ của host.
+- Chi tiết và quyết định: `docs/host-language-spec.md`.
+- AC:
+  - Host nói theo ngôn ngữ sau cùng, cả host từ xa và sau khi nối lại. Rust: `each_host_of_a_desktop_speaks_the_language_its_page_said_last`.
+  - Host khởi động lại thì giữ ngôn ngữ; ngôn ngữ lạ bị từ chối. Rust: `a_host_keeps_the_language_it_was_told_over_a_restart_and_takes_only_one_it_has`.
+  - Chỉ Desktop đã chứng minh được đổi. Rust: `only_the_proven_desktop_says_the_language`.
+  - Host cũ không nhận lệnh mới. Rust: `a_host_without_the_capability_hears_no_language_and_still_takes_input`.
+  - `stop-automatic` nói ngôn ngữ của thư mục. Rust: `stop_automatic_of_both_programs_speaks_the_language_its_folder_was_told`.
 
 ## Giới hạn
 

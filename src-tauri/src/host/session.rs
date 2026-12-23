@@ -3,6 +3,7 @@ use super::ring::Ring;
 use super::time::now_iso;
 use super::Observer;
 use crate::host_proto::*;
+use crate::lang::tr;
 use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde_json::json;
 use std::collections::VecDeque;
@@ -12,6 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+
+fn ended() -> ErrorBody {
+    ErrorBody { code: ErrorCode::InvalidArgs, message: tr("Phiên đã kết thúc", "the session has ended"), host_proto: None }
+}
 
 struct Sub {
     id: u64,
@@ -71,16 +76,16 @@ struct Waiting {
 impl Input {
     /// Never blocks: an `Ok` means the data is accepted, not that the program has read it.
     fn push(&self, data: Vec<u8>) -> Result<(), ErrorBody> {
-        let refused = |code, message: &str| Err(ErrorBody { code, message: message.into(), host_proto: None });
+        let refused = |code, message| Err(ErrorBody { code, message, host_proto: None });
         let mut w = self.waiting.lock().unwrap();
         if w.closed {
-            return refused(ErrorCode::Internal, "the terminal takes no more input");
+            return refused(ErrorCode::Internal, tr("Terminal không nhận thêm dữ liệu nhập", "the terminal takes no more input"));
         }
         if w.held {
-            return refused(ErrorCode::InvalidArgs, "the terminal is being stopped");
+            return refused(ErrorCode::InvalidArgs, tr("Terminal đang được dừng", "the terminal is being stopped"));
         }
         if w.bytes > WAITING_MAX {
-            return refused(ErrorCode::InvalidArgs, "the program is not reading its input: more than 1 MiB already waits for it");
+            return refused(ErrorCode::InvalidArgs, tr("Chương trình không đọc dữ liệu nhập: đã có hơn 1 MiB đang chờ", "the program is not reading its input: more than 1 MiB already waits for it"));
         }
         if !data.is_empty() {
             w.bytes += data.len();
@@ -438,7 +443,7 @@ impl Session {
 
     pub fn write(&self, data: &str) -> Result<(), ErrorBody> {
         if self.inner.lock().unwrap().observed == Observed::Exited {
-            return Err(ErrorBody { code: ErrorCode::InvalidArgs, message: "the session has ended".into(), host_proto: None });
+            return Err(ended());
         }
         self.input.push(data.as_bytes().to_vec())
     }
@@ -452,7 +457,7 @@ impl Session {
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), ErrorBody> {
         let mut i = self.inner.lock().unwrap();
         let Some(master) = i.master.as_ref() else {
-            return Err(ErrorBody { code: ErrorCode::InvalidArgs, message: "the session has ended".into(), host_proto: None });
+            return Err(ended());
         };
         master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|e| ErrorBody { code: ErrorCode::Internal, message: e.to_string(), host_proto: None })?;
         i.cols = cols;
@@ -898,7 +903,7 @@ mod tests {
         input.push(vec![b'x'; 2 * WAITING_MAX]).expect("any one write into an empty queue");
         let refused = input.push(vec![b'y']).unwrap_err();
         assert_eq!(refused.code, ErrorCode::InvalidArgs);
-        assert!(refused.message.contains("not reading its input"), "{refused:?}");
+        assert!(refused.message.contains("không đọc dữ liệu nhập"), "{refused:?}");
         // exactly the limit waiting is not "more than" it
         let input = Input::default();
         input.push(vec![b'x'; WAITING_MAX]).unwrap();
@@ -974,7 +979,7 @@ mod tests {
         input.push(b"queued".to_vec()).unwrap();
         input.hold();
         let refused = input.push(b"new".to_vec()).expect_err("input was taken while stopping");
-        assert_eq!((refused.code, refused.message.as_str()), (ErrorCode::InvalidArgs, "the terminal is being stopped"));
+        assert_eq!((refused.code, refused.message.as_str()), (ErrorCode::InvalidArgs, "Terminal đang được dừng"));
         assert_eq!(input.waiting.lock().unwrap().bytes, "first".len(), "only the write under way counts");
         input.resume();
         input.push(b"after".to_vec()).unwrap();
@@ -1012,5 +1017,34 @@ mod tests {
         input.push(b"a".to_vec()).unwrap();
         ended.recv_timeout(SOON).expect("the writing thread ended");
         assert_eq!(input.push(b"b".to_vec()).unwrap_err().code, ErrorCode::Internal);
+    }
+
+    #[test]
+    fn every_refusal_of_input_is_in_the_apps_language_with_the_code_it_had() {
+        let full = Input::default();
+        full.push(vec![0; WAITING_MAX + 1]).unwrap();
+        let held = Input::default();
+        held.hold();
+        let closed = Input::default();
+        closed.close();
+        let host = crate::host::Host::new(Arc::new(crate::host::NoObserver), 1 << 16);
+        let spawn = Spawn { session: "gone".into(), cols: 80, rows: 24, argv: if cfg!(windows) { vec!["cmd".into(), "/c".into(), "exit".into()] } else { vec!["true".into()] }, cwd: None, env: Default::default(), env_remove: vec![], allow_env: None };
+        host.spawn(&spawn).unwrap();
+        let gone = host.get("gone").unwrap();
+        assert!(gone.wait_exited(SOON), "the program did not end");
+        type Refused<'a> = &'a dyn Fn() -> Result<(), ErrorBody>;
+        let cases: [(Refused, ErrorCode, &str, &str); 5] = [
+            (&|| closed.push(b"a".to_vec()), ErrorCode::Internal, "Terminal không nhận thêm dữ liệu nhập", "the terminal takes no more input"),
+            (&|| held.push(b"a".to_vec()), ErrorCode::InvalidArgs, "Terminal đang được dừng", "the terminal is being stopped"),
+            (&|| full.push(b"a".to_vec()), ErrorCode::InvalidArgs, "Chương trình không đọc dữ liệu nhập: đã có hơn 1 MiB đang chờ", "the program is not reading its input: more than 1 MiB already waits for it"),
+            (&|| gone.write("a"), ErrorCode::InvalidArgs, "Phiên đã kết thúc", "the session has ended"),
+            (&|| gone.resize(100, 30), ErrorCode::InvalidArgs, "Phiên đã kết thúc", "the session has ended"),
+        ];
+        for (refused, code, vi, en) in cases {
+            for (lang, says) in [("vi", vi), ("en", en)] {
+                let e = crate::lang::as_if(lang, refused).unwrap_err();
+                assert_eq!((e.code, e.message.as_str()), (code, says), "{lang}");
+            }
+        }
     }
 }

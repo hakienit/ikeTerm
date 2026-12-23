@@ -296,6 +296,8 @@ pub fn run_cli(args: &[String], api: bool) -> i32 {
         eprintln!("host: --data-dir <folder> is required");
         return 2;
     };
+    // before anything makes a text: the language its Desktop last said (reconcile stores one at the start)
+    crate::lang::load(&dir);
     let mut opts = HostOptions::new(&dir);
     opts.api = api;
     // Started at login (see `autostart`): stays for good, not only while there is something to run.

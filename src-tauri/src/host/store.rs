@@ -4372,4 +4372,24 @@ mod tests {
         assert!(s.gate_decide(&g.id, GateState::Approved, "desktop", &Signer::test()).unwrap() && !s.gate_decide(&g.id, GateState::Rejected, "desktop", &Signer::test()).unwrap());
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// AC10: a text that is stored stays in the language it was made in.
+    #[test]
+    fn a_push_gates_stored_error_stays_in_the_language_it_was_made_in() {
+        use crate::lang::as_if;
+        let d = std::env::temp_dir().join(format!("iks-lang-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let s = Store::open(&d).unwrap();
+        let root = s.task_create(&new_task("root"), &Decider::desktop()).unwrap();
+        let p = PushGate { branch: "fix/a".into(), head: "abc".into(), pushing: true, ..Default::default() };
+        let stored = |run: &str| s.gate_stage_get(run, "s1").unwrap().unwrap().push.unwrap().error.unwrap();
+        for (run, lang) in [("wr-1", "vi"), ("wr-2", "en")] {
+            s.gate_ensure_stage(&root.id, run, "s1", "Push", Some(&p)).unwrap();
+            assert_eq!(as_if(lang, || s.gates_push_interrupted()).unwrap(), 1);
+        }
+        assert_eq!(as_if("en", || stored("wr-1")), "Host đã dừng giữa lúc push; thử lại");
+        assert_eq!(as_if("vi", || stored("wr-2")), "The host stopped during the push; retry");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

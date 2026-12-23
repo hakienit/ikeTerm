@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { existsSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { assertDataIsSafe, closeApp, events, invoke, openApp, printed, shown, stopHost, typeLine, until } from "./session.ts";
+import { assertDataIsSafe, closeApp, dataDir, events, invoke, openApp, printed, shown, stopHost, typeLine, until } from "./session.ts";
 
 describe("ikeTerm app", () => {
   let browser: any;
@@ -58,8 +58,9 @@ describe("ikeTerm app", () => {
     expect(text, why).to.include("iketerm-ok");
   });
 
-  it("Settings opens with its Framework part", async function () {
-    this.timeout(30000);
+  const section = '//section[@aria-label="Cài đặt" or @aria-label="Settings"]';
+  const openSettings = async () => {
+    if (await shown(browser, section)) return;
     // More than one button may carry the name (one hidden at this window size): click the one on screen.
     const buttons = await browser.$$('//button[@aria-label="Cài đặt" or @aria-label="Settings"]');
     let clicked = false;
@@ -77,9 +78,41 @@ describe("ikeTerm app", () => {
     } else if (!clicked) {
       await browser.keys(["Control", "Shift", ","]);
     }
-    const section = '//section[@aria-label="Cài đặt" or @aria-label="Settings"]';
     await until(`Settings to show (buttons: ${buttons.length}, clicked: ${clicked})`, 10000, () => shown(browser, section));
+  };
+
+  it("Settings opens with its Framework part", async function () {
+    this.timeout(30000);
+    await openSettings();
     const page = await browser.$(section);
     expect(await (await page.$('.//nav//button[contains(., "Framework")]')).isExisting()).to.be.true;
+  });
+
+  it("a language picked in Settings reaches the host, and picking the first one again does too", async function () {
+    this.timeout(90000);
+    await openSettings();
+    // a script click: a click by position may land while the dialog or the page still moves
+    const click = async (xpath: string) => {
+      const el = await browser.$(xpath);
+      await el.waitForExist({ timeout: 10000 });
+      await browser.execute((b: HTMLElement) => b.click(), el);
+    };
+    // the two names are the same in both languages
+    const pick = async (lang: string) => {
+      await click(`${section}//nav//button[contains(., "Giao diện") or contains(., "Appearance")]`);
+      await click(`${section}//button[@role="radio" and contains(., "${lang === "en" ? "English" : "Tiếng Việt"}")]`);
+    };
+    const hostHolds = (lang: string) => until(`host.lang to hold ${lang}`, 10000, () => readFileSync(join(dataDir, "host.lang"), "utf8").trim() === lang);
+
+    const first: string = await browser.execute(() => document.documentElement.lang);
+    await hostHolds(first); // said by the page as it started
+    const other = first === "vi" ? "en" : "vi";
+    try {
+      await pick(other);
+      await hostHolds(other);
+    } finally {
+      await pick(first);
+    }
+    await hostHolds(first);
   });
 });

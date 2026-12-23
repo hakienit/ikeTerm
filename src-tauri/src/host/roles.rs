@@ -83,6 +83,7 @@ pub fn need(cmd: &Command) -> Need {
         | Command::NoteUpdate(_)
         | Command::NoteDelete(_)
         | Command::HostLoad(_)
+        | Command::LanguageSet(_)
         | Command::ApiTokenCreate(_)
         | Command::ApiTokenList(_)
         | Command::ApiTokenRevoke(_)
@@ -308,6 +309,16 @@ mod tests {
             assert_eq!(refusal(&Role::Read { unproven: false }, &c), Some(NEEDS_DESKTOP));
             assert_eq!(refusal(&Role::Hook("ex-1".into()), &c), Some(HOOK_ONLY));
         }
+    }
+
+    #[test]
+    fn only_the_proven_desktop_says_the_language() {
+        let set = Command::LanguageSet(LanguageSet { lang: "en".into() });
+        assert_eq!(need(&set), Need::Desktop);
+        assert_eq!(refusal(&Role::Desktop, &set), None);
+        assert_eq!(refusal(&Role::Hook("ex-1".into()), &set), Some(HOOK_ONLY));
+        assert_eq!(refusal(&Role::Read { unproven: true }, &set), Some(NOT_ACCEPTED));
+        assert_eq!(refusal(&Role::Read { unproven: false }, &set), Some(NEEDS_DESKTOP));
     }
 
     #[test]

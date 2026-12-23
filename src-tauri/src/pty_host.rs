@@ -58,6 +58,8 @@ pub struct LinkCore {
     phone_approve: bool,
     /// The host serves the phone page and knows `phone_web.*` (cap `phone.web`).
     phone_web: bool,
+    /// The change of the page's language this host last answered Ok to (`PageLang`); 0 is none.
+    said: Mutex<u64>,
 }
 
 /// What of this machine's environment is not sent to a remote host: the variables set and removed, and the Claude account (a path here).
@@ -188,11 +190,34 @@ impl LinkCore {
         let phone = tasks && client.hello.caps.iter().any(|c| c == CAP_PHONE);
         let phone_approve = phone && client.hello.caps.iter().any(|c| c == CAP_PHONE_APPROVE);
         let phone_web = phone && client.hello.caps.iter().any(|c| c == CAP_PHONE_WEB);
-        Arc::new(LinkCore { client, host_id, emit, seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, item_start, extensions, api, phone, phone_approve, phone_web })
+        Arc::new(LinkCore { client, host_id, emit, said: Mutex::new(0), seq: Mutex::new(HashMap::new()), lost: AtomicBool::new(false), answers_queries, tasks, runtimes, delegation, workflows, item_start, extensions, api, phone, phone_approve, phone_web })
     }
 
     fn remote(&self) -> bool {
         self.host_id != LOCAL
+    }
+
+    /// Tells this host the language its texts should be in, when it has the command and has not answered for this change of it. A change
+    /// is counted, not the word compared: after a call with no answer nobody knows what the host has. `said` is held over the read and the
+    /// send, so the last frame a host gets is the last language. Waits for the host: never called on the main thread.
+    pub fn say_language(&self, lang: &Mutex<PageLang>) {
+        // what `call` waits
+        self.say_language_within(lang, Duration::from_secs(20));
+    }
+
+    fn say_language_within(&self, lang: &Mutex<PageLang>, wait: Duration) {
+        if !self.client.hello.caps.iter().any(|c| c == CAP_LANGUAGE) {
+            return;
+        }
+        let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+        let (Some(now), change) = *lang.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+        if *said == change {
+            return;
+        }
+        // refused (a Desktop not accepted yet), late or lost: `said` stays, and the next switch or status says it again
+        if self.client.call_within::<Empty>(Command::LanguageSet(LanguageSet { lang: now.into() }), wait).is_ok() {
+            *said = change;
+        }
     }
 
     /// What this host pushes, to the page: output and exits and state of a terminal, and every change to a Task.
@@ -1241,6 +1266,17 @@ pub struct HostLink {
     remotes: Mutex<HashMap<String, Arc<Slot>>>,
     /// Where the data folder is and where pushes go: set by `init`, read when a remote host is started.
     context: Mutex<Option<(std::path::PathBuf, Arc<dyn Emit>)>>,
+    lang: Lang,
+}
+
+/// What the page said its language is (none until it has), and how many times that has changed.
+type PageLang = (Option<&'static str>, u64);
+type Lang = Arc<Mutex<PageLang>>;
+
+/// `say_language` on a thread of its own: nobody waits for it. With no thread to be had the host keeps the language it has.
+fn tell(lang: &Lang, core: Arc<LinkCore>) {
+    let lang = lang.clone();
+    let _ = std::thread::Builder::new().spawn(move || core.say_language(&lang));
 }
 
 impl Default for HostLink {
@@ -1252,6 +1288,7 @@ impl Default for HostLink {
             recovering: Mutex::new(()),
             remotes: Mutex::new(HashMap::new()),
             context: Mutex::new(None),
+            lang: Lang::default(),
         }
     }
 }
@@ -1391,13 +1428,18 @@ impl HostLink {
             return Ok(());
         }
         let slot = Arc::new(Slot { inner: Mutex::new(SlotState { state: RemoteState::Connecting, core: None }), changed: Condvar::new(), remote: Mutex::new(None) });
-        let (s, host_id) = (slot.clone(), id.to_string());
+        let (s, host_id, lang) = (slot.clone(), id.to_string(), self.lang.clone());
         let remote = crate::host::remote::Remote::start(
             spec,
             Arc::new(move |event| {
                 use crate::host::remote::RemoteEvent as E;
                 match event {
-                    E::Connected(client) => s.set(&host_id, &*emit, log.as_deref(), RemoteState::Connected, Some(LinkCore::over(client, &host_id, emit.clone()))),
+                    E::Connected(client) => {
+                        let core = LinkCore::over(client, &host_id, emit.clone());
+                        // published first, told second: a switch between the two finds the link
+                        s.set(&host_id, &*emit, log.as_deref(), RemoteState::Connected, Some(core.clone()));
+                        tell(&lang, core);
+                    }
                     E::Host(e) => {
                         let core = s.inner.lock().unwrap().core.clone();
                         if let Some(core) = core {
@@ -1476,6 +1518,34 @@ impl HostLink {
         slots.into_iter().filter(|(_, s)| matches!(s.inner.lock().unwrap().state, RemoteState::Connected)).map(|(id, _)| id).collect()
     }
 
+    /// The page's language: kept, and told to the hosts linked now. A host linked later is told as it is linked. Waits for none of
+    /// them, and connects to none.
+    pub fn set_language(&self, lang: &str) {
+        let now = Some(crate::lang::known(lang).unwrap_or("vi"));
+        {
+            let mut page = self.lang.lock().unwrap_or_else(|e| e.into_inner());
+            if page.0 != now {
+                *page = (now, page.1 + 1);
+            }
+        }
+        let local = match &*self.state.lock().unwrap() {
+            State_::Host(core) => Some(core.clone()),
+            _ => None,
+        };
+        let slots: Vec<Arc<Slot>> = self.remotes.lock().unwrap().values().cloned().collect();
+        let remotes = slots.iter().filter_map(|s| s.inner.lock().unwrap().core.clone());
+        local.into_iter().chain(remotes).for_each(|core| tell(&self.lang, core));
+    }
+
+    /// `desktop_status` of one host. A Desktop that turns out accepted may have been refused its language: the host is told now.
+    fn desktop_status_of(&self, core: &Arc<LinkCore>, data_dir: Option<&Path>) -> DesktopStatus {
+        let st = core.desktop_status(data_dir);
+        if st.state == "accepted" {
+            tell(&self.lang, core.clone());
+        }
+        st
+    }
+
     pub fn stop_remote(&self, id: &str) {
         let slot = self.remotes.lock().unwrap().remove(id);
         if let Some(r) = slot.and_then(|s| s.remote.lock().unwrap().take()) {
@@ -1507,7 +1577,11 @@ pub fn init(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) {
     // the Desktop's key for the host of this machine (IKE-203); a damaged one is not replaced: the connection says it failed to prove
     let _ = crate::host_proto::proof::DesktopKey::ensure(dir, "local");
     match ensure_host(dir, exe) {
-        Ok(client) => link.set(State_::Host(LinkCore::start(client, emit, true))),
+        Ok(client) => {
+            let core = LinkCore::start(client, emit, true);
+            link.set(State_::Host(core.clone()));
+            tell(&link.lang, core);
+        }
         Err(e) => link.set(State_::Down(e.into())),
     }
 }
@@ -1523,7 +1597,9 @@ pub fn recover(link: &HostLink, dir: &Path, exe: &Path, emit: Arc<dyn Emit>) -> 
     }
     match ensure_host(dir, exe) {
         Ok(client) => {
-            link.set(State_::Host(LinkCore::start(client, emit, true)));
+            let core = LinkCore::start(client, emit, true);
+            link.set(State_::Host(core.clone()));
+            tell(&link.lang, core);
             Ok(())
         }
         Err(e) => {
@@ -1857,7 +1933,7 @@ pub struct DesktopStatus {
 #[tauri::command(async)]
 pub fn desktop_status(app: AppHandle, link: State<HostLink>, host_id: Option<String>) -> Result<DesktopStatus, String> {
     let dir = crate::state::data_dir(&app).ok();
-    let mut st = link.core_for(host_id.as_deref())?.desktop_status(dir.as_deref());
+    let mut st = link.desktop_status_of(&link.core_for(host_id.as_deref())?, dir.as_deref());
     let id = host_id.filter(|h| !h.is_empty()).unwrap_or_else(|| LOCAL.to_string());
     st.me = crate::state::data_dir(&app).ok().and_then(|d| crate::host_proto::proof::DesktopKey::load(&d, &id).ok().flatten()).map(|k| k.public());
     Ok(st)
@@ -2602,7 +2678,8 @@ mod tests {
     #[test]
     fn no_command_waits_for_the_host_on_the_main_thread() {
         // synchronous commands outside the line that name the host link and wait for nothing
-        const NO_WAIT: [&str; 6] = [
+        const NO_WAIT: [&str; 7] = [
+            "set_lang",           // tells each host on a thread of its own
             "host_disconnect",    // sets a stop flag
             "hosts_connected",    // reads the map of remote hosts
             "quit_app",           // stores the choice
@@ -4180,5 +4257,99 @@ mod tests {
             assert!(this.contains(&format!("#[tauri::command(async)]\npub fn {name}(")), "{name} is not a Tauri command");
         }
         assert_eq!(VIEC_COMMANDS.iter().collect::<std::collections::HashSet<_>>().len(), 31);
+    }
+
+    // ---- the language a host is told (docs/host-language-spec.md) ----
+
+    /// The languages a fake host was told, in the order it heard them.
+    fn told(heard: &Mutex<Vec<Value>>) -> Vec<String> {
+        heard.lock().unwrap().iter().filter(|c| c["cmd"] == "language.set").map(|c| c["args"]["lang"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn keys_and_nothing(cmd: &str, _: &Value) -> Result<Value, ErrorBody> {
+        Ok(if cmd == "desktop.keys" { json!({ "keys": [] }) } else { json!({}) })
+    }
+
+    #[test]
+    fn a_host_without_the_capability_hears_no_language_and_still_takes_input() {
+        let (d, heard) = fake_host("lang-old", &[], keys_and_nothing);
+        let core = linked_to(&d);
+        core.say_language(&Mutex::new((Some("en"), 1)));
+        core.write("s1", "a").unwrap();
+        assert_eq!(told(&heard), Vec::<String>::new());
+        assert_eq!(heard.lock().unwrap().last().unwrap()["cmd"], "write");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_host_is_told_each_change_of_language_once_and_again_after_a_refusal() {
+        let refuse = AtomicBool::new(true);
+        let (d, heard) = fake_host("lang-new", &[CAP_LANGUAGE], move |cmd, _| match cmd {
+            "language.set" if refuse.swap(false, Ordering::SeqCst) => Err(ErrorBody { code: ErrorCode::Forbidden, message: "not yet".into(), host_proto: None }),
+            _ => Ok(json!({})),
+        });
+        let core = linked_to(&d);
+        // no host is linked in it: `set_language` only keeps what the page said
+        let link = HostLink::default();
+        core.say_language(&link.lang);
+        assert_eq!(told(&heard), Vec::<String>::new(), "the page has said nothing");
+        link.set_language("en");
+        core.say_language(&link.lang);
+        core.say_language(&link.lang);
+        core.say_language(&link.lang);
+        assert_eq!(told(&heard), ["en", "en"], "refused, taken, and then nothing new to say");
+        link.set_language("en");
+        core.say_language(&link.lang);
+        assert_eq!(told(&heard), ["en", "en"], "a page that loads again says the same: no change");
+        // away and back before this host was told: another Desktop may have spoken meanwhile, so it is said
+        link.set_language("vi");
+        link.set_language("en");
+        core.say_language(&link.lang);
+        assert_eq!(told(&heard), ["en", "en", "en"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn after_a_language_that_got_no_answer_the_switch_back_is_said() {
+        // the host takes `vi`, and answers when the app has stopped waiting
+        let (d, heard) = fake_host("lang-lost", &[CAP_LANGUAGE], |cmd, args| {
+            if cmd == "language.set" && args["lang"] == "vi" {
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            Ok(json!({}))
+        });
+        let core = linked_to(&d);
+        let link = HostLink::default();
+        link.set_language("en");
+        core.say_language(&link.lang);
+        link.set_language("vi");
+        core.say_language_within(&link.lang, Duration::from_millis(100));
+        link.set_language("en");
+        core.say_language(&link.lang);
+        assert_eq!(told(&heard), ["en", "vi", "en"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_desktop_that_turns_out_accepted_tells_its_language_and_one_that_has_none_says_nothing() {
+        let refuse = AtomicBool::new(true);
+        let (d, heard) = fake_host("lang-accepted", &[CAP_LANGUAGE], move |cmd, args| match cmd {
+            "language.set" if refuse.swap(false, Ordering::SeqCst) => Err(ErrorBody { code: ErrorCode::Forbidden, message: "not yet".into(), host_proto: None }),
+            _ => keys_and_nothing(cmd, args),
+        });
+        let core = linked_to(&d);
+        let link = HostLink::default();
+        link.set(State_::Host(core.clone()));
+        assert_eq!(link.desktop_status_of(&core, None).state, "accepted");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(told(&heard), Vec::<String>::new(), "an app whose page has not said its language sends none");
+        link.set_language("en");
+        wait(10, "the switch to reach the host", || told(&heard) == ["en"]);
+        // that one was refused: the next look at the status says it again
+        wait(10, "the language after the Desktop is accepted", || {
+            link.desktop_status_of(&core, None);
+            told(&heard) == ["en", "en"]
+        });
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

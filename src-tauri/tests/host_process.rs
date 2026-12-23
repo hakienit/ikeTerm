@@ -1,5 +1,5 @@
 //! The host as the operating system sees it: a separate `iketerm --host` process that a client starts and that outlives its clients.
-use iketerm_lib::host::client::{ensure_host, HostClient};
+use iketerm_lib::host::client::{ensure_host, ClientError, HostClient};
 use iketerm_lib::host_proto::auth::{host_info_path, read_host_info};
 use iketerm_lib::host_proto::*;
 use iketerm_lib::pty::Launch;
@@ -1034,4 +1034,169 @@ fn a_started_host_that_cannot_start_fails_the_start_at_once_with_its_reason() {
         other => panic!("expected a failure: {:?}", other.map(|_| ())),
     }
     assert!(begun.elapsed() < Duration::from_secs(20), "{:?}", begun.elapsed());
+}
+
+// ---- the language of a host (docs/host-language-spec.md) ----
+
+const NO_ITEM_VI: &str = "không có Việc này";
+const NO_ITEM_EN: &str = "no such Việc";
+
+/// What a host says about a Việc it does not have: a sentence in the host's language. The connection asked says no language of its own.
+fn says(c: &HostClient) -> String {
+    match c.call::<serde_json::Value>(Command::ItemGet(ItemGet { id: "wi-000000000000".into() })) {
+        Err(ClientError::Failed(e)) => e.message,
+        other => panic!("a Việc that is not there: {other:?}"),
+    }
+}
+
+/// The loop-back to `d`, proving the key `id` kept in `keys`.
+fn loopback_as(d: &Path, keys: &Path, id: &str) -> iketerm_lib::host::remote::HostSpec {
+    iketerm_lib::host::remote::HostSpec { proof_key: Some((keys.to_path_buf(), id.to_string())), ..loopback(d) }
+}
+
+fn connect_loopback(d: &Path, keys: &Path, id: &str) -> HostClient {
+    iketerm_lib::host::remote::connect(&loopback_as(d, keys, id), Duration::from_secs(20)).expect("the host answers through the proxy")
+}
+
+fn say(c: &HostClient, lang: &str) -> Result<Empty, ClientError> {
+    c.call(Command::LanguageSet(LanguageSet { lang: lang.into() }))
+}
+
+fn saved(d: &Path) -> Option<String> {
+    std::fs::read_to_string(d.join("host.lang")).ok()
+}
+
+/// Ends the host of `d` and keeps the folder.
+fn end(d: &Path, c: &HostClient) {
+    let pid = c.hello.pid;
+    let _ = c.request(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill }));
+    wait_for(30, "the host process to end", || !alive(pid) && read_host_info(d).is_none());
+}
+
+#[test]
+fn each_host_of_a_desktop_speaks_the_language_its_page_said_last() {
+    use iketerm_lib::pty_host::{init, recover, HostLink};
+    let (dl, dr) = (desktop_dir("langlocal"), dir("langremote"));
+    // both were told English before this app started
+    for d in [dl.as_path(), dr.as_path()] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("host.lang"), "en\n").unwrap();
+    }
+    let (page, link) = (Arc::new(Pushes::default()), HostLink::default());
+    init(&link, dl.as_path(), Path::new(EXE), page.clone());
+    link.start_remote("r1", loopback(dr.as_path())).unwrap();
+    let (local, remote) = (link.core_for(None).unwrap(), link.core_for(Some("r1")).unwrap());
+    let here = || says(&HostClient::connect(dl.as_path()).unwrap());
+    let there = || says(&connect_loopback(dr.as_path(), dl.as_path(), "r1"));
+    let both = |what: &str, want: &str| wait_for(30, what, || here() == want && there() == want);
+
+    // the page has said nothing yet: what was saved stays
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!((here(), there()), (NO_ITEM_EN.to_string(), NO_ITEM_EN.to_string()));
+    link.set_language("vi");
+    both("Vietnamese on both", NO_ITEM_VI);
+    link.set_language("en");
+    both("English on both", NO_ITEM_EN);
+    for lang in ["vi", "en", "vi"] {
+        link.set_language(lang);
+    }
+    both("the last of three quick switches", NO_ITEM_VI);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!((here(), there()), (NO_ITEM_VI.to_string(), NO_ITEM_VI.to_string()));
+
+    // a switch made while this machine's host is gone reaches the one the app brings back
+    kill_pid(local.host_pid());
+    wait_for(30, "the loss of the local host", || local.is_lost());
+    link.set_language("en");
+    recover(&link, dl.as_path(), Path::new(EXE), page.clone()).expect("a new host");
+    both("English after the local host came back", NO_ITEM_EN);
+    assert_eq!(saved(dl.as_path()).as_deref(), Some("en\n"));
+
+    // and one made while a remote host is gone
+    kill_pid(remote.host_pid());
+    wait_for(30, "the loss of the remote host", || page.count("host-state", "r1", Some("lost")) >= 1);
+    link.set_language("vi");
+    wait_for(30, "the remote host again", || page.count("host-state", "r1", Some("connected")) >= 2);
+    both("Vietnamese after the remote host came back", NO_ITEM_VI);
+    assert_eq!((saved(dl.as_path()), saved(dr.as_path())), (Some("vi\n".into()), Some("vi\n".into())));
+
+    link.stop_remotes();
+    let c = connect_loopback(dr.as_path(), dl.as_path(), "r1");
+    end(dr.as_path(), &c);
+    let c = HostClient::connect(dl.as_path()).unwrap();
+    end(dl.as_path(), &c);
+}
+
+#[test]
+fn a_host_keeps_the_language_it_was_told_over_a_restart_and_takes_only_one_it_has() {
+    let d = desktop_dir("langkeep");
+    let c = ensure_host(&d, Path::new(EXE)).unwrap();
+    assert!(c.hello.caps.iter().any(|x| x == CAP_LANGUAGE));
+    assert_eq!((says(&c), saved(&d)), (NO_ITEM_VI.to_string(), None), "a host that was never told");
+
+    // a connection that only showed the token changes nothing
+    let other = HostClient::connect_as(&d, Duration::from_secs(10), "helper").unwrap();
+    assert!(matches!(say(&other, "en"), Err(ClientError::Failed(e)) if e.code == ErrorCode::Forbidden));
+    for bad in ["ja", "", "en\n", "../en"] {
+        assert!(matches!(say(&c, bad), Err(ClientError::Failed(e)) if e.code == ErrorCode::InvalidArgs), "{bad:?}");
+    }
+    assert_eq!((says(&c), saved(&d)), (NO_ITEM_VI.to_string(), None), "a refusal changes nothing, and the connection answers on");
+
+    say(&c, "en").unwrap();
+    assert_eq!((says(&c), saved(&d)), (NO_ITEM_EN.to_string(), Some("en\n".into())));
+    end(&d, &c);
+    let c = ensure_host(&d, Path::new(EXE)).unwrap();
+    assert_eq!(says(&c), NO_ITEM_EN, "a restarted host, with no language said");
+
+    // a folder that cannot take the file: the language stays, the connection goes on
+    std::fs::remove_file(d.join("host.lang")).unwrap();
+    std::fs::create_dir(d.join("host.lang")).unwrap();
+    assert!(matches!(say(&c, "vi"), Err(ClientError::Failed(e)) if e.code == ErrorCode::Internal));
+    assert_eq!(says(&c), NO_ITEM_EN);
+    end(&d, &c);
+}
+
+#[test]
+fn of_two_accepted_desktops_the_last_to_speak_decides_and_a_waiting_or_removed_one_changes_nothing() {
+    use iketerm_lib::host_proto::proof::DesktopKey;
+    let (d, d2) = (desktop_dir("langfirst"), dir("langsecond"));
+    DesktopKey::ensure(&d2, "second").unwrap();
+    let key = DesktopKey::load(&d2, "second").unwrap().unwrap().public();
+    let first = ensure_host(&d, Path::new(EXE)).unwrap();
+    let second = connect_loopback(&d, &d2, "second");
+    let refused = |c: &HostClient, lang: &str| matches!(say(c, lang), Err(ClientError::Failed(e)) if e.code == ErrorCode::Forbidden);
+
+    assert!(refused(&second, "en"), "a key that waits");
+    assert_eq!((says(&first), saved(&d)), (NO_ITEM_VI.to_string(), None));
+    first.call::<DesktopKeysOk>(Command::DesktopKeyAccept(DesktopKeyRef { public_key: key.clone() })).unwrap();
+    say(&second, "en").unwrap();
+    assert_eq!(says(&first), NO_ITEM_EN);
+    say(&first, "vi").unwrap();
+    assert_eq!(says(&second), NO_ITEM_VI);
+    say(&second, "en").unwrap();
+    assert_eq!(says(&first), NO_ITEM_EN);
+    first.call::<DesktopKeysOk>(Command::DesktopKeyRemove(DesktopKeyRef { public_key: key })).unwrap();
+    assert!(refused(&second, "vi"), "a removed key");
+    assert_eq!((says(&first), saved(&d)), (NO_ITEM_EN.to_string(), Some("en\n".into())));
+    drop(second);
+    end(&d, &first);
+}
+
+#[test]
+fn stop_automatic_of_both_programs_speaks_the_language_its_folder_was_told() {
+    let d = desktop_dir("langstop");
+    for exe in [EXE, env!("CARGO_BIN_EXE_iketerm-host")] {
+        let c = ensure_host(&d, Path::new(EXE)).unwrap();
+        say(&c, "en").unwrap();
+        let run = || {
+            let out = Proc::new(exe).args(["stop-automatic", "--data-dir"]).arg(d.as_path()).output().unwrap();
+            assert!(out.status.success(), "{exe}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let with_a_host = run();
+        assert!(with_a_host.starts_with("The host's automatic work is stopped"), "{exe}: {with_a_host}");
+        end(&d, &c);
+        let with_none = run();
+        assert!(with_none.starts_with("The stop is written into host.db"), "{exe}: {with_none}");
+    }
 }

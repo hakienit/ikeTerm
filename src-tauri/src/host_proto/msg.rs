@@ -173,6 +173,9 @@ pub enum Command {
     /// How busy the host is, and whether a folder is there (IKE-243). Desktop only, under cap `host.load`.
     #[serde(rename = "host.load")]
     HostLoad(HostLoadArgs),
+    /// The language the host's texts are in from now on, from a proven Desktop only, under cap `language`. Answer: nothing.
+    #[serde(rename = "language.set")]
+    LanguageSet(LanguageSet),
     /// Deletes a run that has ended, with its Tasks, Executions and gates. The Desktop only.
     WfRunDelete(IdRef),
     /// The user says a manual stage is done or failed (a client that said `desktop` only).
@@ -533,6 +536,8 @@ pub const CAP_TEAMS: &str = "teams";
 pub const CAP_WORKFLOW_USES: &str = "workflow_uses";
 /// `assigneeTarget` of `item.create` and `item.edit` and of a Việc's answer (V2-5): the typed assignee. A host without it drops the link on the key.
 pub const CAP_ITEM_ASSIGNEE: &str = "item_assignee";
+/// `language.set`. Listed by every host that has it, the last of its `hello`.
+pub const CAP_LANGUAGE: &str = "language";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).
 pub const CAP_DESKTOP_PROOF: &str = "desktop.proof";
 /// `roles` (IKE-277): the host gives a connection one role from what its `hello` showed, and a hook of a run holds a credential of its own.
@@ -546,6 +551,12 @@ pub const CLIENT_DESKTOP: &str = "desktop";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Empty {}
+
+/// `language.set`: `vi` or `en`. A String, so another word is `invalid_args` and not a frame that ends the connection.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LanguageSet {
+    pub lang: String,
+}
 
 /// Whether the host is stopped (V1-7, `automatic.get`), with what the owner is told about it.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]

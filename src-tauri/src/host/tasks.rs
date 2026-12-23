@@ -203,7 +203,7 @@ fn without_result(mut e: Execution) -> Execution {
 fn from_store(message: String) -> ErrorBody {
     if message.starts_with("database") || message.starts_with("host.db") {
         err(ErrorCode::Internal, message)
-    } else if message == stopped_text() {
+    } else if switch::stop_cause(&message) == Some(switch::StopCause::Stopped) {
         // a store write that refused a start by the kill switch (V1-7)
         err(ErrorCode::Forbidden, message)
     } else {

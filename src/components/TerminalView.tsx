@@ -33,6 +33,13 @@ async function pasteImage(term: Terminal, pics: TerminalImages, file: File) {
 /** Line spacing of every terminal: 1 is the font's own, 1.25 leaves room between a prompt and its answer. */
 const LINE_HEIGHT = 1;
 
+/**
+ * What xterm.js and its picture addon send through `onData` with no key typed: mouse tracking, focus, device attributes and status, cursor position
+ * (never `1;2R` to `1;16R`, which F3 with a modifier sends), modes, window sizes, picture limits, colours and settings.
+ */
+// oxlint-disable-next-line no-control-regex -- every report starts with ESC
+const REPORT = /^\x1b(\[([IO]|0n|<\d+;\d+;\d+[Mm]|[?>][\d;]*c|\??[\d;]+\$y|\?\d+;\d+R|(?!1;([2-9]|1[0-6])R)\d+;\d+R|[468];\d+;\d+t|\?[\d;]+S)|[\]P].*\x1b\\)$/;
+
 type Props = {
   /** The terminal already exists in the ikeTerm host: attach to it (its output so far comes first) instead of starting one. */
   host?: "live" | "ended";
@@ -261,6 +268,8 @@ export function TerminalView({
     let disposed = false;
     /** This view's spawn or attach has answered: the session of `id` is the one it shows. */
     let own = false;
+    /** The program ended or never started, or the host is lost (its banner says so): a key refused from then on is not worth a word. */
+    let ended = existing === "ended";
     // Listen before spawning, so the shell's first output is not lost.
     // Output held back while the terminal waits for its repaint after a resize (see refitNow).
     let held: { out: string; notices: Notice[] }[] | null = null;
@@ -271,6 +280,7 @@ export function TerminalView({
       else pics.write(out, notices);
     });
     const listeningExit = listen(`pty-exit:${id}`, () => {
+      ended = true;
       const rest = pics.flush();
       if (rest) {
         if (held)
@@ -279,6 +289,9 @@ export function TerminalView({
       }
       term.write(`\r\n\x1b[2m[${tr("Process đã thoát")}]\x1b[0m\r\n`);
       onExit();
+    });
+    const listeningLost = listen("host-lost", () => {
+      ended = true;
     });
     const listeningState = listen<{ desired: string; observed: string }>(`pty-state:${id}`, (e) =>
       onStopping?.(e.payload.desired === "stopped" && e.payload.observed !== "exited"),
@@ -302,6 +315,7 @@ export function TerminalView({
       })
       .catch((e) => {
         if (disposed) return;
+        ended = true;
         term.write(`\r\n\x1b[31m${String(e)}\x1b[0m\r\n`);
         onExit(true);
       });
@@ -319,7 +333,23 @@ export function TerminalView({
     // so the next one is made when the one before has answered. Never joined: Claude Code takes "text + Enter" in one write as a paste.
     // What still waits when the view goes is dropped: the id may soon belong to a new session.
     let sending: Promise<unknown> = Promise.resolve();
-    const send = (data: string) => (sending = sending.then(() => (disposed ? undefined : invoke("pty_write", { id, data }))).catch(console.error));
+    // A refused key is told after a wait: the refusal can come before the exit event of the program (a held Ctrl+D does that).
+    let refusal = "";
+    let refusalTimer: ReturnType<typeof setTimeout> | undefined;
+    let refusalToast: number | undefined;
+    const refused = (e: unknown) => {
+      if (disposed || ended) return;
+      refusal = String(e);
+      refusalTimer ??= setTimeout(() => {
+        refusalTimer = undefined;
+        if (disposed || ended) return;
+        const shown = toast.error(tr("Terminal không nhận được phím bạn vừa gõ: {error}", { error: refusal }));
+        if (refusalToast !== undefined && refusalToast !== shown) toast.dismiss(refusalToast);
+        refusalToast = shown;
+      }, 500);
+    };
+    const send = (data: string) =>
+      (sending = sending.then(() => (disposed ? undefined : invoke("pty_write", { id, data }))).catch(REPORT.test(data) ? () => {} : refused));
     const input = term.onData((data) => {
       sent = true;
       // oxlint-disable-next-line no-control-regex -- a control key (Enter, Esc, arrows) ends the tracked word
@@ -400,6 +430,8 @@ export function TerminalView({
       clearTimeout(scan);
       clearTimeout(fitTimer);
       clearTimeout(holdTimer);
+      clearTimeout(refusalTimer);
+      if (refusalToast !== undefined) toast.dismiss(refusalToast);
       written?.dispose();
       titled?.dispose();
       files.dispose();
@@ -415,6 +447,7 @@ export function TerminalView({
       listening.then((unlisten) => unlisten());
       listeningExit.then((unlisten) => unlisten());
       listeningState.then((unlisten) => unlisten());
+      listeningLost.then((unlisten) => unlisten());
       // A view with a session of its own ends it, when its tab closes and before it is made anew. One whose spawn or attach failed,
       // or still runs, has none: the id may hold a living session (a host that answered late, IKE-366), which the next spawn joins.
       // It ends the id only when the tab is gone: once React has run its effects, no new view has taken the id.
