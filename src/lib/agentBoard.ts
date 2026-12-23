@@ -1,9 +1,18 @@
 // The Agent Board on the Desktop (docs/v2-agent-definitions-spec.md 25 and 26, IKE-350): what the board shows of the agents, the Đội and the departments the host holds,
 // the figures the host keeps for each agent, the Việc each target holds, the mark on a card, what a give from the board sends, and every sentence of the board. Pure code
 // (no Tauri import, no React): src/lib/agentBoard.check.ts runs it under node. The host holds every record and every word; the Desktop never computes a state, never adds,
-// divides or averages a figure of the host's, and never derives what an agent runs now or its last result (the host has no answer for it, Gate A). A lead is shown with its
+// divides or averages a figure of the host's, and says what an agent runs now or how its last run ended only from the host's own answer (V3-3). A lead is shown with its
 // state and with no power: nothing here says a lead approves, starts, runs, assigns, proposes or decides anything (D6, V2 Q5). Text goes through `say`.
-import { knownState, stateWord, type AgentDef, type AgentUnreadable, type Say } from "./agentDefs.ts";
+import {
+  knownState,
+  stateWord,
+  type AgentActivity,
+  type AgentDef,
+  type AgentLastOutcome,
+  type AgentNowWord,
+  type AgentUnreadable,
+  type Say,
+} from "./agentDefs.ts";
 import { targetWords } from "./assignee.ts";
 import { agentName, stateOf, type Department, type Team } from "./teams.ts";
 import type { AssigneeNow, AssigneeRef, ItemCard, ItemStatus, WorkItem } from "./viec.ts";
@@ -277,6 +286,49 @@ export function giveBlockWords(why: "parked" | "closed" | "no_repo" | "going" | 
   }
 }
 
+const NOW_WORD: Record<AgentNowWord, string> = {
+  idle: "Không chạy gì",
+  starting: "Đang khởi động",
+  running: "Đang chạy",
+  waiting: "Đang chờ",
+  unreadable: "Không đọc được",
+};
+const OUTCOME_WORD: Record<AgentLastOutcome, string> = {
+  succeeded: "Xong",
+  failed: "Lỗi",
+  cancelled: "Đã hủy",
+  limit_reached: "Chạm giới hạn",
+  lost: "Mất liên lạc",
+};
+
+/** The activity line of one Role: the host's word, how long and how many are going, and how the last one ended. `since`: how long ago, "" under one minute. */
+export function activityLine(
+  read: { state: "reading" | "old" | "failed" | "ready"; agents: AgentActivity[] },
+  role: string,
+  since: (iso: string) => string,
+  say: Say,
+): string {
+  if (read.state === "reading") return say("Đang đọc…");
+  if (read.state === "old") return say("host này chưa báo hoạt động");
+  if (read.state === "failed") return say("Chưa đọc được hoạt động");
+  const a = read.agents.find((x) => x.role === role);
+  if (!a) return say("Chưa biết hoạt động");
+  const parts = [say(NOW_WORD[a.now])];
+  if (a.going.length) {
+    // oldest first, as the host answers
+    const time = since(a.going[0].startedAt);
+    if (time) parts.push(time);
+    if (a.going.length > 1) parts.push(say("{count} lần chạy", { count: a.going.length }));
+  }
+  if (a.last) {
+    const time = since(a.last.endedAt);
+    const ago = time ? say("{time} trước", { time }) : say("vừa rồi");
+    const what = a.last.outcome ? `${say(OUTCOME_WORD[a.last.outcome])}, ${ago}` : ago;
+    parts.push(say("Lần gần nhất: {what}", { what }));
+  }
+  return parts.join(" · ");
+}
+
 /** Every sentence of the board, its two dialogs and the lines of the give dialog, through `say`. A lead is named with its state and nothing it may do. */
 export function boardWords(say: Say) {
   return {
@@ -287,6 +339,8 @@ export function boardWords(say: Say) {
     notRead: say("Không đọc được bảng agent."),
     // the host's own count of what it kept, and the one honest line about what it does not say
     figuresNote: say("Số liệu cộng dồn của lần chạy headless; chưa có kết quả gần nhất."),
+    // on a host that says what runs now, the line beside the window speaks of the totals only
+    figuresTotals: say("Số liệu cộng dồn của lần chạy headless."),
     window: (days: number) => say("{n} ngày gần nhất", { n: days }),
     noFigures: say("chưa có số liệu"),
     figuresFailed: (why: string) => say("Không đọc được số liệu: {why}", { why }),

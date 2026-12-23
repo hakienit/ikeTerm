@@ -62,6 +62,7 @@ export function useHome(epoch: number): HomeHost[] {
     const at = id === LOCAL_HOST ? {} : { hostId: id };
     let workflows = true;
     let delegation = true;
+    let agentActivity = false;
     if (id === LOCAL_HOST) {
       const s = await invoke<HostStatus>("host_status").catch((e): Pick<HostStatus, "mode" | "reason"> & Partial<HostStatus> => ({
         mode: "down",
@@ -69,10 +70,12 @@ export function useHome(epoch: number): HomeHost[] {
       }));
       if (!going()) return;
       // a host that is down also answers `tasks: false`, so this comes first
-      if (s.mode === "down") return put({ ...byId.current[id], state: "failed", error: s.reason ?? undefined, missing: [], fence: "unknown" });
+      if (s.mode === "down")
+        return put({ ...byId.current[id], state: "failed", error: s.reason ?? undefined, missing: [], fence: "unknown", agentActivity: false });
       if (s.tasks === false) return put({ ...newHost(id, byId.current[id].name), state: "old", fence: "open" });
       workflows = s.workflows !== false;
       delegation = s.delegation !== false;
+      agentActivity = s.agentActivity === true;
     }
     const [tasks, running, runs, goingRuns, gates, held, plans, proposed, fence, stop] = await Promise.allSettled([
       invoke<Task[]>("task_list", { ...at, limit: 200 }),
@@ -103,7 +106,7 @@ export function useHome(epoch: number): HomeHost[] {
       }
       if (!going()) return;
     }
-    put(applyRead(byId.current[id], { tasks, running, runs, goingRuns, stages, gates, held, plans, proposed, fence, stop }));
+    put({ ...applyRead(byId.current[id], { tasks, running, runs, goingRuns, stages, gates, held, plans, proposed, fence, stop }), agentActivity });
   }
 
   usePoll<never>(

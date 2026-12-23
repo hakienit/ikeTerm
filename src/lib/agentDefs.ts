@@ -122,6 +122,44 @@ export const fillDefs = (answer: unknown): AgentDefsOk => {
 /** The answer of `host_agent_def_save` and `host_agent_def_move`, every key put back. */
 export const fillDef = (answer: unknown): AgentDefOk => ({ agent: fillAgent(rec(answer).agent), fields: fillFields(rec(answer).fields) });
 
+// ---- what each agent runs now (V3-2, `host_agent_activity`; mirrors host_proto/agent_def.rs) ----
+
+export type AgentNowWord = "idle" | "starting" | "running" | "waiting" | "unreadable";
+export type AgentLastOutcome = "succeeded" | "failed" | "cancelled" | "limit_reached" | "lost";
+export type AgentGoing = { execution: string; task: string; run?: string; startedAt: string; state: Exclude<AgentNowWord, "idle"> };
+export type AgentLast = { endedAt: string; outcome?: AgentLastOutcome };
+export type AgentActivity = { role: string; now: AgentNowWord; going: AgentGoing[]; last?: AgentLast };
+
+const NOW_WORDS: readonly string[] = ["idle", "starting", "running", "waiting", "unreadable"];
+const OUTCOMES: readonly string[] = ["succeeded", "failed", "cancelled", "limit_reached", "lost"];
+const nowWord = (x: unknown): AgentNowWord => (NOW_WORDS.includes(str(x)) ? (x as AgentNowWord) : "unreadable");
+
+/** The answer of host_agent_activity, every key put back. An unknown `now` or `state` reads "unreadable"; an unknown outcome is left out; an entry with no role is dropped. */
+export const fillActivity = (answer: unknown): AgentActivity[] => {
+  const agents = rec(answer).agents;
+  if (!Array.isArray(agents)) return [];
+  return agents.flatMap((x) => {
+    const a = rec(x);
+    if (!str(a.role)) return [];
+    const going = (Array.isArray(a.going) ? a.going : []).map((y): AgentGoing => {
+      const g = rec(y);
+      const state = nowWord(g.state);
+      return {
+        execution: str(g.execution),
+        task: str(g.task),
+        ...(str(g.run) ? { run: str(g.run) } : {}),
+        startedAt: str(g.startedAt),
+        state: state === "idle" ? "unreadable" : state,
+      };
+    });
+    const l = rec(a.last);
+    const last = str(l.endedAt)
+      ? { endedAt: str(l.endedAt), ...(OUTCOMES.includes(str(l.outcome)) ? { outcome: l.outcome as AgentLastOutcome } : {}) }
+      : undefined;
+    return [{ role: str(a.role), now: nowWord(a.now), going, ...(last ? { last } : {}) }];
+  });
+};
+
 // ---- the host's form: what it compares and stores (agent_defs.rs `normalize`) ----
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

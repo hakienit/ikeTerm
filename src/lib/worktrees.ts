@@ -1,4 +1,4 @@
-import { type Tab, type Worktree } from "@/types";
+import type { Tab, Worktree } from "@/types";
 
 /** The last part of a path, split at `/` or `\\`. */
 export function basename(path: string): string {

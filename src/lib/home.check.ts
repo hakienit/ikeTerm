@@ -1,19 +1,7 @@
 // Run: node --experimental-strip-types src/lib/home.check.ts
 // @ts-expect-error The project has no @types/node. Node runs this file.
 import { readFileSync } from "node:fs";
-import {
-  applyRead,
-  askedBy,
-  fenceOf,
-  homeLists,
-  hostLines,
-  newHost,
-  stuckRows,
-  type HomeHost,
-  type HomePart,
-  type HomeTab,
-  type RequestReads,
-} from "./home.ts";
+import { applyRead, askedBy, fenceOf, homeLists, hostLines, newHost, stuckRows, type HomeHost, type HomePart, type HomeTab } from "./home.ts";
 import type { Gate, Plan, Task } from "./tasks.ts";
 import { translate } from "./translate.ts";
 import type { QueuedRequest } from "./useApiRequests.ts";
@@ -37,8 +25,24 @@ const gate = (id: string, more: Partial<Gate> = {}) => ({ id, taskId: `t-${id}`,
 const plan = (id: string, state: Plan["state"], more: Partial<Plan> = {}) => ({ id, taskId: `proot-${id}`, state, createdAt: at(5), ...more }) as Plan;
 const host = (more: Partial<HomeHost>): HomeHost => ({ ...newHost("local", "Máy này"), state: "ok", fence: "fenced", ...more });
 // unless said, the proposals of every host were read
-const lists = (hosts: HomeHost[], more: { tabs?: HomeTab[]; monitor?: number; requests?: QueuedRequest[]; reads?: RequestReads } = {}) =>
-  homeLists(vi, { hosts, tabs: [], monitor: 0, requests: [], reads: Object.fromEntries(hosts.map((h) => [h.id, null])), ...more }, NOW);
+type Input = Parameters<typeof homeLists>[1];
+const lists = (hosts: HomeHost[], more: Partial<Input> = {}) =>
+  homeLists(
+    vi,
+    {
+      hosts,
+      tabs: [],
+      monitor: 0,
+      requests: [],
+      reads: Object.fromEntries(hosts.map((h) => [h.id, null])),
+      cards: [],
+      agents: [],
+      roleName: (r) => r.toUpperCase(),
+      repoOf: () => null,
+      ...more,
+    },
+    NOW,
+  );
 const keys = (s: { rows: { key: string }[] }) => s.rows.map((r) => r.key);
 
 // ---- the fence ----
@@ -227,6 +231,83 @@ eq(
 );
 eq(lists([host({ tasks: many.map((t) => ({ ...t, updatedAt: at(1) })) })]).done.rows.length, 20, "20 at most");
 
+// ---- what a work row says (V3-3): folder, Việc, agents ----
+const rooted = (repo: string | null, cwd: string) => (id: string) => task(id, "new", { repo, cwd });
+const folderOf = (repo: string | null, cwd: string, repoOf: Input["repoOf"] = () => null, id = "local") =>
+  lists([host({ id, tasks: [task("t", "running", { repo, cwd })] })], { repoOf }).running.rows[0]?.folder;
+// AC71
+eq(folderOf("/r/app", "/w/x"), { name: "app", path: "/r/app" }, "the Task's repo");
+eq(
+  folderOf(null, "/w/app-1/sub", () => "/r/app"),
+  { name: "app", path: "/r/app" },
+  "else the sidebar's repo the folder belongs to",
+);
+eq(
+  folderOf(null, "/w/app-1", () => null),
+  { name: "app-1", path: "/w/app-1" },
+  "else the folder itself",
+);
+eq(folderOf("", "/w/app-1")?.name, "app-1", "an empty repo is no repo");
+eq(folderOf(null, "/w/app-1", () => "/r/app", "h1")?.name, "app-1", "the sidebar's repos are this machine's only");
+for (const path of ["C:\\r\\app", "\\\\?\\C:\\r\\app", "/r/app"]) eq(folderOf(path, "/x")?.name, "app", `the name of ${path}`);
+
+const going = (role: string, taskId: string, run?: string) => ({
+  role,
+  now: "running" as const,
+  going: [{ execution: `e-${taskId}`, task: taskId, ...(run ? { run } : {}), startedAt: at(1), state: "running" as const }],
+});
+const agentsNow = [going("qa", "s1", "w"), going("dev", "s1", "w"), going("pm", "solo"), going("sa", "ps"), going("x", "other")];
+const card1 = (taskId: string, key: string) => ({ item: { key }, newest: { task: taskId } }) as unknown as ItemCard;
+const work = (id: string) =>
+  lists(
+    [
+      host({
+        id,
+        tasks: [
+          rooted("/r/app", "/x")("root-w"),
+          rooted("/r/lib", "/x")("proot-p"),
+          task("solo", "running", { repo: "/r/solo" }),
+          task("ps", "running", { plan: { plan: "p", step: "a" } }),
+          task("old", "succeeded", { repo: "/r/solo" }),
+        ],
+        runs: [run("w", "running"), run("m", "running", { stages: [manual] }), run("d", "done", { endedAt: at(1) })],
+        plans: [plan("p", "running")],
+      }),
+    ],
+    {
+      agents: agentsNow,
+      cards: [card1("root-w", "IKE-1"), card1("solo", "IKE-2"), card1("proot-p", "IKE-3")],
+    },
+  );
+const local = work("local");
+const rowOf = (s: { rows: ReturnType<typeof lists>["running"]["rows"] }, key: string) => s.rows.find((r) => r.key === key);
+const says = (r: ReturnType<typeof rowOf>) => [r?.folder?.name, r?.viec, r?.agents];
+// AC72, AC74
+eq(says(rowOf(local.running, "run-local-w")), ["app", "IKE-1", ["QA", "DEV"]], "a run: its root's folder and Việc, the agents of the run in the host's order");
+eq(says(rowOf(local.running, "task-local-solo")), ["solo", "IKE-2", ["PM"]], "a Task");
+eq(says(rowOf(local.running, "plan-local-p")), ["lib", "IKE-3", ["SA"]], "a Plan: the agents of its step Tasks");
+eq(says(rowOf(local.need, "run-local-m")), [undefined, undefined, undefined], "a run whose root was not read, with nothing going");
+eq(
+  lists([host({ tasks: [rooted("/r/app", "/x")("root-m")], runs: [run("m", "running", { stages: [manual] })] })]).need.rows[0]?.folder?.name,
+  "app",
+  "a run that waits is a work row",
+);
+eq([rowOf(local.done, "task-local-old")?.folder, rowOf(local.done, "run-local-d")?.folder], [undefined, undefined], "a finished row is not one");
+// the same ids on another host: no Việc and no agent
+const far = work("h1");
+eq(says(rowOf(far.running, "task-h1-solo")), ["solo", undefined, undefined], "a remote host shows its folder only");
+eq(says(rowOf(far.running, "run-h1-w")), ["app", undefined, undefined], "also for a run");
+// AC94: no name yet, no agent; each name once
+const solo = host({ tasks: [task("solo", "running")] });
+eq(lists([solo], { agents: [going("pm", "solo")], roleName: () => undefined }).running.rows[0]?.agents, undefined, "no name yet");
+eq(lists([solo], { agents: [going("a", "solo"), going("b", "solo")], roleName: () => "Dev" }).running.rows[0]?.agents, ["Dev"], "each name once");
+// AC75: the failed activity read is on the line only
+eq(
+  hostLines(vi, [host({}), host({ id: "h1", name: "h1" })], {}, "hỏng"),
+  [{ id: "local", text: "Máy này: đọc thiếu agent", error: "hỏng" }],
+  "the activity read failed",
+);
+
 // ---- Việc that are stuck ----
 const card = (id: string, status: string, more: { blocked?: boolean; state?: string } = {}) =>
   ({
@@ -300,10 +381,11 @@ const COMMANDS = [
   "automatic_get",
   "session_digest",
 ];
-const LIBS = ["home", "useHome", "hostTasks", "workflows", "pushGate", "automaticStop", "gates", "i18n", "utils", "tracking", "worktrees", "attach"];
+const LIBS = ["home", "useHome", "hostTasks", "workflows", "pushGate", "automaticStop", "gates", "i18n", "utils", "tracking", "worktrees", "attach", "teams"];
 const NAMED: Record<string, string[]> = {
   "@/components/JobPanel": ["jobOfTab", "tabWait", "jobLabel"],
   "@/lib/useViec": ["useViecBoard", "useViecCaps", "useViecConsumer"],
+  "@/lib/useAgentBoard": ["useAgentActivity", "useHostRoles"],
 };
 const CORE = "@tauri-apps/api/core";
 

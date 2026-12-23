@@ -2,7 +2,7 @@
 // The pure lib of the Agent Board, and the Gate C scan of V2-8 (docs/v2-agent-definitions-spec.md 26.1 decision 12): no new file starts a run, no `workflowUse` key is built anywhere
 // in `src/`, and the one start of the flow, the Giao button of `ViecGive`, keeps each of its calls exactly once. This check is F1's: it scans the files that exist now; F2 fills the
 // list of new components and turns the importers of `ViecGive` from "within" to "exactly".
-import { plain, type AgentDef } from "./agentDefs.ts";
+import { fillActivity, plain, type AgentDef } from "./agentDefs.ts";
 import {
   DEFAULT_DAYS,
   agentIds,
@@ -26,6 +26,7 @@ import {
   typedPresent,
   usesTargetRole,
   workflowRoles,
+  activityLine,
 } from "./agentBoard.ts";
 import { en } from "./en.ts";
 import { code, untypedButtons, uses } from "./gateScan.ts";
@@ -486,6 +487,7 @@ const grab = (k: string, p?: Record<string, string | number>) => (sentences.add(
     "it never says idle or running, in either language",
   );
   eq(w.figuresNote, "Số liệu cộng dồn của lần chạy headless; chưa có kết quả gần nhất.", "the figures line (AC270): totals, and no last result");
+  eq(w.figuresTotals, "Số liệu cộng dồn của lần chạy headless.", "the figures line of a host that says what runs (AC91)");
   eq(w.ownFlows, "Quy trình riêng của repo hiện đúng như repo định nghĩa; ikeTerm không ép trình tự.", "the sentence of AC285");
   eq(w.noRole, "Lượt giao này không có Role, nên không chạy dưới giới hạn của agent.", "the sentence of AC280");
   eq(w.searchHint, "Đừng dán khóa API, mật khẩu hay token vào đây.", "the hint of AC288");
@@ -539,10 +541,10 @@ const START_COMMANDS = [
   "worktree_run_check",
   "job_write_script",
 ];
-const BOARD_CMDS = ["host_agent_def_list", "role_list", "eval_stats", "workflow_get"];
+const BOARD_CMDS = ["host_agent_def_list", "role_list", "eval_stats", "workflow_get", "host_agent_activity"];
 const CORE = "@tauri-apps/api/core";
 const WRAPPER = "src/lib/useAgentBoard.ts";
-const WRAPPER_IMPORTS = ["react", CORE, "@/lib/agentDefs", "@/lib/viec", "@/lib/viecPoll", "@/lib/useViec"];
+const WRAPPER_IMPORTS = ["react", CORE, "@/lib/agentDefs", "@/lib/viec", "@/lib/viecPoll", "@/lib/useViec", "@/lib/tracking"];
 const PURE = ["src/lib/agentBoard.ts", "src/lib/leaveBacklog.ts"];
 // the narrower rule of decision 2: the pure libs import only the V2-7 libs, and never each other
 const PURE_LIBS = ["@/lib/agentDefs", "@/lib/assignee", "@/lib/teams", "@/lib/workflowUses", "@/lib/viec", "@/lib/viecPoll", "@/lib/i18n"];
@@ -568,7 +570,8 @@ const STRICT_ALL = [
 ];
 const NAMED: Record<string, string[]> = {
   "@/lib/useOrg": ["useOrg", "useItemRead", "OrgApi"],
-  "@/lib/useAgentBoard": ["useAgentList", "useEvalStats", "useHeld", "useWorkflowRoles"],
+  "@/lib/useAgentBoard": ["useAgentList", "useEvalStats", "useHeld", "useWorkflowRoles", "useAgentActivity"],
+  "@/components/AgentStatus": ["elapsed", "useNow"],
   "@/lib/useViec": ["itemEdit", "itemGet", "readDetail", "useViecCaps", "useTypedOff"],
   "@/components/ConfirmHost": ["confirmDialog"],
   "@/components/HostTimelineView": ["usd"],
@@ -769,6 +772,8 @@ function scan(source: string, file: string, tier: Tier, pins?: Pins): string[] {
       if (!WRAPPER_IMPORTS.includes(from)) out.push(`${file}: import not allowed in the wrapper: ${raw}`);
       if (from === "@/lib/useViec" && JSON.stringify(ok) !== JSON.stringify(["itemBoard"]))
         out.push(`${file}: the wrapper may take only { itemBoard } of useViec`);
+      if (from === "@/lib/tracking" && JSON.stringify(ok) !== JSON.stringify(["usePoll"]))
+        out.push(`${file}: the wrapper may take only { usePoll } of tracking`);
     } else if (tier === "pure") {
       if (!PURE_LIBS.includes(from)) out.push(`${file}: import not allowed in a pure lib: ${raw}`);
     } else if (tier === "strict") {
@@ -1089,5 +1094,58 @@ for (const [f, min] of Object.entries(NEW_COMPONENTS)) {
 }
 for (const f of agentsFiles.filter((f) => !f.endsWith("/FlowLines.tsx") && !(f in NEW_COMPONENTS)))
   eq(untypedButtons(read(f)).bad, [], `${f}: a Button without type="button"`);
+
+// ---- what runs now (V3-3): the line of AC86 to AC91 ----
+{
+  const agent = (now: string, more: Record<string, unknown> = {}) => fillActivity({ agents: [{ role: "dev", now, going: [], ...more }] });
+  const since = (iso: string) => ({ now: "", old: "3 giờ", mid: "12 phút" })[iso] ?? "";
+  const line = (agents: ReturnType<typeof agent>, role = "dev") => activityLine({ state: "ready", agents }, role, since, plain);
+  const going = (startedAt: string) => ({ execution: "e", task: "t", startedAt, state: "running" });
+  for (const [now, want] of [
+    ["idle", "Không chạy gì"],
+    ["starting", "Đang khởi động"],
+    ["running", "Đang chạy"],
+    ["waiting", "Đang chờ"],
+    ["unreadable", "Không đọc được"],
+    ["sleeping", "Không đọc được"],
+  ])
+    eq(line(agent(now)), want, `the word of ${now} (AC86)`);
+  eq(line(agent("running", { going: [going("mid")] })), "Đang chạy · 12 phút", "the time of the one going (AC87)");
+  eq(line(agent("running", { going: [going("now")] })), "Đang chạy", "nothing under one minute");
+  eq(line(agent("running", { going: [going("mid"), going("now")] })), "Đang chạy · 12 phút · 2 lần chạy", "the oldest, and how many");
+  for (const [outcome, word] of [
+    ["succeeded", "Xong"],
+    ["failed", "Lỗi"],
+    ["cancelled", "Đã hủy"],
+    ["limit_reached", "Chạm giới hạn"],
+    ["lost", "Mất liên lạc"],
+  ])
+    eq(line(agent("idle", { last: { endedAt: "old", outcome } })), `Không chạy gì · Lần gần nhất: ${word}, 3 giờ trước`, `the last ${outcome} (AC88)`);
+  eq(line(agent("idle", { last: { endedAt: "now" } })), "Không chạy gì · Lần gần nhất: vừa rồi", "no outcome, under a minute");
+  eq(line(agent("idle", { last: { endedAt: "old", outcome: "exploded" } })), "Không chạy gì · Lần gần nhất: 3 giờ trước", "an unknown outcome: the time alone");
+  eq(line(agent("idle"), "other"), "Chưa biết hoạt động", "a Role with no entry (AC89)");
+  eq(
+    activityLine({ state: "failed", agents: agent("running") }, "dev", since, plain),
+    "Chưa đọc được hoạt động",
+    "a failed read, never the answer before (AC90)",
+  );
+  eq(activityLine({ state: "reading", agents: [] }, "dev", since, plain), "Đang đọc…", "before the first answer (AC90)");
+  eq(activityLine({ state: "old", agents: [] }, "dev", since, plain), "host này chưa báo hoạt động", "a host without the cap (AC92)");
+  for (const key of [
+    "Không chạy gì",
+    "Đang chờ",
+    "Chưa biết hoạt động",
+    "Chưa đọc được hoạt động",
+    "Lần gần nhất: {what}",
+    "vừa rồi",
+    "Số liệu cộng dồn của lần chạy headless.",
+  ])
+    yes(key in en, `English for ${key} (AC95)`);
+  // fillActivity: the boundary
+  eq(fillActivity(null), [], "no answer");
+  eq(fillActivity({ agents: [{ now: "idle" }] }), [], "an entry with no role is dropped");
+  eq(fillActivity({ agents: [{ role: "dev", now: "idle" }] }), [{ role: "dev", now: "idle", going: [] }], "the host leaves out an empty list");
+  eq(fillActivity({ agents: [{ role: "dev", now: "running", going: [{ state: "idle", task: "t" }] }] })[0].going[0].state, "unreadable", "going is never idle");
+}
 
 console.log("agentBoard.check: ok");

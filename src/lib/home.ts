@@ -1,5 +1,6 @@
 // "Trang chủ" (V3-1, IKE-372; docs/v3-home-operations-spec.md 4.5): what the reads of the hosts, the tabs and the Việc board add up to. Pure code
 // (no Tauri): src/lib/home.check.ts runs it under node. Home only reads: nothing here names a command that decides, starts or stops anything.
+import type { AgentActivity, AgentGoing } from "./agentDefs.ts";
 import { bannerShown, words, type AutomaticState, type Tr } from "./automaticStop.ts";
 import { GATE_LABEL, rootsOf, shownTasks } from "./hostTasks.ts";
 import { heldGates, PUSH_FOOT, pushStatus } from "./pushGate.ts";
@@ -7,6 +8,7 @@ import type { Gate, Plan, Task } from "./tasks.ts";
 import type { QueuedRequest } from "./useApiRequests.ts";
 import type { ItemCard, ItemStatus } from "./viec.ts";
 import { LOCAL_HOST, waitingFor, type Waiting, type WorkflowRun } from "./workflows.ts";
+import { basename } from "./worktrees.ts";
 
 export type AgentsTarget =
   | { layout: "hosttasks"; hostId: string; task?: string; gate?: string; plan?: string; request?: string }
@@ -33,6 +35,8 @@ export type HomeHost = {
   plans: Plan[];
   fence: Fence;
   stopped: boolean;
+  /** This machine's host says what each agent runs (`host_status.agentActivity`); never a remote one. */
+  agentActivity: boolean;
 };
 export type HomeTab = { id: string; title: string; repo: string | null; wait: string | null; busy: boolean; since?: number };
 export type HomeRow = {
@@ -44,6 +48,10 @@ export type HomeRow = {
   fence?: Fence;
   at?: string;
   outcome?: "ok" | "failed";
+  /** A work row only (running, or a workflow run that waits): the folder its Task works in, the Việc it is the newest Lượt giao of, the agents going in it. */
+  folder?: { name: string; path: string };
+  viec?: string;
+  agents?: string[];
   open: HomeOpen;
 };
 export type HomeSection = { rows: HomeRow[]; state: "reading" | "partial" | "ready"; notes: string[] };
@@ -70,6 +78,7 @@ export const newHost = (id: string, name: string): HomeHost => ({
   plans: [],
   fence: "unknown",
   stopped: false,
+  agentActivity: false,
 });
 
 /** A host with no proposal queue refuses every read (`queued` in pty_host.rs): it has nothing to say, which is no failure. */
@@ -176,7 +185,21 @@ const oldest = (a: HomeRow, b: HomeRow) => (a.at ?? "~").localeCompare(b.at ?? "
 
 export function homeLists(
   tr: Tr,
-  i: { hosts: HomeHost[]; tabs: HomeTab[]; monitor: number; requests: QueuedRequest[]; reads: RequestReads },
+  i: {
+    hosts: HomeHost[];
+    tabs: HomeTab[];
+    monitor: number;
+    requests: QueuedRequest[];
+    reads: RequestReads;
+    /** The Việc of this machine as the board read them. */
+    cards: ItemCard[];
+    /** What runs now on this machine; [] when not read. */
+    agents: AgentActivity[];
+    /** A Role's name; undefined while it is not known yet. */
+    roleName: (role: string) => string | undefined;
+    /** The sidebar's repo a folder of this machine belongs to. */
+    repoOf: (cwd: string) => string | null;
+  },
   now: number,
 ): { need: HomeSection; running: HomeSection; done: HomeSection } {
   const stopped: HomeRow[] = [];
@@ -191,11 +214,27 @@ export function homeLists(
     const tasks = allTasks(h);
     const titles = new Map(tasks.map((t) => [t.id, t.title]));
     const titleOf = (id: string) => titles.get(id) ?? id;
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    // an id belongs to one host: the Việc, the agents and the sidebar's repos are this machine's only
+    const local = h.id === LOCAL_HOST;
+    /** What a work row says of its work: `root` is the Task itself, or the root Task of a run or a Plan; `mine` picks the agents' lần chạy that are this row's. */
+    const work = (root: string, mine: (g: AgentGoing) => boolean): Pick<HomeRow, "folder" | "viec" | "agents"> => {
+      const task = byId.get(root);
+      const path = task && (task.repo || (local ? i.repoOf(task.cwd) : null) || task.cwd);
+      const viec = local ? i.cards.find((c) => c.newest?.task === root)?.item.key : undefined;
+      const names = local ? [...new Set(i.agents.filter((a) => a.going.some(mine)).flatMap((a) => i.roleName(a.role) ?? []))] : [];
+      return {
+        ...(path ? { folder: { name: basename(path), path } } : {}),
+        ...(viec ? { viec } : {}),
+        ...(names.length ? { agents: names } : {}),
+      };
+    };
     if (h.stopped) stopped.push({ key: `stop-${h.id}`, title: words(tr).title, host: h.name, open: on({}) });
 
     for (const run of h.runs) {
       const why = waitingFor(run, h.gates);
       const row = { key: `run-${h.id}-${run.id}`, title: run.name, host: h.name, open: onRun(run.id) };
+      const ofRun = () => work(run.taskId, (g) => g.run === run.id);
       if (why.length) {
         const gateOf = (w: Waiting) => (w.kind === "stage_done" ? undefined : h.gates.find((g) => g.id === w.gate));
         const note = why.map((w) => {
@@ -208,9 +247,9 @@ export function homeLists(
             .flatMap((w) => gateOf(w)?.createdAt ?? [])
             .sort()
             .at(0) ?? run.createdAt;
-        waits.push({ ...row, note: note.join(" · "), fence: h.fence, at });
+        waits.push({ ...row, ...ofRun(), note: note.join(" · "), fence: h.fence, at });
       } else if (run.state === "running") {
-        running.push({ ...row, note: tr("Quy trình"), at: run.createdAt });
+        running.push({ ...row, ...ofRun(), note: tr("Quy trình"), at: run.createdAt });
       } else if (run.state !== "cancelled") {
         done.push({ ...row, note: tr("Quy trình"), at: run.endedAt ?? run.createdAt, outcome: run.state === "done" ? "ok" : "failed" });
       }
@@ -225,8 +264,10 @@ export function homeLists(
     for (const p of h.plans) {
       const row = { key: `plan-${h.id}-${p.id}`, title: titleOf(p.taskId), host: h.name, open: on({ task: p.taskId, plan: p.id }) };
       if (p.state === "proposed") waits.push({ ...row, note: tr("Có Plan chờ bạn duyệt"), fence: h.fence, at: p.createdAt });
-      else if (p.state === "approved" || p.state === "running") running.push({ ...row, note: "Plan", at: p.decidedAt ?? p.createdAt });
-      else if (p.state === "done" || p.state === "failed") {
+      else if (p.state === "approved" || p.state === "running") {
+        const steps = new Set(tasks.filter((t) => t.plan?.plan === p.id).map((t) => t.id));
+        running.push({ ...row, ...work(p.taskId, (g) => steps.has(g.task)), note: "Plan", at: p.decidedAt ?? p.createdAt });
+      } else if (p.state === "done" || p.state === "failed") {
         // a Plan has no end time: its steps say when it last moved
         const steps = tasks.filter((t) => t.plan?.plan === p.id).map((t) => t.updatedAt);
         const at = steps.sort().at(-1) ?? p.decidedAt ?? p.createdAt;
@@ -240,7 +281,7 @@ export function homeLists(
     const gated = new Set(h.gates.filter((g) => g.state === "pending").map((g) => g.taskId));
     for (const t of own) {
       const row = { key: `task-${h.id}-${t.id}`, title: t.title, host: h.name, open: on({ task: t.id }) };
-      if (t.observed === "running") running.push({ ...row, note: "Task", at: t.updatedAt });
+      if (t.observed === "running") running.push({ ...row, ...work(t.id, (g) => g.task === t.id), note: "Task", at: t.updatedAt });
       else if ((t.observed === "succeeded" || t.observed === "failed") && !planRoots.has(t.id) && !gated.has(t.id))
         done.push({ ...row, note: "Task", at: t.updatedAt, outcome: t.observed === "succeeded" ? "ok" : "failed" });
     }
@@ -330,7 +371,7 @@ export function stuckRows(
 }
 
 /** What a part that was not read is called. */
-const PART_WORD: Partial<Record<HomePart | "requests", string>> = {
+const PART_WORD: Partial<Record<HomePart | "requests" | "agents", string>> = {
   running: "Task đang chạy",
   runs: "quy trình",
   goingRuns: "quy trình",
@@ -340,18 +381,24 @@ const PART_WORD: Partial<Record<HomePart | "requests", string>> = {
   plans: "Plan",
   proposed: "Plan",
   requests: "đề xuất",
+  agents: "agent",
   stop: "công tắc dừng",
 };
 
 /** One line for each host that is not read whole, above the sections. */
-export function hostLines(tr: Tr, hosts: HomeHost[], reads: RequestReads): { id: string; text: string; error?: string }[] {
+export function hostLines(tr: Tr, hosts: HomeHost[], reads: RequestReads, agentsError?: string): { id: string; text: string; error?: string }[] {
   const once = (list: string[]) => [...new Set(list)];
   return hosts.flatMap((h) => {
     const { id, name } = h;
     if (h.state === "off") return [{ id, text: tr("{name}: chưa nối", { name }) }];
     if (h.state === "failed") return [{ id, text: tr("{name}: không đọc được", { name }), error: h.error }];
     const unread = requestError(reads, id);
-    const missing: { part: HomePart | "requests"; error: string }[] = [...h.missing, ...(unread ? [{ part: "requests" as const, error: unread }] : [])];
+    const missing: { part: HomePart | "requests" | "agents"; error: string }[] = [
+      ...h.missing,
+      ...(unread ? [{ part: "requests" as const, error: unread }] : []),
+      // said on the line only: no row is lost, so it is not in `missing` and no section turns partial
+      ...(id === LOCAL_HOST && agentsError ? [{ part: "agents" as const, error: agentsError }] : []),
+    ];
     if (h.state === "old" && !unread) return [{ id, text: tr("Host này cũ: chỉ thấy phiên terminal") }];
     if (!missing.length) return [];
     const parts = once(missing.map((m) => tr(PART_WORD[m.part] ?? m.part))).join(", ");

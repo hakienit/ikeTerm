@@ -1,6 +1,6 @@
 // "Trang chủ" (V3-1, IKE-372; docs/v3-home-operations-spec.md 4): what waits for the owner, what runs, the Việc that are stuck and what finished.
 // Read-only: it opens things elsewhere and decides nothing. The rules are in `@/lib/home`, the reads in `@/lib/useHome`.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { elapsed, useNow } from "@/components/AgentStatus";
 import { jobLabel, jobOfTab, tabWait } from "@/components/JobPanel";
@@ -13,9 +13,12 @@ import { tr } from "@/lib/i18n";
 import type { Job, RunLike } from "@/lib/jobs";
 import { usePoll } from "@/lib/tracking";
 import type { QueuedRequest } from "@/lib/useApiRequests";
+import { agentName } from "@/lib/teams";
+import { useAgentActivity, useHostRoles } from "@/lib/useAgentBoard";
 import { useHome } from "@/lib/useHome";
 import { useViecBoard, useViecCaps, useViecConsumer } from "@/lib/useViec";
 import { cn } from "@/lib/utils";
+import type { ItemCard } from "@/lib/viec";
 import { basename } from "@/lib/worktrees";
 import type { Activity, AgentInfo, SessionDigest, Tab } from "@/types";
 
@@ -37,6 +40,21 @@ function Row({ row, now, onOpen }: { row: HomeRow; now: number; onOpen: (row: Ho
           {row.outcome && <Badge variant={row.outcome === "ok" ? "busy" : "error"}>{row.outcome === "ok" ? tr("Xong") : tr("Lỗi")}</Badge>}
           {row.fence && <Badge variant={FENCE[row.fence].badge}>{tr(FENCE[row.fence].text)}</Badge>}
           {row.host && <span>{row.host}</span>}
+          {row.folder && (
+            <span className="max-w-48 truncate" title={row.folder.path} data-testid="home-folder">
+              {row.folder.name}
+            </span>
+          )}
+          {row.viec && (
+            <span className="font-mono" data-testid="home-viec">
+              {row.viec}
+            </span>
+          )}
+          {row.agents && (
+            <span className="max-w-64 truncate" title={row.agents.join(", ")} data-testid="home-agents">
+              {row.agents.join(", ")}
+            </span>
+          )}
           {row.note && (
             <span className="min-w-0 truncate" title={row.note}>
               {row.note}
@@ -102,10 +120,17 @@ function Section({
 
 const STUCK = { id: "home-stuck", dot: "bg-state-error" };
 
-/** Mounted only for a host with Việc: the board's own store and period, for Chờ xếp and the three open statuses. */
-function Stuck({ now, onOpen }: { now: number; onOpen: (row: HomeRow) => void }) {
+const NO_CARDS: ItemCard[] = [];
+
+/** Mounted only for a host with Việc: the board's own store and period, for Chờ xếp and the three open statuses. Its cards go up too: a row says which Việc it works on. */
+function Stuck({ now, onOpen, onCards }: { now: number; onOpen: (row: HomeRow) => void; onCards: (cards: ItemCard[]) => void }) {
   // the view must be this one: the default board view leaves Chờ xếp out
   const board = useViecBoard({ mode: "backlog", backlogOn: false, cancelledOn: false, listStatus: "open" });
+  const cards = board.current ? board.cards : NO_CARDS;
+  useEffect(() => {
+    onCards(cards);
+    return () => onCards(NO_CARDS);
+  }, [cards, onCards]);
   return <Section {...STUCK} title={tr("Việc bị kẹt")} empty={tr("Không có Việc nào bị kẹt")} section={stuckRows(tr, board)} now={now} onOpen={onOpen} />;
 }
 
@@ -123,7 +148,10 @@ export function HomeView({
   onTab,
   onMonitor,
   onOpen,
+  repoOf,
 }: {
+  /** The sidebar's repo a folder of this machine belongs to. */
+  repoOf: (cwd: string) => string | null;
   epoch: number;
   /** Claude tabs of every repo. */
   tabs: Tab[];
@@ -182,8 +210,26 @@ export function HomeView({
     return { id: t.id, title: t.title, repo: t.repo ? basename(t.repo) : null, wait, busy: !t.exited && agent?.status === "busy", since: agent?.since };
   });
 
-  const lists = homeLists(tr, { hosts, tabs: homeTabs, monitor: monitorBadge, requests, reads: requestReads }, now);
-  const lines = hostLines(tr, hosts, requestReads);
+  const [cards, setCards] = useState(NO_CARDS);
+  // names only, never an activity word: the Board says those
+  const running = useAgentActivity(hosts[0]?.state === "ok" && hosts[0].agentActivity);
+  const { hostRoles, asked } = useHostRoles(running.agents.filter((a) => a.going.length > 0).map((a) => a.role));
+  const lists = homeLists(
+    tr,
+    {
+      hosts,
+      tabs: homeTabs,
+      monitor: monitorBadge,
+      requests,
+      reads: requestReads,
+      cards,
+      agents: running.agents,
+      roleName: (role) => (asked(role) ? agentName(role, hostRoles) : undefined),
+      repoOf,
+    },
+    now,
+  );
+  const lines = hostLines(tr, hosts, requestReads, running.state === "failed" ? running.error || tr("Không đọc được") : undefined);
   const open = ({ open: to }: HomeRow) => {
     if ("tab" in to) {
       const tab = tabs.find((t) => t.id === to.tab);
@@ -211,7 +257,7 @@ export function HomeView({
           <Section id="home-need" title={tr("Cần bạn")} dot="bg-state-waiting" empty={tr("Không có gì chờ bạn")} section={lists.need} {...shared} />
           <Section id="home-running" title={tr("Đang chạy")} dot="bg-state-busy" empty={tr("Không có gì đang chạy")} section={lists.running} {...shared} />
           {caps === "ready" || caps === "notReady" ? (
-            <Stuck {...shared} />
+            <Stuck {...shared} onCards={setCards} />
           ) : (
             <Section
               {...STUCK}

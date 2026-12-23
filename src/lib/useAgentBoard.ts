@@ -1,18 +1,19 @@
 // The reads of the Agent Board (docs/v2-agent-definitions-spec.md 25 and 26, IKE-350, decisions 1, 3, 4, 7 and 15): the agents and the Roles, the figures the host keeps, the Việc each
 // target holds, and the Roles of a workflow. Reads only, this machine's host only: no call carries a `hostId` and no call writes. Every read takes a number and an answer older than
-// the last one applied is dropped (StrictMode runs an effect twice in a dev build). No timer, no event: a read runs when its screen opens, on the owner's click and after a write of
+// the last one applied is dropped (StrictMode runs an effect twice in a dev build). No event, and one timer (what the agents run now, every 10 s, V3-3): a read runs when its screen opens, on the owner's click and after a write of
 // the board's own. The one place a command name is a variable is `ask`, and `BoardCmd` below is the list of what this file may send (src/lib/agentBoard.check.ts scans for it and
 // pins the imports of this file). The fills of the pure libs run here, at the boundary; the figures and the workflow are returned as the host answered them and read field by field
 // by `statsOf` and `workflowRoles`.
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { applies, capOf, fillDefs, type AgentDef, type AgentUnreadable } from "@/lib/agentDefs";
+import { applies, capOf, fillActivity, fillDefs, type AgentActivity, type AgentDef, type AgentUnreadable } from "@/lib/agentDefs";
 import { asHostError, type HostError, type ItemCard, type ItemStatus } from "@/lib/viec";
-import { PAGE_LIMIT, readItems } from "@/lib/viecPoll";
+import { createFlights, PAGE_LIMIT, readItems } from "@/lib/viecPoll";
+import { usePoll } from "@/lib/tracking";
 import { itemBoard } from "@/lib/useViec";
 
 /** Every command this file may send. The scan reads this union. */
-type BoardCmd = "host_agent_def_list" | "role_list" | "eval_stats" | "workflow_get";
+type BoardCmd = "host_agent_def_list" | "role_list" | "eval_stats" | "workflow_get" | "host_agent_activity";
 /** The one place a command name is a variable. `eval_stats` and `workflow_get` take their arguments flat, as the host's Tauri commands do. */
 const ask = (cmd: BoardCmd, args?: Record<string, unknown>): Promise<unknown> => invoke<unknown>(cmd, args);
 
@@ -242,4 +243,69 @@ export function useWorkflowRoles(on: boolean, ids: string[]): Record<string, Rol
     };
   }, [on, key]);
   return got;
+}
+
+// ---- what each agent runs now (V3-3; the Board's line and the names on Home) ----
+
+export type ActivityRead = {
+  state: "reading" | "old" | "failed" | "ready";
+  /** [] unless "ready". */
+  agents: AgentActivity[];
+  /** The host's words when "failed". */
+  error: string | null;
+};
+const NOT_READ: ActivityRead = { state: "reading", agents: [], error: null };
+/** One call at a time in the whole app: a screen that closes and another that opens share the one that is out. */
+const activityFlight = createFlights<ActivityRead>();
+const readActivity = () =>
+  activityFlight.run("activity", 0, () =>
+    ask("host_agent_activity", {}).then(
+      (a): ActivityRead => ({ state: "ready", agents: fillActivity(a), error: null }),
+      (e): ActivityRead => {
+        const h = asHostError(e);
+        return h.code === "host_too_old" ? { state: "old", agents: [], error: null } : { state: "failed", agents: [], error: h.message };
+      },
+    ),
+  );
+
+/** Every 10 s while `on` and the window is visible. A host with no such answer is not asked again until `on` changes. */
+export function useAgentActivity(on: boolean): ActivityRead {
+  const [read, setRead] = useState(NOT_READ);
+  const old = useRef(false);
+  usePoll(
+    () => (!on || old.current || document.hidden ? null : readActivity()),
+    (next) => {
+      old.current = next.state === "old";
+      setRead((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    },
+    [on],
+    10_000,
+  );
+  // on the way out of `on`: the next time starts with no answer
+  useEffect(
+    () => () => {
+      old.current = false;
+      setRead(NOT_READ);
+    },
+    [on],
+  );
+  return on ? read : NOT_READ;
+}
+
+/** The host's Roles for the ids given. `asked`: the ask made for this id has ended, well or not. `hostRoles` is null when it was refused. Each id is asked for once per mount. */
+export function useHostRoles(roles: string[]): { hostRoles: unknown[] | null; asked: (role: string) => boolean } {
+  const [got, setGot] = useState<{ hostRoles: unknown[] | null; done: string[] }>({ hostRoles: null, done: [] });
+  const sent = useRef(new Set<string>());
+  const known = (role: string) => (got.hostRoles ?? []).some((r) => (r as { id?: unknown } | null)?.id === role);
+  useEffect(() => {
+    // an id an earlier answer already names needs no new ask
+    const fresh = roles.filter((r) => !sent.current.has(r) && !known(r));
+    if (!fresh.length) return;
+    for (const r of fresh) sent.current.add(r);
+    ask("role_list", {}).then(
+      (list) => setGot((s) => ({ hostRoles: Array.isArray(list) ? list : [], done: [...s.done, ...fresh] })),
+      () => setGot((s) => ({ hostRoles: s.hostRoles, done: [...s.done, ...fresh] })),
+    );
+  }, [roles.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { hostRoles: got.hostRoles, asked: (role) => got.done.includes(role) || known(role) };
 }

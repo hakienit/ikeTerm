@@ -1,9 +1,10 @@
 // The Agent Board (docs/v2-agent-definitions-spec.md 25 and 26, IKE-350, AC263 to AC279): the agents, the Đội and the departments the host holds, each agent's state in text, the figures the
 // host keeps for it, and the Việc each target holds; and "Giao Việc…", which gives one Việc to an agent or an Đội (a label, nothing runs). It is a reader: it never edits a definition,
-// an Đội or a use and never moves an agent to Sẵn sàng, Tạm dừng or Chấm dứt. No timer, no event, no polling: it reads when it opens, on "Làm mới" and after a write of its own.
-// It never says what an agent runs now or its last result (the host has none, so the line says so). A lead is shown with its state and no power. Every text from the host is a JSX text child.
+// an Đội or a use and never moves an agent to Sẵn sàng, Tạm dừng or Chấm dứt. No event: it reads when it opens, on "Làm mới" and after a write of its own; only what the agents run now is read again, every 10 s (V3-3).
+// It says what an agent runs now or how its last run ended from the host's own answer only. A lead is shown with its state and no power. Every text from the host is a JSX text child.
 import { useId, useState } from "react";
 import { RefreshCw } from "lucide-react";
+import { elapsed, useNow } from "@/components/AgentStatus";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,10 +31,11 @@ import {
   type BoardTeam,
   type Held,
   type HeldMap,
+  activityLine,
 } from "@/lib/agentBoard";
 import { tr } from "@/lib/i18n";
 import { agentName } from "@/lib/teams";
-import { useAgentList, useEvalStats, useHeld } from "@/lib/useAgentBoard";
+import { useAgentActivity, useAgentList, useEvalStats, useHeld } from "@/lib/useAgentBoard";
 import { useOrg } from "@/lib/useOrg";
 import { useTypedOff, useViecCaps } from "@/lib/useViec";
 import { STATUS_WORD, type ItemCard } from "@/lib/viec";
@@ -52,6 +54,9 @@ const sub = "text-(length:--text-caption) text-muted-foreground";
 
 type Ctx = {
   stats: ReturnType<typeof useEvalStats>;
+  activity: ReturnType<typeof useAgentActivity>;
+  /** How long ago an ISO time is, "" under one minute. */
+  since: (iso: string) => string;
   held: HeldMap;
   /** "Giao Việc…" is off for every row: the host is not ready, or it refused a typed write as too old. */
   giveOff: boolean;
@@ -130,7 +135,9 @@ function AgentRow({ a, ctx }: { a: BoardAgent; ctx: Ctx }) {
         </Button>
       </span>
       <Figures role={a.role} ctx={ctx} />
-      <span className={sub}>{w.activity}</span>
+      <span className={sub} data-testid="board-activity">
+        {activityLine(ctx.activity, a.role, ctx.since, tr)}
+      </span>
       <HeldLines h={ctx.held.agent.get(a.role) ?? { open: [], waiting: 0 }} />
     </li>
   );
@@ -206,6 +213,8 @@ export function AgentBoard() {
   const [days, setDays] = useState(savedDays);
   const ready = list.phase === "ready" && org.first;
   const stats = useEvalStats(ready, days);
+  const activity = useAgentActivity(list.phase === "ready");
+  const now = useNow();
   const held = useHeld(ready);
   const [give, setGive] = useState<{ target: GiveTarget; back: HTMLElement | null } | null>(null);
   const [run, setRun] = useState<{ card: ItemCard; back: HTMLElement | null } | null>(null);
@@ -265,6 +274,8 @@ export function AgentBoard() {
   const heldMap = heldBy(held.cards, { agents: agentIds(view), teams: org.teams, departments: org.departments, uses: org.uses });
   const ctx: Ctx = {
     stats,
+    activity,
+    since: (iso) => elapsed(Date.parse(iso), now),
     held: heldMap,
     giveOff: caps !== "ready" || typedOff,
     onGive: (target, from) => setGive({ target, back: from }),
@@ -281,7 +292,7 @@ export function AgentBoard() {
           {w.refresh}
         </Button>
         <span className={sub}>
-          {w.window(days)} · {w.figuresNote}
+          {w.window(days)} · {activity.state === "old" ? w.figuresNote : w.figuresTotals}
         </span>
         <span className={`${sub} ml-auto`}>{w.readAt}</span>
       </div>

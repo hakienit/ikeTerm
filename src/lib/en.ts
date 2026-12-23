@@ -3680,4 +3680,12 @@ export const en: Record<string, string> = {
   "Lượt giao mới nhất hỏng": "The newest agent task failed",
   "host chưa trả lời": "the host has not answered",
   "đề xuất": "proposals",
+  "Không chạy gì": "Runs nothing",
+  "Đang chờ": "Waiting",
+  "Chưa biết hoạt động": "Activity not known",
+  "Chưa đọc được hoạt động": "Activity could not be read",
+  "Lần gần nhất: {what}": "Last run: {what}",
+  "vừa rồi": "just now",
+  "Số liệu cộng dồn của lần chạy headless.": "Totals of the headless runs.",
+  agent: "agents",
 };

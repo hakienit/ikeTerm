@@ -1491,6 +1491,7 @@ export default function App() {
                   monitorBadge={monitorBadge}
                   requests={apiRequests.pending}
                   requestReads={apiRequests.reads}
+                  repoOf={(cwd) => repoOfCwd(cwd, recent, worktrees)}
                   onTab={selectTab}
                   onMonitor={() => !monitorOpen && toggleMonitor()}
                   onOpen={(target) => {
