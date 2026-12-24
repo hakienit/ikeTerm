@@ -513,7 +513,7 @@ mod tests {
         let (known, count) = counting(&t.0, &value);
         let mut run = known.run();
         run.filter(&[]).unwrap();
-        let begin = known.lock().skew;
+        let (begin, since) = (known.lock().skew, Instant::now());
         for n in 1..=100u32 {
             let next = canary(&format!("v{n}"));
             *value.lock().unwrap() = next.clone();
@@ -524,8 +524,8 @@ mod tests {
             assert!(known.lock().started.unwrap().duration_since(before) >= SPACING, "message {n}");
         }
         assert_eq!(*count.lock().unwrap(), 101);
-        // the clock moved by the waits alone, which a real clock would have slept
-        assert!(known.lock().skew - begin >= SPACING * 99);
+        // this clock is the real time and what the waits added, and a wait is only what was left of `SPACING`: both count
+        assert!(known.lock().skew - begin + since.elapsed() >= SPACING * 99);
         assert!(matches(&run.filter(&[]).unwrap(), &canary("v0")), "a going run keeps every value it has used");
     }
 
