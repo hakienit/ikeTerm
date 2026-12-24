@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Extension, ExtPermissions } from "@/lib/extensions";
 import { ChevronRight, Plus } from "lucide-react";
@@ -35,6 +35,8 @@ import {
   RUN_SETTINGS_KEY,
   howShort,
   levelOf,
+  loopRows,
+  type LoopRow,
   progress,
   resumable,
   resumeFrom,
@@ -130,6 +132,8 @@ export function WorkflowRunsView({
   const records = useHasRecords(recordHost, w.hosts.find((h) => h.id === recordHost)?.state.state === "connected", epoch);
   // what it was opened with stays: a fix loop gives a step a new Task under an open dialog
   const [record, setRecord] = useState<RecordAt | null>(null);
+  /** The stage box the record was opened from: the focus stays in it when the button is gone at the close. */
+  const recordStage = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (target) w.select(target.hostId, target.run);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -162,6 +166,18 @@ export function WorkflowRunsView({
   const hostName = (id: string) => (id === LOCAL_HOST ? tr("Máy này") : (w.hosts.find((h) => h.id === id)?.name ?? id));
   const roleName = (id: string) => fw.roles.find((r) => r.id === id)?.name ?? id;
   const run = w.detail;
+  const openRecord = (task: string, el: HTMLElement) => {
+    recordStage.current = el.closest("[data-stage]");
+    setRecord({ hostId: recordHost, hostName: hostName(recordHost), task, back: el });
+  };
+  const closeRecord = () => {
+    const back = record?.back;
+    setRecord(null);
+    // gone while the dialog was open: its row moved into the closed fold, or its step has no Task yet. The dialog cannot give the focus back then
+    setTimeout(() => {
+      if (!back?.isConnected) (recordStage.current?.querySelector<HTMLElement>("[data-loop-fold]") ?? recordStage.current)?.focus();
+    });
+  };
   const waits = run ? waitingFor(run, w.gatesOf(run.hostId)) : [];
 
   const stage = (s: RunStage, n: number) => {
@@ -171,11 +187,30 @@ export function WorkflowRunsView({
     const pushGate = run && w.gatesOf(run.hostId).find((g) => g.kind === "stage" && g.run === run.id && g.stage === s.id && g.push);
     const pushState = pushGate ? pushStatus(pushGate) : null;
     const pushWaits = waits.some((x) => x.kind === "push" && x.stage === s.id);
+    // the Tasks of a fix loop that no step row opens (IKE-389); the host sends no state for them, so their dot claims none
+    const loop = records ? loopRows(s) : { now: [], before: [] };
+    const loopRow = (r: LoopRow) => {
+      const who = r.role === undefined ? tr("Người sửa") : roleName(r.role);
+      const round = r.fix ? tr("Vòng sửa {count}", { count: r.fix }) : tr("Lần đầu");
+      return (
+        <div key={r.task} className="flex items-baseline gap-2 py-1 text-xs">
+          <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT.outline)} />
+          <span className="min-w-28 font-medium">{who}</span>
+          <span className="flex-1 text-muted-foreground">{round}</span>
+          <RecordButton what={`${who} · ${round}`} id={r.task} onOpen={(el) => openRecord(r.task, el)} />
+        </div>
+      );
+    };
     return (
       <div
         key={s.id}
         data-testid={`run-stage-${s.id}`}
-        className={cn("mt-2.5 rounded-lg border bg-card", (gate || manual || pushWaits) && "border-state-waiting/55")}
+        data-stage
+        tabIndex={-1}
+        className={cn(
+          "mt-2.5 rounded-lg border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          (gate || manual || pushWaits) && "border-state-waiting/55",
+        )}
       >
         <div className="flex items-center gap-2 px-2.5 py-2 text-sm">
           <span className="grid size-[18px] place-items-center rounded-full border text-(length:--text-2xs) text-muted-foreground">{n}</span>
@@ -195,15 +230,22 @@ export function WorkflowRunsView({
                 <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT[STATE_TONE[p.state]])} />
                 <span className="min-w-28 font-medium">{roleName(p.role)}</span>
                 <span className="flex-1 text-muted-foreground">{p.note ?? tr(STATE_LABEL[p.state])}</span>
-                {records && p.task && (
-                  <RecordButton
-                    what={roleName(p.role)}
-                    id={p.task}
-                    onOpen={(el) => setRecord({ hostId: recordHost, hostName: hostName(recordHost), task: p.task!, back: el })}
-                  />
-                )}
+                {records && p.task && <RecordButton what={roleName(p.role)} id={p.task} onOpen={(el) => openRecord(p.task!, el)} />}
               </div>
             ))}
+            {loop.now.map(loopRow)}
+            {loop.before.length > 0 && (
+              <Collapsible key={run && runKey(run.hostId, run.id)}>
+                <CollapsibleTrigger
+                  data-loop-fold
+                  className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  <ChevronRight className="size-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
+                  {tr("Các vòng trước ({count})", { count: loop.before.length })}
+                </CollapsibleTrigger>
+                <CollapsibleContent>{loop.before.map(loopRow)}</CollapsibleContent>
+              </Collapsible>
+            )}
             {s.note && <p className="py-1 text-xs text-muted-foreground">{s.note}</p>}
           </div>
         )}
@@ -507,7 +549,7 @@ export function WorkflowRunsView({
           }}
         />
       )}
-      {record && <RunRecord {...record} onClose={() => setRecord(null)} />}
+      {record && <RunRecord {...record} onClose={closeRecord} />}
     </div>
   );
 }

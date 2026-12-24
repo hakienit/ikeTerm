@@ -368,3 +368,47 @@ for (const [id, state] of [
     await rest(page);
     await saveFrame(page, id, { L9: rows.first() });
   });
+
+// IKE-389, flow L9: the rows of a fix loop in "Quy trình", the fixer at work and the earlier rounds open
+test("agents.record.rounds", async ({ page }) => {
+  const at = "2026-12-07T10:00:00Z";
+  const steps = (round: number) => [
+    { id: "st-a", role: "dev", state: "succeeded", task: `tk-a${round}` },
+    { id: "st-b", role: "qa", state: "succeeded", task: `tk-b${round}` },
+  ];
+  const run = {
+    id: "wr-1",
+    workflowId: "wf",
+    name: "Fix the login error",
+    taskId: "tk-root",
+    state: "running",
+    ticket: "HBA-2",
+    createdAt: at,
+    decidedBy: "desktop",
+    trace: {},
+    stages: [
+      {
+        id: "build",
+        name: "Build",
+        state: "running",
+        round: 1,
+        manual: false,
+        steps: steps(1),
+        loopTasks: [
+          { step: "st-a", round: 0, task: "tk-a0" },
+          { step: "st-b", round: 0, task: "tk-b0" },
+          { step: ".fix", round: 0, task: "tk-f0" },
+          { step: ".fix", round: 1, task: "tk-f1" },
+        ],
+      },
+    ],
+  };
+  await page.addInitScript(() => localStorage.setItem("iketerm.recordsTold", "1"));
+  await open(page, { hostWorkflows: true, wfWorkflows: [], wfRuns: [run], records: { local: { runs: {} } } } as unknown as Fake, "Workflows");
+  await page.getByTestId("run-wr-1").click();
+  const stage = page.getByTestId("run-stage-build");
+  await stage.getByRole("button", { name: t("Các vòng trước ({count})").replace("{count}", "3") }).click();
+  await expect(stage.getByTestId("run-record-tk-f0")).toBeVisible();
+  await rest(page);
+  await saveFrame(page, "agents.record.rounds", { L9: stage.getByTestId("run-record-tk-f1") });
+});

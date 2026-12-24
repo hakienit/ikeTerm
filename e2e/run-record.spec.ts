@@ -1390,3 +1390,258 @@ test("AC232: in English every new text is English, the record's own text is not 
   ).toBeVisible();
   await expect(page.getByText("[object Object]")).toHaveCount(0);
 });
+
+// ---- IKE-389: every record of a fix loop opens from Quy trình (4H.2, AC244 to AC248)
+
+const STEPS = [
+  { key: "a", id: "st-a", role: "dev", name: "Developer" },
+  { key: "b", id: "st-b", role: "qa", name: "QA / QC Engineer" },
+];
+/**
+ * The stage "build" in fix round `round` (from 0): its steps are the Tasks `tk-a{round}` and `tk-b{round}`; `loopTasks` holds the steps of the
+ * rounds before and the fixer (`tk-f{n}`) of each, and with `fixing` the fixer of this round, in the order the host made them.
+ */
+const loopRun = (round: number, fixing = false) => {
+  const fixer = (r: number) => ({ step: ".fix", round: r, task: `tk-f${r}` });
+  const before = Array.from({ length: round }, (_, r) => [...STEPS.map((s) => ({ step: s.id, round: r, task: `tk-${s.key}${r}` })), fixer(r)]).flat();
+  const loopTasks = fixing ? [...before, fixer(round)] : before;
+  return {
+    ...workflowRun(""),
+    stages: [
+      {
+        id: "build",
+        name: "Build",
+        state: "running",
+        round,
+        manual: false,
+        steps: STEPS.map((s) => ({ id: s.id, role: s.role, state: "running", task: `tk-${s.key}${round}` })),
+        ...(loopTasks.length ? { loopTasks } : {}),
+      },
+    ],
+  };
+};
+const LOOP_TASKS = ["a", "b", "f"].flatMap((k) => [0, 1, 2, 3].map((r) => `tk-${k}${r}`));
+/** Each loop Task with one run without a terminal, `x-{task}`, whose record says whose it is. */
+const loopWorld = (run: unknown, more: Record<string, unknown> = {}) => ({
+  hostWorkflows: true,
+  wfWorkflows: [],
+  wfRuns: [run],
+  hostTasks: LOOP_TASKS.map((id) => task(id, `Việc ${id}`)),
+  executions: Object.fromEntries(LOOP_TASKS.map((id) => [`local/${id}`, [exec(`x-${id}`, 1)]])),
+  records: { local: { runs: Object.fromEntries(LOOP_TASKS.map((id) => [`x-${id}`, record("kept", [said(1, `lời của ${id}`)])])) } },
+  ...more,
+});
+
+const stageBox = (page: Page) => page.getByTestId("run-stage-build");
+/** The Tasks that have a button on screen in the stage, top to bottom. */
+const onScreen = (page: Page) =>
+  stageBox(page)
+    .locator('[data-testid^="run-record-"]:visible')
+    .evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")!.slice("run-record-".length)));
+const fold = (page: Page, count: number) => stageBox(page).getByRole("button", { name: `Các vòng trước (${count})` });
+const loopRow = (page: Page, id: string) => button(page, id).locator("..");
+async function openLoop(page: Page, fake: Record<string, unknown>, lang: "vi" | "en" = "vi") {
+  await boot(page, fake, { lang });
+  await agentsTab(page, "Quy trình", lang);
+  await page.getByTestId("run-wr-1").click();
+  await expect(stageBox(page)).toBeVisible();
+}
+const hostRuns = async (page: Page, run: unknown) => {
+  await setFake(page, { wfRuns: [run] } as unknown as Fake);
+  await emit(page, "task-event", { kind: "wfrun.stage", task: {}, execution: null, run });
+};
+const closeRecord = async (page: Page) => {
+  await page.keyboard.press("Escape");
+  await expect(dlg(page)).toHaveCount(0);
+};
+
+test("AC244: while the fixer of a stage works, its row is under the steps and outside the fold, and Bản ghi opens the fixer's record", async ({ page }) => {
+  await openLoop(page, loopWorld(loopRun(2, true)));
+  await expect(button(page, "tk-f2")).toHaveText("Bản ghi");
+  expect(await onScreen(page)).toEqual(["tk-a2", "tk-b2", "tk-f2"]);
+  await expect(loopRow(page, "tk-f2")).toContainText("Người sửa");
+  await expect(loopRow(page, "tk-f2")).toContainText("Vòng sửa 3");
+  await expect(button(page, "tk-f2")).toHaveAccessibleName(/Người sửa/);
+  await button(page, "tk-f2").click();
+  await expect(rows(page)).toHaveText(["lời của tk-f2"]);
+  expect((await gets(page)).map((a) => a.execution)).toEqual(["x-tk-f2"]);
+});
+
+test("AC245: the rounds before are in a closed fold, each row names the Role or Người sửa and its round and opens its own Task, and nothing is read before a press", async ({
+  page,
+}) => {
+  await openLoop(page, loopWorld(loopRun(2)));
+  await expect(fold(page, 6)).toHaveAttribute("aria-expanded", "false");
+  expect(await onScreen(page)).toEqual(["tk-a2", "tk-b2"]);
+  await fold(page, 6).click();
+  await expect(fold(page, 6)).toHaveAttribute("aria-expanded", "true");
+  const before = [
+    ["tk-a0", "Developer", "Lần đầu"],
+    ["tk-b0", "QA / QC Engineer", "Lần đầu"],
+    ["tk-f0", "Người sửa", "Vòng sửa 1"],
+    ["tk-a1", "Developer", "Vòng sửa 1"],
+    ["tk-b1", "QA / QC Engineer", "Vòng sửa 1"],
+    ["tk-f1", "Người sửa", "Vòng sửa 2"],
+  ];
+  await expect.poll(() => onScreen(page)).toEqual(["tk-a2", "tk-b2", ...before.map(([id]) => id)]);
+  for (const [id, who, when] of before) {
+    await expect(loopRow(page, id)).toContainText(who);
+    await expect(loopRow(page, id)).toContainText(when);
+  }
+  // nothing of any of these Tasks was read to draw the rows
+  expect(await gets(page)).toEqual([]);
+  expect((await args(page, "task_get")).filter((a) => LOOP_TASKS.includes(a.id))).toEqual([]);
+  for (const [id] of before) {
+    await button(page, id).click();
+    await expect(rows(page)).toHaveText([`lời của ${id}`]);
+    await closeRecord(page);
+  }
+  expect((await gets(page)).map((a) => a.execution)).toEqual(before.map(([id]) => `x-${id}`));
+});
+
+test("AC246: the dialog of a fix loop row offers Lần {n} for a Task with two runs without a terminal, and says when it has none", async ({ page }) => {
+  const world = loopWorld(loopRun(1));
+  world.executions["local/tk-f0"] = [exec("x-tk-f0", 1), exec("x2-tk-f0", 2)];
+  world.executions["local/tk-a0"] = [exec("t-tk-a0", 1, { mode: "terminal" })];
+  (world.records.local.runs as Record<string, unknown>)["x2-tk-f0"] = record("kept", [said(1, "lời của lần hai")]);
+  await openLoop(page, world);
+  await fold(page, 3).click();
+  await button(page, "tk-f0").click();
+  await expect(page.getByTestId("run-record-pick")).toBeVisible();
+  await expect(rows(page)).toHaveText(["lời của lần hai"]);
+  await page.getByTestId("run-record-pick").getByRole("combobox").click();
+  await page.getByRole("option", { name: "Lần 1" }).click();
+  await expect(rows(page)).toHaveText(["lời của tk-f0"]);
+  // the list takes its own Escape until it has gone
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await closeRecord(page);
+  await button(page, "tk-a0").click();
+  await expect(none(page)).toHaveText("Bước này chưa có lần chạy có bản ghi");
+});
+
+test("AC246: a fix loop row of a run on a remote host reads from that host", async ({ page }) => {
+  await boot(page, {
+    hosts: [H1],
+    hostWorkflows: true,
+    wfWorkflows: [],
+    wfRuns: [],
+    remote: { h1: { workflows: [], runs: [loopRun(1)], gates: [], tasks: [task("tk-f0", "Người sửa trên máy build")] } },
+    executions: { "h1/tk-f0": [exec("x-tk-f0", 1)] },
+    records: { local: {}, h1: { runs: { "x-tk-f0": record("kept", [said(1, "từ máy build")]) } } },
+  });
+  await agentsTab(page, "Quy trình");
+  await page.getByTestId("run-h1/wr-1").click();
+  await fold(page, 3).click();
+  await button(page, "tk-f0").click();
+  await expect(rows(page)).toHaveText(["từ máy build"]);
+  expect((await gets(page)).map((a) => a.hostId)).toEqual(["h1"]);
+  expect((await args(page, "task_get")).filter((a) => a.id === "tk-f0").map((a) => a.hostId)).toEqual(["h1"]);
+});
+
+test("AC247: a round that begins changes neither a closed fold, nor an open one, nor the dialog open on a row, and closing gives the focus back", async ({
+  page,
+}) => {
+  await openLoop(page, loopWorld(loopRun(1)));
+  await hostRuns(page, loopRun(2));
+  await expect(fold(page, 6)).toHaveAttribute("aria-expanded", "false");
+  expect(await onScreen(page)).toEqual(["tk-a2", "tk-b2"]);
+
+  await fold(page, 6).click();
+  await button(page, "tk-f0").click();
+  await expect(rows(page)).toHaveText(["lời của tk-f0"]);
+  const heading = await dlg(page).getByRole("heading").textContent();
+  const reads = await getCount(page);
+  await hostRuns(page, loopRun(3));
+  // the new round is on the page behind the dialog, and the fold is still open
+  await expect(button(page, "tk-a3")).toHaveCount(1);
+  await expect(button(page, "tk-f2")).toBeVisible();
+  await expect(dlg(page).getByRole("heading")).toHaveText(heading!);
+  await expect(rows(page)).toHaveText(["lời của tk-f0"]);
+  expect(await getCount(page)).toBe(reads);
+  await closeRecord(page);
+  await expect(button(page, "tk-f0")).toBeFocused();
+  await expect(stageBox(page).locator("button[aria-expanded='true']")).toHaveCount(1);
+});
+
+test("AC247: when the next round puts the working fixer's row into the fold, the open dialog stays, and closing it leaves the focus on the fold", async ({
+  page,
+}) => {
+  await openLoop(page, loopWorld(loopRun(1, true)));
+  await button(page, "tk-f1").click();
+  await expect(rows(page)).toHaveText(["lời của tk-f1"]);
+  await hostRuns(page, loopRun(2));
+  await expect(button(page, "tk-a2")).toHaveCount(1);
+  await expect(rows(page)).toHaveText(["lời của tk-f1"]);
+  await expect(dlg(page).getByRole("heading")).toContainText("Việc tk-f1");
+  // by attribute: a lookup by role does not see the page behind the dialog
+  await expect(stageBox(page).locator("button[aria-expanded]")).toHaveAttribute("aria-expanded", "false");
+  await closeRecord(page);
+  await expect(fold(page, 6)).toBeFocused();
+});
+
+test("AC247: closing the dialog of a step whose button went away, with no fold in the stage, leaves the focus on the stage", async ({ page }) => {
+  await openLoop(page, loopWorld(loopRun(0)));
+  await button(page, "tk-a0").click();
+  await expect(rows(page)).toHaveText(["lời của tk-a0"]);
+  // the next round, as an old host answers it: no `loopTasks`, and its steps have no Task yet
+  const next = loopRun(1);
+  const stage = next.stages[0] as { steps: { task?: string }[]; loopTasks?: unknown };
+  delete stage.loopTasks;
+  for (const step of stage.steps) delete step.task;
+  await hostRuns(page, next);
+  await expect(button(page, "tk-a0")).toHaveCount(0);
+  await closeRecord(page);
+  await expect(stageBox(page)).toBeFocused();
+});
+
+test("AC247: the fold and its rows work with the keyboard alone", async ({ page }) => {
+  await openLoop(page, loopWorld(loopRun(1)));
+  await button(page, "tk-b1").focus();
+  await page.keyboard.press("Tab");
+  await expect(fold(page, 3)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(fold(page, 3)).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Tab");
+  await expect(button(page, "tk-a0")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(rows(page)).toHaveText(["lời của tk-a0"]);
+  await closeRecord(page);
+  await expect(button(page, "tk-a0")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Space");
+  await expect(fold(page, 3)).toHaveAttribute("aria-expanded", "false");
+});
+
+test("AC247: in English the fold and the rows of a fix loop are English", async ({ page }) => {
+  await openLoop(page, loopWorld(loopRun(1, true)), "en");
+  const box = stageBox(page);
+  await box.getByRole("button", { name: "Earlier rounds (3)" }).click();
+  await expect(loopRow(page, "tk-f1")).toContainText("Who fixes");
+  await expect(loopRow(page, "tk-f1")).toContainText("Fix round 2");
+  await expect(loopRow(page, "tk-a0")).toContainText("First run");
+  await expect(loopRow(page, "tk-f0")).toContainText("Fix round 1");
+  for (const word of ["Người sửa", "Vòng sửa", "Lần đầu", "Các vòng trước", "Bản ghi"]) await expect(box).not.toContainText(word);
+  for (const id of ["tk-f1", "tk-a0"]) await expect(button(page, id)).toHaveAccessibleName(/^Record: /);
+});
+
+test("AC248: a run with no loopTasks, as an old host answers, shows the stage as before: its steps, no fixer row and no fold", async ({ page }) => {
+  const run = loopRun(2);
+  delete (run.stages[0] as { loopTasks?: unknown }).loopTasks;
+  await openLoop(page, loopWorld(run));
+  await expect(button(page, "tk-b2")).toBeVisible();
+  expect(await onScreen(page)).toEqual(["tk-a2", "tk-b2"]);
+  await expect(stageBox(page)).toContainText("Vòng sửa 2");
+  await expect(stageBox(page)).not.toContainText("Người sửa");
+  await expect(stageBox(page)).not.toContainText("Các vòng trước");
+  await expect(stageBox(page).locator("button[aria-expanded]")).toHaveCount(0);
+});
+
+test("AC248: on a host without records a fix loop shows no record button, no fixer row and no fold", async ({ page }) => {
+  await openLoop(page, loopWorld(loopRun(2, true), { records: {} }));
+  await expect.poll(async () => (await callsTo(page, "host_status")).length).toBeGreaterThan(0);
+  await expect(stageBox(page)).toContainText("Developer");
+  await expect(stageBox(page).locator('[data-testid^="run-record-"]')).toHaveCount(0);
+  await expect(stageBox(page)).not.toContainText("Người sửa");
+  await expect(stageBox(page)).not.toContainText("Các vòng trước");
+  await expect(stageBox(page).locator("button[aria-expanded]")).toHaveCount(0);
+});

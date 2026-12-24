@@ -379,6 +379,19 @@ pub struct RunStage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     pub steps: Vec<RunStep>,
+    /// The Tasks of the stage's fix loop that are not in `steps`: the steps of the rounds before this one, and the fixer (`.fix`) of every
+    /// round. In the order of the rounds, and in a round as they were made (IKE-389).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loop_tasks: Vec<LoopTask>,
+}
+
+/// `round` counts from 0. The fixer of round n works after the steps of round n; its work is what the steps of round n + 1 check.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopTask {
+    pub step: String,
+    pub round: u32,
+    pub task: String,
 }
 
 /// How the steps of a run were started: what `wfrun.start` gave for them. Kept with the run so it can say how it ran. Never the env, the

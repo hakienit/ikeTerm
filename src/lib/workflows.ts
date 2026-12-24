@@ -12,6 +12,9 @@ export type RunTrace = { branch?: string; commit?: string; mr?: string; liveTest
 /** `task` is the Task made for the step in the stage's current round, none until it starts (and none for a step of a manual stage). */
 export type RunStep = { id: string; role: string; task?: string; state: StepState; note?: string };
 
+/** A Task of a stage's fix loop that is not one of its `steps`: a step of a round before, or a fixer (`step` is `.fix`). `round` counts from 0. */
+export type LoopTask = { step: string; round: number; task: string };
+
 export type RunStage = {
   id: string;
   name: string;
@@ -22,7 +25,27 @@ export type RunStage = {
   manual: boolean;
   note?: string;
   steps: RunStep[];
+  /** In the order made (IKE-389). Absent: no fix loop, or an older host. */
+  loopTasks?: LoopTask[];
 };
+
+/** A row of a fix loop. `role`: the step's Role, none for the fixer. `fix`: the n of "Vòng sửa {n}"; 0 is the first run of the steps. */
+export type LoopRow = { task: string; role?: string; fix: number };
+
+/** `now`: the fixer of the round the stage is in. `before`: everything else, in the host's order. */
+export function loopRows(s: RunStage): { now: LoopRow[]; before: LoopRow[] } {
+  const out = { now: [] as LoopRow[], before: [] as LoopRow[] };
+  for (const l of s.loopTasks ?? []) {
+    if (!l.task) continue;
+    const fixer = l.step === ".fix";
+    // the fixer of round n works after the steps of round n: its Task is named "fix n+1"
+    const row: LoopRow = fixer
+      ? { task: l.task, fix: l.round + 1 }
+      : { task: l.task, role: s.steps.find((p) => p.id === l.step)?.role ?? l.step, fix: l.round };
+    out[fixer && l.round === s.round ? "now" : "before"].push(row);
+  }
+  return out;
+}
 
 /** One run of a workflow. A list and a `task-event` leave `stages` empty; `wfrun_get` has them. */
 export type WorkflowRun = {

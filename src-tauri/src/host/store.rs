@@ -783,6 +783,8 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
              FROM wf_run_steps WHERE run_id = ?1 AND stage = ?2 ORDER BY ord",
         )
         .map_err(db_err)?;
+    // the rest of the stage's fix loop (IKE-389): the steps of the rounds before, and every fixer (`engine::FIXER`), which is no step
+    let mut loops = c.prepare("SELECT run_step, run_round, id FROM tasks WHERE run_id = ?1 AND run_stage = ?2 AND (run_step = '.fix' OR run_round < ?3) ORDER BY run_round, rowid").map_err(db_err)?;
     let heads = stages
         .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, word(r, 2, StepState::parse)?, r.get::<_, Option<String>>(3)?, r.get::<_, u32>(4)?, r.get::<_, bool>(5)?)))
         .map_err(db_err)?
@@ -794,7 +796,12 @@ fn wfrun_load(c: &Connection, id: &str) -> Result<Option<WorkflowRun>, String> {
             .map_err(db_err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_err)?;
-        run.stages.push(RunStage { id: stage, name, state, round, manual, note, steps: list });
+        let loop_tasks = loops
+            .query_map(params![id, stage, round], |r| Ok(LoopTask { step: r.get(0)?, round: r.get(1)?, task: r.get(2)? }))
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        run.stages.push(RunStage { id: stage, name, state, round, manual, note, steps: list, loop_tasks });
     }
     Ok(Some(run))
 }
@@ -4547,6 +4554,49 @@ mod tests {
         }
         assert_eq!(as_if("en", || stored("wr-1")), "Host đã dừng giữa lúc push; thử lại");
         assert_eq!(as_if("vi", || stored("wr-2")), "The host stopped during the push; retry");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AC243 (IKE-389): the largest run there can be, with the longest ids and names and the longest notes the host writes itself (300 bytes,
+    /// here all quotes, which the wire doubles), is one frame with every Task of its fix loops. The note a person gives a manual stage is
+    /// longer and is IKE-393.
+    #[test]
+    fn the_largest_run_with_the_tasks_of_its_fix_loops_is_one_frame() {
+        use crate::host_proto::frame::{encode, MAX_FRAME};
+        use crate::host_proto::{Frame, Response, WfRunOk};
+        let d = dir("loop-frame");
+        let s = Store::open(&d).unwrap();
+        let root = s.task_create(&new_task("root"), &Decider::desktop()).unwrap();
+        let long = |tag: &str, n: usize| format!("{tag}{n:02}{}", "x".repeat(61));
+        let stages: Vec<RunStageSeed> = (0..30).map(|i| RunStageSeed { id: long("s", i), name: "\u{1d538}".repeat(120), manual: false, steps: (0..20).map(|j| (long("p", j), long("r", j))).collect() }).collect();
+        let run = s.wfrun_create(&NewRun { workflow_id: &long("w", 0), name: &"\u{1d538}".repeat(120), snapshot: "{}", task_id: &root.id, ticket: &"t".repeat(200), decided_by: "desktop", origin: None, settings: "", stages: &stages }, &Signer::test()).unwrap();
+        let note = "\"".repeat(300);
+        {
+            let c = s.conn.lock().unwrap();
+            let tx = c.unchecked_transaction().unwrap();
+            let mut n = 0;
+            for st in &stages {
+                // 5 fix rounds: the steps ran in rounds 0 to 5, a fixer after each of the first five
+                for round in 0..=5u32 {
+                    for step in st.steps.iter().map(|p| p.0.as_str()).chain((round < 5).then_some(".fix")) {
+                        n += 1;
+                        tx.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at, run_id, run_stage, run_step, run_round) VALUES (?1, 't', 'p', '/', 'active', 'succeeded', 'x', 'x', ?2, ?3, ?4, ?5)", params![format!("tk-{n:012}"), run.id, st.id, step, round]).unwrap();
+                    }
+                }
+            }
+            tx.execute("UPDATE wf_run_stages SET state = 'succeeded', round = 5, note = ?1", [&note]).unwrap();
+            tx.execute("UPDATE wf_run_steps SET state = 'succeeded', note = ?1", [&note]).unwrap();
+            tx.commit().unwrap();
+        }
+        let link = format!("https://host/{}", "a".repeat(287));
+        s.wfrun_trace_set(&run.id, &RunTrace { branch: Some(link.clone()), commit: Some(link.clone()), mr: Some(link.clone()), live_test: Some("pass".into()), report: Some(link) }).unwrap();
+        let mut full = s.wfrun_get(&run.id).unwrap().unwrap();
+        assert_eq!(full.stages.iter().map(|st| (st.steps.len(), st.loop_tasks.len())).collect::<Vec<_>>(), vec![(20, 105); 30]);
+        let bytes = |run: WorkflowRun| encode(&Frame::Res(Response::ok(u64::MAX, &WfRunOk { run }))).map(|f| f.len() - 4);
+        let with = bytes(full.clone());
+        full.stages.iter_mut().for_each(|st| st.loop_tasks.clear());
+        println!("AC243: {with:?} bytes with loopTasks, {:?} without, MAX_FRAME {MAX_FRAME}", bytes(full));
+        assert!(matches!(with, Ok(n) if n <= MAX_FRAME), "{with:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

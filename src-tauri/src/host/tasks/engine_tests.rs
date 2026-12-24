@@ -2720,3 +2720,49 @@ fn the_engine_and_the_kill_switch_still_end_a_run_and_its_root() {
         assert_eq!((run_state(&t, &run.id), t.task(&step).unwrap().observed, root.state), (WfState::Cancelled, TaskObserved::Cancelled, TaskObserved::Cancelled), "{from}");
     }
 }
+
+fn loop_of(t: &Tasks, run: &str, stage: usize) -> Vec<(String, u32, String)> {
+    t.wfrun_get(run).unwrap().stages[stage].loop_tasks.iter().map(|x| (x.step.clone(), x.round, x.task.clone())).collect()
+}
+
+fn entry(t: &Tasks, run: &str, step: &str, round: u32) -> (String, u32, String) {
+    (step.into(), round, t.store.task_of_run_step(run, "s1", step, round).unwrap().unwrap().id)
+}
+
+/// AC241: the steps of the rounds before and every fixer, in the order of the rounds; the steps of the round the stage is in are its own.
+#[test]
+fn a_stage_of_a_fix_loop_lists_the_tasks_of_its_earlier_rounds_and_its_fixers() {
+    let (t, _, d) = looped("loop-list", 3);
+    let mut s1 = stage("s1", Arrangement::Sequence, &[("a", "rev", "look"), ("b", "qa", "check")]);
+    s1.fix_loop = Some(FixLoop { fixer: "fx".into(), max: 2 });
+    save(&t, "wf-loops", vec![s1, stage("s2", Arrangement::Sequence, &[("c", "qa", "after")])]);
+    let r = ended(&t, &begin(&t, &d, "wf-loops").id);
+    assert_eq!((r.state, r.stages[0].round), (WfState::Done, 2), "{r:?}");
+    let want: Vec<_> = [("a", 0), ("b", 0), (engine::FIXER, 0), ("a", 1), ("b", 1), (engine::FIXER, 1)].iter().map(|(step, round)| entry(&t, &r.id, step, *round)).collect();
+    assert_eq!(loop_of(&t, &r.id, 0), want);
+    let now: Vec<_> = r.stages[0].steps.iter().map(|p| p.task.clone().unwrap()).collect();
+    assert_eq!(now, [entry(&t, &r.id, "a", 2).2, entry(&t, &r.id, "b", 2).2]);
+    assert_eq!(loop_of(&t, &r.id, 1), [], "a stage with no loop has none");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// AC241: a fixer is listed while it works, and one that ran again after the run went on is listed once.
+#[test]
+fn a_working_fixer_is_listed_and_one_that_ran_again_is_listed_once() {
+    let (t, _, d) = flaky("loop-again");
+    let mut s1 = stage("s1", Arrangement::Sequence, &[("a", "finds", "look")]);
+    s1.fix_loop = Some(FixLoop { fixer: "hangs".into(), max: 2 });
+    save(&t, "wf-l", vec![s1]);
+    let r = begin(&t, &d, "wf-l");
+    wait_for("the fixer to work", || t.store.task_of_run_step(&r.id, "s1", engine::FIXER, 0).unwrap().is_some_and(|x| x.observed == TaskObserved::Running));
+    let fixer = entry(&t, &r.id, engine::FIXER, 0);
+    assert_eq!((loop_of(&t, &r.id, 0), t.wfrun_get(&r.id).unwrap().stages[0].round), (vec![fixer.clone()], 0));
+    t.wfrun_cancel(&r.id).unwrap();
+    wait_for("the fixer to stop", || t.get(&fixer.2).unwrap().executions.iter().all(|e| e.observed == ExecutionObserved::Exited));
+    t.wfrun_resume(&r.id, "desktop").unwrap();
+    let done = ended(&t, &r.id);
+    assert_eq!((done.state, done.stages[0].round), (WfState::Done, 1), "{done:?}");
+    assert_eq!(t.get(&fixer.2).unwrap().executions.len(), 2);
+    assert_eq!(loop_of(&t, &r.id, 0), [entry(&t, &r.id, "a", 0), fixer]);
+    let _ = std::fs::remove_dir_all(&d);
+}

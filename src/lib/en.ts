@@ -3745,6 +3745,8 @@ export const en: Record<string, string> = {
     "This run is waiting for a place. To unlink it, cancel the waiting start on Home.",
   // the record of a run (IKE-388)
   "Bản ghi": "Record",
+  "Các vòng trước ({count})": "Earlier rounds ({count})",
+  "Lần đầu": "First run",
   "Bản ghi · {title}": "Record · {title}",
   "Bước này chưa có lần chạy có bản ghi": "This step has no run with a record yet",
   "Bị từ chối: {tool}": "Refused: {tool}",

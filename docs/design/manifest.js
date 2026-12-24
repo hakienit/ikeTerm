@@ -58,6 +58,7 @@ const FRAMES = [
   ["agents.host.timeline", "Agents", "Host: timeline", "agents-view", ["L1"]],
   ["agents.record.done", "Agents", "The record of a run that has ended", "agents-view", ["L9"]],
   ["agents.record.going", "Agents", "The record of a run that goes", "agents-view", ["L9"]],
+  ["agents.record.rounds", "Agents", "The records of a fix loop, opened from Quy trình", "agents-view", ["L9"]],
   ["agents.host.waiting", "Agents", "Host: a Task that waits for a place", "agents-view", ["L8"]],
   ["agents.quality.by-repo", "Agents", "Quality: by repo", "agents-view", ["Q1","Q2"]],
   ["agents.quality.close-ticket", "Agents", "Quality: close ticket", "agents-view", ["Q7"]],

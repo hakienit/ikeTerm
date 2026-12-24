@@ -3231,7 +3231,7 @@ These hold: `hostTasks.check.ts:76-95` picks fields by name; `home.check.ts` and
 
 **Known limits**
 
-- **A fix loop is only partly readable from "Quy trình".** The button of a step opens its Task of the current round. The records of earlier rounds and of the fixer are on the host, and open from the Việc page when the lần chạy quy trình belongs to a Việc; without a Việc nothing in the app opens them. IKE-389 closes this (4H.2, not built yet).
+- **A fix loop on a host before IKE-389 is only partly readable from "Quy trình".** Such a host names the Task of the current round only. The records of earlier rounds and of the fixer open from the Việc page when the lần chạy quy trình belongs to a Việc; without a Việc nothing in the app opens them. A newer host lists them (4H.2).
 - The dialog of a step shows the lần chạy there were when it opened. A retry shows after opening it again.
 - What a host keeps nothing for is said on the record, not beside the switch (above).
 - A record is watched up to 3 s late, and up to 20 s where the host does not answer; then it says so and waits for "Thử lại".

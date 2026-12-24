@@ -8,6 +8,7 @@ import {
   hostImport,
   howShort,
   levelOf,
+  loopRows,
   mergeRuns,
   runKey,
   parseRunSettings,
@@ -364,5 +365,41 @@ eq(progress({ stages: [] }), { done: 0, total: 0 }, "no progress");
 eq(howShort(undefined), null, "no settings");
 eq(howShort({ permissions: { mode: "acceptEdits", deny: ["Bash"] }, model: "haiku" }), { level: "edit", model: "haiku" }, "level and model");
 eq(howShort({}), { level: "default" }, "empty settings");
+
+// ---- IKE-389: the rows of a fix loop ----
+{
+  const stage = (round: number, loopTasks?: unknown) =>
+    ({
+      id: "build",
+      name: "Build",
+      state: "running",
+      round,
+      manual: false,
+      steps: [{ id: "st-a", role: "dev", state: "running", task: "tk-a2" }],
+      loopTasks,
+    }) as RunStage;
+  eq(loopRows(stage(0)), { now: [], before: [] }, "no key: nothing");
+  const rows = loopRows(
+    stage(2, [
+      { step: "st-a", round: 0, task: "tk-a0" },
+      { step: ".fix", round: 0, task: "tk-f0" },
+      { step: "st-gone", round: 1, task: "tk-g1" },
+      { step: ".fix", round: 1, task: "tk-f1" },
+      { step: ".fix", round: 2, task: "tk-f2" },
+      { step: ".fix", round: 2 },
+    ]),
+  );
+  eq(rows.now, [{ task: "tk-f2", fix: 3 }], "the fixer of the stage's round, numbered after its round");
+  eq(
+    rows.before,
+    [
+      { task: "tk-a0", role: "dev", fix: 0 },
+      { task: "tk-f0", fix: 1 },
+      { task: "tk-g1", role: "st-gone", fix: 1 },
+      { task: "tk-f1", fix: 2 },
+    ],
+    "the rest in the host's order; a step the stage no longer names is not the fixer; a row with no Task is dropped",
+  );
+}
 
 console.log("workflows.check: ok");

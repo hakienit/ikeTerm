@@ -113,6 +113,7 @@ Ngoài phạm vi:
   - Lần chạy tuân theo Grant và cổng: `the_grant_holds_for_every_step_and_its_after_result_gate_holds_the_stage_that_waits`.
   - Fixer nhận blocker và high, sửa, chặng chạy lại: `blocker_and_high_findings_go_to_the_fixer_and_the_steps_run_again_in_the_next_round`.
   - Chặng thủ công chờ người dùng: `a_manual_stage_runs_nothing_and_waits_for_the_desktop_to_say_it_is_done`.
+  - Chặng có vòng sửa kể cả Task của các vòng trước và của fixer (IKE-389): `a_stage_of_a_fix_loop_lists_the_tasks_of_its_earlier_rounds_and_its_fixers`, `a_working_fixer_is_listed_and_one_that_ran_again_is_listed_once`.
   - Chặng chạy theo thứ tự, bước trong chặng tuần tự chạy lần lượt, trace được gộp: `stages_run_in_order_steps_in_a_sequence_one_by_one_and_the_trace_is_merged`.
   - Chặng song song không chạy quá số bước cùng lúc nó cho phép: `no_more_steps_run_at_once_than_the_stage_allows`.
 
@@ -158,7 +159,7 @@ Ngoài phạm vi:
 ### FR-RT12. Các lệnh lần chạy
 
 - `wfrun.start` — chạy Workflow (Desktop only).
-- `wfrun.get` — lấy WorkflowRun (kèm chặng, bước, trace).
+- `wfrun.get` — lấy WorkflowRun (kèm chặng, bước, trace; chặng có vòng sửa kèm `loopTasks`: Task của các vòng trước và của fixer).
 - `wfrun.list` — danh sách WorkflowRun (không mang chặng).
 - `wfrun.cancel` — hủy WorkflowRun.
 - `wfrun.stage_done` — đánh dấu chặng thủ công xong (Desktop only).

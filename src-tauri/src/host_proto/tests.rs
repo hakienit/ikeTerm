@@ -685,7 +685,7 @@ fn the_run_commands_have_their_wire_shape_and_a_run_comes_back_equal() {
         trace: RunTrace { branch: Some("b1".into()), live_test: Some("pass".into()), ..Default::default() },
         settings: Some(RunSettings { model: Some("haiku".into()), effort: Some("low".into()), limits: Some(LimitsArg { max_turns: Some(25), max_budget_usd: None, max_seconds: Some(600) }), ..Default::default() }),
         progress: Some(RunProgress { done: 0, total: 1 }),
-        stages: vec![RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: true, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }] }],
+        stages: vec![RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: true, note: None, steps: vec![RunStep { id: "a".into(), role: "dev".into(), task: Some("tk-2".into()), state: StepState::Running, note: None }], loop_tasks: vec![] }],
     };
     let w = serde_json::to_value(&run).unwrap();
     assert_eq!((w["workflowId"].as_str(), w["state"].as_str(), w["trace"]["liveTest"].as_str(), w["trace"].get("commit").is_none(), w.get("endedAt").is_none()), (Some("wf-1"), Some("running"), Some("pass"), true, true));
@@ -2033,4 +2033,19 @@ fn the_place_commands_and_their_answer_have_their_wire_shapes() {
     assert_eq!(serde_json::to_value(&full).unwrap(), shape);
     assert_eq!(serde_json::from_value::<PlacesOk>(shape).unwrap(), full);
     assert_eq!(serde_json::to_value(PlacesOk::default()).unwrap(), json!({ "going": 0, "waiting": [], "removed": [] }));
+}
+
+/// AC242 (IKE-389): the wire of a stage's fix loop Tasks.
+#[test]
+fn a_stage_says_the_tasks_of_its_fix_loop_and_one_with_none_has_no_key() {
+    let none = RunStage { id: "s1".into(), name: "Build".into(), state: StepState::Running, round: 1, manual: false, note: None, steps: vec![], loop_tasks: vec![] };
+    let plain = r#"{"id":"s1","name":"Build","state":"running","round":1,"manual":false,"steps":[]}"#;
+    assert_eq!(serde_json::to_string(&none).unwrap(), plain);
+    let one = RunStage { loop_tasks: vec![LoopTask { step: "a".into(), round: 0, task: "tk-1".into() }], ..none.clone() };
+    let wire = r#"{"id":"s1","name":"Build","state":"running","round":1,"manual":false,"steps":[],"loopTasks":[{"step":"a","round":0,"task":"tk-1"}]}"#;
+    assert_eq!(serde_json::to_string(&one).unwrap(), wire);
+    assert_eq!(serde_json::from_str::<RunStage>(wire).unwrap(), one);
+    // a host from before sends no key, and a key this Desktop does not know is passed over
+    assert_eq!(serde_json::from_str::<RunStage>(plain).unwrap(), none);
+    assert_eq!(serde_json::from_str::<RunStage>(&plain.replace("[]", "[],\"later\":1")).unwrap(), none);
 }
