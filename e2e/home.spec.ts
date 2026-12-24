@@ -3,7 +3,7 @@ import { en } from "../src/lib/en";
 import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
 import { newJob } from "../src/lib/jobs";
 import { boardTab, boardWorld, mark, since } from "./board";
-import { callsTo, emit, installTauri, setFake, stagePushGate, type Fake } from "./mock";
+import { callsTo, emit, installTauri, setFake, stagePushGate, type Fake, refuseCalls } from "./mock";
 import { card, hostRole, type World } from "./org";
 
 // V3-1 (IKE-372), docs/v3-home-operations-spec.md 4.3 (criteria) and 4.5.4 (test ids, words, commands, mock). Written from the
@@ -902,7 +902,15 @@ test("AC29: the host reads repeat while Home is shown, one wfrun_get for each ru
   expect(periods).toBeLessThanOrEqual(3);
   expect(count("task_list")).toBe(2 * periods);
   expect(count("wfrun_list")).toBe(2 * periods);
-  expect(count("gate_list")).toBe(2 * periods);
+  // AC237: the pending gates once, and the newest approved gate of each running run's root Task; none for the ended run
+  const gateReads = calls.filter((c) => c.cmd === "gate_list").map((c) => c.args);
+  expect(gateReads.filter((a) => a.task === undefined)).toEqual(Array(periods).fill({ state: "pending" }));
+  for (const task of ["tk-root-wr-a", "tk-root-wr-b"])
+    expect(
+      gateReads.filter((a) => a.task === task),
+      task,
+    ).toEqual(Array(periods).fill({ task, state: "approved", limit: 1 }));
+  expect(gateReads).toHaveLength(3 * periods);
   expect(count("wfrun_get", (a) => a.id === "wr-a")).toBe(periods);
   expect(count("wfrun_get", (a) => a.id === "wr-b")).toBe(periods);
   expect(await gets("wr-end")).toBe(0);
@@ -1152,6 +1160,68 @@ test("AC40: a run with a push gate blocked, failed or unfinished is under Cần 
   await tick(page);
   await expect(section(page, "running").getByTestId("home-row-run-local-wr-fail")).toBeVisible();
   await expect(need.getByTestId("home-row-run-local-wr-fail")).toHaveCount(0);
+});
+
+// ---- a push that waits, however old it is (IKE-373)
+
+/** The failed push of the running run `id`, behind 16 gates approved after it. The host lists the newest first. */
+const buriedPush = (id: string) => [
+  ...Array.from({ length: 16 }, (_, i) => gate(`gt-new-${id}-${i}`, `tk-other-${i}`, { state: "approved" })),
+  stagePushGate({ id: `gt-${id}`, taskId: `tk-root-${id}`, run: id, stage: `${id}-s1`, state: "approved" }, { error: "remote rejected" }),
+];
+
+test("AC235: a failed push behind 16 newer approved gates is under Cần bạn, on this machine and on a remote host", async ({ page }) => {
+  await start(
+    page,
+    world({
+      hosts: [H1],
+      wfRuns: [run("wr-old", "Cũ")],
+      wfGates: buriedPush("wr-old"),
+      remote: { h1: onHost({ runs: [run("wr-far", "Xa")], gates: buriedPush("wr-far") }) },
+    }),
+  );
+  for (const id of ["local-wr-old", "h1-wr-far"]) await expect(section(page, "need").getByTestId(`home-row-run-${id}`)).toContainText("Push chưa xong");
+});
+
+for (const [how, asked] of [
+  ["stays shown", 2],
+  ["is left", 1],
+  ["is hidden", 1],
+] as const) {
+  test(`AC237: when Home ${how} while the read of a run's push is unanswered, it has asked for ${asked} of the two runs`, async ({ page }) => {
+    await boot(page, world({ wfRuns: [run("wr-a", "A"), run("wr-b", "B")] }));
+    // the read of one run's gate answers only when the test says so
+    await page.evaluate(() => {
+      const w = window as any;
+      const invoke = w.__TAURI_INTERNALS__.invoke;
+      w.__held = [];
+      w.__TAURI_INTERNALS__.invoke = (cmd: string, args: any, options: any) =>
+        cmd === "gate_list" && args.task ? new Promise((done) => w.__held.push(() => done([]))) : invoke(cmd, args, options);
+    });
+    const held = () => page.evaluate(() => (window as any).__held.length);
+    await openHome(page);
+    await expect.poll(held).toBe(1);
+    if (how === "is left") await viewButton(page, "Terminal").click();
+    if (how === "is hidden") await visibility(page, true);
+    await page.evaluate(() => (window as any).__held[0]());
+    await page.clock.runFor(1000);
+    await expect.poll(held).toBe(asked);
+  });
+}
+
+test("AC238: when the read of a run's push fails, Home keeps the push it showed and names the missing part and the error", async ({ page }) => {
+  await start(page, world({ wfRuns: [run("wr-old", "Cũ")], wfGates: buriedPush("wr-old") }));
+  const push = section(page, "need").getByTestId("home-row-run-local-wr-old");
+  await expect(push).toContainText("Push chưa xong");
+  await refuseCalls(page, "gate_list", "task", "database is locked");
+  await tick(page);
+  await expect(hostLine(page, "local")).toContainText("Máy này: đọc thiếu mục chờ duyệt");
+  await expect(hostLine(page, "local")).toContainText("database is locked");
+  await expect(push).toContainText("Push chưa xong");
+  await refuseCalls(page, "gate_list", "task", null);
+  await tick(page);
+  await expect(hostLine(page, "local")).toHaveCount(0);
+  await expect(push).toContainText("Push chưa xong");
 });
 
 // ---- the gaps the code review named

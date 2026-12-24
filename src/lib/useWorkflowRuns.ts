@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Framework } from "@/lib/framework";
 import { HOSTS_CHANGED, type RemoteHost } from "@/lib/remoteHosts";
-import { decideArgs, heldGates, mergeGates, upsertGate } from "@/lib/pushGate";
+import { decideArgs, heldGates, mergeGates, runPushes, upsertGate } from "@/lib/pushGate";
 import type { Gate, TaskEvent } from "@/lib/tasks";
 import {
   LOCAL_HOST,
@@ -61,27 +61,43 @@ export function useWorkflowRuns(fw: Framework, ready: boolean, epoch: number) {
       (e) => setError(String(e)),
     );
   }, []);
-  // the pending gates, and the push gates approved with no link yet (pushing or failed, which the user may retry). 15 of them: a push gate can hold
-  // 16 KiB of text and 100 listed items, and the answer must fit one frame. A failed read keeps the last good push gates and says so (`gatesStale`).
+  // the pending gates, and the push gates approved with no link yet (pushing or failed, which the user may retry). 15 of the newest, which show the
+  // push of a run that has ended (a push gate can hold 16 KiB of text and 100 listed items, and the answer must fit one frame), and the one each
+  // running run waits at, however old (IKE-373). A failed read keeps the last good push gates and says so (`gatesStale`).
   const [stale, setStale] = useState<Record<string, boolean>>({});
-  const loadGates = useCallback(
-    (hostId: string) =>
-      void Promise.allSettled([
-        call<Gate[]>(hostId, "gate_list", { state: "pending" }),
-        call<Gate[]>(hostId, "gate_list", { state: "approved", limit: 15 }),
-      ]).then(([pending, approved]) => {
-        const failed = pending.status === "rejected" || approved.status === "rejected";
-        setStale((s) => (!!s[hostId] === failed ? s : { ...s, [hostId]: failed }));
-        setGatesBy((m) => {
-          const old = m[hostId] ?? [];
-          // a read that failed leaves what was known of its kind: push gates only for the pending one (a plain gate may be decided meanwhile)
-          const p = pending.status === "fulfilled" ? pending.value : old.filter((g) => g.push && g.state === "pending");
-          const a = approved.status === "fulfilled" ? approved.value : old.filter((g) => g.push && g.state === "approved");
-          return { ...m, [hostId]: mergeGates(old, heldGates(p, a)) };
-        });
-      }),
-    [],
-  );
+  /** The reads of a host, in the order begun, and the newest one shown: one that takes longer never overwrites a later one. */
+  const begun = useRef(0);
+  const shown = useRef<Record<string, number>>({});
+  const loadGates = useCallback((hostId: string) => {
+    const round = ++begun.current;
+    const newest = () => round > (shown.current[hostId] ?? 0);
+    void Promise.allSettled([
+      call<Gate[]>(hostId, "gate_list", { state: "pending" }),
+      call<Gate[]>(hostId, "gate_list", { state: "approved", limit: 15 }),
+      // asked here, so that it does not depend on the list of runs having answered
+      call<WorkflowRun[]>(hostId, "wfrun_list", { state: "running", limit: 200 }).then((runs) =>
+        runPushes(
+          runs.filter((r) => r.state === "running"),
+          (task) => call<Gate[]>(hostId, "gate_list", { task, state: "approved", limit: 1 }),
+          newest,
+        ),
+      ),
+    ]).then(([pending, approved, waiting]) => {
+      if (!newest()) return;
+      shown.current[hostId] = round;
+      const whole = approved.status === "fulfilled" && waiting.status === "fulfilled";
+      const failed = pending.status === "rejected" || !whole;
+      setStale((s) => (!!s[hostId] === failed ? s : { ...s, [hostId]: failed }));
+      setGatesBy((m) => {
+        const old = m[hostId] ?? [];
+        // a read that failed leaves what was known of its kind: push gates only for the pending one (a plain gate may be decided meanwhile)
+        const p = pending.status === "fulfilled" ? pending.value : old.filter((g) => g.push && g.state === "pending");
+        const a = [waiting, approved].flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+        if (!whole) a.push(...old.filter((g) => g.push && g.state === "approved" && !a.some((x) => x.id === g.id)));
+        return { ...m, [hostId]: mergeGates(old, heldGates(p, a)) };
+      });
+    });
+  }, []);
   const putGate = useCallback((hostId: string, g: Gate) => setGatesBy((m) => ({ ...m, [hostId]: upsertGate(m[hostId] ?? [], g) })), []);
   const loadRuns = useCallback(
     (hostId: string) =>

@@ -2932,8 +2932,9 @@ export async function installTauri(page: Page, fake: Fake = {}) {
         return handlers.gate_list_ok(a);
       },
       gate_list_ok: (a) =>
-        // like the host: a `state` filter and a `limit` are honoured (IKE-273 reads the pending and the approved gates apart)
+        // like the host: `task`, `state` and `limit` are honoured, on a list the test writes newest first (IKE-273, IKE-373)
         (a.hostId ? (state.remote?.[a.hostId]?.gates ?? []) : (state.wfGates ?? []))
+          .filter((g: any) => !a.task || g.taskId === a.task)
           .filter((g: any) => !a.state || g.state === a.state)
           .slice(0, a.limit ?? undefined),
       gate_decide: (a) => {
@@ -3275,4 +3276,23 @@ export function finishDownload(page: Page) {
 /** Lets the held `repo_id_of_folder` calls (`heldFolders`) answer. */
 export function releaseFolders(page: Page) {
   return page.evaluate(() => (window as any).__fake.releaseFolders());
+}
+
+/** From now on the bridge refuses, with `message`, each `cmd` call that names `arg`; `null` answers them again. */
+export function refuseCalls(page: Page, cmd: string, arg: string, message: string | null) {
+  return page.evaluate(
+    ([cmd, arg, message]) => {
+      const w = window as any;
+      if (!w.__refused) {
+        w.__refused = {};
+        const invoke = w.__TAURI_INTERNALS__.invoke;
+        w.__TAURI_INTERNALS__.invoke = (c: string, a: any, o: any) => {
+          const hit = Object.entries(w.__refused).find(([key, m]) => m !== null && key.split(" ")[0] === c && a?.[key.split(" ")[1]] !== undefined);
+          return hit ? Promise.reject(hit[1]) : invoke(c, a, o);
+        };
+      }
+      w.__refused[`${cmd} ${arg}`] = message;
+    },
+    [cmd, arg, message] as const,
+  );
 }

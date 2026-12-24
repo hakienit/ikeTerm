@@ -1,6 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Locator } from "@playwright/test";
 import { SEED_ROLES, SEED_WORKFLOWS } from "../src/lib/frameworkSeed";
-import { callsTo, emit, installTauri, setFake, stagePushGate, type Fake } from "./mock";
+import { callsTo, emit, installTauri, refuseCalls, setFake, stagePushGate, type Fake } from "./mock";
 
 // H2b / IKE-273: the push gate of a workflow stage, as the Desktop shows and decides it (docs/h2b-gated-push-spec.md, AC11, AC16, AC20-AC22, AC28).
 // Written from the contract (8.2 wire, 8.3 UI), before the UI exists. Test ids and button names it relies on:
@@ -592,4 +592,97 @@ test("a done push gate shows its done message, and its link only when it has an 
   await dialog.getByTestId("push-gate-link").click();
   await expect.poll(async () => (await callsTo(page, "plugin:opener|open_url")).length).toBe(1);
   expect((await callsTo(page, "plugin:opener|open_url"))[0].args).toMatchObject({ url });
+});
+
+// ---- a push that waits, however old it is (IKE-373)
+
+/** The run's failed push, behind 16 gates approved after it. The host lists the newest first. */
+const buriedPush = () => [
+  ...Array.from({ length: 16 }, (_, i) => ({
+    id: `gt-new-${i}`,
+    taskId: `tk-other-${i}`,
+    kind: "before_run",
+    state: "approved",
+    execution: null,
+    createdAt: "2026-12-10T11:00:00Z",
+    decidedAt: "2026-12-10T11:00:00Z",
+    decidedBy: "desktop",
+  })),
+  stagePushGate({ state: "approved", decidedBy: "desktop", decidedAt: "2026-12-10T10:05:00Z" }, { error: "the host could not push: no gh login" }),
+];
+/** What the host says when another gate of it was decided: the page reads the gates again. */
+const otherGateDecided = (page: Page) => emit(page, "task-event", { kind: "gate.decided", task, execution: null });
+const seeButton = (view: Locator) => view.getByTestId("run-stage-ship").getByTestId("push-gate-footer").getByRole("button", { name: "Xem push", exact: true });
+
+test("AC236: a failed push behind 16 newer approved gates marks its run Chờ bạn with Xem push, also after another gate event, and is retried by its id", async ({
+  page,
+}) => {
+  const view = await openRun(page, buriedPush());
+  await expect(view.getByTestId("run-wr-1")).toContainText("Chờ bạn");
+  await expect(seeButton(view)).toBeVisible();
+  // the host's error changes before the event: the new words show only if the reads after it found this gate again
+  await page.evaluate(() => ((window as any).__fake.state.wfGates.at(-1).push.error = "the second try failed"));
+  await otherGateDecided(page);
+  const dialog = await openDialog(page, view);
+  await expect(dialog.getByTestId("push-gate-error")).toContainText("the second try failed");
+  await dialog.getByRole("button", { name: "Thử lại", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "gate_push_retry")).map((c) => c.args)).toEqual([{ id: "gt-1" }]);
+  // a lookup by role does not see the page behind an open dialog
+  await page.keyboard.press("Escape");
+  await expect(seeButton(view)).toBeVisible();
+});
+
+for (const [what, cmd, arg] of [
+  ["the read of the run's gate", "gate_list", "task"],
+  ["the read of the running runs", "wfrun_list", "state"],
+] as const) {
+  test(`AC238: when ${what} fails, Quy trình keeps the old push and says that it is an old read`, async ({ page }) => {
+    const view = await openRun(page, buriedPush());
+    await expect(seeButton(view)).toBeVisible();
+    await expect(view.getByTestId("push-gate-stale")).toHaveCount(0);
+    await refuseCalls(page, cmd, arg, "timed out");
+    await otherGateDecided(page);
+    await expect(view.getByTestId("push-gate-stale")).toHaveText("Chưa đọc được gate mới nhất; đây là lần đọc trước.");
+    await expect(seeButton(view)).toBeVisible();
+    await expect(view.getByTestId("run-wr-1")).toContainText("Chờ bạn");
+    await refuseCalls(page, cmd, arg, null);
+    await otherGateDecided(page);
+    await expect(view.getByTestId("push-gate-stale")).toHaveCount(0);
+    await expect(seeButton(view)).toBeVisible();
+  });
+}
+
+test("IKE-373: in Quy trình a slower, older read of the gates never overwrites a newer one", async ({ page }) => {
+  const view = await openRun(page, buriedPush());
+  const dialog = await openDialog(page, view);
+  const error = dialog.getByTestId("push-gate-error");
+  await expect(error).toContainText("no gh login");
+  // from here on a read of the gates takes its answer at once and hands it over only when the test says so
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__held = [];
+    w.__hold = true;
+    w.__TAURI_INTERNALS__.invoke = (cmd: string, args: any, options: any) => {
+      if (cmd !== "gate_list" || !w.__hold) return invoke(cmd, args, options);
+      const answer = invoke(cmd, args, options).then((v: unknown) => structuredClone(v));
+      return new Promise((done) => w.__held.push(() => answer.then(done)));
+    };
+  });
+  await otherGateDecided(page);
+  // the pending ones, the newest 15 approved and the one of the running run
+  await expect.poll(() => page.evaluate(() => (window as any).__held.length)).toBeGreaterThanOrEqual(3);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__hold = false;
+    w.__fake.state.wfGates.at(-1).push.error = "the second try failed";
+  });
+  await otherGateDecided(page);
+  await expect(error).toContainText("the second try failed");
+  // the older read answers at last, and the page is given a frame to show it
+  await page.evaluate(async () => {
+    for (const give of (window as any).__held) await give();
+    await new Promise((shown) => requestAnimationFrame(() => setTimeout(shown, 0)));
+  });
+  await expect(error).toContainText("the second try failed");
 });

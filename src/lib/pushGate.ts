@@ -104,6 +104,20 @@ export function heldGates(pending: Gate[], approved: Gate[]): Gate[] {
   return out;
 }
 
+/**
+ * The newest approved gate of each run's root Task, asked one after another: where a running run waits at a push, it is that push (IKE-373). Only a
+ * gate of the Task asked is kept. Rejects with the first refusal. `live` is asked before each read; false ends it with what was read, which the caller
+ * drops.
+ */
+export async function runPushes(runs: { taskId: string }[], read: (task: string) => Promise<Gate[]>, live: () => boolean = () => true): Promise<Gate[]> {
+  const out: Gate[] = [];
+  for (const { taskId } of runs) {
+    if (!live()) break;
+    out.push(...(await read(taskId)).filter((g) => g.taskId === taskId));
+  }
+  return out;
+}
+
 /** The list after a read of the host: `fresh`, plus the settled push gates (done, rejected) held before, which the host no longer lists. */
 export function mergeGates(old: Gate[], fresh: Gate[]): Gate[] {
   const kept = old.filter((g) => g.push && !fresh.some((x) => x.id === g.id) && !pushOpen(g)).slice(0, KEEP);

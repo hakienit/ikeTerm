@@ -3249,7 +3249,7 @@ Status: designed 2026-12-24 by reading the tree at `40e944f5`; nothing built, no
 
 **Today.** Home (`useHome.ts:158`) and "Quy trình" (`useWorkflowRuns.ts:71`) read the newest 15 approved gates of a host, of any kind, and keep the unfinished pushes (`heldGates`, `pushGate.ts:101`). The host sorts by row and cuts (`store.rs:1451-1458`), so 15 later approvals hide a failed push. "Quy trình" shows it for a moment when its event comes (`:190`), then the read that follows drops it (`mergeGates`, `pushGate.ts:109`).
 
-**What the screens need** is less than that list: only a run that still runs waits for anything (`waitingFor`, `workflows.ts:290`). Such a run stands at the stage of its unfinished push (`engine.rs:1127-1128`), so that gate is the newest approved gate of the run's root Task. `gate.list` can already be asked for one Task (`msg.rs:1046`, `pty_host.rs:1784`).
+**What the screens need** is less than that list: only a run that still runs waits for anything (`waitingFor`, `workflows.ts:290`). Such a run stands at the stage of its unfinished push (`engine.rs:1127-1128`), so that gate, once approved, is the newest approved gate of the run's root Task (a host test holds this). A blocked push is never approved: it is a pending gate and comes by the read of the pending ones. `gate.list` can already be asked for one Task (`msg.rs:1046`, `pty_host.rs:1784`).
 
 | Option | |
 | ------ | - |
@@ -3267,7 +3267,7 @@ export function runPushes(runs: { taskId: string }[], read: (task: string) => Pr
 
 - `read` is `gate_list { hostId?, task, state: "approved", limit: 1 }`. `heldGates` stays as it is and drops what is no push or is done.
 - Home: this **replaces** the read of 15 and gives the part `held`. It runs over the running runs of the same read. If `wfrun_list` failed, `held` fails with it, as `stages` does (`useHome.ts:166`).
-- "Quy trình": this is **added** to the read of 15, which still shows the push of a run that has ended. `loadGates` asks `wfrun_list { state: "running", limit: 200 }` itself, so it does not depend on `loadRuns` having answered. Either one failing counts as a failed read of the approved gates (`gatesStale`), and the old ones stay.
+- "Quy trình": this is **added** to the read of 15, which still shows the push of a run that has ended. `loadGates` asks `wfrun_list { state: "running", limit: 200 }` itself, so it does not depend on `loadRuns` having answered. Either one failing counts as a failed read of the approved gates (`gatesStale`): the old ones stay, and what did answer shows beside them, so a failed push that one read returned is not hidden by the other.
 - Versions: no command, field or cap is new. All combinations of Desktop and host behave the same.
 
 **Criteria** (Playwright on the mocked host unless a line names another)
@@ -3337,7 +3337,7 @@ export function loopRows(s: RunStage): { now: LoopRow[]; before: LoopRow[] };
 
 - **AC241.** After two fix rounds, `wfrun.get` lists for that stage the steps of rounds 0 and 1 and both fixers, in the order made, and none of the current steps; while the fixer of a round works it is listed already. A fixer that ran again after "Chạy tiếp" is listed once. Check: Rust, `engine_tests.rs`.
 - **AC242.** A stage with no such Task has no `loopTasks` key, and a stage read without the key has an empty list. An unknown key in a stage is ignored. Check: Rust, `host_proto/tests.rs`; the pinned answers in `engine_tests.rs:2546-2550` stand unchanged.
-- **AC243.** The answer for a run of 30 stages, 20 steps and 5 fix rounds, with the longest ids and notes, is under `MAX_FRAME`. Check: Rust, `store.rs`.
+- **AC243.** The answer for a run of 30 stages, 20 steps and 5 fix rounds, with the longest ids and the longest notes the host writes itself, is under `MAX_FRAME`; the test prints its size with and without `loopTasks`. Check: Rust, `store.rs`.
 - **AC244.** While a stage's fixer works, "Quy trình" shows its row with "Bản ghi", outside the fold; pressed, the record of the fixer opens. Check for this and AC245 to AC248: `run-record.spec.ts`.
 - **AC245.** The rounds before are in a fold, closed at first; open, each row names the Role or "Người sửa" and its round, and opens the record of its own Task. Nothing is read before a press.
 - **AC246.** The dialog is the one of 4G: a Task with two headless lần chạy offers "Lần {n}", one with none says so (AC204), and a run of a remote host sends its id.
@@ -3361,7 +3361,7 @@ AC203 to AC232 hold for the new places too, through the same dialog. AC233 was a
 - Checks: `cargo test --lib` with `engine`, `push`, `store`, `host_proto`; both clippy commands; `tsc`, `workflows.check.ts`, `i18n.check.ts`; `run-record.spec.ts` with one worker.
 - Order of the two tickets: IKE-373 needs no Rust engineer and can go first. F373 and F389 share no file, nor do Q373 and Q389.
 
-**Known limits.** A row does not say how its step ended; the record does. The fixer's Role is not named on the row; it is in the title of the dialog. On an old host nothing says that earlier rounds exist beyond the badge "Vòng sửa {n}".
+**Known limits.** A row does not say how its step ended; the record does. The fixer's Role is not named on the row; it is in the title of the dialog. On an old host nothing says that earlier rounds exist beyond the badge "Vòng sửa {n}". A long note written by hand on many manual stages can make the answer too large to read, with or without this change: IKE-393.
 
 ### 4H.3 Questions
 

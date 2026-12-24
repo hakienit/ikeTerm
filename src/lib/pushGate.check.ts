@@ -1,5 +1,18 @@
 // Run: node --experimental-strip-types src/lib/pushGate.check.ts
-import { approveProblem, branchHint, decideArgs, edited, heldGates, mergeGates, pushOpen, pushStatus, textProblem, upsertGate, BODY_MAX } from "./pushGate.ts";
+import {
+  approveProblem,
+  branchHint,
+  decideArgs,
+  edited,
+  heldGates,
+  mergeGates,
+  pushOpen,
+  pushStatus,
+  runPushes,
+  textProblem,
+  upsertGate,
+  BODY_MAX,
+} from "./pushGate.ts";
 import type { Gate, PushGate } from "./tasks.ts";
 
 const eq = (a: unknown, b: unknown, what: string) => {
@@ -177,5 +190,46 @@ eq(
   [2],
   "an older revision does not replace a newer one",
 );
+
+// ---- IKE-373: the push a running run waits at is found however many gates were approved after it ----
+{
+  const of = (task: string, over: Partial<PushGate>) =>
+    ({ id: `gt-${task}`, taskId: task, kind: "stage", state: "approved", run: task, stage: "s", createdAt: "t", push: push(over) }) as Gate;
+  const host: Record<string, Gate> = { a: of("a", { error: "rejected" }), b: of("b", { pushed: "abc" }), c: { ...of("c", {}), push: undefined } };
+  const asked: string[] = [];
+  let out = 0;
+  const read = async (task: string) => {
+    eq(++out, 1, "one read at a time");
+    asked.push(task);
+    await Promise.resolve();
+    out--;
+    // a host that ignored the Task would answer with its newest gate, whosever it is
+    return [host[task] ?? host.a];
+  };
+  const runs = ["a", "b", "c", "d"].map((taskId) => ({ taskId }));
+  const found = await runPushes(runs, read);
+  eq(asked, ["a", "b", "c", "d"], "one read for each run, in order");
+  eq(
+    found.map((g) => g.id),
+    ["gt-a", "gt-b", "gt-c"],
+    "a gate of another Task is not kept",
+  );
+  eq(
+    heldGates([], found).map((g) => g.id),
+    ["gt-a"],
+    "a finished push and a plain gate are not waiting",
+  );
+  let left = 2;
+  asked.length = 0;
+  eq(
+    (await runPushes(runs, read, () => left-- > 0)).map((g) => g.id),
+    ["gt-a", "gt-b"],
+    "what was read before the screen left",
+  );
+  eq(asked, ["a", "b"], "nothing is read once not live");
+  asked.length = 0;
+  const why = await runPushes(runs, async (task) => (asked.push(task), Promise.reject("locked"))).catch((e) => e);
+  eq([why, asked], ["locked", ["a"]], "the first refusal ends it");
+}
 
 console.log("pushGate.check: ok");

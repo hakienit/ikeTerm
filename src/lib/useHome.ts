@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { applyRead, newHost, type HomeHost, type HostStop } from "@/lib/home";
 import { tr } from "@/lib/i18n";
 import { fillPlaces, noPlaces, placeError, placeGone } from "@/lib/places";
+import { runPushes } from "@/lib/pushGate";
 import type { RemoteHost } from "@/lib/remoteHosts";
 import type { Gate, Plan, Task } from "@/lib/tasks";
 import { usePoll } from "@/lib/tracking";
@@ -149,13 +150,12 @@ export function useHome(epoch: number): {
       if (places.status === "fulfilled" && !places.value) noList.current.add(id);
       if (!going()) return;
     }
-    const [tasks, running, runs, goingRuns, gates, held, plans, proposed, fence, stop] = await Promise.allSettled([
+    const [tasks, running, runs, goingRuns, gates, plans, proposed, fence, stop] = await Promise.allSettled([
       invoke<Task[]>("task_list", { ...at, limit: 200 }),
       invoke<Task[]>("task_list", { ...at, observed: "running", limit: 200 }),
       workflows ? invoke<WorkflowRun[]>("wfrun_list", { ...at, limit: 200 }) : [],
       workflows ? invoke<WorkflowRun[]>("wfrun_list", { ...at, state: "running", limit: 200 }) : [],
       delegation ? invoke<Gate[]>("gate_list", { ...at, state: "pending" }) : [],
-      delegation ? invoke<Gate[]>("gate_list", { ...at, state: "approved", limit: 15 }) : [],
       delegation ? invoke<Plan[]>("plan_list", { ...at, limit: 500 }) : [],
       delegation ? invoke<Plan[]>("plan_list", { ...at, state: "proposed", limit: 500 }) : [],
       invoke("sandbox_get", at),
@@ -176,6 +176,18 @@ export function useHome(epoch: number): {
           break;
         }
       }
+      if (!going()) return;
+    }
+    // the push each running run waits at, asked run by run: a list of the newest approved gates would drop an old one (IKE-373)
+    let held: PromiseSettledResult<unknown> = delegation ? goingRuns : { status: "fulfilled", value: [] };
+    if (delegation && goingRuns.status === "fulfilled") {
+      [held] = await Promise.allSettled([
+        runPushes(
+          goingRuns.value.filter((r) => r.state === "running"),
+          (task) => invoke<Gate[]>("gate_list", { ...at, task, state: "approved", limit: 1 }),
+          going,
+        ),
+      ]);
       if (!going()) return;
     }
     put({ ...applyRead(byId.current[id], { tasks, running, runs, goingRuns, stages, gates, held, plans, proposed, fence, stop, places }), agentActivity });
