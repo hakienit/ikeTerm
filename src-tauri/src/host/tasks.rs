@@ -2588,6 +2588,8 @@ mod tests {
             approve(&t, &plan, None);
             wait_for("a to run", || step(&t, &plan.id, "a").state == StepState::Running);
             let a = child(&t, &plan.id, "a");
+            // `running` is written on another thread: it must not come after what this test writes
+            wait_for("the run to be marked as running", || t.get(&a.id).unwrap().executions[0].observed == ExecutionObserved::Running);
             let e = t.get(&a.id).unwrap().executions[0].id.clone();
             t.store.execution_update(&e, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Succeeded), ..Default::default() }).unwrap();
             assert_eq!(t.cancel_plan(&plan.id).unwrap().steps[0].state, StepState::Succeeded);

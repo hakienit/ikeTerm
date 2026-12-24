@@ -210,6 +210,8 @@ fn a_step_whose_run_succeeded_just_before_the_run_was_cancelled_is_not_cancelled
     let r = begin(&t, &d, "wf-late");
     wait_for("a to run", || step_of(&t, &r.id, "s1", "a").state == StepState::Running);
     let a = task_of(&t, &r.id, "s1", "a").id;
+    // `running` is written on another thread: it must not come after what this test writes
+    wait_for("the run to be marked as running", || t.get(&a).unwrap().executions[0].observed == ExecutionObserved::Running);
     let e = t.get(&a).unwrap().executions[0].id.clone();
     t.store.execution_update(&e, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Succeeded), ..Default::default() }).unwrap();
     t.wfrun_cancel(&r.id).unwrap();
@@ -227,6 +229,8 @@ fn the_stop_counts_a_run_whose_step_succeeded_just_before_it_as_ended_and_not_fa
     let r = start_by(&t, &d, "wf-hang", "rule:hm-1");
     wait_going(&t, &r.id);
     let a = task_of(&t, &r.id, "s1", "a").id;
+    // `running` is written on another thread: it must not come after what this test writes
+    wait_for("the run to be marked as running", || t.get(&a).unwrap().executions[0].observed == ExecutionObserved::Running);
     let e = t.get(&a).unwrap().executions[0].id.clone();
     t.store.execution_update(&e, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Succeeded), ..Default::default() }).unwrap();
     let out = stop_all(&t);
