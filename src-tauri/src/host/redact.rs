@@ -94,6 +94,14 @@ impl Filter {
             Value::String(s) => Value::from(self.clean(s)),
             Value::Object(map) => {
                 let mut out = serde_json::Map::new();
+                // `{"name": "DB_PASSWORD", "value": "x"}`: the name a key or a name gives is the name of `value`, in any order
+                let pair = map
+                    .iter()
+                    .filter(|(k, _)| k.eq_ignore_ascii_case("name") || k.eq_ignore_ascii_case("key"))
+                    .filter_map(|(_, v)| v.as_str().filter(|s| s.bytes().all(path_char)))
+                    .map(|s| says_secret(s.as_bytes()))
+                    .find(|&said| said != Named::No)
+                    .unwrap_or(Named::No);
                 // two keys that clean to one text are numbered; each number is tried once
                 let mut numbers = HashMap::new();
                 for (k, v) in map {
@@ -104,7 +112,11 @@ impl Filter {
                         *n = n.saturating_add(1);
                         key = format!("{cleaned} {n}");
                     }
-                    out.insert(key, self.value(v, says_secret(k.as_bytes()), deeper));
+                    let mut named = says_secret(k.as_bytes());
+                    if named == Named::No && k.eq_ignore_ascii_case("value") {
+                        named = pair;
+                    }
+                    out.insert(key, self.value(v, named, deeper));
                 }
                 Value::Object(out)
             }
@@ -186,14 +198,16 @@ impl Filter {
         visit(b.len());
         let Ok(matches) = self.anchors.try_find_overlapping_iter(b) else { return out.push(0..b.len()) };
         // how far each scan has read: an anchor inside that gives the same answer
-        let (mut tokens, mut jwt, mut url, mut named) = ([0usize; 4], 0, 0, 0);
+        let (mut tokens, mut jwt, mut url, mut named, mut paired) = ([0usize; 4], 0, 0, 0, 0);
+        // the name the last pair was taken by
+        let mut pair = Named::No;
         // where a private key block is open
         let mut open = None;
         for m in matches {
             let Range { start: s, end: e } = m.range();
             let Some(&(word, anchor)) = ANCHORS.get(m.pattern().as_usize()) else { continue };
             // the words of shapes are of one case; those of names and `bearer` of any
-            if !matches!(anchor, Anchor::Name | Anchor::Bearer) && b.get(s..e) != Some(word.as_bytes()) {
+            if !matches!(anchor, Anchor::Name | Anchor::Bearer | Anchor::Value) && b.get(s..e) != Some(word.as_bytes()) {
                 continue;
             }
             match anchor {
@@ -256,11 +270,28 @@ impl Filter {
                         push_merged(out, open.take().unwrap_or(0)..marker_end);
                     }
                 }
+                Anchor::Value => {
+                    // the sign is looked for first: it is cheap, and `valueFrom` and `values` have none right behind the word
+                    let sign = run(b, e, |c| blank(c) || matches!(c, b'"' | b'\''));
+                    if s < paired || !matches!(b.get(sign), Some(b':' | b'=')) {
+                        continue;
+                    }
+                    let said = pair_name(b, s, (paired, pair));
+                    if said == Named::No {
+                        continue;
+                    }
+                    if let Some((value, _)) = value_after(b, s, e) {
+                        (paired, pair) = (value.end, said);
+                        if !(said == Named::Plural && b.get(value.clone()).is_some_and(digits)) {
+                            push_merged(out, value);
+                        }
+                    }
+                }
                 Anchor::Name => {
                     if e <= named {
                         continue;
                     }
-                    let start = name_start(b, s);
+                    let start = name_start(b, s, name_char);
                     named = run(b, e, name_char);
                     let said = says_secret(b.get(start..named).unwrap_or_default());
                     if said == Named::No || a_place(b, start, named) {
@@ -345,6 +376,8 @@ enum Anchor {
     Url,
     Bearer,
     Name,
+    /// The word `value`: a secret name may stand before it as the value of `name` or `key`.
+    Value,
 }
 
 /// What the rest of a token is made of.
@@ -403,6 +436,7 @@ const ANCHORS: &[(&str, Anchor)] = {
         ("credential", Anchor::Name),
         ("auth", Anchor::Name),
         ("key", Anchor::Name),
+        ("value", Anchor::Value),
     ]
 };
 
@@ -453,6 +487,11 @@ fn name_char(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
 }
 
+/// What the name of a pair is made of: it may be a path (`/prod/db/password`).
+fn path_char(c: u8) -> bool {
+    name_char(c) || c == b'/'
+}
+
 fn base64url(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
 }
@@ -465,9 +504,9 @@ fn space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\r' | b'\n')
 }
 
-fn name_start(b: &[u8], word: usize) -> usize {
+fn name_start(b: &[u8], word: usize, keep: fn(u8) -> bool) -> usize {
     let before = b.get(word.saturating_sub(LOOK_BACK)..word).unwrap_or_default();
-    let n = before.iter().rev().take_while(|&&c| name_char(c)).count();
+    let n = before.iter().rev().take_while(|&&c| keep(c)).count();
     visit(n);
     word.saturating_sub(n)
 }
@@ -479,35 +518,105 @@ fn run(b: &[u8], from: usize, keep: impl Fn(u8) -> bool) -> usize {
     from.saturating_add(n)
 }
 
+/// Where the run of bytes `keep` takes begins, back from `to`.
+fn back(b: &[u8], to: usize, keep: impl Fn(u8) -> bool) -> usize {
+    let n = b.get(..to).map_or(0, |before| before.iter().rev().take_while(|&&c| keep(c)).count());
+    visit(n);
+    to.saturating_sub(n)
+}
+
+/// What the name says that `name` or `key` gives right before the word `value` at `at`: `{"name": "DB_PASSWORD", "value": "x"}` as JSON,
+/// YAML (also under line numbers and in a diff) and HCL write it.
+fn pair_name(b: &[u8], at: usize, (end_of_last, last): (usize, Named)) -> Named {
+    let before = |at: usize| at.checked_sub(1).and_then(|at| b.get(at)).copied();
+    let unquote = |at: usize| at.saturating_sub(usize::from(matches!(before(at), Some(b'"' | b'\''))));
+    // between the two: blanks, a comma, line breaks, and what starts a line
+    let gap = back(b, unquote(at), |c| space(c) || c.is_ascii_digit() || matches!(c, b',' | b'+' | b'-' | b':') || "→".as_bytes().contains(&c));
+    // nothing but the start of a line since the value of the last pair: the old and the new `value` of a diff
+    if gap <= end_of_last && last != Named::No {
+        return last;
+    }
+    let end = unquote(gap);
+    let name = name_start(b, end, path_char);
+    let said = says_secret(b.get(name..end).unwrap_or_default());
+    let sign = back(b, unquote(name), blank);
+    if said == Named::No || !matches!(before(sign), Some(b':' | b'=')) {
+        return Named::No;
+    }
+    let end = unquote(back(b, sign.saturating_sub(1), blank));
+    let is = |word: &[u8]| {
+        end.checked_sub(word.len()).is_some_and(|from| b.get(from..end).is_some_and(|w| w.eq_ignore_ascii_case(word)) && !before(from).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
+    };
+    if is(b"name") || is(b"key") { said } else { Named::No }
+}
+
 /// Past blanks, and past a `\` that carries the line on to the next one and its indent.
 fn gap(b: &[u8], mut at: usize) -> usize {
     loop {
         at = run(b, at, blank);
         let rest = b.get(at..).unwrap_or_default();
         if rest.starts_with(b"\\\n") {
-            at = body(b, at.saturating_add(2));
+            at = past_newline(b, at.saturating_add(1));
         } else if rest.starts_with(b"\\\r\n") {
-            at = body(b, at.saturating_add(3));
+            at = past_newline(b, at.saturating_add(2));
         } else {
             return at;
         }
     }
 }
 
-/// Where the indent of the line at `line` begins: past the number a view of a file puts before it (`12` and a tab, or `→`), and past the
-/// mark of a diff.
-fn body(b: &[u8], line: usize) -> usize {
+/// Past the number a view of a file puts before the line at `line`: `12` and a tab or `→`, and when `grep` says so the `12:` and `13-` of
+/// `grep -n`.
+fn numbered(b: &[u8], line: usize, grep: bool) -> usize {
     let digits = run(b, line, blank);
     let after = run(b, digits, |c| c.is_ascii_digit());
-    let mut at = line;
-    if after > digits {
-        if b.get(after) == Some(&b'\t') {
-            at = after.saturating_add(1);
-        } else if b.get(after..).is_some_and(|rest| rest.starts_with("→".as_bytes())) {
-            at = after.saturating_add("→".len());
-        }
+    if after == digits {
+        line
+    } else if b.get(after) == Some(&b'\t') {
+        after.saturating_add(1)
+    } else if b.get(after..).is_some_and(|rest| rest.starts_with("→".as_bytes())) {
+        after.saturating_add("→".len())
+    } else if grep && digits == line && matches!(b.get(after), Some(b':' | b'-')) {
+        after.saturating_add(1)
+    } else {
+        line
     }
-    at.saturating_add(usize::from(matches!(b.get(at), Some(b'+' | b'-'))))
+}
+
+/// Past the mark of a diff at `at`. The two dashes of a flag are no mark.
+fn sign(b: &[u8], at: usize) -> usize {
+    let flag = matches!(b.get(at..).unwrap_or_default(), [b'-', b'-', c, ..] if *c != b'-');
+    at.saturating_add(usize::from(!flag && matches!(b.get(at), Some(b'+' | b'-'))))
+}
+
+/// Whether the line that ends at `end` begins with the number of `grep -n`. Only after such a line is `1234-` or `8080:` at the start of the
+/// next one a number, not the start of a value.
+fn grepped(b: &[u8], end: usize) -> bool {
+    let before = b.get(..end).unwrap_or_default();
+    let line = before.iter().rposition(|&c| c == b'\n').map_or(0, |n| n.saturating_add(1));
+    visit(before.len().saturating_sub(line));
+    let digits = run(b, line, |c| c.is_ascii_digit());
+    digits > line && matches!(b.get(digits), Some(b':' | b'-'))
+}
+
+/// Where the indent of the line after the line break at `newline` begins.
+fn past_newline(b: &[u8], newline: usize) -> usize {
+    sign(b, numbered(b, newline.saturating_add(1), grepped(b, newline)))
+}
+
+/// Past the `- ` of an item of a YAML list.
+fn item(b: &[u8], from: usize) -> usize {
+    let next = from.saturating_add(1);
+    if b.get(from) == Some(&b'-') && b.get(next).is_some_and(|&c| blank(c)) { run(b, next, blank) } else { from }
+}
+
+/// Whether nothing stands before `start` on its line but blanks and what a list, a diff or a numbered view puts there. A NUL ends a line as
+/// in `/proc/<pid>/cmdline`.
+fn alone(b: &[u8], start: usize) -> bool {
+    let before = b.get(..start).unwrap_or_default();
+    let n = before.iter().rev().take_while(|&&c| blank(c) || c.is_ascii_digit() || matches!(c, b'-' | b'+' | b':') || "→".as_bytes().contains(&c)).count();
+    visit(n);
+    matches!(before.iter().rev().nth(n), None | Some(b'\n' | 0))
 }
 
 /// Past blanks and line breaks, and past what a numbered view or a diff puts at the start of each of those lines.
@@ -517,7 +626,7 @@ fn lines(b: &[u8], mut at: usize) -> usize {
         if b.get(at) != Some(&b'\n') {
             return at;
         }
-        at = body(b, at.saturating_add(1));
+        at = past_newline(b, at);
     }
 }
 
@@ -589,7 +698,19 @@ fn value_after(b: &[u8], start: usize, end: usize) -> Option<(Range<usize>, bool
             if b.get(from) == Some(&b',') {
                 from = lines(b, from.saturating_add(1));
             }
+            let from = item(b, from);
             from..json_end(b, from)
+        }
+        // a flag alone on its line with its value on the next: a YAML list, the arguments of a process
+        Some(b'\n' | b'\r' | 0) if !quoted && flag && closed == end && alone(b, start) => {
+            of_flag = true;
+            let from = item(b, lines(b, sep.saturating_add(usize::from(b.get(sep) == Some(&0)))));
+            match b.get(from) {
+                Some(b'"' | b'\'') => from..json_end(b, from),
+                // two dashes: the next flag
+                _ if b.get(from..).is_some_and(|rest| rest.starts_with(b"--")) => return None,
+                _ => from..run(b, from, |c| !space(c) && c != 0),
+            }
         }
         // `[--token, x]`: the same list with its strings bare
         Some(b',') if !quoted && flag && closed == end && listed(b, start) => {
@@ -620,12 +741,16 @@ fn block_end(b: &[u8], start: usize, from: usize) -> Option<usize> {
     let before = b.get(..start).unwrap_or_default();
     let line = before.iter().rposition(|&c| c == b'\n').map_or(0, |n| n.saturating_add(1));
     visit(before.len().saturating_sub(line));
-    let line = body(b, line);
+    let past = numbered(b, line, true);
+    let line = sign(b, past);
+    // in a diff the space before a line that did not change is its mark, not its indent
+    let diff = line > past;
     let base = run(b, line, blank).saturating_sub(line);
     let mut at = run(b, head, |c| c != b'\n');
     let mut end = at;
     while at < b.len() {
-        let line = body(b, at.saturating_add(1));
+        let past = numbered(b, at.saturating_add(1), grepped(b, at));
+        let line = if diff && b.get(past) == Some(&b' ') { past.saturating_add(1) } else { sign(b, past) };
         let text = run(b, line, blank);
         at = run(b, text, |c| c != b'\n');
         // an empty line ends no block. A `\r` that ends no line is a character of the line.
@@ -1372,9 +1497,80 @@ mod tests {
             ("12→password: |\n13→  hunter22\n14→z", "12→password: ***\n14→z"),
             ("+password: |\n+  hunter22\n+z", "+password: ***\n+z"),
             ("-password: |\n-  hunter22\n-z", "-password: ***\n-z"),
+            // a flag alone on its line
+            ("- --token\n- hunter22\n- z", "- --token\n- ***\n- z"),
+            ("  - \"--token\"\n  - \"hunter22\"", "  - \"--token\"\n  - ***"),
+            ("node\0--token\0hunter22\0--n", "node\u{fffd}--token\u{fffd}***\u{fffd}--n"),
+            ("--token\r\n'a b' c", "--token\r\n*** c"),
+            ("--token\n--verbose", "--token\n--verbose"),
+            ("--auth-x\n--password\nhunter22", "--auth-x\n--password\n***"),
+            ("use --token\nthen go", "use --token\nthen go"),
+            // `grep -n -A`
+            ("12:password: |\n13-  hunter22\n14-z", "12:password: ***\n14-z"),
+            // in a diff the unchanged lines around a block are read by their own indent
+            ("+password: |\n+  hunter22\n other: 1\n+z", "+password: ***\n other: 1\n+z"),
+            ("+password: |\n+  a1\n   hunter22\n c", "+password: ***\n c"),
+            // a list with bare strings where a flag is the value of a flag
+            ("[--auth-x, --password, hunter22]", "[--auth-x, ***, ***]"),
+            // a JSON key or `=` with the value on a later line of a numbered view, and in three quotes
+            ("  12\t\"password\":\n  13\t\"hunter22\"", "  12\t\"password\":\n  13\t***"),
+            ("\"password\" = \"\"\"hunter22\"\"\"", "\"password\" = ***"),
+            ("  12\trun --password \\\r\n  13\t  hunter22", "  12\trun --password \\\r\n  13\t  ***"),
+            // the pair of `name` and `value`
+            ("{\"name\":\"DB_PASSWORD\",\"value\":\"hunter22\"}", "{\"name\":\"DB_PASSWORD\",\"value\":***}"),
+            ("- Name: DB_PASSWORD\n  Value: hunter22\n  x: 1", "- Name: DB_PASSWORD\n  Value: ***\n  x: 1"),
+            ("name = \"db_password\"\n  value = \"hunter22\"", "name = \"db_password\"\n  value = ***"),
+            ("--set name=TOKEN,value=hunter22 x", "--set name=TOKEN,value=*** x"),
+            ("name: DB_PASSWORD\n  valueFrom: ref", "name: DB_PASSWORD\n  valueFrom: ref"),
+            ("name: PATH\n  value: /usr", "name: PATH\n  value: /usr"),
+            ("username: DB_PASSWORD\n  value: stays", "username: DB_PASSWORD\n  value: stays"),
+            ("the password, value it", "the password, value it"),
+            ("name: max_tokens\nvalue: 4096", "name: max_tokens\nvalue: 4096"),
+            ("name=DB_PASSWORD value=hunter22 x", "name=DB_PASSWORD value=*** x"),
+            ("name: DB_PASSWORD\n  values: [a]", "name: DB_PASSWORD\n  values: [a]"),
             ("  12\trun --password \\\n  13\t  hunter22", "  12\trun --password \\\n  13\t  ***"),
+            // a numbered diff: the number, then the mark, or the space of a line that did not change
+            ("  12\t+    password: |\n  13\t+      hunter22\n  14\t     z", "  12\t+    password: ***\n  14\t     z"),
+            ("    12\t- password: |\n    13\t-   hunter22\n    14\t  z", "    12\t- password: ***\n    14\t  z"),
+            // a grep context line as the head: its mark is not that of a diff
+            ("12-  password: |\n13-   hunter22\n14-  z", "12-  password: ***\n14-  z"),
+            // the old and the new value of a pair in a diff; a flag is left as a limit
+            (" - name: DB_PASSWORD\n-  value: hunter22\n+  value: hunter33\n   z: 1", " - name: DB_PASSWORD\n-  value: ***\n+  value: ***\n   z: 1"),
+            (" - name: PATH\n-  value: /a\n+  value: /b", " - name: PATH\n-  value: /a\n+  value: /b"),
+            ("- --token\n-  - hunter22\n+  - hunter33", "- --token\n-  - ***\n+  - hunter33"),
+            // a name that is a path; another key between, or two flags, are limits
+            ("{\"Name\":\"/prod/db/password\",\"Value\":\"hunter22\"}", "{\"Name\":\"/prod/db/password\",\"Value\":***}"),
+            ("{\"Name\":\"/prod/db/password\",\"Type\":\"s\",\"Value\":\"x22\"}", "{\"Name\":\"/prod/db/password\",\"Type\":\"s\",\"Value\":\"x22\"}"),
+            ("--name=DB_PASSWORD --value=x22", "--name=DB_PASSWORD --value=x22"),
+            // `1234-` and `8080:` begin a value unless the line before has the number of `grep -n` too
+            ("--password\n1234-hunter22", "--password\n***"),
+            ("--password\r\n8080:hunter22", "--password\r\n***"),
+            ("run --password \\\n1234-hunter22", "run --password \\\n***"),
+            ("12:--password\n13-hunter22", "12:--password\n13-***"),
+            ("12:--password\n13-\n14-hunter22", "12:--password\n13-\n14-***"),
+            // numbers of `→` and of `grep -n` before a pair and before a flag alone on its line
+            ("12→- name: DB_PASSWORD\n13→  value: hunter22", "12→- name: DB_PASSWORD\n13→  value: ***"),
+            ("12:- name: DB_PASSWORD\n13-  value: hunter22", "12:- name: DB_PASSWORD\n13-  value: ***"),
+            ("12→- --token\n13→- hunter22", "12→- --token\n13→- ***"),
+            ("12:- --token\n13-- hunter22", "12:- --token\n13-- ***"),
+            // `user_name` and `first-name` are no `name`
+            ("user_name: DB_PASSWORD\n  value: stays", "user_name: DB_PASSWORD\n  value: stays"),
+            ("first-name: DB_PASSWORD\n  value: stays", "first-name: DB_PASSWORD\n  value: stays"),
         ] {
             assert_eq!(f.clean(text), want, "{text:?}");
+        }
+        // the pair in a tool input: the sibling keys of the object, in either order
+        for (input, want) in [
+            (json!({ "env": [{ "value": "hunter22", "name": "DB_PASSWORD" }] }), json!({ "env": [{ "value": "***", "name": "DB_PASSWORD" }] })),
+            (json!({ "Key": "API_KEY", "Value": "hunter22" }), json!({ "Key": "***", "Value": "***" })),
+            (json!({ "Name": "/prod/db/password", "Type": "SecureString", "Value": "hunter22" }), json!({ "Name": "/prod/db/password", "Type": "SecureString", "Value": "***" })),
+            (json!({ "name": "DB_PASSWORD", "valueFrom": "ref" }), json!({ "name": "DB_PASSWORD", "valueFrom": "ref" })),
+            (json!({ "name": "PATH", "value": "/usr" }), json!({ "name": "PATH", "value": "/usr" })),
+            (json!({ "name": "the password field", "value": "stays" }), json!({ "name": "the password field", "value": "stays" })),
+            (json!({ "name": "max_tokens", "value": 4096 }), json!({ "name": "max_tokens", "value": 4096 })),
+        ] {
+            let got: Value = serde_json::from_str(&f.input(&input, usize::MAX).text).unwrap();
+            assert_eq!(got, want, "{input}");
         }
         // a plural is a count for the key of a tool input by the same rule
         assert_eq!(f.input(&json!({ "SMTP_AUTH_PASS": 12345678 }), 100).text, "{\"SMTP_AUTH_PASS\":\"***\"}");
@@ -1581,7 +1777,7 @@ mod tests {
         let value = random(120, 8 * 1024);
         let f = filter(std::slice::from_ref(&value));
         let run = Rng(121).of("abcdefABCDEF0123456789", SIZE);
-        let units = ["=", "eyJ", "\\", "password", "-----BEGIN ", "-----END ", "token: ", "password=", "--token ", "token='", "\"auth\": {", "\"key\": \"", "ghp_", "AKIA", "eyJ.", "://", "://:@", "bearer", "bearer ", "key ", "a.key.", "\u{1b}]", "\u{1b}[", "\u{1b}P", "\u{1b}(", "://a:b", "://a:x,", "key: |\n ", "key \\\n", "token='\n", "token=\"\\\"\n", "x' key='", "auth.rs:4 ", "key=a\"", "key**`", "\"--key\",", "\"--key\", \"-", "'--key' '-key' ", "\"--key\", \"-key\", ", "key:\"-\"", "--key -key ", "[--key, -key, ", "'-key", "-key\"", "key\"'-", "--key\"--key\"", "key: |\n\r", "password=\"\"\"", "password: \"\"\"\n", "'''", " \n--key, "];
+        let units = ["=", "eyJ", "\\", "password", "-----BEGIN ", "-----END ", "token: ", "password=", "--token ", "token='", "\"auth\": {", "\"key\": \"", "ghp_", "AKIA", "eyJ.", "://", "://:@", "bearer", "bearer ", "key ", "a.key.", "\u{1b}]", "\u{1b}[", "\u{1b}P", "\u{1b}(", "://a:b", "://a:x,", "key: |\n ", "key \\\n", "token='\n", "token=\"\\\"\n", "x' key='", "auth.rs:4 ", "key=a\"", "key**`", "\"--key\",", "\"--key\", \"-", "'--key' '-key' ", "\"--key\", \"-key\", ", "key:\"-\"", "--key -key ", "[--key, -key, ", "- --key\n", "-key\n", "-key\0", "-key\n'", "name: key\nvalue: '", "\"name\":\"key\",\"value\":\"", "name=key,value=", "key,value: |\n ", "value", "value\0", "name:key\0value", "+key: |\n x\n", "1- ", "1:", "'-key", "-key\"", "key\"'-", "--key\"--key\"", "key: |\n\r", "password=\"\"\"", "password: \"\"\"\n", "'''", " \n--key, "];
         let texts = units.iter().map(|u| u.repeat(SIZE / u.len())).chain([run, value[..value.len() - 1].repeat(SIZE / value.len())]);
         for text in texts {
             // for each view: a search for values and one for shapes, two walks for runs, four lengths of base64 and hex decoded and each
@@ -1604,6 +1800,13 @@ mod tests {
         Flag,
         Strings,
         Words,
+        /// A flag and its value as two items of a YAML list, bare and quoted.
+        Listed,
+        ListedStrings,
+        /// `name` and `value`, `Key` and `Value` in JSON; the two on lines of their own as YAML and HCL write them.
+        Pair,
+        KeyPair,
+        Lines,
     }
 
     /// Where the cell stands: a text, a string or a list item of a tool's input, the items of a list whose flag is the item before (also
@@ -1617,6 +1820,7 @@ mod tests {
         AfterFlag,
         Numbered,
         Diff,
+        NumberedDiff,
     }
 
     #[derive(Debug)]
@@ -1629,11 +1833,11 @@ mod tests {
     }
 
     const NAMES: [&str; 5] = ["password", "API_KEY", "apiKey", "db.auth_token", "passwords"];
-    const WRAPS: [Wrap; 9] = [Wrap::Bare, Wrap::Double, Wrap::Single, Wrap::Tick, Wrap::Stars, Wrap::JsonKey, Wrap::Flag, Wrap::Strings, Wrap::Words];
-    const SEPS: [&str; 9] = ["=", " = ", ":", ": ", "=>", " ", ", ", "\n", ": |\n  "];
+    const WRAPS: [Wrap; 14] = [Wrap::Bare, Wrap::Double, Wrap::Single, Wrap::Tick, Wrap::Stars, Wrap::JsonKey, Wrap::Flag, Wrap::Strings, Wrap::Words, Wrap::Listed, Wrap::ListedStrings, Wrap::Pair, Wrap::KeyPair, Wrap::Lines];
+    const SEPS: [&str; 10] = ["=", " = ", ":", ": ", "=>", " ", ", ", "\n", "\0", ": |\n  "];
     /// Each with the letters of two random words where `a` and `b` stand.
     const VALUES: [&str; 6] = ["plain", "operators", "quotes inside", "one quote", "leading dash", "digits"];
-    const PLACES: [Place; 7] = [Place::Text, Place::Field, Place::Item, Place::NextItem, Place::AfterFlag, Place::Numbered, Place::Diff];
+    const PLACES: [Place; 8] = [Place::Text, Place::Field, Place::Item, Place::NextItem, Place::AfterFlag, Place::Numbered, Place::Diff, Place::NumberedDiff];
 
     /// The cells that are no way to write anything: the rule that leaves them out.
     fn makes_sense(wrap: Wrap, sep: &str, place: Place) -> bool {
@@ -1641,11 +1845,18 @@ mod tests {
         if matches!(place, Place::NextItem | Place::AfterFlag) {
             return wrap == Wrap::Flag && sep == " ";
         }
+        // only the arguments of a process are parted by NUL
+        if sep == "\0" {
+            return wrap == Wrap::Flag;
+        }
         match wrap {
             // JSON has no other separator, a flag takes `=` or a blank, the items of a list are parted by a comma with or without a break
             Wrap::JsonKey => matches!(sep, ":" | ": "),
-            Wrap::Flag => matches!(sep, "=" | " "),
+            Wrap::Flag => matches!(sep, "=" | " " | "\n" | "\0"),
             Wrap::Strings | Wrap::Words => matches!(sep, ", " | "\n"),
+            Wrap::Listed | Wrap::ListedStrings => sep == "\n",
+            Wrap::Pair | Wrap::KeyPair => matches!(sep, ":" | ": "),
+            Wrap::Lines => matches!(sep, ":" | ": " | "=" | " = "),
             _ => true,
         }
     }
@@ -1678,6 +1889,12 @@ mod tests {
             Wrap::Flag => format!("--{name}{sep}{value}"),
             Wrap::Strings => format!("[\"--{name}\",{}{}]", &sep[sep.len() - 1..], string(&value)),
             Wrap::Words => format!("args: [--{name},{}{value}]", &sep[sep.len() - 1..]),
+            Wrap::Listed => format!("  - --{name}{sep}  - {value}"),
+            Wrap::ListedStrings => format!("  - \"--{name}\"{sep}  - {}", string(&value)),
+            Wrap::Pair => format!("{{\"name\"{sep}\"{name}\", \"value\"{sep}{}, \"n\": 1}}", string(&value)),
+            Wrap::KeyPair => format!("{{\"Key\"{sep}\"{name}\",\n \"Value\"{sep}{}}}", string(&value)),
+            Wrap::Lines if sep.contains('=') => format!("name{sep}\"{name}\"\nvalue{sep}{}", string(&value)),
+            Wrap::Lines => format!("- name{sep}{name}\n  value{sep}{value}"),
         };
         let input = |v: Value| f.input(&v, usize::MAX).text;
         let flag = format!("--{name}");
@@ -1689,6 +1906,7 @@ mod tests {
             Place::AfterFlag => input(json!({ "args": ["--auth-x", flag, value] })),
             Place::Numbered => f.clean(&text.split('\n').enumerate().map(|(n, line)| format!("  {}\t{line}", 12 + n)).collect::<Vec<_>>().join("\n")),
             Place::Diff => f.clean(&text.split('\n').map(|line| format!("+{line}")).collect::<Vec<_>>().join("\n")),
+            Place::NumberedDiff => f.clean(&text.split('\n').enumerate().map(|(n, line)| format!("  {}\t+    {line}", 12 + n)).collect::<Vec<_>>().join("\n")),
         }
     }
 
@@ -1711,7 +1929,7 @@ mod tests {
     /// What the filter does not read, pinned: every cell of a group keeps its value, and every other cell loses it.
     const LIMITS: [Group; 2] = [
         // prose, `.netrc`, a pair of arguments, a YAML value on the next line: no `=` or `:` says the word after the name is its value
-        ("no `=` or `:` after a name that is no flag", |c| !matches!(c.wrap, Wrap::JsonKey | Wrap::Flag | Wrap::Strings | Wrap::Words) && matches!(c.sep, " " | ", " | "\n")),
+        ("no `=` or `:` after a name that is no flag", |c| matches!(c.wrap, Wrap::Bare | Wrap::Double | Wrap::Single | Wrap::Tick | Wrap::Stars) && matches!(c.sep, " " | ", " | "\n")),
         // `tokens: 1200`; a block is read whole, digits or not
         ("digits under a plural name are a count", |c| c.value == "digits" && c.name == "passwords" && c.sep != ": |\n  "),
     ];
@@ -1745,7 +1963,7 @@ mod tests {
     /// Units made at random from what the rules read, repeated: each quadratic scan was found with a unit nobody had thought of.
     #[test]
     fn no_unit_made_of_the_pieces_of_the_rules_is_read_past_the_bound() {
-        const PIECES: &[&str] = &["key", "password", "-key", "--token", "name", "value", "\"", "'", "`", "**", "=", ":", ",", " ", "\t", "\n", "\r", "|", ">", "-", "- ", "+", "#", "\\", "{", "}", "[", "]", "\"\"\"", "12\t", "13-", "7:", "\0", "x", "9", "://", "@", "/", ".", "bearer ", "eyJ", "ghp_", "-----BEGIN ", "\u{1b}[", "\u{200b}"];
+        const PIECES: &[&str] = &["key", "password", "-key", "--token", "name", "value", "\"", "'", "`", "**", "=", ":", ",", " ", "\t", "\n", "\r", "|", ">", "-", "- ", "+", "#", "\\", "{", "}", "[", "]", "\"\"\"", "12\t", "13-", "7:", "\0", "x", "9", "://", "@", "/", ".", "bearer ", "eyJ", "ghp_", "-----BEGIN ", "\u{1b}[", "\u{200b}", "name: key", "value: ", "value=", "\"value\":", "name: key\nvalue: x\n", "\n+  value: ", "/key", "\n13-"];
         const SIZE: usize = 2 << 10;
         let f = filter(&[]);
         let mut r = Rng(31);
