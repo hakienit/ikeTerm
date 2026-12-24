@@ -54,14 +54,14 @@ import {
   type RunStartOptions,
   type StartedWith,
   type RunState,
+  stateLook,
+  type Tone,
   type WorkflowRun,
   type WorkflowSummary,
 } from "@/lib/workflows";
 import { LEVELS, RunSettingsFields } from "@/components/RunSettingsFields";
 import { basename } from "@/lib/worktrees";
 import { cn } from "@/lib/utils";
-
-type Tone = "waiting" | "busy" | "error" | "outline";
 
 const STATE_LABEL = {
   pending: "Chưa tới",
@@ -84,6 +84,9 @@ const STATE_TONE: Record<keyof typeof STATE_LABEL, Tone> = {
 const RUN_LABEL: Record<RunState, string> = { running: "Đang chạy", done: "Xong", failed: "Hỏng", cancelled: "Đã hủy" };
 const RUN_TONE: Record<RunState, Tone> = { running: "busy", done: "busy", failed: "error", cancelled: "outline" };
 const DOT: Record<Tone, string> = { waiting: "bg-state-waiting", busy: "bg-state-busy", error: "bg-state-error", outline: "bg-muted-foreground/50" };
+
+const stepLook = (state: string) => stateLook(state, STATE_LABEL, STATE_TONE);
+const runLook = (state: string) => stateLook(state, RUN_LABEL, RUN_TONE);
 
 const when = (iso: string) => new Date(iso).toLocaleString();
 
@@ -218,8 +221,8 @@ export function WorkflowRunsView({
           <span className="ml-auto flex items-center gap-1.5">
             {s.manual && <Badge variant="outline">{tr("Bước tay")}</Badge>}
             {s.round > 0 && <Badge variant="outline">{tr("Vòng sửa {count}", { count: s.round })}</Badge>}
-            <Badge variant={gate || manual || pushWaits ? "waiting" : STATE_TONE[s.state]}>
-              {gate || manual || pushWaits ? tr("Chờ bạn") : tr(STATE_LABEL[s.state])}
+            <Badge variant={gate || manual || pushWaits ? "waiting" : stepLook(s.state).tone}>
+              {gate || manual || pushWaits ? tr("Chờ bạn") : tr(stepLook(s.state).label)}
             </Badge>
           </span>
         </div>
@@ -227,9 +230,9 @@ export function WorkflowRunsView({
           <div className="border-t px-2.5 py-1.5">
             {s.steps.map((p) => (
               <div key={p.id} className="flex items-baseline gap-2 py-1 text-xs">
-                <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT[STATE_TONE[p.state]])} />
+                <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT[stepLook(p.state).tone])} />
                 <span className="min-w-28 font-medium">{roleName(p.role)}</span>
-                <span className="flex-1 text-muted-foreground">{p.note ?? tr(STATE_LABEL[p.state])}</span>
+                <span className="flex-1 text-muted-foreground">{p.note ?? tr(stepLook(p.state).label)}</span>
                 {records && p.task && <RecordButton what={roleName(p.role)} id={p.task} onOpen={(el) => openRecord(p.task!, el)} />}
               </div>
             ))}
@@ -351,10 +354,10 @@ export function WorkflowRunsView({
                   )}
                 >
                   <span className="flex items-center gap-2 text-sm">
-                    <span className={cn("size-2 shrink-0 rounded-full", DOT[waiting ? "waiting" : RUN_TONE[r.state]])} />
+                    <span className={cn("size-2 shrink-0 rounded-full", DOT[waiting ? "waiting" : runLook(r.state).tone])} />
                     <span className="truncate font-semibold">{r.name}</span>
-                    <Badge variant={waiting ? "waiting" : RUN_TONE[r.state]} className="ml-auto shrink-0">
-                      {waiting ? tr("Chờ bạn") : tr(RUN_LABEL[r.state])}
+                    <Badge variant={waiting ? "waiting" : runLook(r.state).tone} className="ml-auto shrink-0">
+                      {waiting ? tr("Chờ bạn") : tr(runLook(r.state).label)}
                     </Badge>
                   </span>
                   <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">

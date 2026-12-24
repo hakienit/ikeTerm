@@ -2,7 +2,7 @@
 // hostTasks.check.ts runs it under node.
 
 import { applyTaskEvent, planDecideArgs, runArgs, taskArgs, type Execution, type Gate, type Task, type TaskEvent } from "./tasks.ts";
-import { settingsArgs, type RunSettings } from "./workflows.ts";
+import { settingsArgs, stateLook, type RunSettings } from "./workflows.ts";
 
 /** A Task as the page keeps it: ids belong to one host, so it is told which. */
 export type HostTask = Task & { hostId: string };
@@ -20,6 +20,8 @@ export const GATE_LABEL: Record<Gate["kind"], string> = {
   after_result: "Cần bạn xem kết quả",
   stage: "Cần bạn duyệt giai đoạn",
 };
+/** The same words for a kind as the host sent it, which may be one this Desktop does not know (IKE-395). */
+export const gateLabel = (kind: string): string => stateLook(kind, GATE_LABEL).label;
 
 /** The list of one host after a push from that host (the caller keeps the lists apart by host). */
 export const applyHostTaskEvent = (tasks: Task[], e: TaskEvent): Task[] => applyTaskEvent(tasks, e);
@@ -77,7 +79,7 @@ export function executionsOf(executions: Execution[]): ExecutionLine[] {
       state:
         e.observed === "exited" || e.observed === "lost"
           ? e.outcome
-            ? OUTCOME[e.outcome]
+            ? stateLook(e.outcome, OUTCOME).label
             : e.observed === "lost"
               ? "mất"
               : "đã kết thúc"

@@ -4,6 +4,7 @@ import {
   applyGateEvent,
   applyHostTaskEvent,
   executionsOf,
+  gateLabel,
   mergeRead,
   newTaskArgs,
   planApproveArgs,
@@ -96,6 +97,9 @@ eq(
   ],
   "executions newest first, in a word",
 );
+// IKE-395: an outcome or a gate kind this Desktop does not know still says something
+eq(executionsOf([exec(1, { observed: "exited", outcome: "paused_by_test" } as object)])[0].state, "không đọc được", "unknown outcome");
+eq([gateLabel("stage"), gateLabel("paused_by_test")], ["Cần bạn duyệt giai đoạn", "không đọc được"], "gate kind, known and unknown");
 // what the run was not given: the names, kept as the host said them; a run from before says nothing
 eq(
   executionsOf([exec(1, {}), exec(2, { envDropped: ["GH_TOKEN"] } as Partial<Execution>), exec(3, { envDropped: [] } as Partial<Execution>)]).map(

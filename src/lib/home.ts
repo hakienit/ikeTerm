@@ -3,7 +3,7 @@
 // `useHome.ts` sends the cancel.
 import type { AgentActivity, AgentGoing } from "./agentDefs.ts";
 import { bannerShown, words, type AutomaticState, type Tr } from "./automaticStop.ts";
-import { GATE_LABEL, rootsOf, shownTasks } from "./hostTasks.ts";
+import { GATE_LABEL, gateLabel, rootsOf, shownTasks } from "./hostTasks.ts";
 import { reasonWord, stillWaits, type PlaceRemoved, type Places } from "./places.ts";
 import { heldGates, PUSH_FOOT, pushStatus } from "./pushGate.ts";
 import type { Gate, Plan, Task } from "./tasks.ts";
@@ -318,7 +318,7 @@ export function homeLists(
 
     for (const g of h.gates) {
       if (g.kind === "stage" || g.state !== "pending") continue;
-      const row = { key: `gate-${h.id}-${g.id}`, title: titleOf(g.taskId), note: tr(GATE_LABEL[g.kind]) };
+      const row = { key: `gate-${h.id}-${g.id}`, title: titleOf(g.taskId), note: tr(gateLabel(g.kind)) };
       waits.push({ ...row, host: h.name, fence: h.fence, at: g.createdAt, open: on({ gate: g.id }) });
     }
 

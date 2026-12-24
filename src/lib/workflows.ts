@@ -6,6 +6,14 @@ import type { Gate, Limits, Permissions, StageState, StepState } from "./tasks.t
 
 export type RunState = "running" | "done" | "failed" | "cancelled";
 
+export type Tone = "waiting" | "busy" | "error" | "outline";
+
+/** The words and colour of a state the host sent: a newer host may send one that no table of this Desktop has (IKE-395). */
+export function stateLook<S extends string>(state: string, labels: Record<S, string>, tones?: Record<S, Tone>): { label: string; tone: Tone } {
+  if (!Object.hasOwn(labels, state)) return { label: "không đọc được", tone: "outline" };
+  return { label: labels[state as S], tone: tones?.[state as S] ?? "outline" };
+}
+
 /** What the steps of a run found, merged: a later step's value replaces an earlier one's. */
 export type RunTrace = { branch?: string; commit?: string; mr?: string; liveTest?: "pass" | "fail"; report?: string };
 

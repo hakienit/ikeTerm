@@ -18,14 +18,14 @@ import { TaskReviewDialog } from "@/components/TaskReviewDialog";
 import { LinkDialog } from "@/components/viec/ViecDialogs";
 import { useViecCaps, useViecConsumer } from "@/lib/useViec";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { executionsOf, GATE_LABEL, taskAction } from "@/lib/hostTasks";
+import { executionsOf, gateLabel, taskAction } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
-import type { Plan, PlanState, StepState, TaskObserved } from "@/lib/tasks";
+import type { Plan, PlanState, StageState, TaskObserved } from "@/lib/tasks";
 import { useHostTasks } from "@/lib/useHostTasks";
 import { useHasRecords } from "@/lib/useTranscript";
 import { RecordButton, RunRecord, type RecordAt } from "@/components/RunRecord";
 import { basename } from "@/lib/worktrees";
-import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, parseRunSettings, settingsErrors, type RunSettings } from "@/lib/workflows";
+import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, parseRunSettings, settingsErrors, stateLook, type RunSettings, type Tone } from "@/lib/workflows";
 import { useReveal } from "@/lib/useReveal";
 import { cn } from "@/lib/utils";
 
@@ -76,14 +76,26 @@ const PLAN_LABEL: Record<PlanState, string> = {
   failed: "Hỏng",
   cancelled: "Đã hủy",
 };
-const STEP_LABEL: Record<StepState, string> = {
+const PLAN_TONE: Record<PlanState, Tone> = {
+  proposed: "waiting",
+  approved: "busy",
+  running: "busy",
+  done: "busy",
+  failed: "error",
+  cancelled: "outline",
+};
+// a step of the host has the states of a workflow stage, `defects_left` included
+const STEP_LABEL: Record<StageState, string> = {
   pending: "Chờ",
   running: "Đang chạy",
   succeeded: "Xong",
   failed: "Hỏng",
   skipped: "Bỏ qua",
   cancelled: "Đã hủy",
+  defects_left: "Còn lỗi chặn",
 };
+const taskLook = (state: string) => stateLook(state, LABEL, TONE);
+const planLook = (state: string) => stateLook(state, PLAN_LABEL, PLAN_TONE);
 const when = (iso: string) => new Date(iso).toLocaleString();
 
 /** The Tasks of one host (this machine's or a remote one in Settings), read-only: the Task, and what ran for it (IKE-168). */
@@ -171,7 +183,7 @@ export function HostTasksView({
         >
           <AlertDescription className="flex items-center gap-3 text-xs">
             <span>
-              {tr(GATE_LABEL[g.kind])}: <b>{w.allTasks?.find((t) => t.id === g.taskId)?.title ?? g.taskId}</b>
+              {tr(gateLabel(g.kind))}: <b>{w.allTasks?.find((t) => t.id === g.taskId)?.title ?? g.taskId}</b>
             </span>
             <span className="ml-auto flex shrink-0 gap-1.5">
               <Button size="xs" variant="outline" onClick={() => void w.decide(g.id, false)}>
@@ -216,8 +228,8 @@ export function HostTasksView({
                 >
                   <span className="flex items-center gap-2 text-sm">
                     <span className="truncate font-semibold">{t.title}</span>
-                    <Badge variant={wait ? "outline" : TONE[t.observed]} className="ml-auto shrink-0">
-                      {wait ? tr("Chờ chỗ chạy") : tr(LABEL[t.observed])}
+                    <Badge variant={wait ? "outline" : taskLook(t.observed).tone} className="ml-auto shrink-0">
+                      {wait ? tr("Chờ chỗ chạy") : tr(taskLook(t.observed).label)}
                     </Badge>
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-muted-foreground">
@@ -579,9 +591,7 @@ function PlanCard({
   return (
     <Card size="sm" className="gap-1.5 py-2 text-xs" data-testid={`plan-${plan.id}`} ref={reveal} tabIndex={reveal ? -1 : undefined}>
       <span className="flex items-center gap-2">
-        <Badge variant={plan.state === "failed" ? "error" : plan.state === "proposed" ? "waiting" : plan.state === "cancelled" ? "outline" : "busy"}>
-          {tr(PLAN_LABEL[plan.state])}
-        </Badge>
+        <Badge variant={planLook(plan.state).tone}>{tr(planLook(plan.state).label)}</Badge>
         <span className="text-muted-foreground">{when(plan.createdAt)}</span>
         <span className="ml-auto flex gap-1.5">
           {plan.state === "proposed" && (
@@ -609,7 +619,7 @@ function PlanCard({
             {st.gate && <span className="text-muted-foreground"> · {tr("cần bạn duyệt")}</span>}
             {st.dependsOn.length > 0 && <span className="text-muted-foreground"> · {tr("sau {steps}", { steps: st.dependsOn.join(", ") })}</span>}
           </span>
-          <span className="text-muted-foreground">{st.note ?? tr(STEP_LABEL[st.state])}</span>
+          <span className="text-muted-foreground">{st.note ?? tr(stateLook(st.state, STEP_LABEL).label)}</span>
           {onRecord && st.task && <RecordButton what={st.title} id={st.task} onOpen={(el) => onRecord(st.task!, el)} />}
         </span>
       ))}

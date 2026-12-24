@@ -9,6 +9,7 @@ import {
   howShort,
   levelOf,
   loopRows,
+  stateLook,
   mergeRuns,
   runKey,
   parseRunSettings,
@@ -400,6 +401,16 @@ eq(howShort({}), { level: "default" }, "empty settings");
     ],
     "the rest in the host's order; a step the stage no longer names is not the fixer; a row with no Task is dropped",
   );
+}
+
+// IKE-395: a state no table has still says something, in the neutral colour
+{
+  const labels = { running: "Đang chạy", failed: "Hỏng" };
+  const tones = { running: "busy", failed: "error" } as const;
+  eq(stateLook("failed", labels, tones), { label: "Hỏng", tone: "error" }, "a known state: its words and colour");
+  eq(stateLook("failed", labels), { label: "Hỏng", tone: "outline" }, "a table with no colours");
+  for (const odd of ["paused_by_test", "", "toString"])
+    eq(stateLook(odd, labels, tones), { label: "không đọc được", tone: "outline" }, `unknown state ${JSON.stringify(odd)}`);
 }
 
 console.log("workflows.check: ok");
