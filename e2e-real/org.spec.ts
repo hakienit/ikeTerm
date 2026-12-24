@@ -460,12 +460,16 @@ describe("ikeTerm Đội, departments, uses and the Agent Board on a real host",
         expect(line, `${id}: nothing about the past`).to.equal(nowWord[host.now]);
       }
     }
-    // the reads the spec allows the board (AC287, and the activity read of V3-3) and the two the page makes on its own; nothing else
+    // the reads the spec allows the board (AC287, and the activity read of V3-3) and the ones the page makes on its own; nothing else
     const allowed = new Set([
       "host_status",
       "host_agent_activity",
       // the page's own command palette search (App.tsx), not the board's
       "session_search",
+      // the page's own file drop (App.tsx) subscribes again when its first tab is there, which on a slow machine is after the board's click;
+      // a subscription asks the host nothing
+      "plugin:event|listen",
+      "plugin:event|unlisten",
       "secret_exists",
       "host_agent_def_list",
       "role_list",
