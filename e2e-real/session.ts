@@ -129,20 +129,26 @@ export async function openApp({ waitForTerminal = true } = {}): Promise<any> {
         ? { browserName: "webview2", "ms:edgeOptions": { binary: appBinaryPath, webviewOptions: {} }, "wdio:enforceWebDriverClassic": true }
         : { "tauri:options": { application: appBinaryPath }, "wdio:enforceWebDriverClassic": true }) as any,
   });
-  await browser.pause(2000);
-  // after the pause, as the specs' first command always was: the time found is never under 2 s after the driver's session
-  if (waitForTerminal) await measureStart(browser, launched);
-  // V3-7: the real host keeps records, so the one-time notice would lie over the corner of the window in every spec
-  // `slow-host` does not wait for the terminal, so the page may still be blank: the flag goes in once the app has drawn
-  await until("the app's page", 30000, () =>
-    browser.execute(() => {
-      if (!document.querySelector("#root")?.childElementCount) return false;
-      localStorage.setItem("iketerm.recordsTold", "1");
-      return true;
-    }),
-  );
-  const notice = await browser.$('//*[@data-testid="records-notice"]//button[last()]'); // "Đã hiểu" / "Got it"
-  if (await notice.isExisting()) await browser.execute((b: HTMLElement) => b.click(), notice);
+  try {
+    await browser.pause(2000);
+    // after the pause, as the specs' first command always was: the time found is never under 2 s after the driver's session
+    if (waitForTerminal) await measureStart(browser, launched);
+    // V3-7: the real host keeps records, so the one-time notice would lie over the corner of the window in every spec.
+    // `slow-host` does not wait for the terminal, so the page may still be blank: the flag goes in once the app has drawn.
+    // Flag and press (its last button, "Đã hiểu") are one script: with the flag set the notice can go by itself, and a handle to its button is then stale.
+    await until("the app's page", 30000, () =>
+      browser.execute(() => {
+        if (!document.querySelector("#root")?.childElementCount) return false;
+        localStorage.setItem("iketerm.recordsTold", "1");
+        document.querySelector<HTMLElement>('[data-testid="records-notice"] button:last-of-type')?.click();
+        return true;
+      }),
+    );
+  } catch (e) {
+    // the driver takes one session: one left open would fail every later spec
+    await closeApp(browser);
+    throw e;
+  }
   return browser;
 }
 
