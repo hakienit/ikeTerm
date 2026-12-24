@@ -592,3 +592,7 @@ Status: `Specification` — ready for implementation. No code changes yet.
 ## Run queue (2026-12-23)
 
 `2026-12-23-run-queue.html`: V3-5 D0 (IKE-381, `docs/v3-home-operations-spec.md` 4E and 4E.9). The waiting starts on the Desktop: the limit row in Settings (no limit, 3/4, a wrong number, an old host, a refused save), "Đang chạy" and "Vừa xong" of Trang chủ with waiting, dropped and "stopped together" rows, Home at 700 px, the question before "Hủy lệnh chờ", the "Task" list and detail of a waiting Task, and Giao (off alert, failed move, the message with each longer fence sentence). `#all` shows every state on one page. Built on the app's tokens; layout draft only, not keyboard proof. Status: Draft; no wait for layout approval, the design system is the gate.
+
+## The record of a run (2026-12-24)
+
+`2026-12-24-run-record.html`: V3-7 D0 (IKE-388, `docs/v3-home-operations-spec.md` 4G and 4G.9). The dialog "Bản ghi" with every kind of entry, folds, a sub-agent and each gap; a going record with "Có mục mới" of a run without a fence; no record with its reason; an incomplete one with a failed read; the button on the three screens; the row of the switch (on, off with "Xóa lại", no fence, an old host); the question before turning off; the one notice; a narrow frame.

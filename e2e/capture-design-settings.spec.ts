@@ -31,6 +31,8 @@ const row = (n: number) => ({
 const fake = {
   // a host with the limit of runs: with none, the sandbox card of Agent shows the line of an old host
   places: { local: { going: 0 } },
+  // and with records: with none, the card shows the line of an old host there too
+  records: { local: {} },
   presets: [
     { name: "Shell", command: [] },
     { name: "Claude", command: ["claude"] },
@@ -52,6 +54,8 @@ const fake = {
 async function boot(page: Page, over: Fake = {}) {
   await english(page);
   await installTauri(page, { ...fake, ...over } as any);
+  // the one-time notice of records would lie over a corner of each frame
+  await page.addInitScript(() => localStorage.setItem("iketerm.recordsTold", "1"));
   await page.goto("/");
   await expect.poll(async () => (await callsTo(page, "pty_spawn")).length).toBeGreaterThan(0);
 }

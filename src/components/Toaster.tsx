@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { Floating } from "@/components/ui/floating";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,11 +15,12 @@ const LOOK: Record<ToastKind, { icon: typeof Info; className: string }> = {
 };
 
 /** Toasts in the bottom-right corner, newest at the bottom. Mounted once at the root of the app; raise one with `toast.*`. */
-export function Toaster() {
+export function Toaster({ children }: { children?: ReactNode }) {
   const list = useSyncExternalStore(toasts.subscribe, toasts.get);
   return (
     <div id="toasts" className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(420px,calc(100vw-32px))] flex-col items-stretch gap-2">
       <UpdateCard />
+      {children}
       {list.map((t) => {
         const { icon: Icon, className } = LOOK[t.kind];
         return (

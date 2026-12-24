@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bản ghi của lần chạy (V3-7, IKE-388)</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/geist/index.css">
+<style>
+/* the .dark tokens of src/index.css */
+:root { --background:#0e0e13; --foreground:#ececf1; --card:#17171e; --popover:#17171e; --primary:oklch(0.58 0.2 277); --primary-fg:oklch(0.99 0 0); --muted:#202029; --muted-fg:#9a9aa8; --destructive:oklch(0.704 0.191 22.216); --border:oklch(1 0 0 / 9%); --input:oklch(1 0 0 / 13%); --ring:oklch(0.64 0.17 277); --waiting:#f5a524; --busy:#3ecf8e; --error:#f87171; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--background); color:var(--foreground); font:14px/1.45 "Geist Variable",ui-sans-serif,system-ui,sans-serif; }
+header.doc { padding:12px 16px; border-bottom:1px solid var(--border); }
+header.doc h1 { margin:0; font-size:15px; }
+.note { margin:4px 0 0; color:var(--muted-fg); font-size:12px; max-width:860px; }
+.state { margin:16px; }
+.state > h4 { margin:0 0 6px; font-size:12px; font-weight:500; color:var(--muted-fg); }
+button.b { display:inline-flex; flex-shrink:0; align-items:center; justify-content:center; height:32px; padding:0 12px; border:1px solid transparent; border-radius:10px; font:inherit; font-weight:500; white-space:nowrap; cursor:pointer; color:var(--foreground); background:none; }
+button.b.xs { height:24px; padding:0 10px; border-radius:8px; font-size:12px; }
+button.b.sm { height:28px; border-radius:8px; font-size:12.8px; }
+button.b.def { background:var(--primary); color:var(--primary-fg); }
+button.b.out { border-color:var(--input); background:color-mix(in oklch,var(--input) 30%,transparent); }
+button.b.des { background:color-mix(in oklch,var(--destructive) 20%,transparent); color:var(--destructive); }
+button:focus-visible, .focus { outline:none; border-color:var(--ring) !important; box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 50%,transparent); }
+.badge { display:inline-flex; flex-shrink:0; align-items:center; height:20px; padding:0 10px; border:1px solid transparent; border-radius:999px; font-size:12px; font-weight:500; white-space:nowrap; }
+.badge.busy { background:color-mix(in srgb,var(--busy) 15%,transparent); color:var(--busy); }
+.badge.waiting { background:color-mix(in srgb,var(--waiting) 15%,transparent); color:var(--waiting); }
+.badge.error { background:color-mix(in srgb,var(--error) 15%,transparent); color:var(--error); }
+.badge.outline { border-color:var(--border); }
+/* The dialog: only it scrolls */
+.dlg { display:flex; flex-direction:column; gap:14px; width:100%; max-width:768px; padding:24px; border-radius:14px; background:var(--popover); box-shadow:0 0 0 1px color-mix(in srgb,var(--foreground) 10%,transparent); }
+.dlg.ask { max-width:420px; }
+.dlg h5 { margin:0; font-size:16px; font-weight:500; line-height:1.3; overflow-wrap:anywhere; }
+.dlg p { margin:0; }
+.under { display:flex; flex-wrap:wrap; align-items:center; gap:8px; color:var(--muted-fg); font-size:12px; }
+.small { color:var(--muted-fg); font-size:12px; }
+.pick { display:inline-flex; align-items:center; gap:8px; height:28px; padding:0 10px; border:1px solid var(--input); border-radius:8px; color:var(--foreground); font-size:12.8px; }
+.foot { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+.alert { padding:8px 10px; border:1px solid color-mix(in srgb,var(--waiting) 45%,transparent); border-radius:10px; background:color-mix(in srgb,var(--waiting) 8%,transparent); font-size:13px; }
+.alert.err { display:flex; align-items:center; gap:10px; border-color:color-mix(in srgb,var(--error) 45%,transparent); background:color-mix(in srgb,var(--error) 8%,transparent); }
+.alert.err span { flex:1; min-width:0; overflow-wrap:anywhere; }
+ol.rec { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+ol.rec p { white-space:pre-wrap; overflow-wrap:anywhere; }
+li.sub { margin-left:20px; padding-left:12px; border-left:1px solid var(--border); }
+li.sub > .who { display:block; margin-bottom:4px; color:var(--muted-fg); font-size:12px; }
+.call { border:1px solid var(--border); border-radius:10px; overflow:hidden; }
+.call > * + * { border-top:1px solid var(--border); }
+details summary { display:flex; align-items:center; gap:8px; min-height:32px; padding:4px 10px; list-style:none; cursor:pointer; font-size:13px; }
+details summary::-webkit-details-marker { display:none; }
+details summary::before { content:""; flex-shrink:0; width:6px; height:6px; border:solid var(--muted-fg); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); }
+details[open] > summary::before { transform:rotate(45deg); }
+summary b { flex-shrink:0; font-weight:500; }
+summary bdi { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted-fg); font-family:ui-monospace,Menlo,monospace; font-size:12px; }
+summary .er { flex-shrink:0; color:var(--error); font-size:12px; font-weight:500; }
+.wait { padding:7px 10px; color:var(--muted-fg); font-size:12px; }
+pre { margin:0 10px 10px; padding:10px; border-radius:8px; background:var(--muted); font:12px/1.5 ui-monospace,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+.gap { color:var(--muted-fg); font-size:12px; text-align:center; }
+.cutline { display:block; margin:4px 0; color:var(--muted-fg); font:12px/1.5 "Geist Variable",sans-serif; }
+.end { padding-top:10px; border-top:1px solid var(--border); color:var(--muted-fg); font-size:13px; }
+/* rows, Settings, notice */
+.card { border:1px solid var(--border); border-radius:14px; background:var(--card); }
+.rows { display:grid; gap:6px; max-width:720px; }
+.li { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 10px; }
+.li span.t { min-width:0; flex:1 1 160px; }
+.li .m { display:block; color:var(--muted-fg); font-size:12px; }
+.row { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:8px 24px; max-width:720px; padding:14px 16px; }
+.row + .row { border-top:1px solid var(--border); }
+.row > div:first-child { display:flex; flex:1 1 300px; min-width:0; flex-direction:column; gap:4px; }
+.row b { font-weight:500; }
+.desc { color:var(--muted-fg); font-size:12px; line-height:1.6; }
+.warn { color:var(--waiting); }
+.ctl { display:flex; flex-shrink:0; align-items:center; gap:8px; }
+.sw { width:32px; height:18px; padding:2px; border:0; border-radius:999px; background:var(--input); }
+.sw::after { content:""; display:block; width:14px; height:14px; border-radius:50%; background:var(--foreground); }
+.sw.on { background:var(--primary); } .sw.on::after { margin-left:14px; }
+.sw.dis { opacity:.5; }
+.corner { display:flex; flex-direction:column; gap:8px; width:min(420px,100%); }
+.fl { padding:12px; }
+.fl p { margin:0 0 4px; font-size:13px; }
+.fl .foot { margin-top:10px; }
+.narrow { max-width:360px; }
+</style>
+<header class="doc"><h1>Bản ghi của lần chạy: đọc, công tắc và thông báo</h1>
+<p class="note">Nháp D0 của V3-7 (IKE-388, <code>docs/v3-home-operations-spec.md</code> 4G). Dữ liệu là giả. Các dòng gập bấm được. Trong app chỉ hộp thoại cuộn, và phần thân của dòng gập chỉ được tạo khi mở.</p></header>
+
+<div class="state"><h4>1. Đã xong, có đủ loại mục; mở từ một bước nên có ô chọn lần chạy</h4>
+<div class="dlg">
+  <div><h5>Bản ghi · Sửa lỗi phân trang của danh sách Việc</h5><div class="under" style="margin-top:6px"><span class="pick">Lần 2 ▾</span><span>Lần 2 · Máy này</span></div></div>
+  <p class="small">Bản ghi là những gì host nhận từ agent, không phải bằng chứng. <code>***</code> là chỗ bộ lọc đã xóa. Lời nhắc và suy nghĩ của agent không nằm trong bản ghi.</p>
+  <ol class="rec">
+    <li><p>Em đọc hàm phân trang trước, rồi viết test tái hiện.</p></li>
+    <li class="call"><details><summary><b>Read</b><bdi>{"file_path":"/repo/src/lib/page.ts"}</bdi></summary><pre>{"file_path":"/repo/src/lib/page.ts"}</pre></details><details><summary><bdi>1 export function page(items, size) {</bdi></summary><pre>1	export function page(items, size) {
+2	  return items.slice(0, size);<span class="cutline">Đã bỏ 12 KB ở giữa</span>212	}</pre></details></li>
+    <li class="call"><details open><summary><b>Bash</b><bdi>{"command":"npm test -- page"}</bdi></summary><pre>{"command":"npm test -- page"}</pre></details><details open><summary><span class="er">Lỗi</span><bdi>1 failed: page 2 repeats the last row</bdi></summary><pre>1 failed: page 2 repeats the last row
+token=***
+⟨U+001B⟩[31mFAIL⟨U+001B⟩[0m src/lib/page.check.ts</pre></details></li>
+    <li class="sub"><span class="who">Tác tử phụ</span><p>Hai chỗ khác gọi hàm này, cả hai đều truyền đúng thứ tự.</p></li>
+    <li class="sub"><span class="who">Tác tử phụ</span><div class="call"><details><summary><b>Grep</b><bdi>{"pattern":"page\\("}</bdi></summary><pre>{"pattern":"page\\("}</pre></details><div class="wait">Bản ghi không có kết quả</div></div></li>
+    <li><p>Bị từ chối: WebFetch</p></li>
+    <li class="gap">Thiếu 14 tin: agent nói nhanh hơn host kịp ghi</li>
+    <li class="gap">Đã bỏ 120 mục ở giữa vì bản ghi đầy</li>
+    <li class="gap">Một tin quá lớn không được lưu</li>
+    <li class="gap">2 hình ảnh không được lưu</li>
+    <li class="gap">Thiếu 3 mục, không rõ vì sao</li>
+    <li><p>Đã sửa. &lt;b&gt;Chữ này&lt;/b&gt; và [liên kết](https://vi-du.example) hiện đúng như agent viết, không bấm được.</p></li>
+    <li class="end">Kết thúc: hỏng · mã thoát 1</li>
+  </ol>
+  <div class="foot"><button class="b out">Đóng</button></div>
+</div></div>
+
+<div class="state"><h4>2. Đang đi, người đọc đã cuộn lên; lần chạy không có hàng rào</h4>
+<div class="dlg">
+  <div><h5>Bản ghi · Kiểm lại hàng đợi khi host khởi động lại</h5><div class="under" style="margin-top:6px"><span>Lần 1 · Máy này</span><span class="badge busy">Đang ghi</span></div></div>
+  <p class="small">Bản ghi là những gì host nhận từ agent, không phải bằng chứng. <code>***</code> là chỗ bộ lọc đã xóa. Lời nhắc và suy nghĩ của agent không nằm trong bản ghi.</p>
+  <div class="alert">Lần chạy này không có hàng rào: nó có thể đã sửa hoặc xóa bản ghi.</div>
+  <ol class="rec">
+    <li><p>Em chạy bộ test của hàng đợi.</p></li>
+    <li class="call"><details><summary><b>Bash</b><bdi>{"command":"cargo test --lib places"}</bdi></summary><pre>{"command":"cargo test --lib places"}</pre></details><div class="wait">Chưa có kết quả</div></li>
+  </ol>
+  <div class="foot"><button class="b sm out focus">Có mục mới</button><button class="b out">Đóng</button></div>
+</div></div>
+
+<div class="state"><h4>3. Không có bản ghi: lý do dài nhất</h4>
+<div class="dlg">
+  <div><h5>Bản ghi · Tóm tắt nhật ký tuần này</h5><div class="under" style="margin-top:6px"><span>Lần 1 · may-build</span></div></div>
+  <p class="small">Bản ghi là những gì host nhận từ agent, không phải bằng chứng. <code>***</code> là chỗ bộ lọc đã xóa. Lời nhắc và suy nghĩ của agent không nằm trong bản ghi.</p>
+  <p>Host không đọc được kho khóa nên không lưu, để không ghi lộ khóa. Lần chạy này không lấy lại được. Cho các lần sau: xem "Nơi lưu token" trong Cài đặt › Agent, rồi khởi động lại host nếu vẫn vậy</p>
+  <div class="foot"><button class="b out">Đóng</button></div>
+</div></div>
+
+<div class="state"><h4>4. Không đầy đủ, và một lượt đọc hỏng: phần đã đọc vẫn ở lại</h4>
+<div class="dlg">
+  <div><h5>Bản ghi · Dọn các nhánh đã gộp</h5><div class="under" style="margin-top:6px"><span>Lần 3 · may-build</span></div></div>
+  <p class="small">Bản ghi là những gì host nhận từ agent, không phải bằng chứng. <code>***</code> là chỗ bộ lọc đã xóa. Lời nhắc và suy nghĩ của agent không nằm trong bản ghi.</p>
+  <p class="warn" style="font-size:13px">Bản ghi không đầy đủ: một phần không được ghi hoặc đã hỏng</p>
+  <ol class="rec"><li><p>Em liệt kê các nhánh trước.</p></li></ol>
+  <div class="alert err" role="alert"><span>may-build: chưa nối</span><button class="b xs out">Thử lại</button></div>
+  <div class="foot"><button class="b out">Đóng</button></div>
+</div></div>
+
+<div class="state"><h4>5. Nút "Bản ghi" trên ba màn: trang Việc, "Task", và từng bước của Plan và "Quy trình"</h4>
+<div class="rows">
+  <div class="card li"><span class="t">Lần 2<span class="m">12:40 · 3 phút · 0,04 USD</span></span><span class="badge error">hỏng</span><button class="b xs out">Bản ghi</button></div>
+  <div class="card li"><span class="t">Lần 1<span class="m">12:31 · terminal, không có bản ghi</span></span><span class="badge outline">xong</span></div>
+  <div class="card li"><span class="t">Bước 2 · Viết test<span class="m">QA</span></span><span class="badge busy">đang chạy</span><button class="b xs out">Bản ghi</button></div>
+</div></div>
+
+<div class="state"><h4>6. Hàng công tắc trong "Sandbox và Desktop": bật; tắt và chưa chắc đã xóa hết; host không có hàng rào; host cũ</h4>
+<div class="card" style="max-width:720px">
+  <div class="row"><div><b>Lưu bản ghi lần chạy</b><span class="desc">Khi bật, lời của agent, lệnh công cụ và kết quả được lưu trên host này, tối đa 30 ngày và 200 MiB. Bí mật ikeTerm biết hoặc nhận ra được lọc; mã nguồn thì không.</span></div><div class="ctl"><button class="sw on" aria-label="Lưu bản ghi lần chạy"></button></div></div>
+  <div class="row"><div><b>Lưu bản ghi lần chạy</b><span class="desc">Khi bật, lời của agent, lệnh công cụ và kết quả được lưu trên host này, tối đa 30 ngày và 200 MiB. Bí mật ikeTerm biết hoặc nhận ra được lọc; mã nguồn thì không.</span><span class="desc warn" role="status">Đã tắt, nhưng chưa chắc mọi bản ghi đã bị xóa.</span></div><div class="ctl"><button class="b xs out">Xóa lại</button><button class="sw" aria-label="Lưu bản ghi lần chạy"></button></div></div>
+  <div class="row"><div><b>Lưu bản ghi lần chạy</b><span class="desc">Khi bật, lời của agent, lệnh công cụ và kết quả được lưu trên host này, tối đa 30 ngày và 200 MiB. Bí mật ikeTerm biết hoặc nhận ra được lọc; mã nguồn thì không.</span><span class="desc warn">Host này không có hàng rào: một lần chạy có thể đọc, sửa, xóa mọi bản ghi trên host.</span></div><div class="ctl"><button class="sw on" aria-label="Lưu bản ghi lần chạy"></button></div></div>
+  <div class="row"><div><b>Lưu bản ghi lần chạy</b><span class="desc">Host này chưa lưu bản ghi. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.</span></div><div class="ctl"><button class="sw dis" disabled aria-label="Lưu bản ghi lần chạy"></button></div></div>
+</div></div>
+
+<div class="state"><h4>7. Câu hỏi khi tắt: "Không" giữ tiêu điểm</h4>
+<div class="dlg ask"><p>Tắt và xóa mọi bản ghi đang lưu trên Máy này? Lần chạy đang đi cũng mất bản ghi. Bật lại không lấy lại được. Bản ghi riêng của Claude Code, kết quả cuối của lần chạy và bản sao lưu vẫn còn: nếu lộ khóa, hãy thay khóa ở nơi cấp.</p>
+<div class="foot"><button class="b out focus">Không</button><button class="b des">Tắt và xóa</button></div></div></div>
+
+<div class="state"><h4>8. Thông báo một lần, dưới thẻ cập nhật ở góc màn hình</h4>
+<div class="corner">
+  <div class="card fl"><p>Có bản mới của ikeTerm</p><div class="foot"><button class="b xs out">Để sau</button><button class="b xs def">Cập nhật</button></div></div>
+  <div class="card fl" role="status"><p>ikeTerm giờ lưu bản ghi các lần chạy không có terminal trên máy này.</p><span class="small">Cài đặt › Agent › Lưu bản ghi lần chạy</span><div class="foot"><button class="b xs out">Mở Cài đặt</button><button class="b xs def">Đã hiểu</button></div></div>
+</div></div>
+
+<div class="state narrow"><h4>9. Khung hẹp</h4>
+<div class="dlg" style="padding:16px">
+  <div><h5>Bản ghi · Sửa lỗi phân trang của danh sách Việc</h5><div class="under" style="margin-top:6px"><span>Lần 2 · Máy này</span><span class="badge busy">Đang ghi</span></div></div>
+  <ol class="rec"><li class="call"><details><summary><b>Read</b><bdi>{"file_path":"/repo/src/components/viec/ViecDetail.tsx"}</bdi></summary><pre>{"file_path":"/repo/src/components/viec/ViecDetail.tsx"}</pre></details><details><summary><bdi>1 import { useState } from "react";</bdi></summary><pre>1	import { useState } from "react";</pre></details></li></ol>
+  <div class="foot"><button class="b sm out">Có mục mới</button><button class="b out">Đóng</button></div>
+</div></div>
+</html>

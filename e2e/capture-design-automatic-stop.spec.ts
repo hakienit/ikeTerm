@@ -105,7 +105,15 @@ test("monitor.host.fence-void", async ({ page }) => {
 });
 
 test("host.sandbox.residual", async ({ page }) => {
-  await bootApp(page, { hostWorkflows: true, wfWorkflows: [wf], wfRuns: [], sandbox: { off: true }, places: { local: { going: 0 } } } as Fake);
+  await page.addInitScript(() => localStorage.setItem("iketerm.recordsTold", "1"));
+  await bootApp(page, {
+    hostWorkflows: true,
+    wfWorkflows: [wf],
+    wfRuns: [],
+    sandbox: { off: true },
+    places: { local: { going: 0 } },
+    records: { local: {} },
+  } as Fake);
   await page
     .getByRole("button", { name: t("Cài đặt"), exact: true })
     .first()

@@ -22,6 +22,8 @@ import type { Framework } from "@/lib/framework";
 import { tr } from "@/lib/i18n";
 import { PUSH_FOOT, pushOpen, pushStatus } from "@/lib/pushGate";
 import { useWorkflowRuns } from "@/lib/useWorkflowRuns";
+import { useHasRecords } from "@/lib/useTranscript";
+import { RecordButton, RunRecord, type RecordAt } from "@/components/RunRecord";
 import { LEAST_BUSY, pickedText, useLeastBusy } from "@/lib/leastBusy";
 import {
   DEFAULT_SECONDS,
@@ -124,6 +126,10 @@ export function WorkflowRunsView({
   target?: { hostId: string; run: string };
 }) {
   const w = useWorkflowRuns(fw, ready, epoch);
+  const recordHost = w.detail?.hostId ?? LOCAL_HOST;
+  const records = useHasRecords(recordHost, w.hosts.find((h) => h.id === recordHost)?.state.state === "connected", epoch);
+  // what it was opened with stays: a fix loop gives a step a new Task under an open dialog
+  const [record, setRecord] = useState<RecordAt | null>(null);
   useEffect(() => {
     if (target) w.select(target.hostId, target.run);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -189,6 +195,13 @@ export function WorkflowRunsView({
                 <span className={cn("size-2 shrink-0 translate-y-px rounded-full", DOT[STATE_TONE[p.state]])} />
                 <span className="min-w-28 font-medium">{roleName(p.role)}</span>
                 <span className="flex-1 text-muted-foreground">{p.note ?? tr(STATE_LABEL[p.state])}</span>
+                {records && p.task && (
+                  <RecordButton
+                    what={roleName(p.role)}
+                    id={p.task}
+                    onOpen={(el) => setRecord({ hostId: recordHost, hostName: hostName(recordHost), task: p.task!, back: el })}
+                  />
+                )}
               </div>
             ))}
             {s.note && <p className="py-1 text-xs text-muted-foreground">{s.note}</p>}
@@ -494,6 +507,7 @@ export function WorkflowRunsView({
           }}
         />
       )}
+      {record && <RunRecord {...record} onClose={() => setRecord(null)} />}
     </div>
   );
 }

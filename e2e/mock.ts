@@ -390,6 +390,20 @@ export type Fake = {
     }
   >;
   placeSeq?: number;
+  /**
+   * V3-7: the records of each host, by "local" or a host id. No entry: a host without the cap, as in every test before V3-7.
+   * `keep` absent: true. `left` is what "off" answers beside `keep`; `error` is how both record commands refuse. `runs` is by
+   * lần chạy, `page` the entries on one page.
+   */
+  records?: Record<
+    string,
+    {
+      keep?: boolean;
+      left?: number;
+      error?: { code: string; message: string };
+      runs?: Record<string, { state: string; reason?: string; entries?: any[]; page?: number }>;
+    }
+  >;
   /** IKE-366: keeps `host_status` waiting, as for a host that is still starting, until `releaseHost`. */
   holdHost?: boolean;
   /** Extensions each host has, by host id (`local` for this machine); `extension_read` answers from `extPackages` by path. */
@@ -631,6 +645,16 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       const p = state.places?.[a.hostId ?? "local"];
       if (!p || (here && state.hostOld)) throw err("host_too_old", "host này chưa có giới hạn lần chạy; dừng các terminal rồi mở lại ikeTerm để chạy host mới");
       return p;
+    };
+    /** V3-7: as `placesOf`, for the record of a run (`pty_host.rs` `transcripts_ready`): the link, then the cap, then the host's refusal. */
+    const recordsOf = (a: any) => {
+      const here = !a.hostId || a.hostId === "local";
+      if (here && state.hostDown) throw err("no_host", state.hostDown);
+      const r = state.records?.[a.hostId ?? "local"];
+      if (!r || (here && state.hostOld))
+        throw err("host_too_old", "host này chưa giữ bản ghi của lần chạy; dừng các terminal rồi mở lại ikeTerm để chạy host mới");
+      if (r.error) throw r.error;
+      return r;
     };
     /** A request that waits leaves the line as `cancelled`, newest first. A step that waits has no request and is never taken. */
     const unplace = (p: any, match: (w: any) => boolean) => {
@@ -2431,6 +2455,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           itemAssignee: state.itemAssignee !== undefined ? state.itemAssignee : cap(!!state.viec && !state.viec.typedOff),
           agentActivity: cap(!!state.agentActivity),
           places: cap(!!state.places?.local),
+          transcripts: cap(!!state.records?.local),
           api: !!state.api,
           sessions: state.hostSessions ?? [],
           // V3-1 (4.5.4): absent otherwise, as the specs before it read; a host that is down answers both false, like the real one
@@ -2986,6 +3011,28 @@ export async function installTauri(page: Page, fake: Fake = {}) {
       host_place_cancel: (a) => {
         if (!unplace(placesOf(a), (w) => w.request === a.id)) throw err("not_found", "không có lần chạy đang chờ này");
         return null;
+      },
+      // the record of a run (V3-7), from the host's code: `host/tasks/transcripts.rs`
+      host_transcript_get: (a) => {
+        if (typeof a.execution !== "string") throw "invalid args `execution` for command `host_transcript_get`: missing required key execution";
+        const run = recordsOf(a).runs?.[a.execution];
+        if (!run) throw err("not_found", "không có lần chạy này");
+        const after = a.after ?? 0;
+        if (!Number.isInteger(after) || after < 0) throw err("invalid_args", "`after` là một số nguyên từ 0");
+        if (run.state === "none") return clone({ state: "none", reason: run.reason, entries: [] });
+        const rest = (run.entries ?? []).filter((e: any) => e.n > after);
+        const page = rest.slice(0, run.page ?? rest.length);
+        return clone({ state: run.state, entries: page, next: page.length < rest.length ? page[page.length - 1].n : undefined });
+      },
+      host_transcript_keep: (a) => {
+        const r = recordsOf(a);
+        // Tauri reads `keep: null` as not given: the setting is read and nothing changes
+        if (a.keep === undefined || a.keep === null) return { keep: r.keep ?? true };
+        if (typeof a.keep !== "boolean") throw err("invalid_args", "`keep` là true hoặc false");
+        r.keep = a.keep;
+        if (a.keep) return { keep: true };
+        for (const id of Object.keys(r.runs ?? {})) r.runs![id] = { state: "none", reason: "removed" };
+        return r.left ? { keep: false, left: r.left } : { keep: false };
       },
       execution_run: (a) => {
         if (state.runError && !state.runLost) throw state.runError;

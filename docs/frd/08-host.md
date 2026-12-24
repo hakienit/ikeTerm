@@ -31,7 +31,7 @@ Trong phạm vi:
 - Người nhận có kiểu của Việc: khóa `assigneeTarget` của `item.create` và `item.edit` (agent, Đội hoặc cách dùng quy trình), năng lực `item_assignee`, bước kho 37 (FR-H17).
 - Agent đang chạy gì và các cờ của `host_status`: lệnh chỉ đọc `agent.activity`, năng lực `agent_activity` (FR-H19).
 - Giới hạn số lần chạy headless cùng lúc: lệnh `place.list`, `place.limit` và `place.cancel`, năng lực `places`, bước kho 38 và 39 (FR-H20).
-- Bản ghi hội thoại của lần chạy headless: lệnh `transcript.get` và `transcript.keep`, năng lực `transcripts`, bước kho 40; lưu, đọc, dọn, xóa và công tắc; chưa có màn hình (FR-H21).
+- Bản ghi hội thoại của lần chạy headless: lệnh `transcript.get` và `transcript.keep`, năng lực `transcripts`, bước kho 40; lưu, đọc, dọn, xóa và công tắc (FR-H21).
 
 Ngoài phạm vi:
 
@@ -614,13 +614,15 @@ Spec: `docs/v3-home-operations-spec.md` mục 4D (AC99 đến AC135). `PROTO` v�
 
 ### FR-H21. Bản ghi hội thoại của lần chạy (V3-6, IKE-386)
 
-Spec: `docs/v3-home-operations-spec.md` mục 4F (AC166 đến AC202). `PROTO` vẫn là 1; bước kho 40 chỉ thêm bảng và không nâng sàn. Mặc định bật; màn hình và nút tắt là V3-7, nên không phát hành trước V3-7.
+Spec: `docs/v3-home-operations-spec.md` mục 4F (AC166 đến AC202) và 4G (AC203 đến AC234). `PROTO` vẫn là 1; bước kho 40 chỉ thêm bảng và không nâng sàn. Mặc định bật. Đọc bản ghi: luồng L9 của Agents. Công tắc và thông báo một lần: dưới đây.
 
 - Mọi lần chạy headless được lưu: Task, Giao, bước Plan và đề xuất Plan, bước quy trình và lượt sửa, việc con đã duyệt. Terminal, lần chạy tương tác và bot thì không.
 - Bản ghi có lời của agent, từng lệnh gọi công cụ kèm đầu vào, kết quả (dài hơn 4 KiB thì chỉ giữ 2 KiB đầu và 2 KiB cuối), công cụ bị từ chối và cách lần chạy kết thúc. Không có lời nhắc, suy nghĩ của agent hay hình ảnh. Mỗi bản ghi tối đa 1 MiB, nằm trên máy của host đã chạy.
 - Mọi chữ qua bộ lọc bí mật trước khi chạm đĩa. Không đọc được các giá trị bí mật đã lưu thì lần chạy đó không có bản ghi (`secrets_unread`), và lần chạy vẫn đi tiếp.
 - Việc lưu nằm trên luồng riêng: lần chạy không chờ khóa, đĩa hay kho khóa. Nói quá nhanh thì tin bị bỏ và bản ghi đánh dấu chỗ thiếu. Host dừng chờ bản ghi tối đa 3 giây.
-- Bản ghi không phải bằng chứng: lần chạy không có hàng rào có thể sửa hoặc xóa bản ghi của chính nó.
+- Bản ghi không phải bằng chứng: lần chạy không có hàng rào có thể sửa hoặc xóa bản ghi của chính nó. Hộp thoại đọc bản ghi luôn nói điều này.
+- Công tắc "Lưu bản ghi lần chạy" nằm trong thẻ "Sandbox và Desktop", theo host đang chọn. Trước câu trả lời đầu tiên không có công tắc, để không hiện một giá trị đoán. Tắt thì hỏi trước; Enter, Esc và "Không" không gửi gì. Host chưa chắc đã xóa hết thì nói vậy và có "Xóa lại". Test: `e2e/run-record.spec.ts` (AC223 đến AC229).
+- Lần đầu host của máy này trả lời là có lưu, app hiện một thông báo với "Mở Cài đặt" và "Đã hiểu"; bấm một trong hai, hoặc đã tự gạt công tắc, thì không hiện nữa (AC230).
 
 - `transcript.get` đọc bản ghi của một lần chạy headless theo từng trang, mỗi trang nằm trong giới hạn một khung tin. Lần chạy không có bản ghi thì trả lý do bằng mã: `not_headless`, `older`, `off`, `runtime`, `secrets_unread`, `write_failed` hoặc `removed`. Mã không có thật trả `not_found`.
 - `transcript.keep` đọc hoặc đổi công tắc lưu bản ghi của một host; mặc định bật. Tắt thì mọi bản ghi đã lưu bị xóa. Câu trả lời đến trong khoảng 2 giây; `left` có mặt khi chưa chắc mọi file đã mất, và tắt lần nữa là cách thử lại. Mỗi lần đổi ghi sự kiện `transcripts.set` kèm Desktop đã đổi.

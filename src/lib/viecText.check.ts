@@ -92,6 +92,9 @@ const scan = (path: string, o: { markup: boolean; openLinkAllowed: boolean }) =>
 };
 for (const f of readdirSync(screens).filter((f: string) => /\.tsx?$/.test(f))) scan(`${screens}/${f}`, { markup: true, openLinkAllowed: false });
 scan("src/lib/useViec.ts", { markup: true, openLinkAllowed: true });
+// V3-7: what shows a record of a run, an agent's own words (IKE-388)
+for (const f of ["components/RunRecord.tsx", "lib/useTranscript.ts", "components/RecordsNotice.tsx"])
+  scan(`src/${f}`, { markup: true, openLinkAllowed: false });
 // the files V1-4 touches that keep their own markup (the ticket's own link, its Markdown body): only the opener rules apply
 for (const f of ["TasksView", "HostTasksView", "PushGateDialog", "TaskReviewDialog"])
   scan(`src/components/${f}.tsx`, { markup: false, openLinkAllowed: false });

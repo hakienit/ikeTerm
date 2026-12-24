@@ -305,3 +305,66 @@ test("agents.host.waiting", async ({ page }) => {
   await rest(page);
   await saveFrame(page, "agents.host.waiting", { L8: view.getByTestId("task-waiting") });
 });
+
+// V3-7, flow L9: the record of a run without a terminal, read in "Task"
+for (const [id, state] of [
+  ["agents.record.done", "kept"],
+  ["agents.record.going", "going"],
+] as const)
+  test(id, async ({ page }) => {
+    const at = "2026-12-07T10:00:00Z";
+    const task = {
+      id: "tk-1",
+      title: "Fix the login error",
+      prompt: "The login form shows a wrong error when the password has a space.",
+      cwd: "/r/app",
+      repo: "/r/app",
+      desired: "active",
+      observed: state === "going" ? "running" : "succeeded",
+      createdAt: at,
+      updatedAt: at,
+      legacy: null,
+    };
+    const e = (n: number, kind: string, more: Record<string, unknown> = {}) => ({ n, at, kind, ...more });
+    const entries = [
+      e(1, "text", { text: "I will read the login form first." }),
+      e(2, "call", { call: "c1", tool: "Read", text: "src/login.ts" }),
+      e(3, "result", { call: "c1", text: "export function login(user: string, password: string) { … }" }),
+      e(4, "call", { call: "c2", tool: "Bash", text: "npm test -- login" }),
+      ...(state === "going" ? [] : [e(5, "result", { call: "c2", text: "1 failed", error: true })]),
+      e(6, "denied", { tool: "WebFetch" }),
+      e(7, "gap", { why: "picture", count: 1 }),
+      ...(state === "going"
+        ? []
+        : [e(8, "text", { text: "The password is trimmed before it is sent. Fixed." }), e(9, "end", { outcome: "succeeded", exitCode: 0 })]),
+    ];
+    await page.addInitScript(() => localStorage.setItem("iketerm.recordsTold", "1"));
+    await open(
+      page,
+      {
+        hostTasks: [task],
+        executions: {
+          "local/tk-1": [
+            {
+              id: "e1",
+              taskId: "tk-1",
+              attempt: 1,
+              mode: "headless",
+              state: state === "going" ? "running" : "succeeded",
+              observed: state === "going" ? "running" : "exited",
+            },
+          ],
+        },
+        records: { local: { runs: { e1: { state, entries } } } },
+      } as unknown as Fake,
+      "Agent tasks",
+    );
+    const view = page.getByTestId("host-tasks");
+    await view.getByTestId("task-tk-1").click();
+    await view.getByTestId("run-record-e1").click();
+    const rows = page.getByTestId("run-record-row");
+    await expect(rows).toHaveCount(entries.filter((x) => x.kind !== "result").length);
+    await rows.nth(1).locator("button[aria-expanded]").first().click();
+    await rest(page);
+    await saveFrame(page, id, { L9: rows.first() });
+  });

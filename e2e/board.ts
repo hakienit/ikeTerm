@@ -165,7 +165,7 @@ export const BOARD_READS = [
 ];
 /** The families this step may touch: a recorded call of one of them must be in the test's allowlist (Gate C, 24.1 decision 12), counted from `from`. */
 const FAMILY =
-  /^(host_(team|department|workflow_use|agent_def|agent_activity|item|column_rule|task|status|connect|place)|role_list$|workflow_(list|get)$|eval_stats$|task_|execution_|plan_|wfrun_|worktree_add$|library_list$)/;
+  /^(host_(team|department|workflow_use|agent_def|agent_activity|item|column_rule|task|status|connect|place|transcript)|role_list$|workflow_(list|get)$|eval_stats$|task_|execution_|plan_|wfrun_|worktree_add$|library_list$)/;
 /**
  * The recorded calls from `from` on are the test's own: each is a read of the board, or in `allowed`. No call starts anything unless `allowed` says so (the route of the give
  * dialog), none is `task_get`, `task_list` or `host_connect`, none carries a `workflowUse` key, and `eval_stats`, `workflow_get`, `role_list`, `workflow_list`, `host_agent_activity` and `host_place_list` carry no `hostId`.

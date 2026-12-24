@@ -3743,4 +3743,62 @@ export const en: Record<string, string> = {
   "{n} lệnh chờ bị bỏ vì đã dừng mọi việc tự động": "{n} waiting starts dropped by the stop of automatic work",
   "Lượt giao này đang chờ chỗ chạy. Muốn bỏ nối thì hủy lệnh chờ ở Trang chủ.":
     "This run is waiting for a place. To unlink it, cancel the waiting start on Home.",
+  // the record of a run (IKE-388)
+  "Bản ghi": "Record",
+  "Bản ghi · {title}": "Record · {title}",
+  "Bước này chưa có lần chạy có bản ghi": "This step has no run with a record yet",
+  "Bị từ chối: {tool}": "Refused: {tool}",
+  "Mục app này chưa đọc được": "An entry this app cannot read yet",
+  "Chưa có kết quả": "No result yet",
+  "Bản ghi không có kết quả": "The record has no result",
+  "Đã bỏ {size} ở giữa": "{size} left out in the middle",
+  "Tác tử phụ": "Sub-agent",
+  "Thiếu {count} tin: agent nói nhanh hơn host kịp ghi":
+    "{count} message is missing: the agent spoke faster than the host could write|{count} messages are missing: the agent spoke faster than the host could write",
+  "Đã bỏ {count} mục ở giữa vì bản ghi đầy":
+    "{count} entry in the middle was left out because the record is full|{count} entries in the middle were left out because the record is full",
+  "Một tin quá lớn không được lưu": "One message was too large to keep",
+  "{count} hình ảnh không được lưu": "{count} picture was not kept|{count} pictures were not kept",
+  "Thiếu {count} mục, không rõ vì sao": "{count} entry is missing, cause unknown|{count} entries are missing, cause unknown",
+  "Kết thúc: {outcome}": "Ended: {outcome}",
+  "mã thoát {code}": "exit code {code}",
+  "`***` là chỗ bộ lọc đã xóa. Lời nhắc và suy nghĩ của agent không nằm trong bản ghi.":
+    "`***` is where the filter removed something. The prompt and the agent's thinking are not in the record.",
+  "Bản ghi là những gì host nhận từ agent, không phải bằng chứng.": "The record is what the host received from the agent. It is not proof.",
+  "Lần chạy này không có hàng rào: nó có thể đã sửa hoặc xóa bản ghi.": "This run had no fence: it may have changed or removed the record.",
+  "Có mục mới": "New entries",
+  "Đang ghi": "Recording",
+  "Bản ghi không đầy đủ: một phần không được ghi hoặc đã hỏng": "Incomplete record: a part was not written or is damaged",
+  "Chưa có gì được ghi": "Nothing recorded yet",
+  "Trạng thái app này chưa biết": "A state this app does not know",
+  "Không có bản ghi": "No record",
+  "Chỉ lần chạy không có terminal mới có bản ghi": "Only a run without a terminal has a record",
+  "Host chưa lưu bản ghi khi lần chạy này bắt đầu": "The host did not keep records when this run started",
+  "Lưu bản ghi đang tắt khi lần chạy này bắt đầu": "Keeping records was off when this run started",
+  "Loại agent này không đưa ra bản ghi": "This kind of agent gives no record",
+  'Host không đọc được kho khóa nên không lưu, để không ghi lộ khóa. Lần chạy này không lấy lại được. Cho các lần sau: xem "Nơi lưu token" trong Cài đặt › Agent, rồi khởi động lại host nếu vẫn vậy':
+    'The host could not read the key store, so it kept nothing, to avoid writing a key. This run\'s record cannot be recovered. For later runs: see "Token storage" in Settings › Agent, then restart the host if it stays so',
+  "Host không ghi được bản ghi (đĩa đầy, hoặc thư mục không ghi được)":
+    "The host could not write the record (the disk is full, or the folder cannot be written)",
+  "Bản ghi đã bị xóa: quá 30 ngày, hết chỗ, đã tắt lưu, hoặc lần chạy quy trình đã bị xóa":
+    "The record was removed: over 30 days old, no room left, records turned off, or its workflow run deleted",
+  "Lần chạy này không còn": "This run is gone",
+  "Host gửi một bản ghi app này không đọc được": "The host sent a record this app cannot read",
+  "Lưu bản ghi lần chạy": "Keep records of runs",
+  "Khi bật, lời của agent, lệnh công cụ và kết quả được lưu trên host này, tối đa 30 ngày và 200 MiB. Bí mật ikeTerm biết hoặc nhận ra được lọc; mã nguồn thì không.":
+    "When on, the agent's words, tool commands and results are kept on this host, at most 30 days and 200 MiB. Secrets that ikeTerm knows or recognises are filtered out; source code is not.",
+  "Host này không có hàng rào: một lần chạy có thể đọc, sửa, xóa mọi bản ghi trên host.":
+    "This host has no fence: a run can read, change and remove every record on it.",
+  "Tắt và xóa mọi bản ghi đang lưu trên {host}? Lần chạy đang đi cũng mất bản ghi. Bật lại không lấy lại được. Bản ghi riêng của Claude Code, kết quả cuối của lần chạy và bản sao lưu vẫn còn: nếu lộ khóa, hãy thay khóa ở nơi cấp.":
+    "Turn off and remove every record kept on {host}? Runs that are going lose theirs too. Turning it on again brings nothing back. Claude Code's own record, the final result of a run and backups stay: if a key leaked, replace it where it was issued.",
+  "Tắt và xóa": "Turn off and remove",
+  "Đã tắt, nhưng chưa chắc mọi bản ghi đã bị xóa.": "Turned off, but not every record is sure to be removed.",
+  "Đã tắt và xóa các bản ghi.": "Turned off, and the records were removed.",
+  "Xóa lại": "Remove again",
+  "Host này chưa lưu bản ghi. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới.":
+    "This host keeps no records yet. Stop its terminals and open ikeTerm again to use the new host.",
+  "ikeTerm giờ lưu bản ghi các lần chạy không có terminal trên máy này.": "ikeTerm now keeps a record of the runs without a terminal on this machine.",
+  "Cài đặt › Agent › Lưu bản ghi lần chạy": "Settings › Agent › Keep records of runs",
+  "Mở Cài đặt": "Open Settings",
+  "Đã hiểu": "Got it",
 };

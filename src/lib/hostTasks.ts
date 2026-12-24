@@ -47,6 +47,8 @@ export type ExecutionLine = {
   id: string;
   attempt: number;
   state: string;
+  /** None: a terminal run (a host from before modes). Only a headless one has a record. */
+  mode?: Execution["mode"];
   result: string | null;
   failure: string | null;
   decidedBy?: string;
@@ -54,7 +56,7 @@ export type ExecutionLine = {
   envDropped?: string[];
 };
 
-const OUTCOME: Record<string, string> = { succeeded: "xong", failed: "hỏng", cancelled: "đã hủy", limit_reached: "chạm giới hạn" };
+export const OUTCOME: Record<string, string> = { succeeded: "xong", failed: "hỏng", cancelled: "đã hủy", limit_reached: "chạm giới hạn" };
 
 export function executionsOf(executions: Execution[]): ExecutionLine[] {
   return [...executions]
@@ -72,6 +74,7 @@ export function executionsOf(executions: Execution[]): ExecutionLine[] {
           : e.runPhase === "waiting"
             ? "chờ bạn"
             : "đang chạy",
+      ...(e.mode ? { mode: e.mode } : {}),
       result: e.result ?? null,
       failure: e.failure ?? null,
       ...(e.decidedBy ? { decidedBy: e.decidedBy } : {}),

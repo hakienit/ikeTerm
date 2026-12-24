@@ -22,6 +22,8 @@ import { executionsOf, GATE_LABEL } from "@/lib/hostTasks";
 import { tr } from "@/lib/i18n";
 import type { Plan, PlanState, StepState, TaskObserved } from "@/lib/tasks";
 import { useHostTasks } from "@/lib/useHostTasks";
+import { useHasRecords } from "@/lib/useTranscript";
+import { RecordButton, RunRecord, type RecordAt } from "@/components/RunRecord";
 import { basename } from "@/lib/worktrees";
 import { DEFAULT_RUN_SETTINGS, LOCAL_HOST, parseRunSettings, settingsErrors, type RunSettings } from "@/lib/workflows";
 import { useReveal } from "@/lib/useReveal";
@@ -117,6 +119,11 @@ export function HostTasksView({
   const [approving, setApproving] = useState<string | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  const records = useHasRecords(w.hostId, w.connected, epoch);
+  // what it was opened with stays, whatever the list does under it
+  const [record, setRecord] = useState<RecordAt | null>(null);
+  const openRecord = (task: string, back: HTMLElement, execution?: string) =>
+    setRecord({ hostId: w.hostId, hostName: hostName(w.hostId), task, execution, back });
   // the waits whose cancel is out, as `host|request`
   const [cancelling, setCancelling] = useState<ReadonlySet<string>>(new Set());
   const cancelWait = (request: string) => {
@@ -282,8 +289,13 @@ export function HostTasksView({
                   {w.detail.executions.length === 0 && <p className="text-xs text-muted-foreground">{tr("Chưa chạy lần nào.")}</p>}
                   {executionsOf(w.detail.executions).map((e) => (
                     <Card key={e.id} size="sm" className="gap-1 py-1.5 text-xs" data-testid={`task-exec-${e.attempt}`}>
-                      <span className="font-semibold">
-                        {tr("Lần {n}", { n: e.attempt })} · {tr(e.state)}
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          {tr("Lần {n}", { n: e.attempt })} · {tr(e.state)}
+                        </span>
+                        {records && e.mode === "headless" && (
+                          <RecordButton what={tr("Lần {n}", { n: e.attempt })} id={e.id} onOpen={(el) => openRecord(w.detail!.task.id, el, e.id)} />
+                        )}
                       </span>
                       {e.decidedBy && <span className="text-muted-foreground">{decidedText(e.decidedBy)}</span>}
                       {e.fenced === false && (
@@ -336,6 +348,7 @@ export function HostTasksView({
                       onApprove={() => setApproving(p.id)}
                       onReject={() => void w.rejectPlan(p.id)}
                       onCancel={() => void w.cancelPlan(p.id)}
+                      onRecord={records ? openRecord : undefined}
                     />
                   ))}
                 </div>
@@ -384,6 +397,7 @@ export function HostTasksView({
           onRerun={w.rerun}
         />
       )}
+      {record && <RunRecord {...record} onClose={() => setRecord(null)} />}
     </div>
   );
 }
@@ -550,12 +564,15 @@ function PlanCard({
   onApprove,
   onReject,
   onCancel,
+  onRecord,
 }: {
   plan: Plan;
   reveal?: (el: HTMLElement | null) => void;
   onApprove: () => void;
   onReject: () => void;
   onCancel: () => void;
+  /** Absent on a host without records. */
+  onRecord?: (task: string, back: HTMLElement) => void;
 }) {
   return (
     <Card size="sm" className="gap-1.5 py-2 text-xs" data-testid={`plan-${plan.id}`} ref={reveal} tabIndex={reveal ? -1 : undefined}>
@@ -591,6 +608,7 @@ function PlanCard({
             {st.dependsOn.length > 0 && <span className="text-muted-foreground"> · {tr("sau {steps}", { steps: st.dependsOn.join(", ") })}</span>}
           </span>
           <span className="text-muted-foreground">{st.note ?? tr(STEP_LABEL[st.state])}</span>
+          {onRecord && st.task && <RecordButton what={st.title} id={st.task} onOpen={(el) => onRecord(st.task!, el)} />}
         </span>
       ))}
     </Card>

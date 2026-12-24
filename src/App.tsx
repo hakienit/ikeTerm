@@ -40,6 +40,7 @@ import { HomeView } from "@/components/HomeView";
 import type { AgentsTarget } from "@/lib/home";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/Toaster";
+import { RecordsNotice } from "@/components/RecordsNotice";
 import { toast } from "@/lib/toast";
 import { tr, useLang } from "@/lib/i18n";
 import { freshCommand, isClaudeCommand, resumeCommand } from "@/lib/session";
@@ -1133,6 +1134,8 @@ export default function App() {
   // `host_status` is read on mount, when the host is recovered (`hostEpoch`), when the Việc caps move (an old host that connects after launch answers the
   // probe) and when the window takes focus (cheap, and no probe runs while no Việc screen is open).
   const [hostRules, setHostRules] = useState<HostRulesSeen | null>(null);
+  /** This machine's host has records of runs: the notice may ask whether it keeps them (IKE-388). */
+  const [keepsRecords, setKeepsRecords] = useState(false);
   const sawRules = useRef(false);
   const vCaps = useViecCaps();
   const [focusTick, setFocusTick] = useState(0);
@@ -1147,6 +1150,7 @@ export default function App() {
       (s) => {
         if (!live) return;
         seeItemAssignee(s.itemAssignee);
+        setKeepsRecords(s.transcripts === true);
         const seen: HostRulesSeen = { up: s.mode === "host", cap: s.columnRules ?? false };
         sawRules.current = sawCapAfter(sawRules.current, seen);
         setHostRules((was) => (was && was.up === seen.up && was.cap === seen.cap ? was : seen));
@@ -1911,7 +1915,9 @@ export default function App() {
         />
       )}
       <ConfirmHost />
-      <Toaster />
+      <Toaster>
+        <RecordsNotice ask={keepsRecords} epoch={hostEpoch} onOpen={() => openSettings("agent")} />
+      </Toaster>
     </>
   );
 }

@@ -1,6 +1,6 @@
 # V3: Home and Operations, split into steps, and the full spec of step V3-1
 
-Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-4 (IKE-379, 4D) and V3-5 (4E) are built and pushed. V3-6 is specified (4F) with Q24 to Q30 and Q32 open. Line numbers are those of the tree on 2026-12-23, in 4F on 2026-12-24.
+Status: questions answered on 2026-12-23 (sections 7, 4B.8, 4C.8). V3-1 is built (4.5), the host side of V3-2 is built (4B.9), V3-4 (IKE-379, 4D) and V3-5 (4E) are built and pushed. The host side of V3-6 is built and pushed (`6a610cba`, 4F). V3-7 is specified and designed (4G, Q33 to Q35 answered 2026-12-24), not built. Line numbers are those of the tree on 2026-12-23, in 4F and 4G on 2026-12-24.
 
 Sources: `docs/product-goal-v3-plan.md` 2.2 ("Home screen, one operations view, a host-wide run queue"), `docs/product-goal-v3.0.md` 3.2, 7.6, 12.2, `docs/v3-architecture-proposal.md` (approved by the PM), `PLAN.md` section 6.
 
@@ -86,10 +86,10 @@ Size letters as the plan uses them (S one ticket, M 3 to 6). Every step ends gre
 | **V3-4** | Run queue on the host (4D; what waits is Q13) | host | two store steps (the floor rises), a new cap (not `queue`), the start path, one field of `execution.start` and its waiting answer, restart, the kill switch's sweep | who may start by hand; the existing start check; `max_parallel` of Plans and runs | V3-2 (order only) | M | **high** |
 | **V3-5** | The queue on the Desktop: set the limit, see what waits and why, cancel; Giao and "Task" say they can wait, in the same release (4D.5). Not released before AC135 has passed. In full in 4E | Desktop | `src/`, `e2e/` | host code | V3-3, V3-4 | S to M | low |
 | **V3-6** | Transcript store on the host: filter, cap, retention, and the read V3-7 uses (4F) | host | runtime adapter, a store step for the index, files in the data folder, `HOST_FILES` (`host/runtime/claude/sandbox.rs:32`) | the event log; `task.*` answers and pushes | V3-4 (order only) | M | **high** |
-| **V3-7** | Read the transcript on the Việc detail page | Desktop | `src/`, `e2e/` | host code | V3-6 | S | low |
+| **V3-7** | Read the record of a lần chạy, and the switch (in full in 4G) | Desktop | `src/`, `e2e/` | host code | V3-6 | M | medium: untrusted text, and a switch that deletes |
 | **V3-8** | The one QA round of the phase (skill `real-app-check`) | QA | tests | product code, except fixes under their own tickets | all | S | |
 
-What can run at the same time: host steps run one at a time (V1 spec 3.3): V3-2, then V3-4, then V3-6. Desktop steps may run beside a host step: V3-1 beside V3-2; V3-3 beside V3-4; V3-5 beside V3-6. `security-reviewer` runs on V3-4 and V3-6.
+What can run at the same time: host steps run one at a time (V1 spec 3.3): V3-2, then V3-4, then V3-6. Desktop steps may run beside a host step: V3-1 beside V3-2; V3-3 beside V3-4; V3-5 beside V3-6. `security-reviewer` runs on V3-4, V3-6 and V3-7.
 
 This is seven build steps, more than the plan's "M" for V3. If the phase has to shrink, V3-6 and V3-7 are the part that can move to their own phase, since nothing else depends on them.
 
@@ -440,7 +440,7 @@ Their full criteria are written when the step starts.
 - **V3-4, run queue on the host.** Written in full in 4D.
 - **V3-5, queue on the Desktop.** Written in full in 4E.
 - **V3-6, transcript store.** Written in full in 4F, the read for V3-7 included.
-- **V3-7, transcript reading.** Proven Desktop only, on the Việc detail page; rendered as text; says when it was cut or removed by retention; the control of the switch and what a host without a fence means (4F).
+- **V3-7, transcript reading.** Written in full in 4G.
 - **V3-8, QA round.** Manual checks of every step on the real app; old Desktop with new host and the reverse; the host of the release before on the new store (it refuses it, AC129); kill switch with queued starts and the app closed; the result of AC135, which is measured before V3-5 is released.
 
 ## 4B. Step V3-2 in full: what each agent runs now (IKE-351), and the facts the Desktop lacks (IKE-349)
@@ -2099,7 +2099,7 @@ These hold as they are, because the mock has no `places` unless a test sets it: 
 
 ## 4F. Step V3-6 in full: the transcript store on the host
 
-Status: written 2026-12-24 (IKE-386, a child of IKE-370); questions answered (4F.8), designed (4F.9). R1 to R5a are built and pushed (R4: `340bb9c5`, R5a: `1ef41c32`, 2026-12-24); R5b is built, its two reviews and the push are open; nothing is stored before R5b is pushed. The criteria are written for the answers given; AC169, AC172, AC173, AC175, AC187 and AC194 were made exact by the design and its security review.
+Status: written 2026-12-24 (IKE-386, a child of IKE-370); questions answered (4F.8), designed (4F.9). R1 to R5a are built and pushed (R4: `340bb9c5`, R5a: `1ef41c32`, 2026-12-24), and so is R5b (`6a610cba`, 2026-12-24, Windows and Linux green): a host of that build or a later one keeps records. The criteria are written for the answers given; AC169, AC172, AC173, AC175, AC187 and AC194 were made exact by the design and its security review.
 
 ### 4F.1 Goal and stories
 
@@ -2653,7 +2653,7 @@ A criterion that speaks of the record, the read or the host's start has its one 
 - A token given to `monitor.secret_set` for a site, its monitor deleted and the host started again: still matched.
 - AC197 runs the switch at each of four moments of a start: before the row, after it, after the recorder is registered, after the first file.
 
-**What changes on the day R5b is pushed** (for the PM; before it the app stores nothing of this):
+**What changed when R5b was pushed** (2026-12-24, `6a610cba`; for the PM. Before it the app stored nothing of this):
 
 1. *From which runs:* every headless lần chạy that starts from then on: a Task run or Giao, a Plan proposal and its steps, workflow steps and fixes, approved sub-tasks. Not terminals, interactive runs or the bot's own calls. Older runs stay without a record.
 2. *What:* what the agent wrote, each tool call with its input, each result (over 4 KiB only its first and last 2 KiB), refused tools and how the run ended. Secrets that the host knows or recognises are removed before anything is written; the known limits are below. Not the prompt, the agent's thinking or pictures; but a file or an output that a tool read is a result, so its start and end are stored.
@@ -2698,6 +2698,549 @@ Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib <name>` with `red
 - `iketerm-host stop` of a 39-step build refuses a 40-step store when no host runs: that command asks for its own version, floor or not (`store.rs:3975`).
 
 Every criterion from AC166 to AC202 has one task above; AC201 and AC202 are manual.
+
+## 4G. Step V3-7 in full: reading the record, and the switch
+
+Status: written 2026-12-24 (IKE-388); questions answered the same day (4G.8), designed (4G.9), built the same day; AC234 is open (V3-8). Desktop only: no host change is needed (4G.9 weighs each point). The criteria are written for the answers given. The design changed two of them: AC223 begins with "Khi bật,", and AC225 says that the switch cannot be pressed while the answer is out (it read "is off", against AC227). UI words are proposals.
+
+### 4G.1 Goal and stories
+
+The owner reads what a headless lần chạy said and did, and turns the records of a host on or off. V3-6 is not released without this step (Q32).
+
+- As the owner, I can open the record of a lần chạy where I see the lần chạy, so that I can find out why it did what it did.
+- As the owner, I can watch a going lần chạy, so that I can stop it when it goes wrong.
+- As the owner, I can tell what is missing and why, so that I do not take a part for the whole.
+- As the owner, I can read a record without anything in it acting, so that an agent's words cannot do harm through my screen.
+- As the owner, I can turn records off on a host and know what that does and does not remove, so that I decide what is kept.
+
+### 4G.2 Today
+
+- The app has no screen or button for records. The forwards `host_transcript_get` and `host_transcript_keep` take a host id and refuse an older host with `host_too_old` before any frame (`src-tauri/src/pty_host.rs:802-808`, `:2523-2529`); `host_status.transcripts` says whether the host has them (`:1738`).
+- The entry and answer types are in `src-tauri/src/host_proto/transcripts.rs`; a page ends before 512 KiB, `next` says there is more now, and a going record is read on after its last `n` (4F.9).
+- The Việc page lists the lần chạy of its linked Lượt giao **and of their workflow and Plan steps** (`host/store/item_view.rs:11-15`, at most 100), with no task name and no fence mark (`src/lib/viec.ts:79-97`, `src/components/viec/ViecDetail.tsx:471-492`). It reads this machine only.
+- "Task" lists a Task's lần chạy with a fence mark (`src/components/HostTasksView.tsx:280-310`), for a picked host. It hides the Tasks of workflow and Plan steps (`src/lib/hostTasks.ts:14-15`).
+- A step in "Quy trình" and in a Plan has a Task id and no lần chạy id (`src/lib/workflows.ts:13`, `src/lib/tasks.ts:116`); "Quy trình" shows role and state (`src/components/WorkflowRunsView.tsx:187-193`).
+- A host's guards are set in the card "Sandbox và Desktop", which picks a host and holds the run limit (`src/components/SandboxGuard.tsx:216`, `:387`). "Nơi lưu token" offers "Thử lại" only while the key store is locked or tokens wait to move (`src/lib/secretStore.ts:72-74`).
+- The docs list `FR-H21` as having no screen (`docs/design/manifest.js:414`).
+
+Not checked: nothing was run; no `.check.ts` pin was opened.
+
+### 4G.3 Defaults the analyst took (not asked)
+
+- A record opens in a dialog over the screen it was opened from. Home is unchanged: its "Mở" leads to where the button is.
+- When it opens, the dialog reads the Task once (`task_get`, which takes a host, `src/lib/useHostTasks.ts:65`): its title, its lần chạy and whether each was fenced. So no host change is needed for a step, or for the Việc page, whose list has no fence mark (`src/lib/viec.ts:79-97`).
+- A going record is read every 3 s; Home reads every 10 s, too slow to watch an agent.
+- It is read from the start, page after page until there is no more (a record is at most 1 MiB, so three pages).
+- Tool inputs and results are folded; the agent's words are open.
+- The switch is a row of "Sandbox và Desktop", with that card's host picker.
+- The record has no prompt (4F.3); the dialog says so.
+
+### 4G.4 Acceptance criteria
+
+The check is one Playwright test on the mocked host unless a line names another.
+
+Opening:
+
+- **AC203.** A headless lần chạy has a button "Bản ghi" in the Việc page's "Lần chạy" and in the lần chạy of "Task". A terminal or interactive one has none.
+- **AC204.** A step of a Plan and of a lần chạy quy trình that has a Task has the button too; nothing is read before it is pressed. It opens the newest headless lần chạy; with several, the dialog offers "Lần {n}" for each; with none it reads "Bước này chưa có lần chạy có bản ghi".
+- **AC205.** The dialog names the Task's title, the lần chạy's number and the host. When the Task cannot be read it names the id and still shows the record.
+
+Entries:
+
+- **AC206.** Entries show in the order read: the agent's words; a call as the tool's name and one line of its input; its result under it (joined by `call`); "Bị từ chối: {tool}"; a gap; the end. A kind the app does not know reads "Mục app này chưa đọc được".
+- **AC207.** A call's input and result are folded and open to show the whole text that was kept. A result marked as an error reads "Lỗi". A call with no result reads "Chưa có kết quả" while the record goes, else "Bản ghi không có kết quả". A result with no call shows alone.
+- **AC208.** An entry with `left` shows its start, "Đã bỏ {size} ở giữa", then its end.
+- **AC209.** A sub-agent's entry is indented and marked "Tác tử phụ".
+- **AC210.** A gap reads by the table below. Check: a `.check.ts`.
+
+| Gap | Text |
+| --- | ---- |
+| `busy` | Thiếu {count} tin: agent nói nhanh hơn host kịp ghi |
+| `size` | Đã bỏ {count} mục ở giữa vì bản ghi đầy |
+| `long` | Một tin quá lớn không được lưu |
+| `picture` | {count} hình ảnh không được lưu |
+| none, or a word not known | Thiếu {count} mục, không rõ vì sao |
+
+- **AC211.** The end reads "Kết thúc: {outcome}" in the words the app uses for a lần chạy, with the exit code when it is not 0.
+- **AC212.** Every dialog says "`***` là chỗ bộ lọc đã xóa. Lời nhắc và suy nghĩ của agent không nằm trong bản ghi."
+
+A going and a long record:
+
+- **AC213.** A record of three pages shows every entry, with no button for more; one read is out at a time.
+- **AC214.** While the answer says `going`, and only then, one read every 3 s asks after the last `n`. It stops when the state changes, the dialog closes or the window is hidden, and goes on after the lần chạy has ended for as long as the state is `going`.
+- **AC215.** New entries scroll into view only when the reader was at the bottom; else a button "Có mục mới" goes there.
+
+States and reasons:
+
+- **AC216.** `going` reads "Đang ghi", `incomplete` "Bản ghi không đầy đủ: một phần không được ghi hoặc đã hỏng". `kept` adds nothing. A record with no entry reads "Chưa có gì được ghi". A state the app does not know reads "Trạng thái app này chưa biết" and is not read again.
+- **AC217.** `none` reads by the table below, an unknown word as "Không có bản ghi". Check: a `.check.ts`.
+
+| Reason | Text |
+| ------ | ---- |
+| `not_headless` | Chỉ lần chạy không có terminal mới có bản ghi |
+| `older` | Host chưa lưu bản ghi khi lần chạy này bắt đầu |
+| `off` | Lưu bản ghi đang tắt khi lần chạy này bắt đầu |
+| `runtime` | Loại agent này không đưa ra bản ghi |
+| `secrets_unread` | Host không đọc được kho khóa nên không lưu, để không ghi lộ khóa. Lần chạy này không lấy lại được. Cho các lần sau: xem "Nơi lưu token" trong Cài đặt › Agent, rồi khởi động lại host nếu vẫn vậy |
+| `write_failed` | Host không ghi được bản ghi (đĩa đầy, hoặc thư mục không ghi được) |
+| `removed` | Bản ghi đã bị xóa: quá 30 ngày, hết chỗ, đã tắt lưu, hoặc lần chạy quy trình đã bị xóa |
+
+- **AC218.** When a later read answers `none` or `not_found`, what was shown is cleared and the reason shows ("Lần chạy này không còn" for `not_found`).
+- **AC219.** A read that fails keeps what is shown, shows the host's words and a "Thử lại"; nothing is read again until it is pressed. A host that has not accepted this Desktop shows its words once.
+
+Text is data, and no proof:
+
+- **AC220.** An entry whose text, tool name, outcome or sub-agent mark holds an HTML tag, a Markdown link, an address, a colour sequence, a direction-override character and `$(…)` shows those characters as written, control and direction characters as visible codes. The dialog holds no link and no image.
+- **AC221.** Nothing from a record goes into a command's arguments, the app's storage, its log or a message outside the dialog. Check: a `.check.ts` scan of the new files.
+- **AC222.** Every record shows "Bản ghi là những gì host nhận từ agent, không phải bằng chứng." When the lần chạy ran unfenced it adds "Lần chạy này không có hàng rào: nó có thể đã sửa hoặc xóa bản ghi." When the app cannot read whether it was fenced, it adds nothing.
+
+The switch:
+
+- **AC223.** The card shows, for the host picked, "Lưu bản ghi lần chạy", on or off as the host answered, read when the card opens and the host changes. Under it: "Khi bật, lời của agent, lệnh công cụ và kết quả được lưu trên host này, tối đa 30 ngày và 200 MiB. Bí mật ikeTerm biết hoặc nhận ra được lọc; mã nguồn thì không."
+- **AC224.** On a host that does not fence now, the row adds "Host này không có hàng rào: một lần chạy có thể đọc, sửa, xóa mọi bản ghi trên host."
+- **AC225.** Turning it off first asks: "Tắt và xóa mọi bản ghi đang lưu trên {host}? Lần chạy đang đi cũng mất bản ghi. Bật lại không lấy lại được. Bản ghi riêng của Claude Code, kết quả cuối của lần chạy và bản sao lưu vẫn còn: nếu lộ khóa, hãy thay khóa ở nơi cấp.", answers "Không" and "Tắt và xóa". Enter, Esc and "Không" send nothing; confirmed, one `keep: false` goes and the switch cannot be pressed until the answer comes.
+- **AC226.** An answer with `left` shows "Đã tắt, nhưng chưa chắc mọi bản ghi đã bị xóa.", with no number; one without it reads "Đã tắt và xóa các bản ghi." While the switch is off, "Xóa lại" sends `keep: false` again, without a question.
+- **AC227.** Turning it on sends `keep: true` without a question. The switch always shows the `keep` last answered; a failed read or save shows the host's words and never an assumed value.
+
+Versions, hosts, words:
+
+- **AC228.** On a host without the cap no "Bản ghi" button shows, no read is sent, and the row is off with "Host này chưa lưu bản ghi. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới."
+- **AC229.** From "Task", "Quy trình" and the card, a remote host's id is sent. A host that is not connected shows the error; the Việc page reads this machine.
+- **AC230.** The first time this machine's host answers that it has records and keeps them, one notice shows: "ikeTerm giờ lưu bản ghi các lần chạy không có terminal trên máy này." with "Mở Cài đặt" and "Đã hiểu"; after either it does not come back.
+- **AC231.** The button, the folds, the switch and the question are reached and pressed with the keyboard alone; closing the dialog returns the focus to the button.
+- **AC232.** With the app in English every new text is English; the record's own text is not translated.
+- **AC233.** The step changes no file under `src-tauri/`. Check: `git diff --name-only` of the step's commits.
+- **AC234 (manual, QA round).** On the real app on macOS, Windows and Linux (`--model claude-haiku-5-5`): a record is read while its lần chạy goes; turning records off removes the files from the folder; on Windows the sentences of AC222 and AC224 show.
+
+### 4G.5 Cost and versions
+
+While a going record is open, one read every 3 s; nothing otherwise. Size M: more than the S of section 3, for the steps of AC204. No store or wire change.
+
+May change: `src/`, `e2e/`, `e2e-real/` (`session.ts`, `tasks.spec.ts`; `org.spec.ts` needs no change, 4G.9), the flow page and its FRD, `docs/design/` (the `NO_UI` row of `FR-H21` goes), `src/lib/en.ts`, and `.check.ts` pins on the commands of the screens touched (`agentBoard.check.ts`; `viecText.check.ts`, which already refuses links and raw HTML in the Việc page's files).
+
+### 4G.6 Out of scope
+
+Search, copy buttons, export or download; a record on Home; records from the Việc page of a remote host; showing which lần chạy have a record before opening; naming the step on a row of the Việc page's "Lần chạy" (the dialog names it); the size of what is kept; removing one record; bot and phone reading (V7); changing Claude Code's own record.
+
+### 4G.7 Risks
+
+| Risk | Control |
+| ---- | ------- |
+| An agent's words act in the app | plain text only (AC220), nothing leaves the dialog (AC221) |
+| A record is trusted as proof | said on every record (AC222) |
+| The owner thinks "off" erased a leaked secret | the question says it did not (AC225) |
+| The switch is on and nothing is recorded | `secrets_unread` says where to look (AC217) |
+| Reading a going record costs a busy laptop | 3 s, only while open and visible, only the new entries (AC214) |
+
+### 4G.8 Questions (answered)
+
+**Q33. Where can a record be opened?**
+- (a) Wherever you see the lần chạy: the Việc page, "Task", and each step of a Plan and of "Quy trình". **Recommended:** "Task" hides step runs, so a workflow with no Việc would be recorded and never readable.
+- (b) The Việc page and "Task" only. Smaller (AC204 drops). Steps are readable only when the work is attached to a Việc.
+- (c) The Việc page only. Smallest; this machine only, and only work attached to a Việc.
+
+**Q34. A lần chạy is still going: how do new entries arrive?**
+- (a) By themselves every 3 seconds while the record is open. **Recommended:** you can watch and stop it.
+- (b) Only when you press "Cập nhật". Nothing is read unasked (AC214 and AC215 change).
+
+**Q35. Records are on by default. How do you learn of it?**
+- (a) One notice after the update, with a way to Settings. **Recommended:** the app starts keeping your agents' output; you should not find out later.
+- (b) Only the row in Settings and the release notes (AC230 drops).
+
+**Answers (PM, 2026-12-24): (a) for Q33, Q34 and Q35.** They change no criterion.
+
+### 4G.9 Design of V3-7
+
+Written 2026-12-24 by reading the code at `6a610cba`. Nothing was run.
+
+**What the code says about the criteria**
+
+| Criterion | Found |
+| --------- | ----- |
+| AC203 | The Việc page has `mode` on each lần chạy (`viec.ts:87`). "Task" drops it: `ExecutionLine` (`hostTasks.ts:46`) gains it. A lần chạy with no `mode` is a terminal one (`tasks.ts:146`) |
+| AC204 | `ChainStep.task`, `Step.task` and `RunStep.task` are there. **`RunStep.task` is the Task of the stage's current round only, and the fixer of a fix loop is no step of the screen** (`workflows.ts:13`, `engine.rs:36`): see Known limits |
+| AC206, AC210, AC216, AC217 | A word this app does not know never reaches the page: the Tauri forward reads the answer into closed enums (`host_proto/transcripts.rs:7-91`), and a new word fails the whole answer as `no_host` with the parser's sentence (`host/client.rs:248`, `pty_host.rs:120`). Nothing false shows, the record is only unreadable. The page keeps its fallbacks, tested on the mock |
+| AC210, AC214 | A gap counts only what lies after the number asked for (`host/transcript.rs:374`), so a reader who watched a full record is never told that entries they still see are missing |
+| AC214 | `usePoll` does not fit: it goes on while the window is hidden, five times slower, and ticks on each focus (`tracking.ts:31-37`). `createPoller` (`viecPoll.ts:262`) does: one run at a time, the next after the end of the last, nothing while hidden |
+| AC219 | The two record commands reject with `{ code, message }`, `task_get` with a string. `asHostError` reads both; `String(e)` would show "[object Object]" |
+| AC219 | A host that does not answer is given up after 20 s with "no answer from the host" (`client.rs:221-235`); the link is not marked lost |
+| AC220 | `oneLine` (`home.ts:218`) and `cleanText` (`viecGive.ts:75`) take such characters away. Showing them needs a new function |
+| AC223 | The switch says what is set, not that records are made: on a host that cannot read its key store it is on and nothing is kept (`secrets_unread`). The sentence "được lưu trên host này" would then be false, so AC223 now begins with "Khi bật," |
+| AC225 | `confirmDialog` fits as it is: "Không" takes the focus, Esc and a click outside answer no |
+| AC228 | `host_status.transcripts` speaks of this machine only. `host_transcript_keep` with no `keep` answers for any host, and is refused as `host_too_old` before a frame |
+| AC229 | `core_for` connects a remote host that is not connected. A timed read must not do that |
+| AC230 | A toast has one button, leaves by itself, and is pushed out by the fifth one after it (`toast.ts:8-10`, `:34`) |
+| 4G.5 | `org.spec.ts:372-487` needs no change: the Bảng agent gains no call |
+
+**Where 4F does not fit the screen, and what it would cost**
+
+No host change is proposed. The screen says nothing false without one, and AC233 holds.
+
+| Point | Without a host change | Price of one, if wanted later |
+| ----- | --------------------- | ----------------------------- |
+| A step has no lần chạy id, the Việc page no fence mark | one `task_get` when the dialog opens | none needed |
+| The switch does not say that nothing is being kept | "Khi bật," in AC223; the row "Nơi lưu token" of the same card shows a locked key store; each record says `secrets_unread` | S: one optional field of the answer of `transcript.keep`, its test, both Rust reviews again |
+| A record with a word from a newer host fails whole | the dialog shows the error | S: `#[serde(other)]` on four enums. The step that adds a word has to bring it |
+| Fixers and earlier rounds of a fix loop are not on "Quy trình" | Known limits | S to M: `wfrun.get` lists the Tasks of every round, and the screen shows them |
+| `removed` does not say which cause | the sentence names all four, which is true | S and a store step. Not worth it |
+
+**Decisions**
+
+**D1. One dialog, `RunRecord`, held by the screen it opens from.** The Việc page, "Task" and "Quy trình" each keep `record: RecordAt | null` beside their other dialogs (`TaskReviewDialog`, `LinkDialog`) and render `<RunRecord …/>` last.
+
+| Option | Why not |
+| ------ | ------- |
+| A button component that owns its dialog | The row can go while the owner reads: a fix loop gives the step a new Task, a lost connection replaces the whole list of "Task". The dialog would switch to another record or vanish |
+| One dialog at the root of the app with a store | A third way to open a dialog, and one more place that could show it over the wrong screen |
+
+**D2. One pure lib, `src/lib/transcript.ts`, one hook file, `src/lib/useTranscript.ts`.** The lib has the types, the tolerant fill, the round of pages, the joining and the words, as `places.ts` has them for the queue. It takes `fetch` as an argument, so node runs the paging.
+
+**D3. Text is made safe once, in the fill.** `fillPage` puts every string an agent can choose (`text`, `tail`, `tool`, `outcome`) through `visible`. No component gets the raw text, so none can forget. The words of a refusal go through `visible` too, in the dialog and in the row of the switch, and stay a text child: a remote host chooses them, and a parser's sentence can quote a value.
+
+| Option | Why not |
+| ------ | ------- |
+| `visible` where a text is drawn | Eight places, and the ninth forgets it |
+| Codes as spans in another colour | One element for each character: 1 MiB of colour sequences would be a hundred thousand elements. An agent can type `⟨U+202E⟩` itself, but that text does nothing |
+
+**D4. A long record is plain rows, with what is folded not in the page.**
+
+| Option | |
+| ------ | - |
+| (a) Memoised rows, only added to; the body of a fold is made when it is opened **(chosen)** | A record is at most 1 MiB and three pages. A measured run of 5 tool calls was about 20 KB (4F.2), so a full record is some hundreds of rows |
+| (b) A list that draws only the visible rows | A new dependency or much code; the rows are of unequal height, and finding and selecting text break |
+| (c) The newest rows and a button for more | Against AC213 |
+
+A record made of the smallest entries has about 14,000 rows. It must open and stay usable, and is tested by structure, not by the clock. If it is slow in the Dev app, the row gets `[content-visibility:auto]` and `[contain-intrinsic-size:auto_2rem]`: that is the whole change. It is not used from the start, because `src/` uses it nowhere and it makes the height of the list a guess, which AC215 needs.
+
+**D5. The dialog learns the lần chạy and the fence from `task_get`, at the same time as it reads the record.** Opened from a lần chạy, both go out together. Opened from a step, the record waits for `task_get`. A failed `task_get` is shown only where nothing can be read without it (a step); else the title is the Task's id, and only the record's own error shows (AC219: once).
+
+**D6. Whether a host has records is asked with `host_transcript_keep`, for this machine as for a remote one.** Once for each screen, host and connection. One way for all hosts, and a host that refuses this Desktop is told apart from one without the cap: its button stays and the dialog shows the host's words. *Dropped:* `host_status` for this machine and the question for the others: two ways to one answer. The question reads the setting, never a record, so AC204 and AC228 hold. Only the notice looks at `host_status.transcripts` first: the app reads that status anyway, and an old host then gets no call at each start.
+
+**D7. A timed read never connects a host.** For a remote host each timed round asks `hosts_connected` first, as `useHome.ts:79` does. A host that is not there ends the reading with "{name}: chưa nối". Opening the dialog and "Thử lại" are presses and may connect.
+
+**D8. The notice is a card of its own beside the update card**, `RecordsNotice`, given to `Toaster` as its child.
+
+| Option | Why not |
+| ------ | ------- |
+| A toast | It has one button, leaves by itself and can be pushed out: a second button, a life without end and a rule for the limit would go into the shared file for one use |
+| `confirmDialog` | It takes the focus at the start of the app, while the owner types into a terminal; Enter would answer it unread |
+
+It is remembered in `localStorage` as `iketerm.recordsTold`, like `iketerm.viecSeen`, for this Desktop and not for each host: the notice speaks of this machine.
+
+| Case | What happens |
+| ---- | ------------ |
+| This machine's host is down or too old, or refuses this Desktop | no notice, nothing remembered; asked again when the host has changed (`hostEpoch`) or the app starts |
+| The switch is off | the same. When the owner turns it on or off in the card, that counts as told: they know |
+| No headless lần chạy yet, a new install included | **it shows.** AC230 asks only whether the host keeps records. Waiting for the first one would tell the owner after something was kept, and needs one more read |
+| The owner closes the app without pressing | it shows again next time |
+
+**D9. The row of the switch stands by itself.** It shows also when `sandbox_get` failed, unlike the row of the limit: the owner must be able to turn records off on a host whose fence cannot be read. The price is that a host that is down shows its words twice in the card.
+
+**Contract: `src/lib/transcript.ts`** (pure; imports `Tr`, `oneLine` of `./home.ts`, `OUTCOME` of `./hostTasks.ts`, `asHostError` of `./viec.ts`, types)
+
+```ts
+export type TranscriptEntry = {
+  n: number; at: string;
+  /** text, call, result, denied, gap, end; any other word is a kind this app does not know. */
+  kind: string;
+  /** Said by a sub-agent. The id itself is not shown. */
+  sub?: string;
+  text?: string; left?: number; tail?: string; tool?: string; call?: string;
+  error?: true; why?: string; count?: number; outcome?: string; exitCode?: number;
+};
+export type TranscriptPage = { state: string; reason?: string; entries: TranscriptEntry[]; next?: number };
+export type Row = { entry: TranscriptEntry; result?: TranscriptEntry };
+
+/** Control, format and line-separator characters as `⟨U+001B⟩`; a line break (`\r\n` too), a tab and the two joiners U+200C and U+200D stay. */
+export function visible(text: string): string;
+/** The answer of host_transcript_get, every agent's string through `visible`. An entry whose `n` is no number above `after` and the one before is dropped. No `state`: throws a HostError. */
+export function fillPage(answer: unknown, after: number): TranscriptPage;
+/** One round: pages from `after` until there is no `next`. `take` gets each page. `live` is asked before each call and before each `take`: false ends the round.
+ *  A `next` that does not go up, or a ninth page, throws a HostError with the words of a record that cannot be read. */
+export function readRound(o: { fetch: (after: number) => Promise<unknown>; after: number; take: (p: TranscriptPage) => void; live: () => boolean }): Promise<void>;
+/** A result goes under the first call with its `call` id that has none; else it is a row of its own. The order of the calls is the order read. */
+export function rowsOf(entries: TranscriptEntry[]): Row[];
+/** One line of a text, made from its first 500 characters. */
+export function firstLine(text: string | undefined): string;
+/** The headless ones, newest first. */
+export function recorded(executions: Pick<Execution, "id" | "attempt" | "mode" | "fenced">[]): typeof executions;
+export function stateWord(tr: Tr, state: string): string;   // AC216; "" for kept and none
+export function reasonWord(tr: Tr, reason?: string): string; // AC217
+export function gapWord(tr: Tr, e: TranscriptEntry): string; // AC210
+export function endWord(tr: Tr, e: TranscriptEntry): string; // AC211
+```
+
+- `visible` covers `\p{Cc}`, `\p{Cf}`, `\p{Default_Ignorable_Code_Point}`, U+2800, U+2028 and U+2029; the two joiners and U+FE0F stay. `cleanText`'s list misses U+061C and the tag characters.
+- The words are looked up in a `Map`, as in `places.ts:70`: a word of the host is never a property name.
+- `endWord` uses the words of "Task" (`OUTCOME` of `hostTasks.ts:57`, now exported): "Kết thúc: hỏng · mã thoát 1". `STATE_WORD` of the Việc page imports through `@/` and does not run under node. An outcome not in the table shows as text.
+- Sizes: `sizeText` of `preview.ts:129`, used by the component.
+
+**Contract: `src/lib/useTranscript.ts`** (the only new file that calls the host for a record; no storage, no log)
+
+```ts
+/** The setting of a host; sends no `keep` key. */
+export function readKeep(hostId: string): Promise<{ keep: boolean }>;
+/** Sets it. The only place in `src/` that sends `keep`. */
+export function writeKeep(hostId: string, keep: boolean): Promise<{ keep: boolean; left: boolean }>;
+
+/** Whether this host has records (the cap, on or off). One `host_transcript_keep { hostId? }` for each host and `stamp`, only while `on`. False before the answer, for host_too_old and for no_host;
+ *  any other refusal is true. While `on` is false the last answer of this host stays. */
+export function useHasRecords(hostId: string, on: boolean, stamp: number): boolean;
+
+/** The Task of the dialog, read once (`task_get`). */
+export function useRecordTask(hostId: string, task: string): { task: Task | null; executions: Execution[]; error: string | null; done: boolean; retry: () => void };
+
+export type Reading = {
+  /** Null before the first answer. */
+  state: string | null; reason?: string; entries: TranscriptEntry[];
+  /** The host's words; nothing is read until `retry`. */
+  error: string | null;
+};
+/** Reads the record of one lần chạy; `execution` null reads nothing. Key the component by the execution. */
+export function useTranscript(at: { hostId: string; hostName: string; execution: string | null }): Reading & { retry: () => void };
+```
+
+- An answer of either whose `keep` is no boolean is an error, never a value. Two calls of `readKeep` are two reads: they share no call that is out.
+- `useTranscript` is one `createPoller({ every: 3000, run })`; `run` is one `readRound` after the `n` of the last entry held. Its `live` is: not stopped, and the window is visible. It does not look at `flags.stale`: entries are only added, and an answer that a `show` overtook is still right.
+- A reading holds at most 50,000 entries; one more ends it as a record that cannot be read (a hostile host could else answer `going` with new entries for ever and freeze the page). What is shown stays.
+- A failed first round does not count as the first round: after "Thử lại" the pages move no reader.
+- A round that ends with another state than `going` stops the poller. So does an error: `retry` starts a new one, which goes on after the last `n`.
+- Each call goes through `createFlights`, keyed by host, execution and `after`: StrictMode's second effect, or a dialog closed and opened at once, share the call that is out.
+- `none` and `not_found` clear the entries. `not_found` reads "Lần chạy này không còn" and is no error.
+- Hidden: the timer is cleared, and a round of several pages ends after the page that is out. Shown again: it reads at once.
+
+**Contract: `src/components/RunRecord.tsx`**
+
+```ts
+export type RecordAt = { hostId: string; hostName: string; task: string; /** None: the newest headless one of the Task (a step). */ execution?: string; back: HTMLElement | null };
+export function RunRecord(p: RecordAt & { onClose: () => void }): JSX.Element;
+/** The button "Bản ghi" of a row; `what` names the row for a screen reader ("Lần 2", the step's title, the Role). */
+export function RecordButton(p: { what: string; id: string; onOpen: (el: HTMLElement) => void }): JSX.Element;
+```
+
+The shared `Dialog`, `max-h-[90vh] sm:max-w-3xl`, with `focusBack(back)`. Only the dialog scrolls; the folds have no scroll of their own.
+
+| Test id | What |
+| ------- | ---- |
+| `run-record` | the dialog. Title "Bản ghi · {title}" (`oneLine(visible(title))`, else the Task's id). Under it "Lần {n} · {host}", or only the host where the picker names the run |
+| `run-record-pick` | `PickSelect` with "Lần {n}", only with two or more headless lần chạy; another choice is a new reading (`key`) |
+| `run-record-state` | "Đang đọc…" before the first answer, then the word of AC216 |
+| `run-record-note` | the sentences of AC212 and AC222, on every record and every state |
+| `run-record-unfenced` | a warning `Alert`, when `fenced === false` of this lần chạy |
+| `run-record-row` | one `li`, with `data-kind`; indented with "Tác tử phụ" when `sub` is there |
+| `run-record-none` | the reason, "Lần chạy này không còn", "Bước này chưa có lần chạy có bản ghi", or "Chưa có gì được ghi" |
+| `run-record-error` | `role="alert"`: the host's words and "Thử lại" |
+| `run-record-new` | "Có mục mới", in the footer beside "Đóng" |
+| `run-record-{id}` | the button of a row, `id` being the lần chạy's or the step's Task |
+
+- A call row: a fold with the tool and `firstLine` of the input; under it a fold with `firstLine` of the result, "Lỗi" in the state colour when it is one, and the text of AC207 when there is none. A closed fold is one plain `Button` with `aria-expanded`; its body, a `CodeBlock`, is made when it is opened. Not `Collapsible`: a full record would mount thousands of them for nothing.
+- The agent's words: a paragraph, `whitespace-pre-wrap` and `break-words`. `left` stands between the two parts as its own line. No Markdown, no link, no `title` or `aria-label` made of a record's text.
+- The tool name and a first line stand in `<bdi>`, so letters written right to left cannot move the words beside them.
+- A row is `memo` over its two entries: a new page draws only the new rows, and the call whose result came.
+- At the bottom: within 48 px of the end of the dialog's scroll box. The first round never moves the reader and never shows "Có mục mới". Pressing it goes to the end and takes it away; so does scrolling there.
+
+**Contract: the three screens**
+
+| Screen | Change |
+| ------ | ------ |
+| `ViecDetail.tsx` | `useHasRecords(LOCAL_HOST, caps === "ready", useGen())`. The button on a lần chạy with `mode === "headless"` (`:477`), and on a step of a Plan with a `task` (`:503`). The lần chạy quy trình there show stages without steps: no button |
+| `HostTasksView.tsx` | `useHasRecords(w.hostId, w.connected, epoch)`. The button on a headless lần chạy (`:284`) and on a step of `PlanCard`, which gains `onRecord?: (task: string, el: HTMLElement) => void`, absent on a host without records |
+| `WorkflowRunsView.tsx` | `useHasRecords(run?.hostId ?? LOCAL_HOST, that host is connected, epoch)`, above the early returns. The button on a step with a `task` (`:188`) |
+| `hostTasks.ts` | `ExecutionLine` gains `mode?`; `OUTCOME` is exported |
+
+**Contract: Settings** (`src/components/settings/RecordKeepRow.tsx`)
+
+`export function RecordKeepRow({ hostId, hostName, unfenced }: { hostId: string; hostName: string; unfenced: boolean })`, in `SandboxCard` after the row of the limit, keyed by the host, always there. `unfenced` is `answered === hostId && !!why`, so a fence that was not read adds nothing.
+
+| Test id | What |
+| ------- | ---- |
+| `record-keep` | the `Switch`: the `keep` last answered; disabled on a host without the cap and while a call is out. Before the first answer there is none ("Đang đọc…" stands there): an off switch would be an assumed value (AC227) |
+| `record-keep-open` | the sentence of AC224 |
+| `record-keep-said` | `role="status"`: a sentence of AC226, only after an "off" of this visit |
+| `record-keep-again` | "Xóa lại", while `keep` is false |
+| `record-keep-error` | `role="alert"`: the host's words; after a failed first read "Thử lại" beside them, which only reads |
+
+- It reads with `readKeep` and writes with `writeKeep(hostId, true)` or `writeKeep(hostId, false)`, always a literal. They are two functions, so neither can turn into the other by a missing value.
+- After a refused or unanswered write the setting is read once more, and the error stays: the host may have done it.
+- Every button is `type="button"`: the Settings page is one `<form>`. After the answer the focus goes back to the switch if the press took it from there.
+- An answered **write** for this machine, on or off, calls `markRecordsTold()`: who pressed the switch knows, and after an "off" the notice would be false. The row's first reading never does: opening the card before the notice showed must not use it up.
+
+**Contract: the notice** (`src/components/RecordsNotice.tsx`)
+
+`export function RecordsNotice({ ask, epoch, onOpen }: { ask: boolean; epoch: number; onOpen: () => void })` and `export function markRecordsTold(): void`.
+
+- `App.tsx`: the read of `host_status` that is there (`:1146`) also keeps `s.transcripts === true`; `<Toaster><RecordsNotice ask={…} epoch={hostEpoch} onOpen={() => openSettings("agent")} /></Toaster>`. `HostStatus` in `types.ts` gains `transcripts?: boolean | null`; `Toaster` draws its children under `UpdateCard`.
+- Not told and `ask`: one `readKeep` for each `epoch`, not for each focus. `keep: true` shows the card, `data-testid="records-notice"`, `role="status"`, a `Floating` like the update card. A failed read shows nothing. When the answer arrives the flag is read again: told in the meantime, the card does not show.
+- Under the sentence of AC230 one quiet line, "Cài đặt › Agent › Lưu bản ghi lần chạy": the section is long, and "Mở Cài đặt" opens it at its start.
+- It takes no focus. "Mở Cài đặt" and "Đã hiểu" both remember it.
+
+**English** (`en.ts`), new keys. The engineer checks each against the file first; "Đang đọc…", "Thử lại", "Lỗi", "Không", "Đóng", "Máy này", "Lần {n}", "{name}: chưa nối", "xong", "hỏng", "đã hủy" and "chạm giới hạn" are there.
+
+| Vietnamese | English |
+| ---------- | ------- |
+| Bản ghi | Record |
+| Bản ghi · {title} | Record · {title} |
+| Bước này chưa có lần chạy có bản ghi | This step has no run with a record yet |
+| Bị từ chối: {tool} | Refused: {tool} |
+| Mục app này chưa đọc được | An entry this app cannot read yet |
+| Chưa có kết quả | No result yet |
+| Bản ghi không có kết quả | The record has no result |
+| Đã bỏ {size} ở giữa | {size} left out in the middle |
+| Tác tử phụ | Sub-agent |
+| Thiếu {count} tin: agent nói nhanh hơn host kịp ghi | {count} messages are missing: the agent spoke faster than the host could write |
+| Đã bỏ {count} mục ở giữa vì bản ghi đầy | {count} entries in the middle were left out because the record is full |
+| Một tin quá lớn không được lưu | One message was too large to keep |
+| {count} hình ảnh không được lưu | {count} pictures were not kept |
+| Thiếu {count} mục, không rõ vì sao | {count} entries are missing, cause unknown |
+| Kết thúc: {outcome} | Ended: {outcome} |
+| mã thoát {code} | exit code {code} |
+| `***` là chỗ bộ lọc đã xóa. Lời nhắc và suy nghĩ của agent không nằm trong bản ghi. | `***` is where the filter removed something. The prompt and the agent's thinking are not in the record. |
+| Bản ghi là những gì host nhận từ agent, không phải bằng chứng. | The record is what the host received from the agent. It is not proof. |
+| Lần chạy này không có hàng rào: nó có thể đã sửa hoặc xóa bản ghi. | This run had no fence: it may have changed or removed the record. |
+| Có mục mới | New entries |
+| Đang ghi | Recording |
+| Bản ghi không đầy đủ: một phần không được ghi hoặc đã hỏng | Incomplete record: a part was not written or is damaged |
+| Chưa có gì được ghi | Nothing recorded yet |
+| Trạng thái app này chưa biết | A state this app does not know |
+| Không có bản ghi | No record |
+| Chỉ lần chạy không có terminal mới có bản ghi | Only a run without a terminal has a record |
+| Host chưa lưu bản ghi khi lần chạy này bắt đầu | The host did not keep records when this run started |
+| Lưu bản ghi đang tắt khi lần chạy này bắt đầu | Keeping records was off when this run started |
+| Loại agent này không đưa ra bản ghi | This kind of agent gives no record |
+| Host không đọc được kho khóa nên không lưu, … (AC217) | The host could not read the key store, so it kept nothing, to avoid writing a key. This run's record cannot be recovered. For later runs: see "Token storage" in Settings › Agent, then restart the host if it stays so |
+| Host không ghi được bản ghi (đĩa đầy, hoặc thư mục không ghi được) | The host could not write the record (the disk is full, or the folder cannot be written) |
+| Bản ghi đã bị xóa: quá 30 ngày, hết chỗ, đã tắt lưu, hoặc lần chạy quy trình đã bị xóa | The record was removed: over 30 days old, no room left, records turned off, or its workflow run deleted |
+| Lần chạy này không còn | This run is gone |
+| Host gửi một bản ghi app này không đọc được | The host sent a record this app cannot read |
+| Lưu bản ghi lần chạy | Keep records of runs |
+| Khi bật, lời của agent, … (AC223) | When on, the agent's words, tool commands and results are kept on this host, at most 30 days and 200 MiB. Secrets that ikeTerm knows or recognises are filtered out; source code is not. |
+| Host này không có hàng rào: một lần chạy có thể đọc, sửa, xóa mọi bản ghi trên host. | This host has no fence: a run can read, change and remove every record on it. |
+| Tắt và xóa mọi bản ghi đang lưu trên {host}? … (AC225) | Turn off and remove every record kept on {host}? Runs that are going lose theirs too. Turning it on again brings nothing back. Claude Code's own record, the final result of a run and backups stay: if a key leaked, replace it where it was issued. |
+| Tắt và xóa | Turn off and remove |
+| Đã tắt, nhưng chưa chắc mọi bản ghi đã bị xóa. | Turned off, but not every record is sure to be removed. |
+| Đã tắt và xóa các bản ghi. | Turned off, and the records were removed. |
+| Xóa lại | Remove again |
+| Host này chưa lưu bản ghi. Dừng các terminal của nó rồi mở lại ikeTerm để dùng host mới. | This host keeps no records yet. Stop its terminals and open ikeTerm again to use the new host. |
+| ikeTerm giờ lưu bản ghi các lần chạy không có terminal trên máy này. | ikeTerm now keeps a record of the runs without a terminal on this machine. |
+| Cài đặt › Agent › Lưu bản ghi lần chạy | Settings › Agent › Keep records of runs |
+| Mở Cài đặt | Open Settings |
+| Đã hiểu | Got it |
+
+"Token storage" is the name `en.ts` already has for "Nơi lưu token" (`:2993`).
+
+**Contract: the mock (`e2e/mock.ts`)**
+
+```ts
+/** V3-7: the records of each host, "local" or a host id. No entry: a host without the cap, as every test before V3-7. */
+records?: Record<string, {
+  keep?: boolean; // absent: true
+  left?: number;  // what "off" answers beside `keep`
+  error?: { code: string; message: string }; // how both commands refuse
+  runs?: Record<string, { state: string; reason?: string; entries?: any[]; page?: number }>; // by lần chạy; `page`: entries on a page
+}>;
+```
+
+| Command | Answer |
+| ------- | ------ |
+| `host_transcript_get` | a copy of the entries with `n` above `after`, at most `page`, `next` when there are more; `none` has no entries. Unknown lần chạy: `not_found` "không có lần chạy này" |
+| `host_transcript_keep` | no `keep`: the setting. `true`: sets it. `false`: sets it, turns every run to `none`, `removed`, and answers `left` when the entry has one. Any other value throws `invalid_args` |
+| Both | `no_host` while `hostDown` (this machine), `host_too_old` with no entry or with `hostOld`. Slow and unanswered calls use `hostFault` |
+| `host_status` | `transcripts`: whether `local` has an entry; as the other caps, null under `hostDown` and false under `hostOld` |
+
+**Races, and what holds each**
+
+| Race | What holds it |
+| ---- | ------------- |
+| The dialog is closed, or another lần chạy picked, while a page is out | the poller is stopped and `live` is false: the answer is dropped |
+| Records are turned off while one is read | the next answer is `none`, `removed`: the entries are cleared (AC218) |
+| The run ends between two reads | the state stays `going` until the host has written the end, up to about 45 s; the reading goes on until then |
+| A step gets a new Task, or the list is replaced, under an open dialog | D1: the dialog keeps what it was opened with |
+| A remote host drops while a record is open | D7: the next round finds it gone and says so; what was read stays |
+| The card changes host while "off" is out | the row is keyed by the host: the answer is dropped, and the next visit reads the setting. "Xóa lại" is there while it is off |
+| Another Desktop changes the setting | the row shows it at the next opening of the card |
+| Two hosts with the same lần chạy or Task id | the reading, the flights and the title carry the host |
+
+**Tests that pin today's behaviour**
+
+| Where | Change |
+| ----- | ------ |
+| `src/lib/viecText.check.ts:94` | `RunRecord.tsx`, `useTranscript.ts` and `RecordsNotice.tsx` join the scan with the markup rules |
+| `src/lib/workflowUses.check.ts:531` | `ViecDetail.tsx` is a "mount" file: it may import the dialog and the hook but not call the host itself. Run the check |
+| `package.json:14` | `transcript.check.ts` in `check` |
+| `e2e/board.ts:147`, `:167` | `FAMILY` gains `transcript`, and nothing joins `BOARD_READS`: the board and its dialogs read no record |
+| `e2e/capture-design-host.spec.ts:20`, `capture-design-automatic-stop.spec.ts`, `capture-design-settings.spec.ts` (its `settings.agent*` and `settings.terminal-images` frames show the card) | `records: { local: {} }` and `iketerm.recordsTold` set: otherwise each frame of the card shows the row of an old host, or the notice in its corner |
+| `e2e-real/session.ts:113` | `openApp` sets `iketerm.recordsTold` and presses "Đã hiểu" where the card already shows. The real host has the cap, so the card would lie over the corner of the window in every spec |
+
+These hold: `hostTasks.check.ts:76-95` picks fields by name; `home.check.ts` and `agentBoard.check.ts` scan files this step does not touch; the mock has no `records` unless a test sets it.
+
+**Tasks**
+
+**D0. Draft.** Owner: the EM, before the build; nobody waits for an approval. Tier: standard. Security flag: no. Files: `docs/ui-sandbox/2026-12-24-run-record.html` and its line in `docs/ui-sandbox/README.md`. It shows, in the tokens of the design system: a finished record with each kind of entry, an open and a closed fold, a sub-agent and each gap; a going one with "Có mục mới"; `none` with the longest reason; an unfenced one; the error with "Thử lại"; the picker; the rows of the three screens with the button; the row of the switch on, off with "Xóa lại", unfenced, and on an old host; the question; the notice beside the update card; the dialog at 700 px.
+
+**F1. The Desktop.** Owner `frontend-engineer`. Tier: critical (untrusted text, and a switch that deletes on a remote host). Security flag: **yes**. Covers AC203 to AC233.
+
+- Files: `src/lib/transcript.ts` and `transcript.check.ts` (new), `src/lib/useTranscript.ts` (new), `hostTasks.ts`, `hostTasks.check.ts`, `viecText.check.ts`, `en.ts`; `src/types.ts`; `src/App.tsx`; `src/components/RunRecord.tsx`, `RecordsNotice.tsx`, `settings/RecordKeepRow.tsx` (new), `Toaster.tsx`, `SandboxGuard.tsx`, `HostTasksView.tsx`, `WorkflowRunsView.tsx`, `viec/ViecDetail.tsx`; `package.json`.
+- Order: `transcript.ts` with its check (commit 1); then the hook, the dialog, the three screens, the switch and the notice (commit 2).
+- `transcript.check.ts`: the two tables of AC210 and AC217, each row and an unknown word; AC211 with 0, 1 and no exit code; AC216; `visible` with a colour sequence, U+202E, U+2066, U+061C, U+200B, a tag character, NUL, `\r\n`, a lone `\r`, a tab, an emoji with a joiner; `fillPage` puts all four strings through it, drops an `n` that does not go up and keeps an unknown kind; `readRound` with three pages, one call at a time, a `next` that stands still, nine pages, `live` false between two pages and before `take`; `rowsOf` with parallel calls, two results for one call, a result with no call; a sentence with no line in `en.ts` fails.
+- The scan of AC221, in the same file, over `RunRecord.tsx`, `useTranscript.ts` and `transcript.ts`: no `console`, `localStorage`, `sessionStorage`, `clipboard`, `toast`, `confirmDialog`, `document.title`, event dispatch or `emit`. `invoke` stands only in `useTranscript.ts`, with the literals `task_get`, `host_transcript_get`, `host_transcript_keep` and `hosts_connected`. A `keep` key goes out only in `writeKeep`; `writeKeep` is named only there and in `RecordKeepRow.tsx`, over all of `src/`. A self-test for each rule.
+- Checks: `npx tsc --noEmit`; the checks of `transcript`, `hostTasks`, `viecText`, `workflowUses`, `agentBoard`, `home`, `i18n`; prettier through `rtk proxy`; `npm run lint`.
+
+**Q1. Mock, tests, frames, the real test.** Owner `qa-engineer`, at the same time as F1, from the contracts above. Tier: standard. Security flag: no, mock data only; no real secret in a fixture.
+
+- Files: `e2e/mock.ts`, `board.ts`, `run-record.spec.ts` (new), `capture-design-host.spec.ts`, `capture-design-agents-host.spec.ts`, `capture-design-automatic-stop.spec.ts`, `capture-design-settings.spec.ts`; `e2e-real/session.ts`, `e2e-real/tasks.spec.ts`.
+- The mock and `board.ts` come first: green on today's app (commit 1).
+- Beyond the obvious: AC204, no `task_get` and no `host_transcript_get` before the press, and a step whose Task changes under the open dialog; AC213, the second call only after the first answer; AC214 with the clock of the test, hidden and shown again, ended by `kept`, and 30 s after closing with no call; AC215, the first round of a long record moves nothing; AC218 with `none` and with `not_found`; AC219, an error on the second page keeps the first and "Thử lại" asks after its last `n`; AC220, the dialog holds no `a`, `img` or `iframe` and `window` got no new property; AC225, Enter right after the question opens; AC226, "Xóa lại" asks nothing; AC227, a write that never answers; AC229, a remote host that drops while a record is open: no `host_transcript_get` after `hosts_connected` leaves it out; AC230, each case of the table in D8, and pressing "Mở Cài đặt"; AC231 from the button to a fold and back; AC232, "[object Object]" nowhere and a Vietnamese text of the record unchanged.
+- The long record: 14,000 entries on three pages. All rows are there, no body of a closed fold is in the page, and a tick that brings one entry adds one `li` and removes none (a `MutationObserver`).
+- The real test, one, in `e2e-real/tasks.spec.ts`: "a run without a terminal can be read in Task, and turning records off empties the folder". The fake runtime says a text, a call, its result and the end (the `said` lines of 4F.9); the Task is opened in "Task", "Bản ghi" shows the text and the tool; "Tắt và xóa" in the card; `transcripts` in the data folder holds no `ex-…` file and the record reads as removed. On a Mac whose key store cannot be read the first read is `secrets_unread`: there the test asks for that sentence, and says so in its output. It needs a debug build and a `HOME` of its own; back up `~/.iketerm-dev` first.
+- Checks: `npx playwright test e2e/run-record.spec.ts --workers=1`, the same for `e2e/places.spec.ts`, `e2e/secret-store.spec.ts` and `e2e/viec-board.spec.ts` (they share the card, "Task" and the Việc page), and the tests of `e2e/home.spec.ts` that list every call to a remote host (`:2105`, `:2251`, `:2285`), since three screens now ask the setting once when they open; `git diff --name-only` for AC233.
+
+**S1. Security review.** Owner `security-reviewer`, commit 2, before the push. Tier: critical. Commit 1 has no flag: mock data, and a pure lib that sends nothing. To look at:
+
+| Part | What must hold |
+| ---- | -------------- |
+| Text of a run | every string of an entry an agent can choose passes `visible` and is a JSX text child; no attribute, key, link, Markdown or window is made from it; right-to-left letters stay in their own part of the line |
+| Where it can go | not into arguments, storage, the log, the clipboard, a toast, a question or the window title; an error of the host shows inside the dialog and the row only, through `visible` (a parser's sentence can quote a value) |
+| A remote host that answers badly | pages without end, numbers that stand still, words not known: the reading ends with an error and does not hang the page |
+| The switch | goes to the host the row was drawn for; `keep` goes only as a literal of the pressed control; Enter and Esc never turn off; the host's name in the question is one line; never shown as off before the host said so |
+| Connections | a timed read connects no host |
+| What the owner is told | "không phải bằng chứng" on every record; the sentence of the fence only when it was read, and its absence never drawn as "fenced"; nothing promises that a leaked secret is gone |
+
+**C1. Code review.** Owner `code-reviewer`, both commits. Tier: critical. Security flag: no, read-only.
+
+**E1. Flows, FRD, frames.** Owner: the EM, in commit 2 or right after it, before the push. Tier: mechanical. Security flag: no.
+
+- `docs/agents-view.html`: the next free number for "Đọc bản ghi của một lần chạy"; the flows of the Việc page, "Task" and "Quy trình" name the button.
+- `docs/frd/08-host.md`: line 34 and FR-H21 lose "chưa có màn hình"; the dialog, the row and the notice are named with their tests.
+- `docs/design/manifest.js:414`: the `NO_UI` row of FR-H21 goes; frames `agents.record.done`, `agents.record.going`, `host.records` and `host.records.off-confirm` stand for it. Captured again: every frame of the card "Sandbox và Desktop". Then the generators and both `--check` runs (skill `docs-sync`).
+- `HANDOFF.md` last.
+
+**Order.** D0, then F1 and Q1 together. While F1 edits `src/`, Q1 runs no Playwright (Vite reloads the page under the test). S1 and C1 when both are done. E1 last.
+
+**Commits.** One, released together with V3-6 (Q32). Two were planned, but the check of the pure lib scans the hook, the dialog and the row, and `en.ts` may hold no unused line. **No release before AC234 has passed.**
+
+**Each criterion, its task and its check**
+
+| Criteria | Task | Check |
+| -------- | ---- | ----- |
+| AC203 to AC209, AC212 to AC215, AC218 to AC220 | F1 | `run-record.spec.ts`, one test each |
+| AC210, AC211, AC216, AC217 | F1 | `transcript.check.ts`; one line of each on the page in `run-record.spec.ts` |
+| AC221 | F1 | the scan in `transcript.check.ts`, and `viecText.check.ts` |
+| AC222 to AC231 | F1 | `run-record.spec.ts`, one test each |
+| AC232 | F1 | `transcript.check.ts` and `i18n.check.ts` (every sentence has its line), one English test in `run-record.spec.ts` |
+| AC233 | Q1 | `git diff --name-only` of the two commits |
+| AC234 | QA round (V3-8) | by hand; part of it is the real test above. Also there: a full record in the web view of each system |
+
+**Known limits**
+
+- **A fix loop is only partly readable from "Quy trình".** The button of a step opens its Task of the current round. The records of earlier rounds and of the fixer are on the host, and open from the Việc page when the lần chạy quy trình belongs to a Việc; without a Việc nothing in the app opens them. The price of closing it is in the table above. *Not done:* a search through `task_list` for the Tasks of the run. It answers the newest 200 of all Tasks, so on a busy host it would leave rounds out without saying so.
+- The dialog of a step shows the lần chạy there were when it opened. A retry shows after opening it again.
+- What a host keeps nothing for is said on the record, not beside the switch (above).
+- A record is watched up to 3 s late, and up to 20 s where the host does not answer; then it says so and waits for "Thử lại".
+- The button shows after the host has answered once. A host that did not answer in time has none until the screen is opened again.
+- A `transcripts.set` line in the timeline keeps the general form of a line it does not know.
+- The speed of a full record in WebKit was not measured (AC234).
+- A run watched for very long can reach the cap of 50,000 entries: the dialog then says that the record cannot be read, and "Thử lại" says so again until it is opened anew.
+- A remote host that drops between the question `hosts_connected` and the timed read is connected again by that read. Closing it needs a change of the Rust forward.
 
 ## 5. Out of scope of V3
 
@@ -2751,5 +3294,6 @@ Asked when their step starts:
 - V3-4: which starts wait in the queue, what is the default limit, and may a rule's start wait instead of today's behaviour (this would change V1-8 Q31 = a, "nothing is queued"), and does a run that hit the usage limit wait for the reset? Asked in 4D.8 (Q13 to Q18); the default is no limit and Q31 = a stands (4D.3).
 - V3-5: where waits and dropped waits show, the Board line, the Việc card, and when the Việc moves. Asked in 4E.8 (Q19 to Q23).
 - V3-6: size cap and retention of a transcript, and what happens on a host that cannot fence. Asked in 4F.8 (Q24 to Q30, Q32).
+- V3-7: where a record opens, how a going one updates, how the owner learns of it. Asked in 4G.8 (Q33 to Q35), answered 2026-12-24: (a) for all.
 
 For `PLAN.md` section 6, after the answers: Q1 to Q4 and the defaults of 4.2.

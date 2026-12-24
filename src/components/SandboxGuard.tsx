@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { PickSelect } from "@/components/PickSelect";
 import { confirmDialog } from "@/components/ConfirmHost";
 import { Card, SettingRow } from "@/components/settings/ui";
+import { RecordKeepRow } from "@/components/settings/RecordKeepRow";
 import { RunLimitRow } from "@/components/settings/RunLimitRow";
 import { SecretStoreRow } from "@/components/settings/SecretStoreRow";
 import { AutomaticStopBanner } from "@/components/AutomaticStopBanner";
@@ -385,6 +386,13 @@ export function SandboxCard() {
         </SettingRow>
       )}
       {answered === hostId && <RunLimitRow key={hostId} hostId={hostId} />}
+      {/* there whether or not the fence was read: records must be able to be turned off */}
+      <RecordKeepRow
+        key={`keep-${hostId}`}
+        hostId={hostId}
+        hostName={hostId === LOCAL_HOST ? tr("Máy này") : (hosts.find((h) => h.id === hostId)?.name ?? hostId)}
+        unfenced={answered === hostId && !!why}
+      />
       {state && (
         <SettingRow
           title={tr("Cho chạy tự động khi không có hàng rào")}

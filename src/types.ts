@@ -129,6 +129,7 @@ export type HostStatus = {
   /** The host lists the cap `wfrun.item`: a workflow run can start for a Việc and link it (absent on an older host). */ itemStart?: boolean;
   /** The host lists the cap `agent_activity` (V3-2): `null` while the host is down, absent on an older Tauri build. */ agentActivity?: boolean | null;
   /** The host lists the cap `column_rules` (V1-8): `null` while the host is down, absent on an older Tauri build. */ columnRules?: boolean | null;
+  /** The host lists the cap `transcripts` (V3-6): `null` while there is no host, absent on an older Tauri build. */ transcripts?: boolean | null;
   /** The host lists the cap `item_assignee` (V2-5): `null` while there is no host, absent on an older Tauri build. */ itemAssignee?: boolean | null;
   sessions: HostSession[];
 };

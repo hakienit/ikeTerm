@@ -17,7 +17,9 @@ const key = (publicKey: string, label: string, accepted: boolean) => ({ publicKe
 
 async function agentSettings(page: Page, fake: Fake = {}) {
   // a host with the limit of runs: with none, the card shows the line of an old host
-  await bootApp(page, { ...runs, places: { local: { going: 0 } }, ...fake } as Fake);
+  // V3-7: a host without records shows the old-host line too; told, so the one-time notice is not over the card
+  await page.addInitScript(() => localStorage.setItem("iketerm.recordsTold", "1"));
+  await bootApp(page, { ...runs, places: { local: { going: 0 } }, records: { local: {} }, ...fake } as Fake);
   await page
     .getByRole("button", { name: t("Cài đặt"), exact: true })
     .first()
@@ -56,6 +58,22 @@ test("host.limit", async ({ page }) => {
   await agentSettings(page, { places: { local: { limit: 2, going: 1 } } } as any);
   await expect(page.getByTestId("run-limit")).toContainText("1/2");
   await saveFrame(page, "host.limit", { "FR-H20": page.getByTestId("run-limit-input") });
+});
+
+test("host.records", async ({ page }) => {
+  await agentSettings(page);
+  const row = page.getByTestId("record-keep");
+  await expect(row).toBeChecked();
+  await row.scrollIntoViewIfNeeded();
+  await saveFrame(page, "host.records", { "FR-H21": row });
+});
+
+test("host.records.off-confirm", async ({ page }) => {
+  await agentSettings(page);
+  await page.getByTestId("record-keep").click();
+  await saveFrame(page, "host.records.off-confirm", {
+    "FR-H21": page.getByRole("dialog").getByRole("button", { name: t("Tắt và xóa"), exact: true }),
+  });
 });
 
 test("host.sandbox.off-confirm", async ({ page }) => {
@@ -132,7 +150,8 @@ test("host.lifecycle.down", async ({ page }) => {
 });
 
 test("host.lifecycle.autostart-error", async ({ page }) => {
-  await bootApp(page, { hostAutostartError: "systemctl: no systemd here", places: { local: { going: 0 } } } as any);
+  await page.addInitScript(() => localStorage.setItem("iketerm.recordsTold", "1"));
+  await bootApp(page, { hostAutostartError: "systemctl: no systemd here", places: { local: { going: 0 } }, records: { local: {} } } as any);
   await page
     .getByRole("button", { name: t("Cài đặt"), exact: true })
     .first()

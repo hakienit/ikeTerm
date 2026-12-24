@@ -93,6 +93,12 @@ eq(
   [[], ["GH_TOKEN"], undefined],
   "env dropped names",
 );
+// the mode tells whether a run has a record (IKE-388); a run from before says none
+eq(
+  executionsOf([exec(1, {}), exec(2, { mode: "headless" })]).map((e) => e.mode),
+  ["headless", undefined],
+  "run mode",
+);
 // a new Task: the words and the folder, trimmed, and nothing of this machine; a run headless, read-only by default, with a limit
 const n = newTaskArgs("  Fix it ", " do it\n", " /srv/app ", DEFAULT_RUN_SETTINGS);
 eq(n.create, { title: "Fix it", prompt: "do it", cwd: "/srv/app" }, "task_create args");

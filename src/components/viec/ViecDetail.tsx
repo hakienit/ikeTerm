@@ -11,6 +11,8 @@ import { LinkDialog, focusBack } from "@/components/viec/ViecDialogs";
 import { ViecGive } from "@/components/viec/ViecGive";
 import { GATE_WORD, STATE_WORD, TYPE_WORD, word } from "@/components/viec/words";
 import { TaskReviewDialog } from "@/components/TaskReviewDialog";
+import { RecordButton, RunRecord, type RecordAt } from "@/components/RunRecord";
+import { useHasRecords } from "@/lib/useTranscript";
 import { merge, summary, usd, type LogEvent } from "@/components/HostTimelineView";
 import { targetWords } from "@/lib/assignee";
 import { tr } from "@/lib/i18n";
@@ -134,6 +136,9 @@ export function ViecDetail({
   const g = useGen();
   const [reviewing, setReviewing] = useState(false);
   const [linking, setLinking] = useState(false);
+  const records = useHasRecords(LOCAL_HOST, caps === "ready", g);
+  const [record, setRecord] = useState<RecordAt | null>(null);
+  const openRecord = (task: string, back: HTMLElement, execution?: string) => setRecord({ hostId: LOCAL_HOST, hostName: tr("Máy này"), task, execution, back });
   const [giving, setGiving] = useState<{ from: HTMLElement | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   /** The Lượt giao whose unlink was not sent: it waits for a place. Said at its row, the top of the page may be scrolled away. */
@@ -484,6 +489,9 @@ export function ViecDetail({
                         <span className="ml-auto" data-testid={`viec-run-cost-${r.id}`}>
                           {c.kind === "none" ? tr("Không ghi chi phí") : c.kind === "sofar" ? `${usd(c.usd)} · ${tr("tính đến nay")}` : usd(c.usd)}
                         </span>
+                        {records && r.mode === "headless" && (
+                          <RecordButton what={tr("Lần {n}", { n: r.attempt })} id={r.id} onOpen={(el) => openRecord(r.task, el, r.id)} />
+                        )}
                       </span>
                       {r.failure && <span className="break-words text-state-error">{r.failure}</span>}
                     </div>
@@ -507,6 +515,7 @@ export function ViecDetail({
                           {s.gate && <span className="text-muted-foreground"> · {tr("cần bạn duyệt")}</span>}
                         </span>
                         <span className="text-muted-foreground">{word(STATE_WORD, s.state)}</span>
+                        {records && s.task && <RecordButton what={s.title} id={s.task} onOpen={(el) => openRecord(s.task!, el)} />}
                       </span>
                     ))}
                     {p.stepsCut && <span className="text-muted-foreground">{tr("Còn các bước chưa hiện.")}</span>}
@@ -686,6 +695,7 @@ export function ViecDetail({
           onClose={() => setReviewing(false)}
         />
       )}
+      {record && <RunRecord {...record} onClose={() => setRecord(null)} />}
     </>
   );
 }

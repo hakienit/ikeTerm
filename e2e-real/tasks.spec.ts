@@ -1,7 +1,9 @@
 import { expect } from "chai";
+import { existsSync, readdirSync } from "fs";
 import { homedir } from "os";
-import { alive, button, clickAndQuit, closeApp, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
-import { call, click, exists, labelled, textOf, useVietnamese } from "./v2.ts";
+import { join } from "path";
+import { alive, button, clickAndQuit, closeApp, dataDir, events, hostInfo, invoke, openApp, reset, running, stopHost, until } from "./session.ts";
+import { call, click, exists, labelled, named, textOf, useVietnamese } from "./v2.ts";
 
 /** Tasks and Executions seen from the real app (Phase 1): run to the end, outlive the app, and be marked lost when the host dies. */
 describe("ikeTerm Tasks in the real app", function () {
@@ -184,5 +186,68 @@ describe("ikeTerm Tasks in the real app", function () {
       [1, "lost"],
       [2, "exited"],
     ]);
+  });
+
+  // V3-7 (4G.9, "The real test"; part of AC234). The fake runtime says the conversation: no model is called.
+  it("a run without a terminal can be read in Task, and turning records off empties the folder", async () => {
+    await open();
+    await useVietnamese(browser);
+    const task = await makeTask("Đọc bản ghi");
+    const script = [
+      { event: "started", runtime_session: "s-record" },
+      { event: "said", kind: "text", text: "BAN-GHI đã đọc tệp" },
+      { event: "said", kind: "call", tool: "Bash", input: { command: "npm test" }, call: "c1" },
+      { event: "said", kind: "result", call: "c1", text: "3 passed" },
+      { event: "finished", outcome: "succeeded", exit_code: 0 },
+    ];
+    await invoke(browser, "execution_run", { task: task.id, runtime: "fake", prompt: JSON.stringify(script) });
+    await until("the run to succeed", 40000, async () => (await get(task.id)).task.observed === "succeeded");
+    const execution: string = (await get(task.id)).executions[0].id;
+    // the writer may still be at the end of the file when the run is already over (4G.9: up to about 45 s)
+    const read = () => call(browser, "host_transcript_get", { execution });
+    await until("the record to be done", 60000, async () => (await read()).state !== "going");
+    // a macOS runner may have a key store the host cannot read: then nothing is kept, and the app says why
+    const unread = (await read()).reason === "secrets_unread";
+    if (unread) console.log("      this host cannot read the key store: the record is secrets_unread, and no file is made");
+    const folder = join(dataDir, "transcripts");
+    const files = () => (existsSync(folder) ? readdirSync(folder).filter((f) => f.startsWith(execution)) : []);
+    if (!unread) expect(files(), "the record is a file of the data folder").to.not.deep.equal([]);
+
+    await click(browser, `${labelled("Chế độ xem")}//button[normalize-space(.)="Agents"]`);
+    await click(browser, `${labelled("Cách xem")}//button[normalize-space(.)="Task"]`);
+    await click(browser, `//*[@data-testid="task-${task.id}"]`);
+    await click(browser, `//*[@data-testid="run-record-${execution}"]`);
+    const dialog = '//*[@data-testid="run-record"]';
+    const rowOrNone = `${dialog}//*[@data-testid="run-record-row" or @data-testid="run-record-none"]`;
+    await until("the record on screen", 20000, () => exists(browser, rowOrNone));
+    const shown = await textOf(browser, dialog);
+    expect(shown).to.include("không phải bằng chứng");
+    if (unread) expect(shown).to.include("Host không đọc được kho khóa nên không lưu");
+    else {
+      await until("the whole record on screen", 20000, async () => (await textOf(browser, dialog)).includes("Kết thúc: xong"));
+      const whole = await textOf(browser, dialog);
+      expect(whole).to.include("BAN-GHI đã đọc tệp");
+      expect(whole).to.include("Bash");
+      expect(whole).to.include("npm test");
+      expect(whole).to.include("3 passed");
+    }
+    await click(browser, `${dialog}//button[normalize-space(.)="Đóng"]`);
+    await until("the dialog to close", 10000, async () => !(await exists(browser, dialog)));
+
+    await click(browser, named("button", "Cài đặt"));
+    await click(browser, `${labelled("Mục cài đặt")}//button[normalize-space(.)="Agent"]`);
+    const toggle = '//*[@data-testid="record-keep"]';
+    await until("the switch to be on", 20000, () => exists(browser, `${toggle}[@aria-checked="true" and not(@disabled)]`));
+    await click(browser, toggle);
+    const question = "//*[@data-confirm]";
+    await until("the question", 10000, () => exists(browser, question));
+    expect(await textOf(browser, question)).to.include("Tắt và xóa mọi bản ghi đang lưu trên Máy này?");
+    await click(browser, `${question}//button[normalize-space(.)="Tắt và xóa"]`);
+    const said = '//*[@data-testid="record-keep-said"]';
+    await until("the answer", 20000, () => exists(browser, said));
+    expect(await textOf(browser, said)).to.equal("Đã tắt và xóa các bản ghi.");
+    await until("no file of the run to be left", 20000, async () => files().length === 0);
+    const gone = await read();
+    expect([gone.state, gone.reason, gone.entries]).to.deep.equal(["none", unread ? "secrets_unread" : "removed", []]);
   });
 });
