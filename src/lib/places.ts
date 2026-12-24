@@ -52,6 +52,15 @@ export const placeError = (e: unknown): string => asHostError(e).message;
 /** A cancel the host answered with "no such wait": the request has started or was dropped. */
 export const placeGone = (e: unknown): boolean => asHostError(e).code === "not_found";
 
+/**
+ * The host for a new run (IKE-383): one with a free place before one without, then the fewest runs; the first listed on a tie. A host has no free
+ * place when its limit is taken or a start waits there. No limit, or `places` not read (null): free.
+ */
+export function leastOf<T extends { headless: number; places: Places | null }>(hosts: T[]): T | null {
+  const full = (p: Places | null) => p?.limit !== undefined && (p.going >= p.limit || p.waiting.length > 0);
+  return [...hosts].sort((a, b) => Number(full(a.places)) - Number(full(b.places)) || a.headless - b.headless)[0] ?? null;
+}
+
 /** The answer of execution_run: what waits, or null when a run was made. */
 export function waitingOf(answer: unknown): PlaceWaiting | null {
   const w = rec(answer).waiting;

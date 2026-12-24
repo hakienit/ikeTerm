@@ -10808,6 +10808,116 @@ test("Agents, Task: a new Task goes to the least busy host when the user picks i
   await expect.poll(async () => (await callsTo(page, "task_list")).at(-1)?.args.hostId).toBe("h1");
 });
 
+// ---- IKE-383: a free place counts before the fewest runs (FR-R6) ----
+
+const BOX = { id: "h1", name: "Build box", destination: "me@build.example" };
+
+/** Agents > Task > "Task mới", filled, with "Host rảnh nhất" chosen. */
+async function openLeastBusyTask(page: Page, folder = "/srv/app") {
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Task", exact: true }).click();
+  await page.getByTestId("host-tasks").getByRole("button", { name: "Task mới" }).click();
+  const dlg = page.getByRole("dialog");
+  await dlg.getByRole("group", { name: "Chạy ở" }).getByRole("button", { name: "Host rảnh nhất" }).click();
+  await dlg.getByRole("textbox", { name: "Tiêu đề" }).fill("Check the build");
+  await dlg.getByRole("textbox", { name: "Yêu cầu" }).fill("Run the checks");
+  await dlg.getByRole("textbox", { name: "Thư mục" }).fill(folder);
+  return dlg;
+}
+
+const placeReads = async (page: Page) => (await callsTo(page, "host_place_list")).map((c) => c.args.hostId ?? "local");
+
+test('Agents, Task: "Host rảnh nhất" sends a new Task to a host with a free place, not to a full one with fewer runs (IKE-383)', async ({ page }) => {
+  await boot(page, {
+    hosts: [BOX],
+    remote: { h1: { workflows: [], runs: [], gates: [], tasks: [] } },
+    loads: { local: { headless: 1 }, h1: { headless: 3 } },
+    places: { local: { limit: 1, going: 1 }, h1: { limit: 4, going: 3 } },
+  } as any);
+  const dlg = await openLeastBusyTask(page);
+  await expect(dlg.getByTestId("least-busy")).toHaveText("Host rảnh nhất: Build box, 3 lần chạy headless đang chạy.");
+  expect(await placeReads(page)).toContain("h1");
+  await dlg.getByRole("button", { name: "Chạy", exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+  expect((await callsTo(page, "task_create")).at(-1)!.args.hostId).toBe("h1");
+});
+
+test('Agents, Quy trình: "Host rảnh nhất" takes a host where a start waits as full, and reads the places again at start (IKE-383)', async ({ page }) => {
+  const wf = { id: "wf-a", name: "Build", description: "", stages: 1, steps: 1, builtin: false };
+  await boot(page, {
+    hostWorkflows: true,
+    wfWorkflows: [wf],
+    wfRuns: [],
+    hosts: [BOX],
+    remote: { h1: { workflows: [wf], runs: [], gates: [] } },
+    loads: { local: { headless: 1 }, h1: { headless: 3 } },
+    places: { local: { limit: 1, going: 1 }, h1: { limit: 4, going: 3 } },
+  } as any);
+  await page.getByRole("group", { name: "Chế độ xem" }).getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("group", { name: "Cách xem", exact: true }).getByRole("button", { name: "Quy trình", exact: true }).click();
+  await page.getByTestId("workflow-runs").getByRole("button", { name: "Chạy quy trình" }).click();
+  const dialog = page.getByRole("dialog");
+  await pick(dialog.getByRole("combobox", { name: "Chạy ở" }), "Host rảnh nhất");
+  await dialog.getByRole("textbox", { name: "Thư mục" }).fill("/srv/app");
+  await expect(dialog.getByTestId("least-busy")).toHaveText("Host rảnh nhất: Build box, 3 lần chạy headless đang chạy.");
+  expect(await placeReads(page)).toContain("h1");
+  await dialog.getByRole("textbox", { name: "Việc cần làm" }).fill("Sửa lỗi lọc");
+  // meanwhile the box has the fewest runs and places within its limit, but a start waits there; this machine has a place again
+  await page.evaluate(() => {
+    const s = (window as any).__fake.state;
+    s.loads.h1.headless = 0;
+    s.places.h1 = { limit: 4, going: 0, waiting: [{ task: "tk-w", request: "rq-w", askedAt: "2026-12-24T10:00:00Z" }] };
+    s.places.local = { limit: 4, going: 1 };
+  });
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  await expect(dialog.getByTestId("least-busy")).toHaveText("Host rảnh nhất giờ là Máy này. Xem lại rồi bấm Chạy lần nữa.");
+  expect(await callsTo(page, "wfrun_start")).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Chạy", exact: true }).click();
+  await expect.poll(async () => (await callsTo(page, "wfrun_start")).length).toBe(1);
+  expect((await callsTo(page, "wfrun_start"))[0].args.hostId).toBeUndefined();
+});
+
+test('Agents, Task: "Host rảnh nhất" counts a host that refuses to say its limit by its load (IKE-383)', async ({ page }) => {
+  await boot(page, {
+    hosts: [BOX],
+    remote: { h1: { workflows: [], runs: [], gates: [], tasks: [] } },
+    loads: { local: { headless: 2 }, h1: { headless: 0 } },
+    places: { local: { limit: 4, going: 2 }, h1: { error: { code: "internal", message: "không đọc được giới hạn" } } },
+  } as any);
+  const dlg = await openLeastBusyTask(page);
+  await expect(dlg.getByTestId("least-busy")).toHaveText("Host rảnh nhất: Build box, 0 lần chạy headless đang chạy.");
+  expect(await placeReads(page)).toContain("h1");
+});
+
+test('Agents, Task: "Host rảnh nhất" picks after 5 seconds when a host never says its limit, and counts it by its load (IKE-383)', async ({ page }) => {
+  await page.clock.install();
+  await boot(page, {
+    hosts: [BOX],
+    remote: { h1: { workflows: [], runs: [], gates: [], tasks: [] } },
+    loads: { local: { headless: 2 }, h1: { headless: 0 } },
+    places: { local: { limit: 4, going: 2 }, h1: { limit: 1, going: 1 } },
+  } as any);
+  // the box never answers about its places
+  await page.evaluate(() => {
+    const tauri = (window as any).__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    (window as any).__silent = 0;
+    tauri.invoke = (cmd: string, args: any, options: any) => {
+      if (cmd !== "host_place_list" || args?.hostId !== "h1") return invoke(cmd, args, options);
+      (window as any).__silent++;
+      return new Promise(() => {});
+    };
+  });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  const dlg = await openLeastBusyTask(page);
+  await page.clock.runFor(300); // the folder rests
+  await expect.poll(() => page.evaluate(() => (window as any).__silent)).toBe(1);
+  await page.clock.runFor(4900);
+  await expect(dlg.getByTestId("least-busy")).toHaveText("Đang hỏi các host…");
+  await page.clock.runFor(200);
+  await expect(dlg.getByTestId("least-busy")).toHaveText("Host rảnh nhất: Build box, 0 lần chạy headless đang chạy.");
+});
+
 test("Agents, Ghi chú: an agent's note waits in the queue with its whole text, and the repo's notes are added, edited and deleted (IKE-242)", async ({
   page,
 }) => {

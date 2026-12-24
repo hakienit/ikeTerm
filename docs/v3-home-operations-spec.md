@@ -480,7 +480,7 @@ Defaults taken, not asked:
 | ------ | -------- | --- |
 | A headless lần chạy carries no agent name in the lists | **In** | A1 gives agent, lần chạy and Task together; V3-3 joins them. No existing list changes |
 | `wfrun_list` rows carry no stages, so Home calls `wfrun_get` per running run | Out | It is about what waits for a person, not about agents. Q5 |
-| A failed push older than the newest 15 approved gates is missed | Out, own ticket | A real gap, shared by Home and "Quy trình" (4.4). The fix is a filter on `gate.list`; `GateList` ignores unknown fields (`host_proto/msg.rs:1018-1027`), so an old host would answer unfiltered and the filter needs a cap |
+| A failed push older than the newest 15 approved gates is missed | Out, own ticket | A real gap, shared by Home and "Quy trình" (4.4). Designed in 4H.1 (IKE-373): one read for each running run, with no host change |
 | Home makes many small reads per host every 10 s | Out | Old hosts keep needing the old reads, so one snapshot adds a path and removes none; its users are in `src/`, which this step does not touch. Q5 |
 
 **V3-2b, Desktop use, a later task apart** (after V3-1 is merged, `src/` and `e2e/` only, size S):
@@ -2082,7 +2082,6 @@ These hold as they are, because the mock has no `places` unless a test sets it: 
 **Known limits**, beside those of 4E.7
 
 - A host that has not accepted this Desktop refuses the list. Home then says "đọc thiếu lệnh chờ" beside "mục chờ duyệt", which it refuses today too, and Giao stays off with the host's words. Such a Desktop cannot start or give anything there today either (`host/roles.rs:48-53`, `:145`). The Dev app is in this state until it is accepted.
-- "Host rảnh nhất" does not look at the limit: it can pick a full host, where the start waits, although another one is free.
 - What a screen says of a wait is up to 10 s old, and older while its window is hidden.
 - A list that cannot be read in "Task" says nothing there; Home names it.
 - `going` in Settings is the number at the last read; it does not count along.
@@ -3232,7 +3231,7 @@ These hold: `hostTasks.check.ts:76-95` picks fields by name; `home.check.ts` and
 
 **Known limits**
 
-- **A fix loop is only partly readable from "Quy trình".** The button of a step opens its Task of the current round. The records of earlier rounds and of the fixer are on the host, and open from the Việc page when the lần chạy quy trình belongs to a Việc; without a Việc nothing in the app opens them. The price of closing it is in the table above. *Not done:* a search through `task_list` for the Tasks of the run. It answers the newest 200 of all Tasks, so on a busy host it would leave rounds out without saying so.
+- **A fix loop is only partly readable from "Quy trình".** The button of a step opens its Task of the current round. The records of earlier rounds and of the fixer are on the host, and open from the Việc page when the lần chạy quy trình belongs to a Việc; without a Việc nothing in the app opens them. IKE-389 closes this (4H.2, not built yet).
 - The dialog of a step shows the lần chạy there were when it opened. A retry shows after opening it again.
 - What a host keeps nothing for is said on the record, not beside the switch (above).
 - A record is watched up to 3 s late, and up to 20 s where the host does not answer; then it says so and waits for "Thử lại".
@@ -3241,6 +3240,132 @@ These hold: `hostTasks.check.ts:76-95` picks fields by name; `home.check.ts` and
 - The speed of a full record in WebKit was not measured (AC234).
 - A run watched for very long can reach the cap of 50,000 entries: the dialog then says that the record cannot be read, and "Thử lại" says so again until it is opened anew.
 - A remote host that drops between the question `hosts_connected` and the timed read is connected again by that read. Closing it needs a change of the Rust forward.
+
+## 4H. Two follow-ups: an old failed push (IKE-373), the records of a fix loop (IKE-389)
+
+Status: designed 2026-12-24 by reading the tree at `40e944f5`; nothing built, nothing run. They share no file and can be built in either order. UI words are proposals.
+
+### 4H.1 IKE-373: a push that waits is found however old it is
+
+**Today.** Home (`useHome.ts:158`) and "Quy trình" (`useWorkflowRuns.ts:71`) read the newest 15 approved gates of a host, of any kind, and keep the unfinished pushes (`heldGates`, `pushGate.ts:101`). The host sorts by row and cuts (`store.rs:1451-1458`), so 15 later approvals hide a failed push. "Quy trình" shows it for a moment when its event comes (`:190`), then the read that follows drops it (`mergeGates`, `pushGate.ts:109`).
+
+**What the screens need** is less than that list: only a run that still runs waits for anything (`waitingFor`, `workflows.ts:290`). Such a run stands at the stage of its unfinished push (`engine.rs:1127-1128`), so that gate is the newest approved gate of the run's root Task. `gate.list` can already be asked for one Task (`msg.rs:1046`, `pty_host.rs:1784`).
+
+| Option | |
+| ------ | - |
+| (a) For each running run, ask `gate_list` for its root Task, approved, `limit: 1` **(chosen)** | No host change, so it also works on an old remote host. Finds every such push, however many. One small read for each running run; Home already does one `wfrun_get` for each |
+| (b) A filter on `gate.list` for unfinished pushes, as 4B.3 expected | One read for any number of runs. But a wire field, a Rust step, a host restart before it works, and old hosts keep the gap. A bare filter would also fill its 15 places with failed pushes of ended runs, which stay "approved, failed" for good |
+| (c) A higher `limit` | A gate can hold 16 KiB of text and 100 listed items; the answer must fit one frame of 1 MiB. It moves the gap |
+
+**Contract** (`src/lib/pushGate.ts`, pure)
+
+```ts
+/** The newest approved gate of each run's root Task, asked one after another: where a running run waits at a push, it is that push. Rejects with the first refusal.
+ *  `live` is asked before each read; false ends it with what was read, which the caller drops. */
+export function runPushes(runs: { taskId: string }[], read: (task: string) => Promise<Gate[]>, live?: () => boolean): Promise<Gate[]>;
+```
+
+- `read` is `gate_list { hostId?, task, state: "approved", limit: 1 }`. `heldGates` stays as it is and drops what is no push or is done.
+- Home: this **replaces** the read of 15 and gives the part `held`. It runs over the running runs of the same read. If `wfrun_list` failed, `held` fails with it, as `stages` does (`useHome.ts:166`).
+- "Quy trình": this is **added** to the read of 15, which still shows the push of a run that has ended. `loadGates` asks `wfrun_list { state: "running", limit: 200 }` itself, so it does not depend on `loadRuns` having answered. Either one failing counts as a failed read of the approved gates (`gatesStale`), and the old ones stay.
+- Versions: no command, field or cap is new. All combinations of Desktop and host behave the same.
+
+**Criteria** (Playwright on the mocked host unless a line names another)
+
+- **AC235.** A running run whose push failed, with 16 newer approved gates on the host: Home lists it under "Cần bạn" with "Push chưa xong", on this machine and on a remote host.
+- **AC236.** The same run in "Quy trình" is marked "Chờ bạn", its stage has the footer with "Xem push", and it still has them after another `gate.*` event. A retry from the dialog sends `gate_push_retry` with that gate's id.
+- **AC237.** Each round, Home sends `gate_list` once for the pending gates and once for each running run (`task` its root, `limit: 1`), none for an ended run, and nothing more once Home is left or hidden.
+- **AC238.** One of these reads fails: a push shown before stays; Home's host line names the part and the error, "Quy trình" shows its sentence of an old read.
+- **AC239.** `runPushes` asks one at a time, stops when `live` is false, and rejects on a refusal. A finished push and a plain gate found by it are not waiting. Check: `pushGate.check.ts`.
+- **AC240.** The change has no file under `src-tauri/`. Check: `git diff --name-only`.
+
+**Tasks.** Size S. No security review: no new command, and what approves or retries a push is untouched.
+
+| Task | Owner, tier | Files | Covers |
+| ---- | ----------- | ----- | ------ |
+| F373 | `frontend-engineer`, standard | `src/lib/pushGate.ts`, `pushGate.check.ts`, `useHome.ts`, `useWorkflowRuns.ts` | AC235 to AC240 |
+| Q373 | `qa-engineer`, standard, at the same time | `e2e/mock.ts` (`gate_list_ok`, `:2934`, honours `task`), `home.spec.ts`, `push-gate.spec.ts` | the tests of AC235 to AC238 |
+| C373 | `code-reviewer`, standard, after both | none | |
+
+Pins: `home.spec.ts:905` counts two `gate_list` for each round and becomes one plus one for each running run. Fixtures whose gate names another `taskId` than its run must agree with it, as on the host. Checks: `tsc`, `pushGate.check.ts`, `home.check.ts`, the two specs with one worker each.
+
+**Known limits.** With many running runs, "Quy trình" sends one small read for each at every gate or run event. If that is ever felt, option (b) is the next step.
+
+### 4H.2 IKE-389: every record of a fix loop opens from "Quy trình"
+
+**Today.** `wfrun_load` gives a step the Task of the stage's current round only (`store.rs:781-782`), and the fixer (`.fix`, `engine.rs:36`) is no step at all. While the fixer works, every step reads "Xong" and nothing on the stage can be opened to watch it. The Tasks are kept, with run, stage, step and round (`task.rs:330`), under an index (`store.rs:201`).
+
+| Option | |
+| ------ | - |
+| (a) `wfrun.get` also lists the stage's other Tasks **(chosen)** | One indexed query, ids only, no store step |
+| (b) No host change: page back through `task_list` with `before` until the run's own start, and pick by `run` | Complete, but it reads every Task made on the host since then, each with its whole prompt. For an old run on a busy host that is thousands of Tasks to find four ids. (4G.9 said that `task_list` stops at the newest 200; it can go on) |
+| (c) A new command | A cap and a second read for what belongs to the same answer |
+
+**Contract: wire** (`host_proto/workflow.rs`, in `RunStage`)
+
+```rust
+/// The Tasks of the stage's fix loop that are not in `steps`: the steps of the rounds before this one, and the fixer (`.fix`) of every round. In the order they were made.
+#[serde(default, skip_serializing_if = "Vec::is_empty")]
+pub loop_tasks: Vec<LoopTask>,
+
+/// `round` counts from 0. The fixer of round n works after the steps of round n; its work is what the steps of round n + 1 check.
+pub struct LoopTask { pub step: String, pub round: u32, pub task: String }
+```
+
+- Filled in `wfrun_load`: the Tasks of the run and stage with `run_step = '.fix'` or `run_round` below the stage's round, by `run_round`, then by row. No store step.
+- `RunStage` refuses no unknown key. **Old Desktop, new host:** the key is ignored, the screen is as today. **New Desktop, old host:** the key is absent, which reads as none, and no row shows. So no cap. An answer without a fix loop is byte for byte what it was.
+- **Size.** At most 5 fix rounds (`workflow.rs:25`), 20 steps and 30 stages: 105 entries a stage, 3,150 a run, roughly 400 KB with the longest ids. AC243 measures the whole answer against the frame of 1 MiB. Lists and events carry no stages.
+- `wfrun.get` stays the Desktop's (`roles.rs:75`); the local API and the phone build their own summary (`api.rs:221`).
+
+**Contract: page** (`src/lib/workflows.ts`)
+
+```ts
+export type LoopTask = { step: string; round: number; task: string };
+// RunStage gains: loopTasks?: LoopTask[];
+/** A row of a fix loop. `role`: the step's Role, none for the fixer. `fix`: the n of "Vòng sửa {n}"; 0 is the first run of the steps. */
+export type LoopRow = { task: string; role?: string; fix: number };
+/** `now`: the fixer of the round the stage is in. `before`: everything else, in the host's order. */
+export function loopRows(s: RunStage): { now: LoopRow[]; before: LoopRow[] };
+```
+
+- `fix` is `round` for a step, as the badge of the stage counts, and `round + 1` for the fixer, as its Task's title does ("fix 1").
+- In `WorkflowRunsView`, under the steps and only when `records` is true: `now` as a row like a step's, "Người sửa" and "Vòng sửa {count}"; `before` in a `Collapsible`, closed at first, "Các vòng trước ({count})", with the same rows ("Lần đầu" when `fix` is 0). The dot is the neutral one: the host sends no state for them, and none is claimed.
+- Each row has a `RecordButton` with the row's words as `what`. It opens the same `RunRecord` with `task` and no `execution`, as a step does. `RunRecord.tsx` does not change; its picker "Lần {n}" lists the runs of that one Task.
+- New in `en.ts`: "Các vòng trước ({count})" (Earlier rounds ({count})), "Lần đầu" (First run). "Người sửa" and "Vòng sửa {count}" are there.
+
+**Criteria**
+
+- **AC241.** After two fix rounds, `wfrun.get` lists for that stage the steps of rounds 0 and 1 and both fixers, in the order made, and none of the current steps; while the fixer of a round works it is listed already. A fixer that ran again after "Chạy tiếp" is listed once. Check: Rust, `engine_tests.rs`.
+- **AC242.** A stage with no such Task has no `loopTasks` key, and a stage read without the key has an empty list. An unknown key in a stage is ignored. Check: Rust, `host_proto/tests.rs`; the pinned answers in `engine_tests.rs:2546-2550` stand unchanged.
+- **AC243.** The answer for a run of 30 stages, 20 steps and 5 fix rounds, with the longest ids and notes, is under `MAX_FRAME`. Check: Rust, `store.rs`.
+- **AC244.** While a stage's fixer works, "Quy trình" shows its row with "Bản ghi", outside the fold; pressed, the record of the fixer opens. Check for this and AC245 to AC248: `run-record.spec.ts`.
+- **AC245.** The rounds before are in a fold, closed at first; open, each row names the Role or "Người sửa" and its round, and opens the record of its own Task. Nothing is read before a press.
+- **AC246.** The dialog is the one of 4G: a Task with two headless lần chạy offers "Lần {n}", one with none says so (AC204), and a run of a remote host sends its id.
+- **AC247.** A round that begins while such a dialog is open changes neither the dialog nor the fold. Closing it returns the focus to the button; the fold and the rows work with the keyboard alone, and in English every new text is English.
+- **AC248.** With no `loopTasks` (an old host), or on a host without records, the stage looks as today: no row, no fold.
+- **AC249.** `loopRows` puts the fixer of the stage's round in `now` and the rest in `before`, and numbers both as above. Check: `workflows.check.ts`.
+
+AC203 to AC232 hold for the new places too, through the same dialog. AC233 was about the commits of V3-7.
+
+**Tasks.** Size S to M. No security review: the ids go only to the connection that may read those Tasks already, and a record's text takes the way reviewed in V3-7. The EM asks for one if `RunRecord.tsx`, `transcript.ts` or `useTranscript.ts` has to change after all.
+
+| Task | Owner, tier | Files | Covers |
+| ---- | ----------- | ----- | ------ |
+| R389 | `rust-engineer`, standard | `src-tauri/src/host_proto/workflow.rs`, `host_proto/tests.rs`, `host/store.rs`, `host/tasks/engine_tests.rs`, `host/tasks/push_tests.rs` | AC241 to AC243 |
+| F389 | `frontend-engineer`, standard, at the same time | `src/lib/workflows.ts`, `workflows.check.ts`, `en.ts`, `src/components/WorkflowRunsView.tsx` | AC244 to AC249 |
+| Q389 | `qa-engineer`, standard, at the same time | `e2e/run-record.spec.ts` (`loopTasks` in its runs; the mock passes it on) | the tests of AC244 to AC248 |
+| C389 | `code-reviewer`, standard, after all | none | |
+| E389 | the EM, mechanical, last | `docs/agents-view.html`, a design frame of a stage with the fold open, `docs/frd/`, `HANDOFF.md` | |
+
+- R389 adds one test for IKE-373 in `push_tests.rs`: while a push of a later stage is unfinished, the newest approved gate of the run's root Task is that push. It guards what 4H.1 relies on, and holds before the change.
+- Checks: `cargo test --lib` with `engine`, `push`, `store`, `host_proto`; both clippy commands; `tsc`, `workflows.check.ts`, `i18n.check.ts`; `run-record.spec.ts` with one worker.
+- Order of the two tickets: IKE-373 needs no Rust engineer and can go first. F373 and F389 share no file, nor do Q373 and Q389.
+
+**Known limits.** A row does not say how its step ended; the record does. The fixer's Role is not named on the row; it is in the title of the dialog. On an old host nothing says that earlier rounds exist beyond the badge "Vòng sửa {n}".
+
+### 4H.3 Questions
+
+None. Both follow what the PM chose already: Q33 (a) for the records, and that a failed push waits for the owner (V3-1).
 
 ## 5. Out of scope of V3
 

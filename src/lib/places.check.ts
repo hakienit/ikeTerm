@@ -3,6 +3,7 @@ import { en } from "./en.ts";
 import {
   fenceNote,
   fillPlaces,
+  leastOf,
   limitFrom,
   noPlaces,
   placeError,
@@ -131,5 +132,22 @@ const lines = [
 ] as const;
 for (const [type, data, text] of lines) eq(placeLine(tr, type, data), text, `${type} ${JSON.stringify(data)}`);
 eq([placeLine(tr, "task.created", { task: "t" }), placeLine(tr, "place.new", { task: "t" })], [null, null], "not a line of this file");
+
+// ---- the host for a new run (IKE-383): a free place counts before the runs going ----
+const host = (id: string, headless: number, places?: unknown) => ({ id, headless, places: places === undefined ? null : fillPlaces(places) });
+const pick = (...hosts: ReturnType<typeof host>[]) => leastOf(hosts)?.id;
+const full = { limit: 1, going: 1 };
+const waits = { limit: 4, going: 2, waiting: [{ task: "t", askedAt: "a" }] };
+eq(pick(host("a", 1, full), host("b", 3, { limit: 4, going: 3 })), "b", "a full host comes after a free one");
+eq(pick(host("a", 1, waits), host("b", 3, { limit: 4, going: 3 })), "b", "a host where a start waits has no free place");
+eq(pick(host("a", 2, full), host("b", 3, { going: 9 })), "b", "a host with no limit is free");
+eq(pick(host("a", 2, full), host("b", 3)), "b", "a host whose limit was not read counts by load, and is not left out");
+eq(pick(host("a", 2), host("b", 1, { limit: 4, going: 1 })), "b", "among free hosts, fewest runs");
+eq(pick(host("a", 1, { limit: 4, going: 1 }), host("b", 1)), "a", "a tie keeps the order");
+eq(pick(host("a", 3, full), host("b", 2, waits)), "b", "all full: fewest runs, as before");
+eq(pick(host("a", 2, full), host("b", 2, full)), "a", "all full and even: the order");
+// the two rules meet on a host whose limit was taken away while a start still waits there: no limit wins
+eq(pick(host("a", 1, { going: 1, waiting: waits.waiting }), host("b", 3)), "a", "no limit is free, a waiting start or not");
+eq(leastOf([]), null, "no host");
 
 console.log("places ok");

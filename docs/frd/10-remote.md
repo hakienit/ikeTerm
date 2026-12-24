@@ -88,12 +88,16 @@ Ngoài phạm vi:
 - Mỗi host trả số lần chạy headless đang bắt đầu hay đang chạy (lệnh `host.load`, FR-RT18).
 - Host bị bỏ qua khi: là host cũ chưa có lệnh này, không có thư mục, không có quy trình đã chọn, hay không trả lời. Dòng dưới ô "Chạy ở" nói lý do của từng host khi không host nào chạy được.
 - Thư mục là một đường dẫn, giống nhau trên mọi host, điền sẵn repo của máy này.
-- Ít lần chạy nhất thắng. Bằng nhau thì máy này trước, rồi theo thứ tự danh sách host.
+- Host còn chỗ chạy đứng trước host đã đủ giới hạn hoặc đang có lệnh chờ (hỏi `host_place_list`; không đặt giới hạn, host cũ hay không đọc được thì tính là còn chỗ). Trong mỗi nhóm, ít lần chạy nhất thắng. Bằng nhau thì máy này trước, rồi theo thứ tự danh sách host.
 - Desktop chọn host ngay khi người dùng chọn "Host rảnh nhất", và chọn lại khi thư mục hay quy trình đổi. Hộp hiện host đã chọn, số lần chạy của nó, và cảnh báo của host đó.
 - Khi bấm Chạy, Desktop hỏi lại. Host rảnh nhất đã đổi thì hộp chuyển sang host mới, báo, và chờ người dùng bấm Chạy lần nữa.
 - Task mới chạy ở host được chọn thì cách xem Task chuyển sang host đó.
 - AC:
   - Chọn host đang nối có ít lần chạy nhất, có thư mục và quy trình, hỏi lại khi chạy: e2e `"Host rảnh nhất" picks the connected host with the fewest headless runs that has the folder and the workflow, shows it, and asks again at start`.
+  - Host còn chỗ đứng trước host đã đủ giới hạn: `src/lib/places.check.ts`; e2e `"Host rảnh nhất" sends a new Task to a host with a free place, not to a full one with fewer runs`.
+  - Host có lệnh đang chờ tính là đã đầy, và Desktop đọc lại khi chạy: e2e `"Host rảnh nhất" takes a host where a start waits as full, and reads the places again at start`.
+  - Không đọc được giới hạn thì tính theo số lần chạy: e2e `"Host rảnh nhất" counts a host that refuses to say its limit by its load`.
+  - Host im lặng 5 giây khi được hỏi giới hạn thì không chờ nữa: e2e `"Host rảnh nhất" picks after 5 seconds when a host never says its limit, and counts it by its load`.
   - Task mới tới host rảnh nhất, cách xem theo sang: e2e `a new Task goes to the least busy host when the user picks it, and the view follows it there`.
 
 ## Giới hạn

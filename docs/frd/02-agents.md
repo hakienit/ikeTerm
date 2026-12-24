@@ -695,7 +695,7 @@ Mỗi nhóm flow là một FR. Mỗi flow là một AC.
 **L7. Host rảnh nhất**
 
 - Khi: Hộp Chạy quy trình (ô Chạy ở) và hộp Task mới (Chạy ở)
-- Kết quả: Khi có hơn một host, chọn "Host rảnh nhất": Desktop hỏi máy này và các host đang nối số lần chạy headless đang chạy, bỏ host cũ, host không có thư mục hay quy trình, rồi chọn host ít lần chạy nhất (bằng nhau thì máy này trước). Thư mục là một đường dẫn chung. Hộp hiện host đã chọn với số lần chạy và cảnh báo của host đó; bấm Chạy thì hỏi lại, host đổi thì hộp chuyển host và chờ bấm lần nữa. Task mới tới host khác thì cách xem Task theo sang.
+- Kết quả: Khi có hơn một host, chọn "Host rảnh nhất": Desktop hỏi máy này và các host đang nối số lần chạy headless đang chạy, bỏ host cũ, host không có thư mục hay quy trình, rồi chọn host còn chỗ chạy trước host đã đủ giới hạn hay đang có lệnh chờ, trong đó host ít lần chạy nhất (bằng nhau thì máy này trước). Không đọc được giới hạn thì tính là còn chỗ. Thư mục là một đường dẫn chung. Hộp hiện host đã chọn với số lần chạy và cảnh báo của host đó; bấm Chạy thì hỏi lại, host đổi thì hộp chuyển host và chờ bấm lần nữa. Task mới tới host khác thì cách xem Task theo sang.
 - Test e2e: `Agents, Task: a new Task goes to the least busy host when the user picks it, and the view follows it there (IKE-243)`
 
 **L8. Task chờ chỗ chạy, và giới hạn số lần chạy**
