@@ -2701,6 +2701,7 @@ fn a_task_says_when_it_is_the_root_of_a_run() {
 #[test]
 fn the_engine_and_the_kill_switch_still_end_a_run_and_its_root() {
     let (t, _, d) = rig("root-stops");
+    unfenced(&d); // the rule's run starts also on a machine with no sandbox (CI on Windows and Linux)
     two_stage_flows(&t);
     let by = super::items::test_desktop(&d);
     for (from, kill_switch) in [("desktop", false), ("rule:hm-1", true)] {
