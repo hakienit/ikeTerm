@@ -12,7 +12,7 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 80 # a slow machine passed 40 on 2026-12-24 (run 51535555183); a usual one takes about 28
     # The two signing secrets live in the environment `release` (main only, the owner approves each run). IKE-290.
     environment: release
     permissions:
@@ -48,6 +48,15 @@ jobs:
         with:
           toolchain: stable
       - run: npm ci
+      # A password that does not open the key is told here, not after half an hour of building.
+      - name: The key opens and signs
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          echo probe > "$RUNNER_TEMP/probe.txt"
+          npx tauri signer sign "$RUNNER_TEMP/probe.txt"
       - run: npx tsc --noEmit
       - run: npm run check
       - run: cargo test --manifest-path src-tauri/Cargo.toml
