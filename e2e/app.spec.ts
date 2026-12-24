@@ -2214,7 +2214,7 @@ test("IKE-345 chat: an SVG link with only xlink:href opens in ikeTerm's browser,
   expect(asked).toEqual([]);
 });
 
-// IKE-391: the sanitizer of the two places that draw Markdown written by someone else, against raw HTML that would run
+// IKE-391: the places that draw text written by someone else as HTML, against raw HTML that would run
 const HOSTILE = [
   "first words",
   "",
@@ -2258,6 +2258,13 @@ test("IKE-391 chat: hostile HTML in a message is drawn with nothing that runs", 
   await page.getByTestId("agent-row").click({ position: { x: 600, y: 10 } });
   await page.getByRole("button", { name: "Hội thoại" }).click();
   await expectNothingRuns(page, page.getByRole("log", { name: "Hội thoại" }).locator(".ike-chat"));
+});
+
+test("IKE-391 ikePreview: hostile HTML in a source file is shown as its text, with nothing that runs", async ({ page }) => {
+  const pane = await previewOf(page, ["/r/app/evil.ts"], { previewCode: HOSTILE });
+  const code = pane.locator("pre.hljs-ike");
+  await expectNothingRuns(page, code.locator(".."));
+  await expect(code).toContainText('<img src="x" onerror="window.__hostile=1">');
 });
 
 test("ikePreview: an image zooms, HTML runs without script, a file it cannot show offers to open it, and the panel closes", async ({ page }) => {
@@ -8981,6 +8988,13 @@ test("the Tasks pane lists tickets read with gh, shows the text, and giving one 
   await expect
     .poll(async () => (await callsTo(page, "task_create")).map((c) => [c.args.title, c.args.repo, c.args.legacy]))
     .toEqual([["#12", "/r/app", { kind: "card", id: "/r/app|#12" }]]);
+});
+
+test("IKE-391 ticket: hostile HTML in a ticket's description is drawn with nothing that runs", async ({ page }) => {
+  const exec = { ...ghTasks, "issue view 12": { ...ghTasks["issue view 12"], body: HOSTILE } };
+  await boot(page, { exec, agents: { 4000: { status: "idle", sessionId: "s1", name: null } } });
+  await openTasks(page);
+  await expectNothingRuns(page, page.getByRole("region", { name: "Chi tiết việc" }).getByRole("region", { name: "Mô tả" }));
 });
 
 test("giving a ticket works when the host has no Tasks: the refusal changes nothing the user sees", async ({ page }) => {

@@ -180,6 +180,8 @@ export type Fake = {
   switchBlocked?: string | null;
   /** What `preview_read` returns for any `.md` file, in place of the sample. */
   previewMd?: string;
+  /** What `preview_read` returns for any `.ts` file, in place of the sample. */
+  previewCode?: string;
   /** ikePreview's sample log text, its modified time (a change makes the panel read it again), and whether it was cut at 2 MB. */
   previewLog?: string;
   previewModified?: number;
@@ -1895,7 +1897,7 @@ export async function installTauri(page: Page, fake: Fake = {}) {
           md:
             state.previewMd ??
             "# Tạo lại flow\n\n![sơ đồ](img/flow.png)\n\nĐọc `gates.yaml`.\n\n| Gate | Ai duyệt |\n| --- | --- |\n| schema | CI |\n\n<script>window.__pwned = 1</script>\n\n[web](https://example.com/x)\n",
-          ts: Array.from({ length: 30 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n"),
+          ts: state.previewCode ?? Array.from({ length: 30 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n"),
           csv: "repo,tokens\nnebula,182340\npulsar,96112\nbilling,301772\n",
           json: '{"name":"iketerm","scripts":{"dev":"vite"}}',
           patch: "--- a/x.ts\n+++ b/x.ts\n@@ -10,3 +10,4 @@\n keep\n-old line\n+new line\n+more\n end\n",
