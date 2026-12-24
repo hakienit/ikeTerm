@@ -15,7 +15,9 @@ mod items;
 pub(in crate::host) mod places;
 mod switch;
 pub(in crate::host) mod teams;
+mod transcripts;
 pub(in crate::host) mod workflow_uses;
+pub(in crate::host) use transcripts::{RecordLook, RecordRow};
 pub(in crate::host) use switch::{Approved, Rearmed, StopMark, StopWrite, Voided, STOP_REASON};
 pub(in crate::host) use items::{clean_url, ItemChange, ItemGate, Linked, NewItem, RunItemLink, StatusWrite, TargetOff};
 pub(in crate::host) use column_rules::{rule_word, ColumnRuleRow, RuleExpect, RuleSaved, RULE_AGENT_CEILING, RULE_AGENT_OFF, RULE_GATE, RULE_REVOKED};
@@ -540,7 +542,15 @@ CREATE TABLE phone_web (
    settings TEXT, asked_at TEXT NOT NULL, removed_at TEXT, reason TEXT,
    CHECK ((removed_at IS NULL) = (settings IS NOT NULL)));
  CREATE UNIQUE INDEX run_requests_waiting ON run_requests (task_id) WHERE removed_at IS NULL;
- INSERT INTO store_floor VALUES (39, 39);"];
+ INSERT INTO store_floor VALUES (39, 39);",
+// 40: the records of headless runs (V3-6, IKE-386, docs/v3-home-operations-spec.md 4F.9): what each lần chạy was to have, the owner's switch
+// and the names of the saved tokens; never a word of a record, a path or a token's value. The floor stays 39: no start refusal, decider or
+// guard reads these tables, and an older host fences the records as it fences everything at the root of the data folder.
+"CREATE TABLE transcripts (execution_id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('kept', 'off', 'runtime', 'unread', 'failed', 'removed')));
+ CREATE TABLE transcript_keep (id INTEGER PRIMARY KEY CHECK (id = 1), keep INTEGER NOT NULL CHECK (keep IN (0, 1)));
+ INSERT INTO transcript_keep VALUES (1, 1);
+ CREATE TABLE token_names (name TEXT PRIMARY KEY);
+ INSERT INTO store_floor VALUES (40, 39);"];
 
 /// The record of one lần chạy that ended, made in the transaction that ends it (`execution_update`): the same rows as step 30's back-fill, for
 /// one lần chạy. One row per lần chạy id: a second end write adds nothing. `?1` is the lần chạy.
@@ -3821,6 +3831,41 @@ mod tests {
         drop((s, c));
         let before = kept(&d);
         let err = Store::open_steps(&d, &MIGRATIONS[..38]).err().expect("a host without the requests must not open it");
+        assert!(err.contains("newer"), "{err}");
+        assert_eq!(kept(&d), before, "and leaves it as it was");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V3-6 (AC194): step 40 adds tables only. A host of 39 steps opens the store after it and leaves them as they were; one of 38 is refused.
+    #[test]
+    fn a_store_of_39_steps_keeps_its_rows_gets_the_record_tables_and_still_opens_for_the_host_of_39() {
+        let d = dir("records-step");
+        {
+            let s = Store::open_steps(&d, &MIGRATIONS[..39]).unwrap();
+            s.task_create(&new_task("kept"), &Decider::desktop()).unwrap();
+            s.run_limit_set(Some(2)).unwrap();
+        }
+        let s = Store::open(&d).unwrap();
+        assert_eq!((s.task_list(None, 10, None).unwrap().len(), s.run_limit().unwrap()), (1, Some(2)));
+        assert_eq!((s.transcript_keep().unwrap(), s.token_names().len()), (true, 0), "on by default, no name");
+        let task = s.task_list(None, 10, None).unwrap().remove(0).id;
+        let run = s.execution_create_as(&task, "", "fake", RunMode::Headless, None, None, None, None).unwrap().id;
+        assert_eq!(s.transcript_looks(&[&run, "ex-0"]).unwrap().iter().map(|l| l.as_ref().map(|l| (l.headless, l.ended, l.row))).collect::<Vec<_>>(), [Some((true, false, None)), None], "a run makes no row");
+        {
+            let c = Connection::open(db_path(&d)).unwrap();
+            assert!(c.execute("INSERT INTO transcripts VALUES ('ex-1', 'other')", []).is_err(), "the CHECK holds the states");
+            c.execute("INSERT INTO transcripts VALUES ('ex-1', 'kept')", []).unwrap();
+            c.execute("INSERT INTO token_names VALUES ('jira:a.example')", []).unwrap();
+            let floor: i64 = c.query_row("SELECT floor FROM store_floor WHERE step = 40", [], |r| r.get(0)).unwrap();
+            assert_eq!(floor, 39, "not raised");
+        }
+        drop(s);
+        let old = Store::open_steps(&d, &MIGRATIONS[..39]).expect("the floor is met by a host of 39 steps");
+        old.run_limit_set(None).unwrap();
+        assert_eq!((old.transcript_keep().unwrap(), old.token_names()), (true, vec!["jira:a.example".to_string()]));
+        drop(old);
+        let before = kept(&d);
+        let err = Store::open_steps(&d, &MIGRATIONS[..38]).err().expect("a host of 38 steps is refused");
         assert!(err.contains("newer"), "{err}");
         assert_eq!(kept(&d), before, "and leaves it as it was");
         let _ = std::fs::remove_dir_all(&d);

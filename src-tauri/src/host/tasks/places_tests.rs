@@ -691,6 +691,8 @@ fn with_a_limit_of_one_a_fix_loop_and_a_plan_with_parallel_steps_all_end() {
     r.limit(Some(1));
     r.flow("wf", Arrangement::Parallel, &[("a", "LOOK"), ("b", "OTHER")], Some(FixLoop { fixer: "fixer".into(), max: 2 }));
     let (run, _) = r.run("wf", "desktop");
+    // a run starts its first step on a thread of its own: without this wait the owner's start below can find the place free
+    r.nth(0);
     let (plan, _) = r.plan(&["x", "y"]);
     sandbox::reading_for_tests(&r.d, Some(None), false);
     let (owner, _) = r.asks("[]");

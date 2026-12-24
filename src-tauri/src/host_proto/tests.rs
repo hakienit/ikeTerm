@@ -1981,6 +1981,22 @@ fn the_agent_activity_command_and_answer_have_their_wire_shapes() {
     assert_eq!(words(&[AgentNowWord::Idle, AgentNowWord::Starting, AgentNowWord::Running, AgentNowWord::Waiting, AgentNowWord::Unreadable]), ["idle", "starting", "running", "waiting", "unreadable"]);
 }
 
+/// V3-6: the cap and the two commands as the contract writes them.
+#[test]
+fn the_transcript_commands_and_their_cap_are_as_the_contract_writes_them() {
+    assert_eq!(CAP_TRANSCRIPTS, "transcripts");
+    for (c, want) in [
+        (Command::TranscriptGet(TranscriptGet { execution: "ex-1".into(), after: None }), json!({ "cmd": "transcript.get", "args": { "execution": "ex-1" } })),
+        (Command::TranscriptGet(TranscriptGet { execution: "ex-1".into(), after: Some(json!(4)) }), json!({ "cmd": "transcript.get", "args": { "execution": "ex-1", "after": 4 } })),
+        (Command::TranscriptKeep(TranscriptKeep { keep: None }), json!({ "cmd": "transcript.keep", "args": {} })),
+        (Command::TranscriptKeep(TranscriptKeep { keep: Some(json!(false)) }), json!({ "cmd": "transcript.keep", "args": { "keep": false } })),
+    ] {
+        let sent = wire(&req(1, c.clone()));
+        assert_eq!(json!({ "cmd": sent["cmd"], "args": sent["args"] }), want);
+        roundtrip(req(1, c));
+    }
+}
+
 /// V3-4: the two commands of the limit of runs under their wire names, `null` clears it, and `place.list` leaves out what it does not have. `PROTO`
 /// stays 1.
 #[test]

@@ -31,7 +31,7 @@ const PROFILES: &str = "claude-profiles";
 // ponytail: a file the host starts writing later must be added here; what exists at a run's start is covered anyway
 const HOST_FILES: &[&str] = &[
     "host.json", "host.db", "host.db-wal", "host.db-shm", "host.db-journal", "host.sock", "host.lock", "host.log", "events", "runs", "api.json", "voice", "config.json",
-    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::keychain::FILE_MODE, crate::keychain::STAMP, crate::keychain::STAMP_TMP, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR, "host.json.tmp", crate::host::lifecycle::UID_FILE, crate::host::lifecycle::UID_TMP, crate::lang::FILE, crate::lang::FILE_TMP,
+    "framework.json", "session.json", "state.json", "assignments.json", "monitors.json", "usage.json", "paste", "desktop.log", "panic.log", CONFIG, CONFIG_TMP, crate::keychain::FILE, crate::keychain::FILE_TMP, crate::keychain::FILE_LOCK, crate::keychain::FILE_MODE, crate::keychain::STAMP, crate::keychain::STAMP_TMP, crate::host::transcript::DIR, crate::host::desktops::LIST, crate::host::desktops::LIST_TMP, crate::host_proto::proof::KEYS_DIR, "host.json.tmp", crate::host::lifecycle::UID_FILE, crate::host::lifecycle::UID_TMP, crate::lang::FILE, crate::lang::FILE_TMP,
 ];
 /// Where Bash may reach (the user's choice, docs/desktop-identity-spec.md section 6).
 pub const DOMAINS: &[&str] = &["codeload.github.com", "*.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "gitlab.com"];
@@ -1733,6 +1733,22 @@ mod tests {
         }
     }
 
+    /// V3-6 (AC199): the records are one entry of the data folder however many there are, so they never refuse the start of a fenced run.
+    #[test]
+    fn a_thousand_records_add_one_entry_to_the_fence() {
+        let d = tmp("records");
+        let (data, home) = (d.join("data"), d.join("home"));
+        mk(&[&data, &home.join("work")]);
+        for i in 0..1000 {
+            let entry = crate::host_proto::TranscriptEntry { at: "at".into(), ..Default::default() };
+            crate::host::transcript::Writer::new(&data, &format!("ex-{i:x}")).append(entry).unwrap();
+        }
+        let v = fenced(&data, &run_in(&home.join("work"), &home)).expect("1000 records refuse no run");
+        let deny = list(&v["permissions"]["deny"]);
+        let folder = rule_path(&data.join(crate::host::transcript::DIR));
+        assert!(deny.contains(&format!("Read({folder}/**)")) && !deny.iter().any(|r| r.contains("ex-3e7")), "the folder is named, no record");
+    }
+
     #[test]
     fn the_host_files_are_fenced_and_no_account_folder_is_read() {
         let d = tmp("files");
@@ -1752,7 +1768,7 @@ mod tests {
         // also on Windows (IKE-227), in the path form Claude Code matches there
         let rule = rule_path(&data);
         assert!(rule.starts_with("//") && !rule.contains('\\'), "{rule}");
-        for f in ["host.json", "host.db", "host.sock", "config.json", "events", "secrets.json", "secrets.json.tmp", "secrets.lock", "secrets.mode", "secrets.stamp", "secrets.stamp.tmp", "desktops.json", "desktop-keys", "host.json.tmp", "host.uid", "host.uid.tmp", "host.lang", "host.lang.tmp"] {
+        for f in ["host.json", "host.db", "host.sock", "config.json", "events", "secrets.json", "secrets.json.tmp", "secrets.lock", "secrets.mode", "secrets.stamp", "secrets.stamp.tmp", "transcripts", "desktops.json", "desktop-keys", "host.json.tmp", "host.uid", "host.uid.tmp", "host.lang", "host.lang.tmp"] {
             assert!(deny.contains(&format!("Read({rule}/{f})")) && deny.contains(&format!("Edit({rule}/{f}/**)")), "{f}: {deny:?}");
         }
         assert!(deny.iter().filter(|r| r.contains(PROFILES)).all(|r| r.starts_with("Edit(") && r.contains("/*/home/")), "the tools still read the accounts' folders");

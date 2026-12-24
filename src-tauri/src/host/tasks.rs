@@ -37,6 +37,7 @@ mod phone_web;
 mod places;
 #[cfg(test)]
 mod places_tests;
+mod transcripts;
 mod push;
 mod reactions;
 mod review;
@@ -95,6 +96,8 @@ pub struct Tasks {
     sched: Mutex<()>,
     /// The starts that wait for a place (V3-4, `places.rs`).
     places: places::Places,
+    /// The one thread that removes records of runs, and who asked it (V3-6, `transcripts.rs`). Only memory; nothing is taken under its lock.
+    sweep: transcripts::Sweep,
     /// How the steps of each Plan that was approved run. Only memory.
     plan_runs: Mutex<HashMap<String, PlanRun>>,
     /// How the steps of each workflow run go, and the workflow as it was when the run began. Only memory (see `engine.rs`).
@@ -245,7 +248,7 @@ impl Tasks {
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
         let audit = super::audit::Keeper::new(store.dir(), log.host_uid());
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), places: Default::default(), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), places: Default::default(), sweep: Default::default(), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.

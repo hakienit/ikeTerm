@@ -785,6 +785,28 @@ impl LinkCore {
         }
         Ok(())
     }
+    /// The record of a run (V3-6): the cap first, `host_too_old` with no frame without it. A remote host too, as the place commands.
+    fn transcripts_ready(&self) -> Result<(), HostError> {
+        self.check().map_err(|m| host_error("no_host", m))?;
+        if !self.lists(CAP_TRANSCRIPTS) {
+            return Err(host_error(
+                "host_too_old",
+                crate::lang::tr(
+                    "host này chưa giữ bản ghi của lần chạy; dừng các terminal rồi mở lại ikeTerm để chạy host mới",
+                    "this host keeps no record of runs yet; stop the terminals and open ikeTerm again to run a new host",
+                ),
+            ));
+        }
+        Ok(())
+    }
+    pub fn transcript_get(&self, a: TranscriptGet) -> Result<TranscriptOk, HostError> {
+        self.transcripts_ready()?;
+        self.client.call::<TranscriptOk>(Command::TranscriptGet(a)).map_err(coded)
+    }
+    pub fn transcript_keep(&self, a: TranscriptKeep) -> Result<TranscriptKeepOk, HostError> {
+        self.transcripts_ready()?;
+        self.client.call::<TranscriptKeepOk>(Command::TranscriptKeep(a)).map_err(coded)
+    }
     pub fn place_list(&self) -> Result<PlacesOk, HostError> {
         self.places_ready()?;
         self.client.call::<PlacesOk>(Command::PlaceList(Empty {})).map_err(coded)
@@ -1705,7 +1727,7 @@ pub struct HostStatus {
     item_start: bool,
     /// The host lists the cap `column_rules` (V1-8). `null` while there is no host: the Desktop then cannot tell, and runs no column timer.
     column_rules: Option<bool>,
-    /// The host lists the cap `teams` (V2-3), `workflow_uses` (V2-4), `item_assignee` (V2-5), `agent_activity` (V3-2) and `places` (V3-4): the page
+    /// The host lists the cap `teams` (V2-3), `workflow_uses` (V2-4), `item_assignee` (V2-5), `agent_activity` (V3-2), `places` (V3-4) and `transcripts` (V3-6): the page
     /// knows before it writes or asks anything.
     /// `null` while there is no host.
     teams: Option<bool>,
@@ -1713,6 +1735,7 @@ pub struct HostStatus {
     item_assignee: Option<bool>,
     agent_activity: Option<bool>,
     places: Option<bool>,
+    transcripts: Option<bool>,
     /// The host opens the local HTTP API (Phase 7).
     api: bool,
     sessions: Vec<SessionInfo>,
@@ -1730,11 +1753,11 @@ pub fn host_status(link: State<HostLink>) -> HostStatus {
 /// The status while there is no host: the `bool` caps false, the `Option` ones unknown (`null`).
 fn status_down(down: Option<HostDown>) -> HostStatus {
     let retry = down.as_ref().is_some_and(|d| d.retry);
-    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, places: None, api: false, sessions: vec![] }
+    HostStatus { mode: "down", pid: None, lost: false, reason: down.map(|d| d.reason), retry, tasks: false, delegation: false, workflows: false, item_start: false, column_rules: None, teams: None, workflow_uses: None, item_assignee: None, agent_activity: None, places: None, transcripts: None, api: false, sessions: vec![] }
 }
 
 fn status_of(core: &LinkCore) -> HostStatus {
-    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), places: Some(core.lists(CAP_PLACES)), api: core.has_api(), sessions: core.sessions() }
+    HostStatus { mode: "host", pid: Some(core.host_pid()), lost: core.is_lost(), reason: None, retry: false, tasks: core.has_tasks(), delegation: core.has_delegation(), workflows: core.has_workflows(), item_start: core.has_item_start(), column_rules: Some(core.has_column_rules()), teams: Some(core.lists(CAP_TEAMS)), workflow_uses: Some(core.lists(CAP_WORKFLOW_USES)), item_assignee: Some(core.lists(CAP_ITEM_ASSIGNEE)), agent_activity: Some(core.lists(CAP_AGENT_ACTIVITY)), places: Some(core.lists(CAP_PLACES)), transcripts: Some(core.lists(CAP_TRANSCRIPTS)), api: core.has_api(), sessions: core.sessions() }
 }
 
 /// Connects to a remote host from the list in Settings (up to 30 seconds) and says where the connection is. Asking again after a failure for good
@@ -2493,6 +2516,17 @@ pub fn host_place_limit(link: State<HostLink>, host_id: Option<String>, limit: V
 #[tauri::command(async)]
 pub fn host_place_cancel(link: State<HostLink>, host_id: Option<String>, id: String) -> Result<(), HostError> {
     link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.place_cancel(&id)
+}
+
+// ---- the record of a run (V3-6): any host, as the limit of runs.
+#[tauri::command(async)]
+pub fn host_transcript_get(link: State<HostLink>, host_id: Option<String>, execution: String, after: Option<Value>) -> Result<TranscriptOk, HostError> {
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.transcript_get(TranscriptGet { execution, after })
+}
+#[tauri::command(async)]
+pub fn host_transcript_keep(link: State<HostLink>, host_id: Option<String>, keep: Option<Value>) -> Result<TranscriptKeepOk, HostError> {
+    // Tauri reads `keep: null` as not given, which reads the setting and changes nothing
+    link.core_for(host_id.as_deref()).map_err(|m| host_error("no_host", m))?.transcript_keep(TranscriptKeep { keep })
 }
 
 #[tauri::command(async)]
@@ -4091,7 +4125,7 @@ mod tests {
     /// V3-2 (AC56): each flag of `host_status` is true exactly when the host's `hello` lists that cap, and `null` while there is no host.
     #[test]
     fn host_status_says_which_newer_caps_the_host_lists() {
-        let flags = [("teams", CAP_TEAMS), ("workflowUses", CAP_WORKFLOW_USES), ("itemAssignee", CAP_ITEM_ASSIGNEE), ("agentActivity", CAP_AGENT_ACTIVITY), ("places", CAP_PLACES)];
+        let flags = [("teams", CAP_TEAMS), ("workflowUses", CAP_WORKFLOW_USES), ("itemAssignee", CAP_ITEM_ASSIGNEE), ("agentActivity", CAP_AGENT_ACTIVITY), ("places", CAP_PLACES), ("transcripts", CAP_TRANSCRIPTS)];
         // none of the four, then each one alone: a flag read from another's cap would show
         for (n, listed) in [None].into_iter().chain(flags.map(|(_, cap)| Some(cap))).enumerate() {
             let caps: Vec<&str> = [CAP_TASKS].into_iter().chain(listed).collect();
@@ -4140,6 +4174,39 @@ mod tests {
         let base = heard.lock().unwrap().len();
         assert_eq!(remote.agent_activity().unwrap_err().code, "not_local");
         assert_eq!(heard.lock().unwrap().len(), base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V3-6 (AC192, AC193): the record of a run is asked of the host of the link, a remote one too; a host without the cap gets no frame.
+    #[test]
+    fn the_transcript_forwards_reach_a_remote_host_and_send_nothing_without_the_cap() {
+        for name in ["host_transcript_get", "host_transcript_keep"] {
+            assert!(include_str!("lib.rs").contains(&format!("pty_host::{name},")), "{name} is not in generate_handler!");
+        }
+        let answer = |name: &str, _: &Value| -> Result<Value, ErrorBody> {
+            Ok(match name {
+                "transcript.get" => json!({ "state": "none", "reason": "older", "entries": [] }),
+                _ => json!({ "keep": false, "left": 1 }),
+            })
+        };
+        let (d, heard) = fake_host("transcripts-remote", &[CAP_TASKS, CAP_TRANSCRIPTS], answer);
+        let remote = LinkCore::over(Arc::new(HostClient::connect(&d).unwrap()), "host-2", Arc::new(Page::default()));
+        assert_eq!(remote.transcript_get(TranscriptGet { execution: "ex-1".into(), after: Some(json!(3)) }).unwrap().reason, Some(TranscriptReason::Older));
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "transcript.get", "args": { "execution": "ex-1", "after": 3 } }));
+        assert_eq!(remote.transcript_keep(TranscriptKeep { keep: Some(json!(false)) }).unwrap(), TranscriptKeepOk { keep: false, left: Some(1) });
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "transcript.keep", "args": { "keep": false } }));
+        remote.transcript_keep(TranscriptKeep::default()).unwrap();
+        assert_eq!(heard.lock().unwrap().last().unwrap(), &json!({ "cmd": "transcript.keep", "args": {} }));
+        let _ = std::fs::remove_dir_all(&d);
+
+        let (d, heard) = fake_host("transcripts-old", &[CAP_TASKS], answer);
+        let old = linked_to(&d);
+        let before = heard.lock().unwrap().len();
+        let e = old.transcript_get(TranscriptGet { execution: "ex-1".into(), after: None }).unwrap_err();
+        assert!(e.code == "host_too_old" && (e.message.contains("bản ghi của lần chạy") || e.message.contains("no record of runs")), "{}", e.message);
+        assert_eq!(old.transcript_keep(TranscriptKeep::default()).unwrap_err().code, "host_too_old");
+        assert_eq!(heard.lock().unwrap().len(), before, "no frame");
+        assert!(!old.is_lost());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -31,6 +31,7 @@ Trong phạm vi:
 - Người nhận có kiểu của Việc: khóa `assigneeTarget` của `item.create` và `item.edit` (agent, Đội hoặc cách dùng quy trình), năng lực `item_assignee`, bước kho 37 (FR-H17).
 - Agent đang chạy gì và các cờ của `host_status`: lệnh chỉ đọc `agent.activity`, năng lực `agent_activity` (FR-H19).
 - Giới hạn số lần chạy headless cùng lúc: lệnh `place.list`, `place.limit` và `place.cancel`, năng lực `places`, bước kho 38 và 39 (FR-H20).
+- Bản ghi hội thoại của lần chạy headless: lệnh `transcript.get` và `transcript.keep`, năng lực `transcripts`, bước kho 40; đọc, dọn, xóa và công tắc, chưa lưu lần chạy thật nào (FR-H21).
 
 Ngoài phạm vi:
 
@@ -610,6 +611,17 @@ Spec: `docs/v3-home-operations-spec.md` mục 4D (AC99 đến AC135). `PROTO` v�
 - Nút dừng khẩn bỏ mọi lệnh chờ; bật lại không chạy lệnh nào có từ trước khi dừng. Nút dừng khẩn cũng làm bước đang chờ kết thúc như bước chưa chạy của lần chạy đó hôm nay; không gì bắt đầu sau khi dừng.
 - `place.list` trả giới hạn, số đang chạy, những gì đang chờ và các lệnh chờ bị bỏ trong 24 giờ kèm lý do (tối đa 200), chỉ bằng mã và giờ xin; không có tiêu đề, prompt hay thư mục.
 - Cả ba lệnh chỉ dành cho Desktop đã chứng minh, năng lực `places`. Đổi giới hạn được ghi sự kiện `place.limit` kèm dấu vân tay khóa của Desktop đã đổi. Lệnh chờ được ghi `place.asked` khi vào hàng và `place.removed` kèm lý do khi bị bỏ, gắn với Việc của nó.
+
+### FR-H21. Bản ghi hội thoại của lần chạy (V3-6, IKE-386)
+
+Spec: `docs/v3-home-operations-spec.md` mục 4F (AC168 đến AC202). `PROTO` vẫn là 1; bước kho 40 chỉ thêm bảng và không nâng sàn. Phần này có đọc, dọn, xóa và công tắc. Chưa lần chạy thật nào được lưu: việc lưu đến ở commit sau của IKE-386. Màn hình là V3-7.
+
+- `transcript.get` đọc bản ghi của một lần chạy headless theo từng trang, mỗi trang nằm trong giới hạn một khung tin. Lần chạy không có bản ghi thì trả lý do bằng mã: `not_headless`, `older`, `off`, `runtime`, `secrets_unread`, `write_failed` hoặc `removed`. Mã không có thật trả `not_found`.
+- `transcript.keep` đọc hoặc đổi công tắc lưu bản ghi của một host; mặc định bật. Tắt thì mọi bản ghi đã lưu bị xóa. Câu trả lời đến trong khoảng 2 giây; `left` có mặt khi chưa chắc mọi file đã mất, và tắt lần nữa là cách thử lại. Mỗi lần đổi ghi sự kiện `transcripts.set` kèm Desktop đã đổi.
+- Bản ghi bị dọn sau 30 ngày kể từ khi lần chạy kết thúc, khi tổng quá 200 MiB (cũ nhất trước), khi lần chạy quy trình của nó bị xóa, và khi host khởi động mà không còn dòng nào giữ nó. Bản ghi của lần chạy đang đi thì ở lại. Đọc kho bị lỗi thì lượt dọn dừng và không xóa gì.
+- Cả hai lệnh chỉ dành cho Desktop đã chứng minh, năng lực `transcripts`, và tới được host ở máy khác. Host cũ trả `host_too_old`, không gửi khung nào. Cờ `transcripts` của `host_status` cho biết host có năng lực này không.
+- Thư mục `transcripts` nằm trong danh sách cấm của hàng rào: lần chạy không đọc, không sửa được.
+- Host nhớ tên (không nhớ giá trị) của các token và bí mật webhook đã lưu, để bộ lọc biết phải tìm gì. Tên được ghi trước khi lưu token; tên mới không ghi được thì lần lưu bị từ chối, còn thay token đã có tên thì không phụ thuộc bảng này.
 
 ## Giới hạn
 

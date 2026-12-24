@@ -1298,8 +1298,21 @@ mod service {
         assert_eq!(hello_of_protocol(&d, PROTO + 1), ErrorCode::ProtoMismatch);
         wait_until(10, "the host to end", || read_host_info(&d).is_none());
         rt.wait();
-        // the same refusal while a session runs: the host stays, the session is the user's
-        let rt = running(&d, 60_000);
+        // the same refusal while a session runs: the host stays, the session is the user's.
+        // A test beside this one may fork at that moment (a PTY spawn does): until its `exec` the child holds a copy of the last host's
+        // `host.lock`, so the lock can stay taken a moment after that host has ended.
+        let mut next = None;
+        wait_until(10, "the ended host's lock", || {
+            let mut o = HostOptions::new(&d);
+            o.idle = Duration::from_millis(60_000);
+            match start(o) {
+                Ok(rt) => next = Some(rt),
+                Err(StartError::AlreadyRunning) => {}
+                Err(e) => panic!("{e:?}"),
+            }
+            next.is_some()
+        });
+        let rt = next.unwrap();
         let c = HostClient::connect(&d).unwrap();
         spawn(&c, "mine", sleeper());
         drop(c);
@@ -1963,7 +1976,7 @@ mod service {
         let d = dir("run");
         let rt = running(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
-        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_LANGUAGE]);
+        assert_eq!(c.hello.caps, [CAP_TASKS, CAP_RUNTIME, CAP_DELEGATION, CAP_WORKFLOWS, CAP_EXTENSIONS, CAP_SANDBOX, CAP_WFRUN_RESUME, CAP_EVAL_STATS, CAP_NOTES, CAP_HOST_LOAD, CAP_DESKTOP_PROOF, CAP_EVENTS_PAGE, CAP_QUEUE, CAP_MONITORS, CAP_REVIEW, CAP_WEBHOOK, CAP_SECRETS, CAP_ROLES, CAP_WORK_ITEMS, CAP_AUDIT, CAP_ITEM_VIEW, CAP_WFRUN_ITEM, CAP_AUTOMATIC_STOP, CAP_COLUMN_RULES, CAP_AGENT_DEFS, CAP_MONITOR_RULE_HASH, CAP_TEAMS, CAP_WORKFLOW_USES, CAP_ITEM_ASSIGNEE, CAP_AGENT_ACTIVITY, CAP_PLACES, CAP_TRANSCRIPTS, CAP_LANGUAGE]);
         assert_eq!(c.hello.runtimes, ["claude", "fake"], "a debug build has Claude Code and the fake runtime");
         let _: Empty = c.call(Command::TaskWatch(Empty {})).unwrap();
         let t = make_task(&c, "Fix");
@@ -2029,6 +2042,41 @@ mod service {
         let _: Empty = c.call(Command::PlaceCancel(IdRef { id: request.clone() })).unwrap();
         assert_eq!(code_of(c.call::<Empty>(Command::PlaceCancel(IdRef { id: request }))), ErrorCode::NotFound);
         let _: Empty = c.call(Command::ExecutionCancel(IdRef { id: holder.unwrap().id })).unwrap();
+        stop(rt);
+    }
+
+    /// V3-6 (AC190, AC193, AC195): the two commands over the wire: what is of the wrong kind is refused and the link lives on, the switch holds
+    /// for the host, and a run without a record says so.
+    #[test]
+    fn the_transcript_commands_refuse_the_wrong_kind_and_keep_the_link() {
+        let d = dir("transcripts-wire");
+        let rt = running(&d, 60_000);
+        let c = HostClient::connect(&d).unwrap();
+        let task = task_with_script(&c, r#"[{"event":"started"},{"event":"hang"}]"#);
+        let run = start_runtime(&c, &task.id).unwrap();
+        let got: TranscriptOk = c.call(Command::TranscriptGet(TranscriptGet { execution: run.id.clone(), after: None })).unwrap();
+        assert_eq!((got.state, got.reason), (TranscriptState::None, Some(TranscriptReason::Older)), "the app keeps no record yet");
+        assert_eq!(code_of(c.call::<TranscriptOk>(Command::TranscriptGet(TranscriptGet { execution: "ex-0".into(), after: None }))), ErrorCode::NotFound);
+        let (mut raw, hello) = Raw::open(&d, CLIENT_DESKTOP, &read_host_info(&d).unwrap().token);
+        let nonce = hello.data.unwrap()["nonce"].as_str().unwrap().to_string();
+        let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
+        let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "raw" } }));
+        assert_eq!(proof.data.unwrap()["accepted"], true);
+        for bad in [serde_json::json!({ "keep": null }), serde_json::json!({ "keep": 0 }), serde_json::json!({ "keep": "false" })] {
+            let r = raw.send_json(serde_json::json!({ "cmd": "transcript.keep", "args": bad }));
+            assert_eq!(r.error.map(|e| e.code), Some(ErrorCode::InvalidArgs), "{bad}");
+        }
+        for after in [serde_json::json!(null), serde_json::json!(-1), serde_json::json!(1.5), serde_json::json!("1")] {
+            let r = raw.send_json(serde_json::json!({ "cmd": "transcript.get", "args": { "execution": run.id.as_str(), "after": after } }));
+            assert_eq!(r.error.map(|e| e.code), Some(ErrorCode::InvalidArgs), "{after}");
+        }
+        let r = raw.send_json(serde_json::json!({ "cmd": "transcript.keep", "args": {} }));
+        assert_eq!(r.data.unwrap(), serde_json::json!({ "keep": true }));
+        let set: TranscriptKeepOk = c.call(Command::TranscriptKeep(TranscriptKeep { keep: Some(false.into()) })).unwrap();
+        assert_eq!(set, TranscriptKeepOk { keep: false, left: None });
+        let r = raw.send_json(serde_json::json!({ "cmd": "transcript.keep", "args": {} }));
+        assert_eq!(r.data.unwrap(), serde_json::json!({ "keep": false }), "one setting for the host");
+        let _: Empty = c.call(Command::ExecutionCancel(IdRef { id: run.id })).unwrap();
         stop(rt);
     }
 
@@ -2608,6 +2656,8 @@ mod service {
             ("sandbox.get", serde_json::json!({})),
             ("sandbox.set", serde_json::json!({ "off": false, "domains": [], "onlyFenced": false })),
             ("secrets.store", serde_json::json!({})),
+            ("transcript.get", serde_json::json!({ "execution": "ex-1" })),
+            ("transcript.keep", serde_json::json!({ "keep": false })),
             ("desktop.keys", serde_json::json!({})),
             ("desktop.key_accept", serde_json::json!({ "publicKey": "k" })),
             ("desktop.key_remove", serde_json::json!({ "publicKey": "k" })),
@@ -3262,9 +3312,10 @@ mod service {
         before.push(CAP_ITEM_ASSIGNEE);
         before.push(CAP_AGENT_ACTIVITY);
         before.push(CAP_PLACES);
+        before.push(CAP_TRANSCRIPTS);
         before.push(CAP_LANGUAGE);
         before.sort();
-        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2), `teams` (V2-3), `workflow_uses` (V2-4) `item_assignee` (V2-5), `agent_activity` (V3-2), `places` (V3-4) and `language`");
+        assert_eq!(caps, before, "the exact caps list: the old ones, `work_items`, `audit`, `item.view`, `wfrun.item`, `automatic.stop` (V1-7), `column_rules` (V1-8), `agent_defs` (V2-1), `monitor_rule_hash` (V2-2), `teams` (V2-3), `workflow_uses` (V2-4) `item_assignee` (V2-5), `agent_activity` (V3-2), `places` (V3-4), `transcripts` (V3-6) and `language`");
         let nonce = data["nonce"].as_str().unwrap().to_string();
         let key = crate::host_proto::proof::DesktopKey::load(&d, "local").unwrap().unwrap();
         let proof = raw.send_json(serde_json::json!({ "cmd": "desktop.prove", "args": { "publicKey": key.public(), "signature": key.sign(&nonce), "label": "old" } }));

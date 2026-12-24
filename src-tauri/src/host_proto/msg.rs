@@ -10,6 +10,7 @@ use super::team::{DepartmentSave, RecordDelete, TeamSave};
 use super::workflow_use::WorkflowUseSave;
 use super::phone::{PhoneEnable, PhonePair, PhoneProfile, PhoneWebRevoke, PhoneWebSet};
 use super::places::PlaceLimit;
+use super::transcripts::{TranscriptGet, TranscriptKeep};
 use super::workflow::{EvalStatsArgs, ExtInstall, HostLoadArgs, NoteAdd, NoteList, NoteUpdate, ExtPanelAsk, FrameworkImport, Role, WfRunList, WfRunStart, WfStageDone, Workflow, WorkflowBundle, WorkflowRun};
 use std::collections::BTreeMap;
 
@@ -288,6 +289,11 @@ pub enum Command {
     /// What each agent definition runs now and how its last lần chạy ended (V3-2, cap "agent_activity"), Desktop only. It reads and writes nothing.
     #[serde(rename = "agent.activity")]
     AgentActivity(Empty),
+    /// The record of a run (V3-6, only to a host that lists `transcripts`): a page of it, and the switch that keeps records.
+    #[serde(rename = "transcript.get")]
+    TranscriptGet(TranscriptGet),
+    #[serde(rename = "transcript.keep")]
+    TranscriptKeep(TranscriptKeep),
     /// The limit of headless runs on this host and what waits for a place (V3-4, cap "places"), both Desktop only.
     #[serde(rename = "place.list")]
     PlaceList(Empty),
@@ -551,6 +557,8 @@ pub const CAP_ITEM_ASSIGNEE: &str = "item_assignee";
 pub const CAP_AGENT_ACTIVITY: &str = "agent_activity";
 /// The host keeps a limit of headless runs (V3-4): `place.list`, `place.limit`.
 pub const CAP_PLACES: &str = "places";
+/// The record of a headless run's conversation (V3-6): `transcript.get` and `transcript.keep`.
+pub const CAP_TRANSCRIPTS: &str = "transcripts";
 /// `language.set`. Listed by every host that has it, the last of its `hello`.
 pub const CAP_LANGUAGE: &str = "language";
 /// `desktop.*`: a `hello` that says `desktop` gets a nonce, and the connection is the Desktop once it proves it (IKE-203).

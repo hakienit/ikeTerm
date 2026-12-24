@@ -145,6 +145,8 @@ pub fn need(cmd: &Command) -> Need {
         | Command::PlaceList(_)
         | Command::PlaceLimit(_)
         | Command::PlaceCancel(_)
+        | Command::TranscriptGet(_)
+        | Command::TranscriptKeep(_)
         | Command::AgentDefSave(_)
         | Command::AgentDefMove(_)
         // V2-3: Đội and departments, every one the proven Desktop's (the lists too: a record holds the owner's text)
@@ -308,6 +310,18 @@ mod tests {
     #[test]
     fn the_place_commands_are_the_desktops_only() {
         for c in [cmd(serde_json::json!({ "cmd": "place.list", "args": {} })), cmd(serde_json::json!({ "cmd": "place.limit", "args": { "limit": 2 } })), cmd(serde_json::json!({ "cmd": "place.cancel", "args": { "id": "rq-1" } }))] {
+            assert_eq!(need(&c), Need::Desktop, "{c:?}");
+            assert_eq!(refusal(&Role::Desktop, &c), None);
+            assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));
+            assert_eq!(refusal(&Role::Read { unproven: false }, &c), Some(NEEDS_DESKTOP));
+            assert_eq!(refusal(&Role::Hook("ex-1".into()), &c), Some(HOOK_ONLY));
+        }
+    }
+
+    /// V3-6 (AC188, AC195): the record of a run is read, and its switch read and set, by the proven Desktop alone.
+    #[test]
+    fn the_transcript_commands_are_the_desktops_only() {
+        for c in [cmd(serde_json::json!({ "cmd": "transcript.get", "args": { "execution": "ex-1" } })), cmd(serde_json::json!({ "cmd": "transcript.keep", "args": {} })), cmd(serde_json::json!({ "cmd": "transcript.keep", "args": { "keep": false } }))] {
             assert_eq!(need(&c), Need::Desktop, "{c:?}");
             assert_eq!(refusal(&Role::Desktop, &c), None);
             assert_eq!(refusal(&Role::Read { unproven: true }, &c), Some(NOT_ACCEPTED));

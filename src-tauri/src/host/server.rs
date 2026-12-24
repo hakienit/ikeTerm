@@ -355,6 +355,7 @@ impl Server {
                         CAP_ITEM_ASSIGNEE.to_string(),
                         CAP_AGENT_ACTIVITY.to_string(),
                         CAP_PLACES.to_string(),
+                        CAP_TRANSCRIPTS.to_string(),
                     ];
                     if self.tasks.as_ref().is_ok_and(|t| t.api_on()) {
                         caps.push(CAP_API.to_string());
@@ -639,6 +640,15 @@ impl Server {
             Command::DesktopKeys(_) => answer(id, self.desktops_read(name).map(|keys| DesktopKeysOk { keys })),
             Command::DesktopKeyAccept(a) => answer(id, self.desktops_change(name, "desktop.key_accepted", &a.public_key, |d| super::desktops::accept(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
             Command::DesktopKeyRemove(a) => answer(id, self.desktops_change(name, "desktop.key_removed", &a.public_key, |d| super::desktops::remove(d, &a.public_key)).map(|keys| DesktopKeysOk { keys })),
+            // the record of a run (V3-6): files and the sweep, so off this connection's thread; the proven Desktop's alone
+            Command::TranscriptGet(a) => match self.item_off(out, id, key, name, move |t, _| t.transcript_get(&a)) {
+                None => return,
+                Some(r) => r,
+            },
+            Command::TranscriptKeep(a) => match self.item_off(out, id, key, name, move |t, d| t.transcript_keep(&a, d)) {
+                None => return,
+                Some(r) => r,
+            },
             // the Việc (IKE-305): the decider is the key this connection proved, which the host accepts now
             Command::ItemCreate(a) => match self.item_off(out, id, key, name, move |t, d| t.item_create(&a, d).map(|item| ItemOk { item })) {
                 None => return,

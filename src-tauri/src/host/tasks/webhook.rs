@@ -38,6 +38,12 @@ const WAKE_FLOOR: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const WAKE_FLOOR: Duration = Duration::from_millis(0);
 
+/// Only a key store in use that answers "no such item" says so: on Windows `delete` does not say that it failed, and with the switch to a
+/// file on, the item of the keychain stays. A name that stays costs each reading one call; a name that goes too early is a token not known.
+pub(super) fn secret_gone(has_store: bool, read: impl FnOnce() -> Result<Option<String>, crate::keychain::KErr>) -> bool {
+    has_store && matches!(read(), Ok(None))
+}
+
 /// The keychain name of a monitor's webhook secret.
 pub(super) fn secret_name(id: &str) -> String {
     crate::host::known::webhook_name(id)
@@ -252,9 +258,37 @@ impl Tasks {
                 (v.clone(), Some(v))
             }
         };
+        // before the save, as the tracker tokens' names (V3-6); counted and held over both, so a drop of the name on its thread is not made
+        let mut saves = self.monitors.webhook_saves.lock().unwrap_or_else(|e| e.into_inner());
+        *saves = saves.wrapping_add(1);
+        self.store.token_name_keep(&secret_name(&a.id)).map_err(super::from_store)?;
         crate::keychain::set_typed(self.store.dir(), &secret_name(&a.id), &value).map_err(super::secret_err)?;
+        drop(saves);
         let _ = self.log.append(None, "monitor.webhook_secret", json!({ "monitor": a.id, "made": made.is_some() }));
         Ok(MonitorWebhookSecretOk { made })
+    }
+
+    /// Called after a webhook's secret was deleted: its name leaves `token_names` only when the key store says that the secret is gone. On a
+    /// thread of its own: whether the key store can be asked has no time limit, and `monitor.save` and `monitor.delete` answer on the
+    /// connection's thread. With no thread the name stays.
+    pub(super) fn webhook_name_drop(&self, monitor: &str) {
+        let (me, name) = (self.me.clone(), secret_name(monitor));
+        let _ = std::thread::Builder::new().name("webhook-name".into()).spawn(move || {
+            let Some(t) = me.upgrade() else { return };
+            let saves = || t.monitors.webhook_saves.lock().unwrap_or_else(|e| e.into_inner());
+            let before = *saves();
+            t.test_point("name-ask");
+            let dir = t.store.dir();
+            let gone = secret_gone(crate::keychain::has_store(dir), || crate::keychain::read(dir, &name));
+            t.test_point("name-answered");
+            // a save that came meanwhile has a secret under this name again
+            let now = saves();
+            if gone && *now == before {
+                let _ = t.store.token_name_drop(&name);
+            }
+            drop(now);
+            t.test_point("name-done");
+        });
     }
 }
 

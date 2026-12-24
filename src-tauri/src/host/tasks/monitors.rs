@@ -44,6 +44,8 @@ pub struct Monitors {
     busy: Mutex<()>,
     /// What webhooks woke (IKE-200).
     pub(super) hooks: super::webhook::Hooks,
+    /// Saves of webhook secrets (V3-6): a drop of a name that one of them overtook is not made (`webhook.rs`).
+    pub(super) webhook_saves: Mutex<u64>,
     /// The workflow a rule was found void on, by monitor (IKE-225): logged once each, not on every list.
     void_seen: Mutex<std::collections::HashMap<String, String>>,
     /// The `(Role, reason word, version)` a rule's start was last found refused on, by monitor (V2-2, AC65): the event is written once for each change.
@@ -605,6 +607,7 @@ impl Tasks {
         // answer refuses the save: else the old secret would outlive the change and sign for the new source (IKE-276)
         if old.is_some_and(|o| o.webhook.is_some() && o.webhook != saved.webhook) {
             secret_removed(crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(&saved.id)))?;
+            self.webhook_name_drop(&saved.id);
         }
         self.store.monitor_put(&saved, fresh).map_err(from_store)?;
         // the token names a run's record is filtered by come from the stored requests (V3-6)
@@ -630,6 +633,7 @@ impl Tasks {
         // the webhook secret goes first, and a store that cannot answer refuses the delete: else the secret would outlive its monitor
         if m.webhook.is_some() {
             secret_removed(crate::keychain::delete(self.store.dir(), &super::webhook::secret_name(id)))?;
+            self.webhook_name_drop(id);
         }
         if !self.store.monitor_delete(id).map_err(from_store)? {
             return Err(err(ErrorCode::NotFound, format!("no monitor {id}")));
@@ -660,6 +664,10 @@ impl Tasks {
         }
         if !crate::fetch::known_secret(&s.name) || !crate::fetch::safe_secret(&s.value) || s.value.len() > 8192 {
             return Err(bad("the token or its name has characters that are not allowed"));
+        }
+        // before the save: a run's record is filtered by every name a token was ever saved under (V3-6). `linear:api` is always read.
+        if s.name != "linear:api" {
+            self.store.token_name_keep(&s.name).map_err(from_store)?;
         }
         let kept = crate::keychain::set_typed(self.store.dir(), &s.name, &s.value).map_err(super::secret_err);
         self.log_secret_moves();
@@ -794,6 +802,60 @@ mod tests {
         assert_eq!(saves(), 1);
         t.monitor_save(&HostMonitor { requests: vec![request("jira:a.example")], ..saved }, CLIENT_DESKTOP).unwrap();
         assert_eq!(saves(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A monitor that a webhook of github wakes, and the keychain name of its secret.
+    fn woken(t: &Tasks, d: &Path) -> (HostMonitor, String) {
+        let request = MonitorRequest { argv: echo("[]"), ..Default::default() };
+        let m = HostMonitor { name: "Feed".into(), repo: d.to_string_lossy().into(), every_sec: 60, kind: "custom".into(), tool: "shell".into(), requests: vec![request], workflow: "wf-fix".into(), prompt: "{{events}}".into(), webhook: Some("github".into()), ..Default::default() };
+        let saved = t.monitor_save(&m, CLIENT_DESKTOP).unwrap();
+        let name = crate::host::known::webhook_name(&saved.id);
+        (saved, name)
+    }
+
+    /// V3-6: a save that changes or drops the source of a webhook deletes its secret, and the name of that secret goes with it.
+    #[test]
+    fn a_save_that_changes_or_drops_the_source_of_a_webhook_takes_its_name_out() {
+        let (t, _log, d) = rig("wh-names");
+        let (mut monitor, name) = woken(&t, &d);
+        let (there, done) = std::sync::mpsc::channel();
+        *t.sweep.hook.lock().unwrap() = Some(Arc::new(move |p| {
+            if p == "name-done" {
+                let _ = there.send(());
+            }
+        }));
+        // where no key store is in use (Linux) the name stays
+        let left = if crate::keychain::has_store(&d) { vec![] } else { vec![name.clone()] };
+        for source in [Some("linear"), None] {
+            t.store.token_name_keep(&name).unwrap();
+            monitor = t.monitor_save(&HostMonitor { webhook: source.map(String::from), ..monitor }, CLIENT_DESKTOP).unwrap();
+            done.recv_timeout(std::time::Duration::from_secs(20)).expect("the name is looked at");
+            assert_eq!(t.store.token_names(), left, "{source:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// V3-6: whether the key store can be asked has no time limit, so neither a save nor a delete waits for that question.
+    #[test]
+    fn a_held_question_to_the_key_store_holds_neither_a_save_nor_a_delete() {
+        const HELD: std::time::Duration = std::time::Duration::from_secs(30);
+        let (t, _log, d) = rig("wh-held");
+        let (monitor, name) = woken(&t, &d);
+        t.store.token_name_keep(&name).unwrap();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        *t.sweep.hook.lock().unwrap() = Some(Arc::new(move |p| {
+            if p == "name-ask" {
+                let _ = held.lock().unwrap().recv_timeout(HELD);
+            }
+        }));
+        let from = std::time::Instant::now();
+        let monitor = t.monitor_save(&HostMonitor { webhook: Some("linear".into()), ..monitor }, CLIENT_DESKTOP).unwrap();
+        t.monitor_delete(&monitor.id, CLIENT_DESKTOP).unwrap();
+        assert!(from.elapsed() < HELD, "{:?}", from.elapsed());
+        assert_eq!(t.store.token_names(), [name], "the question is still unanswered");
+        drop(release);
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -805,13 +805,16 @@ impl Tasks {
     pub fn wfrun_delete_by(&self, id: &str, by: &str) -> Result<(), ErrorBody> {
         // deleting stays refused while the record cannot be kept (the EM's default: only a stop is let through); the key is asked before `sched`
         let s = self.audit_signer(Class::Refused)?;
-        let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        let one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         // the Việc is read before the delete: the run's root is gone after it, and so is the link
         let corr = self.store.wfrun_get(id).ok().flatten().and_then(|r| self.corr_of(&r.task_id));
         match self.store.wfrun_delete(id, by, &s) {
             Ok(true) => {
                 self.audit_flush(&s);
                 let _ = self.log.append_linked(None, "wfrun.deleted", json!({ "run": id }), corr.as_deref(), None);
+                drop(one_pass);
+                // its runs' records go a moment later (V3-6): nobody waits for the disk here
+                self.sweep_ask();
                 Ok(())
             }
             Ok(false) => Err(err(ErrorCode::NotFound, format!("no run {id}"))),
@@ -825,12 +828,15 @@ impl Tasks {
 
     /// Deletes the ended runs past the newest `RUNS_KEPT`. The log gets a count, never what a run held.
     pub(super) fn prune_runs(&self) {
-        let _one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
+        let one_pass = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(n) = self.store.wfruns_prune(Self::RUNS_KEPT)
             && n > 0
         {
             let _ = self.log.append(None, "wfrun.pruned", json!({ "count": n, "kept": Self::RUNS_KEPT }));
         }
+        drop(one_pass);
+        // also when nothing was pruned: this is the sweep of the records at the host's start (after `reconcile`) and once a day (V3-6)
+        self.sweep_ask();
     }
 
     /// When the host starts: a run that was going has lost how its steps ran, and ends as failed.
