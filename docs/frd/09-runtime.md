@@ -233,7 +233,7 @@ Ngoài phạm vi:
 
 ### FR-RT17. Ghi chú theo repo
 
-- Host giữ ghi chú cho mỗi repo. Repo là worktree chính của thư mục; thư mục ngoài repo là chính nó. Worktree phụ đọc ghi chú của repo.
+- Host giữ ghi chú cho mỗi repo. Repo là worktree chính của thư mục; thư mục ngoài repo là chính nó. Worktree phụ đọc ghi chú của repo. Host tìm repo bằng cách đọc file, không chạy git; đường dẫn mạng bị từ chối theo chữ của nó, ổ đĩa đã gán chữ cái thì dùng được (IKE-374).
 - Mọi lần chạy headless trong repo đọc ghi chú sau prompt: lần chạy thường, bước của quy trình, lần chạy đề xuất kế hoạch, kể cả lần chạy có biến môi trường hay account riêng. Lần chạy interactive và terminal không đọc.
 - Ghi chú đi qua stdin, sau prompt, giữa hai dòng đánh dấu của host. Ghi chú không bao giờ nằm trong tham số dòng lệnh hay nhật ký.
 - Mỗi lần chạy nhận ghi chú nguyên vẹn, sửa gần nhất trước, tối đa 8 KB. Ghi chú vượt 8 KB không được gửi; Desktop đánh dấu chúng.
@@ -269,7 +269,7 @@ Ngoài phạm vi:
 - Findings lặp lại qua các vòng sửa được đếm mỗi vòng.
 - Bước chạy tiếp (FR-RT14) đọc ghi chú hiện tại của repo, không phải ghi chú lúc lần chạy bắt đầu.
 - Ghi chú vượt 8 KB không tới lần chạy: người dùng xóa hay rút gọn ghi chú cũ.
-- Ghi chú theo đường dẫn trên host: cùng một repo ở hai thư mục khác nhau là hai bộ ghi chú.
+- Ghi chú theo đường dẫn trên host: cùng một repo ở hai thư mục khác nhau là hai bộ ghi chú. Trên ổ mạng đã gán chữ cái, mỗi thư mục gõ vào (cả thư mục con và worktree phụ) có ghi chú riêng; worktree bị dời bằng tay cũng vậy cho tới khi chạy `git worktree repair`.
 - Lần chạy headless tiếp phiên cũ cũng nhận lại ghi chú (tới 8 KB mỗi lượt), để luôn có ghi chú mới nhất.
 - Trần chỉ đọc (Read, Grep, Glob) chỉ là danh sách công cụ được duyệt sẵn: công cụ mà cài đặt riêng của người dùng cho phép vẫn dùng được, như ở lần chạy cha. Chỉ danh sách cấm của "Chỉ đọc" chặn hẳn.
 

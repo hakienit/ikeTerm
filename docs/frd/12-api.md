@@ -51,7 +51,7 @@ Ngoài phạm vi:
 
 ### FR-P3. Yêu cầu tạo task
 
-- `POST /v1/tasks {title, prompt, cwd}` gửi một yêu cầu tạo task. Host trả `202` cùng yêu cầu đang chờ duyệt.
+- `POST /v1/tasks {title, prompt, cwd}` gửi một yêu cầu tạo task. Host trả `202` cùng yêu cầu đang chờ duyệt. `cwd` là đường dẫn tuyệt đối trên máy này; đường dẫn mạng bị trả `400`, ở `POST /v1/runs` cũng vậy (IKE-374).
 - Token cần phạm vi `task`. Yêu cầu nằm trong hàng chờ của host và ghi nguồn là token đã gửi nó.
 - Người dùng duyệt thì host tạo task. Task chưa chạy cho tới khi người dùng chạy nó.
 - AC:
