@@ -1316,6 +1316,10 @@ impl Store {
             params![e.id, e.task_id, e.attempt, e.session, e.desired.as_str(), e.observed.as_str(), e.started_at, e.runtime, e.mode.as_str(), e.decided_by, e.agent_id, e.agent_version],
         )
         .map_err(db_err)?;
+        // V3-6 (D6): the row of a headless run's record is made with the run, so a run starts either before the switch or after it
+        if mode == RunMode::Headless {
+            tx.execute("INSERT INTO transcripts (execution_id, state) SELECT ?1, CASE WHEN keep = 1 THEN 'kept' ELSE 'off' END FROM transcript_keep WHERE id = 1", [&e.id]).map_err(db_err)?;
+        }
         // a row of the definition was appended in this transaction: `commit` settles it in the `Signer`, as every other writer of an audit row does
         match check {
             Some((_, s)) => commit(tx, s)?,
@@ -3847,10 +3851,10 @@ mod tests {
         }
         let s = Store::open(&d).unwrap();
         assert_eq!((s.task_list(None, 10, None).unwrap().len(), s.run_limit().unwrap()), (1, Some(2)));
-        assert_eq!((s.transcript_keep().unwrap(), s.token_names().len()), (true, 0), "on by default, no name");
+        assert_eq!((s.transcript_keep().unwrap(), s.token_names().unwrap().len()), (true, 0), "on by default, no name");
         let task = s.task_list(None, 10, None).unwrap().remove(0).id;
         let run = s.execution_create_as(&task, "", "fake", RunMode::Headless, None, None, None, None).unwrap().id;
-        assert_eq!(s.transcript_looks(&[&run, "ex-0"]).unwrap().iter().map(|l| l.as_ref().map(|l| (l.headless, l.ended, l.row))).collect::<Vec<_>>(), [Some((true, false, None)), None], "a run makes no row");
+        assert_eq!(s.transcript_looks(&[&run, "ex-0"]).unwrap().iter().map(|l| l.as_ref().map(|l| (l.headless, l.ended, l.row))).collect::<Vec<_>>(), [Some((true, false, Some(RecordRow::Kept))), None], "a headless run makes its row");
         {
             let c = Connection::open(db_path(&d)).unwrap();
             assert!(c.execute("INSERT INTO transcripts VALUES ('ex-1', 'other')", []).is_err(), "the CHECK holds the states");
@@ -3862,7 +3866,7 @@ mod tests {
         drop(s);
         let old = Store::open_steps(&d, &MIGRATIONS[..39]).expect("the floor is met by a host of 39 steps");
         old.run_limit_set(None).unwrap();
-        assert_eq!((old.transcript_keep().unwrap(), old.token_names()), (true, vec!["jira:a.example".to_string()]));
+        assert_eq!((old.transcript_keep().unwrap(), old.token_names().unwrap()), (true, vec!["jira:a.example".to_string()]));
         drop(old);
         let before = kept(&d);
         let err = Store::open_steps(&d, &MIGRATIONS[..38]).err().expect("a host of 38 steps is refused");

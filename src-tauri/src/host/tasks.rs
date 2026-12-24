@@ -98,6 +98,8 @@ pub struct Tasks {
     places: places::Places,
     /// The one thread that removes records of runs, and who asked it (V3-6, `transcripts.rs`). Only memory; nothing is taken under its lock.
     sweep: transcripts::Sweep,
+    /// The records' writers that go, and what waits for them (V3-6). Only memory.
+    records: transcripts::Records,
     /// How the steps of each Plan that was approved run. Only memory.
     plan_runs: Mutex<HashMap<String, PlanRun>>,
     /// How the steps of each workflow run go, and the workflow as it was when the run began. Only memory (see `engine.rs`).
@@ -138,20 +140,37 @@ struct Bridge {
     tasks: Weak<Tasks>,
     execution: String,
     done: AtomicBool,
+    /// The recorder of a headless run whose runtime says its conversation (V3-6).
+    record: Option<Arc<transcripts::Recorder>>,
 }
 
 impl RunSink for Bridge {
     fn event(&self, e: RunEvent) {
-        // The conversation changes nothing on the Execution: no database read, no event, no log. Nobody keeps it yet (R5 records it).
-        if matches!(e, RunEvent::Said(_)) {
-            return;
+        // The conversation changes nothing on the Execution: no database read, no event, no log. It goes to the recorder and no further.
+        let e = match e {
+            RunEvent::Said(said) => {
+                if let Some(r) = &self.record {
+                    r.said(said);
+                }
+                return;
+            }
+            e => e,
+        };
+        // a refused call is of the conversation and of the Execution
+        if let (RunEvent::ToolDenied { tool }, Some(r)) = (&e, &self.record) {
+            r.denied(tool);
         }
         // `done` before the end is brought to the Execution: `start_run` looks at it after it stored the handle, and the end removes the handle.
-        if matches!(e, RunEvent::Finished { .. }) {
+        let finished = matches!(e, RunEvent::Finished { .. });
+        if finished {
             self.done.store(true, Ordering::Relaxed);
         }
         if let Some(t) = self.tasks.upgrade() {
             t.run_event(&self.execution, e);
+            // the record's end only now: a proposal's outcome is settled by the host, not taken from the adapter
+            if finished && let Some(r) = &self.record {
+                t.record_end(r);
+            }
         }
     }
 }
@@ -248,7 +267,7 @@ impl Tasks {
 
     pub fn with_registry(store: Store, log: Arc<EventLog>, host: Arc<Host>, registry: Registry) -> Arc<Tasks> {
         let audit = super::audit::Keeper::new(store.dir(), log.host_uid());
-        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), places: Default::default(), sweep: Default::default(), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
+        Arc::new_cyclic(|me| Tasks { store, log, host, watchers: Mutex::new(Vec::new()), starting: Mutex::new(()), registry, runs: Mutex::new(HashMap::new()), proposals: Mutex::new(HashSet::new()), offers: Mutex::new(HashMap::new()), sched: Mutex::new(()), places: Default::default(), sweep: Default::default(), records: Default::default(), plan_runs: Mutex::new(HashMap::new()), wf_runs: Mutex::new(HashMap::new()), library: Mutex::new(()), reactor: reactions::Reactor::start(me.clone()), api: api::Api::default(), phone: phone::Phone::default(), phone_web: phone_web::PhoneWeb::default(), monitors: monitors::Monitors::default(), column_rules: column_rules::ColumnRules::default(), push: push::PushState::default(), switch: switch::Switch::default(), #[cfg(test)] teams: teams::TeamsState::default(), #[cfg(test)] workflow_uses: workflow_uses::UsesState::default(), #[cfg(test)] items: items::ItemsState::default(), audit, me: me.clone() })
     }
 
     /// The runtimes `execution.start` can name, for `hello`.
@@ -845,6 +864,11 @@ impl Tasks {
         if let Some(id) = taking {
             self.place_forget(&places::Of::Request(id.to_string()));
         }
+        // V3-6 (D2): registered before anyone hears of the run. A runtime that says no conversation has none to record.
+        let record = (mode == RunMode::Headless && caps.transcript).then(|| self.record_begin(&e.id));
+        if mode == RunMode::Headless && !caps.transcript {
+            let _ = self.store.transcript_row_leaves_kept(&e.id, crate::host::store::RecordRow::Runtime);
+        }
         // From here on the run exists: a database error before the adapter starts ends it, so it is never left `starting`.
         let announce = || -> Result<(), ErrorBody> {
             let started = self.execution(&e.id)?;
@@ -853,6 +877,9 @@ impl Tasks {
         };
         if let Err(failure) = announce() {
             let _ = self.update_execution(&e.id, &ExecutionPatch { observed: Some(ExecutionObserved::Exited), outcome: Some(RunOutcome::Failed), failure: Some("the host could not start the run".into()), ended_at: Some(now_iso()), ..Default::default() }, "execution.exited");
+            if let Some(r) = &record {
+                self.record_end(r);
+            }
             return Err(failure.into());
         }
         // Under a grant the run is what the grant leaves of the request; without one, what was asked.
@@ -907,7 +934,7 @@ impl Tasks {
             req.append_system_prompt = Some(words.into());
             self.offers.lock().unwrap().insert(e.id.clone(), offer);
         }
-        let bridge = Arc::new(Bridge { tasks: self.me.clone(), execution: e.id.clone(), done: AtomicBool::new(false) });
+        let bridge = Arc::new(Bridge { tasks: self.me.clone(), execution: e.id.clone(), done: AtomicBool::new(false), record: record.clone() });
         match self.registry.start(runtime, req, bridge.clone()) {
             Ok(handle) => {
                 // an adapter may have finished before it returned: then there is nothing left to cancel
@@ -927,6 +954,9 @@ impl Tasks {
             Err(failure) => {
                 // Nothing started and nothing will be said: the run ends here, failed, with the reason.
                 self.run_ended(&e.id, Outcome::Failed(failure.to_string()), None, None);
+                if let Some(r) = &record {
+                    self.record_end(r);
+                }
                 Err(StartError::from(match failure {
                     RuntimeError::Spawn(m) | RuntimeError::Unavailable(m) => err(ErrorCode::SpawnFailed, m),
                     RuntimeError::Invalid(m) => err(ErrorCode::InvalidArgs, m),
@@ -1083,7 +1113,8 @@ impl Tasks {
         self.host.run_ended();
     }
 
-    /// Asks every run of a runtime to stop and waits a few seconds for them: what a host does before it ends and takes its terminals down.
+    /// Asks every run of a runtime to stop and waits a few seconds for them, and then for the writers of their records: what a host does
+    /// before it ends and takes its terminals down.
     pub fn cancel_all_runs(&self) {
         let handles: Vec<Arc<dyn RunHandle>> = self.runs.lock().unwrap().values().cloned().collect();
         for h in handles {
@@ -1094,6 +1125,8 @@ impl Tasks {
         while self.host.runs_going() > 0 && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(25));
         }
+        // V3-6: at most 3 s more for the records, never past the 11: the app waits 5 s for an old host to be gone
+        self.records_wait(end.saturating_duration_since(Instant::now()).min(Duration::from_secs(3)));
     }
 
     /// The Task's `observed` follows its Executions; written and announced when it changed.
@@ -1213,7 +1246,7 @@ mod tests {
 
     /// D1 of V3-6: a run that says much must not cost more reads of the database than a silent one.
     #[test]
-    fn what_a_run_says_is_dropped_with_no_read_of_the_database() {
+    fn what_a_run_says_goes_to_its_recorder_with_no_read_of_the_database() {
         use crate::host::runtime::{Said, SaidKind};
         use rusqlite::trace::{TraceEvent, TraceEventCodes};
         thread_local! { static SEEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) } }
@@ -1225,7 +1258,7 @@ mod tests {
         let (t, _log, d) = rig("said");
         let task = t.create(&new_task("p")).unwrap();
         let run = t.store.execution_create_with(&task.id, "", "claude", RunMode::Headless, Some("desktop")).unwrap();
-        let bridge = Bridge { tasks: Arc::downgrade(&t), execution: run.id.clone(), done: AtomicBool::new(false) };
+        let bridge = Bridge { tasks: Arc::downgrade(&t), execution: run.id.clone(), done: AtomicBool::new(false), record: Some(t.record_begin(&run.id)) };
         let rx = t.watch();
         t.store.conn_for_tests().trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(count_one));
         for _ in 0..1000 {

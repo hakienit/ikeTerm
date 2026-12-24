@@ -876,6 +876,23 @@ mod service {
         start(o).unwrap()
     }
 
+    /// The host that takes over a folder whose last host has just ended. A test beside this one may fork at that moment (a PTY spawn does):
+    /// until its `exec` the child holds a copy of that host's `host.lock`, so the lock can stay taken a moment after the host has ended.
+    fn taking_over(d: &std::path::Path, idle_ms: u64) -> HostRuntime {
+        let mut next = None;
+        wait_until(10, "the ended host's lock", || {
+            let mut o = HostOptions::new(d);
+            o.idle = Duration::from_millis(idle_ms);
+            match start(o) {
+                Ok(rt) => next = Some(rt),
+                Err(StartError::AlreadyRunning) => {}
+                Err(e) => panic!("{e:?}"),
+            }
+            next.is_some()
+        });
+        next.unwrap()
+    }
+
     /// The events of a host's folder, oldest `seq` first.
     fn events_of(d: &std::path::Path) -> Vec<Value> {
         let mut all: Vec<Value> = logged(d).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
@@ -1243,7 +1260,7 @@ mod service {
         std::fs::write(host_info_path(&d), r#"{"proto":1,"pid":1,"token":"old","startedAt":"x","version":"0"}"#).unwrap();
         #[cfg(unix)]
         std::fs::write(super::super::transport::socket_path(&d), b"").unwrap();
-        let rt = running(&d, 60_000);
+        let rt = taking_over(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
         assert_ne!(read_host_info(&d).unwrap().token, "old");
         drop(c);
@@ -1298,21 +1315,8 @@ mod service {
         assert_eq!(hello_of_protocol(&d, PROTO + 1), ErrorCode::ProtoMismatch);
         wait_until(10, "the host to end", || read_host_info(&d).is_none());
         rt.wait();
-        // the same refusal while a session runs: the host stays, the session is the user's.
-        // A test beside this one may fork at that moment (a PTY spawn does): until its `exec` the child holds a copy of the last host's
-        // `host.lock`, so the lock can stay taken a moment after that host has ended.
-        let mut next = None;
-        wait_until(10, "the ended host's lock", || {
-            let mut o = HostOptions::new(&d);
-            o.idle = Duration::from_millis(60_000);
-            match start(o) {
-                Ok(rt) => next = Some(rt),
-                Err(StartError::AlreadyRunning) => {}
-                Err(e) => panic!("{e:?}"),
-            }
-            next.is_some()
-        });
-        let rt = next.unwrap();
+        // the same refusal while a session runs: the host stays, the session is the user's
+        let rt = taking_over(&d, 60_000);
         let c = HostClient::connect(&d).unwrap();
         spawn(&c, "mine", sleeper());
         drop(c);
@@ -2055,7 +2059,7 @@ mod service {
         let task = task_with_script(&c, r#"[{"event":"started"},{"event":"hang"}]"#);
         let run = start_runtime(&c, &task.id).unwrap();
         let got: TranscriptOk = c.call(Command::TranscriptGet(TranscriptGet { execution: run.id.clone(), after: None })).unwrap();
-        assert_eq!((got.state, got.reason), (TranscriptState::None, Some(TranscriptReason::Older)), "the app keeps no record yet");
+        assert_eq!((got.state, got.reason, got.entries.len()), (TranscriptState::Going, None, 0), "a run that has said nothing yet");
         assert_eq!(code_of(c.call::<TranscriptOk>(Command::TranscriptGet(TranscriptGet { execution: "ex-0".into(), after: None }))), ErrorCode::NotFound);
         let (mut raw, hello) = Raw::open(&d, CLIENT_DESKTOP, &read_host_info(&d).unwrap().token);
         let nonce = hello.data.unwrap()["nonce"].as_str().unwrap().to_string();
@@ -3918,6 +3922,57 @@ mod service {
         let _: Empty = me.call(Command::Shutdown(Shutdown { mode: ShutdownMode::Kill })).unwrap();
         rt.wait();
         let _ = std::fs::remove_dir_all(&other_dir);
+    }
+
+    /// V3-6 (AC167, AC168): a headless run of `claude`, here a script in its place, is recorded from the lines it prints, and an
+    /// interactive one leaves no file.
+    #[cfg(unix)]
+    #[test]
+    fn a_headless_run_of_the_claude_adapter_is_recorded_and_an_interactive_one_is_not() {
+        use super::super::eventlog::EventLog;
+        use super::super::store::Store;
+        use super::super::tasks::Tasks;
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("record-real");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("sandbox.json"), r#"{"off":true,"domains":[]}"#).unwrap();
+        let script = d.join("fake-claude.sh");
+        let lines = [
+            r#"{"type":"system","subtype":"init","session_id":"s-1"}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"pong from the stand-in"},{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"a.txt"}]}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":1,"total_cost_usd":0.01,"session_id":"s-1","permission_denials":[]}"#,
+        ];
+        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", lines.join("' '"))).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let host = Arc::new(Host::new(Arc::new(NoObserver), RING_BYTES));
+        let log = EventLog::open(&d.join("events"), std::process::id()).unwrap();
+        let mut registry = Registry::new();
+        registry.register(Arc::new(ClaudeAdapter::with_launcher(Launcher { program: script.clone(), lead: vec![] }, None).with_sessions(host.clone(), Some(d.clone()), Some("/bin/iketerm".into()))));
+        let tasks = Tasks::with_registry(Store::open(&d).unwrap(), log.clone(), host.clone(), registry);
+        tasks.records_token("the-token-of-a-test-host");
+        let rig = rig_serving(d.clone(), host.clone(), log, tasks);
+        let c = rig.desktop();
+        let made: TaskOk = c.call(Command::TaskCreate(NewTask { title: "T".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None })).unwrap();
+        let start = ExecutionStart { task: made.task.id.clone(), runtime: Some("claude".into()), ..Default::default() };
+        let run = c.call::<ExecutionOk>(Command::ExecutionStart(start)).unwrap().execution;
+        let read = |id: &str| c.call::<TranscriptOk>(Command::TranscriptGet(TranscriptGet { execution: id.into(), after: None })).unwrap();
+        wait_until(30, "the record of the run", || read(&run.id).state == TranscriptState::Kept);
+        let entries = read(&run.id).entries;
+        assert_eq!(entries.iter().map(|e| e.kind).collect::<Vec<_>>(), [TranscriptKind::Text, TranscriptKind::Call, TranscriptKind::Result, TranscriptKind::End]);
+        assert_eq!((entries[0].text.as_deref(), entries[1].tool.as_deref(), entries[2].text.as_deref()), (Some("pong from the stand-in"), Some("Bash"), Some("a.txt")));
+        assert_eq!(entries[3].outcome.as_deref(), Some("succeeded"));
+        let files = || std::fs::read_dir(d.join("transcripts")).unwrap().count();
+        let before = files();
+        let start = ExecutionStart { task: made.task.id, runtime: Some("claude".into()), mode: Some(RunMode::Interactive), session: Some("rec-1".into()), cols: Some(80), rows: Some(24), argv: vec!["claude".into()], ..Default::default() };
+        let run = c.call::<ExecutionOk>(Command::ExecutionStart(start)).unwrap().execution;
+        wait_until(30, "the end of the interactive run", || !host.is_running("rec-1"));
+        assert_eq!(read(&run.id).reason, Some(TranscriptReason::NotHeadless));
+        assert_eq!(files(), before);
+        drop(c);
+        host.stop_all(Duration::from_secs(5));
+        rig.end();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// AC16c, AC16d: an interactive run started through the real `Host::spawn` and `Session::launch` has the credential and the folder in the

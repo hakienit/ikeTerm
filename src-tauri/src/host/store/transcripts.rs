@@ -88,6 +88,19 @@ impl Store {
         Ok(changed)
     }
 
+    /// A recorder's own change of its row: from `kept` to `runtime`, `unread` or `failed`. Over any other state it changes nothing, so a
+    /// late writer never writes over what the switch or the sweep has said.
+    pub(in crate::host) fn transcript_row_leaves_kept(&self, execution: &str, to: RecordRow) -> Result<(), String> {
+        let to = match to {
+            RecordRow::Runtime => "runtime",
+            RecordRow::Unread => "unread",
+            _ => "failed",
+        };
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        c.execute("UPDATE transcripts SET state = ?2 WHERE execution_id = ?1 AND state = 'kept'", params![execution, to]).map_err(db_err)?;
+        Ok(())
+    }
+
     /// Keeps the name of a saved token, never its value. It looks first and writes only a name that is missing, so replacing a token never
     /// depends on a write here.
     pub(in crate::host) fn token_name_keep(&self, name: &str) -> Result<(), String> {
@@ -105,11 +118,11 @@ impl Store {
         Ok(())
     }
 
-    /// Read by the tests; the recorder reads it from R5b.
-    #[cfg(test)]
-    pub(in crate::host) fn token_names(&self) -> Vec<String> {
-        let c = self.conn.lock().unwrap();
-        let mut st = c.prepare("SELECT name FROM token_names ORDER BY name").unwrap();
-        st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    /// The reading of the known values asks the key store for each of these (`Tasks::records_token`); an error here means `unread`.
+    pub(in crate::host) fn token_names(&self) -> Result<Vec<String>, String> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = c.prepare("SELECT name FROM token_names ORDER BY name").map_err(db_err)?;
+        let names = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+        names.collect::<Result<_, _>>().map_err(db_err)
     }
 }

@@ -226,6 +226,9 @@ impl Store {
             return Ok(Got::Locked);
         }
         Ok(match self.run(&call) {
+            // No bytes at all, to a caller that marks nothing (a run's record): the output came too late to be heard (`security.rs`), which is
+            // not an empty value, and the token would go unmatched with no word. An item saved empty still prints its line end.
+            Ok((0, out)) if out.is_empty() && !mark && matches!(op, Op::Find) => Got::Locked,
             Ok((0, out)) => Got::Done(out),
             Ok((44, _)) => Got::NotFound,
             Ok((37, _)) => Got::Absent,
@@ -589,7 +592,8 @@ impl Store {
     }
 
     /// `chain_get` on the terms of `read`. The key is in the login keychain also with the switch on, so it is asked for there; but then a
-    /// keychain that cannot be asked (none, not quiet, or marked) is no key at all, `Ok(None)`: the switch would else end every record.
+    /// keychain that cannot be asked (none, not quiet, or marked) is no key at all, `Ok(None)`: the switch would else end every record. A
+    /// call that fails is an error here, which `Keeper::peek` takes the same way with the switch on.
     #[cfg(target_os = "macos")]
     pub fn chain_peek(&self, dir: &Path, name: &str) -> Result<Option<String>, KErr> {
         // read by itself: the lock is free again before the question

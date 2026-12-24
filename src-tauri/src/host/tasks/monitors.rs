@@ -831,7 +831,7 @@ mod tests {
             t.store.token_name_keep(&name).unwrap();
             monitor = t.monitor_save(&HostMonitor { webhook: source.map(String::from), ..monitor }, CLIENT_DESKTOP).unwrap();
             done.recv_timeout(std::time::Duration::from_secs(20)).expect("the name is looked at");
-            assert_eq!(t.store.token_names(), left, "{source:?}");
+            assert_eq!(t.store.token_names().unwrap(), left, "{source:?}");
         }
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -854,7 +854,7 @@ mod tests {
         let monitor = t.monitor_save(&HostMonitor { webhook: Some("linear".into()), ..monitor }, CLIENT_DESKTOP).unwrap();
         t.monitor_delete(&monitor.id, CLIENT_DESKTOP).unwrap();
         assert!(from.elapsed() < HELD, "{:?}", from.elapsed());
-        assert_eq!(t.store.token_names(), [name], "the question is still unanswered");
+        assert_eq!(t.store.token_names().unwrap(), [name], "the question is still unanswered");
         drop(release);
         let _ = std::fs::remove_dir_all(&d);
     }

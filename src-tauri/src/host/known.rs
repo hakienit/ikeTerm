@@ -86,15 +86,15 @@ pub(crate) fn gather_with(
     Ok(Values(values))
 }
 
-/// The token names of the two sites of `config.json`, each as written there and as Settings cleans a site. No file: none. A file that is
-/// there and is no plain file or does not parse: unread.
+/// The token names of the two sites of `config.json`, each as written there and as Settings cleans a site. No file: none. A link is read
+/// through, as the app reads it; one that leads nowhere, to no plain file or to a file that does not parse: unread.
 fn site_names(dir: &Path) -> Result<Vec<String>, Unread> {
-    let text = match crate::host::transcript::contents(&dir.join("config.json")) {
-        Ok(Some(text)) => text,
-        Ok(None) => return Err(Unread),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err(Unread),
-    };
+    let mut path = dir.join("config.json");
+    let linked = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+    if linked {
+        path = std::fs::canonicalize(&path).map_err(|_| Unread)?;
+    }
+    let Some(text) = settings(&path, linked)? else { return Ok(Vec::new()) };
     let config: serde_json::Value = serde_json::from_slice(&text).map_err(|_| Unread)?;
     let mut names = Vec::new();
     for tool in ["jira", "sentry"] {
@@ -106,13 +106,24 @@ fn site_names(dir: &Path) -> Result<Vec<String>, Unread> {
     Ok(names)
 }
 
-/// The state of `secrets.stamp` and of `config.json` (Settings writes a site after it saved the token, and a hand may edit it) as
-/// `symlink_metadata` tells it: time, length and file number. No file is opened.
+/// The text of the settings file at `path`; `None`: there is none. `path` may be where a link led: gone since, it is unread, not "none".
+fn settings(path: &Path, linked: bool) -> Result<Option<Vec<u8>>, Unread> {
+    match crate::host::transcript::contents(path) {
+        Ok(Some(text)) => Ok(Some(text)),
+        Ok(None) => Err(Unread),
+        Err(e) if !linked && e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(Unread),
+    }
+}
+
+/// The state of `secrets.stamp` and of `config.json` (Settings writes a site after it saved the token, and a hand may edit it): time,
+/// length and file number, of the marker itself and of the file a link of `config.json` leads to. No file is opened.
 #[derive(Clone, Copy, PartialEq)]
 struct Marker([Option<(Option<SystemTime>, u64, u64)>; 2]);
 
 fn marker(dir: &Path) -> Marker {
-    Marker([crate::keychain::STAMP, "config.json"].map(|name| std::fs::symlink_metadata(dir.join(name)).ok().map(|m| (m.modified().ok(), m.len(), file_number(&m)))))
+    let of = |m: std::io::Result<std::fs::Metadata>| m.ok().map(|m| (m.modified().ok(), m.len(), file_number(&m)));
+    Marker([of(std::fs::symlink_metadata(dir.join(crate::keychain::STAMP))), of(std::fs::metadata(dir.join("config.json")))])
 }
 
 #[cfg(unix)]
@@ -254,6 +265,12 @@ impl Known {
     /// `read` makes one reading (`gather`); it is called on a thread of its own, with no lock of this module held.
     pub fn new(dir: &Path, token: &str, read: impl Fn() -> Result<Values, Unread> + Send + Sync + 'static) -> Arc<Known> {
         Arc::new(Known { dir: dir.to_path_buf(), token: token.to_string(), read: Box::new(read), state: Mutex::default(), turn: Condvar::new() })
+    }
+
+    /// Tests: how many writers hold values now.
+    #[cfg(test)]
+    pub(crate) fn runs(&self) -> usize {
+        self.lock().runs.len()
     }
 
     /// What one run's writer keeps: the values it needs are held until this is dropped.
@@ -820,6 +837,41 @@ mod tests {
         assert!(matches(&run.filter(&[]).unwrap(), &canary("new")));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_config_json_that_is_a_link_is_read_and_watched_and_one_that_leads_nowhere_is_unread() {
+        let t = Temp::new("link");
+        let (target, path) = (t.0.join("elsewhere.json"), t.0.join("config.json"));
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let sites = || site_names(&t.0);
+        assert!(sites().is_err(), "a link that leads nowhere is not \"no sites\"");
+        std::fs::write(&target, r#"{"jira":{"host":"a.example"}}"#).unwrap();
+        assert_eq!(sites(), Ok(vec!["jira:a.example".to_string(), "jira:a.example".to_string()]));
+        let (known, count) = counting(&t.0, &Arc::new(Mutex::new(canary("a"))));
+        let mut run = known.run();
+        run.filter(&[]).unwrap();
+        run.filter(&[]).unwrap();
+        assert_eq!(*count.lock().unwrap(), 1);
+        // the link is as it was and the file it leads to is another: a new reading
+        std::fs::write(&target, r#"{"jira":{"host":"other.example"}}"#).unwrap();
+        run.filter(&[]).unwrap();
+        assert_eq!(*count.lock().unwrap(), 2);
+        std::fs::remove_file(&target).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        assert!(sites().is_err(), "it leads to a folder");
+        std::fs::remove_dir(&target).unwrap();
+        pipe(&target);
+        assert!(sites().is_err(), "it leads to a pipe");
+    }
+
+    #[test]
+    fn a_settings_file_a_link_led_to_and_that_is_gone_is_unread() {
+        let t = Temp::new("gone");
+        let gone = t.0.join("gone.json");
+        assert_eq!(settings(&gone, false), Ok(None));
+        assert_eq!(settings(&gone, true), Err(Unread));
+    }
+
     #[test]
     fn a_change_of_config_json_makes_a_new_reading() {
         let t = Temp::new("config");
@@ -896,7 +948,8 @@ mod tests {
             std::fs::remove_file(&path).unwrap();
             std::fs::write(t.0.join("elsewhere"), "{}").unwrap();
             std::os::unix::fs::symlink(t.0.join("elsewhere"), &path).unwrap();
-            assert!(none().is_err(), "{name}: a link");
+            // the app reads its settings through a link, so this one does too (R5b (b)); the token file stays strict
+            assert_eq!(none().is_ok(), name == "config.json", "{name}: a link");
             std::fs::remove_file(&path).unwrap();
             std::fs::create_dir(&path).unwrap();
             assert!(none().is_err(), "{name}: a folder");

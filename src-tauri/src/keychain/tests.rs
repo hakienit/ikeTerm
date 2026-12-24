@@ -1111,6 +1111,29 @@ fn a_record_read_marks_nothing_so_a_decision_and_a_monitor_still_ask() {
     }
 }
 
+/// R5b (a): `security` ended well and nothing of its output was heard. That is not an empty value, and the token would go unmatched.
+#[test]
+fn an_answer_with_no_bytes_is_unread_to_a_records_read_and_never_an_empty_value() {
+    let r = rig("peek-nobytes");
+    r.fake.put(STORE_SERVICE, &r.acct("linear:api"), &security::hex(b"t"));
+    #[cfg(target_os = "macos")]
+    r.store.chain_set(&r.dir, "audit:x", "6b").unwrap();
+    r.fake.mode(Mode::NoBytes);
+    assert_eq!(r.store.read(&r.dir, "linear:api").map_err(|e| e.cause), Err(Cause::Unavailable));
+    #[cfg(target_os = "macos")]
+    assert_eq!(r.store.chain_peek(&r.dir, "audit:x").map_err(|e| e.cause), Err(Cause::Unavailable));
+    // the item of the release before is read by the same rule
+    let old = rig("peek-nobytes-old");
+    old.fake.put(SERVICE, "linear:api", "old-release");
+    old.fake.mode(Mode::NoBytes);
+    assert_eq!(old.store.read(&old.dir, "linear:api").map_err(|e| e.cause), Err(Cause::Unavailable));
+    // an item saved empty prints its line end, so it is read, and nothing was marked
+    r.fake.mode(Mode::Normal);
+    r.fake.put(STORE_SERVICE, &r.acct("jira:a.b"), "");
+    assert_eq!(r.store.read(&r.dir, "jira:a.b"), Ok(Some(String::new())));
+    assert_eq!(r.store.read(&r.dir, "linear:api"), Ok(Some("t".to_string())));
+}
+
 #[test]
 fn a_record_read_obeys_a_mark_that_is_there() {
     let r = rig("peek-obeys");

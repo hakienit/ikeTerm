@@ -832,7 +832,9 @@ impl Keeper {
 
     /// The key as hex, for the filter of a run's record (V3-6, 4F.9 D4): from memory, else one read, only with a keyed row and only where the
     /// chain has a key store (macOS). It obeys the "cannot be read" mark and never sets one, so no record can stop decisions or monitors,
-    /// and it keeps nothing. With the file switch on, a key that cannot be asked for does not end the record. The key's lock is not held during the read.
+    /// and it keeps nothing. With the file switch on, a key that cannot be had, by a mark, a keychain that cannot be asked or a call that
+    /// fails, is none and does not end the record: the owner set the switch because the keychain does not work. An error of the event store
+    /// is one all the same. The key's lock is not held during the read.
     pub fn peek(&self, store: &Store) -> Result<Option<String>, KErr> {
         if let Some(k) = &lock(&self.key).key {
             return Ok(Some(k.to_hex()));
@@ -841,11 +843,15 @@ impl Keeper {
         if source.route() == NONE || !store.audit_has_keyed().map_err(|msg| KErr { cause: Cause::Other, msg })? {
             return Ok(None);
         }
-        if let Some((cause, _)) = lock(&self.key).mark.filter(|(_, e)| *e == self.epoch()) {
-            // with the switch on, a key that cannot be asked for is none (`Store::chain_peek`)
-            return if crate::keychain::in_file(&self.dir) { Ok(None) } else { Err(KErr { cause, msg: String::new() }) };
+        let mark = lock(&self.key).mark.filter(|(_, e)| *e == self.epoch()).map(|(cause, _)| cause);
+        let asked = match mark {
+            Some(cause) => Err(KErr { cause, msg: String::new() }),
+            None => source.peek(&self.dir, &self.name),
+        };
+        match asked {
+            Err(_) if crate::keychain::in_file(&self.dir) => Ok(None),
+            asked => asked,
         }
-        source.peek(&self.dir, &self.name)
     }
 
     /// For verify and prune (9.4): the key in memory, else (with a keyed row in the table, the switch ignored) one read of the key store.
@@ -1558,7 +1564,17 @@ mod tests {
         {
             std::fs::write(dir.join(crate::keychain::FILE_MODE), b"file\n").unwrap();
             assert_eq!(marked.peek(&store), Ok(None), "with the switch on, a mark ends no record");
+            mem.answer(KeyMode::Locked);
+            assert_eq!(fresh.peek(&store), Ok(None), "with the switch on, a call that fails ends none either");
+            mem.answer(KeyMode::Usable);
+            let c = rusqlite::Connection::open(dir.join("host.db")).unwrap();
+            c.execute_batch("ALTER TABLE audit_log RENAME TO audit_away").unwrap();
+            assert!(fresh.peek(&store).is_err(), "an error of the event store is one all the same");
+            c.execute_batch("ALTER TABLE audit_away RENAME TO audit_log").unwrap();
             std::fs::remove_file(dir.join(crate::keychain::FILE_MODE)).unwrap();
+            mem.answer(KeyMode::Locked);
+            assert!(fresh.peek(&store).is_err(), "with the switch off, as before");
+            mem.answer(KeyMode::Usable);
         }
 
         let none = keeper();

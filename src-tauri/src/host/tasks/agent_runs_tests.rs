@@ -2013,12 +2013,12 @@ fn the_activity_read_runs_as_many_statements_for_96_records_as_for_1() {
     assert_eq!((statements(96), one > 0), (one, true));
 }
 
-/// (AC66 b): a search for `agent_id` in every row walks every result; the read must not. No fixed time bound: the two are timed side by side.
+/// (AC66 b): a search for `agent_id` in every row walks every result; the read must not. The work is counted by SQLite, not timed: the
+/// pages it took, from its cache or from the file (on a loaded machine two short times met).
 #[test]
 fn the_activity_read_does_not_walk_every_result_of_the_history() {
     let r = rig("act-cost");
     save_def(&r, "dev");
-    let making = Instant::now();
     {
         let c = r.t.store.conn_for_tests();
         c.execute("INSERT INTO tasks (id, title, prompt, cwd, desired, observed, created_at, updated_at) VALUES ('tk', 't', 'p', '/', 'running', 'exited', 'x', 'x')", []).unwrap();
@@ -2030,21 +2030,28 @@ fn the_activity_read_does_not_walk_every_result_of_the_history() {
         )
         .unwrap();
     }
-    // turn about, so both see the same load of the machine: the best of three of each
-    let timed = |f: &dyn Fn()| {
-        let at = Instant::now();
-        f();
-        at.elapsed()
+    let pages = |work: &dyn Fn()| {
+        let taken = || {
+            let c = r.t.store.conn_for_tests();
+            [rusqlite::ffi::SQLITE_DBSTATUS_CACHE_HIT, rusqlite::ffi::SQLITE_DBSTATUS_CACHE_MISS]
+                .into_iter()
+                .map(|what| {
+                    let (mut now, mut high) = (0, 0);
+                    // SAFETY: the handle is of the connection this guard holds, and both pointers are to locals
+                    assert_eq!(unsafe { rusqlite::ffi::sqlite3_db_status(c.handle(), what, &mut now, &mut high, 0) }, rusqlite::ffi::SQLITE_OK);
+                    now
+                })
+                .sum::<i32>()
+        };
+        let before = taken();
+        work();
+        taken() - before
     };
-    let making = making.elapsed();
-    let (mut read, mut walk) = (Duration::MAX, Duration::MAX);
-    for _ in 0..3 {
-        read = read.min(timed(&|| assert_eq!(r.t.store.agent_activity().unwrap()[0].last.as_ref().and_then(|l| l.outcome), Some(AgentLastOutcome::Succeeded))));
-        walk = walk.min(timed(&|| {
-            let n: i64 = r.t.store.conn_for_tests().query_row("SELECT COUNT(*) FROM executions WHERE agent_id = 'nobody'", [], |x| x.get(0)).unwrap();
-            assert_eq!(n, 0);
-        }));
-    }
-    println!("activity read {read:?}, full walk {walk:?}, store made in {making:?}");
-    assert!(read * 2 < walk, "activity read {read:?}, full walk {walk:?}");
+    let read = pages(&|| assert_eq!(r.t.store.agent_activity().unwrap()[0].last.as_ref().and_then(|l| l.outcome), Some(AgentLastOutcome::Succeeded)));
+    let walk = pages(&|| {
+        let n: i64 = r.t.store.conn_for_tests().query_row("SELECT COUNT(*) FROM executions WHERE agent_id = 'nobody'", [], |x| x.get(0)).unwrap();
+        assert_eq!(n, 0);
+    });
+    println!("activity read {read} pages, full walk {walk} pages");
+    assert!(read > 0 && read * 2 < walk, "activity read {read} pages, full walk {walk} pages");
 }

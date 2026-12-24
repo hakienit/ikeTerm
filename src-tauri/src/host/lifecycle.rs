@@ -140,9 +140,17 @@ fn write_host_uid(dir: &Path, id: &str) -> std::io::Result<()> {
 pub struct HostRuntime {
     server: Arc<Server>,
     main: std::thread::JoinHandle<()>,
+    #[cfg(test)]
+    tasks: std::sync::Weak<Tasks>,
 }
 
 impl HostRuntime {
+    /// Tests: the Task machinery of this host, to hold a record's writer in it.
+    #[cfg(test)]
+    pub(crate) fn tasks(&self) -> Option<Arc<Tasks>> {
+        self.tasks.upgrade()
+    }
+
     /// How many Task watchers the host lists (tests).
     pub fn task_watchers(&self) -> usize {
         self.server.task_watchers()
@@ -189,6 +197,8 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
         Ok(store) => {
             let tasks = Tasks::with_registry(store, log.clone(), host.clone(), super::runtime::Registry::standard(super::runtime::RegistryOptions { state_dir: Some(dir.join("runs")), sessions: Some(host.clone()), data_dir: Some(dir.clone()) }));
             hooks.attach(&tasks);
+            // before anything can start a run: the token is one of the values a record is filtered with (V3-6)
+            tasks.records_token(&token);
             // No session survived the last host: the Executions it left open are lost.
             tasks.reconcile();
             tasks.api_reconcile();
@@ -215,6 +225,8 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
     };
     // V1-7: whether this host starts stopped (a stop that survived the restart)
     let stopped = tasks.as_ref().is_ok_and(|t| t.automatic_stopped());
+    #[cfg(test)]
+    let made = tasks.as_ref().map(Arc::downgrade).unwrap_or_default();
     let server = Server::new(host.clone(), log.clone(), tasks, token, opts.version.clone(), dir.clone());
     // Sessions the last host died with are closed in the log before this one says it started.
     let reconciled = log.reconcile();
@@ -234,7 +246,12 @@ pub fn start(opts: HostOptions) -> Result<HostRuntime, StartError> {
         let _ = std::fs::remove_file(host_info_path(&opts.dir));
         drop(listener);
     });
-    Ok(HostRuntime { server, main })
+    Ok(HostRuntime {
+        server,
+        main,
+        #[cfg(test)]
+        tasks: made,
+    })
 }
 
 /// Accepts connections and decides when to end: on a `shutdown` command, or after `opts.idle` with nothing to do.
@@ -282,9 +299,10 @@ fn end(server: &Arc<Server>, reason: &str, kill: bool) {
     server.host.set_stopping();
     let _ = server.log.append(None, "host.stopping", json!({ "reason": reason }));
     server.broadcast(Event::Host { state: HostState::Stopping });
+    // The runs of runtimes first (they are cancelled through their adapters and say how they ended) and the writers of their records, then
+    // the terminals. An end that is no kill has no run going, but a writer may still have the last one's end (V3-6).
+    server.cancel_runs();
     if kill {
-        // The runs of runtimes first (they are cancelled through their adapters and say how they ended), then the terminals.
-        server.cancel_runs();
         server.host.stop_all(Duration::from_secs(10));
     }
     // give a client the moment it needs to read the last answer and event

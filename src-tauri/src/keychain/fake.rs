@@ -19,6 +19,8 @@ pub enum Mode {
     Hang,
     /// A find answers a value that was not stored.
     WrongValue,
+    /// A find of an item that is there ends well and prints nothing, as one whose output came too late.
+    NoBytes,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +166,7 @@ impl Fake {
             },
             "find-generic-password" => match self.with_items(|m| m.get(&key).cloned()) {
                 Some(_) if mode == Mode::WrongValue => (0, "ffff\n".into()),
+                Some(_) if mode == Mode::NoBytes => (0, String::new()),
                 Some(v) => (0, format!("{v}\n")),
                 None => (44, String::new()),
             },
