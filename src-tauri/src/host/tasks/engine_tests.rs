@@ -1649,7 +1649,7 @@ fn stop_all(t: &Tasks) -> AutomaticStopOk {
 }
 
 /// Links the root of a run to a real Việc, as `item.link` does when it adopts a run a rule started.
-fn link_to_item(t: &Tasks, d: &std::path::Path, task: &str) {
+fn link_to_item(t: &Tasks, d: &std::path::Path, task: &str) -> String {
     let by = super::items::test_desktop(d);
     let repo_dir = d.join("repo");
     std::fs::create_dir_all(repo_dir.join(".git")).unwrap();
@@ -1657,7 +1657,8 @@ fn link_to_item(t: &Tasks, d: &std::path::Path, task: &str) {
     let repo = crate::host::repoid::main_worktree(&repo_dir).unwrap();
     let new = ItemCreate { title: "Linked".into(), item_type: ItemType::Task, description: String::new(), criteria: String::new(), status: Some(ItemStatus::Todo), parent: None, priority: None, labels: vec![], assignee: None, source: None, repo: Some(repo), assignee_target: None };
     let item = t.item_create(&new, &by).unwrap();
-    t.item_link(&ItemLink { item: item.id, task: task.into() }, &by).unwrap();
+    t.item_link(&ItemLink { item: item.id.clone(), task: task.into() }, &by).unwrap();
+    item.id
 }
 
 fn cancelled_rows(t: &Tasks) -> Vec<crate::host::audit::Row> {
@@ -2547,7 +2548,7 @@ const A0_WFRUN_START: &str = r##"{"createdAt":"<time>","decidedBy":"desktop","id
 const A0_WFRUN_GET: &str = r##"{"createdAt":"<time>","decidedBy":"desktop","endedAt":"<time>","id":"<wr>","name":"Flow wf-lit","progress":{"done":1,"total":1},"settings":{"maxParallel":2,"runtime":"fake"},"stages":[{"id":"s1","manual":false,"name":"Stage s1","round":0,"state":"succeeded","steps":[{"id":"a","role":"dev","state":"succeeded","task":"<tk>"},{"id":"b","role":"qa","state":"succeeded","task":"<tk>"}]}],"state":"done","taskId":"<tk>","ticket":"IKE-9","trace":{"branch":"b1"},"workflowId":"wf-lit"}"##;
 const A0_WFRUN_LIST: &str = r##"[{"createdAt":"<time>","decidedBy":"desktop","endedAt":"<time>","id":"<wr>","name":"Flow wf-lit","progress":{"done":1,"total":1},"settings":{"maxParallel":2,"runtime":"fake"},"stages":[],"state":"done","taskId":"<tk>","ticket":"IKE-9","trace":{"branch":"b1"},"workflowId":"wf-lit"}]"##;
 const A0_TASK_GET: &str = r##"{"executions":[{"attempt":1,"claudeSession":null,"costUsd":null,"decidedBy":"desktop","denied":[],"desired":"running","endedAt":"<time>","exitCode":null,"failure":null,"fenced":"<fenced>","id":"<ex>","limitKind":null,"limitResetsAt":null,"mode":"headless","observed":"exited","outcome":"succeeded","result":"{\"findings\":[],\"summary\":\"done\",\"trace\":{\"branch\":\"b1\"}}","runPhase":null,"runtime":"fake","runtimeSession":null,"session":"run:<ex>","startedAt":"<time>","taskId":"<tk>","turns":null}],"task":{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"succeeded","prompt":"SECRET-ROLE-WORDS write code\n\n--- host: the task of this step ---\n[{\"event\":\"started\"},{\"after_ms\":0,\"event\":\"finished\",\"outcome\":\"succeeded\",\"result\":\"{\\\"findings\\\":[],\\\"summary\\\":\\\"done\\\",\\\"trace\\\":{\\\"branch\\\":\\\"b1\\\"}}\"}]\n--- host: end of the task ---\n\nReturn a short summary and every finding with a severity (blocker, high, medium or low). Return no findings when you found none.\n\nWhen your work made or found any of these, also return them in trace: branch (the git branch), commit (the hash), mr (the merge request number or URL), liveTest (pass or fail, only after a live test you ran), report (where the report is).","repo":null,"run":{"round":0,"run":"<wr>","stage":"s1","step":"a"},"title":"Flow wf-lit / Stage s1 / Dev","updatedAt":"<time>"}}"##;
-const A0_TASK_LIST: &str = r##"[{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"new","prompt":"","repo":null,"title":"Flow wf-lit: IKE-9","updatedAt":"<time>"},{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"succeeded","prompt":"","repo":null,"run":{"round":0,"run":"<wr>","stage":"s1","step":"a"},"title":"Flow wf-lit / Stage s1 / Dev","updatedAt":"<time>"},{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"succeeded","prompt":"","repo":null,"run":{"round":0,"run":"<wr>","stage":"s1","step":"b"},"title":"Flow wf-lit / Stage s1 / QA","updatedAt":"<time>"}]"##;
+const A0_TASK_LIST: &str = r##"[{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"new","prompt":"","repo":null,"runRoot":true,"title":"Flow wf-lit: IKE-9","updatedAt":"<time>"},{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"succeeded","prompt":"","repo":null,"run":{"round":0,"run":"<wr>","stage":"s1","step":"a"},"title":"Flow wf-lit / Stage s1 / Dev","updatedAt":"<time>"},{"createdAt":"<time>","cwd":"<cwd>","decidedBy":"desktop","desired":"active","id":"<tk>","legacy":null,"observed":"succeeded","prompt":"","repo":null,"run":{"round":0,"run":"<wr>","stage":"s1","step":"b"},"title":"Flow wf-lit / Stage s1 / QA","updatedAt":"<time>"}]"##;
 const A0_WATCH_STARTED: &str = r##"{"createdAt":"<time>","decidedBy":"desktop","id":"<wr>","name":"Flow wf-lit","progress":{"done":0,"total":1},"settings":{"maxParallel":2,"runtime":"fake"},"stages":[],"state":"running","taskId":"<tk>","ticket":"IKE-9","trace":{},"workflowId":"wf-lit"}"##;
 
 /// The request a step hands the adapter: its fields as JSON, the Execution id and the folder masked. `git_common` and `interactive` are told as booleans.
@@ -2615,3 +2616,106 @@ const A0_REQ_FILL: &str = r##"{"account":null,"agent":null,"appendSystemPrompt":
 const A0_ARGV_FILL: &str = r##"["-p","--output-format","stream-json","--verbose","--setting-sources","user","--session-id","<uuid>","--permission-mode","dontAsk","--allowedTools","Edit","Bash(ls:*)","--json-schema","{\"type\":\"object\",\"properties\":{\"summary\":{\"type\":\"string\"},\"findings\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"severity\":{\"type\":\"string\",\"enum\":[\"blocker\",\"high\",\"medium\",\"low\"]},\"text\":{\"type\":\"string\"}},\"required\":[\"severity\",\"text\"]}},\"trace\":{\"type\":\"object\",\"properties\":{\"branch\":{\"type\":\"string\"},\"commit\":{\"type\":\"string\"},\"mr\":{\"type\":\"string\"},\"liveTest\":{\"type\":\"string\",\"enum\":[\"pass\",\"fail\"]},\"report\":{\"type\":\"string\"}}},\"subtasks\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"prompt\":{\"type\":\"string\"}},\"required\":[\"title\",\"prompt\"]}},\"notes\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"summary\",\"findings\"]}","--append-system-prompt","If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides whether later runs get them.","--strict-mcp-config"]"##;
 const A0_REQ_CUT: &str = r##"{"account":null,"agent":null,"appendSystemPrompt":"If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides whether later runs get them.","cwd":"<cwd>","effort":null,"env":{},"envRemove":[],"execution":"<ex>","gitCommon":false,"interactive":false,"jsonSchema":true,"limits":{"maxBudgetUsd":null,"maxSeconds":null,"maxTurns":null},"mcpConfig":null,"mode":"headless","model":null,"notes":null,"permissions":{"allow":["Edit"],"deny":[],"mode":null},"prompt":"You test.\n\n--- host: the task of this step ---\nCheck the job\n--- host: end of the task ---\n\nReturn a short summary and every finding with a severity (blocker, high, medium or low). Return no findings when you found none.\n\nWhen your work made or found any of these, also return them in trace: branch (the git branch), commit (the hash), mr (the merge request number or URL), liveTest (pass or fail, only after a live test you ran), report (where the report is).","resume":null,"toolsOnly":false}"##;
 const A0_ARGV_CUT: &str = r##"["-p","--output-format","stream-json","--verbose","--setting-sources","user","--session-id","<uuid>","--permission-mode","dontAsk","--allowedTools","Edit","--json-schema","{\"type\":\"object\",\"properties\":{\"summary\":{\"type\":\"string\"},\"findings\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"severity\":{\"type\":\"string\",\"enum\":[\"blocker\",\"high\",\"medium\",\"low\"]},\"text\":{\"type\":\"string\"}},\"required\":[\"severity\",\"text\"]}},\"trace\":{\"type\":\"object\",\"properties\":{\"branch\":{\"type\":\"string\"},\"commit\":{\"type\":\"string\"},\"mr\":{\"type\":\"string\"},\"liveTest\":{\"type\":\"string\",\"enum\":[\"pass\",\"fail\"]},\"report\":{\"type\":\"string\"}}},\"subtasks\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"prompt\":{\"type\":\"string\"}},\"required\":[\"title\",\"prompt\"]}},\"notes\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"summary\",\"findings\"]}","--append-system-prompt","If work you found should be done later as a separate task, outside this workflow, you may propose up to 5 such tasks in the \"subtasks\" field of your answer: objects with a short \"title\" and a self-contained \"prompt\". The user reads each one and decides whether it runs. Leave the field out when nothing is needed. If you learned something about this repository that later runs here should know, you may propose up to 3 short notes in the \"notes\" field: strings of at most 1000 characters. The user decides whether later runs get them.","--strict-mcp-config"]"##;
+
+/// A finished run of one step.
+fn finished_run(t: &Tasks, d: &std::path::Path) -> WorkflowRun {
+    let fine = ok("fine", json!({}));
+    save(t, "wf-root", vec![stage("s1", Arrangement::Sequence, &[("a", "qa", &fine)])]);
+    let run = ended(t, &begin(t, d, "wf-root").id);
+    assert_eq!(run.state, WfState::Done);
+    run
+}
+
+fn hanging(task: &str) -> ExecutionStart {
+    ExecutionStart { task: task.into(), runtime: Some("fake".into()), prompt: Some(HANG.into()), ..Default::default() }
+}
+
+fn plain_task(t: &Tasks, d: &std::path::Path) -> Task {
+    t.create(&NewTask { title: "Mine".into(), prompt: "p".into(), cwd: d.to_string_lossy().into(), repo: None, legacy: None, grant: None }).unwrap()
+}
+
+/// IKE-378: the root Task of a run has no lần chạy of its own, and no start gives it one.
+#[test]
+fn the_root_task_of_a_run_does_not_start() {
+    let (t, _, d) = rig("root-start");
+    let run = finished_run(&t, &d);
+    let got = t.start_or_wait(&hanging(&run.task_id), None).map(|_| "started").map_err(|e| e.code);
+    assert_eq!((got, t.store.executions_of(&run.task_id).unwrap().len()), (Err(ErrorCode::Forbidden), 0));
+    let plan = t.propose_plan(&PlanPropose { task: run.task_id.clone(), runtime: Some("fake".into()), ..Default::default() }).unwrap_err();
+    assert_eq!((plan.code, plan.message.contains("Quy trình")), (ErrorCode::Forbidden, true), "{}", plan.message);
+}
+
+#[test]
+fn the_root_task_of_a_run_is_not_cancelled_by_itself() {
+    let (t, _, d) = rig("root-cancel");
+    let run = finished_run(&t, &d);
+    link_to_item(&t, &d, &run.task_id);
+    let got = t.cancel_asked(&run.task_id).map_err(|e| e.code);
+    assert_eq!((got, t.task(&run.task_id).unwrap().desired), (Err(ErrorCode::Forbidden), TaskDesired::Active));
+}
+
+/// IKE-378: a lần chạy made on a root before the start was refused (made here on a plain Task that then becomes the root) is still stopped
+/// by `task.cancel`, and nothing of the run or of its Việc's state changes with it.
+#[test]
+fn a_lan_chay_a_root_already_has_is_stopped_and_its_viec_stays() {
+    let (t, _, d) = rig("root-going");
+    let run = finished_run(&t, &d);
+    let root = plain_task(&t, &d).id;
+    t.start_or_wait(&hanging(&root), None).unwrap();
+    let observed = || t.store.executions_of(&root).unwrap().iter().map(|e| e.observed).collect::<Vec<_>>();
+    wait_for("the lần chạy", || observed() == [ExecutionObserved::Running]);
+    t.store.conn_for_tests().execute("UPDATE wf_runs SET task_id = ?1 WHERE id = ?2", [&root, &run.id]).unwrap();
+    let item = link_to_item(&t, &d, &root);
+    let by = super::items::test_desktop(&d);
+    // all the Việc says, but the lần chạy the card shows: that one ends
+    let read = || {
+        let viec = t.item_detail(&item, &by).unwrap();
+        let mut card = serde_json::to_value(&viec.card).unwrap();
+        assert!(card["newest"].as_object_mut().unwrap().remove("execution").is_some(), "{card}");
+        (card, serde_json::to_value(&viec.wfruns).unwrap(), viec.tasks.iter().map(|x| (x.id.clone(), x.desired, x.state)).collect::<Vec<_>>(), serde_json::to_value(t.wfrun_get(&run.id).unwrap()).unwrap())
+    };
+    let before = read();
+    t.cancel_asked(&root).unwrap();
+    wait_for("its end", || observed() == [ExecutionObserved::Exited]);
+    assert_eq!(read(), before);
+    assert_eq!(t.cancel_asked(&root).unwrap_err().code, ErrorCode::Forbidden, "nothing left to stop");
+}
+
+/// IKE-378: a Task says that it is the root of a run, so a Desktop offers no start on it.
+#[test]
+fn a_task_says_when_it_is_the_root_of_a_run() {
+    let (t, _, d) = rig("root-named");
+    let run = finished_run(&t, &d);
+    let step = run.stages[0].steps[0].task.clone().unwrap();
+    let plain = plain_task(&t, &d).id;
+    let named = |id: &str| serde_json::to_value(t.task(id).unwrap()).unwrap().get("runRoot").cloned();
+    assert_eq!((named(&run.task_id), named(&step), named(&plain)), (Some(json!(true)), None, None));
+    let mut listed: Vec<(String, bool)> = t.list(&TaskList::default()).unwrap().into_iter().map(|x| (x.id, x.run_root)).collect();
+    let mut want = vec![(run.task_id.clone(), true), (step, false), (plain, false)];
+    listed.sort();
+    want.sort();
+    assert_eq!(listed, want);
+}
+
+/// IKE-378: the refusals are for what somebody asks. The host's own stops end a run as before, and its root reads as the run does.
+#[test]
+fn the_engine_and_the_kill_switch_still_end_a_run_and_its_root() {
+    let (t, _, d) = rig("root-stops");
+    two_stage_flows(&t);
+    let by = super::items::test_desktop(&d);
+    for (from, kill_switch) in [("desktop", false), ("rule:hm-1", true)] {
+        let run = start_by(&t, &d, "wf-hang", from);
+        wait_going(&t, &run.id);
+        if kill_switch {
+            stop_all(&t);
+        } else {
+            t.wfrun_cancel(&run.id).unwrap();
+        }
+        wait_for("no agent going", || going(&t, &run.id) == 0);
+        // linked after the end: the stop leaves a run that a Việc holds
+        let item = link_to_item(&t, &d, &run.task_id);
+        let step = t.wfrun_get(&run.id).unwrap().stages[0].steps[0].task.clone().unwrap();
+        let root = t.item_detail(&item, &by).unwrap().tasks.into_iter().find(|x| x.id == run.task_id).unwrap();
+        assert_eq!((run_state(&t, &run.id), t.task(&step).unwrap().observed, root.state), (WfState::Cancelled, TaskObserved::Cancelled, TaskObserved::Cancelled), "{from}");
+    }
+}

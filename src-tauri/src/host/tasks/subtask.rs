@@ -121,7 +121,7 @@ impl Tasks {
         };
         // checked before the Task is made, so a refusal leaves nothing behind
         let new = NewTask { title: field("title"), prompt: field("prompt"), cwd: field("cwd"), repo: None, legacy: None, grant: Some(grant.clone()) };
-        let probe = Task { id: "sub".into(), title: new.title.clone(), prompt: String::new(), cwd: new.cwd.clone(), repo: None, desired: TaskDesired::Active, observed: TaskObserved::New, created_at: String::new(), updated_at: String::new(), legacy: None, grant: None, plan: None, run: None, decided_by: None, origin: None };
+        let probe = Task { id: "sub".into(), title: new.title.clone(), prompt: String::new(), cwd: new.cwd.clone(), repo: None, desired: TaskDesired::Active, observed: TaskObserved::New, created_at: String::new(), updated_at: String::new(), legacy: None, grant: None, plan: None, run: None, run_root: false, decided_by: None, origin: None };
         grant::compose(&probe, &grant, &start, &runtime, RunMode::Headless).map_err(|m| err(ErrorCode::InvalidArgs, m))?;
         let task = self.create_by(&new, decider)?;
         start.task = task.id.clone();

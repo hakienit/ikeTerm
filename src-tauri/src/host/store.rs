@@ -1133,6 +1133,7 @@ impl Store {
             updated_at: now,
             legacy: new.legacy.clone(),
             grant: new.grant.clone(),
+            run_root: false,
             plan: link.cloned(),
             run: run.cloned(),
             decided_by: Some(by.by.clone()),
@@ -2538,7 +2539,8 @@ fn plan_row(r: &Row) -> rusqlite::Result<Plan> {
     })
 }
 
-const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round, decided_by, origin FROM tasks";
+/// The last column says a Task is the root of a run. `wf_runs` is scanned for it, `task_id` behind `snapshot`: not for a step, which is no root.
+const TASK_SELECT: &str = "SELECT id, title, prompt, cwd, repo, desired, observed, created_at, updated_at, legacy_kind, legacy_id, grant_json, plan_id, step_key, run_id, run_stage, run_step, run_round, decided_by, origin, CASE WHEN run_id IS NULL AND plan_id IS NULL THEN tasks.id IN (SELECT task_id FROM wf_runs) ELSE 0 END FROM tasks";
 const GATE_SELECT: &str = "SELECT id, task_id, kind, state, execution_id, created_at, decided_at, decided_by, run_id, run_stage, label, push FROM gates";
 const EXECUTION_SELECT: &str = "SELECT id, task_id, attempt, session, desired, observed, claude_session, started_at, ended_at, exit_code,
     runtime, mode, COALESCE(runtime_session, claude_session), cost_usd, turns, result, denied,
@@ -2581,6 +2583,7 @@ fn task_row(r: &Row) -> rusqlite::Result<Task> {
         },
         decided_by: r.get(18)?,
         origin: r.get(19)?,
+        run_root: r.get(20)?,
     })
 }
 

@@ -1455,3 +1455,19 @@ fn a_fault_of_the_waiting_starts_never_keeps_an_agent_from_being_stopped() {
     assert!(r.t.cancel_task(&going.task_id).unwrap());
     wait_for("the agent to stop", || r.runs_of(&going.task_id)[0].observed == ExecutionObserved::Exited);
 }
+
+/// IKE-378: a start that waited on a root before the start was refused is dropped at its turn, once, and not tried again.
+#[test]
+fn a_waiting_start_on_the_root_of_a_run_is_dropped_at_its_turn() {
+    let r = rig("root-waits");
+    r.limit(Some(1));
+    let going = r.own();
+    let (task, request) = r.asks("on what became a root");
+    r.t.store.conn_for_tests().execute("INSERT INTO wf_runs (id, workflow_id, name, snapshot, task_id, state, ticket, trace, decided_by, created_at) VALUES ('wr-old', 'w', 'n', '{}', ?1, 'done', '', '{}', 'desktop', 'x')", [&task]).unwrap();
+    r.t.cancel_execution(&going.id).unwrap();
+    wait_for("the request to go", || !r.said("place.removed").is_empty());
+    r.t.places_later();
+    r.limit(Some(2));
+    assert_eq!((r.removed(), r.line(), r.said("place.removed").len(), r.started()), (vec![(request, "refused".to_string())], vec![], 1, 1));
+    assert!(r.t.store.executions_of(&task).unwrap().is_empty());
+}

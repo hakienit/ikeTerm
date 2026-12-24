@@ -670,7 +670,7 @@ impl Tasks {
         format!("{}\n{}", list.join("\n"), tr(format!("Gõ: dừng {first}"), format!("Type: stop {first}")))
     }
 
-    /// Stops the item that has number `n` in the live window: a run with `wfrun_cancel`, a Task with `cancel_task`. The answer says it was
+    /// Stops the item that has number `n` in the live window: a run with `wfrun_cancel`, a Task with `stop_asked`. The answer says it was
     /// asked, not that it happened. No fence rule, no PIN: a stop starts nothing.
     fn phone_stop_number(&self, n: &str) -> String {
         let stale = || {
@@ -693,7 +693,7 @@ impl Tasks {
                 Err(_) => return tr("Không dừng được; xem trong ikeTerm.", "It could not be stopped; look in ikeTerm."),
             },
             StopKind::Task => match self.store.task_get(&id).ok().flatten() {
-                Some(t) if t.observed == TaskObserved::Running => match self.cancel_task(&id) {
+                Some(t) if t.observed == TaskObserved::Running => match self.stop_asked(&id) {
                     Ok(cancelled) => !cancelled,
                     Err(_) => return tr("Không dừng được; xem trong ikeTerm.", "It could not be stopped; look in ikeTerm."),
                 },

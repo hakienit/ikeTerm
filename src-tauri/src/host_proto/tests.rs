@@ -364,6 +364,7 @@ fn sample_task() -> Task {
         legacy: Some(Legacy { kind: "card".into(), id: "c1".into() }),
         grant: None,
         plan: None,
+        run_root: false,
         run: None,
         decided_by: None,
         origin: None,

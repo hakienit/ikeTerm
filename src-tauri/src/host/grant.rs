@@ -197,6 +197,7 @@ mod tests {
             grant: None,
             plan: None,
             run: None,
+            run_root: false,
             decided_by: None,
             origin: None,
         }

@@ -334,7 +334,7 @@ mod tests {
         use crate::host::grant::compose;
         use crate::host_proto::{Grant, Task, TaskDesired, TaskObserved};
         let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-        let task = Task { id: "tk-1".into(), title: "t".into(), prompt: String::new(), cwd, repo: None, desired: TaskDesired::Active, observed: TaskObserved::New, created_at: String::new(), updated_at: String::new(), legacy: None, grant: None, plan: None, run: None, decided_by: None, origin: None };
+        let task = Task { id: "tk-1".into(), title: "t".into(), prompt: String::new(), cwd, repo: None, desired: TaskDesired::Active, observed: TaskObserved::New, created_at: String::new(), updated_at: String::new(), legacy: None, grant: None, plan: None, run: None, run_root: false, decided_by: None, origin: None };
         let mut seed: u64 = 0x5eed_1e57;
         let mut next = move |n: usize| {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

@@ -131,6 +131,10 @@ pub struct Task {
     /// The step of a workflow run this Task was made for (Phase 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<RunLink>,
+    /// The root Task of a workflow run (IKE-378): it has no lần chạy of its own, the host refuses a start on it, and the run is used in
+    /// Quy trình.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run_root: bool,
     /// Who decided it is made (IKE-223): `desktop`, `rule:<id>`, `discord`, `phone:<name>`, `extension:<id>` or `plan:<id>`. Set by the
     /// host, never by a client; none for a Task from before.
     #[serde(default, skip_serializing_if = "Option::is_none")]

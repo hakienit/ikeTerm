@@ -2806,6 +2806,22 @@ mod tests {
         r.t.phone_stop();
     }
 
+    /// IKE-378: the chat's stop of a lần chạy a root already has stops that run only; the root is not cancelled.
+    #[test]
+    fn the_chat_stop_of_a_run_on_a_root_leaves_the_root() {
+        let (r, dir) = hold_rig("stop-root");
+        let run = start_run(&r, "wf-ship", &dir);
+        r.wait("the step began", |r| r.t.wfrun_get(&run).unwrap().stages[0].steps[0].task.is_some());
+        r.t.wfrun_cancel(&run).unwrap();
+        let root = r.t.wfrun_get(&run).unwrap().task_id;
+        let e = r.t.store.execution_create(&root, "s-root", None).unwrap();
+        r.t.store.task_set(&root, None, Some(TaskObserved::Running)).unwrap();
+        let n = number_of(&command(&r, "dừng"), "Task ·");
+        command(&r, &format!("dừng {n}"));
+        assert_eq!((r.t.task(&root).unwrap().desired, r.t.execution(&e.id).unwrap().desired), (TaskDesired::Active, crate::host_proto::task::ExecutionDesired::Stopped));
+        r.t.phone_stop();
+    }
+
     /// V1-7 AC9 (e), AC39: while the host is stopped the chat's `dừng` still ends a run and a Task, and it writes no reason code: it is the
     /// owner's cancel, not the stop's.
     #[test]

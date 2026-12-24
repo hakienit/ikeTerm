@@ -131,7 +131,8 @@ Ngoài phạm vi:
 - `task.create` — tạo Task mới (Desktop only).
 - `task.get` — lấy Task (kèm prompt, Grant).
 - `task.list` — danh sách Task (không mang prompt).
-- `task.cancel` — hủy Task (huỷ Execution đang chạy). Task mà lần chạy mới nhất đã thành công thì không hủy được (`exists`, không đổi gì, không có sự kiện; IKE-377).
+- `task.cancel` — hủy Task (huỷ Execution đang chạy). Task mà lần chạy mới nhất đã thành công thì không hủy được (`exists`, không đổi gì, không có sự kiện; IKE-377). Task gốc của một lần chạy quy trình thì từ chối (`forbidden`): dừng lần chạy ở Quy trình. Nếu Task gốc đang có lần chạy riêng của nó (tạo ra trước IKE-378) thì lệnh chỉ dừng lần chạy đó, Task và Việc không đổi.
+- Task gốc của một lần chạy quy trình không khởi chạy được, bằng bất cứ đường nào; lệnh chạy đang chờ chỗ trên nó bị bỏ một lần. `task.list` và `task.get` đánh dấu Task đó bằng `runRoot: true` (IKE-378).
 - `task.watch` — nghe sự kiện Task (trả task-event qua push).
 
 ### FR-RT9. Các lệnh execution

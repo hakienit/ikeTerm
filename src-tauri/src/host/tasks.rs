@@ -408,12 +408,33 @@ impl Tasks {
         self.store.task_list(q.observed, q.limit.unwrap_or(50), q.before.as_deref()).map(|v| v.into_iter().map(without_prompt).collect()).map_err(from_store)
     }
 
-    /// `task.cancel`: as `cancel_task`, but the one who asked is told when the Task was left as it is.
+    /// `task.cancel`: as `stop_asked`, but the one who asked is told when the Task was left as it is.
     pub fn cancel_asked(&self, id: &str) -> Result<(), ErrorBody> {
-        if !self.cancel_task(id)? {
+        if !self.stop_asked(id)? {
             return Err(err(ErrorCode::Exists, crate::lang::tr("Task này đã kết thúc thành công nên không hủy được", "this Task has ended with success, so it is not cancelled")));
         }
         Ok(())
+    }
+
+    /// A stop somebody asked for (the Desktop, the phone); the host's own stops use `cancel_task`. The root Task of a workflow run is never
+    /// cancelled this way, it would cancel the Việc with it (IKE-378): a lần chạy it has all the same (made before the start was refused)
+    /// is asked to stop and the Task stays, and with none the answer is the refusal. `Ok(false)`: left as it is, it had succeeded.
+    pub(super) fn stop_asked(&self, id: &str) -> Result<bool, ErrorBody> {
+        if !self.task(id)?.run_root {
+            return self.cancel_task(id);
+        }
+        let mut going = false;
+        for e in self.store.executions_of(id).map_err(from_store)? {
+            if matches!(e.observed, ExecutionObserved::Starting | ExecutionObserved::Running) {
+                going = true;
+                self.cancel_execution(&e.id)?;
+            }
+        }
+        if going { Ok(true) } else { Err(Self::run_root_refusal()) }
+    }
+
+    fn run_root_refusal() -> ErrorBody {
+        err(ErrorCode::Forbidden, crate::lang::tr("Task này là gốc của một lần chạy quy trình: hãy dùng lần chạy đó trong Quy trình", "this Task is the root of a workflow run: use that run in Workflows"))
     }
 
     /// Cancels the Task now and asks every Execution that runs to stop. Cancelling a cancelled Task asks only an Execution that was not asked to stop
@@ -520,6 +541,10 @@ impl Tasks {
     /// is the one that has its turn now).
     fn startable(&self, id: &str, request: Option<&str>) -> Result<Task, ErrorBody> {
         let task = self.task(id)?;
+        // IKE-378: every start passes here
+        if task.run_root {
+            return Err(Self::run_root_refusal());
+        }
         if task.desired == TaskDesired::Cancelled {
             return Err(err(ErrorCode::InvalidArgs, format!("task {} is cancelled", task.id)));
         }
